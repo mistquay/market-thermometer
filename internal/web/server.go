@@ -148,6 +148,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/custom-strategies", s.auth(s.saveCustomStrategy))
 	api.HandleFunc("PUT /api/custom-strategies/{id}", s.auth(s.saveCustomStrategy))
 	api.HandleFunc("DELETE /api/custom-strategies/{id}", s.auth(s.deleteCustomStrategy))
+	api.HandleFunc("PATCH /api/custom-strategies/{id}/watch", s.auth(s.setCustomStrategyWatch))
 	api.HandleFunc("POST /api/jobs/sync", s.auth(s.startSync))
 	api.HandleFunc("POST /api/jobs/breadth", s.auth(s.startBreadth))
 	api.HandleFunc("GET /api/stocks/stats", s.auth(s.stockStats))

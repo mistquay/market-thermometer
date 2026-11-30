@@ -630,7 +630,17 @@ func cmdServe(args []string) error {
 	webSrv.ConfigureLiveCrypto(activePluginsOfKind(plugin.KindCrypto, a.cfg.Crypto.Sources), cryptoProxy(a.cfg))
 	defer webSrv.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	strategyWatcher := job.NewStrategyWatcher(a.runner, pusher)
+	a.runner.SetStrategyWatcher(strategyWatcher)
+	strategyWatchDone := make(chan struct{})
+	go func() {
+		defer close(strategyWatchDone)
+		strategyWatcher.Run(ctx)
+	}()
+	defer func() {
+		stop()
+		<-strategyWatchDone
+	}()
 
 	srv := &http.Server{
 		Addr:              a.cfg.Listen,

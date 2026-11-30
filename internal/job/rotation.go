@@ -22,19 +22,28 @@ func (r *Runner) RunRotationBacktest(ctx context.Context, spec backtest.Rotation
 		codes = append(codes, spec.SafeAsset)
 	}
 	end := ds.LatestFinalDate(r.now())
+	if spec.To != "" {
+		end = min(end, spec.To)
+	}
 	universe := make(map[string][]backtest.CustomSeriesPoint, len(codes))
 	for _, code := range codes {
 		var err error
 		if slices.ContainsFunc(ds.MajorIndices, func(m ds.MajorIndexDef) bool { return m.Code == code }) {
 			var bars []ds.IndexDailyBar
 			bars, _, err = r.store.IndexBars(ctx, code, "2005-01-01", end)
-			if err == nil && refresh && len(bars) == 0 {
+			if err == nil && refresh && (len(bars) == 0 || bars[len(bars)-1].Date < end) {
+				from := time.Date(2005, 1, 1, 0, 0, 0, 0, ds.Shanghai)
+				if len(bars) > 0 {
+					last, _ := time.Parse(time.DateOnly, bars[len(bars)-1].Date)
+					from = last.AddDate(0, 0, 1)
+				}
 				fctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-				source, fetched, fetchErr := r.indexFallback(fctx, code, false, time.Date(2005, 1, 1, 0, 0, 0, 0, ds.Shanghai), r.now(), r.now())
+				until, _ := time.Parse(time.DateOnly, end)
+				source, fetched, fetchErr := r.indexFallback(fctx, code, false, from, until, r.now())
 				cancel()
 				if fetchErr == nil {
-					bars = fetched
-					err = r.store.UpsertIndexBars(ctx, code, source, bars, r.now())
+					err = r.store.UpsertIndexBars(ctx, code, source, fetched, r.now())
+					bars = append(bars, fetched...)
 				}
 			}
 			for _, b := range bars {
@@ -43,11 +52,8 @@ func (r *Runner) RunRotationBacktest(ctx context.Context, spec backtest.Rotation
 		} else if ds.KindOf(code) == ds.KindFund {
 			var bars []ds.StockBar
 			bars, err = r.store.StockBars(ctx, code, "")
-			if err == nil && refresh && len(bars) == 0 && r.HasStockSource() {
-				fctx, cancel := context.WithTimeout(ctx, 6*time.Second)
-				_, _ = r.FetchStockRange(fctx, code, store.SecFund, "2010-01-01", end)
-				cancel()
-				bars, err = r.store.StockBars(ctx, code, "")
+			if err == nil && refresh && r.HasStockSource() {
+				bars, err = r.refreshStrategyBars(ctx, code, store.SecFund, spec.To, bars)
 			}
 			dates, close, mult := make([]string, len(bars)), make([]float64, len(bars)), make([]float64, len(bars))
 			for i, b := range bars {

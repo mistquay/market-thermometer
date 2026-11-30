@@ -16,6 +16,7 @@ import EChart, { cssVar, type EChartsOption } from './EChart'
 import { pct } from './temperature'
 import { useTheme } from './theme'
 import { useConfirm, useToast } from './ui/Feedback'
+import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
 
 type RuleDef = {
   label: string
@@ -667,6 +668,7 @@ export default function CustomStrategy() {
                 >
                   {it.name}
                 </button>
+                {strategySignalLabel(it) && <span title={it.lastSignalSummary} className="tag tag-muted">{strategySignalLabel(it)}</span>}
                 <button
                   type="button"
                   title="删除该策略"
@@ -702,6 +704,8 @@ export default function CustomStrategy() {
             </button>
           </div>
         </div>
+
+        {saved.filter((item) => item.id === editingId).map((item) => <StrategyWatch key={item.id} item={item} onChanged={loadLibrary} />)}
 
         {saveOpen && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--accent)]/40 bg-[var(--bg-subtle)] p-2.5">

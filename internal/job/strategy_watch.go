@@ -1,0 +1,139 @@
+package job
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/notify"
+	"market-thermometer/internal/store"
+)
+
+type StrategyWatcher struct {
+	runner *Runner
+	dates  chan string
+	send   func(context.Context, notify.Message)
+}
+
+func NewStrategyWatcher(r *Runner, p *Pusher) *StrategyWatcher {
+	return &StrategyWatcher{runner: r, dates: make(chan string, 1), send: func(ctx context.Context, message notify.Message) {
+		if p == nil {
+			return
+		}
+		channels, err := p.enabledChannels(ctx)
+		if err != nil {
+			log.Printf("策略巡检通知渠道: %v", err)
+			return
+		}
+		for _, result := range p.SendTo(ctx, channels, message) {
+			if result.Error != "" {
+				log.Printf("策略巡检通知失败，渠道 ID %d", result.ID)
+			}
+		}
+	}}
+}
+
+func (w *StrategyWatcher) Run(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case date := <-w.dates:
+			evalCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+			err := w.Evaluate(evalCtx, date)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				log.Printf("策略收盘巡检 %s: %v", date, err)
+			}
+		}
+	}
+}
+
+func (w *StrategyWatcher) enqueue(now time.Time) {
+	local := now.In(ds.Shanghai)
+	date := local.Format(time.DateOnly)
+	if local.Weekday() == time.Saturday || local.Weekday() == time.Sunday || ds.LatestFinalDate(now) != date {
+		return
+	}
+	select {
+	case w.dates <- date:
+	default:
+	}
+}
+
+func (w *StrategyWatcher) Evaluate(ctx context.Context, date string) error {
+	items, err := w.runner.store.ListCustomStrategies(ctx)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, item := range items {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !item.WatchEnabled {
+			continue
+		}
+		side, summary, err := w.signal(ctx, item, date)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("策略 %d: %w", item.ID, err))
+			continue
+		}
+		if side == "" {
+			continue
+		}
+		created, err := w.runner.store.RecordCustomStrategySignal(ctx, item.ID, date, side, summary, w.runner.now())
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		if created && w.send != nil {
+			w.send(ctx, notify.Message{Title: "策略收盘信号 · " + item.Name, Lines: []string{date, summary}})
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (w *StrategyWatcher) signal(ctx context.Context, item store.CustomStrategyItem, date string) (string, string, error) {
+	if item.Spec.Rotation != nil {
+		spec := *item.Spec.Rotation
+		spec.To = date
+		res, err := w.runner.RunRotationBacktest(ctx, spec, true)
+		if err != nil || !res.TargetChanged || res.TargetDate != date {
+			return "", "", err
+		}
+		codes := []string{}
+		for code := range res.Target {
+			codes = append(codes, code)
+		}
+		slices.Sort(codes)
+		var lines []string
+		for _, code := range codes {
+			lines = append(lines, fmt.Sprintf("%s %.1f%%（收盘 %.3f）", code, res.Target[code]*100, res.TargetPrices[code]))
+		}
+		if len(lines) == 0 {
+			lines = append(lines, "现金 100%")
+		}
+		return "rebalance", fmt.Sprintf("%s 轮动，目标仓位 %s", spec.Factor, strings.Join(lines, "、")), nil
+	}
+	spec := item.Spec
+	spec.To = date
+	res, err := w.runner.RunCustomBacktest(ctx, spec, true)
+	if err != nil || len(res.Marks) == 0 || res.To != date {
+		return "", "", err
+	}
+	mark := res.Marks[len(res.Marks)-1]
+	if mark.Date != date {
+		return "", "", nil
+	}
+	previous := 0.0
+	if len(res.Position) > 1 {
+		previous = res.Position[len(res.Position)-2]
+	}
+	return mark.Side, fmt.Sprintf("%s %s，收盘 %.3f，目标仓位 %.1f%% → %.1f%%。%s", res.Spec.Target.Code, res.Spec.Target.Name, mark.Price, previous*100, res.Position[len(res.Position)-1]*100, mark.Reason), nil
+}

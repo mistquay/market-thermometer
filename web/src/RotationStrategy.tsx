@@ -3,6 +3,7 @@ import { Play, Save, Trash2 } from 'lucide-react'
 import { api, type CustomStrategyItem, type RotationResult, type RotationSpec } from './api'
 import EChart, { type EChartsOption } from './EChart'
 import { useConfirm, useToast } from './ui/Feedback'
+import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
 
 const defaults: RotationSpec = {
   universe: ['510300', '159915', '588000'], lookback: 20, factor: 'roc', frequency: 'weekly', every: 5,
@@ -96,9 +97,10 @@ export default function RotationStrategy() {
           if (item?.spec.rotation) applySpec(item.spec.rotation, item.name, item.id)
           else setSelected(undefined)
         }}>
-          <option value="">新策略</option>{saved.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          <option value="">新策略</option>{saved.map((item) => <option key={item.id} value={item.id}>{item.name}{strategySignalLabel(item) ? ` · ${strategySignalLabel(item)}` : ''}</option>)}
         </select>
       </label>
+      {saved.filter((item) => item.id === selected).map((item) => <StrategyWatch key={item.id} item={item} onChanged={() => { void loadSaved().catch((err: Error) => setError(err.message)) }} />)}
       <label className="mt-3 grid gap-1 text-xs">策略名称<input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} /></label>
       <label className="mt-3 grid gap-1 text-xs">标的池<input value={codes} onChange={(e) => setCodes(e.target.value)} /></label>
       <div className="mt-3 grid grid-cols-2 gap-2 text-xs">

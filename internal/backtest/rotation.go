@@ -35,19 +35,21 @@ type YearlyStat struct {
 }
 
 type RotationResult struct {
-	Spec        RotationSpec         `json:"spec"`
-	Dates       []string             `json:"dates"`
-	Equity      []float64            `json:"equity"`
-	BenchEquity []float64            `json:"benchEquity"`
-	Weights     map[string][]float64 `json:"weights"`
-	Target      map[string]float64   `json:"target"`
-	TargetDate  string               `json:"targetDate"`
-	Turnover    float64              `json:"turnover"`
-	Rebalances  int                  `json:"rebalances"`
-	Summary     CustomMetrics        `json:"summary"`
-	InSample    *CustomMetrics       `json:"inSample,omitempty"`
-	OutSample   *CustomMetrics       `json:"outSample,omitempty"`
-	Yearly      []YearlyStat         `json:"yearly"`
+	Spec          RotationSpec         `json:"spec"`
+	Dates         []string             `json:"dates"`
+	Equity        []float64            `json:"equity"`
+	BenchEquity   []float64            `json:"benchEquity"`
+	Weights       map[string][]float64 `json:"weights"`
+	Target        map[string]float64   `json:"target"`
+	TargetDate    string               `json:"targetDate"`
+	TargetChanged bool                 `json:"targetChanged"`
+	TargetPrices  map[string]float64   `json:"targetPrices"`
+	Turnover      float64              `json:"turnover"`
+	Rebalances    int                  `json:"rebalances"`
+	Summary       CustomMetrics        `json:"summary"`
+	InSample      *CustomMetrics       `json:"inSample,omitempty"`
+	OutSample     *CustomMetrics       `json:"outSample,omitempty"`
+	Yearly        []YearlyStat         `json:"yearly"`
 }
 
 func validRotationCode(code string) bool {
@@ -183,7 +185,14 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 		if bucket != lastBucket {
 			lastBucket = bucket
 			pending = rotationTargets(spec, assets, date)
+			res.TargetChanged = rotationAllocationChanged(res.Target, pending)
 			res.Target, res.TargetDate = pending, date
+			res.TargetPrices = map[string]float64{}
+			for _, asset := range assets {
+				if pending[asset.code] > 0 {
+					res.TargetPrices[asset.code] = asset.last
+				}
+			}
 		}
 	}
 	n := len(res.Dates)
@@ -197,6 +206,18 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 	}
 	res.Yearly = yearlyStats(res.Dates, res.Equity, res.BenchEquity)
 	return res
+}
+
+func rotationAllocationChanged(previous, next map[string]float64) bool {
+	if len(previous) != len(next) {
+		return true
+	}
+	for code, weight := range next {
+		if math.Abs(previous[code]-weight) >= .001 {
+			return true
+		}
+	}
+	return false
 }
 
 func rotationBucket(spec RotationSpec, date string, index int) string {

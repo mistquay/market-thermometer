@@ -1,0 +1,61 @@
+package job
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"market-thermometer/internal/backtest"
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/notify"
+	"market-thermometer/internal/store"
+)
+
+func TestStrategyWatchSendsNewSignalOnce(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "watch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const today = "2026-11-30"
+	now := time.Date(2026, 11, 30, 18, 0, 0, 0, ds.Shanghai)
+	if err := st.SaveStockBars(ctx, "mock", map[string][]ds.StockBar{"600519": {
+		{Date: "2026-11-26", Close: 100, Mult: 1}, {Date: "2026-11-27", Close: 98, Mult: 1}, {Date: today, Close: 103, Mult: 1},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := st.SaveCustomStrategy(ctx, store.CustomStrategyItem{Name: "监控", Spec: backtest.CustomSpec{
+		Target: backtest.CustomTarget{Kind: "stock", Code: "600519"}, From: "2026-11-26",
+		BuyRules: []backtest.CustomRule{{Type: "roc", Op: "gt", Param1: 1, Value: 0}}, StopLossPct: 10,
+	}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := NewRunner(st, nil, market.CN, now)
+	runner.now = func() time.Time { return now }
+	w := NewStrategyWatcher(runner, nil)
+	var messages []notify.Message
+	w.send = func(_ context.Context, m notify.Message) { messages = append(messages, m) }
+	eval := func() {
+		t.Helper()
+		if err := w.Evaluate(ctx, today); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eval()
+	if len(messages) != 0 {
+		t.Fatal("disabled watch sent notification")
+	}
+	if err := st.SetCustomStrategyWatch(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	eval()
+	eval()
+	items, err := st.ListCustomStrategies(ctx)
+	if err != nil || len(items) != 1 || items[0].LastSignalDate != today || items[0].LastSignalSide != "buy" || len(messages) != 1 {
+		t.Fatalf("strategy signal and notifications: %+v, %v, %v", items, messages, err)
+	}
+}

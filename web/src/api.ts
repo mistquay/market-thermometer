@@ -399,7 +399,7 @@ export type RotationResult = {
   target: Record<string, number>; targetDate: string; turnover: number; rebalances: number
   summary: CustomMetrics; inSample?: CustomMetrics; outSample?: CustomMetrics; yearly: YearlyStat[]
 }
-export type CustomStrategyItem = { id: number; name: string; description: string; spec: CustomSpec & { rotation?: RotationSpec }; createdAt: string; updatedAt: string }
+export type CustomStrategyItem = { id: number; name: string; description: string; spec: CustomSpec & { rotation?: RotationSpec }; createdAt: string; updatedAt: string; watchEnabled: boolean; lastSignalDate?: string; lastSignalSide?: 'buy' | 'sell' | 'rebalance'; lastSignalSummary?: string }
 export type CustomStrategyTemplate = { id: string; name: string; description: string; spec: CustomSpec }
 export type CustomTrade = {
   buyDate: string; buyPrice: number; sellDate: string; sellPrice: number
@@ -685,6 +685,7 @@ export const api = {
       ? request<{ id: number }>('PUT', `/api/custom-strategies/${body.id}`, body)
       : request<{ id: number }>('POST', '/api/custom-strategies', body),
   deleteCustomStrategy: (id: number) => request<{ ok: boolean }>('DELETE', `/api/custom-strategies/${id}`),
+  setStrategyWatch: (id: number, enabled: boolean) => request<{ enabled: boolean }>('PATCH', `/api/custom-strategies/${id}/watch`, { enabled }),
   runCustomBacktest: (spec: CustomSpec) =>
     request<{ result: CustomBacktestResult; elapsedMs: number }>('POST', '/api/backtest/custom', spec),
   funds: () => request<{ watched: WatchedFund[]; infoCount: number; configured: boolean }>('GET', '/api/funds'),

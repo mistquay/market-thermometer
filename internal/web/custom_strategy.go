@@ -1,21 +1,15 @@
 package web
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"market-thermometer/internal/backtest"
-	"market-thermometer/internal/datasource"
-	"market-thermometer/internal/job"
-	"market-thermometer/internal/market"
-	"market-thermometer/internal/portfolio"
 	"market-thermometer/internal/store"
 )
 
@@ -225,6 +219,30 @@ func (s *Server) deleteCustomStrategy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+func (s *Server) setCustomStrategyWatch(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "无效的策略 ID")
+		return
+	}
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Enabled == nil {
+		writeErr(w, http.StatusBadRequest, "请指定监控状态")
+		return
+	}
+	if err := s.store.SetCustomStrategyWatch(r.Context(), id, *req.Enabled); errors.Is(err, sql.ErrNoRows) {
+		writeErr(w, http.StatusNotFound, "策略不存在")
+		return
+	} else if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.audit(r.Context(), "custom_strategy.watch", strconv.FormatInt(id, 10), map[string]any{"enabled": *req.Enabled})
+	writeJSON(w, http.StatusOK, map[string]bool{"enabled": *req.Enabled})
+}
+
 func (s *Server) runCustomBacktest(w http.ResponseWriter, r *http.Request) {
 	var spec backtest.CustomSpec
 	if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {
@@ -241,127 +259,11 @@ func (s *Server) runCustomBacktest(w http.ResponseWriter, r *http.Request) {
 	}
 	start := time.Now()
 
-	// 加载生效参数的大盘温度/估值序列（供 index 目标或个股叠加大盘择时使用）
-	thermoByDate := map[string][2]float64{}
-	p, err := s.store.ActiveParams(r.Context(), s.now())
-	if err == nil {
-		if days, derr := s.store.Scores(r.Context(), market.CN.ID, p.Version(), "", ""); derr == nil {
-			for _, d := range days {
-				thermoByDate[d.Date] = [2]float64{d.TS, d.V}
-			}
-		}
-	}
-
-	var pts []backtest.CustomSeriesPoint
-	kind := spec.Target.Kind
-	if kind == "" || kind == "index" {
-		spec.Target.Kind = "index"
-		if spec.Target.Code == "" {
-			spec.Target.Code = "000300"
-		}
-		if spec.Target.Name == "" {
-			spec.Target.Name = "沪深300"
-		}
-		days, _, err := job.LoadDays(r.Context(), s.store, s.hub, market.CN, p)
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		peMap := map[string]float64{}
-		if pes, perr := s.store.Series(r.Context(), datasource.CNHS300PE, "csindex", "", ""); perr == nil {
-			for _, pt := range pes {
-				peMap[pt.Date] = pt.Value
-			}
-		}
-		pts = make([]backtest.CustomSeriesPoint, 0, len(days))
-		for _, d := range days {
-			pe := math.NaN()
-			if v, ok := peMap[d.Date]; ok {
-				pe = v
-			}
-			pts = append(pts, backtest.CustomSeriesPoint{
-				Date:     d.Date,
-				Close:    d.Close,
-				ThermoTS: d.TS,
-				ThermoV:  d.V,
-				PE:       pe,
-				PB:       math.NaN(),
-			})
-		}
-	} else if kind == store.SecStock || kind == store.SecFund {
-		code := strings.TrimSpace(spec.Target.Code)
-		if !reFundCode.MatchString(code) {
-			writeErr(w, http.StatusBadRequest, "请输入 6 位股票或场内基金代码")
-			return
-		}
-		bars, err := s.store.StockBars(r.Context(), code, "")
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		// 若本地尚无该标的日线，按需实时拉取
-		if len(bars) == 0 && s.runner != nil && s.runner.HasStockSource() {
-			fctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
-			_, _ = s.runner.FetchStockRange(fctx, code, kind, "2010-01-01", "")
-			cancel()
-			bars, _ = s.store.StockBars(r.Context(), code, "")
-		}
-		if len(bars) == 0 {
-			writeErr(w, http.StatusBadRequest, "未找到该标的的历史日线数据")
-			return
-		}
-		if spec.Target.Name == "" {
-			if names, nerr := s.store.SecurityNames(r.Context(), []store.Security{{Kind: kind, Code: code}}); nerr == nil {
-				spec.Target.Name = names[kind+":"+code]
-			}
-		}
-		dates, closes, mults := make([]string, len(bars)), make([]float64, len(bars)), make([]float64, len(bars))
-		for i, b := range bars {
-			dates[i], closes[i], mults[i] = b.Date, b.Close, b.Mult
-		}
-		hfq := portfolio.HFQ(dates, closes, mults)
-		extMap := map[string]datasource.StockExt{}
-		if exts, eerr := s.store.StockExt(r.Context(), code); eerr == nil {
-			for _, e := range exts {
-				extMap[e.Date] = e
-			}
-		}
-		pts = make([]backtest.CustomSeriesPoint, 0, len(bars))
-		for _, b := range bars {
-			tsVal, vVal := math.NaN(), math.NaN()
-			if tv, ok := thermoByDate[b.Date]; ok {
-				tsVal, vVal = tv[0], tv[1]
-			}
-			pe, pb := math.NaN(), math.NaN()
-			hi, lo, vol := hfq[b.Date], hfq[b.Date], 0.0
-			if e, ok := extMap[b.Date]; ok {
-				if e.PETTM != nil && *e.PETTM > 0 {
-					pe = *e.PETTM
-				}
-				if e.PB != nil && *e.PB > 0 {
-					pb = *e.PB
-				}
-				hi, lo = adjustedStockRange(e, b.Close, hfq[b.Date])
-				vol = e.Volume
-			}
-			pts = append(pts, backtest.CustomSeriesPoint{
-				Date:     b.Date,
-				Close:    hfq[b.Date],
-				High:     hi,
-				Low:      lo,
-				Volume:   vol,
-				ThermoTS: tsVal,
-				ThermoV:  vVal,
-				PE:       pe,
-				PB:       pb,
-			})
-		}
-	} else {
-		writeErr(w, http.StatusBadRequest, "不支持的标的类型："+kind)
+	res, err := s.runner.RunCustomBacktest(r.Context(), spec, true)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-
-	res := backtest.RunCustom(pts, spec)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"result":    res,
 		"elapsedMs": time.Since(start).Milliseconds(),
@@ -384,23 +286,4 @@ func (s *Server) writeRotationBacktest(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
-}
-
-func adjustedStockRange(ext datasource.StockExt, close, adjustedClose float64) (float64, float64) {
-	if close <= 0 {
-		return adjustedClose, adjustedClose
-	}
-	open, low := ext.Open, ext.Low
-	if open <= 0 || math.IsNaN(open) {
-		open = close
-	}
-	if low <= 0 || math.IsNaN(low) {
-		low = min(open, close)
-	}
-	high := ext.High
-	if math.IsNaN(high) {
-		high = 0
-	}
-	scale := adjustedClose / close
-	return max(high, open, close) * scale, min(low, open, close) * scale
 }

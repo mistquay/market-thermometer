@@ -55,6 +55,13 @@ type Runner struct {
 	mu              sync.Mutex
 	cur             *Status
 	onStocksUpdated []func()
+	strategyWatcher *StrategyWatcher
+}
+
+func (r *Runner) SetStrategyWatcher(w *StrategyWatcher) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.strategyWatcher = w
 }
 
 func (r *Runner) OnStocksUpdated(fn func()) {
@@ -290,6 +297,14 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) {
 		r.settleSims(ctx) // 新数据到了：撮合模拟账户的待成交委托
 	}
 	r.finish(id, state, detail)
+	if ctx.Err() == nil && state != "failed" {
+		r.mu.Lock()
+		watcher := r.strategyWatcher
+		r.mu.Unlock()
+		if watcher != nil {
+			watcher.enqueue(r.now())
+		}
+	}
 }
 
 // score：按生效参数全量重算得分（几百毫秒，幂等）。

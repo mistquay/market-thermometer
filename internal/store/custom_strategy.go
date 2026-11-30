@@ -21,22 +21,50 @@ CREATE TABLE IF NOT EXISTS custom_strategy (
 `
 
 func (s *Store) migrateCustomStrategy() error {
-	_, err := s.db.Exec(customStrategySchema)
+	if _, err := s.db.Exec(customStrategySchema); err != nil {
+		return err
+	}
+	for _, col := range []struct{ name, ddl string }{
+		{"watch_enabled", "INTEGER NOT NULL DEFAULT 0"},
+		{"last_signal_date", "TEXT NOT NULL DEFAULT ''"},
+		{"last_signal_side", "TEXT NOT NULL DEFAULT ''"},
+		{"last_signal_summary", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		var present int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('custom_strategy') WHERE name=?`, col.name).Scan(&present); err != nil {
+			return err
+		}
+		if present == 0 {
+			if _, err := s.db.Exec(`ALTER TABLE custom_strategy ADD COLUMN ` + col.name + ` ` + col.ddl); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS custom_strategy_signal (
+		strategy_id INTEGER NOT NULL REFERENCES custom_strategy(id) ON DELETE CASCADE,
+		date TEXT NOT NULL, side TEXT NOT NULL, summary TEXT NOT NULL, created_at TEXT NOT NULL,
+		PRIMARY KEY(strategy_id, date, side)
+	)`)
 	return err
 }
 
 // CustomStrategyItem 是一条已保存的自定义可视化策略。
 type CustomStrategyItem struct {
-	ID          int64               `json:"id"`
-	Name        string              `json:"name"`
-	Description string              `json:"description"`
-	Spec        backtest.CustomSpec `json:"spec"`
-	CreatedAt   string              `json:"createdAt"`
-	UpdatedAt   string              `json:"updatedAt"`
+	ID                int64               `json:"id"`
+	Name              string              `json:"name"`
+	Description       string              `json:"description"`
+	Spec              backtest.CustomSpec `json:"spec"`
+	CreatedAt         string              `json:"createdAt"`
+	UpdatedAt         string              `json:"updatedAt"`
+	WatchEnabled      bool                `json:"watchEnabled"`
+	LastSignalDate    string              `json:"lastSignalDate,omitempty"`
+	LastSignalSide    string              `json:"lastSignalSide,omitempty"`
+	LastSignalSummary string              `json:"lastSignalSummary,omitempty"`
 }
 
 func (s *Store) ListCustomStrategies(ctx context.Context) ([]CustomStrategyItem, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, description, spec_json, created_at, updated_at FROM custom_strategy ORDER BY updated_at DESC, id DESC`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, description, spec_json, created_at, updated_at, watch_enabled,
+		last_signal_date, last_signal_side, last_signal_summary FROM custom_strategy ORDER BY updated_at DESC, id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +73,8 @@ func (s *Store) ListCustomStrategies(ctx context.Context) ([]CustomStrategyItem,
 	for rows.Next() {
 		var it CustomStrategyItem
 		var js string
-		if err := rows.Scan(&it.ID, &it.Name, &it.Description, &js, &it.CreatedAt, &it.UpdatedAt); err != nil {
+		if err := rows.Scan(&it.ID, &it.Name, &it.Description, &js, &it.CreatedAt, &it.UpdatedAt, &it.WatchEnabled,
+			&it.LastSignalDate, &it.LastSignalSide, &it.LastSignalSummary); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(js), &it.Spec); err != nil {
@@ -54,6 +83,42 @@ func (s *Store) ListCustomStrategies(ctx context.Context) ([]CustomStrategyItem,
 		out = append(out, it)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) SetCustomStrategyWatch(ctx context.Context, id int64, enabled bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE custom_strategy SET watch_enabled=? WHERE id=?`, enabled, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	return sql.ErrNoRows
+}
+
+// RecordCustomStrategySignal 原子写入当天每个方向的首个信号，并更新列表摘要。
+func (s *Store) RecordCustomStrategySignal(ctx context.Context, id int64, date, side, summary string, now time.Time) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `INSERT INTO custom_strategy_signal(strategy_id,date,side,summary,created_at)
+		SELECT id, ?, ?, ?, ? FROM custom_strategy WHERE id=? AND watch_enabled=1 ON CONFLICT DO NOTHING`, date, side, summary, ts(now), id)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return false, err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE custom_strategy SET last_signal_date=?, last_signal_side=?, last_signal_summary=? WHERE id=? AND last_signal_date<=?`, date, side, summary, id, date)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Store) SaveCustomStrategy(ctx context.Context, it CustomStrategyItem, now time.Time) (int64, error) {

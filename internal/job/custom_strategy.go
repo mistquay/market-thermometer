@@ -1,0 +1,187 @@
+package job
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"regexp"
+	"strings"
+	"time"
+
+	"market-thermometer/internal/backtest"
+	"market-thermometer/internal/datasource"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/portfolio"
+	"market-thermometer/internal/store"
+)
+
+var strategyCode = regexp.MustCompile(`^[0-9]{6}$`)
+
+func validSixDigitCode(code string) bool { return strategyCode.MatchString(code) }
+
+func (r *Runner) RunCustomBacktest(ctx context.Context, spec backtest.CustomSpec, refresh bool) (backtest.CustomResult, error) {
+	if err := backtest.ValidateCustomSpec(&spec); err != nil {
+		return backtest.CustomResult{}, err
+	}
+	// 加载生效参数的大盘温度/估值序列（供 index 目标或个股叠加大盘择时使用）
+	thermoByDate := map[string][2]float64{}
+	p, err := r.store.ActiveParams(ctx, r.now())
+	if err == nil {
+		if days, derr := r.store.Scores(ctx, market.CN.ID, p.Version(), "", ""); derr == nil {
+			for _, d := range days {
+				thermoByDate[d.Date] = [2]float64{d.TS, d.V}
+			}
+		}
+	}
+
+	var pts []backtest.CustomSeriesPoint
+	kind := spec.Target.Kind
+	if kind == "" || kind == "index" {
+		spec.Target.Kind = "index"
+		if spec.Target.Code == "" {
+			spec.Target.Code = "000300"
+		}
+		if spec.Target.Name == "" {
+			spec.Target.Name = "沪深300"
+		}
+		if spec.Target.Code != "000300" {
+			return backtest.CustomResult{}, fmt.Errorf("单标的指数策略支持沪深300")
+		}
+		days, _, err := LoadDays(ctx, r.store, r.hub, market.CN, p)
+		if err != nil {
+			return backtest.CustomResult{}, err
+		}
+		peMap := map[string]float64{}
+		if pes, perr := r.store.Series(ctx, datasource.CNHS300PE, "csindex", "", ""); perr == nil {
+			for _, pt := range pes {
+				peMap[pt.Date] = pt.Value
+			}
+		}
+		pts = make([]backtest.CustomSeriesPoint, 0, len(days))
+		for _, d := range days {
+			pe := math.NaN()
+			if v, ok := peMap[d.Date]; ok {
+				pe = v
+			}
+			pts = append(pts, backtest.CustomSeriesPoint{
+				Date:     d.Date,
+				Close:    d.Close,
+				ThermoTS: d.TS,
+				ThermoV:  d.V,
+				PE:       pe,
+				PB:       math.NaN(),
+			})
+		}
+	} else if kind == store.SecStock || kind == store.SecFund {
+		code := strings.TrimSpace(spec.Target.Code)
+		if !validSixDigitCode(code) {
+			return backtest.CustomResult{}, fmt.Errorf("请输入 6 位股票或场内基金代码")
+		}
+		bars, err := r.store.StockBars(ctx, code, "")
+		if err != nil {
+			return backtest.CustomResult{}, err
+		}
+		if refresh && r.HasStockSource() {
+			bars, err = r.refreshStrategyBars(ctx, code, kind, spec.To, bars)
+			if err != nil {
+				return backtest.CustomResult{}, err
+			}
+		}
+		if len(bars) == 0 {
+			return backtest.CustomResult{}, fmt.Errorf("未找到该标的的历史日线数据")
+		}
+		if spec.Target.Name == "" {
+			if names, nerr := r.store.SecurityNames(ctx, []store.Security{{Kind: kind, Code: code}}); nerr == nil {
+				spec.Target.Name = names[kind+":"+code]
+			}
+		}
+		dates, closes, mults := make([]string, len(bars)), make([]float64, len(bars)), make([]float64, len(bars))
+		for i, b := range bars {
+			dates[i], closes[i], mults[i] = b.Date, b.Close, b.Mult
+		}
+		hfq := portfolio.HFQ(dates, closes, mults)
+		extMap := map[string]datasource.StockExt{}
+		if exts, eerr := r.store.StockExt(ctx, code); eerr == nil {
+			for _, e := range exts {
+				extMap[e.Date] = e
+			}
+		}
+		pts = make([]backtest.CustomSeriesPoint, 0, len(bars))
+		end := datasource.LatestFinalDate(r.now())
+		for _, b := range bars {
+			if b.Date > end {
+				continue
+			}
+			tsVal, vVal := math.NaN(), math.NaN()
+			if tv, ok := thermoByDate[b.Date]; ok {
+				tsVal, vVal = tv[0], tv[1]
+			}
+			pe, pb := math.NaN(), math.NaN()
+			hi, lo, vol := hfq[b.Date], hfq[b.Date], 0.0
+			if e, ok := extMap[b.Date]; ok {
+				if e.PETTM != nil && *e.PETTM > 0 {
+					pe = *e.PETTM
+				}
+				if e.PB != nil && *e.PB > 0 {
+					pb = *e.PB
+				}
+				hi, lo = adjustedStockRange(e, b.Close, hfq[b.Date])
+				vol = e.Volume
+			}
+			pts = append(pts, backtest.CustomSeriesPoint{
+				Date:     b.Date,
+				Close:    hfq[b.Date],
+				High:     hi,
+				Low:      lo,
+				Volume:   vol,
+				ThermoTS: tsVal,
+				ThermoV:  vVal,
+				PE:       pe,
+				PB:       pb,
+			})
+		}
+	} else {
+		return backtest.CustomResult{}, fmt.Errorf("不支持的标的类型：%s", kind)
+	}
+
+	return backtest.RunCustom(pts, spec), nil
+}
+
+func (r *Runner) refreshStrategyBars(ctx context.Context, code, kind, to string, bars []datasource.StockBar) ([]datasource.StockBar, error) {
+	from, end := "2010-01-01", datasource.LatestFinalDate(r.now())
+	if to != "" {
+		end = min(end, to)
+	}
+	if len(bars) > 0 {
+		last := bars[len(bars)-1].Date
+		if last >= end {
+			return bars, nil
+		}
+		if date, err := time.Parse(time.DateOnly, last); err == nil {
+			from = date.AddDate(0, 0, -10).Format(time.DateOnly)
+		}
+	}
+	fctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	_, _ = r.FetchStockRange(fctx, code, kind, from, end)
+	cancel()
+	return r.store.StockBars(ctx, code, "")
+}
+
+func adjustedStockRange(ext datasource.StockExt, close, adjustedClose float64) (float64, float64) {
+	if close <= 0 {
+		return adjustedClose, adjustedClose
+	}
+	open, low := ext.Open, ext.Low
+	if open <= 0 || math.IsNaN(open) {
+		open = close
+	}
+	if low <= 0 || math.IsNaN(low) {
+		low = min(open, close)
+	}
+	high := ext.High
+	if math.IsNaN(high) {
+		high = 0
+	}
+	scale := adjustedClose / close
+	return max(high, open, close) * scale, min(low, open, close) * scale
+}
