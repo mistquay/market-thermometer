@@ -71,9 +71,10 @@ type Crypto struct {
 // Plugin 是一个外部进程插件：dir 下须有 plugin.json 清单，进程以 dir 为工作目录启动。
 type Plugin struct {
 	Dir      string            `yaml:"dir" json:"dir"`
-	Command  []string          `yaml:"command" json:"command"`    // 可执行文件与参数，如 [python, -I, main.py]
-	TimeoutS int               `yaml:"timeout_s" json:"timeoutS"` // 单次调用超时（秒），默认 60
-	Config   map[string]string `yaml:"config" json:"config"`      // 下发给插件的配置（Web 上修改后以数据库为准）
+	Command  []string          `yaml:"command" json:"command"`                        // 可执行文件与参数，如 [python, -I, main.py]
+	TimeoutS int               `yaml:"timeout_s" json:"timeoutS"`                     // 单次调用超时（秒），默认 60
+	PoolSize int               `yaml:"pool_size,omitempty" json:"poolSize,omitempty"` // 并发进程数，0 使用宿主默认值
+	Config   map[string]string `yaml:"config" json:"config"`                          // 下发给插件的配置（Web 上修改后以数据库为准）
 	Disabled bool              `yaml:"disabled" json:"disabled"`
 }
 

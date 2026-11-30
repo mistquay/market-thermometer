@@ -64,6 +64,8 @@
 
 ## 3. 全品类插件 RPC 方法表（Protocol v2）
 
+宿主按需启动子进程。`stock_source` 和 `crypto_source` 默认最多两个并发子进程，其余类型默认一个。每个进程仍按顺序读取请求，各自接收 `initialize`、配置和 `shutdown`。本地挂载的插件可通过 `pool_size: 1` 保持单进程运行。
+
 | 插件类型 (`kind`) | RPC 方法 | 参数 | 返回 |
 |---|---|---|---|
 | 通用生命周期 | `initialize` | `{protocol: 2, config: {...}}` | `{}` |

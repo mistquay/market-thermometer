@@ -269,7 +269,9 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 			continue
 		}
 		dir, _ := filepath.Abs(pc.Dir)
-		p, err := ext.InstallOrReplace(ext.Spec{Dir: dir, Command: pc.Command, Timeout: time.Duration(pc.TimeoutS) * time.Second})
+		p, err := ext.InstallOrReplace(ext.Spec{
+			Dir: dir, Command: pc.Command, Timeout: time.Duration(pc.TimeoutS) * time.Second, PoolSize: pc.PoolSize,
+		})
 		if err != nil {
 			log.Printf("本地插件 %s 加载失败（已跳过）：%v", pc.Dir, err)
 			continue

@@ -36,36 +36,56 @@ const (
 	defaultTimeout = 60 * time.Second
 )
 
-// Spec 是 config.yaml 中的一个外部插件。
+// Spec 是外部插件的进程配置。
 type Spec struct {
-	Dir     string        // 插件目录（含 plugin.json），也是进程的工作目录
-	Command []string      // 可执行文件与参数
-	Timeout time.Duration // 单次调用超时，0 为 60 秒
-	Env     []string      // 额外环境变量（KEY=VALUE）
+	Dir      string        // 插件目录（含 plugin.json），也是进程的工作目录
+	Command  []string      // 可执行文件与参数
+	Timeout  time.Duration // 单次调用超时，0 为 60 秒
+	Env      []string      // 额外环境变量（KEY=VALUE）
+	PoolSize int           // 最大并发进程数，0 使用宿主默认值
 }
 
-// Process 是一个外部插件进程（按需启动）。
+// Process 是一个外部插件及其按需启动的进程池。
 type Process struct {
 	spec     Spec
 	manifest plugin.Manifest
+	workers  []*processWorker
 
-	mu       sync.Mutex // 串行化调用
+	mu       sync.RWMutex // 让配置、启停和关闭在所有执行中的请求结束后统一生效
 	config   map[string]string
 	disabled bool
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
-	lines    chan []byte   // 读协程送来的 stdout 行；关闭表示进程已退出
-	done     chan struct{} // 进程被结束时关闭，让读协程退出
-	nextID   int64
-	starts   []time.Time
 
-	infoMu sync.Mutex // 保护以下状态（管理页读取，不能被长时间调用阻塞）
+	idleMu    sync.Mutex
+	idle      []*processWorker
+	available chan struct{}
+
+	infoMu sync.Mutex // 管理页查询不等待执行中的请求
 	info   Status
 	stderr []string
 }
 
+// 每个 worker 独占一套 stdio；借出时只能处理一个请求。
+type processWorker struct {
+	*Process
+	cmd         *exec.Cmd
+	stdin       io.WriteCloser
+	closeOutput func()
+	lines       chan []byte
+	done        chan struct{}
+	exited      chan struct{}
+	nextID      int64
+
+	// 由 Process.infoMu 保护，同时用于状态查询与重启熔断。
+	pid    int
+	starts []time.Time
+}
+
 // Load 读取并校验插件目录下的 plugin.json（不启动进程）。
 func Load(spec Spec) (*Process, error) {
+	return load(spec, 1)
+}
+
+func load(spec Spec, sourcePoolSize int) (*Process, error) {
 	if len(spec.Command) == 0 {
 		return nil, errors.New("插件未配置 command")
 	}
@@ -87,7 +107,18 @@ func Load(spec Spec) (*Process, error) {
 	if spec.Timeout <= 0 {
 		spec.Timeout = defaultTimeout
 	}
-	return &Process{spec: spec, manifest: m}, nil
+	if spec.PoolSize <= 0 {
+		spec.PoolSize = 1
+		if m.Kind == plugin.KindStock || m.Kind == plugin.KindCrypto {
+			spec.PoolSize = sourcePoolSize
+		}
+	}
+	p := &Process{spec: spec, manifest: m, available: make(chan struct{})}
+	for range spec.PoolSize {
+		p.workers = append(p.workers, &processWorker{Process: p})
+	}
+	p.idle = append(p.idle, p.workers...)
+	return p, nil
 }
 
 func (p *Process) Manifest() plugin.Manifest { return p.manifest }
@@ -96,9 +127,15 @@ func (p *Process) Manifest() plugin.Manifest { return p.manifest }
 func (p *Process) SetConfig(cfg map[string]string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.config = cfg
-	p.starts = nil // 主动重启不计入崩溃重启次数
-	p.stopLocked()
+	p.config = maps.Clone(cfg)
+	p.infoMu.Lock()
+	for _, worker := range p.workers {
+		worker.starts = nil // 主动重启不计入崩溃重启次数
+	}
+	p.infoMu.Unlock()
+	for _, worker := range p.workers {
+		worker.stop()
+	}
 }
 
 // rpcError 是插件返回的业务错误。
@@ -113,14 +150,53 @@ func (e *rpcError) Error() string {
 
 // Call 调用插件方法，result 为 nil 时忽略返回值。业务错误（插件返回 error）不会导致重启。
 func (p *Process) Call(ctx context.Context, method string, params, result any) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	err := p.callLocked(ctx, method, params, result)
+	worker, err := p.borrow(ctx)
+	if err != nil {
+		return err
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	defer p.release(worker)
+	err = worker.call(ctx, method, params, result)
 	var re *rpcError
 	if err != nil && !errors.As(err, &re) {
 		p.setInfo(func(s *Status) { s.LastError = err.Error() })
 	}
 	return err
+}
+
+func (p *Process) borrow(ctx context.Context) (*processWorker, error) {
+	for ctx.Err() == nil {
+		p.idleMu.Lock()
+		if n := len(p.idle); n > 0 {
+			worker := p.idle[n-1]
+			p.idle = p.idle[:n-1]
+			p.idleMu.Unlock()
+			return worker, nil
+		}
+		available := p.available
+		p.idleMu.Unlock()
+		select {
+		case <-available:
+		case <-ctx.Done():
+		}
+	}
+	return nil, ctx.Err()
+}
+
+func (p *Process) release(worker *processWorker) {
+	p.idleMu.Lock()
+	defer p.idleMu.Unlock()
+	if len(p.idle) == 0 {
+		close(p.available)
+		p.available = make(chan struct{})
+	}
+	p.idle = append(p.idle, worker)
+	if worker.cmd == nil {
+		// 已停止的 worker 放回队底，顺序请求优先复用仍可用的进程。
+		copy(p.idle[1:], p.idle[:len(p.idle)-1])
+		p.idle[0] = worker
+	}
 }
 
 // ErrDisabled 表示插件已在 Web 上停用。
@@ -132,19 +208,21 @@ func (p *Process) SetEnabled(on bool) {
 	defer p.mu.Unlock()
 	p.disabled = !on
 	if !on {
-		p.stopLocked()
+		for _, worker := range p.workers {
+			worker.stop()
+		}
 	}
 	p.setInfo(func(s *Status) { s.Disabled = !on })
 }
 
 // Config 返回当前下发给插件的配置。
 func (p *Process) Config() map[string]string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	return maps.Clone(p.config)
 }
 
-func (p *Process) callLocked(ctx context.Context, method string, params, result any) error {
+func (p *processWorker) call(ctx context.Context, method string, params, result any) error {
 	if p.disabled {
 		return ErrDisabled
 	}
@@ -152,26 +230,17 @@ func (p *Process) callLocked(ctx context.Context, method string, params, result 
 		return ctx.Err()
 	}
 	if p.cmd == nil {
-		if err := p.startLocked(ctx); err != nil {
+		if err := p.start(ctx); err != nil {
 			return err
 		}
 	}
 	return p.roundTrip(ctx, method, params, result)
 }
 
-func (p *Process) startLocked(ctx context.Context) error {
-	now := time.Now()
-	recent := p.starts[:0]
-	for _, t := range p.starts {
-		if now.Sub(t) < restartWindow {
-			recent = append(recent, t)
-		}
+func (p *processWorker) start(ctx context.Context) error {
+	if err := p.recordStart(); err != nil {
+		return err
 	}
-	p.starts = recent
-	if len(p.starts) >= restartLimit {
-		return fmt.Errorf("插件 %s 在 %v 内已启动 %d 次，暂停调用（检查插件日志）", p.manifest.Name, restartWindow, restartLimit)
-	}
-	p.starts = append(p.starts, now)
 
 	cmd := exec.Command(p.spec.Command[0], p.spec.Command[1:]...)
 	cmd.Dir = p.spec.Dir
@@ -209,7 +278,11 @@ func (p *Process) startLocked(ctx context.Context) error {
 			}
 		}
 		if err := sc.Err(); err != nil {
-			p.logStderr("[宿主] 读取插件输出失败：" + err.Error())
+			select {
+			case <-done:
+			default:
+				p.logStderr("[宿主] 读取插件输出失败：" + err.Error())
+			}
 		}
 	}()
 	go func() {
@@ -220,17 +293,50 @@ func (p *Process) startLocked(ctx context.Context) error {
 			p.logStderr(sc.Text())
 		}
 	}()
-	go func() { readers.Wait(); _ = cmd.Wait() }()
-	p.cmd, p.stdin, p.lines, p.done = cmd, stdin, lines, done
-	p.setInfo(func(s *Status) { s.Running, s.PID, s.Starts = true, cmd.Process.Pid, len(p.starts) })
+	exited := make(chan struct{})
+	p.setPID(cmd.Process.Pid)
+	go func() {
+		readers.Wait()
+		_ = cmd.Wait()
+		p.setPID(0)
+		close(exited)
+	}()
+	p.cmd, p.stdin = cmd, stdin
+	p.closeOutput = func() {
+		_ = stdout.Close()
+		_ = stderr.Close()
+	}
+	p.lines, p.done, p.exited = lines, done, exited
 	init := map[string]any{"protocol": ProtocolVersion, "config": orEmpty(p.config)}
-	initCtx, cancel := context.WithTimeout(context.Background(), p.spec.Timeout)
-	defer cancel()
-	if err := p.roundTrip(initCtx, "initialize", init, nil); err != nil {
-		p.stopLocked()
+	if err := p.roundTrip(ctx, "initialize", init, nil); err != nil {
+		p.stop()
 		return fmt.Errorf("插件 %s 初始化失败：%w", p.manifest.Name, err)
 	}
 	return nil
+}
+
+func (p *processWorker) recordStart() error {
+	p.infoMu.Lock()
+	defer p.infoMu.Unlock()
+	now := time.Now()
+	recent := p.starts[:0]
+	for _, started := range p.starts {
+		if now.Sub(started) < restartWindow {
+			recent = append(recent, started)
+		}
+	}
+	p.starts = recent
+	if len(recent) >= restartLimit {
+		return fmt.Errorf("插件 %s 在 %v 内已启动 %d 次，暂停调用（检查插件日志）", p.manifest.Name, restartWindow, restartLimit)
+	}
+	p.starts = append(recent, now)
+	return nil
+}
+
+func (p *processWorker) setPID(pid int) {
+	p.infoMu.Lock()
+	defer p.infoMu.Unlock()
+	p.pid = pid
 }
 
 func orEmpty(m map[string]string) map[string]string {
@@ -241,34 +347,47 @@ func orEmpty(m map[string]string) map[string]string {
 }
 
 // roundTrip 发送一个请求并等待对应的响应；超时、进程退出或协议错误时结束进程。
-func (p *Process) roundTrip(ctx context.Context, method string, params, result any) error {
+func (p *processWorker) roundTrip(ctx context.Context, method string, params, result any) error {
 	p.nextID++
 	id := p.nextID
 	req, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 	if err != nil {
 		return err
 	}
-	if _, err := p.stdin.Write(append(req, '\n')); err != nil {
-		p.stopLocked()
-		return fmt.Errorf("写入插件失败（进程可能已退出）：%w", err)
-	}
 	procCtx, cancel := context.WithTimeout(context.Background(), p.spec.Timeout)
 	defer cancel()
+	// 大请求也可能堵在管道写入，调用超时需要覆盖写入和读取。
+	written := make(chan error, 1)
+	stdin := p.stdin
+	go func() {
+		_, err := stdin.Write(append(req, '\n'))
+		written <- err
+	}()
 	for {
 		select {
-		case <-ctx.Done():
-			// 调用方主动取消（如浏览器切换页面）：结束当前请求但不计入插件崩溃重启熔断计数
-			if procCtx.Err() == nil && len(p.starts) > 0 {
-				p.starts = p.starts[:len(p.starts)-1]
+		case err := <-written:
+			if err != nil {
+				p.stop()
+				return fmt.Errorf("写入插件失败（进程可能已退出）：%w", err)
 			}
-			p.stopLocked()
+			written = nil
+		case <-ctx.Done():
+			// 调用方主动取消（如浏览器切换页面）不计入重启熔断。
+			if procCtx.Err() == nil {
+				p.infoMu.Lock()
+				if len(p.starts) > 0 {
+					p.starts = p.starts[:len(p.starts)-1]
+				}
+				p.infoMu.Unlock()
+			}
+			p.stop()
 			return ctx.Err()
 		case <-procCtx.Done():
-			p.stopLocked()
-			return fmt.Errorf("调用 %s 超时或取消（%v），已结束插件进程：%w", method, p.spec.Timeout, procCtx.Err())
+			p.stop()
+			return fmt.Errorf("调用 %s 超时（%v），已结束插件进程：%w", method, p.spec.Timeout, procCtx.Err())
 		case line, ok := <-p.lines:
 			if !ok {
-				p.stopLocked()
+				p.stop()
 				return fmt.Errorf("插件进程在调用 %s 时退出", method)
 			}
 			var resp struct {
@@ -281,7 +400,7 @@ func (p *Process) roundTrip(ctx context.Context, method string, params, result a
 				continue
 			}
 			if *resp.ID != id {
-				p.stopLocked()
+				p.stop()
 				return fmt.Errorf("响应 id %d 与请求 %d 不匹配，已结束插件进程", *resp.ID, id)
 			}
 			if resp.Error != nil {
@@ -297,17 +416,17 @@ func (p *Process) roundTrip(ctx context.Context, method string, params, result a
 	}
 }
 
-func (p *Process) stopLocked() {
+func (p *processWorker) stop() {
 	if p.cmd == nil {
 		return
 	}
-	_ = p.stdin.Close()
-	if p.cmd.Process != nil {
-		_ = p.cmd.Process.Kill()
-	}
 	close(p.done)
-	p.cmd, p.stdin, p.lines, p.done = nil, nil, nil, nil
-	p.setInfo(func(s *Status) { s.Running, s.PID = false, 0 })
+	_ = p.cmd.Process.Kill()
+	p.closeOutput()
+	_ = p.stdin.Close()
+	<-p.exited // 确认回收进程后才允许启动替代进程或替换可执行文件。
+	p.cmd, p.stdin, p.closeOutput = nil, nil, nil
+	p.lines, p.done, p.exited = nil, nil, nil
 }
 
 func (p *Process) setInfo(f func(*Status)) {
@@ -320,12 +439,19 @@ func (p *Process) setInfo(f func(*Status)) {
 func (p *Process) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.cmd != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		_ = p.roundTrip(ctx, "shutdown", nil, nil)
-		cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var pending sync.WaitGroup
+	for _, worker := range p.workers {
+		if worker.cmd == nil {
+			continue
+		}
+		pending.Go(func() {
+			_ = worker.roundTrip(ctx, "shutdown", nil, nil)
+			worker.stop()
+		})
 	}
-	p.stopLocked()
+	pending.Wait()
 }
 
 func (p *Process) logStderr(line string) {
@@ -340,6 +466,8 @@ func (p *Process) logStderr(line string) {
 // Status 是插件进程的运行状态。
 type Status struct {
 	Running   bool     `json:"running"`
+	Workers   int      `json:"workers"` // 当前活跃的子进程数
+	PoolSize  int      `json:"poolSize"`
 	Disabled  bool     `json:"disabled"`
 	PID       int      `json:"pid,omitempty"`
 	Starts    int      `json:"starts"` // 最近 10 分钟内的启动次数
@@ -353,7 +481,23 @@ func (p *Process) Status() Status {
 	p.infoMu.Lock()
 	defer p.infoMu.Unlock()
 	st := p.info
-	st.Command, st.Dir = p.spec.Command, p.spec.Dir
+	st.PoolSize = len(p.workers)
+	now := time.Now()
+	for _, worker := range p.workers {
+		if worker.pid != 0 {
+			st.Workers++
+			if st.PID == 0 {
+				st.PID = worker.pid
+			}
+		}
+		for _, started := range worker.starts {
+			if now.Sub(started) < restartWindow {
+				st.Starts++
+			}
+		}
+	}
+	st.Running = st.Workers > 0
+	st.Command, st.Dir = append([]string(nil), p.spec.Command...), p.spec.Dir
 	st.Stderr = append([]string{}, p.stderr...)
 	return st
 }

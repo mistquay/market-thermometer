@@ -65,6 +65,12 @@ func TestHelperProcess(t *testing.T) {
 			reply(map[string]any{"points": []map[string]any{
 				{"date": "2026-01-05", "value": 2}, {"date": "2026-01-02", "value": 1}, {"date": "2025-12-01", "value": 9},
 			}}, "")
+		case "probe":
+			var delay time.Duration
+			_ = json.Unmarshal(req.Params, &delay)
+			fmt.Fprintln(os.Stderr, "probe started", delay)
+			time.Sleep(delay)
+			reply(map[string]any{"pid": os.Getpid(), "mode": cfg["mode"]}, "")
 		case "notify.send":
 			var p struct {
 				Config map[string]string `json:"config"`

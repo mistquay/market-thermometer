@@ -36,7 +36,7 @@ func InstallOrReplace(spec Spec) (*Process, error) {
 }
 
 func install(spec Spec, replace bool) (*Process, error) {
-	p, err := Load(spec)
+	p, err := load(spec, 2)
 	if err != nil {
 		return nil, err
 	}
