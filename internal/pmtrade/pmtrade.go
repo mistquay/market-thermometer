@@ -98,6 +98,18 @@ func (s *Sim) market(ctx context.Context, slug, cond string) (ds.PMEvent, ds.PMM
 }
 
 func (s *Sim) Place(ctx context.Context, req OrderReq) (pmsim.Order, error) {
+	return s.place(ctx, req, 0)
+}
+
+// PlaceProposal 经模拟盘风控与撮合后，将委托和人工审批结果同时保存。
+func (s *Sim) PlaceProposal(ctx context.Context, proposalID int64, req OrderReq) (pmsim.Order, error) {
+	if proposalID <= 0 || req.DryRun {
+		return pmsim.Order{}, invalid("提案审批须指定提案并提交委托")
+	}
+	return s.place(ctx, req, proposalID)
+}
+
+func (s *Sim) place(ctx context.Context, req OrderReq, proposalID int64) (pmsim.Order, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	acct, err := s.store.PMSimAccountByID(ctx, req.Account)
@@ -137,7 +149,7 @@ func (s *Sim) Place(ctx context.Context, req OrderReq) (pmsim.Order, error) {
 	}
 	reject := func(reason string) (pmsim.Order, error) {
 		o.Status, o.Reason = pmsim.StatusRejected, reason
-		return s.save(ctx, o, req.DryRun)
+		return s.save(ctx, o, req.DryRun, proposalID)
 	}
 
 	// 账户状态：回放委托 + 结算
@@ -221,12 +233,17 @@ func (s *Sim) Place(ctx context.Context, req OrderReq) (pmsim.Order, error) {
 	if (o.ReqAmount > 0 && o.Fill.Gross < o.ReqAmount-0.01) || (o.ReqAmount == 0 && o.Fill.Shares < req.Shares-0.005) {
 		o.Status = pmsim.StatusPartial
 	}
-	return s.save(ctx, o, req.DryRun)
+	return s.save(ctx, o, req.DryRun, proposalID)
 }
 
-func (s *Sim) save(ctx context.Context, o pmsim.Order, dry bool) (pmsim.Order, error) {
+func (s *Sim) save(ctx context.Context, o pmsim.Order, dry bool, proposalID int64) (pmsim.Order, error) {
 	if dry {
 		return o, nil
+	}
+	if proposalID > 0 {
+		id, err := s.store.SaveApprovedPMOrder(context.WithoutCancel(ctx), proposalID, o, s.now())
+		o.ID = id
+		return o, err
 	}
 	id, err := s.store.AddPMSimOrder(context.WithoutCancel(ctx), o)
 	o.ID = id

@@ -247,7 +247,11 @@ func (s *Server) pmProposals(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pmProposalApprove(w http.ResponseWriter, r *http.Request) {
-	if !s.pmSimReady(w) {
+	s.mu.RLock()
+	sim := s.pmSim
+	s.mu.RUnlock()
+	if sim == nil {
+		writeErr(w, http.StatusBadRequest, "未配置预测市场数据源")
 		return
 	}
 	id, ok := pathID(r, "id")
@@ -273,7 +277,7 @@ func (s *Server) pmProposalApprove(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "提案已处理："+prop.Status)
 		return
 	}
-	if s.now().UnixMilli() > prop.ExpiresAt {
+	if s.now().UnixMilli() >= prop.ExpiresAt {
 		_ = s.store.ResolvePMProposal(ctx, id, "expired", 0, "已过确认时限")
 		writeErr(w, http.StatusConflict, "提案已过期，请勿追单")
 		return
@@ -290,15 +294,18 @@ func (s *Server) pmProposalApprove(w http.ResponseWriter, r *http.Request) {
 	if amt <= 0 {
 		amt = prop.SuggestedUSD
 	}
-	o, err := s.pmSim.Place(ctx, pmtrade.OrderReq{
+	o, err := sim.PlaceProposal(ctx, id, pmtrade.OrderReq{
 		Account: acctID, Slug: prop.Slug, Cond: prop.Cond, Outcome: prop.Outcome,
 		Side: pmsim.Buy, Amount: amt, Limit: prop.P, Source: "hitl:" + prop.Strategy,
 	})
+	if errors.Is(err, sql.ErrNoRows) {
+		writeErr(w, http.StatusConflict, "提案已处理或过期")
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	_ = s.store.ResolvePMProposal(ctx, id, "approved", o.ID, o.Reason)
 	s.audit(ctx, "pm.proposal.approve", strconv.FormatInt(id, 10), map[string]any{
 		"slug": prop.Slug, "account": acctID, "orderId": o.ID, "status": o.Status, "gross": o.Fill.Gross, "reason": o.Reason,
 	})

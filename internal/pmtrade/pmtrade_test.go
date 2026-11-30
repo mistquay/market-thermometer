@@ -2,6 +2,7 @@ package pmtrade
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"math"
 	"path/filepath"
@@ -151,5 +152,121 @@ func TestSimBroker(t *testing.T) {
 	// 已结束的市场不能再下单
 	if o, _ := b.Place(ctx, OrderReq{Account: id, Slug: ev.Slug, Outcome: 0, Side: pmsim.Buy, Shares: 5}); o.Status != pmsim.StatusRejected {
 		t.Fatalf("closed market %+v", o)
+	}
+}
+
+func TestSimProposalApprovalKeepsOrderAndDecisionTogether(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "proposal.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 11, 30, 15, 45, 0, 0, time.UTC)
+	event := ds.PMEvent{ID: "e1", Slug: "btc-updown-15m-1", End: now.Add(time.Minute),
+		Markets: []ds.PMMarket{{ConditionID: "c1", Outcomes: []string{"Up", "Down"}, Tokens: []string{"up", "down"}, End: now.Add(time.Minute), Winner: -1}}}
+	if err := st.SavePMEvents(ctx, []ds.PMEvent{event}, now); err != nil {
+		t.Fatal(err)
+	}
+	account, err := st.CreatePMSimAccount(ctx, store.PMSimAccount{Name: "sim", Cash: 100, Params: pmsim.DefaultParams()}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expires := now.Add(30 * time.Second)
+	newProposal := func(outcome int) int64 {
+		t.Helper()
+		id, err := st.AddPMProposal(ctx, store.PMProposal{Slug: event.Slug, Cond: "c1", Outcome: outcome,
+			CreatedAt: now.UnixMilli(), ExpiresAt: expires.UnixMilli(), AccountID: account}, now)
+		if err != nil || id == 0 {
+			t.Fatalf("proposal %d: %v", id, err)
+		}
+		return id
+	}
+	proposalID := newProposal(0)
+	book := ds.Book{Bids: []ds.BookLevel{{Price: .49, Size: 40}}, Asks: []ds.BookLevel{{Price: .5, Size: 40}}}
+	req := OrderReq{Account: account, Slug: event.Slug, Cond: "c1", Side: pmsim.Buy, Amount: 5}
+	entered, proceed := make(chan struct{}, 2), make(chan struct{})
+	type result struct {
+		order pmsim.Order
+		err   error
+	}
+	results := make(chan result, 2)
+	for range 2 {
+		sim := NewSim(st, nil)
+		sim.now = func() time.Time { return now }
+		sim.BookOf = func(ctx context.Context, _ string) (ds.Book, error) {
+			entered <- struct{}{}
+			select {
+			case <-proceed:
+				return book, nil
+			case <-ctx.Done():
+				return ds.Book{}, ctx.Err()
+			}
+		}
+		go func() {
+			order, err := sim.PlaceProposal(ctx, proposalID, req)
+			results <- result{order, err}
+		}()
+	}
+	for range 2 {
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal("approvals did not reach matching")
+		}
+	}
+	close(proceed)
+	var orderID int64
+	var conflicts int
+	for range 2 {
+		r := <-results
+		switch {
+		case r.err == nil && r.order.Status == pmsim.StatusFilled && r.order.ID > 0:
+			orderID = r.order.ID
+		case errors.Is(r.err, sql.ErrNoRows):
+			conflicts++
+		default:
+			t.Fatalf("approval: %+v, %v", r.order, r.err)
+		}
+	}
+	p, err := st.PMProposalByID(ctx, proposalID)
+	if err != nil || conflicts != 1 || orderID == 0 || p.Status != "approved" || p.OrderID != orderID {
+		t.Fatalf("approved proposal: %+v, %v, conflicts=%d, order=%d", p, err, conflicts, orderID)
+	}
+	orders, err := st.PMSimOrders(ctx, account)
+	if err != nil || len(orders) != 1 || orders[0].ID != orderID {
+		t.Fatalf("concurrent orders=%+v, error=%v", orders, err)
+	}
+
+	expiredID := newProposal(1)
+	req.Outcome = 1
+	sim := NewSim(st, nil)
+	clock := now
+	sim.now = func() time.Time { return clock }
+	sim.BookOf = func(context.Context, string) (ds.Book, error) {
+		clock = expires
+		return book, nil
+	}
+	if _, err := sim.PlaceProposal(ctx, expiredID, req); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("approval expired during matching: %v", err)
+	}
+	orders, err = st.PMSimOrders(ctx, account)
+	if err != nil || len(orders) != 1 {
+		t.Fatalf("expired approval orders=%+v, error=%v", orders, err)
+	}
+	clock = now
+	haltID := newProposal(0)
+	req.Outcome = 0
+	if err := SetGlobalHalt(ctx, st, true); err != nil {
+		t.Fatal(err)
+	}
+	o, err := sim.PlaceProposal(ctx, haltID, req)
+	if err != nil || o.ID == 0 || o.Status != pmsim.StatusRejected || o.Fill.Shares != 0 {
+		t.Fatalf("circuit-breaker approval: %+v, %v", o, err)
+	}
+	p, err = st.PMProposalByID(ctx, haltID)
+	if err != nil || p.Status != "approved" || p.OrderID != o.ID || p.Reason != o.Reason {
+		t.Fatalf("rejected order decision: %+v, %v", p, err)
 	}
 }

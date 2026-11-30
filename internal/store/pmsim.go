@@ -115,12 +115,18 @@ func (s *Store) DeletePMSimAccount(ctx context.Context, id int64) error {
 
 // AddPMSimOrder 写入一笔委托（含撮合结果），返回 ID。
 func (s *Store) AddPMSimOrder(ctx context.Context, o pmsim.Order) (int64, error) {
+	return insertPMSimOrder(ctx, s.db, o)
+}
+
+func insertPMSimOrder(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, o pmsim.Order) (int64, error) {
 	lv, _ := json.Marshal(o.Fill.Levels)
 	var bookT int64
 	if !o.BookTime.IsZero() {
 		bookT = o.BookTime.UnixMilli()
 	}
-	r, err := s.db.ExecContext(ctx, `INSERT INTO pm_sim_order(account_id,t,slug,cond,token,outcome,outcome_name,question,side,req_shares,req_amount,limit_p,
+	r, err := db.ExecContext(ctx, `INSERT INTO pm_sim_order(account_id,t,slug,cond,token,outcome,outcome_name,question,side,req_shares,req_amount,limit_p,
 		source,status,reason,shares,gross,fee,levels,book_t) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		o.Account, o.Time.UnixMilli(), o.Slug, o.Cond, o.Token, o.Outcome, o.OutcomeName, o.Question, string(o.Side), o.ReqShares, o.ReqAmount, o.Limit,
 		o.Source, o.Status, o.Reason, o.Fill.Shares, o.Fill.Gross, o.Fill.Fee, string(lv), bookT)

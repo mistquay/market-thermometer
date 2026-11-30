@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"time"
+
+	"market-thermometer/internal/pmsim"
 )
 
 // Polymarket 策略执行提案队列（用于人工逐笔确认 HITL）：
@@ -122,4 +124,33 @@ func (s *Store) ResolvePMProposal(ctx context.Context, id int64, status string, 
 		return sql.ErrNoRows
 	}
 	return nil
+}
+
+// SaveApprovedPMOrder 同时提交模拟委托和对应提案的批准状态。
+func (s *Store) SaveApprovedPMOrder(ctx context.Context, proposalID int64, o pmsim.Order, now time.Time) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	orderID, err := insertPMSimOrder(ctx, tx, o)
+	if err != nil {
+		return 0, err
+	}
+	r, err := tx.ExecContext(ctx, `UPDATE pm_proposal SET status='approved', order_id=?, reason=?
+		WHERE id=? AND status='pending' AND expires_at>? AND cond=? AND outcome=?`, orderID, o.Reason, proposalID, now.UnixMilli(), o.Cond, o.Outcome)
+	if err != nil {
+		return 0, err
+	}
+	n, err := r.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if n != 1 {
+		return 0, sql.ErrNoRows
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return orderID, nil
 }
