@@ -279,6 +279,23 @@ func (s *Server) runRotationBacktest(w http.ResponseWriter, r *http.Request) {
 	s.writeRotationBacktest(w, r, spec)
 }
 
+func (s *Server) scanCustomBacktest(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Spec backtest.CustomSpec `json:"spec"`
+		Axes []backtest.ScanAxis `json:"axes"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "参数扫描请求无效")
+		return
+	}
+	res, err := s.runner.ScanCustomBacktest(r.Context(), req.Spec, req.Axes)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (s *Server) writeRotationBacktest(w http.ResponseWriter, r *http.Request, spec backtest.RotationSpec) {
 	res, err := s.runner.RunRotationBacktest(r.Context(), spec, true)
 	if err != nil {

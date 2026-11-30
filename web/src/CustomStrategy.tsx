@@ -18,6 +18,7 @@ import { useTheme } from './theme'
 import { useConfirm, useToast } from './ui/Feedback'
 import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
 import StrategyRebalance from './StrategyRebalance'
+import StrategyDiagnostics, { StrategyYearly } from './StrategyDiagnostics'
 
 type RuleDef = {
   label: string
@@ -1043,10 +1044,13 @@ export default function CustomStrategy() {
         </div>
       )}
 
+      <StrategyDiagnostics spec={spec} saved={saved} />
+
       {/* 第 3 层：全宽回测报告 */}
       {result && (
         <div className="space-y-4">
           <StrategyRebalance key={JSON.stringify(result.spec)} input={{ spec: result.spec }} />
+          <StrategyYearly years={result.yearly ?? []} />
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {[
               { label: '累计收益', val: pct(result.summary.totalRet, 1), sub: `基准 ${pct(result.summary.benchRet, 1)}`, cls: result.summary.totalRet >= 0 ? 'up' : 'down' },

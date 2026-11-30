@@ -23,6 +23,28 @@ func (r *Runner) RunCustomBacktest(ctx context.Context, spec backtest.CustomSpec
 	if err := backtest.ValidateCustomSpec(&spec); err != nil {
 		return backtest.CustomResult{}, err
 	}
+	pts, spec, err := r.customBacktestPoints(ctx, spec, refresh)
+	if err != nil {
+		return backtest.CustomResult{}, err
+	}
+	return backtest.RunCustom(pts, spec), nil
+}
+
+func (r *Runner) ScanCustomBacktest(ctx context.Context, spec backtest.CustomSpec, axes []backtest.ScanAxis) (backtest.ScanResult, error) {
+	if spec.Rotation != nil {
+		return backtest.ScanResult{}, fmt.Errorf("参数扫描适用于单标的策略")
+	}
+	if err := backtest.ValidateCustomSpec(&spec); err != nil {
+		return backtest.ScanResult{}, err
+	}
+	pts, spec, err := r.customBacktestPoints(ctx, spec, true)
+	if err != nil {
+		return backtest.ScanResult{}, err
+	}
+	return backtest.ScanCustom(ctx, pts, spec, axes)
+}
+
+func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomSpec, refresh bool) ([]backtest.CustomSeriesPoint, backtest.CustomSpec, error) {
 	// 加载生效参数的大盘温度/估值序列（供 index 目标或个股叠加大盘择时使用）
 	thermoByDate := map[string][2]float64{}
 	p, err := r.store.ActiveParams(ctx, r.now())
@@ -45,11 +67,11 @@ func (r *Runner) RunCustomBacktest(ctx context.Context, spec backtest.CustomSpec
 			spec.Target.Name = "沪深300"
 		}
 		if spec.Target.Code != "000300" {
-			return backtest.CustomResult{}, fmt.Errorf("单标的指数策略支持沪深300")
+			return nil, spec, fmt.Errorf("单标的指数策略支持沪深300")
 		}
 		days, _, err := LoadDays(ctx, r.store, r.hub, market.CN, p)
 		if err != nil {
-			return backtest.CustomResult{}, err
+			return nil, spec, err
 		}
 		peMap := map[string]float64{}
 		if pes, perr := r.store.Series(ctx, datasource.CNHS300PE, "csindex", "", ""); perr == nil {
@@ -75,20 +97,20 @@ func (r *Runner) RunCustomBacktest(ctx context.Context, spec backtest.CustomSpec
 	} else if kind == store.SecStock || kind == store.SecFund {
 		code := strings.TrimSpace(spec.Target.Code)
 		if !validSixDigitCode(code) {
-			return backtest.CustomResult{}, fmt.Errorf("请输入 6 位股票或场内基金代码")
+			return nil, spec, fmt.Errorf("请输入 6 位股票或场内基金代码")
 		}
 		bars, err := r.store.StockBars(ctx, code, "")
 		if err != nil {
-			return backtest.CustomResult{}, err
+			return nil, spec, err
 		}
 		if refresh && r.HasStockSource() {
 			bars, err = r.refreshStrategyBars(ctx, code, kind, spec.To, bars)
 			if err != nil {
-				return backtest.CustomResult{}, err
+				return nil, spec, err
 			}
 		}
 		if len(bars) == 0 {
-			return backtest.CustomResult{}, fmt.Errorf("未找到该标的的历史日线数据")
+			return nil, spec, fmt.Errorf("未找到该标的的历史日线数据")
 		}
 		if spec.Target.Name == "" {
 			if names, nerr := r.store.SecurityNames(ctx, []store.Security{{Kind: kind, Code: code}}); nerr == nil {
@@ -141,10 +163,10 @@ func (r *Runner) RunCustomBacktest(ctx context.Context, spec backtest.CustomSpec
 			})
 		}
 	} else {
-		return backtest.CustomResult{}, fmt.Errorf("不支持的标的类型：%s", kind)
+		return nil, spec, fmt.Errorf("不支持的标的类型：%s", kind)
 	}
 
-	return backtest.RunCustom(pts, spec), nil
+	return pts, spec, nil
 }
 
 func (r *Runner) refreshStrategyBars(ctx context.Context, code, kind, to string, bars []datasource.StockBar) ([]datasource.StockBar, error) {

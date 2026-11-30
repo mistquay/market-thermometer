@@ -417,7 +417,10 @@ export type CustomBacktestResult = {
   dates: string[]; close: number[]; equity: number[]; benchEquity: number[]; position: number[]
   marks: CustomSignalMark[] | null; trades: CustomTrade[] | null
   summary: CustomMetrics; inSample?: CustomMetrics; outSample?: CustomMetrics
+  yearly: YearlyStat[]
 }
+export type ScanAxis = { field: string; side?: 'buy' | 'sell'; rule?: number; values: number[] }
+export type ScanResult = { axes: ScanAxis[]; cells: { return: number; sharpe: number; maxDD: number }[][] }
 
 export type SecuritySeries = {
   kind: string; code: string; name: string; dates: string[]; close: number[]; adjusted: number[]
@@ -690,6 +693,7 @@ export const api = {
   setStrategyWatch: (id: number, enabled: boolean) => request<{ enabled: boolean }>('PATCH', `/api/custom-strategies/${id}/watch`, { enabled }),
   runCustomBacktest: (spec: CustomSpec) =>
     request<{ result: CustomBacktestResult; elapsedMs: number }>('POST', '/api/backtest/custom', spec),
+  scanCustomBacktest: (spec: CustomSpec, axes: ScanAxis[]) => request<ScanResult>('POST', '/api/backtest/custom/scan', { spec, axes }),
   funds: () => request<{ watched: WatchedFund[]; infoCount: number; configured: boolean }>('GET', '/api/funds'),
   searchFunds: (q: string) => request<FundInfo[]>('GET', `/api/funds/search?q=${encodeURIComponent(q)}`),
   watchFund: (code: string) => request<{ ok: boolean }>('POST', '/api/funds/watch', { code }),

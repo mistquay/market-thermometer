@@ -80,8 +80,14 @@ func TestCustomBacktestAndParameterDeleteRoutes(t *testing.T) {
 		t.Fatalf("backtest: %d %s (%v)", w.Code, w.Body, err)
 	}
 	result := response.Result
-	if result.InSample == nil || result.OutSample == nil || result.InSample.Days+result.OutSample.Days != result.Days || len(result.Marks) < 3 {
+	if result.InSample == nil || result.OutSample == nil || result.InSample.Days+result.OutSample.Days != result.Days || len(result.Marks) < 3 || len(result.Yearly) != 1 {
 		t.Fatalf("backtest lacks sample split or phased entries: %+v", result)
+	}
+	scanReq := `{"spec":` + testStrategySpec + `,"axes":[{"field":"param1","side":"buy","rule":0,"values":[1,5]},{"field":"stopLossPct","values":[5,10,20]}]}`
+	w = do(h, "POST", "/api/backtest/custom/scan", scanReq, cookies, "http://mt.local")
+	var scan backtest.ScanResult
+	if err := json.Unmarshal(w.Body.Bytes(), &scan); err != nil || w.Code != 200 || len(scan.Cells) != 3 || len(scan.Cells[0]) != 2 {
+		t.Fatalf("parameter scan: %d %s (%v)", w.Code, w.Body, err)
 	}
 	now := time.Now()
 	active, err := st.ActiveParams(t.Context(), now)

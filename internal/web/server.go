@@ -144,6 +144,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/backtest/robust", s.auth(s.runRobust))
 	api.HandleFunc("POST /api/backtest/ablation", s.auth(s.runAblation))
 	api.HandleFunc("POST /api/backtest/custom", s.auth(s.runCustomBacktest))
+	api.HandleFunc("POST /api/backtest/custom/scan", s.auth(s.scanCustomBacktest))
 	api.HandleFunc("POST /api/backtest/rotation", s.auth(s.runRotationBacktest))
 	api.HandleFunc("GET /api/custom-strategies", s.auth(s.listCustomStrategies))
 	api.HandleFunc("POST /api/custom-strategies", s.auth(s.saveCustomStrategy))

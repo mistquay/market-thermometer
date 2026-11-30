@@ -117,6 +117,7 @@ type CustomResult struct {
 	Summary     CustomMetrics      `json:"summary"`
 	InSample    *CustomMetrics     `json:"inSample,omitempty"`
 	OutSample   *CustomMetrics     `json:"outSample,omitempty"`
+	Yearly      []YearlyStat       `json:"yearly"`
 }
 
 // ValidateCustomSpec 校验并补齐自定义策略默认值。
@@ -887,6 +888,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 	}
 
 	res.Summary = calcCustomMetrics("all", res.Dates, res.Equity, res.BenchEquity, res.Position, res.Trades, 0, n)
+	res.Yearly = yearlyStats(res.Dates, res.Equity, res.BenchEquity)
 	if spec.Split != "" {
 		sp := sort.Search(n, func(k int) bool { return res.Dates[k] >= spec.Split })
 		if sp > 1 && sp < n-1 {
