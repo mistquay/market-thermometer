@@ -200,6 +200,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/storage/compact", s.auth(s.storageCompact))
 	api.HandleFunc("POST /api/storage/prune-tick", s.auth(s.storagePruneTick))
 	api.HandleFunc("GET /api/storage/backup-meta", s.auth(s.storageBackupMeta))
+	api.HandleFunc("POST /api/storage/cleanup-backups", s.auth(s.storageCleanupBackups))
 	api.HandleFunc("POST /api/storage/snapshots/export", s.auth(s.storageExportParquet))
 	api.HandleFunc("POST /api/storage/snapshots/import", s.auth(s.storageImportParquet))
 	api.HandleFunc("DELETE /api/storage/snapshots/{name}", s.auth(s.storageDeleteSnapshot))

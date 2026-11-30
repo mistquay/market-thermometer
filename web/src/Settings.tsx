@@ -29,6 +29,7 @@ const ACTION_LABEL: Record<string, string> = {
   'storage.compact': '三库空间瘦身整理',
   'storage.prune_tick': '清理高频盘口历史',
   'storage.backup_meta': '导出个人配置库备份',
+  'storage.cleanup_backups': '清理旧迁移备份',
   'storage.export_parquet': '导出 Parquet 投研快照',
   'storage.import_parquet': '导入 Parquet 投研快照',
   'storage.delete_snapshot': '删除本地快照包',

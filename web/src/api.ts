@@ -763,7 +763,9 @@ export const api = {
   sendDailyTest: () =>
     request<{ results: { id: number; name: string; kind: string; error?: string }[] }>('POST', '/api/notify/daily-test'),
   storageState: () =>
-    request<{ engineStats: EngineStats; tickStats: { books: number; tokens: number; spots: number; first: number; last: number } }>('GET', '/api/storage'),
+    request<{ engineStats: EngineStats; tickStats: { books: number; tokens: number; spots: number; first: number; last: number }; migrationBackups: { name: string; bytes: number }[] }>('GET', '/api/storage'),
+  cleanupMigrationBackups: (names: string[]) =>
+    request<{ deleted: string[]; failed: string[]; bytes: number }>('POST', '/api/storage/cleanup-backups', { names }),
   compactStorage: () =>
     request<{ report: { beforeBytes: number; afterBytes: number; savedBytes: number; elapsedMs: number }; engineStats: EngineStats }>('POST', '/api/storage/compact'),
   pruneTickHistory: (keepDays: number) =>

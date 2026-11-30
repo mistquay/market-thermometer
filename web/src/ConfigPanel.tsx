@@ -18,6 +18,7 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
   const [cfg, setCfg] = useState<AppConfig | null>(null)
   const [eng, setEng] = useState<EngineStats | null>(null)
   const [tickBooks, setTickBooks] = useState(0)
+  const [migrationBackups, setMigrationBackups] = useState<{ name: string; bytes: number }[]>([])
   const [busy, setBusy] = useState(false)
   const [govBusy, setGovBusy] = useState('')
   const [snapLabel, setSnapLabel] = useState('')
@@ -46,6 +47,7 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
       (st) => {
         setEng(st.engineStats)
         setTickBooks(st.tickStats?.books ?? 0)
+        setMigrationBackups(st.migrationBackups ?? [])
       },
       () => {},
     )
@@ -120,6 +122,29 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
       onSaved?.()
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setGovBusy('')
+    }
+  }
+
+  const cleanupBackups = async () => {
+    const names = migrationBackups.map(({ name }) => name)
+    const ok = await confirm({
+      title: '清理旧迁移备份',
+      message: `删除以下 ${names.length} 个文件？${names.join('、')}`,
+      confirmText: '删除备份',
+      danger: true,
+    })
+    if (!ok) return
+    setGovBusy('backups')
+    setError('')
+    try {
+      const res = await api.cleanupMigrationBackups(names)
+      if (res.deleted.length) toast.success(`已清理 ${res.deleted.length} 个备份，释放 ${formatBytes(res.bytes)}`)
+      if (res.failed.length) setError(`无法删除 ${res.failed.join('、')}`)
+      load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setGovBusy('')
     }
@@ -329,6 +354,19 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
             </button>
           </div>
         </div>
+
+        {migrationBackups.length > 0 && (
+          <div className="flex flex-wrap items-center gap-3 border-b border-[var(--line)] px-5 py-3 text-xs">
+            <div className="min-w-0 flex-1">
+              <strong>旧迁移备份 · {formatBytes(migrationBackups.reduce((sum, item) => sum + item.bytes, 0))}</strong>
+              <div className="mt-1 break-all text-[var(--ink-2)]">{migrationBackups.map(({ name }) => name).join('、')}</div>
+            </div>
+            <button type="button" className="btn h-8 px-2.5 text-xs" disabled={!!govBusy} onClick={cleanupBackups}>
+              <Trash2 className="h-3.5 w-3.5" />
+              {govBusy === 'backups' ? '清理中…' : '清理旧迁移备份'}
+            </button>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-4 p-5 lg:grid-cols-3">
           <div className="flex flex-col justify-between rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] p-4">

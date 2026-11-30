@@ -16,10 +16,33 @@ func (s *Server) storageState(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	stats := s.store.EngineStats()
 	tickStats, _ := s.store.PMBookStatsAll(ctx)
+	backups, err := s.store.MigrationBackups()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "无法读取迁移备份列表")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"engineStats": stats,
-		"tickStats":   tickStats,
+		"engineStats":      stats,
+		"tickStats":        tickStats,
+		"migrationBackups": backups,
 	})
+}
+
+func (s *Server) storageCleanupBackups(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Names []string `json:"names"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请选择要清理的迁移备份")
+		return
+	}
+	report, err := s.store.CleanupMigrationBackups(req.Names)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.audit(r.Context(), "storage.cleanup_backups", "migration", map[string]any{"deleted": report.Deleted, "bytes": report.Bytes, "failed": report.Failed})
+	writeJSON(w, http.StatusOK, report)
 }
 
 // storageCompact 执行三库空间整理（SQLite VACUUM + DuckDB CHECKPOINT）。

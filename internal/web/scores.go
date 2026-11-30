@@ -157,9 +157,12 @@ func (s *Server) indicesHistory(w http.ResponseWriter, r *http.Request) {
 	fromStr := strings.TrimSpace(r.URL.Query().Get("from"))
 	fromTime := time.Date(2010, 1, 1, 0, 0, 0, 0, datasource.Shanghai)
 	if fromStr != "" {
-		if t, err := time.Parse("2006-01-02", fromStr); err == nil {
-			fromTime = t
+		t, err := time.Parse(time.DateOnly, fromStr)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "指数起始日期格式应为 YYYY-MM-DD")
+			return
 		}
+		fromTime = t
 	}
 	allowed := map[string]datasource.MajorIndexDef{}
 	for _, m := range datasource.MajorIndices {
@@ -169,9 +172,11 @@ func (s *Server) indicesHistory(w http.ResponseWriter, r *http.Request) {
 	if rawCodes != "" {
 		for part := range strings.SplitSeq(rawCodes, ",") {
 			c := strings.TrimSpace(part)
-			if _, ok := allowed[c]; ok {
-				codes = append(codes, c)
+			if _, ok := allowed[c]; !ok {
+				writeErr(w, http.StatusBadRequest, "未知宽基指数代码")
+				return
 			}
+			codes = append(codes, c)
 		}
 	}
 	now := s.now()
