@@ -19,6 +19,7 @@ import {
   Wallet,
 } from 'lucide-react'
 import { api, type DayScore, type Num, type Overview as OverviewData, type RadarResp, type SectorETFRow } from './api'
+import ResearchBrief from './ResearchBrief'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_COLOR, TIER_SHORT, TIER_TEXT, zoneOf } from './temperature'
 import { useTheme } from './theme'
@@ -867,6 +868,7 @@ export default function Overview() {
       )}
 
       {/* 多宽基估值雷达 */}
+      <ResearchBrief />
       <section className="panel overflow-hidden">
         <div className="panel-head border-b border-[var(--line)]">
           <Compass className="h-4 w-4 shrink-0 text-[var(--accent)]" />

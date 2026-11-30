@@ -19,6 +19,7 @@ import { useConfirm, useToast } from './ui/Feedback'
 import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
 import StrategyRebalance from './StrategyRebalance'
 import StrategyDiagnostics, { StrategyYearly } from './StrategyDiagnostics'
+import StrategyDraft from './StrategyDraft'
 
 type RuleDef = {
   label: string
@@ -1068,6 +1069,11 @@ export default function CustomStrategy() {
         </div>
       )}
 
+      <StrategyDraft onApply={(draft) => {
+        setSpec((current) => ({ ...current, ...draft, plugin: undefined, pluginSettings: undefined }))
+        setResult(null)
+        setEditingId(undefined)
+      }} />
       {!spec.plugin && <StrategyDiagnostics spec={spec} saved={saved} />}
 
       {/* 第 3 层：全宽回测报告 */}
