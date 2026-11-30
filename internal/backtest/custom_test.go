@@ -1,0 +1,147 @@
+package backtest
+
+import (
+	"math"
+	"testing"
+	"time"
+)
+
+func makeSyntheticSeries(n int) []CustomSeriesPoint {
+	pts := make([]CustomSeriesPoint, n)
+	start := time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC)
+	d := start
+	for i := 0; i < n; i++ {
+		for d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+			d = d.AddDate(0, 0, 1)
+		}
+		// 周期波浪走势 + 温和上升趋势，保证均线/RSI/温度计都能稳定触发买卖
+		wave := math.Sin(float64(i)/18.0)*20 + float64(i)*0.12
+		closeVal := 100 + wave
+		tsVal := 50 + 35*math.Sin(float64(i)/18.0)
+		pts[i] = CustomSeriesPoint{
+			Date:     d.Format("2006-01-02"),
+			Close:    closeVal,
+			ThermoTS: tsVal,
+			ThermoV:  tsVal,
+			PE:       15 + 5*math.Sin(float64(i)/25.0),
+			PB:       1.8,
+		}
+		d = d.AddDate(0, 0, 1)
+	}
+	return pts
+}
+
+func TestRunCustomDualMAAndSplit(t *testing.T) {
+	pts := makeSyntheticSeries(500)
+	spec := CustomSpec{
+		Target:      CustomTarget{Kind: "index", Code: "000300", Name: "沪深300"},
+		BuyLogic:    "and",
+		BuyRules:    []CustomRule{{Type: "ma_cross", Op: "cross_up", Param1: 5, Param2: 20}},
+		SellLogic:   "or",
+		SellRules:   []CustomRule{{Type: "ma_cross", Op: "cross_down", Param1: 5, Param2: 20}},
+		PositionPct: 1.0,
+		TrailingPct: 8,
+		From:        pts[40].Date,
+		Split:       pts[280].Date,
+		CostBps:     5,
+	}
+	if err := ValidateCustomSpec(&spec); err != nil {
+		t.Fatal(err)
+	}
+	res := RunCustom(pts, spec)
+	if res.Days != 460 || len(res.Equity) != 460 || len(res.BenchEquity) != 460 {
+		t.Fatalf("unexpected days/equity len: %d %d", res.Days, len(res.Equity))
+	}
+	if len(res.Trades) == 0 || len(res.Marks) == 0 {
+		t.Fatalf("expected trades & marks, got %d / %d", len(res.Trades), len(res.Marks))
+	}
+	if res.InSample == nil || res.OutSample == nil {
+		t.Fatalf("expected in/out sample metrics")
+	}
+	if res.InSample.Days+res.OutSample.Days != res.Days {
+		t.Fatalf("split days mismatch: %d + %d != %d", res.InSample.Days, res.OutSample.Days, res.Days)
+	}
+}
+
+func TestRunCustomThermoAndStopLoss(t *testing.T) {
+	pts := makeSyntheticSeries(300)
+	spec := CustomSpec{
+		Target:      CustomTarget{Kind: "fund", Code: "513180", Name: "恒生科技ETF"},
+		BuyLogic:    "and",
+		BuyRules:    []CustomRule{{Type: "thermo", Op: "lte", Value: 25}},
+		SellLogic:   "or",
+		SellRules:   []CustomRule{{Type: "thermo", Op: "gte", Value: 75}},
+		PositionPct: 0.8,
+		StopLossPct: 5,
+		From:        pts[10].Date,
+	}
+	if err := ValidateCustomSpec(&spec); err != nil {
+		t.Fatal(err)
+	}
+	res := RunCustom(pts, spec)
+	if len(res.Trades) == 0 {
+		t.Fatalf("expected thermo trades")
+	}
+	for _, p := range res.Position {
+		if p > 0.8001 {
+			t.Fatalf("position exceeded target 0.8: %v", p)
+		}
+	}
+}
+
+func TestValidateCustomSpecErrors(t *testing.T) {
+	var empty CustomSpec
+	if err := ValidateCustomSpec(&empty); err == nil {
+		t.Fatal("expected error for empty buy rules")
+	}
+	noExit := CustomSpec{BuyRules: []CustomRule{{Type: "macd", Op: "cross_up"}}}
+	if err := ValidateCustomSpec(&noExit); err == nil {
+		t.Fatal("expected error when neither sell rules nor stop/take profit configured")
+	}
+}
+
+func TestRunCustomPhasedScalingAndNewFactors(t *testing.T) {
+	pts := makeSyntheticSeries(360)
+	for i := range pts {
+		pts[i].High = pts[i].Close * 1.02
+		pts[i].Low = pts[i].Close * 0.98
+		pts[i].Volume = 10000 + float64(i%7)*3000
+	}
+	spec := CustomSpec{
+		Target:   CustomTarget{Kind: "stock", Code: "600519", Name: "示例"},
+		BuyLogic: "or",
+		BuyRules: []CustomRule{
+			{Type: "bias", Op: "lte", Param1: 20, Value: -5},
+			{Type: "drawdown", Op: "lte", Param1: 40, Value: 10},
+			{Type: "kdj", Op: "cross_up", Param1: 9},
+		},
+		SellLogic: "or",
+		SellRules: []CustomRule{
+			{Type: "bias", Op: "gte", Param1: 20, Value: 8},
+			{Type: "breakout", Op: "lt", Param1: 10},
+		},
+		PositionPct:  0.9,
+		BuyStepPct:   0.3,
+		SellStepPct:  0.5,
+		CooldownDays: 4,
+		AddDropPct:   3,
+		From:         pts[45].Date,
+	}
+	if err := ValidateCustomSpec(&spec); err != nil {
+		t.Fatal(err)
+	}
+	res := RunCustom(pts, spec)
+	if len(res.Trades) == 0 {
+		t.Fatalf("expected phased trades")
+	}
+	hasPartialPos := false
+	for _, p := range res.Position {
+		if p > 0.05 && p < 0.85 {
+			hasPartialPos = true
+			break
+		}
+	}
+	if !hasPartialPos {
+		t.Fatalf("expected phased partial positions between 0 and 0.9")
+	}
+}

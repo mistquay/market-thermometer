@@ -206,6 +206,23 @@ func (s *Store) ListParams(ctx context.Context) ([]ParamSet, error) {
 	return out, rows.Err()
 }
 
+// DeleteParams 删除指定的非生效参数方案（不允许删除当前生效方案）。
+func (s *Store) DeleteParams(ctx context.Context, version string) error {
+	var active bool
+	err := s.db.QueryRowContext(ctx, `SELECT is_active FROM param_set WHERE version=?`, version).Scan(&active)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sql.ErrNoRows
+	}
+	if err != nil {
+		return err
+	}
+	if active {
+		return errors.New("当前生效方案不可删除，请先切换其他方案为生效")
+	}
+	_, err = s.db.ExecContext(ctx, `DELETE FROM param_set WHERE version=? AND is_active=0`, version)
+	return err
+}
+
 // ReplaceEvents 用新结果整体替换某市场某参数版本的事件。
 func (s *Store) ReplaceEvents(ctx context.Context, mkt, version string, evs []engine.Event) error {
 	tx, err := s.db.BeginTx(ctx, nil)
