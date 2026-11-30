@@ -996,6 +996,16 @@ func cmdPMEval(args []string) error {
 		r.Executed, r.Wins, r.Losses, r.WinRate*100, r.SkippedStale, r.SkippedNoBook, r.SkippedRisk, r.SkippedNoFill)
 	fmt.Printf("  净盈亏 %+.2f（期末权益 $%.2f），成交额 $%.2f，手续费 $%.2f，ROI %+.2f%%，最大回撤 %.2f%%，均滑点 %+.2f¢，聚类夏普 %.2f\n",
 		r.NetPnL, r.FinalEquity, r.TotalGross, r.TotalFees, r.ROIOnVolume*100, r.MaxDD*100, r.AvgSlippage*100, r.ClusterSharpe)
+	fmt.Printf("  成交时间聚类 %d 个，正收益聚类 %.1f%%\n", r.Clusters, r.ClusterWinRate*100)
+	for _, section := range []struct {
+		title   string
+		buckets []pmeval.ReplayBucket
+	}{{"Edge", r.ByEdge}, {"信号卖一", r.ByAsk}} {
+		fmt.Printf("--- 回放净盈亏按%s分组 ---\n", section.title)
+		for _, b := range section.buckets {
+			fmt.Printf("  %-8s 成交 %d 笔，净盈亏 %+.2f\n", b.Key, b.Executed, b.NetPnL)
+		}
+	}
 	return nil
 }
 

@@ -162,29 +162,37 @@ type ReplayTrade struct {
 	BookSource string  `json:"bookSource"` // next | carried
 }
 
+type ReplayBucket struct {
+	Key      string  `json:"key"`
+	Executed int     `json:"executed"`
+	NetPnL   float64 `json:"netPnl"`
+}
+
 // ReplaySummary 是历史盘口回放汇总。
 type ReplaySummary struct {
-	Executed       int           `json:"executed"`
-	Wins           int           `json:"wins"`
-	Losses         int           `json:"losses"`
-	WinRate        float64       `json:"winRate"`
-	SkippedStale   int           `json:"skippedStale"`
-	SkippedNoBook  int           `json:"skippedNoBook"`
-	SkippedRisk    int           `json:"skippedRisk"`
-	SkippedNoFill  int           `json:"skippedNoFill"`
-	InitialCash    float64       `json:"initialCash"`
-	FinalEquity    float64       `json:"finalEquity"`
-	NetPnL         float64       `json:"netPnl"`
-	TotalGross     float64       `json:"totalGross"`
-	TotalFees      float64       `json:"totalFees"`
-	ROIOnVolume    float64       `json:"roiOnVolume"`
-	MaxDD          float64       `json:"maxDD"` // 相对权益峰值的最大回撤（小数，≤0）
-	AvgSlippage    float64       `json:"avgSlippage"`
-	Clusters       int           `json:"clusters"`
-	ClusterWinRate float64       `json:"clusterWinRate"` // 按时间聚类汇总后正收益聚类占比
-	ClusterSharpe  float64       `json:"clusterSharpe"`  // 聚类收益均值 / 标准差（衡量扣除相关性后的显著性）
-	Curve          []EquityPoint `json:"curve"`
-	Trades         []ReplayTrade `json:"trades"` // 最近 200 笔
+	Executed       int            `json:"executed"`
+	Wins           int            `json:"wins"`
+	Losses         int            `json:"losses"`
+	WinRate        float64        `json:"winRate"`
+	SkippedStale   int            `json:"skippedStale"`
+	SkippedNoBook  int            `json:"skippedNoBook"`
+	SkippedRisk    int            `json:"skippedRisk"`
+	SkippedNoFill  int            `json:"skippedNoFill"`
+	InitialCash    float64        `json:"initialCash"`
+	FinalEquity    float64        `json:"finalEquity"`
+	NetPnL         float64        `json:"netPnl"`
+	TotalGross     float64        `json:"totalGross"`
+	TotalFees      float64        `json:"totalFees"`
+	ROIOnVolume    float64        `json:"roiOnVolume"`
+	MaxDD          float64        `json:"maxDD"` // 相对权益峰值的最大回撤（小数，≤0）
+	AvgSlippage    float64        `json:"avgSlippage"`
+	Clusters       int            `json:"clusters"`
+	ClusterWinRate float64        `json:"clusterWinRate"` // 按时间聚类汇总后正收益聚类占比
+	ClusterSharpe  float64        `json:"clusterSharpe"`  // 聚类收益均值 / 标准差（衡量扣除相关性后的显著性）
+	ByEdge         []ReplayBucket `json:"byEdge"`         // 按信号 Edge 分组的回放净盈亏
+	ByAsk          []ReplayBucket `json:"byAsk"`          // 按信号时刻卖一分组的回放净盈亏
+	Curve          []EquityPoint  `json:"curve"`
+	Trades         []ReplayTrade  `json:"trades"` // 最近 200 笔
 }
 
 // Report 是完整的评估与回放报告。
@@ -238,12 +246,14 @@ func tauBucket(tau int64) string {
 
 var (
 	tauOrder  = map[string]int{"<60s": 0, "60-180s": 1, "180-300s": 2, "300-900s": 3, ">900s": 4}
-	edgeOrder = map[string]int{"3-5¢": 0, "5-8¢": 1, "8-15¢": 2, "≥15¢": 3}
+	edgeOrder = map[string]int{"<3¢": 0, "3-5¢": 1, "5-8¢": 2, "8-15¢": 3, "≥15¢": 4}
 	askOrder  = map[string]int{"0-20¢": 0, "20-40¢": 1, "40-60¢": 2, "60-80¢": 3, "80-100¢": 4}
 )
 
 func edgeBucket(edge float64) string {
 	switch {
+	case edge < 0.03-1e-12:
+		return "<3¢"
 	case edge < 0.05:
 		return "3-5¢"
 	case edge < 0.08:
@@ -453,6 +463,7 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 	var allTrades []ReplayTrade
 	clusterSpan := int64(cfg.ClusterMin) * 60 * 1000
 	clusterPnL := map[int64]float64{}
+	edgePnL, askPnL := make(map[string]ReplayBucket), make(map[string]ReplayBucket)
 	var slipSum float64
 
 	settleUntil := func(nowMs int64) {
@@ -656,6 +667,8 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 		slip := avg - s.Ask
 		slipSum += slip
 		clusterPnL[s.T/clusterSpan] += pnl
+		addReplayPnL(edgePnL, edgeBucket(s.Edge), pnl)
+		addReplayPnL(askPnL, askBucket(s.Ask), pnl)
 		open = append(open, openPos{asset: asset, cost: cost, endMs: endMs, pnl: pnl, won: won, t: s.T})
 		tr.Status = "filled"
 		tr.FillAvg = round4(avg)
@@ -681,6 +694,8 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 	if res.TotalGross > 0 {
 		res.ROIOnVolume = round4(res.NetPnL / res.TotalGross)
 	}
+	res.ByEdge = orderedReplayBuckets(edgePnL, edgeOrder)
+	res.ByAsk = orderedReplayBuckets(askPnL, askOrder)
 	if len(clusterPnL) > 0 {
 		res.Clusters = len(clusterPnL)
 		var xs []float64
@@ -718,6 +733,24 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 	}
 	res.Trades = allTrades
 	return res
+}
+
+func addReplayPnL(buckets map[string]ReplayBucket, key string, pnl float64) {
+	b := buckets[key]
+	b.Key = key
+	b.Executed++
+	b.NetPnL += pnl
+	buckets[key] = b
+}
+
+func orderedReplayBuckets(buckets map[string]ReplayBucket, order map[string]int) []ReplayBucket {
+	out := make([]ReplayBucket, 0, len(buckets))
+	for _, bucket := range buckets {
+		bucket.NetPnL = round2(bucket.NetPnL)
+		out = append(out, bucket)
+	}
+	sort.Slice(out, func(i, j int) bool { return order[out[i].Key] < order[out[j].Key] })
+	return out
 }
 
 func round2(x float64) float64 { return math.Round(x*100) / 100 }

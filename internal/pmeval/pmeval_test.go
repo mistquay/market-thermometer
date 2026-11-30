@@ -136,6 +136,11 @@ func TestEvaluateAndReplay(t *testing.T) {
 	if len(rep.ByEdge) == 0 || len(rep.ByAsk) == 0 {
 		t.Fatalf("expected ByEdge/ByAsk breakdown")
 	}
+	for _, split := range [][]ReplayBucket{rep.Replay.ByEdge, rep.Replay.ByAsk} {
+		if len(split) != 1 || split[0].Executed != rep.Replay.Executed || split[0].NetPnL != rep.Replay.NetPnL {
+			t.Fatalf("replay attribution %+v, expected %d fills and net %f", split, rep.Replay.Executed, rep.Replay.NetPnL)
+		}
+	}
 
 	// Maker 模式测试（0 手续费，需后续快照卖一穿越我方买一）
 	feed.BooksInRange = func(tok string, fromMs, toMs int64) ([]ds.Book, error) {
@@ -156,5 +161,8 @@ func TestEvaluateAndReplay(t *testing.T) {
 	mrep := Evaluate(sigs[:1], mcfg, feed)
 	if mrep.Replay.Executed != 1 || mrep.Replay.TotalFees != 0 || mrep.Replay.Wins != 1 {
 		t.Fatalf("maker replay %+v", mrep.Replay)
+	}
+	if len(mrep.Replay.ByEdge) != 1 || mrep.Replay.ByEdge[0].NetPnL != mrep.Replay.NetPnL {
+		t.Fatalf("maker attribution %+v", mrep.Replay.ByEdge)
 	}
 }
