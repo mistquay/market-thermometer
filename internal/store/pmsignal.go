@@ -101,13 +101,13 @@ type PMSignalEvalRow struct {
 	MinSize float64
 }
 
-// PMSignalsForEval 按时间升序读取 [from, to]（Unix 毫秒，0 不限）内的信号及对应市场元数据（最多 limit 条）。
+// PMSignalsForEval 按时间升序读取 [from, to]（Unix 毫秒，0 不限）内的信号及对应市场元数据。limit 为 0 时读取完整区间。
 func (s *Store) PMSignalsForEval(ctx context.Context, from, to int64, limit int) ([]PMSignalEvalRow, error) {
 	if to == 0 {
 		to = 1 << 62
 	}
-	if limit <= 0 || limit > 50_000 {
-		limit = 20_000
+	if limit == 0 {
+		limit = -1 // SQLite 的负 LIMIT 表示不截断结果。
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT g.id,g.t,g.strategy,g.slug,g.cond,g.outcome,g.p,g.ask,g.ask_size,g.fee_rate,g.edge,g.k,g.k_src,g.sd_bp,g.tau,g.spot,g.basis,
 		COALESCE(m.winner,-1), COALESCE(e.series,''), COALESCE(m.end_t,0), COALESCE(m.data,'')

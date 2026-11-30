@@ -10,7 +10,11 @@ import (
 
 // EvaluatePMSignals 读取本地影子信号与历史盘口/现货快照，执行分层统计评估与盘口回放。
 func EvaluatePMSignals(ctx context.Context, st *store.Store, fromMs, toMs int64, cfg pmeval.Config) (pmeval.Report, error) {
-	rows, err := st.PMSignalsForEval(ctx, fromMs, toMs, 50_000)
+	limit := 50_000
+	if fromMs > 0 && toMs > 0 {
+		limit = 0
+	}
+	rows, err := st.PMSignalsForEval(ctx, fromMs, toMs, limit)
 	if err != nil {
 		return pmeval.Report{}, err
 	}
