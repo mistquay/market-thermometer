@@ -93,10 +93,19 @@ func (p *PMSyncer) Reconfigure(src ds.PredictionSource, series []string, history
 }
 
 func (p *PMSyncer) Run(ctx context.Context) {
+	p.run(ctx, p.maxHistory)
+}
+
+// RunMetadata 定期更新系列市场与结算结果，供长期盘口采集使用。
+func (p *PMSyncer) RunMetadata(ctx context.Context) {
+	p.run(ctx, 0)
+}
+
+func (p *PMSyncer) run(ctx context.Context, historyBudget int) {
 	t := time.NewTicker(p.every)
 	defer t.Stop()
 	for {
-		if err := p.SyncOnce(ctx); err != nil && !errors.Is(err, errBusySync) {
+		if err := p.syncOnce(ctx, historyBudget); err != nil && !errors.Is(err, errBusySync) {
 			p.logf("Polymarket 同步：%v", err)
 		}
 		select {
@@ -108,6 +117,10 @@ func (p *PMSyncer) Run(ctx context.Context) {
 }
 
 func (p *PMSyncer) SyncOnce(ctx context.Context) error {
+	return p.syncOnce(ctx, p.maxHistory)
+}
+
+func (p *PMSyncer) syncOnce(ctx context.Context, historyBudget int) error {
 	p.mu.Lock()
 	if p.running {
 		p.mu.Unlock()
@@ -123,7 +136,7 @@ func (p *PMSyncer) SyncOnce(ctx context.Context) error {
 		p.running, p.lastRun, p.lastLog, p.lastErrs = false, p.now(), lines, errs
 		p.mu.Unlock()
 	}()
-	budget := p.maxHistory
+	budget := historyBudget
 	for i, s := range p.series {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -137,6 +150,12 @@ func (p *PMSyncer) SyncOnce(ctx context.Context) error {
 			continue
 		}
 		logf("✓ %s：事件 %d 个，价格历史 %d 个市场", s, n, h)
+	}
+	if historyBudget == 0 {
+		if errs > 0 {
+			return fmt.Errorf("%d 项失败", errs)
+		}
+		return nil
 	}
 	watched, err := p.store.PMWatched(ctx)
 	if err != nil {
@@ -233,6 +252,9 @@ func (p *PMSyncer) syncSeries(ctx context.Context, series string, budget int) (e
 		return events, hist, err
 	}
 	events += len(evs)
+	if budget == 0 {
+		return events, 0, nil
+	}
 
 	// 已结算市场的价格历史（1 分钟），覆盖开盘前同样长的一段：短期盘通常在计价区间开始前就可交易
 	done, err := p.store.PMEvents(ctx, store.PMEventQuery{Series: series, Closed: &closed, From: horizon, Limit: 100_000})

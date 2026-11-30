@@ -168,6 +168,38 @@ func TestPMSyncLateClose(t *testing.T) {
 	}
 }
 
+func TestPMSyncMetadataForCapture(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 11, 26, 6, 20, 0, 0, time.UTC)
+	src := &fakePM{now: now, late: map[int]bool{1: true}}
+	syncer := NewPMSyncer(st, src, []string{"s"}, 1, time.Minute)
+	syncer.now = func() time.Time { return src.now }
+	if err := syncer.syncOnce(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	open, err := st.PMEventBySlug(ctx, "btc-updown-15m--1")
+	if err != nil || open.Closed {
+		t.Fatalf("current market: %+v, %v", open, err)
+	}
+	src.late = nil
+	src.now = now.Add(time.Minute)
+	if err := syncer.syncOnce(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	settled, err := st.PMEventBySlug(ctx, "btc-updown-15m-1")
+	if err != nil || !settled.Closed || len(settled.Markets) == 0 || settled.Markets[0].Winner != 1 {
+		t.Fatalf("settlement: %+v, %v", settled, err)
+	}
+	if calls := src.history.Load(); calls != 0 {
+		t.Fatalf("capture sync fetched %d price histories", calls)
+	}
+}
+
 // 中途失败不能留下空洞：第一轮只存下最新一页就失败，第二轮要补齐到回溯起点。
 func TestPMSyncResumeAfterFailure(t *testing.T) {
 	ctx := context.Background()

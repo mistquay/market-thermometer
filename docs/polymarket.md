@@ -23,7 +23,7 @@
 | 同步 | `job/polymarket.go` | 7×24 每 10 分钟同步一次，详见 §3 |
 | 盘口采集 | `job/pmbook.go` | 每 2.5 秒一次，详见 §3.1 |
 | Web | 加密页、预测页 | 接口 `/api/crypto*`、`/api/pm*` |
-| CLI | `mt crypto`、`mt polymarket`、`mt pmbook -d 60s` | 前两个各手动同步一轮，`pmbook` 前台采集指定时长；用于调试和运维 |
+| CLI | `mt crypto`、`mt polymarket`、`mt pmbook -d 60s` | 前两个各手动同步一轮，`pmbook` 前台采集指定时长，`-sync` 同时刷新市场与结算结果 |
 
 ## 2. 接口实测要点
 
@@ -86,6 +86,8 @@
 
 - 价格历史是**成交 / 中间价的 1 分钟采样**：5m 盘每个市场只有约 10 个点，没有盘口和深度。用它回测短期盘和套利会**明显偏乐观**。
 - **历史盘口无法回填**，只能从 2026-11-26 开始采集（§3.1）。2.5 秒的快照看不到两次快照之间的盘口变化；需要更细时改用 CLOB WebSocket。
+
+用独立配置中的 `db_path` 和 `tick_db_path` 保存样本时，可运行 `mt pmbook -sync -d 338h -c <采集配置路径>`。采集间隔由 `polymarket.book.every_ms` 决定，市场与结算结果刷新间隔由 `polymarket.every_min` 决定。启用 `polymarket.strategy.shadow` 可随盘口记录信号。`-sync` 每分钟输出盘口、现货和市场同步的计数。跨 14 天采集时可将 `polymarket.book.keep_days` 设为 21 天，以便结束后保留完整区间供回放。
 - 近 14 天本地统计的 Up 胜率：btc 15m 46.1%，btc hourly 42.9%，5m 约 48%，同期 BTC 整体下跌。这只是样本描述，不是策略依据。
 
 ## 5. 下单与地区限制

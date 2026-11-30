@@ -869,6 +869,7 @@ func cmdPM(args []string) error {
 func cmdPMBook(args []string) error {
 	fs := flag.NewFlagSet("pmbook", flag.ExitOnError)
 	d := fs.Duration("d", time.Minute, "运行时长")
+	syncMarkets := fs.Bool("sync", false, "采集期间同步市场与结算结果，每分钟报告采集计数")
 	a, err := setup(fs, args)
 	if err != nil {
 		return err
@@ -882,6 +883,15 @@ func cmdPMBook(args []string) error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, *d)
 	defer cancel()
+	if *syncMarkets {
+		var workers sync.WaitGroup
+		workers.Go(func() { a.pm.RunMetadata(ctx) })
+		workers.Go(func() { logPMBookProgress(ctx, a.pmBook, a.pm) })
+		defer func() {
+			cancel()
+			workers.Wait()
+		}()
+	}
 	a.pmBook.Run(ctx)
 	s := a.pmBook.Status()
 	for _, t := range s.Targets {
@@ -893,6 +903,22 @@ func cmdPMBook(args []string) error {
 	}
 	fmt.Println()
 	return nil
+}
+
+func logPMBookProgress(ctx context.Context, collector *job.PMBookCollector, markets *job.PMSyncer) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s := collector.Status()
+			m := markets.Status()
+			log.Printf("盘口采集进度：目标 %d，成功 %d 轮，盘口 %d 条，现货 %d 条，连续采集错误 %d，最近市场同步错误 %d",
+				len(s.Targets), s.Ticks, s.Books, s.Spots, s.Errors, m.Errors)
+		}
+	}
 }
 
 func cmdPMEval(args []string) error {
