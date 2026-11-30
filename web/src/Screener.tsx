@@ -7,6 +7,11 @@ type FilterState = {
   kind: 'stock' | 'fund' | 'all'
   q: string
   asOf: string
+  roeMin: string
+  divYieldMin: string
+  profitYoYMin: string
+  debtRatioMax: string
+  vol20Max: string
   peMin: string
   peMax: string
   pbMin: string
@@ -29,6 +34,7 @@ const INIT: FilterState = {
   kind: 'stock',
   q: '',
   asOf: '',
+  roeMin: '', divYieldMin: '', profitYoYMin: '', debtRatioMax: '', vol20Max: '',
   peMin: '',
   peMax: '',
   pbMin: '',
@@ -48,6 +54,8 @@ const INIT: FilterState = {
 }
 
 const PRESETS: { id: string; label: string; patch: Partial<FilterState> }[] = [
+  { id: 'dividend-low-vol', label: '高股息红利低波', patch: { divYieldMin: '3', vol20Max: '25', sort: 'divYieldTtm', desc: '1' } },
+  { id: 'garp', label: 'GARP 成长价值', patch: { roeMin: '10', profitYoYMin: '10', peMin: '0', peMax: '25', debtRatioMax: '65', sort: 'profitYoY', desc: '1' } },
   { id: 'big-value', label: '大盘低估值 (市值≥200亿 · PE≤15)', patch: { kind: 'stock', mvMin: '200', peMin: '0', peMax: '15', pePctMax: '', pbMax: '', aboveMa200: '', sort: 'pe', desc: '0' } },
   { id: 'low-pct', label: '历史低位估值 (5Y PE分位≤20%)', patch: { kind: 'stock', mvMin: '100', peMin: '0', peMax: '', pePctMax: '20', pbMax: '', aboveMa200: '', sort: 'pePct', desc: '0' } },
   { id: 'ma200-up', label: '站上 MA200 强势 (市值≥100亿)', patch: { kind: 'stock', mvMin: '100', peMin: '', peMax: '', pePctMax: '', pbMax: '', aboveMa200: '1', sort: 'ret20', desc: '1' } },
@@ -91,6 +99,8 @@ export default function Screener() {
   const [presetName, setPresetName] = useState('')
   const [data, setData] = useState<ScreenerResp | null>(null)
   const [busy, setBusy] = useState(false)
+  const [fundamentalBusy, setFundamentalBusy] = useState(false)
+  const [fundamentalFrom, setFundamentalFrom] = useState('')
   const [error, setError] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
@@ -111,6 +121,9 @@ export default function Screener() {
     const params: Record<string, string> = { kind: st.kind, sort: st.sort, desc: st.desc, limit: String(st.limit) }
     if (st.q.trim()) params.q = st.q.trim()
     if (st.asOf) params.asOf = st.asOf
+    for (const key of ['roeMin', 'divYieldMin', 'profitYoYMin', 'debtRatioMax', 'vol20Max'] as const) {
+      if (st[key]) params[key] = st[key]
+    }
     if (st.peMin) params.peMin = st.peMin
     if (st.peMax) params.peMax = st.peMax
     if (st.pbMin) params.pbMin = st.pbMin
@@ -146,6 +159,14 @@ export default function Screener() {
     const t = window.setTimeout(() => run(f), 320)
     return () => window.clearTimeout(t)
   }, [f, run])
+
+  const syncFundamentals = async () => {
+    setFundamentalBusy(true)
+    setError('')
+    try { await api.syncFundamentals(fundamentalFrom); toast.success('财报同步已启动，可在数据同步页查看进度') }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    finally { setFundamentalBusy(false) }
+  }
 
   const patchFilter = (patch: Partial<FilterState>, clearPreset = true) => {
     if (clearPreset) setActivePreset('')
@@ -531,6 +552,21 @@ export default function Screener() {
       )}
 
       {/* 结果表（吸顶表头 + 分页 + 快捷下单/K线） */}
+      {!isFundOnly && <section className="panel p-4" aria-label="基本面与红利">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="m-0 text-sm font-semibold">基本面与红利</h2>
+          <div className="flex flex-wrap items-end gap-2 text-xs">
+            <label className="grid gap-1">起始报告期<input type="date" value={fundamentalFrom} onChange={(e) => setFundamentalFrom(e.target.value)} /></label>
+            <button type="button" className="btn" disabled={fundamentalBusy} onClick={syncFundamentals}>同步财报与分红</button>
+          </div>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+          {([['roeMin', 'ROE ≥ (%)'], ['divYieldMin', '股息率 ≥ (%)'], ['profitYoYMin', '净利润同比 ≥ (%)'], ['debtRatioMax', '负债率 ≤ (%)'], ['vol20Max', '20日年化波动 ≤ (%)']] as const).map(([field, label]) => (
+            <label key={field} className="grid gap-1 text-xs">{label}<input className={inputCls} inputMode="decimal" value={f[field]} onChange={(e) => patchFilter({ [field]: e.target.value })} /></label>
+          ))}
+        </div>
+      </section>}
+
       {isFundOnly && (
         <div className="notice text-xs" role="status">
           提示：场内 ETF 是一篮子指数/行业基金，本身没有单一上市公司的总市值、PE(TTM) 或 5 年 PE/PB 分位数据，已自动隐藏个股估值列并聚焦价格、区间动量与均线趋势。
@@ -564,6 +600,9 @@ export default function Screener() {
                     <th className="num nowrap cursor-pointer" onClick={() => toggleSort('pbPct')}>
                       5年PB分位{sortMark('pbPct')}
                     </th>
+                    {([['roe', 'ROE'], ['divYieldTtm', '股息率'], ['profitYoY', '净利润同比'], ['debtRatio', '负债率']] as const).map(([field, label]) => (
+                      <th key={field} className="num nowrap"><button className="btn btn-ghost" onClick={() => toggleSort(field)}>{label}{sortMark(field)}</button></th>
+                    ))}
                   </>
                 )}
                 <th className="num nowrap cursor-pointer" onClick={() => toggleSort('ret20')}>
@@ -625,6 +664,7 @@ export default function Screener() {
                       <td className="num nowrap">
                         <ValPctCell value={r.pbPct5Y} />
                       </td>
+                      {(['roe', 'divYieldTtm', 'profitYoY', 'debtRatio'] as const).map((field) => <td key={field} className="num mono nowrap">{r[field] == null ? '—' : `${r[field].toFixed(1)}%`}</td>)}
                     </>
                   )}
                   <td className="num mono nowrap">{fmtPct(r.ret20)}</td>
@@ -674,7 +714,7 @@ export default function Screener() {
               ))}
               {data && data.items.length === 0 && (
                 <tr>
-                  <td colSpan={13} className="empty">
+                  <td colSpan={isFundOnly ? 8 : 17} className="empty">
                     没有符合条件的证券，可尝试放宽市值或估值分位限制。
                   </td>
                 </tr>

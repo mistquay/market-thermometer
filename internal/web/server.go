@@ -247,6 +247,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/jobs", s.auth(s.recentJobs))
 	api.HandleFunc("GET /api/audit", s.auth(s.audits))
 	api.HandleFunc("GET /api/screener", s.auth(s.screener))
+	api.HandleFunc("POST /api/screener/sync-fundamentals", s.auth(s.syncFundamentals))
 	api.HandleFunc("GET /api/screener/presets", s.auth(s.screenerPresetsList))
 	api.HandleFunc("POST /api/screener/presets", s.auth(s.screenerPresetSave))
 	api.HandleFunc("DELETE /api/screener/presets/{id}", s.auth(s.screenerPresetDelete))

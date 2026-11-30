@@ -28,6 +28,22 @@ func (s *Server) invalidateScreenerCache() {
 	s.screenerCache.builtAt = time.Time{}
 }
 
+func (s *Server) syncFundamentals(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		From string `json:"from"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "财报同步参数无效")
+		return
+	}
+	status, err := s.runner.StartFundamentalSync(strings.TrimSpace(req.From))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, status)
+}
+
 // screener 基于本地 stock_bar + stock_daily_ext 进行全市场筛选、排序与可选的历史截面后验回测。
 func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -80,10 +96,33 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	amtMin, hasAmtMin := parseOptFloat(q.Get("amtMin"))
 	ret20Min, hasRet20Min := parseOptFloat(q.Get("ret20Min"))
 	ret20Max, hasRet20Max := parseOptFloat(q.Get("ret20Max"))
+	type factorFilter struct {
+		value float64
+		upper bool
+		field func(store.ScreenerRow) *float64
+	}
+	var fundamentals []factorFilter
+	for _, filter := range []struct {
+		key   string
+		upper bool
+		field func(store.ScreenerRow) *float64
+	}{
+		{"roeMin", false, func(r store.ScreenerRow) *float64 { return r.ROE }},
+		{"divYieldMin", false, func(r store.ScreenerRow) *float64 { return r.DivYieldTTM }},
+		{"profitYoYMin", false, func(r store.ScreenerRow) *float64 { return r.ProfitYoY }},
+		{"debtRatioMax", true, func(r store.ScreenerRow) *float64 { return r.DebtRatio }},
+		{"vol20Max", true, func(r store.ScreenerRow) *float64 { return r.Vol20 }},
+	} {
+		value, enabled := parseOptFloat(q.Get(filter.key))
+		if enabled {
+			fundamentals = append(fundamentals, factorFilter{value, filter.upper, filter.field})
+		}
+	}
 	aboveMA := q.Get("aboveMa200") // "" | "1" | "0"
 	onlyWatched := q.Get("watched") == "1"
 
 	matched := make([]store.ScreenerRow, 0, 256)
+marketRows:
 	for _, row := range rows {
 		row.Watched = wSet[row.Kind+":"+row.Code]
 		if onlyWatched && !row.Watched {
@@ -134,6 +173,12 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		if aboveMA == "0" && (row.AboveMA200 == nil || *row.AboveMA200) {
 			continue
 		}
+		for _, filter := range fundamentals {
+			p := filter.field(row)
+			if p == nil || (filter.upper && *p > filter.value) || (!filter.upper && *p < filter.value) {
+				continue marketRows
+			}
+		}
 		matched = append(matched, row)
 	}
 
@@ -144,6 +189,26 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	desc := q.Get("desc") != "0"
 	valOf := func(r store.ScreenerRow) (float64, bool) {
 		switch sortKey {
+		case "roe":
+			if r.ROE != nil {
+				return *r.ROE, true
+			}
+		case "divYieldTtm":
+			if r.DivYieldTTM != nil {
+				return *r.DivYieldTTM, true
+			}
+		case "profitYoY":
+			if r.ProfitYoY != nil {
+				return *r.ProfitYoY, true
+			}
+		case "debtRatio":
+			if r.DebtRatio != nil {
+				return *r.DebtRatio, true
+			}
+		case "vol20":
+			if r.Vol20 != nil {
+				return *r.Vol20, true
+			}
 		case "pe":
 			if r.PETTM != nil {
 				return *r.PETTM, true

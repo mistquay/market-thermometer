@@ -82,6 +82,17 @@ CREATE TABLE IF NOT EXISTS stock_daily_ext (
   PRIMARY KEY (code, d)
 );
 
+CREATE TABLE IF NOT EXISTS stock_fundamental (
+  code TEXT NOT NULL, report_date TEXT NOT NULL, published_at TEXT NOT NULL,
+  roe DOUBLE, net_profit_yoy DOUBLE, rev_yoy DOUBLE, div_yield_ttm DOUBLE, debt_ratio DOUBLE, updated_at TEXT NOT NULL,
+  PRIMARY KEY (code, report_date)
+);
+
+CREATE TABLE IF NOT EXISTS stock_cash_dividend (
+  code TEXT NOT NULL, ex_date TEXT NOT NULL, report_date TEXT NOT NULL, cash_per_share DOUBLE NOT NULL,
+  PRIMARY KEY (code, ex_date, report_date)
+);
+
 CREATE TABLE IF NOT EXISTS breadth_state (
   code       TEXT PRIMARY KEY,
   state_json TEXT NOT NULL

@@ -129,10 +129,40 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 			}
 		}
 		pts = make([]backtest.CustomSeriesPoint, 0, len(bars))
+		reports, err := r.store.FundamentalsForStock(ctx, code)
+		if err != nil {
+			return nil, spec, err
+		}
+		dividends, err := r.store.CashDividendsForStock(ctx, code)
+		if err != nil {
+			return nil, spec, err
+		}
+		var report datasource.Fundamental
+		reportIndex := 0
 		end := datasource.LatestFinalDate(r.now())
 		for _, b := range bars {
 			if b.Date > end {
 				continue
+			}
+			for reportIndex < len(reports) && reports[reportIndex].Published < b.Date {
+				if reports[reportIndex].ReportDate >= report.ReportDate {
+					report = reports[reportIndex]
+				}
+				reportIndex++
+			}
+			yield := report.DivYieldTTM
+			if b.Close > 0 && len(dividends) > 0 {
+				day, _ := time.Parse(time.DateOnly, b.Date)
+				start := day.AddDate(-1, 0, 0).Format(time.DateOnly)
+				cash := 0.0
+				for _, d := range dividends {
+					if d.ExDate > start && d.ExDate <= b.Date {
+						cash += d.CashPerShare
+					}
+				}
+				if cash > 0 {
+					yield = new(cash / b.Close * 100)
+				}
 			}
 			tsVal, vVal := math.NaN(), math.NaN()
 			if tv, ok := thermoByDate[b.Date]; ok {
@@ -151,15 +181,19 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 				vol = e.Volume
 			}
 			pts = append(pts, backtest.CustomSeriesPoint{
-				Date:     b.Date,
-				Close:    hfq[b.Date],
-				High:     hi,
-				Low:      lo,
-				Volume:   vol,
-				ThermoTS: tsVal,
-				ThermoV:  vVal,
-				PE:       pe,
-				PB:       pb,
+				Date:        b.Date,
+				Close:       hfq[b.Date],
+				High:        hi,
+				Low:         lo,
+				Volume:      vol,
+				ThermoTS:    tsVal,
+				ThermoV:     vVal,
+				PE:          pe,
+				PB:          pb,
+				ROE:         report.ROE,
+				ProfitYoY:   report.ProfitYoY,
+				DebtRatio:   report.DebtRatio,
+				DivYieldTTM: yield,
 			})
 		}
 	} else {

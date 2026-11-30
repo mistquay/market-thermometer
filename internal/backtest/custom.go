@@ -49,15 +49,16 @@ type CustomSpec struct {
 
 // CustomSeriesPoint 是对齐后的每日行情与附加指标点（纯函数输入）。
 type CustomSeriesPoint struct {
-	Date     string
-	Close    float64 // 指数收盘或股票/ETF 后复权价
-	High     float64 // 最高价（无扩展数据时回退 Close）
-	Low      float64 // 最低价（无扩展数据时回退 Close）
-	Volume   float64 // 成交量（无数据时为 0）
-	ThermoTS float64 // 大盘温度 T_s（NaN 表示无）
-	ThermoV  float64 // 大盘估值分位 V（NaN 表示无）
-	PE       float64 // 标的 PE(TTM)（NaN 表示无）
-	PB       float64 // 标的 PB（NaN 表示无）
+	Date                                   string
+	Close                                  float64 // 指数收盘或股票/ETF 后复权价
+	High                                   float64 // 最高价（无扩展数据时回退 Close）
+	Low                                    float64 // 最低价（无扩展数据时回退 Close）
+	Volume                                 float64 // 成交量（无数据时为 0）
+	ThermoTS                               float64 // 大盘温度 T_s（NaN 表示无）
+	ThermoV                                float64 // 大盘估值分位 V（NaN 表示无）
+	PE                                     float64 // 标的 PE(TTM)（NaN 表示无）
+	PB                                     float64 // 标的 PB（NaN 表示无）
+	ROE, DivYieldTTM, ProfitYoY, DebtRatio *float64
 }
 
 // CustomTrade 是一笔完整的建仓→清仓往返交易（或期末未平仓持仓）。
@@ -624,9 +625,29 @@ func evalRule(c *indicatorCache, r CustomRule, i int) bool {
 		return cmpOp(r.Op, c.pts[i].PE, r.Value, c.pts[i-1].PE, r.Value)
 	case "pb":
 		return cmpOp(r.Op, c.pts[i].PB, r.Value, c.pts[i-1].PB, r.Value)
+	case "roe", "div_yield", "profit_yoy", "debt_ratio":
+		return cmpOp(r.Op, fundamentalValue(c.pts[i], r.Type), r.Value, fundamentalValue(c.pts[i-1], r.Type), r.Value)
 	default:
 		return false
 	}
+}
+
+func fundamentalValue(p CustomSeriesPoint, kind string) float64 {
+	var value *float64
+	switch kind {
+	case "roe":
+		value = p.ROE
+	case "div_yield":
+		value = p.DivYieldTTM
+	case "profit_yoy":
+		value = p.ProfitYoY
+	case "debt_ratio":
+		value = p.DebtRatio
+	}
+	if value == nil {
+		return math.NaN()
+	}
+	return *value
 }
 
 func describeRule(r CustomRule) string {
@@ -687,6 +708,9 @@ func describeRule(r CustomRule) string {
 		return fmt.Sprintf("PE(TTM) %s %.1f", opText, r.Value)
 	case "pb":
 		return fmt.Sprintf("PB %s %.2f", opText, r.Value)
+	case "roe", "div_yield", "profit_yoy", "debt_ratio":
+		name := map[string]string{"roe": "净资产收益率", "div_yield": "滚动股息率", "profit_yoy": "净利润同比", "debt_ratio": "资产负债率"}[r.Type]
+		return fmt.Sprintf("%s %s %.1f%%", name, opText, r.Value)
 	default:
 		return r.Type
 	}

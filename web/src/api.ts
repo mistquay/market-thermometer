@@ -328,6 +328,7 @@ export type ScreenerRow = {
   peTtm: number | null; pb: number | null; pePct5Y: number | null; pbPct5Y: number | null
   totalMv: number | null; amount: number | null; watched?: boolean
   ret20Fwd?: number | null; ret60Fwd?: number | null; ret120Fwd?: number | null
+  roe: Num; divYieldTtm: Num; profitYoY: Num; debtRatio: Num; vol20: Num
 }
 export type ScreenerHorizonStat = {
   days: number; sample: number; avgRet: Num; medianRet: Num; winRate: Num; benchRet: Num; alpha: Num
@@ -367,6 +368,7 @@ export type CustomRuleType =
   | 'valuation'
   | 'pe'
   | 'pb'
+  | 'roe' | 'div_yield' | 'profit_yoy' | 'debt_ratio'
 export type CustomRuleOp = 'cross_up' | 'cross_down' | 'gt' | 'gte' | 'lt' | 'lte'
 export type CustomRule = { type: CustomRuleType; op: CustomRuleOp; param1?: number; param2?: number; value?: number }
 export type CustomSpec = {
@@ -726,6 +728,7 @@ export const api = {
   deletePortfolio: (id: number) => request<{ ok: boolean }>('DELETE', `/api/portfolios/${id}`),
   analyzePortfolio: (id: number, rebalance = 'none', dca = 0) =>
     request<PortfolioAnalysis>('GET', `/api/portfolios/${id}/analysis?rebalance=${encodeURIComponent(rebalance)}&dca=${dca}`),
+  syncFundamentals: (from = '') => request<JobStatus>('POST', '/api/screener/sync-fundamentals', { from }),
   screener: (params: Record<string, string>) =>
     request<ScreenerResp>('GET', `/api/screener?${new URLSearchParams(params).toString()}`),
   screenerPresets: () => request<{ items: ScreenerPreset[] }>('GET', '/api/screener/presets'),

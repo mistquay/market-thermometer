@@ -31,7 +31,17 @@ type RuleDef = {
   defaultRule: (side: 'buy' | 'sell') => CustomRule
 }
 
+const fundamentalRule = (type: CustomRuleType, label: string, value: number, lower = false): RuleDef => ({
+  group: '大盘与估值', label, valLabel: '阈值 (%)', valStep: 1,
+  ops: [{ id: 'gte', label: '≥' }, { id: 'lte', label: '≤' }],
+  defaultRule: (side) => ({ type, value, op: (side === 'buy') !== lower ? 'gte' : 'lte' }),
+})
+
 const RULE_DEFS: Record<CustomRuleType, RuleDef> = {
+  roe: fundamentalRule('roe', '净资产收益率 ROE', 10),
+  div_yield: fundamentalRule('div_yield', '滚动股息率', 3),
+  profit_yoy: fundamentalRule('profit_yoy', '净利润同比', 10),
+  debt_ratio: fundamentalRule('debt_ratio', '资产负债率', 60, true),
   ma_cross: {
     group: '趋势均线',
     label: '双均线交叉 (MA)',

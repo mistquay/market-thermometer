@@ -8,25 +8,30 @@ import (
 
 // ScreenerRow 是本地 A 股 / 场内基金选股器的一只证券最新快照指标（基于 DuckDB 向量化全市场扫描计算）。
 type ScreenerRow struct {
-	Code       string   `json:"code"`
-	Kind       string   `json:"kind"` // stock | fund
-	Name       string   `json:"name"`
-	Date       string   `json:"date"`
-	Close      float64  `json:"close"`
-	Ret20      *float64 `json:"ret20"`      // 近 20 交易日复权涨跌幅
-	Ret60      *float64 `json:"ret60"`      // 近 60 交易日复权涨跌幅
-	AboveMA200 *bool    `json:"aboveMa200"` // 复权收盘价是否站上 MA200
-	DistMA200  *float64 `json:"distMa200"`  // 相对 MA200 偏离度（小数）
-	PETTM      *float64 `json:"peTtm"`
-	PB         *float64 `json:"pb"`
-	PEPct5Y    *float64 `json:"pePct5Y"` // 近 5 年 PE 历史分位（0–100）
-	PBPct5Y    *float64 `json:"pbPct5Y"` // 近 5 年 PB 历史分位（0–100）
-	TotalMV    *float64 `json:"totalMv"` // 总市值（亿元）
-	Amount     *float64 `json:"amount"`  // 当日成交额（万元）
-	Watched    bool     `json:"watched,omitempty"`
-	Ret20Fwd   *float64 `json:"ret20Fwd,omitempty"`  // 历史截面回测：后验 20 交易日涨跌幅
-	Ret60Fwd   *float64 `json:"ret60Fwd,omitempty"`  // 历史截面回测：后验 60 交易日涨跌幅
-	Ret120Fwd  *float64 `json:"ret120Fwd,omitempty"` // 历史截面回测：后验 120 交易日涨跌幅
+	Code        string   `json:"code"`
+	Kind        string   `json:"kind"` // stock | fund
+	Name        string   `json:"name"`
+	Date        string   `json:"date"`
+	Close       float64  `json:"close"`
+	Ret20       *float64 `json:"ret20"`      // 近 20 交易日复权涨跌幅
+	Ret60       *float64 `json:"ret60"`      // 近 60 交易日复权涨跌幅
+	AboveMA200  *bool    `json:"aboveMa200"` // 复权收盘价是否站上 MA200
+	DistMA200   *float64 `json:"distMa200"`  // 相对 MA200 偏离度（小数）
+	PETTM       *float64 `json:"peTtm"`
+	PB          *float64 `json:"pb"`
+	ROE         *float64 `json:"roe"`
+	DivYieldTTM *float64 `json:"divYieldTtm"`
+	ProfitYoY   *float64 `json:"profitYoY"`
+	DebtRatio   *float64 `json:"debtRatio"`
+	Vol20       *float64 `json:"vol20"`
+	PEPct5Y     *float64 `json:"pePct5Y"` // 近 5 年 PE 历史分位（0–100）
+	PBPct5Y     *float64 `json:"pbPct5Y"` // 近 5 年 PB 历史分位（0–100）
+	TotalMV     *float64 `json:"totalMv"` // 总市值（亿元）
+	Amount      *float64 `json:"amount"`  // 当日成交额（万元）
+	Watched     bool     `json:"watched,omitempty"`
+	Ret20Fwd    *float64 `json:"ret20Fwd,omitempty"`  // 历史截面回测：后验 20 交易日涨跌幅
+	Ret60Fwd    *float64 `json:"ret60Fwd,omitempty"`  // 历史截面回测：后验 60 交易日涨跌幅
+	Ret120Fwd   *float64 `json:"ret120Fwd,omitempty"` // 历史截面回测：后验 120 交易日涨跌幅
 }
 
 // BuildScreenerSnapshot 利用 DuckDB 窗口函数一次性扫描全市场最新 205 根日线及 5 年估值分位。
@@ -188,6 +193,14 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 		return nil, "", err
 	}
 
+	fundamentals, err := s.fundamentalsAt(ctx, asOf)
+	if err != nil {
+		return nil, "", err
+	}
+	dividends, err := s.dividendsTTMAt(ctx, asOf)
+	if err != nil {
+		return nil, "", err
+	}
 	out := make([]ScreenerRow, 0, len(metas))
 	for _, m := range metas {
 		buf := barsByCode[m.code]
@@ -214,10 +227,23 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 			continue
 		}
 		row := ScreenerRow{Code: m.code, Kind: m.kind, Name: m.name, Date: intDate(buf[n-1].d), Close: buf[n-1].c}
+		if f, ok := fundamentals[m.code]; ok {
+			row.ROE, row.ProfitYoY, row.DebtRatio, row.DivYieldTTM = f.ROE, f.ProfitYoY, f.DebtRatio, f.DivYieldTTM
+		}
+		if cash, ok := dividends[m.code]; ok && row.Close > 0 {
+			row.DivYieldTTM = new(round4(100 * cash / row.Close))
+		}
 		lastH := hfq[n-1]
 		if n > 20 && hfq[n-1-20] > 0 {
 			v := round4(lastH/hfq[n-1-20] - 1)
 			row.Ret20 = &v
+			sum, squares := 0.0, 0.0
+			for i := n - 20; i < n; i++ {
+				daily := hfq[i]/hfq[i-1] - 1
+				sum += daily
+				squares += daily * daily
+			}
+			row.Vol20 = new(round4(math.Sqrt(max(0, squares/20-(sum/20)*(sum/20))*242) * 100))
 		}
 		if n > 60 && hfq[n-1-60] > 0 {
 			v := round4(lastH/hfq[n-1-60] - 1)
