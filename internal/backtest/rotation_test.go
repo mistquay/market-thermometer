@@ -1,0 +1,45 @@
+package backtest
+
+import (
+	"math"
+	"testing"
+	"time"
+)
+
+func rotationSeries(closes ...float64) []CustomSeriesPoint {
+	out := []CustomSeriesPoint{}
+	for i, close := range closes {
+		if close > 0 {
+			date := time.Date(2026, 1, i+1, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+			out = append(out, CustomSeriesPoint{Date: date, Close: close})
+		}
+	}
+	return out
+}
+
+func TestRotationEqualWeightAndCost(t *testing.T) {
+	spec := RotationSpec{Universe: []string{"510300", "159915"}, Lookback: 2, Top: 2, Factor: "roc", Frequency: "days", Every: 1, Weighting: "equal", Filter: "positive", Split: "2026-01-05"}
+	prices := map[string][]CustomSeriesPoint{"510300": rotationSeries(90, 95, 100, 110, 120, 130, 140), "159915": rotationSeries(85, 90, 100, 105, 110, 115, 120)}
+	free := RunRotation(spec, prices)
+	if len(free.Dates) != 7 || free.Weights["cash"][2] != 1 || math.Abs(free.Weights["510300"][3]-.5) > 1e-9 || math.Abs(free.Weights["159915"][3]-.5) > 1e-9 {
+		t.Fatalf("positions should change at next close: %+v", free.Weights)
+	}
+	spec.CostBps = 10
+	paid := RunRotation(spec, prices)
+	if paid.Equity[3] != .999 || paid.Equity[6] >= free.Equity[6] || paid.InSample == nil || paid.OutSample == nil || len(paid.Yearly) != 1 {
+		t.Fatalf("cost and period stats: %+v", paid)
+	}
+}
+
+func TestRotationSafeAssetAndMissingTradingDay(t *testing.T) {
+	spec := RotationSpec{Universe: []string{"510300", "159915"}, Lookback: 2, Top: 1, Factor: "roc", Frequency: "days", Every: 1, Weighting: "equal", Filter: "positive", SafeAsset: "511010"}
+	prices := map[string][]CustomSeriesPoint{
+		"510300": rotationSeries(100, 98, 96, 108, 0, 110, 112),
+		"159915": rotationSeries(100, 99, 98, 97, 96, 95, 94),
+		"511010": rotationSeries(100, 100, 100, 100, 100, 100, 100),
+	}
+	result := RunRotation(spec, prices)
+	if result.Weights["511010"][3] != 1 || result.Weights["510300"][4] != 0 || result.Weights["cash"][4] != 1 || result.Weights["510300"][6] != 1 {
+		t.Fatalf("safe asset, missing day and later fill: %+v", result.Weights)
+	}
+}

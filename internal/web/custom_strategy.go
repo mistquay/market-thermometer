@@ -235,6 +235,10 @@ func (s *Server) runCustomBacktest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if spec.Rotation != nil {
+		s.writeRotationBacktest(w, r, *spec.Rotation)
+		return
+	}
 	start := time.Now()
 
 	// 加载生效参数的大盘温度/估值序列（供 index 目标或个股叠加大盘择时使用）
@@ -362,6 +366,24 @@ func (s *Server) runCustomBacktest(w http.ResponseWriter, r *http.Request) {
 		"result":    res,
 		"elapsedMs": time.Since(start).Milliseconds(),
 	})
+}
+
+func (s *Server) runRotationBacktest(w http.ResponseWriter, r *http.Request) {
+	var spec backtest.RotationSpec
+	if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {
+		writeErr(w, http.StatusBadRequest, "轮动策略参数无效")
+		return
+	}
+	s.writeRotationBacktest(w, r, spec)
+}
+
+func (s *Server) writeRotationBacktest(w http.ResponseWriter, r *http.Request, spec backtest.RotationSpec) {
+	res, err := s.runner.RunRotationBacktest(r.Context(), spec, true)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func adjustedStockRange(ext datasource.StockExt, close, adjustedClose float64) (float64, float64) {

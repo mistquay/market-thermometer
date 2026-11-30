@@ -379,7 +379,7 @@ export default function CustomStrategy() {
   const loadLibrary = useCallback(() => {
     api.customStrategies().then(
       (r) => {
-        setSaved(r.items ?? [])
+        setSaved((r.items ?? []).filter((item) => !item.spec.rotation))
         setTemplates(r.templates ?? [])
       },
       () => {},

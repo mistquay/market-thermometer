@@ -388,7 +388,18 @@ export type CustomSpec = {
   split: string
   costBps: number
 }
-export type CustomStrategyItem = { id: number; name: string; description: string; spec: CustomSpec; createdAt: string; updatedAt: string }
+export type RotationSpec = {
+  universe: string[]; lookback: number; factor: 'roc' | 'sharpe' | 'slope_r2'; frequency: 'days' | 'weekly' | 'monthly'
+  every: number; top: number; weighting: 'equal' | 'inverse_vol'; filter: 'none' | 'positive' | 'ma'; filterMA: number
+  safeAsset: string; costBps: number; from: string; to: string; split: string
+}
+export type YearlyStat = { year: string; return: number; benchmark: number; excess: number; maxDD: number }
+export type RotationResult = {
+  spec: RotationSpec; dates: string[]; equity: number[]; benchEquity: number[]; weights: Record<string, number[]>
+  target: Record<string, number>; targetDate: string; turnover: number; rebalances: number
+  summary: CustomMetrics; inSample?: CustomMetrics; outSample?: CustomMetrics; yearly: YearlyStat[]
+}
+export type CustomStrategyItem = { id: number; name: string; description: string; spec: CustomSpec & { rotation?: RotationSpec }; createdAt: string; updatedAt: string }
 export type CustomStrategyTemplate = { id: string; name: string; description: string; spec: CustomSpec }
 export type CustomTrade = {
   buyDate: string; buyPrice: number; sellDate: string; sellPrice: number
@@ -668,7 +679,8 @@ export const api = {
     request<AblationResp>('POST', '/api/backtest/ablation', { params: params ?? undefined, config }),
   customStrategies: () =>
     request<{ items: CustomStrategyItem[]; templates: CustomStrategyTemplate[] }>('GET', '/api/custom-strategies'),
-  saveCustomStrategy: (body: { id?: number; name: string; description?: string; spec: CustomSpec }) =>
+  rotationBacktest: (spec: RotationSpec) => request<RotationResult>('POST', '/api/backtest/rotation', spec),
+  saveCustomStrategy: (body: { id?: number; name: string; description?: string; spec: CustomSpec | { rotation: RotationSpec } }) =>
     body.id
       ? request<{ id: number }>('PUT', `/api/custom-strategies/${body.id}`, body)
       : request<{ id: number }>('POST', '/api/custom-strategies', body),

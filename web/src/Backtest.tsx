@@ -6,6 +6,7 @@ import { pct, TIER_SHORT } from './temperature'
 import { useTheme } from './theme'
 import BacktestSignals from './BacktestSignals'
 import CustomStrategy from './CustomStrategy'
+import RotationStrategy from './RotationStrategy'
 import Robustness from './Robustness'
 import { useConfirm, useToast } from './ui/Feedback'
 
@@ -175,7 +176,7 @@ export default function Backtest() {
   const [ablation, setAblation] = useState<AblationResp | null>(null)
   const [ablationBusy, setAblationBusy] = useState(false)
   const [tab, setTab] = useState<TabKey>('equity')
-  const [workbench, setWorkbench] = useState<'thermo' | 'custom'>('thermo')
+  const [workbench, setWorkbench] = useState<'thermo' | 'custom' | 'rotation'>('thermo')
 
   // 支持多选勾选曲线对比 + 可点击展开/再次点击取消单策略检视
   const [visibleStrats, setVisibleStrats] = useState<string[]>(['layered', 'thermometer', 'valuation', 'ma200', 'hold'])
@@ -200,6 +201,11 @@ export default function Backtest() {
       setError('')
       try {
         const out = await api.backtest(p, { from, split, costBps })
+        if (!out.result.dates?.length || !out.result.strategies?.length) {
+          setRes(null)
+          setError('当前区间暂无大盘温度回测数据')
+          return
+        }
         setRes(out)
         setVisibleStrats((cur) => {
           const allNames = out.result.strategies.map((s) => s.name)
@@ -232,8 +238,9 @@ export default function Backtest() {
 
   const loadMeta = useCallback(() => {
     return api.params().then((m) => {
-      setMeta(m)
-      const active = m.sets.find((s) => s.active)
+      const sets = m.sets ?? []
+      setMeta({ ...m, sets })
+      const active = sets.find((s) => s.active)
       setParams((cur) => cur ?? structuredClone(active?.params ?? m.defaults))
       return active?.params ?? m.defaults
     })
@@ -641,6 +648,9 @@ export default function Backtest() {
               <button className={workbench === 'custom' ? 'on' : ''} onClick={() => setWorkbench('custom')}>
                 自定义可视化策略
               </button>
+              <button className={workbench === 'rotation' ? 'on' : ''} onClick={() => setWorkbench('rotation')}>
+                多标的轮动策略
+              </button>
             </div>
             {workbench === 'thermo' && res && (
               <span className={`tag ${dirty ? 'tag-warn' : 'tag-ok'}`}>
@@ -654,6 +664,8 @@ export default function Backtest() {
                 可勾选任意多条或全部策略同屏对比净值与回撤；左侧支持自定义风格模板管理。
                 {res && <span className="mono"> · 计算耗时 {res.elapsedMs} ms</span>}
               </>
+            ) : workbench === 'rotation' ? (
+              '按动量对 ETF 或宽基指数排序，比较组合净值、持仓与样本外表现。'
             ) : (
               '零代码自由组合买卖规则（均线 / RSI / MACD / 布林带 / 大盘温度 / 估值），支持回测沪深300及任意 A 股 / 场内 ETF。'
             )}
@@ -669,6 +681,8 @@ export default function Backtest() {
 
       {workbench === 'custom' ? (
         <CustomStrategy />
+      ) : workbench === 'rotation' ? (
+        <RotationStrategy />
       ) : (
         <>
 
