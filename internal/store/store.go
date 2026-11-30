@@ -150,6 +150,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"appconfig", st.migrateAppConfig},
 		{"plugins", st.migratePlugins},
 		{"duckdb-legacy", st.migrateLegacyToDuckDB},
+		{"stock-ext-ohlc", st.sanitizeStockDailyExt},
 		{"duckdb-tick-split", st.migrateTickSplitV1},
 		{"sqlite-post-migrate-vacuum", st.vacuumMetaAfterMigrationV1},
 	} {

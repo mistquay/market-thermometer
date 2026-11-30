@@ -38,6 +38,8 @@ func DefaultTickDuckPath(mainPath string) string {
 }
 
 const duckSchema = `
+CREATE TABLE IF NOT EXISTS analytical_migration (name VARCHAR PRIMARY KEY);
+
 CREATE TABLE IF NOT EXISTS raw_metric (
   metric     TEXT NOT NULL,
   trade_date TEXT NOT NULL,

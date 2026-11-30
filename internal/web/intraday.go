@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
@@ -58,27 +59,31 @@ type LiveQuote struct {
 	Asks      []QuoteLevel `json:"asks,omitempty"`
 }
 
-// tdxIntradayPool 管理轻量级按需通达信连接池，用于分钟 K 线与实时盘口（不依赖外部插件 RPC 协议扩展）。
-var tdxIntradayPool = struct {
-	once sync.Once
-	pool chan *gotdx.Client
-	http *http.Client
-}{}
-
-func initIntradayClients() {
-	tdxIntradayPool.once.Do(func() {
-		tdxIntradayPool.pool = make(chan *gotdx.Client, 3)
-		tdxIntradayPool.http = &http.Client{Timeout: 6 * time.Second, Transport: &http.Transport{Proxy: nil}}
-	})
+// tdxIntradayPool 管理当前 Web 服务的分钟行情与盘口连接。
+type tdxIntradayPool struct {
+	mu     sync.Mutex
+	closed bool
+	idle   []*gotdx.Client
+	http   *http.Client
 }
 
-func borrowTDX() (*gotdx.Client, error) {
-	initIntradayClients()
-	select {
-	case c := <-tdxIntradayPool.pool:
-		return c, nil
-	default:
+func newTDXIntradayPool() *tdxIntradayPool {
+	return &tdxIntradayPool{http: &http.Client{Timeout: 6 * time.Second, Transport: &http.Transport{Proxy: nil}}}
+}
+
+func (p *tdxIntradayPool) borrow() (*gotdx.Client, error) {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil, errors.New("分钟行情服务已关闭")
 	}
+	if n := len(p.idle); n > 0 {
+		c := p.idle[n-1]
+		p.idle = p.idle[:n-1]
+		p.mu.Unlock()
+		return c, nil
+	}
+	p.mu.Unlock()
 	hosts := append([]string(nil), gotdx.MainHostAddresses()...)
 	if len(hosts) == 0 {
 		return nil, fmt.Errorf("无可用通达信行情服务器")
@@ -89,22 +94,37 @@ func borrowTDX() (*gotdx.Client, error) {
 		_ = c.Disconnect()
 		return nil, err
 	}
+	p.mu.Lock()
+	closed := p.closed
+	p.mu.Unlock()
+	if closed {
+		_ = c.Disconnect()
+		return nil, errors.New("分钟行情服务已关闭")
+	}
 	return c, nil
 }
 
-func releaseTDX(c *gotdx.Client, err error) {
-	if c == nil {
+func (p *tdxIntradayPool) release(c *gotdx.Client, err error) {
+	p.mu.Lock()
+	if err == nil && !p.closed && len(p.idle) < 3 {
+		p.idle = append(p.idle, c)
+		p.mu.Unlock()
 		return
 	}
-	if err != nil {
+	p.mu.Unlock()
+	_ = c.Disconnect()
+}
+
+func (p *tdxIntradayPool) close() {
+	p.mu.Lock()
+	p.closed = true
+	idle := p.idle
+	p.idle = nil
+	p.mu.Unlock()
+	for _, c := range idle {
 		_ = c.Disconnect()
-		return
 	}
-	select {
-	case tdxIntradayPool.pool <- c:
-	default:
-		_ = c.Disconnect()
-	}
+	p.http.CloseIdleConnections()
 }
 
 func tdxMarket(code string) uint8 {
@@ -153,9 +173,9 @@ func (s *Server) securityQuote(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) loadSecurityQuote(ctx context.Context, kind, code string) (LiveQuote, error) {
-	q, err := fetchTencentQuote(ctx, kind, code, s.now())
+	q, err := s.intraday.fetchTencentQuote(ctx, kind, code, s.now())
 	if err != nil && ctx.Err() == nil {
-		q, err = fetchTDXQuote(kind, code, s.now())
+		q, err = s.intraday.fetchTDXQuote(kind, code, s.now())
 	}
 	if err != nil {
 		return LiveQuote{}, err
@@ -194,10 +214,10 @@ func (s *Server) securityIntraday(w http.ResponseWriter, r *http.Request) {
 		limit = 320
 	}
 
-	bars, src, hasMore, err := fetchTDXIntraday(code, spec.tdxCat, offset, limit)
+	bars, src, hasMore, err := s.intraday.fetchTDXIntraday(code, spec.tdxCat, offset, limit)
 	if err != nil && offset == 0 {
 		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
-		bars, err = fetchTencentIntraday(ctx, code, spec.qqKey, limit)
+		bars, err = s.intraday.fetchTencentIntraday(ctx, code, spec.qqKey, limit)
 		cancel()
 		src = "tencent"
 		hasMore = false
@@ -219,16 +239,16 @@ func (s *Server) securityIntraday(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func fetchTDXIntraday(code string, cat uint16, offset, limit int) ([]IntradayBar, string, bool, error) {
+func (p *tdxIntradayPool) fetchTDXIntraday(code string, cat uint16, offset, limit int) ([]IntradayBar, string, bool, error) {
 	if offset > 60000 {
 		return []IntradayBar{}, "tdx", false, nil
 	}
-	c, err := borrowTDX()
+	c, err := p.borrow()
 	if err != nil {
 		return nil, "", false, err
 	}
 	reply, err := c.GetKLine(cat, tdxMarket(code), code, uint16(offset), uint16(limit), 1, types.AdjustNone)
-	releaseTDX(c, err)
+	p.release(c, err)
 	if err != nil {
 		return nil, "", false, err
 	}
@@ -262,14 +282,13 @@ func fetchTDXIntraday(code string, cat uint16, offset, limit int) ([]IntradayBar
 	return out, "tdx", hasMore, nil
 }
 
-func fetchTencentIntraday(ctx context.Context, code, qqKey string, limit int) ([]IntradayBar, error) {
-	initIntradayClients()
+func (p *tdxIntradayPool) fetchTencentIntraday(ctx context.Context, code, qqKey string, limit int) ([]IntradayBar, error) {
 	prefix := ds.MarketPrefix(code)
 	if prefix == "" {
 		return nil, fmt.Errorf("无效代码 %s", code)
 	}
 	u := fmt.Sprintf("https://ifzq.gtimg.cn/appstock/app/kline/mkline?param=%s,%s,,%d", prefix+code, qqKey, limit)
-	body, err := ds.GetBodyOnce(ctx, tdxIntradayPool.http, u, nil)
+	body, err := ds.GetBodyOnce(ctx, p.http, u, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -328,15 +347,14 @@ func fetchTencentIntraday(ctx context.Context, code, qqKey string, limit int) ([
 	return out, nil
 }
 
-func fetchTencentQuote(ctx context.Context, kind, code string, now time.Time) (LiveQuote, error) {
-	initIntradayClients()
+func (p *tdxIntradayPool) fetchTencentQuote(ctx context.Context, kind, code string, now time.Time) (LiveQuote, error) {
 	prefix := ds.MarketPrefix(code)
 	if prefix == "" {
 		return LiveQuote{}, fmt.Errorf("无效代码 %s", code)
 	}
 	// s_ 接口不含五档，q= 返回完整字段；使用 utf8 参数避免 GBK 转码依赖
 	u := fmt.Sprintf("https://qt.gtimg.cn/q=%s%s", prefix, code)
-	body, err := ds.GetBodyOnce(ctx, tdxIntradayPool.http, u, nil)
+	body, err := ds.GetBodyOnce(ctx, p.http, u, nil)
 	if err != nil {
 		return LiveQuote{}, err
 	}
@@ -422,13 +440,13 @@ func fetchTencentQuote(ctx context.Context, kind, code string, now time.Time) (L
 	}, nil
 }
 
-func fetchTDXQuote(kind, code string, now time.Time) (LiveQuote, error) {
-	c, err := borrowTDX()
+func (p *tdxIntradayPool) fetchTDXQuote(kind, code string, now time.Time) (LiveQuote, error) {
+	c, err := p.borrow()
 	if err != nil {
 		return LiveQuote{}, err
 	}
 	reply, err := c.GetSecurityQuotes([]uint8{tdxMarket(code)}, []string{code})
-	releaseTDX(c, err)
+	p.release(c, err)
 	if err != nil {
 		return LiveQuote{}, err
 	}

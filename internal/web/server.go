@@ -61,6 +61,7 @@ type Server struct {
 	screenerCache  screenerCache
 	radarState     radarState
 	liveQuotes     *job.LiveQuoteHub
+	intraday       *tdxIntradayPool
 	indexHistoryMu sync.Mutex
 	indexRetryAt   map[string]time.Time
 	now            func() time.Time
@@ -73,6 +74,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		pusher = job.NewPusher(st, notify.Env{HTTP: c, Proxy: c}, market.CN)
 	}
 	srv := &Server{opt: opt, stockSource: opt.StockSource, store: st, hub: hub, runner: runner, pusher: pusher, limiter: newLoginLimiter(), startedAt: time.Now(), now: time.Now}
+	srv.intraday = newTDXIntradayPool()
 	srv.liveQuotes = job.NewLiveQuoteHub(opt.Crypto, func(ctx context.Context, kind, code string) (any, error) {
 		return srv.loadSecurityQuote(ctx, kind, code)
 	}, func() bool { return isCNTradingSession(srv.now()) })
@@ -89,7 +91,11 @@ func (s *Server) ConfigureLiveCrypto(sources []string, proxy string) {
 	s.liveQuotes.ConfigureCrypto(sources, s.opt.Crypto.Symbols(), proxy)
 }
 
-func (s *Server) CloseLiveQuotes() { s.liveQuotes.Close() }
+// Close 停止行情推流并回收盘中行情连接。
+func (s *Server) Close() {
+	s.liveQuotes.Close()
+	s.intraday.close()
+}
 
 func (s *Server) getHub() *ds.Hub {
 	return s.hub

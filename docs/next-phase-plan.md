@@ -239,7 +239,7 @@
   - [x] `T1.3` `csindex` `000300` 单次响应合并 + PE 第二免费兜底源
   - [x] `T1.4` 统一 `LiveQuoteHub`（OKX/Binance WS + A 股按需聚合）+ SSE 推送改造
   - [x] `T1.5` 同步后自动失效选股缓存 + 8 大宽基日线 DuckDB 持久化
-  - [ ] `T1.6` 清洗 `stock_daily_ext` 历史异常高低价 + `tdxIntradayPool` 优雅关闭
+  - [x] `T1.6` 清洗 `stock_daily_ext` 历史异常高低价 + `tdxIntradayPool` 优雅关闭
   - [ ] `T1.7` 补齐新增接口 `httptest` 路由测试 + 旧迁移备份 Web 清理入口
 - **阶段二（策略平台实战闭环）**
   - [ ] `T2.1` 多标的 ETF / 宽基动量轮动回测引擎与前端模式

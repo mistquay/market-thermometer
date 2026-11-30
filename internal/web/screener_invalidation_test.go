@@ -28,7 +28,7 @@ func TestStockRefreshInvalidatesScreenerCache(t *testing.T) {
 	runner := job.NewRunner(st, nil, market.CN, time.Now())
 	runner.SetStocks([]ds.StockSource{screenerStockSource{}}, 1)
 	s := New(Options{}, st, nil, runner)
-	defer s.CloseLiveQuotes()
+	defer s.Close()
 	s.screenerCache.rows = []store.ScreenerRow{{}}
 	s.screenerCache.builtAt = time.Now()
 	s.screenerCache.asOf = "2026-11-27"

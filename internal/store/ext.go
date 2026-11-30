@@ -8,6 +8,41 @@ import (
 	ds "market-thermometer/internal/datasource"
 )
 
+// sanitizeStockDailyExt 修正历史扩展表中与不复权收盘价矛盾的高低价。
+func (s *Store) sanitizeStockDailyExt() error {
+	const name = "stock_daily_ext_ohlc_v1"
+	s.duckWriteMu.Lock()
+	defer s.duckWriteMu.Unlock()
+	var applied int
+	if err := s.duck.QueryRow(`SELECT COUNT(*) FROM analytical_migration WHERE name=?`, name).Scan(&applied); err != nil || applied > 0 {
+		return err
+	}
+	tx, err := s.duck.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`WITH bounds AS (
+		SELECT e.code, e.d,
+			CASE WHEN e.open > b.close THEN e.open ELSE b.close END AS upper_price,
+			CASE WHEN e.open > 0 AND e.open < b.close THEN e.open ELSE b.close END AS lower_price
+		FROM stock_daily_ext e JOIN stock_bar b ON e.code=b.code AND e.d=b.d
+		WHERE b.close > 0
+	)
+	UPDATE stock_daily_ext AS e SET
+		high=CASE WHEN e.high < bounds.upper_price THEN bounds.upper_price ELSE e.high END,
+		low=CASE WHEN e.low > bounds.lower_price AND e.low > 0 THEN bounds.lower_price ELSE e.low END
+	FROM bounds WHERE e.code=bounds.code AND e.d=bounds.d AND
+		(e.high < bounds.upper_price OR (e.low > bounds.lower_price AND e.low > 0))`)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO analytical_migration(name) VALUES (?)`, name); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func np(p *float64) any {
 	if p == nil {
 		return nil

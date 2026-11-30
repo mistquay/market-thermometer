@@ -628,26 +628,31 @@ func cmdServe(args []string) error {
 	}, a.store, a.hub, a.runner)
 	a.webSrv = webSrv
 	webSrv.ConfigureLiveCrypto(activePluginsOfKind(plugin.KindCrypto, a.cfg.Crypto.Sources), cryptoProxy(a.cfg))
-	defer webSrv.CloseLiveQuotes()
+	defer webSrv.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	srv := &http.Server{
 		Addr:              a.cfg.Listen,
 		Handler:           webSrv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	a.mu.Lock()
 	a.serveCtx = ctx
 	a.scheduleOn = *schedule
 	a.mu.Unlock()
 
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
 		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(shut)
+		if err := srv.Shutdown(shut); err != nil {
+			_ = srv.Close()
+		}
 	}()
 	if *schedule {
 		go job.NewScheduler(a.runner, pusher).Run(ctx)
@@ -679,6 +684,7 @@ func cmdServe(args []string) error {
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-shutdownDone
 	return nil
 }
 

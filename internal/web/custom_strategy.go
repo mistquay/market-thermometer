@@ -337,10 +337,7 @@ func (s *Server) runCustomBacktest(w http.ResponseWriter, r *http.Request) {
 				if e.PB != nil && *e.PB > 0 {
 					pb = *e.PB
 				}
-				if e.High > 0 && b.Close > 0 {
-					scale := hfq[b.Date] / b.Close
-					hi, lo = e.High*scale, e.Low*scale
-				}
+				hi, lo = adjustedStockRange(e, b.Close, hfq[b.Date])
 				vol = e.Volume
 			}
 			pts = append(pts, backtest.CustomSeriesPoint{
@@ -365,4 +362,23 @@ func (s *Server) runCustomBacktest(w http.ResponseWriter, r *http.Request) {
 		"result":    res,
 		"elapsedMs": time.Since(start).Milliseconds(),
 	})
+}
+
+func adjustedStockRange(ext datasource.StockExt, close, adjustedClose float64) (float64, float64) {
+	if close <= 0 {
+		return adjustedClose, adjustedClose
+	}
+	open, low := ext.Open, ext.Low
+	if open <= 0 || math.IsNaN(open) {
+		open = close
+	}
+	if low <= 0 || math.IsNaN(low) {
+		low = min(open, close)
+	}
+	high := ext.High
+	if math.IsNaN(high) {
+		high = 0
+	}
+	scale := adjustedClose / close
+	return max(high, open, close) * scale, min(low, open, close) * scale
 }
