@@ -227,13 +227,17 @@
 - 仅在样本外确认正期望且通过模拟盘与 HITL 人工审批验证后，再推进海外小额实盘 Broker 插件（遵循 `docs/roadmap.md` §3 安全红线）。
 - **2026-11-30 样本核验**：从 `tick.duckdb` 和对应 WAL 副本统计，北京时间 11 月 26 日 15:40 至 11 月 30 日 21:07 约 101.5 小时。`pm_book` 有 229,544 行，`pm_spot` 有 64,276 行，两类数据共同覆盖 103 个钟点窗口中的 29 个。连续覆盖尚未达到门槛，样本外回放与分级放权待验收。
 - 北京时间 11 月 30 日 22:40 启动独立影子采集，覆盖 BTC 与 ETH 的 15 分钟系列，现货来自 OKX。首个进度报告记录了 43 条盘口和 24 条现货数据。连续样本按 `data/scratch/t41-shadow-20261130` 中的新库核验。
+- 影子采集使用 Student-t 自由度 `6`，融合 30 分钟和 5 分钟实现波动率，每股扣费后 Edge 阈值为 `0.03`。盘口每 2.5 秒采样，数据保留 21 天。
 - 本轮候选样本外区间预先固定为北京时间 `[2026-11-30 23:45, 2026-12-14 23:45)`，为采集启动留出预热时间。采集退出并释放库锁后，在仓库根目录执行以下命令。通过覆盖核验后，对同一批信号分别回放 Maker 和 Taker。
 
   ```powershell
-  $sampleWindow = @('-db', 'data/scratch/t41-shadow-20261130/mt.db', '-from', '2026-11-30T23:45:00+08:00', '-to', '2026-12-14T23:45:00+08:00')
+  $sampleRoot = 'data/scratch/t41-shadow-20261130'
+  $sampleWindow = @('-db', "$sampleRoot/mt.db", '-tick-db', "$sampleRoot/tick.duckdb",
+    '-from', '2026-11-30T23:45:00+08:00', '-to', '2026-12-14T23:45:00+08:00')
+  $replaySettings = @('-min-edge', '0.03', '-delay', '1000', '-sizing', 'fixed', '-usd', '20')
   go run ./cmd/mt pmeval @sampleWindow -coverage
-  go run ./cmd/mt pmeval @sampleWindow -mode maker
-  go run ./cmd/mt pmeval @sampleWindow -mode taker
+  go run ./cmd/mt pmeval @sampleWindow @replaySettings -mode maker
+  go run ./cmd/mt pmeval @sampleWindow @replaySettings -mode taker
   ```
 
 - 覆盖报告按采集系列列出已知、已结算及盘期内有双边盘口的市场，报告双边快照数量和含盘期两端的最大盘内快照缺口，也统计现货心跳、超过 10 秒的缺口及含区间两端的最大缺口。「有双边盘口的盘期占区间」按有快照的盘期并集计算，连续性同时参考快照缺口和现货心跳。盘口采集会去重，快照间隔还反映盘口变更频率。
