@@ -872,6 +872,7 @@ export default function Overview() {
           <Compass className="h-4 w-4 shrink-0 text-[var(--accent)]" />
           <strong className="text-sm font-semibold">主流宽基指数估值比价表</strong>
           <span className="text-xs text-[var(--ink-2)]">看看大盘、中小盘、红利、科创谁更便宜</span>
+          {radar?.stale && <span className="text-xs text-[var(--ink-2)]" role="status">部分数据来自历史缓存或备用行情</span>}
           <button className="btn btn-ghost ml-auto" disabled={radarBusy} onClick={() => loadRadar(true)}>
             <RefreshCw className={`h-3.5 w-3.5 ${radarBusy ? 'animate-spin' : ''}`} />
             刷新
@@ -918,7 +919,10 @@ export default function Overview() {
                         ) : (
                           <>
                             <td className="num mono nowrap">{x.close.toFixed(2)}</td>
-                            <td className="num mono nowrap">{x.pe !== null ? x.pe.toFixed(2) : '—'}</td>
+                            <td className="num mono nowrap">
+                              {x.pe !== null ? x.pe.toFixed(2) : '—'}
+                              {x.peDate && x.peDate !== x.date && <div className="small muted">{x.peDate}</div>}
+                            </td>
                             <td className="num mono nowrap">
                               <strong style={{ color: pctColor(pct10) }}>{pct10 !== null ? `${pct10.toFixed(0)}%` : '—'}</strong>
                             </td>

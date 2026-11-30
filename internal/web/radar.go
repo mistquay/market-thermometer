@@ -2,16 +2,16 @@ package web
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
+	"log"
 	"math"
 	"net/http"
+	"sort"
 	"sync"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/datasource/csindex"
 	"market-thermometer/internal/plugin/ext"
-	"market-thermometer/internal/store"
 )
 
 type radarDef struct {
@@ -30,119 +30,41 @@ var radarIndices = []radarDef{
 	{Code: "000688", Name: "科创50", Style: "硬科技成长"},
 }
 
-type csIndexPerfRow struct {
-	Date         string   `json:"date"`
-	Close        *float64 `json:"close"`
-	PE           *float64 `json:"peg"`
-	TradingValue *float64 `json:"tradingValue"`
-}
+type radarPerfFetcher func(context.Context, string, time.Time, time.Time) ([]csindex.Row, error)
+type radarPriceFetcher func(context.Context, string, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 
-const csIndexPerfURL = "https://www.csindex.com.cn/csindex-home/perf/index-perf?indexCode=%s&startDate=%s&endDate=%s"
-
-func fetchRadarPerf(ctx context.Context, st *store.Store, client *http.Client, code string, from, to time.Time) ([]csIndexPerfRow, error) {
-	_ = ds.PaceCSIndex(ctx)
-	reqTo := to.AddDate(0, 0, 1) // 中证官网 endDate 存在当日边界截断，多查 1 天再按 LatestFinalDate 过滤
-	maxDate := min(to.Format("2006-01-02"), ds.LatestFinalDate(time.Now()))
-	// 优先走外部 csindex 插件进程（遵循插件代理与重试策略）
+func fetchRadarPerf(ctx context.Context, client *http.Client, code string, from, to time.Time) ([]csindex.Row, error) {
+	if err := ds.PaceCSIndex(ctx); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
 	if p := ext.Get("metric_source/csindex"); p != nil && !p.Status().Disabled {
-		pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		var out struct {
 			Rows []struct {
-				Date  string   `json:"date"`
-				Close *float64 `json:"close"`
-				PE    *float64 `json:"pe"`
+				csindex.Row
+				LegacyPE *float64 `json:"pe"`
 			} `json:"rows"`
 		}
-		perr := p.Call(pctx, "radar.perf", map[string]string{
+		err := p.Call(ctx, "radar.perf", map[string]string{
 			"code": code,
-			"from": from.Format("2006-01-02"),
-			"to":   reqTo.Format("2006-01-02"),
+			"from": from.Format(time.DateOnly),
+			"to":   to.AddDate(0, 0, 1).Format(time.DateOnly),
 		}, &out)
-		cancel()
-		if perr == nil && len(out.Rows) > 0 {
-			rows := make([]csIndexPerfRow, 0, len(out.Rows))
-			for _, r := range out.Rows {
-				if r.Date <= maxDate {
-					rows = append(rows, csIndexPerfRow{Date: r.Date, Close: r.Close, PE: r.PE})
-				}
-			}
-			if len(rows) > 0 {
-				return rows, nil
-			}
+		if err != nil {
+			return nil, err
 		}
-	} else {
-		u := fmt.Sprintf(csIndexPerfURL, code, from.Format("20060102"), reqTo.Format("20060102"))
-		pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		body, err := ds.GetBody(pctx, client, u, nil)
-		cancel()
-		if err == nil {
-			var resp struct {
-				Code string `json:"code"`
-				Msg  string `json:"msg"`
-				Data []struct {
-					TradeDate string `json:"tradeDate"`
-					csIndexPerfRow
-				} `json:"data"`
+		rows := make([]csindex.Row, 0, len(out.Rows))
+		for _, wire := range out.Rows {
+			row := wire.Row
+			if row.PE == nil {
+				row.PE = wire.LegacyPE
 			}
-			if json.Unmarshal(body, &resp) == nil && resp.Code == "200" {
-				out := make([]csIndexPerfRow, 0, len(resp.Data))
-				for _, x := range resp.Data {
-					t, err := time.Parse("20060102", x.TradeDate)
-					if err != nil {
-						continue
-					}
-					if wd := t.Weekday(); wd == time.Saturday || wd == time.Sunday {
-						continue
-					}
-					row := x.csIndexPerfRow
-					row.Date = t.Format("2006-01-02")
-					if row.Date <= maxDate {
-						out = append(out, row)
-					}
-				}
-				if len(out) > 0 {
-					return out, nil
-				}
-			}
+			rows = append(rows, row)
 		}
+		return rows, nil
 	}
-
-	// 网络离线或中证官网超时时，沪深300及全收益自动降级读取本地 DuckDB 已入库历史序列
-	if st != nil && (code == "000300" || code == "H00300") {
-		fromStr, toStr := from.Format("2006-01-02"), to.Format("2006-01-02")
-		metricClose := ds.CNHS300Close
-		if code == "H00300" {
-			metricClose = ds.CNHS300TRClose
-		}
-		var closes []ds.Point
-		for _, src := range []string{"csindex", "eastmoney"} {
-			if pts, err := st.Series(ctx, metricClose, src, fromStr, toStr); err == nil && len(pts) > len(closes) {
-				closes = pts
-			}
-		}
-		if len(closes) > 0 {
-			peMap := make(map[string]float64)
-			if code == "000300" {
-				if pes, err := st.Series(ctx, ds.CNHS300PE, "csindex", fromStr, toStr); err == nil {
-					for _, p := range pes {
-						peMap[p.Date] = p.Value
-					}
-				}
-			}
-			rows := make([]csIndexPerfRow, len(closes))
-			for i, pt := range closes {
-				c := pt.Value
-				r := csIndexPerfRow{Date: pt.Date, Close: &c}
-				if pe, ok := peMap[pt.Date]; ok && pe > 0 {
-					peCopy := pe
-					r.PE = &peCopy
-				}
-				rows[i] = r
-			}
-			return rows, nil
-		}
-	}
-	return nil, fmt.Errorf("中证指数官网暂不可达（%s）", code)
+	return csindex.FetchPerf(ctx, client, code, from, to)
 }
 
 type radarRow struct {
@@ -153,6 +75,7 @@ type radarRow struct {
 	Date      string   `json:"date"`
 	Close     float64  `json:"close"`
 	PE        *float64 `json:"pe"`
+	PEDate    string   `json:"peDate,omitempty"`
 	ERP       *float64 `json:"erp"`       // 1/PE - 10Y国债，百分点形式如 5.8
 	PEPct5Y   *float64 `json:"pePct5Y"`   // 近 5 年 PE 分位（0–100）
 	PEPct10Y  *float64 `json:"pePct10Y"`  // 近 10 年 PE 分位（0–100）
@@ -166,6 +89,7 @@ type radarRow struct {
 
 type radarResp struct {
 	AsOf      time.Time  `json:"asOf"`
+	Stale     bool       `json:"stale"`
 	BondY10   *float64   `json:"bondY10"`
 	BondDate  string     `json:"bondDate,omitempty"`
 	TRSpread1 *float64   `json:"trSpread1y,omitempty"`
@@ -173,71 +97,296 @@ type radarResp struct {
 	Items     []radarRow `json:"items"`
 }
 
-var (
-	radarMu    sync.Mutex
-	radarCache *radarResp
-)
+type radarState struct {
+	mu       sync.Mutex
+	snapshot *radarResp
+	expires  time.Time
+	cooldown time.Time
+}
 
 func (s *Server) radar(w http.ResponseWriter, r *http.Request) {
+	client := &http.Client{Timeout: 8 * time.Second}
+	primary := func(ctx context.Context, code string, from, to time.Time) ([]csindex.Row, error) {
+		return fetchRadarPerf(ctx, client, code, from, to)
+	}
+	fallback := func(ctx context.Context, code string, from, to time.Time) (string, []ds.IndexDailyBar, error) {
+		return ds.FetchIndexDailyFallback(ctx, code, false, from, to, s.now())
+	}
+	s.serveRadar(w, r, primary, fallback)
+}
+
+func (s *Server) serveRadar(w http.ResponseWriter, r *http.Request, primary radarPerfFetcher, fallback radarPriceFetcher) {
 	force := r.URL.Query().Get("refresh") == "1"
-	radarMu.Lock()
-	if !force && radarCache != nil && time.Since(radarCache.AsOf) < time.Hour {
-		c := *radarCache
-		radarMu.Unlock()
-		writeJSON(w, http.StatusOK, c)
+	cache := &s.radarState
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if r.Context().Err() != nil {
 		return
 	}
-	radarMu.Unlock()
 
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-
-	var bondY10 *float64
-	var bondDate string
-	if pt, ok, err := s.store.LatestPoint(ctx, ds.CNBondY10); err == nil && ok {
-		v := pt.Value
-		bondY10, bondDate = &v, pt.Date
+	now := s.now()
+	if now.Before(cache.cooldown) {
+		resp := missingRadar(now, "数据源暂不可用，稍后重试")
+		if cache.snapshot != nil {
+			resp = *cache.snapshot
+			resp.Stale = true
+		}
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	if !force && cache.snapshot != nil && now.Before(cache.expires) {
+		writeJSON(w, http.StatusOK, cache.snapshot)
+		return
 	}
 
-	to := s.now()
-	from := to.AddDate(-10, 0, 0)
-	client := &http.Client{Timeout: 15 * time.Second}
-
-	items := make([]radarRow, len(radarIndices))
-	rowsMap := make([][]csIndexPerfRow, len(radarIndices))
-	var wg sync.WaitGroup
-	for i, def := range radarIndices {
-		wg.Add(1)
-		go func(idx int, d radarDef) {
-			defer wg.Done()
-			rows, err := fetchRadarPerf(ctx, s.store, client, d.Code, from, to)
-			if err != nil {
-				items[idx] = radarRow{Code: d.Code, Name: d.Name, Style: d.Style, IsTR: d.IsTR, Error: err.Error()}
+	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
+	defer cancel()
+	from := now.In(ds.Shanghai).AddDate(-10, 0, 0)
+	to, _ := time.Parse(time.DateOnly, ds.LatestFinalDate(now))
+	local := make([][]csindex.Row, len(radarIndices))
+	if cache.snapshot == nil {
+		for i, def := range radarIndices {
+			local[i] = s.readRadarRows(ctx, def, from, to)
+		}
+		if !force {
+			resp := s.radarResponse(ctx, now, local)
+			if countRadarItems(resp) > 0 {
+				resp.Stale = true
+				cache.snapshot, cache.expires = &resp, now.Add(30*time.Second)
+				writeJSON(w, http.StatusOK, resp)
 				return
 			}
-			rowsMap[idx] = rows
-			items[idx] = summarizeRadar(d, rows, bondY10)
-		}(i, def)
+		}
+	}
+
+	rows := make([][]csindex.Row, len(radarIndices))
+	primaryOK := make([]bool, len(radarIndices))
+	updated := make([]bool, len(radarIndices))
+	var wg sync.WaitGroup
+	for worker := range 2 {
+		wg.Go(func() {
+			for i := worker; i < len(radarIndices); i += 2 {
+				def := radarIndices[i]
+				rows[i], primaryOK[i], updated[i] = s.refreshRadarRows(ctx, def, from, to, local[i], primary, fallback)
+			}
+		})
 	}
 	wg.Wait()
-
-	resp := radarResp{AsOf: s.now(), BondY10: bondY10, BondDate: bondDate, Items: items}
-	if len(rowsMap[0]) > 250 && len(rowsMap[1]) > 250 {
-		if sp := trSpread(rowsMap[0], rowsMap[1], 250, 1); sp != nil {
-			resp.TRSpread1 = sp
+	resp := s.radarResponse(ctx, now, rows)
+	if r.Context().Err() != nil {
+		return
+	}
+	ok := countRadarItems(resp)
+	if ok == 0 {
+		cache.cooldown = now.Add(2 * time.Minute)
+		cache.expires = cache.cooldown
+		if cache.snapshot != nil {
+			resp = *cache.snapshot
 		}
-		if sp := trSpread(rowsMap[0], rowsMap[1], 1250, 5); sp != nil {
-			resp.TRSpread5 = sp
-		}
+		resp.Stale = true
+		writeJSON(w, http.StatusOK, resp)
+		return
 	}
 
-	radarMu.Lock()
-	radarCache = &resp
-	radarMu.Unlock()
+	fetched := false
+	ttl := time.Hour
+	for i, fresh := range primaryOK {
+		fetched = fetched || updated[i]
+		if !fresh {
+			resp.Stale = true
+			ttl = 5 * time.Minute
+		}
+		if cache.snapshot != nil && resp.Items[i].Error != "" && cache.snapshot.Items[i].Error == "" {
+			resp.Items[i] = cache.snapshot.Items[i]
+		}
+	}
+	if !fetched {
+		cache.cooldown = now.Add(2 * time.Minute)
+		cache.expires = cache.cooldown
+		if cache.snapshot != nil {
+			resp = *cache.snapshot
+			resp.Stale = true
+			writeJSON(w, http.StatusOK, resp)
+			return
+		}
+		ttl = 2 * time.Minute
+	}
+	if cache.snapshot != nil {
+		if resp.TRSpread1 == nil {
+			resp.TRSpread1 = cache.snapshot.TRSpread1
+		}
+		if resp.TRSpread5 == nil {
+			resp.TRSpread5 = cache.snapshot.TRSpread5
+		}
+	}
+	cache.snapshot, cache.expires = &resp, now.Add(ttl)
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func summarizeRadar(d radarDef, rows []csIndexPerfRow, bondY10 *float64) radarRow {
+func (s *Server) radarResponse(ctx context.Context, now time.Time, rows [][]csindex.Row) radarResp {
+	resp := radarResp{AsOf: now, Items: make([]radarRow, len(radarIndices))}
+	if pt, ok, err := s.store.LatestPoint(ctx, ds.CNBondY10); err == nil && ok {
+		resp.BondY10, resp.BondDate = &pt.Value, pt.Date
+	}
+	for i, def := range radarIndices {
+		resp.Items[i] = summarizeRadar(def, rows[i], resp.BondY10)
+	}
+	resp.TRSpread1 = trSpread(rows[0], rows[1], 250, 1)
+	resp.TRSpread5 = trSpread(rows[0], rows[1], 1250, 5)
+	return resp
+}
+
+func missingRadar(now time.Time, message string) radarResp {
+	resp := radarResp{AsOf: now, Stale: true, Items: make([]radarRow, len(radarIndices))}
+	for i, def := range radarIndices {
+		resp.Items[i] = radarRow{Code: def.Code, Name: def.Name, Style: def.Style, IsTR: def.IsTR, Error: message}
+	}
+	return resp
+}
+
+func countRadarItems(resp radarResp) int {
+	n := 0
+	for _, item := range resp.Items {
+		if item.Error == "" {
+			n++
+		}
+	}
+	return n
+}
+
+func radarMetric(code, field string) ds.MetricID {
+	return ds.MetricID("radar." + code + "." + field)
+}
+
+func (s *Server) persistRadarRows(ctx context.Context, code, source string, rows []csindex.Row) {
+	for _, field := range []struct {
+		name string
+		pick func(csindex.Row) *float64
+	}{
+		{"close", func(row csindex.Row) *float64 { return row.Close }},
+		{"pe", func(row csindex.Row) *float64 { return row.PE }},
+	} {
+		pts := csindex.Points(rows, field.pick)
+		if _, err := s.store.UpsertPoints(ctx, radarMetric(code, field.name), source, pts, s.now()); err != nil {
+			log.Printf("雷达缓存写入 %s.%s: %v", code, field.name, err)
+		}
+	}
+}
+
+func (s *Server) readRadarRows(ctx context.Context, def radarDef, from, to time.Time) []csindex.Row {
+	read := func(metric ds.MetricID, source string) []ds.Point {
+		pts, err := s.store.Series(ctx, metric, source, from.Format(time.DateOnly), to.Format(time.DateOnly))
+		if err != nil && ctx.Err() == nil {
+			log.Printf("雷达缓存读取 %s/%s: %v", metric, source, err)
+		}
+		return pts
+	}
+	var rows []csindex.Row
+	merge := func(closes, pes []ds.Point) {
+		points := make([]csindex.Row, 0, len(closes)+len(pes))
+		for _, pt := range closes {
+			points = append(points, csindex.Row{Date: pt.Date, Close: &pt.Value})
+		}
+		for _, pt := range pes {
+			points = append(points, csindex.Row{Date: pt.Date, PE: &pt.Value})
+		}
+		rows = mergeRadarRows(rows, points)
+	}
+	if def.Code == "000300" || def.IsTR {
+		metric := ds.CNHS300Close
+		if def.IsTR {
+			metric = ds.CNHS300TRClose
+		}
+		for _, src := range []string{"eastmoney", "tdx", "tencent", "csindex"} {
+			merge(read(metric, src), nil)
+		}
+		if !def.IsTR {
+			merge(nil, read(ds.CNHS300PE, "csindex"))
+		}
+	}
+	for _, src := range []string{"tdx", "tencent", "csindex"} {
+		var pes []ds.Point
+		if src == "csindex" {
+			pes = read(radarMetric(def.Code, "pe"), src)
+		}
+		merge(read(radarMetric(def.Code, "close"), src), pes)
+	}
+	return rows
+}
+
+func (s *Server) refreshRadarRows(ctx context.Context, def radarDef, from, to time.Time, local []csindex.Row, primary radarPerfFetcher, fallback radarPriceFetcher) (rows []csindex.Row, primaryOK, updated bool) {
+	if local == nil {
+		local = s.readRadarRows(ctx, def, from, to)
+	}
+	rows, err := primary(ctx, def.Code, from, to)
+	if err == nil {
+		valid := make([]csindex.Row, 0, len(rows))
+		for _, row := range rows {
+			if _, err := time.Parse(time.DateOnly, row.Date); err == nil && row.Date >= from.Format(time.DateOnly) && row.Date <= to.Format(time.DateOnly) {
+				valid = append(valid, row)
+			}
+		}
+		s.persistRadarRows(ctx, def.Code, "csindex", valid)
+		local = mergeRadarRows(local, valid)
+		for _, row := range valid {
+			if row.Close != nil && *row.Close > 0 {
+				return local, true, true
+			}
+		}
+	}
+	if def.IsTR || ctx.Err() != nil {
+		return local, false, false
+	}
+	priceFrom := from
+	closes := csindex.Points(local, func(row csindex.Row) *float64 { return row.Close })
+	if len(closes) >= 251 {
+		last, _ := time.Parse(time.DateOnly, closes[len(closes)-1].Date)
+		priceFrom = last.AddDate(0, 0, 1)
+	}
+	if priceFrom.After(to) {
+		return local, false, false
+	}
+	priceCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	defer cancel()
+	source, bars, err := fallback(priceCtx, def.Code, priceFrom, to)
+	if err != nil || len(bars) == 0 {
+		return local, false, false
+	}
+	prices := make([]csindex.Row, 0, len(bars))
+	for _, bar := range bars {
+		prices = append(prices, csindex.Row{Date: bar.Date, Close: &bar.Close})
+	}
+	s.persistRadarRows(ctx, def.Code, source, prices)
+	// 同日中证收盘价优先，备用行情补齐尾部或缺失日期。
+	return mergeRadarRows(prices, local), false, true
+}
+
+func mergeRadarRows(base, updates []csindex.Row) []csindex.Row {
+	byDate := make(map[string]csindex.Row, len(base)+len(updates))
+	for _, series := range [][]csindex.Row{base, updates} {
+		for _, row := range series {
+			merged := byDate[row.Date]
+			merged.Date = row.Date
+			if row.Close != nil && *row.Close > 0 {
+				merged.Close = row.Close
+			}
+			if row.PE != nil && *row.PE > 0 {
+				merged.PE = row.PE
+			}
+			if merged.Close != nil || merged.PE != nil {
+				byDate[row.Date] = merged
+			}
+		}
+	}
+	rows := make([]csindex.Row, 0, len(byDate))
+	for _, row := range byDate {
+		rows = append(rows, row)
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Date < rows[j].Date })
+	return rows
+}
+
+func summarizeRadar(d radarDef, rows []csindex.Row, bondY10 *float64) radarRow {
 	out := radarRow{Code: d.Code, Name: d.Name, Style: d.Style, IsTR: d.IsTR}
 	var closes []float64
 	var pes []float64
@@ -251,6 +400,7 @@ func summarizeRadar(d radarDef, rows []csIndexPerfRow, bondY10 *float64) radarRo
 		if r.PE != nil && *r.PE > 0 {
 			pes = append(pes, *r.PE)
 			lastPE = *r.PE
+			out.PEDate = r.Date
 		}
 	}
 	if len(closes) == 0 {
@@ -325,19 +475,24 @@ func pctRank(xs []float64, cur float64) float64 {
 	return math.Round(float64(le)/float64(len(xs))*1000) / 10
 }
 
-func trSpread(px, tr []csIndexPerfRow, days int, years float64) *float64 {
+func trSpread(px, tr []csindex.Row, days int, years float64) *float64 {
 	var pClose, tClose []float64
-	for _, r := range px {
-		if r.Close != nil && *r.Close > 0 {
-			pClose = append(pClose, *r.Close)
+	for i, j := 0, 0; i < len(px) && j < len(tr); {
+		switch {
+		case px[i].Date < tr[j].Date:
+			i++
+		case px[i].Date > tr[j].Date:
+			j++
+		default:
+			if px[i].Close != nil && tr[j].Close != nil {
+				pClose = append(pClose, *px[i].Close)
+				tClose = append(tClose, *tr[j].Close)
+			}
+			i++
+			j++
 		}
 	}
-	for _, r := range tr {
-		if r.Close != nil && *r.Close > 0 {
-			tClose = append(tClose, *r.Close)
-		}
-	}
-	if len(pClose) <= days || len(tClose) <= days {
+	if len(pClose) <= days {
 		return nil
 	}
 	pr := pClose[len(pClose)-1] / pClose[len(pClose)-1-days]
