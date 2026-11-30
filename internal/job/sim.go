@@ -143,8 +143,15 @@ func (r *Runner) settleSims(ctx context.Context) {
 
 // PlaceSimOrders 校验并提交一批委托：任何一笔未通过风控检查则整批不提交，返回全部错误。
 func PlaceSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) ([]int64, error) {
+	if err := validateSimOrders(ctx, st, hub, mkt, id, orders, source, now); err != nil {
+		return nil, err
+	}
+	return st.InsertSimOrders(ctx, id, orders, now)
+}
+
+func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) error {
 	if len(orders) == 0 || len(orders) > 100 {
-		return nil, errors.New("一次须提交 1–100 笔委托")
+		return errors.New("一次须提交 1–100 笔委托")
 	}
 	var codes []string
 	for i := range orders {
@@ -152,7 +159,7 @@ func PlaceSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 		o.Code = strings.TrimSpace(o.Code)
 		o.Kind = ds.KindOf(o.Code)
 		if o.Kind == "" {
-			return nil, fmt.Errorf("%q 不是沪深 A 股或场内基金代码（场外基金不支持模拟交易）", o.Code)
+			return fmt.Errorf("%q 不是沪深 A 股或场内基金代码（场外基金不支持模拟交易）", o.Code)
 		}
 		o.Source, o.PlacedDate, o.Status = source, now.In(ds.Shanghai).Format("2006-01-02"), sim.StatusPending
 		o.Qty = math.Round(o.Qty*10000) / 10000
@@ -160,7 +167,7 @@ func PlaceSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 	}
 	v, prices, err := LoadSim(ctx, st, hub, mkt, id, codes, now)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var pending []sim.Order
 	for _, o := range v.Orders {
@@ -176,10 +183,7 @@ func PlaceSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 		}
 		pending = append(pending, o) // 同一批后面的委托要扣除前面的占用
 	}
-	if len(errs) > 0 {
-		return nil, errors.Join(errs...)
-	}
-	return st.InsertSimOrders(ctx, id, orders, now)
+	return errors.Join(errs...)
 }
 
 func sideText(s string) string {

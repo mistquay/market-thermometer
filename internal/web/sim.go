@@ -128,6 +128,8 @@ func (s *Server) placeSimOrders(w http.ResponseWriter, r *http.Request) {
 	for i := range req.Orders {
 		req.Orders[i].Note = truncateRunes(strings.TrimSpace(req.Orders[i].Note), 200)
 	}
+	s.simOrderMu.Lock()
+	defer s.simOrderMu.Unlock()
 	ids, err := job.PlaceSimOrders(r.Context(), s.store, s.hub, market.CN, id, req.Orders, req.Source, s.now())
 	if s.simErr(w, err) {
 		return

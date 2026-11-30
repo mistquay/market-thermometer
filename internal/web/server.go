@@ -63,6 +63,7 @@ type Server struct {
 	liveQuotes     *job.LiveQuoteHub
 	intraday       *tdxIntradayPool
 	indexHistoryMu sync.Mutex
+	simOrderMu     sync.Mutex
 	indexRetryAt   map[string]time.Time
 	now            func() time.Time
 }
@@ -181,6 +182,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/sim/accounts/{id}/orders", s.auth(s.placeSimOrders))
 	api.HandleFunc("POST /api/sim/accounts/{id}/orders/{oid}/cancel", s.auth(s.cancelSimOrder))
 	api.HandleFunc("POST /api/sim/accounts/{id}/rebalance", s.auth(s.planSimRebalance))
+	api.HandleFunc("POST /api/sim/accounts/{id}/from-strategy", s.auth(s.simFromStrategy))
 	api.HandleFunc("GET /api/plugins", s.auth(s.plugins))
 	api.HandleFunc("POST /api/plugins/install", s.auth(s.installPlugin))
 	api.HandleFunc("PUT /api/plugins/{kind}/{name}", s.auth(s.savePlugin))

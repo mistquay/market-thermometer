@@ -4,6 +4,7 @@ import { api, type CustomStrategyItem, type RotationResult, type RotationSpec } 
 import EChart, { type EChartsOption } from './EChart'
 import { useConfirm, useToast } from './ui/Feedback'
 import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
+import StrategyRebalance from './StrategyRebalance'
 
 const defaults: RotationSpec = {
   universe: ['510300', '159915', '588000'], lookback: 20, factor: 'roc', frequency: 'weekly', every: 5,
@@ -133,6 +134,7 @@ export default function RotationStrategy() {
         <section className="panel p-4">
           <h2 className="mt-0 text-base font-semibold">轮动净值</h2>
           <p className="muted text-xs">累计换手 {percent(result.turnover)} · 成交调仓 {result.rebalances} 次 · 收盘评分，下一交易日成交</p>
+          <StrategyRebalance key={JSON.stringify(result.spec)} input={{ spec: { rotation: result.spec } }} />
           <EChart option={chart} height={300} />
           <div className="table-scroll"><table className="table static"><thead><tr><th>区间</th><th>轮动收益</th><th>基准收益</th><th>最大回撤</th><th>夏普</th></tr></thead><tbody>
             {([['全样本', result.summary], ['样本内', result.inSample], ['样本外', result.outSample]] as const).map(([label, row]) => row && <tr key={label}><th scope="row">{label}</th><td>{percent(row.totalRet)}</td><td>{percent(row.benchRet)}</td><td>{percent(row.maxDD)}</td><td>{row.sharpe.toFixed(2)}</td></tr>)}

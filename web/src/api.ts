@@ -465,6 +465,8 @@ export type SimView = {
   cutoff: string
 }
 export type SimOrderInput = { code: string; side: 'buy' | 'sell'; qty: number; note?: string }
+export type SimStrategyInput = { strategyId: number } | { spec: CustomSpec | { rotation: RotationSpec } }
+export type SimStrategyPreview = { plan: SimPlan['plan']; date: string; confirm: string }
 export type SimPlan = {
   plan: { targets: { Code: string; Kind: string; Weight: number }[]; orders: SimOrderInput[]; note: string }
   strategy: { date: string; tier: string; base: number; overlay: number; weight: number; lastSignal?: string } | null
@@ -752,6 +754,8 @@ export const api = {
   cancelSimOrder: (id: number, oid: number) => request<{ ok: boolean }>('POST', `/api/sim/accounts/${id}/orders/${oid}/cancel`),
   planSimRebalance: (id: number, body: { portfolioId?: number; strategyCode?: string; useThermometer?: boolean }) =>
     request<SimPlan>('POST', `/api/sim/accounts/${id}/rebalance`, body),
+  previewSimStrategy: (id: number, body: SimStrategyInput) => request<SimStrategyPreview>('POST', `/api/sim/accounts/${id}/from-strategy`, body),
+  confirmSimStrategy: (id: number, body: SimStrategyInput, confirm: string) => request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/from-strategy`, { ...body, confirm }),
   pluginsCatalog: () => request<PluginsCatalogResp>('GET', '/api/plugins'),
   installPlugin: (sourceId: string, id: string) =>
     request<{ ok: boolean }>('POST', '/api/plugins/install', { sourceId, id }),
