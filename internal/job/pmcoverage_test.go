@@ -45,6 +45,8 @@ func TestPMEvalCoverageChecksBothFeedsInTheSameWindow(t *testing.T) {
 	asks := []ds.BookLevel{{Price: .50, Size: 12}}
 	books := []store.PMBookRow{
 		{Key: first, T: start.UnixMilli(), Bids: bids, Asks: asks},
+		{Key: first, T: start.Add(4 * time.Minute).UnixMilli(), Bids: bids, Asks: asks},
+		{Key: first, T: start.Add(11 * time.Minute).UnixMilli(), Bids: bids, Asks: asks},
 		{Key: second, T: middle.Add(-time.Second).UnixMilli(), Bids: bids, Asks: asks},
 		{Key: second, T: middle.UnixMilli(), Asks: asks},
 		{Key: second, T: end.UnixMilli(), Bids: bids, Asks: asks},
@@ -64,7 +66,14 @@ func TestPMEvalCoverageChecksBothFeedsInTheSameWindow(t *testing.T) {
 	if r.Markets != 2 || r.WithBook != 1 || r.Resolved != 1 || r.MarketMillis != (30*time.Minute).Milliseconds() || r.BookMillis != (15*time.Minute).Milliseconds() {
 		t.Fatalf("market coverage: %+v", r)
 	}
+	if r.BookSnapshots != 3 || r.BookMaxGapMs != (15*time.Minute).Milliseconds() {
+		t.Fatalf("book coverage with a missing market: %+v", r)
+	}
 	if r.Spot.Samples != 2 || r.Spot.MaxGapMs != 3000 || r.SpotWindowGapMs != (30*time.Minute-4*time.Second).Milliseconds() {
 		t.Fatalf("feed coverage: %+v", r)
+	}
+	firstMarket, err := PMEvalCoverage(ctx, st, []string{series}, start.UnixMilli(), middle.UnixMilli())
+	if err != nil || len(firstMarket) != 1 || firstMarket[0].BookMaxGapMs != (7*time.Minute).Milliseconds() {
+		t.Fatalf("gap inside a covered market: %+v, %v", firstMarket, err)
 	}
 }

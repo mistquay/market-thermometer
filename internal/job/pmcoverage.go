@@ -15,6 +15,8 @@ type PMSeriesCoverage struct {
 	Resolved        int
 	MarketMillis    int64 // 已知市场的盘期并集
 	BookMillis      int64 // 有双边盘口的盘期并集
+	BookSnapshots   int64
+	BookMaxGapMs    int64 // 已知盘期内的最大双边快照缺口
 	Spot            store.PMTickHealth
 	SpotWindowGapMs int64 // 含区间起止两端
 }
@@ -54,7 +56,7 @@ func PMEvalCoverage(ctx context.Context, st *store.Store, series []string, fromM
 			}
 		}
 		sort.Slice(windows, func(i, j int) bool { return windows[i].From < windows[j].From })
-		present, err := st.PMTwoSidedBookPresence(ctx, windows)
+		coverage, err := st.PMTwoSidedBookCoverage(ctx, windows)
 		if err != nil {
 			return nil, err
 		}
@@ -62,7 +64,10 @@ func PMEvalCoverage(ctx context.Context, st *store.Store, series []string, fromM
 		report.MarketMillis = marketWindowMillis(windows)
 		withBook := make([]store.PMBookWindow, 0, len(windows))
 		for i, window := range windows {
-			if present[i] {
+			sample := coverage[i]
+			report.BookSnapshots += sample.Snapshots
+			report.BookMaxGapMs = max(report.BookMaxGapMs, sample.MaxGapMs)
+			if sample.Snapshots > 0 {
 				withBook = append(withBook, window)
 			}
 		}

@@ -1029,6 +1029,10 @@ func printPMEvalCoverage(a *app, fromMs, toMs int64) error {
 	for _, r := range reports {
 		fmt.Printf("%s：已知市场 %d，已结算 %d，有双边盘口 %d，已知盘期占区间 %.2f%%，有双边盘口的盘期占区间 %.2f%%\n",
 			r.Series, r.Markets, r.Resolved, r.WithBook, 100*float64(r.MarketMillis)/span, 100*float64(r.BookMillis)/span)
+		if r.Markets > 0 {
+			fmt.Printf("  双边盘口快照 %d 条，含盘期两端的最大盘内快照缺口 %s\n",
+				r.BookSnapshots, time.Duration(r.BookMaxGapMs)*time.Millisecond)
+		}
 		fmt.Printf("  %s：现货样本 %d，心跳 P99 %dms，>10s 缺口 %d 次，含区间两端的最大缺口 %s\n",
 			r.Spot.Symbol, r.Spot.Samples, r.Spot.P99Ms, r.Spot.GapsOver10s, time.Duration(r.SpotWindowGapMs)*time.Millisecond)
 	}
