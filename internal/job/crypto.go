@@ -177,6 +177,45 @@ func (c *CryptoSyncer) syncOne(ctx context.Context, sym, iv string) (int, string
 	return 0, "", errors.Join(errs...)
 }
 
+// FetchRange 按需从数据源拉取 [from, to) 区间的 K 线并写入本地 DuckDB（用于实时补最新与向左无限翻页）。
+func (c *CryptoSyncer) FetchRange(ctx context.Context, sym, iv string, from, to int64) (int, string, error) {
+	d, ok := ds.KlineIntervals[iv]
+	if !ok {
+		return 0, "", fmt.Errorf("不支持的周期 %s", iv)
+	}
+	if from < 0 {
+		from = 0
+	}
+	from -= from % d.Milliseconds()
+	if to <= from {
+		return 0, "", nil
+	}
+	c.mu.Lock()
+	srcs := append([]ds.KlineSource(nil), c.sources...)
+	c.mu.Unlock()
+	if len(srcs) == 0 {
+		return 0, "", errors.New("未配置加密行情数据源")
+	}
+	var errs []error
+	for _, s := range srcs {
+		ks, err := s.Klines(ctx, sym, iv, from, to)
+		if err != nil {
+			if ctx.Err() != nil {
+				return 0, "", ctx.Err()
+			}
+			errs = append(errs, fmt.Errorf("%s: %w", s.Name(), err))
+			continue
+		}
+		if len(ks) > 0 {
+			if err := c.store.SaveKlines(context.WithoutCancel(ctx), sym, iv, s.Name(), ks); err != nil {
+				return 0, "", err
+			}
+		}
+		return len(ks), s.Name(), nil
+	}
+	return 0, "", errors.Join(errs...)
+}
+
 // Price 依次从数据源取最新价。
 func (c *CryptoSyncer) Price(ctx context.Context, sym string) (float64, string, error) {
 	var errs []error

@@ -73,4 +73,15 @@ func TestCryptoSync(t *testing.T) {
 	if st := c.Status(); st.Errors != 0 || len(st.Log) == 0 {
 		t.Fatalf("status %+v", st)
 	}
+	// 按需向前拉取更早历史并缓存入库
+	earlierTo := time.Date(2026, 11, 24, 6, 0, 0, 0, time.UTC).UnixMilli()
+	earlierFrom := earlierTo - 12*time.Hour.Milliseconds()
+	n, src, err := c.FetchRange(ctx, "BTCUSDT", "1h", earlierFrom, earlierTo)
+	if err != nil || src != "b" || n != 12 {
+		t.Fatalf("FetchRange n=%d src=%s err=%v", n, src, err)
+	}
+	got, err := st.KlinesBefore(ctx, "BTCUSDT", "1h", earlierTo, 20)
+	if err != nil || len(got) != 12 {
+		t.Fatalf("KlinesBefore earlier len=%d err=%v", len(got), err)
+	}
 }

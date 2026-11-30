@@ -150,3 +150,39 @@ func TestSyncRevisitsRecentDays(t *testing.T) {
 		t.Fatalf("recent bar not revised: %+v", bars)
 	}
 }
+
+func TestSyncSkipsUpToDateAndOnDemandFetch(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	hub, _ := ds.NewHub(ds.Env{}, []string{}, nil, nil)
+	days := tradingDays(30)
+	r := NewRunner(st, hub, market.CN, time.Date(2005, 1, 1, 0, 0, 0, 0, time.UTC))
+	// 将当前时间固定在最后交易日 16:00，此时 LatestFinalDate == days[29]
+	lastDay, _ := time.ParseInLocation("2006-01-02", days[29], ds.Shanghai)
+	r.now = func() time.Time { return lastDay.Add(16 * time.Hour) }
+	src := &fakeStocks{dates: days, upTo: 30, calls: map[string]int{}}
+	r.SetStocks([]ds.StockSource{src}, 2)
+
+	if err := r.syncStocks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if src.calls["600000"] != 1 {
+		t.Fatalf("first sync calls=%d want 1", src.calls["600000"])
+	}
+	// 当日已最新：再次同步应跳过，不重复发请求
+	if err := r.syncStocks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if src.calls["600000"] != 1 {
+		t.Fatalf("second sync same day should skip, calls=%d", src.calls["600000"])
+	}
+	// 按需单只拉取应仍可直接生效
+	n, err := r.FetchStockRange(ctx, "600000", ds.KindStock, days[0], days[29])
+	if err != nil || n != 30 {
+		t.Fatalf("FetchStockRange n=%d err=%v", n, err)
+	}
+}

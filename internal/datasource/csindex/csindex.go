@@ -36,13 +36,26 @@ func (s *Source) Provides() []ds.MetricID {
 const perfURL = "https://www.csindex.com.cn/csindex-home/perf/index-perf?indexCode=%s&startDate=%s&endDate=%s"
 
 // FetchPerf 拉取中证官网任意指数在 [from, to] 的每日收盘价、市盈率与成交额。
+// 中证官网 index-perf 接口的 endDate 对 000300 / 000985 等指数存在当日边界截断（半开区间），
+// 查询时向后多传 1 天，再由调用方按 [from, to] 与 LatestFinalDate 截断。
 func FetchPerf(ctx context.Context, client *http.Client, code string, from, to time.Time) ([]Row, error) {
-	u := fmt.Sprintf(perfURL, code, from.Format("20060102"), to.Format("20060102"))
+	u := fmt.Sprintf(perfURL, code, from.Format("20060102"), to.AddDate(0, 0, 1).Format("20060102"))
 	body, err := ds.GetBody(ctx, client, u, nil)
 	if err != nil {
 		return nil, fmt.Errorf("csindex perf %s: %w", code, err)
 	}
-	return ParsePerf(body)
+	rows, err := ParsePerf(body)
+	if err != nil {
+		return nil, err
+	}
+	toDate := to.Format("2006-01-02")
+	filtered := rows[:0]
+	for _, r := range rows {
+		if r.Date <= toDate {
+			filtered = append(filtered, r)
+		}
+	}
+	return filtered, nil
 }
 
 func (s *Source) Fetch(ctx context.Context, m ds.MetricID, from, to time.Time) ([]ds.Point, error) {

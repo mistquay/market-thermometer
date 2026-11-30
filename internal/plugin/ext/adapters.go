@@ -159,9 +159,16 @@ func orDefault(s, d string) string {
 
 // ---- 1. 指标数据源 (metric_source) ----
 
+type metricCacheItem struct {
+	pts []ds.Point
+	at  time.Time
+}
+
 type metricSource struct {
-	p   *Process
-	now func() time.Time
+	p     *Process
+	now   func() time.Time
+	cmu   sync.Mutex
+	cache map[string]metricCacheItem
 }
 
 func (s *metricSource) Name() string { return s.p.manifest.Name }
@@ -175,19 +182,45 @@ func (s *metricSource) Provides() []ds.MetricID {
 }
 
 func (s *metricSource) Fetch(ctx context.Context, m ds.MetricID, from, to time.Time) ([]ds.Point, error) {
+	fromStr, toStr := from.Format("2006-01-02"), to.Format("2006-01-02")
+	cacheKey := string(m) + "|" + fromStr + "|" + toStr
+	if s.Name() == "csindex" {
+		s.cmu.Lock()
+		if it, ok := s.cache[cacheKey]; ok && time.Since(it.at) < 3*time.Minute {
+			s.cmu.Unlock()
+			return append([]ds.Point(nil), it.pts...), nil
+		}
+		s.cmu.Unlock()
+		if err := ds.PaceCSIndex(ctx); err != nil {
+			return nil, err
+		}
+	}
 	var res struct {
 		Points []ds.Point `json:"points"`
 	}
-	params := map[string]string{"metric": string(m), "from": from.Format("2006-01-02"), "to": to.Format("2006-01-02")}
+	reqTo := toStr
+	// 中证官网 index-perf 对部分指数（000300/000985）的 endDate 为半开区间，外部 csindex 插件多传 1 天再按原 toStr 截断。
+	if s.Name() == "csindex" {
+		reqTo = to.AddDate(0, 0, 1).Format("2006-01-02")
+	}
+	params := map[string]string{"metric": string(m), "from": fromStr, "to": reqTo}
 	if err := s.p.Call(ctx, "metric.fetch", params, &res); err != nil {
 		return nil, unwrapRPC(err)
 	}
-	pts, err := CleanPoints(res.Points, params["from"], params["to"])
+	pts, err := CleanPoints(res.Points, fromStr, toStr)
 	if err != nil {
 		return nil, fmt.Errorf("插件 %s 返回的数据不合法：%w", s.Name(), err)
 	}
 	if s.now != nil {
 		pts = ds.ClipFinal(pts, s.now())
+	}
+	if s.Name() == "csindex" && len(pts) > 0 {
+		s.cmu.Lock()
+		if s.cache == nil {
+			s.cache = map[string]metricCacheItem{}
+		}
+		s.cache[cacheKey] = metricCacheItem{pts: append([]ds.Point(nil), pts...), at: time.Now()}
+		s.cmu.Unlock()
 	}
 	return pts, nil
 }

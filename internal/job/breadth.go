@@ -67,6 +67,40 @@ func (r *Runner) listStocks(ctx context.Context) ([]ds.Stock, string, error) {
 	return nil, "", errors.Join(errs...)
 }
 
+// HasStockSource 表示是否配置了可用的个股/场内基金数据源。
+func (r *Runner) HasStockSource() bool {
+	return r != nil && (len(r.stocks) > 0 || len(r.funds) > 0)
+}
+
+// FetchStockRange 按需拉取单只证券在 [from, to] 的日线与扩展 OHLCV 字段并落盘 DuckDB（用于 K 线实时刷新与向左翻页）。
+func (r *Runner) FetchStockRange(ctx context.Context, code, kind, from, to string) (int, error) {
+	srcs := r.chain(kind)
+	if len(srcs) == 0 {
+		return 0, ErrNoStockSource
+	}
+	var errs []error
+	for _, s := range srcs {
+		bars, err := s.Bars(ctx, code, from, to)
+		if err != nil {
+			if ctx.Err() != nil {
+				return 0, ctx.Err()
+			}
+			errs = append(errs, fmt.Errorf("%s: %w", s.Name(), err))
+			continue
+		}
+		if len(bars) > 0 {
+			saveCtx := context.WithoutCancel(ctx)
+			if err := r.store.SaveStockBars(saveCtx, s.Name(), map[string][]ds.StockBar{code: bars}); err != nil {
+				return 0, err
+			}
+			_ = r.collectExt(saveCtx)
+			r.collectNames(saveCtx)
+		}
+		return len(bars), nil
+	}
+	return 0, errors.Join(errs...)
+}
+
 // fetchBars 依次尝试各数据源，返回第一个成功的结果及来源名。
 func (r *Runner) fetchBars(ctx context.Context, code, kind, from string) ([]ds.StockBar, string, error) {
 	var errs []error
@@ -177,10 +211,16 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 		inSource[s.Code] = true
 	}
 	start := min(r.start.Format("2006-01-02"), stockFetchFrom)
+	latestFinal := ds.LatestFinalDate(r.now())
 	type task struct{ code, kind, from string }
 	var tasks []task
+	skippedUpToDate := 0
 	for _, s := range local {
 		if !inSource[s.Code] || (s.Delisted && s.LastDate != "") || (r.skipFunds && s.Kind == ds.KindFund) {
+			continue
+		}
+		if s.LastDate != "" && s.LastDate >= latestFinal {
+			skippedUpToDate++
 			continue
 		}
 		from := start
@@ -202,7 +242,15 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 	if listFrom == "" {
 		listFrom = "本地"
 	}
-	r.logf("个股 / 场内基金日线：清单来自 %s，共 %d 只（含退市），本次需同步 %d 只；数据源 %s", listFrom, len(local), len(tasks), r.stockNames())
+	if skippedUpToDate > 0 {
+		r.logf("个股 / 场内基金日线：清单来自 %s，共 %d 只（含退市），已更新至 %s 跳过 %d 只，本次需同步 %d 只；数据源 %s",
+			listFrom, len(local), latestFinal, skippedUpToDate, len(tasks), r.stockNames())
+	} else {
+		r.logf("个股 / 场内基金日线：清单来自 %s，共 %d 只（含退市），本次需同步 %d 只；数据源 %s", listFrom, len(local), len(tasks), r.stockNames())
+	}
+	if len(tasks) == 0 {
+		return nil
+	}
 	r.update(func(s *Status) { s.Total, s.Done, s.Current = len(tasks), 0, "stocks" })
 
 	type result struct {

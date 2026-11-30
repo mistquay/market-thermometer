@@ -40,6 +40,9 @@ type csIndexPerfRow struct {
 const csIndexPerfURL = "https://www.csindex.com.cn/csindex-home/perf/index-perf?indexCode=%s&startDate=%s&endDate=%s"
 
 func fetchRadarPerf(ctx context.Context, st *store.Store, client *http.Client, code string, from, to time.Time) ([]csIndexPerfRow, error) {
+	_ = ds.PaceCSIndex(ctx)
+	reqTo := to.AddDate(0, 0, 1) // 中证官网 endDate 存在当日边界截断，多查 1 天再按 LatestFinalDate 过滤
+	maxDate := min(to.Format("2006-01-02"), ds.LatestFinalDate(time.Now()))
 	// 优先走外部 csindex 插件进程（遵循插件代理与重试策略）
 	if p := ext.Get("metric_source/csindex"); p != nil && !p.Status().Disabled {
 		pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -53,18 +56,22 @@ func fetchRadarPerf(ctx context.Context, st *store.Store, client *http.Client, c
 		perr := p.Call(pctx, "radar.perf", map[string]string{
 			"code": code,
 			"from": from.Format("2006-01-02"),
-			"to":   to.Format("2006-01-02"),
+			"to":   reqTo.Format("2006-01-02"),
 		}, &out)
 		cancel()
 		if perr == nil && len(out.Rows) > 0 {
-			rows := make([]csIndexPerfRow, len(out.Rows))
-			for i, r := range out.Rows {
-				rows[i] = csIndexPerfRow{Date: r.Date, Close: r.Close, PE: r.PE}
+			rows := make([]csIndexPerfRow, 0, len(out.Rows))
+			for _, r := range out.Rows {
+				if r.Date <= maxDate {
+					rows = append(rows, csIndexPerfRow{Date: r.Date, Close: r.Close, PE: r.PE})
+				}
 			}
-			return rows, nil
+			if len(rows) > 0 {
+				return rows, nil
+			}
 		}
 	} else {
-		u := fmt.Sprintf(csIndexPerfURL, code, from.Format("20060102"), to.Format("20060102"))
+		u := fmt.Sprintf(csIndexPerfURL, code, from.Format("20060102"), reqTo.Format("20060102"))
 		pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		body, err := ds.GetBody(pctx, client, u, nil)
 		cancel()
@@ -89,7 +96,9 @@ func fetchRadarPerf(ctx context.Context, st *store.Store, client *http.Client, c
 					}
 					row := x.csIndexPerfRow
 					row.Date = t.Format("2006-01-02")
-					out = append(out, row)
+					if row.Date <= maxDate {
+						out = append(out, row)
+					}
 				}
 				if len(out) > 0 {
 					return out, nil

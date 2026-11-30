@@ -171,7 +171,7 @@ func TestSyncEmptyFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	now := time.Date(2026, 7, 10, 20, 0, 0, 0, ds.Shanghai)
+	now := time.Date(2026, 7, 13, 20, 0, 0, 0, ds.Shanghai)
 	bars := []ds.StockBar{{Date: "2026-07-09", Close: 1, Mult: 1}, {Date: "2026-07-10", Close: 1, Mult: 1}}
 	list := []ds.Stock{{Code: "000001", Kind: ds.KindStock}, {Code: "159001", Kind: ds.KindFund}, {Code: "510300", Kind: ds.KindFund}}
 	if err := st.UpsertStockList(ctx, list, now); err != nil {

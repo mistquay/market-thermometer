@@ -117,7 +117,21 @@ func (r *Runner) StartSync(full bool) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	go r.runSync(context.Background(), id, full)
+	go r.runSync(context.Background(), id, full, false)
+	return r.Current(), nil
+}
+
+// StartSyncCore 极速同步核心市场指标并立刻打分（跳过全市场 7000+ 只个股扫描，通常 1~2 秒完成）。
+func (r *Runner) StartSyncCore(full bool) (*Status, error) {
+	kind := "sync-core"
+	if full {
+		kind = "backfill"
+	}
+	id, err := r.begin(kind)
+	if err != nil {
+		return nil, err
+	}
+	go r.runSync(context.Background(), id, full, true)
 	return r.Current(), nil
 }
 
@@ -127,7 +141,7 @@ func (r *Runner) RunSync(ctx context.Context, full bool) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.runSync(ctx, id, full)
+	r.runSync(ctx, id, full, false)
 	return r.Current(), nil
 }
 
@@ -153,7 +167,7 @@ func (r *Runner) begin(kind string) (int64, error) {
 	return id, nil
 }
 
-func (r *Runner) runSync(ctx context.Context, id int64, full bool) {
+func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) {
 	var metrics []ds.Metric
 	for _, m := range ds.Metrics() {
 		if len(r.hub.Route(m.ID)) > 0 {
@@ -185,35 +199,43 @@ func (r *Runner) runSync(ctx context.Context, id int64, full bool) {
 	}
 	r.logf("%s", detail)
 
-	// 个股日线与市场广度增量：首次回填耗时较长，需在数据页手动触发；之后每日同步自动进行
-	if ctx.Err() == nil && r.hasLocalStocks(ctx) {
-		var err error
-		if len(r.stocks) > 0 {
-			err = r.syncStocks(ctx)
-		} else {
-			r.logf("未配置个股数据源，跳过个股日线同步，广度只用本地已有数据")
-		}
-		if err == nil {
-			err = r.computeDerived(ctx, true) // 近期日线可能被修正，从本地全量重算
-		}
-		if err != nil {
-			r.logf("✗ 市场广度：%v", err)
-			if state == "done" {
-				state = "partial"
+	// 第一阶段立刻打分：核心指标几秒拉完后首页立即更新到最新交易日，不再等待全市场个股同步。
+	r.score(ctx, &state, &detail)
+
+	// 个股日线与市场广度增量：极速核心模式跳过；完整模式 / 定时调度自动增量更新（已更新至当日的标的自动跳过）
+	breadthUpdated := false
+	if !skipStocks {
+		if ctx.Err() == nil && r.hasLocalStocks(ctx) {
+			var err error
+			if len(r.stocks) > 0 {
+				err = r.syncStocks(ctx)
+			} else {
+				r.logf("未配置个股数据源，跳过个股日线同步，广度只用本地已有数据")
 			}
-			detail += "；市场广度失败"
+			if err == nil {
+				err = r.computeDerived(ctx, true) // 近期日线可能被修正，从本地全量重算
+			}
+			if err != nil {
+				r.logf("✗ 市场广度：%v", err)
+				if state == "done" {
+					state = "partial"
+				}
+				detail += "；市场广度失败"
+			} else {
+				breadthUpdated = true
+			}
+		} else if len(r.stocks) > 0 {
+			r.logf("个股日线尚未回填，跳过市场广度（在数据页点击“回填市场广度”）")
 		}
-	} else if len(r.stocks) > 0 {
-		r.logf("个股日线尚未回填，跳过市场广度（在数据页点击“回填市场广度”）")
-	}
-	// 证券名称（每周一次，供组合等页面展示；失败不影响同步结果）
-	if ctx.Err() == nil {
-		if err := r.refreshNames(ctx, false); err != nil {
-			r.logf("✗ 证券名称：%v", err)
+		// 证券名称（每周一次，供组合等页面展示；失败不影响同步结果）
+		if ctx.Err() == nil {
+			if err := r.refreshNames(ctx, false); err != nil {
+				r.logf("✗ 证券名称：%v", err)
+			}
 		}
 	}
-	// 自选场外基金净值
-	if len(r.fundNAV) > 0 && ctx.Err() == nil {
+	// 自选场外基金净值（极速核心同步模式跳过，避免每次点击同步都拉 2.8 万只基金清单）
+	if !skipStocks && len(r.fundNAV) > 0 && ctx.Err() == nil {
 		if err := r.syncFunds(ctx); err != nil {
 			r.logf("✗ 基金净值：%v", err)
 			if state == "done" {
@@ -222,7 +244,10 @@ func (r *Runner) runSync(ctx context.Context, id int64, full bool) {
 			detail += "；基金净值失败"
 		}
 	}
-	r.score(ctx, &state, &detail)
+	if breadthUpdated {
+		// 市场广度更新后重算第二阶段打分，补全当日广度维度
+		r.score(ctx, &state, &detail)
+	}
 	if ctx.Err() == nil {
 		r.settleSims(ctx) // 新数据到了：撮合模拟账户的待成交委托
 	}
@@ -270,11 +295,21 @@ func (r *Runner) syncOne(ctx context.Context, m ds.Metric, full bool, to time.Ti
 	}
 	src, pts, err := r.hub.Fetch(ctx, m.ID, from, to)
 	if err != nil {
+		// 中证官网 / 东财 K 线触发 403 或限流冷却时，自动回退腾讯 / 通达信指数备用源
+		if fbSrc, fbPts, fbErr := fallbackMetric(ctx, m.ID, from, to, r.now()); fbErr == nil && len(fbPts) > 0 {
+			src, pts, err = fbSrc, fbPts, nil
+		}
+	}
+	if err != nil {
 		return err
 	}
 	n, err := r.store.UpsertPoints(ctx, m.ID, src, pts, r.now())
 	if err != nil {
 		return err
+	}
+	// 若走备用源补齐了收盘价/成交额，同时写入路由首选源条目以便按主源路由读取时也能拿到最新日期
+	if route := r.hub.Route(m.ID); len(route) > 0 && route[0] != src && (src == "tencent" || src == "tdx") {
+		_, _ = r.store.UpsertPoints(ctx, m.ID, route[0], pts, r.now())
 	}
 	rangeText := "无新数据"
 	if n > 0 {
@@ -282,6 +317,38 @@ func (r *Runner) syncOne(ctx context.Context, m ds.Metric, full bool, to time.Ti
 	}
 	r.logf("✓ %s：来自 %s，%d 条（%s）", m.Name, src, n, rangeText)
 	return nil
+}
+
+// fallbackMetric 为易触发 403/限流的核心指数指标提供腾讯 + 通达信多源自动兜底。
+func fallbackMetric(ctx context.Context, id ds.MetricID, from, to, now time.Time) (string, []ds.Point, error) {
+	switch id {
+	case ds.CNHS300Close:
+		src, bars, err := ds.FetchIndexDailyFallback(ctx, "000300", false, from, to, now)
+		if err != nil {
+			return "", nil, err
+		}
+		pts := make([]ds.Point, 0, len(bars))
+		for _, b := range bars {
+			if b.Close > 0 {
+				pts = append(pts, ds.Point{Date: b.Date, Value: b.Close})
+			}
+		}
+		return src, pts, nil
+	case ds.CNCSIAllAmount:
+		src, bars, err := ds.FetchIndexDailyFallback(ctx, "000985", true, from, to, now)
+		if err != nil {
+			return "", nil, err
+		}
+		pts := make([]ds.Point, 0, len(bars))
+		for _, b := range bars {
+			if b.Amount > 0 {
+				pts = append(pts, ds.Point{Date: b.Date, Value: b.Amount})
+			}
+		}
+		return src, pts, nil
+	default:
+		return "", nil, errors.New("无备用源")
+	}
 }
 
 // TestStockSource 直接从指定个股数据源取一只证券的日线（插件管理页的测试调用）。
