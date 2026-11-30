@@ -60,6 +60,7 @@ type Server struct {
 	stockSource   string       // 个股数据源名称，仅用于展示
 	screenerCache screenerCache
 	radarState    radarState
+	liveQuotes    *job.LiveQuoteHub
 	now           func() time.Time
 }
 
@@ -70,11 +71,20 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		pusher = job.NewPusher(st, notify.Env{HTTP: c, Proxy: c}, market.CN)
 	}
 	srv := &Server{opt: opt, stockSource: opt.StockSource, store: st, hub: hub, runner: runner, pusher: pusher, limiter: newLoginLimiter(), startedAt: time.Now(), now: time.Now}
+	srv.liveQuotes = job.NewLiveQuoteHub(opt.Crypto, func(ctx context.Context, kind, code string) (any, error) {
+		return srv.loadSecurityQuote(ctx, kind, code)
+	}, func() bool { return isCNTradingSession(srv.now()) })
 	if opt.PM.Configured() {
 		srv.pmSim = pmtrade.NewSim(st, opt.PM.Source())
 	}
 	return srv
 }
+
+func (s *Server) ConfigureLiveCrypto(sources []string, proxy string) {
+	s.liveQuotes.ConfigureCrypto(sources, s.opt.Crypto.Symbols(), proxy)
+}
+
+func (s *Server) CloseLiveQuotes() { s.liveQuotes.Close() }
 
 func (s *Server) getHub() *ds.Hub {
 	return s.hub

@@ -491,6 +491,7 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	}
 	if a.webSrv != nil {
 		a.webSrv.UpdateRuntimeState(strings.Join(stockLabels, " → "), cryptoNames)
+		a.webSrv.ConfigureLiveCrypto(cryptoNames, cryptoProxy(cfg))
 	}
 
 	a.mu.Lock()
@@ -508,6 +509,13 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	}
 	a.mu.Unlock()
 	return nil
+}
+
+func cryptoProxy(cfg *config.Config) string {
+	if cfg.Crypto.Proxy {
+		return cfg.HTTPProxy
+	}
+	return ""
 }
 
 func outboundTransport(cfg *config.Config, proxy bool) (*http.Transport, error) {
@@ -619,6 +627,8 @@ func cmdServe(args []string) error {
 		ConfigSource:  a.cfgSource,
 	}, a.store, a.hub, a.runner)
 	a.webSrv = webSrv
+	webSrv.ConfigureLiveCrypto(activePluginsOfKind(plugin.KindCrypto, a.cfg.Crypto.Sources), cryptoProxy(a.cfg))
+	defer webSrv.CloseLiveQuotes()
 
 	srv := &http.Server{
 		Addr:              a.cfg.Listen,

@@ -4,11 +4,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
+
+	"market-thermometer/internal/store"
 )
 
 // stream 提供认证后的 SSE 实时事件流（每 2.5s 推送任务状态、PM 盘口/影子信号与 HITL/套利计数），替代前端轮询。
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	if topics := r.URL.Query().Get("topics"); topics != "" {
+		s.streamLive(w, r, topics)
+		return
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, http.StatusInternalServerError, "streaming unsupported")
@@ -68,6 +76,68 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		case <-t.C:
 			if !send() {
 				return
+			}
+		}
+	}
+}
+
+func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string) {
+	topics := strings.Split(raw, ",")
+	if len(topics) > 16 {
+		writeErr(w, http.StatusBadRequest, "最多订阅 16 个行情主题")
+		return
+	}
+	symbols := s.opt.Crypto.Symbols()
+	for _, topic := range topics {
+		parts := strings.Split(topic, ":")
+		validCrypto := len(parts) == 2 && parts[0] == "crypto" && s.opt.Crypto.Configured() && slices.Contains(symbols, parts[1])
+		validStock := len(parts) == 3 && parts[0] == "quote" && (parts[1] == store.SecStock || parts[1] == store.SecFund) && reFundCode.MatchString(parts[2])
+		if !validCrypto && !validStock {
+			writeErr(w, http.StatusBadRequest, "无效的行情主题")
+			return
+		}
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	slices.Sort(topics)
+	events, unsubscribe := s.liveQuotes.Subscribe(slices.Compact(topics)...)
+	defer unsubscribe()
+	controller := http.NewResponseController(w)
+	send := func(event string) bool {
+		_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		if _, err := fmt.Fprint(w, event); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+	if !send(": connected\n\n") {
+		return
+	}
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-heartbeat.C:
+			if !send(": heartbeat\n\n") {
+				return
+			}
+		case event, open := <-events:
+			if !open {
+				return
+			}
+			if data, err := json.Marshal(event.Data); err == nil {
+				if !send(fmt.Sprintf("event: %s\ndata: %s\n\n", event.Type, data)) {
+					return
+				}
 			}
 		}
 	}

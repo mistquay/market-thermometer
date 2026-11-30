@@ -84,8 +84,14 @@ func (c *CryptoSyncer) Reconfigure(sources []ds.KlineSource, symbols []string, h
 
 // Intervals 返回同步的周期（按时长升序）。
 func (c *CryptoSyncer) Intervals() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return cryptoIntervals(c.history)
+}
+
+func cryptoIntervals(history map[string]int) []string {
 	var out []string
-	for iv := range c.history {
+	for iv := range history {
 		if _, ok := ds.KlineIntervals[iv]; ok {
 			out = append(out, iv)
 		}
@@ -96,7 +102,10 @@ func (c *CryptoSyncer) Intervals() []string {
 
 // Run 立即同步一次，之后按间隔循环，直到 ctx 结束。
 func (c *CryptoSyncer) Run(ctx context.Context) {
-	t := time.NewTicker(c.every)
+	c.mu.Lock()
+	every := c.every
+	c.mu.Unlock()
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		if err := c.SyncOnce(ctx); err != nil && !errors.Is(err, errBusySync) {
@@ -120,6 +129,7 @@ func (c *CryptoSyncer) SyncOnce(ctx context.Context) error {
 		return errBusySync
 	}
 	c.running = true
+	sources, symbols, history := c.sources, c.symbols, c.history
 	c.mu.Unlock()
 	var lines []string
 	errs := 0
@@ -131,12 +141,13 @@ func (c *CryptoSyncer) SyncOnce(ctx context.Context) error {
 		c.running, c.lastRun, c.lastLog, c.lastErrs = false, c.now(), lines, errs
 		c.mu.Unlock()
 	}()
-	for _, sym := range c.symbols {
-		for _, iv := range c.Intervals() {
+	intervals := cryptoIntervals(history)
+	for _, sym := range symbols {
+		for _, iv := range intervals {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			n, src, err := c.syncOne(ctx, sym, iv)
+			n, src, err := c.syncOne(ctx, sym, iv, history[iv], sources)
 			if err != nil {
 				errs++
 				logf("✗ %s %s：%v", sym, iv, err)
@@ -153,20 +164,20 @@ func (c *CryptoSyncer) SyncOnce(ctx context.Context) error {
 	return nil
 }
 
-func (c *CryptoSyncer) syncOne(ctx context.Context, sym, iv string) (int, string, error) {
+func (c *CryptoSyncer) syncOne(ctx context.Context, sym, iv string, historyDays int, sources []ds.KlineSource) (int, string, error) {
 	d := ds.KlineIntervals[iv]
 	now := c.now().UnixMilli()
 	last, err := c.store.KlineLast(ctx, sym, iv)
 	if err != nil {
 		return 0, "", err
 	}
-	from := now - int64(c.history[iv])*24*time.Hour.Milliseconds()
+	from := now - int64(historyDays)*24*time.Hour.Milliseconds()
 	if last > 0 {
 		from = last - 2*d.Milliseconds()
 	}
 	from -= from % d.Milliseconds() // 对齐到周期边界
 	var errs []error
-	for _, s := range c.sources {
+	for _, s := range sources {
 		ks, err := s.Klines(ctx, sym, iv, from, now)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", s.Name(), err))
@@ -218,11 +229,17 @@ func (c *CryptoSyncer) FetchRange(ctx context.Context, sym, iv string, from, to 
 
 // Price 依次从数据源取最新价。
 func (c *CryptoSyncer) Price(ctx context.Context, sym string) (float64, string, error) {
+	c.mu.Lock()
+	sources := append([]ds.KlineSource(nil), c.sources...)
+	c.mu.Unlock()
 	var errs []error
-	for _, s := range c.sources {
+	for _, s := range sources {
 		p, err := s.Price(ctx, sym)
 		if err == nil {
 			return p, s.Name(), nil
+		}
+		if ctx.Err() != nil {
+			return 0, "", ctx.Err()
 		}
 		errs = append(errs, fmt.Errorf("%s: %w", s.Name(), err))
 	}

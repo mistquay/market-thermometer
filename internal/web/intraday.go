@@ -144,21 +144,28 @@ func (s *Server) securityQuote(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 	defer cancel()
-
-	q, err := fetchTencentQuote(ctx, kind, code, s.now())
-	if err != nil {
-		q, err = fetchTDXQuote(kind, code, s.now())
-	}
+	q, err := s.loadSecurityQuote(ctx, kind, code)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "实时行情获取失败："+err.Error())
 		return
 	}
+	writeJSON(w, http.StatusOK, q)
+}
+
+func (s *Server) loadSecurityQuote(ctx context.Context, kind, code string) (LiveQuote, error) {
+	q, err := fetchTencentQuote(ctx, kind, code, s.now())
+	if err != nil && ctx.Err() == nil {
+		q, err = fetchTDXQuote(kind, code, s.now())
+	}
+	if err != nil {
+		return LiveQuote{}, err
+	}
 	if q.Name == "" {
-		if names, nerr := s.store.SecurityNames(r.Context(), []store.Security{{Kind: kind, Code: code}}); nerr == nil {
+		if names, nerr := s.store.SecurityNames(ctx, []store.Security{{Kind: kind, Code: code}}); nerr == nil {
 			q.Name = names[kind+":"+code]
 		}
 	}
-	writeJSON(w, http.StatusOK, q)
+	return q, nil
 }
 
 // securityIntraday 返回单只 A 股 / 场内 ETF 的分钟级 K 线（1m/5m/15m/30m/60m），

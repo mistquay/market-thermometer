@@ -5,6 +5,7 @@ import { cssVar } from './EChart'
 import { useTheme } from './theme'
 import { RENDERERS, useKlineRenderer, type KlineData } from './kline/kline'
 import { useToast } from './ui/Feedback'
+import { useLiveStream } from './hooks/useLiveStream'
 
 const IV_TEXT: Record<string, string> = { '1m': '1 分', '5m': '5 分', '15m': '15 分', '1h': '1 小时', '4h': '4 小时', '1d': '日线' }
 const IV_MS: Record<string, number> = {
@@ -16,6 +17,8 @@ const IV_MS: Record<string, number> = {
   '1d': 86_400_000,
 }
 const MAS = [20, 60]
+type CryptoTick = { symbol: string; price: number; source: string; time: string; pct24h?: number }
+type CryptoBar = { symbol: string; source: string; bar: Kline; closed: boolean }
 
 const pad = (n: number) => String(n).padStart(2, '0')
 function label(ms: number, daily: boolean) {
@@ -41,7 +44,7 @@ export default function Crypto() {
   const [interval, setInterval_] = useState('1h')
   const [bars, setBars] = useState<Kline[]>([])
   const [loadingMore, setLoadingMore] = useState(false)
-  const [price, setPrice] = useState<{ price: number; source: string; time?: string } | null>(null)
+  const [price, setPrice] = useState<CryptoTick | null>(null)
   const [liveOn, setLiveOn] = useState(true)
   const [cfgModal, setCfgModal] = useState(false)
   const [symbolsText, setSymbolsText] = useState('BTCUSDT, ETHUSDT')
@@ -58,6 +61,7 @@ export default function Crypto() {
   const loadingMoreRef = useRef(false)
   const earliestRef = useRef(0)
   const activeKeyRef = useRef('')
+  const formedRef = useRef({ key: '', bucket: 0, exactMinute: 0 })
 
   const loadState = useCallback(() => api.crypto().then(setState, (e: Error) => setError(e.message)), [])
   useEffect(() => {
@@ -127,89 +131,51 @@ export default function Crypto() {
     )
   }, [symbol, interval])
 
-  // 实时行情引擎：每 2 秒拉取最新现价，直接驱动当前未收盘 K 线实时跳动；跨周期自动开新柱并同步交易所精确 OHLCV
-  useEffect(() => {
-    if (!symbol || !liveOn) return
-    const reqKey = `${symbol}:${interval}`
-    const ivMs = IV_MS[interval] ?? 60_000
-    let lastBucket = 0
-    let inFlight = false
-    let disposed = false
-
-    const tickPrice = () => {
-      if (disposed || inFlight || document.visibilityState === 'hidden') return
-      inFlight = true
-      api
-        .cryptoPrice(symbol)
-        .then(
-          (res) => {
-            if (disposed || activeKeyRef.current !== reqKey) return
-            setPrice(res)
-            const nowMs = Date.now()
-            const bucket = Math.floor(nowMs / ivMs) * ivMs
-            const crossed = lastBucket > 0 && bucket > lastBucket
-            lastBucket = bucket
-
-            setBars((prev) => {
-              if (prev.length === 0) return prev
-              const last = prev[prev.length - 1]
-              if (last.t === bucket) {
-                const updated: Kline = {
-                  ...last,
-                  c: res.price,
-                  h: Math.max(last.h, res.price),
-                  l: Math.min(last.l, res.price),
-                }
-                const next = prev.slice()
-                next[next.length - 1] = updated
-                return next
-              }
-              if (bucket > last.t) {
-                // 形成当前周期的实时跳动 K 线（开盘价承接上一根收盘或现价）
-                const openP = bucket - last.t === ivMs ? last.c : res.price
-                const forming: Kline = {
-                  t: bucket,
-                  o: openP,
-                  h: Math.max(openP, res.price),
-                  l: Math.min(openP, res.price),
-                  c: res.price,
-                  v: 0,
-                  q: 0,
-                }
-                return [...prev, forming]
-              }
-              return prev
-            })
-
-            if (crossed) {
-              // 刚跨过周期边界：延迟 2 秒向交易所同步上一根刚收盘的精确 OHLCV
-              window.setTimeout(() => {
-                if (!disposed && activeKeyRef.current === reqKey) syncTail(symbol, interval, reqKey)
-              }, 2000)
-            }
-          },
-          () => {},
-        )
-        .finally(() => {
-          inFlight = false
-        })
+  const applyTick = (tick: CryptoTick) => {
+    const key = `${symbol}:${interval}`
+    if (tick.symbol !== symbol || activeKeyRef.current !== key) return
+    setPrice(tick)
+    const duration = IV_MS[interval] ?? 60_000
+    const time = Date.parse(tick.time)
+    if (!Number.isFinite(time)) return
+    const bucket = Math.floor(time / duration) * duration
+    if (formedRef.current.key !== key) formedRef.current = { key, bucket: 0, exactMinute: 0 }
+    const state = formedRef.current
+    if (bucket < state.bucket) return
+    if (state.bucket && bucket > state.bucket && (interval !== '1m' || state.exactMinute !== state.bucket)) {
+      syncTail(symbol, interval, key)
     }
-
-    tickPrice()
-    const priceTimer = window.setInterval(tickPrice, 2000)
-    const tailEvery = interval === '1m' ? 15_000 : interval === '5m' || interval === '15m' ? 30_000 : 60_000
-    const tailTimer = window.setInterval(() => {
-      if (!disposed && document.visibilityState !== 'hidden' && activeKeyRef.current === reqKey) {
-        syncTail(symbol, interval, reqKey)
+    state.bucket = bucket
+    if (interval === '1m' && state.exactMinute >= bucket) return
+    setBars((prev) => {
+      const last = prev.at(-1)
+      if (!last || bucket < last.t) return prev
+      if (bucket === last.t) {
+        return [...prev.slice(0, -1), { ...last, c: tick.price, h: Math.max(last.h, tick.price), l: Math.min(last.l, tick.price) }]
       }
-    }, tailEvery)
-
-    return () => {
-      disposed = true
-      window.clearInterval(priceTimer)
-      window.clearInterval(tailTimer)
-    }
-  }, [symbol, interval, liveOn, syncTail])
+      const open = bucket - last.t === duration ? last.c : tick.price
+      return [...prev, { t: bucket, o: open, h: Math.max(open, tick.price), l: Math.min(open, tick.price), c: tick.price, v: 0, q: 0 }]
+    })
+  }
+  const applyMinute = (event: CryptoBar) => {
+    const key = `${symbol}:${interval}`
+    if (interval !== '1m' || symbol !== event.symbol || activeKeyRef.current !== key) return
+    const { bar } = event
+    if (formedRef.current.key !== key) formedRef.current = { key, bucket: 0, exactMinute: 0 }
+    formedRef.current.exactMinute = Math.max(formedRef.current.exactMinute, bar.t)
+    setBars((prev) => {
+      const last = prev.at(-1)
+      if (!last || bar.t > last.t) return [...prev, bar]
+      if (last.t === bar.t) return [...prev.slice(0, -1), bar]
+      if (!event.closed || prev.at(-2)?.t !== bar.t) return prev
+      return [...prev.slice(0, -2), bar, last]
+    })
+  }
+  useLiveStream<{ crypto_tick: CryptoTick; crypto_bar: CryptoBar }>(
+    symbol && liveOn ? `crypto:${symbol}` : null,
+    { crypto_tick: applyTick, crypto_bar: applyMinute },
+    async () => ({ crypto_tick: await api.cryptoPrice(symbol) }),
+  )
 
   const openModuleCfg = async () => {
     try {
@@ -408,6 +374,7 @@ export default function Crypto() {
                       {(chg * 100).toFixed(2)}%
                     </span>
                   )}
+                  {price.pct24h !== undefined && <span className={price.pct24h >= 0 ? 'up' : 'down'}>{price.pct24h.toFixed(2)}% / 24h</span>}
                   <span className="text-[11px] text-[var(--ink-3)] uppercase">{price.source}</span>
                 </div>
               )}

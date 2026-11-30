@@ -7,6 +7,7 @@ import { useTheme } from './theme'
 import { RENDERERS, useKlineRenderer, type KlineData, type KlineMarker } from './kline/kline'
 import { NotesBox } from './NotesBox'
 import { useToast } from './ui/Feedback'
+import { useLiveStream } from './hooks/useLiveStream'
 
 const KIND_TEXT: Record<string, string> = { stock: '股票', fund: '场内基金', ofund: '场外基金' }
 const MAS = [20, 60, 250]
@@ -156,84 +157,74 @@ export default function Quote() {
     }
   }, [target])
 
-  // 盘中实时报价拉取：首次立即拉取，交易时段每 5 秒自动轮询刷新
-  useEffect(() => {
-    if (!target || (target.kind !== 'stock' && target.kind !== 'fund')) return
-    const reqKey = `${target.kind}:${target.code}`
-    let timer: number | undefined
-    let cancelled = false
-    const pull = () => {
-      api.securityQuote(target.kind, target.code).then(
-        (res) => {
-          if (cancelled || activeKeyRef.current !== reqKey) return
-          setLiveQuote(res)
-          if (res.trading) {
-            timer = window.setTimeout(pull, 5000)
-          }
-        },
-        () => {},
-      )
-    }
-    pull()
-    return () => {
-      cancelled = true
-      if (timer) window.clearTimeout(timer)
-    }
-  }, [target])
+  const stockTarget = target && (target.kind === 'stock' || target.kind === 'fund') ? target : null
+  const lastMinute = useRef('')
+  const minuteReady = useRef(false)
+  const minuteRefresh = useRef(false)
 
-  // 分钟级 K 线实时拉取（1m / 5m / 15m / 30m / 60m），盘中每 10 秒刷新最新根
+  const pullIntraday = useCallback((initial: boolean) => {
+    if (!target || (target.kind !== 'stock' && target.kind !== 'fund') || interval === '1d') return
+    const key = `${target.kind}:${target.code}:${interval}`
+    minuteRefresh.current = true
+    api.securityIntraday(target.kind, target.code, interval, 0, initial ? 320 : 5).then(
+      (res) => {
+        if (activeIvKeyRef.current !== key) return
+        if (initial) {
+          setIntradayBars(res.bars)
+          intradayNextOffsetRef.current = res.nextOffset
+          intradayHasMoreRef.current = res.hasMore
+          minuteReady.current = true
+        } else if (res.bars.length > 0) {
+          setIntradayBars((prev) => {
+            const byTime = new Map(prev.map((bar) => [bar.t, bar]))
+            for (const bar of res.bars) byTime.set(bar.t, bar)
+            return Array.from(byTime.values()).sort((a, b) => a.t - b.t)
+          })
+        }
+      },
+      (e: Error) => { if (initial && activeIvKeyRef.current === key) setError(e.message) },
+    ).finally(() => {
+      if (activeIvKeyRef.current !== key) return
+      minuteRefresh.current = false
+      if (initial) setIntradayLoading(false)
+    })
+  }, [target, interval])
+
   useEffect(() => {
-    if (!target || (target.kind !== 'stock' && target.kind !== 'fund') || interval === '1d') {
+    lastMinute.current = ''
+    minuteReady.current = false
+    minuteRefresh.current = false
+    if (!stockTarget || interval === '1d') {
+      activeIvKeyRef.current = ''
       setIntradayBars([])
       setIntradayLoading(false)
       return
     }
-    const ivKey = `${target.kind}:${target.code}:${interval}`
-    activeIvKeyRef.current = ivKey
+    const key = `${stockTarget.kind}:${stockTarget.code}:${interval}`
+    activeIvKeyRef.current = key
     intradayNextOffsetRef.current = 0
     intradayHasMoreRef.current = false
     loadingMoreRef.current = false
     setLoadingMore(false)
     setIntradayLoading(true)
-    let timer: number | undefined
-    let cancelled = false
+    pullIntraday(true)
+    return () => { if (activeIvKeyRef.current === key) activeIvKeyRef.current = '' }
+  }, [stockTarget, interval, pullIntraday])
 
-    const pullLatest = (initial: boolean) => {
-      api
-        .securityIntraday(target.kind, target.code, interval, 0, 320)
-        .then(
-          (res) => {
-            if (cancelled || activeIvKeyRef.current !== ivKey) return
-            if (initial) {
-              setIntradayBars(res.bars)
-              intradayNextOffsetRef.current = res.nextOffset
-              intradayHasMoreRef.current = res.hasMore
-            } else if (res.bars.length > 0) {
-              setIntradayBars((prev) => {
-                if (prev.length === 0) return res.bars
-                const map = new Map(prev.map((b) => [b.t, b]))
-                for (const b of res.bars) map.set(b.t, b)
-                return Array.from(map.values()).sort((a, b) => a.t - b.t)
-              })
-            }
-            if (res.trading) {
-              timer = window.setTimeout(() => pullLatest(false), 10000)
-            }
-          },
-          (e: Error) => {
-            if (initial && !cancelled && activeIvKeyRef.current === ivKey) setError(e.message)
-          },
-        )
-        .finally(() => {
-          if (initial && !cancelled && activeIvKeyRef.current === ivKey) setIntradayLoading(false)
-        })
-    }
-    pullLatest(true)
-    return () => {
-      cancelled = true
-      if (timer) window.clearTimeout(timer)
-    }
-  }, [target, interval])
+  useLiveStream<{ stock_quote: LiveQuote }>(
+    stockTarget ? `quote:${stockTarget.kind}:${stockTarget.code}` : null,
+    { stock_quote: (quote) => {
+      if (`${quote.kind}:${quote.code}` !== activeKeyRef.current) return
+      setLiveQuote(quote)
+      if (!quote.trading || interval === '1d' || minuteRefresh.current) return
+      const minute = quote.time.slice(0, 16)
+      if (minute !== lastMinute.current) {
+        lastMinute.current = minute
+        pullIntraday(!minuteReady.current)
+      }
+    } },
+    async () => stockTarget ? { stock_quote: await api.securityQuote(stockTarget.kind, stockTarget.code) } : {},
+  )
 
   const loadOlder = useCallback(() => {
     if (!target || (target.kind !== 'stock' && target.kind !== 'fund')) return
@@ -910,7 +901,7 @@ export default function Quote() {
                 </div>
                 {interval !== '1d' && (
                   <span className="text-[11px] text-[var(--ink-3)]">
-                    向左拖动自动加载更早分钟线{liveQuote?.trading ? ' · 盘中每 10 秒自动更新' : ''}
+                    向左拖动自动加载更早分钟线{liveQuote?.trading ? ' · 盘中随报价更新' : ''}
                   </span>
                 )}
               </div>

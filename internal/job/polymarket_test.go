@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 // fakePM：一个 15 分钟系列，结束时间每 15 分钟一个，now 之前的已结算。
 type fakePM struct {
 	now       time.Time
-	history   int
+	history   atomic.Int32
 	pages     int
 	failAfter int          // >0 时已结算事件翻到该偏移量就报错（模拟中途失败）
 	late      map[int]bool // 已过结束时间、但数据源还没标记关闭的事件
@@ -73,7 +74,7 @@ func (f *fakePM) EventsAfter(ctx context.Context, q ds.PMEventQuery, cursor stri
 }
 func (f *fakePM) Search(context.Context, string, int) ([]ds.PMEvent, error) { return nil, nil }
 func (f *fakePM) PriceHistory(_ context.Context, token string, from, to int64, _ int) ([]ds.PricePoint, error) {
-	f.history++
+	f.history.Add(1)
 	return []ds.PricePoint{{T: from, P: 0.5}, {T: to, P: 0.01}}, nil
 }
 func (f *fakePM) Book(context.Context, string) (ds.Book, error) { return ds.Book{}, nil }
@@ -110,16 +111,17 @@ func TestPMSync(t *testing.T) {
 	if len(evs) != 96 { // 结束时间在 [now-1d, now]：06:30（前一天）~ 06:15
 		t.Fatalf("closed events %d", len(evs))
 	}
-	if f.history != 50 {
-		t.Fatalf("history budget: %d", f.history)
+	if f.history.Load() != 50 {
+		t.Fatalf("history budget: %d", f.history.Load())
 	}
 	// 第二轮：没有新结算事件，只补剩余价格历史；只请求一页已结算
-	f.history, f.pages = 0, 0
+	f.history.Store(0)
+	f.pages = 0
 	if err := p.SyncOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if f.history != 46 || f.pages != 2 {
-		t.Fatalf("second round: history %d pages %d", f.history, f.pages)
+	if f.history.Load() != 46 || f.pages != 2 {
+		t.Fatalf("second round: history %d pages %d", f.history.Load(), f.pages)
 	}
 	stats, err := st.PMSeriesStatsAll(ctx)
 	if err != nil || len(stats) != 1 || stats[0].Closed != 96 || stats[0].WithHist != 96 || stats[0].Events != 98 {
