@@ -120,8 +120,10 @@ func FetchIndexDailyTDX(ctx context.Context, code string, from, to time.Time, no
 
 // FetchIndexDailyTencent 通过腾讯 fqkline 接口分页拉取指数历史日线（免费、稳定，不触发中证 403）。
 func FetchIndexDailyTencent(ctx context.Context, code string, from, to time.Time, now time.Time) ([]IndexDailyBar, error) {
-	prefix := indexMarketPrefix(code)
-	key := prefix + code
+	return fetchTencentIndexBars(ctx, indexFallbackHTTP, indexMarketPrefix(code)+code, from, to, now)
+}
+
+func fetchTencentIndexBars(ctx context.Context, client *http.Client, key string, from, to, now time.Time) ([]IndexDailyBar, error) {
 	fromStr := from.Format("2006-01-02")
 	toStr := min(to.Format("2006-01-02"), LatestFinalDate(now))
 	const pageSize = 640
@@ -129,19 +131,19 @@ func FetchIndexDailyTencent(ctx context.Context, code string, from, to time.Time
 	seen := map[string]bool{}
 	for end := toStr; end >= fromStr; {
 		u := fmt.Sprintf("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=%s,day,%s,%s,%d,", key, fromStr, end, pageSize)
-		body, err := GetBodyOnce(ctx, indexFallbackHTTP, u, nil)
+		body, err := GetBodyOnce(ctx, client, u, nil)
 		if err != nil {
 			if len(out) > 0 {
 				break
 			}
-			return nil, fmt.Errorf("tencent index %s: %w", code, err)
+			return nil, fmt.Errorf("tencent index %s: %w", key, err)
 		}
 		var r struct {
 			Code int                                   `json:"code"`
 			Data map[string]map[string]json.RawMessage `json:"data"`
 		}
 		if err := json.Unmarshal(body, &r); err != nil {
-			return nil, fmt.Errorf("tencent index %s decode: %w", code, err)
+			return nil, fmt.Errorf("tencent index %s decode: %w", key, err)
 		}
 		raw, ok := r.Data[key]["day"]
 		if !ok {

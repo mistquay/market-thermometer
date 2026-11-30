@@ -672,6 +672,9 @@ export const api = {
       series: Record<string, Record<string, number>>
       sources: Record<string, string>
     }>('GET', `/api/indices/history?codes=${encodeURIComponent(codes.join(','))}&from=${encodeURIComponent(from)}`),
+  globalMarketHistory: (codes: string[], from: string) => request<{
+    series: Record<string, Record<string, number>>; sources: Record<string, string>; errors: Record<string, string>
+  }>('GET', `/api/markets/history?codes=${encodeURIComponent(codes.join(','))}&from=${encodeURIComponent(from)}`),
   signals: () => request<SignalsResp>('GET', '/api/signals'),
   params: () => request<ParamsResp>('GET', '/api/params'),
   saveParams: (name: string, params: FullParams, activate: boolean) =>

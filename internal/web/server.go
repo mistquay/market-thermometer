@@ -136,6 +136,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/radar", s.auth(s.radar))
 	api.HandleFunc("GET /api/scores", s.auth(s.scores))
 	api.HandleFunc("GET /api/indices/history", s.auth(s.indicesHistory))
+	api.HandleFunc("GET /api/markets/history", s.auth(s.globalMarketHistory))
 	api.HandleFunc("GET /api/signals", s.auth(s.signals))
 	api.HandleFunc("GET /api/params", s.auth(s.params))
 	api.HandleFunc("POST /api/params", s.auth(s.saveParams))

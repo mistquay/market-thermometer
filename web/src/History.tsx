@@ -4,6 +4,7 @@ import { api, type ScoreSeries } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { pct } from './temperature'
 import { useTheme } from './theme'
+import GlobalMarketHistory from './GlobalMarketHistory'
 
 const RANGES = [
   { key: '1y', label: '1 年', years: 1 },
@@ -345,6 +346,11 @@ export default function History() {
           </div>
         </div>
       </div>
+
+      <GlobalMarketHistory from={sliceInfo?.fromDate ?? '2021-01-01'} hs300={Object.fromEntries((data?.dates ?? []).flatMap((date, index) => {
+        const close = data?.series.close[index]
+        return close == null ? [] : [[date, close]]
+      }))} />
 
       {/* 区间动态 KPI 概览条 */}
       {sliceInfo && (
