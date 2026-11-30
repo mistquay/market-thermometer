@@ -236,7 +236,7 @@
 - **阶段一（底座加固与真实时）**
   - [x] `T1.1` 外部插件 `ext.Process` 并发池 / 多路复用
   - [x] `T1.2` 估值雷达防 403 脏缓存 + 备用兜底 + DuckDB 持久化
-  - [ ] `T1.3` `csindex` `000300` 单次响应合并 + PE 第二免费兜底源
+  - [x] `T1.3` `csindex` `000300` 单次响应合并 + PE 第二免费兜底源
   - [ ] `T1.4` 统一 `LiveQuoteHub`（OKX/Binance WS + A 股按需聚合）+ SSE 推送改造
   - [ ] `T1.5` 同步后自动失效选股缓存 + 8 大宽基日线 DuckDB 持久化
   - [ ] `T1.6` 清洗 `stock_daily_ext` 历史异常高低价 + `tdxIntradayPool` 优雅关闭

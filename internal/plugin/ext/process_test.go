@@ -23,6 +23,7 @@ func TestHelperProcess(t *testing.T) {
 	fmt.Println("plugin starting (stray stdout line)") // 非协议输出：宿主应忽略
 	in := bufio.NewScanner(os.Stdin)
 	cfg := map[string]string{}
+	perfCalls := 0
 	for in.Scan() {
 		var req struct {
 			ID     int64           `json:"id"`
@@ -49,6 +50,9 @@ func TestHelperProcess(t *testing.T) {
 			cfg = p.Config
 			fmt.Fprintln(os.Stderr, "initialized with mode="+cfg["mode"])
 			reply(map[string]any{}, "")
+		case "radar.perf":
+			perfCalls++
+			reply(map[string]any{"rows": []map[string]any{{"date": "2026-01-05", "close": 4000, "peg": 10 + perfCalls}}}, "")
 		case "metric.fetch":
 			switch cfg["mode"] {
 			case "slow":
@@ -103,6 +107,26 @@ func helperSpec(t *testing.T, manifest string, timeout time.Duration) Spec {
 }
 
 const metricManifest = `{"name":"demo_%s","kind":"metric_source","version":"0.1.0","metrics":[{"id":"ext.demo_%s","name":"演示"}]}`
+
+func TestCSIndexPluginSharesRawPerfRows(t *testing.T) {
+	p, err := Load(helperSpec(t, `{"name":"csindex","kind":"metric_source","version":"1"}`, 3*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	from := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	to := from.AddDate(0, 0, 4)
+	s := &metricSource{p: p, now: func() time.Time { return to.Add(12 * time.Hour) }}
+	for _, item := range []struct {
+		id   ds.MetricID
+		want float64
+	}{{ds.CNHS300Close, 4000}, {ds.CNHS300PE, 11}} {
+		pts, err := s.Fetch(t.Context(), item.id, from, to)
+		if err != nil || len(pts) != 1 || pts[0].Value != item.want {
+			t.Fatalf("fetch %s: %v, %v", item.id, pts, err)
+		}
+	}
+}
 
 func TestMetricPlugin(t *testing.T) {
 	p, err := Install(helperSpec(t, fmt.Sprintf(metricManifest, "ok", "ok"), 10*time.Second))

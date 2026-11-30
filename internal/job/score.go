@@ -3,6 +3,8 @@ package job
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -59,6 +61,13 @@ func Run(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p
 		if err != nil {
 			return strategy.Result{}, nil, err
 		}
+		if metric == ds.CNHS300PE && src != ds.HS300PEFallbackSource && have[metric][ds.HS300PEFallbackSource] {
+			secondary, err := st.Series(ctx, metric, ds.HS300PEFallbackSource, "", "")
+			if err != nil {
+				return strategy.Result{}, nil, err
+			}
+			pts = fillMissingPoints(pts, secondary)
+		}
 		raw[role] = pts
 		sources[role] = src
 	}
@@ -66,6 +75,20 @@ func Run(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p
 		p.Weights[2] = 0 // 完全没有广度数据（未配置个股数据源）：视为不启用，而不是每天都降级
 	}
 	return strat.Run(engine.Align(raw, p.MaxFillDays), p), sources, nil
+}
+
+func fillMissingPoints(preferred, secondary []ds.Point) []ds.Point {
+	dates := make(map[string]bool, len(preferred))
+	for _, p := range preferred {
+		dates[p.Date] = true
+	}
+	for _, p := range secondary {
+		if !dates[p.Date] {
+			preferred = append(preferred, p)
+		}
+	}
+	slices.SortFunc(preferred, func(a, b ds.Point) int { return strings.Compare(a.Date, b.Date) })
+	return preferred
 }
 
 // Score 按生效参数重算该市场全部得分、状态机与事件并写库（全量重算，幂等）。

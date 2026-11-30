@@ -11,6 +11,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/datasource/csindex"
 	"market-thermometer/internal/notify"
 	"market-thermometer/internal/plugin"
 )
@@ -159,16 +160,10 @@ func orDefault(s, d string) string {
 
 // ---- 1. 指标数据源 (metric_source) ----
 
-type metricCacheItem struct {
-	pts []ds.Point
-	at  time.Time
-}
-
 type metricSource struct {
-	p     *Process
-	now   func() time.Time
-	cmu   sync.Mutex
-	cache map[string]metricCacheItem
+	p    *Process
+	now  func() time.Time
+	perf csindex.PerfCache
 }
 
 func (s *metricSource) Name() string { return s.p.manifest.Name }
@@ -182,47 +177,81 @@ func (s *metricSource) Provides() []ds.MetricID {
 }
 
 func (s *metricSource) Fetch(ctx context.Context, m ds.MetricID, from, to time.Time) ([]ds.Point, error) {
-	fromStr, toStr := from.Format("2006-01-02"), to.Format("2006-01-02")
-	cacheKey := string(m) + "|" + fromStr + "|" + toStr
+	fromStr, toStr := from.Format(time.DateOnly), to.Format(time.DateOnly)
+	var raw []ds.Point
 	if s.Name() == "csindex" {
-		s.cmu.Lock()
-		if it, ok := s.cache[cacheKey]; ok && time.Since(it.at) < 3*time.Minute {
-			s.cmu.Unlock()
-			return append([]ds.Point(nil), it.pts...), nil
+		code, field := csindex.MetricField(m)
+		if code != "" {
+			rows, err := s.perf.Fetch(ctx, code, from, to, func(ctx context.Context) ([]csindex.Row, error) {
+				return FetchCSIndexPerf(ctx, s.p, code, from, to)
+			})
+			if err == nil {
+				raw = csindex.Points(rows, field)
+			} else if !metricMethodUnavailable(err) {
+				return nil, unwrapRPC(err)
+			}
 		}
-		s.cmu.Unlock()
-		if err := ds.PaceCSIndex(ctx); err != nil {
-			return nil, err
+	}
+	if raw == nil {
+		reqTo := toStr
+		if s.Name() == "csindex" {
+			if err := ds.PaceCSIndex(ctx); err != nil {
+				return nil, err
+			}
+			reqTo = to.AddDate(0, 0, 1).Format(time.DateOnly)
 		}
+		var res struct {
+			Points []ds.Point `json:"points"`
+		}
+		params := map[string]string{"metric": string(m), "from": fromStr, "to": reqTo}
+		if err := s.p.Call(ctx, "metric.fetch", params, &res); err != nil {
+			return nil, unwrapRPC(err)
+		}
+		raw = res.Points
 	}
-	var res struct {
-		Points []ds.Point `json:"points"`
-	}
-	reqTo := toStr
-	// 中证官网 index-perf 对部分指数（000300/000985）的 endDate 为半开区间，外部 csindex 插件多传 1 天再按原 toStr 截断。
-	if s.Name() == "csindex" {
-		reqTo = to.AddDate(0, 0, 1).Format("2006-01-02")
-	}
-	params := map[string]string{"metric": string(m), "from": fromStr, "to": reqTo}
-	if err := s.p.Call(ctx, "metric.fetch", params, &res); err != nil {
-		return nil, unwrapRPC(err)
-	}
-	pts, err := CleanPoints(res.Points, fromStr, toStr)
+	pts, err := CleanPoints(raw, fromStr, toStr)
 	if err != nil {
 		return nil, fmt.Errorf("插件 %s 返回的数据不合法：%w", s.Name(), err)
 	}
 	if s.now != nil {
 		pts = ds.ClipFinal(pts, s.now())
 	}
-	if s.Name() == "csindex" && len(pts) > 0 {
-		s.cmu.Lock()
-		if s.cache == nil {
-			s.cache = map[string]metricCacheItem{}
-		}
-		s.cache[cacheKey] = metricCacheItem{pts: append([]ds.Point(nil), pts...), at: time.Now()}
-		s.cmu.Unlock()
-	}
 	return pts, nil
+}
+
+func metricMethodUnavailable(err error) bool {
+	var rpc *rpcError
+	return errors.As(err, &rpc) && (rpc.Code == -32601 || strings.Contains(rpc.Message, "method not found"))
+}
+
+// FetchCSIndexPerf 获取原始指数行，保留旧插件 pe 字段兼容性。
+func FetchCSIndexPerf(ctx context.Context, p *Process, code string, from, to time.Time) ([]csindex.Row, error) {
+	fromDate, toDate := from.Format(time.DateOnly), to.Format(time.DateOnly)
+	var out struct {
+		Rows []struct {
+			csindex.Row
+			LegacyPE *float64 `json:"pe"`
+		} `json:"rows"`
+	}
+	err := p.Call(ctx, "radar.perf", map[string]string{
+		"code": code,
+		"from": fromDate,
+		"to":   to.AddDate(0, 0, 1).Format(time.DateOnly),
+	}, &out)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]csindex.Row, 0, len(out.Rows))
+	for _, wire := range out.Rows {
+		row := wire.Row
+		if row.PE == nil {
+			row.PE = wire.LegacyPE
+		}
+		if date := row.Date; date >= fromDate && date <= toDate {
+			rows = append(rows, row)
+		}
+	}
+	return rows, nil
 }
 
 func CleanPoints(pts []ds.Point, from, to string) ([]ds.Point, error) {

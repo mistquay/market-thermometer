@@ -43,19 +43,24 @@ type Runner struct {
 	start time.Time
 	now   func() time.Time
 
-	stocks    []ds.StockSource // 个股 / 场内基金日线数据源，按顺序回退；为空则不同步
-	stockConc int
-	funds     []ds.StockSource // 场内基金日线数据源顺序；为空时同 stocks
-	skipFunds bool             // 不同步场内基金日线
-	fallbacks atomic.Int64     // 本次同步回退到次级数据源的次数
-	fundNAV   []ds.FundSource  // 场外基金净值数据源
+	stocks        []ds.StockSource // 个股 / 场内基金日线数据源，按顺序回退；为空则不同步
+	stockConc     int
+	funds         []ds.StockSource // 场内基金日线数据源顺序；为空时同 stocks
+	skipFunds     bool             // 不同步场内基金日线
+	fallbacks     atomic.Int64     // 本次同步回退到次级数据源的次数
+	fundNAV       []ds.FundSource  // 场外基金净值数据源
+	peFallback    func(context.Context, time.Time, time.Time, time.Time) ([]ds.Point, error)
+	indexFallback func(context.Context, string, bool, time.Time, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 
 	mu  sync.Mutex
 	cur *Status
 }
 
 func NewRunner(st *store.Store, hub *ds.Hub, mkt market.Market, backfillStart time.Time) *Runner {
-	return &Runner{store: st, hub: hub, mkt: mkt, start: backfillStart, now: time.Now}
+	return &Runner{
+		store: st, hub: hub, mkt: mkt, start: backfillStart, now: time.Now,
+		peFallback: ds.FetchHS300PEFallback, indexFallback: ds.FetchIndexDailyFallback,
+	}
 }
 
 // SetHub 热更新指标路由中心。
@@ -178,9 +183,26 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) {
 
 	to := r.now().In(ds.Shanghai)
 	var failed []string
+	var hs300From time.Time
+	var hs300FromErr error
+	if len(r.hub.Route(ds.CNHS300Close)) > 0 && len(r.hub.Route(ds.CNHS300PE)) > 0 {
+		closeFrom, closeErr := r.metricFrom(ctx, ds.CNHS300Close, full)
+		peFrom, peErr := r.metricFrom(ctx, ds.CNHS300PE, full)
+		hs300From, hs300FromErr = closeFrom, errors.Join(closeErr, peErr)
+		if peFrom.Before(closeFrom) {
+			hs300From = peFrom
+		}
+	}
 	for _, m := range metrics {
 		r.update(func(s *Status) { s.Current = m.Name })
-		if err := r.syncOne(ctx, m, full, to); err != nil {
+		from, err := hs300From, hs300FromErr
+		if from.IsZero() || (m.ID != ds.CNHS300Close && m.ID != ds.CNHS300PE) {
+			from, err = r.metricFrom(ctx, m.ID, full)
+		}
+		if err == nil {
+			err = r.syncOne(ctx, m, from, to)
+		}
+		if err != nil {
 			failed = append(failed, m.Name)
 			r.logf("✗ %s：%v", m.Name, err)
 		}
@@ -278,26 +300,33 @@ func (r *Runner) finish(id int64, state, detail string) {
 	r.update(func(s *Status) { s.State, s.Current, s.FinishedAt = state, "", finished })
 }
 
-func (r *Runner) syncOne(ctx context.Context, m ds.Metric, full bool, to time.Time) error {
+func (r *Runner) metricFrom(ctx context.Context, metric ds.MetricID, full bool) (time.Time, error) {
 	from := r.start
 	if !full {
-		last, err := r.store.LastDate(ctx, m.ID)
+		last, err := r.store.LastDate(ctx, metric)
 		if err != nil {
-			return err
+			return time.Time{}, err
 		}
 		if last != "" {
 			t, err := time.Parse("2006-01-02", last)
 			if err != nil {
-				return err
+				return time.Time{}, err
 			}
 			from = t.AddDate(0, 0, -incrementalOverlap)
 		}
 	}
+	return from, nil
+}
+
+func (r *Runner) syncOne(ctx context.Context, m ds.Metric, from, to time.Time) error {
 	src, pts, err := r.hub.Fetch(ctx, m.ID, from, to)
-	if err != nil {
+	needsFallback := err != nil || (len(pts) == 0 && (m.ID == ds.CNHS300PE || m.ID == ds.CNHS300TRClose))
+	if needsFallback && ctx.Err() == nil {
 		// 中证官网 / 东财 K 线触发 403 或限流冷却时，自动回退腾讯 / 通达信指数备用源
-		if fbSrc, fbPts, fbErr := fallbackMetric(ctx, m.ID, from, to, r.now()); fbErr == nil && len(fbPts) > 0 {
+		if fbSrc, fbPts, fbErr := r.fallbackMetric(ctx, m.ID, from, to); fbErr == nil && len(fbPts) > 0 {
 			src, pts, err = fbSrc, fbPts, nil
+		} else if fbErr != nil && err != nil {
+			err = errors.Join(err, fbErr)
 		}
 	}
 	if err != nil {
@@ -320,10 +349,17 @@ func (r *Runner) syncOne(ctx context.Context, m ds.Metric, full bool, to time.Ti
 }
 
 // fallbackMetric 为易触发 403/限流的核心指数指标提供腾讯 + 通达信多源自动兜底。
-func fallbackMetric(ctx context.Context, id ds.MetricID, from, to, now time.Time) (string, []ds.Point, error) {
+func (r *Runner) fallbackMetric(ctx context.Context, id ds.MetricID, from, to time.Time) (string, []ds.Point, error) {
+	now := r.now()
 	switch id {
+	case ds.CNHS300PE:
+		pts, err := r.peFallback(ctx, from, to, now)
+		return ds.HS300PEFallbackSource, pts, err
+	case ds.CNHS300TRClose:
+		pts, err := r.estimateHS300TotalReturn(ctx, from, to)
+		return ds.HS300TREstimatedSource, pts, err
 	case ds.CNHS300Close:
-		src, bars, err := ds.FetchIndexDailyFallback(ctx, "000300", false, from, to, now)
+		src, bars, err := r.indexFallback(ctx, "000300", false, from, to, now)
 		if err != nil {
 			return "", nil, err
 		}
@@ -335,7 +371,7 @@ func fallbackMetric(ctx context.Context, id ds.MetricID, from, to, now time.Time
 		}
 		return src, pts, nil
 	case ds.CNCSIAllAmount:
-		src, bars, err := ds.FetchIndexDailyFallback(ctx, "000985", true, from, to, now)
+		src, bars, err := r.indexFallback(ctx, "000985", true, from, to, now)
 		if err != nil {
 			return "", nil, err
 		}

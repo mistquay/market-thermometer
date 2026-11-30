@@ -40,29 +40,7 @@ func fetchRadarPerf(ctx context.Context, client *http.Client, code string, from,
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	if p := ext.Get("metric_source/csindex"); p != nil && !p.Status().Disabled {
-		var out struct {
-			Rows []struct {
-				csindex.Row
-				LegacyPE *float64 `json:"pe"`
-			} `json:"rows"`
-		}
-		err := p.Call(ctx, "radar.perf", map[string]string{
-			"code": code,
-			"from": from.Format(time.DateOnly),
-			"to":   to.AddDate(0, 0, 1).Format(time.DateOnly),
-		}, &out)
-		if err != nil {
-			return nil, err
-		}
-		rows := make([]csindex.Row, 0, len(out.Rows))
-		for _, wire := range out.Rows {
-			row := wire.Row
-			if row.PE == nil {
-				row.PE = wire.LegacyPE
-			}
-			rows = append(rows, row)
-		}
-		return rows, nil
+		return ext.FetchCSIndexPerf(ctx, p, code, from, to)
 	}
 	return csindex.FetchPerf(ctx, client, code, from, to)
 }
@@ -297,10 +275,11 @@ func (s *Server) readRadarRows(ctx context.Context, def radarDef, from, to time.
 		if def.IsTR {
 			metric = ds.CNHS300TRClose
 		}
-		for _, src := range []string{"eastmoney", "tdx", "tencent", "csindex"} {
+		for _, src := range []string{ds.HS300TREstimatedSource, "eastmoney", "tdx", "tencent", "csindex"} {
 			merge(read(metric, src), nil)
 		}
 		if !def.IsTR {
+			merge(nil, read(ds.CNHS300PE, ds.HS300PEFallbackSource))
 			merge(nil, read(ds.CNHS300PE, "csindex"))
 		}
 	}

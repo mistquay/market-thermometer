@@ -1,6 +1,18 @@
 package csindex
 
-import "testing"
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+)
 
 func TestParsePerf(t *testing.T) {
 	body := `{"code":"200","msg":"Success","data":[
@@ -28,5 +40,56 @@ func TestParsePerf(t *testing.T) {
 func TestParsePerfError(t *testing.T) {
 	if _, err := ParsePerf([]byte(`{"code":"500","msg":"服务器异常","data":null}`)); err == nil {
 		t.Fatal("want error")
+	}
+}
+
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestFetchCloseAndPESharePerfRequest(t *testing.T) {
+	var calls atomic.Int32
+	client := &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		if req.URL.Query().Get("endDate") != "20261201" {
+			return nil, fmt.Errorf("wrong endDate: %s", req.URL.Query().Get("endDate"))
+		}
+		time.Sleep(30 * time.Millisecond)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"code":"200","data":[{"tradeDate":"20261130","close":4114.32,"peg":13.37},{"tradeDate":"20261201","close":5000,"peg":14}]}`))}, nil
+	})}
+	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	s := &Source{http: client, now: func() time.Time { return now }}
+	var wg sync.WaitGroup
+	for _, metric := range []struct {
+		id    ds.MetricID
+		value float64
+	}{{ds.CNHS300Close, 4114.32}, {ds.CNHS300PE, 13.37}} {
+		wg.Go(func() {
+			pts, err := s.Fetch(t.Context(), metric.id, now.AddDate(0, 0, -2), now)
+			if err != nil || len(pts) != 1 || pts[0].Value != metric.value {
+				t.Errorf("%s: %v, %v", metric.id, pts, err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("upstream requests: %d", n)
+	}
+}
+
+func TestPerfCacheDoesNotKeep403(t *testing.T) {
+	var cache PerfCache
+	now := time.Now()
+	_, err := cache.Fetch(t.Context(), "000300", now, now, func(context.Context) ([]Row, error) {
+		return nil, &ds.HTTPError{Status: 403}
+	})
+	if !ds.IsBlocked(err) {
+		t.Fatalf("expected first request to be rejected: %v", err)
+	}
+	rows, err := cache.Fetch(t.Context(), "000300", now, now, func(context.Context) ([]Row, error) {
+		return []Row{{Date: now.Format(time.DateOnly), Close: new(100.0)}}, nil
+	})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("retry: %v %v", rows, err)
 	}
 }

@@ -2,16 +2,17 @@ package datasource
 
 // A股标准指标。插件声明自己能提供其中哪些，路由由配置决定。
 const (
-	CNHS300Close     MetricID = "cn.hs300.close"
-	CNHS300TRClose   MetricID = "cn.hs300.tr_close"
-	CNHS300PE        MetricID = "cn.hs300.pe_ttm"
-	CNBondY10        MetricID = "cn.bond.y10"
-	CNCSIAllTurnover MetricID = "cn.csiall.turnover" // 已停用（兼容旧单测常量）
-	CNMarketAmount   MetricID = "cn.market.amount"   // 已停用（兼容旧单测常量）
-	CNCSIAllAmount   MetricID = "cn.csiall.amount"
-	CNMarginBuy      MetricID = "cn.margin.buy_amount"
-	CNMarketFloatMV  MetricID = "cn.market.float_mv"
-	CNBreadthMA200   MetricID = "cn.breadth.ma200"
+	HS300TREstimatedSource          = "estimated"
+	CNHS300Close           MetricID = "cn.hs300.close"
+	CNHS300TRClose         MetricID = "cn.hs300.tr_close"
+	CNHS300PE              MetricID = "cn.hs300.pe_ttm"
+	CNBondY10              MetricID = "cn.bond.y10"
+	CNCSIAllTurnover       MetricID = "cn.csiall.turnover" // 已停用（兼容旧单测常量）
+	CNMarketAmount         MetricID = "cn.market.amount"   // 已停用（兼容旧单测常量）
+	CNCSIAllAmount         MetricID = "cn.csiall.amount"
+	CNMarginBuy            MetricID = "cn.margin.buy_amount"
+	CNMarketFloatMV        MetricID = "cn.market.float_mv"
+	CNBreadthMA200         MetricID = "cn.breadth.ma200"
 )
 
 func init() {
