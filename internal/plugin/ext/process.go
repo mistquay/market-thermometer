@@ -148,6 +148,9 @@ func (p *Process) callLocked(ctx context.Context, method string, params, result 
 	if p.disabled {
 		return ErrDisabled
 	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if p.cmd == nil {
 		if err := p.startLocked(ctx); err != nil {
 			return err
@@ -221,7 +224,9 @@ func (p *Process) startLocked(ctx context.Context) error {
 	p.cmd, p.stdin, p.lines, p.done = cmd, stdin, lines, done
 	p.setInfo(func(s *Status) { s.Running, s.PID, s.Starts = true, cmd.Process.Pid, len(p.starts) })
 	init := map[string]any{"protocol": ProtocolVersion, "config": orEmpty(p.config)}
-	if err := p.roundTrip(ctx, "initialize", init, nil); err != nil {
+	initCtx, cancel := context.WithTimeout(context.Background(), p.spec.Timeout)
+	defer cancel()
+	if err := p.roundTrip(initCtx, "initialize", init, nil); err != nil {
 		p.stopLocked()
 		return fmt.Errorf("插件 %s 初始化失败：%w", p.manifest.Name, err)
 	}
@@ -247,13 +252,20 @@ func (p *Process) roundTrip(ctx context.Context, method string, params, result a
 		p.stopLocked()
 		return fmt.Errorf("写入插件失败（进程可能已退出）：%w", err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, p.spec.Timeout)
+	procCtx, cancel := context.WithTimeout(context.Background(), p.spec.Timeout)
 	defer cancel()
 	for {
 		select {
 		case <-ctx.Done():
+			// 调用方主动取消（如浏览器切换页面）：结束当前请求但不计入插件崩溃重启熔断计数
+			if procCtx.Err() == nil && len(p.starts) > 0 {
+				p.starts = p.starts[:len(p.starts)-1]
+			}
 			p.stopLocked()
-			return fmt.Errorf("调用 %s 超时或取消（%v），已结束插件进程：%w", method, p.spec.Timeout, ctx.Err())
+			return ctx.Err()
+		case <-procCtx.Done():
+			p.stopLocked()
+			return fmt.Errorf("调用 %s 超时或取消（%v），已结束插件进程：%w", method, p.spec.Timeout, procCtx.Err())
 		case line, ok := <-p.lines:
 			if !ok {
 				p.stopLocked()

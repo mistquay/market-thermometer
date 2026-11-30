@@ -59,6 +59,31 @@ func RegisterStock(name string, f StockFactory) {
 	stockReg[name] = f
 }
 
+// UpsertStock 动态登记或更新个股数据源插件。
+func UpsertStock(name string, f StockFactory) {
+	stockMu.Lock()
+	defer stockMu.Unlock()
+	stockReg[name] = f
+}
+
+// UnregisterStock 动态卸载个股数据源插件。
+func UnregisterStock(name string) {
+	stockMu.Lock()
+	defer stockMu.Unlock()
+	delete(stockReg, name)
+}
+
+// RegisteredStocks 返回全部已登记个股数据源名称。
+func RegisteredStocks() []string {
+	stockMu.RLock()
+	defer stockMu.RUnlock()
+	out := make([]string, 0, len(stockReg))
+	for k := range stockReg {
+		out = append(out, k)
+	}
+	return out
+}
+
 // BuildStock 按名称构造个股插件。
 func BuildStock(name string, env Env) (StockSource, error) {
 	stockMu.RLock()

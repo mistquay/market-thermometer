@@ -131,6 +131,14 @@ func (s *Server) runBacktest(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	days, _, err := job.LoadDays(r.Context(), s.store, s.hub, market.CN, p)
 	if err != nil {
+		if strings.Contains(err.Error(), "尚未同步") {
+			empty := backtest.Run(nil, nil, cfg)
+			writeJSON(w, http.StatusOK, map[string]any{
+				"paramsVersion": p.Version(), "activeVersion": active.Version(), "params": p,
+				"elapsedMs": time.Since(start).Milliseconds(), "result": empty,
+			})
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

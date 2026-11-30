@@ -66,7 +66,7 @@ class Plugin:
 
     def _dispatch(self, method, params):
         if method == "initialize":
-            if (params or {}).get("protocol") != PROTOCOL:
+            if (params or {}).get("protocol") not in (1, 2):
                 raise PluginError("协议版本不匹配：宿主 %s，插件 %s" % ((params or {}).get("protocol"), PROTOCOL))
             self.config = (params or {}).get("config") or {}
             if self._on_init:

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,26 +15,38 @@ import (
 	"market-thermometer/internal/plugin"
 )
 
-// 外部插件按清单类型适配成核心已有的接口，并登记到对应注册表。目前支持指标数据源与推送渠道；
-// 个股 / 基金源、派生指标、策略、交易通道的外部适配按需再加（协议文档中已预留方法名）。
+// 外部进程插件宿主桥接（协议 v2）：支持全部核心插件类型（指标源、个股日线源、场外基金源、加密行情源、预测市场源、消息推送、交易通道），
+// 并支持运行时动态热安装、热升级与卸载。
 
-const maxPoints = 200_000 // 单次返回的数据点上限
+const maxPoints = 500_000
 
 var (
 	mu    sync.Mutex
-	procs = map[string]*Process{} // 插件 ID → 进程
+	procs = map[string]*Process{}
 )
 
-// Install 读取清单并把外部插件登记到对应注册表。须在构建数据源 Hub 之前调用（清单中的新指标在此定义）。
+// Install 安装（或热替换）一个独立进程插件并桥接到对应业务注册表。
 func Install(spec Spec) (*Process, error) {
+	return install(spec, false)
+}
+
+// InstallOrReplace 允许覆盖同名已安装插件（用于插件在线更新或重装）。
+func InstallOrReplace(spec Spec) (*Process, error) {
+	return install(spec, true)
+}
+
+func install(spec Spec, replace bool) (*Process, error) {
 	p, err := Load(spec)
 	if err != nil {
 		return nil, err
 	}
 	m := p.manifest
-	if _, dup := plugin.Get(m.Kind, m.Name); dup {
-		return nil, fmt.Errorf("插件 %s 与已有插件重名", m.ID())
+	if !replace {
+		if _, dup := plugin.Get(m.Kind, m.Name); dup {
+			return nil, fmt.Errorf("插件 %s 与已有插件重名", m.ID())
+		}
 	}
+
 	switch m.Kind {
 	case plugin.KindMetric:
 		if len(m.Metrics) == 0 {
@@ -41,38 +54,94 @@ func Install(spec Spec) (*Process, error) {
 		}
 		for _, d := range m.Metrics {
 			if _, ok := ds.Lookup(ds.MetricID(d.ID)); !ok {
-				ds.Define(ds.Metric{ID: ds.MetricID(d.ID), Market: d.Market, Name: orDefault(d.Name, d.ID), Unit: d.Unit,
-					LagDays: d.LagDays, Note: orDefault(d.Note, "外部插件 "+m.Name+" 定义")})
+				ds.Define(ds.Metric{
+					ID: ds.MetricID(d.ID), Market: d.Market, Name: orDefault(d.Name, d.ID), Unit: d.Unit,
+					LagDays: d.LagDays, Note: orDefault(d.Note, "由插件 "+m.Label+" 提供"),
+				})
 			}
 		}
-		ds.Register(m.Name, func(env ds.Env) (ds.Source, error) { return &metricSource{p: p, now: env.Now}, nil })
+		ds.Upsert(m.Name, func(env ds.Env) (ds.Source, error) { return &metricSource{p: p, now: env.Now}, nil })
+
+	case plugin.KindStock:
+		ds.UpsertStock(m.Name, func(env ds.Env) (ds.StockSource, error) {
+			return &stockSource{p: p}, nil
+		})
+
+	case plugin.KindFund:
+		ds.UpsertFund(m.Name, func(env ds.Env) (ds.FundSource, error) {
+			return &fundSource{p: p}, nil
+		})
+
+	case plugin.KindCrypto:
+		ds.UpsertKline(m.Name, func(env ds.Env) (ds.KlineSource, error) {
+			return &cryptoSource{p: p}, nil
+		})
+
+	case plugin.KindPrediction:
+		ds.UpsertPrediction(m.Name, func(env ds.Env) (ds.PredictionSource, error) {
+			return &predictionSource{p: p}, nil
+		})
+
 	case plugin.KindNotifier:
-		notify.Register(notify.Kind{Name: m.Name, Label: m.Label, Fields: m.Config, External: true,
-			New: func(cfg map[string]string, _ notify.Env) (notify.Notifier, error) {
-				return &notifier{p: p, cfg: cfg}, nil
-			}})
+		notify.Upsert(notify.Kind{
+			Name: m.Name, Label: m.Label, Fields: m.Config, External: true,
+			New: func(cfg map[string]string, env notify.Env) (notify.Notifier, error) {
+				return &notifier{p: p, cfg: cfg, proxy: env.ProxyAddr}, nil
+			},
+		})
+
 	case plugin.KindBroker:
-		// 交易通道：通过 ext.GetBroker(name) 调用，遵循 docs/plugin-protocol.md §5
+		// 通过 ext.GetBroker(name) 获取
 	default:
 		return nil, fmt.Errorf("暂不支持外部 %s 类型的插件（%s）", plugin.KindLabel[m.Kind], m.Name)
 	}
-	if err := plugin.Register(m); err != nil {
+
+	if err := plugin.Upsert(m); err != nil {
 		return nil, err
 	}
+
 	mu.Lock()
+	if old := procs[m.ID()]; old != nil {
+		old.Close()
+	}
 	procs[m.ID()] = p
 	mu.Unlock()
 	return p, nil
 }
 
-// Get 返回外部插件进程；不存在时返回 nil。
+// Uninstall 停止插件进程并从全部注册表中移除。
+func Uninstall(id string) {
+	mu.Lock()
+	p := procs[id]
+	delete(procs, id)
+	mu.Unlock()
+	if p != nil {
+		m := p.manifest
+		p.Close()
+		switch m.Kind {
+		case plugin.KindMetric:
+			ds.Unregister(m.Name)
+		case plugin.KindStock:
+			ds.UnregisterStock(m.Name)
+		case plugin.KindFund:
+			ds.UnregisterFund(m.Name)
+		case plugin.KindCrypto:
+			ds.UnregisterKline(m.Name)
+		case plugin.KindPrediction:
+			ds.UnregisterPrediction(m.Name)
+		case plugin.KindNotifier:
+			notify.Unregister(m.Name)
+		}
+	}
+	plugin.Unregister(id)
+}
+
 func Get(id string) *Process {
 	mu.Lock()
 	defer mu.Unlock()
 	return procs[id]
 }
 
-// CloseAll 结束全部外部插件进程（服务退出时调用）。
 func CloseAll() {
 	mu.Lock()
 	defer mu.Unlock()
@@ -88,7 +157,7 @@ func orDefault(s, d string) string {
 	return s
 }
 
-// ---- 指标数据源 ----
+// ---- 1. 指标数据源 (metric_source) ----
 
 type metricSource struct {
 	p   *Process
@@ -111,7 +180,7 @@ func (s *metricSource) Fetch(ctx context.Context, m ds.MetricID, from, to time.T
 	}
 	params := map[string]string{"metric": string(m), "from": from.Format("2006-01-02"), "to": to.Format("2006-01-02")}
 	if err := s.p.Call(ctx, "metric.fetch", params, &res); err != nil {
-		return nil, err
+		return nil, unwrapRPC(err)
 	}
 	pts, err := CleanPoints(res.Points, params["from"], params["to"])
 	if err != nil {
@@ -123,8 +192,6 @@ func (s *metricSource) Fetch(ctx context.Context, m ds.MetricID, from, to time.T
 	return pts, nil
 }
 
-// CleanPoints 校验并整理插件返回的数据点：日期须为 YYYY-MM-DD 且在 [from, to] 内，数值有限；
-// 按日期排序，同一天重复时报错。
 func CleanPoints(pts []ds.Point, from, to string) ([]ds.Point, error) {
 	if len(pts) > maxPoints {
 		return nil, fmt.Errorf("数据点过多（%d > %d）", len(pts), maxPoints)
@@ -150,19 +217,254 @@ func CleanPoints(pts []ds.Point, from, to string) ([]ds.Point, error) {
 	return out, nil
 }
 
-// ---- 推送渠道 ----
+// ---- 2. 个股与场内基金源 (stock_source，支持 ExtCollector + NameCollector) ----
+
+type stockSource struct {
+	p     *Process
+	mu    sync.Mutex
+	names map[string]string
+	ext   map[string][]ds.StockExt
+}
+
+func (s *stockSource) Name() string { return s.p.manifest.Name }
+
+func (s *stockSource) ListStocks(ctx context.Context) ([]ds.Stock, error) {
+	var res struct {
+		Stocks []ds.Stock        `json:"stocks"`
+		Names  map[string]string `json:"names"`
+	}
+	err := s.p.Call(ctx, "stocks.list", map[string]any{}, &res)
+	if err != nil {
+		var re *rpcError
+		if errors.As(err, &re) && (re.Code == -32004 || strings.Contains(re.Message, "不支持")) {
+			return nil, ds.ErrNotSupported
+		}
+		return nil, unwrapRPC(err)
+	}
+	if len(res.Names) > 0 {
+		s.mu.Lock()
+		if s.names == nil {
+			s.names = map[string]string{}
+		}
+		for k, v := range res.Names {
+			if v != "" {
+				s.names[k] = v
+			}
+		}
+		s.mu.Unlock()
+	}
+	return res.Stocks, nil
+}
+
+func (s *stockSource) Bars(ctx context.Context, code, from, to string) ([]ds.StockBar, error) {
+	var res struct {
+		Bars []ds.StockBar `json:"bars"`
+		Ext  []ds.StockExt `json:"ext"`
+		Name string        `json:"name"`
+	}
+	if err := s.p.Call(ctx, "stocks.bars", map[string]string{"code": code, "from": from, "to": to}, &res); err != nil {
+		return nil, unwrapRPC(err)
+	}
+	if len(res.Ext) > 0 || res.Name != "" {
+		s.mu.Lock()
+		if len(res.Ext) > 0 {
+			if s.ext == nil {
+				s.ext = map[string][]ds.StockExt{}
+			}
+			s.ext[code] = res.Ext
+		}
+		if res.Name != "" {
+			if s.names == nil {
+				s.names = map[string]string{}
+			}
+			s.names[code] = res.Name
+		}
+		s.mu.Unlock()
+	}
+	return res.Bars, nil
+}
+
+func (s *stockSource) TakeExt() map[string][]ds.StockExt {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.ext
+	s.ext = nil
+	return out
+}
+
+func (s *stockSource) TakeNames() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.names
+	s.names = nil
+	return out
+}
+
+// ---- 3. 场外公募基金源 (fund_source) ----
+
+type fundSource struct {
+	p *Process
+}
+
+func (s *fundSource) Name() string { return s.p.manifest.Name }
+
+func (s *fundSource) ListFunds(ctx context.Context) ([]ds.FundInfo, error) {
+	var res struct {
+		Funds []ds.FundInfo `json:"funds"`
+	}
+	if err := s.p.Call(ctx, "funds.list", map[string]any{}, &res); err != nil {
+		return nil, unwrapRPC(err)
+	}
+	return res.Funds, nil
+}
+
+func (s *fundSource) NAV(ctx context.Context, code, from string) ([]ds.FundNAV, error) {
+	var res struct {
+		NAVs []ds.FundNAV `json:"navs"`
+	}
+	if err := s.p.Call(ctx, "funds.nav", map[string]string{"code": code, "from": from}, &res); err != nil {
+		return nil, unwrapRPC(err)
+	}
+	return res.NAVs, nil
+}
+
+// ---- 4. 加密货币行情源 (crypto_source) ----
+
+type cryptoSource struct {
+	p *Process
+}
+
+func (s *cryptoSource) Name() string { return s.p.manifest.Name }
+
+func (s *cryptoSource) Klines(ctx context.Context, symbol, interval string, from, to int64) ([]ds.Kline, error) {
+	var res struct {
+		Klines []ds.Kline `json:"klines"`
+	}
+	params := map[string]any{"symbol": symbol, "interval": interval, "from": from, "to": to}
+	if err := s.p.Call(ctx, "crypto.klines", params, &res); err != nil {
+		return nil, unwrapRPC(err)
+	}
+	return res.Klines, nil
+}
+
+func (s *cryptoSource) Price(ctx context.Context, symbol string) (float64, error) {
+	var res struct {
+		Price float64 `json:"price"`
+	}
+	if err := s.p.Call(ctx, "crypto.price", map[string]string{"symbol": symbol}, &res); err != nil {
+		return 0, unwrapRPC(err)
+	}
+	return res.Price, nil
+}
+
+// ---- 5. 预测市场行情源 (prediction_source，含 PredictionActivity) ----
+
+type predictionSource struct {
+	p *Process
+}
+
+func (s *predictionSource) Name() string { return s.p.manifest.Name }
+
+func (s *predictionSource) Events(ctx context.Context, q ds.PMEventQuery) ([]ds.PMEvent, error) {
+	var res struct {
+		Events []ds.PMEvent `json:"events"`
+	}
+	if err := s.p.Call(ctx, "pm.events", map[string]any{"query": q}, &res); err != nil {
+		return nil, unwrapRPC(err)
+	}
+	return res.Events, nil
+}
+
+func (s *predictionSource) EventsAfter(ctx context.Context, q ds.PMEventQuery, cursor string) ([]ds.PMEvent, string, error) {
+	var res struct {
+		Events     []ds.PMEvent `json:"events"`
+		NextCursor string       `json:"nextCursor"`
+	}
+	if err := s.p.Call(ctx, "pm.eventsAfter", map[string]any{"query": q, "cursor": cursor}, &res); err != nil {
+		return nil, "", unwrapRPC(err)
+	}
+	return res.Events, res.NextCursor, nil
+}
+
+func (s *predictionSource) Search(ctx context.Context, text string, limit int) ([]ds.PMEvent, error) {
+	var res struct {
+		Events []ds.PMEvent `json:"events"`
+	}
+	if err := s.p.Call(ctx, "pm.search", map[string]any{"text": text, "limit": limit}, &res); err != nil {
+		return nil, unwrapRPC(err)
+	}
+	return res.Events, nil
+}
+
+func (s *predictionSource) PriceHistory(ctx context.Context, token string, from, to int64, fidelity int) ([]ds.PricePoint, error) {
+	var res struct {
+		Points []ds.PricePoint `json:"points"`
+	}
+	params := map[string]any{"token": token, "from": from, "to": to, "fidelity": fidelity}
+	if err := s.p.Call(ctx, "pm.priceHistory", params, &res); err != nil {
+		return nil, unwrapRPC(err)
+	}
+	return res.Points, nil
+}
+
+func (s *predictionSource) Book(ctx context.Context, token string) (ds.Book, error) {
+	var res struct {
+		Book ds.Book `json:"book"`
+	}
+	if err := s.p.Call(ctx, "pm.book", map[string]string{"token": token}, &res); err != nil {
+		return ds.Book{}, unwrapRPC(err)
+	}
+	return res.Book, nil
+}
+
+func (s *predictionSource) Books(ctx context.Context, tokens []string) ([]ds.Book, error) {
+	var res struct {
+		Books []ds.Book `json:"books"`
+	}
+	if err := s.p.Call(ctx, "pm.books", map[string]any{"tokens": tokens}, &res); err != nil {
+		return nil, unwrapRPC(err)
+	}
+	return res.Books, nil
+}
+
+func (s *predictionSource) TopActiveEvents(ctx context.Context, limit int) ([]ds.PMEvent, error) {
+	var res struct {
+		Events []ds.PMEvent `json:"events"`
+	}
+	if err := s.p.Call(ctx, "pm.topActive", map[string]any{"limit": limit}, &res); err != nil {
+		return nil, unwrapRPC(err)
+	}
+	return res.Events, nil
+}
+
+func (s *predictionSource) RecentTrades(ctx context.Context, user, condID string, limit int) ([]ds.PMTrade, error) {
+	var res struct {
+		Trades []ds.PMTrade `json:"trades"`
+	}
+	params := map[string]any{"user": user, "condId": condID, "limit": limit}
+	if err := s.p.Call(ctx, "pm.recentTrades", params, &res); err != nil {
+		return nil, unwrapRPC(err)
+	}
+	return res.Trades, nil
+}
+
+// ---- 6. 推送渠道 (notifier) ----
 
 type notifier struct {
-	p   *Process
-	cfg map[string]string
+	p     *Process
+	cfg   map[string]string
+	proxy string
 }
 
 func (n *notifier) Send(ctx context.Context, m notify.Message) error {
-	params := map[string]any{"config": n.cfg, "title": m.Title, "lines": m.Lines, "markdown": m.Markdown(), "text": m.Text()}
-	err := n.p.Call(ctx, "notify.send", params, nil)
-	var re *rpcError
-	if errors.As(err, &re) {
-		return fmt.Errorf("%s", re.Message)
+	params := map[string]any{
+		"config":   n.cfg,
+		"proxy":    n.proxy,
+		"title":    m.Title,
+		"lines":    m.Lines,
+		"markdown": m.Markdown(),
+		"text":     m.Text(),
 	}
-	return err
+	err := n.p.Call(ctx, "notify.send", params, nil)
+	return unwrapRPC(err)
 }

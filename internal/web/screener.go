@@ -20,11 +20,32 @@ type screenerCache struct {
 	rows    []store.ScreenerRow
 }
 
-// screener 基于本地 stock_bar + stock_daily_ext 进行全市场筛选与排序（首次按最新日构建缓存，后续毫秒级响应）。
+// screener 基于本地 stock_bar + stock_daily_ext 进行全市场筛选、排序与可选的历史截面后验回测。
 func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	refresh := r.URL.Query().Get("refresh") == "1"
-	rows, asOf, elapsedMs, err := s.loadScreener(ctx, refresh)
+	q := r.URL.Query()
+	refresh := q.Get("refresh") == "1"
+	asOfReq := strings.TrimSpace(q.Get("asOf"))
+	if asOfReq != "" {
+		if _, err := time.Parse("2006-01-02", asOfReq); err != nil {
+			writeErr(w, http.StatusBadRequest, "历史截面日期格式应为 YYYY-MM-DD")
+			return
+		}
+	}
+
+	var (
+		rows      []store.ScreenerRow
+		asOf      string
+		elapsedMs int64
+		err       error
+	)
+	if asOfReq != "" {
+		began := time.Now()
+		rows, asOf, err = s.store.BuildScreenerSnapshotAt(ctx, asOfReq)
+		elapsedMs = time.Since(began).Milliseconds()
+	} else {
+		rows, asOf, elapsedMs, err = s.loadScreener(ctx, refresh)
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -35,7 +56,6 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		wSet[w.Kind+":"+w.Code] = true
 	}
 
-	q := r.URL.Query()
 	kind := q.Get("kind")
 	if kind == "" {
 		kind = "stock"
@@ -183,6 +203,16 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	if len(matched) > limit {
 		matched = matched[:limit]
 	}
+
+	var backtest *store.ScreenerBacktestSummary
+	if asOfReq != "" && len(matched) > 0 {
+		btBegan := time.Now()
+		if bt, err := s.store.FillScreenerForwardReturns(ctx, asOf, matched); err == nil {
+			backtest = bt
+		}
+		elapsedMs += time.Since(btBegan).Milliseconds()
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"asOf":      asOf,
 		"universe":  len(rows),
@@ -190,6 +220,69 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		"watched":   len(watchedList),
 		"elapsedMs": elapsedMs,
 		"items":     matched,
+		"backtest":  backtest,
+	})
+}
+
+func (s *Server) screenerPresetsList(w http.ResponseWriter, r *http.Request) {
+	items, err := s.store.ScreenerPresets(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) screenerPresetSave(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name        string `json:"name"`
+		FiltersJSON string `json:"filtersJson"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || len([]rune(name)) > 32 {
+		writeErr(w, http.StatusBadRequest, "方案名称须为 1–32 个字符")
+		return
+	}
+	if strings.TrimSpace(req.FiltersJSON) == "" || len(req.FiltersJSON) > 8192 {
+		writeErr(w, http.StatusBadRequest, "筛选条件数据非法")
+		return
+	}
+	saved, err := s.store.SaveScreenerPreset(r.Context(), name, req.FiltersJSON, s.now())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+func (s *Server) screenerPresetDelete(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "无效的方案 ID")
+		return
+	}
+	if err := s.store.DeleteScreenerPreset(r.Context(), id); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) sectorETFs(w http.ResponseWriter, r *http.Request) {
+	began := time.Now()
+	items, asOf, err := s.store.SectorETFRadar(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"asOf":      asOf,
+		"items":     items,
+		"elapsedMs": time.Since(began).Milliseconds(),
 	})
 }
 
@@ -212,13 +305,16 @@ func (s *Server) stockWatchAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Code = strings.TrimSpace(req.Code)
-	if (req.Kind != "stock" && req.Kind != "fund") || len(req.Code) != 6 {
+	if (req.Kind != "stock" && req.Kind != "fund" && req.Kind != "ofund") || len(req.Code) != 6 {
 		writeErr(w, http.StatusBadRequest, "无效的证券类别或代码")
 		return
 	}
 	if err := s.store.WatchStock(r.Context(), req.Kind, req.Code, s.now()); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if req.Kind == "ofund" {
+		_ = s.store.WatchFund(r.Context(), req.Code, s.now())
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -229,6 +325,9 @@ func (s *Server) stockWatchDelete(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.UnwatchStock(r.Context(), kind, code); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if kind == "ofund" {
+		_ = s.store.UnwatchFund(r.Context(), code)
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

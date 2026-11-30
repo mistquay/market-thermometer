@@ -24,7 +24,7 @@ const (
 )
 
 // ErrNoStockSource 表示未配置个股数据源。
-var ErrNoStockSource = errors.New("未配置个股数据源（config.yaml 的 stocks.source），无法同步个股日线")
+var ErrNoStockSource = errors.New("未启用个股数据源插件，请在「插件与模块」页面安装并启用个股数据源")
 
 // SetStocks 配置个股数据源（按顺序回退）与并发数；为空时不同步个股日线（本地已有日线仍可用于计算广度）。
 func (r *Runner) SetStocks(srcs []ds.StockSource, concurrency int) {

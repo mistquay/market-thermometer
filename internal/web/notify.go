@@ -48,7 +48,7 @@ func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settings := map[string]string{}
-	for _, k := range []string{job.SettingSignals, job.SettingSignalsSince, job.SettingWeekly, job.SettingOpsAlerts, job.SettingScheduleStart, job.SettingScheduleDeadline} {
+	for _, k := range []string{job.SettingSignals, job.SettingSignalsSince, job.SettingDaily, job.SettingWeekly, job.SettingOpsAlerts, job.SettingScheduleStart, job.SettingScheduleDeadline} {
 		v, err := s.store.Setting(ctx, k)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -70,6 +70,7 @@ func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
 		"logs":             logs,
 		"signals":          settings[job.SettingSignals] == "on",
 		"since":            settings[job.SettingSignalsSince],
+		"daily":            settings[job.SettingDaily] == "on",
 		"weekly":           settings[job.SettingWeekly] == "on",
 		"opsAlerts":        settings[job.SettingOpsAlerts] == "on",
 		"scheduleStart":    schedStart,
@@ -174,17 +175,28 @@ func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg := notify.Message{
-		Title: "【A股温度计 · 测试消息】",
-		Lines: []string{"这是一条测试消息，用于确认推送渠道配置正确。", "发送时间：" + s.now().In(ds.Shanghai).Format("2006-01-02 15:04:05")},
+		Title: "【脉图投研 · 渠道连通测试】",
+		Lines: []string{"这是一条测试消息，用于确认脉图投研推送渠道配置正确。", "发送时间：" + s.now().In(ds.Shanghai).Format("2006-01-02 15:04:05")},
 	}
 	res := s.pusher.SendTo(r.Context(), []store.NotifyChannel{c}, msg)[0]
 	writeJSON(w, http.StatusOK, res)
+}
+
+// sendDailyTest 立即向所有已启用渠道试推一份最新交易日的收盘简报。
+func (s *Server) sendDailyTest(w http.ResponseWriter, r *http.Request) {
+	results, err := s.pusher.SendDailyNow(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 
 func (s *Server) saveNotifySettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var req struct {
 		Signals          *bool   `json:"signals"`
+		Daily            *bool   `json:"daily"`
 		Weekly           *bool   `json:"weekly"`
 		OpsAlerts        *bool   `json:"opsAlerts"`
 		ScheduleStart    *string `json:"scheduleStart"`
@@ -201,6 +213,17 @@ func (s *Server) saveNotifySettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		changes["signals"] = *req.Signals
+	}
+	if req.Daily != nil {
+		v := ""
+		if *req.Daily {
+			v = "on"
+		}
+		if err := s.store.SetSetting(ctx, job.SettingDaily, v); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		changes["daily"] = *req.Daily
 	}
 	if req.Weekly != nil {
 		v := ""

@@ -46,6 +46,28 @@ func RegisterFund(name string, f FundFactory) {
 	fundReg[name] = f
 }
 
+func UpsertFund(name string, f FundFactory) {
+	fundMu.Lock()
+	defer fundMu.Unlock()
+	fundReg[name] = f
+}
+
+func UnregisterFund(name string) {
+	fundMu.Lock()
+	defer fundMu.Unlock()
+	delete(fundReg, name)
+}
+
+func RegisteredFunds() []string {
+	fundMu.RLock()
+	defer fundMu.RUnlock()
+	out := make([]string, 0, len(fundReg))
+	for k := range fundReg {
+		out = append(out, k)
+	}
+	return out
+}
+
 // BuildFund 按名称构造基金插件。
 func BuildFund(name string, env Env) (FundSource, error) {
 	fundMu.RLock()

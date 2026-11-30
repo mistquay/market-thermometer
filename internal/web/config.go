@@ -3,8 +3,11 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -123,7 +126,7 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// configGet 返回数据库化的全部系统配置、内置默认值、来源与生效方式（白盒可观测）。
+// configGet 返回数据库化的全部系统配置、存储引擎状态与热重载信息。
 func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 	cfg, source, updatedAt, ok, err := s.store.LoadAppConfig(r.Context())
 	if err != nil {
@@ -147,13 +150,14 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 		"updatedAt":       updatedAt,
 		"dbPath":          mainPath,
 		"tickDbPath":      tickPath,
-		"hotReloadKeys":   []string{"polymarket.strategy.minEdge", "polymarket.strategy.df"},
-		"restartKeys":     []string{"listen", "httpProxy", "backfillStart", "sources", "stocks", "funds", "crypto", "polymarket.book", "polymarket.series"},
-		"pluginsReadOnly": true,
+		"engineStats":     s.store.EngineStats(),
+		"hotReloadKeys":   []string{"httpProxy", "backfillStart", "sources", "stocks", "funds", "crypto", "polymarket"},
+		"restartKeys":     []string{"listen"},
+		"pluginsReadOnly": false,
 	})
 }
 
-// configSave 将 Web 编辑的配置写入数据库，对支持热更新的参数立即生效，并写审计日志。
+// configSave 将 Web 编辑的配置写入数据库并触发运行时热重载（仅监听端口变更才需重启）。
 func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 	var next config.Config
 	if err := json.NewDecoder(r.Body).Decode(&next); err != nil {
@@ -172,7 +176,7 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 	if !ok && s.opt.Config != nil {
 		prev = s.opt.Config.Clone()
 	}
-	// 安全边界：外部进程插件的可执行路径与命令不能经由 Web 修改（防止任意命令执行）
+	// 安全边界：config.Plugins 中的手工命令不能经由 /api/config 篡改
 	if prev != nil {
 		next.Plugins = prev.Plugins
 		next.DBPath = prev.DBPath
@@ -191,23 +195,17 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 		s.opt.PMShadow.UpdateParams(next.Polymarket.Strategy.MinEdge, next.Polymarket.Strategy.DF)
 		hotApplied = append(hotApplied, "polymarket.strategy.minEdge", "polymarket.strategy.df")
 	}
+	if s.opt.OnReload != nil {
+		if rerr := s.opt.OnReload(r.Context()); rerr == nil {
+			hotApplied = append(hotApplied, "runtime")
+		}
+	}
 
-	restartRequired := prev == nil ||
-		prev.Listen != next.Listen ||
-		prev.HTTPProxy != next.HTTPProxy ||
-		prev.BackfillStart != next.BackfillStart ||
-		prev.Polymarket.Book.WS != next.Polymarket.Book.WS ||
-		prev.Polymarket.Book.EveryMs != next.Polymarket.Book.EveryMs ||
-		prev.Polymarket.Strategy.Shadow != next.Polymarket.Strategy.Shadow ||
-		prev.Polymarket.Proxy != next.Polymarket.Proxy ||
-		prev.Crypto.Proxy != next.Crypto.Proxy
+	restartRequired := prev != nil && prev.Listen != next.Listen
 
 	s.audit(r.Context(), "config.save", "app_config", map[string]any{
 		"listen":          next.Listen,
-		"pmWS":            next.Polymarket.Book.WS,
-		"pmShadow":        next.Polymarket.Strategy.Shadow,
-		"pmMinEdge":       next.Polymarket.Strategy.MinEdge,
-		"pmDF":            next.Polymarket.Strategy.DF,
+		"httpProxy":       next.HTTPProxy,
 		"hotApplied":      hotApplied,
 		"restartRequired": restartRequired,
 	})
@@ -219,10 +217,12 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// configReset 将数据库配置重置为内置零配置默认值（保留口令哈希与外部插件列表）。
+// configReset 将数据库配置重置为内置零配置默认值并热更新。
 func (s *Server) configReset(w http.ResponseWriter, r *http.Request) {
 	def := config.Default()
+	var prevListen string
 	if prev, _, _, ok, err := s.store.LoadAppConfig(r.Context()); err == nil && ok {
+		prevListen = prev.Listen
 		def.Plugins = prev.Plugins
 		def.DBPath = prev.DBPath
 		def.TickDBPath = prev.TickDBPath
@@ -234,6 +234,55 @@ func (s *Server) configReset(w http.ResponseWriter, r *http.Request) {
 	if s.opt.PMShadow != nil {
 		s.opt.PMShadow.UpdateParams(def.Polymarket.Strategy.MinEdge, def.Polymarket.Strategy.DF)
 	}
+	if s.opt.OnReload != nil {
+		_ = s.opt.OnReload(r.Context())
+	}
 	s.audit(r.Context(), "config.reset", "app_config", map[string]any{"resetTo": "default"})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": def, "restartRequired": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": def, "restartRequired": prevListen != "" && prevListen != def.Listen})
+}
+
+// configTestProxy 一键检测出站代理连通性。
+func (s *Server) configTestProxy(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		HTTPProxy string `json:"httpProxy"`
+		TargetURL string `json:"targetUrl"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	proxyStr := strings.TrimSpace(req.HTTPProxy)
+	if proxyStr == "" {
+		if cfg, _, _, ok, _ := s.store.LoadAppConfig(r.Context()); ok {
+			proxyStr = strings.TrimSpace(cfg.HTTPProxy)
+		}
+	}
+	if proxyStr == "" {
+		writeErr(w, http.StatusBadRequest, "请先填写代理地址（如 http://127.0.0.1:7890）")
+		return
+	}
+	u, err := url.Parse(proxyStr)
+	if err != nil || u.Host == "" {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("代理地址格式不正确：%q", proxyStr))
+		return
+	}
+	target := strings.TrimSpace(req.TargetURL)
+	if target == "" {
+		target = "https://api.telegram.org"
+	}
+	client := &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: &http.Transport{Proxy: http.ProxyURL(u)},
+	}
+	began := time.Now()
+	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodHead, target, nil)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	resp, err := client.Do(httpReq)
+	elapsed := time.Since(began).Milliseconds()
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "elapsedMs": elapsed, "error": err.Error(), "target": target})
+		return
+	}
+	resp.Body.Close()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "elapsedMs": elapsed, "status": resp.StatusCode, "target": target})
 }

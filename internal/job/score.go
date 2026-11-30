@@ -51,7 +51,7 @@ func Run(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p
 		src := pickSource(hub.Route(metric), have[metric])
 		if src == "" {
 			if role == market.RoleClose {
-				return strategy.Result{}, nil, fmt.Errorf("缺少标的收盘价 %s，无法建立交易日历", metric)
+				return strategy.Result{}, nil, fmt.Errorf("尚未同步核心指数历史收盘价，请先在「数据同步」页执行同步")
 			}
 			continue // 缺维度由引擎按降级处理
 		}

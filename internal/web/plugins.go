@@ -5,136 +5,164 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/plugin"
 	"market-thermometer/internal/plugin/ext"
+	pmarket "market-thermometer/internal/plugin/market"
 	"market-thermometer/internal/store"
 )
 
-// 插件管理：内置插件只读（配置在 config.yaml）；外部插件可在这里启停、修改清单声明的配置字段。
-// 任何接口都不接受可执行路径或命令。
-
-type pluginOut struct {
-	plugin.Manifest
-	ID        string            `json:"id"`
-	KindLabel string            `json:"kindLabel"`
-	Enabled   bool              `json:"enabled"`
-	State     string            `json:"state"` // 状态说明
-	Editable  bool              `json:"editable"`
-	Values    map[string]string `json:"values"` // 当前配置（敏感字段打码）
-	Process   *ext.Status       `json:"process,omitempty"`
-	Testable  bool              `json:"testable"`
-}
+// 插件与功能模块中心：支持插件市场浏览、官方/第三方插件源管理、安装、升级、配置、测试、卸载，以及可选侧栏模块开关。
 
 func (s *Server) plugins(w http.ResponseWriter, r *http.Request) {
-	stocks, funds, fundNAV := s.runner.SourceNames()
-	chs, err := s.store.NotifyChannels(r.Context())
+	ctx := r.Context()
+	modules, err := s.store.UIModules(ctx)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	out := []pluginOut{}
-	for _, m := range plugin.All() {
-		o := pluginOut{Manifest: m, ID: m.ID(), KindLabel: plugin.KindLabel[m.Kind], Values: map[string]string{}}
-		if p := ext.Get(m.ID()); p != nil {
-			st := p.Status()
-			o.Process, o.Editable, o.Enabled = &st, true, !st.Disabled
-			o.Values = plugin.Mask(m.Config, p.Config())
-			switch {
-			case st.Disabled:
-				o.State = "已停用"
-			case st.Running:
-				o.State = fmt.Sprintf("运行中（PID %d）", st.PID)
-			default:
-				o.State = "空闲（首次调用时启动）"
-			}
-		} else {
-			for k, v := range s.opt.PluginOptions[m.ID()] {
-				o.Values[k] = fmt.Sprint(v)
-			}
-			o.Values = plugin.Mask(m.Config, o.Values)
-			o.Enabled, o.State = s.builtinState(m, stocks, funds, fundNAV, chs)
+	if s.opt.PluginManager != nil {
+		items, srcs, err := s.opt.PluginManager.Catalog(ctx)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
 		}
-		if m.Kind == plugin.KindMetric && len(m.Metrics) == 0 {
-			for _, id := range s.hub.Provides(m.Name) {
-				md, _ := ds.Lookup(id)
-				o.Metrics = append(o.Metrics, plugin.MetricDef{ID: string(id), Name: md.Name, Unit: md.Unit})
-			}
+		if items == nil {
+			items = []pmarket.MarketItem{}
 		}
-		o.Testable = o.Enabled && (m.Kind == plugin.KindMetric || m.Kind == plugin.KindStock)
-		out = append(out, o)
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-func (s *Server) builtinState(m plugin.Manifest, stocks, funds, fundNAV []string, chs []store.NotifyChannel) (bool, string) {
-	switch m.Kind {
-	case plugin.KindMetric:
-		if slices.Contains(s.hub.Sources(), m.Name) {
-			return true, "已启用"
+		if srcs == nil {
+			srcs = []store.PluginSourceRecord{}
 		}
-		return false, "未启用（config.yaml 的 sources.enabled）"
-	case plugin.KindStock:
-		var uses []string
-		if slices.Contains(stocks, m.Name) {
-			uses = append(uses, "个股")
-		}
-		if slices.Contains(funds, m.Name) {
-			uses = append(uses, "场内基金")
-		}
-		if len(uses) == 0 {
-			return false, "未启用（config.yaml 的 stocks.sources）"
-		}
-		return true, "已启用：" + strings.Join(uses, "、")
-	case plugin.KindFund:
-		if slices.Contains(fundNAV, m.Name) {
-			return true, "已启用"
-		}
-		return false, "未启用（config.yaml 的 funds.sources）"
-	case plugin.KindCrypto:
-		if s.opt.Crypto.Configured() && slices.Contains(s.opt.CryptoSources, m.Name) {
-			return true, "已启用（7×24 同步）"
-		}
-		return false, "未启用（config.yaml 的 crypto.sources）"
-	case plugin.KindPrediction:
-		if s.opt.PM.Configured() && s.opt.PM.Source().Name() == m.Name {
-			return true, "已启用（7×24 同步）"
-		}
-		return false, "未启用（config.yaml 的 polymarket.source）"
-	case plugin.KindNotifier:
-		n := 0
-		for _, c := range chs {
-			if c.Kind == m.Name {
-				n++
-			}
-		}
-		return true, fmt.Sprintf("可用，已配置 %d 个渠道（在设置页管理）", n)
-	}
-	return true, "内置"
-}
-
-// savePlugin 保存外部插件的启停与配置（只接受清单声明的字段；敏感字段提交打码值或空值时保持原值）。
-func (s *Server) savePlugin(w http.ResponseWriter, r *http.Request) {
-	m, p, ok := s.externalPlugin(w, r)
-	if !ok {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"items":   items,
+			"sources": srcs,
+			"modules": modules,
+		})
 		return
 	}
+
+	// 单测或极简模式下无 PluginManager 时的回退列表
+	items := []pmarket.MarketItem{}
+	for _, m := range plugin.All() {
+		if m.Builtin {
+			continue
+		}
+		it := pmarket.MarketItem{
+			ID:           m.ID(),
+			Name:         m.Name,
+			Kind:         m.Kind,
+			KindLabel:    plugin.KindLabel[m.Kind],
+			Label:        m.Label,
+			Description:  m.Description,
+			Runtime:      m.Runtime,
+			Installed:    true,
+			Version:      m.Version,
+			Enabled:      true,
+			State:        "已就绪",
+			Editable:     true,
+			Metrics:      m.Metrics,
+			Capabilities: m.Capabilities,
+			Config:       m.Config,
+			Values:       map[string]string{},
+		}
+		if p := ext.Get(m.ID()); p != nil {
+			st := p.Status()
+			it.Process = &st
+			it.Enabled = !st.Disabled
+			it.Values = plugin.Mask(m.Config, p.Config())
+			if st.Disabled {
+				it.State = "已停用"
+			} else if st.Running {
+				it.State = "运行中"
+			}
+		}
+		it.Testable = it.Enabled && (m.Kind == plugin.KindMetric || m.Kind == plugin.KindStock || m.Kind == plugin.KindFund || m.Kind == plugin.KindCrypto || m.Kind == plugin.KindPrediction)
+		items = append(items, it)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":   items,
+		"sources": []store.PluginSourceRecord{},
+		"modules": modules,
+	})
+}
+
+func (s *Server) installPlugin(w http.ResponseWriter, r *http.Request) {
+	if s.opt.PluginManager == nil {
+		writeErr(w, http.StatusServiceUnavailable, "插件市场管理器未启用")
+		return
+	}
+	var req struct {
+		SourceID string `json:"sourceId"`
+		ID       string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.ID) == "" {
+		writeErr(w, http.StatusBadRequest, "请指定要安装的插件 ID")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+	defer cancel()
+	rec, err := s.opt.PluginManager.Install(ctx, req.SourceID, req.ID)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.audit(r.Context(), "plugin.install", rec.ID, map[string]any{"sourceId": rec.SourceID, "version": rec.Version})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "installed": rec})
+}
+
+func (s *Server) uninstallPlugin(w http.ResponseWriter, r *http.Request) {
+	if s.opt.PluginManager == nil {
+		writeErr(w, http.StatusServiceUnavailable, "插件市场管理器未启用")
+		return
+	}
+	id := r.PathValue("kind") + "/" + r.PathValue("name")
+	if err := s.opt.PluginManager.Uninstall(r.Context(), id); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.audit(r.Context(), "plugin.uninstall", id, nil)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) savePlugin(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("kind") + "/" + r.PathValue("name")
 	var req struct {
 		Enabled bool              `json:"enabled"`
 		Config  map[string]string `json:"config"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad request")
+		writeErr(w, http.StatusBadRequest, "请求格式不正确")
+		return
+	}
+	if s.opt.PluginManager != nil {
+		if err := s.opt.PluginManager.UpdateConfig(r.Context(), id, req.Enabled, req.Config); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.audit(r.Context(), "plugin.config", id, map[string]any{"enabled": req.Enabled})
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+
+	m, ok := plugin.Get(plugin.Kind(r.PathValue("kind")), r.PathValue("name"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "插件不存在")
+		return
+	}
+	p := ext.Get(m.ID())
+	if p == nil {
+		writeErr(w, http.StatusBadRequest, "插件尚未安装或挂载")
 		return
 	}
 	cfg := plugin.Merge(m.Config, p.Config(), req.Config)
-	if err := plugin.ValidateConfig(m.Config, cfg); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
+	if req.Enabled {
+		if err := plugin.ValidateConfig(m.Config, cfg); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	if err := s.store.SavePluginConfig(r.Context(), m.ID(), store.PluginConfig{Enabled: req.Enabled, Config: cfg}); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -142,25 +170,100 @@ func (s *Server) savePlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	p.SetConfig(cfg)
 	p.SetEnabled(req.Enabled)
+	if s.opt.OnReload != nil {
+		_ = s.opt.OnReload(r.Context())
+	}
 	s.audit(r.Context(), "plugin.config", m.ID(), map[string]any{"enabled": req.Enabled})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (s *Server) externalPlugin(w http.ResponseWriter, r *http.Request) (plugin.Manifest, *ext.Process, bool) {
-	m, ok := plugin.Get(plugin.Kind(r.PathValue("kind")), r.PathValue("name"))
-	if !ok {
-		writeErr(w, http.StatusNotFound, "插件不存在")
-		return m, nil, false
+func (s *Server) addPluginSource(w http.ResponseWriter, r *http.Request) {
+	if s.opt.PluginManager == nil {
+		writeErr(w, http.StatusServiceUnavailable, "插件市场管理器未启用")
+		return
 	}
-	p := ext.Get(m.ID())
-	if p == nil {
-		writeErr(w, http.StatusBadRequest, "内置插件的配置在 config.yaml 中修改")
-		return m, nil, false
+	var req struct {
+		Name string `json:"name"`
+		URL  string `json:"url"`
 	}
-	return m, p, true
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.URL) == "" {
+		writeErr(w, http.StatusBadRequest, "请填写插件源地址（Git 仓库地址或 registry.json 地址）")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	src, err := s.opt.PluginManager.AddSource(ctx, req.Name, req.URL)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.audit(r.Context(), "plugin.source.add", src.ID, map[string]any{"name": src.Name, "url": src.URL})
+	writeJSON(w, http.StatusOK, src)
 }
 
-// testPlugin 对指标源取第一个指标最近 30 天的数据，对个股源取 600000 最近 30 天的日线（会请求数据源）。
+func (s *Server) refreshPluginSources(w http.ResponseWriter, r *http.Request) {
+	if s.opt.PluginManager == nil {
+		writeErr(w, http.StatusServiceUnavailable, "插件市场管理器未启用")
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	var err error
+	if req.ID != "" {
+		_, err = s.opt.PluginManager.RefreshSource(ctx, req.ID)
+	} else {
+		err = s.opt.PluginManager.RefreshAllSources(ctx)
+	}
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) removePluginSource(w http.ResponseWriter, r *http.Request) {
+	if s.opt.PluginManager == nil {
+		writeErr(w, http.StatusServiceUnavailable, "插件市场管理器未启用")
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.opt.PluginManager.RemoveSource(r.Context(), id); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.audit(r.Context(), "plugin.source.remove", id, nil)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) uiModulesGet(w http.ResponseWriter, r *http.Request) {
+	mods, err := s.store.UIModules(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, mods)
+}
+
+func (s *Server) uiModulesSave(w http.ResponseWriter, r *http.Request) {
+	var req map[string]bool
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if err := s.store.SaveUIModules(r.Context(), req); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	mods, _ := s.store.UIModules(r.Context())
+	s.audit(r.Context(), "ui.modules", "sidebar", map[string]any{"modules": req})
+	writeJSON(w, http.StatusOK, mods)
+}
+
+// testPlugin 对各类已安装插件做一次真实连通性验证调用。
 func (s *Server) testPlugin(w http.ResponseWriter, r *http.Request) {
 	m, ok := plugin.Get(plugin.Kind(r.PathValue("kind")), r.PathValue("name"))
 	if !ok {
@@ -174,18 +277,36 @@ func (s *Server) testPlugin(w http.ResponseWriter, r *http.Request) {
 	began := time.Now()
 	res := map[string]any{}
 	var err error
+	env := ds.Env{HTTP: &http.Client{Timeout: 45 * time.Second}, Now: s.now}
+
 	switch m.Kind {
 	case plugin.KindMetric:
-		metrics := s.hub.Provides(m.Name)
-		if len(metrics) == 0 {
-			err = fmt.Errorf("插件 %s 未启用", m.Name)
-			break
-		}
-		var pts []ds.Point
-		pts, err = s.hub.FetchFrom(ctx, m.Name, metrics[0], from, to)
-		res["target"], res["count"] = string(metrics[0]), len(pts)
-		if n := len(pts); n > 0 {
-			res["last"] = pts[n-1]
+		hub := s.getHub()
+		metrics := hub.Provides(m.Name)
+		if len(metrics) > 0 {
+			var pts []ds.Point
+			pts, err = hub.FetchFrom(ctx, m.Name, metrics[0], from, to)
+			res["target"], res["count"] = string(metrics[0]), len(pts)
+			if n := len(pts); n > 0 {
+				res["last"] = pts[n-1]
+			}
+		} else {
+			src, berr := ds.BuildSource(m.Name, env)
+			if berr != nil {
+				err = berr
+				break
+			}
+			prov := src.Provides()
+			if len(prov) == 0 {
+				err = fmt.Errorf("插件未声明任何指标")
+				break
+			}
+			pts, ferr := src.Fetch(ctx, prov[0], from, to)
+			err = ferr
+			res["target"], res["count"] = string(prov[0]), len(pts)
+			if n := len(pts); n > 0 {
+				res["last"] = pts[n-1]
+			}
 		}
 	case plugin.KindStock:
 		var bars []ds.StockBar
@@ -194,8 +315,44 @@ func (s *Server) testPlugin(w http.ResponseWriter, r *http.Request) {
 		if n := len(bars); n > 0 {
 			res["last"] = bars[n-1]
 		}
+	case plugin.KindFund:
+		src, berr := ds.BuildFund(m.Name, env)
+		if berr != nil {
+			err = berr
+			break
+		}
+		navs, nerr := src.NAV(ctx, "110011", from.Format("2006-01-02"))
+		err = nerr
+		res["target"], res["count"] = "110011", len(navs)
+		if n := len(navs); n > 0 {
+			res["last"] = navs[n-1]
+		}
+	case plugin.KindCrypto:
+		src, berr := ds.BuildKline(m.Name, env)
+		if berr != nil {
+			err = berr
+			break
+		}
+		price, perr := src.Price(ctx, "BTCUSDT")
+		err = perr
+		res["target"], res["count"] = "BTCUSDT", 1
+		if err == nil {
+			res["last"] = map[string]any{"symbol": "BTCUSDT", "price": price}
+		}
+	case plugin.KindPrediction:
+		src, berr := ds.BuildPrediction(m.Name, env)
+		if berr != nil {
+			err = berr
+			break
+		}
+		evs, eerr := src.Search(ctx, "bitcoin", 3)
+		err = eerr
+		res["target"], res["count"] = "bitcoin", len(evs)
+		if len(evs) > 0 {
+			res["last"] = map[string]any{"slug": evs[0].Slug, "title": evs[0].Title}
+		}
 	default:
-		err = fmt.Errorf("%s 不支持在这里测试", plugin.KindLabel[m.Kind])
+		err = fmt.Errorf("%s 请在对应业务页面测试", plugin.KindLabel[m.Kind])
 	}
 	res["elapsedMs"] = time.Since(began).Milliseconds()
 	if err != nil {

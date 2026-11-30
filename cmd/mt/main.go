@@ -1,13 +1,13 @@
 // mt 市场波段温度计。
 //
-//	mt serve  [-c config.yaml] [-trust-proxy] [-schedule=false]  启动 Web 服务与定时任务（主要使用方式）
-//	mt sync   [-c config.yaml] [-full]   命令行同步数据（调试/运维用）
-//	mt breadth [-c config.yaml] [-full]  计算市场广度（-full 清空后从头回填）
-//	mt score  [-c config.yaml]           按生效参数重算全部得分
-//	mt import-bars [-c config.yaml] [-source 名称] 文件.csv  导入日线（code,date,close[,mult]），同日覆盖
-//	mt ext-backfill [-c config.yaml] [-from 2015-01-01]  从 stockdb 回填 A 股 OHLC、成交、估值（可中断续跑）
-//	mt gapfill [-c config.yaml] -source tencent 代码…  用数据源补齐个股日线缺口（不覆盖已有数据）
-//	mt hashpw                            从标准输入读口令，输出 bcrypt 哈希，填入 config.yaml
+//	mt serve  [-db data/mt.db] [-listen 127.0.0.1:8080] [-trust-proxy] [-schedule=false]  启动 Web 服务与定时任务
+//	mt sync   [-db data/mt.db] [-full]   命令行同步数据
+//	mt breadth [-db data/mt.db] [-full]  计算市场广度
+//	mt score  [-db data/mt.db]           按生效参数重算全部得分
+//	mt import-bars [-db data/mt.db] [-source 名称] 文件.csv  导入日线（code,date,close[,mult]）
+//	mt ext-backfill [-db data/mt.db] [-from 2015-01-01]  回填 A 股 OHLC、成交、估值
+//	mt gapfill [-db data/mt.db] -source tencent 代码…    用数据源补齐个股日线缺口
+//	mt hashpw                            从标准输入读口令，输出 bcrypt 哈希
 package main
 
 import (
@@ -23,7 +23,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -32,26 +34,15 @@ import (
 
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
-	_ "market-thermometer/internal/datasource/binance"
-	_ "market-thermometer/internal/datasource/csindex"
-	_ "market-thermometer/internal/datasource/eastmoney"
-	_ "market-thermometer/internal/datasource/okx"
-	_ "market-thermometer/internal/datasource/polymarket"
-	_ "market-thermometer/internal/datasource/stockdb"
-	_ "market-thermometer/internal/datasource/tdx"
-	_ "market-thermometer/internal/datasource/tencent"
 	_ "market-thermometer/internal/derived/ma200"
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/importer"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/notify"
-	_ "market-thermometer/internal/notify/dingtalk"
-	_ "market-thermometer/internal/notify/feishu"
-	_ "market-thermometer/internal/notify/telegram"
-	_ "market-thermometer/internal/notify/wecom"
 	"market-thermometer/internal/plugin"
 	"market-thermometer/internal/plugin/ext"
+	pmarket "market-thermometer/internal/plugin/market"
 	"market-thermometer/internal/pmeval"
 	"market-thermometer/internal/pmtrade"
 	"market-thermometer/internal/store"
@@ -113,16 +104,26 @@ func main() {
 }
 
 func usage() {
+	fmt.Fprintln(os.Stderr, "脉图投研 Market Terminal (mt) — 本地多市场量化投研与模拟交易终端")
 	fmt.Fprintln(os.Stderr, "用法: mt serve|sync|breadth|score|config|crypto|polymarket|pmbook|pmeval|gapfill|import-bars|ext-backfill|hashpw|healthcheck|version [-db data/mt.db] [-listen 127.0.0.1:8080]")
 	os.Exit(2)
 }
 
 type app struct {
+	mu            sync.Mutex
+	serveCtx      context.Context
+	scheduleOn    bool
+	cryptoStarted bool
+	pmStarted     bool
+
 	cfg       *config.Config
 	cfgSource string
 	store     *store.Store
+	pmgr      *pmarket.Manager
 	hub       *ds.Hub
 	runner    *job.Runner
+	pusher    *job.Pusher
+	webSrv    *web.Server
 	crypto    *job.CryptoSyncer
 	pm        *job.PMSyncer
 	pmBook    *job.PMBookCollector
@@ -137,9 +138,9 @@ func defaultDBPath() string {
 }
 
 func setup(fs *flag.FlagSet, args []string) (*app, error) {
-	cfgPath := fs.String("c", "", "可选：旧版 config.yaml 路径（留空则零配置启动，完全从数据库读取配置）")
-	dbFlag := fs.String("db", "", "SQLite 主数据库路径（默认 data/mt.db，可用环境变量 MT_DB 覆盖）")
-	tickFlag := fs.String("tick-db", "", "可选：高频盘口快照 SQLite 路径（默认自动推导 *-tick.db）")
+	cfgPath := fs.String("c", "", "可选：旧版 YAML 配置文件导入路径（留空则零配置启动，完全从数据库读取配置）")
+	dbFlag := fs.String("db", "", "SQLite 主数据库路径（默认 data/mt.db，时序库自动落盘至同目录 market.duckdb）")
+	tickFlag := fs.String("tick-db", "", "可选：旧版高频盘口 SQLite 路径（启动时自动无损迁入 market.duckdb）")
 	listenFlag := fs.String("listen", "", "可选：临时覆盖 HTTP 监听地址（如 127.0.0.1:8091）")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
@@ -176,6 +177,9 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 	}
 	st, err := store.OpenWithTick(dbPath, tickPath)
 	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "lock") || strings.Contains(strings.ToLower(err.Error()), "used by another process") {
+			return nil, fmt.Errorf("数据库正被运行中的 mt serve 占用，请直接在 Web 界面操作或先停止后台服务：%w", err)
+		}
 		return nil, err
 	}
 	ctx := context.Background()
@@ -183,7 +187,6 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 	switch {
 	case yamlCfg != nil:
 		cfg, cfgSource = yamlCfg, "yaml"
-		// 若数据库内尚无配置，首次顺带落库，方便后续彻底摆脱 config.yaml
 		if _, _, _, exists, err := st.LoadAppConfig(ctx); err == nil && !exists {
 			_ = st.SaveAppConfig(ctx, yamlCfg, "imported", now)
 			if yamlCfg.AdminPasswordHash != "" {
@@ -198,19 +201,20 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 		}
 		if exists {
 			cfg, cfgSource = dbCfg, src
-		} else if legacy, lerr := config.Load("config.yaml"); lerr == nil {
-			// 自动一次性迁移旧版 config.yaml 到数据库
-			cfg, cfgSource = legacy, "imported"
-			if err := st.SaveAppConfig(ctx, legacy, "imported", now); err != nil {
-				st.Close()
-				return nil, fmt.Errorf("import config.yaml to db: %w", err)
+		} else if dbPath == defaultDBPath() {
+			if legacy, lerr := config.Load("config.yaml"); lerr == nil {
+				cfg, cfgSource = legacy, "imported"
+				if err := st.SaveAppConfig(ctx, legacy, "imported", now); err != nil {
+					st.Close()
+					return nil, fmt.Errorf("import legacy config to db: %w", err)
+				}
+				if legacy.AdminPasswordHash != "" {
+					_ = st.SaveAdminPasswordHash(ctx, legacy.AdminPasswordHash, now)
+				}
+				log.Printf("已自动迁移旧配置文件到数据库 app_config")
 			}
-			if legacy.AdminPasswordHash != "" {
-				_ = st.SaveAdminPasswordHash(ctx, legacy.AdminPasswordHash, now)
-			}
-			log.Printf("已将旧版 config.yaml 自动迁移至数据库 app_config（后续可直接零配置启动）")
-		} else {
-			// 全新零配置启动：写入内置默认配置 + 校准后的默认温度计参数
+		}
+		if cfg == nil {
 			cfg, cfgSource = config.Default(), "default"
 			cfg.DBPath, cfg.TickDBPath = dbPath, tickPath
 			if err := st.SaveAppConfig(ctx, cfg, "default", now); err != nil {
@@ -220,7 +224,7 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 			if sets, serr := st.ListParams(ctx); serr == nil && len(sets) == 0 {
 				_ = st.SaveParams(ctx, "方案C+昂贵卖顶（默认校准）", engine.CalibratedParams(), true, now)
 			}
-			log.Printf("零配置启动：已初始化内置默认配置到 %s（可在 Web「系统设置」页修改）", dbPath)
+			log.Printf("零配置启动：已初始化内置默认配置到 %s", dbPath)
 		}
 	}
 	if *listenFlag != "" {
@@ -232,98 +236,75 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 		st.Close()
 		return nil, err
 	}
-	enabled := cfg.Sources.Enabled
-	for _, pc := range cfg.Plugins { // 外部插件须在构建 Hub 之前登记（清单中的新指标在此定义）
+
+	a := &app{
+		cfg:       cfg,
+		cfgSource: cfgSource,
+		store:     st,
+		crypto:    job.NewCryptoSyncer(st, nil, nil, nil, 15*time.Minute),
+		pm:        job.NewPMSyncer(st, nil, nil, 30, 10*time.Minute),
+	}
+
+	dataDir := filepath.Dir(dbPath)
+	a.pmgr = pmarket.NewManager(
+		st,
+		dataDir,
+		func() *http.Client {
+			tr, _ := outboundTransport(a.currentCfg(), a.currentCfg().HTTPProxy != "")
+			return &http.Client{Timeout: 60 * time.Second, Transport: tr}
+		},
+		func() string { return a.currentCfg().HTTPProxy },
+	)
+
+	// 1. 初始化独立插件市场与本地已安装插件进程（若旧库已开启 crypto / polymarket 则首次顺带预装对应插件）
+	alsoCrypto := len(cfg.Crypto.Sources) > 0 && len(cfg.Crypto.Symbols) > 0
+	alsoPM := cfg.Polymarket.Source != "" && len(cfg.Polymarket.Series) > 0
+	if err := a.pmgr.Init(ctx, alsoCrypto, alsoPM); err != nil {
+		log.Printf("插件管理器初始化警告：%v", err)
+	}
+
+	// 2. 兼容旧配置中的手工本地目录插件
+	for _, pc := range cfg.Plugins {
 		if pc.Disabled {
 			continue
 		}
 		dir, _ := filepath.Abs(pc.Dir)
-		p, err := ext.Install(ext.Spec{Dir: dir, Command: pc.Command, Timeout: time.Duration(pc.TimeoutS) * time.Second})
+		p, err := ext.InstallOrReplace(ext.Spec{Dir: dir, Command: pc.Command, Timeout: time.Duration(pc.TimeoutS) * time.Second})
 		if err != nil {
-			log.Printf("外部插件 %s 加载失败（已跳过）：%v", pc.Dir, err)
+			log.Printf("本地插件 %s 加载失败（已跳过）：%v", pc.Dir, err)
 			continue
 		}
 		p.SetConfig(pc.Config)
 		m := p.Manifest()
-		if saved, ok, err := st.PluginConfig(context.Background(), m.ID()); err == nil && ok { // Web 上保存的设置优先
+		if saved, ok, err := st.PluginConfig(ctx, m.ID()); err == nil && ok {
 			p.SetConfig(saved.Config)
 			p.SetEnabled(saved.Enabled)
 		}
-		if m.Kind == plugin.KindMetric && len(enabled) > 0 {
-			enabled = append(enabled, m.Name)
-		}
-		log.Printf("外部插件 %s（%s %s）已登记", m.Name, plugin.KindLabel[m.Kind], m.Version)
+		log.Printf("本地插件 %s（%s %s）已登记", m.Name, plugin.KindLabel[m.Kind], m.Version)
 	}
-	// 数据源默认直连（A股接口在大陆直连最稳）；http_proxy 只给需要翻墙的出站请求用。
-	env := ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: nil}}, Now: time.Now}
-	hub, err := ds.NewHub(env, enabled, cfg.Sources.Routes, cfg.Sources.Options)
+
+	hub, err := ds.NewHub(ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: nil}}, Now: time.Now}, []string{}, nil, nil)
 	if err != nil {
 		st.Close()
 		return nil, err
 	}
-	runner := job.NewRunner(st, hub, market.CN, cfg.BackfillStartTime())
-	built := map[string]ds.StockSource{}
-	buildList := func(names []string) ([]ds.StockSource, error) {
-		var out []ds.StockSource
-		for _, name := range names {
-			if src, ok := built[name]; ok {
-				out = append(out, src)
-				continue
-			}
-			e := env
-			e.Options = cfg.Stocks.Options[name]
-			e.HTTP = &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{Proxy: nil}}
-			src, err := ds.BuildStock(name, e)
-			if err != nil {
-				return nil, err
-			}
-			built[name] = src
-			out = append(out, src)
-		}
-		return out, nil
-	}
-	stockSrcs, err := buildList(cfg.Stocks.SourceList())
-	if err == nil {
-		var fundSrcs []ds.StockSource
-		if fundSrcs, err = buildList(cfg.Stocks.FundSources); err == nil {
-			runner.SetStocks(stockSrcs, cfg.Stocks.Concurrency)
-			runner.SetFundSources(fundSrcs)
-			runner.SetSkipFunds(cfg.Stocks.SkipFunds)
-		}
-	}
-	if err != nil {
+	a.hub = hub
+	a.runner = job.NewRunner(st, hub, market.CN, cfg.BackfillStartTime())
+
+	// 3. 按当前数据库配置与已启用插件完成首次运行时绑定
+	if err := a.applyRuntime(ctx, cfg); err != nil {
 		st.Close()
 		return nil, err
 	}
-	var fundSrcs []ds.FundSource
-	for _, name := range cfg.Funds.Sources {
-		src, err := ds.BuildFund(name, env)
-		if err != nil {
-			st.Close()
-			return nil, err
-		}
-		fundSrcs = append(fundSrcs, src)
-	}
-	runner.SetFundNAVSources(fundSrcs)
-	crypto, err := buildCrypto(cfg, st)
-	if err != nil {
-		st.Close()
-		return nil, err
-	}
-	pm, err := buildPM(cfg, st)
-	if err != nil {
-		st.Close()
-		return nil, err
-	}
-	var pmBook *job.PMBookCollector
-	if b := cfg.Polymarket.Book; pm.Configured() && b.EveryMs > 0 {
+
+	if b := cfg.Polymarket.Book; a.pm.Configured() && b.EveryMs > 0 {
 		series := b.Series
 		if len(series) == 0 {
 			series = cfg.Polymarket.Series
 		}
-		pmBook = job.NewPMBookCollector(st, pm.Source(), series, time.Duration(b.EveryMs)*time.Millisecond, b.Levels, b.KeepDays)
-		if crypto.Configured() {
-			pmBook.WithSpot(crypto.Price)
+		a.pmBook = job.NewPMBookCollector(st, a.pm.Source(), series, time.Duration(b.EveryMs)*time.Millisecond, b.Levels, b.KeepDays)
+		if a.crypto.Configured() {
+			a.pmBook.WithSpot(a.crypto.Price)
 		}
 		if b.WS {
 			pSpot, pPM := "", ""
@@ -333,20 +314,202 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 			if cfg.Polymarket.Proxy {
 				pPM = cfg.HTTPProxy
 			}
-			pmBook.WithWS(job.NewPMWSFeed(pSpot, pPM))
+			a.pmBook.WithWS(job.NewPMWSFeed(pSpot, pPM))
 		}
 	}
-	var shadow *job.PMShadow
-	if pmBook != nil && cfg.Polymarket.Strategy.Shadow {
-		shadow = job.NewPMShadow(st, cfg.Polymarket.Strategy.MinEdge).WithDF(cfg.Polymarket.Strategy.DF).WithSource(pm.Source())
-		pmBook.OnTick(shadow.Tick)
+	if a.pmBook != nil && cfg.Polymarket.Strategy.Shadow {
+		a.shadow = job.NewPMShadow(st, cfg.Polymarket.Strategy.MinEdge).WithDF(cfg.Polymarket.Strategy.DF).WithSource(a.pm.Source())
+		a.pmBook.OnTick(a.shadow.Tick)
 	}
-	return &app{cfg: cfg, cfgSource: cfgSource, store: st, hub: hub, runner: runner, crypto: crypto, pm: pm, pmBook: pmBook, shadow: shadow}, nil
+
+	a.pmgr.SetReloadHook(a.Reload)
+	return a, nil
 }
 
-// outboundTransport 返回出站请求的 Transport：proxy=true 且配置了 http_proxy 时经代理，否则直连。
+func (a *app) currentCfg() *config.Config {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cfg
+}
+
+// isPluginActive 判断某个类型与名称的外部插件当前是否已登记且处于启用状态。
+func isPluginActive(kind plugin.Kind, name string) bool {
+	id := string(kind) + "/" + name
+	if p := ext.Get(id); p != nil {
+		return !p.Status().Disabled
+	}
+	_, ok := plugin.Get(kind, name)
+	return ok
+}
+
+// activePluginsOfKind 返回当前所有已安装且处于启用状态的某类插件名称列表（优先保留 preferred 顺序，其后追加新安装的同类型插件）。
+func activePluginsOfKind(kind plugin.Kind, preferred []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, name := range preferred {
+		if !seen[name] && isPluginActive(kind, name) {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	for _, mf := range plugin.All() {
+		if mf.Kind == kind && !mf.Builtin && !seen[mf.Name] && isPluginActive(kind, mf.Name) {
+			seen[mf.Name] = true
+			out = append(out, mf.Name)
+		}
+	}
+	return out
+}
+
+// Reload 从数据库重新加载最新配置与已挂载插件，并在不中断 Web 服务的前提下热更新全链路运行时。
+func (a *app) Reload(ctx context.Context) error {
+	dbCfg, _, _, exists, err := a.store.LoadAppConfig(ctx)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		dbCfg = a.currentCfg().Clone()
+	}
+	if err := dbCfg.Normalize(); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.cfg = dbCfg
+	a.mu.Unlock()
+	return a.applyRuntime(ctx, dbCfg)
+}
+
+func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
+	env := ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: nil}}, Now: time.Now}
+
+	// 1. 热更新指标 Hub（仅加载已安装且启用的 metric_source 插件）
+	metricNames := activePluginsOfKind(plugin.KindMetric, cfg.Sources.Enabled)
+	if err := a.hub.Reload(env, metricNames, cfg.Sources.Routes, cfg.Sources.Options); err != nil {
+		log.Printf("Hub 热重载部分回退: %v", err)
+	}
+
+	// 2. 热更新个股与场内/场外基金数据源
+	a.runner.SetBackfillStart(cfg.BackfillStartTime())
+	built := map[string]ds.StockSource{}
+	buildStockList := func(names []string) []ds.StockSource {
+		var out []ds.StockSource
+		for _, name := range names {
+			if !isPluginActive(plugin.KindStock, name) {
+				continue
+			}
+			if src, ok := built[name]; ok {
+				out = append(out, src)
+				continue
+			}
+			e := env
+			e.Options = cfg.Stocks.Options[name]
+			e.HTTP = &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{Proxy: nil}}
+			src, err := ds.BuildStock(name, e)
+			if err != nil {
+				log.Printf("跳过未就绪个股数据源 %s: %v", name, err)
+				continue
+			}
+			built[name] = src
+			out = append(out, src)
+		}
+		return out
+	}
+
+	stockPref := cfg.Stocks.SourceList()
+	if len(stockPref) == 0 {
+		stockPref = activePluginsOfKind(plugin.KindStock, nil)
+	} else {
+		// 将用户在插件市场新安装的个股插件也追加为后备源
+		for _, extra := range activePluginsOfKind(plugin.KindStock, nil) {
+			if !slices.Contains(stockPref, extra) && extra != "stockdb" {
+				stockPref = append(stockPref, extra)
+			}
+		}
+	}
+	stockSrcs := buildStockList(stockPref)
+	fundStockSrcs := buildStockList(cfg.Stocks.FundSources)
+	a.runner.SetStocks(stockSrcs, cfg.Stocks.Concurrency)
+	a.runner.SetFundSources(fundStockSrcs)
+	a.runner.SetSkipFunds(cfg.Stocks.SkipFunds)
+
+	fundNames := activePluginsOfKind(plugin.KindFund, cfg.Funds.Sources)
+	var fundNAVSrcs []ds.FundSource
+	for _, name := range fundNames {
+		if src, err := ds.BuildFund(name, env); err == nil {
+			fundNAVSrcs = append(fundNAVSrcs, src)
+		}
+	}
+	a.runner.SetFundNAVSources(fundNAVSrcs)
+
+	// 3. 热更新推送环境（直连 + 代理）
+	if a.pusher != nil {
+		if penv, err := buildNotifyEnv(cfg.HTTPProxy); err == nil {
+			a.pusher.SetEnv(penv)
+		}
+	}
+
+	// 4. 热更新加密行情同步器（若插件市场安装了 binance/okx，自动点亮默认 BTCUSDT/ETHUSDT 同步）
+	cryptoNames := activePluginsOfKind(plugin.KindCrypto, cfg.Crypto.Sources)
+	var klineSrcs []ds.KlineSource
+	if tr, err := outboundTransport(cfg, cfg.Crypto.Proxy); err == nil {
+		for _, name := range cryptoNames {
+			if s, berr := ds.BuildKline(name, ds.Env{HTTP: &http.Client{Timeout: 30 * time.Second, Transport: tr}, Now: time.Now, Options: cfg.Crypto.Options[name]}); berr == nil {
+				klineSrcs = append(klineSrcs, s)
+			}
+		}
+	}
+	cryptoSyms := cfg.Crypto.Symbols
+	if len(klineSrcs) > 0 && len(cryptoSyms) == 0 {
+		cryptoSyms = []string{"BTCUSDT", "ETHUSDT"}
+	}
+	a.crypto.Reconfigure(klineSrcs, cryptoSyms, cfg.Crypto.History, time.Duration(cfg.Crypto.EveryMin)*time.Minute)
+
+	// 5. 热更新 Polymarket 同步器（若插件市场安装了 polymarket，自动装配默认系列）
+	pmCandidates := activePluginsOfKind(plugin.KindPrediction, []string{cfg.Polymarket.Source})
+	var pmSrc ds.PredictionSource
+	if len(pmCandidates) > 0 {
+		if tr, err := outboundTransport(cfg, cfg.Polymarket.Proxy); err == nil {
+			pmSrc, _ = ds.BuildPrediction(pmCandidates[0], ds.Env{HTTP: &http.Client{Timeout: 30 * time.Second, Transport: tr}, Now: time.Now})
+		}
+	}
+	pmSeries := cfg.Polymarket.Series
+	if pmSrc != nil && len(pmSeries) == 0 {
+		pmSeries = []string{"btc-up-or-down-15m"}
+	}
+	a.pm.Reconfigure(pmSrc, pmSeries, cfg.Polymarket.HistoryDays, time.Duration(cfg.Polymarket.EveryMin)*time.Minute)
+
+	// 6. 同步更新 Web Server 元信息与后台定时循环（首次安装加密/预测插件后无需重启立即启动后台同步）
+	var stockLabels []string
+	for _, s := range stockSrcs {
+		if mf, ok := plugin.Get(plugin.KindStock, s.Name()); ok && mf.Label != "" {
+			stockLabels = append(stockLabels, mf.Label)
+		} else {
+			stockLabels = append(stockLabels, s.Name())
+		}
+	}
+	if a.webSrv != nil {
+		a.webSrv.UpdateRuntimeState(strings.Join(stockLabels, " → "), cryptoNames)
+	}
+
+	a.mu.Lock()
+	if a.scheduleOn && a.serveCtx != nil {
+		if !a.cryptoStarted && a.crypto.Configured() {
+			a.cryptoStarted = true
+			go a.crypto.Run(a.serveCtx)
+			log.Printf("加密行情后台同步已热启动：%v", a.crypto.Symbols())
+		}
+		if !a.pmStarted && a.pm.Configured() {
+			a.pmStarted = true
+			go a.pm.Run(a.serveCtx)
+			log.Printf("Polymarket 后台同步已热启动：%v", a.pm.Series())
+		}
+	}
+	a.mu.Unlock()
+	return nil
+}
+
 func outboundTransport(cfg *config.Config, proxy bool) (*http.Transport, error) {
-	if !proxy || cfg.HTTPProxy == "" {
+	if cfg == nil || !proxy || cfg.HTTPProxy == "" {
 		return &http.Transport{Proxy: nil}, nil
 	}
 	u, err := url.Parse(cfg.HTTPProxy)
@@ -356,37 +519,25 @@ func outboundTransport(cfg *config.Config, proxy bool) (*http.Transport, error) 
 	return &http.Transport{Proxy: http.ProxyURL(u)}, nil
 }
 
-// buildPM 构造 Polymarket 数据源与同步器（未配置时返回 nil）。
-func buildPM(cfg *config.Config, st *store.Store) (*job.PMSyncer, error) {
-	if cfg.Polymarket.Source == "" {
-		return nil, nil
+func buildNotifyEnv(httpProxy string) (notify.Env, error) {
+	direct := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	proxied := direct
+	if httpProxy != "" {
+		u, err := url.Parse(httpProxy)
+		if err != nil || u.Host == "" {
+			return notify.Env{}, fmt.Errorf("代理地址格式不正确：%q", httpProxy)
+		}
+		proxied = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u)}}
 	}
-	tr, err := outboundTransport(cfg, cfg.Polymarket.Proxy)
-	if err != nil {
-		return nil, err
-	}
-	src, err := ds.BuildPrediction(cfg.Polymarket.Source, ds.Env{HTTP: &http.Client{Timeout: 30 * time.Second, Transport: tr}, Now: time.Now})
-	if err != nil {
-		return nil, err
-	}
-	return job.NewPMSyncer(st, src, cfg.Polymarket.Series, cfg.Polymarket.HistoryDays, time.Duration(cfg.Polymarket.EveryMin)*time.Minute), nil
+	return notify.Env{HTTP: direct, Proxy: proxied}, nil
 }
 
-// buildCrypto 构造加密货币 K 线数据源与同步器（未配置时返回不同步的空同步器）。
-func buildCrypto(cfg *config.Config, st *store.Store) (*job.CryptoSyncer, error) {
-	tr, err := outboundTransport(cfg, cfg.Crypto.Proxy)
+func (a *app) newPusher() (*job.Pusher, error) {
+	penv, err := buildNotifyEnv(a.cfg.HTTPProxy)
 	if err != nil {
 		return nil, err
 	}
-	var srcs []ds.KlineSource
-	for _, name := range cfg.Crypto.Sources {
-		s, err := ds.BuildKline(name, ds.Env{HTTP: &http.Client{Timeout: 30 * time.Second, Transport: tr}, Now: time.Now, Options: cfg.Crypto.Options[name]})
-		if err != nil {
-			return nil, err
-		}
-		srcs = append(srcs, s)
-	}
-	return job.NewCryptoSyncer(st, srcs, cfg.Crypto.Symbols, cfg.Crypto.History, time.Duration(cfg.Crypto.EveryMin)*time.Minute), nil
+	return job.NewPusher(a.store, penv, market.CN), nil
 }
 
 func cmdServe(args []string) error {
@@ -410,14 +561,15 @@ func cmdServe(args []string) error {
 	defer a.store.Close()
 	defer ext.CloseAll()
 	if a.cfg.AdminPasswordHash == "" {
-		log.Printf("首次零配置启动：尚未设置管理员口令，请浏览器访问 http://%s 完成初始化（无需 config.yaml）", a.cfg.Listen)
+		if h, _ := a.store.LoadAdminPasswordHash(context.Background()); h == "" {
+			log.Printf("首次启动：尚未设置管理员口令，请浏览器访问 http://%s 完成初始化", a.cfg.Listen)
+		}
 	}
 	if err := a.store.FailStaleJobs(context.Background(), time.Now()); err != nil {
 		return err
 	}
-	// 启动时按生效参数重算一次，保证参数变更或升级后得分立即可用
 	if res, err := job.Score(context.Background(), a.store, a.hub, market.CN, time.Now()); err != nil {
-		log.Printf("打分失败（先同步数据）：%v", err)
+		log.Printf("启动重算得分提示（可先同步数据）：%v", err)
 	} else {
 		log.Printf("打分完成：参数 %s，%d 个交易日，最新 %s", res.Version, res.Days, res.Last.Date)
 	}
@@ -425,6 +577,7 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return err
 	}
+	a.pusher = pusher
 	if a.pmBook != nil {
 		a.pmBook.OnAlert(pusher.SendAlert)
 	}
@@ -436,25 +589,48 @@ func cmdServe(args []string) error {
 		pmArb = job.NewPMArbMonitor(a.store, a.pm.Source(), a.pm.Series(), 90*time.Second, pusher)
 	}
 
+	stocks, _, _ := a.runner.SourceNames()
+	var stockLabels []string
+	for _, name := range stocks {
+		if mf, ok := plugin.Get(plugin.KindStock, name); ok && mf.Label != "" {
+			stockLabels = append(stockLabels, mf.Label)
+		} else {
+			stockLabels = append(stockLabels, name)
+		}
+	}
+
+	webSrv := web.New(web.Options{
+		PasswordHash:  a.cfg.AdminPasswordHash,
+		TrustProxy:    *trustProxy,
+		Static:        webui.FS(),
+		StockSource:   strings.Join(stockLabels, " → "),
+		PluginManager: a.pmgr,
+		OnReload:      a.Reload,
+		Pusher:        pusher,
+		Crypto:        a.crypto,
+		CryptoSources: activePluginsOfKind(plugin.KindCrypto, a.cfg.Crypto.Sources),
+		PM:            a.pm,
+		PMBook:        a.pmBook,
+		PMShadow:      a.shadow,
+		PMArb:         pmArb,
+		Config:        a.cfg,
+		ConfigSource:  a.cfgSource,
+	}, a.store, a.hub, a.runner)
+	a.webSrv = webSrv
+
 	srv := &http.Server{
-		Addr: a.cfg.Listen,
-		Handler: web.New(web.Options{
-			PasswordHash: a.cfg.AdminPasswordHash, TrustProxy: *trustProxy, Static: webui.FS(), StockSource: strings.Join(a.cfg.Stocks.SourceList(), " → "),
-			PluginOptions: builtinOptions(a.cfg),
-			Pusher:        pusher,
-			Crypto:        a.crypto,
-			CryptoSources: a.cfg.Crypto.Sources,
-			PM:            a.pm,
-			PMBook:        a.pmBook,
-			PMShadow:      a.shadow,
-			PMArb:         pmArb,
-			Config:        a.cfg,
-			ConfigSource:  a.cfgSource,
-		}, a.store, a.hub, a.runner).Handler(),
+		Addr:              a.cfg.Listen,
+		Handler:           webSrv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	a.mu.Lock()
+	a.serveCtx = ctx
+	a.scheduleOn = *schedule
+	a.mu.Unlock()
+
 	go func() {
 		<-ctx.Done()
 		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -465,10 +641,16 @@ func cmdServe(args []string) error {
 		go job.NewScheduler(a.runner, pusher).Run(ctx)
 		log.Printf("定时任务已启用：交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止")
 		if a.crypto.Configured() {
+			a.mu.Lock()
+			a.cryptoStarted = true
+			a.mu.Unlock()
 			go a.crypto.Run(ctx)
 			log.Printf("加密行情同步已启用：%v", a.crypto.Symbols())
 		}
 		if a.pm.Configured() {
+			a.mu.Lock()
+			a.pmStarted = true
+			a.mu.Unlock()
 			go a.pm.Run(ctx)
 			log.Printf("Polymarket 同步已启用：%v", a.pm.Series())
 		}
@@ -478,50 +660,25 @@ func cmdServe(args []string) error {
 		}
 		if pmArb != nil {
 			go pmArb.Run(ctx)
-			log.Printf("Polymarket 后台套利扫描已启用：每 90s（含全站高成交 NegRisk 发现）")
+			log.Printf("Polymarket 后台套利扫描已启用：每 90s")
 		}
 	}
-	log.Printf("mt %s (%s) listening on http://%s  数据源: %v", version, commit, a.cfg.Listen, a.hub.Sources())
+	log.Printf("mt %s (%s) listening on http://%s  已启用指标源: %v  分析引擎: %s", version, commit, a.cfg.Listen, a.hub.Sources(), store.AnalyticalEngine)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
 }
 
-// builtinOptions 汇总内置插件在 config.yaml 中的选项（插件管理页只读展示）。
-func builtinOptions(cfg *config.Config) map[string]map[string]any {
-	out := map[string]map[string]any{}
-	for name, o := range cfg.Sources.Options {
-		out[string(plugin.KindMetric)+"/"+name] = o
-	}
-	for name, o := range cfg.Stocks.Options {
-		out[string(plugin.KindStock)+"/"+name] = o
-	}
-	return out
-}
-
-// newPusher 构造推送：渠道默认直连；http_proxy 只给需要翻墙的渠道（Telegram）用。
-func (a *app) newPusher() (*job.Pusher, error) {
-	direct := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: nil}}
-	proxied := direct
-	if a.cfg.HTTPProxy != "" {
-		u, err := url.Parse(a.cfg.HTTPProxy)
-		if err != nil || u.Host == "" {
-			return nil, fmt.Errorf("http_proxy 格式不对：%q", a.cfg.HTTPProxy)
-		}
-		proxied = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u)}}
-	}
-	return job.NewPusher(a.store, notify.Env{HTTP: direct, Proxy: proxied}, market.CN), nil
-}
-
 func cmdSync(args []string) error {
 	fs := flag.NewFlagSet("sync", flag.ExitOnError)
-	full := fs.Bool("full", false, "从 backfill_start 全量回填")
+	full := fs.Bool("full", false, "从回填起点全量回填")
 	a, err := setup(fs, args)
 	if err != nil {
 		return err
 	}
 	defer a.store.Close()
+	defer ext.CloseAll()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	st, err := a.runner.RunSync(ctx, *full)
@@ -546,9 +703,9 @@ func cmdBreadth(args []string) error {
 		return err
 	}
 	defer a.store.Close()
+	defer ext.CloseAll()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	// 实时打印进度日志
 	done := make(chan struct{})
 	go func() {
 		printed := 0
@@ -594,6 +751,7 @@ func cmdImportBars(args []string) error {
 		return err
 	}
 	defer a.store.Close()
+	defer ext.CloseAll()
 	if fs.NArg() != 1 {
 		return errors.New("用法：mt import-bars [-source 名称] 文件.csv（列：code,date,close[,mult]）")
 	}
@@ -623,6 +781,7 @@ func cmdExtBackfill(args []string) error {
 		return err
 	}
 	defer a.store.Close()
+	defer ext.CloseAll()
 	if _, err := time.Parse("2006-01-02", *from); err != nil {
 		return fmt.Errorf("-from 格式应为 YYYY-MM-DD")
 	}
@@ -666,8 +825,9 @@ func cmdPM(args []string) error {
 		return err
 	}
 	defer a.store.Close()
+	defer ext.CloseAll()
 	if !a.pm.Configured() {
-		return errors.New("config.yaml 未配置 polymarket.source")
+		return errors.New("未安装或未启用 Polymarket 插件，请在 Web「插件与模块」页面一键安装")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -678,7 +838,6 @@ func cmdPM(args []string) error {
 	return err
 }
 
-// cmdPMBook 前台运行盘口采集 d 时长（调试用），结束时打印统计。
 func cmdPMBook(args []string) error {
 	fs := flag.NewFlagSet("pmbook", flag.ExitOnError)
 	d := fs.Duration("d", time.Minute, "运行时长")
@@ -687,8 +846,9 @@ func cmdPMBook(args []string) error {
 		return err
 	}
 	defer a.store.Close()
+	defer ext.CloseAll()
 	if !a.pmBook.Configured() {
-		return errors.New("config.yaml 未配置 polymarket.book.every_ms")
+		return errors.New("尚未启用 Polymarket 盘口采集，请在 Web「Polymarket」页面设置采集间隔")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -707,7 +867,6 @@ func cmdPMBook(args []string) error {
 	return nil
 }
 
-// cmdPMEval 对本地攒下的 Polymarket 影子信号做分层评估与历史盘口回放。
 func cmdPMEval(args []string) error {
 	fs := flag.NewFlagSet("pmeval", flag.ExitOnError)
 	days := fs.Int("days", 14, "评估最近多少天（0 为全部）")
@@ -725,6 +884,7 @@ func cmdPMEval(args []string) error {
 		return err
 	}
 	defer a.store.Close()
+	defer ext.CloseAll()
 	cfg := pmeval.DefaultConfig()
 	cfg.DelayMs, cfg.MinEdge, cfg.KSrc, cfg.Sizing, cfg.ExecMode, cfg.AskMin, cfg.AskMax, cfg.OrderUSD, cfg.FirstPerMarket =
 		*delayMs, *minEdge, *ksrc, *sizing, *mode, *askMin, *askMax, *usd, !*all
@@ -775,8 +935,9 @@ func cmdCrypto(args []string) error {
 		return err
 	}
 	defer a.store.Close()
+	defer ext.CloseAll()
 	if !a.crypto.Configured() {
-		return errors.New("config.yaml 未配置 crypto.sources 与 crypto.symbols")
+		return errors.New("未安装或未启用加密行情插件，请在 Web「插件与模块」页面一键安装币安或欧易插件")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -789,12 +950,13 @@ func cmdCrypto(args []string) error {
 
 func cmdGapFill(args []string) error {
 	fs := flag.NewFlagSet("gapfill", flag.ExitOnError)
-	source := fs.String("source", "tencent", "用于补缺口的个股数据源（须在 stocks.sources 中）")
+	source := fs.String("source", "tencent", "用于补缺口的个股数据源插件名")
 	a, err := setup(fs, args)
 	if err != nil {
 		return err
 	}
 	defer a.store.Close()
+	defer ext.CloseAll()
 	if _, err := a.runner.StartGapFill(*source, fs.Args()); err != nil {
 		return err
 	}
@@ -820,6 +982,7 @@ func cmdScore(args []string) error {
 		return err
 	}
 	defer a.store.Close()
+	defer ext.CloseAll()
 	start := time.Now()
 	res, err := job.Score(context.Background(), a.store, a.hub, market.CN, time.Now())
 	if err != nil {
@@ -850,7 +1013,6 @@ func cmdHashPW() error {
 	return nil
 }
 
-// healthcheckURL 根据监听地址推导本机 /healthz 探测 URL（适配 distroless 无 shell/wget 健康检查）。
 func healthcheckURL(listen string) string {
 	addr := strings.TrimSpace(listen)
 	if addr == "" {
@@ -877,7 +1039,6 @@ func cmdHealthcheck(args []string) error {
 	if u == "" {
 		u = healthcheckURL(os.Getenv("MT_LISTEN"))
 	}
-	// 显式禁用代理，避免容器内配置了 HTTP_PROXY 时劫持本机回环探测
 	cli := &http.Client{
 		Timeout:   *timeout,
 		Transport: &http.Transport{Proxy: nil},

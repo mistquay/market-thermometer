@@ -166,6 +166,28 @@ func RegisterPrediction(name string, f PredictionFactory) {
 	predReg[name] = f
 }
 
+func UpsertPrediction(name string, f PredictionFactory) {
+	predMu.Lock()
+	defer predMu.Unlock()
+	predReg[name] = f
+}
+
+func UnregisterPrediction(name string) {
+	predMu.Lock()
+	defer predMu.Unlock()
+	delete(predReg, name)
+}
+
+func RegisteredPredictions() []string {
+	predMu.RLock()
+	defer predMu.RUnlock()
+	out := make([]string, 0, len(predReg))
+	for k := range predReg {
+		out = append(out, k)
+	}
+	return out
+}
+
 // BuildPrediction 按名称构造预测市场插件。
 func BuildPrediction(name string, env Env) (PredictionSource, error) {
 	predMu.RLock()

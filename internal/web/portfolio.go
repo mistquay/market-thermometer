@@ -224,14 +224,47 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 				byDate[e.Date] = e
 			}
 			n := len(dates)
-			open, high, low, vol, pe, pb := make([]*float64, n), make([]*float64, n), make([]*float64, n), make([]*float64, n), make([]*float64, n), make([]*float64, n)
+			qfqFactor := 1.0
+			if n > 0 && adj[n-1] > 0 {
+				qfqFactor = closes[n-1] / adj[n-1]
+			}
+			open, high, low, vol, pe, pb, totalMv := make([]*float64, n), make([]*float64, n), make([]*float64, n), make([]*float64, n), make([]*float64, n), make([]*float64, n), make([]*float64, n)
 			for i, d := range dates {
-				if e, ok := byDate[d]; ok && e.High > 0 {
-					open[i], high[i], low[i], vol[i] = &e.Open, &e.High, &e.Low, &e.Volume
-					pe[i], pb[i] = e.PETTM, e.PB
+				e, ok := byDate[d]
+				if !ok {
+					continue
+				}
+				pe[i], pb[i] = e.PETTM, e.PB
+				if e.TotalMV != nil && *e.TotalMV > 0 {
+					mvYi := *e.TotalMV / 1e8
+					totalMv[i] = &mvYi
+				}
+				if e.High > 0 {
+					o, h, l, v := e.Open, e.High, e.Low, e.Volume
+					c := closes[i]
+					// 修复历史前复权 OHLC 与不复权收盘价口径不一致导致的倒挂 K 线
+					if c > 0 && (h < c*0.985 || l > c*1.015) {
+						qfqC := adj[i] * qfqFactor
+						if qfqC > 0 && l <= qfqC*1.02 && h >= qfqC*0.98 {
+							scale := c / qfqC
+							o, h, l = o*scale, h*scale, l*scale
+						}
+					}
+					if c > 0 {
+						if o <= 0 {
+							o = c
+						}
+						h = max(h, max(o, c))
+						if l <= 0 {
+							l = min(o, c)
+						} else {
+							l = min(l, min(o, c))
+						}
+					}
+					open[i], high[i], low[i], vol[i] = &o, &h, &l, &v
 				}
 			}
-			out["open"], out["high"], out["low"], out["volume"], out["peTtm"], out["pb"] = open, high, low, vol, pe, pb
+			out["open"], out["high"], out["low"], out["volume"], out["peTtm"], out["pb"], out["totalMv"] = open, high, low, vol, pe, pb, totalMv
 			out["extFrom"] = ext[0].Date
 		}
 	case store.SecOFund:

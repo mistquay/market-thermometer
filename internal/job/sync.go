@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -55,6 +56,18 @@ type Runner struct {
 
 func NewRunner(st *store.Store, hub *ds.Hub, mkt market.Market, backfillStart time.Time) *Runner {
 	return &Runner{store: st, hub: hub, mkt: mkt, start: backfillStart, now: time.Now}
+}
+
+// SetHub 热更新指标路由中心。
+func (r *Runner) SetHub(hub *ds.Hub) {
+	if hub != nil {
+		r.hub = hub
+	}
+}
+
+// SetBackfillStart 热更新全量回填起始日期。
+func (r *Runner) SetBackfillStart(t time.Time) {
+	r.start = t
 }
 
 // SourceNames 返回已配置的个股日线源、场内基金日线源与场外基金净值源名称。
@@ -152,9 +165,9 @@ func (r *Runner) runSync(ctx context.Context, id int64, full bool) {
 	to := r.now().In(ds.Shanghai)
 	var failed []string
 	for _, m := range metrics {
-		r.update(func(s *Status) { s.Current = string(m.ID) })
+		r.update(func(s *Status) { s.Current = m.Name })
 		if err := r.syncOne(ctx, m, full, to); err != nil {
-			failed = append(failed, string(m.ID))
+			failed = append(failed, m.Name)
 			r.logf("✗ %s：%v", m.Name, err)
 		}
 		r.update(func(s *Status) { s.Done++ })
@@ -278,5 +291,9 @@ func (r *Runner) TestStockSource(ctx context.Context, name, code, from string) (
 			return s.Bars(ctx, code, from, "")
 		}
 	}
-	return nil, fmt.Errorf("个股数据源 %s 未启用", name)
+	src, err := ds.BuildStock(name, ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second}, Now: r.now})
+	if err != nil {
+		return nil, fmt.Errorf("个股数据源 %s 未就绪: %w", name, err)
+	}
+	return src.Bars(ctx, code, from, "")
 }

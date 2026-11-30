@@ -10,7 +10,7 @@ import (
 )
 
 // ErrNoFundSource 表示未配置场外基金数据源。
-var ErrNoFundSource = errors.New("未配置场外基金数据源（config.yaml 的 funds.sources）")
+var ErrNoFundSource = errors.New("未启用场外基金数据源插件，请在「插件与模块」页面安装并启用场外基金数据源")
 
 // fundRevisitDays：每次同步往回重拉的自然日数，覆盖净值修正。
 const fundRevisitDays = 15

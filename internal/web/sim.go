@@ -160,7 +160,7 @@ func (s *Server) cancelSimOrder(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// planSimRebalance 生成调仓预览（不提交）：按组合权重（portfolioId），或按温度计分层仓位持有一只代理证券（strategyCode）。
+// planSimRebalance 生成调仓预览（不提交）：支持「按组合权重」「按组合权重 × 今日大盘温度计仓位」或「单只代理 ETF 跟踪温度计仓位」。
 func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r, "id")
 	if !ok {
@@ -168,8 +168,9 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		PortfolioID  int64  `json:"portfolioId"`
-		StrategyCode string `json:"strategyCode"`
+		PortfolioID    int64  `json:"portfolioId"`
+		StrategyCode   string `json:"strategyCode"`
+		UseThermometer bool   `json:"useThermometer"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad request")
@@ -189,7 +190,20 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		note = "按组合“" + p.Name + "”的目标权重调仓"
+		if req.UseThermometer {
+			sp, err := job.ThermometerPosition(r.Context(), s.store, s.hub, market.CN, s.now())
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			pos = &sp
+			for i := range targets {
+				targets[i].Weight *= sp.Weight
+			}
+			note = "按组合“" + p.Name + "” × 大盘温度目标仓位（" + strconv.Itoa(int(sp.Weight*100+0.5)) + "%）调仓"
+		} else {
+			note = "按组合“" + p.Name + "”的目标权重调仓"
+		}
 	case req.StrategyCode != "":
 		if !reFundCode.MatchString(req.StrategyCode) {
 			writeErr(w, http.StatusBadRequest, "证券代码应为 6 位数字")
@@ -202,7 +216,7 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 		}
 		pos = &sp
 		targets = []sim.Target{{Code: req.StrategyCode, Weight: sp.Weight}}
-		note = "按温度计分层仓位调仓（" + sp.Date + "）"
+		note = "按大盘温度目标仓位调仓（" + sp.Date + "）"
 	default:
 		writeErr(w, http.StatusBadRequest, "须指定组合或策略代理证券")
 		return
@@ -211,5 +225,21 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 	if s.simErr(w, err) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"plan": plan, "strategy": pos})
+	if plan.Orders == nil {
+		plan.Orders = []sim.Order{}
+	}
+	secs := make([]store.Security, 0, len(plan.Orders)*2)
+	for _, o := range plan.Orders {
+		secs = append(secs, store.Security{Kind: store.SecStock, Code: o.Code}, store.Security{Kind: store.SecFund, Code: o.Code})
+	}
+	rawNames, _ := s.store.SecurityNames(r.Context(), secs)
+	names := map[string]string{}
+	for _, o := range plan.Orders {
+		if n := rawNames["stock:"+o.Code]; n != "" {
+			names[o.Code] = n
+		} else if n := rawNames["fund:"+o.Code]; n != "" {
+			names[o.Code] = n
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"plan": plan, "strategy": pos, "names": names})
 }

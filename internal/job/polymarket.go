@@ -44,13 +44,53 @@ func NewPMSyncer(st *store.Store, src ds.PredictionSource, series []string, hist
 }
 
 // Configured 表示是否配置了数据源。
-func (p *PMSyncer) Configured() bool { return p != nil && p.src != nil }
+func (p *PMSyncer) Configured() bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.src != nil
+}
 
 // Source 返回数据源（供 Web 实时查询：搜索、订单簿）。
-func (p *PMSyncer) Source() ds.PredictionSource { return p.src }
+func (p *PMSyncer) Source() ds.PredictionSource {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.src
+}
 
 // Series 返回同步的系列。
-func (p *PMSyncer) Series() []string { return append([]string(nil), p.series...) }
+func (p *PMSyncer) Series() []string {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.series...)
+}
+
+// Reconfigure 热更新 Polymarket 数据源与关注系列配置（无需重启进程）。
+func (p *PMSyncer) Reconfigure(src ds.PredictionSource, series []string, historyDays int, every time.Duration) {
+	if p == nil {
+		return
+	}
+	if historyDays <= 0 {
+		historyDays = 30
+	}
+	if every <= 0 {
+		every = 10 * time.Minute
+	}
+	p.mu.Lock()
+	p.src = src
+	p.series = append([]string(nil), series...)
+	p.historyDays = historyDays
+	p.every = every
+	p.mu.Unlock()
+}
 
 func (p *PMSyncer) Run(ctx context.Context) {
 	t := time.NewTicker(p.every)

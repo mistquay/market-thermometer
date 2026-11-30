@@ -44,10 +44,43 @@ func NewCryptoSyncer(st *store.Store, sources []ds.KlineSource, symbols []string
 }
 
 // Configured 表示是否配置了数据源与品种。
-func (c *CryptoSyncer) Configured() bool { return c != nil && len(c.sources) > 0 && len(c.symbols) > 0 }
+func (c *CryptoSyncer) Configured() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.sources) > 0 && len(c.symbols) > 0
+}
 
 // Symbols 返回配置的品种。
-func (c *CryptoSyncer) Symbols() []string { return append([]string(nil), c.symbols...) }
+func (c *CryptoSyncer) Symbols() []string {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.symbols...)
+}
+
+// Reconfigure 热更新加密行情数据源、品种与周期配置（无需重启进程）。
+func (c *CryptoSyncer) Reconfigure(sources []ds.KlineSource, symbols []string, history map[string]int, every time.Duration) {
+	if c == nil {
+		return
+	}
+	if len(history) == 0 {
+		history = DefaultCryptoHistory
+	}
+	if every <= 0 {
+		every = 15 * time.Minute
+	}
+	c.mu.Lock()
+	c.sources = sources
+	c.symbols = append([]string(nil), symbols...)
+	c.history = history
+	c.every = every
+	c.mu.Unlock()
+}
 
 // Intervals 返回同步的周期（按时长升序）。
 func (c *CryptoSyncer) Intervals() []string {

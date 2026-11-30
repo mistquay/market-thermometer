@@ -2,6 +2,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -19,29 +21,33 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/notify"
+	"market-thermometer/internal/plugin"
+	pmarket "market-thermometer/internal/plugin/market"
 	"market-thermometer/internal/pmtrade"
 	"market-thermometer/internal/store"
 )
 
 type Options struct {
-	StockSource  string // 个股数据源名称（展示用）
-	PasswordHash string
-	TrustProxy   bool        // 是否信任反向代理传入的 X-Real-IP（用于登录限速）
-	Static       fs.FS       // 前端构建产物；为 nil 时不托管静态文件
-	Pusher       *job.Pusher // 推送；为 nil 时用直连、无代理的默认配置
-	// PluginOptions 是内置插件在 config.yaml 中的选项（插件 ID → 选项），管理页只读展示。
+	StockSource   string // 个股数据源名称（展示用）
+	PasswordHash  string
+	TrustProxy    bool        // 是否信任反向代理传入的 X-Real-IP（用于登录限速）
+	Static        fs.FS       // 前端构建产物；为 nil 时不托管静态文件
+	Pusher        *job.Pusher // 推送；为 nil 时用直连、无代理的默认配置
 	PluginOptions map[string]map[string]any
-	Crypto        *job.CryptoSyncer    // 加密行情同步器；为 nil 时加密页显示未配置
-	CryptoSources []string             // 已配置的加密行情插件名（供插件页准确显示状态）
-	PM            *job.PMSyncer        // Polymarket 同步器；为 nil 时预测市场页显示未配置
-	PMBook        *job.PMBookCollector // 盘口采集器；为 nil 时不采集
-	PMShadow      *job.PMShadow        // 策略影子模式；为 nil 时未启用
-	PMArb         *job.PMArbMonitor    // 后台套利扫描器；为 nil 时按需创建
-	Config        *config.Config       // 启动时生效的完整配置（只读回退）
-	ConfigSource  string               // 配置来源：db | default | imported
+	PluginManager *pmarket.Manager            // 插件市场与独立进程挂载管理器
+	OnReload      func(context.Context) error // 配置或插件变更后的运行时热重载钩子
+	Crypto        *job.CryptoSyncer           // 加密行情同步器；为 nil 时加密页显示未配置
+	CryptoSources []string                    // 已配置的加密行情插件名
+	PM            *job.PMSyncer               // Polymarket 同步器；为 nil 时预测市场页显示未配置
+	PMBook        *job.PMBookCollector        // 盘口采集器；为 nil 时不采集
+	PMShadow      *job.PMShadow               // 策略影子模式；为 nil 时未启用
+	PMArb         *job.PMArbMonitor           // 后台套利扫描器；为 nil 时按需创建
+	Config        *config.Config              // 启动时生效的完整配置（只读回退）
+	ConfigSource  string                      // 配置来源：db | default | imported
 }
 
 type Server struct {
+	mu        sync.RWMutex
 	opt       Options
 	store     *store.Store
 	hub       *ds.Hub
@@ -69,6 +75,23 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	return srv
 }
 
+func (s *Server) getHub() *ds.Hub {
+	return s.hub
+}
+
+// UpdateRuntimeState 在运行时热重载后同步 Server 内的展示元数据与模拟盘句柄。
+func (s *Server) UpdateRuntimeState(stockSource string, cryptoSources []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stockSource = stockSource
+	s.opt.CryptoSources = cryptoSources
+	if s.opt.PM.Configured() {
+		s.pmSim = pmtrade.NewSim(s.store, s.opt.PM.Source())
+	} else {
+		s.pmSim = nil
+	}
+}
+
 func (s *Server) Handler() http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/auth/status", s.authStatus)
@@ -82,7 +105,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/config", s.auth(s.configGet))
 	api.HandleFunc("PUT /api/config", s.auth(s.configSave))
 	api.HandleFunc("POST /api/config/reset", s.auth(s.configReset))
+	api.HandleFunc("POST /api/config/test-proxy", s.auth(s.configTestProxy))
 	api.HandleFunc("GET /api/metrics", s.auth(s.metrics))
+	api.HandleFunc("PUT /api/metrics/route", s.auth(s.saveMetricRoute))
 	api.HandleFunc("GET /api/series", s.auth(s.series))
 	api.HandleFunc("GET /api/overview", s.auth(s.overview))
 	api.HandleFunc("GET /api/radar", s.auth(s.radar))
@@ -124,14 +149,29 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/sim/accounts/{id}/orders/{oid}/cancel", s.auth(s.cancelSimOrder))
 	api.HandleFunc("POST /api/sim/accounts/{id}/rebalance", s.auth(s.planSimRebalance))
 	api.HandleFunc("GET /api/plugins", s.auth(s.plugins))
+	api.HandleFunc("POST /api/plugins/install", s.auth(s.installPlugin))
 	api.HandleFunc("PUT /api/plugins/{kind}/{name}", s.auth(s.savePlugin))
+	api.HandleFunc("DELETE /api/plugins/{kind}/{name}", s.auth(s.uninstallPlugin))
 	api.HandleFunc("POST /api/plugins/{kind}/{name}/test", s.auth(s.testPlugin))
+	api.HandleFunc("POST /api/plugins/sources", s.auth(s.addPluginSource))
+	api.HandleFunc("POST /api/plugins/sources/refresh", s.auth(s.refreshPluginSources))
+	api.HandleFunc("DELETE /api/plugins/sources/{id}", s.auth(s.removePluginSource))
+	api.HandleFunc("GET /api/modules", s.auth(s.uiModulesGet))
+	api.HandleFunc("PUT /api/modules", s.auth(s.uiModulesSave))
 	api.HandleFunc("GET /api/notify", s.auth(s.notifyState))
 	api.HandleFunc("POST /api/notify/settings", s.auth(s.saveNotifySettings))
+	api.HandleFunc("POST /api/notify/daily-test", s.auth(s.sendDailyTest))
 	api.HandleFunc("POST /api/notify/channels", s.auth(s.saveChannel))
 	api.HandleFunc("PUT /api/notify/channels/{id}", s.auth(s.saveChannel))
 	api.HandleFunc("DELETE /api/notify/channels/{id}", s.auth(s.deleteChannel))
 	api.HandleFunc("POST /api/notify/channels/{id}/test", s.auth(s.testChannel))
+	api.HandleFunc("GET /api/storage", s.auth(s.storageState))
+	api.HandleFunc("POST /api/storage/compact", s.auth(s.storageCompact))
+	api.HandleFunc("POST /api/storage/prune-tick", s.auth(s.storagePruneTick))
+	api.HandleFunc("GET /api/storage/backup-meta", s.auth(s.storageBackupMeta))
+	api.HandleFunc("POST /api/storage/snapshots/export", s.auth(s.storageExportParquet))
+	api.HandleFunc("POST /api/storage/snapshots/import", s.auth(s.storageImportParquet))
+	api.HandleFunc("DELETE /api/storage/snapshots/{name}", s.auth(s.storageDeleteSnapshot))
 	api.HandleFunc("GET /api/crypto", s.auth(s.cryptoState))
 	api.HandleFunc("GET /api/crypto/klines", s.auth(s.cryptoKlines))
 	api.HandleFunc("GET /api/crypto/price", s.auth(s.cryptoPrice))
@@ -170,6 +210,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/jobs", s.auth(s.recentJobs))
 	api.HandleFunc("GET /api/audit", s.auth(s.audits))
 	api.HandleFunc("GET /api/screener", s.auth(s.screener))
+	api.HandleFunc("GET /api/screener/presets", s.auth(s.screenerPresetsList))
+	api.HandleFunc("POST /api/screener/presets", s.auth(s.screenerPresetSave))
+	api.HandleFunc("DELETE /api/screener/presets/{id}", s.auth(s.screenerPresetDelete))
+	api.HandleFunc("GET /api/sector-etfs", s.auth(s.sectorETFs))
 	api.HandleFunc("GET /api/stocks/watch", s.auth(s.stockWatchList))
 	api.HandleFunc("POST /api/stocks/watch", s.auth(s.stockWatchAdd))
 	api.HandleFunc("DELETE /api/stocks/watch/{kind}/{code}", s.auth(s.stockWatchDelete))
@@ -190,7 +234,6 @@ func (s *Server) Handler() http.Handler {
 	return root
 }
 
-// guard：写请求校验 Origin，限制请求体大小，统一安全头。
 func (s *Server) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -273,10 +316,42 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+type sourceOption struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+}
+
 type metricView struct {
 	ds.Metric
-	Route    []string         `json:"route"`
-	Coverage []store.Coverage `json:"coverage"`
+	Route             []string         `json:"route"`
+	RouteLabels       []string         `json:"routeLabels"`
+	AvailableSources  []sourceOption   `json:"availableSources"`
+	Coverage          []store.Coverage `json:"coverage"`
+	BehindTradingDays int              `json:"behindTradingDays"`
+}
+
+func pluginDisplayLabel(kind plugin.Kind, name string) string {
+	if name == "derived" || name == "ma200" {
+		return "本地自动计算"
+	}
+	if mf, ok := plugin.Get(kind, name); ok && mf.Label != "" {
+		return mf.Label
+	}
+	fallback := map[string]string{
+		"csindex":        "中证指数",
+		"eastmoney":      "东方财富",
+		"eastmoney-fund": "天天基金",
+		"tdx":            "通达信行情",
+		"tencent":        "腾讯财经",
+		"stockdb":        "StockDB",
+		"binance":        "币安 Binance",
+		"okx":            "欧易 OKX",
+		"polymarket":     "Polymarket",
+	}
+	if l, ok := fallback[name]; ok {
+		return l
+	}
+	return name
 }
 
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
@@ -289,15 +364,119 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	for _, c := range cov {
 		byMetric[c.Metric] = append(byMetric[c.Metric], c)
 	}
+	now := s.now()
+	latestFinal := ds.LatestFinalDate(now)
+
 	out := []metricView{}
 	for _, m := range ds.Metrics() {
 		route := s.hub.Route(m.ID)
 		if route == nil {
-			route = []string{} // 派生指标（如市场广度）没有数据源插件；JSON 须为 [] 而非 null
+			route = []string{}
 		}
-		out = append(out, metricView{Metric: m, Route: route, Coverage: byMetric[m.ID]})
+		labels := make([]string, 0, len(route))
+		for _, name := range route {
+			labels = append(labels, pluginDisplayLabel(plugin.KindMetric, name))
+		}
+		availNames := s.hub.AvailableProviders(m.ID)
+		avail := make([]sourceOption, 0, len(availNames))
+		for _, name := range availNames {
+			avail = append(avail, sourceOption{Name: name, Label: pluginDisplayLabel(plugin.KindMetric, name)})
+		}
+
+		mcov := byMetric[m.ID]
+		bestLast := ""
+		for _, c := range mcov {
+			if c.Last > bestLast {
+				bestLast = c.Last
+			}
+		}
+		behind := 0
+		if bestLast != "" && bestLast < latestFinal {
+			// 计算交易日滞后（跳过周末，减去指标自身披露延迟 LagDays）
+			if t1, e1 := time.Parse("2006-01-02", bestLast); e1 == nil {
+				if t2, e2 := time.Parse("2006-01-02", latestFinal); e2 == nil {
+					weekdays := 0
+					for d := t1.AddDate(0, 0, 1); !d.After(t2); d = d.AddDate(0, 0, 1) {
+						if wd := d.Weekday(); wd != time.Saturday && wd != time.Sunday {
+							weekdays++
+						}
+					}
+					behind = max(0, weekdays-m.LagDays)
+				}
+			}
+		}
+
+		out = append(out, metricView{
+			Metric:            m,
+			Route:             route,
+			RouteLabels:       labels,
+			AvailableSources:  avail,
+			Coverage:          mcov,
+			BehindTradingDays: behind,
+		})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// saveMetricRoute 在数据同步页直接可视化切换某个指标的数据来源优先级，保存并热重载。
+func (s *Server) saveMetricRoute(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Metric  string   `json:"metric"`
+		Sources []string `json:"sources"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求格式不正确")
+		return
+	}
+	m, ok := ds.Lookup(ds.MetricID(req.Metric))
+	if !ok || m.Deprecated {
+		writeErr(w, http.StatusBadRequest, "未知指标")
+		return
+	}
+	if m.Derived {
+		writeErr(w, http.StatusBadRequest, "该指标由本地日线自动派生计算，无需手工指定外部来源")
+		return
+	}
+	cfg, _, _, exists, err := s.store.LoadAppConfig(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !exists {
+		if s.opt.Config != nil {
+			cfg = s.opt.Config.Clone()
+		} else {
+			cfg = config.Default()
+		}
+	}
+	if cfg.Sources.Routes == nil {
+		cfg.Sources.Routes = map[string][]string{}
+	}
+	var cleaned []string
+	seen := map[string]bool{}
+	for _, src := range req.Sources {
+		src = strings.TrimSpace(src)
+		if src != "" && !seen[src] {
+			seen[src] = true
+			cleaned = append(cleaned, src)
+		}
+	}
+	if len(cleaned) == 0 {
+		delete(cfg.Sources.Routes, req.Metric) // 空数组恢复自动默认路由
+	} else {
+		cfg.Sources.Routes[req.Metric] = cleaned
+	}
+	if err := s.store.SaveAppConfig(r.Context(), cfg, "db", s.now()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if s.opt.OnReload != nil {
+		_ = s.opt.OnReload(r.Context())
+	} else {
+		_ = s.hub.Reload(ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second}, Now: s.now}, cfg.Sources.Enabled, cfg.Sources.Routes, cfg.Sources.Options)
+	}
+	s.audit(r.Context(), "metric.route", req.Metric, map[string]any{"sources": cleaned})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "route": s.hub.Route(m.ID)})
 }
 
 func (s *Server) series(w http.ResponseWriter, r *http.Request) {
@@ -309,7 +488,6 @@ func (s *Server) series(w http.ResponseWriter, r *http.Request) {
 	}
 	source := q.Get("source")
 	if source == "" {
-		// 未指定来源时：按路由优先级取第一个库里有数据的来源
 		cov, err := s.store.Coverage(r.Context())
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -336,7 +514,7 @@ func (s *Server) series(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"metric": id, "source": source, "points": pts})
+	writeJSON(w, http.StatusOK, map[string]any{"metric": id, "source": source, "sourceLabel": pluginDisplayLabel(plugin.KindMetric, source), "points": pts})
 }
 
 func (s *Server) startSync(w http.ResponseWriter, r *http.Request) {
@@ -386,7 +564,10 @@ func (s *Server) stockStats(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"stats": st, "source": s.stockSource})
+	s.mu.RLock()
+	srcLabel := s.stockSource
+	s.mu.RUnlock()
+	writeJSON(w, http.StatusOK, map[string]any{"stats": st, "source": srcLabel})
 }
 
 func (s *Server) currentJob(w http.ResponseWriter, r *http.Request) {
@@ -405,7 +586,6 @@ func (s *Server) recentJobs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, jobs)
 }
 
-// spaHandler 托管前端；不存在的路径回落到 index.html（前端路由）。
 func spaHandler(static fs.FS) http.Handler {
 	files := http.FileServerFS(static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

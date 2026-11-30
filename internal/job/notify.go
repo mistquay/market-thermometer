@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -24,6 +25,8 @@ const (
 	SettingSignalsSince = "notify.signals_since"
 	// SettingWeekly：周报开关（"on" 为开），与信号开关独立。
 	SettingWeekly = "notify.weekly"
+	// SettingDaily：每日盘后收盘简报开关（"on" 为开）。
+	SettingDaily = "notify.daily"
 	// SettingOpsAlerts：运维告警开关（"on" 为开），盘口采集中断、同步失败、熔断等异常立即推送。
 	SettingOpsAlerts = "notify.ops"
 	// SettingScheduleStart / SettingScheduleDeadline：A 股每日调度窗口（北京时间 HH:MM，默认 17:30 / 22:00）。
@@ -39,6 +42,7 @@ var pushEvents = map[string]bool{
 
 // Pusher 把信号事件与周报推送到已启用的渠道；按 notify_log 去重，可重复调用。
 type Pusher struct {
+	mu    sync.RWMutex
 	store *store.Store
 	env   notify.Env
 	mkt   market.Market
@@ -47,6 +51,22 @@ type Pusher struct {
 
 func NewPusher(st *store.Store, env notify.Env, mkt market.Market) *Pusher {
 	return &Pusher{store: st, env: env, mkt: mkt, now: time.Now}
+}
+
+// SetEnv 热更新推送环境的直连与代理 HTTP Client。
+func (p *Pusher) SetEnv(env notify.Env) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.env = env
+	p.mu.Unlock()
+}
+
+func (p *Pusher) getEnv() notify.Env {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.env
 }
 
 // ChannelResult 是单个渠道的发送结果。
@@ -99,9 +119,10 @@ func (p *Pusher) SendAlert(ctx context.Context, key, title string, lines []strin
 // SendTo 向指定渠道发送消息（不检查开关、不去重；测试发送也用它）。
 func (p *Pusher) SendTo(ctx context.Context, chs []store.NotifyChannel, m notify.Message) []ChannelResult {
 	out := make([]ChannelResult, 0, len(chs))
+	env := p.getEnv()
 	for _, c := range chs {
 		r := ChannelResult{ID: c.ID, Name: c.Name, Kind: c.Kind}
-		n, err := notify.Build(c.Kind, c.Config, p.env)
+		n, err := notify.Build(c.Kind, c.Config, env)
 		if err == nil {
 			sctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			err = n.Send(sctx, m)
@@ -133,8 +154,12 @@ func (p *Pusher) Dispatch(ctx context.Context) (PushReport, error) {
 	if err != nil {
 		return rep, err
 	}
-	if !signals && !weekly {
-		rep.Skipped = "信号推送与周报均未开启"
+	daily, err := p.on(ctx, SettingDaily)
+	if err != nil {
+		return rep, err
+	}
+	if !signals && !weekly && !daily {
+		rep.Skipped = "信号推送、每日简报与周报均未开启"
 		return rep, nil
 	}
 	chs, err := p.enabledChannels(ctx)
@@ -179,6 +204,13 @@ func (p *Pusher) Dispatch(ctx context.Context) (PushReport, error) {
 				msgs = append(msgs, keyed{fmt.Sprintf("event:%s:%s:%s", p.mkt.ID, e.Date, e.Type), eventMessage(e, day, version)})
 			}
 		}
+	}
+	// 每日盘后收盘简报：每个最新交易日推送一次（仅对最近 72 小时内的交易日触发，防止历史回填刷屏）。
+	if daily && p.now().In(ds.Shanghai).Sub(lastT) < 72*time.Hour {
+		msgs = append(msgs, keyed{
+			fmt.Sprintf("daily:%s:%s", p.mkt.ID, last),
+			p.buildDailyMessage(ctx, days, events, phase, version),
+		})
 	}
 	// 周报：最新交易日是周五，且是最近几天的数据（避免数据陈旧时补发旧周报）。周五休市的那一周不发。
 	if weekly && lastT.Weekday() == time.Friday && p.now().In(ds.Shanghai).Sub(lastT) < 72*time.Hour {
@@ -295,24 +327,24 @@ func (p *Pusher) events(ctx context.Context, version string) ([]storedEvent, err
 
 var (
 	eventText = map[string]string{
-		engine.EvArmedBottom: "底部武装", engine.EvArmedTop: "顶部武装",
+		engine.EvArmedBottom: "进入底部观察区", engine.EvArmedTop: "进入顶部警戒区",
 		engine.EvBuyDip: "底部信号", engine.EvSellPeak: "顶部信号",
-		engine.EvDisarmed: "武装失效", engine.EvTierChange: "估值档切换", engine.EvDegraded: "数据降级",
+		engine.EvDisarmed: "解除观察/警戒", engine.EvTierChange: "估值档切换", engine.EvDegraded: "数据降级",
 	}
 	eventIcon = map[string]string{
 		engine.EvArmedBottom: "🟡", engine.EvArmedTop: "🟡", engine.EvBuyDip: "🟢", engine.EvSellPeak: "🔴", engine.EvTierChange: "🔵",
 	}
 	tierText  = map[string]string{engine.TierCheap: "便宜", engine.TierFair: "合理", engine.TierExpensive: "昂贵"}
 	phaseText = map[string]string{
-		string(engine.PhaseIdle): "观望", string(engine.PhaseBottomArmed): "底部武装中", string(engine.PhaseTopArmed): "顶部武装中",
-		string(engine.PhaseBottomCooldown): "底部信号后冷却", string(engine.PhaseTopCooldown): "顶部信号后冷却",
+		string(engine.PhaseIdle): "平稳观望", string(engine.PhaseBottomArmed): "底部观察区", string(engine.PhaseTopArmed): "顶部警戒区",
+		string(engine.PhaseBottomCooldown): "底部信号静默期", string(engine.PhaseTopCooldown): "顶部信号静默期",
 	}
 )
 
 const disclaimer = "以上为指标的客观描述，不构成投资建议。"
 
 func eventMessage(e storedEvent, d engine.Day, version string) notify.Message {
-	title := fmt.Sprintf("%s【A股温度计 · %s】%s", eventIcon[e.Type], eventText[e.Type], e.Date)
+	title := fmt.Sprintf("%s【脉图投研 · %s】%s", eventIcon[e.Type], eventText[e.Type], e.Date)
 	reason := e.Reason
 	if e.Type == engine.EvTierChange {
 		for k, v := range tierText {
@@ -382,7 +414,151 @@ func weeklyMessage(days []engine.Day, events []storedEvent, phase, version strin
 		evLine,
 		disclaimer + "参数版本 " + version + "。",
 	}
-	return notify.Message{Title: fmt.Sprintf("📊【A股温度计 · 周报】%s ~ %s", monday, last.Date), Lines: lines}
+	return notify.Message{Title: fmt.Sprintf("📊【脉图投研 · 周报】%s ~ %s", monday, last.Date), Lines: lines}
+}
+
+// SendDailyNow 立即生成并向所有已启用渠道试推一份最新交易日的收盘简报（不受开关与去重限制，供界面一键预览）。
+func (p *Pusher) SendDailyNow(ctx context.Context) ([]ChannelResult, error) {
+	chs, err := p.enabledChannels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(chs) == 0 {
+		return nil, errors.New("请先添加并启用至少一个消息推送渠道")
+	}
+	params, err := p.store.ActiveParams(ctx, p.now())
+	if err != nil {
+		return nil, err
+	}
+	version := params.Version()
+	last, phase, err := p.store.LatestPhase(ctx, p.mkt.ID, version)
+	if err != nil {
+		return nil, err
+	}
+	if last == "" {
+		return nil, errors.New("本地尚无大盘温度数据，请先在「数据同步」执行一次同步")
+	}
+	lastT, _ := time.Parse("2006-01-02", last)
+	days, err := p.store.Scores(ctx, p.mkt.ID, version, lastT.AddDate(0, 0, -14).Format("2006-01-02"), "")
+	if err != nil || len(days) == 0 {
+		return nil, errors.New("无法读取最新交易日打分结果")
+	}
+	events, _ := p.events(ctx, version)
+	msg := p.buildDailyMessage(ctx, days, events, phase, version)
+	return p.SendTo(ctx, chs, msg), nil
+}
+
+func (p *Pusher) buildDailyMessage(ctx context.Context, days []engine.Day, events []storedEvent, phase, version string) notify.Message {
+	last := days[len(days)-1]
+	chg := ""
+	if len(days) >= 2 && days[len(days)-2].Close > 0 {
+		chg = fmt.Sprintf("（当日 %+.2f%%）", (last.Close/days[len(days)-2].Close-1)*100)
+	}
+	tempFeel := "中性温和"
+	switch {
+	case last.TS <= 20:
+		tempFeel = "极寒冰点"
+	case last.TS <= 38:
+		tempFeel = "偏冷蓄势"
+	case last.TS >= 80:
+		tempFeel = "沸腾过热"
+	case last.TS >= 65:
+		tempFeel = "偏热活跃"
+	}
+
+	// 计算模型参考总仓位（估值底仓 + 最近信号加减仓）
+	refPos := 0.60
+	switch last.Tier {
+	case engine.TierCheap:
+		refPos = 0.80
+	case engine.TierExpensive:
+		refPos = 0.30
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		switch events[i].Type {
+		case engine.EvBuyDip:
+			refPos = math.Min(1.0, refPos+0.20)
+			i = -1
+		case engine.EvSellPeak:
+			refPos = math.Max(0.0, refPos-0.30)
+			i = -1
+		}
+	}
+
+	var todayEvs []string
+	for _, e := range events {
+		if e.Date == last.Date && e.Type != engine.EvDegraded {
+			todayEvs = append(todayEvs, eventText[e.Type])
+		}
+	}
+	sigLine := "**择时状态**：" + phaseLabel(phase)
+	if len(todayEvs) > 0 {
+		sigLine += "（今日触发：" + strings.Join(todayEvs, "、") + "）"
+	} else {
+		sigLine += "（今日无新信号，维持纪律即可）"
+	}
+
+	lines := []string{
+		"**沪深300**：" + money(last.Close) + chg,
+		fmt.Sprintf("**大盘温度**：%s°（%s）｜**估值水位**：%s", num(last.TS, 1), tempFeel, valuation(last)),
+		fmt.Sprintf("**模型参考总仓位**：%.0f%%", refPos*100),
+		dims(last),
+		sigLine,
+	}
+
+	// 附加自选股/ETF 当日涨跌速览
+	if watched, err := p.store.StockWatched(ctx); err == nil && len(watched) > 0 {
+		type mover struct {
+			label string
+			ret   float64
+		}
+		var movers []mover
+		secs := make([]store.Security, 0, len(watched))
+		for _, w := range watched {
+			if w.Kind == "stock" || w.Kind == "fund" {
+				secs = append(secs, store.Security{Kind: w.Kind, Code: w.Code})
+			}
+		}
+		names, _ := p.store.SecurityNames(ctx, secs)
+		for _, s := range secs {
+			bars, err := p.store.StockBars(ctx, s.Code, last.Date[:4]+"-01-01")
+			if err != nil || len(bars) < 2 {
+				continue
+			}
+			b1, b0 := bars[len(bars)-1], bars[len(bars)-2]
+			if b0.Close <= 0 || b1.Mult <= 0 {
+				continue
+			}
+			r := (b1.Close*b1.Mult/b0.Close - 1) * 100
+			nm := names[s.Kind+":"+s.Code]
+			if nm == "" {
+				nm = s.Code
+			}
+			movers = append(movers, mover{fmt.Sprintf("%s %+.2f%%", nm, r), r})
+		}
+		if len(movers) > 0 {
+			// 简单按涨跌幅降序排列取代表项
+			for i := 0; i < len(movers); i++ {
+				for j := i + 1; j < len(movers); j++ {
+					if movers[j].ret > movers[i].ret {
+						movers[i], movers[j] = movers[j], movers[i]
+					}
+				}
+			}
+			limit := min(4, len(movers))
+			parts := make([]string, limit)
+			for i := range limit {
+				parts[i] = movers[i].label
+			}
+			lines = append(lines, "**自选表现**："+strings.Join(parts, " · "))
+		}
+	}
+
+	lines = append(lines, disclaimer+"参数版本 "+version+"。")
+	return notify.Message{
+		Title: fmt.Sprintf("🌅【脉图投研 · 每日收盘简报】%s", last.Date),
+		Lines: lines,
+	}
 }
 
 func phaseLabel(p string) string {

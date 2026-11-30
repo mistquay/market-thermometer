@@ -53,8 +53,9 @@ type Field = plugin.Field
 
 // Env 是构造渠道时由核心提供的环境。
 type Env struct {
-	HTTP  *http.Client // 直连
-	Proxy *http.Client // 走 config.yaml 的 http_proxy（未配置时同 HTTP），只给需要的渠道用（如 Telegram）
+	HTTP      *http.Client // 直连
+	Proxy     *http.Client // 走系统设置的出站 http_proxy（未配置时同 HTTP），只给需要的渠道用（如 Telegram）
+	ProxyAddr string       // 代理地址文本，传递给外部通知插件
 }
 
 // Kind 是一种渠道插件。
@@ -83,6 +84,20 @@ func Register(k Kind) {
 	if !k.External {
 		plugin.MustRegister(plugin.Manifest{Name: k.Name, Kind: plugin.KindNotifier, Label: k.Label, Config: k.Fields})
 	}
+}
+
+// Upsert 动态登记或更新外部推送插件。
+func Upsert(k Kind) {
+	mu.Lock()
+	defer mu.Unlock()
+	kinds[k.Name] = k
+}
+
+// Unregister 动态卸载外部推送插件。
+func Unregister(name string) {
+	mu.Lock()
+	defer mu.Unlock()
+	delete(kinds, name)
 }
 
 // Kinds 返回全部已注册渠道（按名称排序）。

@@ -1,0 +1,1023 @@
+// Package pmarket 实现插件市场（Registry）与插件生命周期管理：
+// 支持拉取官方插件源与任意符合 Registry v1 标准的第三方 Git 仓库 / HTTPS 插件源，
+// 并统一完成插件的浏览、安装、Go/Python/原生二进制构建挂载、配置更新、在线升级与卸载。
+package pmarket
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"market-thermometer/internal/plugin"
+	"market-thermometer/internal/plugin/ext"
+	"market-thermometer/internal/store"
+)
+
+// RegistryIndex 是插件源仓库根目录下的 registry.json 标准结构。
+type RegistryIndex struct {
+	Schema      int             `json:"schema"`
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	UpdatedAt   string          `json:"updatedAt"`
+	Plugins     []RegistryEntry `json:"plugins"`
+}
+
+type DownloadSpec struct {
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256,omitempty"`
+}
+
+type RegistryEntry struct {
+	ID          string                  `json:"id"` // kind/name
+	Name        string                  `json:"name"`
+	Kind        plugin.Kind             `json:"kind"`
+	Version     string                  `json:"version"`
+	Label       string                  `json:"label"`
+	Author      string                  `json:"author,omitempty"`
+	Category    string                  `json:"category,omitempty"`
+	UIModule    string                  `json:"uiModule,omitempty"`
+	Icon        string                  `json:"icon,omitempty"`
+	Tags        []string                `json:"tags,omitempty"`
+	Recommended bool                    `json:"recommended,omitempty"`
+	Runtime     string                  `json:"runtime"` // go | python | binary
+	Path        string                  `json:"path,omitempty"`
+	Description string                  `json:"description,omitempty"`
+	Downloads   map[string]DownloadSpec `json:"downloads,omitempty"` // "windows/amd64" -> spec
+}
+
+func (e *RegistryEntry) NormalizedID() string {
+	if e.ID != "" && strings.Contains(e.ID, "/") {
+		return e.ID
+	}
+	return string(e.Kind) + "/" + e.Name
+}
+
+// MarketItem 是返回给前端插件市场与已安装列表的聚合视图项。
+type MarketItem struct {
+	ID              string             `json:"id"`
+	Name            string             `json:"name"`
+	Kind            plugin.Kind        `json:"kind"`
+	KindLabel       string             `json:"kindLabel"`
+	Label           string             `json:"label"`
+	Description     string             `json:"description"`
+	Author          string             `json:"author,omitempty"`
+	Category        string             `json:"category,omitempty"`
+	UIModule        string             `json:"uiModule,omitempty"`
+	Icon            string             `json:"icon,omitempty"`
+	Tags            []string           `json:"tags,omitempty"`
+	Recommended     bool               `json:"recommended,omitempty"`
+	Runtime         string             `json:"runtime"`
+	SourceID        string             `json:"sourceId"`
+	SourceName      string             `json:"sourceName"`
+	Installed       bool               `json:"installed"`
+	Version         string             `json:"version"`
+	LatestVersion   string             `json:"latestVersion,omitempty"`
+	UpdateAvailable bool               `json:"updateAvailable"`
+	Enabled         bool               `json:"enabled"`
+	State           string             `json:"state"`
+	Editable        bool               `json:"editable"`
+	Testable        bool               `json:"testable"`
+	Uninstallable   bool               `json:"uninstallable"`
+	Metrics         []plugin.MetricDef `json:"metrics,omitempty"`
+	Capabilities    []string           `json:"capabilities,omitempty"`
+	Config          []plugin.Field     `json:"config,omitempty"`
+	Values          map[string]string  `json:"values,omitempty"`
+	Process         *ext.Status        `json:"process,omitempty"`
+}
+
+type Manager struct {
+	mu         sync.Mutex
+	store      *store.Store
+	baseDir    string // 默认 data/plugins
+	cacheDir   string // 默认 data/plugin-cache
+	httpClient func() *http.Client
+	proxyAddr  func() string
+	onReload   func(ctx context.Context) error
+}
+
+func NewManager(st *store.Store, dataDir string, httpFn func() *http.Client, proxyFn func() string) *Manager {
+	if dataDir == "" || dataDir == "." || dataDir == ":memory:" {
+		dataDir = "data"
+	}
+	return &Manager{
+		store:      st,
+		baseDir:    filepath.Join(dataDir, "plugins"),
+		cacheDir:   filepath.Join(dataDir, "plugin-cache"),
+		httpClient: httpFn,
+		proxyAddr:  proxyFn,
+	}
+}
+
+func (m *Manager) SetReloadHook(fn func(ctx context.Context) error) {
+	m.onReload = fn
+}
+
+// DefaultOfficialRepoURL 自动探测官方独立插件仓库路径（优先环境变量 → 同级目录 ../market-thermometer-plugins → GitHub 地址）。
+func DefaultOfficialRepoURL() string {
+	if v := strings.TrimSpace(os.Getenv("MT_OFFICIAL_PLUGINS_URL")); v != "" {
+		return v
+	}
+	candidates := []string{
+		"../market-thermometer-plugins",
+		"market-thermometer-plugins",
+		`D:\project\go_project\market-thermometer-plugins`,
+	}
+	for _, c := range candidates {
+		if abs, err := filepath.Abs(c); err == nil {
+			if _, serr := os.Stat(filepath.Join(abs, "registry.json")); serr == nil {
+				return abs
+			}
+		}
+	}
+	return "https://github.com/market-thermometer/market-thermometer-plugins.git"
+}
+
+// Init 启动时确保默认官方源已登记、挂载本地所有已安装插件，并在首次运行时自动安装官方核心推荐插件包。
+func (m *Manager) Init(ctx context.Context, alsoCrypto, alsoPM bool) error {
+	if err := os.MkdirAll(m.baseDir, 0o755); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(m.cacheDir, 0o755); err != nil {
+		return err
+	}
+	if err := m.ensureOfficialSource(ctx); err != nil {
+		log.Printf("pmarket: 初始化官方插件源失败: %v", err)
+	}
+	// 先挂载库中已安装的插件进程
+	installed, err := m.store.ListInstalledPlugins(ctx)
+	if err != nil {
+		return err
+	}
+	for _, rec := range installed {
+		if err := m.mountInstalled(rec); err != nil {
+			log.Printf("pmarket: 挂载已安装插件 %s 失败: %v", rec.ID, err)
+		}
+	}
+
+	// 首次运行自动安装核心推荐插件（卸载后不会重复强装）
+	boot, _ := m.store.Setting(ctx, "plugins.bootstrapped_v1")
+	if boot != "1" {
+		_ = m.RefreshAllSources(ctx)
+		if err := m.bootstrapRecommended(ctx, alsoCrypto, alsoPM); err != nil {
+			log.Printf("pmarket: 自动安装官方推荐插件部分跳过: %v", err)
+		}
+		_ = m.store.SetSetting(ctx, "plugins.bootstrapped_v1", "1")
+	}
+	return nil
+}
+
+func (m *Manager) ensureOfficialSource(ctx context.Context) error {
+	srcs, err := m.store.ListPluginSources(ctx)
+	if err != nil {
+		return err
+	}
+	officialURL := DefaultOfficialRepoURL()
+	for _, s := range srcs {
+		if s.ID == "official" {
+			// 若本地官方仓库存在但旧记录失效，自动修正路径
+			if isLocalDir(officialURL) && s.URL != officialURL && !isLocalDir(s.URL) {
+				s.URL = officialURL
+				_ = m.store.SavePluginSource(ctx, s)
+			}
+			if s.CachedJSON == "" {
+				_, _ = m.RefreshSource(ctx, "official")
+			}
+			return nil
+		}
+	}
+	rec := store.PluginSourceRecord{
+		ID:      "official",
+		Name:    "脉图投研官方插件源",
+		URL:     officialURL,
+		Builtin: true,
+	}
+	if err := m.store.SavePluginSource(ctx, rec); err != nil {
+		return err
+	}
+	_, _ = m.RefreshSource(ctx, "official")
+	return nil
+}
+
+func (m *Manager) bootstrapRecommended(ctx context.Context, alsoCrypto, alsoPM bool) error {
+	srcs, err := m.store.ListPluginSources(ctx)
+	if err != nil {
+		return err
+	}
+	for _, s := range srcs {
+		if s.ID != "official" || s.CachedJSON == "" {
+			continue
+		}
+		var idx RegistryIndex
+		if json.Unmarshal([]byte(s.CachedJSON), &idx) != nil {
+			continue
+		}
+		for _, e := range idx.Plugins {
+			id := e.NormalizedID()
+			if _, exists, _ := m.store.GetInstalledPlugin(ctx, id); exists {
+				continue
+			}
+			want := e.Recommended || (alsoCrypto && e.Kind == plugin.KindCrypto) || (alsoPM && e.Kind == plugin.KindPrediction)
+			if !want {
+				continue
+			}
+			if _, ierr := m.installInternal(ctx, s, e, false); ierr != nil {
+				log.Printf("pmarket: 预装推荐插件 %s 失败: %v", id, ierr)
+			} else {
+				log.Printf("pmarket: 已预装官方插件 %s (%s)", e.Label, e.Version)
+			}
+		}
+	}
+	return nil
+}
+
+func isLocalDir(u string) bool {
+	if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "git@") {
+		return false
+	}
+	st, err := os.Stat(u)
+	return err == nil && st.IsDir()
+}
+
+// AddSource 新增一个第三方 Git 仓库或 HTTPS 插件源并立即校验拉取 registry.json。
+func (m *Manager) AddSource(ctx context.Context, name, rawURL string) (store.PluginSourceRecord, error) {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return store.PluginSourceRecord{}, errors.New("插件源地址不能为空")
+	}
+	h := sha256.Sum256([]byte(rawURL))
+	id := "src-" + hex.EncodeToString(h[:4])
+	rec := store.PluginSourceRecord{
+		ID:      id,
+		Name:    strings.TrimSpace(name),
+		URL:     rawURL,
+		Builtin: false,
+	}
+	idx, rawBytes, err := m.fetchRegistry(ctx, rec)
+	if err != nil {
+		return rec, fmt.Errorf("无法读取插件源索引 registry.json：%w", err)
+	}
+	if rec.Name == "" {
+		rec.Name = idx.Name
+	}
+	if rec.Name == "" {
+		rec.Name = id
+	}
+	rec.CachedJSON = string(rawBytes)
+	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if err := m.store.SavePluginSource(ctx, rec); err != nil {
+		return rec, err
+	}
+	return rec, nil
+}
+
+func (m *Manager) RemoveSource(ctx context.Context, id string) error {
+	if id == "official" {
+		return errors.New("官方插件源不可删除（可修改地址或刷新）")
+	}
+	_ = os.RemoveAll(filepath.Join(m.cacheDir, "sources", safeDirName(id)))
+	return m.store.DeletePluginSource(ctx, id)
+}
+
+func (m *Manager) RefreshAllSources(ctx context.Context) error {
+	srcs, err := m.store.ListPluginSources(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, s := range srcs {
+		if _, rerr := m.RefreshSource(ctx, s.ID); rerr != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", s.Name, rerr))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) RefreshSource(ctx context.Context, id string) (RegistryIndex, error) {
+	srcs, err := m.store.ListPluginSources(ctx)
+	if err != nil {
+		return RegistryIndex{}, err
+	}
+	var target *store.PluginSourceRecord
+	for i := range srcs {
+		if srcs[i].ID == id {
+			target = &srcs[i]
+			break
+		}
+	}
+	if target == nil {
+		return RegistryIndex{}, fmt.Errorf("插件源 %q 不存在", id)
+	}
+	idx, rawBytes, err := m.fetchRegistry(ctx, *target)
+	if err != nil {
+		return RegistryIndex{}, err
+	}
+	target.CachedJSON = string(rawBytes)
+	target.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if target.Name == "" && idx.Name != "" {
+		target.Name = idx.Name
+	}
+	return idx, m.store.SavePluginSource(ctx, *target)
+}
+
+func (m *Manager) fetchRegistry(ctx context.Context, src store.PluginSourceRecord) (RegistryIndex, []byte, error) {
+	var raw []byte
+	var err error
+	u := strings.TrimSpace(src.URL)
+
+	switch {
+	case isLocalDir(u):
+		raw, err = os.ReadFile(filepath.Join(u, "registry.json"))
+	case strings.HasSuffix(strings.ToLower(u), "registry.json"):
+		raw, err = m.httpGet(ctx, u)
+	default:
+		repoDir, gerr := m.syncGitRepo(ctx, src.ID, u)
+		if gerr != nil {
+			return RegistryIndex{}, nil, gerr
+		}
+		raw, err = os.ReadFile(filepath.Join(repoDir, "registry.json"))
+	}
+	if err != nil {
+		return RegistryIndex{}, nil, err
+	}
+	var idx RegistryIndex
+	if err := json.Unmarshal(raw, &idx); err != nil {
+		return RegistryIndex{}, nil, fmt.Errorf("registry.json 解析失败: %w", err)
+	}
+	return idx, raw, nil
+}
+
+func (m *Manager) syncGitRepo(ctx context.Context, sourceID, repoURL string) (string, error) {
+	dest := filepath.Join(m.cacheDir, "sources", safeDirName(sourceID))
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return "", err
+	}
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		return "", errors.New("未找到本机 git 命令，无法拉取 Git 插件仓库")
+	}
+	env := os.Environ()
+	if p := m.proxyAddr(); p != "" {
+		env = append(env, "HTTPS_PROXY="+p, "HTTP_PROXY="+p)
+	}
+	if _, serr := os.Stat(filepath.Join(dest, ".git")); serr == nil {
+		cmd := exec.CommandContext(ctx, gitBin, "-C", dest, "pull", "--ff-only")
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			log.Printf("pmarket: git pull %s 警告: %v (%s)", repoURL, err, strings.TrimSpace(string(out)))
+		}
+		return dest, nil
+	}
+	_ = os.RemoveAll(dest)
+	cmd := exec.CommandContext(ctx, gitBin, "clone", "--depth", "1", repoURL, dest)
+	cmd.Env = env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("git clone 失败: %s", strings.TrimSpace(string(out)))
+	}
+	return dest, nil
+}
+
+func (m *Manager) httpGet(ctx context.Context, targetURL string) ([]byte, error) {
+	var c *http.Client
+	if m.httpClient != nil {
+		c = m.httpClient()
+	}
+	if c == nil {
+		c = &http.Client{Timeout: 60 * time.Second}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+}
+
+// Install 从指定插件源安装或在线升级一个插件，并在成功后热重载运行时。
+func (m *Manager) Install(ctx context.Context, sourceID, pluginID string) (store.InstalledPluginRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	srcs, err := m.store.ListPluginSources(ctx)
+	if err != nil {
+		return store.InstalledPluginRecord{}, err
+	}
+	var chosenSrc *store.PluginSourceRecord
+	var chosenEntry *RegistryEntry
+	for i := range srcs {
+		s := &srcs[i]
+		if sourceID != "" && s.ID != sourceID {
+			continue
+		}
+		if s.CachedJSON == "" {
+			_, _ = m.RefreshSource(ctx, s.ID)
+			refreshed, _ := m.store.ListPluginSources(ctx)
+			for k := range refreshed {
+				if refreshed[k].ID == s.ID {
+					*s = refreshed[k]
+				}
+			}
+		}
+		var idx RegistryIndex
+		if json.Unmarshal([]byte(s.CachedJSON), &idx) != nil {
+			continue
+		}
+		for j := range idx.Plugins {
+			if idx.Plugins[j].NormalizedID() == pluginID {
+				chosenSrc = s
+				chosenEntry = &idx.Plugins[j]
+				break
+			}
+		}
+		if chosenEntry != nil {
+			break
+		}
+	}
+	if chosenSrc == nil || chosenEntry == nil {
+		return store.InstalledPluginRecord{}, fmt.Errorf("在插件源中未找到插件 %q", pluginID)
+	}
+	return m.installInternal(ctx, *chosenSrc, *chosenEntry, true)
+}
+
+func (m *Manager) installInternal(ctx context.Context, src store.PluginSourceRecord, entry RegistryEntry, triggerReload bool) (store.InstalledPluginRecord, error) {
+	id := entry.NormalizedID()
+	existing, hasExisting, _ := m.store.GetInstalledPlugin(ctx, id)
+
+	installDir, err := filepath.Abs(filepath.Join(m.baseDir, safeDirName(id)))
+	if err != nil {
+		return store.InstalledPluginRecord{}, err
+	}
+	// 如果旧进程正在运行（Windows 下 exe 文件被占用），先安全关闭旧进程
+	if oldProc := ext.Get(id); oldProc != nil {
+		oldProc.Close()
+	}
+	stageDir := installDir + ".staging"
+	_ = os.RemoveAll(stageDir)
+	if err := os.MkdirAll(stageDir, 0o755); err != nil {
+		return store.InstalledPluginRecord{}, err
+	}
+	defer os.RemoveAll(stageDir)
+
+	var cmdArgs []string
+	platKey := runtime.GOOS + "/" + runtime.GOARCH
+
+	if dl, hasDL := entry.Downloads[platKey]; hasDL && dl.URL != "" {
+		// 1. 优先使用预编译二进制压缩包或单文件下载
+		if err := m.downloadAndExtract(ctx, dl, stageDir); err != nil {
+			return store.InstalledPluginRecord{}, err
+		}
+	} else {
+		// 2. 从本地或 Git 缓存仓库目录复制插件源码并构建
+		repoRoot := src.URL
+		if !isLocalDir(repoRoot) {
+			var gerr error
+			repoRoot, gerr = m.syncGitRepo(ctx, src.ID, src.URL)
+			if gerr != nil {
+				return store.InstalledPluginRecord{}, gerr
+			}
+		}
+		subPath := filepath.FromSlash(strings.TrimPrefix(entry.Path, "/"))
+		srcPluginDir := filepath.Join(repoRoot, subPath)
+		if !isSubPath(repoRoot, srcPluginDir) {
+			return store.InstalledPluginRecord{}, errors.New("插件源路径不合法（越界访问）")
+		}
+		if err := copyDir(srcPluginDir, stageDir); err != nil {
+			return store.InstalledPluginRecord{}, fmt.Errorf("复制插件文件失败: %w", err)
+		}
+		if entry.Runtime == "go" {
+			binName := "plugin"
+			if runtime.GOOS == "windows" {
+				binName = "plugin.exe"
+			}
+			outBin := filepath.Join(stageDir, binName)
+			if err := buildGoPlugin(ctx, repoRoot, srcPluginDir, outBin); err != nil {
+				return store.InstalledPluginRecord{}, err
+			}
+			// 编译完成后移除安装目录中的 .go 源码文件，避免在主仓根目录执行 go vet/test ./... 时误扫描无 go.mod 的插件运行目录
+			if entries, rerr := os.ReadDir(stageDir); rerr == nil {
+				for _, de := range entries {
+					if !de.IsDir() && strings.HasSuffix(de.Name(), ".go") {
+						_ = os.Remove(filepath.Join(stageDir, de.Name()))
+					}
+				}
+			}
+		}
+	}
+
+	// 读取并校验清单 plugin.json
+	mfBytes, err := os.ReadFile(filepath.Join(stageDir, "plugin.json"))
+	if err != nil {
+		return store.InstalledPluginRecord{}, fmt.Errorf("插件包缺少 plugin.json: %w", err)
+	}
+	var mf plugin.Manifest
+	if err := json.Unmarshal(mfBytes, &mf); err != nil {
+		return store.InstalledPluginRecord{}, fmt.Errorf("plugin.json 格式错误: %w", err)
+	}
+	if err := mf.Validate(); err != nil {
+		return store.InstalledPluginRecord{}, err
+	}
+
+	// 切换到正式安装目录
+	_ = os.RemoveAll(installDir)
+	if err := os.Rename(stageDir, installDir); err != nil {
+		return store.InstalledPluginRecord{}, fmt.Errorf("落盘插件目录失败: %w", err)
+	}
+
+	rt := entry.Runtime
+	if rt == "" {
+		rt = mf.Runtime
+	}
+	cmdArgs, err = resolveCommand(installDir, rt, mf.Entry)
+	if err != nil {
+		return store.InstalledPluginRecord{}, err
+	}
+
+	rec := store.InstalledPluginRecord{
+		ID:          mf.ID(),
+		SourceID:    src.ID,
+		Version:     mf.Version,
+		InstallDir:  installDir,
+		Runtime:     rt,
+		Command:     cmdArgs,
+		Enabled:     true,
+		Config:      map[string]string{},
+		InstalledAt: existing.InstalledAt,
+	}
+	if hasExisting {
+		rec.Enabled = existing.Enabled
+		rec.Config = existing.Config
+	}
+
+	if err := m.mountInstalled(rec); err != nil {
+		return rec, err
+	}
+	if err := m.store.SaveInstalledPlugin(ctx, rec, time.Now()); err != nil {
+		return rec, err
+	}
+	// 若插件声明了侧边栏 UI 模块（如 crypto / predict）且当前处于启用状态，自动点亮对应侧栏模块
+	if mf.UIModule != "" && rec.Enabled {
+		_ = m.store.SaveUIModules(ctx, map[string]bool{mf.UIModule: true})
+	}
+	if triggerReload && m.onReload != nil {
+		_ = m.onReload(ctx)
+	}
+	return rec, nil
+}
+
+func (m *Manager) mountInstalled(rec store.InstalledPluginRecord) error {
+	var env []string
+	if m.proxyAddr != nil {
+		if p := m.proxyAddr(); p != "" {
+			env = append(env, "MT_HTTP_PROXY="+p)
+		}
+	}
+	proc, err := ext.InstallOrReplace(ext.Spec{
+		Dir:     rec.InstallDir,
+		Command: rec.Command,
+		Timeout: 60 * time.Second,
+		Env:     env,
+	})
+	if err != nil {
+		return err
+	}
+	cfg := map[string]string{}
+	for k, v := range rec.Config {
+		cfg[k] = v
+	}
+	if m.proxyAddr != nil {
+		if p := m.proxyAddr(); p != "" {
+			cfg["_http_proxy"] = p
+		}
+	}
+	proc.SetConfig(cfg)
+	proc.SetEnabled(rec.Enabled)
+	return nil
+}
+
+// Uninstall 彻底卸载插件：停止进程、注销能力、删除本地目录与数据库记录，并触发运行时热重载。
+func (m *Manager) Uninstall(ctx context.Context, pluginID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	rec, exists, err := m.store.GetInstalledPlugin(ctx, pluginID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("插件 %q 尚未安装", pluginID)
+	}
+	ext.Uninstall(pluginID)
+	if rec.InstallDir != "" && isSubPath(m.baseDir, rec.InstallDir) {
+		_ = os.RemoveAll(rec.InstallDir)
+	}
+	if err := m.store.DeleteInstalledPlugin(ctx, pluginID); err != nil {
+		return err
+	}
+	if m.onReload != nil {
+		_ = m.onReload(ctx)
+	}
+	return nil
+}
+
+// UpdateConfig 修改已安装插件的启停状态与配置字段，实时重启该插件子进程并热更新宿主路由。
+func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, enabled bool, submitted map[string]string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	rec, exists, err := m.store.GetInstalledPlugin(ctx, pluginID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("插件 %q 尚未安装", pluginID)
+	}
+	proc := ext.Get(pluginID)
+	if proc == nil {
+		return fmt.Errorf("插件 %q 未挂载", pluginID)
+	}
+	mf := proc.Manifest()
+	merged := plugin.Merge(mf.Config, rec.Config, submitted)
+	if enabled {
+		if err := plugin.ValidateConfig(mf.Config, merged); err != nil {
+			return err
+		}
+	}
+	rec.Enabled = enabled
+	rec.Config = merged
+	if err := m.store.SaveInstalledPlugin(ctx, rec, time.Now()); err != nil {
+		return err
+	}
+
+	runCfg := map[string]string{}
+	for k, v := range merged {
+		runCfg[k] = v
+	}
+	if m.proxyAddr != nil {
+		if p := m.proxyAddr(); p != "" {
+			runCfg["_http_proxy"] = p
+		}
+	}
+	proc.SetConfig(runCfg)
+	proc.SetEnabled(enabled)
+
+	if mf.UIModule != "" && enabled {
+		_ = m.store.SaveUIModules(ctx, map[string]bool{mf.UIModule: true})
+	}
+	if m.onReload != nil {
+		_ = m.onReload(ctx)
+	}
+	return nil
+}
+
+// Catalog 汇总全部「已安装插件 + 各插件源可安装插件」，供前端插件中心一站式展示。
+func (m *Manager) Catalog(ctx context.Context) ([]MarketItem, []store.PluginSourceRecord, error) {
+	srcs, err := m.store.ListPluginSources(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	installed, err := m.store.ListInstalledPlugins(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	chs, _ := m.store.NotifyChannels(ctx)
+
+	instMap := map[string]store.InstalledPluginRecord{}
+	for _, r := range installed {
+		instMap[r.ID] = r
+	}
+	srcNames := map[string]string{}
+	regMap := map[string]struct {
+		srcID   string
+		srcName string
+		entry   RegistryEntry
+	}{}
+	for _, s := range srcs {
+		srcNames[s.ID] = s.Name
+		if s.CachedJSON == "" {
+			continue
+		}
+		var idx RegistryIndex
+		if json.Unmarshal([]byte(s.CachedJSON), &idx) != nil {
+			continue
+		}
+		for _, e := range idx.Plugins {
+			id := e.NormalizedID()
+			if _, exists := regMap[id]; !exists || s.ID == "official" {
+				regMap[id] = struct {
+					srcID   string
+					srcName string
+					entry   RegistryEntry
+				}{srcID: s.ID, srcName: s.Name, entry: e}
+			}
+		}
+	}
+
+	seen := map[string]bool{}
+	var out []MarketItem
+
+	// 1. 已安装插件（包括外部插件源安装的或本地挂载的）
+	for _, mf := range plugin.All() {
+		id := mf.ID()
+		if mf.Builtin {
+			// 核心纯数学内置策略/派生引擎不在第三方数据源商店混排
+			continue
+		}
+		seen[id] = true
+		rec, isManaged := instMap[id]
+		reg, inReg := regMap[id]
+
+		item := MarketItem{
+			ID:            id,
+			Name:          mf.Name,
+			Kind:          mf.Kind,
+			KindLabel:     plugin.KindLabel[mf.Kind],
+			Label:         mf.Label,
+			Description:   mf.Description,
+			Author:        mf.Author,
+			Category:      mf.Category,
+			UIModule:      mf.UIModule,
+			Icon:          mf.Icon,
+			Tags:          mf.Tags,
+			Recommended:   mf.Recommended,
+			Runtime:       orStr(rec.Runtime, mf.Runtime, "binary"),
+			SourceID:      orStr(rec.SourceID, reg.srcID, "local"),
+			SourceName:    orStr(srcNames[rec.SourceID], reg.srcName, "本地目录"),
+			Installed:     true,
+			Version:       mf.Version,
+			Editable:      isManaged,
+			Uninstallable: isManaged,
+			Metrics:       mf.Metrics,
+			Capabilities:  mf.Capabilities,
+			Config:        mf.Config,
+			Values:        map[string]string{},
+		}
+		if inReg {
+			item.LatestVersion = reg.entry.Version
+			item.UpdateAvailable = reg.entry.Version != "" && reg.entry.Version != mf.Version
+			if item.Category == "" {
+				item.Category = reg.entry.Category
+			}
+			if item.Icon == "" {
+				item.Icon = reg.entry.Icon
+			}
+			if len(item.Tags) == 0 {
+				item.Tags = reg.entry.Tags
+			}
+		}
+		if p := ext.Get(id); p != nil {
+			st := p.Status()
+			item.Process = &st
+			item.Enabled = !st.Disabled
+			item.Values = plugin.Mask(mf.Config, rec.Config)
+			switch {
+			case st.Disabled:
+				item.State = "已停用"
+			case st.LastError != "":
+				item.State = "运行异常"
+			case st.Running:
+				item.State = "运行中"
+			default:
+				item.State = "已就绪"
+			}
+			if mf.Kind == plugin.KindNotifier {
+				cnt := 0
+				for _, c := range chs {
+					if c.Kind == mf.Name {
+						cnt++
+					}
+				}
+				if item.Enabled {
+					item.State = fmt.Sprintf("已启用（%d 个机器人）", cnt)
+				}
+			}
+		}
+		item.Testable = item.Enabled && (mf.Kind == plugin.KindMetric || mf.Kind == plugin.KindStock || mf.Kind == plugin.KindFund || mf.Kind == plugin.KindCrypto || mf.Kind == plugin.KindPrediction)
+		out = append(out, item)
+	}
+
+	// 2. 插件源中尚未安装的可用插件
+	for id, rg := range regMap {
+		if seen[id] {
+			continue
+		}
+		e := rg.entry
+		out = append(out, MarketItem{
+			ID:            id,
+			Name:          e.Name,
+			Kind:          e.Kind,
+			KindLabel:     plugin.KindLabel[e.Kind],
+			Label:         orStr(e.Label, e.Name),
+			Description:   e.Description,
+			Author:        e.Author,
+			Category:      e.Category,
+			UIModule:      e.UIModule,
+			Icon:          e.Icon,
+			Tags:          e.Tags,
+			Recommended:   e.Recommended,
+			Runtime:       orStr(e.Runtime, "binary"),
+			SourceID:      rg.srcID,
+			SourceName:    rg.srcName,
+			Installed:     false,
+			Version:       e.Version,
+			LatestVersion: e.Version,
+			State:         "未安装",
+			Values:        map[string]string{},
+		})
+	}
+
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Installed != out[j].Installed {
+			return out[i].Installed
+		}
+		if out[i].Recommended != out[j].Recommended {
+			return out[i].Recommended
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, srcs, nil
+}
+
+// ---- 工具函数 ----
+
+func orStr(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func safeDirName(id string) string {
+	r := strings.NewReplacer("/", "__", "\\", "__", "..", "_", ":", "_")
+	return r.Replace(id)
+}
+
+func isSubPath(root, target string) bool {
+	absRoot, e1 := filepath.Abs(root)
+	absTarget, e2 := filepath.Abs(target)
+	if e1 != nil || e2 != nil {
+		return false
+	}
+	rel, err := filepath.Rel(absRoot, absTarget)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func buildGoPlugin(ctx context.Context, repoRoot, pluginDir, outBin string) error {
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		return errors.New("未找到 Go 编译工具链，请使用提供预编译包的插件源或安装 Go")
+	}
+	workDir := repoRoot
+	buildTarget := "."
+	if _, err := os.Stat(filepath.Join(pluginDir, "go.mod")); err == nil {
+		workDir = pluginDir
+	} else {
+		rel, rerr := filepath.Rel(repoRoot, pluginDir)
+		if rerr != nil {
+			return rerr
+		}
+		buildTarget = "./" + filepath.ToSlash(rel)
+	}
+	cmd := exec.CommandContext(ctx, goBin, "build", "-trimpath", "-ldflags=-s -w", "-o", outBin, buildTarget)
+	cmd.Dir = workDir
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("编译插件失败: %s", strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func resolveCommand(installDir, rt, entry string) ([]string, error) {
+	switch rt {
+	case "python":
+		if entry == "" {
+			entry = "main.py"
+		}
+		entryPath := filepath.Join(installDir, filepath.FromSlash(entry))
+		if !isSubPath(installDir, entryPath) {
+			return nil, errors.New("Python 插件入口路径越界")
+		}
+		py, err := exec.LookPath("python")
+		if err != nil {
+			if py, err = exec.LookPath("python3"); err != nil {
+				py = "python"
+			}
+		}
+		return []string{py, "-I", entry}, nil
+	default: // go | binary
+		bin := "plugin"
+		if runtime.GOOS == "windows" {
+			bin = "plugin.exe"
+		}
+		if entry != "" {
+			bin = filepath.FromSlash(entry)
+		}
+		full := filepath.Join(installDir, bin)
+		if !isSubPath(installDir, full) {
+			return nil, errors.New("可执行插件入口路径越界")
+		}
+		if _, err := os.Stat(full); err != nil {
+			return nil, fmt.Errorf("未找到插件可执行文件 %s", bin)
+		}
+		return []string{full}, nil
+	}
+}
+
+func (m *Manager) downloadAndExtract(ctx context.Context, dl DownloadSpec, destDir string) error {
+	raw, err := m.httpGet(ctx, dl.URL)
+	if err != nil {
+		return fmt.Errorf("下载插件包失败: %w", err)
+	}
+	if dl.SHA256 != "" {
+		sum := sha256.Sum256(raw)
+		if !strings.EqualFold(hex.EncodeToString(sum[:]), strings.TrimSpace(dl.SHA256)) {
+			return errors.New("插件安装包 SHA256 校验和不匹配，已拒绝安装")
+		}
+	}
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return fmt.Errorf("解压插件 zip 失败: %w", err)
+	}
+	for _, f := range zr.File {
+		target := filepath.Join(destDir, filepath.FromSlash(f.Name))
+		if !isSubPath(destDir, target) {
+			return errors.New("插件压缩包包含非法路径")
+		}
+		if f.FileInfo().IsDir() {
+			_ = os.MkdirAll(target, 0o755)
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		data, rerr := io.ReadAll(io.LimitReader(rc, 64<<20))
+		rc.Close()
+		if rerr != nil {
+			return rerr
+		}
+		mode := fs.FileMode(0o644)
+		if strings.HasSuffix(target, ".exe") || !strings.Contains(filepath.Base(target), ".") {
+			mode = 0o755
+		}
+		if err := os.WriteFile(target, data, mode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyDir(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			if d.Name() == "__pycache__" || d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return os.MkdirAll(target, 0o755)
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, b, 0o644)
+	})
+}
