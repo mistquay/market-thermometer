@@ -22,7 +22,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS pm_event_slug ON pm_event(slug);
 CREATE TABLE IF NOT EXISTS pm_market (
   condition_id TEXT PRIMARY KEY, event_id TEXT NOT NULL, data TEXT NOT NULL,
   start_t INT NOT NULL DEFAULT 0, end_t INT NOT NULL DEFAULT 0, closed INT NOT NULL DEFAULT 0, winner INT NOT NULL DEFAULT -1
-);
+) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS pm_market_event ON pm_market(event_id);
 CREATE TABLE IF NOT EXISTS pm_watch (slug TEXT PRIMARY KEY, added_at TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS pm_series_sync (series TEXT PRIMARY KEY, since INT NOT NULL, through INT NOT NULL) WITHOUT ROWID;
@@ -171,7 +171,7 @@ func (s *Store) PMEvents(ctx context.Context, q PMEventQuery) ([]ds.PMEvent, err
 }
 
 func (s *Store) pmMarkets(ctx context.Context, eventID string) ([]ds.PMMarket, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT data FROM pm_market WHERE event_id=? ORDER BY rowid`, eventID)
+	rows, err := s.db.QueryContext(ctx, `SELECT data FROM pm_market WHERE event_id=? ORDER BY start_t, condition_id`, eventID)
 	if err != nil {
 		return nil, err
 	}

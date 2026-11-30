@@ -58,8 +58,14 @@ func TestPMBookAndPTB(t *testing.T) {
 	}
 
 	// 起始价：事件结束后才给；后来的刷新没给（0）时保留
-	ev := ds.PMEvent{ID: "1", Slug: "btc-updown-5m-1", Title: "x", Series: "s", Closed: true, PriceToBeat: 60496.4}
-	now := time.Now()
+	now := time.Now().UTC().Truncate(time.Second)
+	ev := ds.PMEvent{
+		ID: "1", Slug: "btc-updown-5m-1", Title: "x", Series: "s", Closed: true, PriceToBeat: 60496.4,
+		Markets: []ds.PMMarket{
+			{ConditionID: "c2", Start: now.Add(time.Minute), End: now.Add(5 * time.Minute), Tokens: []string{"t2"}},
+			{ConditionID: "c1", Start: now, End: now.Add(5 * time.Minute), Tokens: []string{"t1"}},
+		},
+	}
 	if err := st.SavePMEvents(ctx, []ds.PMEvent{ev}, now); err != nil {
 		t.Fatal(err)
 	}
@@ -67,8 +73,8 @@ func TestPMBookAndPTB(t *testing.T) {
 	if err := st.SavePMEvents(ctx, []ds.PMEvent{ev}, now); err != nil {
 		t.Fatal(err)
 	}
-	if e, err := st.PMEventBySlug(ctx, ev.Slug); err != nil || e.PriceToBeat != 60496.4 {
-		t.Fatalf("ptb %+v %v", e, err)
+	if e, err := st.PMEventBySlug(ctx, ev.Slug); err != nil || e.PriceToBeat != 60496.4 || len(e.Markets) != 2 || e.Markets[0].ConditionID != "c1" || e.Markets[1].ConditionID != "c2" {
+		t.Fatalf("ptb/markets %+v %v", e, err)
 	}
 }
 
