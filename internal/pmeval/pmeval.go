@@ -158,7 +158,7 @@ type ReplayTrade struct {
 	PnL        float64 `json:"pnl"`
 	Won        bool    `json:"won"`
 	Status     string  `json:"status"`     // filled | skipped
-	SkipReason string  `json:"skipReason"` // stale | no_book | risk_cap | min_size | no_fill | unresolved
+	SkipReason string  `json:"skipReason"` // stale | no_book | risk_cap | min_size | no_fill | unresolved | expired
 	BookSource string  `json:"bookSource"` // next | carried
 }
 
@@ -509,6 +509,15 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 			allTrades = append(allTrades, tr)
 			continue
 		}
+		endMs := s.EndT * 1000
+		if endMs <= 0 {
+			endMs = execMs + 60_000
+		} else if execMs >= endMs {
+			res.SkippedNoFill++
+			tr.SkipReason = "expired"
+			allTrades = append(allTrades, tr)
+			continue
+		}
 		// 心跳检查（防止盘口 hash 去重把采集中断误当成盘口未变）
 		sym := symbolOf(s.Series, s.Slug)
 		if feed.LastSpotT != nil && sym != "" {
@@ -521,14 +530,10 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 			}
 		}
 		// 查盘口：优先取执行时刻之后的下一张快照，若期间无变化（且心跳存活）则沿用执行时刻前的最近快照
-		endMs := s.EndT * 1000
-		if endMs <= execMs {
-			endMs = execMs + 60_000
-		}
 		var book ds.Book
 		var ok bool
 		if s.Token0 != "" && feed.NextBook != nil {
-			book, ok, _ = feed.NextBook(s.Token0, execMs, endMs)
+			book, ok, _ = feed.NextBook(s.Token0, execMs, endMs-1)
 			if ok {
 				tr.BookSource = "next"
 			}
@@ -603,7 +608,7 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 				allTrades = append(allTrades, tr)
 				continue
 			}
-			snaps, _ := feed.BooksInRange(s.Token0, execMs, endMs)
+			snaps, _ := feed.BooksInRange(s.Token0, execMs, endMs-1)
 			crossed := false
 			for _, sn := range snaps {
 				sob := pmsim.OutcomeBook(sn, s.Outcome)

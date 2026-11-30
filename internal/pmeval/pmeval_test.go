@@ -7,6 +7,57 @@ import (
 	ds "market-thermometer/internal/datasource"
 )
 
+func TestReplayStopsAtMarketEnd(t *testing.T) {
+	base := int64(1_700_000_000_000)
+	for _, mode := range []string{"maker", "taker"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.ExecMode = mode
+			expired := Signal{ID: 1, T: base, Cond: "expired", Token0: "expired", EndT: base/1000 + 1,
+				P: .7, Ask: .55, Edge: .13, Winner: 0}
+			active := expired
+			active.ID, active.Cond, active.Token0, active.EndT = 2, "active", "active", base/1000+2
+			endMs := active.EndT * 1000
+			book := ds.Book{Bids: []ds.BookLevel{{Price: .52, Size: 100}}, Asks: []ds.BookLevel{{Price: .55, Size: 100}}}
+			closingBook := ds.Book{Asks: []ds.BookLevel{{Price: .50, Size: 100}}}
+			checked := make(map[string]bool)
+			check := func(token string, upper int64) {
+				t.Helper()
+				checked[token] = true
+				if token == "active" && upper != endMs-1 {
+					t.Errorf("%s: book query ends at %d, want %d", mode, upper, endMs-1)
+				}
+			}
+			feed := &Feed{
+				NextBook: func(token string, from, to int64) (ds.Book, bool, error) {
+					check(token, to)
+					if mode == "maker" {
+						return book, true, nil
+					}
+					return closingBook, to >= endMs, nil
+				},
+				BooksInRange: func(token string, from, to int64) ([]ds.Book, error) {
+					check(token, to)
+					if to >= endMs {
+						return []ds.Book{closingBook}, nil
+					}
+					return nil, nil
+				},
+			}
+			rep := Evaluate([]Signal{expired, active}, cfg, feed).Replay
+			if rep.Executed != 0 || checked["expired"] || !checked["active"] {
+				t.Fatalf("replay %+v, consulted books %v", rep, checked)
+			}
+			for _, trade := range rep.Trades {
+				if trade.ID == expired.ID && trade.SkipReason == "expired" {
+					return
+				}
+			}
+			t.Fatalf("expired signal not recorded: %+v", rep.Trades)
+		})
+	}
+}
+
 func TestEvaluateAndReplay(t *testing.T) {
 	baseT := int64(1700000000_000)
 	sigs := []Signal{
