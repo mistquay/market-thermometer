@@ -91,8 +91,8 @@ func install(spec Spec, replace bool) (*Process, error) {
 			},
 		})
 
-	case plugin.KindBroker:
-		// 通过 ext.GetBroker(name) 获取
+	case plugin.KindBroker, plugin.KindStrategy:
+		// 交易通道与策略由宿主按名称调用。
 	default:
 		return nil, fmt.Errorf("暂不支持外部 %s 类型的插件（%s）", plugin.KindLabel[m.Kind], m.Name)
 	}

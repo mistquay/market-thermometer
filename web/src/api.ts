@@ -372,6 +372,7 @@ export type CustomRuleType =
 export type CustomRuleOp = 'cross_up' | 'cross_down' | 'gt' | 'gte' | 'lt' | 'lte'
 export type CustomRule = { type: CustomRuleType; op: CustomRuleOp; param1?: number; param2?: number; value?: number }
 export type CustomSpec = {
+  plugin?: string; pluginSettings?: Record<string, number>
   target: CustomTarget
   buyLogic: 'and' | 'or'
   buyRules: CustomRule[]
@@ -688,7 +689,7 @@ export const api = {
   ablation: (params: FullParams | null, config: { from: string; split: string; costBps?: number }) =>
     request<AblationResp>('POST', '/api/backtest/ablation', { params: params ?? undefined, config }),
   customStrategies: () =>
-    request<{ items: CustomStrategyItem[]; templates: CustomStrategyTemplate[] }>('GET', '/api/custom-strategies'),
+    request<{ items: CustomStrategyItem[]; templates: CustomStrategyTemplate[]; plugins: { name: string; label: string }[] }>('GET', '/api/custom-strategies'),
   rotationBacktest: (spec: RotationSpec) => request<RotationResult>('POST', '/api/backtest/rotation', spec),
   saveCustomStrategy: (body: { id?: number; name: string; description?: string; spec: CustomSpec | { rotation: RotationSpec } }) =>
     body.id

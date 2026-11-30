@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"market-thermometer/internal/backtest"
+	"market-thermometer/internal/plugin"
+	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/store"
 )
 
@@ -150,9 +152,18 @@ func (s *Server) listCustomStrategies(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	plugs := []map[string]string{}
+	for _, m := range plugin.All() {
+		if m.Kind == plugin.KindStrategy && !m.Builtin {
+			if p := ext.Get(m.ID()); p != nil && !p.Status().Disabled {
+				plugs = append(plugs, map[string]string{"name": m.Name, "label": m.Label})
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"items":     items,
 		"templates": builtinCustomTemplates,
+		"plugins":   plugs,
 	})
 }
 

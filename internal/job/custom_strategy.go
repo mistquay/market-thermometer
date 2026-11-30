@@ -11,6 +11,7 @@ import (
 	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/portfolio"
 	"market-thermometer/internal/store"
 )
@@ -27,11 +28,27 @@ func (r *Runner) RunCustomBacktest(ctx context.Context, spec backtest.CustomSpec
 	if err != nil {
 		return backtest.CustomResult{}, err
 	}
+	if spec.Plugin != "" {
+		bars := make([]ext.StrategyBar, 0, len(pts))
+		points := make([]backtest.CustomSeriesPoint, 0, len(pts))
+		for _, point := range pts {
+			if spec.To != "" && point.Date > spec.To {
+				continue
+			}
+			bars = append(bars, ext.StrategyBar{Date: point.Date, Close: point.Close, High: max(point.High, point.Close), Low: point.Low, Volume: point.Volume})
+			points = append(points, point)
+		}
+		positions, err := ext.RunStrategy(ctx, spec.Plugin, bars, spec.PluginSettings)
+		if err != nil {
+			return backtest.CustomResult{}, err
+		}
+		return backtest.RunTargetPositions(points, positions, spec), nil
+	}
 	return backtest.RunCustom(pts, spec), nil
 }
 
 func (r *Runner) ScanCustomBacktest(ctx context.Context, spec backtest.CustomSpec, axes []backtest.ScanAxis) (backtest.ScanResult, error) {
-	if spec.Rotation != nil {
+	if spec.Rotation != nil || spec.Plugin != "" {
 		return backtest.ScanResult{}, fmt.Errorf("参数扫描适用于单标的策略")
 	}
 	if err := backtest.ValidateCustomSpec(&spec); err != nil {

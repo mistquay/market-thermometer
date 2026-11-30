@@ -86,3 +86,8 @@
 | `prediction_source` | `pm.trades`（可选） | `{user, conditionId, limit}` | `{trades: [...]}` |
 | `notifier` | `notify.send` | `{config, title, lines, markdown, text}` | `{}` |
 | `broker` | `broker.account` / `place` / `cancel` / `orders` | 见交易风控规范 | 订单与持仓快照 |
+| `strategy` | `strategy.run` | `{bars: [{date, close, high, low, volume}], settings: {window: 20}}` | `{positions: [{date, weight, reason}]}` |
+
+外部策略须按输入顺序返回每个交易日一条目标仓位。`weight` 的范围为 0–1。第 `t` 日的仓位只能引用截至该日的行情，宿主用它计算下一交易日的收益，并生成模拟盘调仓预览。
+
+本地示例位于 `examples/plugins/py_strategy/`。用本机插件配置将该目录设为 `dir`，将 `command` 设为 `[python, -I, main.py]`，并重启服务。启用后可在「策略回测 → 自定义可视化策略 → 策略执行方式」选择 Python 均线策略。通过插件管理页修改 `window`。示例使用 Python 标准库，使用 pandas 或 NumPy 的第三方实现可沿用同一协议。

@@ -374,6 +374,7 @@ export default function CustomStrategy() {
   const [stratDesc, setStratDesc] = useState('')
   const [saved, setSaved] = useState<CustomStrategyItem[]>([])
   const [templates, setTemplates] = useState<CustomStrategyTemplate[]>([])
+  const [plugins, setPlugins] = useState<{name: string; label: string}[]>([])
   const [result, setResult] = useState<CustomBacktestResult | null>(null)
   const [elapsedMs, setElapsedMs] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -394,6 +395,7 @@ export default function CustomStrategy() {
       (r) => {
         setSaved((r.items ?? []).filter((item) => !item.spec.rotation))
         setTemplates(r.templates ?? [])
+        setPlugins(r.plugins ?? [])
       },
       () => {},
     )
@@ -831,6 +833,17 @@ export default function CustomStrategy() {
 
       {/* 第 2 层：宽敞清晰的三列策略构建卡片（买入 | 卖出 | 分批建仓与风控） */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {(plugins.length > 0 || spec.plugin) && <section className="panel p-4">
+          <label className="grid gap-1.5 text-xs">策略执行方式
+            <select value={spec.plugin ?? ''} onChange={(e) => setSpec((current) => ({ ...current, plugin: e.target.value || undefined }))}>
+              <option value="">可视化规则</option>
+              {spec.plugin && !plugins.some((item) => item.name === spec.plugin) && <option value={spec.plugin}>{spec.plugin}（未启用）</option>}
+              {plugins.map((item) => <option key={item.name} value={item.name}>{item.label}</option>)}
+            </select>
+          </label>
+          {spec.plugin && <p className="muted text-xs">回测使用此插件返回的每日仓位和理由。</p>}
+        </section>}
+        {!spec.plugin && <>
         {/* 卡片 1：买入条件 */}
         <div className="panel flex flex-col border-t-2 border-t-[var(--cn-up)] p-4">
           <div className="mb-3 flex items-center justify-between gap-2">
@@ -1046,6 +1059,7 @@ export default function CustomStrategy() {
             </span>
           </div>
         </div>
+        </>}
       </section>
 
       {error && (
@@ -1054,7 +1068,7 @@ export default function CustomStrategy() {
         </div>
       )}
 
-      <StrategyDiagnostics spec={spec} saved={saved} />
+      {!spec.plugin && <StrategyDiagnostics spec={spec} saved={saved} />}
 
       {/* 第 3 层：全宽回测报告 */}
       {result && (

@@ -1,0 +1,10 @@
+{
+  "name": "py_momentum",
+  "kind": "strategy",
+  "version": "1.0.0",
+  "label": "Python 均线策略",
+  "runtime": "python",
+  "entry": "main.py",
+  "capabilities": ["strategy.run"],
+  "config": [{"key": "window", "label": "均线周期", "type": "number", "default": "20"}]
+}

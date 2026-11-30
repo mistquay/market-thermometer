@@ -27,24 +27,26 @@ type CustomRule struct {
 
 // CustomSpec 是用户可视化配置的完整策略定义（支持分批建仓、冷却期、逢跌补仓与分批止盈）。
 type CustomSpec struct {
-	Rotation      *RotationSpec `json:"rotation,omitempty"`
-	Target        CustomTarget  `json:"target"`
-	BuyLogic      string        `json:"buyLogic"` // and | or
-	BuyRules      []CustomRule  `json:"buyRules"`
-	SellLogic     string        `json:"sellLogic"` // and | or
-	SellRules     []CustomRule  `json:"sellRules"`
-	PositionPct   float64       `json:"positionPct"`   // 最大目标仓位 0.1~1.0，默认 1.0
-	BuyStepPct    float64       `json:"buyStepPct"`    // 单次买入加仓比例 0~1.0（0 表示一次性买满 PositionPct；如 0.3 表示每次买 30%）
-	SellStepPct   float64       `json:"sellStepPct"`   // 单次卖出减仓比例 0~1.0（0 表示一次性清仓；如 0.5 表示每次卖 50%）
-	CooldownDays  int           `json:"cooldownDays"`  // 连续加仓/减仓最小冷却交易日数（默认 0）
-	AddDropPct    float64       `json:"addDropPct"`    // 已有仓位时，较上次买入价再下跌 >= 此百分比才允许加下一批（如 5 表示再跌 5%）
-	StopLossPct   float64       `json:"stopLossPct"`   // 固定止损 %（0 关闭，按持仓均价计算，触发清仓）
-	TakeProfitPct float64       `json:"takeProfitPct"` // 固定止盈 %（0 关闭，按持仓均价计算）
-	TrailingPct   float64       `json:"trailingPct"`   // 移动回撤止盈 %（0 关闭，自持仓期间最高价回落触发清仓）
-	From          string        `json:"from"`
-	To            string        `json:"to"`
-	Split         string        `json:"split"`   // 样本内 / 样本外分界日
-	CostBps       float64       `json:"costBps"` // 单边换手成本（bps）
+	Rotation       *RotationSpec      `json:"rotation,omitempty"`
+	Plugin         string             `json:"plugin,omitempty"`
+	PluginSettings map[string]float64 `json:"pluginSettings,omitempty"`
+	Target         CustomTarget       `json:"target"`
+	BuyLogic       string             `json:"buyLogic"` // and | or
+	BuyRules       []CustomRule       `json:"buyRules"`
+	SellLogic      string             `json:"sellLogic"` // and | or
+	SellRules      []CustomRule       `json:"sellRules"`
+	PositionPct    float64            `json:"positionPct"`   // 最大目标仓位 0.1~1.0，默认 1.0
+	BuyStepPct     float64            `json:"buyStepPct"`    // 单次买入加仓比例 0~1.0（0 表示一次性买满 PositionPct；如 0.3 表示每次买 30%）
+	SellStepPct    float64            `json:"sellStepPct"`   // 单次卖出减仓比例 0~1.0（0 表示一次性清仓；如 0.5 表示每次卖 50%）
+	CooldownDays   int                `json:"cooldownDays"`  // 连续加仓/减仓最小冷却交易日数（默认 0）
+	AddDropPct     float64            `json:"addDropPct"`    // 已有仓位时，较上次买入价再下跌 >= 此百分比才允许加下一批（如 5 表示再跌 5%）
+	StopLossPct    float64            `json:"stopLossPct"`   // 固定止损 %（0 关闭，按持仓均价计算，触发清仓）
+	TakeProfitPct  float64            `json:"takeProfitPct"` // 固定止盈 %（0 关闭，按持仓均价计算）
+	TrailingPct    float64            `json:"trailingPct"`   // 移动回撤止盈 %（0 关闭，自持仓期间最高价回落触发清仓）
+	From           string             `json:"from"`
+	To             string             `json:"to"`
+	Split          string             `json:"split"`   // 样本内 / 样本外分界日
+	CostBps        float64            `json:"costBps"` // 单边换手成本（bps）
 }
 
 // CustomSeriesPoint 是对齐后的每日行情与附加指标点（纯函数输入）。
@@ -125,6 +127,10 @@ type CustomResult struct {
 func ValidateCustomSpec(s *CustomSpec) error {
 	if s.Rotation != nil {
 		return ValidateRotationSpec(s.Rotation)
+	}
+	if s.Plugin != "" {
+		s.CostBps = min(200, max(0, s.CostBps))
+		return nil
 	}
 	if s.BuyLogic != "or" {
 		s.BuyLogic = "and"
