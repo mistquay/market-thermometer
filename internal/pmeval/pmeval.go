@@ -447,8 +447,8 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 		t     int64
 	}
 	cash := cfg.InitialCash
-	equity := cfg.InitialCash
-	peak := equity
+	peak := cfg.InitialCash
+	openCost := 0.0
 	var open []openPos
 	var allTrades []ReplayTrade
 	clusterSpan := int64(cfg.ClusterMin) * 60 * 1000
@@ -457,34 +457,28 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 
 	settleUntil := func(nowMs int64) {
 		sort.Slice(open, func(i, j int) bool { return open[i].endMs < open[j].endMs })
-		remain := open[:0]
-		for _, p := range open {
-			if p.endMs <= nowMs {
+		n := 0
+		for n < len(open) && open[n].endMs <= nowMs {
+			endMs := open[n].endMs
+			for n < len(open) && open[n].endMs == endMs {
+				p := open[n]
 				cash += p.cost + p.pnl
-				equity = cash
-				for _, r := range remain {
-					equity += r.cost
-				}
-				if equity > peak {
-					peak = equity
-				}
-				if peak > 0 {
-					dd := equity/peak - 1
-					if dd < res.MaxDD {
-						res.MaxDD = dd
-					}
-				}
-				res.Curve = append(res.Curve, EquityPoint{
-					T:      p.endMs,
-					Equity: round2(equity),
-					CumPnL: round2(equity - cfg.InitialCash),
-					Trades: res.Executed,
-				})
-			} else {
-				remain = append(remain, p)
+				openCost -= p.cost
+				n++
 			}
+			equity := cash + openCost
+			peak = max(peak, equity)
+			if peak > 0 {
+				res.MaxDD = min(res.MaxDD, equity/peak-1)
+			}
+			res.Curve = append(res.Curve, EquityPoint{
+				T:      endMs,
+				Equity: round2(equity),
+				CumPnL: round2(equity - cfg.InitialCash),
+				Trades: res.Executed,
+			})
 		}
-		open = remain
+		open = open[n:]
 	}
 
 	assetOpenCost := func(asset string) float64 {
@@ -559,10 +553,7 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 		}
 		bestAsk := ob.Asks[0].Price
 		// 仓位计算
-		curEquity := cash
-		for _, p := range open {
-			curEquity += p.cost
-		}
+		curEquity := cash + openCost
 		usd := pmstrat.SizeUSD(curEquity, s.P, bestAsk, s.FeeRate, pmstrat.SizingConfig{
 			Mode: cfg.Sizing, FixedUSD: cfg.OrderUSD, KellyFrac: cfg.KellyFrac, MinUSD: 5,
 		})
@@ -648,6 +639,7 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 		}
 		cost := fill.Gross + fill.Fee
 		cash -= cost
+		openCost += cost
 		won := s.Winner == s.Outcome
 		payout := 0.0
 		if won {

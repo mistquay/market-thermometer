@@ -58,6 +58,28 @@ func TestReplayStopsAtMarketEnd(t *testing.T) {
 	}
 }
 
+func TestReplaySettlementEquityIncludesOpenPositions(t *testing.T) {
+	base := int64(1_700_000_000_000)
+	feed := &Feed{NextBook: func(_ string, _, _ int64) (ds.Book, bool, error) {
+		return ds.Book{Asks: []ds.BookLevel{{Price: .5, Size: 100}}}, true, nil
+	}}
+	first := Signal{ID: 1, T: base, Cond: "first", Token0: "first", EndT: base/1000 + 10,
+		P: .7, Ask: .5, Edge: .2, Winner: 1}
+	second := first
+	second.ID, second.T, second.Cond, second.Token0, second.Winner = 2, base+2000, "second", "second", 0
+	// A simultaneous loss and win change the equity by zero at the shared expiry.
+	sameEnd := Evaluate([]Signal{first, second}, DefaultConfig(), feed).Replay
+	if sameEnd.Executed != 2 || sameEnd.NetPnL != 0 || len(sameEnd.Curve) != 1 || sameEnd.Curve[0].Equity != 1000 || sameEnd.MaxDD != 0 {
+		t.Fatalf("simultaneous settlement: %+v", sameEnd)
+	}
+	// The second position remains valued at cost at the first settlement.
+	second.EndT += 10
+	staggered := Evaluate([]Signal{first, second}, DefaultConfig(), feed).Replay
+	if len(staggered.Curve) != 2 || staggered.Curve[0].Equity != 980 || staggered.Curve[1].Equity != 1000 || staggered.MaxDD != -.02 {
+		t.Fatalf("staggered settlement: %+v", staggered)
+	}
+}
+
 func TestEvaluateAndReplay(t *testing.T) {
 	baseT := int64(1700000000_000)
 	sigs := []Signal{
