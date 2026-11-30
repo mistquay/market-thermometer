@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react'
 import {
   Activity,
   Blocks,
@@ -21,6 +21,7 @@ import {
   Search,
   Settings as SettingsIcon,
   ShieldCheck,
+  Sparkles,
   Sun,
   TrendingUp,
   Wallet,
@@ -30,6 +31,7 @@ import { api, setUnauthorizedHandler } from './api'
 import { useTheme } from './theme'
 import CommandPalette from './CommandPalette'
 import Login from './Login'
+import { OnboardingModal } from './OnboardingModal'
 import { ErrorBoundary } from './ui/ErrorBoundary'
 
 const Overview = lazy(() => import('./Overview'))
@@ -58,36 +60,43 @@ type PageDef = {
   icon: ComponentType<{ className?: string }>
   wide?: boolean
   keywords?: string
+  moduleKey?: string // 可选侧栏功能模块开关名
+  parentPath?: string // 子页面归属的侧栏高亮项（不单独占据侧栏入口）
   el: () => ReactNode
 }
 
-const GROUPS = ['A 股温度计', '投研与模拟', '加密与预测', '数据与系统'] as const
+const GROUPS = ['核心看盘', '进阶投研', '全球扩展', '管理与设置'] as const
 
-const PAGES: PageDef[] = [
-  { path: 'overview', label: '总览', group: 'A 股温度计', icon: Gauge, keywords: 'temperature dashboard 温度计', el: () => <Overview /> },
-  { path: 'history', label: '历史走势', group: 'A 股温度计', icon: Activity, keywords: 'history chart', el: () => <History /> },
-  { path: 'signals', label: '择时信号', group: 'A 股温度计', icon: Radio, keywords: 'signals events', el: () => <Signals /> },
-  { path: 'backtest', label: '策略回测', group: 'A 股温度计', icon: FlaskConical, wide: true, keywords: 'backtest robust ablation 稳健性 消融', el: () => <Backtest /> },
+const ALL_PAGES: PageDef[] = [
+  // 核心看盘（常驻精简入口，子视图通过页内胶囊无缝切换）
+  { path: 'overview', label: '今日市场', group: '核心看盘', icon: Gauge, keywords: 'temperature dashboard 温度计 总览 首页', el: () => <Overview /> },
+  { path: 'history', label: '历史走势', group: '核心看盘', icon: Activity, parentPath: 'overview', keywords: 'history chart 历史', el: () => <History /> },
+  { path: 'signals', label: '择时信号', group: '核心看盘', icon: Radio, parentPath: 'overview', keywords: 'signals events 信号', el: () => <Signals /> },
 
-  { path: 'quote', label: '行情图表', group: '投研与模拟', icon: CandlestickChart, wide: true, keywords: 'kline stock 股票', el: () => <Quote /> },
-  { path: 'screener', label: '本地选股器', group: '投研与模拟', icon: Filter, wide: true, keywords: 'screener filter 选股 估值 pe pb ma200', el: () => <Screener /> },
-  { path: 'portfolio', label: '组合分析', group: '投研与模拟', icon: PieChart, keywords: 'portfolio', el: () => <Portfolio /> },
-  { path: 'funds', label: '基金自选', group: '投研与模拟', icon: Layers, keywords: 'funds etf', el: () => <Funds /> },
-  { path: 'sim', label: 'A 股模拟盘', group: '投研与模拟', icon: Wallet, wide: true, keywords: 'paper trading 模拟交易', el: () => <Sim /> },
-  { path: 'notes', label: '研究笔记', group: '投研与模拟', icon: NotebookPen, keywords: 'notes research journal 笔记 复盘', el: () => <NotesPage /> },
+  { path: 'screener', label: '选股与看盘', group: '核心看盘', icon: Filter, wide: true, keywords: 'screener filter 选股 看盘 自选 估值', el: () => <Screener /> },
+  { path: 'quote', label: 'K线看盘', group: '核心看盘', icon: CandlestickChart, wide: true, parentPath: 'screener', keywords: 'kline stock 股票 图表', el: () => <Quote /> },
+  { path: 'funds', label: '场外基金净值', group: '核心看盘', icon: Layers, parentPath: 'screener', keywords: 'funds etf 基金', el: () => <Funds /> },
 
-  { path: 'crypto', label: '加密行情', group: '加密与预测', icon: Coins, wide: true, keywords: 'btc eth binance okx', el: () => <Crypto /> },
-  { path: 'predict', label: 'Polymarket', group: '加密与预测', icon: TrendingUp, wide: true, keywords: 'prediction market 预测 盘口 套利 聪明钱', el: () => <Predict /> },
+  // 进阶投研（全部支持在「插件与模块」按需启用/隐藏）
+  { path: 'backtest', label: '策略回测', group: '进阶投研', icon: FlaskConical, wide: true, moduleKey: 'backtest', keywords: 'backtest robust ablation 回测', el: () => <Backtest /> },
+  { path: 'portfolio', label: '组合与定投', group: '进阶投研', icon: PieChart, moduleKey: 'portfolio', keywords: 'portfolio 组合 定投', el: () => <Portfolio /> },
+  { path: 'sim', label: '模拟交易', group: '进阶投研', icon: Wallet, wide: true, moduleKey: 'sim', keywords: 'paper trading 模拟盘', el: () => <Sim /> },
+  { path: 'notes', label: '研究笔记', group: '进阶投研', icon: NotebookPen, moduleKey: 'notes', keywords: 'notes 笔记 复盘', el: () => <NotesPage /> },
 
-  { path: 'data', label: '数据同步', group: '数据与系统', icon: Database, keywords: 'sync metrics', el: () => <DataPage /> },
-  { path: 'quality', label: '数据质量', group: '数据与系统', icon: ShieldCheck, keywords: 'quality check gaps', el: () => <Quality /> },
-  { path: 'plugins', label: '插件管理', group: '数据与系统', icon: Blocks, keywords: 'plugins rpc', el: () => <Plugins /> },
-  { path: 'settings', label: '系统设置', group: '数据与系统', icon: SettingsIcon, keywords: 'notify push 推送', el: () => <Settings /> },
+  // 全球扩展（默认关闭，安装对应插件或手动启用后才在侧栏显示）
+  { path: 'crypto', label: '加密行情', group: '全球扩展', icon: Coins, wide: true, moduleKey: 'crypto', keywords: 'btc eth binance okx 比特币', el: () => <Crypto /> },
+  { path: 'predict', label: 'Polymarket', group: '全球扩展', icon: TrendingUp, wide: true, moduleKey: 'predict', keywords: 'prediction market 预测 盘口 套利', el: () => <Predict /> },
+
+  // 管理与设置
+  { path: 'plugins', label: '插件与模块', group: '管理与设置', icon: Blocks, keywords: 'plugins store market 插件 商店 模块', el: () => <Plugins /> },
+  { path: 'data', label: '数据同步', group: '管理与设置', icon: Database, keywords: 'sync metrics 数据 同步', el: () => <DataPage /> },
+  { path: 'quality', label: '数据健康诊断', group: '管理与设置', icon: ShieldCheck, parentPath: 'data', keywords: 'quality check 诊断 缺口', el: () => <Quality /> },
+  { path: 'settings', label: '系统设置', group: '管理与设置', icon: SettingsIcon, keywords: 'notify push 设置 推送 密码 代理', el: () => <Settings /> },
 ]
 
 function currentPath() {
   const p = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]
-  return PAGES.some((x) => x.path === p) ? p : PAGES[0].path
+  return ALL_PAGES.some((x) => x.path === p) ? p : ALL_PAGES[0].path
 }
 
 function initialCollapsed() {
@@ -104,7 +113,20 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(initialCollapsed)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [cmdOpen, setCmdOpen] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
+  const [modules, setModules] = useState<Record<string, boolean>>({
+    backtest: true,
+    portfolio: true,
+    sim: true,
+    notes: true,
+    crypto: false,
+    predict: false,
+  })
   const { theme, toggleTheme } = useTheme()
+
+  const loadModules = useCallback(() => {
+    api.uiModules().then(setModules, () => {})
+  }, [])
 
   useEffect(() => {
     setUnauthorizedHandler(() => setAuth('out'))
@@ -121,9 +143,35 @@ export default function App() {
       setMobileOpen(false)
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
     }
+    const onMods = (ev: Event) => {
+      const detail = (ev as CustomEvent<Record<string, boolean>>).detail
+      if (detail) setModules(detail)
+      else loadModules()
+    }
     window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
-  }, [])
+    window.addEventListener('mt-modules-changed', onMods)
+    return () => {
+      window.removeEventListener('hashchange', onHash)
+      window.removeEventListener('mt-modules-changed', onMods)
+    }
+  }, [loadModules])
+
+  // 登录后拉取侧栏模块配置，并检查是否需要弹出新手 3 步引导
+  useEffect(() => {
+    if (auth !== 'in') return
+    loadModules()
+    try {
+      if (localStorage.getItem('mt-onboarded-v1') === '1') return
+    } catch {
+      return
+    }
+    api.overview().then(
+      (ov) => {
+        if (!ov.last) setGuideOpen(true)
+      },
+      () => {},
+    )
+  }, [auth, loadModules])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -148,6 +196,16 @@ export default function App() {
     })
   }
 
+  const sidebarItems = useMemo(
+    () => ALL_PAGES.filter((p) => !p.parentPath && (!p.moduleKey || modules[p.moduleKey])),
+    [modules],
+  )
+
+  const cmdItems = useMemo(
+    () => ALL_PAGES.filter((p) => !p.moduleKey || modules[p.moduleKey]),
+    [modules],
+  )
+
   if (auth === 'checking') {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--bg)]">
@@ -157,12 +215,14 @@ export default function App() {
   }
   if (auth === 'out' || auth === 'setup') return <Login needsSetup={auth === 'setup'} onDone={() => setAuth('in')} />
 
-  const page = PAGES.find((x) => x.path === path) ?? PAGES[0]
+  const page = ALL_PAGES.find((x) => x.path === path) ?? ALL_PAGES[0]
+  const activeNavPath = page.parentPath ?? page.path
 
   const renderNav = (compact: boolean) => (
     <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-4">
       {GROUPS.map((group) => {
-        const items = PAGES.filter((p) => p.group === group)
+        const items = sidebarItems.filter((p) => p.group === group)
+        if (items.length === 0) return null
         return (
           <div key={group} className="flex flex-col gap-1">
             {!compact && (
@@ -172,7 +232,7 @@ export default function App() {
             )}
             {items.map((item) => {
               const Icon = item.icon
-              const active = item.path === path
+              const active = item.path === activeNavPath
               return (
                 <a
                   key={item.path}
@@ -220,11 +280,9 @@ export default function App() {
               <Gauge className="h-4 w-4 text-white" />
             </span>
             {!collapsed && (
-              <div className="flex items-center gap-2">
-                <span className="text-[14.5px] font-semibold tracking-tight">市场温度计</span>
-                <span className="rounded border border-[var(--line-strong)] bg-[var(--panel-2)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-2)]">
-                  终端
-                </span>
+              <div className="flex flex-col leading-tight">
+                <span className="text-[14.5px] font-bold tracking-tight">脉图投研</span>
+                <span className="text-[10px] font-medium tracking-wider text-[var(--ink-3)] uppercase">Market Terminal</span>
               </div>
             )}
           </a>
@@ -268,7 +326,7 @@ export default function App() {
                 >
                   <Gauge className="h-4 w-4 text-white" />
                 </span>
-                <span className="font-semibold">市场温度计</span>
+                <span className="font-semibold">脉图投研 · Market Terminal</span>
               </div>
               <button
                 type="button"
@@ -316,14 +374,24 @@ export default function App() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setCmdOpen(true)}
-              className="flex h-8 items-center gap-2 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:border-[var(--ink-3)] hover:text-[var(--ink)] sm:w-56 sm:justify-between"
+              onClick={() => setGuideOpen(true)}
+              title="打开新手向导与模块定制"
+              className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
             >
-              <span className="flex items-center gap-2">
-                <Search className="h-3.5 w-3.5 text-[var(--ink-3)]" />
-                <span className="hidden sm:inline">跳转页面 / 搜股票…</span>
+              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span className="hidden md:inline">功能定制</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCmdOpen(true)}
+              className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:border-[var(--ink-3)] hover:text-[var(--ink)] sm:w-56 sm:justify-between"
+            >
+              <span className="flex items-center gap-2 whitespace-nowrap">
+                <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ink-3)]" />
+                <span className="hidden sm:inline">搜股票 / 跳转功能…</span>
               </span>
-              <kbd className="mono hidden rounded border border-[var(--line)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ink-3)] sm:inline">
+              <kbd className="mono hidden shrink-0 rounded border border-[var(--line)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ink-3)] sm:inline">
                 Ctrl K
               </kbd>
             </button>
@@ -358,9 +426,16 @@ export default function App() {
       <CommandPalette
         open={cmdOpen}
         onClose={() => setCmdOpen(false)}
-        items={PAGES}
+        items={cmdItems}
         theme={theme}
         onToggleTheme={toggleTheme}
+      />
+
+      <OnboardingModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        modules={modules}
+        onModulesChange={setModules}
       />
     </div>
   )

@@ -59,20 +59,37 @@ export default function Sim() {
     loadList()
   }
 
+  const createQuickDefault = async () => {
+    if (!defaults) return
+    setError('')
+    try {
+      const r = await api.createSimAccount({ name: '默认跟单模拟盘', cash: 1000000, start: '', params: defaults })
+      toast.success('已创建 100 万元默认模拟账户')
+      await loadList()
+      setSelected(r.id)
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e))
+    }
+  }
+
   return (
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>模拟交易</h1>
+          <h1>模拟交易与跟单调仓</h1>
           <p className="sub">
-            与券商无关的模拟账户：委托在提交日之后的第一个交易日按本地收盘价撮合（只用今天之前的日线），整手、T+1、佣金、印花税、滑点均可设置。
-            持仓与资金由全部委托回放得到，每笔都可追溯。只用于检验策略，不构成投资建议。
+            支持按「投资组合 × 今日大盘温度计仓位」一键测算应买应卖股数并批量挂单。委托在下一交易日按本地收盘价撮合，每笔交割均可追溯。
           </p>
         </div>
         <div className="actions">
+          {accounts.length === 0 && defaults && (
+            <button className="btn" onClick={createQuickDefault}>
+              一键创建 100 万默认账户
+            </button>
+          )}
           <button className="btn btn-primary" disabled={creating} onClick={() => setCreating(true)}>
             <Plus className="h-4 w-4" />
-            新建账户
+            新建自定义账户
           </button>
         </div>
       </div>
@@ -80,7 +97,16 @@ export default function Sim() {
 
       <div className="pf-layout">
         <aside className="panel pf-list">
-          {accounts.length === 0 && <div className="empty">还没有模拟账户。</div>}
+          {accounts.length === 0 && (
+            <div className="empty space-y-3 py-6">
+              <div>还没有模拟账户</div>
+              {defaults && (
+                <button type="button" className="btn btn-primary text-xs" onClick={createQuickDefault}>
+                  一键开启 100 万模拟盘
+                </button>
+              )}
+            </div>
+          )}
           {accounts.map((a) => (
             <button key={a.id} className={`pf-item ${a.id === selected ? 'on' : ''}`} onClick={() => { setCreating(false); setSelected(a.id) }}>
               <strong>{a.name}</strong>
@@ -283,9 +309,9 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
 
 function parseSimQuery() {
   const idx = location.hash.indexOf('?')
-  if (idx < 0) return { code: '', name: '' }
+  if (idx < 0) return { code: '', name: '', action: '' }
   const sp = new URLSearchParams(location.hash.slice(idx + 1))
-  return { code: sp.get('code') ?? '', name: sp.get('name') ?? '' }
+  return { code: sp.get('code') ?? '', name: sp.get('name') ?? '', action: sp.get('action') ?? '' }
 }
 
 function OrderForm({ accountId, onPlaced, onError }: { accountId: number; onPlaced: () => void; onError: (s: string) => void }) {
@@ -395,21 +421,51 @@ function OrderForm({ accountId, onPlaced, onError }: { accountId: number; onPlac
   )
 }
 
+const ETF_PROXIES = [
+  { code: '510300', label: '沪深300ETF' },
+  { code: '510500', label: '中证500ETF' },
+  { code: '515080', label: '中证红利ETF' },
+  { code: '159915', label: '创业板ETF' },
+]
+
 function RebalanceForm({ accountId, onPlaced }: { accountId: number; onPlaced: () => void }) {
   const [portfolios, setPortfolios] = useState<PortfolioData[]>([])
-  const [mode, setMode] = useState<'portfolio' | 'strategy'>('portfolio')
+  const [mode, setMode] = useState<'thermo_pf' | 'strategy' | 'portfolio'>('thermo_pf')
   const [pid, setPid] = useState(0)
   const [proxy, setProxy] = useState('510300')
   const [plan, setPlan] = useState<SimPlan | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  useEffect(() => { api.portfolios().then((l) => { setPortfolios(l); setPid((cur) => cur || l[0]?.id || 0) }, () => {}) }, [])
+  const rebRef = useRef<HTMLElement>(null)
+  const toast = useToast()
+
+  useEffect(() => {
+    api.portfolios().then(
+      (l) => {
+        setPortfolios(l)
+        setPid((cur) => cur || l[0]?.id || 0)
+        if (l.length === 0) setMode('strategy')
+      },
+      () => setMode('strategy'),
+    )
+  }, [])
+
+  useEffect(() => {
+    const q = parseSimQuery()
+    if (q.action === 'rebalance') {
+      setTimeout(() => rebRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150)
+    }
+  }, [accountId])
 
   const preview = async () => {
     setError('')
     setPlan(null)
     try {
-      setPlan(await api.planSimRebalance(accountId, mode === 'portfolio' ? { portfolioId: pid } : { strategyCode: proxy }))
+      const body =
+        mode === 'strategy'
+          ? { strategyCode: proxy }
+          : { portfolioId: pid, useThermometer: mode === 'thermo_pf' }
+      setPlan(await api.planSimRebalance(accountId, body))
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e))
     }
@@ -419,8 +475,12 @@ function RebalanceForm({ accountId, onPlaced }: { accountId: number; onPlaced: (
     setBusy(true)
     setError('')
     try {
-      await api.placeSimOrders(accountId, mode === 'portfolio' ? 'rebalance' : 'strategy',
-        plan.plan.orders.map((o) => ({ code: o.code, side: o.side, qty: o.qty, note: `${plan.plan.note}：${o.note ?? ''}` })))
+      await api.placeSimOrders(
+        accountId,
+        mode === 'portfolio' ? 'rebalance' : 'strategy',
+        (plan.plan.orders ?? []).map((o) => ({ code: o.code, side: o.side, qty: o.qty, note: `${plan.plan.note}：${o.note ?? ''}` })),
+      )
+      toast.success(`已批量提交 ${(plan.plan.orders ?? []).length} 笔调仓委托`)
       setPlan(null)
       onPlaced()
     } catch (e) {
@@ -430,47 +490,94 @@ function RebalanceForm({ accountId, onPlaced }: { accountId: number; onPlaced: (
     }
   }
   const sp = plan?.strategy
+  const planOrders = plan?.plan.orders ?? []
   return (
-    <section className="panel">
+    <section ref={rebRef} className="panel">
       <div className="panel-head">
-        <strong>调仓</strong>
-        <span className="muted">按最新收盘价估算，先卖后买、整手取整、预留 0.5% 现金；预览确认后才提交</span>
+        <strong>智能跟单调仓助手</strong>
+        <span className="muted">结合今日大盘温度参考仓位与最新收盘价，自动算出每只标的应买/应卖整手股数（预览确认后才下单）</span>
       </div>
-      <div className="sim-order">
+      <div className="sim-order flex-wrap">
         <div className="seg">
-          <button className={mode === 'portfolio' ? 'on' : ''} onClick={() => { setMode('portfolio'); setPlan(null) }}>按组合权重</button>
-          <button className={mode === 'strategy' ? 'on' : ''} onClick={() => { setMode('strategy'); setPlan(null) }}>按温度计仓位</button>
+          <button className={mode === 'thermo_pf' ? 'on' : ''} onClick={() => { setMode('thermo_pf'); setPlan(null) }}>
+            组合 × 温度仓位（推荐）
+          </button>
+          <button className={mode === 'strategy' ? 'on' : ''} onClick={() => { setMode('strategy'); setPlan(null) }}>
+            单只宽基 ETF 跟单
+          </button>
+          <button className={mode === 'portfolio' ? 'on' : ''} onClick={() => { setMode('portfolio'); setPlan(null) }}>
+            组合满仓再平衡
+          </button>
         </div>
-        {mode === 'portfolio' ? (
-          <select className="sim-select" value={pid} onChange={(e) => setPid(+e.target.value)}>
-            {portfolios.length === 0 && <option value={0}>（先在组合页建组合）</option>}
-            {portfolios.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
+        {mode !== 'strategy' ? (
+          portfolios.length > 0 ? (
+            <select className="sim-select" value={pid} onChange={(e) => setPid(+e.target.value)}>
+              {portfolios.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}（{p.items.length} 只标的）
+                </option>
+              ))}
+            </select>
+          ) : (
+            <a href="#/portfolio" className="btn btn-ghost text-xs no-underline">
+              还没有投资组合，去创建一个（或切到单只 ETF 跟单）→
+            </a>
+          )
         ) : (
-          <label className="field-inline sim-proxy"><span>代理证券</span><input value={proxy} maxLength={6} onChange={(e) => setProxy(e.target.value.trim())} /></label>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {ETF_PROXIES.map((etf) => (
+              <button
+                key={etf.code}
+                type="button"
+                onClick={() => { setProxy(etf.code); setPlan(null) }}
+                className={`cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                  proxy === etf.code
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                    : 'border-[var(--line-strong)] bg-[var(--bg-subtle)] text-[var(--ink-2)] hover:text-[var(--ink)]'
+                }`}
+              >
+                {etf.code} {etf.label}
+              </button>
+            ))}
+            <input
+              className="pf-weight mono text-xs"
+              placeholder="6位代码"
+              value={proxy}
+              maxLength={6}
+              onChange={(e) => setProxy(e.target.value.trim())}
+            />
+          </div>
         )}
-        <button className="btn" disabled={mode === 'portfolio' ? !pid : !/^\d{6}$/.test(proxy)} onClick={preview}>生成预览</button>
+        <button className="btn btn-primary" disabled={mode !== 'strategy' ? !pid : !/^\d{6}$/.test(proxy)} onClick={preview}>
+          测算调仓清单
+        </button>
       </div>
       {error && <div className="error" style={{ margin: '0 16px 12px' }}>{error}</div>}
       {sp && (
-        <p className="disclaimer" style={{ padding: '0 16px 8px' }}>
-          温度计分层仓位（{sp.date}）：估值档 {TIER_TEXT[sp.tier] ?? '—'} 底仓 {(sp.base * 100).toFixed(0)}%
-          {sp.overlay !== 0 && `，${sp.lastSignal} ${sp.overlay > 0 ? '+' : ''}${(sp.overlay * 100).toFixed(0)}%`} → 目标 {(sp.weight * 100).toFixed(0)}%。
-          当前参数的回测没有跑赢估值档基线，这里只用于模拟检验。
-        </p>
+        <div className="mx-4 mb-3 rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-xs text-[var(--ink-2)]">
+          大盘温度模型参考仓位（{sp.date}）：估值档 <strong className="text-[var(--ink)]">{TIER_TEXT[sp.tier] ?? '—'}</strong> 底仓{' '}
+          <strong className="mono text-[var(--ink)]">{(sp.base * 100).toFixed(0)}%</strong>
+          {sp.overlay !== 0 && `，温度信号调节 ${sp.overlay > 0 ? '+' : ''}${(sp.overlay * 100).toFixed(0)}%`} → 目标总仓位{' '}
+          <strong className="mono text-[var(--accent)]">{(sp.weight * 100).toFixed(0)}%</strong>（保留现金 {(100 - sp.weight * 100).toFixed(0)}%）。
+        </div>
       )}
-      {plan && (plan.plan.orders.length === 0 ? (
-        <div className="empty">已经接近目标，不需要调仓。</div>
+      {plan && (planOrders.length === 0 ? (
+        <div className="empty">当前持仓已接近目标仓位，无需调仓操作。</div>
       ) : (
         <>
           <table className="table static">
-            <thead><tr><th>方向</th><th>证券</th><th className="num">数量</th><th>说明</th></tr></thead>
+            <thead><tr><th>方向</th><th>证券代码 / 名称</th><th className="num">委托数量（股/份）</th><th>调仓说明</th></tr></thead>
             <tbody>
-              {plan.plan.orders.map((o, i) => (
+              {planOrders.map((o, i) => (
                 <tr key={i}>
-                  <td className={o.side === 'buy' ? 'up' : 'down'}>{o.side === 'buy' ? '买入' : '卖出'}</td>
-                  <td className="mono">{o.code}</td>
-                  <td className="num mono">{qtyText(o.qty)}</td>
+                  <td>
+                    <span className={`tag ${o.side === 'buy' ? 'tag-hot' : 'tag-ok'}`}>{o.side === 'buy' ? '买入' : '卖出'}</span>
+                  </td>
+                  <td>
+                    <span className="mono font-medium text-[var(--accent)]">{o.code}</span>{' '}
+                    <span className="text-[var(--ink)]">{plan.names?.[o.code] ?? ''}</span>
+                  </td>
+                  <td className="num mono font-semibold">{qtyText(o.qty)}</td>
                   <td className="muted small">{o.note}</td>
                 </tr>
               ))}
@@ -480,7 +587,7 @@ function RebalanceForm({ accountId, onPlaced }: { accountId: number; onPlaced: (
             <span className="muted small">{plan.plan.note}</span>
             <span style={{ flex: 1 }} />
             <button className="btn" onClick={() => setPlan(null)}>取消</button>
-            <button className="btn btn-primary" disabled={busy} onClick={confirmPlan}>提交 {plan.plan.orders.length} 笔委托</button>
+            <button className="btn btn-primary" disabled={busy} onClick={confirmPlan}>一键提交 {planOrders.length} 笔调仓委托</button>
           </div>
         </>
       ))}

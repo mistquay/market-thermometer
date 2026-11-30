@@ -9,6 +9,11 @@ export type Coverage = {
   fetchedAt: string
 }
 
+export type SourceOption = {
+  name: string
+  label: string
+}
+
 export type Metric = {
   id: string
   market: string
@@ -16,12 +21,16 @@ export type Metric = {
   unit: string
   lagDays: number
   note?: string
+  derived?: boolean
   route: string[]
+  routeLabels?: string[]
+  availableSources?: SourceOption[]
+  behindTradingDays?: number
   coverage: Coverage[] | null
 }
 
 export type Point = { date: string; value: number }
-export type Series = { metric: string; source: string; points: Point[] }
+export type Series = { metric: string; source: string; sourceLabel?: string; points: Point[] }
 
 export type JobStatus = {
   id: number
@@ -172,6 +181,26 @@ export type AppConfig = {
     strategy: { shadow: boolean; minEdge: number; df: number }
   }
 }
+export type SnapshotInfo = {
+  name: string
+  createdAt: string
+  bytes: number
+  tables: Record<string, number>
+}
+
+export type EngineStats = {
+  metaEngine: string
+  metaPath: string
+  metaBytes: number
+  duckEngine: string
+  duckPath: string
+  duckBytes: number
+  tickEngine: string
+  tickPath: string
+  tickBytes: number
+  snapshots?: SnapshotInfo[]
+}
+
 export type AppConfigResp = {
   config: AppConfig
   defaults: AppConfig
@@ -179,6 +208,7 @@ export type AppConfigResp = {
   updatedAt: string
   dbPath: string
   tickDbPath: string
+  engineStats?: EngineStats
   hotReloadKeys: string[]
   restartKeys: string[]
   pluginsReadOnly: boolean
@@ -197,7 +227,7 @@ export type NotifyKind = { name: string; label: string; fields: NotifyField[] }
 export type NotifyChannel = { id: number; kind: string; kindLabel: string; name: string; config: Record<string, string>; enabled: boolean }
 export type NotifyLog = { key: string; title: string; result: string; sentAt: string }
 export type NotifyState = {
-  kinds: NotifyKind[]; channels: NotifyChannel[]; logs: NotifyLog[]; signals: boolean; since: string; weekly: boolean
+  kinds: NotifyKind[]; channels: NotifyChannel[]; logs: NotifyLog[]; signals: boolean; since: string; daily: boolean; weekly: boolean
   opsAlerts: boolean; scheduleStart: string; scheduleDeadline: string
 }
 export type AuditEntry = { id: number; at: string; actor: string; action: string; target: string; detail: Record<string, unknown> }
@@ -226,14 +256,51 @@ export type QualityReport = {
   elapsedMs: number
 }
 
+export type PluginSource = {
+  id: string
+  name: string
+  url: string
+  builtin: boolean
+  updatedAt?: string
+}
+
 export type PluginInfo = {
-  id: string; name: string; kind: string; kindLabel: string; version: string; label: string; description?: string
-  builtin: boolean; enabled: boolean; state: string; editable: boolean; testable: boolean
+  id: string
+  name: string
+  kind: string
+  kindLabel: string
+  version: string
+  latestVersion?: string
+  updateAvailable?: boolean
+  label: string
+  description?: string
+  author?: string
+  category?: string
+  uiModule?: string
+  icon?: string
+  tags?: string[]
+  recommended?: boolean
+  runtime?: string
+  sourceId?: string
+  sourceName?: string
+  installed: boolean
+  builtin?: boolean
+  enabled: boolean
+  state: string
+  editable: boolean
+  testable: boolean
+  uninstallable?: boolean
   metrics?: { id: string; name?: string; unit?: string }[]
   capabilities?: string[]
   config?: NotifyField[]
-  values: Record<string, string>
+  values?: Record<string, string>
   process?: { running: boolean; disabled: boolean; pid?: number; starts: number; lastError?: string; stderr: string[]; command: string[]; dir: string }
+}
+
+export type PluginsCatalogResp = {
+  items: PluginInfo[]
+  sources: PluginSource[]
+  modules: Record<string, boolean>
 }
 
 export type SecurityHit = { code: string; kind: 'stock' | 'fund' | 'ofund'; name: string; type?: string; hasData: boolean; delisted?: boolean }
@@ -260,15 +327,33 @@ export type ScreenerRow = {
   ret20: number | null; ret60: number | null; aboveMa200: boolean | null; distMa200: number | null
   peTtm: number | null; pb: number | null; pePct5Y: number | null; pbPct5Y: number | null
   totalMv: number | null; amount: number | null; watched?: boolean
+  ret20Fwd?: number | null; ret60Fwd?: number | null; ret120Fwd?: number | null
 }
-export type ScreenerResp = { asOf: string; universe: number; total: number; watched?: number; elapsedMs: number; items: ScreenerRow[] }
+export type ScreenerHorizonStat = {
+  days: number; sample: number; avgRet: Num; medianRet: Num; winRate: Num; benchRet: Num; alpha: Num
+}
+export type ScreenerBacktestSummary = {
+  asOf: string; horizons: ScreenerHorizonStat[]
+}
+export type ScreenerPreset = {
+  id: number; name: string; filtersJson: string; createdAt: string
+}
+export type SectorETFRow = {
+  code: string; name: string; category: string; date: string; close: number
+  ret5d: Num; ret20d: Num; ret60d: Num; ret250d: Num; distMa200: Num
+  temp: number; status: 'cold' | 'cool' | 'warm' | 'hot'
+}
+export type ScreenerResp = {
+  asOf: string; universe: number; total: number; watched?: number; elapsedMs: number; items: ScreenerRow[]
+  backtest?: ScreenerBacktestSummary | null
+}
 export type ResearchNote = { id: number; target: string; title: string; content: string; tags: string; createdAt: string; updatedAt: string }
 
 export type SecuritySeries = {
   kind: string; code: string; name: string; dates: string[]; close: number[]; adjusted: number[]
   // 扩展字段（只有股票、且回填过时才有），与 dates 对齐
   open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[]; volume?: (number | null)[]
-  peTtm?: (number | null)[]; pb?: (number | null)[]; extFrom?: string
+  peTtm?: (number | null)[]; pb?: (number | null)[]; totalMv?: (number | null)[]; extFrom?: string
 }
 
 export type SimParams = {
@@ -297,6 +382,7 @@ export type SimOrderInput = { code: string; side: 'buy' | 'sell'; qty: number; n
 export type SimPlan = {
   plan: { targets: { Code: string; Kind: string; Weight: number }[]; orders: SimOrderInput[]; note: string }
   strategy: { date: string; tier: string; base: number; overlay: number; weight: number; lastSignal?: string } | null
+  names?: Record<string, string>
 }
 
 export class ApiError extends Error {
@@ -468,10 +554,14 @@ export const api = {
   saveAppConfig: (cfg: AppConfig) =>
     request<{ ok: boolean; config: AppConfig; hotApplied?: string[]; restartRequired?: boolean }>('PUT', '/api/config', cfg),
   resetAppConfig: () => request<{ ok: boolean; config: AppConfig; restartRequired?: boolean }>('POST', '/api/config/reset'),
+  testProxy: (httpProxy: string, targetUrl = '') =>
+    request<{ ok: boolean; elapsedMs: number; status?: number; error?: string; target: string }>('POST', '/api/config/test-proxy', { httpProxy, targetUrl }),
   me: () => request<{ ok: boolean }>('GET', '/api/auth/me'),
   login: (password: string) => request<{ ok: boolean }>('POST', '/api/auth/login', { password }),
   logout: () => request<{ ok: boolean }>('POST', '/api/auth/logout'),
   metrics: () => request<Metric[]>('GET', '/api/metrics'),
+  saveMetricRoute: (metric: string, sources: string[]) =>
+    request<{ ok: boolean; route: string[] }>('PUT', '/api/metrics/route', { metric, sources }),
   series: (metric: string, source = '') =>
     request<Series>('GET', `/api/series?metric=${encodeURIComponent(metric)}&source=${encodeURIComponent(source)}`),
   startSync: (full: boolean) => request<JobStatus>('POST', '/api/jobs/sync', { full }),
@@ -514,6 +604,11 @@ export const api = {
     request<PortfolioAnalysis>('GET', `/api/portfolios/${id}/analysis?rebalance=${encodeURIComponent(rebalance)}&dca=${dca}`),
   screener: (params: Record<string, string>) =>
     request<ScreenerResp>('GET', `/api/screener?${new URLSearchParams(params).toString()}`),
+  screenerPresets: () => request<{ items: ScreenerPreset[] }>('GET', '/api/screener/presets'),
+  saveScreenerPreset: (name: string, filtersJson: string) =>
+    request<ScreenerPreset>('POST', '/api/screener/presets', { name, filtersJson }),
+  deleteScreenerPreset: (id: number) => request<{ ok: boolean }>('DELETE', `/api/screener/presets/${id}`),
+  sectorETFs: () => request<{ asOf: string; items: SectorETFRow[]; elapsedMs: number }>('GET', '/api/sector-etfs'),
   watchStock: (kind: string, code: string) => request<{ ok: boolean }>('POST', '/api/stocks/watch', { kind, code }),
   unwatchStock: (kind: string, code: string) => request<{ ok: boolean }>('DELETE', `/api/stocks/watch/${encodeURIComponent(kind)}/${encodeURIComponent(code)}`),
   securityFills: (kind: string, code: string) =>
@@ -537,15 +632,43 @@ export const api = {
   deleteSimAccount: (id: number) => request<{ ok: boolean }>('DELETE', `/api/sim/accounts/${id}`),
   placeSimOrders: (id: number, source: string, orders: SimOrderInput[]) => request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/orders`, { source, orders }),
   cancelSimOrder: (id: number, oid: number) => request<{ ok: boolean }>('POST', `/api/sim/accounts/${id}/orders/${oid}/cancel`),
-  planSimRebalance: (id: number, body: { portfolioId?: number; strategyCode?: string }) => request<SimPlan>('POST', `/api/sim/accounts/${id}/rebalance`, body),
-  plugins: () => request<PluginInfo[]>('GET', '/api/plugins'),
+  planSimRebalance: (id: number, body: { portfolioId?: number; strategyCode?: string; useThermometer?: boolean }) =>
+    request<SimPlan>('POST', `/api/sim/accounts/${id}/rebalance`, body),
+  pluginsCatalog: () => request<PluginsCatalogResp>('GET', '/api/plugins'),
+  installPlugin: (sourceId: string, id: string) =>
+    request<{ ok: boolean }>('POST', '/api/plugins/install', { sourceId, id }),
+  uninstallPlugin: (kind: string, name: string) =>
+    request<{ ok: boolean }>('DELETE', `/api/plugins/${kind}/${name}`),
   savePlugin: (kind: string, name: string, body: { enabled: boolean; config: Record<string, string> }) =>
     request<{ ok: boolean }>('PUT', `/api/plugins/${kind}/${name}`, body),
   testPlugin: (kind: string, name: string) =>
     request<{ target: string; count: number; elapsedMs: number; last?: unknown; error?: string }>('POST', `/api/plugins/${kind}/${name}/test`),
+  addPluginSource: (name: string, url: string) =>
+    request<PluginSource>('POST', '/api/plugins/sources', { name, url }),
+  refreshPluginSources: (id = '') =>
+    request<{ ok: boolean }>('POST', '/api/plugins/sources/refresh', { id }),
+  removePluginSource: (id: string) =>
+    request<{ ok: boolean }>('DELETE', `/api/plugins/sources/${encodeURIComponent(id)}`),
+  uiModules: () => request<Record<string, boolean>>('GET', '/api/modules'),
+  saveUIModules: (modules: Record<string, boolean>) =>
+    request<Record<string, boolean>>('PUT', '/api/modules', modules),
   notify: () => request<NotifyState>('GET', '/api/notify'),
-  saveNotifySettings: (body: { signals?: boolean; weekly?: boolean; opsAlerts?: boolean; scheduleStart?: string; scheduleDeadline?: string }) =>
+  saveNotifySettings: (body: { signals?: boolean; daily?: boolean; weekly?: boolean; opsAlerts?: boolean; scheduleStart?: string; scheduleDeadline?: string }) =>
     request<NotifyState>('POST', '/api/notify/settings', body),
+  sendDailyTest: () =>
+    request<{ results: { id: number; name: string; kind: string; error?: string }[] }>('POST', '/api/notify/daily-test'),
+  storageState: () =>
+    request<{ engineStats: EngineStats; tickStats: { books: number; tokens: number; spots: number; first: number; last: number } }>('GET', '/api/storage'),
+  compactStorage: () =>
+    request<{ report: { beforeBytes: number; afterBytes: number; savedBytes: number; elapsedMs: number }; engineStats: EngineStats }>('POST', '/api/storage/compact'),
+  pruneTickHistory: (keepDays: number) =>
+    request<{ deleted: number; engineStats: EngineStats; tickStats: { books: number; tokens: number; spots: number; first: number; last: number } }>('POST', '/api/storage/prune-tick', { keepDays }),
+  exportParquetSnapshot: (label = '') =>
+    request<{ snapshot: SnapshotInfo; engineStats: EngineStats }>('POST', '/api/storage/snapshots/export', { label }),
+  importParquetSnapshot: (name: string) =>
+    request<{ imported: Record<string, number>; engineStats: EngineStats }>('POST', '/api/storage/snapshots/import', { name }),
+  deleteSnapshot: (name: string) =>
+    request<{ engineStats: EngineStats }>('DELETE', `/api/storage/snapshots/${encodeURIComponent(name)}`),
   audits: (action = '', limit = 100) =>
     request<AuditEntry[]>('GET', `/api/audit?action=${encodeURIComponent(action)}&limit=${limit}`),
   saveChannel: (id: number, c: ChannelInput) =>

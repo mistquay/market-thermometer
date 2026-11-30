@@ -1,96 +1,149 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight, FlaskConical, Layers, PanelLeftClose, PanelLeftOpen, Play, RotateCcw, Save, ShieldCheck, SlidersHorizontal, TrendingUp } from 'lucide-react'
+import { CheckSquare, ChevronDown, ChevronRight, Eye, EyeOff, FlaskConical, Layers, PanelLeftClose, PanelLeftOpen, Play, RotateCcw, Save, ShieldCheck, SlidersHorizontal, Square, TrendingUp, X } from 'lucide-react'
 import { api, type AblationResp, type BacktestResp, type FullParams, type ParamsResp } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
-import { pct, TIER_TEXT } from './temperature'
+import { pct, TIER_SHORT } from './temperature'
 import { useTheme } from './theme'
 import BacktestSignals from './BacktestSignals'
 import Robustness from './Robustness'
 import { useConfirm, useToast } from './ui/Feedback'
 
 type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean }
-type Group = { title: string; defaultOpen?: boolean; fields: Field[] }
+type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
 type TabKey = 'equity' | 'signals' | 'robust' | 'ablation'
+
+const BEGINNER_PRESETS: { id: string; label: string; desc: string; apply: (base: FullParams) => FullParams }[] = [
+  {
+    id: 'balanced',
+    label: '稳健均衡（推荐）',
+    desc: '估值定底仓 + 极端温度加减仓，仅估值高估时卖顶',
+    apply: (base) => {
+      let p = structuredClone(base)
+      p = setPath(p, 'skipTPct', true)
+      p = setPath(p, 'signal.topOnlyExpensive', true)
+      p = setPath(p, 'position.baseCheap', 0.8)
+      p = setPath(p, 'position.baseFair', 0.5)
+      p = setPath(p, 'position.baseExpensive', 0.2)
+      p = setPath(p, 'position.step', 0.2)
+      return p
+    },
+  },
+  {
+    id: 'defensive',
+    label: '防守控回撤',
+    desc: '降低中高估值底仓，任意估值档过热均果断减仓',
+    apply: (base) => {
+      let p = structuredClone(base)
+      p = setPath(p, 'skipTPct', true)
+      p = setPath(p, 'signal.topOnlyExpensive', false)
+      p = setPath(p, 'position.baseCheap', 0.7)
+      p = setPath(p, 'position.baseFair', 0.4)
+      p = setPath(p, 'position.baseExpensive', 0.1)
+      p = setPath(p, 'position.step', 0.25)
+      return p
+    },
+  },
+  {
+    id: 'aggressive',
+    label: '逆向积极抄底',
+    desc: '低估区高仓位进攻，冰点信号加大加仓步长',
+    apply: (base) => {
+      let p = structuredClone(base)
+      p = setPath(p, 'skipTPct', true)
+      p = setPath(p, 'signal.topOnlyExpensive', true)
+      p = setPath(p, 'position.baseCheap', 0.9)
+      p = setPath(p, 'position.baseFair', 0.6)
+      p = setPath(p, 'position.baseExpensive', 0.25)
+      p = setPath(p, 'position.step', 0.3)
+      return p
+    },
+  },
+]
 
 const SCHEMA: Group[] = [
   {
-    title: '规则开关',
+    title: '核心规则开关',
     defaultOpen: true,
     fields: [
-      { path: 'skipTPct', label: '去掉二次分位（方案 C）', bool: true, hint: '温度直接用加权得分平滑，不再取近 3 年分位' },
-      { path: 'signal.topOnlyExpensive', label: '顶部信号只在估值昂贵时', bool: true, hint: '估值便宜/合理时不发卖出信号' },
+      { path: 'skipTPct', label: '使用直通平滑温度（方案 C）', bool: true, hint: '温度直接用加权得分平滑，不再取近 3 年二次分位' },
+      { path: 'signal.topOnlyExpensive', label: '仅在估值偏贵时发顶部减仓信号', bool: true, hint: '估值便宜或合理时避免过早卖飞牛市主升浪' },
     ],
   },
   {
-    title: '分层持仓',
+    title: '分层目标仓位比例',
     defaultOpen: true,
     fields: [
-      { path: 'position.baseCheap', label: '底仓（便宜）', step: 0.05 },
-      { path: 'position.baseFair', label: '底仓（合理）', step: 0.05 },
-      { path: 'position.baseExpensive', label: '底仓（昂贵）', step: 0.05 },
-      { path: 'position.step', label: '信号加减仓', step: 0.05, hint: '底部信号后加、顶部信号后减，直到反向信号' },
+      { path: 'position.baseCheap', label: '低估便宜底仓', step: 0.05 },
+      { path: 'position.baseFair', label: '估值合理底仓', step: 0.05 },
+      { path: 'position.baseExpensive', label: '高估偏贵底仓', step: 0.05 },
+      { path: 'position.step', label: '信号加减仓步长', step: 0.05, hint: '底部信号加仓、顶部信号减仓的幅度' },
     ],
   },
   {
-    title: '估值层',
+    title: '估值分档阈值',
+    advanced: true,
     fields: [
       { path: 'cheapBelow', label: '便宜线 V ≤' },
       { path: 'expensiveAbove', label: '昂贵线 V ≥' },
-      { path: 'tierHysteresis', label: '估值档滞回', hint: '离开某档需越过阈值的幅度' },
+      { path: 'tierHysteresis', label: '切换缓冲带', hint: '避免在分界线附近频繁来回切换' },
       { path: 'valuationWindow', label: 'ERP 分位窗口（日）', step: 10 },
     ],
   },
   {
-    title: '择时层',
+    title: '四维度温度权重',
+    advanced: true,
     fields: [
       { path: 'weights.0', label: '权重：资金热度', step: 0.1 },
       { path: 'weights.1', label: '权重：杠杆情绪', step: 0.1 },
       { path: 'weights.2', label: '权重：市场广度', step: 0.1 },
       { path: 'weights.3', label: '权重：价格动量', step: 0.1 },
       { path: 'timingWindow', label: '分位窗口（日）', step: 10 },
-      { path: 'emaSpan', label: 'T_s 平滑（日）' },
-      { path: 'extreme', label: '子维度极端区', hint: '≤此值算冰点，≥100−此值算过热' },
+      { path: 'emaSpan', label: '温度平滑天数' },
+      { path: 'extreme', label: '单维度极端阈值' },
     ],
   },
   {
-    title: '底部信号',
+    title: '底部观察与确认细则',
+    advanced: true,
     fields: [
-      { path: 'signal.armLowCheap', label: `武装线（${TIER_TEXT.cheap}）` },
-      { path: 'signal.armLowFair', label: `武装线（${TIER_TEXT.fair}）` },
-      { path: 'signal.armLowExpensive', label: `武装线（${TIER_TEXT.expensive}）` },
-      { path: 'signal.rebound', label: '回暖幅度' },
-      { path: 'signal.riseDays', label: '连续上升天数' },
-      { path: 'signal.cooldownLowEx', label: '冷却解除 T_s >' },
+      { path: 'signal.armLowCheap', label: `底部观察线（${TIER_SHORT.cheap}）` },
+      { path: 'signal.armLowFair', label: `底部观察线（${TIER_SHORT.fair}）` },
+      { path: 'signal.armLowExpensive', label: `底部观察线（${TIER_SHORT.expensive}）` },
+      { path: 'signal.rebound', label: '企稳回暖幅度' },
+      { path: 'signal.riseDays', label: '连续回升天数' },
+      { path: 'signal.cooldownLowEx', label: '静默解除温度 >' },
     ],
   },
   {
-    title: '顶部信号',
+    title: '顶部警戒与确认细则',
+    advanced: true,
     fields: [
-      { path: 'signal.armHighCheap', label: `武装线（${TIER_TEXT.cheap}）` },
-      { path: 'signal.armHighFair', label: `武装线（${TIER_TEXT.fair}）` },
-      { path: 'signal.armHighExpensive', label: `武装线（${TIER_TEXT.expensive}）` },
-      { path: 'signal.pullback', label: '回落幅度' },
-      { path: 'signal.rsiExit', label: '日 RSI 低于' },
-      { path: 'signal.cooldownHighEx', label: '冷却解除 T_s <' },
+      { path: 'signal.armHighCheap', label: `顶部警戒线（${TIER_SHORT.cheap}）` },
+      { path: 'signal.armHighFair', label: `顶部警戒线（${TIER_SHORT.fair}）` },
+      { path: 'signal.armHighExpensive', label: `顶部警戒线（${TIER_SHORT.expensive}）` },
+      { path: 'signal.pullback', label: '见顶回落幅度' },
+      { path: 'signal.rsiExit', label: '日 RSI 跌破' },
+      { path: 'signal.cooldownHighEx', label: '静默解除温度 <' },
     ],
   },
   {
-    title: '状态机通用',
+    title: '观察期通用阈值',
+    advanced: true,
     fields: [
-      { path: 'signal.minExtremeDims', label: '武装需极端维度数' },
+      { path: 'signal.minExtremeDims', label: '最少极端维度数' },
       { path: 'signal.divergenceGap', label: '背离幅度' },
-      { path: 'signal.armTimeout', label: '武装超时（日）' },
-      { path: 'signal.disarmMid', label: '武装失效中线' },
+      { path: 'signal.armTimeout', label: '观察超时天数' },
+      { path: 'signal.disarmMid', label: '解除观察中线' },
     ],
   },
 ]
 
 const STRAT_META: Record<string, { short: string; colorVar: string; rule: string }> = {
-  thermometer: { short: '温度计', colorVar: '--accent', rule: '温度计底部信号满仓，顶部信号空仓（观察级不入仓）' },
-  layered: { short: '分层持仓', colorVar: '--t-cold-2', rule: '按估值档设定底仓，再用温度计底部/顶部信号加减仓' },
-  valuation: { short: '估值档', colorVar: '--t-hot-1', rule: '估值进入便宜档满仓，进入昂贵档空仓' },
+  thermometer: { short: '纯温度计', colorVar: '--accent', rule: '仅靠温度计底部信号满仓，顶部信号空仓' },
+  layered: { short: '分层持仓', colorVar: '--t-cold-2', rule: '按估值档设定底仓，再用温度计底部/顶部信号加减仓（核心推荐）' },
+  valuation: { short: '纯估值档', colorVar: '--t-hot-1', rule: '估值进入便宜档满仓，进入昂贵档空仓' },
   ma200: { short: '200日均线', colorVar: '--dim-2', rule: '收盘价站上 200 日均线满仓，跌破空仓' },
-  hold: { short: '买入持有', colorVar: '--ink-2', rule: '全程 100% 满仓沪深300（基准对照）' },
+  hold: { short: '买入持有', colorVar: '--ink-2', rule: '全程 100% 满仓持有沪深300（基准对照）' },
 }
 
 function getPath(p: FullParams, path: string): unknown {
@@ -121,7 +174,12 @@ export default function Backtest() {
   const [ablation, setAblation] = useState<AblationResp | null>(null)
   const [ablationBusy, setAblationBusy] = useState(false)
   const [tab, setTab] = useState<TabKey>('equity')
-  const [selectedStrat, setSelectedStrat] = useState<string>('layered')
+
+  // 支持多选勾选曲线对比 + 可点击展开/再次点击取消单策略检视
+  const [visibleStrats, setVisibleStrats] = useState<string[]>(['layered', 'thermometer', 'valuation', 'ma200', 'hold'])
+  const [selectedStrat, setSelectedStrat] = useState<string | null>(null)
+  const [showAdvanced, setShowAdvanced] = useState(false)
+
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(SCHEMA.map((g) => [g.title, !!g.defaultOpen])),
   )
@@ -139,7 +197,13 @@ export default function Backtest() {
       setBusy(true)
       setError('')
       try {
-        setRes(await api.backtest(p, { from, split, costBps }))
+        const out = await api.backtest(p, { from, split, costBps })
+        setRes(out)
+        setVisibleStrats((cur) => {
+          const allNames = out.result.strategies.map((s) => s.name)
+          const valid = cur.filter((x) => allNames.includes(x))
+          return valid.length > 0 ? valid : allNames
+        })
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e))
       } finally {
@@ -191,23 +255,45 @@ export default function Backtest() {
     try {
       await api.saveParams(name.trim(), params, activate)
       await loadMeta()
-      setNotice(activate ? '已保存并设为生效，总览与信号已按新参数重算。' : '已保存参数集。')
+      setNotice(activate ? '已保存并设为生效，首页与信号已按新参数重算。' : '已保存参数方案。')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }
   }
 
   const r = res?.result
-  const activeStratObj = r?.strategies.find((s) => s.name === selectedStrat) ?? r?.strategies[0]
+  const allStratNames = r?.strategies.map((s) => s.name) ?? []
+  const allChecked = allStratNames.length > 0 && allStratNames.every((n) => visibleStrats.includes(n))
+
+  const toggleVisible = (stratName: string, e: React.MouseEvent) => {
+    e.stopPropagation()
+    setVisibleStrats((cur) => {
+      if (cur.includes(stratName)) {
+        return cur.length > 1 ? cur.filter((x) => x !== stratName) : cur
+      }
+      return [...cur, stratName]
+    })
+  }
+
+  const toggleInspect = (stratName: string) => {
+    setSelectedStrat((cur) => (cur === stratName ? null : stratName))
+    // 若点击检视某条未勾选的策略，顺带确保它在图上可见
+    setVisibleStrats((cur) => (cur.includes(stratName) ? cur : [...cur, stratName]))
+  }
+
+  const activeStratObj = selectedStrat ? r?.strategies.find((s) => s.name === selectedStrat) ?? null : null
   const activeMeta = STRAT_META[activeStratObj?.name ?? 'layered'] ?? STRAT_META.layered
 
-  // 净值 + 联动回撤双联图：高亮当前选中策略，其余弱化，并标出样本外分界线
+  // 净值 + 联动回撤双联图：支持任意勾选多条或全部策略清晰同屏对比；未单选检视时所有勾选策略均清晰展示！
   const equityOption = useMemo<EChartsOption | null>(() => {
     if (!r || r.dates.length === 0) return null
     const ink = cssVar('--ink-2')
     const inkMain = cssVar('--ink')
     const line = cssVar('--chart-grid') || cssVar('--line')
     const splitDate = r.dates.find((d) => d >= split)
+    const shownStrategies = r.strategies.filter((s) => visibleStrats.includes(s.name))
+    const hasInspect = !!activeStratObj
+
     const ddOf = (eq: number[]) => {
       let peak = 0
       return eq.map((v) => {
@@ -275,9 +361,9 @@ export default function Backtest() {
         { type: 'slider', xAxisIndex: [0, 1], height: 18, bottom: 8, borderColor: cssVar('--line'), textStyle: { color: ink } },
       ],
       series: [
-        ...r.strategies.map((s, idx) => {
+        ...shownStrategies.map((s, idx) => {
           const c = cssVar(STRAT_META[s.name]?.colorVar ?? '--ink-2')
-          const isSel = s.name === (activeStratObj?.name ?? '')
+          const isSel = hasInspect ? s.name === activeStratObj!.name : true
           return {
             name: s.label,
             type: 'line' as const,
@@ -285,8 +371,12 @@ export default function Backtest() {
             yAxisIndex: 0,
             data: s.equity,
             showSymbol: false,
-            z: isSel ? 10 : 2,
-            lineStyle: { width: isSel ? 2.5 : 1.2, color: c, opacity: isSel ? 1 : 0.42 },
+            z: isSel ? 10 : 3,
+            lineStyle: {
+              width: hasInspect ? (isSel ? 2.8 : 1.4) : s.name === 'layered' ? 2.4 : 1.8,
+              color: c,
+              opacity: hasInspect ? (isSel ? 1 : 0.5) : 0.95,
+            },
             itemStyle: { color: c },
             markLine:
               idx === 0 && splitDate
@@ -308,9 +398,9 @@ export default function Backtest() {
                 : undefined,
           }
         }),
-        ...r.strategies.map((s) => {
+        ...shownStrategies.map((s) => {
           const c = cssVar(STRAT_META[s.name]?.colorVar ?? '--ink-2')
-          const isSel = s.name === (activeStratObj?.name ?? '')
+          const isSel = hasInspect ? s.name === activeStratObj!.name : true
           return {
             name: `${s.label}回撤`,
             type: 'line' as const,
@@ -318,17 +408,20 @@ export default function Backtest() {
             yAxisIndex: 1,
             data: ddOf(s.equity),
             showSymbol: false,
-            z: isSel ? 10 : 1,
-            lineStyle: { width: isSel ? 1.8 : 0.9, color: c, opacity: isSel ? 0.95 : 0.25 },
+            z: isSel ? 10 : 2,
+            lineStyle: {
+              width: hasInspect ? (isSel ? 1.9 : 1.0) : 1.4,
+              color: c,
+              opacity: hasInspect ? (isSel ? 0.95 : 0.35) : 0.85,
+            },
             itemStyle: { color: c },
-            areaStyle: isSel ? { color: c, opacity: 0.16 } : undefined,
+            areaStyle: hasInspect && isSel ? { color: c, opacity: 0.16 } : !hasInspect && shownStrategies.length === 1 ? { color: c, opacity: 0.14 } : undefined,
           }
         }),
       ],
     }
-  }, [r, activeStratObj?.name, split, theme])
+  }, [r, visibleStrats, activeStratObj, split, theme])
 
-  // 维度消融对比柱状图（全区间分层 vs 样本外分层 + 估值档样本外参考线）
   const ablationOption = useMemo<EChartsOption | null>(() => {
     if (!ablation?.rows?.length) return null
     const ink = cssVar('--ink-2')
@@ -389,7 +482,6 @@ export default function Backtest() {
     }
   }, [ablation, theme])
 
-  // 选中策略对应的买卖信号点 + 每日仓位双联图
   const inspector = useMemo(() => {
     if (!r || !activeStratObj || r.dates.length === 0) return null
     const ink = cssVar('--ink-2')
@@ -419,8 +511,8 @@ export default function Backtest() {
         const label =
           s.source === 'valuation'
             ? isBuy
-              ? '估值进入便宜'
-              : '估值进入昂贵'
+              ? '估值进入便宜档'
+              : '估值进入昂贵档'
             : s.source === 'ma200'
               ? isBuy
                 ? '上穿 MA200 买入'
@@ -429,7 +521,7 @@ export default function Backtest() {
                 ? s.observe
                   ? '温度计底部（观察·不入仓）'
                   : '温度计底部买入'
-                : '温度计顶部卖出'
+                : '温度计顶部减仓'
         return {
           coord: [s.date, s.close],
           symbol: isValInLayered ? 'diamond' : isBuy ? 'triangle' : 'path://M0,0 L10,0 L5,10 Z',
@@ -530,7 +622,9 @@ export default function Backtest() {
   const thermo = stratOf('thermometer')
   const valBase = stratOf('valuation')
   const holdBase = stratOf('hold')
-  const focusStrat = layered ?? thermo
+  const focusStrat = activeStratObj ?? layered ?? thermo
+
+  const shownGroups = SCHEMA.filter((g) => !g.advanced || showAdvanced)
 
   return (
     <div className="page">
@@ -540,13 +634,13 @@ export default function Backtest() {
             <h1 className="m-0">策略回测</h1>
             {res && (
               <span className={`tag ${dirty ? 'tag-warn' : 'tag-ok'}`}>
-                {dirty ? `试验参数 ${res.paramsVersion}` : '与线上生效参数一致'}
+                {dirty ? '当前为试验参数（未覆盖线上）' : '与线上生效参数一致'}
               </span>
             )}
           </div>
           <p className="sub mt-1">
-            本地数据即时重算，不改动线上结果；点击下方任意策略行即可联动查看其买卖点、回撤与每日仓位。
-            {res && <span className="mono"> · 本次耗时 {res.elapsedMs} ms</span>}
+            可勾选任意多条或全部策略同屏对比净值与回撤；点击某一行可展开它的买卖点明细，再次点击即可收起。
+            {res && <span className="mono"> · 计算耗时 {res.elapsedMs} ms</span>}
           </p>
         </div>
         <button type="button" className="btn" onClick={() => setParamsOpen((v) => !v)}>
@@ -566,253 +660,259 @@ export default function Backtest() {
         </div>
       )}
 
-      <div className={`grid grid-cols-1 gap-4 xl:items-start ${paramsOpen ? 'xl:grid-cols-[310px_1fr]' : 'xl:grid-cols-1'}`}>
-        {/* 左侧手风琴参数面板 + 吸顶操作条 */}
+      <div className={`grid grid-cols-1 gap-4 xl:items-start ${paramsOpen ? 'xl:grid-cols-[320px_1fr]' : 'xl:grid-cols-1'}`}>
         {paramsOpen && (
-        <aside className="panel flex flex-col overflow-hidden xl:sticky xl:top-[72px] xl:max-h-[calc(100vh-92px)]">
-          <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-3">
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
-              <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" />
-              参数配置
-            </span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                className="btn btn-ghost h-7 px-2 text-xs"
-                disabled={busy || !active}
-                title="恢复当前线上生效参数"
-                onClick={() => {
-                  const p = structuredClone(active!.params)
-                  setParams(p)
-                  run(p)
-                }}
-              >
-                <RotateCcw className="h-3 w-3" />
-                恢复
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary h-7 px-2.5 text-xs"
-                disabled={busy || !params}
-                onClick={() => run(params)}
-              >
-                <Play className="h-3 w-3" />
-                {busy ? '计算中…' : '运行'}
-              </button>
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto px-4 py-3">
-            <div className="space-y-2 pb-3">
-              <label className="field-inline">
-                <span>回测起点</span>
-                <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-              </label>
-              <label className="field-inline">
-                <span>样本外分界</span>
-                <input type="date" value={split} onChange={(e) => setSplit(e.target.value)} />
-              </label>
-              <label className="field-inline" title="单边换手交易成本（基点，10 bps = 万分之十 = 0.1%）">
-                <span>交易成本 (bps)</span>
-                <input type="number" min={0} max={200} step={5} value={costBps} onChange={(e) => setCostBps(Math.max(0, e.target.valueAsNumber || 0))} />
-              </label>
-            </div>
-
-            {params && (
-              <div className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
-                {SCHEMA.map((g) => {
-                  const isOpen = !!openGroups[g.title]
-                  return (
-                    <div key={g.title} className="py-2">
-                      <button
-                        type="button"
-                        onClick={() => setOpenGroups((o) => ({ ...o, [g.title]: !o[g.title] }))}
-                        className="flex w-full items-center justify-between py-1 text-left text-xs font-semibold text-[var(--ink)] hover:text-[var(--accent)]"
-                      >
-                        <span>{g.title}</span>
-                        {isOpen ? (
-                          <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-3)]" />
-                        ) : (
-                          <ChevronRight className="h-3.5 w-3.5 text-[var(--ink-3)]" />
-                        )}
-                      </button>
-                      {isOpen && (
-                        <div className="mt-2 space-y-2 pb-1">
-                          {g.fields.map((f) =>
-                            f.bool ? (
-                              <label key={f.path} className="field-check text-xs" title={f.hint}>
-                                <input
-                                  type="checkbox"
-                                  className="accent-[var(--accent)]"
-                                  checked={!!getPath(params, f.path)}
-                                  onChange={(e) => setParams(setPath(params, f.path, e.target.checked))}
-                                />
-                                <span>{f.label}</span>
-                              </label>
-                            ) : (
-                              <label key={f.path} className="field-inline text-xs" title={f.hint}>
-                                <span>{f.label}</span>
-                                <input
-                                  type="number"
-                                  step={f.step ?? 1}
-                                  value={(getPath(params, f.path) as number) ?? ''}
-                                  onChange={(e) => {
-                                    const v = e.target.valueAsNumber
-                                    if (!Number.isNaN(v)) setParams(setPath(params, f.path, v))
-                                  }}
-                                />
-                              </label>
-                            ),
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-
-            <div className="mt-3 space-y-2.5 border-t border-[var(--line)] pt-3">
-              <div className="flex items-center gap-1.5">
-                <input
-                  className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 text-xs text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:outline-none"
-                  placeholder="命名以保存参数集…"
-                  value={name}
-                  maxLength={40}
-                  onChange={(e) => setName(e.target.value)}
-                />
-                <button className="btn h-8 px-2.5 text-xs" disabled={!name.trim()} onClick={() => save(false)} title="仅保存参数集（不覆盖生效版本）">
-                  <Save className="h-3.5 w-3.5" />
-                  保存
-                </button>
-                <button
-                  className="btn btn-primary h-8 px-2.5 text-xs"
-                  disabled={!name.trim()}
-                  onClick={async () => {
-                    const ok = await confirm({
-                      title: '设为线上生效参数',
-                      message: '设为生效后，总览、信号与后续推送都将按这组参数重算并生效。确定继续？',
-                      confirmText: '确认生效',
-                    })
-                    if (ok) {
-                      await save(true)
-                      toast.success(`参数集「${name.trim()}」已设为生效`)
-                    }
-                  }}
-                >
-                  生效
-                </button>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] text-[var(--ink-3)]">快速载入</span>
+          <aside className="panel flex flex-col overflow-hidden xl:sticky xl:top-[72px] xl:max-h-[calc(100vh-92px)]">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-3">
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" />
+                回测方案与参数
+              </span>
+              <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  className="link text-xs"
-                  disabled={busy || !meta}
-                  onClick={() => setParams(structuredClone(meta!.defaults))}
+                  className="btn btn-ghost h-7 px-2 text-xs"
+                  disabled={busy || !active}
+                  title="恢复当前线上生效参数"
+                  onClick={() => {
+                    const p = structuredClone(active!.params)
+                    setParams(p)
+                    run(p)
+                  }}
                 >
-                  填入默认值
+                  <RotateCcw className="h-3 w-3" />
+                  还原
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary h-7 px-2.5 text-xs"
+                  disabled={busy || !params}
+                  onClick={() => run(params)}
+                >
+                  <Play className="h-3 w-3" />
+                  {busy ? '计算中…' : '运行回测'}
                 </button>
               </div>
-              {meta && meta.sets.length > 0 && (
-                <div className="flex flex-col gap-1">
-                  {meta.sets.map((s) => (
-                    <button
-                      key={s.version}
-                      type="button"
-                      onClick={() => setParams(structuredClone(s.params))}
-                      className="flex items-center justify-between rounded-md px-2 py-1 text-left text-xs text-[var(--ink-2)] hover:bg-[var(--panel-2)] hover:text-[var(--ink)]"
-                    >
-                      <span className="truncate">{s.name || s.version}</span>
-                      <span className="mono shrink-0 text-[11px] text-[var(--ink-3)]">
-                        {s.active ? <span className="text-[var(--ok)]">生效中</span> : s.version.slice(0, 6)}
-                      </span>
-                    </button>
-                  ))}
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-4 py-3">
+              {/* 新手一键风格预设 */}
+              {params && meta && (
+                <div className="mb-3 space-y-1.5">
+                  <div className="text-[11px] font-semibold text-[var(--ink-2)]">新手一键风格模板</div>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {BEGINNER_PRESETS.map((pr) => (
+                      <button
+                        key={pr.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          const next = pr.apply(meta.defaults)
+                          setParams(next)
+                          run(next)
+                        }}
+                        className="flex flex-col rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-2.5 py-2 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--panel-2)]"
+                      >
+                        <span className="text-xs font-semibold text-[var(--ink)]">{pr.label}</span>
+                        <span className="text-[11px] text-[var(--ink-3)]">{pr.desc}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
+
+              <div className="space-y-2 border-t border-[var(--line)] pt-3 pb-3">
+                <label className="field-inline">
+                  <span>回测起点</span>
+                  <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+                </label>
+                <label className="field-inline">
+                  <span>样本外分界</span>
+                  <input type="date" value={split} onChange={(e) => setSplit(e.target.value)} />
+                </label>
+                <label className="field-inline" title="单边换手交易成本（基点，10 bps = 万分之十 = 0.1%）">
+                  <span>交易费率 (bps)</span>
+                  <input type="number" min={0} max={200} step={5} value={costBps} onChange={(e) => setCostBps(Math.max(0, e.target.valueAsNumber || 0))} />
+                </label>
+              </div>
+
+              {params && (
+                <div className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
+                  {shownGroups.map((g) => {
+                    const isOpen = !!openGroups[g.title]
+                    return (
+                      <div key={g.title} className="py-2">
+                        <button
+                          type="button"
+                          onClick={() => setOpenGroups((o) => ({ ...o, [g.title]: !o[g.title] }))}
+                          className="flex w-full items-center justify-between py-1 text-left text-xs font-semibold text-[var(--ink)] hover:text-[var(--accent)]"
+                        >
+                          <span>{g.title}</span>
+                          {isOpen ? (
+                            <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-3)]" />
+                          ) : (
+                            <ChevronRight className="h-3.5 w-3.5 text-[var(--ink-3)]" />
+                          )}
+                        </button>
+                        {isOpen && (
+                          <div className="mt-2 space-y-2 pb-1">
+                            {g.fields.map((f) =>
+                              f.bool ? (
+                                <label key={f.path} className="field-check text-xs" title={f.hint}>
+                                  <input
+                                    type="checkbox"
+                                    className="accent-[var(--accent)]"
+                                    checked={!!getPath(params, f.path)}
+                                    onChange={(e) => setParams(setPath(params, f.path, e.target.checked))}
+                                  />
+                                  <span>{f.label}</span>
+                                </label>
+                              ) : (
+                                <label key={f.path} className="field-inline text-xs" title={f.hint}>
+                                  <span>{f.label}</span>
+                                  <input
+                                    type="number"
+                                    step={f.step ?? 1}
+                                    value={(getPath(params, f.path) as number) ?? ''}
+                                    onChange={(e) => {
+                                      const v = e.target.valueAsNumber
+                                      if (!Number.isNaN(v)) setParams(setPath(params, f.path, v))
+                                    }}
+                                  />
+                                </label>
+                              ),
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowAdvanced((v) => !v)}
+                className="mt-2 w-full rounded-lg border border-dashed border-[var(--line-strong)] py-1.5 text-center text-xs text-[var(--ink-2)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              >
+                {showAdvanced ? '收起高级算法参数' : '展开高级算法微调参数（专业）'}
+              </button>
+
+              <div className="mt-3 space-y-2.5 border-t border-[var(--line)] pt-3">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 text-xs text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:outline-none"
+                    placeholder="给这套参数起个名字…"
+                    value={name}
+                    maxLength={40}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                  <button className="btn h-8 px-2.5 text-xs" disabled={!name.trim()} onClick={() => save(false)} title="仅保存方案">
+                    <Save className="h-3.5 w-3.5" />
+                    保存
+                  </button>
+                  <button
+                    className="btn btn-primary h-8 px-2.5 text-xs"
+                    disabled={!name.trim()}
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: '设为日常生效方案',
+                        message: '设为生效后，首页温度计与择时信号都将按这套参数计算。确定继续？',
+                        confirmText: '确认生效',
+                      })
+                      if (ok) {
+                        await save(true)
+                        toast.success(`方案「${name.trim()}」已设为生效`)
+                      }
+                    }}
+                  >
+                    应用
+                  </button>
+                </div>
+                {meta && meta.sets.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    {meta.sets.map((s) => (
+                      <button
+                        key={s.version}
+                        type="button"
+                        onClick={() => {
+                          const next = structuredClone(s.params)
+                          setParams(next)
+                          run(next)
+                        }}
+                        className="flex items-center justify-between rounded-md px-2 py-1 text-left text-xs text-[var(--ink-2)] hover:bg-[var(--panel-2)] hover:text-[var(--ink)]"
+                      >
+                        <span className="truncate">{s.name || s.version}</span>
+                        <span className="mono shrink-0 text-[11px] text-[var(--ink-3)]">
+                          {s.active ? <span className="text-[var(--ok)]">当前生效</span> : s.version.slice(0, 6)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        </aside>
+          </aside>
         )}
 
-        {/* 右侧：核心结论 KPI 条 + 工作区 Tab */}
+        {/* 右侧：核心结论 KPI + 工作区 Tab */}
         <div className="flex min-w-0 flex-col gap-4">
           {r && r.days > 0 && focusStrat && (
             <div className="grid grid-cols-2 gap-3.5 xl:grid-cols-4">
               <div className="panel p-4">
-                <div className="text-xs text-[var(--ink-2)]">{focusStrat.label} · 总收益</div>
+                <div className="text-xs text-[var(--ink-2)]">{focusStrat.label} · 累计收益</div>
                 <div className={`mt-1 text-2xl font-bold tracking-tight mono ${dirClass(focusStrat.totalRet)}`}>
                   {pct(focusStrat.totalRet)}
                 </div>
                 <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-                  年化 {pct(focusStrat.cagr)} · 持仓 {Math.round(focusStrat.exposure * 100)}%
+                  年化 {pct(focusStrat.cagr)} · 平均仓位 {Math.round(focusStrat.exposure * 100)}%
                 </div>
               </div>
               <div className="panel p-4">
                 <div className="text-xs text-[var(--ink-2)]">{focusStrat.label} · 最大回撤</div>
                 <div className="mt-1 text-2xl font-bold tracking-tight mono down">{pct(focusStrat.maxDD)}</div>
                 <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-                  估值档 {valBase ? pct(valBase.maxDD) : '—'} · 持有 {holdBase ? pct(holdBase.maxDD) : '—'}
+                  纯估值 {valBase ? pct(valBase.maxDD) : '—'} · 死拿不动 {holdBase ? pct(holdBase.maxDD) : '—'}
                 </div>
               </div>
               <div className="panel p-4">
-                <div className="text-xs text-[var(--ink-2)]">估值档基线总收益</div>
+                <div className="text-xs text-[var(--ink-2)]">纯估值基线收益</div>
                 <div className={`mt-1 text-2xl font-bold tracking-tight mono ${dirClass(valBase?.totalRet ?? null)}`}>
                   {valBase ? pct(valBase.totalRet) : '—'}
                 </div>
                 <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
                   {valBase
                     ? focusStrat.totalRet >= valBase.totalRet
-                      ? `跑赢估值档 ${pct(focusStrat.totalRet - valBase.totalRet)}`
-                      : `落后估值档 ${pct(focusStrat.totalRet - valBase.totalRet)}`
+                      ? `超额 ${pct(focusStrat.totalRet - valBase.totalRet)}`
+                      : `相差 ${pct(focusStrat.totalRet - valBase.totalRet)}`
                     : ''}
                 </div>
               </div>
               <div className="panel p-4">
-                <div className="text-xs text-[var(--ink-2)]">买入持有总收益</div>
+                <div className="text-xs text-[var(--ink-2)]">沪深300买入持有</div>
                 <div className={`mt-1 text-2xl font-bold tracking-tight mono ${dirClass(holdBase?.totalRet ?? null)}`}>
                   {holdBase ? pct(holdBase.totalRet) : '—'}
                 </div>
                 <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-                  温度计触发 {thermoSignals.length} 次信号
+                  期间触发 {thermoSignals.length} 次温度信号
                 </div>
               </div>
             </div>
           )}
 
-          {/* 下划线式工作区 Tab 栏 */}
           <div className="tabs-bar" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'equity'}
-              className={`tab-btn ${tab === 'equity' ? 'on' : ''}`}
-              onClick={() => setTab('equity')}
-            >
+            <button type="button" role="tab" aria-selected={tab === 'equity'} className={`tab-btn ${tab === 'equity' ? 'on' : ''}`} onClick={() => setTab('equity')}>
               <TrendingUp className="h-4 w-4" />
-              收益与策略拆解
+              策略净值对比
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'signals'}
-              className={`tab-btn ${tab === 'signals' ? 'on' : ''}`}
-              onClick={() => setTab('signals')}
-            >
+            <button type="button" role="tab" aria-selected={tab === 'signals'} className={`tab-btn ${tab === 'signals' ? 'on' : ''}`} onClick={() => setTab('signals')}>
               <FlaskConical className="h-4 w-4" />
-              信号事后评估
+              信号胜率评估
               {thermoSignals.length > 0 && <span className="tag tag-muted">{thermoSignals.length}</span>}
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'robust'}
-              className={`tab-btn ${tab === 'robust' ? 'on' : ''}`}
-              onClick={() => setTab('robust')}
-            >
+            <button type="button" role="tab" aria-selected={tab === 'robust'} className={`tab-btn ${tab === 'robust' ? 'on' : ''}`} onClick={() => setTab('robust')}>
               <ShieldCheck className="h-4 w-4" />
-              稳健性与相关性
+              参数稳健性检验
             </button>
             <button
               type="button"
@@ -825,45 +925,100 @@ export default function Backtest() {
               }}
             >
               <Layers className="h-4 w-4" />
-              维度消融诊断
+              维度贡献拆解
             </button>
           </div>
 
-          {r && r.days === 0 && <div className="panel empty">所选区间没有数据。</div>}
+          {r && r.days === 0 && <div className="panel empty">所选区间暂无行情数据，请先前往「数据同步」同步指标。</div>}
 
           {r && r.days > 0 && tab === 'equity' && (
             <>
               <section className="panel overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <strong className="text-sm font-semibold">策略收益对比</strong>
                     <span className="text-xs text-[var(--ink-2)]">
-                      {r.from} ~ {r.to}，点击任意行高亮曲线并联动查看下方买卖点与仓位
+                      {r.from} ~ {r.to} · 勾选框控制图表曲线显隐，点击行可展开/收起买卖点明细
                     </span>
                   </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      className="btn btn-ghost h-7 px-2.5 text-xs"
+                      onClick={() => {
+                        setVisibleStrats(allStratNames)
+                        setSelectedStrat(null)
+                      }}
+                    >
+                      <CheckSquare className="h-3.5 w-3.5" />
+                      全选曲线
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost h-7 px-2.5 text-xs"
+                      onClick={() => {
+                        setVisibleStrats(['layered', 'hold'])
+                        setSelectedStrat(null)
+                      }}
+                    >
+                      核心 vs 基准
+                    </button>
+                    {selectedStrat && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost h-7 px-2.5 text-xs text-[var(--accent)]"
+                        onClick={() => setSelectedStrat(null)}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        取消单策略高亮
+                      </button>
+                    )}
+                  </div>
                 </div>
+
                 <div className="table-scroll">
                   <table className="table">
                     <thead>
                       <tr>
-                        <th>策略（点击切换检视）</th>
+                        <th className="w-10 text-center">
+                          <button
+                            type="button"
+                            title={allChecked ? '仅保留分层持仓' : '勾选全部策略'}
+                            onClick={() => setVisibleStrats(allChecked ? ['layered'] : allStratNames)}
+                            className="inline-flex items-center justify-center text-[var(--ink-2)] hover:text-[var(--accent)]"
+                          >
+                            {allChecked ? <CheckSquare className="h-4 w-4 text-[var(--accent)]" /> : <Square className="h-4 w-4" />}
+                          </button>
+                        </th>
+                        <th>策略</th>
                         <th className="num">总收益</th>
-                        <th className="num">年化</th>
+                        <th className="num">年化收益</th>
                         <th className="num">最大回撤</th>
                         <th className="num">平均仓位</th>
                         <th className="num">调仓次数</th>
+                        <th className="num">买卖点明细</th>
                       </tr>
                     </thead>
                     <tbody>
                       {r.strategies.map((s) => {
                         const m = STRAT_META[s.name]
-                        const isSel = s.name === activeStratObj?.name
+                        const checked = visibleStrats.includes(s.name)
+                        const isSel = s.name === selectedStrat
                         return (
                           <tr
                             key={s.name}
-                            onClick={() => setSelectedStrat(s.name)}
-                            className={isSel ? 'selected' : ''}
+                            onClick={() => toggleInspect(s.name)}
+                            className={`${isSel ? 'selected' : ''} ${!checked ? 'opacity-55' : ''}`}
                           >
+                            <td className="text-center" onClick={(e) => toggleVisible(s.name, e)}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => {}}
+                                aria-label={`在图表中显示 ${s.label}`}
+                                className="h-4 w-4 cursor-pointer accent-[var(--accent)]"
+                              />
+                            </td>
                             <td>
                               <div className="flex items-center gap-2.5">
                                 <span
@@ -875,7 +1030,7 @@ export default function Backtest() {
                                     <span className={isSel ? 'font-semibold text-[var(--accent)]' : 'font-medium'}>
                                       {s.label}
                                     </span>
-                                    {isSel && <span className="tag tag-cold">正在检视</span>}
+                                    {s.name === 'layered' && <span className="tag tag-ok">推荐</span>}
                                   </div>
                                   {m && <div className="text-[11.5px] text-[var(--ink-3)]">{m.rule}</div>}
                                 </div>
@@ -886,12 +1041,19 @@ export default function Backtest() {
                             <td className="num mono down">{pct(s.maxDD)}</td>
                             <td className="num mono">{Math.round(s.exposure * 100)}%</td>
                             <td className="num mono">{s.switches}</td>
+                            <td className="num">
+                              <span className={`inline-flex items-center gap-1 text-xs ${isSel ? 'font-semibold text-[var(--accent)]' : 'text-[var(--ink-3)]'}`}>
+                                {isSel ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                                {isSel ? '收起' : '查看'}
+                              </span>
+                            </td>
                           </tr>
                         )
                       })}
                     </tbody>
                   </table>
                 </div>
+
                 {equityOption && (
                   <div className="border-t border-[var(--line)] p-3">
                     <EChart option={equityOption} height={430} />
@@ -918,21 +1080,27 @@ export default function Backtest() {
                       <p className="mt-1 mb-0 text-xs text-[var(--ink-2)]">
                         {activeMeta.rule}
                         {activeStratObj.name === 'layered' && '（▲▼ 为温度计加减仓信号，◆ 为估值档底仓切换点）'}
-                        {activeStratObj.name === 'thermometer' && '（▲ 底部买入，▼ 顶部卖出，空心为估值昂贵时的观察级不入仓）'}
+                        {activeStratObj.name === 'thermometer' && '（▲ 底部买入，▼ 顶部减仓，空心为高估时的观察信号）'}
                       </p>
                     </div>
 
-                    <div className="seg">
-                      {r.strategies.map((s) => (
-                        <button
-                          key={s.name}
-                          type="button"
-                          className={s.name === activeStratObj.name ? 'on' : ''}
-                          onClick={() => setSelectedStrat(s.name)}
-                        >
-                          {STRAT_META[s.name]?.short ?? s.label}
-                        </button>
-                      ))}
+                    <div className="flex items-center gap-2">
+                      <div className="seg">
+                        {r.strategies.map((s) => (
+                          <button
+                            key={s.name}
+                            type="button"
+                            className={s.name === activeStratObj.name ? 'on' : ''}
+                            onClick={() => setSelectedStrat(s.name)}
+                          >
+                            {STRAT_META[s.name]?.short ?? s.label}
+                          </button>
+                        ))}
+                      </div>
+                      <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs" onClick={() => setSelectedStrat(null)}>
+                        <X className="h-3.5 w-3.5" />
+                        关闭明细
+                      </button>
                     </div>
                   </div>
                   <div className="p-3">
@@ -987,13 +1155,14 @@ export default function Backtest() {
               )}
             </>
           )}
+
           {tab === 'ablation' && (
             <section className="panel overflow-hidden">
               <div className="panel-head border-b border-[var(--line)]">
                 <Layers className="h-4 w-4 text-[var(--accent)]" />
-                <strong>维度与规则开关消融诊断</strong>
+                <strong>维度与规则开关贡献拆解</strong>
                 <span className="muted text-xs">
-                  单维度、留一法与结构开关在样本内（&lt; {split}）及样本外（≥ {split}）的真实收益与回撤对照；点击“载入”可将对应方案直接填入左侧测试
+                  单维度、留一法与结构开关在样本内（&lt; {split}）及样本外（≥ {split}）的收益与回撤对照
                 </span>
                 <button
                   type="button"
@@ -1003,20 +1172,13 @@ export default function Backtest() {
                   onClick={() => runAblation(params)}
                 >
                   <Play className="h-3.5 w-3.5" />
-                  {ablationBusy ? '消融计算中…' : '重跑消融'}
+                  {ablationBusy ? '计算中…' : '重跑拆解'}
                 </button>
               </div>
               {ablation ? (
                 <>
                   <div className="border-b border-[var(--line)] bg-[var(--bg-subtle)] px-5 py-2 text-xs text-[var(--ink-2)] mono">
                     区间 {ablation.from} 起 · 样本外分界 {ablation.split} · 单边成本 {ablation.costBps} bps · 耗时 {ablation.elapsedMs} ms
-                    {ablation.rows[0] && (
-                      <>
-                        {' '}
-                        · 估值档基线 全区间 {pct(ablation.rows[0].all.valRet)}（样本外 {pct(ablation.rows[0].out.valRet)}）· 持有全区间{' '}
-                        {pct(ablation.rows[0].all.holdRet)}（样本外 {pct(ablation.rows[0].out.holdRet)}）
-                      </>
-                    )}
                   </div>
                   {ablationOption && (
                     <div className="border-b border-[var(--line)] p-3">
@@ -1027,13 +1189,13 @@ export default function Backtest() {
                     <table className="table static">
                       <thead>
                         <tr>
-                          <th>消融方案</th>
-                          <th className="num nowrap">全区间·温度计</th>
-                          <th className="num nowrap">全区间·分层</th>
-                          <th className="num nowrap">全区间回撤(分层)</th>
+                          <th>方案</th>
+                          <th className="num nowrap">全区间·纯温度计</th>
+                          <th className="num nowrap">全区间·分层持仓</th>
+                          <th className="num nowrap">最大回撤(分层)</th>
                           <th className="num nowrap">样本内·温度计 / 分层</th>
                           <th className="num nowrap">样本外·温度计 / 分层</th>
-                          <th className="num nowrap">买 / 卖信号</th>
+                          <th className="num nowrap">买 / 卖次数</th>
                           <th></th>
                         </tr>
                       </thead>
@@ -1068,10 +1230,10 @@ export default function Backtest() {
                                     setParams(next)
                                     setTab('equity')
                                     run(next)
-                                    setNotice(`已载入消融方案「${row.label}」并重跑回测，未覆盖线上生效参数。`)
+                                    setNotice(`已载入方案「${row.label}」并重跑回测，未覆盖线上生效参数。`)
                                   }}
                                 >
-                                  载入
+                                  试用
                                 </button>
                               )}
                             </td>
@@ -1082,7 +1244,7 @@ export default function Backtest() {
                   </div>
                 </>
               ) : (
-                <div className="empty">{ablationBusy ? '正在对 10 组维度与规则消融方案执行全量 + 样本内外回测…' : '点击右上角“重跑消融”开始诊断。'}</div>
+                <div className="empty">{ablationBusy ? '正在对 10 组维度与规则方案执行回测对比…' : '点击右上角“重跑拆解”查看各维度贡献。'}</div>
               )}
             </section>
           )}

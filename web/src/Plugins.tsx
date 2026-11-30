@@ -1,26 +1,155 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Play, RefreshCw, SlidersHorizontal } from 'lucide-react'
-import { api, ApiError, type PluginInfo } from './api'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  ArrowUpCircle,
+  Blocks,
+  CheckCircle2,
+  Coins,
+  Database,
+  Download,
+  FolderGit2,
+  Globe,
+  LayoutGrid,
+  Play,
+  Plus,
+  Power,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  Terminal,
+  Trash2,
+  X,
+} from 'lucide-react'
+import { api, ApiError, type PluginInfo, type PluginSource } from './api'
+import { useConfirm, useToast } from './ui/Feedback'
 
-const KIND_ORDER = ['strategy', 'derived', 'metric_source', 'stock_source', 'fund_source', 'crypto_source', 'prediction_source', 'notifier', 'broker']
-
+type CenterTab = 'market' | 'installed' | 'modules' | 'sources'
 type TestResult = { busy: boolean; text?: string; error?: string }
 
+const CATEGORY_FILTER = [
+  { key: 'all', label: '全部插件' },
+  { key: 'cn_market', label: 'A 股与基金数据源' },
+  { key: 'global', label: '加密与预测市场' },
+  { key: 'notify', label: '消息推送渠道' },
+  { key: 'custom', label: '自定义与扩展' },
+] as const
+
+const MODULE_CARDS: { key: string; label: string; badge: string; desc: string; pluginHint?: string }[] = [
+  { key: 'backtest', label: '策略回测', badge: '进阶投研', desc: '验证不同温度与估值参数在历史牛熊中的真实净值、回撤与胜率。' },
+  { key: 'portfolio', label: '组合与定投', badge: '进阶投研', desc: '创建多只股票/ETF/场外基金组合，模拟定期再平衡与月度定投回报。' },
+  { key: 'sim', label: '模拟交易', badge: '进阶投研', desc: '用虚拟本金演练按温度计仓位调仓，记录每一笔模拟交割单。' },
+  { key: 'notes', label: '研究笔记', badge: '进阶投研', desc: '为个股、基金或市场大盘撰写 Markdown 复盘笔记。' },
+  { key: 'crypto', label: '加密行情', badge: '全球扩展', desc: '7×24 小时跟踪 BTC / ETH 实时报价与本地多周期 K 线。', pluginHint: '建议配合「币安 Binance」或「欧易 OKX」插件使用' },
+  { key: 'predict', label: 'Polymarket 预测市场', badge: '全球扩展', desc: '全球二元预测事件跟踪、盘口深度采集、套利监控与模拟盘。', pluginHint: '建议配合「Polymarket」插件使用' },
+]
+
+const RUNTIME_BADGE: Record<string, { text: string; cls: string }> = {
+  go: { text: 'Go 原生进程', cls: 'tag-cold' },
+  python: { text: 'Python 插件', cls: 'tag-warn' },
+  binary: { text: '独立子进程', cls: 'tag-muted' },
+}
+
 export default function Plugins() {
-  const [list, setList] = useState<PluginInfo[] | null>(null)
+  const [tab, setTab] = useState<CenterTab>('market')
+  const [items, setItems] = useState<PluginInfo[]>([])
+  const [sources, setSources] = useState<PluginSource[]>([])
+  const [modules, setModules] = useState<Record<string, boolean>>({})
+  const [cat, setCat] = useState<string>('all')
+  const [q, setQ] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [busyId, setBusyId] = useState<string>('')
+  const [refreshingSrc, setRefreshingSrc] = useState(false)
   const [error, setError] = useState('')
   const [tests, setTests] = useState<Record<string, TestResult>>({})
+  const [configModal, setConfigModal] = useState<PluginInfo | null>(null)
+  const [logModal, setLogModal] = useState<PluginInfo | null>(null)
+
+  // 新增插件源表单
+  const [srcName, setSrcName] = useState('')
+  const [srcURL, setSrcURL] = useState('')
+  const [addingSrc, setAddingSrc] = useState(false)
+
+  const confirm = useConfirm()
+  const toast = useToast()
 
   const load = useCallback(() => {
-    api.plugins().then(setList, (e) => setError(e.message))
+    setLoading(true)
+    setError('')
+    api
+      .pluginsCatalog()
+      .then((res) => {
+        setItems(res.items ?? [])
+        setSources(res.sources ?? [])
+        setModules(res.modules ?? {})
+      })
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setLoading(false))
   }, [])
-  useEffect(load, [load])
 
-  const test = async (p: PluginInfo) => {
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const notifyModulesChanged = (next: Record<string, boolean>) => {
+    setModules(next)
+    window.dispatchEvent(new CustomEvent('mt-modules-changed', { detail: next }))
+  }
+
+  const install = async (p: PluginInfo) => {
+    setBusyId(p.id)
+    setError('')
+    try {
+      await api.installPlugin(p.sourceId ?? 'official', p.id)
+      toast.success(`${p.installed ? '已更新' : '已安装并启用'}插件「${p.label}」`)
+      const latestMods = await api.uiModules().catch(() => modules)
+      notifyModulesChanged(latestMods)
+      load()
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  const uninstall = async (p: PluginInfo) => {
+    const ok = await confirm({
+      title: '卸载插件',
+      message: `确定卸载插件「${p.label}」吗？卸载将停止其独立子进程并删除插件目录（已入库的历史市场数据会安全保留，后续可随时从插件市场重新安装）。`,
+      confirmText: '确认卸载',
+      danger: true,
+    })
+    if (!ok) return
+    setBusyId(p.id)
+    try {
+      await api.uninstallPlugin(p.kind, p.name)
+      toast.success(`已卸载插件「${p.label}」`)
+      load()
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  const togglePluginEnabled = async (p: PluginInfo) => {
+    setBusyId(p.id)
+    try {
+      await api.savePlugin(p.kind, p.name, { enabled: !p.enabled, config: {} })
+      toast.success(`${!p.enabled ? '已启用' : '已停用'}插件「${p.label}」`)
+      const latestMods = await api.uiModules().catch(() => modules)
+      notifyModulesChanged(latestMods)
+      load()
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  const testPlugin = async (p: PluginInfo) => {
     setTests((t) => ({ ...t, [p.id]: { busy: true } }))
     try {
       const r = await api.testPlugin(p.kind, p.name)
-      const text = `${r.target}：${r.count} 条，耗时 ${r.elapsedMs} ms${r.last ? `，最新 ${JSON.stringify(r.last)}` : ''}`
+      const text = `${r.target}：成功获取 ${r.count} 条记录，耗时 ${r.elapsedMs} ms`
       setTests((t) => ({ ...t, [p.id]: { busy: false, text: r.error ? undefined : text, error: r.error } }))
     } catch (e) {
       setTests((t) => ({ ...t, [p.id]: { busy: false, error: e instanceof Error ? e.message : String(e) } }))
@@ -28,144 +157,591 @@ export default function Plugins() {
     load()
   }
 
-  const groups = KIND_ORDER.map((k) => (list ?? []).filter((p) => p.kind === k)).filter((g) => g.length > 0)
+  const toggleModule = async (key: string, nextVal: boolean) => {
+    try {
+      const saved = await api.saveUIModules({ ...modules, [key]: nextVal })
+      notifyModulesChanged(saved)
+      toast.success(`${nextVal ? '已在左侧栏启用' : '已从左侧栏隐藏'}模块`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  const addSource = async () => {
+    if (!srcURL.trim()) return
+    setAddingSrc(true)
+    setError('')
+    try {
+      const s = await api.addPluginSource(srcName.trim(), srcURL.trim())
+      setSrcName('')
+      setSrcURL('')
+      toast.success(`已添加插件源「${s.name}」`)
+      load()
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setAddingSrc(false)
+    }
+  }
+
+  const refreshSources = async (id = '') => {
+    setRefreshingSrc(true)
+    try {
+      await api.refreshPluginSources(id)
+      toast.success('插件源索引已同步最新')
+      load()
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setRefreshingSrc(false)
+    }
+  }
+
+  const removeSource = async (s: PluginSource) => {
+    const ok = await confirm({
+      title: '移除第三方插件源',
+      message: `确认移除插件源「${s.name}」？（已安装的插件不受影响）`,
+      confirmText: '确认移除',
+      danger: true,
+    })
+    if (!ok) return
+    try {
+      await api.removePluginSource(s.id)
+      toast.success(`已移除插件源「${s.name}」`)
+      load()
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : String(e))
+    }
+  }
+
+  const installedCount = items.filter((x) => x.installed).length
+  const updatableCount = items.filter((x) => x.installed && x.updateAvailable).length
+
+  const filteredItems = useMemo(() => {
+    const kw = q.trim().toLowerCase()
+    return items.filter((p) => {
+      if (tab === 'installed' && !p.installed) return false
+      if (cat !== 'all') {
+        const raw = p.category || ''
+        let norm = raw
+        if (raw === 'a_share' || raw === 'fund') norm = 'cn_market'
+        else if (raw === 'crypto' || raw === 'predict') norm = 'global'
+        else if (raw === 'example') norm = 'custom'
+        else if (!norm) {
+          norm =
+            p.kind === 'notifier'
+              ? 'notify'
+              : p.kind === 'crypto_source' || p.kind === 'prediction_source'
+                ? 'global'
+                : 'cn_market'
+        }
+        if (norm !== cat) return false
+      }
+      if (kw) {
+        const hay = `${p.label} ${p.name} ${p.description ?? ''} ${(p.tags ?? []).join(' ')}`.toLowerCase()
+        if (!hay.includes(kw)) return false
+      }
+      return true
+    })
+  }, [items, tab, cat, q])
 
   return (
     <div className="page">
-      <div className="page-head">
+      {/* 顶部标题与概览统计 */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1>插件</h1>
-          <p className="sub">
-            内置插件的配置在 config.yaml 中修改，这里只读；外部插件（独立进程，协议见 docs/plugin-protocol.md）可在这里启停和修改配置。
-            外部插件的可执行文件只能在 config.yaml 中配置。
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="m-0">插件商店与功能模块</h1>
+            <span className="tag tag-ok">全插件子进程解耦架构</span>
+          </div>
+          <p className="sub mt-1">
+            所有数据源与推送渠道均作为独立插件运行（支持官方插件源与任意符合标准的第三方 Git / HTTPS 插件源），支持一键安装、在线更新、停用与卸载。
           </p>
         </div>
-        <div className="actions">
-          <button className="btn" onClick={load}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            刷新
+        <div className="flex items-center gap-2">
+          <button type="button" className="btn" disabled={refreshingSrc} onClick={() => refreshSources()}>
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshingSrc ? 'animate-spin' : ''}`} />
+            {refreshingSrc ? '同步索引中…' : '刷新插件源'}
           </button>
         </div>
       </div>
-      {error && <div className="error" role="alert">{error}</div>}
 
-      {groups.map((g) => (
-        <section key={g[0].kind} className="panel">
-          <div className="panel-head"><strong>{g[0].kindLabel}</strong><span className="muted">{g.length} 个</span></div>
-          <div className="plugin-list">
-            {g.map((p) => <PluginCard key={p.id} p={p} test={tests[p.id]} onTest={() => test(p)} onSaved={load} />)}
+      {error && (
+        <div className="error" role="alert">
+          {error}
+        </div>
+      )}
+
+      {/* 4 大工作区 Tab */}
+      <div className="tabs-bar" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'market'} className={`tab-btn ${tab === 'market' ? 'on' : ''}`} onClick={() => setTab('market')}>
+          <Blocks className="h-4 w-4" />
+          插件市场
+          <span className="tag tag-muted">{items.length}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'installed'} className={`tab-btn ${tab === 'installed' ? 'on' : ''}`} onClick={() => setTab('installed')}>
+          <CheckCircle2 className="h-4 w-4" />
+          已安装插件
+          <span className="tag tag-ok">{installedCount}</span>
+          {updatableCount > 0 && <span className="tag tag-warn">{updatableCount} 可更新</span>}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'modules'} className={`tab-btn ${tab === 'modules' ? 'on' : ''}`} onClick={() => setTab('modules')}>
+          <LayoutGrid className="h-4 w-4" />
+          侧栏功能模块开关
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'sources'} className={`tab-btn ${tab === 'sources' ? 'on' : ''}`} onClick={() => setTab('sources')}>
+          <FolderGit2 className="h-4 w-4" />
+          插件源管理
+          <span className="tag tag-muted">{sources.length}</span>
+        </button>
+      </div>
+
+      {/* Tab 1 & 2: 插件市场 / 已安装卡片网格 */}
+      {(tab === 'market' || tab === 'installed') && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="seg flex-wrap">
+              {CATEGORY_FILTER.map((c) => (
+                <button key={c.key} type="button" className={cat === c.key ? 'on' : ''} onClick={() => setCat(c.key)}>
+                  {c.label}
+                </button>
+              ))}
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-3)]" />
+              <input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="搜索插件名称或标签…"
+                className="h-8.5 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] pr-8 pl-9 text-xs text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:outline-none"
+              />
+              {q && (
+                <button
+                  type="button"
+                  onClick={() => setQ('')}
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[var(--ink-3)] hover:text-[var(--ink)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {loading ? (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {[1, 2, 3, 4, 5, 6].map((i) => (
+                <div key={i} className="h-48 animate-pulse rounded-xl border border-[var(--line)] bg-[var(--panel)]" />
+              ))}
+            </div>
+          ) : filteredItems.length === 0 ? (
+            <div className="panel empty">没有匹配的插件。</div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {filteredItems.map((p) => {
+                const rt = RUNTIME_BADGE[p.runtime ?? 'binary'] ?? RUNTIME_BADGE.binary
+                const isBusy = busyId === p.id
+                const tRes = tests[p.id]
+
+                return (
+                  <article
+                    key={p.id}
+                    className={`panel flex flex-col justify-between p-5 transition-colors hover:border-[var(--line-strong)] ${
+                      p.installed && !p.enabled ? 'opacity-70' : ''
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      {/* 卡片头：图标 + 名称 + 状态徽章 */}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] text-[var(--accent)]">
+                            {p.kind === 'crypto_source' || p.kind === 'prediction_source' ? (
+                              <Coins className="h-5 w-5" />
+                            ) : p.kind === 'notifier' ? (
+                              <Globe className="h-5 w-5" />
+                            ) : (
+                              <Database className="h-5 w-5" />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <strong className="truncate text-sm font-semibold text-[var(--ink)]">{p.label}</strong>
+                              <span className="mono text-[11px] text-[var(--ink-3)]">v{p.version}</span>
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--ink-3)]">
+                              <span>{p.kindLabel}</span>
+                              <span>·</span>
+                              <span>{p.sourceName || '官方源'}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {p.installed ? (
+                          <span className={`tag shrink-0 ${p.enabled ? 'tag-ok' : 'tag-muted'}`}>
+                            {p.enabled ? p.state || '已启用' : '已停用'}
+                          </span>
+                        ) : (
+                          <span className="tag tag-muted shrink-0">未安装</span>
+                        )}
+                      </div>
+
+                      {/* 描述 */}
+                      <p className="m-0 line-clamp-2 min-h-[36px] text-xs leading-relaxed text-[var(--ink-2)]">
+                        {p.description || '符合标准协议的可插拔独立子进程插件。'}
+                      </p>
+
+                      {/* 运行时与能力标签 */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`tag ${rt.cls}`}>{rt.text}</span>
+                        {p.recommended && <span className="tag tag-ok">官方推荐</span>}
+                        {(p.tags ?? []).slice(0, 3).map((tg) => (
+                          <span key={tg} className="tag tag-muted">
+                            {tg}
+                          </span>
+                        ))}
+                      </div>
+
+                      {/* 测试结果反馈 */}
+                      {tRes && !tRes.busy && (
+                        <div
+                          className={`rounded-lg px-3 py-1.5 text-xs ${
+                            tRes.error
+                              ? 'border border-[var(--bad)]/30 bg-[var(--bad)]/10 text-[var(--bad)]'
+                              : 'border border-[var(--ok)]/30 bg-[var(--ok)]/10 text-[var(--ok)]'
+                          }`}
+                        >
+                          {tRes.error ? `连接异常：${tRes.error}` : tRes.text}
+                        </div>
+                      )}
+                      {p.process?.lastError && (
+                        <div className="rounded-lg border border-[var(--bad)]/30 bg-[var(--bad)]/10 px-3 py-1.5 text-xs text-[var(--bad)]">
+                          最近错误：{p.process.lastError}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 底部操作栏 */}
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-3.5">
+                      {!p.installed ? (
+                        <button
+                          type="button"
+                          className="btn btn-primary w-full justify-center"
+                          disabled={isBusy}
+                          onClick={() => install(p)}
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          {isBusy ? '正在编译安装…' : '一键安装并启用'}
+                        </button>
+                      ) : (
+                        <>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              className="btn btn-ghost h-8 px-2.5 text-xs"
+                              disabled={isBusy}
+                              onClick={() => togglePluginEnabled(p)}
+                              title={p.enabled ? '停用该插件' : '启用该插件'}
+                            >
+                              <Power className={`h-3.5 w-3.5 ${p.enabled ? 'text-[var(--ok)]' : 'text-[var(--ink-3)]'}`} />
+                              {p.enabled ? '停用' : '启用'}
+                            </button>
+
+                            {p.testable && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost h-8 px-2.5 text-xs"
+                                disabled={tRes?.busy || isBusy}
+                                onClick={() => testPlugin(p)}
+                              >
+                                <Play className="h-3.5 w-3.5" />
+                                {tRes?.busy ? '测试中…' : '测试'}
+                              </button>
+                            )}
+
+                            {p.kind !== 'notifier' && (p.config ?? []).length > 0 && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost h-8 px-2.5 text-xs"
+                                onClick={() => setConfigModal(p)}
+                              >
+                                <SlidersHorizontal className="h-3.5 w-3.5" />
+                                配置
+                              </button>
+                            )}
+
+                            {p.kind === 'notifier' && (
+                              <a href="#/settings" className="btn btn-ghost h-8 px-2.5 text-xs no-underline">
+                                配机器人
+                              </a>
+                            )}
+
+                            {p.process && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost h-8 px-2 text-xs"
+                                title="查看子进程状态与日志"
+                                onClick={() => setLogModal(p)}
+                              >
+                                <Terminal className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1">
+                            {p.updateAvailable && (
+                              <button
+                                type="button"
+                                className="btn btn-primary h-8 px-2.5 text-xs"
+                                disabled={isBusy}
+                                onClick={() => install(p)}
+                              >
+                                <ArrowUpCircle className="h-3.5 w-3.5" />
+                                升级 v{p.latestVersion}
+                              </button>
+                            )}
+                            {p.uninstallable && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost h-8 px-2 text-xs text-[var(--ink-3)] hover:text-[var(--bad)]"
+                                disabled={isBusy}
+                                title="卸载插件"
+                                onClick={() => uninstall(p)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Tab 3: 侧边栏可选功能模块开关 */}
+      {tab === 'modules' && (
+        <section className="panel overflow-hidden">
+          <div className="panel-head border-b border-[var(--line)]">
+            <LayoutGrid className="h-4 w-4 text-[var(--accent)]" />
+            <strong>自定义左侧边栏显示的功能模块</strong>
+            <span className="muted text-xs">按需精简界面：关闭不用的模块后，左侧菜单立即清爽隐藏，数据不会丢失</span>
+          </div>
+          <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2">
+            {MODULE_CARDS.map((m) => {
+              const on = !!modules[m.key]
+              return (
+                <div
+                  key={m.key}
+                  className={`flex items-start justify-between gap-4 rounded-xl border p-4 transition-colors ${
+                    on ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)]/30' : 'border-[var(--line)] bg-[var(--bg-subtle)]'
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <strong className="text-sm font-semibold text-[var(--ink)]">{m.label}</strong>
+                      <span className="tag tag-muted">{m.badge}</span>
+                    </div>
+                    <p className="m-0 text-xs leading-relaxed text-[var(--ink-2)]">{m.desc}</p>
+                    {m.pluginHint && <div className="text-[11px] text-[var(--ink-3)]">{m.pluginHint}</div>}
+                  </div>
+                  <label className="relative inline-flex shrink-0 cursor-pointer items-center pt-1">
+                    <input
+                      type="checkbox"
+                      className="h-4.5 w-4.5 cursor-pointer accent-[var(--accent)]"
+                      checked={on}
+                      onChange={(e) => toggleModule(m.key, e.target.checked)}
+                    />
+                  </label>
+                </div>
+              )
+            })}
           </div>
         </section>
-      ))}
+      )}
+
+      {/* Tab 4: 官方与第三方插件源仓库管理 */}
+      {tab === 'sources' && (
+        <div className="space-y-4">
+          <section className="panel overflow-hidden">
+            <div className="panel-head border-b border-[var(--line)]">
+              <FolderGit2 className="h-4 w-4 text-[var(--accent)]" />
+              <strong>已配置的插件市场源</strong>
+              <span className="muted text-xs">只要仓库根目录包含符合 Registry v1 规范的 registry.json，无论是官方还是第三方源均可直接挂载</span>
+            </div>
+            <div className="divide-y divide-[var(--line)]">
+              {sources.map((s) => (
+                <div key={s.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <strong className="text-sm font-semibold text-[var(--ink)]">{s.name}</strong>
+                      {s.builtin ? <span className="tag tag-ok">官方源</span> : <span className="tag tag-muted">第三方源</span>}
+                    </div>
+                    <div className="truncate text-xs mono text-[var(--ink-2)]">{s.url}</div>
+                    {s.updatedAt && (
+                      <div className="text-[11px] text-[var(--ink-3)]">
+                        上次同步：{new Date(s.updatedAt).toLocaleString('zh-CN', { hour12: false })}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button type="button" className="btn btn-ghost text-xs" disabled={refreshingSrc} onClick={() => refreshSources(s.id)}>
+                      <RefreshCw className={`h-3.5 w-3.5 ${refreshingSrc ? 'animate-spin' : ''}`} />
+                      同步更新
+                    </button>
+                    {!s.builtin && (
+                      <button type="button" className="btn btn-ghost text-xs text-[var(--bad)]" onClick={() => removeSource(s)}>
+                        <Trash2 className="h-3.5 w-3.5" />
+                        移除
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="panel overflow-hidden">
+            <div className="panel-head border-b border-[var(--line)]">
+              <Plus className="h-4 w-4 text-[var(--accent)]" />
+              <strong>添加第三方插件源（Git 仓库 / HTTPS 索引 / 本地插件库目录）</strong>
+            </div>
+            <div className="grid grid-cols-1 gap-3.5 p-5 md:grid-cols-[220px_1fr_auto] md:items-end">
+              <label className="field">
+                <span>源名称（可选）</span>
+                <input value={srcName} onChange={(e) => setSrcName(e.target.value)} placeholder="如：社区量化插件源" />
+              </label>
+              <label className="field">
+                <span>Git 仓库地址或 registry.json URL</span>
+                <input
+                  className="mono"
+                  value={srcURL}
+                  onChange={(e) => setSrcURL(e.target.value)}
+                  placeholder="https://github.com/your-org/mt-plugins.git"
+                />
+              </label>
+              <button type="button" className="btn btn-primary h-9" disabled={addingSrc || !srcURL.trim()} onClick={addSource}>
+                <Plus className="h-3.5 w-3.5" />
+                {addingSrc ? '校验拉取中…' : '添加并拉取'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* 插件参数配置弹窗 */}
+      {configModal && (
+        <PluginConfigModal
+          plugin={configModal}
+          onClose={() => setConfigModal(null)}
+          onSaved={() => {
+            setConfigModal(null)
+            load()
+          }}
+        />
+      )}
+
+      {/* 插件进程运行状态与日志弹窗 */}
+      {logModal && logModal.process && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs" onClick={() => setLogModal(null)}>
+          <div className="w-full max-w-lg rounded-2xl border border-[var(--line-strong)] bg-[var(--panel)] p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-[var(--line)] pb-3">
+              <strong className="text-sm font-semibold">{logModal.label} · 独立进程诊断</strong>
+              <button type="button" onClick={() => setLogModal(null)} className="text-[var(--ink-3)] hover:text-[var(--ink)]">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 space-y-2 text-xs text-[var(--ink-2)]">
+              <div>
+                运行状态：
+                <strong className="ml-1 text-[var(--ink)]">
+                  {logModal.process.running ? `运行中 (PID ${logModal.process.pid})` : '按需唤醒待命（首次请求时自动拉起）'}
+                </strong>
+              </div>
+              <div className="break-all">
+                安装目录：<code className="mono text-[11px]">{logModal.process.dir}</code>
+              </div>
+              <div>
+                近 10 分钟拉起次数：<span className="mono">{logModal.process.starts}</span>
+              </div>
+              {logModal.process.stderr.length > 0 ? (
+                <pre className="log mt-2 max-h-60 overflow-auto">{logModal.process.stderr.join('\n')}</pre>
+              ) : (
+                <div className="rounded-lg bg-[var(--bg-subtle)] p-3 text-[var(--ink-3)]">暂无标准错误日志输出。</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
 
-function PluginCard({ p, test, onTest, onSaved }: { p: PluginInfo; test?: TestResult; onTest: () => void; onSaved: () => void }) {
-  const [editing, setEditing] = useState(false)
-  const [enabled, setEnabled] = useState(p.enabled)
-  const [values, setValues] = useState<Record<string, string>>({})
-  const [error, setError] = useState('')
-  const [showLog, setShowLog] = useState(false)
+function PluginConfigModal({ plugin: p, onClose, onSaved }: { plugin: PluginInfo; onClose: () => void; onSaved: () => void }) {
+  const [values, setValues] = useState<Record<string, string>>(() => {
+    const init: Record<string, string> = {}
+    for (const f of p.config ?? []) {
+      if (!f.secret) init[f.key] = p.values?.[f.key] ?? ''
+    }
+    return init
+  })
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const toast = useToast()
 
-  const startEdit = () => {
-    const v: Record<string, string> = {}
-    for (const f of p.config ?? []) if (!f.secret) v[f.key] = p.values[f.key] ?? ''
-    setValues(v)
-    setEnabled(p.enabled)
-    setEditing(true)
-  }
-  const save = async () => {
-    setError('')
+  const submit = async () => {
+    setBusy(true)
+    setErr('')
     try {
-      await api.savePlugin(p.kind, p.name, { enabled, config: values })
-      setEditing(false)
+      await api.savePlugin(p.kind, p.name, { enabled: p.enabled, config: values })
+      toast.success(`已保存「${p.label}」配置并热重启插件进程`)
       onSaved()
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e))
+      setErr(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setBusy(false)
     }
   }
 
   return (
-    <div className="plugin-card">
-      <div className="plugin-head">
-        <strong>{p.label}</strong>
-        <code className="metric-id">{p.name}</code>
-        <span className="tag tag-muted">{p.builtin ? '内置' : `外部 ${p.version}`}</span>
-        <span className={`tag ${p.enabled ? 'tag-ok' : 'tag-muted'}`}>{p.state}</span>
-        <span style={{ flex: 1 }} />
-        {p.testable && (
-          <button className="btn btn-ghost" disabled={test?.busy} onClick={onTest}>
-            <Play className="h-3.5 w-3.5" />
-            {test?.busy ? '测试中…' : '测试调用'}
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs" onClick={onClose}>
+      <div className="w-full max-w-md rounded-2xl border border-[var(--line-strong)] bg-[var(--panel)] p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-[var(--line)] pb-3">
+          <strong className="text-sm font-semibold">{p.label} · 参数设置</strong>
+          <button type="button" onClick={onClose} className="text-[var(--ink-3)] hover:text-[var(--ink)]">
+            <X className="h-4 w-4" />
           </button>
-        )}
-        {p.editable && !editing && (
-          <button className="btn btn-ghost" onClick={startEdit}>
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            设置
-          </button>
-        )}
-      </div>
-      {p.description && <p className="muted small plugin-desc">{p.description}</p>}
-      {test && !test.busy && (test.error ? <div className="bad-text small">{test.error}</div> : <div className="ok-text small">{test.text}</div>)}
-      {p.metrics && p.metrics.length > 0 && (
-        <div className="plugin-metrics">
-          {p.metrics.map((m) => <span key={m.id} className="chip" title={m.id}>{m.name || m.id}</span>)}
         </div>
-      )}
-      {p.kind === 'notifier' && (p.config ?? []).length > 0 && (
-        <div className="muted small">渠道字段：{(p.config ?? []).map((f) => f.label).join('、')}（在设置页按渠道填写）</div>
-      )}
-      {!editing && p.kind !== 'notifier' && (p.config ?? []).length > 0 && (
-        <div className="plugin-values small">
+        <div className="mt-4 space-y-3">
           {(p.config ?? []).map((f) => (
-            <span key={f.key}><span className="muted">{f.label}：</span><span className="mono">{p.values[f.key] || '（默认）'}</span></span>
+            <label key={f.key} className="field">
+              <span>
+                {f.label}
+                {f.required && <span className="bad-text"> *</span>}
+              </span>
+              <input
+                type={f.secret ? 'password' : f.type === 'number' ? 'number' : 'text'}
+                autoComplete="off"
+                value={values[f.key] ?? ''}
+                placeholder={f.secret && p.values?.[f.key] ? `已设置（${p.values[f.key]}），留空保持不变` : ''}
+                onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
+              />
+              {f.help && <small className="muted">{f.help}</small>}
+            </label>
           ))}
+          {err && <div className="error">{err}</div>}
         </div>
-      )}
-      {editing && (
-        <div className="channel-form">
-          <label className="field-check">
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> 启用
-          </label>
-          <div className="form-grid">
-            {(p.config ?? []).map((f) => (
-              <label key={f.key} className="field">
-                <span>{f.label}{f.required && <span className="bad-text"> *</span>}</span>
-                <input
-                  type={f.secret ? 'password' : f.type === 'number' ? 'number' : 'text'}
-                  autoComplete="off"
-                  value={values[f.key] ?? ''}
-                  placeholder={f.secret && p.values[f.key] ? `已设置（${p.values[f.key]}），留空保持不变` : ''}
-                  onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
-                />
-                {f.help && <small className="muted">{f.help}</small>}
-              </label>
-            ))}
-          </div>
-          {error && <div className="error">{error}</div>}
-          <div className="form-foot">
-            <span className="muted small">保存后插件进程会重启，下次调用时按新配置初始化。</span>
-            <span style={{ flex: 1 }} />
-            <button className="btn" onClick={() => setEditing(false)}>取消</button>
-            <button className="btn btn-primary" onClick={save}>保存</button>
-          </div>
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" className="btn" onClick={onClose}>
+            取消
+          </button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={submit}>
+            {busy ? '保存中…' : '保存并立即生效'}
+          </button>
         </div>
-      )}
-      {p.process && (
-        <div className="plugin-proc small">
-          <span className="muted">命令：</span><code>{p.process.command.join(' ')}</code>
-          <span className="muted"> · 10 分钟内启动 {p.process.starts} 次</span>
-          {p.process.lastError && <div className="bad-text">最近错误：{p.process.lastError}</div>}
-          {p.process.stderr.length > 0 && (
-            <>
-              <button className="link" onClick={() => setShowLog(!showLog)}>{showLog ? '收起日志' : `插件日志（${p.process.stderr.length} 行）`}</button>
-              {showLog && <pre className="log">{p.process.stderr.join('\n')}</pre>}
-            </>
-          )}
-        </div>
-      )}
+      </div>
     </div>
   )
 }

@@ -68,6 +68,7 @@ type FillItem = {
 }
 
 type ValTab = 'pe' | 'pb' | 'both'
+type ValWin = '3y' | '5y' | 'all'
 
 export default function Quote() {
   const [target, setTarget] = useState(fromHash)
@@ -75,6 +76,7 @@ export default function Quote() {
   const [fills, setFills] = useState<FillItem[]>([])
   const [mode, setMode] = useState<'qfq' | 'hfq' | 'none'>('qfq')
   const [valTab, setValTab] = useState<ValTab>('pe')
+  const [valWin, setValWin] = useState<ValWin>('5y')
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<SecurityHit[]>([])
   const [openHits, setOpenHits] = useState(false)
@@ -187,9 +189,13 @@ export default function Quote() {
   const [renderer, setRenderer] = useKlineRenderer()
 
   const valuation = useMemo(() => {
-    if (!data?.peTtm || !data.pb) return null
-    const pe = percentileBands(data.peTtm)
-    const pb = percentileBands(data.pb)
+    if (!data?.peTtm && !data?.pb) return null
+    const winBars = valWin === '3y' ? 756 : valWin === '5y' ? 1260 : data.dates.length
+    const startCut = Math.max(0, data.dates.length - winBars)
+    const rawPe = (data.peTtm ?? []).slice(startCut)
+    const rawPb = (data.pb ?? []).slice(startCut)
+    const pe = percentileBands(rawPe)
+    const pb = percentileBands(rawPb)
     if (!pe && !pb) return null
     const ink = cssVar('--ink-2')
     const inkMain = cssVar('--ink')
@@ -198,10 +204,19 @@ export default function Quote() {
     const hot = cssVar('--t-hot-2')
     const coldBg = cssVar('--t-cold-bg')
     const hotBg = cssVar('--t-hot-bg')
-    const from = Math.min(pe?.from ?? Infinity, pb?.from ?? Infinity)
-    const dates = data.dates.slice(from)
-    const peSeries = data.peTtm.slice(from).map((x) => (x !== null && x > 0 ? x : null))
-    const pbSeries = data.pb.slice(from)
+    const relFrom = Math.min(pe?.from ?? Infinity, pb?.from ?? Infinity)
+    const absFrom = startCut + relFrom
+    const dates = data.dates.slice(absFrom)
+    const peSeries = (data.peTtm ?? []).slice(absFrom).map((x) => (x !== null && x > 0 ? x : null))
+    const pbSeries = (data.pb ?? []).slice(absFrom)
+    const mvArr = data.totalMv ?? []
+    let lastMv: number | null = null
+    for (let i = mvArr.length - 1; i >= 0; i--) {
+      if (mvArr[i] != null && (mvArr[i] as number) > 0) {
+        lastMv = mvArr[i] as number
+        break
+      }
+    }
 
     const effectiveTab: ValTab = valTab === 'pe' && !pe ? 'pb' : valTab === 'pb' && !pb ? 'pe' : valTab
 
@@ -326,8 +341,8 @@ export default function Quote() {
               ],
             }
           })()
-    return { pe, pb, option, effectiveTab, from: data.dates[from] }
-  }, [data, valTab, theme])
+    return { pe, pb, lastMv, option, effectiveTab, from: data.dates[absFrom] }
+  }, [data, valTab, valWin, theme])
 
   const n = prices.length
   const stats =
@@ -344,25 +359,31 @@ export default function Quote() {
   const rangePos = stats && stats.hi > stats.lo ? ((stats.last - stats.lo) / (stats.hi - stats.lo)) * 100 : 50
 
   const quickWatch = () => {
-    if (!data || (data.kind !== 'stock' && data.kind !== 'fund')) return
+    if (!data) return
     api.watchStock(data.kind, data.code).then(
-      () => toast.success(`已将 ${data.code} ${data.name || ''} 加入选股器自选`),
+      () => toast.success(`已将 ${data.code} ${data.name || ''} 加入自选清单`),
       (e: Error) => toast.error(e.message),
     )
   }
 
   return (
     <div className="page">
-      {/* 顶部标题 + 悬浮式证券搜索栏 */}
+      {/* 顶部标题 + 子视图切换 + 悬浮式证券搜索栏 */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="m-0">行情图表</h1>
+          <h1 className="m-0">K线看盘与估值分位</h1>
           <p className="sub mt-1">
-            本地日线、模拟盘买卖点叠加与历史估值分位带。股票含扩展数据时展示 K 线、成交量与 PE / PB 分位。
+            本地日线、模拟盘买卖点叠加与历史估值分位带。支持股票、场内 ETF 与场外基金统一检索。
           </p>
         </div>
 
-        <div ref={searchRef} className="relative w-full sm:w-80">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="seg">
+            <a href="#/screener" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">选股筛选</a>
+            <a href="#/quote" className="on px-3 py-1.5 text-xs font-medium no-underline text-[var(--accent)]">K线看盘</a>
+            <a href="#/funds" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">场外基金</a>
+          </div>
+          <div ref={searchRef} className="relative w-full sm:w-72">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--ink-3)]" />
           <input
             placeholder="输入 6 位代码或名称搜索…"
@@ -413,6 +434,7 @@ export default function Quote() {
               ))}
             </ul>
           )}
+          </div>
         </div>
       </div>
 
@@ -607,35 +629,28 @@ export default function Quote() {
 
       {valuation && (
         <section className="panel overflow-hidden">
-          <div className="panel-head border-b border-[var(--line)]">
-            <strong className="text-sm font-semibold">历史估值与分位带</strong>
-            {valuation.pe && (
-              <span className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--bg-subtle)] px-2.5 py-1 text-xs">
-                <span className="text-[var(--ink-2)]">PE(TTM)</span>
-                <strong className="mono text-[var(--ink)]">{valuation.pe.last.toFixed(2)}</strong>
-                <span className={`tag ${valuation.pe.pct <= 30 ? 'tag-cold' : valuation.pe.pct >= 70 ? 'tag-hot' : 'tag-muted'}`}>
-                  {valuation.pe.pct.toFixed(0)}% 分位
-                </span>
-              </span>
-            )}
-            {valuation.pb && (
-              <span className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--bg-subtle)] px-2.5 py-1 text-xs">
-                <span className="text-[var(--ink-2)]">PB</span>
-                <strong className="mono text-[var(--ink)]">{valuation.pb.last.toFixed(2)}</strong>
-                <span className={`tag ${valuation.pb.pct <= 30 ? 'tag-cold' : valuation.pb.pct >= 70 ? 'tag-hot' : 'tag-muted'}`}>
-                  {valuation.pb.pct.toFixed(0)}% 分位
-                </span>
-              </span>
-            )}
+          <div className="panel-head flex-wrap border-b border-[var(--line)]">
+            <strong className="text-sm font-semibold">历史估值通道与分位带</strong>
+            <div className="seg">
+              <button className={valWin === '3y' ? 'on' : ''} onClick={() => setValWin('3y')}>
+                近 3 年
+              </button>
+              <button className={valWin === '5y' ? 'on' : ''} onClick={() => setValWin('5y')}>
+                近 5 年
+              </button>
+              <button className={valWin === 'all' ? 'on' : ''} onClick={() => setValWin('all')}>
+                全历史
+              </button>
+            </div>
             <div className="seg ml-auto">
               {valuation.pe && (
                 <button className={valuation.effectiveTab === 'pe' ? 'on' : ''} onClick={() => setValTab('pe')}>
-                  PE 分位带
+                  PE 分位通道
                 </button>
               )}
               {valuation.pb && (
                 <button className={valuation.effectiveTab === 'pb' ? 'on' : ''} onClick={() => setValTab('pb')}>
-                  PB 分位带
+                  PB 分位通道
                 </button>
               )}
               {valuation.pe && valuation.pb && (
@@ -645,12 +660,66 @@ export default function Quote() {
               )}
             </div>
           </div>
+
+          {/* 3 列傻瓜化估值水位摘要卡片 */}
+          <div className="grid grid-cols-1 gap-3 border-b border-[var(--line)] bg-[var(--bg-subtle)]/50 p-4 sm:grid-cols-3">
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--panel)] p-3">
+              <div className="flex items-center justify-between text-xs text-[var(--ink-2)]">
+                <span>市盈率 PE(TTM)</span>
+                {valuation.pe ? (
+                  <span className={`tag ${valuation.pe.pct <= 25 ? 'tag-cold' : valuation.pe.pct >= 75 ? 'tag-hot' : 'tag-muted'}`}>
+                    {valuation.pe.pct <= 25 ? '低估机会区' : valuation.pe.pct >= 75 ? '高估警戒区' : '合理区间'} · {valuation.pe.pct.toFixed(0)}% 分位
+                  </span>
+                ) : (
+                  <span className="tag tag-muted">亏损或无 PE</span>
+                )}
+              </div>
+              <div className="mt-1.5 text-xl font-bold mono text-[var(--ink)]">
+                {valuation.pe ? valuation.pe.last.toFixed(2) : '—'}
+              </div>
+              {valuation.pe && (
+                <div className="mt-1 text-[11px] mono text-[var(--ink-3)]">
+                  机会线 {valuation.pe.p20.toFixed(1)} · 中位 {valuation.pe.p50.toFixed(1)} · 警戒线 {valuation.pe.p80.toFixed(1)}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--panel)] p-3">
+              <div className="flex items-center justify-between text-xs text-[var(--ink-2)]">
+                <span>市净率 PB</span>
+                {valuation.pb && (
+                  <span className={`tag ${valuation.pb.pct <= 25 ? 'tag-cold' : valuation.pb.pct >= 75 ? 'tag-hot' : 'tag-muted'}`}>
+                    {valuation.pb.pct <= 25 ? '低估机会区' : valuation.pb.pct >= 75 ? '高估警戒区' : '合理区间'} · {valuation.pb.pct.toFixed(0)}% 分位
+                  </span>
+                )}
+              </div>
+              <div className="mt-1.5 text-xl font-bold mono text-[var(--ink)]">
+                {valuation.pb ? valuation.pb.last.toFixed(2) : '—'}
+              </div>
+              {valuation.pb && (
+                <div className="mt-1 text-[11px] mono text-[var(--ink-3)]">
+                  机会线 {valuation.pb.p20.toFixed(2)} · 中位 {valuation.pb.p50.toFixed(2)} · 警戒线 {valuation.pb.p80.toFixed(2)}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--panel)] p-3">
+              <div className="flex items-center justify-between text-xs text-[var(--ink-2)]">
+                <span>最新总市值与样本区间</span>
+                <span className="tag tag-muted mono">{valuation.from} 起</span>
+              </div>
+              <div className="mt-1.5 text-xl font-bold mono text-[var(--ink)]">
+                {valuation.lastMv != null ? `${valuation.lastMv.toFixed(1)} 亿` : '—'}
+              </div>
+              <div className="mt-1 text-[11px] text-[var(--ink-3)]">
+                蓝色阴影 ≤20% 历史低估带，红色阴影 ≥80% 历史高估带
+              </div>
+            </div>
+          </div>
+
           <div className="p-3">
             <EChart option={valuation.option} height={330} />
           </div>
-          <p className="disclaimer border-t border-[var(--line)] px-5 py-2.5">
-            自 {valuation.from} 起 · 来源 stockdb（亏损期 PE 不计入）；蓝区 ≤20% 历史低估，红区 ≥80% 历史高估。
-          </p>
         </section>
       )}
 

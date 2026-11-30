@@ -147,9 +147,18 @@ function Home() {
         <div className="page-head">
           <div>
             <h1>Polymarket 预测市场</h1>
+            <p className="sub">全球预测事件概率跟踪、盘口深度采集与模拟盘。</p>
           </div>
         </div>
-        <div className="panel empty">未配置预测市场：在 config.yaml 的 polymarket 段填写 source 与 series 后重启。</div>
+        <div className="panel flex flex-col items-center justify-center gap-4 py-16 text-center">
+          <div className="text-sm font-semibold text-[var(--ink)]">尚未安装或启用 Polymarket 数据源插件</div>
+          <p className="m-0 max-w-md text-xs leading-relaxed text-[var(--ink-2)]">
+            前往「插件与模块」页面点击一键安装「Polymarket」插件后，无需重启服务即可立即开始拉取事件与盘口。
+          </p>
+          <a href="#/plugins" className="btn btn-primary no-underline">
+            前往插件商店一键安装 →
+          </a>
+        </div>
       </div>
     )
   }

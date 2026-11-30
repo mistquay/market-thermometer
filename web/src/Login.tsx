@@ -70,10 +70,10 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
           </span>
           <div>
             <h1 className="m-0 text-lg font-semibold tracking-tight text-[var(--ink)]">
-              {needsSetup ? '首次启动 · 初始化口令' : '市场温度计'}
+              {needsSetup ? '脉图投研 · 初始化口令' : '脉图投研 · Market Terminal'}
             </h1>
             <p className="mt-1 text-xs text-[var(--ink-2)]">
-              {needsSetup ? '零配置模式已就绪，请设置管理员访问口令（bcrypt 存库）' : '多市场投研与模拟交易终端'}
+              {needsSetup ? '零配置模式已就绪，请设置管理员访问口令（bcrypt 存库）' : '本地多市场量化投研、选股回测与模拟交易终端'}
             </p>
           </div>
         </div>

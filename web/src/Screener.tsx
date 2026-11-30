@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CandlestickChart, ChevronLeft, ChevronRight, Download, Filter, RefreshCw, RotateCcw, Star, Wallet } from 'lucide-react'
-import { api, type ScreenerResp, type ScreenerRow } from './api'
+import { BookmarkPlus, CandlestickChart, ChevronLeft, ChevronRight, Download, Filter, History, RefreshCw, RotateCcw, Star, Wallet, X } from 'lucide-react'
+import { api, ApiError, type ScreenerPreset, type ScreenerResp, type ScreenerRow } from './api'
 import { useToast } from './ui/Feedback'
 
 type FilterState = {
   kind: 'stock' | 'fund' | 'all'
   q: string
+  asOf: string
   peMin: string
   peMax: string
   pbMin: string
@@ -27,6 +28,7 @@ type FilterState = {
 const INIT: FilterState = {
   kind: 'stock',
   q: '',
+  asOf: '',
   peMin: '',
   peMax: '',
   pbMin: '',
@@ -53,11 +55,18 @@ const PRESETS: { id: string; label: string; patch: Partial<FilterState> }[] = [
   { id: 'etf-mom', label: '场内 ETF 动量榜', patch: { kind: 'fund', mvMin: '', peMin: '', peMax: '', pePctMax: '', pbMin: '', pbMax: '', aboveMa200: '', sort: 'ret20', desc: '1' } },
 ]
 
+const HIST_DATES = [
+  { date: '', label: '最新实时截面' },
+  { date: '2024-09-18', label: '2024-09-18 行情启动前' },
+  { date: '2024-02-05', label: '2024-02-05 情绪冰点日' },
+  { date: '2022-10-31', label: '2022-10-31 历史低谷' },
+]
+
 const inputCls =
   'h-8.5 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 text-xs mono text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] focus:outline-none'
 
-const fmtPct = (v: number | null) =>
-  v === null ? '—' : <span className={v > 0 ? 'up' : v < 0 ? 'down' : ''}>{`${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`}</span>
+const fmtPct = (v: number | null | undefined) =>
+  v == null ? '—' : <span className={v > 0 ? 'up' : v < 0 ? 'down' : ''}>{`${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`}</span>
 
 function ValPctCell({ value }: { value: number | null }) {
   if (value === null) return <span className="muted">—</span>
@@ -77,6 +86,9 @@ function ValPctCell({ value }: { value: number | null }) {
 export default function Screener() {
   const [f, setF] = useState<FilterState>(INIT)
   const [activePreset, setActivePreset] = useState<string>('')
+  const [customPresets, setCustomPresets] = useState<ScreenerPreset[]>([])
+  const [savingOpen, setSavingOpen] = useState(false)
+  const [presetName, setPresetName] = useState('')
   const [data, setData] = useState<ScreenerResp | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -85,11 +97,20 @@ export default function Screener() {
   const mounted = useRef(false)
   const toast = useToast()
 
+  const loadPresets = useCallback(() => {
+    api.screenerPresets().then((r) => setCustomPresets(r.items ?? []), () => {})
+  }, [])
+
+  useEffect(() => {
+    loadPresets()
+  }, [loadPresets])
+
   const run = useCallback((st: FilterState, refresh = false) => {
     setBusy(true)
     setError('')
     const params: Record<string, string> = { kind: st.kind, sort: st.sort, desc: st.desc, limit: String(st.limit) }
     if (st.q.trim()) params.q = st.q.trim()
+    if (st.asOf) params.asOf = st.asOf
     if (st.peMin) params.peMin = st.peMin
     if (st.peMax) params.peMax = st.peMax
     if (st.pbMin) params.pbMin = st.pbMin
@@ -106,14 +127,16 @@ export default function Screener() {
     if (refresh) params.refresh = '1'
     api
       .screener(params)
-      .then((res) => {
-        setData(res)
-        setPage(1)
-      }, (e: Error) => setError(e.message))
+      .then(
+        (res) => {
+          setData(res)
+          setPage(1)
+        },
+        (e: Error) => setError(e.message),
+      )
       .finally(() => setBusy(false))
   }, [])
 
-  // 首次加载 + 筛选条件防抖即时反馈
   useEffect(() => {
     if (!mounted.current) {
       mounted.current = true
@@ -130,9 +153,37 @@ export default function Screener() {
   }
 
   const applyPreset = (id: string, patch: Partial<FilterState>) => {
-    const next = { ...INIT, ...patch }
+    const next = { ...INIT, asOf: f.asOf, ...patch }
     setActivePreset(id)
     setF(next)
+  }
+
+  const saveCurrentPreset = async () => {
+    const nm = presetName.trim()
+    if (!nm) return
+    try {
+      const { asOf: _ignore, ...rest } = f
+      const saved = await api.saveScreenerPreset(nm, JSON.stringify(rest))
+      toast.success(`已收藏选股方案「${saved.name}」`)
+      setPresetName('')
+      setSavingOpen(false)
+      setActivePreset(`custom:${saved.id}`)
+      loadPresets()
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : String(e))
+    }
+  }
+
+  const removeCustomPreset = async (p: ScreenerPreset, e: React.MouseEvent) => {
+    e.stopPropagation()
+    try {
+      await api.deleteScreenerPreset(p.id)
+      toast.success(`已移除选股方案「${p.name}」`)
+      if (activePreset === `custom:${p.id}`) setActivePreset('')
+      loadPresets()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    }
   }
 
   const resetFilter = () => {
@@ -166,7 +217,7 @@ export default function Screener() {
 
   const exportCSV = () => {
     if (!data?.items?.length) return
-    const head = ['代码', '类别', '名称', '日期', '收盘价', '总市值(亿)', 'PE(TTM)', '5年PE分位(%)', 'PB', '5年PB分位(%)', '20日涨跌(%)', '60日涨跌(%)', '相对MA200(%)', '成交额(万)']
+    const head = ['代码', '类别', '名称', '日期', '收盘价', '总市值(亿)', 'PE(TTM)', '5年PE分位(%)', 'PB', '5年PB分位(%)', '20日涨跌(%)', '60日涨跌(%)', '相对MA200(%)', '成交额(万)', '后20日收益(%)', '后60日收益(%)', '后120日收益(%)']
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
     const rows = data.items.map((r) => [
       r.code,
@@ -183,6 +234,9 @@ export default function Screener() {
       r.ret60 !== null ? (r.ret60 * 100).toFixed(2) : '',
       r.distMa200 !== null ? (r.distMa200 * 100).toFixed(2) : '',
       r.amount?.toFixed(1) ?? '',
+      r.ret20Fwd != null ? (r.ret20Fwd * 100).toFixed(2) : '',
+      r.ret60Fwd != null ? (r.ret60Fwd * 100).toFixed(2) : '',
+      r.ret120Fwd != null ? (r.ret120Fwd * 100).toFixed(2) : '',
     ])
     const csv = '\uFEFF' + [head, ...rows].map((line) => line.map(esc).join(',')).join('\n')
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
@@ -196,6 +250,7 @@ export default function Screener() {
 
   const sortMark = (key: string) => (f.sort === key ? (f.desc === '1' ? ' ↓' : ' ↑') : '')
   const allItems = data?.items ?? []
+  const isBacktest = !!f.asOf
   const totalPages = Math.max(1, Math.ceil(allItems.length / pageSize))
   const curPage = Math.min(page, totalPages)
   const pageItems = useMemo(
@@ -207,18 +262,23 @@ export default function Screener() {
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>本地选股器</h1>
+          <h1>选股筛选与历史回测</h1>
           <p className="sub">
-            纯本地计算（含近 5 年 PE/PB 历史分位），支持即时筛选、星标自选、CSV 导出与直达模拟盘下单。
+            基于 DuckDB 列式引擎秒级扫描全市场估值分位，支持自定义方案收藏与任意历史日期截面选股复盘。
             {data && (
               <span className="muted mono">
                 {' '}
-                数据截至 {data.asOf || '—'} · 全市场 {data.universe.toLocaleString()} 只 · 命中 {data.total.toLocaleString()} 只 · 自选 {data.watched ?? 0} 只（{data.elapsedMs}ms）
+                截面 {data.asOf || '—'} · 样本池 {data.universe.toLocaleString()} 只 · 命中 {data.total.toLocaleString()} 只（{data.elapsedMs}ms）
               </span>
             )}
           </p>
         </div>
-        <div className="actions">
+        <div className="actions flex-wrap">
+          <div className="seg">
+            <a href="#/screener" className="on px-3 py-1.5 text-xs font-medium no-underline text-[var(--accent)]">选股筛选</a>
+            <a href="#/quote" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">K线看盘</a>
+            <a href="#/funds" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">场外基金</a>
+          </div>
           <button className="btn" disabled={!data?.items?.length} onClick={exportCSV}>
             <Download className="h-3.5 w-3.5" />
             导出 CSV
@@ -240,10 +300,10 @@ export default function Screener() {
         </div>
       )}
 
-      {/* 快捷预设药丸 + 呼吸感 2 行筛选网格 */}
+      {/* 快捷预设药丸 + 自定义收藏 + 历史截面选股栏 */}
       <section className="panel overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-3">
-          <span className="text-xs font-semibold text-[var(--ink-2)]">常用预设</span>
+          <span className="text-xs font-semibold text-[var(--ink-2)]">选股方案</span>
           {PRESETS.map((p) => {
             const on = activePreset === p.id
             return (
@@ -262,13 +322,73 @@ export default function Screener() {
               </button>
             )
           })}
+
+          {customPresets.map((cp) => {
+            const key = `custom:${cp.id}`
+            const on = activePreset === key
+            return (
+              <span
+                key={cp.id}
+                onClick={() => {
+                  try {
+                    applyPreset(key, JSON.parse(cp.filtersJson))
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                  on
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink)] hover:border-[var(--accent)]'
+                }`}
+              >
+                <span>★ {cp.name}</span>
+                <button
+                  type="button"
+                  onClick={(e) => removeCustomPreset(cp, e)}
+                  className="rounded-full p-0.5 text-[var(--ink-3)] hover:text-[var(--bad)]"
+                  title="删除收藏方案"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            )
+          })}
+
+          {savingOpen ? (
+            <div className="inline-flex items-center gap-1.5">
+              <input
+                className="h-7 w-36 rounded-lg border border-[var(--accent)] bg-[var(--panel)] px-2 text-xs text-[var(--ink)] focus:outline-none"
+                placeholder="输入方案名回车…"
+                autoFocus
+                value={presetName}
+                onChange={(e) => setPresetName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') saveCurrentPreset()
+                  if (e.key === 'Escape') setSavingOpen(false)
+                }}
+              />
+              <button type="button" className="btn btn-primary h-7 px-2.5 text-xs" onClick={saveCurrentPreset}>
+                保存
+              </button>
+              <button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={() => setSavingOpen(false)}>
+                取消
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="btn h-7 px-2.5 text-xs" onClick={() => setSavingOpen(true)}>
+              <BookmarkPlus className="h-3.5 w-3.5 text-[var(--accent)]" />
+              收藏当前条件
+            </button>
+          )}
+
           <div className="ml-auto flex items-center gap-3">
             <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[var(--ink)]">
               <input
                 type="checkbox"
                 className="accent-[var(--accent)]"
                 checked={f.watched}
-                onChange={(e) => patchFilter({ watched: e.target.checked, mvMin: e.target.checked ? '' : f.mvMin })}
+                onChange={(e) => patchFilter({ watched: e.target.checked, mvMin: e.target.checked ? '' : f.mvMin }, false)}
               />
               仅看自选 ({data?.watched ?? 0})
             </label>
@@ -277,6 +397,40 @@ export default function Screener() {
               重置
             </button>
           </div>
+        </div>
+
+        {/* 历史截面回测时间穿梭条 */}
+        <div className="flex flex-wrap items-center gap-2.5 border-b border-[var(--line)] bg-[var(--panel)] px-4 py-2.5">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-2)]">
+            <History className="h-3.5 w-3.5 text-[var(--accent)]" />
+            历史截面选股回测：
+          </span>
+          {HIST_DATES.map((hd) => (
+            <button
+              key={hd.label}
+              type="button"
+              onClick={() => patchFilter({ asOf: hd.date }, false)}
+              className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+                f.asOf === hd.date
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                  : 'border-[var(--line)] bg-[var(--bg-subtle)] text-[var(--ink-2)] hover:text-[var(--ink)]'
+              }`}
+            >
+              {hd.label}
+            </button>
+          ))}
+          <input
+            type="date"
+            value={f.asOf}
+            onChange={(e) => patchFilter({ asOf: e.target.value }, false)}
+            className="h-7 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 text-xs mono text-[var(--ink)]"
+            title="指定任意历史交易日验证选股策略后验表现"
+          />
+          {isBacktest && (
+            <span className="text-xs text-[var(--ink-3)]">
+              已无未来函数还原当时截面（含退市股防幸存者偏差），并自动统计入选股票后续真实涨跌
+            </span>
+          )}
         </div>
 
         <div className="grid grid-cols-1 gap-3.5 p-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -329,17 +483,51 @@ export default function Screener() {
             </div>
           </label>
           <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>色标口径说明</span>
-            <div className="flex h-8.5 items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)]/50 px-2.5 text-[11px] text-[var(--ink-2)]">
-              <span className="val-cold font-medium">蓝=低估分位</span>
-              <span>·</span>
-              <span className="val-hot font-medium">红=高估分位</span>
-              <span>·</span>
-              <span>涨跌红涨绿跌</span>
+            <span>近20日涨跌幅 (%)</span>
+            <div className="grid grid-cols-2 gap-2">
+              <input className={inputCls} placeholder="最小涨幅%" value={f.ret20Min} onChange={(e) => patchFilter({ ret20Min: e.target.value })} />
+              <input className={inputCls} placeholder="最大涨幅%" value={f.ret20Max} onChange={(e) => patchFilter({ ret20Max: e.target.value })} />
             </div>
           </label>
         </div>
       </section>
+
+      {/* 历史截面后验收益统计卡片 */}
+      {isBacktest && data?.backtest && (
+        <section className="panel overflow-hidden border-[var(--accent)]/40">
+          <div className="panel-head border-b border-[var(--line)] bg-[var(--accent-soft)]/35">
+            <History className="h-4 w-4 text-[var(--accent)]" />
+            <strong>历史选股回测成绩单（{data.backtest.asOf} 买入等权持有表现）</strong>
+            <span className="muted text-xs">统计当前筛选命中的前 {allItems.length} 只标的在随后真实交易日的复权表现</span>
+          </div>
+          <div className="grid grid-cols-1 gap-3.5 p-4 md:grid-cols-3">
+            {data.backtest.horizons.map((h) => (
+              <div key={h.days} className="rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] p-4">
+                <div className="flex items-center justify-between text-xs text-[var(--ink-2)]">
+                  <span className="font-semibold text-[var(--ink)]">持有 {h.days} 个交易日</span>
+                  <span className="mono text-[var(--ink-3)]">有效样本 {h.sample} 只</span>
+                </div>
+                <div className="mt-2 flex items-baseline justify-between">
+                  <div>
+                    <div className="text-[11px] text-[var(--ink-3)]">组合等权均值</div>
+                    <div className="text-xl font-bold mono">{fmtPct(h.avgRet)}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[11px] text-[var(--ink-3)]">上涨胜率</div>
+                    <div className="text-lg font-semibold mono text-[var(--ink)]">
+                      {h.winRate != null ? `${h.winRate.toFixed(1)}%` : '—'}
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-2 flex items-center justify-between border-t border-[var(--line)] pt-2 text-[11px] mono text-[var(--ink-2)]">
+                  <span>中位数：{fmtPct(h.medianRet)}</span>
+                  <span>超额(vs沪深300)：{fmtPct(h.alpha)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* 结果表（吸顶表头 + 分页 + 快捷下单/K线） */}
       <section className="panel overflow-hidden">
@@ -350,7 +538,8 @@ export default function Screener() {
                 <th style={{ width: 34 }}></th>
                 <th className="nowrap">代码 / 名称</th>
                 <th className="num nowrap cursor-pointer" onClick={() => toggleSort('close')}>
-                  收盘价{sortMark('close')}
+                  {isBacktest ? '当时收盘' : '收盘价'}
+                  {sortMark('close')}
                 </th>
                 <th className="num nowrap cursor-pointer" onClick={() => toggleSort('mv')}>
                   总市值(亿){sortMark('mv')}
@@ -368,17 +557,27 @@ export default function Screener() {
                   5年PB分位{sortMark('pbPct')}
                 </th>
                 <th className="num nowrap cursor-pointer" onClick={() => toggleSort('ret20')}>
-                  20日涨跌{sortMark('ret20')}
+                  前20日{sortMark('ret20')}
                 </th>
-                <th className="num nowrap cursor-pointer" onClick={() => toggleSort('ret60')}>
-                  60日涨跌{sortMark('ret60')}
-                </th>
-                <th className="num nowrap cursor-pointer" onClick={() => toggleSort('distMa200')}>
-                  相对MA200{sortMark('distMa200')}
-                </th>
-                <th className="num nowrap cursor-pointer" onClick={() => toggleSort('amount')}>
-                  成交额(万){sortMark('amount')}
-                </th>
+                {isBacktest ? (
+                  <>
+                    <th className="num nowrap text-[var(--accent)]">后20日收益</th>
+                    <th className="num nowrap text-[var(--accent)]">后60日收益</th>
+                    <th className="num nowrap text-[var(--accent)]">后120日收益</th>
+                  </>
+                ) : (
+                  <>
+                    <th className="num nowrap cursor-pointer" onClick={() => toggleSort('ret60')}>
+                      60日涨跌{sortMark('ret60')}
+                    </th>
+                    <th className="num nowrap cursor-pointer" onClick={() => toggleSort('distMa200')}>
+                      相对MA200{sortMark('distMa200')}
+                    </th>
+                    <th className="num nowrap cursor-pointer" onClick={() => toggleSort('amount')}>
+                      成交额(万){sortMark('amount')}
+                    </th>
+                  </>
+                )}
                 <th className="num nowrap">快捷</th>
               </tr>
             </thead>
@@ -415,20 +614,30 @@ export default function Screener() {
                     <ValPctCell value={r.pbPct5Y} />
                   </td>
                   <td className="num mono nowrap">{fmtPct(r.ret20)}</td>
-                  <td className="num mono nowrap">{fmtPct(r.ret60)}</td>
-                  <td className="num mono nowrap">
-                    {r.distMa200 === null ? (
-                      '—'
-                    ) : (
-                      <span className={r.distMa200 >= 0 ? 'up font-medium' : 'down font-medium'}>
-                        {r.distMa200 >= 0 ? '+' : ''}
-                        {(r.distMa200 * 100).toFixed(1)}%
-                      </span>
-                    )}
-                  </td>
-                  <td className="num mono nowrap text-[var(--ink-2)]">
-                    {r.amount !== null ? r.amount.toLocaleString('zh-CN', { maximumFractionDigits: 0 }) : '—'}
-                  </td>
+                  {isBacktest ? (
+                    <>
+                      <td className="num mono nowrap font-medium">{fmtPct(r.ret20Fwd)}</td>
+                      <td className="num mono nowrap font-medium">{fmtPct(r.ret60Fwd)}</td>
+                      <td className="num mono nowrap font-medium">{fmtPct(r.ret120Fwd)}</td>
+                    </>
+                  ) : (
+                    <>
+                      <td className="num mono nowrap">{fmtPct(r.ret60)}</td>
+                      <td className="num mono nowrap">
+                        {r.distMa200 === null ? (
+                          '—'
+                        ) : (
+                          <span className={r.distMa200 >= 0 ? 'up font-medium' : 'down font-medium'}>
+                            {r.distMa200 >= 0 ? '+' : ''}
+                            {(r.distMa200 * 100).toFixed(1)}%
+                          </span>
+                        )}
+                      </td>
+                      <td className="num mono nowrap text-[var(--ink-2)]">
+                        {r.amount !== null ? r.amount.toLocaleString('zh-CN', { maximumFractionDigits: 0 }) : '—'}
+                      </td>
+                    </>
+                  )}
                   <td className="num nowrap" onClick={(e) => e.stopPropagation()}>
                     <div className="inline-flex items-center gap-1">
                       <a

@@ -251,17 +251,24 @@ export default function History() {
             沪深300、择时温度 T_s 与估值 V 三图联动缩放。蓝区代表冰点 / 便宜，红区代表过热 / 昂贵。
           </p>
         </div>
-        <div className="seg" role="group" aria-label="时间范围">
-          {RANGES.map((r) => (
-            <button
-              key={r.key}
-              className={r.key === range ? 'on' : ''}
-              aria-pressed={r.key === range}
-              onClick={() => setRange(r.key)}
-            >
-              {r.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="seg">
+            <a href="#/overview" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">今日市场</a>
+            <a href="#/history" className="on px-3 py-1.5 text-xs font-medium no-underline text-[var(--accent)]">历史走势</a>
+            <a href="#/signals" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">择时信号</a>
+          </div>
+          <div className="seg" role="group" aria-label="时间范围">
+            {RANGES.map((r) => (
+              <button
+                key={r.key}
+                className={r.key === range ? 'on' : ''}
+                aria-pressed={r.key === range}
+                onClick={() => setRange(r.key)}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

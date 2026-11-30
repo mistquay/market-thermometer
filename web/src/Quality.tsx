@@ -10,6 +10,15 @@ const DIFF_TEXT: Record<string, string> = {
   only_local: '本地有、来源缺',
 }
 
+const SOURCE_NAMES: Record<string, string> = {
+  csindex: '中证指数',
+  eastmoney: '东方财富',
+  tdx: '通达信行情',
+  tencent: '腾讯财经',
+  stockdb: 'StockDB',
+  derived: '本地自动计算',
+}
+
 export default function Quality() {
   const [rep, setRep] = useState<QualityReport | null>(null)
   const [job, setJob] = useState<JobStatus | null>(null)
@@ -30,10 +39,13 @@ export default function Quality() {
   useEffect(() => {
     if (!running) return
     const t = setInterval(() => {
-      api.currentJob().then((j) => {
-        setJob(j)
-        if (j?.state !== 'running') load()
-      }, () => {})
+      api.currentJob().then(
+        (j) => {
+          setJob(j)
+          if (j?.state !== 'running') load()
+        },
+        () => {},
+      )
     }, 1500)
     return () => clearInterval(t)
   }, [running, load])
@@ -50,13 +62,14 @@ export default function Quality() {
 
   const check = (codes: string[] = []) => start(() => api.startCrossCheck(codes))
   const fill = async (source: string, codes: string[]) => {
+    const label = SOURCE_NAMES[source] ?? source
     const ok = await confirm({
       title: '补齐缺失交易日',
-      message: `用 ${source} 补齐 ${codes.length} 只股票在本地缺失的交易日？已有数据不会被覆盖，完成后重算市场广度。`,
+      message: `用「${label}」补齐 ${codes.length} 只股票在本地缺失的交易日？已有数据不会被覆盖，完成后自动重算市场广度。`,
       confirmText: '开始补齐',
     })
     if (ok) {
-      toast.info(`已启动 ${source} 补缺口任务（${codes.length} 只）`)
+      toast.info(`已启动 ${label} 补缺口任务（${codes.length} 只）`)
       start(() => api.startGapFill(source, codes))
     }
   }
@@ -72,25 +85,30 @@ export default function Quality() {
 
   return (
     <div className="page">
-      <div className="page-head">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1>数据质量</h1>
-          <p className="sub">
-            只读本地数据检查新鲜度与缺口；交叉核对会请求数据源，手动触发。这里只检测、不修补。
-            {rep && <span className="muted"> 交易日历最新 {rep.calendarLast}，计算耗时 {rep.elapsedMs} ms。</span>}
+          <h1 className="m-0">数据健康诊断</h1>
+          <p className="sub mt-1">
+            自动检查本地 DuckDB 时序库的新鲜度、覆盖完整度与停牌缺口。
+            {rep && <span className="muted"> 最新交易日 {rep.calendarLast} · 扫描耗时 {rep.elapsedMs} ms</span>}
           </p>
         </div>
-        <div className="actions">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="seg">
+            <a href="#/data" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">数据同步</a>
+            <a href="#/quality" className="on px-3 py-1.5 text-xs font-medium no-underline text-[var(--accent)]">健康诊断</a>
+          </div>
           <button className="btn" disabled={loading} onClick={load}>
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            {loading ? '计算中…' : '刷新'}
+            {loading ? '扫描中…' : '重新扫描'}
           </button>
           <button className="btn btn-primary" disabled={running} onClick={() => check()}>
             <ShieldCheck className="h-3.5 w-3.5" />
-            {running ? '核对中…' : '抽样交叉核对'}
+            {running ? '核对中…' : '多源抽样交叉核对'}
           </button>
         </div>
       </div>
+
       {error && <div className="error" role="alert">{error}</div>}
       {job && job.kind === 'crosscheck' && job.log && job.log.length > 0 && <pre className="log panel">{job.log.join('\n')}</pre>}
 
@@ -100,7 +118,7 @@ export default function Quality() {
             <section className="panel">
               <div className="panel-head">
                 <strong>高频盘口/现货采集连续性（近 24 小时）</strong>
-                <span className="muted">存放在独立高频快照库（*-tick.db），用于观测写库争用与断流空档</span>
+                <span className="muted">存储于本地 DuckDB 时序库（market.duckdb）</span>
               </div>
               <table className="table static">
                 <thead>
@@ -138,38 +156,53 @@ export default function Quality() {
           )}
 
           <section className="panel overflow-hidden">
-            <div className="panel-head border-b border-[var(--line)]"><strong>新鲜度</strong><span className="muted">应有日期 = 最新交易日向前推发布时滞（两融等 T+1）</span></div>
+            <div className="panel-head border-b border-[var(--line)]">
+              <strong>指标新鲜度检查</strong>
+              <span className="muted">自动扣除周末与指标固有披露延迟（如两融 T+1）</span>
+            </div>
             <div className="table-scroll">
-            <table className="table static">
-              <thead><tr><th>数据</th><th>来源</th><th>最新日期</th><th>应有日期</th><th>状态</th></tr></thead>
-              <tbody>
-                {freshness.map((f) => (
-                  <tr key={f.id}>
-                    <td><div className="metric-name">{f.name}</div><code className="metric-id">{f.id}</code></td>
-                    <td className="muted">{f.source || '—'}</td>
-                    <td className="mono">{f.last || '—'}</td>
-                    <td className="mono">{f.expected}</td>
-                    <td>
-                      {f.behind < 0 ? <span className="tag tag-bad">无数据</span>
-                        : f.behind === 0 ? <span className="tag tag-ok">最新</span>
-                        : <span className={`tag ${f.behind > 2 ? 'tag-bad' : 'tag-warn'}`}>落后 {f.behind} 个交易日</span>}
-                    </td>
+              <table className="table static">
+                <thead>
+                  <tr>
+                    <th>指标名称</th>
+                    <th>当前数据源</th>
+                    <th>本地最新日期</th>
+                    <th>应达日期</th>
+                    <th>状态</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {freshness.map((f) => (
+                    <tr key={f.id}>
+                      <td className="font-medium text-[var(--ink)]">{f.name}</td>
+                      <td className="muted">{SOURCE_NAMES[f.source] ?? (f.source || '—')}</td>
+                      <td className="mono">{f.last || '—'}</td>
+                      <td className="mono">{f.expected}</td>
+                      <td>
+                        {f.behind < 0 ? (
+                          <span className="tag tag-bad">暂无数据</span>
+                        ) : f.behind === 0 ? (
+                          <span className="tag tag-ok">最新</span>
+                        ) : (
+                          <span className={`tag ${f.behind > 2 ? 'tag-bad' : 'tag-warn'}`}>落后 {f.behind} 个交易日</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </section>
 
           <section className="panel">
             <div className="panel-head">
-              <strong>按日覆盖</strong>
+              <strong>全市场按日覆盖度</strong>
               <span className="muted">
-                最近 {cov.length} 个交易日每天有日线的 A 股数；低于中位数 95% 的日子标为异常
-                {lowDays.length === 0 ? '，当前没有异常日' : `，异常 ${lowDays.length} 天`}
+                最近 {cov.length} 个交易日每日有日线的 A 股数量
+                {lowDays.length === 0 ? '（全部正常，无异常缺失日）' : `（发现 ${lowDays.length} 个偏少交易日）`}
               </span>
               <button className="btn btn-ghost" style={{ marginLeft: 'auto' }} onClick={() => setShowAllCov(!showAllCov)}>
-                {showAllCov ? '只看异常' : '显示全部'}
+                {showAllCov ? '只看异常日' : '查看各日明细'}
               </button>
             </div>
             {covShown.length > 0 && (
@@ -186,29 +219,42 @@ export default function Quality() {
 
           <section className="panel">
             <div className="panel-head">
-              <strong>个股缺口</strong>
+              <strong>个股停牌 / 缺口记录</strong>
               <span className="muted">
-                {rep.windowFrom} 以来，{rep.gapStocks} 只股票在首尾日期之间缺少交易日（合计 {rep.gapDays.toLocaleString('zh-CN')} 个股票·日）。
-                停牌也会表现为缺口；点“核对”向数据源确认该日是否有成交。
+                {rep.windowFrom} 以来共 {rep.gapStocks} 只股票存在交易日间隔（多数为正常停牌，可点「核对」向其他源验证）
               </span>
-              <input className="gap-filter" placeholder="筛选代码" value={gapQ} onChange={(e) => setGapQ(e.target.value)} />
+              <input className="gap-filter" placeholder="输入股票代码筛选" value={gapQ} onChange={(e) => setGapQ(e.target.value)} />
             </div>
             {gaps.length === 0 ? (
-              <div className="empty">{allGaps.length === 0 ? '没有缺口。' : '没有匹配的股票。'}</div>
+              <div className="empty">{allGaps.length === 0 ? '没有缺失记录。' : '没有匹配的股票代码。'}</div>
             ) : (
               <div className="table-scroll scroll-y">
                 <table className="table static">
-                  <thead><tr><th>代码</th><th className="num">缺失交易日</th><th>缺口区间</th><th></th></tr></thead>
+                  <thead>
+                    <tr>
+                      <th>股票代码</th>
+                      <th className="num">间隔天数</th>
+                      <th>日期段</th>
+                      <th></th>
+                    </tr>
+                  </thead>
                   <tbody>
                     {gaps.map((g) => (
                       <tr key={g.code}>
                         <td className="mono">{g.code}</td>
                         <td className="num mono">{g.missing}</td>
                         <td className="mono small">
-                          {(g.runs ?? []).slice(0, 4).map((r) => (r.from === r.to ? r.from : `${r.from} ~ ${r.to}`) + `（${r.days}）`).join('，')}
+                          {(g.runs ?? [])
+                            .slice(0, 4)
+                            .map((r) => (r.from === r.to ? r.from : `${r.from} ~ ${r.to}`) + `（${r.days}）`)
+                            .join('，')}
                           {(g.runs ?? []).length > 4 && ` 等 ${g.runs.length} 段`}
                         </td>
-                        <td className="num"><button className="btn btn-ghost" disabled={running} onClick={() => check([g.code])}>核对</button></td>
+                        <td className="num">
+                          <button className="btn btn-ghost" disabled={running} onClick={() => check([g.code])}>
+                            核对
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -219,54 +265,72 @@ export default function Quality() {
 
           <section className="panel">
             <div className="panel-head">
-              <strong>交叉核对</strong>
+              <strong>多数据源交叉核对</strong>
               <span className="muted">
                 {cc
-                  ? `${new Date(cc.at).toLocaleString('zh-CN', { hour12: false })}，${cc.codes.length} 只股票，${cc.from} 起；以本地数据为基准，${cc.recentFrom} 及以后的差异记为“近期”（数据源可能仍是临时值）`
-                  : '尚未运行。默认抽样 30 只股票（固定包含 600000），比较收盘价、除权乘数与缺失日期。'}
+                  ? `${new Date(cc.at).toLocaleString('zh-CN', { hour12: false })} 抽样 ${cc.codes.length} 只股票对比结果`
+                  : '尚未运行抽样核对，点击右上角「多源抽样交叉核对」可验证多个数据源一致性。'}
               </span>
             </div>
             {cc && (
               <>
                 <div className="table-scroll">
-                <table className="table static">
-                  <thead>
-                    <tr><th>数据源</th><th className="num">股票</th><th className="num">日线</th><th className="num">收盘价不一致</th><th className="num">除权乘数不一致</th><th className="num">本地缺</th><th className="num">来源缺</th><th className="num">近期差异</th><th>说明</th></tr>
-                  </thead>
-                  <tbody>
-                    {(cc.sources ?? []).map((s) => (
-                      <tr key={s.source}>
-                        <td>{s.source}</td>
-                        <td className="num mono">{s.codes}</td>
-                        <td className="num mono">{s.compared.toLocaleString('zh-CN')}</td>
-                        <td className={`num mono ${s.close ? 'bad-text' : ''}`}>{s.close}</td>
-                        <td className={`num mono ${s.mult ? 'bad-text' : ''}`}>{s.mult}</td>
-                        <td className={`num mono ${s.onlySource ? 'bad-text' : ''}`}>{s.onlySource}</td>
-                        <td className="num mono">{s.onlyLocal}</td>
-                        <td className="num mono muted">{s.recent}</td>
-                        <td className="muted small">
-                          {s.skipped || (s.errors?.length ? `${s.errors.length} 只失败：${s.errors[0]}` : '')}
-                          {missingCodes(s.source).length > 0 && (
-                            <button className="btn btn-ghost" disabled={running} onClick={() => fill(s.source, missingCodes(s.source))}>
-                              用 {s.source} 补齐本地缺失（{missingCodes(s.source).length} 只）
-                            </button>
-                          )}
-                        </td>
+                  <table className="table static">
+                    <thead>
+                      <tr>
+                        <th>对比数据源</th>
+                        <th className="num">核对股票数</th>
+                        <th className="num">对比日线数</th>
+                        <th className="num">收盘价差异</th>
+                        <th className="num">复权因子差异</th>
+                        <th className="num">本地缺失</th>
+                        <th className="num">对方缺失</th>
+                        <th>修复操作</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {(cc.sources ?? []).map((s) => (
+                        <tr key={s.source}>
+                          <td>{SOURCE_NAMES[s.source] ?? s.source}</td>
+                          <td className="num mono">{s.codes}</td>
+                          <td className="num mono">{s.compared.toLocaleString('zh-CN')}</td>
+                          <td className={`num mono ${s.close ? 'bad-text' : ''}`}>{s.close}</td>
+                          <td className={`num mono ${s.mult ? 'bad-text' : ''}`}>{s.mult}</td>
+                          <td className={`num mono ${s.onlySource ? 'bad-text' : ''}`}>{s.onlySource}</td>
+                          <td className="num mono">{s.onlyLocal}</td>
+                          <td className="muted small">
+                            {missingCodes(s.source).length > 0 ? (
+                              <button className="btn btn-ghost" disabled={running} onClick={() => fill(s.source, missingCodes(s.source))}>
+                                一键补齐缺失（{missingCodes(s.source).length} 只）
+                              </button>
+                            ) : (
+                              s.skipped || '一致'
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
                 {cc.diffs && cc.diffs.length > 0 && (
                   <div className="scroll-y">
                     <table className="table static">
-                      <thead><tr><th>代码</th><th>来源</th><th>日期</th><th>差异</th><th className="num">本地</th><th className="num">来源</th></tr></thead>
+                      <thead>
+                        <tr>
+                          <th>代码</th>
+                          <th>来源</th>
+                          <th>日期</th>
+                          <th>差异类型</th>
+                          <th className="num">本地值</th>
+                          <th className="num">来源值</th>
+                        </tr>
+                      </thead>
                       <tbody>
                         {cc.diffs.map((d, i) => (
                           <tr key={i} className={d.recent ? 'muted' : ''}>
                             <td className="mono">{d.code}</td>
-                            <td>{d.src}</td>
-                            <td className="mono">{d.date}{d.recent && ' · 近期'}</td>
+                            <td>{SOURCE_NAMES[d.src] ?? d.src}</td>
+                            <td className="mono">{d.date}</td>
                             <td>{DIFF_TEXT[d.kind] ?? d.kind}</td>
                             <td className="num mono">{d.kind === 'only_source' ? '—' : d.local.toFixed(4)}</td>
                             <td className="num mono">{d.kind === 'only_local' ? '—' : d.source.toFixed(4)}</td>
@@ -274,7 +338,6 @@ export default function Quality() {
                         ))}
                       </tbody>
                     </table>
-                    {cc.truncated && <p className="disclaimer" style={{ padding: '8px 16px' }}>差异较多，只保留前 300 条。</p>}
                   </div>
                 )}
               </>

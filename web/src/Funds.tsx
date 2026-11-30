@@ -318,6 +318,11 @@ export default function Funds() {
               </ul>
             )}
           </div>
+          <div className="seg">
+            <a href="#/screener" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">选股筛选</a>
+            <a href="#/quote" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">K线看盘</a>
+            <a href="#/funds" className="on px-3 py-1.5 text-xs font-medium no-underline text-[var(--accent)]">场外基金</a>
+          </div>
           <button className="btn btn-primary" disabled={running || !configured} onClick={sync}>
             <RefreshCw className={`h-3.5 w-3.5 ${running ? 'animate-spin' : ''}`} />
             {running ? '同步中…' : infoCount === 0 ? '下载清单并同步' : '同步净值'}
@@ -325,7 +330,14 @@ export default function Funds() {
         </div>
       </div>
 
-      {!configured && <div className="notice">未配置场外基金数据源（config.yaml 的 funds.sources）。</div>}
+      {!configured && (
+        <div className="notice flex flex-wrap items-center justify-between gap-2">
+          <span>尚未启用场外基金数据源插件。</span>
+          <a href="#/plugins" className="btn btn-primary h-7 px-3 text-xs no-underline">
+            前往插件商店启用「天天基金」 →
+          </a>
+        </div>
+      )}
       {error && (
         <div className="error" role="alert">
           {error}

@@ -1,51 +1,53 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Database, KeyRound, RotateCcw, Save, SlidersHorizontal } from 'lucide-react'
-import { api, ApiError, type AppConfig, type AppConfigResp } from './api'
+import { Archive, CheckCircle2, Database, Download, Globe, HardDriveDownload, KeyRound, PackagePlus, Save, Sparkles, Trash2, Wifi } from 'lucide-react'
+import { api, ApiError, type AppConfig, type AppConfigResp, type EngineStats } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
 
 const inputCls =
-  'h-8 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 text-xs mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none'
+  'h-8.5 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-3 text-xs mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none'
 
-const splitCSV = (s: string) =>
-  s
-    .split(/[,，\n]/)
-    .map((x) => x.trim())
-    .filter(Boolean)
-
-const joinCSV = (xs?: string[] | null) => (xs ?? []).join(', ')
-
-const SOURCE_LABEL: Record<string, string> = {
-  db: '数据库配置（app_config）',
-  default: '内置零配置默认',
-  imported: '由旧版 config.yaml 自动迁移入库',
-  yaml: '命令行 -c YAML 覆盖',
+function formatBytes(n?: number) {
+  if (!n || n <= 0) return '0 MB'
+  if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`
+  return `${(n / 1024).toFixed(0)} KB`
 }
 
 export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
   const [resp, setResp] = useState<AppConfigResp | null>(null)
   const [cfg, setCfg] = useState<AppConfig | null>(null)
-  const [routesText, setRoutesText] = useState('')
+  const [eng, setEng] = useState<EngineStats | null>(null)
+  const [tickBooks, setTickBooks] = useState(0)
   const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState('')
-  const [warn, setWarn] = useState('')
+  const [govBusy, setGovBusy] = useState('')
+  const [snapLabel, setSnapLabel] = useState('')
+  const [testingProxy, setTestingProxy] = useState(false)
+  const [proxyResult, setProxyResult] = useState<{ ok: boolean; text: string } | null>(null)
   const [error, setError] = useState('')
-  const confirm = useConfirm()
   const toast = useToast()
+  const confirm = useConfirm()
 
   // 密码修改
   const [oldPw, setOldPw] = useState('')
   const [newPw, setNewPw] = useState('')
   const [confirmPw, setConfirmPw] = useState('')
-  const [pwMsg, setPwMsg] = useState('')
+  const [pwBusy, setPwBusy] = useState(false)
 
   const load = useCallback(() => {
     api.appConfig().then(
       (r) => {
         setResp(r)
         setCfg(structuredClone(r.config))
-        setRoutesText(JSON.stringify(r.config.sources.routes ?? {}, null, 2))
+        if (r.engineStats) setEng(r.engineStats)
       },
       (e: Error) => setError(e.message),
+    )
+    api.storageState().then(
+      (st) => {
+        setEng(st.engineStats)
+        setTickBooks(st.tickStats?.books ?? 0)
+      },
+      () => {},
     )
   }, [])
 
@@ -53,86 +55,162 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
     load()
   }, [load])
 
-  const save = async () => {
+  const saveNetwork = async () => {
     if (!cfg) return
     setBusy(true)
     setError('')
-    setMsg('')
-    setWarn('')
     try {
-      let parsedRoutes = cfg.sources.routes
-      if (routesText.trim()) {
-        parsedRoutes = JSON.parse(routesText) as Record<string, string[]>
-      }
-      const next: AppConfig = { ...cfg, sources: { ...cfg.sources, routes: parsedRoutes } }
-      const r = await api.saveAppConfig(next)
+      const r = await api.saveAppConfig(cfg)
       setCfg(structuredClone(r.config))
-      const savedMsg =
-        r.hotApplied && r.hotApplied.length > 0
-          ? `配置已写入数据库；热更新已立即生效：${r.hotApplied.join(', ')}`
-          : '配置已写入数据库（app_config）。'
-      setMsg(savedMsg)
-      toast.success(savedMsg)
-      if (r.restartRequired) {
-        setWarn('包含端口/代理/数据源/WS 通道变更：已持久化到数据库，重启 mt serve 后生效（无需 config.yaml）。')
-      }
+      toast.success(r.restartRequired ? '配置已保存（监听端口变更将在下次启动生效）' : '网络与基础设置已保存并立即生效')
       load()
       onSaved?.()
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e))
+      setError(e instanceof ApiError ? e.message : String(e))
     } finally {
       setBusy(false)
     }
   }
 
-  const reset = async () => {
-    const ok = await confirm({
-      title: '恢复内置零配置默认值',
-      message: '确认将数据库系统配置重置为内置零配置默认值？（将保留管理员口令与历史数据）',
-      confirmText: '确认重置',
-      danger: true,
-    })
-    if (!ok) return
-    setBusy(true)
-    setError('')
-    setMsg('')
-    setWarn('')
+  const testProxy = async () => {
+    if (!cfg) return
+    setTestingProxy(true)
+    setProxyResult(null)
     try {
-      await api.resetAppConfig()
-      setMsg('已重置为内置零配置默认值。')
-      toast.success('已重置为内置零配置默认值')
-      setWarn('部分启动级参数需重启 mt serve 后生效。')
-      load()
-      onSaved?.()
+      const r = await api.testProxy(cfg.httpProxy)
+      if (r.ok) {
+        setProxyResult({ ok: true, text: `连通正常（HTTP ${r.status} · ${r.elapsedMs}ms）` })
+      } else {
+        setProxyResult({ ok: false, text: `连接失败：${r.error}` })
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setProxyResult({ ok: false, text: e instanceof ApiError ? e.message : String(e) })
     } finally {
-      setBusy(false)
+      setTestingProxy(false)
     }
   }
 
   const changePassword = async () => {
     setError('')
-    setPwMsg('')
-    if (newPw.trim().length < 8) return setError('新口令长度至少 8 位')
-    if (newPw !== confirmPw) return setError('两次输入的新口令不一致')
+    if (newPw.trim().length < 8) return setError('新密码长度至少需要 8 位')
+    if (newPw !== confirmPw) return setError('两次输入的新密码不一致')
+    setPwBusy(true)
     try {
       await api.changePassword(oldPw, newPw)
       setOldPw('')
       setNewPw('')
       setConfirmPw('')
-      setPwMsg('管理员口令已更新并存入数据库。')
+      toast.success('登录密码已更新')
       onSaved?.()
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setPwBusy(false)
+    }
+  }
+
+  const compactAll = async () => {
+    setGovBusy('compact')
+    setError('')
+    try {
+      const res = await api.compactStorage()
+      setEng(res.engineStats)
+      const savedTxt = res.report.savedBytes > 1024 * 100 ? `释放 ${formatBytes(res.report.savedBytes)}` : '空间已处于最紧凑状态'
+      toast.success(`三库整理完成（${savedTxt} · ${res.report.elapsedMs}ms）`)
+      onSaved?.()
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setGovBusy('')
+    }
+  }
+
+  const pruneTick = async (keepDays: number) => {
+    const ok = await confirm({
+      title: '清理高频盘口历史',
+      message:
+        keepDays <= 0
+          ? '确认清空高频盘口专用库（tick.duckdb）中的全部历史快照吗？A 股日线与投研主库完全不受影响。'
+          : `确认清理高频盘口库中 ${keepDays} 天以前的历史盘口数据吗？`,
+      confirmText: '确认清理',
+      danger: keepDays <= 0,
+    })
+    if (!ok) return
+    setGovBusy('prune')
+    setError('')
+    try {
+      const res = await api.pruneTickHistory(keepDays)
+      setEng(res.engineStats)
+      setTickBooks(res.tickStats?.books ?? 0)
+      toast.success(`已清理 ${res.deleted.toLocaleString()} 条过期高频盘口快照`)
+      onSaved?.()
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setGovBusy('')
+    }
+  }
+
+  const exportParquet = async () => {
+    setGovBusy('export')
+    setError('')
+    try {
+      const res = await api.exportParquetSnapshot(snapLabel.trim())
+      setEng(res.engineStats)
+      setSnapLabel('')
+      toast.success(`已导出压缩 Parquet 快照包「${res.snapshot.name}」（${formatBytes(res.snapshot.bytes)}）`)
+      onSaved?.()
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setGovBusy('')
+    }
+  }
+
+  const importParquet = async (name: string) => {
+    const ok = await confirm({
+      title: '恢复导入 Parquet 投研数据包',
+      message: `确认从快照包「${name}」增量合并导入时序数据到投研主库吗？（已有相同日期记录自动跳过，不会覆盖破坏现有数据）`,
+      confirmText: '开始极速导入',
+    })
+    if (!ok) return
+    setGovBusy(`import:${name}`)
+    setError('')
+    try {
+      const res = await api.importParquetSnapshot(name)
+      setEng(res.engineStats)
+      const total = Object.values(res.imported).reduce((a, b) => a + b, 0)
+      toast.success(`快照导入完成，共扫描并补齐 ${total.toLocaleString()} 行历史记录`)
+      onSaved?.()
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setGovBusy('')
+    }
+  }
+
+  const removeSnapshot = async (name: string) => {
+    const ok = await confirm({
+      title: '删除本地快照包',
+      message: `确认删除本地快照目录「data/snapshots/${name}」吗？`,
+      confirmText: '删除快照',
+      danger: true,
+    })
+    if (!ok) return
+    try {
+      const res = await api.deleteSnapshot(name)
+      setEng(res.engineStats)
+      toast.success(`已删除快照包「${name}」`)
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e))
     }
   }
 
   if (!resp || !cfg) {
-    return <div className="panel empty">{error ? <span className="bad-text">{error}</span> : '加载系统配置中…'}</div>
+    return <div className="panel empty">{error ? <span className="bad-text">{error}</span> : '加载设置中…'}</div>
   }
 
-  const def = resp.defaults
+  const snapshots = eng?.snapshots ?? []
 
   return (
     <div className="flex flex-col gap-4">
@@ -141,316 +219,252 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
           {error}
         </div>
       )}
-      {msg && <div className="ok-note">{msg}</div>}
-      {warn && <div className="notice">{warn}</div>}
 
-      {/* 顶栏：来源与存储路径白盒展示 */}
+      {/* 1. 网络代理与基础参数 */}
       <section className="panel overflow-hidden">
         <div className="panel-head border-b border-[var(--line)]">
-          <div className="flex flex-wrap items-center gap-2">
-            <Database className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-            <strong>零配置数据库化配置中心（app_config）</strong>
-            <span className="tag tag-ok">{SOURCE_LABEL[resp.source] ?? resp.source}</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-            <button className="btn btn-ghost" disabled={busy} onClick={reset}>
-              <RotateCcw className="h-3.5 w-3.5" />
-              恢复内置默认
-            </button>
-            <button className="btn btn-primary" disabled={busy} onClick={save}>
-              <Save className="h-3.5 w-3.5" />
-              {busy ? '保存中…' : '保存全部配置'}
-            </button>
-          </div>
+          <Globe className="h-4 w-4 text-[var(--accent)]" />
+          <strong>网络代理与服务基础设置</strong>
+          <span className="muted text-xs">A 股数据源始终本机直连；代理仅用于 Telegram 推送及海外扩展插件，保存立即生效</span>
         </div>
-        <div className="grid grid-cols-1 gap-2 bg-[var(--bg-subtle)] px-5 py-3 text-xs text-[var(--ink-2)] md:grid-cols-3">
-          <div>
-            主库路径：<span className="mono text-[var(--ink)]">{resp.dbPath}</span>
-          </div>
-          <div>
-            高频盘口库：<span className="mono text-[var(--ink)]">{resp.tickDbPath}</span>
-          </div>
-          <div>
-            最近保存：<span className="mono text-[var(--ink)]">{resp.updatedAt ? new Date(resp.updatedAt).toLocaleString('zh-CN', { hour12: false }) : '使用内置默认'}</span>
-          </div>
-        </div>
-      </section>
-
-      {/* 1. Polymarket 盘口采集与公允概率策略 */}
-      <section className="panel overflow-hidden">
-        <div className="panel-head border-b border-[var(--line)]">
-          <SlidersHorizontal className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-          <strong>Polymarket 盘口采集与影子策略参数</strong>
-          <span className="tag tag-cold">minEdge / Student-t df 支持热更新</span>
-        </div>
-        <div className="grid grid-cols-1 gap-3.5 p-5 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>数据源插件</span>
-            <input className={inputCls} value={cfg.polymarket.source} onChange={(e) => setCfg({ ...cfg, polymarket: { ...cfg.polymarket, source: e.target.value } })} />
-            <small className="text-[11px] text-[var(--ink-3)]">默认：{def.polymarket.source}（留空停用）</small>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>
-              Student-t 肥尾自由度 df <span className="tag tag-ok ml-1">热更新</span>
-            </span>
-            <input
-              type="number"
-              step={1}
-              min={0}
-              className={inputCls}
-              value={cfg.polymarket.strategy.df}
-              onChange={(e) =>
-                setCfg({
-                  ...cfg,
-                  polymarket: { ...cfg.polymarket, strategy: { ...cfg.polymarket.strategy, df: e.target.valueAsNumber || 0 } },
-                })
-              }
-            />
-            <small className="text-[11px] text-[var(--ink-3)]">默认：{def.polymarket.strategy.df}（0=正态，推荐 5–8 缓解尾部过自信）</small>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>
-              最小记录 Edge (美元/股) <span className="tag tag-ok ml-1">热更新</span>
-            </span>
-            <input
-              type="number"
-              step={0.01}
-              min={0}
-              max={0.5}
-              className={inputCls}
-              value={cfg.polymarket.strategy.minEdge}
-              onChange={(e) =>
-                setCfg({
-                  ...cfg,
-                  polymarket: { ...cfg.polymarket, strategy: { ...cfg.polymarket.strategy, minEdge: e.target.valueAsNumber || 0 } },
-                })
-              }
-            />
-            <small className="text-[11px] text-[var(--ink-3)]">默认：{def.polymarket.strategy.minEdge}（即 3¢）</small>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>盘口采集间隔 (ms)</span>
-            <input
-              type="number"
-              step={500}
-              min={0}
-              className={inputCls}
-              value={cfg.polymarket.book.everyMs}
-              onChange={(e) =>
-                setCfg({
-                  ...cfg,
-                  polymarket: { ...cfg.polymarket, book: { ...cfg.polymarket.book, everyMs: e.target.valueAsNumber || 0 } },
-                })
-              }
-            />
-            <small className="text-[11px] text-[var(--ink-3)]">默认：{def.polymarket.book.everyMs}ms（0=不采集，重启生效）</small>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>每边深度档位 / 保留天数</span>
-            <div className="flex gap-1.5">
+        <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-3">
+          <label className="flex flex-col gap-1.5 text-xs text-[var(--ink-2)]">
+            <span className="font-medium text-[var(--ink)]">海外出站代理（可选）</span>
+            <div className="flex gap-2">
               <input
-                type="number"
-                className={`${inputCls} w-full`}
-                value={cfg.polymarket.book.levels}
-                onChange={(e) =>
-                  setCfg({ ...cfg, polymarket: { ...cfg.polymarket, book: { ...cfg.polymarket.book, levels: e.target.valueAsNumber || 10 } } })
-                }
+                className={`${inputCls} flex-1`}
+                placeholder="例如 http://127.0.0.1:7890"
+                value={cfg.httpProxy}
+                onChange={(e) => setCfg({ ...cfg, httpProxy: e.target.value })}
               />
-              <input
-                type="number"
-                className={`${inputCls} w-full`}
-                value={cfg.polymarket.book.keepDays}
-                onChange={(e) =>
-                  setCfg({ ...cfg, polymarket: { ...cfg.polymarket, book: { ...cfg.polymarket.book, keepDays: e.target.valueAsNumber || 14 } } })
-                }
-              />
+              <button
+                type="button"
+                className="btn shrink-0 text-xs"
+                disabled={testingProxy || !cfg.httpProxy.trim()}
+                onClick={testProxy}
+              >
+                <Wifi className="h-3.5 w-3.5" />
+                {testingProxy ? '检测中…' : '测速'}
+              </button>
             </div>
-            <small className="text-[11px] text-[var(--ink-3)]">默认：{def.polymarket.book.levels} 档 / {def.polymarket.book.keepDays} 天</small>
+            {proxyResult ? (
+              <small className={proxyResult.ok ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}>{proxyResult.text}</small>
+            ) : (
+              <small className="text-[11px] text-[var(--ink-3)]">不使用海外插件或 Telegram 时留空即可</small>
+            )}
           </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)] sm:col-span-2 lg:col-span-3">
-            <span>同步与采集系列（逗号分隔）</span>
+
+          <label className="flex flex-col gap-1.5 text-xs text-[var(--ink-2)]">
+            <span className="font-medium text-[var(--ink)]">Web 访问地址与端口</span>
             <input
               className={inputCls}
-              value={joinCSV(cfg.polymarket.series)}
-              onChange={(e) => setCfg({ ...cfg, polymarket: { ...cfg.polymarket, series: splitCSV(e.target.value) } })}
+              value={cfg.listen}
+              onChange={(e) => setCfg({ ...cfg, listen: e.target.value })}
             />
-            <small className="text-[11px] text-[var(--ink-3)]">默认：{joinCSV(def.polymarket.series)}</small>
+            <small className="text-[11px] text-[var(--ink-3)]">默认 127.0.0.1:8080（仅本机可访问）</small>
           </label>
-        </div>
-        <div className="flex flex-wrap gap-6 border-t border-[var(--line)] bg-[var(--bg-subtle)] px-5 py-3 text-xs">
-          <label className="flex items-center gap-2 text-[var(--ink)]">
-            <input
-              type="checkbox"
-              checked={cfg.polymarket.book.ws}
-              onChange={(e) => setCfg({ ...cfg, polymarket: { ...cfg.polymarket, book: { ...cfg.polymarket.book, ws: e.target.checked } } })}
-            />
-            启用 WebSocket 实时盘口与币安现货推送（断线自动回退 REST）
-          </label>
-          <label className="flex items-center gap-2 text-[var(--ink)]">
-            <input
-              type="checkbox"
-              checked={cfg.polymarket.strategy.shadow}
-              onChange={(e) => setCfg({ ...cfg, polymarket: { ...cfg.polymarket, strategy: { ...cfg.polymarket.strategy, shadow: e.target.checked } } })}
-            />
-            启用公允概率影子策略
-          </label>
-          <label className="flex items-center gap-2 text-[var(--ink)]">
-            <input
-              type="checkbox"
-              checked={cfg.polymarket.proxy}
-              onChange={(e) => setCfg({ ...cfg, polymarket: { ...cfg.polymarket, proxy: e.target.checked } })}
-            />
-            Polymarket 经 HTTP 代理出站
-          </label>
-        </div>
-      </section>
 
-      {/* 2. 服务监听、网络代理与加密货币配置 */}
-      <section className="panel overflow-hidden">
-        <div className="panel-head border-b border-[var(--line)]">
-          <strong>服务网络与加密货币行情</strong>
-          <span className="muted text-xs">保存后重启 mt serve 生效（也可用命令行 -listen 临时覆盖监听端口）</span>
-        </div>
-        <div className="grid grid-cols-1 gap-3.5 p-5 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>HTTP 监听地址</span>
-            <input className={inputCls} value={cfg.listen} onChange={(e) => setCfg({ ...cfg, listen: e.target.value })} />
-            <small className="text-[11px] text-[var(--ink-3)]">默认：{def.listen}</small>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>出站 HTTP 代理（可选）</span>
-            <input className={inputCls} placeholder="如 http://127.0.0.1:7890" value={cfg.httpProxy} onChange={(e) => setCfg({ ...cfg, httpProxy: e.target.value })} />
-            <small className="text-[11px] text-[var(--ink-3)]">用于 Telegram 及勾选代理的海外源，A 股源始终直连</small>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>全量回填起始日</span>
-            <input className={inputCls} value={cfg.backfillStart} onChange={(e) => setCfg({ ...cfg, backfillStart: e.target.value })} />
-            <small className="text-[11px] text-[var(--ink-3)]">默认：{def.backfillStart}</small>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>加密行情同步间隔 (分)</span>
+          <label className="flex flex-col gap-1.5 text-xs text-[var(--ink-2)]">
+            <span className="font-medium text-[var(--ink)]">历史数据回填起点</span>
             <input
-              type="number"
-              min={1}
+              type="date"
               className={inputCls}
-              value={cfg.crypto.everyMin}
-              onChange={(e) => setCfg({ ...cfg, crypto: { ...cfg.crypto, everyMin: e.target.valueAsNumber || 15 } })}
+              value={cfg.backfillStart}
+              onChange={(e) => setCfg({ ...cfg, backfillStart: e.target.value })}
             />
-            <small className="text-[11px] text-[var(--ink-3)]">默认：{def.crypto.everyMin} 分钟</small>
+            <small className="text-[11px] text-[var(--ink-3)]">全量回填时拉取该日期以来的历史数据</small>
           </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>加密数据源顺序</span>
-            <input className={inputCls} value={joinCSV(cfg.crypto.sources)} onChange={(e) => setCfg({ ...cfg, crypto: { ...cfg.crypto, sources: splitCSV(e.target.value) } })} />
-            <small className="text-[11px] text-[var(--ink-3)]">默认：{joinCSV(def.crypto.sources)}</small>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)] sm:col-span-2">
-            <span>加密交易对（逗号分隔）</span>
-            <input className={inputCls} value={joinCSV(cfg.crypto.symbols)} onChange={(e) => setCfg({ ...cfg, crypto: { ...cfg.crypto, symbols: splitCSV(e.target.value) } })} />
-            <small className="text-[11px] text-[var(--ink-3)]">默认：{joinCSV(def.crypto.symbols)}</small>
-          </label>
-          <label className="flex items-center gap-2 pt-5 text-xs text-[var(--ink)]">
-            <input
-              type="checkbox"
-              checked={cfg.crypto.proxy}
-              onChange={(e) => setCfg({ ...cfg, crypto: { ...cfg.crypto, proxy: e.target.checked } })}
-            />
-            加密行情经 HTTP 代理
-          </label>
+        </div>
+        <div className="flex items-center justify-end border-t border-[var(--line)] bg-[var(--bg-subtle)] px-5 py-3">
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={saveNetwork}>
+            <Save className="h-3.5 w-3.5" />
+            {busy ? '保存中…' : '保存网络设置'}
+          </button>
         </div>
       </section>
 
-      {/* 3. A 股数据源路由 */}
-      <section className="panel overflow-hidden">
-        <div className="panel-head border-b border-[var(--line)]">
-          <strong>A 股指标、个股与基金数据源路由</strong>
-          <span className="muted text-xs">控制数据同步时的主源与回退顺序（重启生效）</span>
-        </div>
-        <div className="grid grid-cols-1 gap-3.5 p-5 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>启用的指标插件</span>
-            <input className={inputCls} value={joinCSV(cfg.sources.enabled)} onChange={(e) => setCfg({ ...cfg, sources: { ...cfg.sources, enabled: splitCSV(e.target.value) } })} />
-            <small className="text-[11px] text-[var(--ink-3)]">默认：{joinCSV(def.sources.enabled)}</small>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>个股日线源（优先级）</span>
-            <input className={inputCls} value={joinCSV(cfg.stocks.sources)} onChange={(e) => setCfg({ ...cfg, stocks: { ...cfg.stocks, sources: splitCSV(e.target.value) } })} />
-            <small className="text-[11px] text-[var(--ink-3)]">默认：{joinCSV(def.stocks.sources)}</small>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>场内基金源 / 并发数</span>
-            <div className="flex gap-1.5">
-              <input className={`${inputCls} flex-1`} value={joinCSV(cfg.stocks.fundSources)} onChange={(e) => setCfg({ ...cfg, stocks: { ...cfg.stocks, fundSources: splitCSV(e.target.value) } })} />
-              <input
-                type="number"
-                min={1}
-                max={16}
-                className={`${inputCls} w-16`}
-                value={cfg.stocks.concurrency}
-                onChange={(e) => setCfg({ ...cfg, stocks: { ...cfg.stocks, concurrency: e.target.valueAsNumber || 4 } })}
-              />
-            </div>
-            <small className="text-[11px] text-[var(--ink-3)]">默认：{joinCSV(def.stocks.fundSources)} · 并发 {def.stocks.concurrency}</small>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>场外基金净值源</span>
-            <input className={inputCls} value={joinCSV(cfg.funds.sources)} onChange={(e) => setCfg({ ...cfg, funds: { ...cfg.funds, sources: splitCSV(e.target.value) } })} />
-            <small className="text-[11px] text-[var(--ink-3)]">默认：{joinCSV(def.funds.sources)}</small>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)] sm:col-span-2 lg:col-span-4">
-            <span>指标路由表 JSON（metric → 数据源优先级，空数组表示不同步）</span>
-            <textarea
-              rows={6}
-              className="w-full rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] p-2.5 text-xs mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-              value={routesText}
-              onChange={(e) => setRoutesText(e.target.value)}
-            />
-          </label>
-        </div>
-      </section>
-
-      {/* 4. 管理员口令修改 */}
+      {/* 2. 管理员密码修改 */}
       <section className="panel overflow-hidden">
         <div className="panel-head border-b border-[var(--line)]">
           <KeyRound className="h-4 w-4 text-[var(--accent)]" />
-          <strong>管理员访问口令（bcrypt 存库）</strong>
-          <span className="muted text-xs">不再依赖 config.yaml 中的 admin_password_hash</span>
+          <strong>修改登录密码</strong>
+          <span className="muted text-xs">密码经 bcrypt 加密存储在本地数据库</span>
         </div>
-        <div className="flex flex-wrap items-end gap-3 p-5">
+        <div className="flex flex-wrap items-end gap-3.5 p-5">
           <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>当前口令</span>
-            <input type="password" className={`${inputCls} w-44`} value={oldPw} onChange={(e) => setOldPw(e.target.value)} />
+            <span>当前密码</span>
+            <input type="password" className={`${inputCls} w-48`} value={oldPw} onChange={(e) => setOldPw(e.target.value)} />
           </label>
           <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>新口令（至少 8 位）</span>
-            <input type="password" className={`${inputCls} w-44`} value={newPw} onChange={(e) => setNewPw(e.target.value)} />
+            <span>新密码（至少 8 位）</span>
+            <input type="password" className={`${inputCls} w-48`} value={newPw} onChange={(e) => setNewPw(e.target.value)} />
           </label>
           <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>确认新口令</span>
-            <input type="password" className={`${inputCls} w-44`} value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} />
+            <span>确认新密码</span>
+            <input type="password" className={`${inputCls} w-48`} value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} />
           </label>
-          <button className="btn btn-primary" disabled={!newPw || !confirmPw} onClick={changePassword}>
-            更新口令
+          <button type="button" className="btn btn-primary h-8.5" disabled={pwBusy || !newPw || !confirmPw} onClick={changePassword}>
+            更新密码
           </button>
-          {pwMsg && <span className="ok-text text-xs">{pwMsg}</span>}
         </div>
       </section>
 
-      {/* 外部进程插件安全边界说明 */}
-      {cfg.plugins && cfg.plugins.length > 0 && (
-        <section className="panel overflow-hidden">
-          <div className="panel-head border-b border-[var(--line)]">
-            <strong>外部进程插件（只读展示）</strong>
-            <span className="muted text-xs">为防止 Web 端任意命令执行，可执行路径仅支持通过本机 CLI（mt config import）配置</span>
+      {/* 3. 三库冷热物理分层与数据存储治理 */}
+      <section className="panel overflow-hidden">
+        <div className="panel-head flex-wrap border-b border-[var(--line)]">
+          <Database className="h-4 w-4 text-[var(--accent)]" />
+          <strong>三库冷热物理分层与存储治理</strong>
+          <span className="tag tag-ok">
+            <CheckCircle2 className="h-3 w-3" />
+            SQLite 元数据 + 双 DuckDB 冷热隔离
+          </span>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <a href="/api/storage/backup-meta" download className="btn h-8 px-2.5 text-xs no-underline">
+              <Download className="h-3.5 w-3.5" />
+              备份个人配置与笔记 (.db)
+            </a>
+            <button type="button" className="btn btn-primary h-8 px-3 text-xs" disabled={!!govBusy} onClick={compactAll}>
+              <Sparkles className="h-3.5 w-3.5" />
+              {govBusy === 'compact' ? '空间回收整理中…' : '一键空间瘦身整理'}
+            </button>
           </div>
-          <div className="p-4 text-xs mono text-[var(--ink-2)]">
-            {cfg.plugins.map((pl, idx) => (
-              <div key={idx}>
-                {pl.dir} → [{pl.command.join(' ')}] {pl.disabled ? '(已停用)' : ''}
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 p-5 lg:grid-cols-3">
+          <div className="flex flex-col justify-between rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] p-4">
+            <div>
+              <div className="flex items-center justify-between">
+                <strong className="text-xs font-semibold text-[var(--ink)]">{eng?.duckEngine || 'DuckDB 投研主库'}</strong>
+                <span className="tag tag-cold mono">{formatBytes(eng?.duckBytes)}</span>
               </div>
-            ))}
+              <div className="mt-1.5 break-all text-xs mono text-[var(--ink-2)]">{eng?.duckPath || 'data/market.duckdb'}</div>
+              <div className="mt-1.5 text-[11px] leading-relaxed text-[var(--ink-3)]">
+                专存 A 股千万级日线、历史 PE/PB/市值、宽基指标、公募基金与加密 K 线，列式高压缩、选股回测 50ms 级响应。
+              </div>
+            </div>
           </div>
-        </section>
-      )}
+
+          <div className="flex flex-col justify-between rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] p-4">
+            <div>
+              <div className="flex items-center justify-between">
+                <strong className="text-xs font-semibold text-[var(--ink)]">{eng?.tickEngine || 'DuckDB 高频盘口库'}</strong>
+                <span className="tag tag-warn mono">{formatBytes(eng?.tickBytes)}</span>
+              </div>
+              <div className="mt-1.5 break-all text-xs mono text-[var(--ink-2)]">{eng?.tickPath || 'data/tick.duckdb'}</div>
+              <div className="mt-1.5 text-[11px] leading-relaxed text-[var(--ink-3)]">
+                物理隔离秒级订单簿与现货 Tick（当前 {tickBooks.toLocaleString()} 条盘口快照），独立写锁绝不阻塞主库选股与日线同步。
+              </div>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[var(--line)] pt-2.5">
+              <button type="button" className="btn btn-ghost h-7 px-2 text-[11px]" disabled={!!govBusy} onClick={() => pruneTick(30)}>
+                清理 30 天前
+              </button>
+              <button type="button" className="btn btn-ghost h-7 px-2 text-[11px]" disabled={!!govBusy} onClick={() => pruneTick(7)}>
+                清理 7 天前
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost h-7 px-2 text-[11px] text-[var(--bad)]"
+                disabled={!!govBusy}
+                onClick={() => pruneTick(0)}
+              >
+                清空高频库
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-col justify-between rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] p-4">
+            <div>
+              <div className="flex items-center justify-between">
+                <strong className="text-xs font-semibold text-[var(--ink)]">{eng?.metaEngine || 'SQLite 个人资产库'}</strong>
+                <span className="tag tag-muted mono">{formatBytes(eng?.metaBytes)}</span>
+              </div>
+              <div className="mt-1.5 break-all text-xs mono text-[var(--ink-2)]">{eng?.metaPath || resp.dbPath}</div>
+              <div className="mt-1.5 text-[11px] leading-relaxed text-[var(--ink-3)]">
+                仅保存系统设置、自选清单、选股预设、投资组合、模拟交割单与研究笔记，体积极小，点击右上角即可一键备份。
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Parquet 快照包导出与极速迁移 */}
+        <div className="border-t border-[var(--line)] bg-[var(--bg-subtle)]/40 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
+                <Archive className="h-3.5 w-3.5 text-[var(--accent)]" />
+                投研历史数据包快照（Parquet 极速导出 / 装机一键恢复）
+              </div>
+              <div className="mt-0.5 text-[11px] text-[var(--ink-2)]">
+                将千万级日线与估值数据一键打包为高压缩 Parquet 快照（保存在 <code className="mono">data/snapshots/</code>），跨电脑迁移或重装恢复只需几秒钟。
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                className={`${inputCls} w-44`}
+                placeholder="快照英文备注（可选）"
+                value={snapLabel}
+                onChange={(e) => setSnapLabel(e.target.value.replace(/[^A-Za-z0-9._-]/g, ''))}
+              />
+              <button type="button" className="btn h-8.5 text-xs" disabled={!!govBusy} onClick={exportParquet}>
+                <PackagePlus className="h-3.5 w-3.5" />
+                {govBusy === 'export' ? '正在导出快照…' : '导出 Parquet 快照'}
+              </button>
+            </div>
+          </div>
+
+          {snapshots.length > 0 && (
+            <div className="mt-3.5 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--panel)]">
+              <table className="table static">
+                <thead>
+                  <tr>
+                    <th>快照包名称</th>
+                    <th>导出时间</th>
+                    <th className="num">压缩体积</th>
+                    <th>包含数据表行数</th>
+                    <th className="num">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {snapshots.map((sn) => (
+                    <tr key={sn.name}>
+                      <td className="mono font-medium text-[var(--ink)]">{sn.name}</td>
+                      <td className="mono muted small">{sn.createdAt.slice(0, 19).replace('T', ' ')}</td>
+                      <td className="num mono small">{formatBytes(sn.bytes)}</td>
+                      <td className="muted small">
+                        {Object.entries(sn.tables ?? {})
+                          .map(([k, v]) => `${k}: ${v.toLocaleString()}`)
+                          .join(' · ') || '—'}
+                      </td>
+                      <td className="num nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            className="btn h-7 px-2.5 text-xs"
+                            disabled={!!govBusy}
+                            onClick={() => importParquet(sn.name)}
+                          >
+                            <HardDriveDownload className="h-3 w-3" />
+                            {govBusy === `import:${sn.name}` ? '导入中…' : '恢复导入'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost h-7 px-2 text-xs text-[var(--bad)]"
+                            disabled={!!govBusy}
+                            onClick={() => removeSnapshot(sn.name)}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   )
 }
