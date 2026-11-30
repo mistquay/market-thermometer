@@ -118,10 +118,7 @@ func (s *Server) storageImportParquet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 清空选股器缓存使新导入的数据立即生效
-	s.screenerCache.mu.Lock()
-	s.screenerCache.rows = nil
-	s.screenerCache.asOf = ""
-	s.screenerCache.mu.Unlock()
+	s.invalidateScreenerCache()
 
 	s.audit(ctx, "storage.import_parquet", req.Name, map[string]any{"imported": imported})
 	writeJSON(w, http.StatusOK, map[string]any{

@@ -56,12 +56,14 @@ type Server struct {
 	limiter   *loginLimiter
 	startedAt time.Time
 
-	pmSim         *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
-	stockSource   string       // 个股数据源名称，仅用于展示
-	screenerCache screenerCache
-	radarState    radarState
-	liveQuotes    *job.LiveQuoteHub
-	now           func() time.Time
+	pmSim          *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
+	stockSource    string       // 个股数据源名称，仅用于展示
+	screenerCache  screenerCache
+	radarState     radarState
+	liveQuotes     *job.LiveQuoteHub
+	indexHistoryMu sync.Mutex
+	indexRetryAt   map[string]time.Time
+	now            func() time.Time
 }
 
 func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server {
@@ -74,6 +76,9 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	srv.liveQuotes = job.NewLiveQuoteHub(opt.Crypto, func(ctx context.Context, kind, code string) (any, error) {
 		return srv.loadSecurityQuote(ctx, kind, code)
 	}, func() bool { return isCNTradingSession(srv.now()) })
+	if runner != nil {
+		runner.OnStocksUpdated(srv.invalidateScreenerCache)
+	}
 	if opt.PM.Configured() {
 		srv.pmSim = pmtrade.NewSim(st, opt.PM.Source())
 	}

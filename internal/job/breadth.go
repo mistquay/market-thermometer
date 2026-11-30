@@ -93,6 +93,7 @@ func (r *Runner) FetchStockRange(ctx context.Context, code, kind, from, to strin
 			if err := r.store.SaveStockBars(saveCtx, s.Name(), map[string][]ds.StockBar{code: bars}); err != nil {
 				return 0, err
 			}
+			defer r.stocksUpdated()
 			_ = r.collectExt(saveCtx)
 			r.collectNames(saveCtx)
 		}
@@ -180,6 +181,12 @@ func (r *Runner) hasLocalStocks(ctx context.Context) bool {
 // 都不可用时沿用本地清单；每只证券从本地最后日期（含）开始拉取，数据源按顺序回退；
 // 已退市且本地已有数据的跳过。可随时中断，已提交的批次保留。
 func (r *Runner) syncStocks(ctx context.Context) error {
+	changed := false
+	defer func() {
+		if changed {
+			r.stocksUpdated()
+		}
+	}()
 	if len(r.stocks) == 0 {
 		return ErrNoStockSource
 	}
@@ -194,6 +201,8 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 		r.logf("没有数据源提供证券清单，沿用本地清单（新上市证券要等配置了清单源后才会加入）")
 	} else if err := r.store.UpsertStockList(ctx, srcList, r.now()); err != nil {
 		return err
+	} else {
+		changed = true
 	}
 	local, err := r.store.StockList(ctx)
 	if err != nil {
@@ -293,6 +302,7 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 			if err := r.store.SaveStockBars(context.WithoutCancel(ctx), src, b); err != nil {
 				return err
 			}
+			changed = true
 		}
 		batch, pending = map[string]map[string][]ds.StockBar{}, 0
 		return r.collectExt(context.WithoutCancel(ctx)) // 同一次请求顺带取到的 OHLC、估值等

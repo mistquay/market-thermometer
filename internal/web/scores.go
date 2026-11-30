@@ -3,10 +3,10 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"math"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"market-thermometer/internal/datasource"
@@ -151,17 +151,6 @@ func (s *Server) scores(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-type indexCacheEntry struct {
-	bars   []datasource.IndexDailyBar
-	source string
-	at     time.Time
-}
-
-var indexHistCache = struct {
-	mu   sync.Mutex
-	data map[string]indexCacheEntry
-}{data: map[string]indexCacheEntry{}}
-
 // indicesHistory 返回主要代表性宽基指数的日线收盘价序列，供「历史走势」页与沪深300/温度计同屏叠加对比。
 func (s *Server) indicesHistory(w http.ResponseWriter, r *http.Request) {
 	rawCodes := strings.TrimSpace(r.URL.Query().Get("codes"))
@@ -189,30 +178,17 @@ func (s *Server) indicesHistory(w http.ResponseWriter, r *http.Request) {
 	series := map[string]map[string]float64{}
 	sources := map[string]string{}
 	for _, code := range codes {
-		indexHistCache.mu.Lock()
-		ent, ok := indexHistCache.data[code]
-		indexHistCache.mu.Unlock()
-		if !ok || time.Since(ent.at) > 30*time.Minute {
-			fctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-			src, bars, err := datasource.FetchIndexDailyFallback(fctx, code, false, time.Date(2005, 1, 1, 0, 0, 0, 0, datasource.Shanghai), now, now)
-			cancel()
-			if err == nil && len(bars) > 0 {
-				ent = indexCacheEntry{bars: bars, source: src, at: time.Now()}
-				indexHistCache.mu.Lock()
-				indexHistCache.data[code] = ent
-				indexHistCache.mu.Unlock()
-			}
+		bars, source, err := s.loadIndexHistory(r.Context(), code, fromTime, now, datasource.FetchIndexDailyFallback)
+		if err != nil {
+			log.Printf("读取指数历史 %s: %v", code, err)
+			continue
 		}
-		if len(ent.bars) > 0 {
-			m := make(map[string]float64, len(ent.bars))
-			minDate := fromTime.Format("2006-01-02")
-			for _, b := range ent.bars {
-				if b.Date >= minDate && b.Close > 0 {
-					m[b.Date] = b.Close
-				}
+		if len(bars) > 0 {
+			m := make(map[string]float64, len(bars))
+			for _, bar := range bars {
+				m[bar.Date] = bar.Close
 			}
-			series[code] = m
-			sources[code] = ent.source
+			series[code], sources[code] = m, source
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -220,4 +196,47 @@ func (s *Server) indicesHistory(w http.ResponseWriter, r *http.Request) {
 		"series":  series,
 		"sources": sources,
 	})
+}
+
+func (s *Server) loadIndexHistory(ctx context.Context, code string, from, now time.Time, fetch func(context.Context, string, bool, time.Time, time.Time, time.Time) (string, []datasource.IndexDailyBar, error)) ([]datasource.IndexDailyBar, string, error) {
+	s.indexHistoryMu.Lock()
+	defer s.indexHistoryMu.Unlock()
+	finalDate, _ := time.Parse(time.DateOnly, datasource.LatestFinalDate(now))
+	for finalDate.Weekday() == time.Saturday || finalDate.Weekday() == time.Sunday {
+		finalDate = finalDate.AddDate(0, 0, -1)
+	}
+	end, first := finalDate.Format(time.DateOnly), from.Format(time.DateOnly)
+	start := time.Date(2005, 1, 1, 0, 0, 0, 0, time.UTC)
+	if from.Before(start) {
+		start = from
+	}
+	bars, source, err := s.store.IndexBars(ctx, code, start.Format(time.DateOnly), end)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(bars) > 0 {
+		last, _ := time.Parse(time.DateOnly, bars[len(bars)-1].Date)
+		start = last.AddDate(0, 0, 1)
+	}
+	if !start.After(finalDate) && !now.Before(s.indexRetryAt[code]) {
+		fctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		src, latest, fetchErr := fetch(fctx, code, false, start, finalDate, now)
+		cancel()
+		if fetchErr == nil && len(latest) > 0 {
+			if err := s.store.UpsertIndexBars(ctx, code, src, latest, now); err != nil {
+				return nil, "", err
+			}
+			return s.store.IndexBars(ctx, code, first, end)
+		}
+		if s.indexRetryAt == nil {
+			s.indexRetryAt = make(map[string]time.Time)
+		}
+		s.indexRetryAt[code] = now.Add(5 * time.Minute)
+	}
+	for i, bar := range bars {
+		if bar.Date >= first {
+			return bars[i:], source, nil
+		}
+	}
+	return nil, "", nil
 }

@@ -20,6 +20,14 @@ type screenerCache struct {
 	rows    []store.ScreenerRow
 }
 
+func (s *Server) invalidateScreenerCache() {
+	s.screenerCache.mu.Lock()
+	defer s.screenerCache.mu.Unlock()
+	s.screenerCache.rows = nil
+	s.screenerCache.asOf = ""
+	s.screenerCache.builtAt = time.Time{}
+}
+
 // screener 基于本地 stock_bar + stock_daily_ext 进行全市场筛选、排序与可选的历史截面后验回测。
 func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()

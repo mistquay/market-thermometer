@@ -123,13 +123,27 @@ func (r *Runner) extBackfill(ctx context.Context, src ds.StockSource, from strin
 		}()
 	}
 	saveErr := error(nil)
+	changed := false
+	defer func() {
+		if changed {
+			r.stocksUpdated()
+		}
+	}()
+	save := func() error {
+		ext := ec.TakeExt()
+		if err := r.store.SaveStockExt(context.WithoutCancel(ctx), ext); err != nil {
+			return err
+		}
+		changed = changed || len(ext) > 0
+		return nil
+	}
 	for i, code := range codes {
 		if ctx.Err() != nil {
 			break
 		}
 		jobs <- code
 		if (i+1)%200 == 0 {
-			if saveErr = r.store.SaveStockExt(context.WithoutCancel(ctx), ec.TakeExt()); saveErr != nil {
+			if saveErr = save(); saveErr != nil {
 				break
 			}
 			r.logf("… 已处理 %d / %d 只（%v）", i+1, len(codes), r.now().Sub(began).Round(time.Second))
@@ -137,7 +151,7 @@ func (r *Runner) extBackfill(ctx context.Context, src ds.StockSource, from strin
 	}
 	close(jobs)
 	wg.Wait()
-	if err := r.store.SaveStockExt(context.WithoutCancel(ctx), ec.TakeExt()); saveErr == nil {
+	if err := save(); saveErr == nil {
 		saveErr = err
 	}
 	r.collectNames(context.WithoutCancel(ctx))

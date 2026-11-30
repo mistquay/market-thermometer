@@ -56,6 +56,15 @@ CREATE TABLE IF NOT EXISTS stock_bar (
   PRIMARY KEY (code, d)
 );
 
+CREATE TABLE IF NOT EXISTS index_bar (
+  code       VARCHAR NOT NULL,
+  date       VARCHAR NOT NULL,
+  close      DOUBLE NOT NULL,
+  source     VARCHAR NOT NULL,
+  updated_at VARCHAR NOT NULL,
+  PRIMARY KEY (code, date)
+);
+
 CREATE TABLE IF NOT EXISTS stock_daily_ext (
   code     TEXT NOT NULL,
   d        INTEGER NOT NULL,

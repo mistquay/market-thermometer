@@ -52,8 +52,24 @@ type Runner struct {
 	peFallback    func(context.Context, time.Time, time.Time, time.Time) ([]ds.Point, error)
 	indexFallback func(context.Context, string, bool, time.Time, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 
-	mu  sync.Mutex
-	cur *Status
+	mu              sync.Mutex
+	cur             *Status
+	onStocksUpdated []func()
+}
+
+func (r *Runner) OnStocksUpdated(fn func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onStocksUpdated = append(r.onStocksUpdated, fn)
+}
+
+func (r *Runner) stocksUpdated() {
+	r.mu.Lock()
+	callbacks := append([]func(){}, r.onStocksUpdated...)
+	r.mu.Unlock()
+	for _, fn := range callbacks {
+		fn()
+	}
 }
 
 func NewRunner(st *store.Store, hub *ds.Hub, mkt market.Market, backfillStart time.Time) *Runner {
