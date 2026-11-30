@@ -1,0 +1,309 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+)
+
+// SnapshotInfo 描述本地已导出的一个 Parquet 投研数据快照包。
+type SnapshotInfo struct {
+	Name      string         `json:"name"`
+	CreatedAt string         `json:"createdAt"`
+	Bytes     int64          `json:"bytes"`
+	Tables    map[string]int `json:"tables"`
+}
+
+// CompactReport 是执行三库空间回收（SQLite VACUUM + DuckDB CHECKPOINT）的结果。
+type CompactReport struct {
+	BeforeBytes int64 `json:"beforeBytes"`
+	AfterBytes  int64 `json:"afterBytes"`
+	SavedBytes  int64 `json:"savedBytes"`
+	ElapsedMs   int64 `json:"elapsedMs"`
+}
+
+func (s *Store) totalStorageBytes() int64 {
+	return fileWithWALSize(s.path) + fileWithWALSize(s.duckPath) + fileWithWALSize(s.tickPath)
+}
+
+// CompactStorage 对 SQLite 元数据库执行 VACUUM + WAL 截断，并对两个 DuckDB 库执行 CHECKPOINT 刷盘合并。
+func (s *Store) CompactStorage(ctx context.Context) (CompactReport, error) {
+	began := time.Now()
+	before := s.totalStorageBytes()
+
+	if s.path != "" && s.path != ":memory:" && !strings.HasPrefix(s.path, "file::memory:") {
+		if _, err := s.db.ExecContext(ctx, `VACUUM`); err != nil {
+			return CompactReport{}, fmt.Errorf("sqlite vacuum: %w", err)
+		}
+		_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	}
+	if AnalyticalEngine == "duckdb" {
+		s.duckWriteMu.Lock()
+		_, e1 := s.duck.ExecContext(ctx, `CHECKPOINT`)
+		s.duckWriteMu.Unlock()
+		if e1 != nil {
+			return CompactReport{}, fmt.Errorf("market duckdb checkpoint: %w", e1)
+		}
+		s.tickWriteMu.Lock()
+		_, e2 := s.tick.ExecContext(ctx, `CHECKPOINT`)
+		s.tickWriteMu.Unlock()
+		if e2 != nil {
+			return CompactReport{}, fmt.Errorf("tick duckdb checkpoint: %w", e2)
+		}
+	}
+	after := s.totalStorageBytes()
+	saved := max(int64(0), before-after)
+	return CompactReport{
+		BeforeBytes: before,
+		AfterBytes:  after,
+		SavedBytes:  saved,
+		ElapsedMs:   time.Since(began).Milliseconds(),
+	}, nil
+}
+
+// PruneTickHistory 清理高频盘口库（tick.duckdb）中指定保留天数之前的数据；keepDays <= 0 时清空全部高频历史。
+func (s *Store) PruneTickHistory(ctx context.Context, keepDays int, now time.Time) (int64, error) {
+	var deleted int64
+	if keepDays <= 0 {
+		s.tickWriteMu.Lock()
+		r, err := s.tick.ExecContext(ctx, `DELETE FROM pm_book`)
+		if err == nil {
+			deleted, _ = r.RowsAffected()
+			_, _ = s.tick.ExecContext(ctx, `DELETE FROM pm_spot`)
+			_, _ = s.tick.ExecContext(ctx, `DELETE FROM pm_book_token`)
+			if AnalyticalEngine == "duckdb" {
+				_, _ = s.tick.ExecContext(ctx, `CHECKPOINT`)
+			}
+		}
+		s.tickWriteMu.Unlock()
+		return deleted, err
+	}
+	cutoffMs := now.AddDate(0, 0, -keepDays).UnixMilli()
+	n, err := s.PrunePMBooks(ctx, cutoffMs)
+	if err != nil {
+		return n, err
+	}
+	if AnalyticalEngine == "duckdb" {
+		s.tickWriteMu.Lock()
+		_, _ = s.tick.ExecContext(ctx, `CHECKPOINT`)
+		s.tickWriteMu.Unlock()
+	}
+	return n, nil
+}
+
+// BackupMetaTo 使用 SQLite VACUUM INTO 在线生成一份干净紧凑的元数据库备份文件（含配置、自选、组合、模拟盘、笔记、选股预设）。
+func (s *Store) BackupMetaTo(ctx context.Context, dstFile string) error {
+	if dir := filepath.Dir(dstFile); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	_ = os.Remove(dstFile)
+	_, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, filepath.ToSlash(dstFile))
+	return err
+}
+
+func (s *Store) snapshotsDir() string {
+	if s.path == "" || s.path == ":memory:" || strings.HasPrefix(s.path, "file::memory:") {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(s.path), "snapshots")
+}
+
+var reSnapshotName = regexp.MustCompile(`^[A-Za-z0-9._-]{3,64}$`)
+
+var parquetTables = []struct {
+	name string
+	pk   string
+}{
+	{"raw_metric", "metric, trade_date, source"},
+	{"stock_bar", "code, d"},
+	{"stock_daily_ext", "code, d"},
+	{"breadth_count", "trade_date"},
+	{"fund_nav", "code, d"},
+	{"crypto_bar", "symbol, interval, t"},
+}
+
+// ListSnapshots 列出本地 data/snapshots/ 下已导出的全部 Parquet 投研数据包。
+func (s *Store) ListSnapshots() ([]SnapshotInfo, error) {
+	root := s.snapshotsDir()
+	if root == "" {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	out := make([]SnapshotInfo, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() || !reSnapshotName.MatchString(e.Name()) {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		manifestPath := filepath.Join(dir, "manifest.json")
+		raw, err := os.ReadFile(manifestPath)
+		if err != nil {
+			continue
+		}
+		var info SnapshotInfo
+		if json.Unmarshal(raw, &info) != nil {
+			continue
+		}
+		info.Name = e.Name()
+		var sum int64
+		if files, err := os.ReadDir(dir); err == nil {
+			for _, f := range files {
+				if st, err := f.Info(); err == nil {
+					sum += st.Size()
+				}
+			}
+		}
+		info.Bytes = sum
+		out = append(out, info)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
+	return out, nil
+}
+
+// ExportParquetSnapshot 利用 DuckDB 原生 ZSTD 压缩 Parquet 极速导出核心投研时序库快照。
+func (s *Store) ExportParquetSnapshot(ctx context.Context, label string, now time.Time) (SnapshotInfo, error) {
+	if AnalyticalEngine != "duckdb" {
+		return SnapshotInfo{}, errors.New("当前为无 CGO 模式，不支持原生 Parquet 快照导出")
+	}
+	root := s.snapshotsDir()
+	if root == "" {
+		return SnapshotInfo{}, errors.New("内存数据库不支持磁盘快照导出")
+	}
+	name := now.Format("20060102-150405")
+	if clean := strings.TrimSpace(label); clean != "" && reSnapshotName.MatchString(clean) {
+		name = name + "-" + clean
+	}
+	dir := filepath.Join(root, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return SnapshotInfo{}, err
+	}
+
+	tables := map[string]int{}
+	for _, tbl := range parquetTables {
+		var cnt int
+		if err := s.duck.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tbl.name).Scan(&cnt); err != nil || cnt == 0 {
+			continue
+		}
+		outFile := filepath.ToSlash(filepath.Join(dir, tbl.name+".parquet"))
+		escaped := strings.ReplaceAll(outFile, "'", "''")
+		q := fmt.Sprintf("COPY %s TO '%s' (FORMAT PARQUET, COMPRESSION ZSTD)", tbl.name, escaped)
+		if _, err := s.duck.ExecContext(ctx, q); err != nil {
+			_ = os.RemoveAll(dir)
+			return SnapshotInfo{}, fmt.Errorf("导出 %s 失败: %w", tbl.name, err)
+		}
+		tables[tbl.name] = cnt
+	}
+
+	info := SnapshotInfo{
+		Name:      name,
+		CreatedAt: now.Format(time.RFC3339),
+		Tables:    tables,
+	}
+	raw, _ := json.MarshalIndent(info, "", "  ")
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), raw, 0o644); err != nil {
+		return SnapshotInfo{}, err
+	}
+	var sum int64
+	if files, err := os.ReadDir(dir); err == nil {
+		for _, f := range files {
+			if st, err := f.Info(); err == nil {
+				sum += st.Size()
+			}
+		}
+	}
+	info.Bytes = sum
+	return info, nil
+}
+
+// ImportParquetSnapshot 从本地 data/snapshots/<name> 快速导入 Parquet 数据包并自动补齐证券列表元数据。
+func (s *Store) ImportParquetSnapshot(ctx context.Context, name string, now time.Time) (map[string]int, error) {
+	if AnalyticalEngine != "duckdb" {
+		return nil, errors.New("当前为无 CGO 模式，不支持原生 Parquet 快照导入")
+	}
+	if !reSnapshotName.MatchString(name) {
+		return nil, errors.New("非法的快照包名称")
+	}
+	root := s.snapshotsDir()
+	if root == "" {
+		return nil, errors.New("内存数据库不支持磁盘快照导入")
+	}
+	dir := filepath.Join(root, name)
+	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err != nil {
+		return nil, errors.New("快照包不存在或已损坏")
+	}
+
+	s.duckWriteMu.Lock()
+	defer s.duckWriteMu.Unlock()
+
+	imported := map[string]int{}
+	for _, tbl := range parquetTables {
+		pFile := filepath.Join(dir, tbl.name+".parquet")
+		if _, err := os.Stat(pFile); err != nil {
+			continue
+		}
+		escaped := strings.ReplaceAll(filepath.ToSlash(pFile), "'", "''")
+		q := fmt.Sprintf("INSERT INTO %s SELECT * FROM read_parquet('%s') ON CONFLICT (%s) DO NOTHING", tbl.name, escaped, tbl.pk)
+		if _, err := s.duck.ExecContext(ctx, q); err != nil {
+			return imported, fmt.Errorf("导入 %s 失败: %w", tbl.name, err)
+		}
+		var cnt int
+		_ = s.duck.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM read_parquet('%s')", escaped)).Scan(&cnt)
+		imported[tbl.name] = cnt
+	}
+
+	// 若导入了 stock_bar，自动同步更新 SQLite stock_list 的最新交易日，确保选股器立即可用
+	if imported["stock_bar"] > 0 {
+		rows, err := s.duck.QueryContext(ctx, `SELECT code, MAX(d) FROM stock_bar GROUP BY code`)
+		if err == nil {
+			tx, txErr := s.db.BeginTx(ctx, nil)
+			if txErr == nil {
+				nowStr := ts(now)
+				for rows.Next() {
+					var code string
+					var maxD int
+					if rows.Scan(&code, &maxD) == nil {
+						kind := "stock"
+						if strings.HasPrefix(code, "51") || strings.HasPrefix(code, "56") || strings.HasPrefix(code, "58") || strings.HasPrefix(code, "15") || strings.HasPrefix(code, "16") {
+							kind = "fund"
+						}
+						_, _ = tx.ExecContext(ctx, `INSERT INTO stock_list(code,kind,delisted,last_date,source,updated_at)
+							VALUES(?,?,0,?,'parquet',?)
+							ON CONFLICT(code) DO UPDATE SET last_date=MAX(COALESCE(stock_list.last_date,0), excluded.last_date), updated_at=excluded.updated_at`,
+							code, kind, maxD, nowStr)
+					}
+				}
+				_ = tx.Commit()
+			}
+			rows.Close()
+		}
+	}
+	_, _ = s.duck.ExecContext(ctx, `CHECKPOINT`)
+	return imported, nil
+}
+
+// DeleteSnapshot 删除指定的本地 Parquet 快照包。
+func (s *Store) DeleteSnapshot(name string) error {
+	if !reSnapshotName.MatchString(name) {
+		return errors.New("非法的快照包名称")
+	}
+	root := s.snapshotsDir()
+	if root == "" {
+		return nil
+	}
+	return os.RemoveAll(filepath.Join(root, name))
+}

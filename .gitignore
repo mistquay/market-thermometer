@@ -3,6 +3,9 @@ config.yaml
 data/
 *.db
 *.db-*
+*.duckdb
+*.duckdb.*
+__pycache__/
 
 # 构建产物
 /mt

@@ -10,9 +10,6 @@ import (
 	ds "market-thermometer/internal/datasource"
 )
 
-// ---- 数据质量：只读查询 ----
-
-// Calendar 返回该市场生效参数下得分表中 ≥ from 的交易日（引擎的交易日历，以沪深300 收盘价为准）。
 func (s *Store) Calendar(ctx context.Context, mkt, version, from string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT trade_date FROM score_daily WHERE market=? AND params_version=? AND trade_date>=? ORDER BY trade_date`,
 		mkt, version, from)
@@ -31,10 +28,26 @@ func (s *Store) Calendar(ctx context.Context, mkt, version, from string) ([]stri
 	return out, rows.Err()
 }
 
-// StockDates 返回某类证券在 ≥ from 的日线日期（code → 升序日期），一次扫描，用于缺口检测。
 func (s *Store) StockDates(ctx context.Context, kind, from string) (map[string][]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT b.code, b.d FROM stock_bar b JOIN stock_list l ON l.code=b.code
-		WHERE l.kind=? AND b.d>=? ORDER BY b.code, b.d`, kind, dateInt(from))
+	kRows, err := s.db.QueryContext(ctx, `SELECT code FROM stock_list WHERE kind=?`, kind)
+	if err != nil {
+		return nil, err
+	}
+	allowed := map[string]bool{}
+	for kRows.Next() {
+		var c string
+		if err := kRows.Scan(&c); err != nil {
+			kRows.Close()
+			return nil, err
+		}
+		allowed[c] = true
+	}
+	kRows.Close()
+	if len(allowed) == 0 {
+		return map[string][]string{}, nil
+	}
+
+	rows, err := s.duck.QueryContext(ctx, `SELECT code, d FROM stock_bar WHERE d>=? ORDER BY code, d`, dateInt(from))
 	if err != nil {
 		return nil, err
 	}
@@ -46,12 +59,13 @@ func (s *Store) StockDates(ctx context.Context, kind, from string) (map[string][
 		if err := rows.Scan(&code, &d); err != nil {
 			return nil, err
 		}
-		out[code] = append(out[code], intDate(d))
+		if allowed[code] {
+			out[code] = append(out[code], intDate(d))
+		}
 	}
 	return out, rows.Err()
 }
 
-// KindLastDate 返回某类证券本地日线的最新日期；没有时返回 ""。
 func (s *Store) KindLastDate(ctx context.Context, kind string) (string, error) {
 	var last sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `SELECT MAX(last_date) FROM stock_list WHERE kind=?`, kind).Scan(&last)
@@ -61,7 +75,6 @@ func (s *Store) KindLastDate(ctx context.Context, kind string) (string, error) {
 	return intDate(int(last.Int64)), nil
 }
 
-// SaveJSON / LoadJSON 把小对象（如最近一次交叉核对结果）以 JSON 存进 meta。
 func (s *Store) SaveJSON(ctx context.Context, key string, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -70,7 +83,6 @@ func (s *Store) SaveJSON(ctx context.Context, key string, v any) error {
 	return s.SetSetting(ctx, key, string(b))
 }
 
-// LoadJSON 读取 SaveJSON 保存的对象；不存在时返回 false。
 func (s *Store) LoadJSON(ctx context.Context, key string, v any) (bool, error) {
 	js, err := s.Setting(ctx, key)
 	if err != nil || js == "" {
@@ -82,9 +94,14 @@ func (s *Store) LoadJSON(ctx context.Context, key string, v any) (bool, error) {
 	return true, nil
 }
 
-// InsertMissingBars 只插入本地还没有的日线（已有的日期不覆盖），返回插入条数。用于补缺口。
 func (s *Store) InsertMissingBars(ctx context.Context, code, source string, bars []ds.StockBar) (int, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	if len(bars) == 0 {
+		return 0, nil
+	}
+	s.duckWriteMu.Lock()
+	defer s.duckWriteMu.Unlock()
+
+	tx, err := s.duck.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -106,7 +123,6 @@ func (s *Store) InsertMissingBars(ctx context.Context, code, source string, bars
 	return n, tx.Commit()
 }
 
-// EnsureStocks 把清单中没有的证券加进来（已有的不改动），用于导入外部数据。
 func (s *Store) EnsureStocks(ctx context.Context, codes []string, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

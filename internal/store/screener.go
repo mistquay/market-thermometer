@@ -6,7 +6,7 @@ import (
 	"math"
 )
 
-// ScreenerRow 是本地 A 股 / 场内基金选股器的一只证券最新快照指标（全本地计算，零外部抓取）。
+// ScreenerRow 是本地 A 股 / 场内基金选股器的一只证券最新快照指标（基于 DuckDB 向量化全市场扫描计算）。
 type ScreenerRow struct {
 	Code       string   `json:"code"`
 	Kind       string   `json:"kind"` // stock | fund
@@ -24,23 +24,51 @@ type ScreenerRow struct {
 	TotalMV    *float64 `json:"totalMv"` // 总市值（亿元）
 	Amount     *float64 `json:"amount"`  // 当日成交额（万元）
 	Watched    bool     `json:"watched,omitempty"`
+	Ret20Fwd   *float64 `json:"ret20Fwd,omitempty"`  // 历史截面回测：后验 20 交易日涨跌幅
+	Ret60Fwd   *float64 `json:"ret60Fwd,omitempty"`  // 历史截面回测：后验 60 交易日涨跌幅
+	Ret120Fwd  *float64 `json:"ret120Fwd,omitempty"` // 历史截面回测：后验 120 交易日涨跌幅
 }
 
-// BuildScreenerSnapshot 扫描本地在市证券（股票与场内基金）的最新行情、均线位置与扩展估值字段。
-// 利用 stock_bar 与 stock_daily_ext 的 (code, d) 主键倒序取最新 205 根日线，首次构建约 1–3 秒，上层按最新日期缓存。
+// BuildScreenerSnapshot 利用 DuckDB 窗口函数一次性扫描全市场最新 205 根日线及 5 年估值分位。
 func (s *Store) BuildScreenerSnapshot(ctx context.Context) ([]ScreenerRow, string, error) {
-	var maxD sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, `SELECT MAX(last_date) FROM stock_list WHERE delisted=0 AND last_date IS NOT NULL`).Scan(&maxD); err != nil {
-		return nil, "", err
-	}
-	if !maxD.Valid || maxD.Int64 == 0 {
-		return []ScreenerRow{}, "", nil
-	}
-	asOf := intDate(int(maxD.Int64))
+	return s.BuildScreenerSnapshotAt(ctx, "")
+}
 
-	rows, err := s.db.QueryContext(ctx, `SELECT l.code, l.kind, COALESCE(n.name, ''), l.last_date
+// BuildScreenerSnapshotAt 按指定历史交易日截面（asOfOverride 为空时取最新交易日）构建全市场无未来函数快照。
+func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string) ([]ScreenerRow, string, error) {
+	var asOfInt int
+	if asOfOverride != "" {
+		reqD := dateInt(asOfOverride)
+		var snapD sql.NullInt64
+		if err := s.duck.QueryRowContext(ctx, `SELECT MAX(d) FROM stock_bar WHERE d <= ?`, reqD).Scan(&snapD); err != nil {
+			return nil, "", err
+		}
+		if !snapD.Valid || snapD.Int64 == 0 {
+			return []ScreenerRow{}, asOfOverride, nil
+		}
+		asOfInt = int(snapD.Int64)
+	} else {
+		var maxD sql.NullInt64
+		if err := s.db.QueryRowContext(ctx, `SELECT MAX(last_date) FROM stock_list WHERE delisted=0 AND last_date IS NOT NULL`).Scan(&maxD); err != nil {
+			return nil, "", err
+		}
+		if !maxD.Valid || maxD.Int64 == 0 {
+			return []ScreenerRow{}, "", nil
+		}
+		asOfInt = int(maxD.Int64)
+	}
+	asOf := intDate(asOfInt)
+
+	qList := `SELECT l.code, l.kind, COALESCE(n.name, ''), COALESCE(l.last_date, 0)
 		FROM stock_list l LEFT JOIN security_name n ON n.code=l.code
-		WHERE l.delisted=0 AND l.last_date IS NOT NULL ORDER BY l.code`)
+		WHERE l.delisted=0 AND l.last_date IS NOT NULL ORDER BY l.code`
+	if asOfOverride != "" {
+		// 历史截面回测包含后来退市的股票，杜绝幸存者偏差
+		qList = `SELECT l.code, l.kind, COALESCE(n.name, ''), COALESCE(l.last_date, 0)
+			FROM stock_list l LEFT JOIN security_name n ON n.code=l.code
+			ORDER BY l.code`
+	}
+	rows, err := s.db.QueryContext(ctx, qList)
 	if err != nil {
 		return nil, "", err
 	}
@@ -49,79 +77,131 @@ func (s *Store) BuildScreenerSnapshot(ctx context.Context) ([]ScreenerRow, strin
 		lastD            int
 	}
 	var metas []meta
+	metaIdx := map[string]int{}
 	for rows.Next() {
 		var m meta
 		if err := rows.Scan(&m.code, &m.kind, &m.name, &m.lastD); err != nil {
 			rows.Close()
 			return nil, "", err
 		}
+		metaIdx[m.code] = len(metas)
 		metas = append(metas, m)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, "", err
 	}
+	if len(metas) == 0 {
+		return []ScreenerRow{}, asOf, nil
+	}
 
-	barStmt, err := s.db.PrepareContext(ctx, `SELECT close, mult FROM stock_bar WHERE code=? ORDER BY d DESC LIMIT 205`)
+	// 1. 向量化单次扫描：利用窗口函数取每只证券截至 asOfInt 的最新 205 根日线（升序输出供链式复权）
+	type barPt struct {
+		d    int
+		c, m float64
+	}
+	barsByCode := make(map[string][]barPt, len(metas))
+	barRows, err := s.duck.QueryContext(ctx, `
+		SELECT code, d, close, mult FROM (
+			SELECT code, d, close, mult, ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
+			FROM stock_bar WHERE d <= ?
+		) t WHERE rn <= 205 ORDER BY code, d ASC`, asOfInt)
 	if err != nil {
 		return nil, "", err
 	}
-	defer barStmt.Close()
-	amtStmt, err := s.db.PrepareContext(ctx, `SELECT amount FROM stock_daily_ext WHERE code=? AND d<=? AND amount>0 ORDER BY d DESC LIMIT 1`)
-	if err != nil {
-		return nil, "", err
-	}
-	defer amtStmt.Close()
-	valStmt, err := s.db.PrepareContext(ctx, `SELECT pe_ttm, pb, total_mv FROM stock_daily_ext WHERE code=? AND d<=? AND (pe_ttm IS NOT NULL OR pb IS NOT NULL OR total_mv IS NOT NULL) ORDER BY d DESC LIMIT 1`)
-	if err != nil {
-		return nil, "", err
-	}
-	defer valStmt.Close()
-	pctStmt, err := s.db.PrepareContext(ctx, `SELECT
-		COALESCE(SUM(CASE WHEN pe_ttm>0 AND pe_ttm<=? THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN pe_ttm>0 THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN pb>0 AND pb<=? THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN pb>0 THEN 1 ELSE 0 END), 0)
-		FROM stock_daily_ext WHERE code=? AND d>=? AND d<=?`)
-	if err != nil {
-		return nil, "", err
-	}
-	defer pctStmt.Close()
-
-	out := make([]ScreenerRow, 0, len(metas))
-	type barPt struct{ c, m float64 }
-	buf := make([]barPt, 0, 205)
-
-	for _, m := range metas {
-		if ctx.Err() != nil {
-			return nil, "", ctx.Err()
-		}
-		r, err := barStmt.QueryContext(ctx, m.code)
-		if err != nil {
+	for barRows.Next() {
+		var code string
+		var bp barPt
+		if err := barRows.Scan(&code, &bp.d, &bp.c, &bp.m); err != nil {
+			barRows.Close()
 			return nil, "", err
 		}
-		buf = buf[:0]
-		for r.Next() {
-			var bp barPt
-			if err := r.Scan(&bp.c, &bp.m); err != nil {
-				r.Close()
-				return nil, "", err
-			}
-			buf = append(buf, bp)
+		if _, ok := metaIdx[code]; ok {
+			barsByCode[code] = append(barsByCode[code], bp)
 		}
-		r.Close()
-		if len(buf) == 0 {
+	}
+	barRows.Close()
+	if err := barRows.Err(); err != nil {
+		return nil, "", err
+	}
+
+	// 2. 向量化单次扫描：全市场最新估值/市值/成交额与近 5 年 PE/PB 历史分位计数
+	type extAgg struct {
+		pe, pb, totalMV, amount sql.NullFloat64
+		peLE, peN, pbLE, pbN    int
+	}
+	extByCode := make(map[string]extAgg, len(metas))
+	extRows, err := s.duck.QueryContext(ctx, `
+		WITH codes AS (
+			SELECT DISTINCT code FROM stock_daily_ext WHERE d <= ?
+		),
+		latest_val AS (
+			SELECT code, d, pe_ttm, pb, total_mv,
+			       ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
+			FROM stock_daily_ext
+			WHERE d <= ? AND (pe_ttm IS NOT NULL OR pb IS NOT NULL OR total_mv IS NOT NULL)
+		),
+		lv1 AS (
+			SELECT code, d, pe_ttm, pb, total_mv FROM latest_val WHERE rn = 1
+		),
+		latest_amt AS (
+			SELECT code, amount,
+			       ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
+			FROM stock_daily_ext
+			WHERE d <= ? AND amount > 0
+		),
+		la1 AS (
+			SELECT code, amount FROM latest_amt WHERE rn = 1
+		),
+		win5y AS (
+			SELECT e.code,
+			       COALESCE(SUM(CASE WHEN e.pe_ttm > 0 AND lv1.pe_ttm > 0 AND e.pe_ttm <= lv1.pe_ttm THEN 1 ELSE 0 END), 0) AS pe_le,
+			       COALESCE(SUM(CASE WHEN e.pe_ttm > 0 THEN 1 ELSE 0 END), 0) AS pe_n,
+			       COALESCE(SUM(CASE WHEN e.pb > 0 AND lv1.pb > 0 AND e.pb <= lv1.pb THEN 1 ELSE 0 END), 0) AS pb_le,
+			       COALESCE(SUM(CASE WHEN e.pb > 0 THEN 1 ELSE 0 END), 0) AS pb_n
+			FROM stock_daily_ext e
+			JOIN lv1 ON lv1.code = e.code
+			WHERE e.d >= lv1.d - 50000 AND e.d <= lv1.d
+			GROUP BY e.code
+		)
+		SELECT c.code, lv1.pe_ttm, lv1.pb, lv1.total_mv, la1.amount,
+		       COALESCE(w.pe_le, 0), COALESCE(w.pe_n, 0), COALESCE(w.pb_le, 0), COALESCE(w.pb_n, 0)
+		FROM codes c
+		LEFT JOIN lv1 ON lv1.code = c.code
+		LEFT JOIN la1 ON la1.code = c.code
+		LEFT JOIN win5y w ON w.code = c.code
+	`, asOfInt, asOfInt, asOfInt)
+	if err != nil {
+		return nil, "", err
+	}
+	for extRows.Next() {
+		var code string
+		var ea extAgg
+		if err := extRows.Scan(&code, &ea.pe, &ea.pb, &ea.totalMV, &ea.amount, &ea.peLE, &ea.peN, &ea.pbLE, &ea.pbN); err != nil {
+			extRows.Close()
+			return nil, "", err
+		}
+		extByCode[code] = ea
+	}
+	extRows.Close()
+	if err := extRows.Err(); err != nil {
+		return nil, "", err
+	}
+
+	out := make([]ScreenerRow, 0, len(metas))
+	for _, m := range metas {
+		buf := barsByCode[m.code]
+		n := len(buf)
+		if n == 0 {
 			continue
 		}
-		// 倒序 → 正序，链式计算后复权价
-		n := len(buf)
 		hfq := make([]float64, n)
-		for i := 0; i < n; i++ {
-			b := buf[n-1-i]
+		for i := range n {
+			b := buf[i]
 			if i == 0 {
 				hfq[i] = b.c
 			} else {
-				prevC := buf[n-i].c
+				prevC := buf[i-1].c
 				if prevC > 0 && b.m > 0 {
 					hfq[i] = hfq[i-1] * b.c * b.m / prevC
 				} else {
@@ -129,7 +209,11 @@ func (s *Store) BuildScreenerSnapshot(ctx context.Context) ([]ScreenerRow, strin
 				}
 			}
 		}
-		row := ScreenerRow{Code: m.code, Kind: m.kind, Name: m.name, Date: intDate(m.lastD), Close: buf[0].c}
+		// 跳过在截面日之前已长期停牌/退市（离截面日超过 30 天无日线）的标的
+		if asOfInt-buf[n-1].d > 100 {
+			continue
+		}
+		row := ScreenerRow{Code: m.code, Kind: m.kind, Name: m.name, Date: intDate(buf[n-1].d), Close: buf[n-1].c}
 		lastH := hfq[n-1]
 		if n > 20 && hfq[n-1-20] > 0 {
 			v := round4(lastH/hfq[n-1-20] - 1)
@@ -152,38 +236,30 @@ func (s *Store) BuildScreenerSnapshot(ctx context.Context) ([]ScreenerRow, strin
 				row.DistMA200 = &dist
 			}
 		}
-		var amt sql.NullFloat64
-		if err := amtStmt.QueryRowContext(ctx, m.code, m.lastD).Scan(&amt); err == nil && amt.Valid && amt.Float64 > 0 {
-			v := math.Round(amt.Float64/1e4*10) / 10 // 元 → 万元
-			row.Amount = &v
-		}
-		var pe, pb, tmv sql.NullFloat64
-		if err := valStmt.QueryRowContext(ctx, m.code, m.lastD).Scan(&pe, &pb, &tmv); err == nil {
-			if pe.Valid {
-				v := math.Round(pe.Float64*100) / 100
+		if ea, ok := extByCode[m.code]; ok {
+			if ea.amount.Valid && ea.amount.Float64 > 0 {
+				v := math.Round(ea.amount.Float64/1e4*10) / 10
+				row.Amount = &v
+			}
+			if ea.pe.Valid {
+				v := math.Round(ea.pe.Float64*100) / 100
 				row.PETTM = &v
 			}
-			if pb.Valid {
-				v := math.Round(pb.Float64*100) / 100
+			if ea.pb.Valid {
+				v := math.Round(ea.pb.Float64*100) / 100
 				row.PB = &v
 			}
-			if tmv.Valid && tmv.Float64 > 0 {
-				v := math.Round(tmv.Float64/1e8*100) / 100 // 元 → 亿元
+			if ea.totalMV.Valid && ea.totalMV.Float64 > 0 {
+				v := math.Round(ea.totalMV.Float64/1e8*100) / 100
 				row.TotalMV = &v
 			}
-			if (pe.Valid && pe.Float64 > 0) || (pb.Valid && pb.Float64 > 0) {
-				var peLE, peN, pbLE, pbN int
-				cutoff5y := m.lastD - 50000
-				if err := pctStmt.QueryRowContext(ctx, pe.Float64, pb.Float64, m.code, cutoff5y, m.lastD).Scan(&peLE, &peN, &pbLE, &pbN); err == nil {
-					if pe.Valid && pe.Float64 > 0 && peN >= 60 {
-						p := math.Round(float64(peLE)/float64(peN)*1000) / 10
-						row.PEPct5Y = &p
-					}
-					if pb.Valid && pb.Float64 > 0 && pbN >= 60 {
-						p := math.Round(float64(pbLE)/float64(pbN)*1000) / 10
-						row.PBPct5Y = &p
-					}
-				}
+			if ea.pe.Valid && ea.pe.Float64 > 0 && ea.peN >= 60 {
+				p := math.Round(float64(ea.peLE)/float64(ea.peN)*1000) / 10
+				row.PEPct5Y = &p
+			}
+			if ea.pb.Valid && ea.pb.Float64 > 0 && ea.pbN >= 60 {
+				p := math.Round(float64(ea.pbLE)/float64(ea.pbN)*1000) / 10
+				row.PBPct5Y = &p
 			}
 		}
 		out = append(out, row)

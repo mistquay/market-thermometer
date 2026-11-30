@@ -2,28 +2,24 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 )
 
-// 场外基金：清单（全部，用于搜索）、自选（只同步这些的净值）、净值（我们自己的数据）。
-const fundSchema = `
+// fund_info 与 fund_watch 元数据存 SQLite (s.db)，净值序列 fund_nav 存 DuckDB (s.duck)。
+const fundMetaSchema = `
 CREATE TABLE IF NOT EXISTS fund_info (code TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT, updated_at TEXT) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS fund_watch (code TEXT PRIMARY KEY, added_at TEXT NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS fund_nav (
-  code TEXT NOT NULL, d INT NOT NULL, nav REAL NOT NULL, acc_nav REAL NOT NULL, source TEXT NOT NULL,
-  PRIMARY KEY (code, d)
-) WITHOUT ROWID;
 `
 
 func (s *Store) migrateFunds() error {
-	_, err := s.db.Exec(fundSchema)
+	_, err := s.db.Exec(fundMetaSchema)
 	return err
 }
 
-// ReplaceFundInfo 写入基金清单（覆盖名称与类型）。
 func (s *Store) ReplaceFundInfo(ctx context.Context, funds []ds.FundInfo, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -44,14 +40,12 @@ func (s *Store) ReplaceFundInfo(ctx context.Context, funds []ds.FundInfo, now ti
 	return tx.Commit()
 }
 
-// FundInfoCount 返回本地基金清单数量。
 func (s *Store) FundInfoCount(ctx context.Context) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM fund_info`).Scan(&n)
 	return n, err
 }
 
-// SearchFunds 按代码前缀或名称关键字搜索，最多 limit 条。
 func (s *Store) SearchFunds(ctx context.Context, q string, limit int) ([]ds.FundInfo, error) {
 	q = strings.TrimSpace(q)
 	if q == "" {
@@ -75,18 +69,23 @@ func (s *Store) SearchFunds(ctx context.Context, q string, limit int) ([]ds.Fund
 	return out, rows.Err()
 }
 
-// WatchFund / UnwatchFund 维护自选基金。
+// WatchFund / UnwatchFund 维护自选场外基金，同时同步至统一自选表 stock_watch(kind='ofund')。
 func (s *Store) WatchFund(ctx context.Context, code string, now time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO fund_watch(code,added_at) VALUES(?,?) ON CONFLICT(code) DO NOTHING`, code, ts(now))
-	return err
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO fund_watch(code,added_at) VALUES(?,?) ON CONFLICT(code) DO NOTHING`, code, ts(now)); err != nil {
+		return err
+	}
+	_ = s.WatchStock(ctx, SecOFund, code, now)
+	return nil
 }
 
 func (s *Store) UnwatchFund(ctx context.Context, code string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM fund_watch WHERE code=?`, code)
-	return err
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM fund_watch WHERE code=?`, code); err != nil {
+		return err
+	}
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM stock_watch WHERE kind=? AND code=?`, SecOFund, code)
+	return nil
 }
 
-// WatchedFund 是自选基金及其本地净值概况。
 type WatchedFund struct {
 	ds.FundInfo
 	First   string  `json:"first"`
@@ -98,55 +97,87 @@ type WatchedFund struct {
 }
 
 func (s *Store) WatchedFunds(ctx context.Context) ([]WatchedFund, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT w.code, COALESCE(i.name,''), COALESCE(i.type,''), w.added_at,
-		COALESCE(MIN(n.d),0), COALESCE(MAX(n.d),0), COUNT(n.d),
-		COALESCE((SELECT nav FROM fund_nav WHERE code=w.code ORDER BY d DESC LIMIT 1),0),
-		COALESCE((SELECT acc_nav FROM fund_nav WHERE code=w.code ORDER BY d DESC LIMIT 1),0)
-		FROM fund_watch w LEFT JOIN fund_info i ON i.code=w.code LEFT JOIN fund_nav n ON n.code=w.code
-		GROUP BY w.code ORDER BY w.added_at`)
+	rows, err := s.db.QueryContext(ctx, `SELECT w.code, COALESCE(i.name,''), COALESCE(i.type,''), w.added_at
+		FROM fund_watch w LEFT JOIN fund_info i ON i.code=w.code ORDER BY w.added_at`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []WatchedFund{}
 	for rows.Next() {
 		var f WatchedFund
-		var first, last int
-		if err := rows.Scan(&f.Code, &f.Name, &f.Type, &f.AddedAt, &first, &last, &f.Count, &f.NAV, &f.AccNAV); err != nil {
+		if err := rows.Scan(&f.Code, &f.Name, &f.Type, &f.AddedAt); err != nil {
+			rows.Close()
 			return nil, err
-		}
-		if first > 0 {
-			f.First, f.Last = intDate(first), intDate(last)
 		}
 		out = append(out, f)
 	}
-	return out, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	for i := range out {
+		var first, last sql.NullInt64
+		var cnt int
+		_ = s.duck.QueryRowContext(ctx, `SELECT MIN(d), MAX(d), COUNT(*) FROM fund_nav WHERE code=?`, out[i].Code).Scan(&first, &last, &cnt)
+		out[i].Count = cnt
+		if first.Valid && first.Int64 > 0 {
+			out[i].First = intDate(int(first.Int64))
+			out[i].Last = intDate(int(last.Int64))
+			_ = s.duck.QueryRowContext(ctx, `SELECT nav, acc_nav FROM fund_nav WHERE code=? ORDER BY d DESC LIMIT 1`, out[i].Code).Scan(&out[i].NAV, &out[i].AccNAV)
+		}
+	}
+	return out, nil
 }
 
-// SaveFundNAV 写入净值（已有日期覆盖）。
 func (s *Store) SaveFundNAV(ctx context.Context, code, source string, navs []ds.FundNAV) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	if len(navs) == 0 {
+		return nil
+	}
+	dedup := make([]ds.FundNAV, 0, len(navs))
+	pos := make(map[int]int, len(navs))
+	for _, n := range navs {
+		d := dateInt(n.Date)
+		if idx, ok := pos[d]; ok {
+			dedup[idx] = n
+		} else {
+			pos[d] = len(dedup)
+			dedup = append(dedup, n)
+		}
+	}
+
+	s.duckWriteMu.Lock()
+	defer s.duckWriteMu.Unlock()
+
+	tx, err := s.duck.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	st, err := tx.PrepareContext(ctx, `INSERT INTO fund_nav(code,d,nav,acc_nav,source) VALUES(?,?,?,?,?)
-		ON CONFLICT(code,d) DO UPDATE SET nav=excluded.nav, acc_nav=excluded.acc_nav, source=excluded.source`)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	for _, n := range navs {
-		if _, err := st.ExecContext(ctx, code, dateInt(n.Date), n.NAV, n.AccNAV, source); err != nil {
+
+	const chunk = 500
+	for i := 0; i < len(dedup); i += chunk {
+		part := dedup[i:min(i+chunk, len(dedup))]
+		var sb strings.Builder
+		sb.WriteString(`INSERT INTO fund_nav(code,d,nav,acc_nav,source) VALUES `)
+		args := make([]any, 0, len(part)*5)
+		for j, n := range part {
+			if j > 0 {
+				sb.WriteByte(',')
+			}
+			sb.WriteString(`(?,?,?,?,?)`)
+			args = append(args, code, dateInt(n.Date), n.NAV, n.AccNAV, source)
+		}
+		sb.WriteString(` ON CONFLICT(code,d) DO UPDATE SET nav=excluded.nav, acc_nav=excluded.acc_nav, source=excluded.source`)
+		if _, err := tx.ExecContext(ctx, sb.String(), args...); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-// FundNAV 返回某基金全部本地净值，按日期升序。
 func (s *Store) FundNAV(ctx context.Context, code string) ([]ds.FundNAV, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT d, nav, acc_nav FROM fund_nav WHERE code=? ORDER BY d`, code)
+	rows, err := s.duck.QueryContext(ctx, `SELECT d, nav, acc_nav FROM fund_nav WHERE code=? ORDER BY d`, code)
 	if err != nil {
 		return nil, err
 	}

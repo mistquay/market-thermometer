@@ -75,12 +75,17 @@ func TestPMBookAndPTB(t *testing.T) {
 func TestLegacyPMBookMigrationToTickDB(t *testing.T) {
 	dir := t.TempDir()
 	mainPath := filepath.Join(dir, "legacy.db")
-	// 模拟旧版本：pm_book / pm_spot 存在于主库
+	// 模拟旧版本：pm_book / pm_spot 存在于主库 SQLite，自动迁入 DuckDB
 	raw, err := sql.Open("sqlite", "file:"+filepath.ToSlash(mainPath))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := raw.Exec(pmBookSchema); err != nil {
+	const legacyPMBookSchema = `
+CREATE TABLE pm_book_token (id INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE);
+CREATE TABLE pm_book (k INT NOT NULL, t INT NOT NULL, bids TEXT NOT NULL, asks TEXT NOT NULL, PRIMARY KEY (k, t));
+CREATE TABLE pm_spot (symbol TEXT NOT NULL, t INT NOT NULL, p REAL NOT NULL, PRIMARY KEY (symbol, t));
+`
+	if _, err := raw.Exec(legacyPMBookSchema); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := raw.Exec(`INSERT INTO pm_book_token(id, token) VALUES(7, 'tokA')`); err != nil {

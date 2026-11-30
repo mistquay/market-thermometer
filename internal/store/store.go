@@ -1,4 +1,7 @@
-// Package store 是 SQLite 持久化层（纯 Go 驱动，免 CGO）。
+// Package store 实现「SQLite 元数据小库 + DuckDB 投研分析仓 + DuckDB 高频盘口库」三库冷热物理分层：
+//   - SQLite (s.db)：承载高频小事务 OLTP 元数据（系统配置、登录会话、插件状态、推送渠道、研究笔记、模拟账户委托、自选与选股预设）；
+//   - DuckDB 投研主库 (s.duck)：承载中低频金融时序与分析大表（指标序列、个股日线、估值市值扩展、市场广度、基金净值、加密 K 线、预测市场价格历史）；
+//   - DuckDB 高频盘口库 (s.tick)：独立承载秒级订单簿快照与现货 Tick（pm_book_token、pm_book、pm_spot），独立写锁与独立清理周期，绝不干扰主库。
 package store
 
 import (
@@ -11,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -18,15 +22,11 @@ import (
 	ds "market-thermometer/internal/datasource"
 )
 
-const schema = `
-CREATE TABLE IF NOT EXISTS raw_metric (
-  metric     TEXT NOT NULL,
-  trade_date TEXT NOT NULL,
-  source     TEXT NOT NULL,
-  value      REAL NOT NULL,
-  fetched_at TEXT NOT NULL,
-  PRIMARY KEY (metric, trade_date, source)
-) WITHOUT ROWID;
+const metaSchema = `
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT
+);
 
 CREATE TABLE IF NOT EXISTS signal_event (
   id INTEGER PRIMARY KEY, market TEXT, trade_date TEXT, params_version TEXT,
@@ -50,34 +50,34 @@ CREATE TABLE IF NOT EXISTS web_session (
 `
 
 type Store struct {
-	db       *sql.DB
-	tickDB   *sql.DB // 高频盘口/现货快照独立库（与主库分离，避免 A 股长同步阻塞盘口采集及膨胀主库备份）
-	path     string
-	tickPath string
+	db          *sql.DB    // SQLite 元数据小库
+	duck        *sql.DB    // DuckDB 投研时序主仓（日线/估值/宏观/基金/加密）
+	tick        *sql.DB    // DuckDB 高频盘口专用库（pm_book / pm_spot）
+	duckWriteMu sync.Mutex // 串行化投研主库写入事务
+	tickWriteMu sync.Mutex // 独立串行化高频盘口库写入事务（不阻塞主库）
+	path        string
+	duckPath    string
+	tickPath    string // 高频盘口库路径
 }
 
-// DefaultTickPath 由主库路径推导高频快照库路径（如 data/mt.db → data/mt-tick.db）。
+// DefaultTickPath 由主库路径推导高频盘口库路径（如 data/mt.db → data/tick.duckdb）。
 func DefaultTickPath(path string) string {
-	if path == ":memory:" || strings.HasPrefix(path, "file::memory:") {
-		return ":memory:"
-	}
-	if strings.HasSuffix(strings.ToLower(path), ".db") {
-		return path[:len(path)-3] + "-tick.db"
-	}
-	return path + "-tick.db"
+	return DefaultTickDuckPath(path)
 }
 
-// Open 打开（必要时创建）数据库并执行建表；高频盘口快照库自动使用 DefaultTickPath。
+// Open 打开（必要时创建）SQLite 元数据库、DuckDB 投研主库与 DuckDB 高频盘口库。
 func Open(path string) (*Store, error) {
 	return OpenWithTick(path, "")
 }
 
-// OpenWithTick 打开主库与独立的高频快照库（tickPath 为空时自动推导）。
-func OpenWithTick(path, tickPath string) (*Store, error) {
-	if tickPath == "" {
-		tickPath = DefaultTickPath(path)
+// OpenWithTick 打开三库冷热分层存储（tickOverride 为空或旧 .db 后缀时自动推导为独立 tick.duckdb）。
+func OpenWithTick(path, tickOverride string) (*Store, error) {
+	duckPath := DefaultDuckPath(path)
+	tickPath := DefaultTickDuckPath(path)
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(tickOverride)), ".duckdb") {
+		tickPath = strings.TrimSpace(tickOverride)
 	}
-	openDB := func(p string, pragmas string) (*sql.DB, error) {
+	openSQLite := func(p string, pragmas string) (*sql.DB, error) {
 		if p != ":memory:" && !strings.HasPrefix(p, "file::memory:") {
 			if dir := filepath.Dir(p); dir != "." {
 				if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -90,155 +90,160 @@ func OpenWithTick(path, tickPath string) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		db.SetMaxOpenConns(1) // SQLite 单写者
+		db.SetMaxOpenConns(1)
 		return db, nil
 	}
-	db, err := openDB(path, "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	db, err := openSQLite(path, "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, err
 	}
-	tickDB, err := openDB(tickPath, "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
+	duck, err := openAnalyticalDB(duckPath)
 	if err != nil {
 		db.Close()
-		return nil, fmt.Errorf("open tick db: %w", err)
+		return nil, fmt.Errorf("open analytical db (%s): %w", AnalyticalEngine, err)
 	}
-	st := &Store{db: db, tickDB: tickDB, path: path, tickPath: tickPath}
+	tick, err := openAnalyticalDB(tickPath)
+	if err != nil {
+		duck.Close()
+		db.Close()
+		return nil, fmt.Errorf("open tick db (%s): %w", AnalyticalEngine, err)
+	}
+	st := &Store{db: db, duck: duck, tick: tick, path: path, duckPath: duckPath, tickPath: tickPath}
 	closeAll := func() {
-		tickDB.Close()
+		tick.Close()
+		duck.Close()
 		db.Close()
 	}
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.Exec(metaSchema); err != nil {
 		closeAll()
-		return nil, fmt.Errorf("migrate: %w", err)
+		return nil, fmt.Errorf("migrate meta: %w", err)
 	}
-	if err := st.migrateScores(); err != nil {
+	if _, err := duck.Exec(duckSchema); err != nil {
 		closeAll()
-		return nil, fmt.Errorf("migrate scores: %w", err)
+		return nil, fmt.Errorf("migrate analytical schema: %w", err)
 	}
-	if err := st.migrateBreadth(); err != nil {
+	if _, err := tick.Exec(tickSchema); err != nil {
 		closeAll()
-		return nil, fmt.Errorf("migrate breadth: %w", err)
+		return nil, fmt.Errorf("migrate tick schema: %w", err)
 	}
-	if err := st.migrateFunds(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate funds: %w", err)
-	}
-	if err := st.migrateNotify(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate notify: %w", err)
-	}
-	if err := st.migrateSecurities(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate securities: %w", err)
-	}
-	if err := st.migratePortfolio(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate portfolio: %w", err)
-	}
-	if err := st.migrateExt(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate ext: %w", err)
-	}
-	if err := st.migrateSim(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate sim: %w", err)
-	}
-	if err := st.migrateCrypto(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate crypto: %w", err)
-	}
-	if err := st.migratePM(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate polymarket: %w", err)
-	}
-	if err := st.migratePMSim(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate pm sim: %w", err)
-	}
-	if err := st.migratePMSignal(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate pm signal: %w", err)
-	}
-	if err := st.migrateAudit(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate audit: %w", err)
-	}
-	if err := st.migratePMProposal(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate pm proposal: %w", err)
-	}
-	if err := st.migrateNotes(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate notes: %w", err)
-	}
-	if err := st.migratePMWhale(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate pm whale: %w", err)
-	}
-	if err := st.migrateStockWatch(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate stock watch: %w", err)
-	}
-	if err := st.migrateAppConfig(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate app config: %w", err)
-	}
-	if err := st.migrateLegacyPMBookToTick(); err != nil {
-		closeAll()
-		return nil, fmt.Errorf("migrate pm tick split: %w", err)
+	for _, fn := range []struct {
+		name string
+		f    func() error
+	}{
+		{"scores", st.migrateScores},
+		{"breadth", st.migrateBreadth},
+		{"funds", st.migrateFunds},
+		{"notify", st.migrateNotify},
+		{"securities", st.migrateSecurities},
+		{"portfolio", st.migratePortfolio},
+		{"sim", st.migrateSim},
+		{"pm", st.migratePM},
+		{"pmsim", st.migratePMSim},
+		{"pmsignal", st.migratePMSignal},
+		{"audit", st.migrateAudit},
+		{"pmproposal", st.migratePMProposal},
+		{"notes", st.migrateNotes},
+		{"pmwhale", st.migratePMWhale},
+		{"stockwatch", st.migrateStockWatch},
+		{"screener-preset", st.migrateScreenerPresets},
+		{"appconfig", st.migrateAppConfig},
+		{"plugins", st.migratePlugins},
+		{"duckdb-legacy", st.migrateLegacyToDuckDB},
+		{"duckdb-tick-split", st.migrateTickSplitV1},
+		{"sqlite-post-migrate-vacuum", st.vacuumMetaAfterMigrationV1},
+	} {
+		if err := fn.f(); err != nil {
+			closeAll()
+			return nil, fmt.Errorf("migrate %s: %w", fn.name, err)
+		}
 	}
 	return st, nil
 }
 
 func (s *Store) Close() error {
-	var e1, e2 error
-	if s.tickDB != nil {
-		e1 = s.tickDB.Close()
+	var e1, e2, e3 error
+	if s.tick != nil {
+		e1 = s.tick.Close()
+	}
+	if s.duck != nil {
+		e2 = s.duck.Close()
 	}
 	if s.db != nil {
-		e2 = s.db.Close()
+		e3 = s.db.Close()
 	}
-	return errors.Join(e1, e2)
+	return errors.Join(e1, e2, e3)
 }
 
-// Ping 检查主库与高频快照库的连通性。
 func (s *Store) Ping(ctx context.Context) error {
 	if err := s.db.PingContext(ctx); err != nil {
 		return err
 	}
-	return s.tickDB.PingContext(ctx)
+	if err := s.duck.PingContext(ctx); err != nil {
+		return err
+	}
+	return s.tick.PingContext(ctx)
 }
 
-// Paths 返回主库与高频快照库路径（用于运维展示）。
+// Paths 返回 SQLite 元数据库与高频 Tick 库路径。
 func (s *Store) Paths() (mainPath, tickPath string) { return s.path, s.tickPath }
+
+// AllPaths 返回三库完整路径（SQLite 元数据、DuckDB 投研主库、DuckDB 高频 Tick 库）。
+func (s *Store) AllPaths() (metaPath, duckPath, tickPath string) {
+	return s.path, s.duckPath, s.tickPath
+}
 
 func ts(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
-// ---- raw_metric ----
+// ---- raw_metric (DuckDB) ----
 
-// UpsertPoints 写入某指标某来源的数据点，已存在的覆盖。返回写入条数。
 func (s *Store) UpsertPoints(ctx context.Context, metric ds.MetricID, source string, pts []ds.Point, fetchedAt time.Time) (int, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	if len(pts) == 0 {
+		return 0, nil
+	}
+	// 同一批次内按日期去重（保留最后一条），避免多行 VALUES 在同一语句内触发重复主键冲突
+	dedup := make([]ds.Point, 0, len(pts))
+	pos := make(map[string]int, len(pts))
+	for _, p := range pts {
+		if idx, ok := pos[p.Date]; ok {
+			dedup[idx] = p
+		} else {
+			pos[p.Date] = len(dedup)
+			dedup = append(dedup, p)
+		}
+	}
+
+	s.duckWriteMu.Lock()
+	defer s.duckWriteMu.Unlock()
+
+	tx, err := s.duck.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO raw_metric(metric,trade_date,source,value,fetched_at) VALUES(?,?,?,?,?)
-		ON CONFLICT(metric,trade_date,source) DO UPDATE SET value=excluded.value, fetched_at=excluded.fetched_at`)
-	if err != nil {
-		return 0, err
-	}
-	defer stmt.Close()
+
 	f := ts(fetchedAt)
-	for _, p := range pts {
-		if _, err := stmt.ExecContext(ctx, string(metric), p.Date, source, p.Value, f); err != nil {
+	mStr := string(metric)
+	const chunk = 500
+	for i := 0; i < len(dedup); i += chunk {
+		part := dedup[i:min(i+chunk, len(dedup))]
+		var sb strings.Builder
+		sb.WriteString(`INSERT INTO raw_metric(metric,trade_date,source,value,fetched_at) VALUES `)
+		args := make([]any, 0, len(part)*5)
+		for j, p := range part {
+			if j > 0 {
+				sb.WriteByte(',')
+			}
+			sb.WriteString(`(?,?,?,?,?)`)
+			args = append(args, mStr, p.Date, source, p.Value, f)
+		}
+		sb.WriteString(` ON CONFLICT(metric,trade_date,source) DO UPDATE SET value=excluded.value, fetched_at=excluded.fetched_at`)
+		if _, err := tx.ExecContext(ctx, sb.String(), args...); err != nil {
 			return 0, err
 		}
 	}
-	return len(pts), tx.Commit()
+	return len(dedup), tx.Commit()
 }
 
-// Coverage 描述某指标某来源在库中的覆盖情况。
 type Coverage struct {
 	Metric    ds.MetricID `json:"metric"`
 	Source    string      `json:"source"`
@@ -249,7 +254,7 @@ type Coverage struct {
 }
 
 func (s *Store) Coverage(ctx context.Context) ([]Coverage, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT metric, source, MIN(trade_date), MAX(trade_date), COUNT(*), MAX(fetched_at)
+	rows, err := s.duck.QueryContext(ctx, `SELECT metric, source, MIN(trade_date), MAX(trade_date), COUNT(*), MAX(fetched_at)
 		FROM raw_metric GROUP BY metric, source ORDER BY metric, source`)
 	if err != nil {
 		return nil, err
@@ -266,29 +271,26 @@ func (s *Store) Coverage(ctx context.Context) ([]Coverage, error) {
 	return out, rows.Err()
 }
 
-// LastDate 返回某指标（任一来源）在库中的最新日期；无数据时返回 ""。
 func (s *Store) LastDate(ctx context.Context, metric ds.MetricID) (string, error) {
 	var d sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT MAX(trade_date) FROM raw_metric WHERE metric=?`, string(metric)).Scan(&d)
+	err := s.duck.QueryRowContext(ctx, `SELECT MAX(trade_date) FROM raw_metric WHERE metric=?`, string(metric)).Scan(&d)
 	return d.String, err
 }
 
-// LatestPoint 返回某指标在库中的最新数据点（按交易日降序）。
 func (s *Store) LatestPoint(ctx context.Context, metric ds.MetricID) (ds.Point, bool, error) {
 	var p ds.Point
-	err := s.db.QueryRowContext(ctx, `SELECT trade_date, value FROM raw_metric WHERE metric=? ORDER BY trade_date DESC LIMIT 1`, string(metric)).Scan(&p.Date, &p.Value)
+	err := s.duck.QueryRowContext(ctx, `SELECT trade_date, value FROM raw_metric WHERE metric=? ORDER BY trade_date DESC LIMIT 1`, string(metric)).Scan(&p.Date, &p.Value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, false, nil
 	}
 	return p, err == nil, err
 }
 
-// Series 返回某指标某来源在 [from, to] 的数据点（日期为空表示不限）。
 func (s *Store) Series(ctx context.Context, metric ds.MetricID, source, from, to string) ([]ds.Point, error) {
 	if to == "" {
 		to = "9999-12-31"
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT trade_date, value FROM raw_metric
+	rows, err := s.duck.QueryContext(ctx, `SELECT trade_date, value FROM raw_metric
 		WHERE metric=? AND source=? AND trade_date>=? AND trade_date<=? ORDER BY trade_date`,
 		string(metric), source, from, to)
 	if err != nil {
@@ -306,7 +308,7 @@ func (s *Store) Series(ctx context.Context, metric ds.MetricID, source, from, to
 	return out, rows.Err()
 }
 
-// ---- job_run ----
+// ---- job_run (SQLite) ----
 
 type JobRun struct {
 	ID         int64   `json:"id"`
@@ -332,7 +334,6 @@ func (s *Store) JobFinish(ctx context.Context, id int64, status, detail string, 
 	return err
 }
 
-// FailStaleJobs 把上次进程退出时遗留的 running 任务标记为中断。
 func (s *Store) FailStaleJobs(ctx context.Context, now time.Time) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE job_run SET status='interrupted', finished_at=? WHERE status='running'`, ts(now))
 	return err
@@ -356,14 +357,13 @@ func (s *Store) RecentJobs(ctx context.Context, limit int) ([]JobRun, error) {
 	return out, rows.Err()
 }
 
-// ---- web_session ----
+// ---- web_session (SQLite) ----
 
 func hashToken(token string) string {
 	h := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(h[:])
 }
 
-// CreateSession 保存会话（只存 token 的哈希）。
 func (s *Store) CreateSession(ctx context.Context, token string, now time.Time, ttl time.Duration) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO web_session(token_hash, created_at, expires_at) VALUES(?,?,?)`,
 		hashToken(token), ts(now), ts(now.Add(ttl)))
@@ -374,7 +374,6 @@ func (s *Store) CreateSession(ctx context.Context, token string, now time.Time, 
 	return err
 }
 
-// ValidSession 判断会话是否存在且未过期。
 func (s *Store) ValidSession(ctx context.Context, token string, now time.Time) (bool, error) {
 	var exp string
 	err := s.db.QueryRowContext(ctx, `SELECT expires_at FROM web_session WHERE token_hash=?`, hashToken(token)).Scan(&exp)

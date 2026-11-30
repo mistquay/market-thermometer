@@ -1,0 +1,480 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// DefaultDuckPath 由主库路径推导 DuckDB 投研分析主库路径（如 data/mt.db → data/market.duckdb）。
+func DefaultDuckPath(mainPath string) string {
+	if mainPath == "" || mainPath == ":memory:" || strings.HasPrefix(mainPath, "file::memory:") {
+		return ":memory:"
+	}
+	dir := filepath.Dir(mainPath)
+	base := strings.TrimSuffix(filepath.Base(mainPath), filepath.Ext(mainPath))
+	if base == "mt" {
+		return filepath.Join(dir, "market.duckdb")
+	}
+	return filepath.Join(dir, base+"-market.duckdb")
+}
+
+// DefaultTickDuckPath 由主库路径推导独立 DuckDB 高频盘口库路径（如 data/mt.db → data/tick.duckdb）。
+func DefaultTickDuckPath(mainPath string) string {
+	if mainPath == "" || mainPath == ":memory:" || strings.HasPrefix(mainPath, "file::memory:") {
+		return ":memory:"
+	}
+	dir := filepath.Dir(mainPath)
+	base := strings.TrimSuffix(filepath.Base(mainPath), filepath.Ext(mainPath))
+	if base == "mt" {
+		return filepath.Join(dir, "tick.duckdb")
+	}
+	return filepath.Join(dir, base+"-tick.duckdb")
+}
+
+const duckSchema = `
+CREATE TABLE IF NOT EXISTS raw_metric (
+  metric     TEXT NOT NULL,
+  trade_date TEXT NOT NULL,
+  source     TEXT NOT NULL,
+  value      DOUBLE NOT NULL,
+  fetched_at TEXT NOT NULL,
+  PRIMARY KEY (metric, trade_date, source)
+);
+
+CREATE TABLE IF NOT EXISTS stock_bar (
+  code   TEXT NOT NULL,
+  d      INTEGER NOT NULL,
+  close  DOUBLE NOT NULL,
+  mult   DOUBLE NOT NULL,
+  source TEXT NOT NULL,
+  PRIMARY KEY (code, d)
+);
+
+CREATE TABLE IF NOT EXISTS stock_daily_ext (
+  code     TEXT NOT NULL,
+  d        INTEGER NOT NULL,
+  open     DOUBLE,
+  high     DOUBLE,
+  low      DOUBLE,
+  volume   DOUBLE,
+  amount   DOUBLE,
+  pe_ttm   DOUBLE,
+  pb       DOUBLE,
+  total_mv DOUBLE,
+  float_mv DOUBLE,
+  PRIMARY KEY (code, d)
+);
+
+CREATE TABLE IF NOT EXISTS breadth_state (
+  code       TEXT PRIMARY KEY,
+  state_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS breadth_count (
+  trade_date TEXT PRIMARY KEY,
+  above      INTEGER NOT NULL,
+  total      INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS fund_nav (
+  code    TEXT NOT NULL,
+  d       INTEGER NOT NULL,
+  nav     DOUBLE NOT NULL,
+  acc_nav DOUBLE NOT NULL,
+  source  TEXT NOT NULL,
+  PRIMARY KEY (code, d)
+);
+
+CREATE TABLE IF NOT EXISTS crypto_bar (
+  symbol   TEXT NOT NULL,
+  interval TEXT NOT NULL,
+  t        BIGINT NOT NULL,
+  open     DOUBLE NOT NULL,
+  high     DOUBLE NOT NULL,
+  low      DOUBLE NOT NULL,
+  close    DOUBLE NOT NULL,
+  volume   DOUBLE NOT NULL,
+  quote    DOUBLE NOT NULL,
+  source   TEXT NOT NULL,
+  PRIMARY KEY (symbol, interval, t)
+);
+
+CREATE TABLE IF NOT EXISTS pm_price (
+  token TEXT NOT NULL,
+  t     BIGINT NOT NULL,
+  p     DOUBLE NOT NULL,
+  PRIMARY KEY (token, t)
+);
+`
+
+const tickSchema = `
+CREATE TABLE IF NOT EXISTS pm_book_token (
+  id    INTEGER PRIMARY KEY,
+  token TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS pm_book (
+  k    INTEGER NOT NULL,
+  t    BIGINT NOT NULL,
+  bids TEXT NOT NULL,
+  asks TEXT NOT NULL,
+  PRIMARY KEY (k, t)
+);
+
+CREATE INDEX IF NOT EXISTS pm_book_t ON pm_book(t);
+
+CREATE TABLE IF NOT EXISTS pm_spot (
+  symbol TEXT NOT NULL,
+  t      BIGINT NOT NULL,
+  p      DOUBLE NOT NULL,
+  PRIMARY KEY (symbol, t)
+);
+`
+
+// DBEngineStats 返回三库冷热分层存储路径、磁盘体积与本地 Parquet 快照列表。
+type DBEngineStats struct {
+	MetaEngine string         `json:"metaEngine"`
+	MetaPath   string         `json:"metaPath"`
+	MetaBytes  int64          `json:"metaBytes"`
+	DuckEngine string         `json:"duckEngine"`
+	DuckPath   string         `json:"duckPath"`
+	DuckBytes  int64          `json:"duckBytes"`
+	TickEngine string         `json:"tickEngine"`
+	TickPath   string         `json:"tickPath"`
+	TickBytes  int64          `json:"tickBytes"`
+	Snapshots  []SnapshotInfo `json:"snapshots,omitempty"`
+}
+
+func fileWithWALSize(p string) int64 {
+	if p == "" || p == ":memory:" || strings.HasPrefix(p, "file::memory:") {
+		return 0
+	}
+	var sum int64
+	for _, sfx := range []string{"", ".wal", "-wal"} {
+		if st, err := os.Stat(p + sfx); err == nil {
+			sum += st.Size()
+		}
+	}
+	return sum
+}
+
+func (s *Store) EngineStats() DBEngineStats {
+	snaps, _ := s.ListSnapshots()
+	return DBEngineStats{
+		MetaEngine: "SQLite (WAL 元数据)",
+		MetaPath:   s.path,
+		MetaBytes:  fileWithWALSize(s.path),
+		DuckEngine: AnalyticalEngine + " (投研主库)",
+		DuckPath:   s.duckPath,
+		DuckBytes:  fileWithWALSize(s.duckPath),
+		TickEngine: AnalyticalEngine + " (高频盘口库)",
+		TickPath:   s.tickPath,
+		TickBytes:  fileWithWALSize(s.tickPath),
+		Snapshots:  snaps,
+	}
+}
+
+func sqliteHasTable(ctx context.Context, db *sql.DB, name string) bool {
+	var n int
+	_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&n)
+	return n > 0
+}
+
+func duckHasTable(ctx context.Context, db *sql.DB, name string) bool {
+	if AnalyticalEngine != "duckdb" {
+		return sqliteHasTable(ctx, db, name)
+	}
+	var n int
+	_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='main' AND table_name=?`, name).Scan(&n)
+	return n > 0
+}
+
+// copyTableStream 使用显式大事务分块复制（每 40,000 行提交一次事务，较逐批自动提交提速 20~50 倍），并实时输出百分比进度日志。
+func copyTableStream(ctx context.Context, src, dst *sql.DB, dstLabel, table, selectCols, insertSQL string, colCount, batchRows int) (int, error) {
+	var cnt int
+	if err := src.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&cnt); err != nil || cnt == 0 {
+		return 0, err
+	}
+	log.Printf("store/duckdb: 正在迁移旧表 %s（%d 行）→ %s …", table, cnt, dstLabel)
+	rows, err := src.QueryContext(ctx, "SELECT "+selectCols+" FROM "+table)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+
+	tuple := "(" + strings.TrimSuffix(strings.Repeat("?,", colCount), ",") + ")"
+	args := make([]any, 0, batchRows*colCount)
+	copied := 0
+	const txCommitRows = 40_000
+
+	var tx *sql.Tx
+	inTxRows := 0
+	ensureTx := func() error {
+		if tx != nil {
+			return nil
+		}
+		var err error
+		tx, err = dst.BeginTx(ctx, nil)
+		inTxRows = 0
+		return err
+	}
+	commitTx := func() error {
+		if tx == nil {
+			return nil
+		}
+		err := tx.Commit()
+		tx = nil
+		inTxRows = 0
+		return err
+	}
+	defer func() {
+		if tx != nil {
+			_ = tx.Rollback()
+		}
+	}()
+
+	nextMile := 20
+	flush := func(tuples int) error {
+		if tuples == 0 {
+			return nil
+		}
+		if err := ensureTx(); err != nil {
+			return err
+		}
+		var sb strings.Builder
+		sb.WriteString(insertSQL)
+		sb.WriteString(" VALUES ")
+		for i := range tuples {
+			if i > 0 {
+				sb.WriteByte(',')
+			}
+			sb.WriteString(tuple)
+		}
+		sb.WriteString(" ON CONFLICT DO NOTHING")
+		_, err := tx.ExecContext(ctx, sb.String(), args...)
+		args = args[:0]
+		if err != nil {
+			return err
+		}
+		inTxRows += tuples
+		if inTxRows >= txCommitRows {
+			if err := commitTx(); err != nil {
+				return err
+			}
+		}
+		if cnt >= 100_000 {
+			pct := copied * 100 / cnt
+			if pct >= nextMile && nextMile < 100 {
+				log.Printf("store/duckdb:   ↳ %s 进度 %d%%（%d / %d 行）", table, pct, copied, cnt)
+				for nextMile <= pct {
+					nextMile += 20
+				}
+			}
+		}
+		return nil
+	}
+
+	tuples := 0
+	scanBuf := make([]any, colCount)
+	scanPtrs := make([]any, colCount)
+	for i := range colCount {
+		scanPtrs[i] = &scanBuf[i]
+	}
+	for rows.Next() {
+		if err := rows.Scan(scanPtrs...); err != nil {
+			return copied, err
+		}
+		for i := range colCount {
+			args = append(args, scanBuf[i])
+		}
+		tuples++
+		copied++
+		if tuples >= batchRows {
+			if err := flush(tuples); err != nil {
+				return copied, fmt.Errorf("migrate %s: %w", table, err)
+			}
+			tuples = 0
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return copied, err
+	}
+	if err := flush(tuples); err != nil {
+		return copied, fmt.Errorf("migrate %s: %w", table, err)
+	}
+	if err := commitTx(); err != nil {
+		return copied, fmt.Errorf("commit %s: %w", table, err)
+	}
+	return copied, nil
+}
+
+// migrateLegacyToDuckDB 自动将旧版主库（mt.db）及旧版高频库（mt-tick.db）中的时序表无损分层迁入 market.duckdb 与 tick.duckdb。
+func (s *Store) migrateLegacyToDuckDB() error {
+	ctx := context.Background()
+	done, err := s.Setting(ctx, "duckdb.migrated_v1")
+	if err != nil || done == "1" {
+		return err
+	}
+	if s.path == ":memory:" || strings.HasPrefix(s.path, "file::memory:") {
+		_ = s.SetSetting(ctx, "duckdb.tick_split_v1", "1")
+		_ = s.SetSetting(ctx, "sqlite.vacuum_after_duck_v1", "1")
+		return s.SetSetting(ctx, "duckdb.migrated_v1", "1")
+	}
+
+	began := time.Now()
+	totalMigrated := 0
+
+	s.duckWriteMu.Lock()
+	s.tickWriteMu.Lock()
+	defer s.tickWriteMu.Unlock()
+	defer s.duckWriteMu.Unlock()
+
+	type migSpec struct {
+		dst              *sql.DB
+		dstLabel         string
+		table, cols, ins string
+		ncols, batch     int
+	}
+	specs := []migSpec{
+		{s.duck, s.duckPath, "raw_metric", "metric, trade_date, source, value, fetched_at", "INSERT INTO raw_metric(metric,trade_date,source,value,fetched_at)", 5, 1000},
+		{s.duck, s.duckPath, "stock_bar", "code, d, close, mult, source", "INSERT INTO stock_bar(code,d,close,mult,source)", 5, 1500},
+		{s.duck, s.duckPath, "stock_daily_ext", "code, d, open, high, low, volume, amount, pe_ttm, pb, total_mv, float_mv", "INSERT INTO stock_daily_ext(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv)", 11, 700},
+		{s.duck, s.duckPath, "breadth_state", "code, state_json", "INSERT INTO breadth_state(code,state_json)", 2, 800},
+		{s.duck, s.duckPath, "breadth_count", "trade_date, above, total", "INSERT INTO breadth_count(trade_date,above,total)", 3, 1000},
+		{s.duck, s.duckPath, "fund_nav", "code, d, nav, acc_nav, source", "INSERT INTO fund_nav(code,d,nav,acc_nav,source)", 5, 1000},
+		{s.duck, s.duckPath, "crypto_bar", "symbol, interval, t, open, high, low, close, volume, quote, source", "INSERT INTO crypto_bar(symbol,interval,t,open,high,low,close,volume,quote,source)", 10, 800},
+		{s.duck, s.duckPath, "pm_price", "token, t, p", "INSERT INTO pm_price(token,t,p)", 3, 1500},
+		{s.tick, s.tickPath, "pm_book_token", "id, token", "INSERT INTO pm_book_token(id,token)", 2, 1000},
+		{s.tick, s.tickPath, "pm_book", "k, t, bids, asks", "INSERT INTO pm_book(k,t,bids,asks)", 4, 1000},
+		{s.tick, s.tickPath, "pm_spot", "symbol, t, p", "INSERT INTO pm_spot(symbol,t,p)", 3, 1500},
+	}
+
+	for _, sp := range specs {
+		if !sqliteHasTable(ctx, s.db, sp.table) {
+			continue
+		}
+		n, err := copyTableStream(ctx, s.db, sp.dst, sp.dstLabel, sp.table, sp.cols, sp.ins, sp.ncols, sp.batch)
+		if err != nil {
+			return err
+		}
+		totalMigrated += n
+		if n > 0 {
+			_, _ = s.db.ExecContext(ctx, "DROP TABLE IF EXISTS "+sp.table)
+		}
+	}
+
+	// 检查是否存在旧版独立 SQLite 高频库（mt-tick.db），一并迁入独立 tick.duckdb
+	legacyTick := DefaultLegacyTickSQLitePath(s.path)
+	if legacyTick != "" && legacyTick != s.tickPath {
+		if _, err := os.Stat(legacyTick); err == nil {
+			oldTick, oerr := sql.Open("sqlite", "file:"+filepath.ToSlash(legacyTick)+"?mode=ro")
+			if oerr == nil {
+				var n1, n2, n3 int
+				var e1, e2, e3 error
+				if sqliteHasTable(ctx, oldTick, "pm_book_token") {
+					n1, e1 = copyTableStream(ctx, oldTick, s.tick, s.tickPath, "pm_book_token", "id, token", "INSERT INTO pm_book_token(id,token)", 2, 1000)
+				}
+				if sqliteHasTable(ctx, oldTick, "pm_book") {
+					n2, e2 = copyTableStream(ctx, oldTick, s.tick, s.tickPath, "pm_book", "k, t, bids, asks", "INSERT INTO pm_book(k,t,bids,asks)", 4, 1000)
+				}
+				if sqliteHasTable(ctx, oldTick, "pm_spot") {
+					n3, e3 = copyTableStream(ctx, oldTick, s.tick, s.tickPath, "pm_spot", "symbol, t, p", "INSERT INTO pm_spot(symbol,t,p)", 3, 1500)
+				}
+				_ = oldTick.Close()
+				if e1 == nil && e2 == nil && e3 == nil {
+					totalMigrated += n1 + n2 + n3
+					_ = os.Rename(legacyTick, legacyTick+".migrated.bak")
+				}
+			}
+		}
+	}
+
+	if totalMigrated > 0 {
+		log.Printf("store/duckdb: 历史时序数据无损迁移完成，共 %d 行，耗时 %v", totalMigrated, time.Since(began).Round(time.Millisecond))
+	}
+	_ = s.SetSetting(ctx, "duckdb.tick_split_v1", "1")
+	return s.SetSetting(ctx, "duckdb.migrated_v1", "1")
+}
+
+// migrateTickSplitV1 将早期已迁入 market.duckdb 的 pm_book_token / pm_book / pm_spot 自动拆离至独立 tick.duckdb。
+func (s *Store) migrateTickSplitV1() error {
+	ctx := context.Background()
+	done, err := s.Setting(ctx, "duckdb.tick_split_v1")
+	if err != nil || done == "1" {
+		return err
+	}
+	if s.path == ":memory:" || strings.HasPrefix(s.path, "file::memory:") {
+		return s.SetSetting(ctx, "duckdb.tick_split_v1", "1")
+	}
+
+	s.duckWriteMu.Lock()
+	s.tickWriteMu.Lock()
+	defer s.tickWriteMu.Unlock()
+	defer s.duckWriteMu.Unlock()
+
+	specs := []struct {
+		table, cols, ins string
+		ncols, batch     int
+	}{
+		{"pm_book_token", "id, token", "INSERT INTO pm_book_token(id,token)", 2, 1000},
+		{"pm_book", "k, t, bids, asks", "INSERT INTO pm_book(k,t,bids,asks)", 4, 1000},
+		{"pm_spot", "symbol, t, p", "INSERT INTO pm_spot(symbol,t,p)", 3, 1500},
+	}
+	moved := 0
+	for _, sp := range specs {
+		if !duckHasTable(ctx, s.duck, sp.table) {
+			continue
+		}
+		n, err := copyTableStream(ctx, s.duck, s.tick, s.tickPath, sp.table, sp.cols, sp.ins, sp.ncols, sp.batch)
+		if err != nil {
+			return err
+		}
+		moved += n
+		_, _ = s.duck.ExecContext(ctx, "DROP TABLE IF EXISTS "+sp.table)
+	}
+	if moved > 0 {
+		if AnalyticalEngine == "duckdb" {
+			_, _ = s.duck.ExecContext(ctx, "CHECKPOINT")
+			_, _ = s.tick.ExecContext(ctx, "CHECKPOINT")
+		}
+		log.Printf("store/duckdb: 已将 %d 行高频盘口数据拆离至独立库 %s", moved, s.tickPath)
+	}
+	return s.SetSetting(ctx, "duckdb.tick_split_v1", "1")
+}
+
+// vacuumMetaAfterMigrationV1 在完成大表拆离后自动对超过 32MB 的 SQLite 主库执行一次 VACUUM，释放数十万个空闲页回操作系统。
+func (s *Store) vacuumMetaAfterMigrationV1() error {
+	ctx := context.Background()
+	done, err := s.Setting(ctx, "sqlite.vacuum_after_duck_v1")
+	if err != nil || done == "1" {
+		return err
+	}
+	if s.path == ":memory:" || strings.HasPrefix(s.path, "file::memory:") {
+		return s.SetSetting(ctx, "sqlite.vacuum_after_duck_v1", "1")
+	}
+	before := fileWithWALSize(s.path)
+	if before > 32*1024*1024 {
+		log.Printf("store/sqlite: 正在回收元数据库 %s 空闲磁盘空间（当前 %.1f MB）…", s.path, float64(before)/(1024*1024))
+		_, _ = s.db.ExecContext(ctx, `VACUUM`)
+		_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+		after := fileWithWALSize(s.path)
+		log.Printf("store/sqlite: 元数据库空间回收完成：%.1f MB → %.1f MB", float64(before)/(1024*1024), float64(after)/(1024*1024))
+	}
+	return s.SetSetting(ctx, "sqlite.vacuum_after_duck_v1", "1")
+}
+
+func DefaultLegacyTickSQLitePath(path string) string {
+	if path == "" || path == ":memory:" || strings.HasPrefix(path, "file::memory:") {
+		return ""
+	}
+	if strings.HasSuffix(strings.ToLower(path), ".db") {
+		return path[:len(path)-3] + "-tick.db"
+	}
+	return path + "-tick.db"
+}
