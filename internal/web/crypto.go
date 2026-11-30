@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	ds "market-thermometer/internal/datasource"
 )
@@ -39,30 +40,95 @@ func (s *Server) cryptoSymbol(w http.ResponseWriter, sym string) bool {
 	return true
 }
 
+// cryptoMinTsMs 是加密货币按需回溯的最早下限（2017-01-01 UTC），防止无限向过去空翻。
+const cryptoMinTsMs int64 = 1483228800000
+
 // cryptoKlines 返回 to（UTC 毫秒，不含；0 为最新）之前最多 limit 根，more 表示更早还有。
+// - to == 0：若本地无数据或最新 K 线滞后超过 1 个周期，实时从交易所补齐最新 K 线并入库 DuckDB；
+// - to > 0：优先读本地 DuckDB；本地见底时自动从交易所继续向前拉取更早历史并缓存入库，支持无限左拖加载。
 func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	sym, iv := q.Get("symbol"), q.Get("interval")
 	if !s.cryptoSymbol(w, sym) {
 		return
 	}
-	if _, ok := ds.KlineIntervals[iv]; !ok {
+	ivDur, ok := ds.KlineIntervals[iv]
+	if !ok {
 		writeErr(w, http.StatusBadRequest, "不支持的周期")
 		return
 	}
+	ivMs := ivDur.Milliseconds()
 	to, _ := strconv.ParseInt(q.Get("to"), 10, 64)
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	if limit <= 0 || limit > 5000 {
-		limit = 1500
+		limit = 600
 	}
+
+	if to == 0 {
+		// 首次加载或实时尾根同步：只要已过上一根收盘边界超过 2 秒，立即向交易所拉取最新已收盘 K 线并落盘
+		nowMs := s.now().UnixMilli()
+		last, _ := s.store.KlineLast(r.Context(), sym, iv)
+		if last == 0 || nowMs-last >= 2*ivMs || (q.Get("live") == "1" && nowMs-last >= ivMs+1500) {
+			fetchFrom := nowMs - int64(min(limit, 500))*ivMs
+			if last > 0 {
+				fetchFrom = last - 2*ivMs
+			}
+			fctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+			_, _, _ = s.opt.Crypto.FetchRange(fctx, sym, iv, fetchFrom, nowMs)
+			cancel()
+		}
+		ks, err := s.store.KlinesBefore(r.Context(), sym, iv, 0, limit+1)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		more := len(ks) > limit
+		if more {
+			ks = ks[1:]
+		} else if len(ks) > 0 && ks[0].T > cryptoMinTsMs {
+			// 即使本地库存不足 limit 根，交易所仍可能有更早历史，允许前端继续左拖按需拉取
+			more = true
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"klines": ks, "more": more})
+		return
+	}
+
 	ks, err := s.store.KlinesBefore(r.Context(), sym, iv, to, limit+1)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	more := len(ks) > limit
-	if more {
-		ks = ks[1:]
+	if len(ks) > limit {
+		writeJSON(w, http.StatusOK, map[string]any{"klines": ks[1:], "more": true})
+		return
+	}
+
+	// 本地 DuckDB 已触底：实时向交易所拉取更早一批（最多 500 根）并落盘缓存
+	fetchTo := to
+	if len(ks) > 0 {
+		fetchTo = ks[0].T
+	}
+	more := false
+	if fetchTo > cryptoMinTsMs {
+		chunkBars := int64(min(limit, 500))
+		fetchFrom := max(cryptoMinTsMs, fetchTo-chunkBars*ivMs)
+		fctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		n, _, ferr := s.opt.Crypto.FetchRange(fctx, sym, iv, fetchFrom, fetchTo)
+		cancel()
+		if n > 0 {
+			if refreshed, rerr := s.store.KlinesBefore(r.Context(), sym, iv, to, limit+1); rerr == nil {
+				ks = refreshed
+			}
+			if len(ks) > limit {
+				ks = ks[1:]
+				more = true
+			} else if len(ks) > 0 && ks[0].T > cryptoMinTsMs {
+				more = true
+			}
+		} else if ferr != nil {
+			// 上游偶发超时/限流时，不把本次已有本地结果丢弃，也不永久锁死
+			more = false
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"klines": ks, "more": more})
 }

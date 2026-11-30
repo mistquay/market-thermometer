@@ -1,7 +1,9 @@
 package web
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -85,6 +87,27 @@ func (s *Server) saveParams(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r.Context(), "params.save", req.Params.Version(), map[string]any{"name": req.Name, "activate": req.Activate})
 	writeJSON(w, http.StatusOK, out)
+}
+
+// deleteParams：删除指定的自定义参数风格模板（当前生效方案不可删）。
+func (s *Server) deleteParams(w http.ResponseWriter, r *http.Request) {
+	version := strings.TrimSpace(r.PathValue("version"))
+	if version == "" {
+		writeErr(w, http.StatusBadRequest, "缺少版本号")
+		return
+	}
+	err := s.store.DeleteParams(r.Context(), version)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		writeErr(w, http.StatusNotFound, "方案不存在")
+	case err != nil && strings.Contains(err.Error(), "不可删除"):
+		writeErr(w, http.StatusBadRequest, err.Error())
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, err.Error())
+	default:
+		s.audit(r.Context(), "params.delete", version, nil)
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	}
 }
 
 // backtestRequest 解析回测请求：参数以生效参数为底合并（只提交改动的字段即可），区间设置可选。

@@ -112,12 +112,19 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/overview", s.auth(s.overview))
 	api.HandleFunc("GET /api/radar", s.auth(s.radar))
 	api.HandleFunc("GET /api/scores", s.auth(s.scores))
+	api.HandleFunc("GET /api/indices/history", s.auth(s.indicesHistory))
 	api.HandleFunc("GET /api/signals", s.auth(s.signals))
 	api.HandleFunc("GET /api/params", s.auth(s.params))
 	api.HandleFunc("POST /api/params", s.auth(s.saveParams))
+	api.HandleFunc("DELETE /api/params/{version}", s.auth(s.deleteParams))
 	api.HandleFunc("POST /api/backtest", s.auth(s.runBacktest))
 	api.HandleFunc("POST /api/backtest/robust", s.auth(s.runRobust))
 	api.HandleFunc("POST /api/backtest/ablation", s.auth(s.runAblation))
+	api.HandleFunc("POST /api/backtest/custom", s.auth(s.runCustomBacktest))
+	api.HandleFunc("GET /api/custom-strategies", s.auth(s.listCustomStrategies))
+	api.HandleFunc("POST /api/custom-strategies", s.auth(s.saveCustomStrategy))
+	api.HandleFunc("PUT /api/custom-strategies/{id}", s.auth(s.saveCustomStrategy))
+	api.HandleFunc("DELETE /api/custom-strategies/{id}", s.auth(s.deleteCustomStrategy))
 	api.HandleFunc("POST /api/jobs/sync", s.auth(s.startSync))
 	api.HandleFunc("POST /api/jobs/breadth", s.auth(s.startBreadth))
 	api.HandleFunc("GET /api/stocks/stats", s.auth(s.stockStats))
@@ -133,6 +140,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/jobs/ext-backfill", s.auth(s.startExtBackfill))
 	api.HandleFunc("GET /api/securities/search", s.auth(s.searchSecurities))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/series", s.auth(s.securitySeries))
+	api.HandleFunc("GET /api/securities/{kind}/{code}/quote", s.auth(s.securityQuote))
+	api.HandleFunc("GET /api/securities/{kind}/{code}/intraday", s.auth(s.securityIntraday))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/fills", s.auth(s.securityFills))
 	api.HandleFunc("GET /api/stream", s.auth(s.stream))
 	api.HandleFunc("POST /api/jobs/names", s.auth(s.startNames))
@@ -519,13 +528,22 @@ func (s *Server) series(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) startSync(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Full bool `json:"full"`
+		Full     bool `json:"full"`
+		CoreOnly bool `json:"coreOnly"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	st, err := s.runner.StartSync(req.Full)
+	var (
+		st  *job.Status
+		err error
+	)
+	if req.CoreOnly {
+		st, err = s.runner.StartSyncCore(req.Full)
+	} else {
+		st, err = s.runner.StartSync(req.Full)
+	}
 	if errors.Is(err, job.ErrBusy) {
 		writeErr(w, http.StatusConflict, err.Error())
 		return

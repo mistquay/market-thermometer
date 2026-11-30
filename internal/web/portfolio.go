@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -183,6 +184,8 @@ func (s *Server) analyzePortfolio(w http.ResponseWriter, r *http.Request) {
 }
 
 // securitySeries 返回一只证券的本地价格序列：股票、场内基金给不复权收盘价与后复权价；场外基金给单位净值与累计净值。
+// 股票与场内基金支持按需实时刷新最新日线（当本地为空或滞后于最新定稿交易日时），
+// 并支持 ?before=YYYY-MM-DD 向更早历史按需拉取并缓存入本地 DuckDB。
 func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 	kind, code := r.PathValue("kind"), r.PathValue("code")
 	if !reFundCode.MatchString(code) {
@@ -202,6 +205,54 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		q := r.URL.Query()
+		before := q.Get("before")
+		hasSrc := s.runner != nil && s.runner.HasStockSource()
+		hasMore := false
+		if before != "" {
+			// 向更早历史按需翻页：从 before 往前再拉 6 年
+			if hasSrc && before > "1990-12-19" {
+				if bt, perr := time.Parse("2006-01-02", before); perr == nil {
+					fetchFrom := bt.AddDate(-6, 0, 0).Format("2006-01-02")
+					if fetchFrom < "1990-01-01" {
+						fetchFrom = "1990-01-01"
+					}
+					fetchTo := bt.AddDate(0, 0, -1).Format("2006-01-02")
+					fctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+					_, _ = s.runner.FetchStockRange(fctx, code, kind, fetchFrom, fetchTo)
+					cancel()
+					if refreshed, rerr := s.store.StockBars(r.Context(), code, ""); rerr == nil {
+						bars = refreshed
+					}
+				}
+			}
+			hasMore = hasSrc && len(bars) > 0 && bars[0].Date < before && bars[0].Date > "1990-12-19"
+		} else {
+			// 首次加载或主动刷新：若本地为空或最新日期落后于最新定稿交易日，实时按需补齐单只标的
+			latestFinal := ds.LatestFinalDate(s.now())
+			needLive := hasSrc && (len(bars) == 0 || bars[len(bars)-1].Date < latestFinal || q.Get("refresh") == "1")
+			if needLive {
+				fetchFrom := s.now().In(ds.Shanghai).AddDate(-5, 0, 0).Format("2006-01-02")
+				if len(bars) > 0 {
+					if lt, perr := time.Parse("2006-01-02", bars[len(bars)-1].Date); perr == nil {
+						fetchFrom = lt.AddDate(0, 0, -15).Format("2006-01-02")
+					}
+				}
+				fctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+				_, _ = s.runner.FetchStockRange(fctx, code, kind, fetchFrom, "")
+				cancel()
+				if refreshed, rerr := s.store.StockBars(r.Context(), code, ""); rerr == nil && len(refreshed) > 0 {
+					bars = refreshed
+				}
+				if out["name"] == "" {
+					if nn, nerr := s.store.SecurityNames(r.Context(), []store.Security{{Kind: kind, Code: code}}); nerr == nil {
+						out["name"] = nn[kind+":"+code]
+					}
+				}
+			}
+			hasMore = hasSrc && len(bars) > 0 && bars[0].Date > "1990-12-19"
+		}
+		out["hasMore"] = hasMore
 		dates, closes, mults := make([]string, len(bars)), make([]float64, len(bars)), make([]float64, len(bars))
 		for i, b := range bars {
 			dates[i], closes[i], mults[i] = b.Date, b.Close, b.Mult

@@ -1,9 +1,13 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"net/http"
+	"strings"
+	"sync"
+	"time"
 
 	"market-thermometer/internal/datasource"
 	"market-thermometer/internal/engine"
@@ -144,5 +148,76 @@ func (s *Server) scores(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"paramsVersion": p.Version(), "dates": dates, "tiers": tiers, "series": cols,
 		"thresholds": map[string]float64{"cheap": p.CheapBelow, "expensive": p.ExpensiveAbove, "extreme": p.Extreme},
+	})
+}
+
+type indexCacheEntry struct {
+	bars   []datasource.IndexDailyBar
+	source string
+	at     time.Time
+}
+
+var indexHistCache = struct {
+	mu   sync.Mutex
+	data map[string]indexCacheEntry
+}{data: map[string]indexCacheEntry{}}
+
+// indicesHistory 返回主要代表性宽基指数的日线收盘价序列，供「历史走势」页与沪深300/温度计同屏叠加对比。
+func (s *Server) indicesHistory(w http.ResponseWriter, r *http.Request) {
+	rawCodes := strings.TrimSpace(r.URL.Query().Get("codes"))
+	fromStr := strings.TrimSpace(r.URL.Query().Get("from"))
+	fromTime := time.Date(2010, 1, 1, 0, 0, 0, 0, datasource.Shanghai)
+	if fromStr != "" {
+		if t, err := time.Parse("2006-01-02", fromStr); err == nil {
+			fromTime = t
+		}
+	}
+	allowed := map[string]datasource.MajorIndexDef{}
+	for _, m := range datasource.MajorIndices {
+		allowed[m.Code] = m
+	}
+	var codes []string
+	if rawCodes != "" {
+		for part := range strings.SplitSeq(rawCodes, ",") {
+			c := strings.TrimSpace(part)
+			if _, ok := allowed[c]; ok {
+				codes = append(codes, c)
+			}
+		}
+	}
+	now := s.now()
+	series := map[string]map[string]float64{}
+	sources := map[string]string{}
+	for _, code := range codes {
+		indexHistCache.mu.Lock()
+		ent, ok := indexHistCache.data[code]
+		indexHistCache.mu.Unlock()
+		if !ok || time.Since(ent.at) > 30*time.Minute {
+			fctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			src, bars, err := datasource.FetchIndexDailyFallback(fctx, code, false, time.Date(2005, 1, 1, 0, 0, 0, 0, datasource.Shanghai), now, now)
+			cancel()
+			if err == nil && len(bars) > 0 {
+				ent = indexCacheEntry{bars: bars, source: src, at: time.Now()}
+				indexHistCache.mu.Lock()
+				indexHistCache.data[code] = ent
+				indexHistCache.mu.Unlock()
+			}
+		}
+		if len(ent.bars) > 0 {
+			m := make(map[string]float64, len(ent.bars))
+			minDate := fromTime.Format("2006-01-02")
+			for _, b := range ent.bars {
+				if b.Date >= minDate && b.Close > 0 {
+					m[b.Date] = b.Close
+				}
+			}
+			series[code] = m
+			sources[code] = ent.source
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"catalog": datasource.MajorIndices,
+		"series":  series,
+		"sources": sources,
 	})
 }
