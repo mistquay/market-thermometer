@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CheckSquare, ChevronDown, ChevronRight, Eye, EyeOff, FlaskConical, Layers, PanelLeftClose, PanelLeftOpen, Play, RotateCcw, Save, ShieldCheck, SlidersHorizontal, Square, TrendingUp, X } from 'lucide-react'
+import { CheckSquare, ChevronDown, ChevronRight, Eye, EyeOff, FlaskConical, Layers, PanelLeftClose, PanelLeftOpen, Play, Plus, RotateCcw, Save, ShieldCheck, SlidersHorizontal, Square, Trash2, TrendingUp, X } from 'lucide-react'
 import { api, type AblationResp, type BacktestResp, type FullParams, type ParamsResp } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { pct, TIER_SHORT } from './temperature'
 import { useTheme } from './theme'
 import BacktestSignals from './BacktestSignals'
+import CustomStrategy from './CustomStrategy'
 import Robustness from './Robustness'
 import { useConfirm, useToast } from './ui/Feedback'
 
@@ -174,6 +175,7 @@ export default function Backtest() {
   const [ablation, setAblation] = useState<AblationResp | null>(null)
   const [ablationBusy, setAblationBusy] = useState(false)
   const [tab, setTab] = useState<TabKey>('equity')
+  const [workbench, setWorkbench] = useState<'thermo' | 'custom'>('thermo')
 
   // 支持多选勾选曲线对比 + 可点击展开/再次点击取消单策略检视
   const [visibleStrats, setVisibleStrats] = useState<string[]>(['layered', 'thermometer', 'valuation', 'ma200', 'hold'])
@@ -632,22 +634,43 @@ export default function Backtest() {
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="m-0">策略回测</h1>
-            {res && (
+            <div className="seg">
+              <button className={workbench === 'thermo' ? 'on' : ''} onClick={() => setWorkbench('thermo')}>
+                大盘温度回测
+              </button>
+              <button className={workbench === 'custom' ? 'on' : ''} onClick={() => setWorkbench('custom')}>
+                自定义可视化策略
+              </button>
+            </div>
+            {workbench === 'thermo' && res && (
               <span className={`tag ${dirty ? 'tag-warn' : 'tag-ok'}`}>
                 {dirty ? '当前为试验参数（未覆盖线上）' : '与线上生效参数一致'}
               </span>
             )}
           </div>
           <p className="sub mt-1">
-            可勾选任意多条或全部策略同屏对比净值与回撤；点击某一行可展开它的买卖点明细，再次点击即可收起。
-            {res && <span className="mono"> · 计算耗时 {res.elapsedMs} ms</span>}
+            {workbench === 'thermo' ? (
+              <>
+                可勾选任意多条或全部策略同屏对比净值与回撤；左侧支持自定义风格模板管理。
+                {res && <span className="mono"> · 计算耗时 {res.elapsedMs} ms</span>}
+              </>
+            ) : (
+              '零代码自由组合买卖规则（均线 / RSI / MACD / 布林带 / 大盘温度 / 估值），支持回测沪深300及任意 A 股 / 场内 ETF。'
+            )}
           </p>
         </div>
-        <button type="button" className="btn" onClick={() => setParamsOpen((v) => !v)}>
-          {paramsOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
-          {paramsOpen ? '收起参数栏' : '展开参数栏'}
-        </button>
+        {workbench === 'thermo' && (
+          <button type="button" className="btn" onClick={() => setParamsOpen((v) => !v)}>
+            {paramsOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
+            {paramsOpen ? '收起参数栏' : '展开参数栏'}
+          </button>
+        )}
       </div>
+
+      {workbench === 'custom' ? (
+        <CustomStrategy />
+      ) : (
+        <>
 
       {error && (
         <div className="error" role="alert">
@@ -696,10 +719,24 @@ export default function Backtest() {
             </div>
 
             <div className="flex-1 overflow-y-auto px-4 py-3">
-              {/* 新手一键风格预设 */}
+              {/* 内置 + 自定义风格模板 */}
               {params && meta && (
-                <div className="mb-3 space-y-1.5">
-                  <div className="text-[11px] font-semibold text-[var(--ink-2)]">新手一键风格模板</div>
+                <div className="mb-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-[var(--ink-2)]">风格模板（一键切换）</span>
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-0.5 text-[11px] text-[var(--accent)] hover:underline"
+                      onClick={() => {
+                        const el = document.getElementById('mt-param-name-input')
+                        el?.focus()
+                        el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                      }}
+                    >
+                      <Plus className="h-3 w-3" />
+                      存为自定义模板
+                    </button>
+                  </div>
                   <div className="grid grid-cols-1 gap-1.5">
                     {BEGINNER_PRESETS.map((pr) => (
                       <button
@@ -709,6 +746,7 @@ export default function Backtest() {
                         onClick={() => {
                           const next = pr.apply(meta.defaults)
                           setParams(next)
+                          setName(pr.label.replace(/（推荐）/, ''))
                           run(next)
                         }}
                         className="flex flex-col rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-2.5 py-2 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--panel-2)]"
@@ -718,6 +756,75 @@ export default function Backtest() {
                       </button>
                     ))}
                   </div>
+
+                  {meta.sets.length > 0 && (
+                    <div className="space-y-1 pt-1">
+                      <div className="text-[11px] font-semibold text-[var(--ink-2)]">我的自定义模板（{meta.sets.length}）</div>
+                      <div className="grid grid-cols-1 gap-1.5">
+                        {meta.sets.map((s) => {
+                          const isCurrent = res?.paramsVersion === s.version
+                          const pos = s.params.position as { baseCheap: number; baseFair: number; baseExpensive: number; step: number } | undefined
+                          return (
+                            <div
+                              key={s.version}
+                              className={`group flex items-start justify-between gap-1.5 rounded-lg border px-2.5 py-1.5 transition-colors ${
+                                isCurrent
+                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]/35'
+                                  : 'border-[var(--line)] bg-[var(--panel)] hover:border-[var(--accent)]'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  const next = structuredClone(s.params)
+                                  setParams(next)
+                                  setName(s.name || '')
+                                  run(next)
+                                }}
+                                className="min-w-0 flex-1 text-left"
+                              >
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate text-xs font-semibold text-[var(--ink)]">{s.name || s.version.slice(0, 8)}</span>
+                                  {s.active && <span className="tag tag-ok px-1.5 py-0 text-[10px]">生效中</span>}
+                                </div>
+                                {pos && (
+                                  <div className="mt-0.5 text-[10px] mono text-[var(--ink-3)]">
+                                    底仓 {Math.round(pos.baseCheap * 100)}%/{Math.round(pos.baseFair * 100)}%/{Math.round(pos.baseExpensive * 100)}% · 步长 ±{Math.round(pos.step * 100)}%
+                                  </div>
+                                )}
+                              </button>
+                              {!s.active && (
+                                <button
+                                  type="button"
+                                  title="删除该自定义模板"
+                                  className="mt-0.5 rounded p-1 text-[var(--ink-3)] opacity-70 hover:bg-[var(--panel-2)] hover:text-[var(--bad)] hover:opacity-100"
+                                  onClick={async () => {
+                                    const ok = await confirm({
+                                      title: `删除模板「${s.name || s.version.slice(0, 8)}」`,
+                                      message: '删除后不可恢复，确认删除该自定义风格模板？',
+                                      confirmText: '确认删除',
+                                      danger: true,
+                                    })
+                                    if (!ok) return
+                                    try {
+                                      await api.deleteParams(s.version)
+                                      await loadMeta()
+                                      toast.success('已删除自定义模板')
+                                    } catch (e) {
+                                      toast.error(e instanceof Error ? e.message : String(e))
+                                    }
+                                  }}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -726,7 +833,7 @@ export default function Backtest() {
                   <span>回测起点</span>
                   <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
                 </label>
-                <label className="field-inline">
+                <label className="field-inline" title="分界线之前为「样本内」（调参参考区间），分界线之后为「样本外」（盲考验证区间，防过拟合）">
                   <span>样本外分界</span>
                   <input type="date" value={split} onChange={(e) => setSplit(e.target.value)} />
                 </label>
@@ -801,15 +908,16 @@ export default function Backtest() {
               <div className="mt-3 space-y-2.5 border-t border-[var(--line)] pt-3">
                 <div className="flex items-center gap-1.5">
                   <input
+                    id="mt-param-name-input"
                     className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 text-xs text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:outline-none"
-                    placeholder="给这套参数起个名字…"
+                    placeholder="输入自定义模板名称…"
                     value={name}
                     maxLength={40}
                     onChange={(e) => setName(e.target.value)}
                   />
-                  <button className="btn h-8 px-2.5 text-xs" disabled={!name.trim()} onClick={() => save(false)} title="仅保存方案">
+                  <button className="btn h-8 px-2.5 text-xs" disabled={!name.trim()} onClick={() => save(false)} title="保存为自定义风格模板">
                     <Save className="h-3.5 w-3.5" />
-                    保存
+                    保存模板
                   </button>
                   <button
                     className="btn btn-primary h-8 px-2.5 text-xs"
@@ -822,34 +930,14 @@ export default function Backtest() {
                       })
                       if (ok) {
                         await save(true)
-                        toast.success(`方案「${name.trim()}」已设为生效`)
+                        toast.success(`模板「${name.trim()}」已设为生效`)
                       }
                     }}
                   >
                     应用
                   </button>
                 </div>
-                {meta && meta.sets.length > 0 && (
-                  <div className="flex flex-col gap-1">
-                    {meta.sets.map((s) => (
-                      <button
-                        key={s.version}
-                        type="button"
-                        onClick={() => {
-                          const next = structuredClone(s.params)
-                          setParams(next)
-                          run(next)
-                        }}
-                        className="flex items-center justify-between rounded-md px-2 py-1 text-left text-xs text-[var(--ink-2)] hover:bg-[var(--panel-2)] hover:text-[var(--ink)]"
-                      >
-                        <span className="truncate">{s.name || s.version}</span>
-                        <span className="mono shrink-0 text-[11px] text-[var(--ink-3)]">
-                          {s.active ? <span className="text-[var(--ok)]">当前生效</span> : s.version.slice(0, 6)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                {notice && <div className="text-xs text-[var(--ok)]">{notice}</div>}
               </div>
             </div>
           </aside>
@@ -1250,6 +1338,8 @@ export default function Backtest() {
           )}
         </div>
       </div>
+        </>
+      )}
     </div>
   )
 }
