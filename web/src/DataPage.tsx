@@ -38,7 +38,8 @@ function HealthBadge({ m }: { m: Metric }) {
 }
 
 const JOB_TEXT: Record<string, string> = {
-  sync: '增量同步核心指标',
+  'sync-core': '极速同步今日核心指标',
+  sync: '增量同步核心与全市场',
   backfill: '全量历史回填',
   breadth: '更新市场广度',
   'breadth-backfill': '回填全市场日线与广度',
@@ -183,7 +184,7 @@ export default function DataPage() {
     }
   }
 
-  async function startSync(full: boolean) {
+  async function startSync(full: boolean, coreOnly = false) {
     if (full) {
       const ok = await confirm({
         title: '全量重新回填历史数据',
@@ -194,8 +195,18 @@ export default function DataPage() {
     }
     setError('')
     try {
-      setJob(await api.startSync(full))
-      toast.info(full ? '已启动全量回填任务' : '已启动日常增量同步')
+      setJob(await api.startSync(full, coreOnly))
+      toast.info(full ? '已启动全量回填任务' : coreOnly ? '正在极速同步今日核心指标…' : '已启动完整增量同步')
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e))
+    }
+  }
+
+  async function syncStocksIncremental() {
+    setError('')
+    try {
+      setJob(await api.startBreadth(false))
+      toast.info('已启动全市场个股日线与广度增量同步（当日已更新标的自动跳过）')
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e))
     }
@@ -227,7 +238,7 @@ export default function DataPage() {
             )}
           </div>
           <p className="sub mt-1">
-            日常点击「一键同步最新数据」即可自动更新全部指标并重算今日温度；支持为任意指标自由指定主用与备用数据源插件。
+            点击「极速同步今日指标」1~2 秒即可更新首页大盘温度；全市场个股日线与广度按需增量同步（当日已更新标的自动跳过，看盘个股支持实时按需加载）。
           </p>
         </div>
 
@@ -239,9 +250,13 @@ export default function DataPage() {
           <button type="button" className="btn" onClick={() => setShowProOps((v) => !v)}>
             {showProOps ? '收起低频回填' : '更多回填工具'}
           </button>
-          <button type="button" className="btn btn-primary" disabled={running} onClick={() => startSync(false)}>
+          <button type="button" className="btn" disabled={running} onClick={syncStocksIncremental} title="增量更新全市场个股与 ETF 日线并重算 200 日均线广度（已更新至今日的自动跳过）">
+            <Database className="h-3.5 w-3.5" />
+            同步全市场个股
+          </button>
+          <button type="button" className="btn btn-primary" disabled={running} onClick={() => startSync(false, true)}>
             <RefreshCw className={`h-3.5 w-3.5 ${running ? 'animate-spin' : ''}`} />
-            {running ? '正在同步…' : '一键同步最新数据'}
+            {running ? '正在同步…' : '极速同步今日指标'}
           </button>
         </div>
       </div>

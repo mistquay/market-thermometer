@@ -349,11 +349,86 @@ export type ScreenerResp = {
 }
 export type ResearchNote = { id: number; target: string; title: string; content: string; tags: string; createdAt: string; updatedAt: string }
 
+export type CustomTarget = { kind: 'index' | 'stock' | 'fund'; code: string; name: string }
+export type CustomRuleType =
+  | 'ma_cross'
+  | 'price_ma'
+  | 'rsi'
+  | 'macd'
+  | 'boll'
+  | 'roc'
+  | 'bias'
+  | 'kdj'
+  | 'drawdown'
+  | 'breakout'
+  | 'vol_ratio'
+  | 'atr_pct'
+  | 'thermo'
+  | 'valuation'
+  | 'pe'
+  | 'pb'
+export type CustomRuleOp = 'cross_up' | 'cross_down' | 'gt' | 'gte' | 'lt' | 'lte'
+export type CustomRule = { type: CustomRuleType; op: CustomRuleOp; param1?: number; param2?: number; value?: number }
+export type CustomSpec = {
+  target: CustomTarget
+  buyLogic: 'and' | 'or'
+  buyRules: CustomRule[]
+  sellLogic: 'and' | 'or'
+  sellRules: CustomRule[]
+  positionPct: number
+  buyStepPct?: number
+  sellStepPct?: number
+  cooldownDays?: number
+  addDropPct?: number
+  stopLossPct: number
+  takeProfitPct: number
+  trailingPct: number
+  from: string
+  to?: string
+  split: string
+  costBps: number
+}
+export type CustomStrategyItem = { id: number; name: string; description: string; spec: CustomSpec; createdAt: string; updatedAt: string }
+export type CustomStrategyTemplate = { id: string; name: string; description: string; spec: CustomSpec }
+export type CustomTrade = {
+  buyDate: string; buyPrice: number; sellDate: string; sellPrice: number
+  holdDays: number; ret: number; buyWhy: string; sellWhy: string; tranches?: number; open?: boolean
+}
+export type CustomSignalMark = { date: string; side: 'buy' | 'sell'; price: number; reason: string }
+export type CustomMetrics = {
+  period: string; from: string; to: string; days: number
+  totalRet: number; cagr: number; maxDD: number; sharpe: number; exposure: number
+  trades: number; winRate: number; profitFactor: number
+  benchRet: number; benchCAGR: number; benchMaxDD: number
+}
+export type CustomBacktestResult = {
+  spec: CustomSpec; from: string; to: string; days: number
+  dates: string[]; close: number[]; equity: number[]; benchEquity: number[]; position: number[]
+  marks: CustomSignalMark[] | null; trades: CustomTrade[] | null
+  summary: CustomMetrics; inSample?: CustomMetrics; outSample?: CustomMetrics
+}
+
 export type SecuritySeries = {
   kind: string; code: string; name: string; dates: string[]; close: number[]; adjusted: number[]
+  hasMore?: boolean
   // 扩展字段（只有股票、且回填过时才有），与 dates 对齐
   open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[]; volume?: (number | null)[]
   peTtm?: (number | null)[]; pb?: (number | null)[]; totalMv?: (number | null)[]; extFrom?: string
+}
+
+export type QuoteLevel = { price: number; vol: number }
+export type LiveQuote = {
+  kind: string; code: string; name: string
+  price: number; preClose: number; open: number; high: number; low: number
+  change: number; changePct: number; volume: number; amount: number
+  date: string; time: string; trading: boolean; source: string
+  bids?: QuoteLevel[]; asks?: QuoteLevel[]
+}
+export type IntradayBar = { t: number; label: string; o: number; h: number; l: number; c: number; v: number }
+export type IntradayResp = {
+  kind: string; code: string; interval: string; source: string
+  offset: number; nextOffset: number; hasMore: boolean; trading: boolean
+  bars: IntradayBar[]
 }
 
 export type SimParams = {
@@ -564,7 +639,7 @@ export const api = {
     request<{ ok: boolean; route: string[] }>('PUT', '/api/metrics/route', { metric, sources }),
   series: (metric: string, source = '') =>
     request<Series>('GET', `/api/series?metric=${encodeURIComponent(metric)}&source=${encodeURIComponent(source)}`),
-  startSync: (full: boolean) => request<JobStatus>('POST', '/api/jobs/sync', { full }),
+  startSync: (full: boolean, coreOnly = false) => request<JobStatus>('POST', '/api/jobs/sync', { full, coreOnly }),
   stockStats: () =>
     request<{ stats: { stocks: number; withBars: number; delisted: number; funds: number; first: string; last: string }; source: string }>('GET', '/api/stocks/stats'),
   startBreadth: (full: boolean) => request<JobStatus>('POST', '/api/jobs/breadth', { full }),
@@ -573,16 +648,33 @@ export const api = {
   radar: (refresh = false) => request<RadarResp>('GET', `/api/radar${refresh ? '?refresh=1' : ''}`),
   scores: (from = '', to = '') =>
     request<ScoreSeries>('GET', `/api/scores?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+  indicesHistory: (codes: string[], from = '') =>
+    request<{
+      catalog: { code: string; market: string; name: string; short: string; color: string }[]
+      series: Record<string, Record<string, number>>
+      sources: Record<string, string>
+    }>('GET', `/api/indices/history?codes=${encodeURIComponent(codes.join(','))}&from=${encodeURIComponent(from)}`),
   signals: () => request<SignalsResp>('GET', '/api/signals'),
   params: () => request<ParamsResp>('GET', '/api/params'),
   saveParams: (name: string, params: FullParams, activate: boolean) =>
     request<{ version: string }>('POST', '/api/params', { name, params, activate }),
+  deleteParams: (version: string) =>
+    request<{ ok: boolean }>('DELETE', `/api/params/${encodeURIComponent(version)}`),
   backtest: (params: FullParams | null, config: { from: string; split: string; costBps?: number }) =>
     request<BacktestResp>('POST', '/api/backtest', { params: params ?? undefined, config }),
   robust: (params: FullParams | null, config: { from: string; split: string; costBps?: number }) =>
     request<RobustResp>('POST', '/api/backtest/robust', { params: params ?? undefined, config }),
   ablation: (params: FullParams | null, config: { from: string; split: string; costBps?: number }) =>
     request<AblationResp>('POST', '/api/backtest/ablation', { params: params ?? undefined, config }),
+  customStrategies: () =>
+    request<{ items: CustomStrategyItem[]; templates: CustomStrategyTemplate[] }>('GET', '/api/custom-strategies'),
+  saveCustomStrategy: (body: { id?: number; name: string; description?: string; spec: CustomSpec }) =>
+    body.id
+      ? request<{ id: number }>('PUT', `/api/custom-strategies/${body.id}`, body)
+      : request<{ id: number }>('POST', '/api/custom-strategies', body),
+  deleteCustomStrategy: (id: number) => request<{ ok: boolean }>('DELETE', `/api/custom-strategies/${id}`),
+  runCustomBacktest: (spec: CustomSpec) =>
+    request<{ result: CustomBacktestResult; elapsedMs: number }>('POST', '/api/backtest/custom', spec),
   funds: () => request<{ watched: WatchedFund[]; infoCount: number; configured: boolean }>('GET', '/api/funds'),
   searchFunds: (q: string) => request<FundInfo[]>('GET', `/api/funds/search?q=${encodeURIComponent(q)}`),
   watchFund: (code: string) => request<{ ok: boolean }>('POST', '/api/funds/watch', { code }),
@@ -595,7 +687,20 @@ export const api = {
   startExtBackfill: () => request<JobStatus>('POST', '/api/jobs/ext-backfill'),
   startGapFill: (source: string, codes: string[]) => request<JobStatus>('POST', '/api/jobs/gapfill', { source, codes }),
   searchSecurities: (q: string) => request<{ items: SecurityHit[]; names: number }>('GET', `/api/securities/search?q=${encodeURIComponent(q)}`),
-  securitySeries: (kind: string, code: string) => request<SecuritySeries>('GET', `/api/securities/${kind}/${code}/series`),
+  securitySeries: (kind: string, code: string, opts?: { before?: string; refresh?: boolean }) => {
+    const q = new URLSearchParams()
+    if (opts?.before) q.set('before', opts.before)
+    if (opts?.refresh) q.set('refresh', '1')
+    const qs = q.toString()
+    return request<SecuritySeries>('GET', `/api/securities/${kind}/${code}/series${qs ? `?${qs}` : ''}`)
+  },
+  securityQuote: (kind: string, code: string) =>
+    request<LiveQuote>('GET', `/api/securities/${kind}/${code}/quote`),
+  securityIntraday: (kind: string, code: string, interval: string, offset = 0, limit = 320) =>
+    request<IntradayResp>(
+      'GET',
+      `/api/securities/${kind}/${code}/intraday?interval=${encodeURIComponent(interval)}&offset=${offset}&limit=${limit}`,
+    ),
   startNames: () => request<JobStatus>('POST', '/api/jobs/names'),
   portfolios: () => request<PortfolioData[]>('GET', '/api/portfolios'),
   savePortfolio: (p: PortfolioData) => (p.id ? request<PortfolioData>('PUT', `/api/portfolios/${p.id}`, p) : request<PortfolioData>('POST', '/api/portfolios', p)),
@@ -676,8 +781,11 @@ export const api = {
   deleteChannel: (id: number) => request<{ ok: boolean }>('DELETE', `/api/notify/channels/${id}`),
   testChannel: (id: number) => request<{ id: number; name: string; error?: string }>('POST', `/api/notify/channels/${id}/test`),
   crypto: () => request<CryptoState>('GET', '/api/crypto'),
-  cryptoKlines: (symbol: string, interval: string, to = 0, limit = 1500) =>
-    request<{ klines: Kline[]; more: boolean }>('GET', `/api/crypto/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&to=${to}&limit=${limit}`),
+  cryptoKlines: (symbol: string, interval: string, to = 0, limit = 1500, live = false) =>
+    request<{ klines: Kline[]; more: boolean }>(
+      'GET',
+      `/api/crypto/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&to=${to}&limit=${limit}${live ? '&live=1' : ''}`,
+    ),
   cryptoPrice: (symbol: string) => request<{ symbol: string; price: number; source: string; time: string }>('GET', `/api/crypto/price?symbol=${encodeURIComponent(symbol)}`),
   syncCrypto: () => request<{ ok: boolean }>('POST', '/api/crypto/sync'),
   pm: () => request<PMState>('GET', '/api/pm'),

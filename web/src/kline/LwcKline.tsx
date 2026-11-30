@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, createChart, createSeriesMarkers,
-  type IChartApi, type MouseEventParams, type SeriesMarker, type Time,
+  type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type LogicalRange, type MouseEventParams, type SeriesMarker, type Time,
 } from 'lightweight-charts'
 import { cssVar } from '../EChart'
 import { useTheme } from '../theme'
@@ -25,14 +25,38 @@ const fmtVol = (x: number | undefined, unit?: string) => (x === undefined ? '—
   : unit ? `${x >= 1e4 ? x.toFixed(0) : x.toPrecision(4)} ${unit}`
   : x >= 1e8 ? `${(x / 1e8).toFixed(2)} 亿股` : `${(x / 1e4).toFixed(0)} 万股`)
 
-export default function LwcKline({ data, height }: KlineProps) {
+export default function LwcKline({ data, height, seriesKey, onReachLeft, loadingMore }: KlineProps) {
   const box = useRef<HTMLDivElement>(null)
   const [legend, setLegend] = useState<Legend | null>(null)
   const { theme } = useTheme()
 
+  const chartRef = useRef<IChartApi | null>(null)
+  const mainRef = useRef<ISeriesApi<'Candlestick'> | ISeriesApi<'Line'> | null>(null)
+  const lineRefs = useRef<ISeriesApi<'Line'>[]>([])
+  const volRef = useRef<ISeriesApi<'Histogram'> | null>(null)
+  const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
+  const dataRef = useRef<KlineData>(data)
+  const indexRef = useRef<Map<string, number>>(new Map())
+  const onReachLeftRef = useRef(onReachLeft)
+  const suppressReachRef = useRef(false)
+  const initializedRangeRef = useRef(false)
+  const prevFirstKeyRef = useRef('')
+  const prevLenRef = useRef(0)
+
+  onReachLeftRef.current = onReachLeft
+
+  const hasCandle = !!(data.open && data.high && data.low)
+  const hasVolume = !!data.volume
+  const hasTimes = !!data.times
+  const lineCount = data.lines.length
+  const lineColors = data.lines.map((l) => l.color).join(',')
+  const digits = data.digits ?? 3
+  const chartKey = `${seriesKey ?? data.title}|${theme}|${hasCandle ? 1 : 0}|${hasVolume ? 1 : 0}|${hasTimes ? 1 : 0}|${lineCount}|${lineColors}|${digits}`
+
+  // 1. 图表实例仅在标的/周期/主题/结构变化时重建；加载更早数据时不销毁图表
   useEffect(() => {
     const el = box.current
-    if (!el || data.dates.length === 0) return
+    if (!el) return
     const ink = cssVar('--ink-2'), line = cssVar('--chart-grid') || cssVar('--line')
     const chart: IChartApi = createChart(el, {
       autoSize: true,
@@ -45,76 +69,167 @@ export default function LwcKline({ data, height }: KlineProps) {
       grid: { vertLines: { color: line }, horzLines: { color: line } },
       crosshair: { mode: CrosshairMode.Normal },
       rightPriceScale: { borderColor: line, scaleMargins: { top: 0.1, bottom: 0.08 } },
-      timeScale: { borderColor: line, rightOffset: 5 },
+      timeScale: { borderColor: line, rightOffset: 5, timeVisible: hasTimes, secondsVisible: false },
       localization: { locale: 'zh-CN', dateFormat: 'yyyy-MM-dd' },
     })
-    // 库按 UTC 显示时间戳：日内数据加上本地时区偏移，让坐标轴显示本地时间
-    const tz = -new Date().getTimezoneOffset() * 60
-    const { times } = data
-    if (times) chart.applyOptions({ timeScale: { timeVisible: true, secondsVisible: false } })
-    const t = (i: number) => (times ? times[i] + tz : data.dates[i]) as Time
-    const digits = data.digits ?? 3
+
     const priceFormat = { type: 'price' as const, precision: digits, minMove: 10 ** -digits }
-    const { open, high, low, volume } = data
-    const candle = !!(open && high && low)
-    const mainSeries = candle
+    const mainSeries = hasCandle
       ? chart.addSeries(CandlestickSeries, {
           upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,
           priceLineVisible: false, priceFormat,
         }, 0)
       : chart.addSeries(LineSeries, { color: cssVar('--accent'), lineWidth: 2, priceLineVisible: false, priceFormat }, 0)
 
-    if (candle) {
-      mainSeries.setData(data.dates.map((_, i) => {
-        const o = open[i], h = high[i], l = low[i]
-        return o === null || h === null || l === null ? { time: t(i) } : { time: t(i), open: o, high: h, low: l, close: data.close[i] }
-      }))
-    } else {
-      mainSeries.setData(data.dates.map((_, i) => ({ time: t(i), value: data.close[i] })))
-    }
+    const lines = data.lines.map((l) =>
+      chart.addSeries(LineSeries, { color: l.color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }, 0),
+    )
 
-    // 叠加模拟盘买卖点标记（Lightweight Charts v5 createSeriesMarkers）
-    if (data.markers && data.markers.length > 0 && !times) {
-      const dateSet = new Set(data.dates)
-      const ms: SeriesMarker<Time>[] = data.markers
-        .filter((m) => dateSet.has(m.date))
-        .slice()
-        .sort((a, b) => a.date.localeCompare(b.date))
-        .map((m) => ({
-          time: m.date as Time,
-          position: m.side === 'buy' ? 'belowBar' : 'aboveBar',
-          color: m.side === 'buy' ? UP : DOWN,
-          shape: m.side === 'buy' ? 'arrowUp' : 'arrowDown',
-          text: m.text,
-          size: 1.2,
-        }))
-      if (ms.length > 0) createSeriesMarkers(mainSeries, ms)
-    }
-
-    for (const l of data.lines) {
-      const s = chart.addSeries(LineSeries, { color: l.color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }, 0)
-      s.setData(l.data.map((v, i) => (v === null ? { time: t(i) } : { time: t(i), value: v })))
-    }
-    if (volume) {
-      const s = chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false }, 1)
-      s.setData(volume.map((v, i) => (v === null ? { time: t(i) }
-        : { time: t(i), value: v, color: data.close[i] >= (open?.[i] ?? data.close[i]) ? UP : DOWN })))
+    let vol: ISeriesApi<'Histogram'> | null = null
+    if (hasVolume) {
+      vol = chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false }, 1)
       chart.panes()[1]?.setStretchFactor(0.28)
     }
-    const n = data.dates.length
-    chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 250), to: n + 5 }) // 默认最近约一年
-    setLegend(legendAt(data, n - 1))
-    const index = new Map(data.dates.map((_, i) => [String(t(i)), i]))
+
+    chartRef.current = chart
+    mainRef.current = mainSeries
+    lineRefs.current = lines
+    volRef.current = vol
+    markersRef.current = null
+    initializedRangeRef.current = false
+    prevFirstKeyRef.current = ''
+    prevLenRef.current = 0
+
     const onMove = (p: MouseEventParams) => {
-      const i = p.time === undefined ? n - 1 : index.get(String(p.time))
-      if (i !== undefined) setLegend(legendAt(data, i))
+      const d = dataRef.current
+      if (!d.dates.length) return
+      const i = p.time === undefined ? d.dates.length - 1 : indexRef.current.get(String(p.time))
+      if (i !== undefined && i >= 0 && i < d.dates.length) setLegend(legendAt(d, i))
+    }
+    const onRangeChange = (range: LogicalRange | null) => {
+      if (suppressReachRef.current || !range) return
+      if (range.from < 40) {
+        onReachLeftRef.current?.()
+      }
     }
     chart.subscribeCrosshairMove(onMove)
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onRangeChange)
+
     return () => {
       chart.unsubscribeCrosshairMove(onMove)
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeChange)
       chart.remove()
+      chartRef.current = null
+      mainRef.current = null
+      lineRefs.current = []
+      volRef.current = null
+      markersRef.current = null
     }
-  }, [data, theme])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chartKey])
+
+  // 2. 数据更新原地写入，向左追加更早历史时精准平移逻辑视口，保持画面零跳动
+  useEffect(() => {
+    const chart = chartRef.current
+    const mainSeries = mainRef.current
+    if (!chart || !mainSeries || data.dates.length === 0) return
+
+    const tz = -new Date().getTimezoneOffset() * 60
+    const { times, open, high, low, volume } = data
+    const t = (i: number) => (times ? times[i] + tz : data.dates[i]) as Time
+    const n = data.dates.length
+    const newFirstKey = String(t(0))
+    const prevFirstKey = prevFirstKeyRef.current
+    const prevLen = prevLenRef.current
+    const prevRange = initializedRangeRef.current ? chart.timeScale().getVisibleLogicalRange() : null
+
+    suppressReachRef.current = true
+    try {
+      if (open && high && low) {
+        ;(mainSeries as ISeriesApi<'Candlestick'>).setData(
+          data.dates.map((_, i) => {
+            const o = open[i], h = high[i], l = low[i]
+            return o === null || h === null || l === null ? { time: t(i) } : { time: t(i), open: o, high: h, low: l, close: data.close[i] }
+          }),
+        )
+      } else {
+        ;(mainSeries as ISeriesApi<'Line'>).setData(data.dates.map((_, i) => ({ time: t(i), value: data.close[i] })))
+      }
+
+      if (!times) {
+        const dateSet = new Set(data.dates)
+        const ms: SeriesMarker<Time>[] = (data.markers ?? [])
+          .filter((m) => dateSet.has(m.date))
+          .slice()
+          .sort((a, b) => a.date.localeCompare(b.date))
+          .map((m) => ({
+            time: m.date as Time,
+            position: m.side === 'buy' ? 'belowBar' : 'aboveBar',
+            color: m.side === 'buy' ? UP : DOWN,
+            shape: m.side === 'buy' ? 'arrowUp' : 'arrowDown',
+            text: m.text,
+            size: 1.2,
+          }))
+        if (markersRef.current) {
+          markersRef.current.setMarkers(ms)
+        } else if (ms.length > 0) {
+          markersRef.current = createSeriesMarkers(mainSeries, ms)
+        }
+      }
+
+      data.lines.forEach((l, idx) => {
+        const s = lineRefs.current[idx]
+        if (s) s.setData(l.data.map((v, i) => (v === null ? { time: t(i) } : { time: t(i), value: v })))
+      })
+
+      if (volume && volRef.current) {
+        volRef.current.setData(
+          volume.map((v, i) =>
+            v === null
+              ? { time: t(i) }
+              : { time: t(i), value: v, color: data.close[i] >= (open?.[i] ?? data.close[i]) ? UP : DOWN },
+          ),
+        )
+      }
+
+      const idxMap = new Map<string, number>()
+      for (let i = 0; i < n; i++) idxMap.set(String(t(i)), i)
+      indexRef.current = idxMap
+      dataRef.current = data
+
+      if (!initializedRangeRef.current) {
+        chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 250), to: n + 5 })
+        initializedRangeRef.current = true
+      } else if (prevRange && prevFirstKey && newFirstKey !== prevFirstKey) {
+        // 左侧追加更早历史：平移逻辑视口保持画面不动
+        const shiftedIdx = idxMap.get(prevFirstKey)
+        const shift = shiftedIdx !== undefined ? shiftedIdx : Math.max(0, n - prevLen)
+        if (shift > 0) {
+          chart.timeScale().setVisibleLogicalRange({ from: prevRange.from + shift, to: prevRange.to + shift })
+        }
+      } else if (prevRange && n > prevLen && prevFirstKey === newFirstKey) {
+        // 右侧追加实时新 K 线：若用户正停留在最右侧则自动跟随，若在回看历史则保持不动
+        const added = n - prevLen
+        const atRightEdge = prevRange.to >= prevLen - 2
+        if (atRightEdge) {
+          chart.timeScale().setVisibleLogicalRange({ from: prevRange.from + added, to: prevRange.to + added })
+        } else {
+          chart.timeScale().setVisibleLogicalRange(prevRange)
+        }
+      } else if (prevRange) {
+        chart.timeScale().setVisibleLogicalRange(prevRange)
+      }
+
+      prevFirstKeyRef.current = newFirstKey
+      prevLenRef.current = n
+      setLegend(legendAt(data, n - 1))
+    } finally {
+      // 延迟一帧释放，避免 setVisibleLogicalRange 触发的回调误判为用户拖动
+      requestAnimationFrame(() => {
+        suppressReachRef.current = false
+      })
+    }
+  }, [data, chartKey])
 
   const barH = 30
   return (
@@ -143,6 +258,12 @@ export default function LwcKline({ data, height }: KlineProps) {
         </div>
       )}
       <div className="relative flex-1" style={{ minHeight: Math.max(200, height - barH) }}>
+        {loadingMore && (
+          <div className="pointer-events-none absolute top-2 left-3 z-10 inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--panel)]/90 px-2.5 py-1 text-[11px] text-[var(--ink-2)] shadow-sm backdrop-blur-sm">
+            <span className="h-2 w-2 animate-ping rounded-full bg-[var(--accent)]" />
+            正在加载更早历史…
+          </div>
+        )}
         <div ref={box} className="absolute inset-0 px-2 pb-1" />
       </div>
     </div>

@@ -251,6 +251,7 @@ export default function Screener() {
   const sortMark = (key: string) => (f.sort === key ? (f.desc === '1' ? ' ↓' : ' ↑') : '')
   const allItems = data?.items ?? []
   const isBacktest = !!f.asOf
+  const isFundOnly = f.kind === 'fund'
   const totalPages = Math.max(1, Math.ceil(allItems.length / pageSize))
   const curPage = Math.min(page, totalPages)
   const pageItems = useMemo(
@@ -274,18 +275,18 @@ export default function Screener() {
           </p>
         </div>
         <div className="actions flex-wrap">
-          <div className="seg">
-            <a href="#/screener" className="on px-3 py-1.5 text-xs font-medium no-underline text-[var(--accent)]">选股筛选</a>
-            <a href="#/quote" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">K线看盘</a>
-            <a href="#/funds" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">场外基金</a>
-          </div>
           <button className="btn" disabled={!data?.items?.length} onClick={exportCSV}>
             <Download className="h-3.5 w-3.5" />
             导出 CSV
           </button>
-          <button className="btn" disabled={busy} onClick={() => run(f, true)}>
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() => run(f, true)}
+            title="数据同步完新日线后，点击此处重新汇总全市场涨跌幅、均线与 5 年估值分位快照（约 1 秒）"
+          >
             <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
-            重算缓存
+            刷新选股指标
           </button>
           <button className="btn btn-primary" disabled={busy} onClick={() => run(f)}>
             <Filter className="h-3.5 w-3.5" />
@@ -530,6 +531,11 @@ export default function Screener() {
       )}
 
       {/* 结果表（吸顶表头 + 分页 + 快捷下单/K线） */}
+      {isFundOnly && (
+        <div className="notice text-xs" role="status">
+          提示：场内 ETF 是一篮子指数/行业基金，本身没有单一上市公司的总市值、PE(TTM) 或 5 年 PE/PB 分位数据，已自动隐藏个股估值列并聚焦价格、区间动量与均线趋势。
+        </div>
+      )}
       <section className="panel overflow-hidden">
         <div className="table-scroll scroll-y" style={{ maxHeight: 620 }}>
           <table className="table">
@@ -541,21 +547,25 @@ export default function Screener() {
                   {isBacktest ? '当时收盘' : '收盘价'}
                   {sortMark('close')}
                 </th>
-                <th className="num nowrap cursor-pointer" onClick={() => toggleSort('mv')}>
-                  总市值(亿){sortMark('mv')}
-                </th>
-                <th className="num nowrap cursor-pointer" onClick={() => toggleSort('pe')}>
-                  PE(TTM){sortMark('pe')}
-                </th>
-                <th className="num nowrap cursor-pointer" onClick={() => toggleSort('pePct')}>
-                  5年PE分位{sortMark('pePct')}
-                </th>
-                <th className="num nowrap cursor-pointer" onClick={() => toggleSort('pb')}>
-                  PB{sortMark('pb')}
-                </th>
-                <th className="num nowrap cursor-pointer" onClick={() => toggleSort('pbPct')}>
-                  5年PB分位{sortMark('pbPct')}
-                </th>
+                {!isFundOnly && (
+                  <>
+                    <th className="num nowrap cursor-pointer" onClick={() => toggleSort('mv')}>
+                      总市值(亿){sortMark('mv')}
+                    </th>
+                    <th className="num nowrap cursor-pointer" onClick={() => toggleSort('pe')}>
+                      PE(TTM){sortMark('pe')}
+                    </th>
+                    <th className="num nowrap cursor-pointer" onClick={() => toggleSort('pePct')}>
+                      5年PE分位{sortMark('pePct')}
+                    </th>
+                    <th className="num nowrap cursor-pointer" onClick={() => toggleSort('pb')}>
+                      PB{sortMark('pb')}
+                    </th>
+                    <th className="num nowrap cursor-pointer" onClick={() => toggleSort('pbPct')}>
+                      5年PB分位{sortMark('pbPct')}
+                    </th>
+                  </>
+                )}
                 <th className="num nowrap cursor-pointer" onClick={() => toggleSort('ret20')}>
                   前20日{sortMark('ret20')}
                 </th>
@@ -603,16 +613,20 @@ export default function Screener() {
                     <span className="mono font-medium text-[var(--accent)]">{r.code}</span>
                     <span className="ml-2 font-medium text-[var(--ink)]">{r.name || '—'}</span>
                   </td>
-                  <td className="num mono nowrap">{r.close.toFixed(2)}</td>
-                  <td className="num mono nowrap">{r.totalMv !== null ? r.totalMv.toFixed(1) : '—'}</td>
-                  <td className="num mono nowrap">{r.peTtm !== null ? r.peTtm.toFixed(1) : '—'}</td>
-                  <td className="num nowrap">
-                    <ValPctCell value={r.pePct5Y} />
-                  </td>
-                  <td className="num mono nowrap">{r.pb !== null ? r.pb.toFixed(2) : '—'}</td>
-                  <td className="num nowrap">
-                    <ValPctCell value={r.pbPct5Y} />
-                  </td>
+                  <td className="num mono nowrap">{r.close.toFixed(r.kind === 'fund' ? 3 : 2)}</td>
+                  {!isFundOnly && (
+                    <>
+                      <td className="num mono nowrap">{r.totalMv !== null ? r.totalMv.toFixed(1) : '—'}</td>
+                      <td className="num mono nowrap">{r.peTtm !== null ? r.peTtm.toFixed(1) : '—'}</td>
+                      <td className="num nowrap">
+                        <ValPctCell value={r.pePct5Y} />
+                      </td>
+                      <td className="num mono nowrap">{r.pb !== null ? r.pb.toFixed(2) : '—'}</td>
+                      <td className="num nowrap">
+                        <ValPctCell value={r.pbPct5Y} />
+                      </td>
+                    </>
+                  )}
                   <td className="num mono nowrap">{fmtPct(r.ret20)}</td>
                   {isBacktest ? (
                     <>

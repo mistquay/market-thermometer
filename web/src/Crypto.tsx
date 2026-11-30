@@ -1,5 +1,5 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowDownRight, ArrowUpRight, History, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDownRight, ArrowUpRight, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
 import { api, type CryptoState, type Kline } from './api'
 import { cssVar } from './EChart'
 import { useTheme } from './theme'
@@ -7,6 +7,14 @@ import { RENDERERS, useKlineRenderer, type KlineData } from './kline/kline'
 import { useToast } from './ui/Feedback'
 
 const IV_TEXT: Record<string, string> = { '1m': '1 分', '5m': '5 分', '15m': '15 分', '1h': '1 小时', '4h': '4 小时', '1d': '日线' }
+const IV_MS: Record<string, number> = {
+  '1m': 60_000,
+  '5m': 300_000,
+  '15m': 900_000,
+  '1h': 3_600_000,
+  '4h': 14_400_000,
+  '1d': 86_400_000,
+}
 const MAS = [20, 60]
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -32,8 +40,9 @@ export default function Crypto() {
   const [symbol, setSymbol] = useState('')
   const [interval, setInterval_] = useState('1h')
   const [bars, setBars] = useState<Kline[]>([])
-  const [more, setMore] = useState(false)
-  const [price, setPrice] = useState<{ price: number; source: string } | null>(null)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [price, setPrice] = useState<{ price: number; source: string; time?: string } | null>(null)
+  const [liveOn, setLiveOn] = useState(true)
   const [cfgModal, setCfgModal] = useState(false)
   const [symbolsText, setSymbolsText] = useState('BTCUSDT, ETHUSDT')
   const [everyMin, setEveryMin] = useState(15)
@@ -44,6 +53,11 @@ export default function Crypto() {
   const [renderer, setRenderer] = useKlineRenderer()
   const { theme } = useTheme()
   const toast = useToast()
+
+  const moreRef = useRef(false)
+  const loadingMoreRef = useRef(false)
+  const earliestRef = useRef(0)
+  const activeKeyRef = useRef('')
 
   const loadState = useCallback(() => api.crypto().then(setState, (e: Error) => setError(e.message)), [])
   useEffect(() => {
@@ -63,27 +77,139 @@ export default function Crypto() {
     return () => window.clearInterval(id)
   }, [running, loadState])
 
-  useEffect(() => {
-    if (!symbol) return
-    setBars([])
-    setError('')
-    api.cryptoKlines(symbol, interval).then(
-      (r) => {
-        setBars(r.klines)
-        setMore(r.more)
-      },
-      (e: Error) => setError(e.message),
-    )
-  }, [symbol, interval])
+  // 拉取并合并最新尾部已收盘 K 线（不丢失用户向左拖出的历史数据）
+  const syncTail = useCallback(
+    (sym: string, iv: string, reqKey: string) => {
+      api.cryptoKlines(sym, iv, 0, 20, true).then(
+        (r) => {
+          if (activeKeyRef.current !== reqKey || r.klines.length === 0) return
+          setBars((prev) => {
+            if (prev.length === 0) {
+              earliestRef.current = r.klines[0].t
+              return r.klines
+            }
+            const map = new Map(prev.map((b) => [b.t, b]))
+            for (const b of r.klines) {
+              map.set(b.t, b)
+            }
+            const next = Array.from(map.values()).sort((a, b) => a.t - b.t)
+            earliestRef.current = next[0].t
+            return next
+          })
+        },
+        () => {},
+      )
+    },
+    [],
+  )
 
   useEffect(() => {
     if (!symbol) return
-    setPrice(null)
-    const get = () => api.cryptoPrice(symbol).then(setPrice, () => setPrice(null))
-    get()
-    const id = window.setInterval(get, 15000)
-    return () => window.clearInterval(id)
-  }, [symbol])
+    const reqKey = `${symbol}:${interval}`
+    activeKeyRef.current = reqKey
+    moreRef.current = false
+    loadingMoreRef.current = false
+    earliestRef.current = 0
+    setLoadingMore(false)
+    setBars([])
+    setError('')
+    api.cryptoKlines(symbol, interval, 0, 600, true).then(
+      (r) => {
+        if (activeKeyRef.current !== reqKey) return
+        setBars(r.klines)
+        moreRef.current = r.more
+        earliestRef.current = r.klines[0]?.t ?? 0
+      },
+      (e: Error) => {
+        if (activeKeyRef.current !== reqKey) return
+        setError(e.message)
+      },
+    )
+  }, [symbol, interval])
+
+  // 实时行情引擎：每 2 秒拉取最新现价，直接驱动当前未收盘 K 线实时跳动；跨周期自动开新柱并同步交易所精确 OHLCV
+  useEffect(() => {
+    if (!symbol || !liveOn) return
+    const reqKey = `${symbol}:${interval}`
+    const ivMs = IV_MS[interval] ?? 60_000
+    let lastBucket = 0
+    let inFlight = false
+    let disposed = false
+
+    const tickPrice = () => {
+      if (disposed || inFlight || document.visibilityState === 'hidden') return
+      inFlight = true
+      api
+        .cryptoPrice(symbol)
+        .then(
+          (res) => {
+            if (disposed || activeKeyRef.current !== reqKey) return
+            setPrice(res)
+            const nowMs = Date.now()
+            const bucket = Math.floor(nowMs / ivMs) * ivMs
+            const crossed = lastBucket > 0 && bucket > lastBucket
+            lastBucket = bucket
+
+            setBars((prev) => {
+              if (prev.length === 0) return prev
+              const last = prev[prev.length - 1]
+              if (last.t === bucket) {
+                const updated: Kline = {
+                  ...last,
+                  c: res.price,
+                  h: Math.max(last.h, res.price),
+                  l: Math.min(last.l, res.price),
+                }
+                const next = prev.slice()
+                next[next.length - 1] = updated
+                return next
+              }
+              if (bucket > last.t) {
+                // 形成当前周期的实时跳动 K 线（开盘价承接上一根收盘或现价）
+                const openP = bucket - last.t === ivMs ? last.c : res.price
+                const forming: Kline = {
+                  t: bucket,
+                  o: openP,
+                  h: Math.max(openP, res.price),
+                  l: Math.min(openP, res.price),
+                  c: res.price,
+                  v: 0,
+                  q: 0,
+                }
+                return [...prev, forming]
+              }
+              return prev
+            })
+
+            if (crossed) {
+              // 刚跨过周期边界：延迟 2 秒向交易所同步上一根刚收盘的精确 OHLCV
+              window.setTimeout(() => {
+                if (!disposed && activeKeyRef.current === reqKey) syncTail(symbol, interval, reqKey)
+              }, 2000)
+            }
+          },
+          () => {},
+        )
+        .finally(() => {
+          inFlight = false
+        })
+    }
+
+    tickPrice()
+    const priceTimer = window.setInterval(tickPrice, 2000)
+    const tailEvery = interval === '1m' ? 15_000 : interval === '5m' || interval === '15m' ? 30_000 : 60_000
+    const tailTimer = window.setInterval(() => {
+      if (!disposed && document.visibilityState !== 'hidden' && activeKeyRef.current === reqKey) {
+        syncTail(symbol, interval, reqKey)
+      }
+    }, tailEvery)
+
+    return () => {
+      disposed = true
+      window.clearInterval(priceTimer)
+      window.clearInterval(tailTimer)
+    }
+  }, [symbol, interval, liveOn, syncTail])
 
   const openModuleCfg = async () => {
     try {
@@ -119,16 +245,46 @@ export default function Crypto() {
     }
   }
 
-  const loadOlder = () => {
-    if (bars.length === 0) return
-    api.cryptoKlines(symbol, interval, bars[0].t).then(
-      (r) => {
-        setBars((b) => [...r.klines, ...b])
-        setMore(r.more)
-      },
-      (e: Error) => setError(e.message),
-    )
-  }
+  const loadOlder = useCallback(() => {
+    const reqKey = `${symbol}:${interval}`
+    if (!symbol || !moreRef.current || loadingMoreRef.current || earliestRef.current <= 0) return
+    loadingMoreRef.current = true
+    setLoadingMore(true)
+    const beforeT = earliestRef.current
+    api
+      .cryptoKlines(symbol, interval, beforeT, 500)
+      .then(
+        (r) => {
+          if (activeKeyRef.current !== reqKey) return
+          if (r.klines.length === 0) {
+            moreRef.current = false
+            return
+          }
+          setBars((prev) => {
+            const seen = new Set(prev.map((x) => x.t))
+            const fresh = r.klines.filter((x) => !seen.has(x.t))
+            if (fresh.length === 0) {
+              moreRef.current = false
+              return prev
+            }
+            const next = [...fresh, ...prev]
+            earliestRef.current = next[0].t
+            moreRef.current = r.more
+            return next
+          })
+        },
+        (e: Error) => {
+          if (activeKeyRef.current !== reqKey) return
+          setError(e.message)
+        },
+      )
+      .finally(() => {
+        if (activeKeyRef.current === reqKey) {
+          loadingMoreRef.current = false
+          setLoadingMore(false)
+        }
+      })
+  }, [symbol, interval])
 
   const kline = useMemo<KlineData | null>(() => {
     if (bars.length === 0) return null
@@ -225,10 +381,18 @@ export default function Crypto() {
 
               {price && (
                 <div className="flex items-center gap-2.5 border-l border-[var(--line)] pl-3">
-                  <span className="relative flex h-2 w-2" title="实时报价每 15 秒刷新">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--ok)] opacity-60" />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--ok)]" />
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setLiveOn((v) => !v)}
+                    title={liveOn ? '图表与现价每 2 秒实时刷新（点击暂停）' : '实时刷新已暂停（点击恢复）'}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-2)] hover:border-[var(--accent)]"
+                  >
+                    <span className="relative flex h-2 w-2">
+                      {liveOn && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--ok)] opacity-60" />}
+                      <span className={`relative inline-flex h-2 w-2 rounded-full ${liveOn ? 'bg-[var(--ok)]' : 'bg-[var(--ink-3)]'}`} />
+                    </span>
+                    {liveOn ? '实时 · 2s' : '已暂停'}
+                  </button>
                   <span className="text-lg font-bold tracking-tight mono text-[var(--ink)]">
                     ${price.price.toFixed(digitsFor(price.price))}
                   </span>
@@ -250,12 +414,6 @@ export default function Crypto() {
             </div>
 
             <div className="flex items-center gap-2">
-              {more && (
-                <button className="btn btn-ghost" onClick={loadOlder}>
-                  <History className="h-3.5 w-3.5" />
-                  加载更早
-                </button>
-              )}
               <div className="seg">
                 {RENDERERS.map((r) => (
                   <button key={r.id} className={r.id === renderer.id ? 'on' : ''} onClick={() => setRenderer(r.id)}>
@@ -269,11 +427,17 @@ export default function Crypto() {
           <div className="p-2">
             {kline ? (
               <Suspense fallback={<div className="empty" style={{ height: 550 }}>加载图表…</div>}>
-                <renderer.Component data={kline} height={550} />
+                <renderer.Component
+                  data={kline}
+                  height={550}
+                  seriesKey={`${symbol}:${interval}`}
+                  onReachLeft={loadOlder}
+                  loadingMore={loadingMore}
+                />
               </Suspense>
             ) : (
               <div className="empty" style={{ height: 550 }}>
-                {symbol ? '本地暂无该周期 K 线，点击下方「立即同步」拉取。' : '加载中…'}
+                {symbol ? '正在实时加载该周期 K 线…' : '加载中…'}
               </div>
             )}
           </div>
@@ -284,10 +448,11 @@ export default function Crypto() {
         <section className="panel overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-5 py-3.5">
             <div className="flex flex-wrap items-center gap-2.5">
-              <strong className="text-sm font-semibold">本地同步状态</strong>
+              <strong className="text-sm font-semibold">本地后台归档状态</strong>
               <span className={`tag ${state.status.running ? 'tag-cold' : 'tag-ok'}`}>
-                {state.status.running ? '同步中' : `每 ${state.status.every} 自动更新`}
+                {state.status.running ? '归档同步中' : `后台每 ${state.status.every} 全量归档`}
               </span>
+              <span className="text-xs text-[var(--ink-3)]">（上方看盘图表已独立开启 2 秒实时刷新，无需等待后台归档）</span>
               {state.status.lastRun && (
                 <span className="text-xs text-[var(--ink-2)] mono">
                   上次 {new Date(state.status.lastRun).toLocaleString('zh-CN')}

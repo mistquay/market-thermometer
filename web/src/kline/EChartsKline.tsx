@@ -1,12 +1,70 @@
-// ECharts 渲染器：K 线 + 成交量双网格，或收盘价折线，支持模拟盘买卖点叠加。
-import { useMemo } from 'react'
+// ECharts 渲染器：K 线 + 成交量双网格，或收盘价折线，支持模拟盘买卖点叠加与向左拖动无限加载。
+import { useCallback, useMemo, useRef } from 'react'
+import type * as echarts from 'echarts/core'
 import EChart, { cssVar, type EChartsOption } from '../EChart'
 import { useTheme } from '../theme'
 import { DOWN, UP, type KlineProps } from './kline'
 
-export default function EChartsKline({ data, height }: KlineProps) {
+export default function EChartsKline({ data, height, seriesKey, onReachLeft, loadingMore }: KlineProps) {
   const { theme } = useTheme()
+  const onReachLeftRef = useRef(onReachLeft)
+  onReachLeftRef.current = onReachLeft
+
+  const zoomRef = useRef<{ startValue: number; endValue: number } | null>(null)
+  const prevKeyRef = useRef<string | undefined>(undefined)
+  const prevFirstRef = useRef<string>('')
+  const prevLenRef = useRef<number>(0)
+
+  const curKey = seriesKey ?? data.title
+  if (prevKeyRef.current !== curKey) {
+    prevKeyRef.current = curKey
+    zoomRef.current = null
+    prevFirstRef.current = ''
+    prevLenRef.current = 0
+  }
+
+  const handleReady = useCallback((chart: echarts.ECharts) => {
+    const onZoom = () => {
+      const opt = chart.getOption() as { dataZoom?: { start?: number; end?: number; startValue?: number; endValue?: number }[] }
+      const dz = opt.dataZoom?.[0]
+      if (!dz) return
+      if (typeof dz.startValue === 'number' && typeof dz.endValue === 'number') {
+        zoomRef.current = { startValue: dz.startValue, endValue: dz.endValue }
+      }
+      if ((typeof dz.start === 'number' && dz.start <= 5) || (typeof dz.startValue === 'number' && dz.startValue <= 30)) {
+        onReachLeftRef.current?.()
+      }
+    }
+    chart.on('datazoom', onZoom)
+    return () => {
+      chart.off('datazoom', onZoom)
+    }
+  }, [])
+
   const option = useMemo<EChartsOption>(() => {
+    const n = data.dates.length
+    const first = data.dates[0] ?? ''
+    let zoom: { startValue: number; endValue: number }
+    if (zoomRef.current && prevFirstRef.current && first !== prevFirstRef.current) {
+      const idx = data.dates.indexOf(prevFirstRef.current)
+      const shift = idx >= 0 ? idx : Math.max(0, n - prevLenRef.current)
+      zoom = {
+        startValue: Math.min(n - 1, zoomRef.current.startValue + shift),
+        endValue: Math.min(n - 1, zoomRef.current.endValue + shift),
+      }
+      zoomRef.current = zoom
+    } else if (zoomRef.current) {
+      zoom = {
+        startValue: Math.min(n - 1, Math.max(0, zoomRef.current.startValue)),
+        endValue: Math.min(n - 1, Math.max(0, zoomRef.current.endValue)),
+      }
+    } else {
+      zoom = { startValue: Math.max(0, n - 250), endValue: Math.max(0, n - 1) }
+      zoomRef.current = zoom
+    }
+    prevFirstRef.current = first
+    prevLenRef.current = n
+
     const ink = cssVar('--ink-2'), inkMain = cssVar('--ink'), line = cssVar('--chart-grid') || cssVar('--line')
     const tooltipBase = {
       trigger: 'axis' as const,
@@ -43,7 +101,6 @@ export default function EChartsKline({ data, height }: KlineProps) {
 
     const { open, high, low, volume } = data
     if (open && high && low) {
-      const zoom = { start: 85, end: 100 }
       const k = data.dates.map((_, i) => {
         const o = open[i], h = high[i], l = low[i]
         return o === null || h === null || l === null ? ['-', '-', '-', '-'] : [o, data.close[i], l, h]
@@ -86,8 +143,8 @@ export default function EChartsKline({ data, height }: KlineProps) {
       xAxis: { type: 'category', data: data.dates, boundaryGap: false, axisLine: { lineStyle: { color: line } }, axisLabel: { color: ink, fontSize: 11 } },
       yAxis: { type: 'value', scale: true, splitLine: { lineStyle: { color: line, type: 'dashed' } }, axisLabel: { color: ink, fontSize: 11 } },
       dataZoom: [
-        { type: 'inside', start: 70 },
-        { type: 'slider', height: 18, bottom: 8, start: 70, borderColor: cssVar('--line'), textStyle: { color: ink } },
+        { type: 'inside', ...zoom },
+        { type: 'slider', height: 18, bottom: 8, borderColor: cssVar('--line'), textStyle: { color: ink }, ...zoom },
       ],
       series: [
         { name: data.title, type: 'line', data: data.close, showSymbol: false, lineStyle: { width: 1.6, color: cssVar('--accent') }, itemStyle: { color: cssVar('--accent') }, markPoint },
@@ -95,5 +152,16 @@ export default function EChartsKline({ data, height }: KlineProps) {
       ],
     }
   }, [data, theme])
-  return <EChart option={option} height={height} />
+
+  return (
+    <div className="relative">
+      {loadingMore && (
+        <div className="pointer-events-none absolute top-2 left-3 z-10 inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--panel)]/90 px-2.5 py-1 text-[11px] text-[var(--ink-2)] shadow-sm backdrop-blur-sm">
+          <span className="h-2 w-2 animate-ping rounded-full bg-[var(--accent)]" />
+          正在加载更早历史…
+        </div>
+      )}
+      <EChart option={option} height={height} onReady={handleReady} />
+    </div>
+  )
 }

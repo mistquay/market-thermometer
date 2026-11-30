@@ -1,6 +1,6 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDownRight, ArrowUpRight, CandlestickChart, NotebookPen, Search, Star, Wallet, X } from 'lucide-react'
-import { api, type SecurityHit, type SecuritySeries } from './api'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDownRight, ArrowUpRight, CandlestickChart, NotebookPen, RefreshCw, Search, Star, Wallet, X } from 'lucide-react'
+import { api, type IntradayBar, type LiveQuote, type SecurityHit, type SecuritySeries } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { pct } from './temperature'
 import { useTheme } from './theme'
@@ -69,10 +69,25 @@ type FillItem = {
 
 type ValTab = 'pe' | 'pb' | 'both'
 type ValWin = '3y' | '5y' | 'all'
+type QuoteInterval = '1m' | '5m' | '15m' | '30m' | '60m' | '1d'
+
+const QUOTE_INTERVALS: { id: QuoteInterval; label: string }[] = [
+  { id: '1m', label: '1分' },
+  { id: '5m', label: '5分' },
+  { id: '15m', label: '15分' },
+  { id: '30m', label: '30分' },
+  { id: '60m', label: '60分' },
+  { id: '1d', label: '日线' },
+]
 
 export default function Quote() {
   const [target, setTarget] = useState(fromHash)
   const [data, setData] = useState<SecuritySeries | null>(null)
+  const [liveQuote, setLiveQuote] = useState<LiveQuote | null>(null)
+  const [interval, setInterval_] = useState<QuoteInterval>('1d')
+  const [intradayBars, setIntradayBars] = useState<IntradayBar[]>([])
+  const [intradayLoading, setIntradayLoading] = useState(false)
+  const [showOrderbook, setShowOrderbook] = useState(false)
   const [fills, setFills] = useState<FillItem[]>([])
   const [mode, setMode] = useState<'qfq' | 'hfq' | 'none'>('qfq')
   const [valTab, setValTab] = useState<ValTab>('pe')
@@ -81,6 +96,15 @@ export default function Quote() {
   const [hits, setHits] = useState<SecurityHit[]>([])
   const [openHits, setOpenHits] = useState(false)
   const [error, setError] = useState('')
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const hasMoreRef = useRef(false)
+  const loadingMoreRef = useRef(false)
+  const earliestRef = useRef('')
+  const intradayNextOffsetRef = useRef(0)
+  const intradayHasMoreRef = useRef(false)
+  const activeKeyRef = useRef('')
+  const activeIvKeyRef = useRef('')
   const searchRef = useRef<HTMLDivElement>(null)
   const notesRef = useRef<HTMLDivElement>(null)
   const { theme } = useTheme()
@@ -102,14 +126,27 @@ export default function Quote() {
 
   useEffect(() => {
     if (!target) return
+    const reqKey = `${target.kind}:${target.code}`
+    activeKeyRef.current = reqKey
+    hasMoreRef.current = false
+    loadingMoreRef.current = false
+    earliestRef.current = ''
+    setLoadingMore(false)
+    setLiveQuote(null)
+    setIntradayBars([])
+    if (target.kind === 'ofund') setInterval_('1d')
     setError('')
     setFills([])
     api.securitySeries(target.kind, target.code).then(
       (res) => {
+        if (activeKeyRef.current !== reqKey) return
         setData(res)
+        hasMoreRef.current = !!res.hasMore
+        earliestRef.current = res.dates[0] ?? ''
         recordRecent({ kind: res.kind, code: res.code, name: res.name || res.code })
       },
       (e) => {
+        if (activeKeyRef.current !== reqKey) return
         setData(null)
         setError(e.message)
       },
@@ -118,6 +155,202 @@ export default function Quote() {
       api.securityFills(target.kind, target.code).then(setFills, () => {})
     }
   }, [target])
+
+  // 盘中实时报价拉取：首次立即拉取，交易时段每 5 秒自动轮询刷新
+  useEffect(() => {
+    if (!target || (target.kind !== 'stock' && target.kind !== 'fund')) return
+    const reqKey = `${target.kind}:${target.code}`
+    let timer: number | undefined
+    let cancelled = false
+    const pull = () => {
+      api.securityQuote(target.kind, target.code).then(
+        (res) => {
+          if (cancelled || activeKeyRef.current !== reqKey) return
+          setLiveQuote(res)
+          if (res.trading) {
+            timer = window.setTimeout(pull, 5000)
+          }
+        },
+        () => {},
+      )
+    }
+    pull()
+    return () => {
+      cancelled = true
+      if (timer) window.clearTimeout(timer)
+    }
+  }, [target])
+
+  // 分钟级 K 线实时拉取（1m / 5m / 15m / 30m / 60m），盘中每 10 秒刷新最新根
+  useEffect(() => {
+    if (!target || (target.kind !== 'stock' && target.kind !== 'fund') || interval === '1d') {
+      setIntradayBars([])
+      setIntradayLoading(false)
+      return
+    }
+    const ivKey = `${target.kind}:${target.code}:${interval}`
+    activeIvKeyRef.current = ivKey
+    intradayNextOffsetRef.current = 0
+    intradayHasMoreRef.current = false
+    loadingMoreRef.current = false
+    setLoadingMore(false)
+    setIntradayLoading(true)
+    let timer: number | undefined
+    let cancelled = false
+
+    const pullLatest = (initial: boolean) => {
+      api
+        .securityIntraday(target.kind, target.code, interval, 0, 320)
+        .then(
+          (res) => {
+            if (cancelled || activeIvKeyRef.current !== ivKey) return
+            if (initial) {
+              setIntradayBars(res.bars)
+              intradayNextOffsetRef.current = res.nextOffset
+              intradayHasMoreRef.current = res.hasMore
+            } else if (res.bars.length > 0) {
+              setIntradayBars((prev) => {
+                if (prev.length === 0) return res.bars
+                const map = new Map(prev.map((b) => [b.t, b]))
+                for (const b of res.bars) map.set(b.t, b)
+                return Array.from(map.values()).sort((a, b) => a.t - b.t)
+              })
+            }
+            if (res.trading) {
+              timer = window.setTimeout(() => pullLatest(false), 10000)
+            }
+          },
+          (e: Error) => {
+            if (initial && !cancelled && activeIvKeyRef.current === ivKey) setError(e.message)
+          },
+        )
+        .finally(() => {
+          if (initial && !cancelled && activeIvKeyRef.current === ivKey) setIntradayLoading(false)
+        })
+    }
+    pullLatest(true)
+    return () => {
+      cancelled = true
+      if (timer) window.clearTimeout(timer)
+    }
+  }, [target, interval])
+
+  const loadOlder = useCallback(() => {
+    if (!target || (target.kind !== 'stock' && target.kind !== 'fund')) return
+    if (interval !== '1d') {
+      const ivKey = `${target.kind}:${target.code}:${interval}`
+      if (!intradayHasMoreRef.current || loadingMoreRef.current) return
+      loadingMoreRef.current = true
+      setLoadingMore(true)
+      const off = intradayNextOffsetRef.current
+      api
+        .securityIntraday(target.kind, target.code, interval, off, 320)
+        .then(
+          (res) => {
+            if (activeIvKeyRef.current !== ivKey) return
+            if (res.bars.length === 0) {
+              intradayHasMoreRef.current = false
+              return
+            }
+            intradayNextOffsetRef.current = res.nextOffset
+            intradayHasMoreRef.current = res.hasMore
+            setIntradayBars((prev) => {
+              const seen = new Set(prev.map((x) => x.t))
+              const fresh = res.bars.filter((x) => !seen.has(x.t))
+              if (fresh.length === 0) {
+                intradayHasMoreRef.current = false
+                return prev
+              }
+              return [...fresh, ...prev]
+            })
+          },
+          () => {
+            if (activeIvKeyRef.current === ivKey) intradayHasMoreRef.current = false
+          },
+        )
+        .finally(() => {
+          if (activeIvKeyRef.current === ivKey) {
+            loadingMoreRef.current = false
+            setLoadingMore(false)
+          }
+        })
+      return
+    }
+    const reqKey = `${target.kind}:${target.code}`
+    if (!hasMoreRef.current || loadingMoreRef.current || !earliestRef.current) return
+    loadingMoreRef.current = true
+    setLoadingMore(true)
+    const before = earliestRef.current
+    api
+      .securitySeries(target.kind, target.code, { before })
+      .then(
+        (res) => {
+          if (activeKeyRef.current !== reqKey) return
+          const nextFirst = res.dates[0] ?? ''
+          if (!nextFirst || nextFirst >= before) {
+            hasMoreRef.current = false
+            return
+          }
+          earliestRef.current = nextFirst
+          hasMoreRef.current = !!res.hasMore
+          setData(res)
+        },
+        () => {
+          if (activeKeyRef.current === reqKey) hasMoreRef.current = false
+        },
+      )
+      .finally(() => {
+        if (activeKeyRef.current === reqKey) {
+          loadingMoreRef.current = false
+          setLoadingMore(false)
+        }
+      })
+  }, [target, interval])
+
+  const refreshLive = useCallback(() => {
+    if (!target || (target.kind !== 'stock' && target.kind !== 'fund') || refreshing) return
+    const reqKey = `${target.kind}:${target.code}`
+    setRefreshing(true)
+    const tasks: Promise<unknown>[] = [
+      api.securityQuote(target.kind, target.code).then(
+        (qres) => {
+          if (activeKeyRef.current === reqKey) setLiveQuote(qres)
+        },
+        () => {},
+      ),
+    ]
+    if (interval === '1d') {
+      tasks.push(
+        api.securitySeries(target.kind, target.code, { refresh: true }).then(
+          (res) => {
+            if (activeKeyRef.current !== reqKey) return
+            setData(res)
+            hasMoreRef.current = !!res.hasMore
+            earliestRef.current = res.dates[0] ?? ''
+          },
+          (e: Error) => toast.error(e.message),
+        ),
+      )
+    } else {
+      const ivKey = `${target.kind}:${target.code}:${interval}`
+      tasks.push(
+        api.securityIntraday(target.kind, target.code, interval, 0, 320).then(
+          (res) => {
+            if (activeIvKeyRef.current !== ivKey) return
+            setIntradayBars((prev) => {
+              const map = new Map(prev.map((b) => [b.t, b]))
+              for (const b of res.bars) map.set(b.t, b)
+              return Array.from(map.values()).sort((a, b) => a.t - b.t)
+            })
+          },
+          (e: Error) => toast.error(e.message),
+        ),
+      )
+    }
+    Promise.all(tasks)
+      .then(() => toast.success('行情已刷新'))
+      .finally(() => setRefreshing(false))
+  }, [target, interval, refreshing, toast])
 
   useEffect(() => {
     if (!q.trim()) {
@@ -162,10 +395,68 @@ export default function Quote() {
   const hasK = !!data?.high
 
   const kline = useMemo<KlineData | null>(() => {
-    if (!data || data.dates.length === 0) return null
     const colors = [cssVar('--t-hot-1'), cssVar('--t-cold-2'), cssVar('--dim-2')]
+    if (interval !== '1d' && target && (target.kind === 'stock' || target.kind === 'fund')) {
+      if (intradayBars.length === 0) return null
+      const close = intradayBars.map((b) => b.c)
+      const ivLabel = QUOTE_INTERVALS.find((x) => x.id === interval)?.label ?? interval
+      return {
+        dates: intradayBars.map((b) => b.label),
+        times: intradayBars.map((b) => b.t),
+        close,
+        open: intradayBars.map((b) => b.o),
+        high: intradayBars.map((b) => b.h),
+        low: intradayBars.map((b) => b.l),
+        volume: intradayBars.map((b) => b.v),
+        lines: [5, 20, 60].map((n, i) => ({ name: `MA${n}`, color: colors[i], data: sma(close, n) })),
+        title: `${ivLabel} K 线（实时）`,
+        digits: target.kind === 'fund' ? 3 : 2,
+      }
+    }
+    if (!data || data.dates.length === 0) return null
     const scaled = (xs: (number | null)[] | undefined) =>
       hasK && xs ? xs.map((x, i) => (x === null ? null : (x * prices[i]) / data.close[i])) : null
+    const dates = [...data.dates]
+    const close = [...prices]
+    const open = scaled(data.open) ? [...scaled(data.open)!] : null
+    const high = scaled(data.high) ? [...scaled(data.high)!] : null
+    const low = scaled(data.low) ? [...scaled(data.low)!] : null
+    const volume = hasK && data.volume ? [...data.volume] : null
+
+    // 盘中或最新报价领先于本地日线时，在日线末尾动态合成当日实时 K 线（不污染本地 DuckDB 日线库）
+    if (
+      liveQuote &&
+      liveQuote.code === data.code &&
+      liveQuote.price > 0 &&
+      liveQuote.date &&
+      (data.kind === 'stock' || data.kind === 'fund')
+    ) {
+      const lastDate = dates[dates.length - 1]
+      const qClose = liveQuote.price
+      const qOpen = liveQuote.open > 0 ? liveQuote.open : qClose
+      const qHigh = liveQuote.high > 0 ? Math.max(liveQuote.high, qOpen, qClose) : Math.max(qOpen, qClose)
+      const qLow = liveQuote.low > 0 ? Math.min(liveQuote.low, qOpen, qClose) : Math.min(qOpen, qClose)
+      const ratio =
+        mode === 'hfq' && data.close.length > 0 && data.close[data.close.length - 1] > 0
+          ? prices[prices.length - 1] / data.close[data.close.length - 1]
+          : 1
+      if (liveQuote.date > lastDate) {
+        dates.push(liveQuote.date)
+        close.push(qClose * ratio)
+        open?.push(qOpen * ratio)
+        high?.push(qHigh * ratio)
+        low?.push(qLow * ratio)
+        volume?.push(liveQuote.volume)
+      } else if (liveQuote.date === lastDate && liveQuote.trading) {
+        const lastIdx = dates.length - 1
+        close[lastIdx] = qClose * ratio
+        if (open) open[lastIdx] = qOpen * ratio
+        if (high) high[lastIdx] = qHigh * ratio
+        if (low) low[lastIdx] = qLow * ratio
+        if (volume) volume[lastIdx] = liveQuote.volume
+      }
+    }
+
     const markers: KlineMarker[] = fills.map((fl) => ({
       date: fl.fillDate,
       side: fl.side,
@@ -174,17 +465,18 @@ export default function Quote() {
       detail: `${fl.fillDate} [${fl.accountName}] ${fl.side === 'buy' ? '买入' : '卖出'} ${fl.qty} 股 @ ${fl.fillPrice.toFixed(3)}`,
     }))
     return {
-      dates: data.dates,
-      close: prices,
-      open: scaled(data.open),
-      high: scaled(data.high),
-      low: scaled(data.low),
-      volume: hasK ? (data.volume ?? null) : null,
-      lines: data.kind === 'ofund' ? [] : MAS.map((n, i) => ({ name: `MA${n}`, color: colors[i], data: sma(prices, n) })),
+      dates,
+      close,
+      open,
+      high,
+      low,
+      volume,
+      lines: data.kind === 'ofund' ? [] : MAS.map((n, i) => ({ name: `MA${n}`, color: colors[i], data: sma(close, n) })),
       markers,
-      title: hasK ? `K 线（${modeText}）` : data.kind === 'ofund' ? modeText : `收盘（${modeText}）`,
+      title: hasK ? `日线（${modeText}）` : data.kind === 'ofund' ? modeText : `收盘（${modeText}）`,
+      digits: data.kind === 'fund' ? 3 : 2,
     }
-  }, [data, prices, modeText, hasK, fills, theme])
+  }, [data, prices, modeText, hasK, fills, theme, interval, intradayBars, target, liveQuote, mode])
 
   const [renderer, setRenderer] = useKlineRenderer()
 
@@ -457,39 +749,65 @@ export default function Quote() {
                   </span>
                   <span className="tag tag-muted">{KIND_TEXT[data.kind]}</span>
                   {fills.length > 0 && <span className="tag tag-cold">含 {fills.length} 笔模拟成交标注</span>}
+                  {liveQuote && (
+                    <span className={`tag ${liveQuote.trading ? 'tag-ok' : 'tag-muted'} inline-flex items-center gap-1`}>
+                      {liveQuote.trading && <span className="h-1.5 w-1.5 animate-ping rounded-full bg-[var(--ok)]" />}
+                      {liveQuote.trading ? '盘中实时' : '最新报价'} · {liveQuote.source.toUpperCase()}
+                    </span>
+                  )}
                 </div>
-                {stats && (
-                  <div className="mt-1 flex flex-wrap items-center gap-2.5">
-                    <span className="text-2xl font-bold tracking-tight mono text-[var(--ink)]">
-                      {stats.last.toFixed(3)}
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-xs font-semibold mono ${
-                        stats.d1 > 0
-                          ? 'bg-[color-mix(in_srgb,var(--cn-up)_14%,transparent)] up'
-                          : stats.d1 < 0
-                            ? 'bg-[color-mix(in_srgb,var(--cn-down)_14%,transparent)] down'
-                            : 'bg-[var(--panel-2)] text-[var(--ink-2)]'
-                      }`}
-                    >
-                      {stats.d1 > 0 ? (
-                        <ArrowUpRight className="h-3.5 w-3.5" />
-                      ) : stats.d1 < 0 ? (
-                        <ArrowDownRight className="h-3.5 w-3.5" />
-                      ) : null}
-                      {pct(stats.d1, 2)}
-                    </span>
-                    <span className="text-xs text-[var(--ink-3)] mono">{data.dates[n - 1]}</span>
-                    {stats.y1 !== null && (
-                      <span className="text-xs text-[var(--ink-2)]">
-                        近一年{' '}
-                        <strong className={`mono ${stats.y1 > 0 ? 'up' : stats.y1 < 0 ? 'down' : ''}`}>
-                          {pct(stats.y1)}
-                        </strong>
+                {(liveQuote || stats) && (() => {
+                  const showPrice = liveQuote ? liveQuote.price : stats!.last
+                  const showChg = liveQuote ? liveQuote.changePct : stats!.d1
+                  const showTime = liveQuote ? liveQuote.time : data.dates[n - 1]
+                  const digits = data.kind === 'fund' ? 3 : 2
+                  return (
+                    <div className="mt-1 flex flex-wrap items-center gap-2.5">
+                      <span className="text-2xl font-bold tracking-tight mono text-[var(--ink)]">
+                        {showPrice.toFixed(digits)}
                       </span>
-                    )}
-                  </div>
-                )}
+                      <span
+                        className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-xs font-semibold mono ${
+                          showChg > 0
+                            ? 'bg-[color-mix(in_srgb,var(--cn-up)_14%,transparent)] up'
+                            : showChg < 0
+                              ? 'bg-[color-mix(in_srgb,var(--cn-down)_14%,transparent)] down'
+                              : 'bg-[var(--panel-2)] text-[var(--ink-2)]'
+                        }`}
+                      >
+                        {showChg > 0 ? (
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                        ) : showChg < 0 ? (
+                          <ArrowDownRight className="h-3.5 w-3.5" />
+                        ) : null}
+                        {pct(showChg, 2)}
+                      </span>
+                      <span className="text-xs text-[var(--ink-3)] mono">{showTime}</span>
+                      {liveQuote && liveQuote.amount > 0 && (
+                        <span className="text-xs text-[var(--ink-2)] mono">
+                          额 {(liveQuote.amount / 1e8).toFixed(2)} 亿
+                        </span>
+                      )}
+                      {liveQuote && (liveQuote.bids?.length || liveQuote.asks?.length) ? (
+                        <button
+                          type="button"
+                          className="text-xs text-[var(--accent)] hover:underline"
+                          onClick={() => setShowOrderbook((v) => !v)}
+                        >
+                          {showOrderbook ? '收起五档' : '五档盘口'}
+                        </button>
+                      ) : null}
+                      {stats?.y1 !== null && stats?.y1 !== undefined && (
+                        <span className="text-xs text-[var(--ink-2)]">
+                          近一年{' '}
+                          <strong className={`mono ${stats.y1 > 0 ? 'up' : stats.y1 < 0 ? 'down' : ''}`}>
+                            {pct(stats.y1)}
+                          </strong>
+                        </span>
+                      )}
+                    </div>
+                  )
+                })()}
               </div>
 
               {stats && (
@@ -511,6 +829,16 @@ export default function Quote() {
             <div className="flex flex-wrap items-center gap-2">
               {(data.kind === 'stock' || data.kind === 'fund') && (
                 <>
+                  <button
+                    type="button"
+                    className="btn btn-ghost h-8 px-2.5 text-xs"
+                    disabled={refreshing}
+                    onClick={refreshLive}
+                    title="从行情源实时补齐最新日线"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                    {refreshing ? '刷新中…' : '刷新行情'}
+                  </button>
                   <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs" onClick={quickWatch} title="加入自选股">
                     <Star className="h-3.5 w-3.5 text-[var(--warn)]" />
                     加自选
@@ -540,37 +868,98 @@ export default function Quote() {
                   </button>
                 ))}
               </div>
-              <div className="seg">
-                {data.kind === 'ofund' ? (
-                  <>
-                    <button className={mode !== 'none' ? 'on' : ''} onClick={() => setMode('qfq')}>
-                      累计净值
-                    </button>
-                    <button className={mode === 'none' ? 'on' : ''} onClick={() => setMode('none')}>
-                      单位净值
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button className={mode === 'qfq' ? 'on' : ''} onClick={() => setMode('qfq')}>
-                      前复权
-                    </button>
-                    <button className={mode === 'hfq' ? 'on' : ''} onClick={() => setMode('hfq')}>
-                      后复权
-                    </button>
-                    <button className={mode === 'none' ? 'on' : ''} onClick={() => setMode('none')}>
-                      不复权
-                    </button>
-                  </>
-                )}
-              </div>
+              {interval === '1d' && (
+                <div className="seg">
+                  {data.kind === 'ofund' ? (
+                    <>
+                      <button className={mode !== 'none' ? 'on' : ''} onClick={() => setMode('qfq')}>
+                        累计净值
+                      </button>
+                      <button className={mode === 'none' ? 'on' : ''} onClick={() => setMode('none')}>
+                        单位净值
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button className={mode === 'qfq' ? 'on' : ''} onClick={() => setMode('qfq')}>
+                        前复权
+                      </button>
+                      <button className={mode === 'hfq' ? 'on' : ''} onClick={() => setMode('hfq')}>
+                        后复权
+                      </button>
+                      <button className={mode === 'none' ? 'on' : ''} onClick={() => setMode('none')}>
+                        不复权
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
+          {/* 周期切换栏 + 可展开盘中五档盘口 */}
+          {(data.kind === 'stock' || data.kind === 'fund') && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--bg-subtle)]/40 px-5 py-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="seg">
+                  {QUOTE_INTERVALS.map((iv) => (
+                    <button key={iv.id} className={iv.id === interval ? 'on' : ''} onClick={() => setInterval_(iv.id)}>
+                      {iv.label}
+                    </button>
+                  ))}
+                </div>
+                {interval !== '1d' && (
+                  <span className="text-[11px] text-[var(--ink-3)]">
+                    向左拖动自动加载更早分钟线{liveQuote?.trading ? ' · 盘中每 10 秒自动更新' : ''}
+                  </span>
+                )}
+              </div>
+              {liveQuote && (
+                <div className="flex flex-wrap items-center gap-3 text-xs mono text-[var(--ink-2)]">
+                  <span>今开 {liveQuote.open.toFixed(data.kind === 'fund' ? 3 : 2)}</span>
+                  <span>昨收 {liveQuote.preClose.toFixed(data.kind === 'fund' ? 3 : 2)}</span>
+                  <span className="up">最高 {liveQuote.high.toFixed(data.kind === 'fund' ? 3 : 2)}</span>
+                  <span className="down">最低 {liveQuote.low.toFixed(data.kind === 'fund' ? 3 : 2)}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {showOrderbook && liveQuote && (liveQuote.bids?.length || liveQuote.asks?.length) && (
+            <div className="grid grid-cols-1 gap-3 border-b border-[var(--line)] bg-[var(--bg-subtle)]/60 px-5 py-2.5 text-xs mono sm:grid-cols-2">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span className="font-sans font-medium text-[var(--ink-2)]">买盘</span>
+                {(liveQuote.bids ?? []).map((lv, i) => (
+                  <span key={i} className="up">
+                    买{i + 1} {lv.price.toFixed(data.kind === 'fund' ? 3 : 2)}{' '}
+                    <span className="text-[var(--ink-3)]">({lv.vol}手)</span>
+                  </span>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span className="font-sans font-medium text-[var(--ink-2)]">卖盘</span>
+                {(liveQuote.asks ?? []).map((lv, i) => (
+                  <span key={i} className="down">
+                    卖{i + 1} {lv.price.toFixed(data.kind === 'fund' ? 3 : 2)}{' '}
+                    <span className="text-[var(--ink-3)]">({lv.vol}手)</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="p-2">
-            {kline ? (
-              <Suspense fallback={<div className="empty" style={{ height: hasK ? 540 : 480 }}>加载图表…</div>}>
-                <renderer.Component data={kline} height={hasK ? 540 : 480} />
+            {intradayLoading ? (
+              <div className="empty" style={{ height: 540 }}>正在加载实时分钟 K 线…</div>
+            ) : kline ? (
+              <Suspense fallback={<div className="empty" style={{ height: hasK || interval !== '1d' ? 540 : 480 }}>加载图表…</div>}>
+                <renderer.Component
+                  data={kline}
+                  height={hasK || interval !== '1d' ? 540 : 480}
+                  seriesKey={`${data.kind}:${data.code}:${interval}`}
+                  onReachLeft={data.kind === 'stock' || data.kind === 'fund' ? loadOlder : undefined}
+                  loadingMore={loadingMore}
+                />
               </Suspense>
             ) : (
               <div className="empty">本地没有这只证券的数据。</div>

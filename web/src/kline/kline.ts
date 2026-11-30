@@ -29,7 +29,16 @@ export type KlineData = {
   volUnit?: string // 成交量单位，默认 “股”（按万 / 亿股显示）；给出时按原值加单位显示
 }
 
-export type KlineProps = { data: KlineData; height: number }
+export type KlineProps = {
+  data: KlineData
+  height: number
+  /** 标识同一条标的/周期序列；变化时重置视图，不变时原地更新数据并保持当前视口 */
+  seriesKey?: string
+  /** 向左拖动接近左边缘时触发，用于无缝自动加载更早的历史 K 线 */
+  onReachLeft?: () => void
+  /** 正在向左加载更早历史时展示轻量提示 */
+  loadingMore?: boolean
+}
 
 export type KlineRenderer = {
   id: string

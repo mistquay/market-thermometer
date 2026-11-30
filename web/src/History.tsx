@@ -19,6 +19,16 @@ const DIMS = [
   { key: 't4', label: '价格动量', varName: '--dim-4' },
 ] as const
 
+const OVERLAY_INDICES = [
+  { code: '000001', label: '上证指数', color: '#2563eb' },
+  { code: '399001', label: '深证成指', color: '#7c3aed' },
+  { code: '399006', label: '创业板指', color: '#ea580c' },
+  { code: '000688', label: '科创50', color: '#dc2626' },
+  { code: '000905', label: '中证500', color: '#0891b2' },
+  { code: '000852', label: '中证1000', color: '#16a34a' },
+  { code: '000985', label: '中证全指(全A)', color: '#ca8a04' },
+] as const
+
 type DimKey = (typeof DIMS)[number]['key']
 
 export default function History() {
@@ -31,11 +41,33 @@ export default function History() {
     t3: false,
     t4: false,
   })
+  const [activeIndices, setActiveIndices] = useState<string[]>([])
+  const [indexCache, setIndexCache] = useState<Record<string, Record<string, number>>>({})
+  const [loadingIdx, setLoadingIdx] = useState<string[]>([])
   const { theme } = useTheme()
 
   useEffect(() => {
     api.scores().then(setData, (e) => setError(e.message))
   }, [])
+
+  const toggleIndex = (code: string) => {
+    setActiveIndices((prev) => {
+      const exists = prev.includes(code)
+      if (exists) return prev.filter((x) => x !== code)
+      if (!indexCache[code]) {
+        setLoadingIdx((l) => (l.includes(code) ? l : [...l, code]))
+        api
+          .indicesHistory([code], '2005-01-01')
+          .then((r) => {
+            if (r.series[code]) {
+              setIndexCache((c) => ({ ...c, [code]: r.series[code] }))
+            }
+          })
+          .finally(() => setLoadingIdx((l) => l.filter((x) => x !== code)))
+      }
+      return [...prev, code]
+    })
+  }
 
   const firstUseful = useMemo(() => {
     if (!data) return 0
@@ -107,11 +139,45 @@ export default function History() {
     const th = data.thresholds
     const dates = data.dates.slice(firstUseful)
     const col = (k: keyof ScoreSeries['series']) => data.series[k].slice(firstUseful)
+    const hasOverlay = activeIndices.some((c) => indexCache[c])
+    const baseIdx = Math.max(0, dates.findIndex((d) => d >= sliceInfo.startValue))
+
+    // 多指数叠加时以所选区间起点做归一化涨跌幅（%），让不同点位量级的指数可精准同屏对比
+    const normSeries = (raw: (number | null)[]) => {
+      if (!hasOverlay) return raw
+      let base: number | null = null
+      for (let i = baseIdx; i < raw.length; i++) {
+        if (raw[i] != null && (raw[i] as number) > 0) {
+          base = raw[i] as number
+          break
+        }
+      }
+      if (!base) return raw
+      return raw.map((v) => (v == null ? null : +(((v / base!) - 1) * 100).toFixed(2)))
+    }
+
+    const hs300Raw = col('close')
+    const hs300Data = normSeries(hs300Raw)
+    const extraIndexSeries = OVERLAY_INDICES.filter((idx) => activeIndices.includes(idx.code) && indexCache[idx.code]).map((idx) => {
+      const mp = indexCache[idx.code]
+      const aligned = dates.map((d) => (mp[d] !== undefined ? mp[d] : null))
+      return {
+        name: idx.label,
+        type: 'line' as const,
+        xAxisIndex: 0,
+        yAxisIndex: 0,
+        showSymbol: false,
+        connectNulls: true,
+        data: normSeries(aligned),
+        lineStyle: { width: 1.5, color: idx.color },
+        itemStyle: { color: idx.color },
+      }
+    })
 
     const grids = [
-      { left: 58, right: 24, top: 32, height: '29%' },
-      { left: 58, right: 24, top: '40%', height: '25%' },
-      { left: 58, right: 24, top: '70%', height: '19%' },
+      { left: 58, right: 24, top: 36, height: '29%' },
+      { left: 58, right: 24, top: '42%', height: '24%' },
+      { left: 58, right: 24, top: '71%', height: '18%' },
     ]
     const axis = (i: number) => ({
       type: 'category' as const,
@@ -152,7 +218,12 @@ export default function History() {
       grid: grids,
       xAxis: [axis(0), axis(1), axis(2)],
       yAxis: [
-        yAxis(0, { scale: true, name: '沪深300', nameTextStyle: { color: ink, fontSize: 11 } }),
+        yAxis(0, {
+          scale: true,
+          name: hasOverlay ? '相对涨跌幅 %' : '沪深300',
+          nameTextStyle: { color: ink, fontSize: 11 },
+          axisLabel: { color: ink, fontSize: 11, formatter: hasOverlay ? (v: number) => `${v > 0 ? '+' : ''}${v}%` : undefined },
+        }),
         yAxis(1, { min: 0, max: 100, interval: 20, name: '温度 T_s', nameTextStyle: { color: ink, fontSize: 11 } }),
         yAxis(2, { min: 0, max: 100, interval: 25, name: '估值 V', nameTextStyle: { color: ink, fontSize: 11 } }),
       ],
@@ -175,23 +246,26 @@ export default function History() {
           xAxisIndex: 0,
           yAxisIndex: 0,
           showSymbol: false,
-          data: col('close'),
-          lineStyle: { width: 1.6, color: inkMain },
+          data: hs300Data,
+          lineStyle: { width: 1.8, color: inkMain },
           itemStyle: { color: inkMain },
-          areaStyle: {
-            color: {
-              type: 'linear',
-              x: 0,
-              y: 0,
-              x2: 0,
-              y2: 1,
-              colorStops: [
-                { offset: 0, color: theme === 'dark' ? 'rgba(241, 245, 249, 0.10)' : 'rgba(15, 23, 42, 0.08)' },
-                { offset: 1, color: 'rgba(241, 245, 249, 0.00)' },
-              ],
-            },
-          },
+          areaStyle: hasOverlay
+            ? undefined
+            : {
+                color: {
+                  type: 'linear',
+                  x: 0,
+                  y: 0,
+                  x2: 0,
+                  y2: 1,
+                  colorStops: [
+                    { offset: 0, color: theme === 'dark' ? 'rgba(241, 245, 249, 0.10)' : 'rgba(15, 23, 42, 0.08)' },
+                    { offset: 1, color: 'rgba(241, 245, 249, 0.00)' },
+                  ],
+                },
+              },
         },
+        ...extraIndexSeries,
         {
           name: '择时温度 T_s',
           type: 'line',
@@ -236,7 +310,7 @@ export default function History() {
         },
       ],
     }
-  }, [data, firstUseful, sliceInfo, activeDims, theme])
+  }, [data, firstUseful, sliceInfo, activeDims, activeIndices, indexCache, theme])
 
   const toggleDim = (k: DimKey) => setActiveDims((prev) => ({ ...prev, [k]: !prev[k] }))
 
@@ -350,41 +424,77 @@ export default function History() {
         </div>
       )}
 
-      {/* 图表主卡 + 维度叠加胶囊 */}
+      {/* 图表主卡 + 多指数叠加 + 维度叠加胶囊 */}
       <section className="panel overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-5 py-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-[var(--ink-2)]">叠加子维度：</span>
-            {DIMS.map((d) => {
-              const on = activeDims[d.key]
-              const hasData = !!data && data.series[d.key].some((v) => v !== null)
-              return (
-                <button
-                  key={d.key}
-                  type="button"
-                  aria-pressed={on}
-                  disabled={!hasData}
-                  title={hasData ? `叠加/隐藏${d.label}历史曲线` : '当前数据集中该维度暂无历史序列'}
-                  onClick={() => toggleDim(d.key)}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-                    !hasData
-                      ? 'cursor-not-allowed border-[var(--line)] opacity-45'
-                      : on
+        <div className="flex flex-col gap-2.5 border-b border-[var(--line)] px-5 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-medium text-[var(--ink-2)]">叠加主要指数：</span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--panel-2)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)]">
+                <span className="h-2 w-2 rounded-full bg-[var(--ink)]" />
+                沪深300（基准）
+              </span>
+              {OVERLAY_INDICES.map((idx) => {
+                const on = activeIndices.includes(idx.code)
+                const loading = loadingIdx.includes(idx.code)
+                return (
+                  <button
+                    key={idx.code}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => toggleIndex(idx.code)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      on
                         ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
                         : 'border-[var(--line)] bg-transparent text-[var(--ink-2)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ background: `var(${d.varName})`, opacity: on ? 1 : 0.4 }}
-                  />
-                  {d.label}
-                  {!hasData && <span className="text-[10px] text-[var(--ink-3)]">(无数据)</span>}
-                </button>
-              )
-            })}
+                    }`}
+                  >
+                    <span className="h-2 w-2 rounded-full" style={{ background: idx.color, opacity: on ? 1 : 0.45 }} />
+                    {idx.label}
+                    {loading && <span className="text-[10px] text-[var(--ink-3)]">…</span>}
+                  </button>
+                )
+              })}
+            </div>
+            {activeIndices.length > 0 && (
+              <span className="text-[11px] text-[var(--accent)]">已按当前区间起点归一化为相对涨跌幅 (%)</span>
+            )}
           </div>
-          <span className="text-xs text-[var(--ink-3)]">滚轮缩放 · 拖拽底部滑块</span>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-medium text-[var(--ink-2)]">叠加温度子维度：</span>
+              {DIMS.map((d) => {
+                const on = activeDims[d.key]
+                const hasData = !!data && data.series[d.key].some((v) => v !== null)
+                return (
+                  <button
+                    key={d.key}
+                    type="button"
+                    aria-pressed={on}
+                    disabled={!hasData}
+                    title={hasData ? `叠加/隐藏${d.label}历史曲线` : '当前数据集中该维度暂无历史序列'}
+                    onClick={() => toggleDim(d.key)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      !hasData
+                        ? 'cursor-not-allowed border-[var(--line)] opacity-45'
+                        : on
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
+                          : 'border-[var(--line)] bg-transparent text-[var(--ink-2)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ background: `var(${d.varName})`, opacity: on ? 1 : 0.4 }}
+                    />
+                    {d.label}
+                    {!hasData && <span className="text-[10px] text-[var(--ink-3)]">(无数据)</span>}
+                  </button>
+                )
+              })}
+            </div>
+            <span className="text-xs text-[var(--ink-3)]">滚轮缩放 · 拖拽底部滑块</span>
+          </div>
         </div>
 
         <div className="p-3">

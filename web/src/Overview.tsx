@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -234,23 +234,47 @@ export default function Overview() {
   const [radar, setRadar] = useState<RadarResp | null>(null)
   const [sectors, setSectors] = useState<{ asOf: string; items: SectorETFRow[] } | null>(null)
   const [radarBusy, setRadarBusy] = useState(false)
+  const [syncing, setSyncing] = useState(false)
   const [proOpen, setProOpen] = useState(false)
   const [error, setError] = useState('')
   const { theme } = useTheme()
 
-  const loadRadar = (refresh = false) => {
+  const loadRadar = useCallback((refresh = false) => {
     setRadarBusy(true)
     api
       .radar(refresh)
       .then(setRadar, () => {})
       .finally(() => setRadarBusy(false))
-  }
+  }, [])
 
-  useEffect(() => {
+  const reloadAll = useCallback((refreshRadar = false) => {
     api.overview().then(setData, (e) => setError(e.message))
     api.sectorETFs().then(setSectors, () => {})
-    loadRadar(false)
-  }, [])
+    loadRadar(refreshRadar)
+  }, [loadRadar])
+
+  useEffect(() => {
+    reloadAll(false)
+  }, [reloadAll])
+
+  const quickSyncToday = async () => {
+    if (syncing) return
+    setSyncing(true)
+    try {
+      await api.startSync(false, true)
+      // 极速核心同步通常 1~2 秒完成，轮询直至结束并刷新首页
+      for (let i = 0; i < 30; i++) {
+        await new Promise((r) => setTimeout(r, 600))
+        const j = await api.currentJob()
+        if (!j || j.state !== 'running') break
+      }
+      reloadAll(true)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSyncing(false)
+    }
+  }
 
   const radarOption = useMemo<EChartsOption | null>(() => {
     if (!radar?.items?.length) return null
@@ -481,6 +505,16 @@ export default function Overview() {
               {data.index} · {d.close?.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
             </span>
             <span className="text-xs text-[var(--ink-3)] mono">数据截至 {d.date}</span>
+            <button
+              type="button"
+              className="btn btn-ghost h-7 px-2.5 text-xs"
+              disabled={syncing}
+              onClick={quickSyncToday}
+              title="极速拉取最新核心市场指标并重算今日大盘温度（约 1~2 秒）"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              {syncing ? '正在同步…' : '同步今日数据'}
+            </button>
           </div>
         </div>
         <div className="seg">

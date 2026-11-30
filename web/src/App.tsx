@@ -73,9 +73,9 @@ const ALL_PAGES: PageDef[] = [
   { path: 'history', label: '历史走势', group: '核心看盘', icon: Activity, parentPath: 'overview', keywords: 'history chart 历史', el: () => <History /> },
   { path: 'signals', label: '择时信号', group: '核心看盘', icon: Radio, parentPath: 'overview', keywords: 'signals events 信号', el: () => <Signals /> },
 
-  { path: 'screener', label: '选股与看盘', group: '核心看盘', icon: Filter, wide: true, keywords: 'screener filter 选股 看盘 自选 估值', el: () => <Screener /> },
-  { path: 'quote', label: 'K线看盘', group: '核心看盘', icon: CandlestickChart, wide: true, parentPath: 'screener', keywords: 'kline stock 股票 图表', el: () => <Quote /> },
-  { path: 'funds', label: '场外基金净值', group: '核心看盘', icon: Layers, parentPath: 'screener', keywords: 'funds etf 基金', el: () => <Funds /> },
+  { path: 'screener', label: '选股筛选', group: '核心看盘', icon: Filter, wide: true, keywords: 'screener filter 选股 自选 估值', el: () => <Screener /> },
+  { path: 'quote', label: 'K线看盘', group: '核心看盘', icon: CandlestickChart, wide: true, keywords: 'kline stock 股票 看盘 图表 实时', el: () => <Quote /> },
+  { path: 'funds', label: '场外基金', group: '核心看盘', icon: Layers, keywords: 'funds etf 基金 净值', el: () => <Funds /> },
 
   // 进阶投研（全部支持在「插件与模块」按需启用/隐藏）
   { path: 'backtest', label: '策略回测', group: '进阶投研', icon: FlaskConical, wide: true, moduleKey: 'backtest', keywords: 'backtest robust ablation 回测', el: () => <Backtest /> },

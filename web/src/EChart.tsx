@@ -39,15 +39,26 @@ export function cssVar(name: string) {
 }
 
 /** 通用 ECharts 容器：option 变化时整体替换（notMerge），尺寸严格跟随容器宽度，防止初始窄宽坍塌。 */
-export default function EChart({ option, height }: { option: EChartsOption; height: number }) {
+export default function EChart({
+  option,
+  height,
+  onReady,
+}: {
+  option: EChartsOption
+  height: number
+  onReady?: (chart: echarts.ECharts) => (() => void) | void
+}) {
   const el = useRef<HTMLDivElement>(null)
   const chart = useRef<echarts.ECharts | null>(null)
+  const onReadyRef = useRef(onReady)
+  onReadyRef.current = onReady
 
   useEffect(() => {
     const node = el.current
     if (!node) return
     const c = echarts.init(node)
     chart.current = c
+    const cleanup = onReadyRef.current?.(c)
     const doResize = () => {
       if (!el.current || !chart.current) return
       const w = el.current.clientWidth
@@ -58,6 +69,7 @@ export default function EChart({ option, height }: { option: EChartsOption; heig
     const raf1 = requestAnimationFrame(doResize)
     const timer = window.setTimeout(doResize, 120)
     return () => {
+      cleanup?.()
       cancelAnimationFrame(raf1)
       window.clearTimeout(timer)
       ro.disconnect()
