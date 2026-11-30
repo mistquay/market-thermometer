@@ -926,6 +926,7 @@ func cmdPMEval(args []string) error {
 	days := fs.Int("days", 14, "评估最近多少天（0 为全部）")
 	from := fs.String("from", "", "起始时间（含，RFC3339，优先于 -days）")
 	to := fs.String("to", "", "截止时间（不含，RFC3339）")
+	coverage := fs.Bool("coverage", false, "检查样本区间的盘口与现货覆盖，须指定 -to")
 	delayMs := fs.Int64("delay", 1000, "模拟下单延迟（毫秒）")
 	minEdge := fs.Float64("min-edge", 0.03, "最小预期收益过滤")
 	ksrc := fs.String("ksrc", "", "起始价来源过滤（exact/spot/bar，空为全部）")
@@ -948,10 +949,6 @@ func cmdPMEval(args []string) error {
 	if err != nil {
 		return err
 	}
-	rep, err := job.EvaluatePMSignals(context.Background(), a.store, fromMs, toMs, cfg)
-	if err != nil {
-		return err
-	}
 	if *from != "" || *to != "" {
 		start, end := "最早记录", "最新记录"
 		if fromMs != 0 {
@@ -961,6 +958,13 @@ func cmdPMEval(args []string) error {
 			end = time.UnixMilli(toMs + 1).UTC().Format(time.RFC3339Nano)
 		}
 		fmt.Printf("样本区间 [%s, %s)\n", start, end)
+	}
+	if *coverage {
+		return printPMEvalCoverage(a, fromMs, toMs)
+	}
+	rep, err := job.EvaluatePMSignals(context.Background(), a.store, fromMs, toMs, cfg)
+	if err != nil {
+		return err
 	}
 	fmt.Printf("信号：原始 %d → 过滤/去重 %d（%d 个市场，%d 个 %dm 聚类）\n",
 		rep.RawSignals, rep.FilteredSignals, rep.UniqueMarkets, rep.Clusters, cfg.ClusterMin)
@@ -992,6 +996,32 @@ func cmdPMEval(args []string) error {
 		r.Executed, r.Wins, r.Losses, r.WinRate*100, r.SkippedStale, r.SkippedNoBook, r.SkippedRisk, r.SkippedNoFill)
 	fmt.Printf("  净盈亏 %+.2f（期末权益 $%.2f），成交额 $%.2f，手续费 $%.2f，ROI %+.2f%%，最大回撤 %.2f%%，均滑点 %+.2f¢，聚类夏普 %.2f\n",
 		r.NetPnL, r.FinalEquity, r.TotalGross, r.TotalFees, r.ROIOnVolume*100, r.MaxDD*100, r.AvgSlippage*100, r.ClusterSharpe)
+	return nil
+}
+
+func printPMEvalCoverage(a *app, fromMs, toMs int64) error {
+	if toMs == 0 {
+		return errors.New("覆盖核验须用 -to 指定截止时间")
+	}
+	series := a.cfg.Polymarket.Book.Series
+	if len(series) == 0 {
+		series = a.pm.Series()
+	}
+	if len(series) == 0 {
+		return errors.New("覆盖核验须在配置中指定采集系列")
+	}
+	endMs := toMs + 1
+	reports, err := job.PMEvalCoverage(context.Background(), a.store, series, fromMs, endMs)
+	if err != nil {
+		return err
+	}
+	span := float64(endMs - fromMs)
+	for _, r := range reports {
+		fmt.Printf("%s：已知市场 %d，已结算 %d，有双边盘口 %d，已知盘期占区间 %.2f%%，有双边盘口的盘期占区间 %.2f%%\n",
+			r.Series, r.Markets, r.Resolved, r.WithBook, 100*float64(r.MarketMillis)/span, 100*float64(r.BookMillis)/span)
+		fmt.Printf("  %s：现货样本 %d，心跳 P99 %dms，>10s 缺口 %d 次，含区间两端的最大缺口 %s\n",
+			r.Spot.Symbol, r.Spot.Samples, r.Spot.P99Ms, r.Spot.GapsOver10s, time.Duration(r.SpotWindowGapMs)*time.Millisecond)
+	}
 	return nil
 }
 

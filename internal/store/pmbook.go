@@ -278,8 +278,13 @@ type PMTickHealth struct {
 }
 
 func (s *Store) PMTickHealthStats(ctx context.Context, symbol string, sinceMs int64) (PMTickHealth, error) {
+	return s.PMTickHealthInWindow(ctx, symbol, sinceMs, 1<<62)
+}
+
+// PMTickHealthInWindow 统计 [fromMs, endMs) 内的现货心跳间隔。
+func (s *Store) PMTickHealthInWindow(ctx context.Context, symbol string, fromMs, endMs int64) (PMTickHealth, error) {
 	h := PMTickHealth{Symbol: symbol}
-	rows, err := s.tick.QueryContext(ctx, `SELECT t FROM pm_spot WHERE symbol=? AND t>=? ORDER BY t`, symbol, sinceMs)
+	rows, err := s.tick.QueryContext(ctx, `SELECT t FROM pm_spot WHERE symbol=? AND t>=? AND t<? ORDER BY t`, symbol, fromMs, endMs)
 	if err != nil {
 		return h, err
 	}
