@@ -23,7 +23,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -405,105 +404,21 @@ func (a *app) Reload(ctx context.Context) error {
 func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	env := ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: nil}}, Now: time.Now}
 
-	// 1. 热更新指标 Hub（仅加载已安装且启用的 metric_source 插件）
 	metricNames := activePluginsOfKind(plugin.KindMetric, cfg.Sources.Enabled)
 	if err := a.hub.Reload(env, metricNames, cfg.Sources.Routes, cfg.Sources.Options); err != nil {
 		log.Printf("Hub 热重载部分回退: %v", err)
 	}
+	stockSrcs, _ := a.applyRuntimeStock(env, cfg)
+	a.applyRuntimeNotify(cfg)
+	cryptoNames := a.applyRuntimeCrypto(cfg)
+	a.applyRuntimePM(cfg)
 
-	// 2. 热更新个股与场内/场外基金数据源
-	built := map[string]ds.StockSource{}
-	buildStockList := func(names []string) []ds.StockSource {
-		var out []ds.StockSource
-		for _, name := range names {
-			if !isPluginActive(plugin.KindStock, name) {
-				continue
-			}
-			if src, ok := built[name]; ok {
-				out = append(out, src)
-				continue
-			}
-			e := env
-			e.Options = cfg.Stocks.Options[name]
-			e.HTTP = &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{Proxy: nil}}
-			src, err := ds.BuildStock(name, e)
-			if err != nil {
-				log.Printf("跳过未就绪个股数据源 %s: %v", name, err)
-				continue
-			}
-			built[name] = src
-			out = append(out, src)
-		}
-		return out
-	}
-
-	stockPref := cfg.Stocks.SourceList()
-	if len(stockPref) == 0 {
-		stockPref = activePluginsOfKind(plugin.KindStock, nil)
-	} else {
-		// 将用户在插件市场新安装的个股插件也追加为后备源
-		for _, extra := range activePluginsOfKind(plugin.KindStock, nil) {
-			if !slices.Contains(stockPref, extra) && extra != "stockdb" {
-				stockPref = append(stockPref, extra)
-			}
-		}
-	}
-	stockSrcs := buildStockList(stockPref)
-	fundStockSrcs := buildStockList(cfg.Stocks.FundSources)
-
-	fundNames := activePluginsOfKind(plugin.KindFund, cfg.Funds.Sources)
-	var fundNAVSrcs []ds.FundSource
-	for _, name := range fundNames {
-		if src, err := ds.BuildFund(name, env); err == nil {
-			fundNAVSrcs = append(fundNAVSrcs, src)
-		}
-	}
-	a.runner.ConfigureRuntime(a.hub, cfg.BackfillStartTime(), stockSrcs, fundStockSrcs, cfg.Stocks.Concurrency, cfg.Stocks.SkipFunds, fundNAVSrcs)
-
-	// 3. 热更新推送环境（直连 + 代理）
-	if a.pusher != nil {
-		if penv, err := buildNotifyEnv(cfg.HTTPProxy); err == nil {
-			a.pusher.SetEnv(penv)
-		}
-	}
-
-	// 4. 热更新加密行情同步器（若插件市场安装了 binance/okx，自动点亮默认 BTCUSDT/ETHUSDT 同步）
-	cryptoNames := activePluginsOfKind(plugin.KindCrypto, cfg.Crypto.Sources)
-	var klineSrcs []ds.KlineSource
-	if tr, err := outboundTransport(cfg, cfg.Crypto.Proxy); err == nil {
-		for _, name := range cryptoNames {
-			if s, berr := ds.BuildKline(name, ds.Env{HTTP: &http.Client{Timeout: 30 * time.Second, Transport: tr}, Now: time.Now, Options: cfg.Crypto.Options[name]}); berr == nil {
-				klineSrcs = append(klineSrcs, s)
-			}
-		}
-	}
-	cryptoSyms := cfg.Crypto.Symbols
-	if len(klineSrcs) > 0 && len(cryptoSyms) == 0 {
-		cryptoSyms = []string{"BTCUSDT", "ETHUSDT"}
-	}
-	a.crypto.Reconfigure(klineSrcs, cryptoSyms, cfg.Crypto.History, time.Duration(cfg.Crypto.EveryMin)*time.Minute)
-
-	// 5. 热更新 Polymarket 同步器（若插件市场安装了 polymarket，自动装配默认系列）
-	pmCandidates := activePluginsOfKind(plugin.KindPrediction, []string{cfg.Polymarket.Source})
-	var pmSrc ds.PredictionSource
-	if len(pmCandidates) > 0 {
-		if tr, err := outboundTransport(cfg, cfg.Polymarket.Proxy); err == nil {
-			pmSrc, _ = ds.BuildPrediction(pmCandidates[0], ds.Env{HTTP: &http.Client{Timeout: 30 * time.Second, Transport: tr}, Now: time.Now})
-		}
-	}
-	pmSeries := cfg.Polymarket.Series
-	if pmSrc != nil && len(pmSeries) == 0 {
-		pmSeries = []string{"btc-up-or-down-15m"}
-	}
-	a.pm.Reconfigure(pmSrc, pmSeries, cfg.Polymarket.HistoryDays, time.Duration(cfg.Polymarket.EveryMin)*time.Minute)
-
-	// 6. 同步更新 Web Server 元信息与后台定时循环（首次安装加密/预测插件后无需重启立即启动后台同步）
 	var stockLabels []string
-	for _, s := range stockSrcs {
-		if mf, ok := plugin.Get(plugin.KindStock, s.Name()); ok && mf.Label != "" {
+	for _, src := range stockSrcs {
+		if mf, ok := plugin.Get(plugin.KindStock, src.Name()); ok && mf.Label != "" {
 			stockLabels = append(stockLabels, mf.Label)
 		} else {
-			stockLabels = append(stockLabels, s.Name())
+			stockLabels = append(stockLabels, src.Name())
 		}
 	}
 	if a.webSrv != nil {

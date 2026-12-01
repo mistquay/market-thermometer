@@ -113,3 +113,15 @@ func ClipFinal(pts []Point, now time.Time) []Point {
 	}
 	return out
 }
+
+// ClipFinalBars 去掉晚于 LatestFinalDate 的个股日线，和指标点使用同一截止口径。
+func ClipFinalBars(bars []StockBar, now time.Time) []StockBar {
+	last := LatestFinalDate(now)
+	out := bars[:0]
+	for _, bar := range bars {
+		if bar.Date <= last {
+			out = append(out, bar)
+		}
+	}
+	return out
+}

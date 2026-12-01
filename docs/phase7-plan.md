@@ -542,7 +542,7 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 - [x] `C3` 导航重组（≤ 8 项）
 - [x] `C4` 通用 DataTable（选股、A 股模拟委托、Polymarket 委托记录已迁移，列显隐、键盘排序和虚拟窗口保留）
 - [x] `C5` 后端路由与错误处理统一（按领域拆分路由注册函数，未知 API 路由兜底鉴权、500 脱敏/requestId、SSE 写超时和会话复核，PMProposals 短缓存共享查询）
-- [~] `C6` cmd/mt 拆分 + bulkUpsert（批量写入复用与帮助文案已完成，applyRuntime 拆分留待后续）
+- [x] `C6` cmd/mt 拆分 + bulkUpsert（批量写入复用、applyRuntime 按股票/加密/Polymarket 拆分，股票日线统一使用 datasource 截止日期裁剪）
 - [~] `C7` 前端大文件拆分（Backtest 路由、导航别名已独立提交，其余大文件留待后续）
 - [x] `C8` 前端测试脚本
 

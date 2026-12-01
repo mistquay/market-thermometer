@@ -125,7 +125,7 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) ([]ds.StockBar
 		t, _ := time.Parse("2006-01-02", page[0].date)
 		end = t.AddDate(0, 0, -1).Format("2006-01-02")
 	}
-	return clipFinal(toBars(all), s.now()), nil
+	return ds.ClipFinalBars(toBars(all), s.now()), nil
 }
 
 type rawBar struct {
@@ -230,12 +230,4 @@ func ExRightsMult(prevClose float64, fh string) float64 {
 		return 1
 	}
 	return prevClose / ref
-}
-
-func clipFinal(bars []ds.StockBar, now time.Time) []ds.StockBar {
-	last := ds.LatestFinalDate(now)
-	for len(bars) > 0 && bars[len(bars)-1].Date > last {
-		bars = bars[:len(bars)-1]
-	}
-	return bars
 }

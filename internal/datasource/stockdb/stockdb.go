@@ -221,7 +221,7 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) ([]ds.StockBar
 		s.ext[code] = ext
 	}
 	s.mu.Unlock()
-	return clipFinal(bars, s.now()), nil
+	return ds.ClipFinalBars(bars, s.now()), nil
 }
 
 // parseBars 把日 K 与「复权」表合并。复权表为 [key, {mult,...}] 对，key 形如 "复权:600000:20250716"。
@@ -336,12 +336,4 @@ func fmtDate(s string) (string, bool) {
 		return "", false
 	}
 	return s[:4] + "-" + s[4:6] + "-" + s[6:], true
-}
-
-func clipFinal(bars []ds.StockBar, now time.Time) []ds.StockBar {
-	last := ds.LatestFinalDate(now)
-	for len(bars) > 0 && bars[len(bars)-1].Date > last {
-		bars = bars[:len(bars)-1]
-	}
-	return bars
 }

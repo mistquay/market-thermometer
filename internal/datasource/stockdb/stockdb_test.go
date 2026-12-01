@@ -47,7 +47,7 @@ func TestMergeStocksKeepsDelistedAShares(t *testing.T) {
 
 func TestClipFinal(t *testing.T) {
 	now, _ := time.Parse(time.RFC3339, "2026-11-25T10:00:00+08:00")
-	b := clipFinal([]ds.StockBar{{Date: "2026-11-24"}, {Date: "2026-11-25"}}, now)
+	b := ds.ClipFinalBars([]ds.StockBar{{Date: "2026-11-24"}, {Date: "2026-11-25"}}, now)
 	if len(b) != 1 {
 		t.Fatalf("intraday bar should be dropped: %v", b)
 	}
