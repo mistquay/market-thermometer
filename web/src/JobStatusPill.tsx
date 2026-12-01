@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { api, type JobStatus } from './api'
 import { JOB_TEXT, jobETA, jobPhaseLabel } from './jobLabels'
+import { publishJobCompletion } from './hooks/useJobPoll'
 
 export default function JobStatusPill() {
   const [job, setJob] = useState<JobStatus | null>(null)
@@ -27,7 +28,12 @@ export default function JobStatusPill() {
       let next: JobStatus | null = null
       try {
         next = await api.currentJob()
-        if (!disposed) setJob(next)
+        if (!disposed) {
+          setJob((previous) => {
+            if (previous?.state === 'running' && next && next.state !== 'running') publishJobCompletion(next)
+            return next
+          })
+        }
       } catch { /* retry on the next interval */ }
       finally {
         inFlight = false

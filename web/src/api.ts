@@ -832,8 +832,8 @@ export const api = {
   funds: () => request<{ watched: WatchedFund[]; infoCount: number; configured: boolean }>('GET', '/api/funds'),
   searchFunds: (q: string) => request<FundInfo[]>('GET', `/api/funds/search?q=${encodeURIComponent(q)}`),
   watchFund: (code: string) => request<{ ok: boolean }>('POST', '/api/funds/watch', { code }),
-  unwatchFund: (code: string) => request<{ ok: boolean }>('DELETE', `/api/funds/watch/${code}`),
-  fundNAV: (code: string, signal?: AbortSignal) => request<FundNAV[]>('GET', `/api/funds/${code}/nav`, undefined, signal),
+  unwatchFund: (code: string) => request<{ ok: boolean }>('DELETE', `/api/funds/watch/${encodeURIComponent(code)}`),
+  fundNAV: (code: string, signal?: AbortSignal) => request<FundNAV[]>('GET', `/api/funds/${encodeURIComponent(code)}/nav`, undefined, signal),
   startFunds: () => request<JobStatus>('POST', '/api/jobs/funds'),
   jobs: () => request<JobRun[]>('GET', '/api/jobs'),
   quality: () => request<QualityReport>('GET', '/api/quality'),
@@ -855,11 +855,11 @@ export const api = {
     return request<SecuritySeries>('GET', `/api/securities/${kind}/${encodeURIComponent(code)}/series${qs ? `?${qs}` : ''}`)
   },
   securityQuote: (kind: string, code: string) =>
-    request<LiveQuote>('GET', `/api/securities/${kind}/${code}/quote`),
+    request<LiveQuote>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/quote`),
   securityIntraday: (kind: string, code: string, interval: string, offset = 0, limit = 320) =>
     request<IntradayResp>(
       'GET',
-      `/api/securities/${kind}/${code}/intraday?interval=${encodeURIComponent(interval)}&offset=${offset}&limit=${limit}`,
+      `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/intraday?interval=${encodeURIComponent(interval)}&offset=${offset}&limit=${limit}`,
     ),
   startNames: () => request<JobStatus>('POST', '/api/jobs/names'),
   portfolios: () => request<PortfolioData[]>('GET', '/api/portfolios'),
@@ -925,9 +925,9 @@ export const api = {
   installPlugin: (sourceId: string, id: string, password: string) =>
     request<{ ok: boolean }>('POST', '/api/plugins/install', { sourceId, id, password }),
   uninstallPlugin: (kind: string, name: string) =>
-    request<{ ok: boolean }>('DELETE', `/api/plugins/${kind}/${name}`),
+    request<{ ok: boolean }>('DELETE', `/api/plugins/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`),
   savePlugin: (kind: string, name: string, body: { enabled: boolean; config: Record<string, string> }) =>
-    request<{ ok: boolean }>('PUT', `/api/plugins/${kind}/${name}`, body),
+    request<{ ok: boolean }>('PUT', `/api/plugins/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`, body),
   testPlugin: (kind: string, name: string) =>
     request<{ target: string; count: number; elapsedMs: number; last?: unknown; error?: string }>('POST', `/api/plugins/${kind}/${name}/test`),
   addPluginSource: (name: string, url: string) =>
