@@ -91,11 +91,12 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
         }, 0)
       : chart.addSeries(LineSeries, { color: cssVar('--accent'), lineWidth: 2, priceLineVisible: false, priceFormat }, 0)
 
+    mainSeries.attachPrimitive(priceOverlays(chart, (price) => mainSeries.priceToCoordinate(price), () => dataRef.current, timeAt, cssVar('--accent')))
+
     if (hasPane) {
       const technicalPane = chart.addPane(true)
       chart.panes()[0].setStretchFactor(1)
       technicalPane.setStretchFactor(0.30)
-      mainSeries.attachPrimitive(priceOverlays(chart, (price) => mainSeries.priceToCoordinate(price), () => dataRef.current, timeAt, cssVar('--accent')))
     }
 
     chartRef.current = chart

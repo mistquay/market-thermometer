@@ -99,7 +99,11 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 
 func (s *Server) RunPriceAlerts(ctx context.Context) { s.priceAlerts.Run(ctx) }
 
-func (s *Server) RunIndexWarmup(ctx context.Context) { s.indexWarmup.Run(ctx) }
+func (s *Server) RunIndexWarmup(ctx context.Context) {
+	if s.indexWarmup != nil {
+		s.indexWarmup.Run(ctx)
+	}
+}
 
 func (s *Server) ConfigureLiveCrypto(sources []string, proxy string) {
 	s.liveQuotes.ConfigureCrypto(sources, s.opt.Crypto.Symbols(), proxy)
