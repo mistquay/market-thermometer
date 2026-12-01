@@ -90,6 +90,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		runner.OnStocksUpdated(srv.invalidateMarketBreadth)
 		runner.OnDailySync(srv.priceAlerts.QueueDaily)
 		runner.OnDailySync(srv.indexWarmup.QueueDaily)
+		runner.OnFastSync(srv.indexWarmup.QueueRadar)
 	}
 	if opt.PM.Configured() {
 		srv.pmSim = pmtrade.NewSim(st, opt.PM.Source())
@@ -597,6 +598,7 @@ func (s *Server) startSync(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Full     bool `json:"full"`
 		CoreOnly bool `json:"coreOnly"`
+		Fast     bool `json:"fast"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 		writeErr(w, http.StatusBadRequest, "bad request")
@@ -606,7 +608,9 @@ func (s *Server) startSync(w http.ResponseWriter, r *http.Request) {
 		st  *job.Status
 		err error
 	)
-	if req.CoreOnly {
+	if req.Fast {
+		st, err = s.runner.StartSyncFast()
+	} else if req.CoreOnly {
 		st, err = s.runner.StartSyncCore(req.Full)
 	} else {
 		st, err = s.runner.StartSync(req.Full)
@@ -630,7 +634,13 @@ func (s *Server) startBreadth(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	st, err := s.runner.StartBreadth(req.Full)
+	var st *job.Status
+	var err error
+	if req.Full {
+		st, err = s.runner.StartBreadth(true)
+	} else {
+		st, err = s.runner.StartSyncStocks()
+	}
 	switch {
 	case errors.Is(err, job.ErrBusy):
 		writeErr(w, http.StatusConflict, err.Error())

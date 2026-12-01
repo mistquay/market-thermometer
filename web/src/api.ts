@@ -34,7 +34,8 @@ export type Series = { metric: string; source: string; sourceLabel?: string; poi
 
 export type JobStatus = {
   id: number
-  kind: 'sync' | 'backfill' | 'breadth' | 'breadth-backfill' | 'funds' | 'crosscheck' | 'gapfill' | 'names' | 'ext-backfill' | 'derived'
+  kind: 'sync' | 'sync-core' | 'sync-fast' | 'daily-maintenance' | 'backfill' | 'breadth' | 'breadth-backfill' | 'funds' | 'crosscheck' | 'gapfill' | 'names' | 'ext-backfill' | 'derived'
+  phase?: 'core' | 'watchlist' | 'stocks'
   state: 'running' | 'done' | 'failed' | 'partial'
   total: number
   done: number
@@ -362,7 +363,7 @@ export type MarketBreadth = {
 }
 
 export type FreshnessKey = 'core' | 'stocks' | 'fundamentals' | 'cn-indices' | 'global-indices' | 'crypto'
-export type FreshnessSettings = { prewarmIndices: boolean; weeklyFundamentals: boolean }
+export type FreshnessSettings = { prewarmIndices: boolean; weeklyFundamentals: boolean; fullStocksMode: 'delayed' | 'manual' }
 export type FreshnessReport = { settings: FreshnessSettings; domains: {
   key: FreshnessKey; name: string; latest: string; expected: string; covered: number; current: number; total: number
   status: 'missing' | 'lagging' | 'partial' | 'fresh' | 'disabled'; detail?: string
@@ -705,6 +706,7 @@ export const api = {
   series: (metric: string, source = '') =>
     request<Series>('GET', `/api/series?metric=${encodeURIComponent(metric)}&source=${encodeURIComponent(source)}`),
   startSync: (full: boolean, coreOnly = false) => request<JobStatus>('POST', '/api/jobs/sync', { full, coreOnly }),
+  startSyncFast: () => request<JobStatus>('POST', '/api/jobs/sync', { fast: true }),
   stockStats: () =>
     request<{ stats: { stocks: number; withBars: number; delisted: number; funds: number; first: string; last: string }; source: string }>('GET', '/api/stocks/stats'),
   startBreadth: (full: boolean) => request<JobStatus>('POST', '/api/jobs/breadth', { full }),

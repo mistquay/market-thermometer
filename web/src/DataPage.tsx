@@ -40,6 +40,8 @@ function HealthBadge({ m }: { m: Metric }) {
 
 const JOB_TEXT: Record<string, string> = {
   'sync-core': '极速同步今日核心指标',
+  'sync-fast': '刷新首页与自选',
+  'daily-maintenance': '证券名称与基金净值维护',
   sync: '增量同步核心与全市场',
   backfill: '全量历史回填',
   breadth: '更新市场广度',
@@ -188,7 +190,7 @@ export default function DataPage() {
     }
   }
 
-  async function startSync(full: boolean, coreOnly = false) {
+  async function startSync(full = false) {
     if (full) {
       const ok = await confirm({
         title: '全量重新回填历史数据',
@@ -199,8 +201,8 @@ export default function DataPage() {
     }
     setError('')
     try {
-      setJob(await api.startSync(full, coreOnly))
-      toast.info(full ? '已启动全量回填任务' : coreOnly ? '正在极速同步今日核心指标…' : '已启动完整增量同步')
+      setJob(await (full ? api.startSync(true) : api.startSyncFast()))
+      toast.info(full ? '已启动全量回填任务' : '正在刷新首页与自选…')
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e))
     }
@@ -226,8 +228,9 @@ export default function DataPage() {
   const currentJobLabel = useMemo(() => {
     if (!job?.current) return ''
     if (job.current === 'score') return '正在重算市场温度与信号'
+    if (job.current === 'stocks') return job.phase === 'watchlist' ? '正在更新自选、持仓与核心 ETF' : '正在同步全市场日线'
     return metrics.find((x) => x.id === job.current)?.name ?? job.current
-  }, [job?.current, metrics])
+  }, [job?.current, job?.phase, metrics])
 
   return (
     <div className="page">
@@ -242,7 +245,7 @@ export default function DataPage() {
             )}
           </div>
           <p className="sub mt-1">
-            点击「极速同步今日指标」1~2 秒即可更新首页大盘温度；全市场个股日线与广度按需增量同步（当日已更新标的自动跳过，看盘个股支持实时按需加载）。
+            极速刷新更新大盘温度、自选、模拟盘标的和核心 ETF。全市场日线与广度在后台增量同步，自动跳过已更新标的。
           </p>
         </div>
 
@@ -256,17 +259,17 @@ export default function DataPage() {
           </button>
           <button type="button" className="btn" disabled={running} onClick={syncStocksIncremental} title="增量更新全市场个股与 ETF 日线并重算 200 日均线广度（已更新至今日的自动跳过）">
             <Database className="h-3.5 w-3.5" />
-            同步全市场个股
+            后台同步全市场个股
           </button>
-          <button type="button" className="btn btn-primary" disabled={running} onClick={() => startSync(false, true)}>
+          <button type="button" className="btn btn-primary" disabled={running} onClick={() => startSync()}>
             <RefreshCw className={`h-3.5 w-3.5 ${running ? 'animate-spin' : ''}`} />
-            {running ? '正在同步…' : '极速同步今日指标'}
+            {running ? '正在同步…' : '刷新首页与自选（极速）'}
           </button>
         </div>
       </div>
 
       <DataFreshness revision={`${job?.id ?? 0}:${job?.state ?? ''}`} running={!!running} onJob={setJob}
-        onCore={() => startSync(false, true)} onStocks={syncStocksIncremental} />
+        onCore={() => startSync()} onStocks={syncStocksIncremental} />
 
       {showProOps && (
         <section className="panel flex flex-wrap items-center justify-between gap-3 bg-[var(--bg-subtle)] px-5 py-3.5">

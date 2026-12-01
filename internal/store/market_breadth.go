@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -44,6 +45,8 @@ var coreThemeETFs = []ThemeETF{
 	{Code: "512660", Name: "军工"}, {Code: "518880", Name: "黄金"}, {Code: "511010", Name: "国债"},
 	{Code: "513180", Name: "恒生科技"}, {Code: "513100", Name: "纳指100"},
 }
+
+func CoreThemeETFs() []ThemeETF { return slices.Clone(coreThemeETFs) }
 
 // 历史北交所存量代码与换号后的 920 代码都参与市场行情统计。
 const activeMarketStockCode = `'(?:000|001|002|003|300|301|600|601|603|605|688|689|920)[0-9]{3}|(?:43|83|87|88)[0-9]{4}'`

@@ -53,11 +53,11 @@ export default function DataFreshness({ revision, running, onJob, onCore, onStoc
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setAction('') }
   }
-  const setFlag = async (key: keyof FreshnessSettings, enabled: boolean) => {
+  const updateSettings = async (patch: Partial<FreshnessSettings>) => {
     setError('')
     setAction('settings')
     try {
-      const settings = await api.saveFreshnessSettings({ [key]: enabled })
+      const settings = await api.saveFreshnessSettings(patch)
       setData((current) => current ? { ...current, settings } : current)
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setAction('') }
@@ -96,9 +96,15 @@ export default function DataFreshness({ revision, running, onJob, onCore, onStoc
         })}
       </div>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[var(--line)] px-4 py-3 text-xs">
-        <label className="flex items-center gap-2"><input type="checkbox" checked={data.settings.prewarmIndices} disabled={!!action} onChange={(e) => void setFlag('prewarmIndices', e.target.checked)} />收盘预热指数和估值雷达</label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={data.settings.weeklyFundamentals} disabled={!!action} onChange={(e) => void setFlag('weeklyFundamentals', e.target.checked)} />周末检查财报及分红</label>
-        <span className="muted">自动维护随服务的定时任务运行。</span>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={data.settings.prewarmIndices} disabled={!!action} onChange={(e) => void updateSettings({ prewarmIndices: e.target.checked })} />收盘预热指数和估值雷达</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={data.settings.weeklyFundamentals} disabled={!!action} onChange={(e) => void updateSettings({ weeklyFundamentals: e.target.checked })} />周末检查财报及分红</label>
+        <label className="flex items-center gap-2">
+          <span>全市场个股同步</span>
+          <select value={data.settings.fullStocksMode} disabled={!!action} onChange={(e) => void updateSettings({ fullStocksMode: e.target.value === 'manual' ? 'manual' : 'delayed' })}>
+            <option value="delayed">盘后延迟 90 秒</option>
+            <option value="manual">仅手动</option>
+          </select>
+        </label>
       </div>
     </>}
   </section>

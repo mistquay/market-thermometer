@@ -18,9 +18,20 @@ const SettingScheduleDone = "schedule.done"
 const SettingWeeklyFundamentals = "schedule.weekly_fundamentals"
 const SettingIndexPrewarm = "schedule.prewarm_indices"
 const settingWeeklyFundamentalsDone = "schedule.weekly_fundamentals.done"
+const SettingFullStocksMode = "schedule.full_stocks_mode"
+
+const (
+	FullStocksDelayed      = "delayed"
+	FullStocksManual       = "manual"
+	settingFullStocksDue   = "schedule.full_stocks.due"
+	settingFullStocksDone  = "schedule.full_stocks.done"
+	settingMaintenanceDone = "schedule.daily_maintenance.done"
+	fullStocksDelay        = 90 * time.Second
+)
 
 // Scheduler 是 mt serve 内置的每日任务（设计文档 §6.4）：
-// 工作日 17:30 起增量同步并打分；当日数据不完整时每 30 分钟重试，22:00 截止。
+// 工作日 17:30 起更新首页及重点标的；当日数据不完整时每 30 分钟重试，22:00 截止。
+// 全市场日线由独立后台任务在确认当日交易后延迟执行，也可设为仅手动。
 // “完整”以引擎的口径判断：最新得分日期为当天且不是降级日。交易日以沪深300 当日有数据为准
 // （打分的交易日历即沪深300 收盘价），到 22:00 仍没有当日得分则视为非交易日，静默结束。
 // 完成后调用推送（推送自身按开关与去重决定是否发送）。
@@ -37,6 +48,7 @@ type Scheduler struct {
 	sync               func(ctx context.Context) error
 	complete           func(ctx context.Context, date string) (have, degraded bool, err error)
 	dispatch           func(ctx context.Context) (PushReport, error)
+	syncStocks         func(context.Context) error
 	weeklyFundamentals func(context.Context) error
 
 	nextTry     time.Time
@@ -50,28 +62,106 @@ func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 		runner: r, pusher: p, now: time.Now, logf: log.Printf,
 	}
 	s.sync = func(ctx context.Context) error {
-		st, err := r.RunSync(ctx, false)
+		st, err := r.RunSyncFast(ctx)
 		if err == nil && st.State == "failed" {
 			err = errors.New(st.Kind + " 任务失败，详见数据页任务日志")
 		}
 		return err
 	}
+	s.syncStocks = func(ctx context.Context) error {
+		st, err := r.RunBreadth(ctx, false)
+		if err == nil && st.State == "failed" {
+			err = errors.New("全市场任务失败，详见数据页任务日志")
+		}
+		return err
+	}
 	s.complete = s.scoredToday
-	s.dispatch = p.Dispatch
+	s.dispatch = func(context.Context) (PushReport, error) { return PushReport{}, nil }
+	if p != nil {
+		s.dispatch = p.Dispatch
+	}
 	s.weeklyFundamentals = r.runWeeklyFundamentals
 	return s
 }
 
 // Run 每分钟检查一次，直到 ctx 结束。
 func (s *Scheduler) Run(ctx context.Context) {
+	s.tick(ctx)
+	go s.runStocks(ctx)
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {
-		s.tick(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			s.tick(ctx)
+		}
+	}
+}
+
+func (s *Scheduler) runStocks(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		s.tickStocks(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Scheduler) queueStocks(ctx context.Context, today string) error {
+	st := s.runner.store
+	due, err := st.Setting(ctx, settingFullStocksDue)
+	if err != nil || strings.HasPrefix(due, today+"T") {
+		return err
+	}
+	return st.SetSetting(ctx, settingFullStocksDue, s.now().In(ds.Shanghai).Add(fullStocksDelay).Format(time.RFC3339Nano))
+}
+
+func (s *Scheduler) tickStocks(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	st := s.runner.store
+	now := s.now().In(ds.Shanghai)
+	today := now.Format(time.DateOnly)
+	value, err := st.Setting(ctx, settingFullStocksDue)
+	if err != nil || !strings.HasPrefix(value, today+"T") {
+		return
+	}
+	due, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil || now.Before(due) {
+		return
+	}
+	done, err := st.Setting(ctx, settingFullStocksDone)
+	if err != nil {
+		return
+	}
+	mode, err := st.Setting(ctx, SettingFullStocksMode)
+	if err != nil {
+		return
+	}
+	if mode != FullStocksManual && done < today {
+		err = s.syncStocks(ctx)
+		if errors.Is(err, ErrBusy) || ctx.Err() != nil {
+			return
+		}
+		if err != nil && !errors.Is(err, ErrNoStockSource) {
+			s.logf("调度：全市场后台同步出错：%v", err)
+		}
+		if err := st.SetSetting(ctx, settingFullStocksDone, today); err != nil {
+			s.logf("调度：保存全市场同步状态失败：%v", err)
+		}
+	}
+	if done, err := st.Setting(ctx, settingMaintenanceDone); err == nil && done < today {
+		if err := s.runner.runDailyMaintenance(ctx); err == nil && ctx.Err() == nil {
+			if err := st.SetSetting(ctx, settingMaintenanceDone, today); err != nil {
+				s.logf("调度：保存证券名称与净值维护状态失败：%v", err)
+			}
 		}
 	}
 }
@@ -129,7 +219,8 @@ func (s *Scheduler) tick(ctx context.Context) {
 	deadline := midnight.Add(dl)
 	final := !now.Before(deadline) // 已到截止时间：本次之后不再重试
 
-	if err := s.sync(ctx); err != nil {
+	syncErr := s.sync(ctx)
+	if err := syncErr; err != nil {
 		if errors.Is(err, ErrBusy) {
 			s.logf("调度：已有任务在运行，%v 后重试", s.Retry)
 		} else {
@@ -154,6 +245,11 @@ func (s *Scheduler) tick(ctx context.Context) {
 			s.retryLater(now, deadline)
 		}
 		return
+	}
+	if have && syncErr == nil {
+		if err := s.queueStocks(ctx, today); err != nil {
+			s.logf("调度：无法安排全市场后台同步：%v", err)
+		}
 	}
 	switch {
 	case have && !degraded:

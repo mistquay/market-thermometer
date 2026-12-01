@@ -16,17 +16,25 @@ type IndexWarmup struct {
 	radar   func(context.Context) error
 	load    func(context.Context, string, string, string, bool) ([]ds.IndexDailyBar, error)
 	dates   chan string
+	radarQ  chan struct{}
 	busy    atomic.Bool
 	lastDay string
 }
 
 func NewIndexWarmup(r *Runner, radar func(context.Context) error) *IndexWarmup {
-	return &IndexWarmup{runner: r, radar: radar, load: r.LoadStrategyIndex, dates: make(chan string, 1)}
+	return &IndexWarmup{runner: r, radar: radar, load: r.LoadStrategyIndex, dates: make(chan string, 1), radarQ: make(chan struct{}, 1)}
 }
 
 func (w *IndexWarmup) QueueDaily(date string) {
 	select {
 	case w.dates <- date:
+	default:
+	}
+}
+
+func (w *IndexWarmup) QueueRadar() {
+	select {
+	case w.radarQ <- struct{}{}:
 	default:
 	}
 }
@@ -39,6 +47,13 @@ func (w *IndexWarmup) Run(ctx context.Context) {
 		case date := <-w.dates:
 			if err := w.afterClose(ctx, date); err != nil && ctx.Err() == nil {
 				log.Printf("收盘指数预热 %s: %v", date, err)
+			}
+		case <-w.radarQ:
+			flag, err := w.runner.store.Setting(ctx, SettingIndexPrewarm)
+			if err == nil && flag != "off" && w.radar != nil {
+				warmCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+				_ = w.radar(warmCtx)
+				cancel()
 			}
 		}
 	}
@@ -108,6 +123,17 @@ func (w *IndexWarmup) warm(ctx context.Context, global bool, day string, progres
 		total = len(ds.GlobalMarkets)
 	} else if w.radar != nil {
 		total++
+		if progress != nil {
+			progress(total, "估值雷达", false)
+		}
+		radarCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		if err := w.radar(radarCtx); err != nil {
+			failures = append(failures, err)
+		}
+		cancel()
+		if progress != nil {
+			progress(total, "估值雷达", true)
+		}
 	}
 	var lastRequest time.Time
 	for _, def := range ds.StrategyIndices() {
@@ -134,17 +160,6 @@ func (w *IndexWarmup) warm(ctx context.Context, global bool, day string, progres
 		}
 		if progress != nil {
 			progress(total, def.Name, true)
-		}
-	}
-	if !global && w.radar != nil {
-		if progress != nil {
-			progress(total, "估值雷达", false)
-		}
-		if err := w.radar(ctx); err != nil {
-			failures = append(failures, err)
-		}
-		if progress != nil {
-			progress(total, "估值雷达", true)
 		}
 	}
 	return errors.Join(failures...)

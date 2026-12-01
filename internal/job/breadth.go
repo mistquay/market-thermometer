@@ -139,7 +139,7 @@ func (r *Runner) StartBreadth(full bool) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	go r.runBreadthJob(context.Background(), id, full)
+	go r.runBreadthJob(context.Background(), id)
 	return r.Current(), nil
 }
 
@@ -152,11 +152,16 @@ func (r *Runner) RunBreadth(ctx context.Context, full bool) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.runBreadthJob(ctx, id, full)
-	return r.Current(), nil
+	return r.runBreadthJob(ctx, id), nil
 }
 
-func (r *Runner) runBreadthJob(ctx context.Context, id int64, full bool) {
+// StartSyncStocks 仅启动全市场日线与广度任务。
+func (r *Runner) StartSyncStocks() (*Status, error) {
+	return r.StartBreadth(false)
+}
+
+func (r *Runner) runBreadthJob(ctx context.Context, id int64) *Status {
+	r.update(func(s *Status) { s.Phase = "stocks" })
 	state, detail := "done", "个股日线同步、市场广度计算完成"
 	err := r.syncStocks(ctx)
 	if err == nil {
@@ -168,7 +173,7 @@ func (r *Runner) runBreadthJob(ctx context.Context, id int64, full bool) {
 	} else {
 		r.score(ctx, &state, &detail)
 	}
-	r.finish(id, state, detail)
+	return r.finish(id, state, detail)
 }
 
 // hasLocalStocks 表示本地是否已有个股日线（完成过首次回填）。
@@ -208,7 +213,6 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	r.fallbacks.Store(0)
 	if len(local) == 0 {
 		return errors.New("本地没有证券清单，且数据源无法提供")
 	}
@@ -221,8 +225,7 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 	}
 	start := min(r.start.Format("2006-01-02"), stockFetchFrom)
 	latestFinal := ds.LatestFinalDate(r.now())
-	type task struct{ code, kind, from string }
-	var tasks []task
+	var tasks []stockBarTask
 	skippedUpToDate := 0
 	for _, s := range local {
 		if !inSource[s.Code] || (s.Delisted && s.LastDate != "") || (r.skipFunds && s.Kind == ds.KindFund) {
@@ -240,7 +243,7 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 			}
 			from = max(start, t.AddDate(0, 0, -stockRevisitDays).Format("2006-01-02"))
 		}
-		tasks = append(tasks, task{s.Code, s.Kind, from})
+		tasks = append(tasks, stockBarTask{s.Code, s.Kind, from})
 	}
 	// 本地还没有日线的排在最前：数据源限流（如腾讯 WAF）时，配额先用于首次回填，而不是重拉已有数据，回填才能逐次推进
 	empty := map[string]bool{}
@@ -260,6 +263,18 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 	if len(tasks) == 0 {
 		return nil
 	}
+	return r.syncStockTasks(ctx, tasks, &changed, false)
+}
+
+type stockBarTask struct{ code, kind, from string }
+
+func (r *Runner) syncStockTasks(ctx context.Context, tasks []stockBarTask, changed *bool, priority bool) error {
+	if len(tasks) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	r.fallbacks.Store(0)
 	r.update(func(s *Status) { s.Total, s.Done, s.Current = len(tasks), 0, "stocks" })
 
 	type result struct {
@@ -267,9 +282,9 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 		bars            []ds.StockBar
 		err             error
 	}
-	jobs, results := make(chan task), make(chan result)
+	jobs, results := make(chan stockBarTask), make(chan result)
 	var wg sync.WaitGroup
-	for range r.stockConc {
+	for range min(len(tasks), max(1, r.stockConc)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -302,7 +317,7 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 			if err := r.store.SaveStockBars(context.WithoutCancel(ctx), src, b); err != nil {
 				return err
 			}
-			changed = true
+			*changed = true
 		}
 		batch, pending = map[string]map[string][]ds.StockBar{}, 0
 		return r.collectExt(context.WithoutCancel(ctx)) // 同一次请求顺带取到的 OHLC、估值等
@@ -356,6 +371,9 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 		msg += fmt.Sprintf("；%d 只获取失败（股票 %d、基金 %d），下次重试", len(failed), failedStocks, len(failed)-failedStocks)
 	}
 	r.logf("%s", msg)
+	if priority && len(failed) > 0 {
+		return fmt.Errorf("%d 只重点标的未能更新", len(failed))
+	}
 	// 只按股票判断：股票缺数会让市场广度失真；基金失败只影响基金本身，下次同步重试
 	if stockTasks > 0 && failedStocks*20 > stockTasks {
 		return fmt.Errorf("%d 只股票获取失败（超过 5%%），请检查数据源后重试", failedStocks)

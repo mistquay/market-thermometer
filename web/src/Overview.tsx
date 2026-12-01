@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -239,9 +239,11 @@ export default function Overview() {
   const [breadthError, setBreadthError] = useState('')
   const [radarBusy, setRadarBusy] = useState(false)
   const [syncing, setSyncing] = useState(false)
+  const [syncError, setSyncError] = useState('')
   const [proOpen, setProOpen] = useState(false)
   const [error, setError] = useState('')
   const { theme } = useTheme()
+  const overviewRequest = useRef(0)
 
   const loadRadar = useCallback((refresh = false) => {
     setRadarBusy(true)
@@ -251,31 +253,72 @@ export default function Overview() {
       .finally(() => setRadarBusy(false))
   }, [])
 
+  const loadOverview = useCallback(() => {
+    const request = ++overviewRequest.current
+    api.overview().then((result) => {
+      if (request !== overviewRequest.current) return
+      setData(result)
+      setError('')
+    }, (e: Error) => {
+      if (request === overviewRequest.current) setError(e.message)
+    })
+  }, [])
+
   const reloadAll = useCallback((refreshRadar = false) => {
-    api.overview().then(setData, (e) => setError(e.message))
+    loadOverview()
     api.sectorETFs().then(setSectors, () => {})
     api.marketBreadth().then((result) => { setBreadth(result); setBreadthError('') }, (e: Error) => setBreadthError(e.message))
     loadRadar(refreshRadar)
-  }, [loadRadar])
+  }, [loadOverview, loadRadar])
 
   useEffect(() => {
     reloadAll(false)
-  }, [reloadAll])
+    let active = true
+    let timer: ReturnType<typeof window.setTimeout>
+    let watching = 0
+    let scored = false
+    const watchStartup = async (remaining: number) => {
+      try {
+        const job = await api.currentJob()
+        if (!active) return
+        if (job?.kind === 'sync-fast' && job.state === 'running') {
+          watching = job.id
+          if (job.phase === 'watchlist' && !scored) {
+            scored = true
+            loadOverview()
+          }
+        } else if (watching || job?.kind === 'sync-fast') {
+          reloadAll(false)
+          return
+        }
+        if (remaining > 0) timer = window.setTimeout(() => void watchStartup(remaining - 1), 800)
+      } catch {
+        // 首页数据的请求独立处理错误。
+      }
+    }
+    timer = window.setTimeout(() => void watchStartup(12), 800)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [loadOverview, reloadAll])
 
   const quickSyncToday = async () => {
     if (syncing) return
     setSyncing(true)
     try {
-      await api.startSync(false, true)
-      // 极速核心同步通常 1~2 秒完成，轮询直至结束并刷新首页
+      setSyncError('')
+      const started = await api.startSyncFast()
       for (let i = 0; i < 30; i++) {
         await new Promise((r) => setTimeout(r, 600))
         const j = await api.currentJob()
-        if (!j || j.state !== 'running') break
+        if (j?.id === started.id && j.state === 'failed') setSyncError('同步失败，请在数据同步页查看任务日志。')
+        if (j?.id === started.id && j.state === 'partial') setSyncError('部分数据未能更新，请在数据同步页查看任务日志。')
+        if (!j || j.id !== started.id || j.state !== 'running') break
       }
       reloadAll(true)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setSyncError(e instanceof Error ? e.message : String(e))
     } finally {
       setSyncing(false)
     }
@@ -481,11 +524,12 @@ export default function Overview() {
           </span>
           <div>
             <div className="text-base font-semibold text-[var(--ink)]">只需一步：同步核心指数与市场指标</div>
-            <p className="mt-1 mb-0 text-xs text-[var(--ink-2)]">已为你挂载官方免费数据源插件，点击下方按钮前往「数据同步」一键拉取。</p>
+            <p className="mt-1 mb-0 text-xs text-[var(--ink-2)]">同步核心指数与市场指标后，首页会显示温度和仓位参考。</p>
           </div>
-          <a href="#/data" className="btn btn-primary no-underline">
-            前往数据同步 →
-          </a>
+          <button type="button" className="btn btn-primary" disabled={syncing} onClick={quickSyncToday}>
+            {syncing ? '正在同步…' : '刷新首页与自选（极速）'}
+          </button>
+          {syncError && <p className="error" role="alert">{syncError}</p>}
         </div>
         <MarketBreadthPanel data={breadth} error={breadthError} />
         <ResearchBrief />
@@ -517,10 +561,10 @@ export default function Overview() {
               className="btn btn-ghost h-7 px-2.5 text-xs"
               disabled={syncing}
               onClick={quickSyncToday}
-              title="极速拉取最新核心市场指标并重算今日大盘温度（约 1~2 秒）"
+              title="更新大盘温度、自选、模拟盘标的和核心 ETF"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              {syncing ? '正在同步…' : '同步今日数据'}
+              {syncing ? '正在同步…' : '刷新首页与自选（极速）'}
             </button>
           </div>
         </div>
@@ -530,6 +574,8 @@ export default function Overview() {
           <a href="#/signals" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">择时信号</a>
         </div>
       </div>
+
+      {syncError && <p className="error" role="alert">{syncError}</p>}
 
       {d.degraded && (
         <div className="notice flex items-center gap-2.5" role="status">

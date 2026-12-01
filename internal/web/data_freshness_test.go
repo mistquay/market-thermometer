@@ -66,12 +66,16 @@ func TestDataFreshnessReportsSixDomainsAndConsidersReleaseLag(t *testing.T) {
 		Settings freshnessSettings
 	}
 	w := do(h, http.MethodGet, "/api/data/freshness", "", cookies, "")
-	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != http.StatusOK || len(response.Domains) != 6 || !response.Settings.WeeklyFundamentals {
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != http.StatusOK || len(response.Domains) != 6 || !response.Settings.WeeklyFundamentals || response.Settings.FullStocksMode != job.FullStocksDelayed {
 		t.Fatalf("freshness API: %d %s (%v)", w.Code, w.Body, err)
 	}
-	w = do(h, http.MethodPut, "/api/data/freshness/settings", `{"weeklyFundamentals":false}`, cookies, "http://mt.local")
+	w = do(h, http.MethodPut, "/api/data/freshness/settings", `{"weeklyFundamentals":false,"fullStocksMode":"manual"}`, cookies, "http://mt.local")
 	var flags freshnessSettings
-	if err := json.Unmarshal(w.Body.Bytes(), &flags); err != nil || w.Code != http.StatusOK || flags.WeeklyFundamentals || !flags.PrewarmIndices {
+	if err := json.Unmarshal(w.Body.Bytes(), &flags); err != nil || w.Code != http.StatusOK || flags.WeeklyFundamentals || !flags.PrewarmIndices || flags.FullStocksMode != job.FullStocksManual {
 		t.Fatalf("save flags: %d %s (%v)", w.Code, w.Body, err)
+	}
+	w = do(h, http.MethodPut, "/api/data/freshness/settings", `{"fullStocksMode":"immediate"}`, cookies, "http://mt.local")
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("unsupported mode: %d %s", w.Code, w.Body)
 	}
 }

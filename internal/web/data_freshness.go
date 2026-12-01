@@ -27,8 +27,9 @@ type freshnessDomain struct {
 }
 
 type freshnessSettings struct {
-	PrewarmIndices     bool `json:"prewarmIndices"`
-	WeeklyFundamentals bool `json:"weeklyFundamentals"`
+	PrewarmIndices     bool   `json:"prewarmIndices"`
+	WeeklyFundamentals bool   `json:"weeklyFundamentals"`
+	FullStocksMode     string `json:"fullStocksMode"`
 }
 
 func (s *Server) getFreshnessSettings(ctx context.Context) (freshnessSettings, error) {
@@ -37,7 +38,14 @@ func (s *Server) getFreshnessSettings(ctx context.Context) (freshnessSettings, e
 		return freshnessSettings{}, err
 	}
 	b, err := s.store.Setting(ctx, job.SettingWeeklyFundamentals)
-	return freshnessSettings{PrewarmIndices: a != "off", WeeklyFundamentals: b != "off"}, err
+	if err != nil {
+		return freshnessSettings{}, err
+	}
+	mode, err := s.store.Setting(ctx, job.SettingFullStocksMode)
+	if mode != job.FullStocksManual {
+		mode = job.FullStocksDelayed
+	}
+	return freshnessSettings{PrewarmIndices: a != "off", WeeklyFundamentals: b != "off", FullStocksMode: mode}, err
 }
 
 func (s *Server) dataFreshness(w http.ResponseWriter, r *http.Request) {
@@ -57,11 +65,16 @@ func (s *Server) dataFreshness(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) saveFreshnessSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		PrewarmIndices     *bool `json:"prewarmIndices"`
-		WeeklyFundamentals *bool `json:"weeklyFundamentals"`
+		PrewarmIndices     *bool   `json:"prewarmIndices"`
+		WeeklyFundamentals *bool   `json:"weeklyFundamentals"`
+		FullStocksMode     *string `json:"fullStocksMode"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil || (req.PrewarmIndices == nil && req.WeeklyFundamentals == nil) {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil || (req.PrewarmIndices == nil && req.WeeklyFundamentals == nil && req.FullStocksMode == nil) {
 		writeErr(w, http.StatusBadRequest, "请指定数据维护开关")
+		return
+	}
+	if req.FullStocksMode != nil && *req.FullStocksMode != job.FullStocksDelayed && *req.FullStocksMode != job.FullStocksManual {
+		writeErr(w, http.StatusBadRequest, "全市场同步模式须为 delayed 或 manual")
 		return
 	}
 	changes := map[string]any{}
@@ -83,6 +96,13 @@ func (s *Server) saveFreshnessSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		changes[field.key] = *field.value
+	}
+	if req.FullStocksMode != nil {
+		if err := s.store.SetSetting(r.Context(), job.SettingFullStocksMode, *req.FullStocksMode); err != nil {
+			writeErr(w, http.StatusInternalServerError, "全市场同步模式保存失败")
+			return
+		}
+		changes[job.SettingFullStocksMode] = *req.FullStocksMode
 	}
 	s.audit(r.Context(), "data.freshness.settings", "settings", changes)
 	settings, err := s.getFreshnessSettings(r.Context())

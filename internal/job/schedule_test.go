@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
 )
 
@@ -148,5 +150,130 @@ func TestSchedulerWeekendBusyAndPushRetry(t *testing.T) {
 	s.tick(ctx)
 	if pr.dispatches != 2 {
 		t.Fatalf("after success: %+v", pr)
+	}
+}
+
+type eveningCloseSource struct{}
+
+func (eveningCloseSource) Name() string            { return "test-evening-close" }
+func (eveningCloseSource) Provides() []ds.MetricID { return []ds.MetricID{ds.CNHS300Close} }
+func (eveningCloseSource) Fetch(context.Context, ds.MetricID, time.Time, time.Time) ([]ds.Point, error) {
+	return []ds.Point{{Date: "2026-11-30", Value: 4000}, {Date: "2026-12-01", Value: 4100}}, nil
+}
+
+type eveningStockSource struct {
+	mu    sync.Mutex
+	shown []string
+	lists int
+}
+
+func (*eveningStockSource) Name() string { return "test-evening-stocks" }
+
+func (s *eveningStockSource) ListStocks(context.Context) ([]ds.Stock, error) {
+	s.lists++
+	return []ds.Stock{{Code: "600001", Kind: ds.KindStock}, {Code: "600000", Kind: ds.KindStock}}, nil
+}
+
+func (s *eveningStockSource) Bars(_ context.Context, code, _, _ string) ([]ds.StockBar, error) {
+	s.mu.Lock()
+	s.shown = append(s.shown, code)
+	s.mu.Unlock()
+	return []ds.StockBar{{Date: "2026-12-01", Close: 10, Mult: 1}}, nil
+}
+
+func TestSchedulerAt19UpdatesPrioritySecuritiesBeforeFullMarket(t *testing.T) {
+	ctx := t.Context()
+	clock := at("2026-12-01", "19:00")
+	probe, _ := newTestScheduler(t, &clock)
+	r := probe.runner
+	r.now = func() time.Time { return clock }
+	primary := eveningCloseSource{}
+	ds.Register(primary.Name(), func(ds.Env) (ds.Source, error) { return primary, nil })
+	t.Cleanup(func() { ds.Unregister(primary.Name()) })
+	var err error
+	r.hub, err = ds.NewHub(ds.Env{}, []string{primary.Name()}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stocks := &eveningStockSource{}
+	r.SetStocks([]ds.StockSource{stocks}, 6)
+	var invalidated int
+	r.OnStocksUpdated(func() { invalidated++ })
+	for kind, code := range map[string]string{ds.KindStock: "600000", ds.KindFund: "510300", store.SecOFund: "110022"} {
+		if err := r.store.WatchStock(ctx, kind, code, clock); err != nil {
+			t.Fatal(err)
+		}
+	}
+	account, err := r.store.CreateSimAccount(ctx, store.SimAccount{Cash: 10000, Start: "2026-11-30", Params: sim.DefaultParams()}, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orders, err := r.store.InsertSimOrders(ctx, account, []sim.Order{
+		{Code: "600010", Kind: ds.KindStock, Qty: 100, Side: sim.Buy, PlacedDate: "2026-11-27"},
+		{Code: "600011", Kind: ds.KindStock, Qty: 100, Side: sim.Buy, PlacedDate: "2026-12-01"},
+	}, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.UpdateSimOrders(ctx, []sim.Order{{ID: orders[0], Status: sim.StatusFilled, FillDate: "2026-11-30", FillPrice: 10, Amount: 1000}}, clock); err != nil {
+		t.Fatal(err)
+	}
+	s := NewScheduler(r, nil)
+	s.now = r.now
+	s.tick(ctx)
+	status := r.Current()
+	if status == nil || status.Kind != fastSyncKind || status.Phase != "watchlist" || status.State != "done" || stocks.lists != 0 || invalidated != 1 {
+		t.Fatalf("startup did not finish priority sync first: %+v, lists=%d, invalidations=%d", status, stocks.lists, invalidated)
+	}
+	seen := map[string]int{}
+	for _, code := range stocks.shown {
+		seen[code]++
+	}
+	if len(seen) != len(store.CoreThemeETFs())+3 || seen["510300"] != 1 || seen["600000"] != 1 || seen["600010"] != 1 || seen["600011"] != 1 {
+		t.Fatalf("unexpected priority requests: %v", seen)
+	}
+	if rows, err := r.store.StockBars(ctx, "600000", ""); err != nil || len(rows) != 1 || rows[0].Date != "2026-12-01" {
+		t.Fatalf("watchlist did not persist before background sync: %+v (%v)", rows, err)
+	}
+
+	clock = clock.Add(89 * time.Second)
+	s.tickStocks(ctx)
+	if stocks.lists != 0 {
+		t.Fatal("whole-market scan started before 90 seconds")
+	}
+	// Restarting inside the sync window preserves the delayed task.
+	s = NewScheduler(r, nil)
+	s.now = r.now
+	clock = clock.Add(time.Second)
+	s.tickStocks(ctx)
+	if stocks.lists != 1 || r.Current().Phase != "stocks" || stocks.shown[len(stocks.shown)-1] != "600001" {
+		t.Fatalf("background task should only fetch stale securities: lists=%d, codes=%v", stocks.lists, stocks.shown)
+	}
+	s.tickStocks(ctx)
+	if stocks.lists != 1 {
+		t.Fatal("background task repeated after completion")
+	}
+}
+
+func TestSchedulerManualStocksPreventsAutomaticStart(t *testing.T) {
+	ctx := t.Context()
+	clock := at("2026-12-01", "19:00")
+	s, probe := newTestScheduler(t, &clock)
+	probe.have = true
+	if err := s.runner.store.SetSetting(ctx, SettingFullStocksMode, FullStocksManual); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.runner.store.SetSetting(ctx, settingFullStocksDue, clock.Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	s.syncStocks = func(context.Context) error {
+		t.Fatal("manual mode must suppress even an already queued full-market job")
+		return nil
+	}
+	s.tick(ctx)
+	clock = clock.Add(2 * time.Minute)
+	s.tickStocks(ctx)
+	if probe.syncs != 1 || probe.dispatches != 1 {
+		t.Fatalf("manual mode suppressed fast sync or dispatch: %+v", probe)
 	}
 }
