@@ -327,6 +327,7 @@ func round(x float64, digits int) float64 {
 
 func priceLimitRate(code, name string) float64 {
 	name = strings.TrimSpace(strings.ToUpper(name))
+	// 板块幅度优先于简称中的 ST，创业板、科创板和北交所的 ST 仍按板块规则。
 	if ds.IsBeijingShare(code) {
 		return .30
 	}

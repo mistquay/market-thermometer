@@ -251,3 +251,12 @@ func TestSTBoardLimitUsesBoardBeforeSTRate(t *testing.T) {
 		t.Fatal("ST创业板 should use the 20% board limit")
 	}
 }
+
+func TestSTBeijingBoardKeepsThirtyPercentLimit(t *testing.T) {
+	if AtPriceLimit("830001", "ST 北交所", Buy, 10, 10.5, 1) {
+		t.Fatal("ST北交所 should not use the main-board 5% limit")
+	}
+	if !AtPriceLimit("830001", "ST 北交所", Buy, 10, 13, 1) {
+		t.Fatal("ST北交所 should retain the 30% board limit")
+	}
+}
