@@ -1,6 +1,7 @@
 package backtest
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -107,6 +108,20 @@ func TestPhasedEntryUsesShareWeightedCostForTakeProfit(t *testing.T) {
 	trade := result.Trades[0]
 	if trade.BuyPrice != 6.6667 || trade.SellDate != points[3].Date || trade.Open || trade.Ret != .215 {
 		t.Fatalf("expected break at +21.5%% from cost 6.6667: %+v", trade)
+	}
+}
+
+func TestStopLossCooldownAppliesWhileFlat(t *testing.T) {
+	prices := []float64{10, 10, 8, 8, 8, 8}
+	var points []CustomSeriesPoint
+	for i, price := range prices {
+		points = append(points, CustomSeriesPoint{Date: fmt.Sprintf("2026-11-%02d", 20+i), Close: price, PE: 1})
+	}
+	spec := CustomSpec{PositionPct: 1, StopLossPct: 10, CooldownDays: 3,
+		BuyRules: []CustomRule{{Type: "pe", Op: "lt", Value: 2}}}
+	result := RunCustom(points, spec)
+	if len(result.Marks) != 3 || result.Marks[1].Side != "sell" || result.Marks[2].Date != points[5].Date {
+		t.Fatalf("reentry should wait for the three-session cooldown: %+v", result.Marks)
 	}
 }
 

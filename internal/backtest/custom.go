@@ -891,7 +891,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 
 			// 2. 若未满仓且本根未触发卖出：检查买入 / 分批加仓条件
 			if !actedSell && pos < spec.PositionPct-1e-4 {
-				canAdd := true
+				canAdd := pos > 1e-6 || signalIdx-lastSellIdx >= spec.CooldownDays
 				if pos > 1e-6 {
 					if signalIdx-lastBuyIdx < spec.CooldownDays {
 						canAdd = false
