@@ -121,23 +121,24 @@ type CustomMetrics struct {
 
 // CustomResult 是自定义可视化策略的完整回测结果。
 type CustomResult struct {
-	Spec             CustomSpec         `json:"spec"`
-	From             string             `json:"from"`
-	To               string             `json:"to"`
-	Days             int                `json:"days"`
-	OHLCFallbackDays int                `json:"ohlcFallbackDays,omitempty"`
-	Dates            []string           `json:"dates"`
-	Close            []float64          `json:"close"`
-	Equity           []float64          `json:"equity"`
-	BenchEquity      []float64          `json:"benchEquity"`
-	Position         []float64          `json:"position"`
-	TargetWeight     float64            `json:"-"` // 最后的策略目标，用于模拟盘跟随。
-	Marks            []CustomSignalMark `json:"marks"`
-	Trades           []CustomTrade      `json:"trades"`
-	Summary          CustomMetrics      `json:"summary"`
-	InSample         *CustomMetrics     `json:"inSample,omitempty"`
-	OutSample        *CustomMetrics     `json:"outSample,omitempty"`
-	Yearly           []YearlyStat       `json:"yearly"`
+	Spec                CustomSpec         `json:"spec"`
+	From                string             `json:"from"`
+	To                  string             `json:"to"`
+	Days                int                `json:"days"`
+	OHLCFallbackDays    int                `json:"ohlcFallbackDays,omitempty"`
+	Dates               []string           `json:"dates"`
+	Close               []float64          `json:"close"`
+	Equity              []float64          `json:"equity"`
+	BenchEquity         []float64          `json:"benchEquity"`
+	Position            []float64          `json:"position"`
+	TargetWeight        float64            `json:"-"` // 最后的策略目标，用于模拟盘跟随。
+	PendingTargetWeight float64            `json:"-"` // 最后一个被交易约束顺延的目标，用于模拟盘跟随。
+	Marks               []CustomSignalMark `json:"marks"`
+	Trades              []CustomTrade      `json:"trades"`
+	Summary             CustomMetrics      `json:"summary"`
+	InSample            *CustomMetrics     `json:"inSample,omitempty"`
+	OutSample           *CustomMetrics     `json:"outSample,omitempty"`
+	Yearly              []YearlyStat       `json:"yearly"`
 }
 
 // ValidateCustomSpec 校验并补齐自定义策略默认值。
@@ -881,6 +882,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 			pending = nil
 			if spec.stockOrderBlocked(pts, i, order.side) {
 				pending = order
+				res.PendingTargetWeight = order.target
 			} else {
 				weight := ledger.position(p.Close)
 				lot := spec.executionLot(p)

@@ -29,7 +29,7 @@ func TestStrategyWatchSendsNewSignalOnce(t *testing.T) {
 	}
 	id, err := st.SaveCustomStrategy(ctx, store.CustomStrategyItem{Name: "监控", Spec: backtest.CustomSpec{
 		Target: backtest.CustomTarget{Kind: "stock", Code: "600519"}, From: "2026-11-26",
-		BuyRules: []backtest.CustomRule{{Type: "roc", Op: "gt", Param1: 1, Value: 0}}, StopLossPct: 10,
+		BuyRules: []backtest.CustomRule{{Type: "roc", Op: "gt", Param1: 1, Value: 0}}, StopLossPct: 10, ExecLag: 1,
 	}}, now)
 	if err != nil {
 		t.Fatal(err)

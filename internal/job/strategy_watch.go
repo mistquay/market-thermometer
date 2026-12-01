@@ -127,6 +127,8 @@ func (w *StrategyWatcher) signal(ctx context.Context, item store.CustomStrategyI
 	spec := item.Spec
 	spec.To = date
 	spec.Benchmark = ""
+	// 监控信号代表当天收盘的策略意图，模拟盘稍后自行处理实际成交时点。
+	spec.ExecLag = 0
 	res, err := w.runner.RunCustomBacktest(ctx, spec, true)
 	if err != nil || len(res.Marks) == 0 || res.To != date {
 		return "", "", err

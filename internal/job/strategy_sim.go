@@ -67,6 +67,8 @@ func (r *Runner) planFromStrategy(ctx context.Context, id int64, spec backtest.C
 		}
 	} else {
 		spec.To, spec.Benchmark = "", ""
+		// 执行路径由模拟盘撮合负责次日成交，回测只需要计算最新信号。
+		spec.ExecLag = 0
 		var etf string
 		if spec.Target.Kind == "" || spec.Target.Kind == "index" {
 			code := strings.TrimSpace(spec.Target.Code)
@@ -90,7 +92,11 @@ func (r *Runner) planFromStrategy(ctx context.Context, id int64, spec backtest.C
 			code = etf
 		}
 		date = result.To
-		targets = []sim.Target{{Code: code, Weight: result.TargetWeight}}
+		weight := result.TargetWeight
+		if result.PendingTargetWeight > 0 {
+			weight = result.PendingTargetWeight
+		}
+		targets = []sim.Target{{Code: code, Weight: weight}}
 	}
 	if date == "" {
 		return nil, "", fmt.Errorf("策略尚无目标仓位")
