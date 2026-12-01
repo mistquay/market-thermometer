@@ -246,6 +246,9 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 		}
 		for _, raw := range strings.Split(allowedHosts, ",") {
 			host := config.NormalizeHost(raw)
+			if host == "" {
+				log.Printf("忽略无效的 MT_ALLOWED_HOSTS 条目：%q", strings.TrimSpace(raw))
+			}
 			if host != "" && !seen[host] {
 				cfg.AllowedHosts = append(cfg.AllowedHosts, host)
 				seen[host] = true

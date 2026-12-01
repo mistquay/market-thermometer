@@ -240,6 +240,9 @@ func (c *Config) Normalize() error {
 // NormalizeHost 校验不含端口的主机名或 IP，并统一比较形式。
 func NormalizeHost(raw string) string {
 	host := strings.TrimSpace(raw)
+	if parsed, _, err := net.SplitHostPort(host); err == nil {
+		host = parsed
+	}
 	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
 		host = host[1 : len(host)-1]
 	}
