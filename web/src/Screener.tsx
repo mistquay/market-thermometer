@@ -336,7 +336,7 @@ export default function Screener() {
   const isBacktest = !!f.asOf
   const isFundOnly = f.kind === 'fund'
   const coverage = data?.fundamentalCoverage
-  const showFundamentalColumns = !!coverage?.total && coverage.covered / coverage.total >= 0.2
+  const showFundamentalColumns = !!coverage?.covered
   const totalPages = Math.max(1, Math.ceil(allItems.length / pageSize))
   const curPage = Math.min(page, totalPages)
   const pageItems = useMemo(
@@ -420,22 +420,26 @@ export default function Screener() {
             const key = `custom:${cp.id}`
             const on = activePreset === key
             return (
-              <span
-                key={cp.id}
-                onClick={() => {
-                  try {
-                    applyPreset(key, JSON.parse(cp.filtersJson))
-                  } catch {
-                    toast.error(`收藏方案「${cp.name}」的数据已损坏，无法加载`)
-                  }
-                }}
-                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+              <span key={cp.id} className={`inline-flex items-center gap-1.5 rounded-full border px-1.5 py-1 text-xs font-medium transition-colors ${
                   on
                     ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                     : 'border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink)] hover:border-[var(--accent)]'
                 }`}
               >
-                <span>★ {cp.name}</span>
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  className="rounded-full px-1.5 py-0.5 text-left"
+                  onClick={() => {
+                    try {
+                      applyPreset(key, JSON.parse(cp.filtersJson))
+                    } catch {
+                      toast.error(`收藏方案「${cp.name}」的数据已损坏，无法加载`)
+                    }
+                  }}
+                >
+                  ★ {cp.name}
+                </button>
                 <button
                   type="button"
                   onClick={(e) => removeCustomPreset(cp, e)}
@@ -625,7 +629,7 @@ export default function Screener() {
       {/* 结果表（吸顶表头 + 分页 + 快捷下单/K线） */}
       {!isFundOnly && <section className="panel p-4" aria-label="基本面与红利">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="m-0 text-sm font-semibold">基本面与红利</h2>
+          <h2 className="m-0 text-sm font-semibold">基本面与红利{coverage?.covered ? <span className="ml-2 text-xs font-normal text-[var(--ink-3)]">财报仅覆盖 {coverage.covered.toLocaleString('zh-CN')} 只（自选 / 持仓 / 市值前 300）</span> : null}</h2>
           <div className="flex flex-wrap items-end gap-2 text-xs">
             <label className="grid gap-1">
               起始报告期
@@ -649,9 +653,9 @@ export default function Screener() {
           提示：场内 ETF 是一篮子指数/行业基金，本身没有单一上市公司的总市值、PE(TTM) 或 5 年 PE/PB 分位数据，已自动隐藏个股估值列并聚焦价格、区间动量与均线趋势。
         </div>
       )}
-      {!isFundOnly && !!coverage?.total && !showFundamentalColumns && (
+      {!isFundOnly && !!coverage?.total && !coverage.covered && (
         <div className="notice flex flex-wrap items-center gap-2 text-xs" role="status">
-          <span>{coverage.covered ? '财报数据覆盖不足 20%' : '财报数据尚未回填'}（{coverage.covered.toLocaleString('zh-CN')}/{coverage.total.toLocaleString('zh-CN')}）</span>
+          <span>财报数据尚未回填（{coverage.covered.toLocaleString('zh-CN')}/{coverage.total.toLocaleString('zh-CN')}）</span>
           <button type="button" className="btn btn-ghost" disabled={fundamentalBusy} onClick={syncFundamentals}>立即回填</button>
         </div>
       )}
