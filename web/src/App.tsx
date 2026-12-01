@@ -33,6 +33,8 @@ import CommandPalette, { type PaletteAction } from './CommandPalette'
 import Login from './Login'
 import { OnboardingModal } from './OnboardingModal'
 import { ErrorBoundary } from './ui/ErrorBoundary'
+import { OverviewDataContext } from './overviewContext'
+import type { Overview as OverviewData } from './api'
 import { AlertCenter } from './PriceAlerts'
 import JobStatusPill from './JobStatusPill'
 import { rememberPaletteVisit } from './paletteRoutes'
@@ -132,6 +134,7 @@ export default function App() {
   const [cmdOpen, setCmdOpen] = useState(false)
   const [newAlertOpen, setNewAlertOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
+  const [overviewData, setOverviewData] = useState<OverviewData>()
   const [modules, setModules] = useState<Record<string, boolean>>({
     backtest: true,
     portfolio: true,
@@ -187,8 +190,9 @@ export default function App() {
     } catch {
       return
     }
+    if (overviewData === undefined || overviewData.last) return
     setGuideOpen(true)
-  }, [auth, loadModules])
+  }, [auth, loadModules, overviewData])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -323,6 +327,7 @@ export default function App() {
   )
 
   return (
+    <OverviewDataContext.Provider value={{ data: overviewData, setData: setOverviewData }}>
     <div className="flex min-h-screen bg-[var(--bg)] text-[var(--ink)]">
       {/* 桌面端左侧栏 */}
       <aside
@@ -500,5 +505,6 @@ export default function App() {
         onModulesChange={setModules}
       />
     </div>
+    </OverviewDataContext.Provider>
   )
 }

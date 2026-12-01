@@ -1,5 +1,5 @@
 import { fmtNumber } from './fmt'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useContext } from 'react'
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -25,6 +25,7 @@ import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_COLOR, TI
 import { useTheme } from './theme'
 import MarketBreadthPanel from './MarketBreadth'
 import { useLatest } from './hooks/useLatest'
+import { OverviewDataContext } from './overviewContext'
 
 type GaugeZone = { from: number; to: number; color: string; label?: string }
 const overviewTabs = [
@@ -251,7 +252,8 @@ function OverviewSkeleton() {
 }
 
 export default function Overview() {
-  const [data, setData] = useState<OverviewData | null>(null)
+  const [data, setData] = useState<OverviewData>()
+  const { setData: publishOverview } = useContext(OverviewDataContext)
   const [radar, setRadar] = useState<RadarResp | null>(null)
   const [sectors, setSectors] = useState<{ asOf: string; items: SectorETFRow[] } | null>(null)
   const [breadth, setBreadth] = useState<MarketBreadth>()
@@ -298,11 +300,12 @@ export default function Overview() {
     api.overview().then((result) => {
       if (request !== overviewRequest.current) return
       setData(result)
+      publishOverview(result)
       setError('')
     }, (e: Error) => {
       if (request === overviewRequest.current) setError(e.message)
     })
-  }, [])
+  }, [publishOverview])
 
   const reloadAll = useCallback((refreshRadar = false) => {
     loadOverview()
