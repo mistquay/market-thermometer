@@ -9,8 +9,9 @@ const state: Record<FreshnessReport['domains'][number]['status'], { label: strin
 }
 const number = (value: number) => value.toLocaleString('zh-CN')
 
-export default function DataFreshness({ revision, running, onJob, onCore, onStocks }: {
+export default function DataFreshness({ revision, running, onJob, onCore, onStocks, onDomains }: {
   revision: string; running: boolean; onJob: (job: JobStatus) => void; onCore: () => Promise<void>; onStocks: () => Promise<void>
+  onDomains: (domains: FreshnessReport['domains']) => void
 }) {
   const [data, setData] = useState<FreshnessReport>()
   const [loading, setLoading] = useState(false)
@@ -21,10 +22,14 @@ export default function DataFreshness({ revision, running, onJob, onCore, onStoc
   const refresh = useCallback(async () => {
     setLoading(true)
     setError('')
-    try { setData(await api.dataFreshness()) }
+    try {
+      const report = await api.dataFreshness()
+      setData(report)
+      onDomains(report.domains)
+    }
     catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setLoading(false) }
-  }, [])
+  }, [onDomains])
   useEffect(() => { void refresh() }, [revision, refresh])
   useEffect(() => {
     if (!watchCrypto) return

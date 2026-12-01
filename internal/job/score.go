@@ -83,30 +83,7 @@ func loadMetricSeries(ctx context.Context, st *store.Store, metric ds.MetricID, 
 
 // LoadMetricRange 读取指定日期范围内按来源优先级合并的本地日线。
 func LoadMetricRange(ctx context.Context, st *store.Store, metric ds.MetricID, route []string, cov []store.Coverage, from, to string) ([]ds.Point, string, error) {
-	available := make(map[string]bool)
-	for _, c := range cov {
-		if metric == ds.CNHS300PE && c.Source == ds.HS300PEFallbackSource {
-			continue
-		}
-		if c.Metric == metric && (from == "" || c.Last >= from) && (to == "" || c.First <= to) {
-			available[c.Source] = true
-		}
-	}
-	var order []string
-	for _, priorities := range [][]string{route, {"csindex", "eastmoney", "tencent", "tdx", ds.HS300PEFallbackSource, ds.HS300TREstimatedSource}} {
-		for _, source := range priorities {
-			if available[source] {
-				order = append(order, source)
-				delete(available, source)
-			}
-		}
-	}
-	var remaining []string
-	for source := range available {
-		remaining = append(remaining, source)
-	}
-	slices.Sort(remaining)
-	order = append(order, remaining...)
+	order := MetricSourceOrder(metric, route, cov, from, to)
 	if len(order) == 0 {
 		return nil, "", nil
 	}
@@ -135,6 +112,34 @@ func LoadMetricRange(ctx context.Context, st *store.Store, metric ds.MetricID, r
 	}
 	slices.SortFunc(merged, func(a, b ds.Point) int { return strings.Compare(a.Date, b.Date) })
 	return merged, primary, nil
+}
+
+// MetricSourceOrder 返回参与历史序列合并的来源，首项优先级最高。
+func MetricSourceOrder(metric ds.MetricID, route []string, cov []store.Coverage, from, to string) []string {
+	available := make(map[string]bool)
+	for _, c := range cov {
+		if metric == ds.CNHS300PE && c.Source == ds.HS300PEFallbackSource {
+			continue
+		}
+		if c.Metric == metric && (from == "" || c.Last >= from) && (to == "" || c.First <= to) {
+			available[c.Source] = true
+		}
+	}
+	var order []string
+	for _, priorities := range [][]string{route, {"csindex", "eastmoney", "tencent", "tdx", ds.HS300PEFallbackSource, ds.HS300TREstimatedSource}} {
+		for _, source := range priorities {
+			if available[source] {
+				order = append(order, source)
+				delete(available, source)
+			}
+		}
+	}
+	var remaining []string
+	for source := range available {
+		remaining = append(remaining, source)
+	}
+	slices.Sort(remaining)
+	return append(order, remaining...)
 }
 
 var scoreMu sync.Mutex

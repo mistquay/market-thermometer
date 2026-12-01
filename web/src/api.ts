@@ -27,6 +27,10 @@ export type Metric = {
   availableSources?: SourceOption[]
   behindTradingDays?: number
   coverage: Coverage[] | null
+  first: string
+  last: string
+  days: number
+  sources: { source: string; label: string; first: string; last: string; days: number; priority?: number }[]
 }
 
 export type Point = { date: string; value: number }

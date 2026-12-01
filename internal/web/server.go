@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -430,7 +431,20 @@ type metricView struct {
 	RouteLabels       []string         `json:"routeLabels"`
 	AvailableSources  []sourceOption   `json:"availableSources"`
 	Coverage          []store.Coverage `json:"coverage"`
+	First             string           `json:"first"`
+	Last              string           `json:"last"`
+	Days              int              `json:"days"`
+	Sources           []metricSource   `json:"sources"`
 	BehindTradingDays int              `json:"behindTradingDays"`
+}
+
+type metricSource struct {
+	Source   string `json:"source"`
+	Label    string `json:"label"`
+	First    string `json:"first"`
+	Last     string `json:"last"`
+	Days     int    `json:"days"`
+	Priority int    `json:"priority,omitempty"`
 }
 
 func pluginDisplayLabel(kind plugin.Kind, name string) string {
@@ -487,11 +501,28 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		}
 
 		mcov := byMetric[m.ID]
-		bestLast := ""
+		points, _, err := job.LoadMetricRange(r.Context(), s.store, m.ID, route, mcov, "", "")
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		priority := make(map[string]int)
+		for i, source := range job.MetricSourceOrder(m.ID, route, mcov, "", "") {
+			priority[source] = i + 1
+		}
+		sources := make([]metricSource, 0, len(mcov))
 		for _, c := range mcov {
-			if c.Last > bestLast {
-				bestLast = c.Last
+			sources = append(sources, metricSource{Source: c.Source, Label: pluginDisplayLabel(plugin.KindMetric, c.Source), First: c.First, Last: c.Last, Days: c.Count, Priority: priority[c.Source]})
+		}
+		slices.SortStableFunc(sources, func(a, b metricSource) int {
+			if a.Priority == 0 || b.Priority == 0 {
+				return b.Priority - a.Priority
 			}
+			return a.Priority - b.Priority
+		})
+		first, bestLast := "", ""
+		if len(points) > 0 {
+			first, bestLast = points[0].Date, points[len(points)-1].Date
 		}
 		behind := 0
 		if bestLast != "" && bestLast < latestFinal {
@@ -515,6 +546,10 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 			RouteLabels:       labels,
 			AvailableSources:  avail,
 			Coverage:          mcov,
+			First:             first,
+			Last:              bestLast,
+			Days:              len(points),
+			Sources:           sources,
 			BehindTradingDays: behind,
 		})
 	}

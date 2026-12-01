@@ -25,6 +25,37 @@ func newTestServer(t *testing.T) http.Handler {
 	return h
 }
 
+func TestMetricCoverageMergesOverlappingDates(t *testing.T) {
+	h, st := newTestServerStore(t)
+	for source, dates := range map[string][]string{
+		"eastmoney": {"2026-11-30", "2026-12-01"},
+		"csindex":   {"2005-01-04", "2026-11-30"},
+	} {
+		var points []ds.Point
+		for _, date := range dates {
+			points = append(points, ds.Point{Date: date, Value: 100})
+		}
+		if _, err := st.UpsertPoints(t.Context(), ds.CNHS300Close, source, points, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := do(h, http.MethodGet, "/api/metrics", "", testAdminCookies(t, h), "")
+	var metrics []metricView
+	if err := json.Unmarshal(w.Body.Bytes(), &metrics); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("metrics: %d %s (%v)", w.Code, w.Body, err)
+	}
+	for _, metric := range metrics {
+		if metric.ID != ds.CNHS300Close {
+			continue
+		}
+		if metric.Days != 3 || metric.First != "2005-01-04" || metric.Last != "2026-12-01" || len(metric.Sources) != 2 || metric.Sources[0].Days != 2 || metric.Sources[1].Days != 2 {
+			t.Fatalf("coverage: %+v", metric)
+		}
+		return
+	}
+	t.Fatal("missing HS300 close metric")
+}
+
 func newTestServerStore(t *testing.T) (http.Handler, *store.Store) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))

@@ -1,7 +1,7 @@
 import { JOB_TEXT, jobETA, jobPhaseLabel } from './jobLabels'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Check, Database, Download, RefreshCw, Settings2, ShieldCheck } from 'lucide-react'
-import { api, ApiError, type JobStatus, type Metric, type Series } from './api'
+import { api, ApiError, type FreshnessReport, type JobStatus, type Metric, type Series } from './api'
 import LineChart from './LineChart'
 import { useConfirm, useToast } from './ui/Feedback'
 import DataFreshness from './DataFreshness'
@@ -12,19 +12,9 @@ function formatter(unit: string): (v: number) => string {
   return (v) => v.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
 }
 
-function primaryCoverage(m: Metric) {
-  const cov = m.coverage ?? []
-  for (const s of m.route ?? []) {
-    const c = cov.find((x) => x.source === s)
-    if (c) return c
-  }
-  return cov[0]
-}
-
 function HealthBadge({ m }: { m: Metric }) {
-  const c = primaryCoverage(m)
   if (m.derived) {
-    return c ? <span className="tag tag-ok">自动更新正常</span> : <span className="tag tag-muted">待回填个股日线</span>
+    return m.days > 0 ? <span className="tag tag-ok">自动更新正常</span> : <span className="tag tag-muted">待回填个股日线</span>
   }
   if ((m.route ?? []).length === 0) {
     return (
@@ -33,7 +23,7 @@ function HealthBadge({ m }: { m: Metric }) {
       </a>
     )
   }
-  if (!c) return <span className="tag tag-muted">待首次同步</span>
+  if (!m.days) return <span className="tag tag-muted">待首次同步</span>
   const behind = m.behindTradingDays ?? 0
   if (behind > 3) return <span className="tag tag-warn">落后 {behind} 个交易日</span>
   return <span className="tag tag-ok">最新</span>
@@ -49,6 +39,7 @@ const STATE_TEXT: Record<JobStatus['state'], string> = {
 
 export default function DataPage() {
   const [metrics, setMetrics] = useState<Metric[]>([])
+  const [domains, setDomains] = useState<FreshnessReport['domains']>([])
   const [selected, setSelected] = useState<string>('')
   const [series, setSeries] = useState<Series | null>(null)
   const [job, setJob] = useState<JobStatus | null>(null)
@@ -69,7 +60,7 @@ export default function DataPage() {
     api.metrics().then(
       (ms) => {
         setMetrics(ms)
-        setSelected((cur) => cur || ms.find((m) => primaryCoverage(m))?.id || ms[0]?.id || '')
+        setSelected((cur) => cur || ms.find((m) => m.days > 0)?.id || ms[0]?.id || '')
       },
       (e) => setError(e.message),
     )
@@ -215,10 +206,7 @@ export default function DataPage() {
 
   const current = metrics.find((m) => m.id === selected)
   const format = useMemo(() => formatter(current?.unit ?? ''), [current?.unit])
-  const healthy = metrics.filter((m) => {
-    const c = primaryCoverage(m)
-    return c && (m.behindTradingDays ?? 0) <= 3
-  }).length
+  const healthy = domains.filter((domain) => domain.status === 'fresh').length
 
   const currentJobLabel = useMemo(() => {
     if (!job?.current) return ''
@@ -233,9 +221,9 @@ export default function DataPage() {
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="m-0">数据同步中心</h1>
-            {metrics.length > 0 && (
-              <span className="tag tag-ok">
-                {healthy} / {metrics.length} 项就绪
+            {domains.length > 0 && (
+              <span className={`tag ${healthy === domains.length ? 'tag-ok' : 'tag-warn'}`}>
+                {healthy} / {domains.length} 数据域就绪
               </span>
             )}
           </div>
@@ -263,7 +251,7 @@ export default function DataPage() {
         </div>
       </div>
 
-      <DataFreshness revision={`${job?.id ?? 0}:${job?.state ?? ''}`} running={!!running} onJob={setJob}
+      <DataFreshness revision={`${job?.id ?? 0}:${job?.state ?? ''}`} running={!!running} onJob={setJob} onDomains={setDomains}
         onCore={() => startSync()} onStocks={syncStocksIncremental} />
 
       {showProOps && (
@@ -354,7 +342,7 @@ export default function DataPage() {
               <tr>
                 <th>市场指标</th>
                 <th>数据来源</th>
-                <th>本地覆盖时间段</th>
+                <th>合并覆盖时间段</th>
                 <th className="num">已存天数</th>
                 <th>健康状态</th>
                 <th className="num">来源设置</th>
@@ -362,7 +350,8 @@ export default function DataPage() {
             </thead>
             <tbody>
               {metrics.map((m) => {
-                const c = primaryCoverage(m)
+                const primary = m.sources.find((source) => source.source === m.route[0])
+                const shortPrimary = !m.derived && !!m.route[0] && m.days > 0 && (primary?.days ?? 0) / m.days < 0.05
                 const labels = m.routeLabels ?? m.route ?? []
                 return (
                   <tr
@@ -395,9 +384,19 @@ export default function DataPage() {
                           ))}
                         </div>
                       )}
+                      {shortPrimary && <p className="m-0 mt-1 text-xs muted">主源覆盖过短，建议切换来源</p>}
+                      {m.sources.length > 0 && <details className="mt-1 text-xs" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                        <summary className="cursor-pointer muted">来源覆盖明细</summary>
+                        <ul className="m-0 list-none p-0">
+                          {m.sources.map((source) => <li key={source.source} className="mt-1">
+                            {source.label} · {source.first} ~ {source.last} · {source.days.toLocaleString('zh-CN')} 天
+                            {source.priority ? ` · 优先级 ${source.priority}` : ' · 仅供估算展示'}
+                          </li>)}
+                        </ul>
+                      </details>}
                     </td>
-                    <td className="mono text-xs">{c ? `${c.first} ~ ${c.last}` : '—'}</td>
-                    <td className="num mono">{c ? c.count.toLocaleString('zh-CN') : '—'}</td>
+                    <td className="mono text-xs">{m.days ? `${m.first} ~ ${m.last}` : '—'}</td>
+                    <td className="num mono">{m.days ? m.days.toLocaleString('zh-CN') : '—'}</td>
                     <td>
                       <HealthBadge m={m} />
                     </td>
