@@ -1,3 +1,4 @@
+import { JOB_TEXT } from './jobLabels'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Check, Database, Download, RefreshCw, Settings2, ShieldCheck } from 'lucide-react'
 import { api, ApiError, type JobStatus, type Metric, type Series } from './api'
@@ -36,25 +37,6 @@ function HealthBadge({ m }: { m: Metric }) {
   const behind = m.behindTradingDays ?? 0
   if (behind > 3) return <span className="tag tag-warn">落后 {behind} 个交易日</span>
   return <span className="tag tag-ok">最新</span>
-}
-
-const JOB_TEXT: Record<string, string> = {
-  'sync-core': '极速同步今日核心指标',
-  'sync-fast': '刷新首页与自选',
-  'daily-maintenance': '证券名称与基金净值维护',
-  sync: '增量同步核心与全市场',
-  backfill: '全量历史回填',
-  breadth: '更新市场广度',
-  'breadth-backfill': '回填全市场日线与广度',
-  funds: '场外基金净值同步',
-  crosscheck: '多源交叉核对',
-  gapfill: '补齐个股日线缺口',
-  names: '更新股票与基金名称',
-  'ext-backfill': '回填 K 线与估值指标',
-  fundamentals: '同步财报与现金分红',
-  'cn-index-warmup': '补齐境内宽基与估值雷达',
-  'global-index-warmup': '补齐海外与宏观指数',
-  derived: '本地重算派生指标',
 }
 
 const STATE_TEXT: Record<JobStatus['state'], string> = {

@@ -36,7 +36,7 @@ func dayJSON(d engine.Day) map[string]any {
 	}
 }
 
-// overview：最新一天的完整打分 + 前一天（算变化）+ 最近一年的 T_s / 收盘价。
+// overview 返回最新打分、前一日对照及最近一年的走势。
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	p, err := s.store.ActiveParams(r.Context(), s.now())
 	if err != nil {
@@ -113,7 +113,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		from := max(0, n-250)
 		recent := make([]map[string]any, 0, n-from)
 		for _, d := range days[from:] {
-			recent = append(recent, map[string]any{"date": d.Date, "close": jf(d.Close), "tS": jf(d.TS), "v": jf(d.V)})
+			recent = append(recent, map[string]any{"date": d.Date, "close": jf(d.Close), "tS": jf(d.TS), "v": jf(d.V), "erp": jf(d.ERP)})
 		}
 		out["recent"] = recent
 	}

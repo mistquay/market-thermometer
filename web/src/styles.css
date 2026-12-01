@@ -10,7 +10,7 @@
   --panel-2: #171c28;
   --ink: #f1f5f9;
   --ink-2: #8b95a7;
-  --ink-3: #5b6577;
+  --ink-3: #818da0;
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.15);
   --accent: #3b82f6;
@@ -51,7 +51,7 @@
   --panel-2: #f8fafc;
   --ink: #0f172a;
   --ink-2: #475569;
-  --ink-3: #94a3b8;
+  --ink-3: #566477;
   --line: #e2e8f0;
   --line-strong: #cbd5e1;
   --accent: #2563eb;
@@ -102,6 +102,7 @@
     margin: 0;
     background: var(--bg);
     color: var(--ink);
+    font-variant-numeric: tabular-nums;
   }
   h1 {
     font-size: 22px;
@@ -325,6 +326,7 @@
   .table th.num, .num { text-align: right; font-variant-numeric: tabular-nums; }
   .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .table-scroll .table th { white-space: nowrap; }
+  .table-scroll .table thead th { position: sticky; top: 0; z-index: 1; background: var(--panel-2); }
   .scroll-y .table thead th {
     position: sticky;
     top: 0;

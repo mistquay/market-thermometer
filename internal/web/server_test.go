@@ -118,6 +118,14 @@ func TestOverviewEncodesNaNAsNull(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"tS":5.2`) || !strings.Contains(w.Body.String(), `"t":[40,13,null,4]`) {
 		t.Fatalf("overview body %s", w.Body)
 	}
+	var overview struct {
+		Recent []struct {
+			ERP *float64 `json:"erp"`
+		} `json:"recent"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &overview); err != nil || len(overview.Recent) != 2 || overview.Recent[0].ERP != nil || overview.Recent[1].ERP == nil || *overview.Recent[1].ERP != .06 {
+		t.Fatalf("overview ERP preview data: %+v (%v)", overview, err)
+	}
 }
 
 func TestBacktestAndParamsAPI(t *testing.T) {

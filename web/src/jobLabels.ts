@@ -1,0 +1,19 @@
+import type { JobStatus } from './api'
+
+export const JOB_TEXT: Record<string, string> = {
+  'sync-core': '极速同步今日核心指标', 'sync-fast': '刷新首页与自选',
+  'daily-maintenance': '证券名称与基金净值维护', sync: '增量同步核心与全市场', backfill: '全量历史回填',
+  breadth: '更新市场广度', 'breadth-backfill': '回填全市场日线与广度', funds: '场外基金净值同步',
+  crosscheck: '多源交叉核对', gapfill: '补齐个股日线缺口', names: '更新股票与基金名称',
+  'ext-backfill': '回填 K 线与估值指标', fundamentals: '同步财报与现金分红',
+  'cn-index-warmup': '补齐境内宽基与估值雷达', 'global-index-warmup': '补齐海外与宏观指数', derived: '本地重算派生指标',
+}
+
+export function jobPhaseLabel(job: JobStatus) {
+  switch (job.phase) {
+    case 'core': return job.current === 'score' ? '重算市场温度' : '同步核心指标'
+    case 'watchlist': return '同步自选与持仓'
+    case 'stocks': return '后台个股同步'
+    default: return JOB_TEXT[job.kind] ?? job.kind
+  }
+}

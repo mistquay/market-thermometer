@@ -8,11 +8,9 @@ import {
   ChevronRight,
   Compass,
   Flame,
-  Lightbulb,
   Minus,
   Radio,
   RefreshCw,
-  ShieldCheck,
   Sparkles,
   Thermometer,
   TrendingUp,
@@ -27,6 +25,13 @@ import { useTheme } from './theme'
 import MarketBreadthPanel from './MarketBreadth'
 
 type GaugeZone = { from: number; to: number; color: string; label?: string }
+const overviewTabs = [
+  { key: 'market', label: '估值雷达与市场广度' },
+  { key: 'trend', label: '走势与信号' },
+  { key: 'brief', label: '盘后投研简报' },
+  { key: 'model', label: '算法推导' },
+] as const
+type OverviewTab = (typeof overviewTabs)[number]['key']
 
 function GaugeMeter({
   value,
@@ -241,7 +246,7 @@ export default function Overview() {
   const [radarBusy, setRadarBusy] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [syncError, setSyncError] = useState('')
-  const [proOpen, setProOpen] = useState(false)
+  const [section, setSection] = useState<OverviewTab>('market')
   const [erpOpen, setERPOpen] = useState(false)
   const [error, setError] = useState('')
   const { theme } = useTheme()
@@ -508,6 +513,19 @@ export default function Overview() {
     }
   }, [data, theme])
 
+  const erpPreview = useMemo<EChartsOption | null>(() => {
+    const recent = data?.recent?.slice(-60) ?? []
+    const values = recent.map(row => row.erp == null ? null : row.erp * 100)
+    if (values.filter(value => value !== null).length < 2) return null
+    const accent = cssVar('--accent')
+    return { animation: false, grid: { left: 1, right: 2, top: 7, bottom: 5 },
+      tooltip: { trigger: 'axis', confine: true, valueFormatter: (v: unknown) => typeof v === 'number' ? `${v.toFixed(2)}%` : '—' },
+      xAxis: { type: 'category', show: false, boundaryGap: false, data: recent.map(row => row.date) },
+      yAxis: { type: 'value', show: false, scale: true },
+      series: [{ type: 'line', name: '股债利差', data: values, showSymbol: false, lineStyle: { color: accent, width: 1.6 }, itemStyle: { color: accent }, areaStyle: { color: accent, opacity: 0.08 } }],
+    }
+  }, [data, theme])
+
   if (error) return <div className="error" role="alert">{error}</div>
   if (!data) return <OverviewSkeleton />
   const d = data.last
@@ -554,21 +572,11 @@ export default function Overview() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="m-0">今日市场 · 大盘温度计</h1>
+            <h1 className="m-0">今日市场</h1>
             <span className="rounded-md border border-[var(--line-strong)] bg-[var(--panel)] px-2 py-0.5 text-xs font-medium text-[var(--ink-2)] mono">
               {data.index} · {d.close?.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
             </span>
             <span className="text-xs text-[var(--ink-3)] mono">数据截至 {d.date}</span>
-            <button
-              type="button"
-              className="btn btn-ghost h-7 px-2.5 text-xs"
-              disabled={syncing}
-              onClick={quickSyncToday}
-              title="更新大盘温度、自选、模拟盘标的和核心 ETF"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              {syncing ? '正在同步…' : '刷新首页与自选（极速）'}
-            </button>
           </div>
         </div>
         <div className="seg">
@@ -587,502 +595,374 @@ export default function Overview() {
         </div>
       )}
 
-      {/* 3 秒看懂：傻瓜化核心结论大卡片 */}
-      <section className="panel relative overflow-hidden p-5">
-        <div
-          className="pointer-events-none absolute inset-x-0 top-0 h-[3px]"
-          style={{ background: 'linear-gradient(90deg, var(--t-cold-2) 0%, var(--accent) 50%, var(--t-hot-2) 100%)' }}
-          aria-hidden
-        />
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.2fr_1fr]">
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--accent)]">
-                <Lightbulb className="h-3.5 w-3.5" />
-                今日一句话结论
-              </span>
-              {zone && (
-                <span
-                  className="tag"
-                  style={{ color: zone.color, background: `color-mix(in srgb, ${zone.color} 14%, transparent)` }}
-                >
-                  情绪：{zone.label}（{fmt(d.tS)}°）
-                </span>
-              )}
-              {d.tier && (
-                <span
-                  className="tag"
-                  style={{ color: tierColor, background: `color-mix(in srgb, ${tierColor} 14%, transparent)` }}
-                >
-                  估值：{TIER_TEXT[d.tier]}
-                </span>
-              )}
-            </div>
-
-            <div className="text-base leading-relaxed font-semibold text-[var(--ink)]">
-              {zone?.advice ?? '等待市场数据完善。'}
-            </div>
-
-            <p className="m-0 text-xs leading-relaxed text-[var(--ink-2)]">
-              <strong className="text-[var(--ink)]">择时阶段（{PHASE_TEXT[data.phase ?? 'IDLE'] ?? '平稳观望'}）：</strong>
-              {PHASE_HINT[data.phase ?? 'IDLE'] ?? PHASE_HINT.IDLE}
-            </p>
-          </div>
-
-          {/* 右侧：参考仓位水位卡 */}
-          {data.position && (
-            <div className="flex flex-col justify-between rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] p-4">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-2)]">
-                  <ShieldCheck className="h-4 w-4 text-[var(--accent)]" />
-                  当前模型参考总仓位
-                </span>
-                <span className="text-2xl font-bold tracking-tight text-[var(--accent)] mono">{posFinalPct}%</span>
-              </div>
-              <div className="my-2.5 flex h-3 w-full overflow-hidden rounded-full border border-[var(--line)] bg-[var(--panel)]">
-                <div
-                  className="h-full transition-all duration-300"
-                  style={{ width: `${Math.min(posFinalPct, posBasePct)}%`, background: tierColor }}
-                  title={`估值底仓 ${posBasePct}%`}
-                />
-                {posOverlayPct > 0 && (
-                  <div
-                    className="h-full transition-all duration-300"
-                    style={{ width: `${Math.max(0, posFinalPct - posBasePct)}%`, background: 'var(--accent)' }}
-                    title={`择时信号加仓 +${posOverlayPct}%`}
-                  />
-                )}
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-2)]">
-                <span>
-                  {TIER_TEXT[data.position.tier] ?? '合理'}底仓 <strong className="mono text-[var(--ink)]">{posBasePct}%</strong>
-                </span>
-                <span>
-                  温度信号调节{' '}
-                  <strong className={`mono ${posOverlayPct > 0 ? 'text-[var(--accent)]' : posOverlayPct < 0 ? 'val-hot' : ''}`}>
-                    {posOverlayPct >= 0 ? `+${posOverlayPct}%` : `${posOverlayPct}%`}
-                  </strong>
-                </span>
-                <span>
-                  现金留存 <strong className="mono text-[var(--ink)]">{Math.max(0, 100 - posFinalPct)}%</strong>
-                </span>
-              </div>
-              <div className="mt-3 flex items-center justify-between border-t border-[var(--line)] pt-2.5">
-                <span className="text-[11px] text-[var(--ink-3)]">将此目标仓位带入模拟盘测算应买/应卖股数</span>
-                <a href="#/sim?action=rebalance" className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] no-underline hover:underline">
-                  <Wallet className="h-3.5 w-3.5" />
-                  一键跟单调仓 →
-                </a>
-              </div>
-            </div>
-          )}
+      <section className="panel px-4 py-3.5" aria-label="市场概况">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <dl className="m-0 flex flex-wrap gap-x-8 gap-y-2">
+            <div><dt className="muted text-xs">今日温度</dt><dd className="m-0 font-semibold"><span className="text-xl tabular-nums" style={{ color: zone?.color }}>{fmt(d.tS, 1, '°')}</span> <span className="text-xs">{zone?.label}</span></dd></div>
+            <div><dt className="muted text-xs">估值参考</dt><dd className="m-0 text-xl font-semibold" style={{ color: tierColor }}>{TIER_TEXT[d.tier] ?? '—'}</dd></div>
+            <div><dt className="muted text-xs">模型目标仓位</dt><dd className="m-0 text-xl font-semibold tabular-nums">{data.position ? `${posFinalPct}%` : '—'}</dd></div>
+          </dl>
+          <button type="button" className="btn btn-primary" disabled={syncing} onClick={quickSyncToday} title="更新大盘温度、自选、模拟盘标的和核心 ETF">
+            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+            {syncing ? '正在同步…' : '刷新首页与自选（极速）'}
+          </button>
+        </div>
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs">
+          <p className="muted m-0">{PHASE_TEXT[data.phase ?? 'IDLE'] ?? '平稳观望'} · {zone?.advice ?? PHASE_HINT.IDLE}</p>
+          {data.position && <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="muted tabular-nums">底仓 {posBasePct}% · 择时 {posOverlayPct > 0 ? '+' : ''}{posOverlayPct}% · 现金 {Math.max(0, 100 - posFinalPct)}%</span>
+            <a href="#/sim?action=rebalance" className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline"><Wallet size={13} />模拟盘调仓</a>
+          </div>}
         </div>
       </section>
 
-      {/* 温度计与估值双半圆仪表盘 */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <section className="panel relative overflow-hidden p-5">
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-[2px]" style={{ background: zone?.color ?? 'var(--accent)' }} aria-hidden />
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-2)]">
-              <Thermometer className="h-3.5 w-3.5 text-[var(--accent)]" />
-              短期市场情绪温度（0°冰点 ~ 100°过热）
-            </span>
-            {zone && (
-              <span className="tag" style={{ color: zone.color, background: `color-mix(in srgb, ${zone.color} 14%, transparent)` }}>
-                {zone.label}
-              </span>
-            )}
-          </div>
-
-          <GaugeMeter
-            value={d.tS}
-            prev={data.prev?.tS ?? null}
-            color={zone?.color ?? 'var(--ink-2)'}
-            marks={[20, 35, 70, 80]}
+      <div className="grid gap-3 md:grid-cols-2">
+        <section className="panel min-w-0 p-4" aria-label="情绪温度计">
+          <h2 className="m-0 flex items-center gap-1.5 text-sm font-semibold"><Thermometer size={15} className="text-[var(--accent)]" />情绪温度计</h2>
+          <GaugeMeter value={d.tS} prev={data.prev?.tS ?? null} color={zone?.color ?? 'var(--ink-2)'} marks={[20, 35, 70, 80]}
             zones={[
-              { from: 0, to: 20, color: 'var(--t-cold-2)' },
-              { from: 20, to: 35, color: 'var(--t-cold-1)' },
-              { from: 35, to: 70, color: 'var(--t-neutral)' },
-              { from: 70, to: 80, color: 'var(--t-hot-1)' },
+              { from: 0, to: 20, color: 'var(--t-cold-2)' }, { from: 20, to: 35, color: 'var(--t-cold-1)' },
+              { from: 35, to: 70, color: 'var(--t-neutral)' }, { from: 70, to: 80, color: 'var(--t-hot-1)' },
               { from: 80, to: 100, color: 'var(--t-hot-2)' },
             ]}
           />
-
-          <p className="mt-3 mb-0 text-center text-xs leading-relaxed text-[var(--ink-2)]">
-            ≤20° 极寒冰点（机会区） · ≥80° 极度过热（风险区）
-          </p>
+          <p className="muted m-0 text-center text-xs">≤20° 冰点 · ≥80° 过热</p>
         </section>
 
-        <section className="panel relative overflow-hidden p-5">
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-[2px]" style={{ background: tierColor }} aria-hidden />
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-2)]">
-              <TrendingUp className="h-3.5 w-3.5 text-[var(--accent)]" />
-              估值水位 · {VALUATION_ANCHORS[valuationMode]}
-            </span>
-            {d.tier && (
-              <span className="tag" style={{ color: tierColor, background: `color-mix(in srgb, ${tierColor} 14%, transparent)` }}>
-                {TIER_TEXT[d.tier]}
-              </span>
-            )}
+        <section className="panel flex min-w-0 flex-col gap-2 p-4" aria-label="宏观估值与股债利差">
+          <h2 className="m-0 flex items-center gap-1.5 text-sm font-semibold"><TrendingUp size={15} className="text-[var(--accent)]" />宏观估值与股债利差</h2>
+          <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+            <span className="muted">估值水位 · {VALUATION_ANCHORS[valuationMode]}</span>
+            <span className="text-xl font-semibold tabular-nums" style={{ color: tierColor }}>{fmt(d.v, 0)}</span>
           </div>
-
-          <GaugeMeter
-            value={d.v}
-            prev={data.prev?.v ?? null}
-            color={tierColor}
-            marks={[p.cheapBelow, p.expensiveAbove]}
-            zones={[
-              { from: 0, to: p.cheapBelow, color: 'var(--t-cold-2)' },
-              { from: p.cheapBelow, to: p.expensiveAbove, color: 'var(--t-neutral)' },
-              { from: p.expensiveAbove, to: 100, color: 'var(--t-hot-2)' },
-            ]}
-          />
-
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-2)]">
-            <span>{valuationMode === 'neutral' ? '估值档固定为合理' : `≤${p.cheapBelow} 便宜 · ≥${p.expensiveAbove} 偏贵`}</span>
-            <button type="button" className="btn btn-ghost" aria-expanded={erpOpen} aria-controls="overview-erp" onClick={() => setERPOpen(!erpOpen)}>
-              股债性价比 {fmt(d.erp === null ? null : d.erp * 100, 2, '%')}{erpOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs">
+            <span className="muted">近 60 个交易日的股债利差</span>
+            <button type="button" className="btn btn-ghost h-7" aria-expanded={erpOpen} aria-controls="overview-erp" onClick={() => setERPOpen(!erpOpen)}>
+              股债性价比 {fmt(d.erp === null ? null : d.erp * 100, 2, '%')}{erpOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
             </button>
           </div>
+          {erpPreview ? <EChart option={erpPreview} height={85} /> : <p className="muted m-0 text-xs">暂无连续利差数据。</p>}
+          <p className="muted m-0 text-xs">{valuationMode === 'neutral' ? '估值档固定为合理' : `≤${p.cheapBelow} 便宜 · ≥${p.expensiveAbove} 偏贵`}</p>
         </section>
       </div>
 
       {erpOpen && <ERPChart id="overview-erp" />}
 
-      {/* 最近信号动态 */}
-      <section className="panel grid grid-cols-1 gap-5 p-5 md:grid-cols-[230px_1fr]">
-        <div className="flex flex-col justify-between gap-2 md:border-r md:border-[var(--line)] md:pr-5">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-2)]">
-            <Radio className="h-3.5 w-3.5 text-[var(--accent)]" />
-            最近择时动态
-          </div>
-          <div className="flex items-center gap-2.5 py-1">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--accent)] opacity-60" />
-              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[var(--accent)]" />
-            </span>
-            <span className="text-lg font-semibold tracking-tight text-[var(--ink)]">
-              {PHASE_TEXT[data.phase ?? 'IDLE'] ?? '平稳观望'}
-            </span>
-          </div>
-          <a href="#/signals" className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] no-underline hover:underline">
-            查看完整历史信号记录
-            <ArrowRight className="h-3.5 w-3.5" />
-          </a>
-        </div>
-
-        <div className="flex min-w-0 flex-col justify-center gap-2">
-          {(data.recentEvents ?? []).length === 0 ? (
-            <span className="text-xs text-[var(--ink-2)]">近期市场平稳，暂无信号变动。</span>
-          ) : (
-            (data.recentEvents ?? []).map((e, i) => (
-              <div key={i} className="flex flex-wrap items-center gap-2.5 rounded-lg bg-[var(--bg-subtle)] px-3 py-2 text-xs">
-                <span className="mono shrink-0 text-[var(--ink-2)]">{e.date}</span>
-                <span className={`tag ${e.type === 'BUY_DIP' ? 'tag-cold' : e.type === 'SELL_PEAK' ? 'tag-hot' : 'tag-muted'}`}>
-                  {EVENT_TEXT[e.type] ?? e.type}
-                  {e.observe ? '（仅观察）' : ''}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-[var(--ink-2)]">{humanizeReason(e.reason)}</span>
-              </div>
-            ))
-          )}
-        </div>
-      </section>
-
-      {/* 四维度直观进度条 */}
-      <section className="panel overflow-hidden">
-        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
-          <strong className="text-sm font-semibold">温度计四项细分体检指标</strong>
-          <span className="text-xs text-[var(--ink-2)]">0° = 近三年最冷清，100° = 近三年最狂热</span>
-        </div>
-        <div className="divide-y divide-[var(--line)]">
-          {dimList.map((x) => {
+      <section className="panel overflow-hidden" aria-label="四维市场体检">
+        <h2 className="m-0 border-b border-[var(--line)] px-4 py-2 text-sm font-semibold">四维市场体检</h2>
+        <div className="grid grid-cols-2 gap-px bg-[var(--line)] md:grid-cols-4">
+          {dimList.map(x => {
             const z = zoneOf(x.score)
-            return (
-              <div
-                key={x.name}
-                className={`grid grid-cols-1 items-center gap-3 px-5 py-3.5 md:grid-cols-[250px_1fr_56px_175px] ${
-                  x.enabled ? '' : 'opacity-55'
-                }`}
-              >
-                <div>
-                  <div className="flex items-center gap-1.5 text-sm font-medium text-[var(--ink)]">{x.name}</div>
-                  <div className="mt-0.5 text-[11.5px] text-[var(--ink-2)]">{x.hint}</div>
-                </div>
-                <div>
-                  {x.enabled ? (
-                    <div className="relative h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                      <div
-                        className="h-full rounded-full transition-all duration-300"
-                        style={{ width: `${x.score ?? 0}%`, background: z?.color ?? 'var(--line-strong)' }}
-                      />
-                    </div>
-                  ) : (
-                    <span className="tag tag-muted">未计入权重</span>
-                  )}
-                </div>
-                <div className="text-right text-base font-semibold mono" style={{ color: x.enabled ? z?.color : 'var(--ink-3)' }}>
-                  {x.enabled ? `${fmt(x.score, 0)}°` : '—'}
-                </div>
-                <div className="text-right text-xs text-[var(--ink-2)] mono">{x.raw}</div>
+            return <div key={x.name} className="min-w-0 bg-[var(--panel)] p-3" title={x.hint}>
+              <div className="flex flex-wrap items-baseline justify-between gap-1 text-xs">
+                <strong>{x.name}</strong><span className="tabular-nums" style={{ color: x.enabled ? z?.color : 'var(--ink-2)' }}>{x.enabled ? fmt(x.score, 0, '°') : '未计权'}</span>
               </div>
-            )
+              <div className="my-1.5 h-1 overflow-hidden rounded bg-[var(--bg-elevated)]" aria-hidden>
+                <div className="h-full rounded" style={{ width: `${x.enabled ? x.score ?? 0 : 0}%`, background: z?.color ?? 'var(--line-strong)' }} />
+              </div>
+              <div className="muted text-xs tabular-nums">{x.raw}</div>
+            </div>
           })}
         </div>
       </section>
 
-      {/* 近一年趋势图 */}
-      {chartOption && (
-        <section className="panel overflow-hidden">
-          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
-            <strong className="text-sm font-semibold">近一年温度与沪深300对照走势</strong>
-            <span className="text-xs text-[var(--ink-2)]">蓝色阴影为冰点机会区（≤20°），红色阴影为过热风险区（≥80°）</span>
-          </div>
-          <div className="p-3">
-            <EChart option={chartOption} height={310} />
-          </div>
-        </section>
-      )}
-
-      <MarketBreadthPanel data={breadth} error={breadthError} />
-
-      {/* 本地行业与主题 ETF 温度冷热榜 */}
-      {sectors && sectors.items.length > 0 && (
-        <section className="panel overflow-hidden">
-          <div className="panel-head flex-wrap border-b border-[var(--line)]">
-            <Flame className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-            <strong className="text-sm font-semibold">行业与主题 ETF 温度榜</strong>
-            <span className="text-xs text-[var(--ink-2)]">
-              按冷热从低到高排序（低温 = 近三年低位蓄势，高温 = 资金抱团活跃）· 点击直达 K 线
-            </span>
-            {sectors.asOf && <span className="ml-auto mono text-xs text-[var(--ink-3)]">截至 {sectors.asOf}</span>}
-          </div>
-          <div className="table-scroll">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>行业 / 主题 ETF</th>
-                  <th>赛道分类</th>
-                  <th className="num">最新价</th>
-                  <th>板块温度（0°~100°）</th>
-                  <th className="num">近5日</th>
-                  <th className="num">近20日</th>
-                  <th className="num">近60日</th>
-                  <th className="num">相对年线(MA200)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sectors.items.map((etf) => {
-                  const tColor =
-                    etf.status === 'cold'
-                      ? 'var(--t-cold-2)'
-                      : etf.status === 'cool'
-                        ? 'var(--t-cold-1)'
-                        : etf.status === 'hot'
-                          ? 'var(--t-hot-2)'
-                          : 'var(--accent)'
-                  const sLabel =
-                    etf.status === 'cold' ? '冰点低迷' : etf.status === 'cool' ? '低温蓄势' : etf.status === 'hot' ? '短期过热' : '趋势活跃'
-                  const rFmt = (v: Num) =>
-                    v === null ? '—' : <span className={v > 0 ? 'up' : v < 0 ? 'down' : ''}>{`${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`}</span>
-                  return (
-                    <tr
-                      key={etf.code}
-                      className="cursor-pointer"
-                      onClick={() => {
-                        location.hash = `#/quote/fund/${etf.code}`
-                      }}
-                    >
-                      <td className="nowrap">
-                        <span className="font-medium text-[var(--ink)]">{etf.name}</span>
-                        <span className="ml-2 mono text-xs text-[var(--accent)]">{etf.code}</span>
-                      </td>
-                      <td className="nowrap">
-                        <span className="tag tag-muted">{etf.category}</span>
-                      </td>
-                      <td className="num mono nowrap">{etf.close.toFixed(3)}</td>
-                      <td className="nowrap">
-                        <div className="flex items-center gap-2.5">
-                          <div className="h-2 w-24 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                            <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(2, etf.temp))}%`, background: tColor }} />
-                          </div>
-                          <strong className="mono text-xs" style={{ color: tColor }}>
-                            {etf.temp.toFixed(0)}°
-                          </strong>
-                          <span className="text-[11px]" style={{ color: tColor }}>
-                            {sLabel}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="num mono small nowrap">{rFmt(etf.ret5d)}</td>
-                      <td className="num mono small nowrap">{rFmt(etf.ret20d)}</td>
-                      <td className="num mono small nowrap">{rFmt(etf.ret60d)}</td>
-                      <td className="num mono small nowrap">{rFmt(etf.distMa200)}</td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
-      {/* 多宽基估值雷达 */}
-      <ResearchBrief />
-      <section className="panel overflow-hidden">
-        <div className="panel-head border-b border-[var(--line)]">
-          <Compass className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-          <strong className="text-sm font-semibold">主流宽基指数估值比价表</strong>
-          <span className="text-xs text-[var(--ink-2)]">看看大盘、中小盘、红利、科创谁更便宜</span>
-          {radar?.stale && <span className="text-xs text-[var(--ink-2)]" role="status">部分数据来自历史缓存或备用行情</span>}
-          <button className="btn btn-ghost ml-auto" disabled={radarBusy} onClick={() => loadRadar(true)}>
-            <RefreshCw className={`h-3.5 w-3.5 ${radarBusy ? 'animate-spin' : ''}`} />
-            刷新
-          </button>
+      <div className="space-y-3">
+        <div className="tabs-bar overflow-x-auto" role="tablist" aria-label="市场研究模块" onKeyDown={(event) => {
+          const current = overviewTabs.findIndex(tab => tab.key === section)
+          const last = overviewTabs.length - 1
+          const next = event.key === 'ArrowRight' ? (current + 1) % overviewTabs.length : event.key === 'ArrowLeft' ? (current + last) % overviewTabs.length
+            : event.key === 'Home' ? 0 : event.key === 'End' ? last : -1
+          if (next < 0) return
+          event.preventDefault()
+          const tab = overviewTabs[next]
+          setSection(tab.key)
+          document.getElementById(`overview-tab-${tab.key}`)?.focus()
+        }}>
+          {overviewTabs.map(tab => <button key={tab.key} type="button" role="tab" aria-selected={section === tab.key} tabIndex={section === tab.key ? 0 : -1}
+            id={`overview-tab-${tab.key}`} aria-controls={`overview-panel-${tab.key}`} className={`tab-btn shrink-0 ${section === tab.key ? 'on' : ''}`}
+            onClick={() => setSection(tab.key)}>{tab.label}</button>)}
         </div>
-
-        {radar ? (
-          <>
-            {radarOption && (
-              <div className="border-b border-[var(--line)] bg-[var(--bg-subtle)]/40 px-4 pt-3 pb-2">
-                <EChart option={radarOption} height={240} />
+        <div id={`overview-panel-${section}`} className="min-w-0 space-y-3" role="tabpanel" aria-labelledby={`overview-tab-${section}`}>
+          {section === 'market' && <>
+            {/* 多宽基估值雷达 */}
+            <section className="panel overflow-hidden">
+              <div className="panel-head border-b border-[var(--line)]">
+                <Compass className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                <strong className="text-sm font-semibold">主流宽基指数估值比价表</strong>
+                <span className="text-xs text-[var(--ink-2)]">看看大盘、中小盘、红利、科创谁更便宜</span>
+                {radar?.stale && <span className="text-xs text-[var(--ink-2)]" role="status">部分数据来自历史缓存或备用行情</span>}
+                <button className="btn btn-ghost ml-auto" disabled={radarBusy} onClick={() => loadRadar(true)}>
+                  <RefreshCw className={`h-3.5 w-3.5 ${radarBusy ? 'animate-spin' : ''}`} />
+                  刷新
+                </button>
               </div>
-            )}
-            <div className="table-scroll">
-              <table className="table static">
-                <thead>
-                  <tr>
-                    <th>宽基指数</th>
-                    <th>风格定位</th>
-                    <th className="num">最新点位</th>
-                    <th className="num">市盈率 PE</th>
-                    <th className="num">10年估值分位</th>
-                    <th className="num">近20日 / 60日 / 1年涨跌</th>
-                    <th>估值评价</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {radar.items.map((x) => {
-                    const pct10 = x.pePct10Y
-                    const pctColor = (v: Num) =>
-                      v === null ? 'var(--ink-2)' : v <= 30 ? 'var(--t-cold-2)' : v >= 70 ? 'var(--t-hot-2)' : 'var(--accent)'
-                    const pFmt = (v: Num) => (v === null ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}%`)
-                    return (
-                      <tr key={x.code}>
-                        <td className="nowrap">
-                          <div className="font-medium text-[var(--ink)]">{x.name}</div>
-                          <div className="mono text-[11px] text-[var(--ink-3)]">{x.code}</div>
-                        </td>
-                        <td className="nowrap">
-                          <span className={`tag ${x.isTR ? 'tag-ok' : 'tag-muted'}`}>{x.style}</span>
-                        </td>
-                        {x.error ? (
-                          <td colSpan={5} className="muted small">暂不可用：{x.error}</td>
-                        ) : (
-                          <>
-                            <td className="num mono nowrap">{x.close.toFixed(2)}</td>
-                            <td className="num mono nowrap">
-                              {x.pe !== null ? x.pe.toFixed(2) : '—'}
-                              {x.peDate && x.peDate !== x.date && <div className="small muted">{x.peDate}</div>}
-                            </td>
-                            <td className="num mono nowrap">
-                              <strong style={{ color: pctColor(pct10) }}>{pct10 !== null ? `${pct10.toFixed(0)}%` : '—'}</strong>
-                            </td>
-                            <td className="num mono small nowrap">
-                              <span className={(x.ret20d ?? 0) >= 0 ? 'up' : 'down'}>{pFmt(x.ret20d)}</span>
-                              {' / '}
-                              <span className={(x.ret60d ?? 0) >= 0 ? 'up' : 'down'}>{pFmt(x.ret60d)}</span>
-                              {' / '}
-                              <span className={(x.ret250d ?? 0) >= 0 ? 'up' : 'down'}>{pFmt(x.ret250d)}</span>
-                            </td>
-                            <td className="nowrap">
-                              {x.tier ? (
-                                <span
-                                  className="tag"
-                                  style={{
-                                    color: TIER_COLOR[x.tier] ?? 'var(--ink-2)',
-                                    background: `color-mix(in srgb, ${TIER_COLOR[x.tier] ?? 'var(--ink-2)'} 14%, transparent)`,
-                                  }}
-                                >
-                                  {TIER_SHORT[x.tier] ?? x.tier}
-                                </span>
+
+              {radar ? (
+                <>
+                  {radarOption && (
+                    <div className="border-b border-[var(--line)] bg-[var(--bg-subtle)]/40 px-4 pt-3 pb-2">
+                      <EChart option={radarOption} height={240} />
+                    </div>
+                  )}
+                  <div className="table-scroll">
+                    <table className="table static">
+                      <thead>
+                        <tr>
+                          <th>宽基指数</th>
+                          <th>风格定位</th>
+                          <th className="num">最新点位</th>
+                          <th className="num">市盈率 PE</th>
+                          <th className="num">10年估值分位</th>
+                          <th className="num">近20日 / 60日 / 1年涨跌</th>
+                          <th>估值评价</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {radar.items.map((x) => {
+                          const pct10 = x.pePct10Y
+                          const pctColor = (v: Num) =>
+                            v === null ? 'var(--ink-2)' : v <= 30 ? 'var(--t-cold-2)' : v >= 70 ? 'var(--t-hot-2)' : 'var(--accent)'
+                          const pFmt = (v: Num) => (v === null ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}%`)
+                          return (
+                            <tr key={x.code}>
+                              <td className="nowrap">
+                                <div className="font-medium text-[var(--ink)]">{x.name}</div>
+                                <div className="mono text-[11px] text-[var(--ink-3)]">{x.code}</div>
+                              </td>
+                              <td className="nowrap">
+                                <span className={`tag ${x.isTR ? 'tag-ok' : 'tag-muted'}`}>{x.style}</span>
+                              </td>
+                              {x.error ? (
+                                <td colSpan={5} className="muted small">暂不可用：{x.error}</td>
                               ) : (
-                                '—'
+                                <>
+                                  <td className="num mono nowrap">{x.close.toFixed(2)}</td>
+                                  <td className="num mono nowrap">
+                                    {x.pe !== null ? x.pe.toFixed(2) : '—'}
+                                    {x.peDate && x.peDate !== x.date && <div className="small muted">{x.peDate}</div>}
+                                  </td>
+                                  <td className="num mono nowrap">
+                                    <strong style={{ color: pctColor(pct10) }}>{pct10 !== null ? `${pct10.toFixed(0)}%` : '—'}</strong>
+                                  </td>
+                                  <td className="num mono small nowrap">
+                                    <span className={(x.ret20d ?? 0) >= 0 ? 'up' : 'down'}>{pFmt(x.ret20d)}</span>
+                                    {' / '}
+                                    <span className={(x.ret60d ?? 0) >= 0 ? 'up' : 'down'}>{pFmt(x.ret60d)}</span>
+                                    {' / '}
+                                    <span className={(x.ret250d ?? 0) >= 0 ? 'up' : 'down'}>{pFmt(x.ret250d)}</span>
+                                  </td>
+                                  <td className="nowrap">
+                                    {x.tier ? (
+                                      <span
+                                        className="tag"
+                                        style={{
+                                          color: TIER_COLOR[x.tier] ?? 'var(--ink-2)',
+                                          background: `color-mix(in srgb, ${TIER_COLOR[x.tier] ?? 'var(--ink-2)'} 14%, transparent)`,
+                                        }}
+                                      >
+                                        {TIER_SHORT[x.tier] ?? x.tier}
+                                      </span>
+                                    ) : (
+                                      '—'
+                                    )}
+                                  </td>
+                                </>
                               )}
-                            </td>
-                          </>
-                        )}
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </>
-        ) : (
-          <div className="empty">{radarBusy ? '正在获取宽基指数估值…' : '点击右上角刷新加载宽基估值表。'}</div>
-        )}
-      </section>
-
-      {/* 默认折叠的数学推导面板（供进阶专业用户按需展开） */}
-      <section className="panel overflow-hidden">
-        <button
-          type="button"
-          onClick={() => setProOpen((v) => !v)}
-          className="flex w-full items-center justify-between px-5 py-3.5 text-left transition-colors hover:bg-[var(--bg-subtle)]"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            {proOpen ? <ChevronDown className="h-4 w-4 text-[var(--accent)]" /> : <ChevronRight className="h-4 w-4 text-[var(--ink-3)]" />}
-            <strong className="text-sm font-semibold text-[var(--ink)]">查看底层数学公式与参数推导明细（专业模式）</strong>
-            <span className="tag tag-muted">{data.paramsName || '默认校准方案'}</span>
-          </div>
-          <span className="text-xs text-[var(--accent)]">{proOpen ? '收起明细' : '点击展开'}</span>
-        </button>
-
-        {proOpen && (
-          <div className="grid grid-cols-1 gap-3 border-t border-[var(--line)] p-5 lg:grid-cols-3">
-            <div className="rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] p-4 text-xs text-[var(--ink-2)]">
-              <div className="font-semibold text-[var(--ink)]">宏观参考指标 · 股债性价比</div>
-              <div className="mt-2 rounded-lg border border-[var(--line)] bg-[var(--panel)] px-3 py-2 mono">
-                <div>ERP = 1/PE(T-1) − Y10(T-1)</div>
-                {data.raw?.pe != null && data.raw?.bondY10 != null && (
-                  <div className="mt-1 text-[var(--ink)]">
-                    = 1/{data.raw.pe.toFixed(2)} − {data.raw.bondY10.toFixed(2)}% ={' '}
-                    <strong className="text-[var(--accent)]">{fmt(d.erp === null ? null : d.erp * 100, 2, '%')}</strong>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
                   </div>
+                </>
+              ) : (
+                <div className="empty">{radarBusy ? '正在获取宽基指数估值…' : '点击右上角刷新加载宽基估值表。'}</div>
+              )}
+            </section>
+
+            <MarketBreadthPanel data={breadth} error={breadthError} />
+          </>}
+          {section === 'trend' && <>
+            {/* 最近信号动态 */}
+            <section className="panel grid grid-cols-1 gap-5 p-5 md:grid-cols-[230px_1fr]">
+              <div className="flex flex-col justify-between gap-2 md:border-r md:border-[var(--line)] md:pr-5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-2)]">
+                  <Radio className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  最近择时动态
+                </div>
+                <div className="flex items-center gap-2.5 py-1">
+                  <span className="relative flex h-2.5 w-2.5">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--accent)] opacity-60" />
+                    <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[var(--accent)]" />
+                  </span>
+                  <span className="text-lg font-semibold tracking-tight text-[var(--ink)]">
+                    {PHASE_TEXT[data.phase ?? 'IDLE'] ?? '平稳观望'}
+                  </span>
+                </div>
+                <a href="#/signals" className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] no-underline hover:underline">
+                  查看完整历史信号记录
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </a>
+              </div>
+
+              <div className="flex min-w-0 flex-col justify-center gap-2">
+                {(data.recentEvents ?? []).length === 0 ? (
+                  <span className="text-xs text-[var(--ink-2)]">近期市场平稳，暂无信号变动。</span>
+                ) : (
+                  (data.recentEvents ?? []).map((e, i) => (
+                    <div key={i} className="flex flex-wrap items-center gap-2.5 rounded-lg bg-[var(--bg-subtle)] px-3 py-2 text-xs">
+                      <span className="mono shrink-0 text-[var(--ink-2)]">{e.date}</span>
+                      <span className={`tag ${e.type === 'BUY_DIP' ? 'tag-cold' : e.type === 'SELL_PEAK' ? 'tag-hot' : 'tag-muted'}`}>
+                        {EVENT_TEXT[e.type] ?? e.type}
+                        {e.observe ? '（仅观察）' : ''}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-[var(--ink-2)]">{humanizeReason(e.reason)}</span>
+                    </div>
+                  ))
                 )}
               </div>
-              <div className="mt-2">
-                估值参考锚为 {VALUATION_ANCHORS[valuationMode]}{valuationMode !== 'neutral' && `（近 ${String(p.valuationWindow ?? 2520)} 个有效样本）`}，<strong className="mono">V = {fmt(d.v)}</strong>
-              </div>
-            </div>
+            </section>
 
-            <div className="rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] p-4 text-xs text-[var(--ink-2)]">
-              <div className="font-semibold text-[var(--ink)]">② 择时温度合成</div>
-              <div className="mt-2 space-y-1 mono">
-                <div>加权均分 T_base = <strong className="text-[var(--ink)]">{fmt(d.tBase)}</strong></div>
-                <div>
-                  平滑方式：{p.skipTPct ? `直通 EMA(${String(p.emaSpan ?? 3)})` : `二次分位 ${fmt(d.tPct)} → EMA(${String(p.emaSpan ?? 3)})`}
+            {/* 近一年趋势图 */}
+            {chartOption && (
+              <section className="panel overflow-hidden">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
+                  <strong className="text-sm font-semibold">近一年温度与沪深300对照走势</strong>
+                  <span className="text-xs text-[var(--ink-2)]">蓝色阴影为冰点机会区（≤20°），红色阴影为过热风险区（≥80°）</span>
                 </div>
-                <div>最终温度 T_s = <strong className="text-[var(--accent)]">{fmt(d.tS)}°</strong></div>
-              </div>
-            </div>
+                <div className="p-3">
+                  <EChart option={chartOption} height={310} />
+                </div>
+              </section>
+            )}
 
-            <div className="rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] p-4 text-xs text-[var(--ink-2)]">
-              <div className="font-semibold text-[var(--ink)]">③ 分层仓位规则</div>
-              <div className="mt-2 leading-relaxed">
-                底仓：便宜 {Math.round(((p.position as Record<string, number> | undefined)?.baseCheap ?? 0.8) * 100)}% / 合理{' '}
-                {Math.round(((p.position as Record<string, number> | undefined)?.baseFair ?? 0.5) * 100)}% / 昂贵{' '}
-                {Math.round(((p.position as Record<string, number> | undefined)?.baseExpensive ?? 0.2) * 100)}%，信号调节步长 ±
-                {Math.round(((p.position as Record<string, number> | undefined)?.step ?? 0.2) * 100)}%
+            {/* 本地行业与主题 ETF 温度冷热榜 */}
+            {sectors && sectors.items.length > 0 && (
+              <section className="panel overflow-hidden">
+                <div className="panel-head flex-wrap border-b border-[var(--line)]">
+                  <Flame className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                  <strong className="text-sm font-semibold">行业与主题 ETF 温度榜</strong>
+                  <span className="text-xs text-[var(--ink-2)]">
+                    按冷热从低到高排序（低温 = 近三年低位蓄势，高温 = 资金抱团活跃）· 点击直达 K 线
+                  </span>
+                  {sectors.asOf && <span className="ml-auto mono text-xs text-[var(--ink-3)]">截至 {sectors.asOf}</span>}
+                </div>
+                <div className="table-scroll">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>行业 / 主题 ETF</th>
+                        <th>赛道分类</th>
+                        <th className="num">最新价</th>
+                        <th>板块温度（0°~100°）</th>
+                        <th className="num">近5日</th>
+                        <th className="num">近20日</th>
+                        <th className="num">近60日</th>
+                        <th className="num">相对年线(MA200)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sectors.items.map((etf) => {
+                        const tColor =
+                          etf.status === 'cold'
+                            ? 'var(--t-cold-2)'
+                            : etf.status === 'cool'
+                              ? 'var(--t-cold-1)'
+                              : etf.status === 'hot'
+                                ? 'var(--t-hot-2)'
+                                : 'var(--accent)'
+                        const sLabel =
+                          etf.status === 'cold' ? '冰点低迷' : etf.status === 'cool' ? '低温蓄势' : etf.status === 'hot' ? '短期过热' : '趋势活跃'
+                        const rFmt = (v: Num) =>
+                          v === null ? '—' : <span className={v > 0 ? 'up' : v < 0 ? 'down' : ''}>{`${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`}</span>
+                        return (
+                          <tr
+                            key={etf.code}
+                            className="cursor-pointer"
+                            onClick={() => {
+                              location.hash = `#/quote/fund/${etf.code}`
+                            }}
+                          >
+                            <td className="nowrap">
+                              <span className="font-medium text-[var(--ink)]">{etf.name}</span>
+                              <span className="ml-2 mono text-xs text-[var(--accent)]">{etf.code}</span>
+                            </td>
+                            <td className="nowrap">
+                              <span className="tag tag-muted">{etf.category}</span>
+                            </td>
+                            <td className="num mono nowrap">{etf.close.toFixed(3)}</td>
+                            <td className="nowrap">
+                              <div className="flex items-center gap-2.5">
+                                <div className="h-2 w-24 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                                  <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(2, etf.temp))}%`, background: tColor }} />
+                                </div>
+                                <strong className="mono text-xs" style={{ color: tColor }}>
+                                  {etf.temp.toFixed(0)}°
+                                </strong>
+                                <span className="text-[11px]" style={{ color: tColor }}>
+                                  {sLabel}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="num mono small nowrap">{rFmt(etf.ret5d)}</td>
+                            <td className="num mono small nowrap">{rFmt(etf.ret20d)}</td>
+                            <td className="num mono small nowrap">{rFmt(etf.ret60d)}</td>
+                            <td className="num mono small nowrap">{rFmt(etf.distMa200)}</td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
+          </>}
+          {section === 'brief' && <ResearchBrief />}
+          {section === 'model' && <section className="panel overflow-hidden">
+            <div className="panel-head"><strong>生效模型</strong><span className="muted text-xs">{data.paramsName || '默认校准方案'}</span></div>
+            <div className="grid grid-cols-1 gap-3 border-t border-[var(--line)] p-5 lg:grid-cols-3">
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] p-4 text-xs text-[var(--ink-2)]">
+                <div className="font-semibold text-[var(--ink)]">宏观参考指标 · 股债性价比</div>
+                <div className="mt-2 rounded-lg border border-[var(--line)] bg-[var(--panel)] px-3 py-2 mono">
+                  <div>ERP = 1/PE(T-1) − Y10(T-1)</div>
+                  {data.raw?.pe != null && data.raw?.bondY10 != null && (
+                    <div className="mt-1 text-[var(--ink)]">
+                      = 1/{data.raw.pe.toFixed(2)} − {data.raw.bondY10.toFixed(2)}% ={' '}
+                      <strong className="text-[var(--accent)]">{fmt(d.erp === null ? null : d.erp * 100, 2, '%')}</strong>
+                    </div>
+                  )}
+                </div>
+                <div className="mt-2">
+                  估值参考锚为 {VALUATION_ANCHORS[valuationMode]}{valuationMode !== 'neutral' && `（近 ${String(p.valuationWindow ?? 2520)} 个有效样本）`}，<strong className="mono">V = {fmt(d.v)}</strong>
+                </div>
               </div>
-              <div className="mt-2 mono text-[11px] text-[var(--ink-3)]">参数指纹：{data.paramsVersion}</div>
+
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] p-4 text-xs text-[var(--ink-2)]">
+                <div className="font-semibold text-[var(--ink)]">② 择时温度合成</div>
+                <div className="mt-2 space-y-1 mono">
+                  <div>加权均分 T_base = <strong className="text-[var(--ink)]">{fmt(d.tBase)}</strong></div>
+                  <div>
+                    平滑方式：{p.skipTPct ? `直通 EMA(${String(p.emaSpan ?? 3)})` : `二次分位 ${fmt(d.tPct)} → EMA(${String(p.emaSpan ?? 3)})`}
+                  </div>
+                  <div>最终温度 T_s = <strong className="text-[var(--accent)]">{fmt(d.tS)}°</strong></div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] p-4 text-xs text-[var(--ink-2)]">
+                <div className="font-semibold text-[var(--ink)]">③ 分层仓位规则</div>
+                <div className="mt-2 leading-relaxed">
+                  底仓：便宜 {Math.round(((p.position as Record<string, number> | undefined)?.baseCheap ?? 0.8) * 100)}% / 合理{' '}
+                  {Math.round(((p.position as Record<string, number> | undefined)?.baseFair ?? 0.5) * 100)}% / 昂贵{' '}
+                  {Math.round(((p.position as Record<string, number> | undefined)?.baseExpensive ?? 0.2) * 100)}%，信号调节步长 ±
+                  {Math.round(((p.position as Record<string, number> | undefined)?.step ?? 0.2) * 100)}%
+                </div>
+                <div className="mt-2 mono text-[11px] text-[var(--ink-3)]">参数指纹：{data.paramsVersion}</div>
+              </div>
             </div>
-          </div>
-        )}
-      </section>
+          </section>}
+        </div>
+      </div>
 
       <p className="disclaimer">
         指标仅客观反映当前市场在历史中的冷热与估值位置，不构成具体买卖建议。

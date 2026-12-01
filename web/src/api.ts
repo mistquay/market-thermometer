@@ -36,6 +36,7 @@ export type JobStatus = {
   id: number
   kind: 'sync' | 'sync-core' | 'sync-fast' | 'daily-maintenance' | 'backfill' | 'breadth' | 'breadth-backfill' | 'funds' | 'crosscheck' | 'gapfill' | 'names' | 'ext-backfill' | 'derived'
   phase?: 'core' | 'watchlist' | 'stocks'
+  cancelable?: boolean
   state: 'running' | 'done' | 'failed' | 'partial'
   total: number
   done: number
@@ -169,7 +170,7 @@ export type Overview = {
   position?: { tier: string; base: number; overlay: number; weight: number; lastSignal?: string }
   last?: DayScore
   prev?: DayScore
-  recent?: { date: string; close: Num; tS: Num; v: Num }[]
+  recent?: { date: string; close: Num; tS: Num; v: Num; erp?: Num }[]
   phase?: string
   recentEvents?: SignalEvent[] | null
 }
@@ -721,6 +722,7 @@ export const api = {
     request<{ stats: { stocks: number; withBars: number; delisted: number; funds: number; first: string; last: string }; source: string }>('GET', '/api/stocks/stats'),
   startBreadth: (full: boolean) => request<JobStatus>('POST', '/api/jobs/breadth', { full }),
   currentJob: () => request<JobStatus | null>('GET', '/api/jobs/current'),
+  cancelJob: (id: number) => request<{ ok: boolean }>('POST', '/api/jobs/cancel', { id }),
   overview: () => request<Overview>('GET', '/api/overview'),
   radar: (refresh = false) => request<RadarResp>('GET', `/api/radar${refresh ? '?refresh=1' : ''}`),
   erpHistory: (code: string) => request<ERPHistory>('GET', `/api/erp/history?code=${encodeURIComponent(code)}`),
