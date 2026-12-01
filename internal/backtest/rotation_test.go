@@ -67,3 +67,20 @@ func TestRotationReportsClosedAndOpenHoldingRounds(t *testing.T) {
 		t.Fatalf("rotation trade returns did not reflect fees: %+v", paid.Trades)
 	}
 }
+
+func TestRotationBenchmarkInvestsFullyAndAddsNewListingAtRebalance(t *testing.T) {
+	spec := RotationSpec{Universe: []string{"510300", "159915"}, Lookback: 2, Top: 1, Factor: "roc", Frequency: "days", Every: 2, Weighting: "equal", Filter: "none"}
+	result := RunRotation(spec, map[string][]CustomSeriesPoint{
+		"510300": rotationSeries(10, 20, 30, 40, 40, 60),
+		"159915": rotationSeries(0, 0, 10, 10, 20, 20),
+	})
+	want := []float64{1, 2, 3, 4, 6, 7}
+	if len(result.BenchEquity) != len(want) {
+		t.Fatalf("benchmark equity: %v", result.BenchEquity)
+	}
+	for i, value := range want {
+		if math.Abs(result.BenchEquity[i]-value) > 1e-12 {
+			t.Fatalf("benchmark equity=%v, want %v", result.BenchEquity, want)
+		}
+	}
+}

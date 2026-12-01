@@ -144,6 +144,7 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 	position := []float64{}
 	var risk perf.Config
 	cash, benchCash := 1.0, 1.0
+	benchmarkCount := 0
 	var lastBucket string
 	for _, date := range calendar {
 		for i := range assets {
@@ -156,13 +157,8 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 			continue
 		}
 		day := len(res.Dates)
-		if day == 0 {
-			for i := range spec.Universe {
-				if assets[i].last > 0 {
-					allocation := 1 / float64(len(spec.Universe))
-					assets[i].benchShares, benchCash = allocation/assets[i].last, benchCash-allocation
-				}
-			}
+		if day == 0 || pending != nil {
+			benchCash, benchmarkCount = rebalanceRotationBenchmark(assets[:len(spec.Universe)], benchCash, benchmarkCount)
 		}
 		var turnover float64
 		if pending != nil {
@@ -218,6 +214,27 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 	}
 	res.Yearly = yearlyStats(res.Dates, res.Equity, res.BenchEquity)
 	return res
+}
+
+// 首日对有行情的标的等权建仓，之后仅在调仓日纳入新上市标的。
+func rebalanceRotationBenchmark(assets []rotationAsset, cash float64, previousCount int) (float64, int) {
+	count, equity := 0, cash
+	for _, asset := range assets {
+		if asset.last > 0 {
+			count++
+			equity += asset.benchShares * asset.last
+		}
+	}
+	if count <= previousCount {
+		return cash, previousCount
+	}
+	allocation := equity / float64(count)
+	for i := range assets {
+		if assets[i].last > 0 {
+			assets[i].benchShares = allocation / assets[i].last
+		}
+	}
+	return 0, count
 }
 
 func rotationAllocationChanged(previous, next map[string]float64) bool {
