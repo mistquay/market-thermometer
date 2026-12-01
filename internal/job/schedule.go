@@ -25,8 +25,11 @@ const (
 	FullStocksManual       = "manual"
 	settingFullStocksDue   = "schedule.full_stocks.due"
 	settingFullStocksDone  = "schedule.full_stocks.done"
+	settingFullStocksRetry = "schedule.full_stocks.retry"
 	settingMaintenanceDone = "schedule.daily_maintenance.done"
 	fullStocksDelay        = 90 * time.Second
+	fullStocksMaxAttempts  = 4
+	fullStocksRetryDelay   = 30 * time.Minute
 )
 
 // Scheduler 是 mt serve 内置的每日任务（设计文档 §6.4）：
@@ -122,10 +125,16 @@ func (s *Scheduler) runStocks(ctx context.Context) {
 func (s *Scheduler) queueStocks(ctx context.Context, today string) error {
 	st := s.runner.store
 	due, err := st.Setting(ctx, settingFullStocksDue)
-	if err != nil || strings.HasPrefix(due, today+"T") {
+	if err != nil {
 		return err
 	}
-	return st.SetSetting(ctx, settingFullStocksDue, s.now().In(ds.Shanghai).Add(fullStocksDelay).Format(time.RFC3339Nano))
+	if queued, err := time.Parse(time.RFC3339Nano, due); err == nil && queued.In(ds.Shanghai).Format(time.DateOnly) >= today {
+		return nil
+	}
+	return st.SetSettings(ctx, map[string]string{
+		settingFullStocksDue:   s.now().In(ds.Shanghai).Add(fullStocksDelay).Format(time.RFC3339Nano),
+		settingFullStocksRetry: "0",
+	})
 }
 
 func (s *Scheduler) tickStocks(ctx context.Context) {
@@ -136,11 +145,15 @@ func (s *Scheduler) tickStocks(ctx context.Context) {
 	now := s.now().In(ds.Shanghai)
 	today := now.Format(time.DateOnly)
 	value, err := st.Setting(ctx, settingFullStocksDue)
-	if err != nil || !strings.HasPrefix(value, today+"T") {
+	if err != nil {
 		return
 	}
 	due, err := time.Parse(time.RFC3339Nano, value)
 	if err != nil || now.Before(due) {
+		return
+	}
+	dueDate := due.In(ds.Shanghai).Format(time.DateOnly)
+	if dueDate != today {
 		return
 	}
 	done, err := st.Setting(ctx, settingFullStocksDone)
@@ -151,18 +164,8 @@ func (s *Scheduler) tickStocks(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	if mode != FullStocksManual && done < today {
-		err = s.syncStocks(ctx)
-		if errors.Is(err, ErrBusy) || ctx.Err() != nil {
-			return
-		}
-		if err != nil && !errors.Is(err, ErrNoStockSource) && !errors.Is(err, ErrJobCanceled) {
-			s.logf("调度：全市场后台同步出错：%v", err)
-		}
-		if err := st.SetSetting(ctx, settingFullStocksDone, today); err != nil {
-			s.logf("调度：保存全市场同步状态失败：%v", err)
-		}
-		if errors.Is(err, ErrJobCanceled) {
+	if mode != FullStocksManual && done < dueDate {
+		if !s.tryFullStocks(ctx, dueDate) {
 			return
 		}
 	}
@@ -173,6 +176,49 @@ func (s *Scheduler) tickStocks(ctx context.Context) {
 			}
 		}
 	}
+}
+
+func (s *Scheduler) tryFullStocks(ctx context.Context, date string) bool {
+	st := s.runner.store
+	value, err := st.Setting(ctx, settingFullStocksRetry)
+	if err != nil {
+		s.logf("调度：读取全市场同步重试状态失败：%v", err)
+		return false
+	}
+	attempts, _ := strconv.Atoi(value)
+	deadline := atShanghai(date, 22*time.Hour)
+	if attempts >= fullStocksMaxAttempts || (attempts > 0 && s.now().After(deadline)) {
+		return true
+	}
+	err = s.syncStocks(ctx)
+	if errors.Is(err, ErrBusy) || ctx.Err() != nil {
+		return false
+	}
+	if err == nil || errors.Is(err, ErrNoStockSource) || errors.Is(err, ErrJobCanceled) {
+		if saveErr := st.SetSetting(ctx, settingFullStocksDone, date); saveErr != nil {
+			s.logf("调度：保存全市场同步状态失败：%v", saveErr)
+		}
+		return !errors.Is(err, ErrJobCanceled)
+	}
+	s.logf("调度：全市场后台同步出错：%v", err)
+	attempts++
+	next := s.now().In(ds.Shanghai).Add(fullStocksRetryDelay)
+	if next.After(deadline) {
+		attempts = fullStocksMaxAttempts
+	}
+	settings := map[string]string{settingFullStocksRetry: strconv.Itoa(attempts)}
+	if attempts < fullStocksMaxAttempts {
+		settings[settingFullStocksDue] = next.Format(time.RFC3339Nano)
+	}
+	if err := st.SetSettings(ctx, settings); err != nil {
+		s.logf("调度：保存全市场同步重试状态失败：%v", err)
+	}
+	return true
+}
+
+func atShanghai(date string, sinceMidnight time.Duration) time.Time {
+	midnight, _ := time.ParseInLocation(time.DateOnly, date, ds.Shanghai)
+	return midnight.Add(sinceMidnight)
 }
 
 // ParseHHMM 解析 "HH:MM" 为距当日 0 点的时长。
@@ -273,7 +319,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 	case final && have:
 		s.logf("调度：%s 截止时数据仍不完整（降级日），照常推送并注明", today)
 	case final:
-		s.logf("调度：截至 %v 没有 %s 的沪深300 数据，视为非交易日", s.Deadline, today)
+		s.logf("调度：截至 %s 没有 %s 的沪深300 数据，视为非交易日", midnight.Add(dl).Format("15:04"), today)
 		s.finish(ctx, today)
 		return
 	default:

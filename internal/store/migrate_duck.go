@@ -340,10 +340,13 @@ func copyTableStream(ctx context.Context, src, dst *sql.DB, dstLabel, table, sel
 func (s *Store) migrateLegacyToDuckDB() error {
 	ctx := context.Background()
 	done, err := s.Setting(ctx, "duckdb.migrated_v1")
-	if err != nil || done == "1" {
+	if err != nil {
 		return err
 	}
 	if s.path == ":memory:" || strings.HasPrefix(s.path, "file::memory:") {
+		if done == "1" {
+			return nil
+		}
 		_ = s.SetSetting(ctx, "duckdb.tick_split_v1", "1")
 		_ = s.SetSetting(ctx, "sqlite.vacuum_after_duck_v1", "1")
 		return s.SetSetting(ctx, "duckdb.migrated_v1", "1")
@@ -377,51 +380,87 @@ func (s *Store) migrateLegacyToDuckDB() error {
 		{s.tick, s.tickPath, "pm_spot", "symbol, t, p", "INSERT INTO pm_spot(symbol,t,p)", 3, 1500},
 	}
 
-	for _, sp := range specs {
-		if !sqliteHasTable(ctx, s.db, sp.table) {
-			continue
-		}
-		n, err := copyTableStream(ctx, s.db, sp.dst, sp.dstLabel, sp.table, sp.cols, sp.ins, sp.ncols, sp.batch)
-		if err != nil {
-			return err
-		}
-		totalMigrated += n
-		if n > 0 {
-			_, _ = s.db.ExecContext(ctx, "DROP TABLE IF EXISTS "+sp.table)
-		}
-	}
-
-	// 检查是否存在旧版独立 SQLite 高频库（mt-tick.db），一并迁入独立 tick.duckdb
-	legacyTick := DefaultLegacyTickSQLitePath(s.path)
-	if legacyTick != "" && legacyTick != s.tickPath {
-		if _, err := os.Stat(legacyTick); err == nil {
-			oldTick, oerr := sql.Open("sqlite", "file:"+filepath.ToSlash(legacyTick)+"?mode=ro")
-			if oerr == nil {
-				var n1, n2, n3 int
-				var e1, e2, e3 error
-				if sqliteHasTable(ctx, oldTick, "pm_book_token") {
-					n1, e1 = copyTableStream(ctx, oldTick, s.tick, s.tickPath, "pm_book_token", "id, token", "INSERT INTO pm_book_token(id,token)", 2, 1000)
-				}
-				if sqliteHasTable(ctx, oldTick, "pm_book") {
-					n2, e2 = copyTableStream(ctx, oldTick, s.tick, s.tickPath, "pm_book", "k, t, bids, asks", "INSERT INTO pm_book(k,t,bids,asks)", 4, 1000)
-				}
-				if sqliteHasTable(ctx, oldTick, "pm_spot") {
-					n3, e3 = copyTableStream(ctx, oldTick, s.tick, s.tickPath, "pm_spot", "symbol, t, p", "INSERT INTO pm_spot(symbol,t,p)", 3, 1500)
-				}
-				_ = oldTick.Close()
-				if e1 == nil && e2 == nil && e3 == nil {
-					totalMigrated += n1 + n2 + n3
-					_ = os.Rename(legacyTick, legacyTick+".migrated.bak")
-				}
+	if done != "1" {
+		for _, sp := range specs {
+			if !sqliteHasTable(ctx, s.db, sp.table) {
+				continue
+			}
+			n, err := copyTableStream(ctx, s.db, sp.dst, sp.dstLabel, sp.table, sp.cols, sp.ins, sp.ncols, sp.batch)
+			if err != nil {
+				return err
+			}
+			totalMigrated += n
+			if _, err := s.db.ExecContext(ctx, "DROP TABLE IF EXISTS "+sp.table); err != nil {
+				return fmt.Errorf("删除已迁移的旧表 %s: %w", sp.table, err)
 			}
 		}
 	}
+	legacyTick := DefaultLegacyTickSQLitePath(s.path)
+	n, err := s.migrateLegacyTick(ctx, legacyTick)
+	if err != nil {
+		log.Printf("store/duckdb: 旧高频库迁移未完成，下次启动重试：%v", err)
+		return s.SetSetting(ctx, "duckdb.legacy_tick_pending", "1")
+	}
+	totalMigrated += n
 
 	if totalMigrated > 0 {
 		log.Printf("store/duckdb: 历史时序数据无损迁移完成，共 %d 行，耗时 %v", totalMigrated, time.Since(began).Round(time.Millisecond))
 	}
-	_ = s.SetSetting(ctx, "duckdb.tick_split_v1", "1")
-	return s.SetSetting(ctx, "duckdb.migrated_v1", "1")
+	if done == "1" && n == 0 {
+		pending, err := s.Setting(ctx, "duckdb.legacy_tick_pending")
+		if err != nil || pending != "1" {
+			return err
+		}
+	}
+	settings := map[string]string{"duckdb.migrated_v1": "1", "duckdb.legacy_tick_pending": "0"}
+	if done != "1" {
+		settings["duckdb.tick_split_v1"] = "1"
+	}
+	return s.SetSettings(ctx, settings)
+}
+
+func (s *Store) migrateLegacyTick(ctx context.Context, legacyTick string) (int, error) {
+	if legacyTick == "" || legacyTick == s.tickPath {
+		return 0, nil
+	}
+	if _, err := os.Stat(legacyTick); os.IsNotExist(err) {
+		return 0, nil
+	} else if err != nil {
+		return 0, err
+	}
+	old, err := sql.Open("sqlite", "file:"+filepath.ToSlash(legacyTick)+"?mode=ro")
+	if err != nil {
+		return 0, err
+	}
+	defer old.Close()
+	tables := []struct {
+		name, cols      string
+		colCount, batch int
+	}{
+		{"pm_book_token", "id,token", 2, 1000},
+		{"pm_book", "k,t,bids,asks", 4, 1000},
+		{"pm_spot", "symbol,t,p", 3, 1500},
+	}
+	var migrated int
+	for _, spec := range tables {
+		var present bool
+		if err := old.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)`, spec.name).Scan(&present); err != nil {
+			return migrated, err
+		}
+		if !present {
+			continue
+		}
+		ins := "INSERT INTO " + spec.name + "(" + spec.cols + ")"
+		n, err := copyTableStream(ctx, old, s.tick, s.tickPath, spec.name, spec.cols, ins, spec.colCount, spec.batch)
+		if err != nil {
+			return migrated, err
+		}
+		migrated += n
+	}
+	if err := old.Close(); err != nil {
+		return migrated, err
+	}
+	return migrated, os.Rename(legacyTick, legacyTick+".migrated.bak")
 }
 
 // migrateTickSplitV1 将早期已迁入 market.duckdb 的 pm_book_token / pm_book / pm_spot 自动拆离至独立 tick.duckdb。

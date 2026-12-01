@@ -186,9 +186,7 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 	srcList, listFrom, err := r.listStocks(ctx)
 	if err != nil {
 		// 清单源（通常是本机 stockdb）不可用：本轮跳过，不逐只回退到在线源，否则全市场请求会触发限流（如腾讯 WAF）
-		r.logf("✗ 证券清单：%v", err)
-		r.logf("清单数据源不可用，本轮跳过个股日线同步（市场广度用本地已有数据计算）")
-		return nil
+		return fmt.Errorf("证券清单不可用，已保留本地日线和市场广度：%w", err)
 	}
 	if srcList == nil {
 		r.logf("没有数据源提供证券清单，沿用本地清单（新上市证券要等配置了清单源后才会加入）")
@@ -354,12 +352,16 @@ func (r *Runner) syncStockTasks(ctx, saveCtx context.Context, tasks []stockBarTa
 			bySrc[res.src]++
 			pending++
 		}
-		r.update(func(s *Status) { s.Done++ })
+		var done int
+		r.update(func(s *Status) {
+			s.Done++
+			done = s.Done
+		})
 		if pending >= stockBatch {
 			if err := flush(); err != nil {
 				return err
 			}
-			if done := r.Current().Done; done%(stockBatch*5) < stockBatch {
+			if done > 0 && done%(stockBatch*5) < stockBatch {
 				r.logf("… 已同步 %d / %d 只（%v）", done, len(tasks), r.now().Sub(began).Round(time.Second))
 			}
 		}

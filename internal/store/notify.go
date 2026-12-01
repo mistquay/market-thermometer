@@ -146,8 +146,26 @@ func (s *Store) Setting(ctx context.Context, key string) (string, error) {
 
 // SetSetting 写入设置项。
 func (s *Store) SetSetting(ctx context.Context, key, value string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
+	return setSetting(ctx, s.db, key, value)
+}
+
+func setSetting(ctx context.Context, db sqliteExecutor, key, value string) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
 	return err
+}
+
+func (s *Store) SetSettings(ctx context.Context, values map[string]string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for key, value := range values {
+		if err := setSetting(ctx, tx, key, value); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // PluginConfig 是 Web 上保存的外部插件设置（覆盖 config.yaml 中的 config）。

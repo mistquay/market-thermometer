@@ -282,6 +282,12 @@ func (s *Store) LastDate(ctx context.Context, metric ds.MetricID) (string, error
 	return d.String, err
 }
 
+func (s *Store) HasMetricDate(ctx context.Context, metric ds.MetricID, date string) (bool, error) {
+	var exists bool
+	err := s.duck.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM raw_metric WHERE metric=? AND trade_date=?)`, string(metric), date).Scan(&exists)
+	return exists, err
+}
+
 func (s *Store) LatestPoint(ctx context.Context, metric ds.MetricID) (ds.Point, bool, error) {
 	var p ds.Point
 	err := s.duck.QueryRowContext(ctx, `SELECT trade_date, value FROM raw_metric WHERE metric=? ORDER BY trade_date DESC LIMIT 1`, string(metric)).Scan(&p.Date, &p.Value)

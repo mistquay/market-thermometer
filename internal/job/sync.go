@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -162,7 +163,17 @@ func (r *Runner) update(f func(s *Status)) {
 
 func (r *Runner) logf(format string, args ...any) {
 	line := r.now().In(ds.Shanghai).Format("15:04:05 ") + fmt.Sprintf(format, args...)
-	r.update(func(s *Status) { s.Log = append(s.Log, line) })
+	r.update(func(s *Status) { appendJobLog(s, line) })
+}
+
+func appendJobLog(s *Status, line string) {
+	const maxLines = 500
+	if len(s.Log) == maxLines {
+		copy(s.Log, s.Log[1:])
+		s.Log[maxLines-1] = line
+		return
+	}
+	s.Log = append(s.Log, line)
 }
 
 // StartSync 在后台启动同步任务。full=true 时从 backfill_start 全量拉取，否则从库中最新日期往前 10 天增量拉取。
@@ -373,10 +384,14 @@ func (r *Runner) syncCoreMetrics(ctx context.Context, full, concurrent bool) (st
 }
 
 func (r *Runner) finishDailySync(ctx context.Context, id int64, state, detail string) *Status {
+	var date string
 	if ctx.Err() == nil {
 		r.settleSims(ctx) // 新数据到了：撮合模拟账户的待成交委托
 		if state != "failed" {
 			r.followSimAccounts(ctx, r.now())
+			if candidate := dailySyncDate(r.now()); candidate != "" && r.IsTradingDay(ctx, candidate) {
+				date = candidate
+			}
 		}
 	}
 	status := r.finish(id, state, detail)
@@ -389,13 +404,37 @@ func (r *Runner) finishDailySync(ctx context.Context, id int64, state, detail st
 		if watcher != nil {
 			watcher.enqueue(now)
 		}
-		if date := dailySyncDate(now); date != "" {
+		if date != "" {
 			for _, fn := range daily {
 				fn(date)
 			}
 		}
 	}
 	return status
+}
+
+// IsTradingDay 使用本地沪深300 收盘序列判断日期。无任何收盘数据时回退到工作日。
+func (r *Runner) IsTradingDay(ctx context.Context, date string) bool {
+	day, err := time.ParseInLocation(time.DateOnly, date, ds.Shanghai)
+	if err != nil || day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
+		return false
+	}
+	last, err := r.store.LastDate(ctx, ds.CNHS300Close)
+	if err != nil {
+		log.Printf("交易日检查失败：%v", err)
+		return false
+	}
+	if last == "" || last == date {
+		return true
+	}
+	if last < date {
+		return false
+	}
+	exists, err := r.store.HasMetricDate(ctx, ds.CNHS300Close, date)
+	if err != nil {
+		log.Printf("交易日检查失败：%v", err)
+	}
+	return err == nil && exists
 }
 
 func dailySyncDate(now time.Time) string {
@@ -431,9 +470,11 @@ func (r *Runner) finish(id int64, state, detail string) *Status {
 	finished := r.now()
 	if r.jobContext.Err() != nil {
 		state, detail = "canceled", "任务已取消，已提交的数据可继续使用"
-		r.cur.Log = append(r.cur.Log, finished.In(ds.Shanghai).Format("15:04:05 ")+detail)
+		appendJobLog(r.cur, finished.In(ds.Shanghai).Format("15:04:05 ")+detail)
 	}
-	_ = r.store.JobFinish(context.Background(), id, state, detail, finished)
+	if err := r.store.JobFinish(context.Background(), id, state, detail, finished); err != nil {
+		log.Printf("任务 %d 写入结束状态失败：%v", id, err)
+	}
 	r.jobCancel()
 	r.jobContext, r.jobCancel = nil, nil
 	r.cur.State, r.cur.Current, r.cur.FinishedAt = state, "", finished

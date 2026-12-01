@@ -49,6 +49,75 @@ func at(day, hhmm string) time.Time {
 	return t
 }
 
+func TestFullMarketFailuresRetryThreeTimes(t *testing.T) {
+	ctx := t.Context()
+	clock := at("2026-12-01", "18:00")
+	s, _ := newTestScheduler(t, &clock)
+	var calls int
+	s.syncStocks = func(context.Context) error { calls++; return errors.New("fixture network failure") }
+	if err := s.runner.store.SetSetting(ctx, settingFullStocksDue, clock.Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	s.tickStocks(ctx)
+	firstDue, err := s.runner.store.Setting(ctx, settingFullStocksDue)
+	if err != nil || firstDue != clock.Add(30*time.Minute).Format(time.RFC3339Nano) {
+		t.Errorf("first retry time %q: %v", firstDue, err)
+	}
+	for range 4 {
+		clock = clock.Add(30 * time.Minute)
+		s.tickStocks(ctx)
+	}
+	if done, _ := s.runner.store.Setting(ctx, settingFullStocksDone); calls != 4 || done != "" {
+		t.Fatalf("got %d attempts and success marker %q", calls, done)
+	}
+}
+
+func TestFullMarketDueSurvivesMidnight(t *testing.T) {
+	ctx := t.Context()
+	clock := at("2026-12-01", "23:59")
+	s, probe := newTestScheduler(t, &clock)
+	probe.have = true
+	if err := s.runner.store.SetSetting(ctx, SettingScheduleDeadline, "23:59"); err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	s.syncStocks = func(context.Context) error { calls++; return nil }
+	s.tick(ctx)
+	s.tickStocks(ctx)
+	due := clock.Add(fullStocksDelay)
+	clock = clock.Add(15 * time.Second)
+	if err := s.queueStocks(ctx, "2026-12-01"); err != nil {
+		t.Fatal(err)
+	}
+	clock = due
+	s.tickStocks(ctx)
+	s.tickStocks(ctx)
+	if calls != 1 {
+		t.Fatalf("got %d attempts across midnight, want one", calls)
+	}
+}
+
+func TestDailySyncDoesNotRunCloseHooksOnWeekdayHoliday(t *testing.T) {
+	ctx := t.Context()
+	clock := at("2026-10-07", "18:00")
+	s, _ := newTestScheduler(t, &clock)
+	r := s.runner
+	r.now = func() time.Time { return clock }
+	if _, err := r.store.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: "2026-09-30", Value: 4000}}, clock); err != nil {
+		t.Fatal(err)
+	}
+	var called []string
+	r.OnDailySync(func(date string) { called = append(called, date) })
+	jobCtx, id, err := r.begin(ctx, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.finishDailySync(jobCtx, id, "done", "fixture")
+	if len(called) != 0 {
+		t.Fatalf("close hooks ran on holiday: %v", called)
+	}
+}
+
 func TestSchedulerRetryUntilComplete(t *testing.T) {
 	ctx := context.Background()
 	clock := at("2026-11-25", "17:00") // 周三

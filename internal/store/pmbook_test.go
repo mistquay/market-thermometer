@@ -125,3 +125,49 @@ CREATE TABLE pm_spot (symbol TEXT NOT NULL, t INT NOT NULL, p REAL NOT NULL, PRI
 		t.Fatalf("legacy table still exists: %d %v", n, err)
 	}
 }
+
+func TestLegacyTickMigrationRetriesAfterSourceRepair(t *testing.T) {
+	ctx := t.Context()
+	mainPath := filepath.Join(t.TempDir(), "legacy.db")
+	legacyTick := DefaultLegacyTickSQLitePath(mainPath)
+	old, err := sql.Open("sqlite", "file:"+filepath.ToSlash(legacyTick))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.ExecContext(ctx, `CREATE TABLE pm_spot(symbol TEXT, t INT); INSERT INTO pm_spot VALUES('BTCUSDT', 10)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := s.Setting(ctx, "duckdb.legacy_tick_pending")
+	if err != nil || pending != "1" {
+		t.Errorf("pending legacy migration %q: %v", pending, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	old, err = sql.Open("sqlite", "file:"+filepath.ToSlash(legacyTick))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.ExecContext(ctx, `ALTER TABLE pm_spot ADD COLUMN p REAL; UPDATE pm_spot SET p=123`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	spots, err := s.PMSpots(ctx, "BTCUSDT", 0, 0)
+	if err != nil || len(spots) != 1 || spots[0].P != 123 {
+		t.Fatalf("migration did not retry: %+v %v", spots, err)
+	}
+}

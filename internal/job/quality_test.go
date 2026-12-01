@@ -228,7 +228,7 @@ func TestSyncSkipsWhenListSourceDown(t *testing.T) {
 	if _, _, err := r.begin(t.Context(), "breadth"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.syncStocks(ctx); err != nil || len(backup.order) != 0 {
+	if err := r.syncStocks(ctx); err == nil || len(backup.order) != 0 {
 		t.Fatalf("list down: err=%v backup calls=%d", err, len(backup.order))
 	}
 
