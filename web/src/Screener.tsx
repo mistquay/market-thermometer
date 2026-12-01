@@ -351,8 +351,8 @@ export default function Screener() {
           <h1>选股筛选与历史回测</h1>
           <p className="sub">
             基于 DuckDB 列式引擎秒级扫描全市场估值分位，支持自定义方案收藏与任意历史日期截面选股复盘。
-            {data && (
-              <span className="muted mono">
+                {data && (
+              <span className="muted mono block sm:inline">
                 {' '}
                 截面 {data.asOf || '—'} · 样本池 {data.universe.toLocaleString()} 只 · 命中 {data.total.toLocaleString()} 只（{data.elapsedMs}ms）
               </span>

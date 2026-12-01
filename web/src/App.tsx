@@ -172,12 +172,7 @@ export default function App() {
     } catch {
       return
     }
-    api.overview().then(
-      (ov) => {
-        if (!ov.last) setGuideOpen(true)
-      },
-      () => {},
-    )
+    setGuideOpen(true)
   }, [auth, loadModules])
 
   useEffect(() => {

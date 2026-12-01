@@ -741,11 +741,6 @@ export default function Quote() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="seg">
-            <a href="#/screener" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">选股筛选</a>
-            <a href="#/quote" className="on px-3 py-1.5 text-xs font-medium no-underline text-[var(--accent)]">K线看盘</a>
-            <a href="#/funds" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">场外基金</a>
-          </div>
           <div ref={searchRef} className="relative w-full sm:w-72">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--ink-3)]" />
           <input

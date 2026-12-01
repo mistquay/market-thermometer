@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Plus, RefreshCw, Search, Trash2, X } from 'lucide-react'
+import { Plus, RefreshCw, Search, Trash2, Wallet, X } from 'lucide-react'
 import { api, ApiError, type PortfolioData, type SecurityHit, type SimAccount, type SimOrder, type SimParams, type SimPlan, type SimView } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { pct, TIER_TEXT } from './temperature'
@@ -100,20 +100,19 @@ export default function Sim() {
           </p>
         </div>
         <div className="actions">
-          {accounts.length === 0 && defaults && (
-            <button className="btn" onClick={createQuickDefault}>
-              一键创建 100 万默认账户
-            </button>
-          )}
-          <button className="btn btn-primary" disabled={creating} onClick={() => setCreating(true)}>
+          {accounts.length > 0 && <button className="btn btn-primary" disabled={creating} onClick={() => setCreating(true)}>
             <Plus className="h-4 w-4" />
             新建自定义账户
-          </button>
+          </button>}
         </div>
       </div>
       {error && <div className="error" role="alert" onClick={() => setError('')}>{error}</div>}
 
-      <div className="pf-layout">
+      {accounts.length === 0 && defaults ? <section className="panel flex min-h-[320px] flex-col items-center justify-center gap-4 p-8 text-center">
+        <Wallet className="h-10 w-10 text-[var(--accent)]" />
+        <div><h2 className="m-0 text-lg">开始你的模拟盘</h2><p className="muted m-0 mt-2 text-sm">用本地行情按下一交易日收盘撮合，检查策略仓位、风控和调仓计划。</p></div>
+        <button type="button" className="btn btn-primary" onClick={createQuickDefault}>一键开启 100 万模拟盘</button>
+      </section> : <div className="pf-layout">
         <aside className="panel pf-list">
           {accounts.length === 0 && (
             <div className="empty space-y-3 py-6">
@@ -139,7 +138,7 @@ export default function Sim() {
             <Account view={view} reload={loadView} onDelete={remove} onError={setError} />
           ) : null}
         </div>
-      </div>
+      </div>}
     </div>
   )
 }

@@ -449,6 +449,7 @@ export default function Overview() {
           type: 'scatter',
           data: pts,
           label: { show: true, formatter: '{b}', position: 'top', distance: 5, color: inkMain, fontSize: 11, fontWeight: 500 },
+          labelLayout: { hideOverlap: true, moveOverlap: 'shiftY' },
           markArea: {
             silent: true,
             data: [
