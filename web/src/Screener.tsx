@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BookmarkPlus, CandlestickChart, ChevronLeft, ChevronRight, Download, Filter, History, RefreshCw, RotateCcw, Star, Wallet, X } from 'lucide-react'
 import { api, ApiError, type FactorWeights, type ScreenerPreset, type ScreenerResp, type ScreenerRow } from './api'
-import { useToast } from './ui/Feedback'
+import { useConfirm, useToast } from './ui/Feedback'
 import { SetAlertButton } from './PriceAlerts'
 import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFactors'
 
@@ -125,6 +125,7 @@ export default function Screener() {
   const requestNumber = useRef(0)
   const appliedFilters = useRef('')
   const toast = useToast()
+  const confirm = useConfirm()
 
   const loadPresets = useCallback(() => {
     api.screenerPresets().then((r) => setCustomPresets(r.items ?? []), () => {})
@@ -228,6 +229,8 @@ export default function Screener() {
 
   const removeCustomPreset = async (p: ScreenerPreset, e: React.MouseEvent) => {
     e.stopPropagation()
+    const ok = await confirm({ title: '移除选股方案', message: `移除收藏的选股方案「${p.name}」？`, confirmText: '移除', danger: true })
+    if (!ok) return
     try {
       await api.deleteScreenerPreset(p.id)
       toast.success(`已移除选股方案「${p.name}」`)
@@ -298,7 +301,7 @@ export default function Screener() {
     a.href = URL.createObjectURL(blob)
     a.download = `screener-${data.asOf || 'export'}.csv`
     a.click()
-    URL.revokeObjectURL(a.href)
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 0)
     toast.success(`已导出 ${data.items.length} 条筛选结果`)
   }
 

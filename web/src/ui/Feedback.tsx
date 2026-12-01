@@ -26,6 +26,7 @@ type ToastApi = {
 }
 
 type ConfirmFn = (opts: string | ConfirmOptions) => Promise<boolean>
+type ConfirmRequest = ConfirmOptions & { resolve: (value: boolean) => void }
 
 type FeedbackCtx = {
   toast: ToastApi
@@ -47,8 +48,11 @@ const Ctx = createContext<FeedbackCtx>({
 
 export function FeedbackProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([])
-  const [dialog, setDialog] = useState<(ConfirmOptions & { resolve: (v: boolean) => void }) | null>(null)
+  const [dialog, setDialog] = useState<ConfirmRequest | null>(null)
+  const pending = useRef<ConfirmRequest | null>(null)
   const nextId = useRef(1)
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const cancelBtnRef = useRef<HTMLButtonElement>(null)
   const confirmBtnRef = useRef<HTMLButtonElement>(null)
 
   const dismiss = useCallback((id: number) => {
@@ -81,90 +85,96 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   const confirm = useCallback<ConfirmFn>((opts) => {
     const cfg: ConfirmOptions = typeof opts === 'string' ? { message: opts } : opts
     return new Promise<boolean>((resolve) => {
-      setDialog({ ...cfg, resolve })
+      const previous = pending.current
+      const request = { ...cfg, resolve }
+      pending.current = request
+      setDialog(request)
+      previous?.resolve(false)
     })
   }, [])
 
   const closeDialog = useCallback(
     (ok: boolean) => {
-      setDialog((cur) => {
-        cur?.resolve(ok)
-        return null
-      })
+      const request = pending.current
+      pending.current = null
+      if (dialogRef.current?.open) dialogRef.current.close()
+      setDialog(null)
+      request?.resolve(ok)
     },
     [],
   )
 
   useEffect(() => {
-    if (!dialog) return
-    const id = requestAnimationFrame(() => confirmBtnRef.current?.focus())
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        closeDialog(false)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => {
-      cancelAnimationFrame(id)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [dialog, closeDialog])
+    const element = dialogRef.current
+    if (!dialog || !element) return
+    if (!element.open) element.showModal()
+    const initial = dialog.danger ? cancelBtnRef : confirmBtnRef
+    initial.current?.focus()
+  }, [dialog])
+
+  useEffect(() => () => {
+    pending.current?.resolve(false)
+    pending.current = null
+  }, [])
 
   return (
     <Ctx.Provider value={{ toast: toast.current, confirm }}>
       {children}
 
       {/* 右上角 Toast 轻提示堆叠 */}
-      {toasts.length > 0 && (
-        <div
-          className="pointer-events-none fixed top-16 right-4 z-[60] flex w-full max-w-sm flex-col gap-2"
-          aria-live="polite"
-        >
-          {toasts.map((t) => {
-            const meta = {
-              success: { Icon: CheckCircle2, cls: 'border-[color-mix(in_srgb,var(--ok)_35%,var(--line))] text-[var(--ok)]' },
-              error: { Icon: XCircle, cls: 'border-[color-mix(in_srgb,var(--bad)_35%,var(--line))] text-[var(--bad)]' },
-              warn: { Icon: AlertTriangle, cls: 'border-[color-mix(in_srgb,var(--warn)_35%,var(--line))] text-[var(--warn)]' },
-              info: { Icon: Info, cls: 'border-[color-mix(in_srgb,var(--accent)_35%,var(--line))] text-[var(--accent)]' },
-            }[t.kind]
-            const Icon = meta.Icon
-            return (
-              <div
-                key={t.id}
-                role={t.kind === 'error' ? 'alert' : 'status'}
-                className={`pointer-events-auto flex items-start gap-2.5 rounded-xl border bg-[var(--panel)]/95 px-3.5 py-2.5 text-xs shadow-[var(--shadow-md)] backdrop-blur-md ${meta.cls}`}
+      <div
+        className="pointer-events-none fixed top-16 right-4 left-4 z-[60] flex flex-col gap-2 sm:left-auto sm:w-96 sm:max-w-sm"
+        aria-live="polite"
+        aria-relevant="additions"
+      >
+        {toasts.map((t) => {
+          const meta = {
+            success: { Icon: CheckCircle2, cls: 'border-[color-mix(in_srgb,var(--ok)_35%,var(--line))] text-[var(--ok)]' },
+            error: { Icon: XCircle, cls: 'border-[color-mix(in_srgb,var(--bad)_35%,var(--line))] text-[var(--bad)]' },
+            warn: { Icon: AlertTriangle, cls: 'border-[color-mix(in_srgb,var(--warn)_35%,var(--line))] text-[var(--warn)]' },
+            info: { Icon: Info, cls: 'border-[color-mix(in_srgb,var(--accent)_35%,var(--line))] text-[var(--accent)]' },
+          }[t.kind]
+          const Icon = meta.Icon
+          return (
+            <div
+              key={t.id}
+              role={t.kind === 'error' ? 'alert' : 'status'}
+              className={`pointer-events-auto flex items-start gap-2.5 rounded-xl border bg-[var(--panel)]/95 px-3.5 py-2.5 text-xs shadow-[var(--shadow-md)] backdrop-blur-md ${meta.cls}`}
+            >
+              <Icon className="mt-0.5 h-4 w-4 shrink-0" />
+              <span className="min-w-0 flex-1 leading-relaxed text-[var(--ink)]">{t.message}</span>
+              <button
+                type="button"
+                onClick={() => dismiss(t.id)}
+                className="shrink-0 rounded p-0.5 text-[var(--ink-3)] hover:text-[var(--ink)]"
+                aria-label="关闭提示"
               >
-                <Icon className="mt-0.5 h-4 w-4 shrink-0" />
-                <span className="min-w-0 flex-1 leading-relaxed text-[var(--ink)]">{t.message}</span>
-                <button
-                  type="button"
-                  onClick={() => dismiss(t.id)}
-                  className="shrink-0 rounded p-0.5 text-[var(--ink-3)] hover:text-[var(--ink)]"
-                  aria-label="关闭提示"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )
-          })}
-        </div>
-      )}
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )
+        })}
+      </div>
 
       {/* 居中模态确认框 */}
       {dialog && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 px-4 backdrop-blur-xs"
-          onClick={() => closeDialog(false)}
+        <dialog
+          ref={dialogRef}
+          className="m-auto w-[calc(100%_-_2rem)] max-w-md overflow-hidden rounded-2xl border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink)] shadow-[var(--shadow-md)] backdrop:bg-black/55"
+          onClick={(e) => { if (e.target === e.currentTarget) closeDialog(false) }}
+          onCancel={(e) => { e.preventDefault(); closeDialog(false) }}
+          onKeyDown={(e) => {
+            if (e.key !== 'Tab') return
+            const last = e.shiftKey ? cancelBtnRef.current : confirmBtnRef.current
+            const first = e.shiftKey ? confirmBtnRef.current : cancelBtnRef.current
+            if (document.activeElement === last && first) { e.preventDefault(); first.focus() }
+          }}
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="mt-confirm-title"
           aria-describedby="mt-confirm-desc"
         >
-          <div
-            className="w-full max-w-md overflow-hidden rounded-2xl border border-[var(--line-strong)] bg-[var(--panel)] shadow-[var(--shadow-md)]"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div>
             <div className="flex items-start gap-3 px-5 pt-5 pb-4">
               <span
                 className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
@@ -185,7 +195,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
               </div>
             </div>
             <div className="flex items-center justify-end gap-2 border-t border-[var(--line)] bg-[var(--bg-subtle)] px-5 py-3">
-              <button type="button" className="btn" onClick={() => closeDialog(false)}>
+              <button ref={cancelBtnRef} type="button" className="btn" onClick={() => closeDialog(false)}>
                 {dialog.cancelText || '取消'}
               </button>
               <button
@@ -202,7 +212,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
               </button>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
     </Ctx.Provider>
   )
