@@ -35,7 +35,11 @@ func (r *Runner) RunCustomBacktest(ctx context.Context, spec backtest.CustomSpec
 			if spec.To != "" && point.Date > spec.To {
 				continue
 			}
-			bars = append(bars, ext.StrategyBar{Date: point.Date, Close: point.Close, High: max(point.High, point.Close), Low: point.Low, Volume: point.Volume})
+			high, low := max(point.High, point.Close), point.Low
+			if low <= 0 || low > point.Close || math.IsNaN(low) {
+				low = point.Close
+			}
+			bars = append(bars, ext.StrategyBar{Date: point.Date, Close: point.Close, High: high, Low: low, Volume: point.Volume})
 			points = append(points, point)
 		}
 		positions, err := ext.RunStrategy(ctx, spec.Plugin, bars, spec.PluginSettings)
@@ -105,6 +109,8 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 			pts = append(pts, backtest.CustomSeriesPoint{
 				Date:     d.Date,
 				Close:    d.Close,
+				High:     d.Close,
+				Low:      d.Close,
 				ThermoTS: d.TS,
 				ThermoV:  d.V,
 				PE:       pe,

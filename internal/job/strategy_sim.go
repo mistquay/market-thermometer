@@ -11,6 +11,8 @@ import (
 	"market-thermometer/internal/sim"
 )
 
+var strategyIndexETFs = map[string]string{"000300": "510300"}
+
 // PlanFromStrategy 计算指定策略的最新目标仓位，并复用普通模拟盘风控校验。
 func (r *Runner) PlanFromStrategy(ctx context.Context, id int64, spec backtest.CustomSpec, now time.Time) (*RebalancePlan, string, error) {
 	var date string
@@ -36,6 +38,17 @@ func (r *Runner) PlanFromStrategy(ctx context.Context, id int64, spec backtest.C
 		}
 	} else {
 		spec.To = ""
+		var etf string
+		if spec.Target.Kind == "" || spec.Target.Kind == "index" {
+			code := spec.Target.Code
+			if code == "" {
+				code = "000300"
+			}
+			etf = strategyIndexETFs[code]
+			if etf == "" {
+				return nil, "", fmt.Errorf("指数 %s 未配置模拟盘映射，请使用对应的场内 ETF 代码生成委托", code)
+			}
+		}
 		result, err := r.RunCustomBacktest(ctx, spec, false)
 		if err != nil {
 			return nil, "", err
@@ -44,8 +57,8 @@ func (r *Runner) PlanFromStrategy(ctx context.Context, id int64, spec backtest.C
 			return nil, "", fmt.Errorf("策略缺少有效的历史仓位")
 		}
 		code := result.Spec.Target.Code
-		if result.Spec.Target.Kind == "index" {
-			code = "510300" // 沪深300单标的策略用沪深300ETF生成模拟委托。
+		if etf != "" {
+			code = etf
 		}
 		date = result.To
 		targets = []sim.Target{{Code: code, Weight: result.Position[len(result.Position)-1]}}
