@@ -1,5 +1,5 @@
 import { fmtNumber } from './fmt'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckSquare, ChevronDown, ChevronRight, Eye, EyeOff, FlaskConical, Layers, PanelLeftClose, PanelLeftOpen, Play, Plus, RotateCcw, Save, ShieldCheck, SlidersHorizontal, Square, Trash2, TrendingUp, X } from 'lucide-react'
 import { api, type AblationResp, type BacktestResp, type FullParams, type ParamsResp, type RiskFreeMode, type ValuationMode } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
@@ -7,12 +7,12 @@ import { pct, TIER_SHORT, VALUATION_ANCHORS } from './temperature'
 import { useTheme } from './theme'
 import BacktestSignals from './BacktestSignals'
 import BacktestVisuals from './BacktestVisuals'
-import CustomStrategy from './CustomStrategy'
-import RotationStrategy from './RotationStrategy'
-import ComboWorkbench from './ComboWorkbench'
+const CustomStrategy = lazy(() => import('./CustomStrategy'))
+const RotationStrategy = lazy(() => import('./RotationStrategy'))
+const ComboWorkbench = lazy(() => import('./ComboWorkbench'))
 import ResearchReportActions from './ResearchReport'
 import { temperatureReport } from './researchReports'
-import Robustness from './Robustness'
+const Robustness = lazy(() => import('./Robustness'))
 import { useConfirm, useToast } from './ui/Feedback'
 
 type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean }
@@ -738,6 +738,7 @@ export default function Backtest() {
         )}
       </div>
 
+      <Suspense fallback={<div className="panel muted">正在加载策略工作台…</div>}>
       {workbench === 'custom' ? (
         <CustomStrategy key={launch.strategyId ?? 'custom'} initialStrategyId={launch.workbench === 'custom' ? launch.strategyId : undefined} />
       ) : workbench === 'rotation' ? (
@@ -1336,7 +1337,7 @@ export default function Backtest() {
 
           {tab === 'robust' && (
             <>
-              <Robustness params={params} from={from} split={split} />
+              <Suspense fallback={<div className="muted">正在加载稳健性分析…</div>}><Robustness params={params} from={from} split={split} /></Suspense>
               {r && r.corr && r.corrNames && (
                 <section className="panel overflow-hidden">
                   <div className="panel-head border-b border-[var(--line)]">
@@ -1473,6 +1474,7 @@ export default function Backtest() {
       </div>
         </>
       )}
+      </Suspense>
     </div>
   )
 }
