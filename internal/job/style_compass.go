@@ -58,6 +58,13 @@ var styleGroups = []struct {
 
 func LoadStyleCompass(ctx context.Context, st *store.Store, route []string, now time.Time) ([]StyleGroup, error) {
 	to := ds.LatestFinalDate(now)
+	indexDates, err := st.LatestIndexDates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if local := indexDates["000300"]; local > to {
+		to = local
+	}
 	end, err := time.Parse(time.DateOnly, to)
 	if err != nil {
 		return nil, err

@@ -50,8 +50,8 @@ func TestStyleCompassLocalPairsAndFallback(t *testing.T) {
 	}
 	size := groups[0]
 	near := func(got, want float64) bool { return math.Abs(got-want) < 1e-10 }
-	if size.ID != "size" || size.AsOf != large[60].Date || size.Samples != 61 || len(size.Series) != 61 || size.Leader != "大盘占优" ||
-		!near(size.Percentile, 60.5/61) || size.Momentum20 == nil || !near(*size.Momentum20, 160.0/140-1) || size.Momentum60 == nil || !near(*size.Momentum60, 0.60) {
+	if size.ID != "size" || size.AsOf != large[61].Date || size.Samples != 62 || len(size.Series) != 62 || size.Leader != "大盘占优" ||
+		!near(size.Percentile, 61.5/62) || size.Momentum20 == nil || !near(*size.Momentum20, 900.0/141-1) || size.Momentum60 == nil || !near(*size.Momentum60, 900.0/101-1) {
 		t.Fatalf("size=%+v", size)
 	}
 	growth := groups[1]
