@@ -123,6 +123,7 @@ func (w *StrategyWatcher) signal(ctx context.Context, item store.CustomStrategyI
 	}
 	spec := item.Spec
 	spec.To = date
+	spec.Benchmark = ""
 	res, err := w.runner.RunCustomBacktest(ctx, spec, true)
 	if err != nil || len(res.Marks) == 0 || res.To != date {
 		return "", "", err

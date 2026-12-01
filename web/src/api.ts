@@ -389,6 +389,7 @@ export type CustomRule = { type: CustomRuleType; op: CustomRuleOp; param1?: numb
 export type CustomSpec = {
   plugin?: string; pluginSettings?: Record<string, number>
   target: CustomTarget
+  benchmark?: string
   buyLogic: 'and' | 'or'
   buyRules: CustomRule[]
   sellLogic: 'and' | 'or'
@@ -419,6 +420,7 @@ export type RotationResult = {
 }
 export type CustomStrategyItem = { id: number; name: string; description: string; spec: CustomSpec & { rotation?: RotationSpec }; createdAt: string; updatedAt: string; watchEnabled: boolean; lastSignalDate?: string; lastSignalSide?: 'buy' | 'sell' | 'rebalance'; lastSignalSummary?: string }
 export type CustomStrategyTemplate = { id: string; name: string; description: string; spec: CustomSpec }
+export type StrategyIndex = { code: string; name: string }
 export type CustomTrade = {
   buyDate: string; buyPrice: number; sellDate: string; sellPrice: number
   holdDays: number; ret: number; buyWhy: string; sellWhy: string; tranches?: number; open?: boolean
@@ -706,7 +708,7 @@ export const api = {
   ablation: (params: FullParams | null, config: { from: string; split: string; costBps?: number }) =>
     request<AblationResp>('POST', '/api/backtest/ablation', { params: params ?? undefined, config }),
   customStrategies: () =>
-    request<{ items: CustomStrategyItem[]; templates: CustomStrategyTemplate[]; plugins: { name: string; label: string }[] }>('GET', '/api/custom-strategies'),
+    request<{ items: CustomStrategyItem[]; templates: CustomStrategyTemplate[]; plugins: { name: string; label: string }[]; indices: StrategyIndex[] }>('GET', '/api/custom-strategies'),
   rotationBacktest: (spec: RotationSpec) => request<RotationResult>('POST', '/api/backtest/rotation', spec),
   saveCustomStrategy: (body: { id?: number; name: string; description?: string; spec: CustomSpec | { rotation: RotationSpec } }) =>
     body.id
@@ -735,12 +737,13 @@ export const api = {
   savePriceAlert: (data: PriceAlertInput, id?: number) => request<PriceAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/${id}` : '/api/alerts', data),
   deletePriceAlert: (id: number) => request<{ ok: boolean }>('DELETE', `/api/alerts/${id}`),
   priceAlertLogs: (limit = 50) => request<PriceAlertLog[]>('GET', `/api/alerts/logs?limit=${limit}`),
-  securitySeries: (kind: string, code: string, opts?: { before?: string; refresh?: boolean }) => {
+  securitySeries: (kind: string, code: string, opts?: { before?: string; refresh?: boolean; from?: string }) => {
     const q = new URLSearchParams()
     if (opts?.before) q.set('before', opts.before)
     if (opts?.refresh) q.set('refresh', '1')
+    if (opts?.from) q.set('from', opts.from)
     const qs = q.toString()
-    return request<SecuritySeries>('GET', `/api/securities/${kind}/${code}/series${qs ? `?${qs}` : ''}`)
+    return request<SecuritySeries>('GET', `/api/securities/${kind}/${encodeURIComponent(code)}/series${qs ? `?${qs}` : ''}`)
   },
   securityQuote: (kind: string, code: string) =>
     request<LiveQuote>('GET', `/api/securities/${kind}/${code}/quote`),

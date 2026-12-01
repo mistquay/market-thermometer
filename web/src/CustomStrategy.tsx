@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Layers, Play, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, TrendingDown, TrendingUp, X } from 'lucide-react'
+import { CandlestickChart, Layers, Play, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, TrendingDown, TrendingUp, X } from 'lucide-react'
 import {
   api,
   type CustomBacktestResult,
@@ -11,6 +11,7 @@ import {
   type CustomStrategyItem,
   type CustomStrategyTemplate,
   type SecurityHit,
+  type StrategyIndex,
 } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { pct } from './temperature'
@@ -368,6 +369,14 @@ function RuleRow({
   )
 }
 
+function IndexOptions({ indices }: { indices: StrategyIndex[] }) {
+  return <>
+    {['境内宽基', '海外与宏观'].map((group, i) => <optgroup key={group} label={group}>
+      {indices.filter(({ code }) => code.startsWith('global:') === (i === 1)).map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
+    </optgroup>)}
+  </>
+}
+
 export default function CustomStrategy() {
   const [spec, setSpec] = useState<CustomSpec>(DEFAULT_SPEC)
   const [editingId, setEditingId] = useState<number | undefined>(undefined)
@@ -376,6 +385,7 @@ export default function CustomStrategy() {
   const [saved, setSaved] = useState<CustomStrategyItem[]>([])
   const [templates, setTemplates] = useState<CustomStrategyTemplate[]>([])
   const [plugins, setPlugins] = useState<{name: string; label: string}[]>([])
+  const [indices, setIndices] = useState<StrategyIndex[]>([{ code: '000300', name: '沪深300' }])
   const [result, setResult] = useState<CustomBacktestResult | null>(null)
   const [elapsedMs, setElapsedMs] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -397,6 +407,7 @@ export default function CustomStrategy() {
         setSaved((r.items ?? []).filter((item) => !item.spec.rotation))
         setTemplates(r.templates ?? [])
         setPlugins(r.plugins ?? [])
+        if (r.indices?.length) setIndices(r.indices)
       },
       () => {},
     )
@@ -407,6 +418,11 @@ export default function CustomStrategy() {
     setError('')
     try {
       const r = await api.runCustomBacktest(s)
+      if (!r.result.dates?.length) {
+        setResult(null)
+        setError('选定区间内没有可用日线，请调整日期或先同步行情。')
+        return
+      }
       setResult(r.result)
       setElapsedMs(r.elapsedMs)
     } catch (e) {
@@ -471,6 +487,8 @@ export default function CustomStrategy() {
     }
   }
 
+  const benchmarkName = result?.spec.benchmark ? indices.find(({ code }) => code === result.spec.benchmark)?.name ?? result.spec.benchmark : ''
+
   const equityOption = useMemo<EChartsOption | null>(() => {
     if (!result || result.dates.length === 0) return null
     const ink = cssVar('--ink-2'), inkMain = cssVar('--ink'), line = cssVar('--chart-grid') || cssVar('--line')
@@ -529,7 +547,7 @@ export default function CustomStrategy() {
             : undefined,
         },
         {
-          name: `买入持有 (${result.spec.target.name || result.spec.target.code})`,
+          name: benchmarkName ? `基准 · ${benchmarkName}` : `买入持有 (${result.spec.target.name || result.spec.target.code})`,
           type: 'line',
           data: result.benchEquity,
           showSymbol: false,
@@ -559,7 +577,7 @@ export default function CustomStrategy() {
         },
       ],
     }
-  }, [result, spec.split, stratName, theme])
+  }, [result, spec.split, stratName, theme, benchmarkName])
 
   const signalOption = useMemo<EChartsOption | null>(() => {
     if (!result || result.dates.length === 0) return null
@@ -752,13 +770,13 @@ export default function CustomStrategy() {
         <div className="flex flex-wrap items-center gap-3 border-t border-[var(--line)] pt-3 text-xs">
           <div className="flex items-center gap-2">
             <span className="font-semibold text-[var(--ink-2)]">回测标的：</span>
-            <button
-              type="button"
-              className={`btn h-7 px-2.5 text-xs ${spec.target.kind === 'index' ? 'btn-primary' : ''}`}
-              onClick={() => setSpec((s) => ({ ...s, target: { kind: 'index', code: '000300', name: '沪深300' } }))}
-            >
-              沪深300
-            </button>
+            <select aria-label="指数标的" value={spec.target.kind === 'index' ? spec.target.code : ''} onChange={(e) => {
+              const index = indices.find(({ code }) => code === e.target.value)
+              if (index) setSpec((s) => ({ ...s, target: { kind: 'index', ...index } }))
+            }}>
+              <option value="" disabled>选择指数</option>
+              <IndexOptions indices={indices} />
+            </select>
             <div ref={secBoxRef} className="relative w-48">
               <Search className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-3)]" />
               <input
@@ -798,6 +816,13 @@ export default function CustomStrategy() {
           </div>
 
           <div className="ml-auto flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]">
+              <span>基准</span>
+              <select value={spec.benchmark ?? ''} onChange={(e) => setSpec((s) => ({ ...s, benchmark: e.target.value || undefined }))}>
+                <option value="">标的买入持有</option>
+                <IndexOptions indices={indices} />
+              </select>
+            </label>
             <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]">
               <span>起点</span>
               <input
@@ -1187,6 +1212,7 @@ export default function CustomStrategy() {
                       <th>离场触发原因</th>
                       <th className="num">持有</th>
                       <th className="num">本轮收益</th>
+                      <th>看盘</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1207,6 +1233,9 @@ export default function CustomStrategy() {
                           <td className="small text-[var(--ink-2)]">{tr.sellWhy}</td>
                           <td className="num mono small">{tr.holdDays}天</td>
                           <td className={`num mono small font-semibold ${tr.ret >= 0 ? 'up' : 'down'}`}>{pct(tr.ret, 2)}</td>
+                          <td className="nowrap"><a className="btn btn-ghost" href={`#/quote?${new URLSearchParams({
+                            kind: result.spec.target.kind, code: result.spec.target.code, date: tr.buyDate, end: tr.sellDate, ...(tr.open ? { open: '1' } : {}),
+                          })}`}><CandlestickChart className="h-3.5 w-3.5" aria-hidden />定位 K 线</a></td>
                         </tr>
                       ))}
                   </tbody>

@@ -15,6 +15,7 @@ type TargetPosition struct {
 func RunTargetPositions(points []CustomSeriesPoint, target []TargetPosition, spec CustomSpec) CustomResult {
 	result := CustomResult{Spec: spec}
 	previousWeight, previousClose, equity, bench := 0.0, 0.0, 1.0, 1.0
+	benchmarkBase := 0.0
 	for i, point := range points {
 		if point.Date < spec.From || (spec.To != "" && point.Date > spec.To) || point.Close <= 0 {
 			continue
@@ -23,6 +24,12 @@ func RunTargetPositions(points []CustomSeriesPoint, target []TargetPosition, spe
 			change := point.Close/previousClose - 1
 			equity *= 1 + change*previousWeight
 			bench *= 1 + change
+		}
+		if spec.Benchmark != "" && point.BenchmarkClose > 0 {
+			if benchmarkBase == 0 {
+				benchmarkBase = point.BenchmarkClose
+			}
+			bench = point.BenchmarkClose / benchmarkBase
 		}
 		choice := target[i]
 		if delta := choice.Weight - previousWeight; math.Abs(delta) > 1e-6 {

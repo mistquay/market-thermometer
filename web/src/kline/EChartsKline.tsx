@@ -3,7 +3,7 @@ import { useCallback, useMemo, useRef } from 'react'
 import type * as echarts from 'echarts/core'
 import EChart, { cssVar, type EChartsOption } from '../EChart'
 import { useTheme } from '../theme'
-import { DOWN, UP, type KlineProps } from './kline'
+import { DOWN, UP, tradeFocusBounds, type KlineProps } from './kline'
 
 const replaceSeries = ['series', 'legend']
 
@@ -46,6 +46,7 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
   const option = useMemo<EChartsOption>(() => {
     const n = data.dates.length
     const first = data.dates[0] ?? ''
+    const focus = tradeFocusBounds(data)
     let zoom: { startValue: number; endValue: number }
     if (zoomRef.current && prevFirstRef.current && first !== prevFirstRef.current) {
       const idx = data.dates.indexOf(prevFirstRef.current)
@@ -63,7 +64,8 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       }
       zoomRef.current = zoom
     } else {
-      zoom = { startValue: Math.max(0, n - 250), endValue: Math.max(0, n - 1) }
+      zoom = focus ? { startValue: Math.max(0, focus.first - 14), endValue: Math.min(n - 1, focus.last + 14) }
+        : { startValue: Math.max(0, n - 250), endValue: Math.max(0, n - 1) }
       zoomRef.current = zoom
     }
     prevFirstRef.current = first
@@ -109,6 +111,8 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       .filter((x): x is NonNullable<typeof x> => x !== null)
 
     const markPoint = { data: markData, tooltip: { formatter: (p: { name: string }) => p.name } }
+    const markArea = { silent: true, itemStyle: { color: cssVar('--accent'), opacity: 0.15 }, label: { show: false },
+      data: focus ? [[{ xAxis: data.dates[focus.first] }, { xAxis: data.dates[focus.last] }]] : [] }
 
     const { open, high, low, pane } = data
     const candle = !!(open && high && low)
@@ -116,10 +120,10 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       id: 'price', name: data.title, type: 'candlestick', data: data.dates.map((_, i) => {
         const o = open[i], h = high[i], l = low[i]
         return o === null || h === null || l === null ? ['-', '-', '-', '-'] : [o, data.close[i], l, h]
-      }), itemStyle: { color: UP, color0: DOWN, borderColor: UP, borderColor0: DOWN }, markPoint,
+      }), itemStyle: { color: UP, color0: DOWN, borderColor: UP, borderColor0: DOWN }, markPoint, markArea,
     } : {
       id: 'price', name: data.title, type: 'line', data: data.close, showSymbol: false,
-      lineStyle: { width: 1.6, color: cssVar('--accent') }, itemStyle: { color: cssVar('--accent') }, markPoint,
+      lineStyle: { width: 1.6, color: cssVar('--accent') }, itemStyle: { color: cssVar('--accent') }, markPoint, markArea,
     }
     const paneSeries = pane?.lines.map((l, i) => ({
       ...asLine(l, 1),

@@ -6,13 +6,14 @@ import (
 	"sort"
 	"strings"
 
+	"market-thermometer/internal/datasource"
 	"market-thermometer/internal/indicator"
 )
 
 // CustomTarget 是自定义策略的回测标的。
 type CustomTarget struct {
 	Kind string `json:"kind"` // index | stock | fund
-	Code string `json:"code"` // 000300 或 6 位股票/ETF 代码
+	Code string `json:"code"` // 宽基指数、global: 指标或 6 位股票/ETF 代码
 	Name string `json:"name"`
 }
 
@@ -31,7 +32,8 @@ type CustomSpec struct {
 	Plugin         string             `json:"plugin,omitempty"`
 	PluginSettings map[string]float64 `json:"pluginSettings,omitempty"`
 	Target         CustomTarget       `json:"target"`
-	BuyLogic       string             `json:"buyLogic"` // and | or
+	Benchmark      string             `json:"benchmark,omitempty"` // 空值用标的自身买入持有
+	BuyLogic       string             `json:"buyLogic"`            // and | or
 	BuyRules       []CustomRule       `json:"buyRules"`
 	SellLogic      string             `json:"sellLogic"` // and | or
 	SellRules      []CustomRule       `json:"sellRules"`
@@ -60,6 +62,7 @@ type CustomSeriesPoint struct {
 	ThermoV                                float64 // 大盘估值分位 V（NaN 表示无）
 	PE                                     float64 // 标的 PE(TTM)（NaN 表示无）
 	PB                                     float64 // 标的 PB（NaN 表示无）
+	BenchmarkClose                         float64 // 截至该交易日可用的自选基准收盘价
 	ROE, DivYieldTTM, ProfitYoY, DebtRatio *float64
 }
 
@@ -127,6 +130,20 @@ type CustomResult struct {
 func ValidateCustomSpec(s *CustomSpec) error {
 	if s.Rotation != nil {
 		return ValidateRotationSpec(s.Rotation)
+	}
+	if s.Target.Kind == "" || s.Target.Kind == "index" {
+		code := strings.TrimSpace(s.Target.Code)
+		if code != "" {
+			if _, ok := datasource.LookupStrategyIndex(code); !ok {
+				return fmt.Errorf("未知的回测指数：%s", code)
+			}
+		}
+	}
+	s.Benchmark = strings.TrimSpace(s.Benchmark)
+	if s.Benchmark != "" {
+		if _, ok := datasource.LookupStrategyIndex(s.Benchmark); !ok {
+			return fmt.Errorf("未知的回测基准指数：%s", s.Benchmark)
+		}
 	}
 	if s.Plugin != "" {
 		s.CostBps = min(200, max(0, s.CostBps))
@@ -793,6 +810,9 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 			dayRet := p.Close/pts[i-1].Close - 1
 			bench *= 1 + dayRet
 			eq *= 1 + pos*dayRet
+		}
+		if spec.Benchmark != "" && pts[lo].BenchmarkClose > 0 {
+			bench = p.BenchmarkClose / pts[lo].BenchmarkClose
 		}
 
 		nextPos := pos

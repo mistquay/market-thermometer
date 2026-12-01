@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"market-thermometer/internal/backtest"
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/plugin"
 	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/store"
@@ -164,6 +165,7 @@ func (s *Server) listCustomStrategies(w http.ResponseWriter, r *http.Request) {
 		"items":     items,
 		"templates": builtinCustomTemplates,
 		"plugins":   plugs,
+		"indices":   ds.StrategyIndices(),
 	})
 }
 

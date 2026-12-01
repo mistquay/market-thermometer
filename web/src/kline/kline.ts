@@ -5,6 +5,7 @@ import { lazy, useState, type ComponentType, type LazyExoticComponent } from 're
 export type Num = number | null
 export type KlineLine = { name: string; color: string; data: Num[] }
 export type KlineBand = { lower: Num[]; upper: Num[]; color: string }
+export type KlineTradeFocus = { from: string; to: string; open: boolean }
 export type KlinePane = {
   name: string
   lines: KlineLine[]
@@ -31,6 +32,7 @@ export type KlineData = {
   lines: KlineLine[] // 均线等叠加线
   band?: KlineBand
   pane?: KlinePane
+  tradeFocus?: KlineTradeFocus
   markers?: KlineMarker[] // 模拟盘成交买卖点等事件标记
   title: string // 主序列名，如 “K 线（前复权）”
   /** 日内 K 线：与 dates 一一对应的 Unix 秒（UTC）；有它时按时间轴画（显示本地时间），dates 只用作图例文字。 */
@@ -73,3 +75,12 @@ export function useKlineRenderer(): [KlineRenderer, (id: string) => void] {
 /** A 股习惯：红涨绿跌。 */
 export const UP = '#d8453b'
 export const DOWN = '#1f8a4c'
+
+export function tradeFocusBounds(data: KlineData) {
+  const focus = data.tradeFocus
+  if (!focus) return undefined
+  const first = data.dates.findIndex((date) => date >= focus.from)
+  const last = data.dates.findLastIndex((date) => date <= focus.to)
+  if (first < 0 || last < first) return undefined
+  return { first, last }
+}

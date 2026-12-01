@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"market-thermometer/internal/backtest"
@@ -37,10 +38,10 @@ func (r *Runner) PlanFromStrategy(ctx context.Context, id int64, spec backtest.C
 			targets = append(targets, sim.Target{Code: code, Weight: result.Target[code]})
 		}
 	} else {
-		spec.To = ""
+		spec.To, spec.Benchmark = "", ""
 		var etf string
 		if spec.Target.Kind == "" || spec.Target.Kind == "index" {
-			code := spec.Target.Code
+			code := strings.TrimSpace(spec.Target.Code)
 			if code == "" {
 				code = "000300"
 			}

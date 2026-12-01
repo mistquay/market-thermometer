@@ -1,17 +1,30 @@
 import type { IChartApi, IPrimitivePaneView, ISeriesPrimitive, Time } from 'lightweight-charts'
-import type { KlineData } from './kline'
+import { tradeFocusBounds, type KlineData } from './kline'
 
-export function bollBand(chart: IChartApi, priceY: (price: number) => number | null, latest: () => KlineData, timeAt: (data: KlineData, i: number) => Time): ISeriesPrimitive<Time> {
+export function priceOverlays(chart: IChartApi, priceY: (price: number) => number | null, latest: () => KlineData, timeAt: (data: KlineData, i: number) => Time, accent: string): ISeriesPrimitive<Time> {
   const view: IPrimitivePaneView = {
     zOrder: () => 'bottom',
     renderer: () => ({
       draw(target) {
         const data = latest(), range = chart.timeScale().getVisibleLogicalRange()
-        if (!data.band || !range) return
-        const { color, lower, upper } = data.band
-        const first = Math.max(0, Math.floor(range.from) - 1)
-        const last = Math.min(data.dates.length - 1, Math.ceil(range.to) + 1)
-        target.useMediaCoordinateSpace(({ context: ctx }) => {
+        if (!range || (!data.band && !data.tradeFocus)) return
+        target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+          const interval = tradeFocusBounds(data)
+          if (interval) {
+            const left = chart.timeScale().timeToCoordinate(timeAt(data, interval.first))
+            const right = chart.timeScale().timeToCoordinate(timeAt(data, interval.last))
+            if (left !== null && right !== null) {
+              ctx.save()
+              ctx.globalAlpha = 0.15
+              ctx.fillStyle = accent
+              ctx.fillRect(left - 2, 0, Math.max(4, right - left + 4), mediaSize.height)
+              ctx.restore()
+            }
+          }
+          if (!data.band) return
+          const { color, lower, upper } = data.band
+          const first = Math.max(0, Math.floor(range.from) - 1)
+          const last = Math.min(data.dates.length - 1, Math.ceil(range.to) + 1)
           ctx.save()
           ctx.globalAlpha = 0.11
           ctx.fillStyle = color

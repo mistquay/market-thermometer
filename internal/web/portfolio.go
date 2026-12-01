@@ -188,6 +188,10 @@ func (s *Server) analyzePortfolio(w http.ResponseWriter, r *http.Request) {
 // 并支持 ?before=YYYY-MM-DD 向更早历史按需拉取并缓存入本地 DuckDB。
 func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 	kind, code := r.PathValue("kind"), r.PathValue("code")
+	if kind == "index" {
+		s.strategyIndexSeries(w, r, code)
+		return
+	}
 	if !reFundCode.MatchString(code) {
 		writeErr(w, http.StatusBadRequest, "证券代码应为 6 位数字")
 		return
@@ -334,4 +338,24 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) strategyIndexSeries(w http.ResponseWriter, r *http.Request, code string) {
+	def, ok := ds.LookupStrategyIndex(code)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "未知指数代码")
+		return
+	}
+	bars, err := s.runner.LoadStrategyIndex(r.Context(), code, r.URL.Query().Get("from"), "", true)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	dates, close := make([]string, len(bars)), make([]float64, len(bars))
+	for i, bar := range bars {
+		dates[i], close[i] = bar.Date, bar.Close
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"kind": "index", "code": code, "name": def.Name, "dates": dates, "close": close, "adjusted": close,
+	})
 }

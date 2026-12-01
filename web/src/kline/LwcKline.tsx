@@ -7,8 +7,8 @@ import {
 } from 'lightweight-charts'
 import { cssVar } from '../EChart'
 import { useTheme } from '../theme'
-import { DOWN, UP, type KlineData, type KlineProps, type Num } from './kline'
-import { bollBand } from './bollBand'
+import { DOWN, UP, tradeFocusBounds, type KlineData, type KlineProps, type Num } from './kline'
+import { priceOverlays } from './priceOverlays'
 
 type Legend = { date: string; o?: number; h?: number; l?: number; c?: number; v?: number; lines: { name: string; color: string; v: Num }[]; pane: { name: string; color: string; v: Num }[] }
 
@@ -95,7 +95,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
       const technicalPane = chart.addPane(true)
       chart.panes()[0].setStretchFactor(1)
       technicalPane.setStretchFactor(0.30)
-      mainSeries.attachPrimitive(bollBand(chart, (price) => mainSeries.priceToCoordinate(price), () => dataRef.current, timeAt))
+      mainSeries.attachPrimitive(priceOverlays(chart, (price) => mainSeries.priceToCoordinate(price), () => dataRef.current, timeAt, cssVar('--accent')))
     }
 
     chartRef.current = chart
@@ -223,7 +223,10 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
       indexRef.current = idxMap
 
       if (!initializedRangeRef.current) {
-        chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 250), to: n + 5 })
+        const focus = tradeFocusBounds(data)
+        chart.timeScale().setVisibleLogicalRange(focus
+          ? { from: Math.max(0, focus.first - 14), to: Math.min(n + 5, focus.last + 14) }
+          : { from: Math.max(0, n - 250), to: n + 5 })
         initializedRangeRef.current = true
       } else if (prevRange && prevFirstKey && newFirstKey !== prevFirstKey) {
         // 左侧追加更早历史：平移逻辑视口保持画面不动

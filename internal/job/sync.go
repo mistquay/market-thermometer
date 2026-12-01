@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
@@ -43,20 +45,23 @@ type Runner struct {
 	start time.Time
 	now   func() time.Time
 
-	stocks        []ds.StockSource // 个股 / 场内基金日线数据源，按顺序回退；为空则不同步
-	stockConc     int
-	funds         []ds.StockSource // 场内基金日线数据源顺序；为空时同 stocks
-	skipFunds     bool             // 不同步场内基金日线
-	fallbacks     atomic.Int64     // 本次同步回退到次级数据源的次数
-	fundNAV       []ds.FundSource  // 场外基金净值数据源
-	peFallback    func(context.Context, time.Time, time.Time, time.Time) ([]ds.Point, error)
-	indexFallback func(context.Context, string, bool, time.Time, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
+	stocks              []ds.StockSource // 个股 / 场内基金日线数据源，按顺序回退；为空则不同步
+	stockConc           int
+	funds               []ds.StockSource // 场内基金日线数据源顺序；为空时同 stocks
+	skipFunds           bool             // 不同步场内基金日线
+	fallbacks           atomic.Int64     // 本次同步回退到次级数据源的次数
+	fundNAV             []ds.FundSource  // 场外基金净值数据源
+	peFallback          func(context.Context, time.Time, time.Time, time.Time) ([]ds.Point, error)
+	indexFallback       func(context.Context, string, bool, time.Time, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
+	globalIndexFallback func(context.Context, ds.GlobalMarketDef, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
+	strategyIndexLoads  singleflight.Group
 
-	mu              sync.Mutex
-	cur             *Status
-	onStocksUpdated []func()
-	onDailySync     []func(string)
-	strategyWatcher *StrategyWatcher
+	mu                 sync.Mutex
+	cur                *Status
+	onStocksUpdated    []func()
+	onDailySync        []func(string)
+	strategyWatcher    *StrategyWatcher
+	strategyIndexRetry map[string]time.Time
 }
 
 // OnDailySync registers a callback that queues work after daily sync and simulated matching finish.
@@ -88,10 +93,12 @@ func (r *Runner) stocksUpdated() {
 }
 
 func NewRunner(st *store.Store, hub *ds.Hub, mkt market.Market, backfillStart time.Time) *Runner {
-	return &Runner{
+	r := &Runner{
 		store: st, hub: hub, mkt: mkt, start: backfillStart, now: time.Now,
 		peFallback: ds.FetchHS300PEFallback, indexFallback: ds.FetchIndexDailyFallback,
 	}
+	r.globalIndexFallback = r.fetchGlobalStrategyIndex
+	return r
 }
 
 // SetHub 热更新指标路由中心。

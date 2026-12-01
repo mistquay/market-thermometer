@@ -81,38 +81,56 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 	kind := spec.Target.Kind
 	if kind == "" || kind == "index" {
 		spec.Target.Kind = "index"
+		spec.Target.Code = strings.TrimSpace(spec.Target.Code)
 		if spec.Target.Code == "" {
 			spec.Target.Code = "000300"
 		}
+		def, ok := datasource.LookupStrategyIndex(spec.Target.Code)
+		if !ok {
+			return nil, spec, fmt.Errorf("未知的回测指数：%s", spec.Target.Code)
+		}
 		if spec.Target.Name == "" {
-			spec.Target.Name = "沪深300"
+			spec.Target.Name = def.Name
 		}
-		if spec.Target.Code != "000300" {
-			return nil, spec, fmt.Errorf("单标的指数策略支持沪深300")
-		}
-		days, _, err := LoadDays(ctx, r.store, r.hub, market.CN, p)
+		bars, err := r.LoadStrategyIndex(ctx, def.Code, spec.From, spec.To, refresh)
 		if err != nil {
 			return nil, spec, err
 		}
+		if len(bars) == 0 {
+			return nil, spec, fmt.Errorf("%s 缺少可用历史日线", def.Name)
+		}
 		peMap := map[string]float64{}
-		if pes, perr := r.store.Series(ctx, datasource.CNHS300PE, "csindex", "", ""); perr == nil {
-			for _, pt := range pes {
-				peMap[pt.Date] = pt.Value
+		if def.Code == "000300" {
+			if r.hub != nil {
+				if days, _, err := LoadDays(ctx, r.store, r.hub, market.CN, p); err == nil {
+					for _, d := range days {
+						thermoByDate[d.Date] = [2]float64{d.TS, d.V}
+					}
+				}
+			}
+			if pes, err := r.store.Series(ctx, datasource.CNHS300PE, "csindex", "", ""); err == nil {
+				for _, pt := range pes {
+					peMap[pt.Date] = pt.Value
+				}
 			}
 		}
-		pts = make([]backtest.CustomSeriesPoint, 0, len(days))
-		for _, d := range days {
+		pts = make([]backtest.CustomSeriesPoint, 0, len(bars))
+		for _, d := range bars {
 			pe := math.NaN()
 			if v, ok := peMap[d.Date]; ok {
 				pe = v
+			}
+			ts, v := math.NaN(), math.NaN()
+			if score, ok := thermoByDate[d.Date]; ok {
+				ts, v = score[0], score[1]
 			}
 			pts = append(pts, backtest.CustomSeriesPoint{
 				Date:     d.Date,
 				Close:    d.Close,
 				High:     d.Close,
 				Low:      d.Close,
-				ThermoTS: d.TS,
-				ThermoV:  d.V,
+				ThermoTS: ts,
+				ThermoV:  v,
 				PE:       pe,
 				PB:       math.NaN(),
 			})
@@ -122,6 +140,7 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 		if !validSixDigitCode(code) {
 			return nil, spec, fmt.Errorf("请输入 6 位股票或场内基金代码")
 		}
+		spec.Target.Code = code
 		bars, err := r.store.StockBars(ctx, code, "")
 		if err != nil {
 			return nil, spec, err
@@ -223,7 +242,7 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 		return nil, spec, fmt.Errorf("不支持的标的类型：%s", kind)
 	}
 
-	return pts, spec, nil
+	return pts, spec, r.applyStrategyBenchmark(ctx, pts, spec, refresh)
 }
 
 func (r *Runner) refreshStrategyBars(ctx context.Context, code, kind, to string, bars []datasource.StockBar) ([]datasource.StockBar, error) {

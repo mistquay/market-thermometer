@@ -4,14 +4,14 @@ import { api, type IntradayBar, type LiveQuote, type SecurityHit, type SecurityS
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { pct } from './temperature'
 import { useTheme } from './theme'
-import { RENDERERS, useKlineRenderer, type KlineData, type KlineMarker } from './kline/kline'
+import { RENDERERS, useKlineRenderer, type KlineData, type KlineMarker, type KlineTradeFocus } from './kline/kline'
 import { NotesBox } from './NotesBox'
 import { useToast } from './ui/Feedback'
 import { useLiveStream } from './hooks/useLiveStream'
 import { SetAlertButton } from './PriceAlerts'
 import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from './kline/TechnicalControls'
 
-const KIND_TEXT: Record<string, string> = { stock: '股票', fund: '场内基金', ofund: '场外基金' }
+const KIND_TEXT: Record<string, string> = { stock: '股票', fund: '场内基金', ofund: '场外基金', index: '指数' }
 const RECENT_KEY = 'mt-recent-securities'
 
 export type RecentSec = { kind: string; code: string; name: string }
@@ -48,10 +48,19 @@ function percentileBands(xs: (number | null)[]) {
   }
 }
 
-/** 当前地址中的证券：#/quote/{kind}/{code} */
-function fromHash(): { kind: string; code: string } | null {
-  const m = location.hash.match(/^#\/quote\/(stock|fund|ofund)\/(\d{6})/)
-  return m ? { kind: m[1], code: m[2] } : null
+type QuoteTarget = { kind: string; code: string; tradeFocus?: KlineTradeFocus }
+const datePattern = /^\d{4}-\d{2}-\d{2}$/
+
+function fromHash(): QuoteTarget | null {
+  const [path, query] = location.hash.split('?')
+  const old = path.match(/^#\/quote\/(stock|fund|ofund)\/(\d{6})/)
+  if (old) return { kind: old[1], code: old[2] }
+  const params = new URLSearchParams(query)
+  const kind = params.get('kind') ?? '', code = params.get('code') ?? ''
+  if (!Object.hasOwn(KIND_TEXT, kind) || !(kind === 'index' ? /^(?:\d{6}|global:[A-Z0-9]+)$/.test(code) : /^\d{6}$/.test(code))) return null
+  const date = params.get('date') ?? '', end = params.get('end') || date
+  const tradeFocus = datePattern.test(date) && datePattern.test(end) && date <= end ? { from: date, to: end, open: params.get('open') === '1' } : undefined
+  return { kind, code, tradeFocus }
 }
 
 type FillItem = {
@@ -125,10 +134,10 @@ export default function Quote() {
     setLoadingMore(false)
     setLiveQuote(null)
     setIntradayBars([])
-    if (target.kind === 'ofund') setInterval_('1d')
+    if (target.kind === 'ofund' || target.kind === 'index' || target.tradeFocus) setInterval_('1d')
     setError('')
     setFills([])
-    api.securitySeries(target.kind, target.code).then(
+    api.securitySeries(target.kind, target.code, { from: target.tradeFocus?.from }).then(
       (res) => {
         if (activeKeyRef.current !== reqKey) return
         setData(res)
@@ -374,10 +383,11 @@ export default function Quote() {
           ? '后复权'
           : '不复权'
   const hasK = !!data?.high
+  const tradeFocus = interval === '1d' && data && data.kind === target?.kind && data.code === target.code ? target.tradeFocus : undefined
   const [technical, setTechnical] = useTechnicalSettings()
   const [benchmark, setBenchmark] = useState<{ from: string; closes: Record<string, number> }>()
   const [benchmarkError, setBenchmarkError] = useState('')
-  const comparisonFrom = technical.relative && interval === '1d' && data?.kind !== 'ofund' ? data?.dates[0] : undefined
+  const comparisonFrom = technical.relative && interval === '1d' && data && data.kind !== 'ofund' && (data.kind !== 'index' || data.code !== '000300') ? data.dates[0] : undefined
   useEffect(() => {
     if (!comparisonFrom) return
     let current = true
@@ -459,6 +469,10 @@ export default function Quote() {
       price: fl.fillPrice,
       detail: `${fl.fillDate} [${fl.accountName}] ${fl.side === 'buy' ? '买入' : '卖出'} ${fl.qty} 股 @ ${fl.fillPrice.toFixed(3)}`,
     }))
+    if (tradeFocus) {
+      markers.push({ date: tradeFocus.from, side: 'buy', text: '策略买入' })
+      if (!tradeFocus.open) markers.push({ date: tradeFocus.to, side: 'sell', text: '策略清仓' })
+    }
     const base = {
       dates,
       close,
@@ -467,12 +481,13 @@ export default function Quote() {
       low,
       volume,
       markers,
-      title: hasK ? `日线（${modeText}）` : data.kind === 'ofund' ? modeText : `收盘（${modeText}）`,
+      tradeFocus,
+      title: data.kind === 'index' ? '指数收盘' : hasK ? `日线（${modeText}）` : data.kind === 'ofund' ? modeText : `收盘（${modeText}）`,
       digits: data.kind === 'fund' ? 3 : 2,
     }
     return data.kind === 'ofund' ? { ...base, lines: [] } : withTechnicalIndicators(base, technical,
       comparisonFrom && benchmark?.from === comparisonFrom && !benchmarkError ? benchmark.closes : undefined)
-  }, [data, prices, modeText, hasK, fills, theme, interval, intradayBars, target, liveQuote, mode, technical, comparisonFrom, benchmark, benchmarkError])
+  }, [data, prices, modeText, hasK, fills, theme, interval, intradayBars, target, liveQuote, mode, technical, comparisonFrom, benchmark, benchmarkError, tradeFocus])
 
   const [renderer, setRenderer] = useKlineRenderer()
 
@@ -865,7 +880,7 @@ export default function Quote() {
                   </button>
                 ))}
               </div>
-              {interval === '1d' && (
+              {interval === '1d' && data.kind !== 'index' && (
                 <div className="seg">
                   {data.kind === 'ofund' ? (
                     <>
@@ -924,6 +939,17 @@ export default function Quote() {
             </div>
           )}
 
+          {data.kind === 'index' && <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] px-5 py-2">
+            <TechnicalControls settings={technical} onChange={setTechnical} relative={data.code !== '000300'} />
+            {comparisonFrom && benchmarkError && <span className="muted text-xs" role="status">{benchmarkError}</span>}
+          </div>}
+          {tradeFocus && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--line)] bg-[var(--accent-soft)]/25 px-5 py-2 text-xs">
+            <strong className="text-[var(--accent)]">策略交易区间</strong>
+            <span className="mono">{tradeFocus.from} 至 {tradeFocus.to}</span>
+            <span className="muted">{tradeFocus.open ? '回测期末仍持有' : '首次买入至清仓'}</span>
+            {(!data.dates.includes(tradeFocus.from) || !data.dates.includes(tradeFocus.to)) && <span className="muted">本地日线未覆盖完整区间</span>}
+          </div>}
+
           {showOrderbook && liveQuote && (liveQuote.bids?.length || liveQuote.asks?.length) && (
             <div className="grid grid-cols-1 gap-3 border-b border-[var(--line)] bg-[var(--bg-subtle)]/60 px-5 py-2.5 text-xs mono sm:grid-cols-2">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -955,7 +981,7 @@ export default function Quote() {
                 <renderer.Component
                   data={kline}
                   height={hasK || interval !== '1d' ? 540 : 480}
-                  seriesKey={`${data.kind}:${data.code}:${interval}`}
+                  seriesKey={`${data.kind}:${data.code}:${interval}:${tradeFocus ? `${tradeFocus.from}:${tradeFocus.to}` : ''}`}
                   onReachLeft={data.kind === 'stock' || data.kind === 'fund' ? loadOlder : undefined}
                   loadingMore={loadingMore}
                 />
