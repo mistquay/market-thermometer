@@ -426,7 +426,7 @@ export default function Screener() {
                   try {
                     applyPreset(key, JSON.parse(cp.filtersJson))
                   } catch {
-                    // ignore
+                    toast.error(`收藏方案「${cp.name}」的数据已损坏，无法加载`)
                   }
                 }}
                 className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
