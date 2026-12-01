@@ -124,12 +124,12 @@ export type HStat = { n: number; median: Num; mean: Num; winRate: Num }
 export type BtGroup = { source: string; side: number; period: 'all' | 'in' | 'out'; n: number; horizons: HStat[]; maeMedian: Num }
 export type BtSignal = SignalEvent & { source: string; side: number; rets: Num[]; mae: Num }
 export type BtStrategy = { name: string; label: string; totalRet: number; cagr: number; maxDD: number; exposure: number; switches: number; equity: number[]; position?: number[] }
-export type BtConfig = { from: string; to: string; split: string; horizons: number[]; maeWindow: number; costBps?: number }
+export type BtConfig = { from: string; to: string; split: string; horizons: number[]; maeWindow: number; costBps?: number; execLag?: number }
 export type AblationPeriod = {
   thermoRet: number; thermoDD: number; layeredRet: number; layeredDD: number; valRet: number; holdRet: number; buys: number; sells: number
 }
 export type AblationRow = { key: string; label: string; desc: string; params: FullParams; all: AblationPeriod; in: AblationPeriod; out: AblationPeriod }
-export type AblationResp = { from: string; split: string; costBps: number; rows: AblationRow[]; elapsedMs: number }
+export type AblationResp = { from: string; split: string; costBps: number; execLag?: number; rows: AblationRow[]; elapsedMs: number }
 export type RadarRow = {
   code: string; name: string; style: string; isTR?: boolean; date: string; close: number
   pe: Num; peDate?: string; peDegraded?: boolean; erp: Num; pePct5Y: Num; pePct10Y: Num; ret20d: Num; ret60d: Num; ret250d: Num; ma200Dist: Num; tier: string; error?: string
@@ -449,6 +449,7 @@ export type CustomSpec = {
   to?: string
   split: string
   costBps: number
+  execLag?: number
 }
 export type RotationSpec = {
   universe: string[]; lookback: number; factor: 'roc' | 'sharpe' | 'slope_r2'; frequency: 'days' | 'weekly' | 'monthly'
@@ -785,11 +786,11 @@ export const api = {
     request<{ version: string }>('POST', '/api/params', { name, params, activate }),
   deleteParams: (version: string) =>
     request<{ ok: boolean }>('DELETE', `/api/params/${encodeURIComponent(version)}`),
-  backtest: (params: FullParams | null, config: { from: string; split: string; costBps?: number }) =>
+  backtest: (params: FullParams | null, config: { from: string; split: string; costBps?: number; execLag?: number }) =>
     request<BacktestResp>('POST', '/api/backtest', { params: params ?? undefined, config }),
-  robust: (params: FullParams | null, config: { from: string; split: string; costBps?: number }) =>
+  robust: (params: FullParams | null, config: { from: string; split: string; costBps?: number; execLag?: number }) =>
     request<RobustResp>('POST', '/api/backtest/robust', { params: params ?? undefined, config }),
-  ablation: (params: FullParams | null, config: { from: string; split: string; costBps?: number }) =>
+  ablation: (params: FullParams | null, config: { from: string; split: string; costBps?: number; execLag?: number }) =>
     request<AblationResp>('POST', '/api/backtest/ablation', { params: params ?? undefined, config }),
   customStrategies: (signal?: AbortSignal) =>
     request<{ items: CustomStrategyItem[]; templates: CustomStrategyTemplate[]; plugins: { name: string; label: string }[]; indices: StrategyIndex[] }>('GET', '/api/custom-strategies', undefined, signal),

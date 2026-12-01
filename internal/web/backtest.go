@@ -133,6 +133,11 @@ func (s *Server) backtestRequest(w http.ResponseWriter, r *http.Request) (p, act
 	cfg = backtest.DefaultConfig()
 	if req.Config != nil {
 		cfg.From, cfg.To, cfg.Split = req.Config.From, req.Config.To, req.Config.Split
+		cfg.ExecLag = req.Config.ExecLag
+		if cfg.ExecLag < 0 || cfg.ExecLag > 1 {
+			writeErr(w, http.StatusBadRequest, "执行延迟仅支持 0 或 1 个交易日")
+			return
+		}
 		if req.Config.CostBps > 0 {
 			cfg.CostBps = min(req.Config.CostBps, 200)
 		}
@@ -272,6 +277,7 @@ func (s *Server) runAblation(w http.ResponseWriter, r *http.Request) {
 		"from":      cfg.From,
 		"split":     cfg.Split,
 		"costBps":   cfg.CostBps,
+		"execLag":   cfg.ExecLag,
 		"rows":      rows,
 		"elapsedMs": time.Since(start).Milliseconds(),
 	})

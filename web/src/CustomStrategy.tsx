@@ -267,6 +267,7 @@ const DEFAULT_SPEC: CustomSpec = {
   from: '2014-01-01',
   split: '2021-01-01',
   costBps: 5,
+  execLag: 1,
 }
 
 function RuleRow({
@@ -703,7 +704,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
           {templates.length > 0 && <select aria-label="快捷模板" value="" disabled={busy} onChange={(e) => {
             const tpl = templates.find(item => item.id === e.target.value)
             if (!tpl) return
-            const next = structuredClone(tpl.spec)
+            const next = { ...structuredClone(tpl.spec), execLag: 1 }
             setSpec(next); setEditingId(undefined); setStratName(tpl.name); setStratDesc(tpl.description)
             void run(next)
           }}><option value="">选择模板</option>{templates.map(tpl => <option key={tpl.id} value={tpl.id}>{tpl.name}</option>)}</select>}
@@ -821,6 +822,13 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
                 onChange={(e) => setSpec((s) => ({ ...s, costBps: Math.max(0, e.target.valueAsNumber || 0) }))}
                 className="h-7 w-14 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 text-xs mono text-[var(--ink)]"
               />
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]">
+              <span>成交口径</span>
+              <select value={spec.execLag ?? 0} onChange={(e) => setSpec((s) => ({ ...s, execLag: Number(e.target.value) }))}>
+                <option value={1}>下一交易日收盘</option>
+                <option value={0}>信号日收盘</option>
+              </select>
             </label>
           </div>
         </section>
@@ -1100,7 +1108,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
               <div className="panel-head border-b border-[var(--line)]">
                 <strong>策略净值与回撤对比</strong>
                 <span className="muted text-xs mono">
-                  {result.spec.target.name || result.spec.target.code} · {result.from} ~ {result.to}（{result.days} 个交易日）
+                  {result.spec.target.name || result.spec.target.code} · {result.from} ~ {result.to}（{result.days} 个交易日） · {result.spec.execLag ? '下一交易日' : '信号日'}收盘成交
                 </span>
               </div>
               <div className="p-3">

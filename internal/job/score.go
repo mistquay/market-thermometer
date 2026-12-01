@@ -71,25 +71,7 @@ func Run(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p
 		if err != nil {
 			return strategy.Result{}, nil, err
 		}
-		estimates := hs300PEEstimates(raw[market.RolePE], fallback, inputs.Dates)
-		if len(fallback) > 0 {
-			inputs.PEDegraded = make([]bool, len(inputs.Dates))
-			latest := len(inputs.Dates) - 1
-			official := raw[market.RolePE]
-			lastFallback := fallback[len(fallback)-1]
-			if lastFallback.Date == inputs.Dates[latest] && (len(official) == 0 || official[len(official)-1].Date < lastFallback.Date) {
-				inputs.PEDegraded[latest] = true
-			}
-			for i, date := range inputs.Dates {
-				if estimate, ok := estimates[date]; ok {
-					inputs.Series[market.RolePE][i] = estimate
-					inputs.PEDegraded[i] = true
-					if i+1 < len(inputs.Dates) {
-						inputs.PEDegraded[i+1] = true // 估值模型使用 T-1 PE。
-					}
-				}
-			}
-		}
+		applyHS300PE(&inputs, raw[market.RolePE], fallback)
 	}
 	return strat.Run(inputs, p), sources, nil
 }

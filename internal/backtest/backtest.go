@@ -18,6 +18,7 @@ type Config struct {
 	Horizons  []int   `json:"horizons"`  // 前瞻收益的交易日数
 	MAEWindow int     `json:"maeWindow"` // 最大不利波动的观察窗口
 	CostBps   float64 `json:"costBps"`   // 单边换手交易成本（基点，如 10 = 万 10，默认 0）
+	ExecLag   int     `json:"execLag"`   // 0 信号日收盘，1 下一交易日收盘
 
 	Position engine.PositionParams `json:"-"` // 分层持仓参数，取自打分参数
 }
@@ -103,6 +104,7 @@ type Result struct {
 
 // Run 执行回测。days 为全量引擎输出（含预热期），events 为对应的状态机事件。
 func Run(days []engine.Day, events []engine.Event, cfg Config) Result {
+	cfg.ExecLag = min(1, max(0, cfg.ExecLag))
 	lo := sort.Search(len(days), func(i int) bool { return days[i].Date >= cfg.From })
 	hi := len(days)
 	if cfg.To != "" {
@@ -169,7 +171,7 @@ func Run(days []engine.Day, events []engine.Event, cfg Config) Result {
 		res.Dates = append(res.Dates, days[i].Date)
 	}
 	res.Close = closes[lo:hi]
-	res.Strategies = strategies(days, events, ma, lo, hi, cfg.Position, cfg.CostBps)
+	res.Strategies = strategies(days, events, ma, lo, hi, cfg.Position, cfg.CostBps, cfg.ExecLag)
 	res.CorrNames, res.Corr = correlations(days[lo:hi])
 	return res
 }
@@ -293,8 +295,8 @@ func baseRate(closes []float64, lo, hi int, cfg Config) []HStat {
 	return out
 }
 
-// strategies：信号在第 t 日收盘产生，第 t+1 日起生效（无未来函数）；支持按换手扣除单边交易成本（costBps）。
-func strategies(days []engine.Day, events []engine.Event, ma []float64, lo, hi int, pp engine.PositionParams, costBps float64) []Strategy {
+// strategies 以信号日或下一交易日的收盘价成交，成交后持有现金与份额。
+func strategies(days []engine.Day, events []engine.Event, ma []float64, lo, hi int, pp engine.PositionParams, costBps float64, execLag int) []Strategy {
 	n := hi - lo
 	thermo := make([]float64, len(days))
 	layered := make([]float64, len(days))
@@ -332,24 +334,29 @@ func strategies(days []engine.Day, events []engine.Event, ma []float64, lo, hi i
 	for i := range hold {
 		hold[i] = 1
 	}
-	// p[i] 为第 i 日收盘后的仓位（0–1），决定第 i+1 日的收益；仓位变化时按换手扣除单边交易成本。
 	costRate := max(0, costBps) / 10000
-	mk := func(name, label string, p []float64) Strategy {
+	mk := func(name, label string, p []float64, lag int) Strategy {
 		s := Strategy{Name: name, Label: label, Equity: make([]float64, n), Position: make([]float64, n)}
 		ledger := positionLedger{cash: 1}
 		peak, held := 1.0, 0.0
+		previousTarget := 0.0
 		for k := 0; k < n; k++ {
 			i := lo + k
 			price := days[i].Close
 			ledger.mark(price)
+			target := 0.0
+			if i >= lag {
+				target = p[i-lag]
+			}
 			if k == 0 {
-				ledger.rebalance(price, p[i], 0)
+				ledger.rebalance(price, target, 0)
 			} else {
 				held += s.Position[k-1]
-				if math.Abs(p[i]-p[i-1]) > 1e-9 && ledger.rebalance(price, p[i], costRate) != 0 {
+				if math.Abs(target-previousTarget) > 1e-9 && ledger.rebalance(price, target, costRate) != 0 {
 					s.Switches++
 				}
 			}
+			previousTarget = target
 			eq := ledger.equity(price)
 			peak = math.Max(peak, eq)
 			s.MaxDD = math.Min(s.MaxDD, eq/peak-1)
@@ -365,11 +372,11 @@ func strategies(days []engine.Day, events []engine.Event, ma []float64, lo, hi i
 		return s
 	}
 	return []Strategy{
-		mk("thermometer", "温度计信号持仓", thermo),
-		mk("layered", "估值底仓 + 温度计加减仓", layered),
-		mk("valuation", "估值档持仓（便宜买、昂贵卖）", valuation),
-		mk("ma200", "200 日均线择时", maPos),
-		mk("hold", "买入持有", hold),
+		mk("thermometer", "温度计信号持仓", thermo, execLag),
+		mk("layered", "估值底仓 + 温度计加减仓", layered, execLag),
+		mk("valuation", "估值档持仓（便宜买、昂贵卖）", valuation, execLag),
+		mk("ma200", "200 日均线择时", maPos, execLag),
+		mk("hold", "买入持有", hold, 0),
 	}
 }
 

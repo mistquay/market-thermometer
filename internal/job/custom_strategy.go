@@ -10,6 +10,8 @@ import (
 
 	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/datasource"
+	"market-thermometer/internal/engine"
+	"market-thermometer/internal/indicator"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/portfolio"
@@ -99,7 +101,7 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 		if len(bars) == 0 {
 			return nil, spec, fmt.Errorf("%s 缺少可用历史日线", def.Name)
 		}
-		peMap := map[string]float64{}
+		var indexedPE []float64
 		if def.Code == "000300" {
 			if r.runtime(ctx).hub != nil {
 				if days, _, err := LoadDays(ctx, r.store, r.runtime(ctx).hub, market.CN, p); err == nil {
@@ -120,26 +122,23 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 			if err != nil {
 				return nil, spec, err
 			}
-			dates := make([]string, len(bars))
+			closes := make([]datasource.Point, len(bars))
 			for i, bar := range bars {
-				dates[i] = bar.Date
+				closes[i] = datasource.Point{Date: bar.Date, Value: bar.Close}
 			}
-			fallback, err := readHS300PEFallback(ctx, r.store, dates)
+			input := engine.Align(map[market.Role][]datasource.Point{market.RoleClose: closes, market.RolePE: pes}, p.MaxFillDays)
+			fallback, err := readHS300PEFallback(ctx, r.store, input.Dates)
 			if err != nil {
 				return nil, spec, err
 			}
-			for _, pt := range pes {
-				peMap[pt.Date] = pt.Value
-			}
-			for date, v := range hs300PEEstimates(pes, fallback, dates) {
-				peMap[date] = v
-			}
+			applyHS300PE(&input, pes, fallback)
+			indexedPE = indicator.Shift(input.Series[market.RolePE], 1)
 		}
 		pts = make([]backtest.CustomSeriesPoint, 0, len(bars))
-		for _, d := range bars {
+		for i, d := range bars {
 			pe := math.NaN()
-			if v, ok := peMap[d.Date]; ok {
-				pe = v
+			if i < len(indexedPE) {
+				pe = indexedPE[i]
 			}
 			ts, v := math.NaN(), math.NaN()
 			if score, ok := thermoByDate[d.Date]; ok {

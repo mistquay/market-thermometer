@@ -49,6 +49,7 @@ type CustomSpec struct {
 	To             string             `json:"to"`
 	Split          string             `json:"split"`   // 样本内 / 样本外分界日
 	CostBps        float64            `json:"costBps"` // 单边换手成本（bps）
+	ExecLag        int                `json:"execLag"` // 0 信号日收盘，1 下一交易日收盘
 }
 
 // CustomSeriesPoint 是对齐后的每日行情与附加指标点（纯函数输入）。
@@ -129,6 +130,9 @@ type CustomResult struct {
 
 // ValidateCustomSpec 校验并补齐自定义策略默认值。
 func ValidateCustomSpec(s *CustomSpec) error {
+	if s.ExecLag < 0 || s.ExecLag > 1 {
+		return fmt.Errorf("执行延迟仅支持 0 或 1 个交易日")
+	}
 	if s.Rotation != nil {
 		return ValidateRotationSpec(s.Rotation)
 	}
@@ -762,7 +766,7 @@ func evalGroup(c *indicatorCache, rules []CustomRule, logic string, i int) (bool
 	return true, strings.Join(matched, " 且 ")
 }
 
-// RunCustom 对任意对齐序列执行自定义可视化策略回测（无未来函数：收盘出信号、次日生效，支持分批建仓与分批止盈）。
+// RunCustom 按收盘信号回测，ExecLag 选择信号日或下一交易日收盘成交。
 func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 	res := CustomResult{Spec: spec}
 	if len(pts) == 0 {
@@ -796,6 +800,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 
 	costRate := max(0, spec.CostBps) / 1e4
 	ledger := positionLedger{cash: 1}
+	lag := min(1, max(0, spec.ExecLag))
 	bench := 1.0
 	pos := 0.0
 	entryIdx, entryPeak := -1, 0.0
@@ -817,108 +822,111 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 			bench = p.BenchmarkClose / pts[lo].BenchmarkClose
 		}
 
-		nextPos := pos
-		avgCost := ledger.avgCost()
-		actedSell := false
+		if signalIdx := i - lag; signalIdx >= lo {
+			signal := pts[signalIdx]
+			nextPos := pos
+			avgCost := ledger.avgCost()
+			actedSell := false
 
-		// 1. 若有持仓：优先检查止损/止盈/移动止盈（清仓风控），再检查自定义卖出规则（支持分批减仓）
-		if ledger.units > 0 {
-			if p.Close > entryPeak {
-				entryPeak = p.Close
-			}
-			holdRet := (p.Close/avgCost - 1) * 100
-			drawdownFromPeak := (1 - p.Close/entryPeak) * 100
-			sellWhy := ""
-			forceClear := false
-			switch {
-			case spec.StopLossPct > 0 && holdRet <= -spec.StopLossPct:
-				forceClear = true
-				sellWhy = fmt.Sprintf("触发止损（%.1f%%）", holdRet)
-			case spec.TakeProfitPct > 0 && holdRet >= spec.TakeProfitPct:
-				forceClear = true
-				sellWhy = fmt.Sprintf("触发止盈（+%.1f%%）", holdRet)
-			case spec.TrailingPct > 0 && drawdownFromPeak >= spec.TrailingPct:
-				forceClear = true
-				sellWhy = fmt.Sprintf("移动止盈回撤（-%.1f%%）", drawdownFromPeak)
-			default:
-				if i-lastSellIdx >= spec.CooldownDays {
-					if hit, why := evalGroup(cache, spec.SellRules, spec.SellLogic, i); hit {
-						sellWhy = why
+			// 1. 若有持仓：优先检查止损/止盈/移动止盈（清仓风控），再检查自定义卖出规则（支持分批减仓）
+			if ledger.units > 0 {
+				if signal.Close > entryPeak {
+					entryPeak = signal.Close
+				}
+				holdRet := (signal.Close/avgCost - 1) * 100
+				drawdownFromPeak := (1 - signal.Close/entryPeak) * 100
+				sellWhy := ""
+				forceClear := false
+				switch {
+				case spec.StopLossPct > 0 && holdRet <= -spec.StopLossPct:
+					forceClear = true
+					sellWhy = fmt.Sprintf("触发止损（%.1f%%）", holdRet)
+				case spec.TakeProfitPct > 0 && holdRet >= spec.TakeProfitPct:
+					forceClear = true
+					sellWhy = fmt.Sprintf("触发止盈（+%.1f%%）", holdRet)
+				case spec.TrailingPct > 0 && drawdownFromPeak >= spec.TrailingPct:
+					forceClear = true
+					sellWhy = fmt.Sprintf("移动止盈回撤（-%.1f%%）", drawdownFromPeak)
+				default:
+					if signalIdx-lastSellIdx >= spec.CooldownDays {
+						if hit, why := evalGroup(cache, spec.SellRules, spec.SellLogic, signalIdx); hit {
+							sellWhy = why
+						}
+					}
+				}
+				if sellWhy != "" {
+					actedSell = true
+					if forceClear || sellStep >= 0.999 || pos-sellStep*spec.PositionPct <= 0.02 {
+						nextPos = 0
+					} else {
+						nextPos = math.Max(0, pos-sellStep*spec.PositionPct)
+					}
+					if nextPos < ledger.position(p.Close) && ledger.rebalance(p.Close, nextPos, costRate) < 0 {
+						lastSellIdx = i
+						labelWhy := sellWhy
+						if nextPos > 1e-6 {
+							labelWhy = fmt.Sprintf("减仓至 %.0f%%（%s）", nextPos*100, sellWhy)
+						}
+						res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "sell", Price: round4(p.Close), Reason: labelWhy})
+						if ledger.units == 0 {
+							res.Trades = append(res.Trades, CustomTrade{
+								BuyDate:   pts[entryIdx].Date,
+								BuyPrice:  round4(avgCost),
+								SellDate:  p.Date,
+								SellPrice: round4(p.Close),
+								HoldDays:  i - entryIdx,
+								Ret:       round4(p.Close/avgCost - 1),
+								BuyWhy:    entryWhy,
+								SellWhy:   sellWhy,
+								Tranches:  tranches,
+							})
+							entryIdx, entryPeak, entryWhy, tranches = -1, 0, "", 0
+							lastBuyPrice = 0
+						}
+					} else {
+						nextPos = pos
 					}
 				}
 			}
-			if sellWhy != "" {
-				actedSell = true
-				if forceClear || sellStep >= 0.999 || pos-sellStep*spec.PositionPct <= 0.02 {
-					nextPos = 0
-				} else {
-					nextPos = math.Max(0, pos-sellStep*spec.PositionPct)
-				}
-				if nextPos < ledger.position(p.Close) && ledger.rebalance(p.Close, nextPos, costRate) < 0 {
-					lastSellIdx = i
-					labelWhy := sellWhy
-					if nextPos > 1e-6 {
-						labelWhy = fmt.Sprintf("减仓至 %.0f%%（%s）", nextPos*100, sellWhy)
-					}
-					res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "sell", Price: round4(p.Close), Reason: labelWhy})
-					if ledger.units == 0 {
-						res.Trades = append(res.Trades, CustomTrade{
-							BuyDate:   pts[entryIdx].Date,
-							BuyPrice:  round4(avgCost),
-							SellDate:  p.Date,
-							SellPrice: round4(p.Close),
-							HoldDays:  i - entryIdx,
-							Ret:       round4(p.Close/avgCost - 1),
-							BuyWhy:    entryWhy,
-							SellWhy:   sellWhy,
-							Tranches:  tranches,
-						})
-						entryIdx, entryPeak, entryWhy, tranches = -1, 0, "", 0
-						lastBuyPrice = 0
-					}
-				} else {
-					nextPos = pos
-				}
-			}
-		}
 
-		// 2. 若未满仓且本根未触发卖出：检查买入 / 分批加仓条件
-		if !actedSell && pos < spec.PositionPct-1e-4 {
-			canAdd := true
-			if pos > 1e-6 {
-				if i-lastBuyIdx < spec.CooldownDays {
-					canAdd = false
-				}
-				if canAdd && spec.AddDropPct > 0 && lastBuyPrice > 0 {
-					dropPct := (1 - p.Close/lastBuyPrice) * 100
-					if dropPct < spec.AddDropPct {
+			// 2. 若未满仓且本根未触发卖出：检查买入 / 分批加仓条件
+			if !actedSell && pos < spec.PositionPct-1e-4 {
+				canAdd := true
+				if pos > 1e-6 {
+					if signalIdx-lastBuyIdx < spec.CooldownDays {
 						canAdd = false
 					}
+					if canAdd && spec.AddDropPct > 0 && lastBuyPrice > 0 {
+						dropPct := (1 - signal.Close/lastBuyPrice) * 100
+						if dropPct < spec.AddDropPct {
+							canAdd = false
+						}
+					}
 				}
-			}
-			if canAdd {
-				if hit, why := evalGroup(cache, spec.BuyRules, spec.BuyLogic, i); hit {
-					candidate := min(pos+buyStep, spec.PositionPct)
-					if candidate > ledger.position(p.Close) && ledger.rebalance(p.Close, candidate, costRate) > 0 {
-						nextPos = candidate
-						if entryIdx < 0 {
-							entryIdx, entryPeak, entryWhy, tranches = i, p.Close, why, 1
-						} else {
-							entryPeak = max(entryPeak, p.Close)
-							tranches++
+				if canAdd {
+					if hit, why := evalGroup(cache, spec.BuyRules, spec.BuyLogic, signalIdx); hit {
+						candidate := min(pos+buyStep, spec.PositionPct)
+						if candidate > ledger.position(p.Close) && ledger.rebalance(p.Close, candidate, costRate) > 0 {
+							nextPos = candidate
+							if entryIdx < 0 {
+								entryIdx, entryPeak, entryWhy, tranches = i, p.Close, why, 1
+							} else {
+								entryPeak = max(entryPeak, p.Close)
+								tranches++
+							}
+							lastBuyIdx, lastBuyPrice = i, p.Close
+							markWhy := why
+							if tranches > 1 || nextPos < spec.PositionPct-1e-4 {
+								markWhy = fmt.Sprintf("第%d批建仓至 %.0f%%（%s）", tranches, nextPos*100, why)
+							}
+							res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "buy", Price: round4(p.Close), Reason: markWhy})
 						}
-						lastBuyIdx, lastBuyPrice = i, p.Close
-						markWhy := why
-						if tranches > 1 || nextPos < spec.PositionPct-1e-4 {
-							markWhy = fmt.Sprintf("第%d批建仓至 %.0f%%（%s）", tranches, nextPos*100, why)
-						}
-						res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "buy", Price: round4(p.Close), Reason: markWhy})
 					}
 				}
 			}
-		}
 
-		pos = nextPos
+			pos = nextPos
+		}
 		res.Equity[k] = round4(ledger.equity(p.Close))
 		res.BenchEquity[k] = round4(bench)
 		res.Position[k] = round4(ledger.position(p.Close))

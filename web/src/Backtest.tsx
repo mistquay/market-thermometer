@@ -188,6 +188,7 @@ export default function Backtest() {
   const [from, setFrom] = useState('2014-01-01')
   const [split, setSplit] = useState('2021-01-01')
   const [costBps, setCostBps] = useState(0)
+  const [execLag, setExecLag] = useState(1)
   const [res, setRes] = useState<BacktestResp | null>(null)
   const [ablation, setAblation] = useState<AblationResp | null>(null)
   const [ablationBusy, setAblationBusy] = useState(false)
@@ -241,7 +242,7 @@ export default function Backtest() {
       setBusy(true)
       setError('')
       try {
-        const out = await api.backtest(p, { from, split, costBps })
+        const out = await api.backtest(p, { from, split, costBps, execLag })
         if (!out.result.dates?.length || !out.result.strategies?.length) {
           setRes(null)
           setError('当前区间暂无大盘温度回测数据')
@@ -259,7 +260,7 @@ export default function Backtest() {
         setBusy(false)
       }
     },
-    [from, split, costBps],
+    [from, split, costBps, execLag],
   )
 
   const runAblation = useCallback(
@@ -267,14 +268,14 @@ export default function Backtest() {
       setAblationBusy(true)
       setError('')
       try {
-        setAblation(await api.ablation(p, { from, split, costBps }))
+        setAblation(await api.ablation(p, { from, split, costBps, execLag }))
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e))
       } finally {
         setAblationBusy(false)
       }
     },
-    [from, split, costBps],
+    [from, split, costBps, execLag],
   )
 
   const loadMeta = useCallback(() => {
@@ -918,6 +919,13 @@ export default function Backtest() {
                   <span>交易费率 (bps)</span>
                   <input type="number" min={0} max={200} step={5} value={costBps} onChange={(e) => setCostBps(Math.max(0, e.target.valueAsNumber || 0))} />
                 </label>
+                <label className="field-inline">
+                  <span>择时成交口径</span>
+                  <select value={execLag} onChange={(e) => setExecLag(Number(e.target.value))}>
+                    <option value={1}>下一交易日收盘</option>
+                    <option value={0}>信号日收盘</option>
+                  </select>
+                </label>
               </div>
 
               {params && (
@@ -1362,7 +1370,7 @@ export default function Backtest() {
               {ablation ? (
                 <>
                   <div className="border-b border-[var(--line)] bg-[var(--bg-subtle)] px-5 py-2 text-xs text-[var(--ink-2)] mono">
-                    区间 {ablation.from} 起 · 样本外分界 {ablation.split} · 单边成本 {ablation.costBps} bps · 耗时 {ablation.elapsedMs} ms
+                    区间 {ablation.from} 起 · 样本外分界 {ablation.split} · 单边成本 {ablation.costBps} bps · {ablation.execLag ? '下一交易日' : '信号日'}收盘成交 · 耗时 {ablation.elapsedMs} ms
                   </div>
                   {ablationOption && (
                     <div className="border-b border-[var(--line)] p-3">

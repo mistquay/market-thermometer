@@ -8,6 +8,8 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/engine"
+	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
 )
 
@@ -67,4 +69,25 @@ func readHS300PEFallback(ctx context.Context, st *store.Store, dates []string) (
 		return nil, nil
 	}
 	return st.Series(ctx, ds.CNHS300PE, ds.HS300PEFallbackSource, "", dates[len(dates)-1])
+}
+
+func applyHS300PE(inputs *engine.Inputs, official, fallback []ds.Point) {
+	estimates := hs300PEEstimates(official, fallback, inputs.Dates)
+	if len(fallback) > 0 {
+		inputs.PEDegraded = make([]bool, len(inputs.Dates))
+		latest := len(inputs.Dates) - 1
+		lastFallback := fallback[len(fallback)-1]
+		if lastFallback.Date == inputs.Dates[latest] && (len(official) == 0 || official[len(official)-1].Date < lastFallback.Date) {
+			inputs.PEDegraded[latest] = true
+		}
+		for i, date := range inputs.Dates {
+			if estimate, ok := estimates[date]; ok {
+				inputs.Series[market.RolePE][i] = estimate
+				inputs.PEDegraded[i] = true
+				if i+1 < len(inputs.Dates) {
+					inputs.PEDegraded[i+1] = true // 估值模型使用 T-1 PE。
+				}
+			}
+		}
+	}
 }

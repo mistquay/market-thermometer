@@ -11,11 +11,12 @@ type TargetPosition struct {
 	Reason string  `json:"reason"`
 }
 
-// RunTargetPositions 将插件输出的收盘后目标仓位用于下一交易日的收益计算。
+// RunTargetPositions 在信号日或下一交易日收盘执行插件目标仓位。
 func RunTargetPositions(points []CustomSeriesPoint, target []TargetPosition, spec CustomSpec) CustomResult {
 	result := CustomResult{Spec: spec}
 	previousWeight, previousClose, bench := 0.0, 0.0, 1.0
 	ledger := positionLedger{cash: 1}
+	lag := min(1, max(0, spec.ExecLag))
 	benchmarkBase := 0.0
 	for i, point := range points {
 		if point.Date < spec.From || (spec.To != "" && point.Date > spec.To) || point.Close <= 0 {
@@ -32,7 +33,10 @@ func RunTargetPositions(points []CustomSeriesPoint, target []TargetPosition, spe
 			}
 			bench = point.BenchmarkClose / benchmarkBase
 		}
-		choice := target[i]
+		var choice TargetPosition
+		if j := i - lag; j >= 0 && j < len(target) {
+			choice = target[j]
+		}
 		if math.Abs(choice.Weight-previousWeight) > 1e-6 {
 			delta := ledger.rebalance(point.Close, choice.Weight, max(0, spec.CostBps)/1e4)
 			side := "buy"
