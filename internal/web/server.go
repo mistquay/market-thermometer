@@ -103,16 +103,18 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	}
 	srv.pmSim = opt.PMSim
 	// 在服务启动后后台构建一次当前选股与广度快照，首屏直接读取内存结果。
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if _, _, _, err := srv.loadScreener(ctx, false); err != nil {
-			log.Printf("选股快照预热失败：%v", err)
-		}
-		if _, err := srv.loadMarketBreadth(ctx); err != nil {
-			log.Printf("市场广度预热失败：%v", err)
-		}
-	}()
+	if opt.Static != nil {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			if _, _, _, err := srv.loadScreener(ctx, false); err != nil {
+				log.Printf("选股快照预热失败：%v", err)
+			}
+			if _, err := srv.loadMarketBreadth(ctx); err != nil {
+				log.Printf("市场广度预热失败：%v", err)
+			}
+		}()
+	}
 	return srv
 }
 
