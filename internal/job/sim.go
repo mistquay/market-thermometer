@@ -84,7 +84,30 @@ func simInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Mar
 			}
 		}
 	}
+	if in.Params.CheckPriceLimit {
+		var items []store.Security
+		for code := range in.Bars {
+			if simSecurityKind(code) == ds.KindStock {
+				items = append(items, store.Security{Kind: store.SecStock, Code: code})
+			}
+		}
+		names, err := st.SecurityNames(ctx, items)
+		if err != nil {
+			return sim.Input{}, nil, nil, "", err
+		}
+		in.Names = make(map[string]string, len(items))
+		for _, item := range items {
+			in.Names[item.Code] = names[item.Kind+":"+item.Code]
+		}
+	}
 	return in, prices, benchAt, cutoff, nil
+}
+
+func simSecurityKind(code string) string {
+	if ds.IsBeijingShare(code) {
+		return ds.KindStock
+	}
+	return ds.KindOf(code)
 }
 
 func LoadSimJournal(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, now time.Time) (sim.JournalStats, error) {
@@ -202,9 +225,9 @@ func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt ma
 	for i := range orders {
 		o := &orders[i]
 		o.Code = strings.TrimSpace(o.Code)
-		o.Kind = ds.KindOf(o.Code)
+		o.Kind = simSecurityKind(o.Code)
 		if o.Kind == "" {
-			return fmt.Errorf("%q 不是沪深 A 股或场内基金代码（场外基金不支持模拟交易）", o.Code)
+			return fmt.Errorf("%q 不是沪深京 A 股或场内基金代码（场外基金不支持模拟交易）", o.Code)
 		}
 		o.Source, o.PlacedDate, o.Status = source, now.In(ds.Shanghai).Format("2006-01-02"), sim.StatusPending
 		o.Qty = math.Round(o.Qty*10000) / 10000
@@ -261,9 +284,9 @@ func (p *RebalancePlan) Confirmation(id int64, date string) string {
 func PlanRebalance(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, targets []sim.Target, note string, now time.Time) (*RebalancePlan, error) {
 	var codes []string
 	for i := range targets {
-		targets[i].Kind = ds.KindOf(targets[i].Code)
+		targets[i].Kind = simSecurityKind(targets[i].Code)
 		if targets[i].Kind == "" {
-			return nil, fmt.Errorf("%s 不是沪深 A 股或场内基金（场外基金不支持模拟交易）", targets[i].Code)
+			return nil, fmt.Errorf("%s 不是沪深京 A 股或场内基金（场外基金不支持模拟交易）", targets[i].Code)
 		}
 		codes = append(codes, targets[i].Code)
 	}

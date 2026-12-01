@@ -22,7 +22,12 @@ func flat(price float64, skip ...string) []ds.StockBar {
 	return out
 }
 
-func noSlip() Params { p := DefaultParams(); p.SlippageBps = 0; return p }
+func noSlip() Params {
+	p := DefaultParams()
+	p.SlippageBps = 0
+	p.CheckPriceLimit = false
+	return p
+}
 
 func TestBuyFeesAndTPlus1(t *testing.T) {
 	in := Input{Start: "2026-01-05", Cash: 100000, Params: DefaultParams(), Calendar: cal,
@@ -195,5 +200,39 @@ func TestSameBatchSellCanFundRebalanceBuy(t *testing.T) {
 	orders, state := Replay(input)
 	if orders[2].Status != StatusRejected || state.Cash != 500 {
 		t.Fatalf("actual buying power ignored after missing sale: %+v, cash=%v", orders, state.Cash)
+	}
+}
+
+func TestSimulationUsesBoardLimitsAndRoundedPrice(t *testing.T) {
+	if !DefaultParams().CheckPriceLimit {
+		t.Error("new accounts must check price limits by default")
+	}
+	for _, tt := range []struct {
+		code, name  string
+		prev, close float64
+		want        string
+	}{
+		{code: "600000", prev: 10, close: 10.99, want: StatusFilled},
+		{code: "600000", prev: .31, close: .34, want: StatusExpired},
+		{code: "300001", prev: 10, close: 11.99, want: StatusFilled},
+		{code: "688001", prev: 10, close: 12, want: StatusExpired},
+		{code: "920001", prev: 10, close: 12.50, want: StatusFilled},
+		{code: "830001", prev: 10, close: 13, want: StatusExpired},
+		{code: "600000", name: "*ST 测试", prev: 10, close: 10.5, want: StatusExpired},
+		{code: "600000", name: "ST 测试", prev: 10, close: 10.49, want: StatusFilled},
+	} {
+		p := noSlip()
+		p.CheckPriceLimit, p.ExpireDays = true, 1
+		dates := []string{"2026-11-26", "2026-11-27"}
+		result, _ := Replay(Input{Start: dates[0], Cash: 10000, Params: p, Calendar: dates,
+			Names:  map[string]string{tt.code: tt.name},
+			Bars:   map[string][]ds.StockBar{tt.code: {{Date: dates[0], Close: tt.prev, Mult: 1}, {Date: dates[1], Close: tt.close, Mult: 1}}},
+			Orders: []Order{{ID: 1, Code: tt.code, Kind: "stock", Side: Buy, Qty: 100, PlacedDate: dates[0], Status: StatusPending}}})
+		if result[0].Status != tt.want {
+			t.Errorf("%s %.2f -> %.2f got %s, want %s", tt.code, tt.prev, tt.close, result[0].Status, tt.want)
+		}
+	}
+	if !AtPriceLimit("600000", "ST 测试", Sell, 10, 4.75, 2) || AtPriceLimit("600000", "ST 测试", Sell, 10, 4.76, 2) {
+		t.Fatal("incorrect split-adjusted ST down-limit price")
 	}
 }

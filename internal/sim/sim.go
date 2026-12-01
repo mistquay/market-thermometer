@@ -11,7 +11,7 @@
 //   - T+1：当日买入成交的数量当日不可卖；
 //   - 佣金按成交额 × 费率、不足最低佣金按最低收；印花税只对股票卖出收取；
 //   - 持仓期间的分红送转按除权乘数折算持股数（相当于红利再投资，不计红利税）；
-//   - 不处理涨跌停、成交量约束（按收盘价全部成交）。
+//   - 默认按证券板块检查涨跌停，成交量约束不参与模拟盘撮合。
 package sim
 
 import (
@@ -33,12 +33,12 @@ type Params struct {
 	LotSize         int     `json:"lotSize"`         // 每手股数
 	ExpireDays      int     `json:"expireDays"`      // 委托提交后最多等待的交易日数
 	MaxOrderAmount  float64 `json:"maxOrderAmount"`  // 单笔委托金额上限（元），0 为不限（风控）
-	CheckPriceLimit bool    `json:"checkPriceLimit"` // 涨跌停不可成交约束（主板 ±9.8%，创业/科创 ±19.8%）
+	CheckPriceLimit bool    `json:"checkPriceLimit"` // 按板块检查涨跌停价
 }
 
 // DefaultParams 是常见 A 股零售费率。
 func DefaultParams() Params {
-	return Params{CommissionRate: 0.00025, MinCommission: 5, StampDuty: 0.0005, SlippageBps: 5, LotSize: 100, ExpireDays: 5}
+	return Params{CommissionRate: 0.00025, MinCommission: 5, StampDuty: 0.0005, SlippageBps: 5, LotSize: 100, ExpireDays: 5, CheckPriceLimit: true}
 }
 
 // Validate 检查参数。
@@ -127,6 +127,7 @@ type Input struct {
 	Calendar []string                 // 交易日历（升序）
 	Bars     map[string][]ds.StockBar // 证券 → 本地日线（升序，不复权收盘 + 除权乘数）
 	Orders   []Order                  // 按 ID 升序
+	Names    map[string]string        // 证券代码 → 本地简称，用于识别 ST
 }
 
 type pos struct {
@@ -196,26 +197,16 @@ func replay(in Input, journal *journalAccumulator) ([]Order, State) {
 					}
 					continue
 				}
-				if in.Params.CheckPriceLimit {
-					if prev := prevClose[o.Code][d]; prev > 0 {
-						mult := b.Mult
-						if mult <= 0 {
-							mult = 1
+				if in.Params.CheckPriceLimit && AtPriceLimit(o.Code, in.Names[o.Code], o.Side, prevClose[o.Code][d], b.Close, b.Mult) {
+					waited[i]++
+					if waited[i] >= in.Params.ExpireDays {
+						dirText := "涨停无法买入"
+						if o.Side == Sell {
+							dirText = "跌停无法卖出"
 						}
-						chg := b.Close*mult/prev - 1
-						lim := priceLimitOf(o.Code)
-						if (o.Side == Buy && chg >= lim) || (o.Side == Sell && chg <= -lim) {
-							waited[i]++
-							if waited[i] >= in.Params.ExpireDays {
-								dirText := "涨停无法买入"
-								if o.Side == Sell {
-									dirText = "跌停无法卖出"
-								}
-								o.Status, o.Reason = StatusExpired, fmt.Sprintf("连续 %d 个交易日%s，已过期", waited[i], dirText)
-							}
-							continue
-						}
+						o.Status, o.Reason = StatusExpired, fmt.Sprintf("连续 %d 个交易日%s，已过期", waited[i], dirText)
 					}
+					continue
 				}
 				if reason := match(o, b, d, cash, ps, in.Params); reason != "" {
 					o.Status, o.Reason, o.FillDate = StatusRejected, reason, d
@@ -334,9 +325,41 @@ func round(x float64, digits int) float64 {
 	return math.Round(x*f) / f
 }
 
-func priceLimitOf(code string) float64 {
-	if strings.HasPrefix(code, "300") || strings.HasPrefix(code, "301") || strings.HasPrefix(code, "688") || strings.HasPrefix(code, "689") {
-		return 0.198
+func priceLimitRate(code, name string) float64 {
+	name = strings.TrimSpace(strings.ToUpper(name))
+	for _, prefix := range []string{"ST", "*ST", "SST", "S*ST"} {
+		if strings.HasPrefix(name, prefix) {
+			return .05
+		}
 	}
-	return 0.098
+	if ds.IsBeijingShare(code) {
+		return .30
+	}
+	if strings.HasPrefix(code, "300") || strings.HasPrefix(code, "301") || strings.HasPrefix(code, "688") || strings.HasPrefix(code, "689") {
+		return .20
+	}
+	return .10
+}
+
+// AtPriceLimit 判断不复权收盘价是否触及对应方向的涨跌停价格。
+func AtPriceLimit(code, name, side string, previous, close, mult float64) bool {
+	if !(previous > 0 && close > 0) {
+		return false
+	}
+	if !(mult > 0) {
+		mult = 1
+	}
+	rate := priceLimitRate(code, name)
+	base := previous / mult
+	precision := 2
+	if ds.IsExchangeFund(code) {
+		precision = 3
+	}
+	switch side {
+	case Buy:
+		return round(close, precision) >= round(base*(1+rate), precision)
+	case Sell:
+		return round(close, precision) <= round(base*(1-rate), precision)
+	}
+	return false
 }

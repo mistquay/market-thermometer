@@ -154,3 +154,20 @@ func IsAShare(code string) bool {
 	}
 	return false
 }
+
+// IsBeijingShare 识别北交所现行 920 号段和仍见于历史行情的旧号段。
+func IsBeijingShare(code string) bool {
+	if len(code) != 6 {
+		return false
+	}
+	for _, c := range code {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	switch code[:2] {
+	case "43", "83", "87", "88":
+		return true
+	}
+	return code[:3] == "920"
+}
