@@ -19,6 +19,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,11 +40,12 @@ const (
 
 // Spec 是外部插件的进程配置。
 type Spec struct {
-	Dir      string        // 插件目录（含 plugin.json），也是进程的工作目录
-	Command  []string      // 可执行文件与参数
-	Timeout  time.Duration // 单次调用超时，0 为 60 秒
-	Env      []string      // 额外环境变量（KEY=VALUE）
-	PoolSize int           // 最大并发进程数，0 使用宿主默认值
+	Dir        string        // 插件目录（含 plugin.json），也是进程的工作目录
+	Command    []string      // 可执行文件与参数
+	Timeout    time.Duration // 单次调用超时，0 为 60 秒
+	Env        []string      // 额外环境变量（KEY=VALUE）
+	PoolSize   int           // 最大并发进程数，0 使用宿主默认值
+	ExpectedID string        // 安装记录指定的插件 ID，非空时必须与清单一致
 }
 
 // Process 是一个外部插件及其按需启动的进程池。
@@ -103,6 +106,9 @@ func load(spec Spec, sourcePoolSize int) (*Process, error) {
 	}
 	if err := m.Validate(); err != nil {
 		return nil, fmt.Errorf("插件清单 %s：%w", spec.Dir, err)
+	}
+	if spec.ExpectedID != "" && m.ID() != spec.ExpectedID {
+		return nil, fmt.Errorf("插件清单 ID %q 与安装记录 %q 不一致", m.ID(), spec.ExpectedID)
 	}
 	if spec.Timeout <= 0 {
 		spec.Timeout = defaultTimeout
@@ -237,6 +243,33 @@ func (p *processWorker) call(ctx context.Context, method string, params, result 
 	return p.roundTrip(ctx, method, params, result)
 }
 
+func pluginEnvironment(declared, explicit []string) []string {
+	allowed := make(map[string]bool, len(declared))
+	for _, name := range declared {
+		if runtime.GOOS == "windows" {
+			name = strings.ToUpper(name)
+		}
+		allowed[name] = true
+	}
+	env := []string{"PYTHONIOENCODING=utf-8", "PYTHONUNBUFFERED=1"}
+	for _, item := range os.Environ() {
+		name, _, _ := strings.Cut(item, "=")
+		key := name
+		if runtime.GOOS == "windows" {
+			key = strings.ToUpper(key)
+		}
+		switch strings.ToUpper(name) {
+		case "PATH", "SYSTEMROOT", "TEMP", "TMP", "HTTP_PROXY", "HTTPS_PROXY":
+			env = append(env, item)
+		default:
+			if allowed[key] || strings.HasPrefix(strings.ToUpper(name), "PYTHON") {
+				env = append(env, item)
+			}
+		}
+	}
+	return append(env, explicit...)
+}
+
 func (p *processWorker) start(ctx context.Context) error {
 	if err := p.recordStart(); err != nil {
 		return err
@@ -244,8 +277,7 @@ func (p *processWorker) start(ctx context.Context) error {
 
 	cmd := exec.Command(p.spec.Command[0], p.spec.Command[1:]...)
 	cmd.Dir = p.spec.Dir
-	cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUNBUFFERED=1")
-	cmd.Env = append(cmd.Env, p.spec.Env...)
+	cmd.Env = pluginEnvironment(p.manifest.Env, p.spec.Env)
 	cmd.WaitDelay = 2 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

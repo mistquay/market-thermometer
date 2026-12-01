@@ -88,6 +88,8 @@ func main() {
 		err = cmdScore(os.Args[2:])
 	case "config":
 		err = cmdConfig(os.Args[2:])
+	case "plugin":
+		err = cmdPlugin(os.Args[2:])
 	case "hashpw":
 		err = cmdHashPW()
 	case "healthcheck":
@@ -105,7 +107,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "脉图投研 Market Terminal (mt) — 本地多市场量化投研与模拟交易终端")
-	fmt.Fprintln(os.Stderr, "用法: mt serve|sync|breadth|score|config|crypto|polymarket|pmbook|pmeval|gapfill|import-bars|ext-backfill|hashpw|healthcheck|version [-db data/mt.db] [-listen 127.0.0.1:8080]")
+	fmt.Fprintln(os.Stderr, "用法: mt serve|sync|breadth|score|config|plugin|crypto|polymarket|pmbook|pmeval|gapfill|import-bars|ext-backfill|hashpw|healthcheck|version [-db data/mt.db] [-listen 127.0.0.1:8080]")
 	os.Exit(2)
 }
 
@@ -256,10 +258,8 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 		func() string { return a.currentCfg().HTTPProxy },
 	)
 
-	// 1. 初始化独立插件市场与本地已安装插件进程（若旧库已开启 crypto / polymarket 则首次顺带预装对应插件）
-	alsoCrypto := len(cfg.Crypto.Sources) > 0 && len(cfg.Crypto.Symbols) > 0
-	alsoPM := cfg.Polymarket.Source != "" && len(cfg.Polymarket.Series) > 0
-	if err := a.pmgr.Init(ctx, alsoCrypto, alsoPM); err != nil {
+	// 1. 初始化插件市场并挂载本地已安装插件。
+	if err := a.pmgr.Init(ctx); err != nil {
 		log.Printf("插件管理器初始化警告：%v", err)
 	}
 

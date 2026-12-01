@@ -67,6 +67,7 @@ type Manifest struct {
 	Metrics      []MetricDef `json:"metrics,omitempty"`
 	Capabilities []string    `json:"capabilities,omitempty"`
 	Config       []Field     `json:"config,omitempty"`
+	Env          []string    `json:"env,omitempty"` // 允许从宿主继承的环境变量名
 	Builtin      bool        `json:"builtin"`
 }
 
@@ -93,6 +94,11 @@ func (m Manifest) Validate() error {
 	for _, d := range m.Metrics {
 		if d.ID == "" || strings.ContainsAny(d.ID, " /\\") {
 			errs = append(errs, fmt.Errorf("指标 id %q 不合法", d.ID))
+		}
+	}
+	for _, name := range m.Env {
+		if name == "" || strings.ContainsAny(name, "=\x00") || strings.TrimSpace(name) != name {
+			errs = append(errs, fmt.Errorf("环境变量名 %q 不合法", name))
 		}
 	}
 	return errors.Join(errs...)

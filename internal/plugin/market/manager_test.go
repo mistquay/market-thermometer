@@ -1,9 +1,13 @@
 package pmarket
 
 import (
-	"context"
+	"archive/zip"
+	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"market-thermometer/internal/plugin"
@@ -11,77 +15,113 @@ import (
 	"market-thermometer/internal/store"
 )
 
-func TestManagerLifecycleWithOfficialRepo(t *testing.T) {
-	repoPath, err := filepath.Abs("../../../../market-thermometer-plugins")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, serr := os.Stat(filepath.Join(repoPath, "registry.json")); serr != nil {
-		t.Skipf("official plugins repo not found at %s", repoPath)
-	}
-
-	tmp := t.TempDir()
-	st, err := store.Open(filepath.Join(tmp, "test.db"))
+func TestMarketRejectsInsecureSourcesAndUnsignedDownloads(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	defer ext.CloseAll()
-
-	t.Setenv("MT_OFFICIAL_PLUGINS_URL", repoPath)
-	mgr := NewManager(st, tmp, nil, nil)
-	ctx := context.Background()
-
-	// 标记已 bootstrap 以测试按需单插件安装、更新配置与卸载
-	if err := st.SetSetting(ctx, "plugins.bootstrapped_v1", "1"); err != nil {
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"schema":1}`))
+	}))
+	defer plain.Close()
+	var archive bytes.Buffer
+	if err := zip.NewWriter(&archive).Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := mgr.Init(ctx, false, false); err != nil {
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(archive.Bytes())
+	}))
+	defer secure.Close()
+	mgr := NewManager(st, dir, secure.Client, nil)
+	if _, err := mgr.AddSource(t.Context(), "test", plain.URL+"/registry.json"); err == nil {
+		t.Error("accepted a registry without HTTPS")
+	}
+	if err := mgr.downloadAndExtract(t.Context(), DownloadSpec{URL: secure.URL}, dir); err == nil {
+		t.Error("accepted an archive without SHA256")
+	}
+}
+
+func TestMarketRejectsMismatchedManifestBeforeInstall(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer st.Close()
+	fixture := filepath.Join(dir, "fixture")
+	if err := os.Mkdir(fixture, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixture, "plugin.json"), []byte(`{"name":"actual","kind":"strategy","version":"1","entry":"unused"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(st, dir, nil, nil)
+	_, err = mgr.installInternal(t.Context(), store.PluginSourceRecord{URL: fixture}, RegistryEntry{ID: "strategy/expected", Runtime: "binary"}, false)
+	if err == nil || !strings.Contains(err.Error(), "ID") {
+		t.Fatalf("expected manifest ID rejection, got %v", err)
+	}
+}
 
+func TestMarketLifecycleWithLocalSource(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	mgr := NewManager(st, dir, nil, nil)
+	ctx := t.Context()
+	fixture := filepath.Join(dir, "fixture")
+	if err := os.Mkdir(fixture, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"registry.json": `{"schema":1,"plugins":[{"name":"demo_local","kind":"strategy","version":"1","recommended":true,"runtime":"python"}]}`,
+		"plugin.json":   `{"name":"demo_local","kind":"strategy","version":"1","runtime":"python"}`,
+		"main.py":       `# mount is lazy`,
+	} {
+		if err := os.WriteFile(filepath.Join(fixture, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SavePluginSource(ctx, store.PluginSourceRecord{ID: "official", URL: retiredDefaultSource, Builtin: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.AddSource(ctx, "local", fixture); err == nil {
+		t.Fatal("web source accepted a local directory")
+	}
+	src, err := mgr.AddLocalSource(ctx, "local", fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
 	items, srcs, err := mgr.Catalog(ctx)
-	if err != nil {
+	if err != nil || len(srcs) != 1 || srcs[0].ID != src.ID || len(items) != 1 || items[0].Installed {
+		t.Fatalf("expected only the manually added source and its uninstalled plugin: %+v %+v %v", srcs, items, err)
+	}
+	const id = "strategy/demo_local"
+	rec, err := mgr.Install(ctx, src.ID, id)
+	if err != nil || !rec.Enabled || rec.Version != "1" {
+		t.Fatalf("install: %+v %v", rec, err)
+	}
+	defer ext.Uninstall(id)
+	if p := ext.Get(id); p == nil || p.Status().Disabled {
+		t.Fatal("plugin not mounted")
+	}
+	if err := mgr.UpdateConfig(ctx, id, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(srcs) != 1 || srcs[0].ID != "official" {
-		t.Fatalf("unexpected sources: %+v", srcs)
+	if p := ext.Get(id); p == nil || !p.Status().Disabled {
+		t.Fatal("plugin not disabled")
 	}
-	if len(items) < 10 {
-		t.Fatalf("expected >=10 catalog items from official repo, got %d", len(items))
+	if err := mgr.Uninstall(ctx, id); err != nil {
+		t.Fatal(err)
 	}
-
-	// 安装一个 Go 原生插件（编译并作为独立子进程握手登记）
-	rec, err := mgr.Install(ctx, "official", "metric_source/csindex")
-	if err != nil {
-		t.Fatalf("install go plugin csindex failed: %v", err)
-	}
-	if !rec.Enabled || rec.Version == "" {
-		t.Fatalf("unexpected installed record: %+v", rec)
-	}
-	if _, ok := plugin.Get(plugin.KindMetric, "csindex"); !ok {
-		t.Fatal("csindex should be registered in plugin registry after install")
-	}
-	if p := ext.Get("metric_source/csindex"); p == nil || p.Status().Disabled {
-		t.Fatalf("csindex process not active: %+v", p)
-	}
-
-	// 测试停用与重新启用
-	if err := mgr.UpdateConfig(ctx, "metric_source/csindex", false, nil); err != nil {
-		t.Fatalf("disable failed: %v", err)
-	}
-	if p := ext.Get("metric_source/csindex"); p == nil || !p.Status().Disabled {
-		t.Fatal("expected disabled process")
-	}
-
-	// 测试彻底卸载
-	if err := mgr.Uninstall(ctx, "metric_source/csindex"); err != nil {
-		t.Fatalf("uninstall failed: %v", err)
-	}
-	if _, ok := plugin.Get(plugin.KindMetric, "csindex"); ok {
-		t.Fatal("csindex should be unregistered after uninstall")
-	}
-	if ext.Get("metric_source/csindex") != nil {
-		t.Fatal("csindex process should be removed after uninstall")
+	if _, ok := plugin.Get(plugin.KindStrategy, "demo_local"); ok {
+		t.Fatal("plugin still registered")
 	}
 }

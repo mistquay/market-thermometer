@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/plugin"
@@ -97,11 +100,33 @@ func (s *Server) installPlugin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		SourceID string `json:"sourceId"`
 		ID       string `json:"id"`
+		Password string `json:"password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.ID) == "" {
 		writeErr(w, http.StatusBadRequest, "请指定要安装的插件 ID")
 		return
 	}
+	if req.Password == "" {
+		writeErr(w, http.StatusBadRequest, "请重新输入管理员口令")
+		return
+	}
+	ip, now := clientIP(r, s.opt.TrustProxy), s.now()
+	if blocked, left := s.limiter.Blocked(ip, now); blocked {
+		w.Header().Set("Retry-After", strconv.Itoa(int(left.Seconds())+1))
+		writeErr(w, http.StatusTooManyRequests, "口令尝试次数过多，请稍后再试")
+		return
+	}
+	hash, err := s.passwordHash(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "无法读取管理员口令配置")
+		return
+	}
+	if hash == "" || bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)) != nil {
+		s.limiter.Fail(ip, now)
+		writeErr(w, http.StatusForbidden, "管理员口令错误")
+		return
+	}
+	s.limiter.Reset(ip)
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 	defer cancel()
 	rec, err := s.opt.PluginManager.Install(ctx, req.SourceID, req.ID)

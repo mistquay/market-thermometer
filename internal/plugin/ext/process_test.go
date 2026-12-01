@@ -13,6 +13,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/notify"
+	"market-thermometer/internal/plugin"
 )
 
 // TestHelperProcess 不是真正的测试：被测代码把测试二进制当作插件进程启动（GO_EXT_HELPER=1）。
@@ -75,6 +76,9 @@ func TestHelperProcess(t *testing.T) {
 			fmt.Fprintln(os.Stderr, "probe started", delay)
 			time.Sleep(delay)
 			reply(map[string]any{"pid": os.Getpid(), "mode": cfg["mode"]}, "")
+		case "env.test":
+			_, inherited := os.LookupEnv("PLUGIN_TEST_UNLISTED")
+			reply(map[string]any{"inherited": inherited}, "")
 		case "notify.send":
 			var p struct {
 				Config map[string]string `json:"config"`
@@ -107,6 +111,34 @@ func helperSpec(t *testing.T, manifest string, timeout time.Duration) Spec {
 }
 
 const metricManifest = `{"name":"demo_%s","kind":"metric_source","version":"0.1.0","metrics":[{"id":"ext.demo_%s","name":"演示"}]}`
+
+func TestProcessOmitsUnlistedEnvironment(t *testing.T) {
+	t.Setenv("PLUGIN_TEST_UNLISTED", "fixture")
+	p, err := Load(helperSpec(t, `{"name":"env_test","kind":"strategy","version":"1"}`, 3*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	var result struct{ Inherited bool }
+	if err := p.Call(t.Context(), "env.test", nil, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Inherited {
+		t.Fatal("plugin received an unlisted environment variable")
+	}
+}
+
+func TestExternalPluginCannotReplaceBuiltin(t *testing.T) {
+	manifest := plugin.Manifest{Name: "reserved_test_builtin", Kind: plugin.KindStrategy, Version: "1", Builtin: true}
+	if err := plugin.Register(manifest); err != nil {
+		t.Fatal(err)
+	}
+	defer plugin.Unregister(manifest.ID())
+	if p, err := InstallOrReplace(helperSpec(t, `{"name":"reserved_test_builtin","kind":"strategy","version":"2"}`, time.Second)); err == nil {
+		Uninstall(p.Manifest().ID())
+		t.Fatal("installed a replacement for a built-in plugin")
+	}
+}
 
 func TestCSIndexPluginSharesRawPerfRows(t *testing.T) {
 	p, err := Load(helperSpec(t, `{"name":"csindex","kind":"metric_source","version":"1"}`, 3*time.Second))

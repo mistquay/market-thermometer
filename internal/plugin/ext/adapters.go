@@ -44,10 +44,10 @@ func install(spec Spec, replace bool) (*Process, error) {
 		return nil, err
 	}
 	m := p.manifest
-	if !replace {
-		if _, dup := plugin.Get(m.Kind, m.Name); dup {
-			return nil, fmt.Errorf("插件 %s 与已有插件重名", m.ID())
-		}
+	mu.Lock()
+	defer mu.Unlock()
+	if previous, dup := plugin.Get(m.Kind, m.Name); dup && (previous.Builtin || !replace) {
+		return nil, fmt.Errorf("插件 %s 与已有插件重名", m.ID())
 	}
 
 	switch m.Kind {
@@ -107,21 +107,19 @@ func install(spec Spec, replace bool) (*Process, error) {
 		return nil, err
 	}
 
-	mu.Lock()
 	if old := procs[m.ID()]; old != nil {
 		old.Close()
 	}
 	procs[m.ID()] = p
-	mu.Unlock()
 	return p, nil
 }
 
 // Uninstall 停止插件进程并从全部注册表中移除。
 func Uninstall(id string) {
 	mu.Lock()
+	defer mu.Unlock()
 	p := procs[id]
 	delete(procs, id)
-	mu.Unlock()
 	if p != nil {
 		m := p.manifest
 		p.Close()
@@ -139,8 +137,8 @@ func Uninstall(id string) {
 		case plugin.KindNotifier:
 			notify.Unregister(m.Name)
 		}
+		plugin.Unregister(id)
 	}
-	plugin.Unregister(id)
 }
 
 func Get(id string) *Process {

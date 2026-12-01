@@ -901,8 +901,8 @@ export const api = {
   previewSimStrategy: (id: number, body: SimStrategyInput) => request<SimStrategyPreview>('POST', `/api/sim/accounts/${id}/from-strategy`, body),
   confirmSimStrategy: (id: number, body: SimStrategyInput, confirm: string) => request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/from-strategy`, { ...body, confirm }),
   pluginsCatalog: () => request<PluginsCatalogResp>('GET', '/api/plugins'),
-  installPlugin: (sourceId: string, id: string) =>
-    request<{ ok: boolean }>('POST', '/api/plugins/install', { sourceId, id }),
+  installPlugin: (sourceId: string, id: string, password: string) =>
+    request<{ ok: boolean }>('POST', '/api/plugins/install', { sourceId, id, password }),
   uninstallPlugin: (kind: string, name: string) =>
     request<{ ok: boolean }>('DELETE', `/api/plugins/${kind}/${name}`),
   savePlugin: (kind: string, name: string, body: { enabled: boolean; config: Record<string, string> }) =>

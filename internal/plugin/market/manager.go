@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -130,38 +131,19 @@ func (m *Manager) SetReloadHook(fn func(ctx context.Context) error) {
 	m.onReload = fn
 }
 
-// DefaultOfficialRepoURL 自动探测官方独立插件仓库路径（优先环境变量 → 同级目录 ../market-thermometer-plugins → GitHub 地址）。
-func DefaultOfficialRepoURL() string {
-	if v := strings.TrimSpace(os.Getenv("MT_OFFICIAL_PLUGINS_URL")); v != "" {
-		return v
-	}
-	candidates := []string{
-		"../market-thermometer-plugins",
-		"market-thermometer-plugins",
-		`D:\project\go_project\market-thermometer-plugins`,
-	}
-	for _, c := range candidates {
-		if abs, err := filepath.Abs(c); err == nil {
-			if _, serr := os.Stat(filepath.Join(abs, "registry.json")); serr == nil {
-				return abs
-			}
-		}
-	}
-	return "https://github.com/market-thermometer/market-thermometer-plugins.git"
-}
+const retiredDefaultSource = "https://github.com/market-thermometer/market-thermometer-plugins.git"
 
-// Init 启动时确保默认官方源已登记、挂载本地所有已安装插件，并在首次运行时自动安装官方核心推荐插件包。
-func (m *Manager) Init(ctx context.Context, alsoCrypto, alsoPM bool) error {
+// Init 挂载已经安装的插件。插件源和新安装由管理员显式配置。
+func (m *Manager) Init(ctx context.Context) error {
 	if err := os.MkdirAll(m.baseDir, 0o755); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(m.cacheDir, 0o755); err != nil {
 		return err
 	}
-	if err := m.ensureOfficialSource(ctx); err != nil {
-		log.Printf("pmarket: 初始化官方插件源失败: %v", err)
+	if err := m.store.DeleteBuiltinPluginSource(ctx, "official", retiredDefaultSource); err != nil {
+		return err
 	}
-	// 先挂载库中已安装的插件进程
 	installed, err := m.store.ListInstalledPlugins(ctx)
 	if err != nil {
 		return err
@@ -169,80 +151,6 @@ func (m *Manager) Init(ctx context.Context, alsoCrypto, alsoPM bool) error {
 	for _, rec := range installed {
 		if err := m.mountInstalled(rec); err != nil {
 			log.Printf("pmarket: 挂载已安装插件 %s 失败: %v", rec.ID, err)
-		}
-	}
-
-	// 首次运行自动安装核心推荐插件（卸载后不会重复强装）
-	boot, _ := m.store.Setting(ctx, "plugins.bootstrapped_v1")
-	if boot != "1" {
-		_ = m.RefreshAllSources(ctx)
-		if err := m.bootstrapRecommended(ctx, alsoCrypto, alsoPM); err != nil {
-			log.Printf("pmarket: 自动安装官方推荐插件部分跳过: %v", err)
-		}
-		_ = m.store.SetSetting(ctx, "plugins.bootstrapped_v1", "1")
-	}
-	return nil
-}
-
-func (m *Manager) ensureOfficialSource(ctx context.Context) error {
-	srcs, err := m.store.ListPluginSources(ctx)
-	if err != nil {
-		return err
-	}
-	officialURL := DefaultOfficialRepoURL()
-	for _, s := range srcs {
-		if s.ID == "official" {
-			// 若本地官方仓库存在但旧记录失效，自动修正路径
-			if isLocalDir(officialURL) && s.URL != officialURL && !isLocalDir(s.URL) {
-				s.URL = officialURL
-				_ = m.store.SavePluginSource(ctx, s)
-			}
-			if s.CachedJSON == "" {
-				_, _ = m.RefreshSource(ctx, "official")
-			}
-			return nil
-		}
-	}
-	rec := store.PluginSourceRecord{
-		ID:      "official",
-		Name:    "脉图投研官方插件源",
-		URL:     officialURL,
-		Builtin: true,
-	}
-	if err := m.store.SavePluginSource(ctx, rec); err != nil {
-		return err
-	}
-	_, _ = m.RefreshSource(ctx, "official")
-	return nil
-}
-
-func (m *Manager) bootstrapRecommended(ctx context.Context, alsoCrypto, alsoPM bool) error {
-	srcs, err := m.store.ListPluginSources(ctx)
-	if err != nil {
-		return err
-	}
-	for _, s := range srcs {
-		if s.ID != "official" || s.CachedJSON == "" {
-			continue
-		}
-		var idx RegistryIndex
-		if json.Unmarshal([]byte(s.CachedJSON), &idx) != nil {
-			continue
-		}
-		for _, e := range idx.Plugins {
-			id := e.NormalizedID()
-			if _, exists, _ := m.store.GetInstalledPlugin(ctx, id); exists {
-				continue
-			}
-			want := e.Recommended || (alsoCrypto && e.Kind == plugin.KindCrypto) || (alsoPM && e.Kind == plugin.KindPrediction)
-			if !want {
-				continue
-			}
-			if _, ierr := m.installInternal(ctx, s, e, false); ierr != nil {
-				log.Printf("pmarket: 预装推荐插件 %s 失败: %v", id, ierr)
-			} else {
-				log.Printf("pmarket: 已预装官方插件 %s (%s)", e.Label, e.Version)
-			}
 		}
 	}
 	return nil
@@ -256,12 +164,37 @@ func isLocalDir(u string) bool {
 	return err == nil && st.IsDir()
 }
 
-// AddSource 新增一个第三方 Git 仓库或 HTTPS 插件源并立即校验拉取 registry.json。
+func validateHTTPS(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		return nil, errors.New("插件源与下载地址须使用 HTTPS，且不得包含登录凭据")
+	}
+	return u, nil
+}
+
+// AddSource 新增一个 HTTPS Git 仓库或 HTTPS 插件索引。
 func (m *Manager) AddSource(ctx context.Context, name, rawURL string) (store.PluginSourceRecord, error) {
 	rawURL = strings.TrimSpace(rawURL)
-	if rawURL == "" {
-		return store.PluginSourceRecord{}, errors.New("插件源地址不能为空")
+	if _, err := validateHTTPS(rawURL); err != nil {
+		return store.PluginSourceRecord{}, err
 	}
+	return m.addSource(ctx, name, rawURL)
+}
+
+// AddLocalSource 供 CLI 登记由管理员明确指定的本地插件目录。
+func (m *Manager) AddLocalSource(ctx context.Context, name, dir string) (store.PluginSourceRecord, error) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" || !isLocalDir(dir) {
+		return store.PluginSourceRecord{}, errors.New("本地插件源须为存在的目录")
+	}
+	path, err := filepath.Abs(dir)
+	if err != nil {
+		return store.PluginSourceRecord{}, err
+	}
+	return m.addSource(ctx, name, path)
+}
+
+func (m *Manager) addSource(ctx context.Context, name, rawURL string) (store.PluginSourceRecord, error) {
 	h := sha256.Sum256([]byte(rawURL))
 	id := "src-" + hex.EncodeToString(h[:4])
 	rec := store.PluginSourceRecord{
@@ -342,17 +275,22 @@ func (m *Manager) fetchRegistry(ctx context.Context, src store.PluginSourceRecor
 	var err error
 	u := strings.TrimSpace(src.URL)
 
-	switch {
-	case isLocalDir(u):
+	if isLocalDir(u) {
 		raw, err = os.ReadFile(filepath.Join(u, "registry.json"))
-	case strings.HasSuffix(strings.ToLower(u), "registry.json"):
-		raw, err = m.httpGet(ctx, u)
-	default:
-		repoDir, gerr := m.syncGitRepo(ctx, src.ID, u)
-		if gerr != nil {
-			return RegistryIndex{}, nil, gerr
+	} else {
+		parsed, parseErr := validateHTTPS(u)
+		if parseErr != nil {
+			return RegistryIndex{}, nil, parseErr
 		}
-		raw, err = os.ReadFile(filepath.Join(repoDir, "registry.json"))
+		if strings.HasSuffix(strings.ToLower(parsed.Path), "/registry.json") {
+			raw, err = m.httpGet(ctx, u)
+		} else {
+			repoDir, gerr := m.syncGitRepo(ctx, src.ID, u)
+			if gerr != nil {
+				return RegistryIndex{}, nil, gerr
+			}
+			raw, err = os.ReadFile(filepath.Join(repoDir, "registry.json"))
+		}
 	}
 	if err != nil {
 		return RegistryIndex{}, nil, err
@@ -365,6 +303,9 @@ func (m *Manager) fetchRegistry(ctx context.Context, src store.PluginSourceRecor
 }
 
 func (m *Manager) syncGitRepo(ctx context.Context, sourceID, repoURL string) (string, error) {
+	if _, err := validateHTTPS(repoURL); err != nil {
+		return "", err
+	}
 	dest := filepath.Join(m.cacheDir, "sources", safeDirName(sourceID))
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return "", err
@@ -374,11 +315,14 @@ func (m *Manager) syncGitRepo(ctx context.Context, sourceID, repoURL string) (st
 		return "", errors.New("未找到本机 git 命令，无法拉取 Git 插件仓库")
 	}
 	env := os.Environ()
-	if p := m.proxyAddr(); p != "" {
-		env = append(env, "HTTPS_PROXY="+p, "HTTP_PROXY="+p)
+	if m.proxyAddr != nil {
+		if p := m.proxyAddr(); p != "" {
+			env = append(env, "HTTPS_PROXY="+p, "HTTP_PROXY="+p)
+		}
 	}
+	gitOpts := []string{"-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "http.followRedirects=false"}
 	if _, serr := os.Stat(filepath.Join(dest, ".git")); serr == nil {
-		cmd := exec.CommandContext(ctx, gitBin, "-C", dest, "pull", "--ff-only")
+		cmd := exec.CommandContext(ctx, gitBin, append(gitOpts, "-C", dest, "pull", "--ff-only")...)
 		cmd.Env = env
 		if out, err := cmd.CombinedOutput(); err != nil {
 			log.Printf("pmarket: git pull %s 警告: %v (%s)", repoURL, err, strings.TrimSpace(string(out)))
@@ -386,7 +330,7 @@ func (m *Manager) syncGitRepo(ctx context.Context, sourceID, repoURL string) (st
 		return dest, nil
 	}
 	_ = os.RemoveAll(dest)
-	cmd := exec.CommandContext(ctx, gitBin, "clone", "--depth", "1", repoURL, dest)
+	cmd := exec.CommandContext(ctx, gitBin, append(gitOpts, "clone", "--depth", "1", "--", repoURL, dest)...)
 	cmd.Env = env
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git clone 失败: %s", strings.TrimSpace(string(out)))
@@ -395,6 +339,9 @@ func (m *Manager) syncGitRepo(ctx context.Context, sourceID, repoURL string) (st
 }
 
 func (m *Manager) httpGet(ctx context.Context, targetURL string) ([]byte, error) {
+	if _, err := validateHTTPS(targetURL); err != nil {
+		return nil, err
+	}
 	var c *http.Client
 	if m.httpClient != nil {
 		c = m.httpClient()
@@ -406,7 +353,20 @@ func (m *Manager) httpGet(ctx context.Context, targetURL string) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.Do(req)
+	client := *c
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if _, err := validateHTTPS(req.URL.String()); err != nil {
+			return err
+		}
+		if c.CheckRedirect != nil {
+			return c.CheckRedirect(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("HTTPS 重定向次数过多")
+		}
+		return nil
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -465,15 +425,27 @@ func (m *Manager) Install(ctx context.Context, sourceID, pluginID string) (store
 
 func (m *Manager) installInternal(ctx context.Context, src store.PluginSourceRecord, entry RegistryEntry, triggerReload bool) (store.InstalledPluginRecord, error) {
 	id := entry.NormalizedID()
-	existing, hasExisting, _ := m.store.GetInstalledPlugin(ctx, id)
+	kind, name, _ := strings.Cut(id, "/")
+	if err := (plugin.Manifest{Kind: plugin.Kind(kind), Name: name, Version: "registry"}).Validate(); err != nil {
+		return store.InstalledPluginRecord{}, fmt.Errorf("插件 ID 不合法：%w", err)
+	}
+	if builtin, ok := plugin.Get(plugin.Kind(kind), name); ok && builtin.Builtin {
+		return store.InstalledPluginRecord{}, fmt.Errorf("插件 %s 与内置插件重名", id)
+	}
+	existing, hasExisting, err := m.store.GetInstalledPlugin(ctx, id)
+	if err != nil {
+		return store.InstalledPluginRecord{}, err
+	}
+	local := isLocalDir(src.URL)
+	if !local {
+		if _, err := validateHTTPS(src.URL); err != nil {
+			return store.InstalledPluginRecord{}, err
+		}
+	}
 
 	installDir, err := filepath.Abs(filepath.Join(m.baseDir, safeDirName(id)))
 	if err != nil {
 		return store.InstalledPluginRecord{}, err
-	}
-	// 如果旧进程正在运行（Windows 下 exe 文件被占用），先安全关闭旧进程
-	if oldProc := ext.Get(id); oldProc != nil {
-		oldProc.Close()
 	}
 	stageDir := installDir + ".staging"
 	_ = os.RemoveAll(stageDir)
@@ -491,15 +463,11 @@ func (m *Manager) installInternal(ctx context.Context, src store.PluginSourceRec
 			return store.InstalledPluginRecord{}, err
 		}
 	} else {
-		// 2. 从本地或 Git 缓存仓库目录复制插件源码并构建
-		repoRoot := src.URL
-		if !isLocalDir(repoRoot) {
-			var gerr error
-			repoRoot, gerr = m.syncGitRepo(ctx, src.ID, src.URL)
-			if gerr != nil {
-				return store.InstalledPluginRecord{}, gerr
-			}
+		if !local {
+			return store.InstalledPluginRecord{}, errors.New("远程插件必须提供当前平台的 HTTPS 安装包和 SHA256 校验和")
 		}
+		// 2. 从 CLI 登记的本地目录复制插件源码并构建。
+		repoRoot := src.URL
 		subPath := filepath.FromSlash(strings.TrimPrefix(entry.Path, "/"))
 		srcPluginDir := filepath.Join(repoRoot, subPath)
 		if !isSubPath(repoRoot, srcPluginDir) {
@@ -540,17 +508,26 @@ func (m *Manager) installInternal(ctx context.Context, src store.PluginSourceRec
 	if err := mf.Validate(); err != nil {
 		return store.InstalledPluginRecord{}, err
 	}
+	if mf.ID() != id {
+		return store.InstalledPluginRecord{}, fmt.Errorf("插件清单 ID %q 与索引 %q 不一致", mf.ID(), id)
+	}
+	rt := entry.Runtime
+	if rt == "" {
+		rt = mf.Runtime
+	}
+	if _, err := resolveCommand(stageDir, rt, mf.Entry); err != nil {
+		return store.InstalledPluginRecord{}, err
+	}
 
 	// 切换到正式安装目录
+	if oldProc := ext.Get(id); oldProc != nil {
+		oldProc.Close()
+	}
 	_ = os.RemoveAll(installDir)
 	if err := os.Rename(stageDir, installDir); err != nil {
 		return store.InstalledPluginRecord{}, fmt.Errorf("落盘插件目录失败: %w", err)
 	}
 
-	rt := entry.Runtime
-	if rt == "" {
-		rt = mf.Runtime
-	}
 	cmdArgs, err = resolveCommand(installDir, rt, mf.Entry)
 	if err != nil {
 		return store.InstalledPluginRecord{}, err
@@ -596,10 +573,11 @@ func (m *Manager) mountInstalled(rec store.InstalledPluginRecord) error {
 		}
 	}
 	proc, err := ext.InstallOrReplace(ext.Spec{
-		Dir:     rec.InstallDir,
-		Command: rec.Command,
-		Timeout: 60 * time.Second,
-		Env:     env,
+		ExpectedID: rec.ID,
+		Dir:        rec.InstallDir,
+		Command:    rec.Command,
+		Timeout:    60 * time.Second,
+		Env:        env,
 	})
 	if err != nil {
 		return err
@@ -742,12 +720,19 @@ func (m *Manager) Catalog(ctx context.Context) ([]MarketItem, []store.PluginSour
 	// 1. 已安装插件（包括外部插件源安装的或本地挂载的）
 	for _, mf := range plugin.All() {
 		id := mf.ID()
+		rec, isManaged := instMap[id]
 		if mf.Builtin {
-			// 核心纯数学内置策略/派生引擎不在第三方数据源商店混排
+			seen[id] = true
+			if isManaged {
+				out = append(out, MarketItem{
+					ID: id, Name: mf.Name, Kind: mf.Kind, KindLabel: plugin.KindLabel[mf.Kind], Label: mf.Label,
+					SourceID: rec.SourceID, SourceName: srcNames[rec.SourceID], Runtime: rec.Runtime,
+					Installed: true, Version: rec.Version, State: "与内置插件重名，未挂载", Uninstallable: true,
+				})
+			}
 			continue
 		}
 		seen[id] = true
-		rec, isManaged := instMap[id]
 		reg, inReg := regMap[id]
 
 		item := MarketItem{
@@ -952,15 +937,17 @@ func resolveCommand(installDir, rt, entry string) ([]string, error) {
 }
 
 func (m *Manager) downloadAndExtract(ctx context.Context, dl DownloadSpec, destDir string) error {
+	expected, err := hex.DecodeString(strings.TrimSpace(dl.SHA256))
+	if err != nil || len(expected) != sha256.Size {
+		return errors.New("插件安装包必须提供有效的 SHA256 校验和")
+	}
 	raw, err := m.httpGet(ctx, dl.URL)
 	if err != nil {
 		return fmt.Errorf("下载插件包失败: %w", err)
 	}
-	if dl.SHA256 != "" {
-		sum := sha256.Sum256(raw)
-		if !strings.EqualFold(hex.EncodeToString(sum[:]), strings.TrimSpace(dl.SHA256)) {
-			return errors.New("插件安装包 SHA256 校验和不匹配，已拒绝安装")
-		}
+	sum := sha256.Sum256(raw)
+	if !bytes.Equal(sum[:], expected) {
+		return errors.New("插件安装包 SHA256 校验和不匹配，已拒绝安装")
 	}
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpCircle,
   Blocks,
@@ -61,6 +61,7 @@ export default function Plugins() {
   const [error, setError] = useState('')
   const [tests, setTests] = useState<Record<string, TestResult>>({})
   const [configModal, setConfigModal] = useState<PluginInfo | null>(null)
+  const [installModal, setInstallModal] = useState<PluginInfo | null>(null)
   const [logModal, setLogModal] = useState<PluginInfo | null>(null)
 
   // 新增插件源表单
@@ -94,17 +95,16 @@ export default function Plugins() {
     window.dispatchEvent(new CustomEvent('mt-modules-changed', { detail: next }))
   }
 
-  const install = async (p: PluginInfo) => {
+  const install = async (p: PluginInfo, password: string) => {
     setBusyId(p.id)
     setError('')
     try {
-      await api.installPlugin(p.sourceId ?? 'official', p.id)
+      await api.installPlugin(p.sourceId ?? '', p.id, password)
       toast.success(`${p.installed ? '已更新' : '已安装并启用'}插件「${p.label}」`)
       const latestMods = await api.uiModules().catch(() => modules)
       notifyModulesChanged(latestMods)
+      setInstallModal(null)
       load()
-    } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : String(e))
     } finally {
       setBusyId('')
     }
@@ -255,7 +255,7 @@ export default function Plugins() {
             <span className="tag tag-ok">全插件子进程解耦架构</span>
           </div>
           <p className="sub mt-1">
-            所有数据源与推送渠道均作为独立插件运行（支持官方插件源与任意符合标准的第三方 Git / HTTPS 插件源），支持一键安装、在线更新、停用与卸载。
+            管理独立进程插件。远程源使用 HTTPS，安装包须提供 SHA256 校验和。
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -426,7 +426,7 @@ export default function Plugins() {
                           type="button"
                           className="btn btn-primary w-full justify-center"
                           disabled={isBusy}
-                          onClick={() => install(p)}
+                          onClick={() => setInstallModal(p)}
                         >
                           <Download className="h-3.5 w-3.5" />
                           {isBusy ? '正在编译安装…' : '一键安装并启用'}
@@ -492,7 +492,7 @@ export default function Plugins() {
                                 type="button"
                                 className="btn btn-primary h-8 px-2.5 text-xs"
                                 disabled={isBusy}
-                                onClick={() => install(p)}
+                                onClick={() => setInstallModal(p)}
                               >
                                 <ArrowUpCircle className="h-3.5 w-3.5" />
                                 升级 v{p.latestVersion}
@@ -606,7 +606,7 @@ export default function Plugins() {
           <section className="panel overflow-hidden">
             <div className="panel-head border-b border-[var(--line)]">
               <Plus className="h-4 w-4 text-[var(--accent)]" />
-              <strong>添加第三方插件源（Git 仓库 / HTTPS 索引 / 本地插件库目录）</strong>
+              <strong>添加 HTTPS 插件源</strong>
             </div>
             <div className="grid grid-cols-1 gap-3.5 p-5 md:grid-cols-[220px_1fr_auto] md:items-end">
               <label className="field">
@@ -614,7 +614,7 @@ export default function Plugins() {
                 <input value={srcName} onChange={(e) => setSrcName(e.target.value)} placeholder="如：社区量化插件源" />
               </label>
               <label className="field">
-                <span>Git 仓库地址或 registry.json URL</span>
+                <span>HTTPS Git 仓库地址或 registry.json URL</span>
                 <input
                   className="mono"
                   value={srcURL}
@@ -631,7 +631,14 @@ export default function Plugins() {
         </div>
       )}
 
-      {/* 插件参数配置弹窗 */}
+      {installModal && (
+        <InstallPluginDialog
+          plugin={installModal}
+          busy={busyId === installModal.id}
+          onClose={() => setInstallModal(null)}
+          onInstall={(password) => install(installModal, password)}
+        />
+      )}
       {configModal && (
         <PluginConfigModal
           plugin={configModal}
@@ -676,6 +683,57 @@ export default function Plugins() {
         </div>
       )}
     </div>
+  )
+}
+
+function InstallPluginDialog({ plugin, busy, onClose, onInstall }: {
+  plugin: PluginInfo
+  busy: boolean
+  onClose: () => void
+  onInstall: (password: string) => Promise<void>
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const action = plugin.installed ? '更新' : '安装'
+
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    return () => element?.close()
+  }, [])
+
+  return (
+    <dialog
+      ref={dialog}
+      aria-labelledby="plugin-install-title"
+      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-[var(--line-strong)] bg-[var(--panel)] p-5 text-[var(--ink)] shadow-2xl backdrop:bg-black/55"
+      onCancel={(e) => { e.preventDefault(); if (!busy) onClose() }}
+    >
+      <h2 id="plugin-install-title" className="text-base font-semibold">{action}「{plugin.label}」</h2>
+      <form className="mt-4 space-y-3" onSubmit={async (e) => {
+        e.preventDefault()
+        if (busy || !password) return
+        setError('')
+        const submitted = password
+        setPassword('')
+        try {
+          await onInstall(submitted)
+        } catch (e) {
+          setError(e instanceof ApiError ? e.message : String(e))
+        }
+      }}>
+        <label className="field">
+          <span>重新输入管理员口令</span>
+          <input type="password" autoComplete="current-password" value={password} disabled={busy} required onChange={(e) => setPassword(e.target.value)} />
+        </label>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>取消</button>
+          <button type="submit" className="btn btn-primary" disabled={busy || !password}>{busy ? `${action}中…` : `确认${action}`}</button>
+        </div>
+      </form>
+    </dialog>
   )
 }
 
