@@ -80,3 +80,9 @@ func TestParseExt(t *testing.T) {
 		t.Fatalf("missing fields should be nil: %+v", ext[0])
 	}
 }
+
+func TestDividendUnitGuardRejectsSuspiciousPerShareValue(t *testing.T) {
+	if validDividendPerShare(0.41) == false || validDividendPerShare(31) {
+		t.Fatal("unexpected dividend unit validation result")
+	}
+}

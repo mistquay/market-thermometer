@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -120,13 +121,24 @@ func LocalDividends(ctx context.Context, codes []string, from, to string) ([]ds.
 				return out, covered, fmt.Errorf("stockdb: invalid dividend row for %s", code)
 			}
 			date, ok := fmtDate(key[strings.LastIndexByte(key, ':')+1:])
-			if ok && date >= from && date <= to && v.Div > 0 {
+			if ok && date >= from && date <= to && validDividendPerShare(v.Div) {
 				out = append(out, ds.CashDividend{Code: code, ExDate: date, ReportDate: "", CashPerShare: v.Div})
 			}
 		}
 		covered[code] = true
 	}
 	return out, covered, nil
+}
+
+func validDividendPerShare(value float64) bool {
+	if value <= 0 {
+		return false
+	}
+	if value > 30 {
+		log.Printf("stockdb: ignore suspicious dividend value %.4f, expected per-share cash", value)
+		return false
+	}
+	return true
 }
 
 func (s *Source) ListStocks(ctx context.Context) ([]ds.Stock, error) {
