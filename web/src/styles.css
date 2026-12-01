@@ -321,6 +321,7 @@
   .table.static tbody tr { cursor: default; }
   .table.static tbody tr:hover { background: none; }
   .table.static td, .table.static th { padding: 9px 14px; }
+  .table.strategy-comparison td, .table.strategy-comparison th { padding: 5px 10px; white-space: nowrap; }
   .table th.num, .num { text-align: right; font-variant-numeric: tabular-nums; }
   .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .table-scroll .table th { white-space: nowrap; }

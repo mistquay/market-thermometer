@@ -191,9 +191,20 @@ export default function Backtest() {
   const [notice, setNotice] = useState('')
   const [name, setName] = useState('')
   const [paramsOpen, setParamsOpen] = useState(true)
+  const [shortViewport, setShortViewport] = useState(() => window.matchMedia('(max-height: 790px)').matches)
+  const [comparisonPreference, setComparisonPreference] = useState<boolean | null>(null)
+  const comparisonOpen = comparisonPreference ?? !shortViewport
+  const equityHeight = shortViewport ? 288 : 390
   const { theme } = useTheme()
   const confirm = useConfirm()
   const toast = useToast()
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-height: 790px)')
+    const resize = () => setShortViewport(media.matches)
+    media.addEventListener('change', resize)
+    return () => media.removeEventListener('change', resize)
+  }, [])
 
   const run = useCallback(
     async (p: FullParams | null) => {
@@ -274,8 +285,7 @@ export default function Backtest() {
   const allStratNames = r?.strategies.map((s) => s.name) ?? []
   const allChecked = allStratNames.length > 0 && allStratNames.every((n) => visibleStrats.includes(n))
 
-  const toggleVisible = (stratName: string, e: React.MouseEvent) => {
-    e.stopPropagation()
+  const toggleVisible = (stratName: string) => {
     setVisibleStrats((cur) => {
       if (cur.includes(stratName)) {
         return cur.length > 1 ? cur.filter((x) => x !== stratName) : cur
@@ -302,6 +312,7 @@ export default function Backtest() {
     const splitDate = r.dates.find((d) => d >= split)
     const shownStrategies = r.strategies.filter((s) => visibleStrats.includes(s.name))
     const hasInspect = !!activeStratObj
+    const drawdownHeight = Math.round(equityHeight * 0.26)
 
     const ddOf = (eq: number[]) => {
       let peak = 0
@@ -315,8 +326,8 @@ export default function Backtest() {
       animation: false,
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
       grid: [
-        { left: 54, right: 24, top: 38, height: '54%' },
-        { left: 54, right: 24, top: '69%', bottom: 48 },
+        { left: 52, right: 20, top: 25, bottom: drawdownHeight + 72 },
+        { left: 52, right: 20, height: drawdownHeight, bottom: 40 },
       ],
       tooltip: {
         trigger: 'axis',
@@ -326,7 +337,7 @@ export default function Backtest() {
         textStyle: { color: inkMain, fontSize: 12 },
         valueFormatter: (v: unknown) => (typeof v === 'number' ? v.toFixed(2) : String(v)),
       },
-      legend: { top: 0, left: 0, textStyle: { color: ink, fontSize: 12 }, itemWidth: 14, itemHeight: 3 },
+      legend: { show: false },
       xAxis: [
         {
           type: 'category',
@@ -343,7 +354,7 @@ export default function Backtest() {
           boundaryGap: false,
           axisLine: { lineStyle: { color: line } },
           axisTick: { show: false },
-          axisLabel: { color: ink, fontSize: 11 },
+          axisLabel: { color: ink, fontSize: 11, hideOverlap: true },
         },
       ],
       yAxis: [
@@ -351,6 +362,7 @@ export default function Backtest() {
           type: 'value',
           scale: true,
           name: '净值',
+          nameGap: 10,
           nameTextStyle: { color: ink, fontSize: 11 },
           splitLine: { lineStyle: { color: line, type: 'dashed' } },
           axisLabel: { color: ink, fontSize: 11 },
@@ -360,6 +372,7 @@ export default function Backtest() {
           gridIndex: 1,
           max: 0,
           name: '回撤%',
+          nameGap: 10,
           nameTextStyle: { color: ink, fontSize: 11 },
           splitLine: { lineStyle: { color: line, type: 'dashed' } },
           axisLabel: { color: ink, fontSize: 11, formatter: (v: number) => `${v}%` },
@@ -367,13 +380,14 @@ export default function Backtest() {
       ],
       dataZoom: [
         { type: 'inside', xAxisIndex: [0, 1] },
-        { type: 'slider', xAxisIndex: [0, 1], height: 18, bottom: 8, borderColor: cssVar('--line'), textStyle: { color: ink } },
+        { type: 'slider', xAxisIndex: [0, 1], height: 13, bottom: 6, borderColor: cssVar('--line'), textStyle: { color: ink } },
       ],
       series: [
         ...shownStrategies.map((s, idx) => {
           const c = cssVar(STRAT_META[s.name]?.colorVar ?? '--ink-2')
           const isSel = hasInspect ? s.name === activeStratObj!.name : true
           return {
+            id: `${s.name}-equity`,
             name: s.label,
             type: 'line' as const,
             xAxisIndex: 0,
@@ -387,6 +401,7 @@ export default function Backtest() {
               opacity: hasInspect ? (isSel ? 1 : 0.5) : 0.95,
             },
             itemStyle: { color: c },
+            tooltip: { valueFormatter: (v: unknown) => typeof v === 'number' ? `净值 ${v.toFixed(3)}` : '—' },
             markLine:
               idx === 0 && splitDate
                 ? {
@@ -411,7 +426,8 @@ export default function Backtest() {
           const c = cssVar(STRAT_META[s.name]?.colorVar ?? '--ink-2')
           const isSel = hasInspect ? s.name === activeStratObj!.name : true
           return {
-            name: `${s.label}回撤`,
+            id: `${s.name}-drawdown`,
+            name: s.label,
             type: 'line' as const,
             xAxisIndex: 1,
             yAxisIndex: 1,
@@ -424,12 +440,13 @@ export default function Backtest() {
               opacity: hasInspect ? (isSel ? 0.95 : 0.35) : 0.85,
             },
             itemStyle: { color: c },
+            tooltip: { valueFormatter: (v: unknown) => typeof v === 'number' ? `回撤 ${v.toFixed(2)}%` : '—' },
             areaStyle: hasInspect && isSel ? { color: c, opacity: 0.16 } : !hasInspect && shownStrategies.length === 1 ? { color: c, opacity: 0.14 } : undefined,
           }
         }),
       ],
     }
-  }, [r, visibleStrats, activeStratObj, split, theme])
+  }, [r, visibleStrats, activeStratObj, split, theme, equityHeight])
 
   const ablationOption = useMemo<EChartsOption | null>(() => {
     if (!ablation?.rows?.length) return null
@@ -1044,12 +1061,12 @@ export default function Backtest() {
 
           {r && r.days > 0 && tab === 'equity' && (
             <>
-              <section className="panel overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3">
+              <section className="panel overflow-hidden" aria-label="策略收益对比">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <strong className="text-sm font-semibold">策略收益对比</strong>
                     <span className="text-xs text-[var(--ink-2)]">
-                      {r.from} ~ {r.to} · 勾选框控制图表曲线显隐，点击行可展开/收起买卖点明细
+                      {r.from} ~ {r.to}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1084,11 +1101,15 @@ export default function Backtest() {
                         取消单策略高亮
                       </button>
                     )}
+                    <button type="button" className="btn btn-ghost h-7 px-2.5 text-xs" aria-controls="strategy-comparison-table"
+                      aria-expanded={comparisonOpen} onClick={() => setComparisonPreference(!comparisonOpen)}>
+                      {comparisonOpen ? '收起对比表' : '展开对比表'}
+                    </button>
                   </div>
                 </div>
 
-                <div className="table-scroll">
-                  <table className="table">
+                {comparisonOpen ? <div className="table-scroll" id="strategy-comparison-table">
+                  <table className="table strategy-comparison">
                     <thead>
                       <tr>
                         <th className="w-10 text-center">
@@ -1121,30 +1142,22 @@ export default function Backtest() {
                             onClick={() => toggleInspect(s.name)}
                             className={`${isSel ? 'selected' : ''} ${!checked ? 'opacity-55' : ''}`}
                           >
-                            <td className="text-center" onClick={(e) => toggleVisible(s.name, e)}>
+                            <td className="text-center" onClick={(e) => e.stopPropagation()}>
                               <input
                                 type="checkbox"
                                 checked={checked}
-                                onChange={() => {}}
+                                onChange={() => toggleVisible(s.name)}
                                 aria-label={`在图表中显示 ${s.label}`}
                                 className="h-4 w-4 cursor-pointer accent-[var(--accent)]"
                               />
                             </td>
                             <td>
-                              <div className="flex items-center gap-2.5">
+                              <div className="flex items-center gap-2" title={m?.rule}>
                                 <span
                                   className="h-2.5 w-2.5 shrink-0 rounded-full"
                                   style={{ background: `var(${m?.colorVar ?? '--ink-2'})` }}
                                 />
-                                <div>
-                                  <div className="flex items-center gap-2">
-                                    <span className={isSel ? 'font-semibold text-[var(--accent)]' : 'font-medium'}>
-                                      {s.label}
-                                    </span>
-                                    {s.name === 'layered' && <span className="tag tag-ok">推荐</span>}
-                                  </div>
-                                  {m && <div className="text-[11.5px] text-[var(--ink-3)]">{m.rule}</div>}
-                                </div>
+                                <span className={isSel ? 'font-semibold text-[var(--accent)]' : 'font-medium'}>{s.label}</span>
                               </div>
                             </td>
                             <td className={`num mono font-semibold ${dirClass(s.totalRet)}`}>{pct(s.totalRet)}</td>
@@ -1153,21 +1166,32 @@ export default function Backtest() {
                             <td className="num mono">{Math.round(s.exposure * 100)}%</td>
                             <td className="num mono">{s.switches}</td>
                             <td className="num">
-                              <span className={`inline-flex items-center gap-1 text-xs ${isSel ? 'font-semibold text-[var(--accent)]' : 'text-[var(--ink-3)]'}`}>
+                              <button type="button" className={`inline-flex items-center gap-1 text-xs ${isSel ? 'font-semibold text-[var(--accent)]' : 'text-[var(--ink-2)]'}`}
+                                title={m?.rule} aria-label={`${isSel ? '收起' : '查看'}${s.label}买卖点`} onClick={(e) => { e.stopPropagation(); toggleInspect(s.name) }}>
                                 {isSel ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                                 {isSel ? '收起' : '查看'}
-                              </span>
+                              </button>
                             </td>
                           </tr>
                         )
                       })}
                     </tbody>
                   </table>
-                </div>
+                </div> : <div className="flex gap-2 overflow-x-auto px-3 py-1.5" role="group" aria-label="图表策略曲线">
+                  {r.strategies.map((s) => {
+                    const checked = visibleStrats.includes(s.name)
+                    const meta = STRAT_META[s.name]
+                    return <button key={s.name} type="button" title={meta?.rule} aria-pressed={checked} onClick={() => toggleVisible(s.name)}
+                      className={`inline-flex shrink-0 items-center gap-1.5 rounded border border-[var(--line)] px-2 py-1 text-xs ${checked ? 'text-[var(--ink)]' : 'text-[var(--ink-3)]'}`}>
+                      <span aria-hidden className="h-2 w-2 rounded-full" style={{ background: `var(${meta?.colorVar ?? '--ink-2'})`, opacity: checked ? 1 : 0.45 }} />
+                      {s.label}
+                    </button>
+                  })}
+                </div>}
 
                 {equityOption && (
-                  <div className="border-t border-[var(--line)] p-3">
-                    <EChart option={equityOption} height={430} />
+                  <div className="border-t border-[var(--line)] px-2 py-1.5" role="region" aria-label="策略净值与回撤">
+                    <EChart option={equityOption} height={equityHeight} />
                   </div>
                 )}
               </section>

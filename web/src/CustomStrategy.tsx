@@ -511,9 +511,9 @@ export default function CustomStrategy() {
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
       },
-      legend: { top: 0, left: 0, textStyle: { color: ink, fontSize: 12 } },
+      legend: { type: 'scroll', top: 2, left: 8, right: 12, textStyle: { color: ink, fontSize: 12, width: 150, overflow: 'truncate' } },
       grid: [
-        { left: 54, right: 24, top: 36, height: '54%' },
+        { left: 54, right: 24, top: 48, bottom: '40%' },
         { left: 54, right: 24, top: '69%', bottom: 48 },
       ],
       xAxis: [
@@ -521,8 +521,8 @@ export default function CustomStrategy() {
         { type: 'category', gridIndex: 1, data: result.dates, boundaryGap: false, axisLine: { lineStyle: { color: line } }, axisLabel: { color: ink, fontSize: 11 } },
       ],
       yAxis: [
-        { type: 'value', scale: true, name: '净值', nameTextStyle: { color: ink, fontSize: 11 }, splitLine: { lineStyle: { color: line, type: 'dashed' } }, axisLabel: { color: ink, fontSize: 11 } },
-        { type: 'value', gridIndex: 1, max: 0, name: '回撤%', nameTextStyle: { color: ink, fontSize: 11 }, splitLine: { lineStyle: { color: line, type: 'dashed' } }, axisLabel: { color: ink, fontSize: 11, formatter: (v: number) => `${v}%` } },
+        { type: 'value', scale: true, name: '净值', nameGap: 10, nameTextStyle: { color: ink, fontSize: 11 }, splitLine: { lineStyle: { color: line, type: 'dashed' } }, axisLabel: { color: ink, fontSize: 11 } },
+        { type: 'value', gridIndex: 1, max: 0, name: '回撤%', nameGap: 10, nameTextStyle: { color: ink, fontSize: 11 }, splitLine: { lineStyle: { color: line, type: 'dashed' } }, axisLabel: { color: ink, fontSize: 11, formatter: (v: number) => `${v}%` } },
       ],
       dataZoom: [
         { type: 'inside', xAxisIndex: [0, 1] },

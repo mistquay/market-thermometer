@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Play, Save, Trash2 } from 'lucide-react'
 import { api, type CustomStrategyItem, type RotationResult, type RotationSpec } from './api'
-import EChart, { type EChartsOption } from './EChart'
+import EChart, { cssVar, type EChartsOption } from './EChart'
+import { useTheme } from './theme'
 import { useConfirm, useToast } from './ui/Feedback'
 import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
 import StrategyRebalance from './StrategyRebalance'
@@ -29,6 +30,7 @@ export default function RotationStrategy() {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const toast = useToast()
+  const { theme } = useTheme()
   const confirm = useConfirm()
 
   const applySpec = (value: RotationSpec, label: string, id?: number) => {
@@ -69,21 +71,22 @@ export default function RotationStrategy() {
     finally { setBusy('') }
   }
 
+  const legend = useMemo(() => ({ type: 'scroll', top: 2, left: 8, right: 12, textStyle: { color: cssVar('--ink-2') }, pageTextStyle: { color: cssVar('--ink-2') } }), [theme])
   const chart = useMemo<EChartsOption>(() => result ? {
-    tooltip: { trigger: 'axis' }, legend: {}, grid: { left: 54, right: 22, top: 36, bottom: 28 },
+    tooltip: { trigger: 'axis' }, legend, grid: { left: 54, right: 22, top: 44, bottom: 28 },
     xAxis: { type: 'category', data: result.dates }, yAxis: { type: 'value', scale: true },
     series: [{ type: 'line', name: '轮动净值', data: result.equity, showSymbol: false },
       { type: 'line', name: '等权买入持有', data: result.benchEquity, showSymbol: false }],
-  } : {}, [result])
+  } : {}, [result, legend])
   const holdings = useMemo<EChartsOption>(() => result ? {
     tooltip: { trigger: 'axis', valueFormatter: (value: unknown) => percent(Number(value)) },
-    legend: {}, grid: { left: 54, right: 22, top: 36, bottom: 28 },
+    legend, grid: { left: 54, right: 22, top: 44, bottom: 28 },
     xAxis: { type: 'category', data: result.dates, boundaryGap: false },
     yAxis: { type: 'value', max: 1, axisLabel: { formatter: percent } },
     series: Object.entries(result.weights).map(([code, values]) => ({
       type: 'line', name: code === 'cash' ? '现金' : code, stack: 'positions', showSymbol: false, step: 'end', areaStyle: {}, data: values,
     })),
-  } : {}, [result])
+  } : {}, [result, legend])
 
   return <div className="grid grid-cols-1 gap-4 xl:grid-cols-[300px_minmax(0,1fr)]">
     <section className="panel self-start p-4" aria-label="轮动条件">
