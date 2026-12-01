@@ -1,0 +1,140 @@
+package job
+
+import (
+	"errors"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"market-thermometer/internal/backtest"
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/sim"
+	"market-thermometer/internal/store"
+)
+
+func TestSimFollowProposalsDeduplicateAndApprovalIsAtomic(t *testing.T) {
+	r, now, strategy := simFollowFixture(t)
+	ctx := t.Context()
+	account := createFollowAccount(t, r, now, strategy, store.SimFollowProposal, 0)
+	for range 2 {
+		r.followSimAccounts(ctx, now)
+	}
+	proposals, err := r.store.SimProposals(ctx, account)
+	if err != nil || len(proposals) != 1 || proposals[0].Status != "pending" {
+		t.Fatalf("daily proposal not deduplicated: %v, %v", proposals, err)
+	}
+	if orders, err := r.store.SimOrders(ctx, account); err != nil || len(orders) != 0 {
+		t.Fatalf("proposal placed orders before approval: %v, %v", orders, err)
+	}
+	const concurrency = 8
+	results := make(chan error, concurrency)
+	var wg sync.WaitGroup
+	for range concurrency {
+		wg.Go(func() {
+			ids, err := r.ApproveSimProposal(ctx, account, proposals[0].ID, now)
+			if err == nil && len(ids) != 1 {
+				err = errors.New("expected one order ID")
+			}
+			results <- err
+		})
+	}
+	wg.Wait()
+	close(results)
+	approved := 0
+	for err := range results {
+		if err == nil {
+			approved++
+		} else if !errors.Is(err, store.ErrSimProposalChanged) {
+			t.Fatalf("concurrent proposal approval returned %v", err)
+		}
+	}
+	orders, err := r.store.SimOrders(ctx, account)
+	if err != nil || approved != 1 || len(orders) != 1 || orders[0].Status != sim.StatusPending || orders[0].Source != "strategy" {
+		t.Fatalf("approval results: %d approvals, %v orders, %v", approved, orders, err)
+	}
+}
+
+func TestAutoSimFollowsSharedRiskChecksAndAuditsRejection(t *testing.T) {
+	r, now, strategy := simFollowFixture(t)
+	ctx := t.Context()
+	allowed := createFollowAccount(t, r, now, strategy, store.SimFollowAuto, 0)
+	limited := createFollowAccount(t, r, now, strategy, store.SimFollowAuto, 1000)
+	for range 2 {
+		r.followSimAccounts(ctx, now)
+	}
+	if orders, err := r.store.SimOrders(ctx, allowed); err != nil || len(orders) != 1 {
+		t.Fatalf("auto orders were not submitted idempotently: %v, %v", orders, err)
+	}
+	if orders, err := r.store.SimOrders(ctx, limited); err != nil || len(orders) != 0 {
+		t.Fatalf("auto order bypassed the risk limit: %v, %v", orders, err)
+	}
+	proposals, err := r.store.SimProposals(ctx, limited)
+	if err != nil || len(proposals) != 1 || proposals[0].Status != "rejected" || !strings.Contains(proposals[0].Reason, "超过上限") {
+		t.Fatalf("recorded rejection: %+v, %v", proposals, err)
+	}
+	audit, err := r.store.RecentAudits(ctx, "sim.follow.reject", 10)
+	if err != nil || len(audit) != 1 || audit[0].Detail["proposalId"] != float64(proposals[0].ID) {
+		t.Fatalf("automatic rejection was not audited: %v, %v", audit, err)
+	}
+}
+
+func TestDisablingFollowInvalidatesPendingProposal(t *testing.T) {
+	r, now, strategy := simFollowFixture(t)
+	ctx := t.Context()
+	id := createFollowAccount(t, r, now, strategy, store.SimFollowProposal, 0)
+	r.followSimAccounts(ctx, now)
+	if err := r.SetSimFollow(ctx, id, 0, store.SimFollowOff, now); err != nil {
+		t.Fatal(err)
+	}
+	proposals, err := r.store.SimProposals(ctx, id)
+	if err != nil || len(proposals) != 1 || proposals[0].Status != "superseded" {
+		t.Fatalf("old proposal still active: %v, %v", proposals, err)
+	}
+	if _, err := r.ApproveSimProposal(ctx, id, proposals[0].ID, now); !errors.Is(err, store.ErrSimProposalChanged) {
+		t.Fatalf("disabled approval: %v", err)
+	}
+}
+
+func simFollowFixture(t *testing.T) (*Runner, time.Time, int64) {
+	t.Helper()
+	ctx := t.Context()
+	now := time.Date(2026, 12, 1, 18, 0, 0, 0, ds.Shanghai)
+	st, err := store.Open(filepath.Join(t.TempDir(), "sim-follow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: "2026-11-30", Value: 4000}, {Date: "2026-12-01", Value: 4100}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600000": {{Date: "2026-11-30", Close: 10, Mult: 1}, {Date: "2026-12-01", Close: 11, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	strategy, err := st.SaveCustomStrategy(ctx, store.CustomStrategyItem{Name: "跟随测试", Spec: backtest.CustomSpec{
+		Target: backtest.CustomTarget{Kind: "stock", Code: "600000"}, From: "2026-11-30", PositionPct: .5,
+		BuyRules: []backtest.CustomRule{{Type: "roc", Op: "gt", Param1: 1, Value: 0}}, StopLossPct: 10,
+	}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(st, &ds.Hub{}, market.CN, now)
+	r.now = func() time.Time { return now }
+	return r, now, strategy
+}
+
+func createFollowAccount(t *testing.T, r *Runner, now time.Time, strategy int64, mode string, cap float64) int64 {
+	t.Helper()
+	params := sim.DefaultParams()
+	params.MaxOrderAmount = cap
+	account, err := r.store.CreateSimAccount(t.Context(), store.SimAccount{Name: mode, Cash: 100000, Start: "2026-11-30", Params: params}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetSimFollow(t.Context(), account, strategy, mode, now); err != nil {
+		t.Fatal(err)
+	}
+	return account
+}

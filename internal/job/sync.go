@@ -310,6 +310,9 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) {
 	}
 	if ctx.Err() == nil {
 		r.settleSims(ctx) // 新数据到了：撮合模拟账户的待成交委托
+		if state != "failed" {
+			r.followSimAccounts(ctx, r.now())
+		}
 	}
 	r.finish(id, state, detail)
 	if ctx.Err() == nil && state != "failed" {

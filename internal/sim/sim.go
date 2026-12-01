@@ -107,13 +107,14 @@ type Point struct {
 
 // State 是回放后的账户状态。
 type State struct {
-	Cash      float64    `json:"cash"`
-	Positions []Position `json:"positions"`
-	Equity    float64    `json:"equity"`
-	Realized  float64    `json:"realized"` // 已实现盈亏（卖出所得 − 对应成本 − 卖出费用）
-	Fees      float64    `json:"fees"`
-	Curve     []Point    `json:"curve"`
-	AsOf      string     `json:"asOf"` // 回放到的最后一个交易日
+	Cash        float64              `json:"cash"`
+	Positions   []Position           `json:"positions"`
+	Equity      float64              `json:"equity"`
+	Realized    float64              `json:"realized"` // 已实现盈亏（卖出所得 − 对应成本 − 卖出费用）
+	Fees        float64              `json:"fees"`
+	Curve       []Point              `json:"curve"`
+	AsOf        string               `json:"asOf"` // 回放到的最后一个交易日
+	Attribution []HoldingAttribution `json:"-"`
 }
 
 // Input 是一次回放的输入。
@@ -132,6 +133,7 @@ type pos struct {
 	boughtToday float64
 	lastPrice   float64
 	lastDate    string
+	entryDay    float64
 }
 
 // Replay 回放账户：按交易日处理除权、撮合待成交委托、计算净值。返回更新后的委托（状态可能变化）与账户状态。
@@ -155,9 +157,10 @@ func Replay(in Input) ([]Order, State) {
 	cash := in.Cash
 	ps := map[string]*pos{}
 	st := State{}
+	contributions := map[string]*holdingStats{}
 	waited := map[int]int{} // 委托下标 → 已等待的交易日数
 
-	for _, d := range in.Calendar {
+	for day, d := range in.Calendar {
 		if d < in.Start {
 			continue
 		}
@@ -176,7 +179,7 @@ func Replay(in Input) ([]Order, State) {
 			o := &orders[i]
 			switch {
 			case o.Status == StatusFilled && o.FillDate == d:
-				dc, dr := applyFill(ps, o)
+				dc, dr := tallySimFill(ps, contributions, o, day, in.Params)
 				cash, st.Realized = cash+dc, st.Realized+dr
 			case o.Status == StatusPending && o.PlacedDate < d:
 				b, ok := bar[o.Code][d]
@@ -212,7 +215,7 @@ func Replay(in Input) ([]Order, State) {
 					o.Status, o.Reason, o.FillDate = StatusRejected, reason, d
 					continue
 				}
-				dc, dr := applyFill(ps, o)
+				dc, dr := tallySimFill(ps, contributions, o, day, in.Params)
 				cash, st.Realized = cash+dc, st.Realized+dr
 			}
 		}
@@ -245,7 +248,9 @@ func Replay(in Input) ([]Order, State) {
 		st.Equity += v
 		st.Positions = append(st.Positions, Position{Code: c, Kind: p.kind, Qty: round(p.qty, 4), Cost: p.cost, Price: p.lastPrice,
 			PriceDate: p.lastDate, Value: v, PnL: v - p.cost})
+		contributions[c].Unrealized = v - p.cost
 	}
+	st.Attribution = holdingAttributions(contributions, st.Equity-in.Cash)
 	return orders, st
 }
 

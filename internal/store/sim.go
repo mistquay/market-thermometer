@@ -27,24 +27,30 @@ CREATE INDEX IF NOT EXISTS sim_order_account ON sim_order(account_id, id);
 `
 
 func (s *Store) migrateSim() error {
-	_, err := s.db.Exec(simSchema)
-	return err
+	if _, err := s.db.Exec(simSchema); err != nil {
+		return err
+	}
+	return s.migrateSimFollow()
 }
+
+const simAccountColumns = `id, name, cash, start_date, params_json, note, created_at, follow_strategy_id, follow_mode`
 
 // SimAccount 是一个模拟账户。
 type SimAccount struct {
-	ID        int64      `json:"id"`
-	Name      string     `json:"name"`
-	Cash      float64    `json:"cash"`  // 初始资金
-	Start     string     `json:"start"` // 起始日：只回放不早于它的交易日
-	Params    sim.Params `json:"params"`
-	Note      string     `json:"note"`
-	CreatedAt string     `json:"createdAt"`
+	ID               int64      `json:"id"`
+	Name             string     `json:"name"`
+	Cash             float64    `json:"cash"`  // 初始资金
+	Start            string     `json:"start"` // 起始日：只回放不早于它的交易日
+	Params           sim.Params `json:"params"`
+	Note             string     `json:"note"`
+	CreatedAt        string     `json:"createdAt"`
+	FollowStrategyID int64      `json:"followStrategyId"`
+	FollowMode       string     `json:"followMode"`
 }
 
 // SimAccounts 返回全部模拟账户。
 func (s *Store) SimAccounts(ctx context.Context) ([]SimAccount, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, cash, start_date, params_json, note, created_at FROM sim_account ORDER BY id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+simAccountColumns+` FROM sim_account ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +71,7 @@ type scanner interface{ Scan(dest ...any) error }
 func scanAccount(r scanner) (SimAccount, error) {
 	var a SimAccount
 	var js string
-	if err := r.Scan(&a.ID, &a.Name, &a.Cash, &a.Start, &js, &a.Note, &a.CreatedAt); err != nil {
+	if err := r.Scan(&a.ID, &a.Name, &a.Cash, &a.Start, &js, &a.Note, &a.CreatedAt, &a.FollowStrategyID, &a.FollowMode); err != nil {
 		return a, err
 	}
 	a.Params = sim.DefaultParams()
@@ -74,7 +80,7 @@ func scanAccount(r scanner) (SimAccount, error) {
 
 // SimAccount 读取一个账户；不存在时返回 sql.ErrNoRows。
 func (s *Store) SimAccount(ctx context.Context, id int64) (SimAccount, error) {
-	return scanAccount(s.db.QueryRowContext(ctx, `SELECT id, name, cash, start_date, params_json, note, created_at FROM sim_account WHERE id=?`, id))
+	return scanAccount(s.db.QueryRowContext(ctx, `SELECT `+simAccountColumns+` FROM sim_account WHERE id=?`, id))
 }
 
 // CreateSimAccount 新建账户，返回 ID。
@@ -93,6 +99,8 @@ func (s *Store) CreateSimAccount(ctx context.Context, a SimAccount, now time.Tim
 
 // DeleteSimAccount 删除账户及其全部委托。
 func (s *Store) DeleteSimAccount(ctx context.Context, id int64) error {
+	unlock := s.LockSimOrders()
+	defer unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -134,6 +142,23 @@ func (s *Store) InsertSimOrders(ctx context.Context, accountID int64, orders []s
 		return nil, err
 	}
 	defer tx.Rollback()
+	var account int64
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM sim_account WHERE id=?`, accountID).Scan(&account); err != nil {
+		return nil, err
+	}
+	ids, err := insertSimOrders(ctx, tx, accountID, orders, now)
+	if err != nil {
+		return nil, err
+	}
+	return ids, tx.Commit()
+}
+
+func (s *Store) LockSimOrders() func() {
+	s.simOrdersMu.Lock()
+	return s.simOrdersMu.Unlock
+}
+
+func insertSimOrders(ctx context.Context, tx *sql.Tx, accountID int64, orders []sim.Order, now time.Time) ([]int64, error) {
 	ids := make([]int64, 0, len(orders))
 	for _, o := range orders {
 		r, err := tx.ExecContext(ctx, `INSERT INTO sim_order(account_id,code,kind,side,qty,placed_date,source,note,status,created_at,updated_at)
@@ -147,7 +172,7 @@ func (s *Store) InsertSimOrders(ctx context.Context, accountID int64, orders []s
 		}
 		ids = append(ids, id)
 	}
-	return ids, tx.Commit()
+	return ids, nil
 }
 
 // UpdateSimOrders 保存撮合结果（只更新仍为待成交的委托，已有结果不会被改写）。
@@ -176,6 +201,8 @@ func (s *Store) UpdateSimOrders(ctx context.Context, orders []sim.Order, now tim
 
 // CancelSimOrder 撤销一笔待成交委托；已有结果的委托不能撤销（返回 sql.ErrNoRows）。
 func (s *Store) CancelSimOrder(ctx context.Context, accountID, orderID int64, now time.Time) error {
+	unlock := s.LockSimOrders()
+	defer unlock()
 	r, err := s.db.ExecContext(ctx, `UPDATE sim_order SET status=?, reason='用户撤单', updated_at=? WHERE id=? AND account_id=? AND status='pending'`,
 		sim.StatusCanceled, ts(now), orderID, accountID)
 	if err != nil {

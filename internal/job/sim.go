@@ -2,9 +2,13 @@ package job
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,6 +51,7 @@ func simInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Mar
 	}
 	// 只撮合到今天之前：数据源当天的收盘价可能是临时值（stockdb 24:00 校对），成交价一旦记录就不再改写
 	cutoff := now.In(ds.Shanghai).Format("2006-01-02")
+	final := ds.LatestFinalDate(now)
 	in := sim.Input{Start: acc.Start, Cash: acc.Cash, Params: acc.Params, Orders: orders, Bars: map[string][]ds.StockBar{}}
 	benchAt := map[string]float64{}
 	for _, p := range bench {
@@ -69,8 +74,11 @@ func simInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Mar
 			return sim.Input{}, nil, nil, "", err
 		}
 		in.Bars[c] = bars
-		if n := len(bars); n > 0 {
-			prices[c] = bars[n-1].Close
+		for i := len(bars) - 1; i >= 0; i-- {
+			if bars[i].Date <= final {
+				prices[c] = bars[i].Close
+				break
+			}
 		}
 	}
 	return in, prices, benchAt, cutoff, nil
@@ -113,7 +121,7 @@ func LoadSim(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Marke
 	for _, o := range updated {
 		if !seen[o.Code] {
 			seen[o.Code] = true
-			items = append(items, store.Security{Kind: store.SecStock, Code: o.Code})
+			items = append(items, store.Security{Kind: o.Kind, Code: o.Code})
 		}
 	}
 	names, err := st.SecurityNames(ctx, items)
@@ -122,7 +130,8 @@ func LoadSim(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Marke
 	}
 	v.Names = map[string]string{}
 	for k, n := range names {
-		v.Names[strings.TrimPrefix(k, store.SecStock+":")] = n
+		_, code, _ := strings.Cut(k, ":")
+		v.Names[code] = n
 	}
 	return v, prices, nil
 }
@@ -134,20 +143,33 @@ func (r *Runner) settleSims(ctx context.Context) {
 		return
 	}
 	for _, a := range accs {
+		unlock := r.store.LockSimOrders()
 		if _, _, err := LoadSim(ctx, r.store, r.hub, r.mkt, a.ID, nil, r.now()); err != nil {
 			r.logf("✗ 模拟账户 %s 撮合：%v", a.Name, err)
 		}
+		unlock()
 	}
 	r.logf("✓ 模拟账户撮合：%d 个账户", len(accs))
 }
 
 // PlaceSimOrders 校验并提交一批委托：任何一笔未通过风控检查则整批不提交，返回全部错误。
 func PlaceSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) ([]int64, error) {
+	unlock := st.LockSimOrders()
+	defer unlock()
+	return placeSimOrders(ctx, st, hub, mkt, id, orders, source, now, 0, "")
+}
+
+func placeSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time, proposalID int64, strategyVersion string) ([]int64, error) {
 	if err := validateSimOrders(ctx, st, hub, mkt, id, orders, source, now); err != nil {
 		return nil, err
 	}
+	if proposalID > 0 {
+		return st.SubmitSimProposal(ctx, id, proposalID, strategyVersion, orders, now)
+	}
 	return st.InsertSimOrders(ctx, id, orders, now)
 }
+
+var ErrSimRiskRejected = errors.New("模拟委托未通过风控")
 
 func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) error {
 	if len(orders) == 0 || len(orders) > 100 {
@@ -183,7 +205,10 @@ func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt ma
 		}
 		pending = append(pending, o) // 同一批后面的委托要扣除前面的占用
 	}
-	return errors.Join(errs...)
+	if len(errs) > 0 {
+		return fmt.Errorf("%w：%w", ErrSimRiskRejected, errors.Join(errs...))
+	}
+	return nil
 }
 
 func sideText(s string) string {
@@ -198,6 +223,13 @@ type RebalancePlan struct {
 	Targets []sim.Target `json:"targets"`
 	Orders  []sim.Order  `json:"orders"`
 	Note    string       `json:"note"`
+}
+
+func (p *RebalancePlan) Confirmation(id int64, date string) string {
+	encoded, _ := json.Marshal(p)
+	prefix := []byte(strconv.FormatInt(id, 10) + "/" + date + "/")
+	digest := sha256.Sum256(append(prefix, encoded...))
+	return hex.EncodeToString(digest[:])
 }
 
 // PlanRebalance 按目标权重生成调仓委托预览。

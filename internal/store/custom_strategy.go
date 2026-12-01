@@ -60,6 +60,7 @@ type CustomStrategyItem struct {
 	LastSignalDate    string              `json:"lastSignalDate,omitempty"`
 	LastSignalSide    string              `json:"lastSignalSide,omitempty"`
 	LastSignalSummary string              `json:"lastSignalSummary,omitempty"`
+	SpecJSON          string              `json:"-"`
 }
 
 func (s *Store) ListCustomStrategies(ctx context.Context) ([]CustomStrategyItem, error) {
@@ -80,6 +81,7 @@ func (s *Store) ListCustomStrategies(ctx context.Context) ([]CustomStrategyItem,
 		if err := json.Unmarshal([]byte(js), &it.Spec); err != nil {
 			continue
 		}
+		it.SpecJSON = js
 		out = append(out, it)
 	}
 	return out, rows.Err()
@@ -147,12 +149,23 @@ func (s *Store) SaveCustomStrategy(ctx context.Context, it CustomStrategyItem, n
 }
 
 func (s *Store) DeleteCustomStrategy(ctx context.Context, id int64) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM custom_strategy WHERE id=?`, id)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `DELETE FROM custom_strategy WHERE id=?`, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, `UPDATE sim_account SET follow_strategy_id=0,follow_mode='off' WHERE follow_strategy_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sim_proposal SET status='superseded',reason='跟随策略已删除',resolved_at=? WHERE strategy_id=? AND status='pending'`, ts(time.Now()), id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

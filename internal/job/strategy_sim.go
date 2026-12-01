@@ -10,12 +10,40 @@ import (
 	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/sim"
+	"market-thermometer/internal/store"
 )
 
 var strategyIndexETFs = map[string]string{"000300": "510300"}
 
+func (r *Runner) ConfirmStrategyRebalance(ctx context.Context, id int64, spec backtest.CustomSpec, token string, now time.Time) ([]int64, string, error) {
+	unlock := r.store.LockSimOrders()
+	defer unlock()
+	plan, date, err := r.planFromStrategy(ctx, id, spec, now)
+	if err != nil {
+		return nil, "", err
+	}
+	if plan.Confirmation(id, date) != token {
+		return nil, "", store.ErrSimProposalChanged
+	}
+	ids, err := placeSimOrders(ctx, r.store, r.hub, r.mkt, id, plan.Orders, "strategy", now, 0, "")
+	return ids, date, err
+}
+
 // PlanFromStrategy 计算指定策略的最新目标仓位，并复用普通模拟盘风控校验。
 func (r *Runner) PlanFromStrategy(ctx context.Context, id int64, spec backtest.CustomSpec, now time.Time) (*RebalancePlan, string, error) {
+	plan, date, err := r.planFromStrategy(ctx, id, spec, now)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(plan.Orders) > 0 {
+		if err := validateSimOrders(ctx, r.store, r.hub, r.mkt, id, slices.Clone(plan.Orders), "strategy", now); err != nil {
+			return nil, "", err
+		}
+	}
+	return plan, date, nil
+}
+
+func (r *Runner) planFromStrategy(ctx context.Context, id int64, spec backtest.CustomSpec, now time.Time) (*RebalancePlan, string, error) {
 	var date string
 	var targets []sim.Target
 	if spec.Rotation != nil {
@@ -71,11 +99,7 @@ func (r *Runner) PlanFromStrategy(ctx context.Context, id int64, spec backtest.C
 	if err != nil {
 		return nil, "", err
 	}
-	if len(plan.Orders) > 0 {
-		if err := validateSimOrders(ctx, r.store, r.hub, r.mkt, id, slices.Clone(plan.Orders), "strategy", now); err != nil {
-			return nil, "", err
-		}
-	} else {
+	if len(plan.Orders) == 0 {
 		plan.Orders = []sim.Order{}
 	}
 	return plan, date, nil

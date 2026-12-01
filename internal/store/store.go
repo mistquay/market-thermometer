@@ -55,6 +55,7 @@ type Store struct {
 	tick        *sql.DB    // DuckDB 高频盘口专用库（pm_book / pm_spot）
 	duckWriteMu sync.Mutex // 串行化投研主库写入事务
 	tickWriteMu sync.Mutex // 独立串行化高频盘口库写入事务（不阻塞主库）
+	simOrdersMu sync.Mutex // 模拟盘的风控快照与委托提交必须串行
 	path        string
 	duckPath    string
 	tickPath    string // 高频盘口库路径

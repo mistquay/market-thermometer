@@ -65,7 +65,6 @@ type Server struct {
 	priceAlerts    *job.AlertEngine
 	intraday       *tdxIntradayPool
 	indexHistoryMu sync.Mutex
-	simOrderMu     sync.Mutex
 	indexRetryAt   map[string]time.Time
 	now            func() time.Time
 }
@@ -197,6 +196,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/sim/accounts/{id}", s.auth(s.simAccount))
 	api.HandleFunc("DELETE /api/sim/accounts/{id}", s.auth(s.deleteSimAccount))
 	api.HandleFunc("POST /api/sim/accounts/{id}/orders", s.auth(s.placeSimOrders))
+	api.HandleFunc("PUT /api/sim/accounts/{id}/follow", s.auth(s.setSimFollow))
+	api.HandleFunc("GET /api/sim/accounts/{id}/proposals", s.auth(s.simProposals))
+	api.HandleFunc("POST /api/sim/accounts/{id}/proposals/{proposal}/approve", s.auth(s.approveSimProposal))
+	api.HandleFunc("POST /api/sim/accounts/{id}/proposals/{proposal}/dismiss", s.auth(s.dismissSimProposal))
+	api.HandleFunc("GET /api/sim/accounts/{id}/attribution", s.auth(s.simAttribution))
 	api.HandleFunc("POST /api/sim/accounts/{id}/orders/{oid}/cancel", s.auth(s.cancelSimOrder))
 	api.HandleFunc("POST /api/sim/accounts/{id}/rebalance", s.auth(s.planSimRebalance))
 	api.HandleFunc("POST /api/sim/accounts/{id}/from-strategy", s.auth(s.simFromStrategy))

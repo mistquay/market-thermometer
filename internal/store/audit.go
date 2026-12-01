@@ -20,6 +20,8 @@ CREATE INDEX IF NOT EXISTS audit_log_at ON audit_log(at);
 CREATE INDEX IF NOT EXISTS audit_log_action ON audit_log(action, at);
 `
 
+const insertAudit = `INSERT INTO audit_log(at, actor, action, target, detail_json) VALUES(?,?,?,?,?)`
+
 func (s *Store) migrateAudit() error {
 	_, err := s.db.Exec(auditSchema)
 	return err
@@ -47,7 +49,7 @@ func (s *Store) AddAudit(ctx context.Context, actor, action, target string, deta
 	if err != nil {
 		js = []byte("{}")
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO audit_log(at, actor, action, target, detail_json) VALUES(?,?,?,?,?)`,
+	_, err = s.db.ExecContext(ctx, insertAudit,
 		ts(now), actor, action, target, string(js))
 	return err
 }

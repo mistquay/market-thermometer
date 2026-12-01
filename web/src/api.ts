@@ -471,7 +471,8 @@ export type SimParams = {
   commissionRate: number; minCommission: number; stampDuty: number; slippageBps: number; lotSize: number
   expireDays: number; maxOrderAmount: number; checkPriceLimit?: boolean
 }
-export type SimAccount = { id: number; name: string; cash: number; start: string; params: SimParams; note: string; createdAt: string }
+export type SimFollowMode = 'off' | 'proposal' | 'auto_sim'
+export type SimAccount = { id: number; name: string; cash: number; start: string; params: SimParams; note: string; createdAt: string; followStrategyId: number; followMode: SimFollowMode }
 export type SimOrder = {
   id: number; code: string; kind: string; side: 'buy' | 'sell'; qty: number; placedDate: string; source: string; note?: string
   status: 'pending' | 'filled' | 'rejected' | 'expired' | 'canceled'; fillDate?: string; fillPrice?: number; amount?: number; fee?: number; reason?: string
@@ -496,6 +497,14 @@ export type SimPlan = {
   plan: { targets: { Code: string; Kind: string; Weight: number }[]; orders: SimOrderInput[]; note: string }
   strategy: { date: string; tier: string; base: number; overlay: number; weight: number; lastSignal?: string } | null
   names?: Record<string, string>
+}
+export type SimProposal = {
+  id: number; strategyId: number; signalDate: string; mode: SimFollowMode; status: 'pending' | 'submitted' | 'rejected' | 'superseded' | 'dismissed' | 'no_orders'
+  plan: SimPlan['plan']; reason?: string
+}
+export type SimAttribution = {
+  asOf: string; equity: number; initialCash: number
+  items: { code: string; kind: string; realized: number; unrealized: number; commission: number; stampDuty: number; sales: number; winRate: Num; avgHoldDays: Num; contribution: Num }[]
 }
 
 export class ApiError extends Error {
@@ -788,6 +797,11 @@ export const api = {
   createSimAccount: (a: { name: string; cash: number; start: string; params: SimParams }) => request<{ id: number }>('POST', '/api/sim/accounts', a),
   simAccount: (id: number) => request<SimView>('GET', `/api/sim/accounts/${id}`),
   deleteSimAccount: (id: number) => request<{ ok: boolean }>('DELETE', `/api/sim/accounts/${id}`),
+  setSimFollow: (id: number, strategyId: number, mode: SimFollowMode) => request<{ ok: boolean }>('PUT', `/api/sim/accounts/${id}/follow`, { strategyId, mode }),
+  simProposals: (id: number) => request<SimProposal[]>('GET', `/api/sim/accounts/${id}/proposals`),
+  approveSimProposal: (id: number, proposal: number) => request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/proposals/${proposal}/approve`, {}),
+  dismissSimProposal: (id: number, proposal: number) => request<{ ok: boolean }>('POST', `/api/sim/accounts/${id}/proposals/${proposal}/dismiss`, {}),
+  simAttribution: (id: number) => request<SimAttribution>('GET', `/api/sim/accounts/${id}/attribution`),
   placeSimOrders: (id: number, source: string, orders: SimOrderInput[]) => request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/orders`, { source, orders }),
   cancelSimOrder: (id: number, oid: number) => request<{ ok: boolean }>('POST', `/api/sim/accounts/${id}/orders/${oid}/cancel`),
   planSimRebalance: (id: number, body: { portfolioId?: number; strategyCode?: string; useThermometer?: boolean }) =>

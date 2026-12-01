@@ -98,6 +98,8 @@ func (s *Server) simErr(w http.ResponseWriter, err error) bool {
 		return false
 	case errors.Is(err, sql.ErrNoRows):
 		writeErr(w, http.StatusNotFound, "账户不存在")
+	case errors.Is(err, store.ErrSimProposalChanged):
+		writeErr(w, http.StatusConflict, err.Error())
 	default:
 		writeErr(w, http.StatusBadRequest, err.Error())
 	}
@@ -128,8 +130,6 @@ func (s *Server) placeSimOrders(w http.ResponseWriter, r *http.Request) {
 	for i := range req.Orders {
 		req.Orders[i].Note = truncateRunes(strings.TrimSpace(req.Orders[i].Note), 200)
 	}
-	s.simOrderMu.Lock()
-	defer s.simOrderMu.Unlock()
 	ids, err := job.PlaceSimOrders(r.Context(), s.store, s.hub, market.CN, id, req.Orders, req.Source, s.now())
 	if s.simErr(w, err) {
 		return

@@ -5,6 +5,7 @@ import EChart, { cssVar, type EChartsOption } from './EChart'
 import { pct, TIER_TEXT } from './temperature'
 import { useTheme } from './theme'
 import { useConfirm, useToast } from './ui/Feedback'
+import { SimAttributionPanel, SimFollowPanel } from './SimFollow'
 
 const STATUS: Record<string, [string, string]> = {
   pending: ['待成交', 'tag-warn'],
@@ -300,6 +301,8 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
           </table>
         ) : <div className="empty">空仓。</div>}
       </section>
+      <SimAttributionPanel view={view} />
+      <SimFollowPanel key={a.id} view={view} reload={reload} />
       <OrderForm accountId={a.id} onPlaced={reload} onError={onError} />
       <RebalanceForm accountId={a.id} onPlaced={reload} />
       <Orders orders={view.orders ?? []} name={name} accountId={a.id} onChanged={reload} onError={onError} />
