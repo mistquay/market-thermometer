@@ -37,6 +37,7 @@ import { AlertCenter } from './PriceAlerts'
 import JobStatusPill from './JobStatusPill'
 import { rememberPaletteVisit } from './paletteRoutes'
 import { useToast } from './ui/Feedback'
+import { HASH_ALIASES } from './navigation'
 
 const Overview = lazy(() => import('./Overview'))
 const History = lazy(() => import('./History'))
@@ -107,8 +108,6 @@ const WORKSPACE_NAV: PageDef[] = [
   { path: 'crypto', label: '全球市场', group: '投研工作区', icon: TrendingUp, wide: true, moduleKey: 'crypto', keywords: 'crypto polymarket 全球', el: () => <Crypto /> },
   { path: 'data', label: '系统', group: '投研工作区', icon: SettingsIcon, keywords: 'data quality plugins settings 系统', el: () => <DataPage /> },
 ]
-
-const HASH_ALIASES: Record<string, string> = { market: 'overview', watch: 'quote', strategy: 'backtest', global: 'crypto', system: 'data' }
 
 function currentPath() {
   const p = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]
