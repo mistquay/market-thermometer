@@ -352,6 +352,13 @@ export type SectorETFRow = {
   ret5d: Num; ret20d: Num; ret60d: Num; ret250d: Num; distMa200: Num
   temp: number; status: 'cold' | 'cool' | 'warm' | 'hot'
 }
+
+export type MarketBreadth = {
+  asOf: string; stockCount: number; comparedCount: number
+  distribution: { key: string; count: number }[]
+  movingAverage: { period: number; above: number; coverage: number }[]
+  themes: { code: string; name: string; date: string; ret1d: Num; ret5d: Num; ret20d: Num; distMa20: Num }[]
+}
 export type ScreenerResp = {
   asOf: string; universe: number; total: number; watched?: number; elapsedMs: number; items: ScreenerRow[]
   backtest?: ScreenerBacktestSummary | null
@@ -756,6 +763,7 @@ export const api = {
     request<ScreenerPreset>('POST', '/api/screener/presets', { name, filtersJson }),
   deleteScreenerPreset: (id: number) => request<{ ok: boolean }>('DELETE', `/api/screener/presets/${id}`),
   sectorETFs: () => request<{ asOf: string; items: SectorETFRow[]; elapsedMs: number }>('GET', '/api/sector-etfs'),
+  marketBreadth: () => request<MarketBreadth>('GET', '/api/market/breadth-detail'),
   watchStock: (kind: string, code: string) => request<{ ok: boolean }>('POST', '/api/stocks/watch', { kind, code }),
   unwatchStock: (kind: string, code: string) => request<{ ok: boolean }>('DELETE', `/api/stocks/watch/${encodeURIComponent(kind)}/${encodeURIComponent(code)}`),
   securityFills: (kind: string, code: string) =>

@@ -1,0 +1,182 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"math"
+	"strings"
+)
+
+type BreadthBucket struct {
+	Key   string `json:"key"`
+	Count int    `json:"count"`
+}
+
+type MABreadth struct {
+	Period   int `json:"period"`
+	Above    int `json:"above"`
+	Coverage int `json:"coverage"`
+}
+
+type ThemeETF struct {
+	Code     string   `json:"code"`
+	Name     string   `json:"name"`
+	Date     string   `json:"date"`
+	Ret1D    *float64 `json:"ret1d"`
+	Ret5D    *float64 `json:"ret5d"`
+	Ret20D   *float64 `json:"ret20d"`
+	DistMA20 *float64 `json:"distMa20"`
+}
+
+type MarketBreadth struct {
+	AsOf          string          `json:"asOf"`
+	StockCount    int             `json:"stockCount"`
+	ComparedCount int             `json:"comparedCount"`
+	Distribution  []BreadthBucket `json:"distribution"`
+	MovingAverage []MABreadth     `json:"movingAverage"`
+	Themes        []ThemeETF      `json:"themes"`
+}
+
+var coreThemeETFs = []ThemeETF{
+	{Code: "510300", Name: "沪深300"}, {Code: "588000", Name: "科创50"}, {Code: "159915", Name: "创业板"},
+	{Code: "515080", Name: "中证红利"}, {Code: "512480", Name: "半导体"}, {Code: "159928", Name: "消费"},
+	{Code: "512010", Name: "医药"}, {Code: "516160", Name: "新能源"}, {Code: "512880", Name: "券商"},
+	{Code: "512660", Name: "军工"}, {Code: "518880", Name: "黄金"}, {Code: "511010", Name: "国债"},
+	{Code: "513180", Name: "恒生科技"}, {Code: "513100", Name: "纳指100"},
+}
+
+// 历史北交所存量代码与换号后的 920 代码都参与市场行情统计。
+const activeMarketStockCode = `'(?:000|001|002|003|300|301|600|601|603|605|688|689|920)[0-9]{3}|(?:43|83|87|88)[0-9]{4}'`
+
+// MarketBreadthDetail aggregates the latest locally available session through cutoff.
+func (s *Store) MarketBreadthDetail(ctx context.Context, cutoff string) (MarketBreadth, error) {
+	out := MarketBreadth{
+		Distribution:  []BreadthBucket{{Key: "limitUp"}, {Key: "aboveFive"}, {Key: "up"}, {Key: "flat"}, {Key: "down"}, {Key: "belowFive"}, {Key: "limitDown"}},
+		MovingAverage: []MABreadth{{Period: 20}, {Period: 60}, {Period: 200}},
+		Themes:        append([]ThemeETF{}, coreThemeETFs...),
+	}
+	args := []any{dateInt(cutoff), dateInt(cutoff)}
+	vars := make([]string, len(coreThemeETFs))
+	for i, row := range coreThemeETFs {
+		vars[i] = "?"
+		args = append(args, row.Code)
+	}
+	const stockMatch = `regexp_full_match(code, ` + activeMarketStockCode + `)`
+	query := `WITH market_day AS (
+		SELECT max(d) AS d FROM stock_bar WHERE d<=? AND close>0 AND isfinite(close) AND ` + stockMatch + `
+	), market_codes AS (
+		SELECT code FROM stock_bar WHERE d=(SELECT d FROM market_day) AND close>0 AND isfinite(close) AND ` + stockMatch + `
+	), selected AS (
+		SELECT code, d, close, mult, true AS is_stock
+		FROM stock_bar SEMI JOIN market_codes USING(code) WHERE d<=(SELECT d FROM market_day) AND close>0 AND isfinite(close)
+		QUALIFY row_number() OVER(PARTITION BY code ORDER BY d DESC)<=200
+		UNION ALL
+		SELECT code, d, close, mult, false AS is_stock
+		FROM stock_bar WHERE d<=? AND code IN (` + strings.Join(vars, ",") + `) AND close>0 AND isfinite(close)
+		QUALIFY row_number() OVER(PARTITION BY code ORDER BY d DESC)<=21
+	), adjusted AS (
+		SELECT code, d, is_stock, close * exp(-coalesce(sum(ln(CASE WHEN mult>0 AND isfinite(mult) THEN mult ELSE 1 END))
+		  OVER seq,0)) AS adjusted, row_number() OVER ordered AS rn
+		FROM selected
+		WINDOW ordered AS (PARTITION BY code ORDER BY d DESC), seq AS (ordered ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+	)
+	SELECT code, is_stock, max(d), count(*),
+	 max(adjusted) FILTER(WHERE rn=1), max(adjusted) FILTER(WHERE rn=2),
+	 max(adjusted) FILTER(WHERE rn=6), max(adjusted) FILTER(WHERE rn=21),
+	 avg(adjusted) FILTER(WHERE rn<=20), avg(adjusted) FILTER(WHERE rn<=60), avg(adjusted)
+	FROM adjusted GROUP BY code,is_stock`
+	rows, err := s.duck.QueryContext(ctx, query, args...)
+	if err != nil {
+		return MarketBreadth{}, err
+	}
+	defer rows.Close()
+	themeIndex := make(map[string]int, len(out.Themes))
+	for i, row := range out.Themes {
+		themeIndex[row.Code] = i
+	}
+	var latestETF string
+	for rows.Next() {
+		var code string
+		var stock bool
+		var date, count int
+		var current float64
+		var previous, fifth, twentieth sql.NullFloat64
+		var averages [3]float64
+		if err := rows.Scan(&code, &stock, &date, &count, &current, &previous, &fifth, &twentieth, &averages[0], &averages[1], &averages[2]); err != nil {
+			return MarketBreadth{}, err
+		}
+		day := intDate(date)
+		if stock {
+			out.AsOf = day
+			out.StockCount++
+			if previous.Valid && previous.Float64 > 0 {
+				out.ComparedCount++
+				out.Distribution[marketBucket(code, current, previous.Float64)].Count++
+			}
+			for i, avg := range averages {
+				if count >= out.MovingAverage[i].Period {
+					out.MovingAverage[i].Coverage++
+					if current-avg > current*1e-10 {
+						out.MovingAverage[i].Above++
+					}
+				}
+			}
+			continue
+		}
+		row := &out.Themes[themeIndex[code]]
+		row.Date = day
+		latestETF = max(latestETF, day)
+		row.Ret1D, row.Ret5D, row.Ret20D = marketReturn(current, previous), marketReturn(current, fifth), marketReturn(current, twentieth)
+		if count >= 20 {
+			row.DistMA20 = marketReturn(current, sql.NullFloat64{Float64: averages[0], Valid: true})
+		}
+	}
+	if out.AsOf == "" {
+		out.AsOf = latestETF
+	}
+	return out, rows.Err()
+}
+
+func marketReturn(close float64, baseline sql.NullFloat64) *float64 {
+	if !baseline.Valid || baseline.Float64 <= 0 {
+		return nil
+	}
+	ret := close/baseline.Float64 - 1
+	if math.IsNaN(ret) || math.IsInf(ret, 0) {
+		return nil
+	}
+	return new(round4(ret))
+}
+
+func marketBucket(code string, current, previous float64) int {
+	limit := 0.10
+	switch code[:3] {
+	case "300", "301", "688", "689":
+		limit = 0.20
+	default:
+		switch code[:2] {
+		case "43", "83", "87", "88", "92":
+			limit = 0.30
+		}
+	}
+	change := current/previous - 1
+	upper := math.Round(previous*(1+limit)*100) / 100
+	lower := math.Round(previous*(1-limit)*100) / 100
+	const epsilon = 1e-10
+	switch {
+	case change > epsilon && current >= upper-epsilon:
+		return 0
+	case change > 0.05+epsilon:
+		return 1
+	case change > epsilon:
+		return 2
+	case math.Abs(change) <= epsilon:
+		return 3
+	case current <= lower+epsilon:
+		return 6
+	case change < -0.05-epsilon:
+		return 5
+	default:
+		return 4
+	}
+}

@@ -18,11 +18,12 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-react'
-import { api, type DayScore, type Num, type Overview as OverviewData, type RadarResp, type SectorETFRow } from './api'
+import { api, type DayScore, type MarketBreadth, type Num, type Overview as OverviewData, type RadarResp, type SectorETFRow } from './api'
 import ResearchBrief from './ResearchBrief'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_COLOR, TIER_SHORT, TIER_TEXT, zoneOf } from './temperature'
 import { useTheme } from './theme'
+import MarketBreadthPanel from './MarketBreadth'
 
 type GaugeZone = { from: number; to: number; color: string; label?: string }
 
@@ -234,6 +235,8 @@ export default function Overview() {
   const [data, setData] = useState<OverviewData | null>(null)
   const [radar, setRadar] = useState<RadarResp | null>(null)
   const [sectors, setSectors] = useState<{ asOf: string; items: SectorETFRow[] } | null>(null)
+  const [breadth, setBreadth] = useState<MarketBreadth>()
+  const [breadthError, setBreadthError] = useState('')
   const [radarBusy, setRadarBusy] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [proOpen, setProOpen] = useState(false)
@@ -251,6 +254,7 @@ export default function Overview() {
   const reloadAll = useCallback((refreshRadar = false) => {
     api.overview().then(setData, (e) => setError(e.message))
     api.sectorETFs().then(setSectors, () => {})
+    api.marketBreadth().then((result) => { setBreadth(result); setBreadthError('') }, (e: Error) => setBreadthError(e.message))
     loadRadar(refreshRadar)
   }, [loadRadar])
 
@@ -483,6 +487,7 @@ export default function Overview() {
             前往数据同步 →
           </a>
         </div>
+        <MarketBreadthPanel data={breadth} error={breadthError} />
       </div>
     )
   }
@@ -785,6 +790,8 @@ export default function Overview() {
           </div>
         </section>
       )}
+
+      <MarketBreadthPanel data={breadth} error={breadthError} />
 
       {/* 本地行业与主题 ETF 温度冷热榜 */}
       {sectors && sectors.items.length > 0 && (

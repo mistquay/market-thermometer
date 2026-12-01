@@ -59,6 +59,7 @@ type Server struct {
 	pmSim          *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
 	stockSource    string       // 个股数据源名称，仅用于展示
 	screenerCache  screenerCache
+	marketBreadth  marketBreadthCache
 	radarState     radarState
 	liveQuotes     *job.LiveQuoteHub
 	priceAlerts    *job.AlertEngine
@@ -83,6 +84,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	srv.priceAlerts = job.NewAlertEngine(st, srv.liveQuotes, pusher, func() time.Time { return srv.now() })
 	if runner != nil {
 		runner.OnStocksUpdated(srv.invalidateScreenerCache)
+		runner.OnStocksUpdated(srv.invalidateMarketBreadth)
 		runner.OnDailySync(srv.priceAlerts.QueueDaily)
 	}
 	if opt.PM.Configured() {
@@ -141,6 +143,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/radar", s.auth(s.radar))
 	api.HandleFunc("GET /api/scores", s.auth(s.scores))
 	api.HandleFunc("GET /api/indices/history", s.auth(s.indicesHistory))
+	api.HandleFunc("GET /api/market/breadth-detail", s.auth(s.marketBreadthDetail))
 	api.HandleFunc("GET /api/markets/history", s.auth(s.globalMarketHistory))
 	api.HandleFunc("GET /api/signals", s.auth(s.signals))
 	api.HandleFunc("GET /api/params", s.auth(s.params))
