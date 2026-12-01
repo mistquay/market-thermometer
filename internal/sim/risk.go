@@ -9,22 +9,38 @@ import (
 
 // CheckInput 是风控检查的输入：委托、账户状态、按最新收盘价估算的价格与待成交委托占用。
 type CheckInput struct {
-	Order       Order
-	State       State
-	Price       float64            // 该证券最新收盘价
-	PendingBuy  float64            // 待成交买单按最新收盘价估算的金额合计
-	PendingSell map[string]float64 // 各证券待成交卖出数量
+	Order         Order
+	State         State
+	Price         float64            // 该证券最新收盘价
+	PendingBuy    float64            // 待成交买单按最新收盘价估算的金额合计
+	PendingSell   map[string]float64 // 各证券待成交卖出数量
+	BatchProceeds float64            // 同批次排在当前委托之前的预计卖出净额
 }
 
 // NewCheckInput 由待成交委托与最新收盘价组装检查输入。
-func NewCheckInput(o Order, st State, pending []Order, prices map[string]float64) CheckInput {
+func NewCheckInput(o Order, st State, pending, accepted []Order, prices map[string]float64, p Params) CheckInput {
 	in := CheckInput{Order: o, State: st, Price: prices[o.Code], PendingSell: map[string]float64{}}
-	for _, q := range pending {
-		if q.Side == Buy {
-			in.PendingBuy += q.Qty * prices[q.Code]
-		} else {
+	reserve := func(q Order, sameBatch bool) {
+		price := prices[q.Code]
+		switch q.Side {
+		case Buy:
+			if price > 0 {
+				_, amount, fee := orderAmounts(q, price, p)
+				in.PendingBuy += amount + fee
+			}
+		case Sell:
 			in.PendingSell[q.Code] += q.Qty
+			if sameBatch && price > 0 {
+				_, amount, fee := orderAmounts(q, price, p)
+				in.BatchProceeds += amount - fee
+			}
 		}
+	}
+	for _, q := range pending {
+		reserve(q, false)
+	}
+	for _, q := range accepted {
+		reserve(q, true)
 	}
 	return in
 }
@@ -72,8 +88,9 @@ func (BasicChecker) Check(in CheckInput, p Params) error {
 		if math.Mod(o.Qty, lot) != 0 {
 			return fmt.Errorf("买入数量须为 %d 的整数倍", p.LotSize)
 		}
-		need := amount*(1+p.SlippageBps/10000) + math.Max(amount*p.CommissionRate, p.MinCommission)
-		if avail := in.State.Cash - in.PendingBuy; need > avail+1e-6 {
+		_, amount, fee := orderAmounts(o, price, p)
+		need := amount + fee
+		if avail := in.State.Cash + in.BatchProceeds - in.PendingBuy; need > avail+1e-6 {
 			return fmt.Errorf("可用资金不足：约需 %.2f 元，可用 %.2f 元（已扣除待成交买单）", need, avail)
 		}
 		return nil

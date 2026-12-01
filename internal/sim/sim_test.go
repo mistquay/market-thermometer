@@ -155,13 +155,45 @@ func TestRebalanceAndChecks(t *testing.T) {
 		{Order{Code: "600000", Side: "x", Qty: 100}, "方向"},
 	}
 	for _, c := range cases {
-		err := CheckAll(NewCheckInput(c.o, st, pending, prices), p)
+		err := CheckAll(NewCheckInput(c.o, st, pending, nil, prices, p), p)
 		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%+v: want %q, got %v", c.o, c.want, err)
 		}
 	}
 	p.MaxOrderAmount = 5000
-	if err := CheckAll(NewCheckInput(Order{Code: "600000", Side: Buy, Qty: 600}, st, nil, prices), p); err == nil || !strings.Contains(err.Error(), "上限") {
+	if err := CheckAll(NewCheckInput(Order{Code: "600000", Side: Buy, Qty: 600}, st, nil, nil, prices, p), p); err == nil || !strings.Contains(err.Error(), "上限") {
 		t.Fatalf("max amount: %v", err)
+	}
+}
+
+func TestSameBatchSellCanFundRebalanceBuy(t *testing.T) {
+	p := DefaultParams()
+	st := State{Cash: 500, Equity: 10500, Positions: []Position{{Code: "510300", Kind: "fund", Qty: 1000}}}
+	sell := Order{Code: "510300", Kind: "fund", Side: Sell, Qty: 1000}
+	buy := Order{Code: "510500", Kind: "fund", Side: Buy, Qty: 1000}
+	prices := map[string]float64{"510300": 10, "510500": 10}
+	if err := CheckAll(NewCheckInput(buy, st, nil, []Order{sell}, prices, p), p); err != nil {
+		t.Fatalf("rebalance buy should pass after same-batch sale: %v", err)
+	}
+	if err := CheckAll(NewCheckInput(buy, st, []Order{sell}, nil, prices, p), p); err == nil {
+		t.Fatal("buy spent proceeds from a different batch")
+	}
+	dates := []string{"2026-11-25", "2026-11-26", "2026-11-27"}
+	initial := Order{ID: 1, Code: "510300", Kind: "fund", Side: Buy, Qty: 1000, Status: StatusFilled, FillDate: dates[0], Amount: 10000, FillPrice: 10}
+	sell.ID, buy.ID = 2, 3
+	sell.PlacedDate, buy.PlacedDate = dates[1], dates[1]
+	sell.Status, buy.Status = StatusPending, StatusPending
+	input := Input{Start: dates[0], Cash: 10500, Params: p, Calendar: dates, Orders: []Order{initial, sell, buy}, Bars: map[string][]ds.StockBar{
+		"510300": {{Date: dates[0], Close: 10, Mult: 1}, {Date: dates[2], Close: 10, Mult: 1}},
+		"510500": {{Date: dates[2], Close: 10, Mult: 1}},
+	}}
+	orders, _ := Replay(input)
+	if orders[1].Status != StatusFilled || orders[2].Status != StatusFilled {
+		t.Fatalf("rebalance did not fill: %+v", orders)
+	}
+	input.Bars["510300"] = input.Bars["510300"][:1]
+	orders, state := Replay(input)
+	if orders[2].Status != StatusRejected || state.Cash != 500 {
+		t.Fatalf("actual buying power ignored after missing sale: %+v, cash=%v", orders, state.Cash)
 	}
 }

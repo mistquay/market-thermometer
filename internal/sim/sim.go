@@ -260,16 +260,24 @@ func replay(in Input, journal *journalAccumulator) ([]Order, State) {
 	return orders, st
 }
 
+func orderAmounts(o Order, close float64, p Params) (price, amount, fee float64) {
+	slip := p.SlippageBps / 10000
+	price = close * (1 + slip)
+	if o.Side == Sell {
+		price = close * (1 - slip)
+	}
+	amount = price * o.Qty
+	fee = math.Max(amount*p.CommissionRate, p.MinCommission)
+	if o.Side == Sell && o.Kind == "stock" {
+		fee += amount * p.StampDuty
+	}
+	return price, amount, fee
+}
+
 // match 按当日收盘价撮合一笔待成交委托；成交时填写成交字段并返回 ""，否则返回拒绝原因。
 func match(o *Order, b ds.StockBar, d string, cash float64, ps map[string]*pos, p Params) string {
-	slip := p.SlippageBps / 10000
 	lot := float64(p.LotSize)
-	price := b.Close * (1 + slip)
-	if o.Side == Sell {
-		price = b.Close * (1 - slip)
-	}
-	amount := price * o.Qty
-	fee := math.Max(amount*p.CommissionRate, p.MinCommission)
+	price, amount, fee := orderAmounts(*o, b.Close, p)
 	switch o.Side {
 	case Buy:
 		if o.Qty <= 0 || math.Mod(o.Qty, lot) != 0 {
@@ -288,9 +296,6 @@ func match(o *Order, b ds.StockBar, d string, cash float64, ps map[string]*pos, 
 		}
 		if math.Mod(o.Qty, lot) != 0 && math.Abs(o.Qty-avail) > 1e-6 {
 			return fmt.Sprintf("卖出数量须为 %d 的整数倍，或一次卖出全部可卖数量", p.LotSize)
-		}
-		if o.Kind == "stock" {
-			fee += amount * p.StampDuty
 		}
 	default:
 		return "未知的买卖方向"

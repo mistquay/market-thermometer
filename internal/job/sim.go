@@ -219,12 +219,14 @@ func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt ma
 		}
 	}
 	var errs []error
+	var accepted []sim.Order
 	for i, o := range orders {
-		if err := sim.CheckAll(sim.NewCheckInput(o, v.State, pending, prices), v.Account.Params); err != nil {
+		in := sim.NewCheckInput(o, v.State, pending, accepted, prices, v.Account.Params)
+		if err := sim.CheckAll(in, v.Account.Params); err != nil {
 			errs = append(errs, fmt.Errorf("第 %d 笔（%s %s %.0f）：%w", i+1, sideText(o.Side), o.Code, o.Qty, err))
 			continue
 		}
-		pending = append(pending, o) // 同一批后面的委托要扣除前面的占用
+		accepted = append(accepted, o)
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("%w：%w", ErrSimRiskRejected, errors.Join(errs...))
