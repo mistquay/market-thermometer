@@ -16,12 +16,17 @@ import (
 	"github.com/bensema/gotdx/types"
 )
 
-// IndexDailyBar 是一根指数日 K 线（收盘价 + 成交额）。
+// IndexDailyBar 是指数日线，数据源不提供的开高低保留为空值 0。
 type IndexDailyBar struct {
 	Date   string  `json:"date"`
 	Close  float64 `json:"close"`
+	Open   float64 `json:"open,omitempty"`
+	High   float64 `json:"high,omitempty"`
+	Low    float64 `json:"low,omitempty"`
 	Amount float64 `json:"amount"` // 元（TDX 提供，腾讯指数日线无成交额时为 0）
 }
+
+func (b IndexDailyBar) HasRange() bool { return b.High >= b.Close && b.Low > 0 && b.Low <= b.Close }
 
 // MajorIndexDef 是历史走势页与备用同步支持的主要代表性宽基指数定义。
 type MajorIndexDef struct {
@@ -108,7 +113,7 @@ func FetchIndexDailyTDX(ctx context.Context, code string, from, to time.Time, no
 				continue
 			}
 			seen[d] = true
-			out = append(out, IndexDailyBar{Date: d, Close: b.Close, Amount: b.Amount})
+			out = append(out, IndexDailyBar{Date: d, Close: b.Close, Open: b.Open, High: b.High, Low: b.Low, Amount: b.Amount})
 		}
 		if len(reply.List) < pageSize || earliest <= fromStr {
 			break
@@ -170,7 +175,11 @@ func fetchTencentIndexBars(ctx context.Context, client *http.Client, key string,
 				continue
 			}
 			seen[d] = true
-			out = append(out, IndexDailyBar{Date: d, Close: v})
+			bar := IndexDailyBar{Date: d, Close: v}
+			if len(row) >= 5 {
+				bar.Open, bar.High, bar.Low = indexKlinePrice(row[1]), indexKlinePrice(row[3]), indexKlinePrice(row[4])
+			}
+			out = append(out, bar)
 		}
 		if len(rows) < pageSize || earliest == "" || earliest <= fromStr {
 			break
@@ -183,6 +192,15 @@ func fetchTencentIndexBars(ctx context.Context, client *http.Client, key string,
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Date < out[j].Date })
 	return out, nil
+}
+
+func indexKlinePrice(raw json.RawMessage) float64 {
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		return 0
+	}
+	value, _ := strconv.ParseFloat(text, 64)
+	return value
 }
 
 // FetchIndexDailyFallback 依次尝试通达信 TCP 与腾讯行情拉取指数日线，用于中证/东财 403 时的无缝兜底。

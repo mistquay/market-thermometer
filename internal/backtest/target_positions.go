@@ -25,6 +25,9 @@ func RunTargetPositions(points []CustomSeriesPoint, target []TargetPosition, spe
 		if point.Date < spec.From || (spec.To != "" && point.Date > spec.To) || point.Close <= 0 {
 			continue
 		}
+		if point.OHLCFallback {
+			result.OHLCFallbackDays++
+		}
 		ledger.mark(point.Close)
 		if previousClose > 0 {
 			change := point.Close/previousClose - 1

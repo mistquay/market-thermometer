@@ -132,6 +132,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		f    func() error
 	}{
 		{"scores", st.migrateScores},
+		{"index-ohlc", st.migrateIndexOHLC},
 		{"breadth", st.migrateBreadth},
 		{"funds", st.migrateFunds},
 		{"notify", st.migrateNotify},

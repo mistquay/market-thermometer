@@ -62,6 +62,9 @@ CREATE TABLE IF NOT EXISTS index_bar (
   code       VARCHAR NOT NULL,
   date       VARCHAR NOT NULL,
   close      DOUBLE NOT NULL,
+  open       DOUBLE,
+  high       DOUBLE,
+  low        DOUBLE,
   source     VARCHAR NOT NULL,
   updated_at VARCHAR NOT NULL,
   PRIMARY KEY (code, date)

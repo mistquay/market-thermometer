@@ -57,6 +57,9 @@ func parseYahooMarket(body []byte, from, to time.Time) ([]IndexDailyBar, error) 
 				Indicators struct {
 					Quote []struct {
 						Close []*float64 `json:"close"`
+						Open  []*float64 `json:"open"`
+						High  []*float64 `json:"high"`
+						Low   []*float64 `json:"low"`
 					} `json:"quote"`
 				} `json:"indicators"`
 			} `json:"result"`
@@ -75,13 +78,20 @@ func parseYahooMarket(body []byte, from, to time.Time) ([]IndexDailyBar, error) 
 	}
 	begin, end := from.Format(time.DateOnly), to.Format(time.DateOnly)
 	var out []IndexDailyBar
-	for i, value := range r.Indicators.Quote[0].Close {
+	q := r.Indicators.Quote[0]
+	for i, value := range q.Close {
 		if i >= len(r.Timestamps) || value == nil || *value <= 0 {
 			continue
 		}
 		date := time.Unix(r.Timestamps[i], 0).In(zone).Format(time.DateOnly)
 		if date >= begin && date <= end {
-			out = append(out, IndexDailyBar{Date: date, Close: *value})
+			price := func(xs []*float64) float64 {
+				if i < len(xs) && xs[i] != nil {
+					return *xs[i]
+				}
+				return 0
+			}
+			out = append(out, IndexDailyBar{Date: date, Close: *value, Open: price(q.Open), High: price(q.High), Low: price(q.Low)})
 		}
 	}
 	return out, nil

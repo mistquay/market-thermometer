@@ -125,6 +125,17 @@ func TestStopLossCooldownAppliesWhileFlat(t *testing.T) {
 	}
 }
 
+func TestATRPercentageUsesWilderSmoothing(t *testing.T) {
+	var points []CustomSeriesPoint
+	for _, tr := range []float64{2, 6, 2, 10} {
+		points = append(points, CustomSeriesPoint{Close: 100, High: 100 + tr/2, Low: 100 - tr/2})
+	}
+	values := newIndicatorCache(points).getATRPct(2)
+	if !math.IsNaN(values[0]) || values[1] != 4 || values[2] != 3 || values[3] != 6.5 {
+		t.Fatalf("Wilder ATR= %v, want [NaN 4 3 6.5]", values)
+	}
+}
+
 func TestStockBacktestDefersAnOrderFromLimitUp(t *testing.T) {
 	points := []CustomSeriesPoint{
 		{Date: "2026-11-23", Close: 10, High: 10, Low: 9.8, Volume: 1000, PE: 3},

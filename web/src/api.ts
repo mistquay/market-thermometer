@@ -497,6 +497,7 @@ export type CustomMetrics = {
   benchRet: number; benchCAGR: number; benchMaxDD: number
 }
 export type CustomBacktestResult = {
+  ohlcFallbackDays?: number
   spec: CustomSpec; from: string; to: string; days: number
   dates: string[]; close: number[]; equity: number[]; benchEquity: number[]; position: number[]
   marks: CustomSignalMark[] | null; trades: CustomTrade[] | null

@@ -61,11 +61,13 @@ type CustomSpec struct {
 // CustomSeriesPoint 是对齐后的每日行情与附加指标点（纯函数输入）。
 type CustomSeriesPoint struct {
 	Date                                   string
+	Open                                   float64
 	Close                                  float64 // 指数收盘或股票/ETF 后复权价
 	High                                   float64 // 最高价（无扩展数据时回退 Close）
 	Low                                    float64 // 最低价（无扩展数据时回退 Close）
 	Volume                                 float64 // 成交量（无数据时为 0）
 	VolumeKnown                            bool    // 有观测时，0 成交代表该日不可撮合
+	OHLCFallback                           bool    // 指数仅有收盘价，用于提示 ATR 口径
 	RawClose, Mult                         float64 // 不复权收盘与除权乘数，用于交易约束
 	ThermoTS                               float64 // 大盘温度 T_s（NaN 表示无）
 	ThermoV                                float64 // 大盘估值分位 V（NaN 表示无）
@@ -119,22 +121,23 @@ type CustomMetrics struct {
 
 // CustomResult 是自定义可视化策略的完整回测结果。
 type CustomResult struct {
-	Spec         CustomSpec         `json:"spec"`
-	From         string             `json:"from"`
-	To           string             `json:"to"`
-	Days         int                `json:"days"`
-	Dates        []string           `json:"dates"`
-	Close        []float64          `json:"close"`
-	Equity       []float64          `json:"equity"`
-	BenchEquity  []float64          `json:"benchEquity"`
-	Position     []float64          `json:"position"`
-	TargetWeight float64            `json:"-"` // 最后的策略目标，用于模拟盘跟随。
-	Marks        []CustomSignalMark `json:"marks"`
-	Trades       []CustomTrade      `json:"trades"`
-	Summary      CustomMetrics      `json:"summary"`
-	InSample     *CustomMetrics     `json:"inSample,omitempty"`
-	OutSample    *CustomMetrics     `json:"outSample,omitempty"`
-	Yearly       []YearlyStat       `json:"yearly"`
+	Spec             CustomSpec         `json:"spec"`
+	From             string             `json:"from"`
+	To               string             `json:"to"`
+	Days             int                `json:"days"`
+	OHLCFallbackDays int                `json:"ohlcFallbackDays,omitempty"`
+	Dates            []string           `json:"dates"`
+	Close            []float64          `json:"close"`
+	Equity           []float64          `json:"equity"`
+	BenchEquity      []float64          `json:"benchEquity"`
+	Position         []float64          `json:"position"`
+	TargetWeight     float64            `json:"-"` // 最后的策略目标，用于模拟盘跟随。
+	Marks            []CustomSignalMark `json:"marks"`
+	Trades           []CustomTrade      `json:"trades"`
+	Summary          CustomMetrics      `json:"summary"`
+	InSample         *CustomMetrics     `json:"inSample,omitempty"`
+	OutSample        *CustomMetrics     `json:"outSample,omitempty"`
+	Yearly           []YearlyStat       `json:"yearly"`
 }
 
 // ValidateCustomSpec 校验并补齐自定义策略默认值。
@@ -461,18 +464,8 @@ func (c *indicatorCache) getATRPct(n int) []float64 {
 	if v, ok := c.atrPct[n]; ok {
 		return v
 	}
-	m := len(c.closes)
-	tr := make([]float64, m)
-	for i := 0; i < m; i++ {
-		if i == 0 {
-			tr[i] = c.highs[i] - c.lows[i]
-		} else {
-			pc := c.closes[i-1]
-			tr[i] = math.Max(c.highs[i]-c.lows[i], math.Max(math.Abs(c.highs[i]-pc), math.Abs(c.lows[i]-pc)))
-		}
-	}
-	atr := indicator.SMA(tr, n)
-	out := make([]float64, m)
+	atr := indicator.ATR(c.highs, c.lows, c.closes, n)
+	out := make([]float64, len(c.closes))
 	for i := range out {
 		if math.IsNaN(atr[i]) || c.closes[i] <= 0 {
 			out[i] = math.NaN()
@@ -832,6 +825,9 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 	for k := 0; k < n; k++ {
 		i := lo + k
 		p := pts[i]
+		if p.OHLCFallback {
+			res.OHLCFallbackDays++
+		}
 		ledger.mark(p.Close)
 		preTrade, oldUnits := ledger.equity(p.Close), ledger.units
 		res.Dates[k] = p.Date

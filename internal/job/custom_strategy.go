@@ -152,15 +152,25 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 			if score, ok := thermoByDate[d.Date]; ok {
 				ts, v = score[0], score[1]
 			}
+			open, high, low := d.Close, d.Close, d.Close
+			fallback := !d.HasRange()
+			if !fallback {
+				high, low = d.High, d.Low
+				if d.Open > 0 {
+					open = d.Open
+				}
+			}
 			pts = append(pts, backtest.CustomSeriesPoint{
-				Date:     d.Date,
-				Close:    d.Close,
-				High:     d.Close,
-				Low:      d.Close,
-				ThermoTS: ts,
-				ThermoV:  v,
-				PE:       pe,
-				PB:       math.NaN(),
+				Date:         d.Date,
+				Open:         open,
+				Close:        d.Close,
+				High:         high,
+				Low:          low,
+				OHLCFallback: fallback,
+				ThermoTS:     ts,
+				ThermoV:      v,
+				PE:           pe,
+				PB:           math.NaN(),
 			})
 		}
 	} else if kind == store.SecStock || kind == store.SecFund {
