@@ -137,6 +137,7 @@ func optimize(p pricePanel, start string, cap float64) AllocationAnalysis {
 		out.Note = "共同交易日缺少有效波动，无法估计风险权重"
 		return out
 	}
+	shrinkCovariance(daily, cov)
 	for i := range cov {
 		cov[i][i] += largest * 1e-9 // 极小对角修正用于稳定共线资产的求解。
 	}
@@ -148,6 +149,8 @@ func optimize(p pricePanel, start string, cap float64) AllocationAnalysis {
 	}
 	normalizeWeights(inverseVol)
 	parity := riskParity(cov, inverseVol)
+	projectWeights(inverseVol, inverseVol, cap)
+	projectWeights(parity, parity, cap)
 	minimum := optimizeWeighted(mu, cov, cap, initial, false)
 	maximum := optimizeWeighted(mu, cov, cap, minimum, true)
 	cloud, sampledBest := sampleFrontier(mu, cov, cap)
@@ -164,6 +167,54 @@ func optimize(p pricePanel, start string, cap float64) AllocationAnalysis {
 	out.Cloud = cloud
 	out.Frontier = efficientFrontier(out.Cloud, point(mu, cov, minimum), point(mu, cov, maximum))
 	return out
+}
+
+// shrinkCovariance 用 Ledoit–Wolf 强度将样本协方差收缩到等方差的对角矩阵。
+func shrinkCovariance(daily, cov [][]float64) {
+	assets, samples := len(daily), len(daily[0])
+	populationScale := float64(samples-1) / float64(samples)
+	var average, normSquared float64
+	for i, row := range cov {
+		for j := range row {
+			row[j] *= populationScale
+			normSquared += row[j] * row[j]
+		}
+		average += row[i]
+	}
+	average /= float64(assets)
+	var targetDistance float64
+	for i, row := range cov {
+		for j, value := range row {
+			if i == j {
+				value -= average
+			}
+			targetDistance += value * value
+		}
+	}
+	if targetDistance == 0 {
+		return
+	}
+	var outerNormSquared float64
+	centers := make([]float64, assets)
+	for i, returns := range daily {
+		centers[i] = mean(returns)
+	}
+	for t := range samples {
+		var norm float64
+		for i, returns := range daily {
+			delta := returns[t] - centers[i]
+			norm += perf.CNPeriods * delta * delta
+		}
+		outerNormSquared += norm * norm
+	}
+	variance := (outerNormSquared/float64(samples) - normSquared) / float64(samples)
+	weight := min(1, max(0, variance/targetDistance))
+	for i, row := range cov {
+		for j := range row {
+			row[j] *= 1 - weight
+		}
+		row[i] += weight * average
+	}
 }
 
 func normalizeWeights(w []float64) {

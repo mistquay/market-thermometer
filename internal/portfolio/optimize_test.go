@@ -4,6 +4,8 @@ import (
 	"math"
 	"testing"
 	"time"
+
+	"market-thermometer/internal/perf"
 )
 
 func TestRiskParityBalancesContributionsAndCappedSolutionsAreFeasible(t *testing.T) {
@@ -40,6 +42,20 @@ func TestRiskParityBalancesContributionsAndCappedSolutionsAreFeasible(t *testing
 	}
 }
 
+func TestCovarianceShrinkageStabilizesCollinearReturns(t *testing.T) {
+	daily := [][]float64{{.01, -.01, .02, -.02}, {.02, -.02, .04, -.04}}
+	cov := [][]float64{{0, 0}, {0, 0}}
+	for i := range daily {
+		for j := range daily {
+			cov[i][j] = perf.CNPeriods * covariance(daily[i], daily[j])
+		}
+	}
+	shrinkCovariance(daily, cov)
+	if cov[0][0]*cov[1][1]-cov[0][1]*cov[1][0] <= 0 || cov[0][1] != cov[1][0] {
+		t.Fatalf("expected symmetric positive definite covariance: %v", cov)
+	}
+}
+
 func TestAdvancedPortfolioUsesCommonPricesAndSamplesDeterministically(t *testing.T) {
 	in := Input{Bench: map[string]float64{}, Assets: []Asset{
 		{Key: "a", Weight: .6, Prices: map[string]float64{}}, {Key: "b", Weight: .4, Prices: map[string]float64{}}, {Key: "missing", Weight: 1},
@@ -72,5 +88,41 @@ func TestAdvancedPortfolioUsesCommonPricesAndSamplesDeterministically(t *testing
 	}
 	if _, err := AnalyzeAdvanced(in, .45); err == nil {
 		t.Fatal("accepted a cap that cannot sum to 100%")
+	}
+}
+
+func TestAllAllocationMethodsRespectSingleAssetCap(t *testing.T) {
+	in := Input{Bench: map[string]float64{}}
+	for i := range 4 {
+		in.Assets = append(in.Assets, Asset{Key: string(rune('a' + i)), Weight: .25, Prices: map[string]float64{}})
+	}
+	for i := range 60 {
+		date := time.Date(2025, 1, i+1, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+		in.Calendar = append(in.Calendar, date)
+		in.Bench[date] = 100 + float64(i)/10
+		for j := range in.Assets {
+			amplitude := .01
+			if j > 0 {
+				amplitude = float64(j + 2)
+			}
+			in.Assets[j].Prices[date] = 100 + float64(i)/10 + amplitude*math.Sin(float64(i)/float64(j+1))
+		}
+	}
+	const cap = .3
+	result, err := AnalyzeAdvanced(in, cap)
+	if err != nil || len(result.Allocation.Allocations) != 4 {
+		t.Fatalf("allocation failed: %v", err)
+	}
+	for _, allocation := range result.Allocation.Allocations {
+		var total float64
+		for _, weight := range allocation.Weights {
+			if weight < 0 || weight > cap+1e-10 {
+				t.Errorf("%s assigned %.4f above cap %.2f", allocation.Method, weight, cap)
+			}
+			total += weight
+		}
+		if math.Abs(total-1) > 1e-10 {
+			t.Errorf("%s weights sum to %.12f", allocation.Method, total)
+		}
 	}
 }
