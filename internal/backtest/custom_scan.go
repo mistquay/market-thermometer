@@ -25,6 +25,8 @@ type ScanResult struct {
 	Cells [][]ScanCell `json:"cells"`
 }
 
+const maxScanCombinations = 2000
+
 func ScanCustom(ctx context.Context, pts []CustomSeriesPoint, spec CustomSpec, axes []ScanAxis) (ScanResult, error) {
 	if len(axes) < 1 || len(axes) > 2 {
 		return ScanResult{}, fmt.Errorf("请选择 1–2 个扫描参数")
@@ -36,6 +38,13 @@ func ScanCustom(ctx context.Context, pts []CustomSeriesPoint, spec CustomSpec, a
 		if err := validateCustomScanAxis(spec, a); err != nil {
 			return ScanResult{}, err
 		}
+	}
+	combinations := len(axes[0].Values)
+	if len(axes) == 2 {
+		combinations *= len(axes[1].Values)
+	}
+	if combinations > maxScanCombinations {
+		return ScanResult{}, fmt.Errorf("参数扫描最多支持 %d 组组合", maxScanCombinations)
 	}
 	out := ScanResult{Axes: axes}
 	ys := []float64{0}
