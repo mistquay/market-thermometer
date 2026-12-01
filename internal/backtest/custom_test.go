@@ -3,6 +3,7 @@ package backtest
 import (
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -210,6 +211,15 @@ func TestBlockedPendingBuyExpiresWhenStopLossTriggers(t *testing.T) {
 	}
 	if !hasStopLoss || result.Position[4] != 0 {
 		t.Fatalf("pending buy must not suppress stop loss: marks=%+v position=%v", result.Marks, result.Position)
+	}
+	var canceledBuy bool
+	for _, mark := range result.Marks {
+		if mark.Side == "cancel" && strings.Contains(mark.Reason, "止损/卖出优先") {
+			canceledBuy = true
+		}
+	}
+	if !canceledBuy {
+		t.Fatalf("stop loss should mark the overridden pending buy: %+v", result.Marks)
 	}
 	if result.HasPending || result.PendingTargetWeight != 0 {
 		t.Fatalf("cleared pending buy must not leave a follow target: pending=%v weight=%v", result.HasPending, result.PendingTargetWeight)

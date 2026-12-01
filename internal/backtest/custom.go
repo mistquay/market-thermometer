@@ -845,17 +845,6 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 		order := pending
 		if signalIdx := i - lag; signalIdx >= lo {
 			signal := pts[signalIdx]
-			if pending != nil && pending.side == "buy" {
-				if i-pending.placedIdx >= 5 {
-					res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "cancel", Price: round4(p.Close), Reason: pending.reason + "（作废：顺延超过 5 根）"})
-					pending = nil
-					order = nil
-				} else if hit, _ := evalGroup(cache, spec.BuyRules, spec.BuyLogic, signalIdx); !hit {
-					res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "cancel", Price: round4(p.Close), Reason: pending.reason + "（作废：买入条件已失效）"})
-					pending = nil
-					order = nil
-				}
-			}
 			if ledger.units > 0 {
 				entryPeak = max(entryPeak, signal.Close)
 				gain := (signal.Close/ledger.avgCost() - 1) * 100
@@ -875,8 +864,25 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 					if sellStep >= .999 || target <= .02 {
 						target = 0
 					}
+					if pending != nil && pending.side == "buy" {
+						res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "cancel", Price: round4(p.Close), Reason: pending.reason + "（作废：止损/卖出优先）"})
+					}
 					pending = nil
 					order = &customOrder{side: "sell", target: target, reason: reason, placedIdx: signalIdx}
+				}
+			}
+			if pending != nil && pending.side == "buy" {
+				if order != nil && order.side == "sell" {
+					res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "cancel", Price: round4(p.Close), Reason: pending.reason + "（作废：止损/卖出优先）"})
+					pending = nil
+				} else if i-pending.placedIdx >= 5 {
+					res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "cancel", Price: round4(p.Close), Reason: pending.reason + "（作废：顺延超过 5 根）"})
+					pending = nil
+					order = nil
+				} else if hit, _ := evalGroup(cache, spec.BuyRules, spec.BuyLogic, signalIdx); !hit {
+					res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "cancel", Price: round4(p.Close), Reason: pending.reason + "（作废：买入条件已失效）"})
+					pending = nil
+					order = nil
 				}
 			}
 			if order == nil && pending == nil && pos < spec.PositionPct-1e-4 {
