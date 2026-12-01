@@ -20,7 +20,7 @@ import { api, type DayScore, type MarketBreadth, type Num, type Overview as Over
 import ResearchBrief from './ResearchBrief'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import ERPChart from './ERPChart'
-import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_COLOR, TIER_SHORT, TIER_TEXT, VALUATION_ANCHORS, zoneOf } from './temperature'
+import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_COLOR, TIER_SHORT, VALUATION_ANCHORS, valuationWindowLabel, zoneOf } from './temperature'
 import { useTheme } from './theme'
 import MarketBreadthPanel from './MarketBreadth'
 import { useLatest } from './hooks/useLatest'
@@ -423,7 +423,7 @@ export default function Overview() {
       },
       xAxis: {
         type: 'value',
-        name: '10年估值分位（越左越便宜）',
+        name: 'PE 10 年分位（越低越便宜）',
         nameLocation: 'middle',
         nameGap: 24,
         nameTextStyle: { color: ink, fontSize: 11 },
@@ -603,6 +603,9 @@ export default function Overview() {
 
   const p = data.params
   const valuationMode = p.valuationMode ?? 'erp'
+  const vWindow = valuationWindowLabel(Number(p.valuationWindow ?? 2520))
+  const modelERP = valuationMode === 'erp' && d.v !== null ? { percentile: 100 - d.v, window: vWindow, date: data.prev?.date } : undefined
+  const hs300Radar = radar?.items.find((item) => item.code === '000300' && !item.error && item.tier)
   const zone = zoneOf(d.tS)
   const tierColor = TIER_COLOR[d.tier] ?? 'var(--ink-2)'
   const dimList = dims(d, p.weights)
@@ -644,7 +647,7 @@ export default function Overview() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <dl className="m-0 flex flex-wrap gap-x-8 gap-y-2">
             <div><dt className="muted text-xs">今日温度</dt><dd className="m-0 font-semibold"><span className="text-xl tabular-nums" style={{ color: zone?.color }}>{fmt(d.tS, 1, '°')}</span> <span className="text-xs">{zone?.label}</span></dd></div>
-            <div><dt className="muted text-xs">估值参考</dt><dd className="m-0 text-xl font-semibold" style={{ color: tierColor }}>{TIER_TEXT[d.tier] ?? '—'}</dd></div>
+            <div><dt className="muted text-xs">模型估值档（V）</dt><dd className="m-0 text-xl font-semibold" style={{ color: tierColor }}>{TIER_SHORT[d.tier] ?? '—'}</dd></div>
             <div><dt className="muted text-xs">模型目标仓位</dt><dd className="m-0 text-xl font-semibold tabular-nums">{data.position ? `${posFinalPct}%` : '—'}</dd></div>
           </dl>
           <button type="button" className="btn btn-primary" disabled={syncing} onClick={quickSyncToday} title="更新大盘温度、自选、模拟盘标的和核心 ETF">
@@ -677,9 +680,14 @@ export default function Overview() {
         <section className="panel flex min-w-0 flex-col gap-2 p-4" aria-label="宏观估值与股债利差">
           <h2 className="m-0 flex items-center gap-1.5 text-sm font-semibold"><TrendingUp size={15} className="text-[var(--accent)]" />宏观估值与股债利差</h2>
           <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
-            <span className="muted">估值水位 · {VALUATION_ANCHORS[valuationMode]}</span>
+            <span className="muted">估值水位 V{valuationMode !== 'neutral' && '（越低越便宜）'}</span>
             <span className="text-xl font-semibold tabular-nums" style={{ color: tierColor }}>{fmt(d.v, 0)}</span>
           </div>
+          <p className="muted m-0 text-xs">
+            {modelERP ? `依据：股债利差（ERP）${vWindow}分位 ${fmt(modelERP.percentile, 1, '%')}。模型使用上一交易日数据。`
+              : valuationMode === 'neutral' ? '当前模型关闭估值过滤'
+                : `依据：${vWindow}${VALUATION_ANCHORS[valuationMode]}。模型使用上一交易日数据。`}
+          </p>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs">
             <span className="muted">近 60 个交易日的股债利差</span>
             <button type="button" className="btn btn-ghost h-7" aria-expanded={erpOpen} aria-controls="overview-erp" onClick={() => setERPOpen(!erpOpen)}>
@@ -691,7 +699,7 @@ export default function Overview() {
         </section>
       </div>
 
-      {erpOpen && <ERPChart id="overview-erp" />}
+      {erpOpen && <ERPChart id="overview-erp" modelERP={modelERP} />}
 
       <section className="panel overflow-hidden" aria-label="四维市场体检">
         <h2 className="m-0 border-b border-[var(--line)] px-4 py-2 text-sm font-semibold">四维市场体检</h2>
@@ -743,6 +751,9 @@ export default function Overview() {
                 </button>
               </div>
 
+              {hs300Radar?.tier && d.tier !== hs300Radar.tier && <p className="muted m-0 border-b border-[var(--line)] px-4 py-2 text-xs">
+                沪深300 的模型估值档为「{TIER_SHORT[d.tier] ?? '—'}」（{valuationMode === 'neutral' ? '估值过滤关闭' : `上一交易日的${VALUATION_ANCHORS[valuationMode]}`}）。雷达为「{TIER_SHORT[hs300Radar.tier]}」，按 PE 10 年分位划档。
+              </p>}
               {radarError && <div className="px-4 py-3" role="alert">
                 <span className="error">估值雷达加载失败，{radarError}</span>
                 <button type="button" className="btn ml-2" disabled={radarBusy} onClick={() => loadRadar()}>重试</button>
@@ -762,9 +773,9 @@ export default function Overview() {
                           <th>风格定位</th>
                           <th className="num">最新点位</th>
                           <th className="num">市盈率 PE</th>
-                          <th className="num">10年估值分位</th>
+                          <th className="num">PE 10 年分位</th>
                           <th className="num">近20日 / 60日 / 1年涨跌</th>
-                          <th>估值评价</th>
+                          <th>估值档（按 PE 10 年分位）</th>
                         </tr>
                       </thead>
                       <tbody>

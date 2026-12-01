@@ -3,10 +3,17 @@
 import type { Num, ValuationMode } from './api'
 
 export const VALUATION_ANCHORS: Record<ValuationMode, string> = {
-  erp: '股债利差分位',
+  erp: '股债利差（ERP）分位反向',
   pe: 'PE(TTM) 分位',
-  blend: 'ERP 与 PE 各半',
+  blend: 'ERP 反向分位与 PE 分位各半',
   neutral: '仅按择时温度',
+}
+
+export function valuationWindowLabel(samples: number) {
+  if (samples === 2520) return '约 10 年'
+  if (samples === 1260) return '约 5 年'
+  if (samples === 756) return '约 3 年'
+  return `${samples} 个交易日`
 }
 
 export type Zone = { key: string; label: string; color: string; advice: string }
