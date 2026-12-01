@@ -190,13 +190,12 @@ func TestSchedulerAt19UpdatesPrioritySecuritiesBeforeFullMarket(t *testing.T) {
 	primary := eveningCloseSource{}
 	ds.Register(primary.Name(), func(ds.Env) (ds.Source, error) { return primary, nil })
 	t.Cleanup(func() { ds.Unregister(primary.Name()) })
-	var err error
-	r.hub, err = ds.NewHub(ds.Env{}, []string{primary.Name()}, nil, nil)
+	hub, err := ds.NewHub(ds.Env{}, []string{primary.Name()}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	stocks := &eveningStockSource{}
-	r.SetStocks([]ds.StockSource{stocks}, 6)
+	r.ConfigureRuntime(hub, r.runtimeCfg.Load().start, []ds.StockSource{stocks}, nil, 6, false, nil)
 	var invalidated int
 	r.OnStocksUpdated(func() { invalidated++ })
 	for kind, code := range map[string]string{ds.KindStock: "600000", ds.KindFund: "510300", store.SecOFund: "110022"} {

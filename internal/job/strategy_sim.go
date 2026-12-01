@@ -25,7 +25,7 @@ func (r *Runner) ConfirmStrategyRebalance(ctx context.Context, id int64, spec ba
 	if plan.Confirmation(id, date) != token {
 		return nil, "", store.ErrSimProposalChanged
 	}
-	ids, err := placeSimOrders(ctx, r.store, r.hub, r.mkt, id, plan.Orders, "strategy", now, 0, "")
+	ids, err := placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, id, plan.Orders, "strategy", now, 0, "")
 	return ids, date, err
 }
 
@@ -36,7 +36,7 @@ func (r *Runner) PlanFromStrategy(ctx context.Context, id int64, spec backtest.C
 		return nil, "", err
 	}
 	if len(plan.Orders) > 0 {
-		if err := validateSimOrders(ctx, r.store, r.hub, r.mkt, id, slices.Clone(plan.Orders), "strategy", now); err != nil {
+		if err := validateSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, id, slices.Clone(plan.Orders), "strategy", now); err != nil {
 			return nil, "", err
 		}
 	}
@@ -95,7 +95,7 @@ func (r *Runner) planFromStrategy(ctx context.Context, id int64, spec backtest.C
 	if date == "" {
 		return nil, "", fmt.Errorf("策略尚无目标仓位")
 	}
-	plan, err := PlanRebalance(ctx, r.store, r.hub, r.mkt, id, targets, "按策略目标仓位调仓（"+date+"）", now)
+	plan, err := PlanRebalance(ctx, r.store, r.runtime(ctx).hub, r.mkt, id, targets, "按策略目标仓位调仓（"+date+"）", now)
 	if err != nil {
 		return nil, "", err
 	}

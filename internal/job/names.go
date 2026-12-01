@@ -46,7 +46,7 @@ func (r *Runner) refreshNames(ctx context.Context, force bool) error {
 			return err
 		}
 	}
-	sources := r.hub.NameSources()
+	sources := r.runtime(ctx).hub.NameSources()
 	if len(sources) == 0 {
 		return errors.New("没有能提供证券名称的数据源（需启用 eastmoney）")
 	}
@@ -90,7 +90,7 @@ func (r *Runner) StartNames() (*Status, error) {
 
 // collectNames 保存个股数据源在拉取日线时顺带记下的证券名称（如 stockdb 日 K 每行带名称，离线、无需额外请求）。
 func (r *Runner) collectNames(ctx context.Context) {
-	for _, s := range append(append([]ds.StockSource{}, r.stocks...), r.funds...) {
+	for _, s := range append(append([]ds.StockSource{}, r.runtime(ctx).stocks...), r.runtime(ctx).funds...) {
 		nc, ok := s.(ds.NameCollector)
 		if !ok {
 			continue

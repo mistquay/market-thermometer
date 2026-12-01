@@ -47,17 +47,11 @@ type Status struct {
 // Runner 串行执行后台任务：同一时刻只允许一个。
 type Runner struct {
 	store *store.Store
-	hub   *ds.Hub
 	mkt   market.Market
-	start time.Time
 	now   func() time.Time
 
-	stocks              []ds.StockSource // 个股 / 场内基金日线数据源，按顺序回退；为空则不同步
-	stockConc           int
-	funds               []ds.StockSource // 场内基金日线数据源顺序；为空时同 stocks
-	skipFunds           bool             // 不同步场内基金日线
-	fallbacks           atomic.Int64     // 本次同步回退到次级数据源的次数
-	fundNAV             []ds.FundSource  // 场外基金净值数据源
+	runtimeCfg          atomic.Pointer[runtimeCfg]
+	fallbacks           atomic.Int64 // 本次同步回退到次级数据源的次数
 	peFallback          func(context.Context, time.Time, time.Time, time.Time) ([]ds.Point, error)
 	indexFallback       func(context.Context, string, bool, time.Time, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 	globalIndexFallback func(context.Context, ds.GlobalMarketDef, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
@@ -111,36 +105,26 @@ func (r *Runner) stocksUpdated() {
 
 func NewRunner(st *store.Store, hub *ds.Hub, mkt market.Market, backfillStart time.Time) *Runner {
 	r := &Runner{
-		store: st, hub: hub, mkt: mkt, start: backfillStart, now: time.Now,
+		store: st, mkt: mkt, now: time.Now,
 		peFallback: ds.FetchHS300PEFallback, indexFallback: ds.FetchIndexDailyFallback,
 	}
+	r.ConfigureRuntime(hub, backfillStart, nil, nil, 1, false, nil)
 	r.globalIndexFallback = r.fetchGlobalStrategyIndex
 	return r
 }
 
-// SetHub 热更新指标路由中心。
-func (r *Runner) SetHub(hub *ds.Hub) {
-	if hub != nil {
-		r.hub = hub
-	}
-}
-
-// SetBackfillStart 热更新全量回填起始日期。
-func (r *Runner) SetBackfillStart(t time.Time) {
-	r.start = t
-}
-
 // SourceNames 返回已配置的个股日线源、场内基金日线源与场外基金净值源名称。
 func (r *Runner) SourceNames() (stocks, funds, fundNAV []string) {
-	for _, s := range r.stocks {
+	cfg := r.runtimeCfg.Load()
+	for _, s := range cfg.stocks {
 		stocks = append(stocks, s.Name())
 	}
-	for _, s := range r.chain(ds.KindFund) {
-		if !r.skipFunds {
+	for _, s := range cfg.chain(ds.KindFund) {
+		if !cfg.skipFunds {
 			funds = append(funds, s.Name())
 		}
 	}
-	for _, s := range r.fundNAV {
+	for _, s := range cfg.fundNAV {
 		fundNAV = append(fundNAV, s.Name())
 	}
 	return
@@ -234,7 +218,7 @@ func (r *Runner) begin(parent context.Context, kind string) (context.Context, in
 	if err != nil {
 		return nil, 0, err
 	}
-	r.jobContext, r.jobCancel = context.WithCancel(parent)
+	r.jobContext, r.jobCancel = context.WithCancel(r.withRuntime(parent))
 	r.phaseStartedAt = now
 	r.cur = &Status{ID: id, Kind: kind, State: "running", StartedAt: now, Cancelable: true}
 	return r.jobContext, id, nil
@@ -261,7 +245,7 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *
 		r.update(func(s *Status) { s.Phase = "stocks" })
 		if ctx.Err() == nil && r.hasLocalStocks(ctx) {
 			var err error
-			if len(r.stocks) > 0 {
+			if len(r.runtime(ctx).stocks) > 0 {
 				err = r.syncStocks(ctx)
 			} else {
 				r.logf("未配置个股数据源，跳过个股日线同步，广度只用本地已有数据")
@@ -278,7 +262,7 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *
 			} else {
 				breadthUpdated = true
 			}
-		} else if len(r.stocks) > 0 {
+		} else if len(r.runtime(ctx).stocks) > 0 {
 			r.logf("个股日线尚未回填，跳过市场广度（在数据页点击“回填市场广度”）")
 		}
 		if ctx.Err() == nil {
@@ -287,7 +271,7 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *
 			}
 		}
 	}
-	if !skipStocks && len(r.fundNAV) > 0 && ctx.Err() == nil {
+	if !skipStocks && len(r.runtime(ctx).fundNAV) > 0 && ctx.Err() == nil {
 		if err := r.syncFunds(ctx); err != nil {
 			r.logf("✗ 基金净值：%v", err)
 			if state == "done" {
@@ -305,7 +289,7 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *
 func (r *Runner) syncCoreMetrics(ctx context.Context, full, concurrent bool) (state, detail string) {
 	var metrics []ds.Metric
 	for _, m := range ds.Metrics() {
-		if len(r.hub.Route(m.ID)) > 0 {
+		if len(r.runtime(ctx).hub.Route(m.ID)) > 0 {
 			metrics = append(metrics, m)
 		}
 	}
@@ -319,7 +303,7 @@ func (r *Runner) syncCoreMetrics(ctx context.Context, full, concurrent bool) (st
 	}
 	var hs300From time.Time
 	var hs300FromErr error
-	if len(r.hub.Route(ds.CNHS300Close)) > 0 && len(r.hub.Route(ds.CNHS300PE)) > 0 {
+	if len(r.runtime(ctx).hub.Route(ds.CNHS300Close)) > 0 && len(r.runtime(ctx).hub.Route(ds.CNHS300PE)) > 0 {
 		closeFrom, closeErr := r.metricFrom(ctx, ds.CNHS300Close, full)
 		peFrom, peErr := r.metricFrom(ctx, ds.CNHS300PE, full)
 		hs300From, hs300FromErr = closeFrom, errors.Join(closeErr, peErr)
@@ -429,7 +413,7 @@ func (r *Runner) score(ctx context.Context, state, detail *string) {
 		return
 	}
 	r.update(func(s *Status) { s.Current = "score" })
-	res, err := Score(ctx, r.store, r.hub, r.mkt, r.now())
+	res, err := Score(ctx, r.store, r.runtime(ctx).hub, r.mkt, r.now())
 	if err != nil {
 		r.logf("✗ 打分失败：%v", err)
 		if *state == "done" {
@@ -460,7 +444,7 @@ func (r *Runner) finish(id int64, state, detail string) *Status {
 }
 
 func (r *Runner) metricFrom(ctx context.Context, metric ds.MetricID, full bool) (time.Time, error) {
-	from := r.start
+	from := r.runtime(ctx).start
 	if !full {
 		last, err := r.store.LastDate(ctx, metric)
 		if err != nil {
@@ -482,7 +466,7 @@ func (r *Runner) syncOne(ctx context.Context, m ds.Metric, from, to time.Time, p
 	if primaryBudget > 0 {
 		primaryCtx, cancel = context.WithTimeout(ctx, primaryBudget)
 	}
-	src, pts, err := r.hub.Fetch(primaryCtx, m.ID, from, to)
+	src, pts, err := r.runtime(ctx).hub.Fetch(primaryCtx, m.ID, from, to)
 	cancel()
 	needsFallback := err != nil || (len(pts) == 0 && (m.ID == ds.CNHS300PE || m.ID == ds.CNHS300TRClose))
 	if needsFallback && ctx.Err() == nil {
@@ -549,7 +533,7 @@ func (r *Runner) fallbackMetric(ctx context.Context, id ds.MetricID, from, to ti
 
 // TestStockSource 直接从指定个股数据源取一只证券的日线（插件管理页的测试调用）。
 func (r *Runner) TestStockSource(ctx context.Context, name, code, from string) ([]ds.StockBar, error) {
-	for _, s := range append(append([]ds.StockSource{}, r.stocks...), r.funds...) {
+	for _, s := range append(append([]ds.StockSource{}, r.runtime(ctx).stocks...), r.runtime(ctx).funds...) {
 		if s.Name() == name {
 			return s.Bars(ctx, code, from, "")
 		}

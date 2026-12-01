@@ -64,10 +64,12 @@ func (r *Runner) runSyncFast(ctx context.Context, id int64) *Status {
 
 // 证券名称和场外基金净值沿用原来的每日维护，避免占用首页同步窗口。
 func (r *Runner) runDailyMaintenance(ctx context.Context) error {
-	if r.hub == nil {
+	ctx = r.withRuntime(ctx)
+	cfg := r.runtime(ctx)
+	if cfg.hub == nil {
 		return nil
 	}
-	hasNames, hasFunds := len(r.hub.NameSources()) > 0, len(r.fundNAV) > 0
+	hasNames, hasFunds := len(cfg.hub.NameSources()) > 0, len(cfg.fundNAV) > 0
 	if !hasNames && !hasFunds {
 		return nil
 	}
@@ -95,7 +97,8 @@ func (r *Runner) runDailyMaintenance(ctx context.Context) error {
 }
 
 func (r *Runner) syncWatchlist(ctx, saveCtx context.Context) error {
-	if !r.HasStockSource() {
+	cfg := r.runtime(ctx)
+	if !cfg.hasStocks() {
 		return nil
 	}
 	targets, err := r.priorityStockTargets(ctx)
@@ -111,12 +114,12 @@ func (r *Runner) syncWatchlist(ctx, saveCtx context.Context) error {
 		byCode[item.Code] = item
 	}
 	latest := ds.LatestFinalDate(r.now())
-	start := min(r.start.Format(time.DateOnly), stockFetchFrom)
+	start := min(cfg.start.Format(time.DateOnly), stockFetchFrom)
 	var tasks []stockBarTask
 	var newCodes []string
 	for _, code := range slices.Sorted(maps.Keys(targets)) {
 		kind := targets[code]
-		if len(r.chain(kind)) == 0 || (kind == ds.KindFund && r.skipFunds) {
+		if len(cfg.chain(kind)) == 0 || (kind == ds.KindFund && cfg.skipFunds) {
 			continue
 		}
 		info, exists := byCode[code]
@@ -185,7 +188,7 @@ func (r *Runner) priorityStockTargets(ctx context.Context) (map[string]string, e
 			continue
 		}
 		// 持仓数量经过除权调整，沿用模拟盘的只读回放口径。
-		in, _, _, _, err := simInputs(ctx, r.store, r.hub, r.mkt, account, filled, nil, r.now())
+		in, _, _, _, err := simInputs(ctx, r.store, r.runtime(ctx).hub, r.mkt, account, filled, nil, r.now())
 		if err != nil {
 			return nil, err
 		}

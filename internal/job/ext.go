@@ -13,7 +13,7 @@ import (
 
 // collectExt 保存个股数据源在拉取日线时顺带记下的扩展字段（OHLC、成交、估值），不额外请求。
 func (r *Runner) collectExt(ctx context.Context) error {
-	for _, s := range append(slices.Clone(r.stocks), r.funds...) {
+	for _, s := range append(slices.Clone(r.runtime(ctx).stocks), r.runtime(ctx).funds...) {
 		ec, ok := s.(ds.ExtCollector)
 		if !ok {
 			continue
@@ -34,11 +34,12 @@ const ExtBackfillFrom = "2015-01-01"
 // StartExtBackfill 在后台从第一个提供扩展字段的个股数据源（stockdb）回填 A 股的扩展字段。
 // 逐只按代码查询（不发全市场查询），已覆盖到 from 的股票跳过，可中断后续跑。
 func (r *Runner) StartExtBackfill(from string) (*Status, error) {
-	src, err := r.extSource()
+	ctx := r.withRuntime(context.Background())
+	src, err := r.extSource(ctx)
 	if err != nil {
 		return nil, err
 	}
-	ctx, id, err := r.begin(context.Background(), "ext-backfill")
+	ctx, id, err := r.begin(ctx, "ext-backfill")
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +57,8 @@ func (r *Runner) StartExtBackfill(from string) (*Status, error) {
 
 // RunExtBackfill 同步执行（供 CLI 使用）。
 func (r *Runner) RunExtBackfill(ctx context.Context, from string) (*Status, error) {
-	src, err := r.extSource()
+	ctx = r.withRuntime(ctx)
+	src, err := r.extSource(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -72,8 +74,8 @@ func (r *Runner) RunExtBackfill(ctx context.Context, from string) (*Status, erro
 	return r.finish(id, state, detail), nil
 }
 
-func (r *Runner) extSource() (ds.StockSource, error) {
-	for _, s := range r.stocks {
+func (r *Runner) extSource(ctx context.Context) (ds.StockSource, error) {
+	for _, s := range r.runtime(ctx).stocks {
 		if _, ok := s.(ds.ExtCollector); ok {
 			return s, nil
 		}
@@ -106,7 +108,7 @@ func (r *Runner) extBackfill(ctx context.Context, src ds.StockSource, from strin
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var failed []string
-	for range r.stockConc {
+	for range r.runtime(ctx).stockConc {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

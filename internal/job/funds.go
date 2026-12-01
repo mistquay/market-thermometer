@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"time"
-
-	ds "market-thermometer/internal/datasource"
 )
 
 // ErrNoFundSource 表示未配置场外基金数据源。
@@ -15,18 +13,16 @@ var ErrNoFundSource = errors.New("未启用场外基金数据源插件，请在�
 // fundRevisitDays：每次同步往回重拉的自然日数，覆盖净值修正。
 const fundRevisitDays = 15
 
-// SetFundNAVSources 配置场外基金净值数据源（按顺序回退）。
-func (r *Runner) SetFundNAVSources(srcs []ds.FundSource) { r.fundNAV = srcs }
-
 // HasFundNAV 表示是否配置了场外基金数据源。
-func (r *Runner) HasFundNAV() bool { return len(r.fundNAV) > 0 }
+func (r *Runner) HasFundNAV() bool { return len(r.runtimeCfg.Load().fundNAV) > 0 }
 
 // StartFunds 在后台同步基金清单与自选基金净值。
 func (r *Runner) StartFunds() (*Status, error) {
-	if len(r.fundNAV) == 0 {
+	ctx := r.withRuntime(context.Background())
+	if len(r.runtime(ctx).fundNAV) == 0 {
 		return nil, ErrNoFundSource
 	}
-	ctx, id, err := r.begin(context.Background(), "funds")
+	ctx, id, err := r.begin(ctx, "funds")
 	if err != nil {
 		return nil, err
 	}
@@ -44,8 +40,9 @@ func (r *Runner) StartFunds() (*Status, error) {
 
 // syncFunds 刷新基金清单（本地为空或每次同步都刷新，单次请求），再增量同步自选基金净值。
 func (r *Runner) syncFunds(ctx context.Context) error {
+	sources := r.runtime(ctx).fundNAV
 	var listErr error
-	for _, src := range r.fundNAV {
+	for _, src := range sources {
 		list, err := src.ListFunds(ctx)
 		if err == nil {
 			if err := r.store.ReplaceFundInfo(ctx, list, r.now()); err != nil {
@@ -82,7 +79,7 @@ func (r *Runner) syncFunds(ctx context.Context) error {
 		}
 		var errs []error
 		ok := false
-		for _, src := range r.fundNAV {
+		for _, src := range sources {
 			navs, err := src.NAV(ctx, f.Code, from)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", src.Name(), err))

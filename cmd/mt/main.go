@@ -113,6 +113,7 @@ func usage() {
 
 type app struct {
 	mu            sync.Mutex
+	reloadMu      sync.Mutex
 	serveCtx      context.Context
 	scheduleOn    bool
 	cryptoStarted bool
@@ -365,6 +366,8 @@ func activePluginsOfKind(kind plugin.Kind, preferred []string) []string {
 
 // Reload 从数据库重新加载最新配置与已挂载插件，并在不中断 Web 服务的前提下热更新全链路运行时。
 func (a *app) Reload(ctx context.Context) error {
+	a.reloadMu.Lock()
+	defer a.reloadMu.Unlock()
 	dbCfg, _, _, exists, err := a.store.LoadAppConfig(ctx)
 	if err != nil {
 		return err
@@ -391,7 +394,6 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	}
 
 	// 2. 热更新个股与场内/场外基金数据源
-	a.runner.SetBackfillStart(cfg.BackfillStartTime())
 	built := map[string]ds.StockSource{}
 	buildStockList := func(names []string) []ds.StockSource {
 		var out []ds.StockSource
@@ -430,9 +432,6 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	}
 	stockSrcs := buildStockList(stockPref)
 	fundStockSrcs := buildStockList(cfg.Stocks.FundSources)
-	a.runner.SetStocks(stockSrcs, cfg.Stocks.Concurrency)
-	a.runner.SetFundSources(fundStockSrcs)
-	a.runner.SetSkipFunds(cfg.Stocks.SkipFunds)
 
 	fundNames := activePluginsOfKind(plugin.KindFund, cfg.Funds.Sources)
 	var fundNAVSrcs []ds.FundSource
@@ -441,7 +440,7 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 			fundNAVSrcs = append(fundNAVSrcs, src)
 		}
 	}
-	a.runner.SetFundNAVSources(fundNAVSrcs)
+	a.runner.ConfigureRuntime(a.hub, cfg.BackfillStartTime(), stockSrcs, fundStockSrcs, cfg.Stocks.Concurrency, cfg.Stocks.SkipFunds, fundNAVSrcs)
 
 	// 3. 热更新推送环境（直连 + 代理）
 	if a.pusher != nil {

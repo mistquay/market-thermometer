@@ -77,7 +77,7 @@ func (r *Runner) followSimAccounts(ctx context.Context, now time.Time) {
 		return
 	}
 	// 已有当日指数正式收盘才运行，避免节假日或同步失败时使用旧信号。
-	closes, err := loadMetric(ctx, r.store, r.hub, r.mkt.Roles[market.RoleClose])
+	closes, err := loadMetric(ctx, r.store, r.runtime(ctx).hub, r.mkt.Roles[market.RoleClose])
 	if err != nil || len(closes) == 0 || closes[len(closes)-1].Date != day {
 		return
 	}
@@ -136,7 +136,7 @@ func (r *Runner) followSimAccount(ctx context.Context, account store.SimAccount,
 	if !sameSimProposal(plan, proposal) {
 		return r.store.ResolveSimProposal(ctx, account.ID, proposal.ID, "superseded", "账户或策略调仓目标已变化", now)
 	}
-	ids, err := placeSimOrders(ctx, r.store, r.hub, r.mkt, account.ID, plan.Orders, "strategy", now, proposal.ID, strategy.SpecJSON)
+	ids, err := placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, account.ID, plan.Orders, "strategy", now, proposal.ID, strategy.SpecJSON)
 	if errors.Is(err, ErrSimRiskRejected) {
 		return errors.Join(err, r.store.RejectAutoSimProposal(ctx, proposal, err.Error(), now))
 	}
@@ -173,7 +173,7 @@ func (r *Runner) ApproveSimProposal(ctx context.Context, accountID, id int64, no
 	if date != proposal.SignalDate || !sameSimProposal(plan, proposal) {
 		return nil, store.ErrSimProposalChanged
 	}
-	return placeSimOrders(ctx, r.store, r.hub, r.mkt, accountID, plan.Orders, "strategy", now, id, strategy.SpecJSON)
+	return placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, accountID, plan.Orders, "strategy", now, id, strategy.SpecJSON)
 }
 
 func (r *Runner) DismissSimProposal(ctx context.Context, accountID, id int64, now time.Time) error {

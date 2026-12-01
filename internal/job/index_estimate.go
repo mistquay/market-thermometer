@@ -21,7 +21,7 @@ func (r *Runner) estimateHS300TotalReturn(ctx context.Context, from, to time.Tim
 		return nil, fmt.Errorf("全收益指数缺少中证历史基准")
 	}
 	sources := []string{"tdx", "tencent", "eastmoney", "csindex"}
-	for _, name := range slices.Backward(r.hub.Route(ds.CNHS300Close)) {
+	for _, name := range slices.Backward(r.runtime(ctx).hub.Route(ds.CNHS300Close)) {
 		sources = append(sources, name)
 	}
 	closes := map[string]float64{}

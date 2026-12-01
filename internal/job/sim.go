@@ -165,7 +165,7 @@ func (r *Runner) settleSims(ctx context.Context) {
 	}
 	for _, a := range accs {
 		unlock := r.store.LockSimOrders()
-		if _, _, err := LoadSim(ctx, r.store, r.hub, r.mkt, a.ID, nil, r.now()); err != nil {
+		if _, _, err := LoadSim(ctx, r.store, r.runtime(ctx).hub, r.mkt, a.ID, nil, r.now()); err != nil {
 			r.logf("✗ 模拟账户 %s 撮合：%v", a.Name, err)
 		}
 		unlock()

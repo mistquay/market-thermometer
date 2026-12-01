@@ -197,10 +197,11 @@ type CrossCheckResult struct {
 
 // StartCrossCheck 在后台抽样比对本地个股日线与各数据源（codes 为空时随机抽样）。
 func (r *Runner) StartCrossCheck(codes []string) (*Status, error) {
-	if len(r.stocks) == 0 {
+	ctx := r.withRuntime(context.Background())
+	if len(r.runtime(ctx).stocks) == 0 {
 		return nil, ErrNoStockSource
 	}
-	ctx, id, err := r.begin(context.Background(), "crosscheck")
+	ctx, id, err := r.begin(ctx, "crosscheck")
 	if err != nil {
 		return nil, err
 	}
@@ -237,9 +238,9 @@ func (r *Runner) crossCheck(ctx context.Context, codes []string) error {
 	}
 	res := CrossCheckResult{At: now, From: from, RecentFrom: cal[max(0, len(cal)-recentTradingDays)], Codes: codes}
 	r.logf("交叉核对：%d 只股票，%s 起，以本地数据为基准；%s 及以后的差异视为近期（可能是临时值）", len(codes), from, res.RecentFrom)
-	r.update(func(s *Status) { s.Total, s.Done, s.Current = len(codes)*len(r.stocks), 0, "crosscheck" })
+	r.update(func(s *Status) { s.Total, s.Done, s.Current = len(codes)*len(r.runtime(ctx).stocks), 0, "crosscheck" })
 
-	for _, src := range r.stocks {
+	for _, src := range r.runtime(ctx).stocks {
 		cs := CrossSource{Source: src.Name()}
 		fails := 0
 		for _, code := range codes {
@@ -335,8 +336,9 @@ func (r *Runner) sampleStocks(ctx context.Context, now time.Time) ([]string, err
 // 缺口期间有除权（乘数 ≠ 1）的股票跳过：本地缺口后一日的乘数可能已包含该次除权，补进来会重复计算。
 // 完成后全量重算市场广度与得分。
 func (r *Runner) StartGapFill(source string, codes []string) (*Status, error) {
+	ctx := r.withRuntime(context.Background())
 	var src ds.StockSource
-	for _, s := range r.stocks {
+	for _, s := range r.runtime(ctx).stocks {
 		if s.Name() == source {
 			src = s
 		}
@@ -347,7 +349,7 @@ func (r *Runner) StartGapFill(source string, codes []string) (*Status, error) {
 	if len(codes) == 0 {
 		return nil, errors.New("没有要修补的股票")
 	}
-	ctx, id, err := r.begin(context.Background(), "gapfill")
+	ctx, id, err := r.begin(ctx, "gapfill")
 	if err != nil {
 		return nil, err
 	}

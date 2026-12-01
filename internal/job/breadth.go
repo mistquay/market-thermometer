@@ -26,27 +26,9 @@ const (
 // ErrNoStockSource 表示未配置个股数据源。
 var ErrNoStockSource = errors.New("未启用个股数据源插件，请在「插件与模块」页面安装并启用个股数据源")
 
-// SetStocks 配置个股数据源（按顺序回退）与并发数；为空时不同步个股日线（本地已有日线仍可用于计算广度）。
-func (r *Runner) SetStocks(srcs []ds.StockSource, concurrency int) {
-	r.stocks, r.stockConc = srcs, max(1, concurrency)
-}
-
-// SetFundSources 单独指定场内基金日线的数据源顺序；不设置时与个股相同。
-func (r *Runner) SetFundSources(srcs []ds.StockSource) { r.funds = srcs }
-
-// SetSkipFunds 为 true 时同步个股日线时跳过场内基金。
-func (r *Runner) SetSkipFunds(skip bool) { r.skipFunds = skip }
-
-func (r *Runner) chain(kind string) []ds.StockSource {
-	if kind == ds.KindFund && len(r.funds) > 0 {
-		return r.funds
-	}
-	return r.stocks
-}
-
-func (r *Runner) stockNames() string {
+func (r *Runner) stockNames(ctx context.Context) string {
 	var names []string
-	for _, s := range r.stocks {
+	for _, s := range r.runtime(ctx).stocks {
 		names = append(names, s.Name())
 	}
 	return strings.Join(names, " → ")
@@ -55,7 +37,7 @@ func (r *Runner) stockNames() string {
 // listStocks 从第一个支持且成功的数据源取证券清单。
 func (r *Runner) listStocks(ctx context.Context) ([]ds.Stock, string, error) {
 	var errs []error
-	for _, s := range r.stocks {
+	for _, s := range r.runtime(ctx).stocks {
 		list, err := s.ListStocks(ctx)
 		if err == nil {
 			return list, s.Name(), nil
@@ -69,12 +51,13 @@ func (r *Runner) listStocks(ctx context.Context) ([]ds.Stock, string, error) {
 
 // HasStockSource 表示是否配置了可用的个股/场内基金数据源。
 func (r *Runner) HasStockSource() bool {
-	return r != nil && (len(r.stocks) > 0 || len(r.funds) > 0)
+	return r != nil && r.runtimeCfg.Load().hasStocks()
 }
 
 // FetchStockRange 按需拉取单只证券在 [from, to] 的日线与扩展 OHLCV 字段并落盘 DuckDB（用于 K 线实时刷新与向左翻页）。
 func (r *Runner) FetchStockRange(ctx context.Context, code, kind, from, to string) (int, error) {
-	srcs := r.chain(kind)
+	ctx = r.withRuntime(ctx)
+	srcs := r.runtime(ctx).chain(kind)
 	if len(srcs) == 0 {
 		return 0, ErrNoStockSource
 	}
@@ -105,7 +88,7 @@ func (r *Runner) FetchStockRange(ctx context.Context, code, kind, from, to strin
 // fetchBars 依次尝试各数据源，返回第一个成功的结果及来源名。
 func (r *Runner) fetchBars(ctx context.Context, code, kind, from string) ([]ds.StockBar, string, error) {
 	var errs []error
-	for i, s := range r.chain(kind) {
+	for i, s := range r.runtime(ctx).chain(kind) {
 		if i > 0 && r.fallbacks.Add(1) > fallbackLimit {
 			errs = append(errs, fmt.Errorf("本次同步回退到次级数据源已超过 %d 只，不再回退（避免触发限流）", fallbackLimit))
 			break
@@ -132,10 +115,11 @@ func breadthKind(full bool) string {
 // StartBreadth 在后台同步个股日线并计算市场广度。
 // 个股日线总是增量同步（可中断续传）；full=true 时从本地日线全量重算广度。
 func (r *Runner) StartBreadth(full bool) (*Status, error) {
-	if len(r.stocks) == 0 {
+	ctx := r.withRuntime(context.Background())
+	if len(r.runtime(ctx).stocks) == 0 {
 		return nil, ErrNoStockSource
 	}
-	ctx, id, err := r.begin(context.Background(), breadthKind(full))
+	ctx, id, err := r.begin(ctx, breadthKind(full))
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +130,8 @@ func (r *Runner) StartBreadth(full bool) (*Status, error) {
 
 // RunBreadth 同步执行（供 CLI 使用）。
 func (r *Runner) RunBreadth(ctx context.Context, full bool) (*Status, error) {
-	if len(r.stocks) == 0 {
+	ctx = r.withRuntime(ctx)
+	if len(r.runtime(ctx).stocks) == 0 {
 		return nil, ErrNoStockSource
 	}
 	ctx, id, err := r.begin(ctx, breadthKind(full))
@@ -187,13 +172,15 @@ func (r *Runner) hasLocalStocks(ctx context.Context) bool {
 // 都不可用时沿用本地清单；每只证券从本地最后日期（含）开始拉取，数据源按顺序回退；
 // 已退市且本地已有数据的跳过。可随时中断，已提交的批次保留。
 func (r *Runner) syncStocks(ctx context.Context) error {
+	ctx = r.withRuntime(ctx)
+	cfg := r.runtime(ctx)
 	changed := false
 	defer func() {
 		if changed {
 			r.stocksUpdated()
 		}
 	}()
-	if len(r.stocks) == 0 {
+	if len(cfg.stocks) == 0 {
 		return ErrNoStockSource
 	}
 	srcList, listFrom, err := r.listStocks(ctx)
@@ -224,12 +211,12 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 	for _, s := range srcList {
 		inSource[s.Code] = true
 	}
-	start := min(r.start.Format("2006-01-02"), stockFetchFrom)
+	start := min(cfg.start.Format("2006-01-02"), stockFetchFrom)
 	latestFinal := ds.LatestFinalDate(r.now())
 	var tasks []stockBarTask
 	skippedUpToDate := 0
 	for _, s := range local {
-		if !inSource[s.Code] || (s.Delisted && s.LastDate != "") || (r.skipFunds && s.Kind == ds.KindFund) {
+		if !inSource[s.Code] || (s.Delisted && s.LastDate != "") || (cfg.skipFunds && s.Kind == ds.KindFund) {
 			continue
 		}
 		if s.LastDate != "" && s.LastDate >= latestFinal {
@@ -257,9 +244,9 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 	}
 	if skippedUpToDate > 0 {
 		r.logf("个股 / 场内基金日线：清单来自 %s，共 %d 只（含退市），已更新至 %s 跳过 %d 只，本次需同步 %d 只；数据源 %s",
-			listFrom, len(local), latestFinal, skippedUpToDate, len(tasks), r.stockNames())
+			listFrom, len(local), latestFinal, skippedUpToDate, len(tasks), r.stockNames(ctx))
 	} else {
-		r.logf("个股 / 场内基金日线：清单来自 %s，共 %d 只（含退市），本次需同步 %d 只；数据源 %s", listFrom, len(local), len(tasks), r.stockNames())
+		r.logf("个股 / 场内基金日线：清单来自 %s，共 %d 只（含退市），本次需同步 %d 只；数据源 %s", listFrom, len(local), len(tasks), r.stockNames(ctx))
 	}
 	if len(tasks) == 0 {
 		return nil
@@ -283,10 +270,10 @@ func (r *Runner) syncStockTasks(ctx, saveCtx context.Context, tasks []stockBarTa
 		err             error
 	}
 	to := ds.LatestFinalDate(r.now())
-	groups := r.stockFetchGroups(tasks, to, priority)
+	groups := r.stockFetchGroups(ctx, tasks, to, priority)
 	jobs, results := make(chan []stockBarTask), make(chan result)
 	var wg sync.WaitGroup
-	for range min(len(groups), max(1, r.stockConc)) {
+	for range min(len(groups), max(1, r.runtime(ctx).stockConc)) {
 		wg.Go(func() {
 			for group := range jobs {
 				batched, primary := r.fetchStockBatch(ctx, group, to)
@@ -399,14 +386,14 @@ func (r *Runner) syncStockTasks(ctx, saveCtx context.Context, tasks []stockBarTa
 	return nil
 }
 
-func (r *Runner) stockFetchGroups(tasks []stockBarTask, to string, priority bool) [][]stockBarTask {
+func (r *Runner) stockFetchGroups(ctx context.Context, tasks []stockBarTask, to string, priority bool) [][]stockBarTask {
 	end, _ := time.Parse(time.DateOnly, to)
 	cutoff := end.AddDate(0, 0, -90).Format(time.DateOnly)
 	groups := make([][]stockBarTask, 0, len(tasks))
 	for len(tasks) > 0 {
 		first := tasks[0]
 		size := 1
-		sources := r.chain(first.kind)
+		sources := r.runtime(ctx).chain(first.kind)
 		if !priority && len(sources) > 0 && first.from >= cutoff {
 			if _, ok := sources[0].(ds.StockBatchSource); ok {
 				for size < min(40, len(tasks)) && tasks[size].kind == first.kind && tasks[size].from >= cutoff {
@@ -427,7 +414,7 @@ func (r *Runner) fetchStockBatch(ctx context.Context, group []stockBarTask, to s
 	if len(group) < 2 || ctx.Err() != nil {
 		return nil, ""
 	}
-	primary := r.chain(group[0].kind)[0]
+	primary := r.runtime(ctx).chain(group[0].kind)[0]
 	requests := make([]ds.StockBarRequest, len(group))
 	for i, task := range group {
 		requests[i] = ds.StockBarRequest{Code: task.code, From: task.from}

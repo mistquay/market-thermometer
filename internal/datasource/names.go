@@ -18,6 +18,8 @@ type NameCollector interface {
 
 // NameSources 返回已启用数据源中实现了 NameSource 的。
 func (h *Hub) NameSources() []NameSource {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	var out []NameSource
 	for _, name := range h.order {
 		if ns, ok := h.sources[name].(NameSource); ok {

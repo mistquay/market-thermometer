@@ -70,6 +70,16 @@ func (h *Hub) Reload(env Env, enabled []string, routes map[string][]string, opti
 	return nil
 }
 
+// Snapshot 固定本次任务的数据源实例和优先级。Reload 只替换这些集合，不修改已有集合。
+func (h *Hub) Snapshot() *Hub {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return &Hub{sources: h.sources, order: h.order, routes: h.routes}
+}
+
 // Sources 返回已启用的插件名。
 func (h *Hub) Sources() []string {
 	h.mu.RLock()

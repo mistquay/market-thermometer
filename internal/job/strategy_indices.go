@@ -49,7 +49,7 @@ func (r *Runner) loadStrategyIndex(ctx context.Context, code, from, to string, r
 	}
 	read := func() ([]ds.IndexDailyBar, error) {
 		rows, _, err := r.store.IndexBars(ctx, code, base, end.Format(time.DateOnly))
-		if err != nil || code != "000300" || r.hub == nil {
+		if err != nil || code != "000300" || r.runtime(ctx).hub == nil {
 			return rows, err
 		}
 		return r.withLegacyHS300Closes(ctx, rows, base, end.Format(time.DateOnly))
@@ -85,7 +85,7 @@ func (r *Runner) withLegacyHS300Closes(ctx context.Context, rows []ds.IndexDaily
 	if err != nil {
 		return nil, err
 	}
-	legacy, _, err := LoadMetricRange(ctx, r.store, ds.CNHS300Close, r.hub.Route(ds.CNHS300Close), coverage, from, to)
+	legacy, _, err := LoadMetricRange(ctx, r.store, ds.CNHS300Close, r.runtime(ctx).hub.Route(ds.CNHS300Close), coverage, from, to)
 	if err != nil {
 		return nil, err
 	}

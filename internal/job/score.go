@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -42,8 +43,13 @@ func Run(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p
 	}
 	sources := map[market.Role]string{}
 	raw := map[market.Role][]ds.Point{}
+	hub = hub.Snapshot()
 	for role, metric := range mkt.Roles {
-		pts, src, err := loadMetricSeries(ctx, st, metric, hub.Route(metric), cov)
+		var route []string
+		if hub != nil {
+			route = hub.Route(metric)
+		}
+		pts, src, err := loadMetricSeries(ctx, st, metric, route, cov)
 		if err != nil {
 			return strategy.Result{}, nil, err
 		}
@@ -120,8 +126,12 @@ func LoadMetricRange(ctx context.Context, st *store.Store, metric ds.MetricID, r
 	return merged, primary, nil
 }
 
+var scoreMu sync.Mutex
+
 // Score 按生效参数重算该市场全部得分、状态机与事件并写库（全量重算，幂等）。
 func Score(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, now time.Time) (*ScoreResult, error) {
+	scoreMu.Lock()
+	defer scoreMu.Unlock()
 	p, err := st.ActiveParams(ctx, now)
 	if err != nil {
 		return nil, err
@@ -132,21 +142,7 @@ func Score(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market,
 	}
 	days, states, events := out.Days, out.States, out.Events
 	res := &ScoreResult{Version: p.Version(), Sources: sources}
-	if err := st.ReplaceScores(ctx, mkt.ID, res.Version, days); err != nil {
-		return nil, err
-	}
-	phases := make([]string, len(states))
-	dates := make([]string, len(days))
-	for i := range states {
-		phases[i], dates[i] = string(states[i].Phase), days[i].Date
-	}
-	if err := st.UpdateStates(ctx, mkt.ID, res.Version, dates, phases); err != nil {
-		return nil, err
-	}
-	if err := st.ReplaceEvents(ctx, mkt.ID, res.Version, events); err != nil {
-		return nil, err
-	}
-	if err := st.PruneDerived(ctx, mkt.ID, res.Version); err != nil {
+	if err := st.ReplaceScoreBundle(ctx, mkt.ID, res.Version, days, states, events); err != nil {
 		return nil, err
 	}
 	res.Days, res.Events = len(days), len(events)

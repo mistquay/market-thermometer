@@ -61,11 +61,10 @@ func fn(x sql.NullFloat64) float64 {
 
 // ReplaceScores 用新结果整体替换某市场某参数版本的得分。
 func (s *Store) ReplaceScores(ctx context.Context, mkt, version string, days []engine.Day) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	return s.withScoreWrite(ctx, func(tx *sql.Tx) error { return replaceScoresTx(ctx, tx, mkt, version, days) })
+}
+
+func replaceScoresTx(ctx context.Context, tx *sql.Tx, mkt, version string, days []engine.Day) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM score_daily WHERE market=? AND params_version=?`, mkt, version); err != nil {
 		return err
 	}
@@ -84,7 +83,7 @@ func (s *Store) ReplaceScores(ctx context.Context, mkt, version string, days []e
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // Scores 读取 [from, to] 的得分（日期为空表示不限）。
@@ -225,11 +224,10 @@ func (s *Store) DeleteParams(ctx context.Context, version string) error {
 
 // ReplaceEvents 用新结果整体替换某市场某参数版本的事件。
 func (s *Store) ReplaceEvents(ctx context.Context, mkt, version string, evs []engine.Event) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	return s.withScoreWrite(ctx, func(tx *sql.Tx) error { return replaceEventsTx(ctx, tx, mkt, version, evs) })
+}
+
+func replaceEventsTx(ctx context.Context, tx *sql.Tx, mkt, version string, evs []engine.Event) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM signal_event WHERE market=? AND params_version=?`, mkt, version); err != nil {
 		return err
 	}
@@ -244,7 +242,7 @@ func (s *Store) ReplaceEvents(ctx context.Context, mkt, version string, evs []en
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // eventJSON：NaN 不能编码为 JSON，转为 null。
@@ -273,11 +271,10 @@ func (s *Store) Events(ctx context.Context, mkt, version string) ([]json.RawMess
 
 // UpdateStates 写入每日状态机阶段。
 func (s *Store) UpdateStates(ctx context.Context, mkt, version string, dates []string, phases []string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	return s.withScoreWrite(ctx, func(tx *sql.Tx) error { return updateStatesTx(ctx, tx, mkt, version, dates, phases) })
+}
+
+func updateStatesTx(ctx context.Context, tx *sql.Tx, mkt, version string, dates []string, phases []string) error {
 	stmt, err := tx.PrepareContext(ctx, `UPDATE score_daily SET state=? WHERE market=? AND params_version=? AND trade_date=?`)
 	if err != nil {
 		return err
@@ -288,16 +285,47 @@ func (s *Store) UpdateStates(ctx context.Context, mkt, version string, dates []s
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
-// PruneDerived 删除该市场非当前版本的得分与事件（派生数据随时可重算，只保留生效版本）。
-func (s *Store) PruneDerived(ctx context.Context, mkt, keepVersion string) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM score_daily WHERE market=? AND params_version<>?`, mkt, keepVersion); err != nil {
+// ReplaceScoreBundle 原子替换得分、每日状态和信号事件，并清理旧参数版本。
+func (s *Store) ReplaceScoreBundle(ctx context.Context, mkt, version string, days []engine.Day, states []engine.State, events []engine.Event) error {
+	if len(days) != len(states) {
+		return errors.New("得分与状态的交易日数量不一致")
+	}
+	dates := make([]string, len(days))
+	phases := make([]string, len(states))
+	for i, day := range days {
+		dates[i], phases[i] = day.Date, string(states[i].Phase)
+	}
+	return s.withScoreWrite(ctx, func(tx *sql.Tx) error {
+		if err := replaceScoresTx(ctx, tx, mkt, version, days); err != nil {
+			return err
+		}
+		if err := updateStatesTx(ctx, tx, mkt, version, dates, phases); err != nil {
+			return err
+		}
+		if err := replaceEventsTx(ctx, tx, mkt, version, events); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM score_daily WHERE market=? AND params_version<>?`, mkt, version); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM signal_event WHERE market=? AND params_version<>?`, mkt, version)
+		return err
+	})
+}
+
+func (s *Store) withScoreWrite(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM signal_event WHERE market=? AND params_version<>?`, mkt, keepVersion)
-	return err
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // LatestPhase 返回最新交易日的状态机阶段。

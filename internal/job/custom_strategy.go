@@ -101,8 +101,8 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 		}
 		peMap := map[string]float64{}
 		if def.Code == "000300" {
-			if r.hub != nil {
-				if days, _, err := LoadDays(ctx, r.store, r.hub, market.CN, p); err == nil {
+			if r.runtime(ctx).hub != nil {
+				if days, _, err := LoadDays(ctx, r.store, r.runtime(ctx).hub, market.CN, p); err == nil {
 					for _, d := range days {
 						thermoByDate[d.Date] = [2]float64{d.TS, d.V}
 					}
