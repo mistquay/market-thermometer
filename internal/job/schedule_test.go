@@ -76,6 +76,24 @@ func TestFirstBackfillRunsOnlyOnceAfterBothSyncs(t *testing.T) {
 	}
 }
 
+func TestFirstBackfillFailureDoesNotMarkDone(t *testing.T) {
+	const day = "2026-12-01"
+	clock := at(day, "18:00")
+	s, _ := newTestScheduler(t, &clock)
+	ctx := t.Context()
+	st := s.runner.store
+	for _, key := range []string{settingFastSuccess, settingStocksSuccess, SettingFirstBackfill} {
+		if err := st.SetSetting(ctx, key, map[string]string{settingFastSuccess: day, settingStocksSuccess: day, SettingFirstBackfill: "on"}[key]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.weeklyFundamentals = func(context.Context) error { return errors.New("temporary failure") }
+	s.tickFirstBackfill(ctx, day)
+	if done, err := st.Setting(ctx, SettingFirstBackfill+".fundamentals.done"); err != nil || done != "" {
+		t.Fatalf("failed backfill marked done: %q %v", done, err)
+	}
+}
+
 func at(day, hhmm string) time.Time {
 	t, err := time.ParseInLocation("2006-01-02 15:04", day+" "+hhmm, ds.Shanghai)
 	if err != nil {

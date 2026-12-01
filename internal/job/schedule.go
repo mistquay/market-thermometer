@@ -19,6 +19,7 @@ const SettingWeeklyFundamentals = "schedule.weekly_fundamentals"
 const SettingIndexPrewarm = "schedule.prewarm_indices"
 const SettingFirstBackfill = "schedule.first_backfill"
 const settingWeeklyFundamentalsDone = "schedule.weekly_fundamentals.done"
+const firstBackfillMaxRetries = 2
 const SettingFullStocksMode = "schedule.full_stocks_mode"
 
 const (
@@ -226,6 +227,18 @@ func (s *Scheduler) tickFirstBackfill(ctx context.Context, today string) {
 		if done, err := st.Setting(ctx, key); err != nil || done != "" {
 			continue
 		}
+		retryKey := key + ".retry"
+		retryValue, retryErr := st.Setting(ctx, retryKey)
+		if retryErr != nil {
+			continue
+		}
+		retries := 0
+		if date, count, ok := strings.Cut(retryValue, ":"); ok && date == today {
+			retries, _ = strconv.Atoi(count)
+		}
+		if retries >= firstBackfillMaxRetries {
+			continue
+		}
 		if missing, err := domain.missing(ctx); err != nil || !missing {
 			continue
 		}
@@ -236,9 +249,16 @@ func (s *Scheduler) tickFirstBackfill(ctx context.Context, today string) {
 			return
 		}
 		if err != nil {
+			if errors.Is(err, ErrJobCanceled) || runCtx.Err() != nil {
+				return
+			}
 			s.logf("首次回填 %s：%v", domain.key, err)
+			if saveErr := st.SetSetting(ctx, retryKey, today+":"+strconv.Itoa(retries+1)); saveErr != nil {
+				s.logf("保存首次回填重试状态 %s：%v", domain.key, saveErr)
+			}
+			continue
 		}
-		if err := st.SetSetting(ctx, key, today); err != nil {
+		if err := st.SetSettings(ctx, map[string]string{key: today, retryKey: ""}); err != nil {
 			s.logf("保存首次回填状态 %s：%v", domain.key, err)
 		}
 	}
