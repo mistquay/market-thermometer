@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ResearchReportActions from './ResearchReport'
 import { strategyReport } from './researchReports'
@@ -692,7 +693,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
           xAxisIndex: 1,
           yAxisIndex: 1,
           showSymbol: false,
-          data: result.position.map((x) => +(x * 100).toFixed(1)),
+          data: result.position.map((x) => +fmtNumber(x * 100,1)),
           lineStyle: { width: 1.8, color: accent },
           areaStyle: { color: accent, opacity: 0.16 },
         },
@@ -1124,8 +1125,8 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
               { label: '累计收益', val: pct(result.summary.totalRet, 1), sub: `基准 ${pct(result.summary.benchRet, 1)}`, cls: result.summary.totalRet >= 0 ? 'up' : 'down' },
               { label: '年化收益', val: pct(result.summary.cagr, 1), sub: `基准 ${pct(result.summary.benchCAGR, 1)}`, cls: result.summary.cagr >= 0 ? 'up' : 'down' },
               { label: '最大回撤', val: pct(result.summary.maxDD, 1), sub: `基准 ${pct(result.summary.benchMaxDD, 1)}`, cls: 'down' },
-              { label: '夏普比率', val: result.summary.sharpe.toFixed(2), sub: `耗时 ${elapsedMs}ms`, cls: '' },
-              { label: '交易胜率', val: pct(result.summary.winRate, 0), sub: `盈亏比 ${result.summary.profitFactor.toFixed(2)}`, cls: '' },
+              { label: '夏普比率', val: fmtNumber(result.summary.sharpe,2), sub: `耗时 ${elapsedMs}ms`, cls: '' },
+              { label: '交易胜率', val: pct(result.summary.winRate, 0), sub: `盈亏比 ${fmtNumber(result.summary.profitFactor,2)}`, cls: '' },
               { label: '轮次 / 仓位', val: `${result.summary.trades} 轮`, sub: `平均仓位 ${pct(result.summary.exposure, 0)}`, cls: '' },
             ].map((k) => (
               <div key={k.label} className="panel p-3.5">
@@ -1189,7 +1190,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
                         <td className="num mono text-[var(--ink-2)]">{pct(m.benchRet, 1)}</td>
                         <td className={`num mono ${m.cagr >= 0 ? 'up' : 'down'}`}>{pct(m.cagr, 1)}</td>
                         <td className="num mono down">{pct(m.maxDD, 1)}</td>
-                        <td className="num mono">{m.sharpe.toFixed(2)}</td>
+                        <td className="num mono">{fmtNumber(m.sharpe,2)}</td>
                         <td className="num mono">{pct(m.winRate, 0)}</td>
                         <td className="num mono">{m.trades}</td>
                       </tr>

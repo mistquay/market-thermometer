@@ -8,7 +8,7 @@ export function priceWithSignals(dates: string[], closes: (number | null)[], eve
   const ink = cssVar('--ink-2')
   const inkMain = cssVar('--ink')
   const line = cssVar('--chart-grid') || cssVar('--line')
-  const buy = cssVar('--t-cold-2')
+  const buy = cssVar('--signal-buy')
   const sell = cssVar('--t-hot-2')
   const marks = events
     .filter((e) => (e.type === 'BUY_DIP' || e.type === 'SELL_PEAK') && e.close !== null)

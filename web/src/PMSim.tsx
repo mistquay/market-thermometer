@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, Plus, Radio, ShieldAlert, Trash2 } from 'lucide-react'
 import { api, type PMAccountView, type PMMarket, type PMOrder, type PMShadowStatus, type PMSignal, type PMSimParams } from './api'
@@ -5,8 +6,8 @@ import EChart, { cssVar, type EChartsOption } from './EChart'
 import { useTheme } from './theme'
 import { useConfirm, useToast } from './ui/Feedback'
 
-const money = (x: number) => `${x < 0 ? '−' : ''}$${Math.abs(x).toFixed(2)}`
-const cents = (p: number) => `${(p * 100).toFixed(1)}¢`
+const money = (x: number) => `${x < 0 ? '−' : ''}$${fmtNumber(Math.abs(x),2)}`
+const cents = (p: number) => `${fmtNumber(p * 100,1)}¢`
 const signed = (x: number) => (
   <span className={x > 0 ? 'us-up' : x < 0 ? 'us-down' : ''}>
     {x > 0 ? '+' : ''}
@@ -371,7 +372,7 @@ export function AccountPage({ id }: { id: number }) {
                   <tr key={x.token} onClick={() => { location.hash = `#/predict/${x.slug}` }}>
                     <td className="font-medium">{x.question}</td>
                     <td><span className="tag tag-cold">{x.outcomeName}</span></td>
-                    <td className="num mono">{x.shares.toFixed(2)}</td>
+                    <td className="num mono">{fmtNumber(x.shares,2)}</td>
                     <td className="num mono">{money(x.cost)}</td>
                     <td className="num mono">{cents(x.cost / x.shares)}</td>
                     <td className="num mono">{x.mark ? cents(x.mark) : '—'}</td>
@@ -385,7 +386,7 @@ export function AccountPage({ id }: { id: number }) {
                 <tr key={x.token} onClick={() => { location.hash = `#/predict/${x.slug}` }}>
                   <td>{x.question}</td>
                   <td><span className="tag tag-muted">{x.outcomeName}</span></td>
-                  <td className="num mono">{x.shares.toFixed(2)}</td>
+                  <td className="num mono">{fmtNumber(x.shares,2)}</td>
                   <td className="num mono">{money(x.cost)}</td>
                   <td className="num mono">{cents(x.cost / x.shares)}</td>
                   <td className="num muted">已结算</td>
@@ -452,7 +453,7 @@ export function AccountPage({ id }: { id: number }) {
                       <span className="tag tag-ok">{STATUS[o.status]}</span>
                     )}
                   </td>
-                  <td className="num mono">{o.fill.shares ? o.fill.shares.toFixed(2) : ''}</td>
+                  <td className="num mono">{o.fill.shares ? fmtNumber(o.fill.shares,2) : ''}</td>
                   <td className="num mono">{o.fill.shares ? cents(o.fill.gross / o.fill.shares) : ''}</td>
                   <td className="num mono">{o.fill.shares ? money(o.fill.gross) : ''}</td>
                   <td className="num mono text-[var(--ink-2)]">{o.fill.shares ? money(o.fill.fee) : ''}</td>
@@ -560,7 +561,7 @@ export function OrderTicket({
         <span className="bad-text">拒单 · {o.reason}</span>
       ) : (
         <span className="mono">
-          {STATUS[o.status]} {o.fill.shares.toFixed(2)} 股，均价 {cents(o.fill.gross / o.fill.shares)}，成交额{' '}
+          {STATUS[o.status]} {fmtNumber(o.fill.shares,2)} 股，均价 {cents(o.fill.gross / o.fill.shares)}，成交额{' '}
           {money(o.fill.gross)}，手续费 {money(o.fill.fee)}
           <span className="muted">（{(o.fill.levels ?? []).map((l) => `${cents(l.price)}×${l.size}`).join('、')}）</span>
         </span>
@@ -590,7 +591,7 @@ export function OrderTicket({
               setMode('shares')
             }}
           >
-            卖{held ? `（持 ${held.toFixed(2)}）` : ''}
+            卖{held ? `（持 ${fmtNumber(held,2)}）` : ''}
           </button>
         </div>
         {side === 'buy' && (
@@ -652,7 +653,7 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
   const edge = (x: number) => (
     <span className={x >= s.minEdge ? 'us-up font-semibold' : x > 0 ? 'text-[var(--ink)]' : 'muted'}>
       {x > 0 ? '+' : ''}
-      {(x * 100).toFixed(1)}¢
+      {fmtNumber(x * 100,1)}¢
     </span>
   )
 
@@ -666,20 +667,20 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
     const ok = cssVar('--us-up') || cssVar('--ok')
     const df = s.df && s.df > 2 ? s.df : 6
     const zs: number[] = []
-    for (let i = -30; i <= 30; i++) zs.push(+(i * 0.1).toFixed(1))
+    for (let i = -30; i <= 30; i++) zs.push(+fmtNumber(i * 0.1,1))
     const normPts = zs.map((z) => [z, +(normalCDF(z) * 100).toFixed(2)])
     const tPts = zs.map((z) => [z, +(studentTUnitCDF(z, df) * 100).toFixed(2)])
 
     const live = (s.evals ?? []).filter((e) => e.ok && e.z !== undefined)
     const modelDots = live.map((e) => ({
       name: `${e.target.series.replace('-up-or-down-', ' ').toUpperCase()} 模型P`,
-      value: [Math.max(-3, Math.min(3, +(e.z ?? 0).toFixed(2))), +(e.p * 100).toFixed(1)],
+      value: [Math.max(-3, Math.min(3, +fmtNumber(e.z ?? 0,2))), +fmtNumber(e.p * 100,1)],
     }))
     const askDots = live
       .filter((e) => e.askUp > 0)
       .map((e) => ({
         name: `${e.target.series.replace('-up-or-down-', ' ').toUpperCase()} Up卖一`,
-        value: [Math.max(-3, Math.min(3, +(e.z ?? 0).toFixed(2))), +(e.askUp * 100).toFixed(1)],
+        value: [Math.max(-3, Math.min(3, +fmtNumber(e.z ?? 0,2))), +fmtNumber(e.askUp * 100,1)],
       }))
 
     return {
@@ -764,15 +765,15 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
           <strong className="text-sm font-semibold">公允概率策略 · 影子模式（白盒实时推导）</strong>
           <span className="tag tag-cold mono">{s.strategy}</span>
           <span className="tag tag-ok">{s.distribution || (s.df && s.df > 2 ? `Student-t(df=${s.df})` : '标准正态 Φ(z)')}</span>
-          <span className="tag tag-muted">阈值 ≥ {(s.minEdge * 100).toFixed(1)}¢</span>
+          <span className="tag tag-muted">阈值 ≥ {fmtNumber(s.minEdge * 100,1)}¢</span>
           <span className="tag tag-muted mono">本次记录 {s.signals} 条</span>
-          {s.ptbLag > 0 && <span className="tag tag-muted mono">起始价延迟 {s.ptbLag.toFixed(0)}s</span>}
+          {s.ptbLag > 0 && <span className="tag tag-muted mono">起始价延迟 {fmtNumber(s.ptbLag,0)}s</span>}
           {s.lastErr && <span className="tag tag-bad">{s.lastErr}</span>}
         </div>
         <span className="mono text-xs text-[var(--ink-2)]">
           基差{' '}
           {Object.entries(s.basis)
-            .map(([a, b]) => `${a} ${(b * 1e4).toFixed(1)}±${(s.basisErr[a] ?? 0).toFixed(1)}bp (N=${s.basisN[a]})`)
+            .map(([a, b]) => `${a} ${fmtNumber(b * 1e4,1)}±${fmtNumber(s.basisErr[a] ?? 0,1)}bp (N=${s.basisN[a]})`)
             .join(' · ') || '未校准'}
         </span>
       </div>
@@ -785,7 +786,7 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
             z = (ln E[TWAP<sub>60s</sub>] − ln K) / √(σ²·τ<sub>eff</sub> + ε<sub>K</sub>² + ε<sub>end</sub>²)
             <br />
             {s.df && s.df > 2
-              ? `P(Up) = StudentT(z · √(${s.df}/${(s.df - 2).toFixed(0)}), df=${s.df})（厚尾降权极端过自信）`
+              ? `P(Up) = StudentT(z · √(${s.df}/${fmtNumber(s.df - 2,0)}), df=${s.df})（厚尾降权极端过自信）`
               : 'P(Up) = Φ(z)（标准正态分布，可在「系统设置」调大 df 启用厚尾）'}
           </div>
         </div>
@@ -796,7 +797,7 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
             <div className="mono">
               实时 σ：
               {Object.entries(s.sigma ?? {})
-                .map(([sym, v]) => `${sym} ${(v * 1e4).toFixed(2)}bp/√s`)
+                .map(([sym, v]) => `${sym} ${fmtNumber(v * 1e4,2)}bp/√s`)
                 .join(' · ') || '等待采集'}
             </div>
             <div>净预期 Edge = P − 卖一 − feeRate × p(1−p)</div>
@@ -807,7 +808,7 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
           <div className="mt-1 text-[11px] leading-relaxed">
             <div>
               当前参数均持久化在数据库 <span className="mono">app_config</span>：
-              <span className="mono text-[var(--ink)]"> minEdge={(s.minEdge * 100).toFixed(1)}¢, df={s.df ?? 0}</span>
+              <span className="mono text-[var(--ink)]"> minEdge={fmtNumber(s.minEdge * 100,1)}¢, df={s.df ?? 0}</span>
             </div>
             <div>
               <a href="#/settings" className="link">
@@ -858,24 +859,24 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
                     <td className="num mono">{e.tau}s</td>
                     <td
                       className="num mono"
-                      title={e.kSrc === 'exact' ? '同一时刻已结算的起始价（精确）' : `开始前 60 秒币安均价按基差换算（估计，ε_K=${(e.kErrBp ?? 0).toFixed(1)}bp）`}
+                      title={e.kSrc === 'exact' ? '同一时刻已结算的起始价（精确）' : `开始前 60 秒币安均价按基差换算（估计，ε_K=${fmtNumber(e.kErrBp ?? 0,1)}bp）`}
                     >
-                      {e.k.toFixed(2)}
+                      {fmtNumber(e.k,2)}
                       {e.kSrc === 'exact' ? '' : '*'}
                     </td>
-                    <td className="num mono">{e.spot.toFixed(2)}</td>
-                    <td className="num mono small" title={`z=${(e.z ?? 0).toFixed(3)}, 合成标准差=${e.sdBp.toFixed(1)}bp, 结束基差误差=${(e.endErrBp ?? 0).toFixed(1)}bp`}>
+                    <td className="num mono">{fmtNumber(e.spot,2)}</td>
+                    <td className="num mono small" title={`z=${fmtNumber(e.z ?? 0,3)}, 合成标准差=${fmtNumber(e.sdBp,1)}bp, 结束基差误差=${fmtNumber(e.endErrBp ?? 0,1)}bp`}>
                       {(e.z ?? 0) >= 0 ? '+' : ''}
-                      {(e.z ?? 0).toFixed(2)} / {e.sdBp.toFixed(1)}
+                      {fmtNumber(e.z ?? 0,2)} / {fmtNumber(e.sdBp,1)}
                     </td>
                     <td className="num mono">
                       {e.df && e.df > 2 && e.normalP !== undefined ? (
-                        <span title={`正态 ${(e.normalP * 100).toFixed(1)}% → Student-t(df=${e.df}) ${(e.p * 100).toFixed(1)}%`}>
-                          <span className="text-[11px] text-[var(--ink-3)]">{(e.normalP * 100).toFixed(1)}%→</span>
-                          <strong className="text-[var(--accent)]">{(e.p * 100).toFixed(1)}%</strong>
+                        <span title={`正态 ${fmtNumber(e.normalP * 100,1)}% → Student-t(df=${e.df}) ${fmtNumber(e.p * 100,1)}%`}>
+                          <span className="text-[11px] text-[var(--ink-3)]">{fmtNumber(e.normalP * 100,1)}%→</span>
+                          <strong className="text-[var(--accent)]">{fmtNumber(e.p * 100,1)}%</strong>
                         </span>
                       ) : (
-                        <strong className="text-[var(--accent)]">{(e.p * 100).toFixed(1)}%</strong>
+                        <strong className="text-[var(--accent)]">{fmtNumber(e.p * 100,1)}%</strong>
                       )}
                     </td>
                     <td className="num mono">
@@ -884,11 +885,11 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
                     <td className="num mono">{cents(e.askDn)}</td>
                     <td className="num mono">
                       {edge(e.edgeUp)}
-                      {e.feeUp ? <span className="ml-1 text-[10px] text-[var(--ink-3)]">({(e.feeUp * 100).toFixed(1)}¢)</span> : null}
+                      {e.feeUp ? <span className="ml-1 text-[10px] text-[var(--ink-3)]">({fmtNumber(e.feeUp * 100,1)}¢)</span> : null}
                     </td>
                     <td className="num mono">
                       {edge(e.edgeDn)}
-                      {e.feeDn ? <span className="ml-1 text-[10px] text-[var(--ink-3)]">({(e.feeDn * 100).toFixed(1)}¢)</span> : null}
+                      {e.feeDn ? <span className="ml-1 text-[10px] text-[var(--ink-3)]">({fmtNumber(e.feeDn * 100,1)}¢)</span> : null}
                     </td>
                   </>
                 ) : (
@@ -948,11 +949,11 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
                   <span className={`tag ${x.outcome === 0 ? 'tag-hot' : 'tag-cold'}`}>{x.outcome === 0 ? 'Up' : 'Down'}</span>
                 </td>
                 <td className="num mono">{x.tau}s</td>
-                <td className="num mono">{(x.p * 100).toFixed(1)}%</td>
+                <td className="num mono">{fmtNumber(x.p * 100,1)}%</td>
                 <td className="num mono">
-                  {cents(x.ask)}（{x.askSize.toFixed(0)}）
+                  {cents(x.ask)}（{fmtNumber(x.askSize,0)}）
                 </td>
-                <td className="num mono">{(x.edge * 100).toFixed(1)}¢</td>
+                <td className="num mono">{fmtNumber(x.edge * 100,1)}¢</td>
                 <td className="small">{x.kSrc === 'exact' ? '精确' : '估计'}</td>
                 <td>{x.winner < 0 ? <span className="muted">未出</span> : x.winner === 0 ? 'Up' : 'Down'}</td>
                 <td className="num mono">{x.winner < 0 ? '' : signed(pnl(x))}</td>
@@ -971,3 +972,4 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
     </section>
   )
 }
+

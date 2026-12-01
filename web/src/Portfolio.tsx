@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, type JobStatus, type PortfolioAnalysis, type PortfolioData, type PortfolioItem, type SecurityHit } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
@@ -270,7 +271,7 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
         borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
-        valueFormatter: (v: unknown) => (typeof v === 'number' ? v.toFixed(4) : String(v)),
+        valueFormatter: (v: unknown) => (typeof v === 'number' ? fmtNumber(v,4) : String(v)),
       },
       legend: { top: 0, left: 0, textStyle: { color: ink, fontSize: 12 }, itemWidth: 14, itemHeight: 3 },
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
@@ -322,8 +323,8 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
     ['年化收益', pct(s.cagr), `超额 ${pct(s.cagr - b.cagr)}`],
     ['年化波动', pct(s.vol), `沪深300 ${pct(b.vol)}`],
     ['最大回撤', pct(s.maxDD), `沪深300 ${pct(b.maxDD)}`],
-    ['夏普（无风险利率 0）', s.sharpe === null ? '—' : s.sharpe.toFixed(2), `沪深300 ${b.sharpe === null ? '—' : b.sharpe.toFixed(2)}`],
-    ['Beta / 相关系数', `${r.beta === null ? '—' : r.beta.toFixed(2)} / ${r.benchCorr === null ? '—' : r.benchCorr.toFixed(2)}`, '相对沪深300 日收益'],
+    ['夏普（无风险利率 0）', s.sharpe === null ? '—' : fmtNumber(s.sharpe,2), `沪深300 ${b.sharpe === null ? '—' : fmtNumber(b.sharpe,2)}`],
+    ['Beta / 相关系数', `${r.beta === null ? '—' : fmtNumber(r.beta,2)} / ${r.benchCorr === null ? '—' : fmtNumber(r.benchCorr,2)}`, '相对沪深300 日收益'],
   ]
   return (
     <>
@@ -374,8 +375,8 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
             {r.assets.map((x) => (
               <tr key={x.key}>
                 <td><a className="mono" href={`#/quote/${x.key.replace(':', '/')}`}>{x.key.split(':')[1]}</a> {x.label !== x.key.split(':')[1] && x.label} <span className="tag tag-muted">{KIND_TEXT[x.key.split(':')[0]]}</span></td>
-                <td className="num mono">{(x.weight * 100).toFixed(1)}%</td>
-                <td className="num mono">{(x.endWeight * 100).toFixed(1)}%</td>
+                <td className="num mono">{fmtNumber(x.weight * 100,1)}%</td>
+                <td className="num mono">{fmtNumber(x.endWeight * 100,1)}%</td>
                 <td className={`num mono ${dir(x.totalRet)}`}>{pct(x.totalRet)}</td>
                 <td className={`num mono ${dir(x.contribution)}`}>{pct(x.contribution)}</td>
                 <td className="num mono">{pct(x.vol)}</td>

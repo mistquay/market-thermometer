@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useMemo, useState, type ReactNode } from 'react'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { drawdownSeries, monthlyReturns, relativeEquity, rollingReturns, tradeDistribution, type TradeObservation } from './backtestVisualData'
@@ -12,7 +13,7 @@ type Props = {
 }
 
 const displayModes: Record<Mode, string> = { equity: '净值曲线', log: '对数坐标', alpha: '相对基准超额净值' }
-const percentage = (value: unknown) => typeof value === 'number' ? `${value.toFixed(2)}%` : '—'
+const percentage = (value: unknown) => typeof value === 'number' ? `${fmtNumber(value,2)}%` : '—'
 const valueAxis = (name: string, color: ChartColor, extra: Record<string, unknown> = {}) => ({
   type: 'value', name, nameGap: 9, nameTextStyle: { color: color.ink, fontSize: 11 },
   axisLabel: { color: color.ink, fontSize: 11 }, splitLine: { lineStyle: { color: color.line } }, ...extra,
@@ -44,7 +45,7 @@ function linkedOption(dates: readonly string[], equity: readonly number[], bench
       line('基准净值', mode === 'log' ? positive(benchmark) : benchmark, c.ink, { lineStyle: { color: c.ink, type: 'dashed', width: 1.2 } })]
   return {
     animation: false,
-    tooltip: { ...axisTooltip(c), valueFormatter: (v: unknown) => typeof v === 'number' ? v.toFixed(3) : '—' },
+    tooltip: { ...axisTooltip(c), valueFormatter: (v: unknown) => typeof v === 'number' ? fmtNumber(v,3) : '—' },
     legend: { type: 'scroll', top: 1, left: 58, right: 13, textStyle: { color: c.ink }, data: top.map(s => s.name) },
     axisPointer: { link: [{ xAxisIndex: 'all' }] },
     grid: [{ left: 56, right: 16, top: 43, height: '34%' }, { left: 56, right: 16, top: '49%', height: '17%' },

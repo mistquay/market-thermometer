@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Play, Plus, X } from 'lucide-react'
 import { api, type ComboMetrics, type ComboResult, type ComboRun, type CustomStrategyItem } from './api'
@@ -15,7 +16,7 @@ const rebalanceModes: [ComboRun['rebalance'], string][] = [
   ['fixed_monthly', '固定权重 · 每月'], ['fixed_quarterly', '固定权重 · 每季'],
   ['inverse_vol_monthly', '逆波动率 · 每月'], ['inverse_vol_quarterly', '逆波动率 · 每季'],
 ]
-const metricNumber = (value: number | null) => value == null ? '—' : value.toFixed(2)
+const metricNumber = (value: number | null) => value == null ? '—' : fmtNumber(value,2)
 
 export default function ComboWorkbench() {
   const [saved, setSaved] = useState<CustomStrategyItem[]>([])

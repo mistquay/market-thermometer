@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownRight, ArrowUpRight, Layers, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import { api, ApiError, type FundInfo, type FundNAV, type JobStatus, type WatchedFund } from './api'
@@ -397,7 +398,7 @@ export default function Funds() {
                     </div>
                     <div className="shrink-0 text-right">
                       <div className="mono text-sm font-semibold text-[var(--ink)]">
-                        {f.count ? f.accNav.toFixed(4) : '—'}
+                        {f.count ? fmtNumber(f.accNav,4) : '—'}
                       </div>
                       <div className="mono text-[11px] text-[var(--ink-3)]">{f.count ? f.last : '未同步'}</div>
                     </div>
@@ -427,11 +428,11 @@ export default function Funds() {
                         <span>
                           累计净值{' '}
                           <strong className="mono text-xl font-bold text-[var(--ink)]">
-                            {current.count ? current.accNav.toFixed(4) : '—'}
+                            {current.count ? fmtNumber(current.accNav,4) : '—'}
                           </strong>
                         </span>
                         <span>
-                          单位净值 <strong className="mono text-sm text-[var(--ink)]">{current.count ? current.nav.toFixed(4) : '—'}</strong>
+                          单位净值 <strong className="mono text-sm text-[var(--ink)]">{current.count ? fmtNumber(current.nav,4) : '—'}</strong>
                         </span>
                         {current.count > 0 && (
                           <span className="mono text-[var(--ink-3)]">

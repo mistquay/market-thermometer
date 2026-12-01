@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api, type CustomStrategyItem, type SimAttribution, type SimFollowMode, type SimProposal, type SimView } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
@@ -139,8 +140,8 @@ export function SimAttributionPanel({ view }: { view: SimView }) {
           <th scope="row" className="nowrap"><a className="mono" href={`#/quote/${row.kind}/${row.code}`}>{row.code}</a> {view.names[row.code]}</th>
           <td className={`num mono ${tone(row.realized)}`}>{money(row.realized)}</td><td className={`num mono ${tone(row.unrealized)}`}>{money(row.unrealized)}</td>
           <td className="num mono">{money(row.commission)}</td><td className="num mono">{money(row.stampDuty)}</td>
-          <td className="num mono nowrap">{row.winRate === null ? '—' : `${(row.winRate * 100).toFixed(1)}%（${row.sales} 笔）`}</td>
-          <td className="num mono nowrap">{row.avgHoldDays === null ? '—' : `${row.avgHoldDays.toFixed(1)} 交易日`}</td>
+          <td className="num mono nowrap">{row.winRate === null ? '—' : `${fmtNumber(row.winRate * 100,1)}%（${row.sales} 笔）`}</td>
+          <td className="num mono nowrap">{row.avgHoldDays === null ? '—' : `${fmtNumber(row.avgHoldDays,1)} 交易日`}</td>
           <td className="num mono">{row.contribution === null ? '—' : pct(row.contribution, 1)}</td>
         </tr>)}</tbody>
       </table></div>

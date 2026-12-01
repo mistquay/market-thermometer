@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Play, Plus, Save, Trash2 } from 'lucide-react'
 import { api, type CustomStrategyItem, type RotationResult, type RotationSpec } from './api'
@@ -22,7 +23,7 @@ const templates: { name: string; spec: RotationSpec }[] = [
   { name: '股债金全天候动量', spec: { ...defaults, universe: ['510300', '511010', '518880'], safeAsset: '', factor: 'sharpe', weighting: 'inverse_vol', frequency: 'monthly', top: 2 } },
   { name: '红利＋成长双轮驱动', spec: { ...defaults, universe: ['510880', '159915', '588000'], factor: 'slope_r2', filter: 'ma', top: 2 } },
 ]
-const percent = (value: number) => `${(value * 100).toFixed(1)}%`
+const percent = (value: number) => `${fmtNumber(value * 100,1)}%`
 
 export default function RotationStrategy({ initialPool, initialStrategyId }: { initialPool?: string[]; initialStrategyId?: number }) {
   const [spec, setSpec] = useState<RotationSpec>(() => initialPool
@@ -176,7 +177,7 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
           <StrategyRebalance key={JSON.stringify(result.spec)} input={{ spec: { rotation: result.spec } }} />
           <EChart option={chart} height={300} />
           <div className="table-scroll"><table className="table static"><thead><tr><th>区间</th><th>轮动收益</th><th>基准收益</th><th>最大回撤</th><th>夏普</th></tr></thead><tbody>
-            {([['全样本', result.summary], ['样本内', result.inSample], ['样本外', result.outSample]] as const).map(([label, row]) => row && <tr key={label}><th scope="row">{label}</th><td>{percent(row.totalRet)}</td><td>{percent(row.benchRet)}</td><td>{percent(row.maxDD)}</td><td>{row.sharpe.toFixed(2)}</td></tr>)}
+            {([['全样本', result.summary], ['样本内', result.inSample], ['样本外', result.outSample]] as const).map(([label, row]) => row && <tr key={label}><th scope="row">{label}</th><td>{percent(row.totalRet)}</td><td>{percent(row.benchRet)}</td><td>{percent(row.maxDD)}</td><td>{fmtNumber(row.sharpe,2)}</td></tr>)}
           </tbody></table></div>
         </section>
         <section className="panel p-4"><h2 className="mt-0 text-base font-semibold">持仓占比</h2><EChart option={holdings} height={260} /></section>

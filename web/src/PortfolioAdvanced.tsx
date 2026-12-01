@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useMemo, useState } from 'react'
 import { api, type FrontierPoint, type PortfolioAdvanced as AdvancedData, type PortfolioAllocation, type PortfolioStress } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
@@ -5,7 +6,7 @@ import { pct } from './temperature'
 import { useTheme } from './theme'
 
 export const METHOD_NAMES: Record<string, string> = { inverse_vol: '逆波动率', risk_parity: '风险平价', min_variance: '最小方差', max_sharpe: '最大夏普' }
-const percent = (value: number) => `${(100 * value).toFixed(1)}%`
+const percent = (value: number) => `${fmtNumber(100 * value,1)}%`
 const point = (row: FrontierPoint) => [row.vol * 100, row.ret * 100]
 
 function StressCell({ stats }: { stats: PortfolioStress | null }) {
@@ -39,7 +40,7 @@ export default function PortfolioAdvanced({ id, onTrial }: { id: number; onTrial
     if (!allocation?.cloud?.length) return null
     const accent = cssVar('--accent'), ink = cssVar('--ink-2')
     return { animation: false, tooltip: { trigger: 'item', confine: true,
-      valueFormatter: (value: unknown) => Array.isArray(value) ? `${Number(value[0]).toFixed(2)}% 年化波动 · ${Number(value[1]).toFixed(2)}% 年化收益` : '—' },
+      valueFormatter: (value: unknown) => Array.isArray(value) ? `${fmtNumber(Number(value[0]),2)}% 年化波动 · ${fmtNumber(Number(value[1]),2)}% 年化收益` : '—' },
       grid: { top: 44, bottom: 49, left: 55, right: 32 },
       legend: { type: 'scroll', top: 0, left: 8, right: 10 },
       xAxis: { type: 'value', name: '年化波动', nameLocation: 'middle', nameGap: 27, scale: true, axisLabel: { formatter: '{value}%' } },
@@ -55,9 +56,9 @@ export default function PortfolioAdvanced({ id, onTrial }: { id: number; onTrial
   const heatmap = useMemo<EChartsOption | null>(() => {
     if (!allocation?.corr || allocation.assets.length < 2) return null
     const axes = allocation.assets.map(asset => asset.label || asset.key)
-    const values = allocation.corr.flatMap((row, y) => row.flatMap((value, x) => value == null ? [] : [[x, y, +value.toFixed(3)]]))
+    const values = allocation.corr.flatMap((row, y) => row.flatMap((value, x) => value == null ? [] : [[x, y, +fmtNumber(value,3)]]))
     return { animation: false, grid: { top: 8, left: 78, right: 18, bottom: 65 },
-      tooltip: { trigger: 'item', confine: true, valueFormatter: (v: unknown) => Array.isArray(v) ? `相关系数 ${Number(v[2]).toFixed(3)}` : '—' },
+      tooltip: { trigger: 'item', confine: true, valueFormatter: (v: unknown) => Array.isArray(v) ? `相关系数 ${fmtNumber(Number(v[2]),3)}` : '—' },
       xAxis: { type: 'category', data: axes, axisLabel: { rotate: 25, width: 75, overflow: 'truncate', hideOverlap: true } },
       yAxis: { type: 'category', data: axes, axisLabel: { width: 66, overflow: 'truncate', hideOverlap: true } },
       visualMap: { min: -1, max: 1, length: 130, orient: 'horizontal', left: 'center', bottom: 1,
@@ -108,3 +109,4 @@ export default function PortfolioAdvanced({ id, onTrial }: { id: number; onTrial
     </section>}
   </div>
 }
+

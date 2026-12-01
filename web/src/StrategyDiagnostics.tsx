@@ -1,9 +1,10 @@
+import { fmtNumber } from './fmt'
 import { useMemo, useState, type FormEvent } from 'react'
 import { api, type CustomBacktestResult, type CustomRule, type CustomSpec, type CustomStrategyItem, type DiagnosticsConfig, type RotationSpec, type ScanAxis, type ScanResult, type StrategyDiagnosticsResult, type YearlyStat } from './api'
 import EChart, { cssVar } from './EChart'
 import { useTheme } from './theme'
 
-const pct = (n: number) => `${(n * 100).toFixed(1)}%`
+const pct = (n: number) => `${fmtNumber(n * 100,1)}%`
 
 export function StrategyYearly({ years }: { years: YearlyStat[] }) {
   if (!years.length) return null
@@ -125,7 +126,7 @@ export default function StrategyDiagnostics({ spec, saved }: { spec: CustomSpec;
         const byDate = new Map((result.dates ?? []).map((date, index) => [date, result.equity[index]]))
         return { name, type: 'line', showSymbol: false, data: calendar.map((date) => byDate.get(date) ?? null) }
       }) }} />
-      <div className="table-scroll"><table className="table static"><thead><tr><th>策略</th><th>实际区间</th><th>收益</th><th>夏普</th><th>最大回撤</th></tr></thead><tbody>{compared.map(({ id, name, result }) => <tr key={id}><th scope="row">{name}</th><td>{result.from} 至 {result.to}</td><td>{pct(result.summary.totalRet)}</td><td>{result.summary.sharpe.toFixed(2)}</td><td>{pct(result.summary.maxDD)}</td></tr>)}</tbody></table></div>
+      <div className="table-scroll"><table className="table static"><thead><tr><th>策略</th><th>实际区间</th><th>收益</th><th>夏普</th><th>最大回撤</th></tr></thead><tbody>{compared.map(({ id, name, result }) => <tr key={id}><th scope="row">{name}</th><td>{result.from} 至 {result.to}</td><td>{pct(result.summary.totalRet)}</td><td>{fmtNumber(result.summary.sharpe,2)}</td><td>{pct(result.summary.maxDD)}</td></tr>)}</tbody></table></div>
     </>}
   </section>
 }

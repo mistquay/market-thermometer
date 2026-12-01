@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw, ShieldCheck } from 'lucide-react'
 import { api, ApiError, type JobStatus, type QualityReport } from './api'
@@ -138,14 +139,14 @@ export default function Quality() {
                     <tr key={t.symbol}>
                       <td className="mono font-medium">{t.symbol}</td>
                       <td className="num mono">{t.samples.toLocaleString('zh-CN')}</td>
-                      <td className="num mono">{(t.p50Ms / 1000).toFixed(2)}s</td>
-                      <td className="num mono">{(t.p95Ms / 1000).toFixed(2)}s</td>
-                      <td className="num mono">{(t.p99Ms / 1000).toFixed(2)}s</td>
-                      <td className={`num mono ${t.maxGapMs > 60000 ? 'bad-text' : ''}`}>{(t.maxGapMs / 1000).toFixed(1)}s</td>
+                      <td className="num mono">{fmtNumber(t.p50Ms / 1000,2)}s</td>
+                      <td className="num mono">{fmtNumber(t.p95Ms / 1000,2)}s</td>
+                      <td className="num mono">{fmtNumber(t.p99Ms / 1000,2)}s</td>
+                      <td className={`num mono ${t.maxGapMs > 60000 ? 'bad-text' : ''}`}>{fmtNumber(t.maxGapMs / 1000,1)}s</td>
                       <td className={`num mono ${t.gapsOver10s > 0 ? 'warn-text' : ''}`}>{t.gapsOver10s}</td>
                       <td className="num mono">
                         <span className={`tag ${t.uptimeRatio >= 0.99 ? 'tag-ok' : t.uptimeRatio >= 0.95 ? 'tag-warn' : 'tag-bad'}`}>
-                          {(t.uptimeRatio * 100).toFixed(2)}%
+                          {fmtNumber(t.uptimeRatio * 100,2)}%
                         </span>
                       </td>
                     </tr>
@@ -332,8 +333,8 @@ export default function Quality() {
                             <td>{SOURCE_NAMES[d.src] ?? d.src}</td>
                             <td className="mono">{d.date}</td>
                             <td>{DIFF_TEXT[d.kind] ?? d.kind}</td>
-                            <td className="num mono">{d.kind === 'only_source' ? '—' : d.local.toFixed(4)}</td>
-                            <td className="num mono">{d.kind === 'only_local' ? '—' : d.source.toFixed(4)}</td>
+                            <td className="num mono">{d.kind === 'only_source' ? '—' : fmtNumber(d.local,4)}</td>
+                            <td className="num mono">{d.kind === 'only_local' ? '—' : fmtNumber(d.source,4)}</td>
                           </tr>
                         ))}
                       </tbody>

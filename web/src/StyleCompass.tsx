@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useEffect, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { api, type StyleGroup } from './api'
@@ -43,7 +44,7 @@ function StyleCard({ group }: { group: StyleGroup }) {
     </div>
     {series.length > 0 && <EChart height={96} option={{
       grid: { left: 6, right: 6, top: 8, bottom: 19 },
-      tooltip: { trigger: 'axis', valueFormatter: (value: unknown) => Number(value).toFixed(4) },
+      tooltip: { trigger: 'axis', valueFormatter: (value: unknown) => fmtNumber(Number(value),4) },
       xAxis: { type: 'category', boundaryGap: false, data: series.map(point => point.date), axisLabel: { fontSize: 9, formatter: '{value}', hideOverlap: true } },
       yAxis: { type: 'value', scale: true, show: false },
       series: [{ type: 'line', name: '比价', data: series.map(point => point.value), showSymbol: series.length === 1, lineStyle: { width: 2, color: cssVar('--accent') }, itemStyle: { color: cssVar('--accent') } }],
@@ -58,3 +59,4 @@ function StyleCard({ group }: { group: StyleGroup }) {
     <a className="btn btn-ghost" href={href} aria-label={`用${title}的 ETF 池做轮动回测`}>轮动回测 <ArrowUpRight size={13} /></a>
   </article>
 }
+

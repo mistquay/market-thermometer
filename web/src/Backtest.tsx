@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckSquare, ChevronDown, ChevronRight, Eye, EyeOff, FlaskConical, Layers, PanelLeftClose, PanelLeftOpen, Play, Plus, RotateCcw, Save, ShieldCheck, SlidersHorizontal, Square, Trash2, TrendingUp, X } from 'lucide-react'
 import { api, type AblationResp, type BacktestResp, type FullParams, type ParamsResp, type RiskFreeMode, type ValuationMode } from './api'
@@ -371,7 +372,7 @@ export default function Backtest() {
         borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
-        valueFormatter: (v: unknown) => (typeof v === 'number' ? v.toFixed(2) : String(v)),
+        valueFormatter: (v: unknown) => (typeof v === 'number' ? fmtNumber(v,2) : String(v)),
       },
       legend: { show: false },
       xAxis: [
@@ -437,7 +438,7 @@ export default function Backtest() {
               opacity: hasInspect ? (isSel ? 1 : 0.5) : 0.95,
             },
             itemStyle: { color: c },
-            tooltip: { valueFormatter: (v: unknown) => typeof v === 'number' ? `净值 ${v.toFixed(3)}` : '—' },
+            tooltip: { valueFormatter: (v: unknown) => typeof v === 'number' ? `净值 ${fmtNumber(v,3)}` : '—' },
             markLine:
               idx === 0 && splitDate
                 ? {
@@ -476,7 +477,7 @@ export default function Backtest() {
               opacity: hasInspect ? (isSel ? 0.95 : 0.35) : 0.85,
             },
             itemStyle: { color: c },
-            tooltip: { valueFormatter: (v: unknown) => typeof v === 'number' ? `回撤 ${v.toFixed(2)}%` : '—' },
+            tooltip: { valueFormatter: (v: unknown) => typeof v === 'number' ? `回撤 ${fmtNumber(v,2)}%` : '—' },
             areaStyle: hasInspect && isSel ? { color: c, opacity: 0.16 } : !hasInspect && shownStrategies.length === 1 ? { color: c, opacity: 0.14 } : undefined,
           }
         }),
@@ -492,7 +493,7 @@ export default function Backtest() {
     const accent = cssVar('--accent')
     const cold = cssVar('--t-cold-2')
     const warn = cssVar('--warn')
-    const baseOutVal = +(ablation.rows[0].out.valRet * 100).toFixed(1)
+    const baseOutVal = +fmtNumber(ablation.rows[0].out.valRet * 100,1)
     const names = ablation.rows.map((row) => row.label.replace(/（.*?）/g, ''))
     return {
       animation: false,
@@ -504,7 +505,7 @@ export default function Backtest() {
         borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
-        valueFormatter: (v: unknown) => (typeof v === 'number' ? `${v >= 0 ? '+' : ''}${v.toFixed(1)}%` : String(v)),
+        valueFormatter: (v: unknown) => (typeof v === 'number' ? `${v >= 0 ? '+' : ''}${fmtNumber(v,1)}%` : String(v)),
       },
       legend: { top: 0, left: 0, textStyle: { color: ink, fontSize: 12 }, itemWidth: 12, itemHeight: 8 },
       xAxis: {
@@ -523,14 +524,14 @@ export default function Backtest() {
           name: '全区间·分层收益',
           type: 'bar',
           barMaxWidth: 22,
-          data: ablation.rows.map((row) => +(row.all.layeredRet * 100).toFixed(1)),
+          data: ablation.rows.map((row) => +fmtNumber(row.all.layeredRet * 100,1)),
           itemStyle: { color: accent, borderRadius: [4, 4, 0, 0] },
         },
         {
           name: '样本外·分层收益',
           type: 'bar',
           barMaxWidth: 22,
-          data: ablation.rows.map((row) => +(row.out.layeredRet * 100).toFixed(1)),
+          data: ablation.rows.map((row) => +fmtNumber(row.out.layeredRet * 100,1)),
           itemStyle: { color: cold, borderRadius: [4, 4, 0, 0] },
           markLine: {
             silent: true,
@@ -596,7 +597,7 @@ export default function Backtest() {
       })
 
     const hasPos = !!activeStratObj.position && activeStratObj.position.length === r.dates.length
-    const posPct = hasPos ? activeStratObj.position!.map((p) => +(p * 100).toFixed(1)) : []
+    const posPct = hasPos ? activeStratObj.position!.map((p) => +fmtNumber(p * 100,1)) : []
 
     const option: EChartsOption = {
       animation: false,
@@ -1363,7 +1364,7 @@ export default function Backtest() {
                                 key={k}
                                 className={`num mono ${x !== null && i !== k && Math.abs(x) > 0.8 ? 'warn-text' : ''}`}
                               >
-                                {x === null ? '—' : x.toFixed(2)}
+                                {x === null ? '—' : fmtNumber(x,2)}
                               </td>
                             ))}
                           </tr>

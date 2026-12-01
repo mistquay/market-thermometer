@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, ArrowLeft, ExternalLink, FlaskConical, Layers, Radio, RefreshCw, Scale, Search, Star, Wallet, X } from 'lucide-react'
 import { api, type Book, type BookSnap, type PMAccountView, type PMEvent, type PMMarket, type PMSignal, type PMState, type PricePoint } from './api'
@@ -16,8 +17,8 @@ function when(iso: string | number) {
   if (isNaN(d.getTime()) || d.getFullYear() < 2000) return '—'
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
-const usd = (x: number) => (x >= 1e6 ? `$${(x / 1e6).toFixed(2)}M` : x >= 1e3 ? `$${(x / 1e3).toFixed(1)}K` : `$${x.toFixed(0)}`)
-const cents = (p: number) => `${(p * 100).toFixed(1)}¢`
+const usd = (x: number) => (x >= 1e6 ? `$${fmtNumber(x / 1e6,2)}M` : x >= 1e3 ? `$${fmtNumber(x / 1e3,1)}K` : `$${fmtNumber(x,0)}`)
+const cents = (p: number) => `${fmtNumber(p * 100,1)}¢`
 const secs = (iso: string) => Math.floor(new Date(iso).getTime() / 1000)
 const slugFromHash = () => decodeURIComponent(location.hash.replace(/^#\/?predict\/?/, '').split('/')[0] ?? '')
 
@@ -305,7 +306,7 @@ function Home() {
               <span className="ml-1 text-xs font-normal text-[var(--ink-2)]">条信号</span>
             </div>
             <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-              {shadow ? `实时监控 ${activeEvals} 个盘口 · 阈值 ≥${(shadow.minEdge * 100).toFixed(0)}¢` : '未启用'}
+              {shadow ? `实时监控 ${activeEvals} 个盘口 · 阈值 ≥${fmtNumber(shadow.minEdge * 100,0)}¢` : '未启用'}
             </div>
           </button>
 
@@ -323,10 +324,10 @@ function Home() {
               )}
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
-              <span className="text-xl font-bold tracking-tight mono">${simEquity.toFixed(2)}</span>
+              <span className="text-xl font-bold tracking-tight mono">${fmtNumber(simEquity,2)}</span>
               {simSummary && simSummary.accounts.length > 0 && (
                 <span className={`text-xs font-medium mono ${simPnl >= 0 ? 'us-up' : 'us-down'}`}>
-                  {simPnl >= 0 ? '+' : '−'}${Math.abs(simPnl).toFixed(2)}
+                  {simPnl >= 0 ? '+' : '−'}${fmtNumber(Math.abs(simPnl),2)}
                 </span>
               )}
             </div>
@@ -734,7 +735,7 @@ function EventDetail({ slug }: { slug: string }) {
           symbolSize: 10,
           itemStyle: { color: same ? '#2563eb' : '#94a3b8' },
           label: { show: false },
-          name: `策略信号 ${s.outcome === 0 ? 'Up' : 'Down'} · P ${(s.p * 100).toFixed(1)}% / 卖一 ${(s.ask * 100).toFixed(1)}¢ / Edge +${(s.edge * 100).toFixed(1)}¢`,
+          name: `策略信号 ${s.outcome === 0 ? 'Up' : 'Down'} · P ${fmtNumber(s.p * 100,1)}% / 卖一 ${fmtNumber(s.ask * 100,1)}¢ / Edge +${fmtNumber(s.edge * 100,1)}¢`,
         }
       })
     const ordMarks = evOrders.map((o) => {
@@ -745,7 +746,7 @@ function EventDetail({ slug }: { slug: string }) {
         symbolSize: 11,
         itemStyle: { color: o.side === 'buy' ? '#f59e0b' : '#ef4444' },
         label: { show: false },
-        name: `模拟成交 [${o.accountName}] ${o.side === 'buy' ? '买入' : '卖出'} ${o.outcomeName} ${o.shares.toFixed(1)}份 @ ${(o.avgPrice * 100).toFixed(1)}¢`,
+        name: `模拟成交 [${o.accountName}] ${o.side === 'buy' ? '买入' : '卖出'} ${o.outcomeName} ${fmtNumber(o.shares,1)}份 @ ${fmtNumber(o.avgPrice * 100,1)}¢`,
       }
     })
     const allMarkPoints = [...sigMarks, ...ordMarks]
@@ -840,7 +841,7 @@ function EventDetail({ slug }: { slug: string }) {
     const bidPts = bidsSorted
       .map((l) => {
         cumB += l.size
-        return [+(l.price * 100).toFixed(1), Math.round(cumB)] as [number, number]
+        return [+fmtNumber(l.price * 100,1), Math.round(cumB)] as [number, number]
       })
       .reverse()
 
@@ -848,7 +849,7 @@ function EventDetail({ slug }: { slug: string }) {
     let cumA = 0
     const askPts = asksSorted.map((l) => {
       cumA += l.size
-      return [+(l.price * 100).toFixed(1), Math.round(cumA)] as [number, number]
+      return [+fmtNumber(l.price * 100,1), Math.round(cumA)] as [number, number]
     })
 
     const allPrices = [...bidPts.map((p) => p[0]), ...askPts.map((p) => p[0])]
@@ -884,7 +885,7 @@ function EventDetail({ slug }: { slug: string }) {
         type: 'value',
         splitNumber: 3,
         splitLine: { lineStyle: { color: line, type: 'dashed' } },
-        axisLabel: { color: ink, fontSize: 10.5, formatter: (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${v}`) },
+        axisLabel: { color: ink, fontSize: 10.5, formatter: (v: number) => (v >= 1000 ? `${fmtNumber(v / 1000,1)}k` : `${v}`) },
       },
       series: [
         {
@@ -912,7 +913,7 @@ function EventDetail({ slug }: { slug: string }) {
   }, [book, theme])
 
   const pickLevel = (price: number, side: 'buy' | 'sell') => {
-    const c = (price * 100).toFixed(1)
+    const c = fmtNumber(price * 100,1)
     setPresetLimit({ cents: c, side, seq: Date.now() })
     toast.info(`已填入${side === 'buy' ? '买入' : '卖出'}限价 ${c}¢`)
   }
@@ -1044,13 +1045,13 @@ function EventDetail({ slug }: { slug: string }) {
               {m.feeRate ? (
                 <>
                   {' '}· 吃单手续费 = 股数 × {m.feeRate} × p(1−p)
-                  {m.feeExp && m.feeExp !== 1 ? `^${m.feeExp}` : ''}（50¢ 约 {(m.feeRate * 50).toFixed(1)}%）
+                  {m.feeExp && m.feeExp !== 1 ? `^${m.feeExp}` : ''}（50¢ 约 {fmtNumber(m.feeRate * 50,1)}%）
                 </>
               ) : m.feeType ? (
                 <> · 手续费 <span className="mono">{m.feeType}</span></>
               ) : null}
               {ev && ev.priceToBeat !== undefined && ev.priceToBeat > 0 && (
-                <> · 起始价 <strong className="mono text-[var(--ink)]">{ev.priceToBeat.toFixed(2)}</strong>（Chainlink）</>
+                <> · 起始价 <strong className="mono text-[var(--ink)]">{fmtNumber(ev.priceToBeat,2)}</strong>（Chainlink）</>
               )}
               {snaps.length > 0 && <> · 本地盘口快照 {snaps.length} 条</>}
               {evSignals.length > 0 && <> · 策略信号 {evSignals.length} 条（图上 ▲）</>}
@@ -1105,7 +1106,7 @@ function EventDetail({ slug }: { slug: string }) {
                             style={{ width: `${bidW}%` }}
                           />
                           <span className="relative text-right font-medium us-up">{bid ? cents(bid.price) : ''}</span>
-                          <span className="relative text-right text-[var(--ink-2)]">{bid ? bid.size.toFixed(0) : ''}</span>
+                          <span className="relative text-right text-[var(--ink-2)]">{bid ? fmtNumber(bid.size,0) : ''}</span>
                         </div>
                         <div
                           onClick={() => ask && pickLevel(ask.price, 'buy')}
@@ -1117,7 +1118,7 @@ function EventDetail({ slug }: { slug: string }) {
                             style={{ width: `${askW}%` }}
                           />
                           <span className="relative text-right font-medium us-down">{ask ? cents(ask.price) : ''}</span>
-                          <span className="relative text-right text-[var(--ink-2)]">{ask ? ask.size.toFixed(0) : ''}</span>
+                          <span className="relative text-right text-[var(--ink-2)]">{ask ? fmtNumber(ask.size,0) : ''}</span>
                         </div>
                       </div>
                     )
@@ -1133,3 +1134,4 @@ function EventDetail({ slug }: { slug: string }) {
     </div>
   )
 }
+

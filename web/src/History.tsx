@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useEffect, useMemo, useState } from 'react'
 import { Activity, ArrowDownRight, ArrowUpRight, Flame, Snowflake, TrendingUp } from 'lucide-react'
 import { api, type ScoreSeries } from './api'
@@ -388,20 +389,20 @@ export default function History() {
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
               <span className="text-2xl font-bold tracking-tight mono text-[var(--accent)]">
-                {sliceInfo.tsLast !== null ? sliceInfo.tsLast.toFixed(1) : '—'}
+                {sliceInfo.tsLast !== null ? fmtNumber(sliceInfo.tsLast,1) : '—'}
               </span>
               <span className="text-xs text-[var(--ink-2)] mono">
-                均值 {sliceInfo.tsAvg !== null ? sliceInfo.tsAvg.toFixed(1) : '—'}
+                均值 {sliceInfo.tsAvg !== null ? fmtNumber(sliceInfo.tsAvg,1) : '—'}
               </span>
             </div>
             <div className="mt-1 flex items-center gap-3 text-[11.5px] mono">
               <span className="inline-flex items-center gap-1 text-[var(--t-cold-2)]">
                 <Snowflake className="h-3 w-3" />
-                冰点 {(sliceInfo.coldPct * 100).toFixed(0)}% ({sliceInfo.coldDays}日)
+                冰点 {fmtNumber(sliceInfo.coldPct * 100,0)}% ({sliceInfo.coldDays}日)
               </span>
               <span className="inline-flex items-center gap-1 text-[var(--t-hot-2)]">
                 <Flame className="h-3 w-3" />
-                过热 {(sliceInfo.hotPct * 100).toFixed(0)}% ({sliceInfo.hotDays}日)
+                过热 {fmtNumber(sliceInfo.hotPct * 100,0)}% ({sliceInfo.hotDays}日)
               </span>
             </div>
           </div>
@@ -413,13 +414,13 @@ export default function History() {
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
               <span className="text-2xl font-bold tracking-tight mono text-[var(--t-hot-1)]">
-                {sliceInfo.vLast !== null ? sliceInfo.vLast.toFixed(1) : '—'}
+                {sliceInfo.vLast !== null ? fmtNumber(sliceInfo.vLast,1) : '—'}
               </span>
             </div>
             <div className="mt-1 flex items-center gap-3 text-[11.5px] text-[var(--ink-2)] mono">
-              <span>便宜区 {(sliceInfo.cheapPct * 100).toFixed(0)}%</span>
+              <span>便宜区 {fmtNumber(sliceInfo.cheapPct * 100,0)}%</span>
               <span>·</span>
-              <span>昂贵区 {(sliceInfo.expPct * 100).toFixed(0)}%</span>
+              <span>昂贵区 {fmtNumber(sliceInfo.expPct * 100,0)}%</span>
             </div>
           </div>
 

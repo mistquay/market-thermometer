@@ -1,10 +1,11 @@
+import { fmtNumber } from '../fmt'
 // ECharts 渲染器：K 线 + 成交量双网格，或收盘价折线，支持模拟盘买卖点叠加与向左拖动无限加载。
 import { useCallback, useMemo, useRef } from 'react'
 import type * as echarts from 'echarts/core'
 import EChart, { cssVar, type EChartsOption } from '../EChart'
 import { useTheme } from '../theme'
 import { marketPalette } from '../marketPalette'
-import { DOWN, UP, tradeFocusBounds, type KlineProps } from './kline'
+import { DOWN, tradeFocusBounds, type KlineProps } from './kline'
 
 const replaceSeries = ['series', 'legend']
 
@@ -104,8 +105,8 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
           symbol: m.side === 'buy' ? 'triangle' : 'path://M0,0 L10,0 L5,10 Z',
           symbolSize: 11,
           symbolOffset: [0, m.side === 'buy' ? 12 : -12],
-          itemStyle: { color: m.side === 'buy' ? UP : DOWN },
-          label: { show: true, formatter: m.text, color: m.side === 'buy' ? UP : DOWN, fontSize: 10, position: m.side === 'buy' ? 'bottom' : 'top' },
+          itemStyle: { color: m.side === 'buy' ? cssVar('--signal-buy') : DOWN },
+          label: { show: true, formatter: m.text, color: m.side === 'buy' ? cssVar('--signal-buy') : DOWN, fontSize: 10, position: m.side === 'buy' ? 'bottom' : 'top' },
           name: m.detail || `${m.date} ${m.text}`,
         }
       })
@@ -148,7 +149,7 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       xAxis: pane ? [{ ...xAxis, axisLabel: { show: false }, axisTick: { show: false } }, { ...xAxis, gridIndex: 1 }] : [xAxis],
       yAxis: pane ? [yAxis, { ...yAxis, gridIndex: 1, scale: pane.name !== 'VOL', min: pane.name === 'RSI' ? 0 : null,
         max: pane.name === 'RSI' ? 100 : null, splitLine: { show: false }, axisLabel: { color: ink, fontSize: 11,
-          formatter: (v: number) => pane.name === 'VOL' && v >= 1e4 ? `${(v / 1e4).toFixed(0)}万` : `${v}` } }] : [yAxis],
+          formatter: (v: number) => pane.name === 'VOL' && v >= 1e4 ? `${fmtNumber(v / 1e4,0)}万` : `${v}` } }] : [yAxis],
       dataZoom: [
         { type: 'inside', xAxisIndex, ...zoom },
         { type: 'slider', xAxisIndex, height: 18, bottom: 8, borderColor: cssVar('--line'), textStyle: { color: ink }, ...zoom },

@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useEffect, useState } from 'react'
 import { api, type SimJournalGroup, type SimJournalStats, type SimOrder } from './api'
 import EChart, { cssVar } from './EChart'
@@ -65,7 +66,7 @@ export function SimJournalPanel({ accountId, orders }: { accountId: number; orde
       {data.months.length > 0 && <div><h3>月度已实现盈亏（元）</h3><EChart height={210} option={{
         grid: { left: 16, right: 16, top: 12, bottom: 12, containLabel: true },
         tooltip: { trigger: 'axis' }, xAxis: { type: 'category', data: data.months.map(row => row.label) }, yAxis: { type: 'value' },
-        series: [{ name: '已实现盈亏', type: 'bar', barMaxWidth: 38, data: data.months.map(row => ({ value: +row.pnl.toFixed(2), itemStyle: { color: cssVar(row.pnl >= 0 ? '--cn-up' : '--cn-down') } })) }],
+        series: [{ name: '已实现盈亏', type: 'bar', barMaxWidth: 38, data: data.months.map(row => ({ value: +fmtNumber(row.pnl,2), itemStyle: { color: cssVar(row.pnl >= 0 ? '--cn-up' : '--cn-down') } })) }],
       }} /></div>}
     </div>}
   </section>

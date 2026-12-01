@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useMemo, useState } from 'react'
 import { CandlestickChart, Download } from 'lucide-react'
 import type { CustomTarget, CustomTrade } from './api'
@@ -29,7 +30,7 @@ function csvCell(value: string | number) {
 function downloadTrades(rows: readonly Trade[], target: CustomTarget | undefined, filename: string) {
   const header = ['标的', '首次买入', '建仓均价', '分批', '买入原因', '清仓或估值日期', '清仓或估值价', '离场原因', '持有交易日', '收益率 (%)', '状态']
   const body = rows.map((tr) => [target ? `${target.code} ${target.name}` : `证券 ${tr.code ?? ''}`, tr.buyDate, tr.buyPrice, tr.tranches ?? 1,
-    tr.buyWhy, tr.sellDate, tr.sellPrice, tr.sellWhy, tr.holdDays, Number((tr.ret * 100).toFixed(4)), tr.open ? '持仓中' : '已平仓'])
+    tr.buyWhy, tr.sellDate, tr.sellPrice, tr.sellWhy, tr.holdDays, Number(fmtNumber(tr.ret * 100,4)), tr.open ? '持仓中' : '已平仓'])
   const url = URL.createObjectURL(new Blob(['\uFEFF', [header, ...body].map(row => row.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }))
   const link = document.createElement('a')
   link.href = url
@@ -73,10 +74,10 @@ export default function TradeDetails({ trades, target, filename }: { trades: rea
             <th className="num" scope="col">本轮收益</th>{target && <th scope="col">看盘</th>}</tr></thead>
           <tbody>{rows.map((tr, i) => <tr key={`${tr.code ?? ''}:${tr.buyDate}:${tr.sellDate}:${i}`}>
             {!target && <td className="mono small nowrap">{tr.code}</td>}
-            <td className="mono small nowrap">{tr.buyDate}</td><td className="num mono small">{tr.buyPrice.toFixed(2)}</td>
+            <td className="mono small nowrap">{tr.buyDate}</td><td className="num mono small">{fmtNumber(tr.buyPrice,2)}</td>
             <td className="num nowrap">{tr.tranches ?? 1} 批</td><td className="small">{tr.buyWhy}</td>
             <td className="mono small nowrap">{tr.sellDate}{tr.open && <span className="tag tag-cold ml-1">持仓中</span>}</td>
-            <td className="num mono small">{tr.sellPrice.toFixed(2)}</td><td className="small">{tr.sellWhy}</td>
+            <td className="num mono small">{fmtNumber(tr.sellPrice,2)}</td><td className="small">{tr.sellWhy}</td>
             <td className="num mono small nowrap">{tr.holdDays} 天</td><td className={`num mono small font-semibold ${tr.ret >= 0 ? 'up' : 'down'}`}>{pct(tr.ret, 2)}</td>
             {target && <td className="nowrap"><a className="btn btn-ghost" href={`#/quote?${new URLSearchParams({
               kind: target.kind, code: target.code, date: tr.buyDate, end: tr.sellDate, ...(tr.open ? { open: '1' } : {}),

@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { FlaskConical, Play } from 'lucide-react'
 import { api, type PMBucketStat, type PMEvalConfig, type PMEvalReport } from './api'
@@ -25,8 +26,8 @@ const DEFAULT_CFG: PMEvalConfig = {
   useFairLimit: true,
 }
 
-const pct = (x: number) => `${(x * 100).toFixed(1)}%`
-const money = (x: number) => `${x < 0 ? '−' : ''}$${Math.abs(x).toFixed(2)}`
+const pct = (x: number) => `${fmtNumber(x * 100,1)}%`
+const money = (x: number) => `${x < 0 ? '−' : ''}$${fmtNumber(Math.abs(x),2)}`
 const signedMoney = (x: number) => (
   <span className={x > 0 ? 'us-up' : x < 0 ? 'us-down' : ''}>
     {x > 0 ? '+' : ''}
@@ -229,7 +230,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
           name: '1股理论盈亏 ($)',
           nameTextStyle: { color: ink, fontSize: 11 },
           splitLine: { lineStyle: { color: line, type: 'dashed' } },
-          axisLabel: { color: ink, fontSize: 11, formatter: (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}` },
+          axisLabel: { color: ink, fontSize: 11, formatter: (v: number) => `${v >= 0 ? '+' : ''}${fmtNumber(v,1)}` },
         },
         {
           type: 'value',
@@ -247,7 +248,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
           type: 'bar',
           barMaxWidth: 32,
           data: raw.map((b) => ({
-            value: +b.theoreticalPnL.toFixed(2),
+            value: +fmtNumber(b.theoreticalPnL,2),
             itemStyle: {
               color: b.theoreticalPnL >= 0 ? ok : bad,
               borderRadius: b.theoreticalPnL >= 0 ? [4, 4, 0, 0] : [0, 0, 4, 4],
@@ -258,7 +259,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
           name: '实际胜率 (%)',
           type: 'line',
           yAxisIndex: 1,
-          data: raw.map((b) => (b.resolved > 0 ? +(b.winRate * 100).toFixed(1) : null)),
+          data: raw.map((b) => (b.resolved > 0 ? +fmtNumber(b.winRate * 100,1) : null)),
           symbolSize: 7,
           lineStyle: { color: accent, width: 2 },
           itemStyle: { color: accent },
@@ -267,7 +268,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
           name: '模型均价 (%)',
           type: 'line',
           yAxisIndex: 1,
-          data: raw.map((b) => +(b.avgModelP * 100).toFixed(1)),
+          data: raw.map((b) => +fmtNumber(b.avgModelP * 100,1)),
           symbolSize: 6,
           lineStyle: { color: warn, width: 1.5, type: 'dashed' },
           itemStyle: { color: warn },
@@ -408,7 +409,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
               <div className="mt-1 text-lg font-bold mono">
                 {pct(rep.overall.winRate)} <span className="text-xs font-normal text-[var(--ink-3)]">vs {pct(rep.overall.avgModelP)}</span>
               </div>
-              <div className="mt-0.5 text-[11px] text-[var(--ink-3)] mono">Brier {rep.overall.brier.toFixed(4)} · 已结算 {rep.overall.resolved}</div>
+              <div className="mt-0.5 text-[11px] text-[var(--ink-3)] mono">Brier {fmtNumber(rep.overall.brier,4)} · 已结算 {rep.overall.resolved}</div>
             </div>
             <div className="panel p-3.5">
               <div className="text-xs text-[var(--ink-2)]">回放净盈亏</div>
@@ -420,7 +421,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
             <div className="panel p-3.5">
               <div className="text-xs text-[var(--ink-2)]">成交额 ROI / 手续费</div>
               <div className="mt-1 text-lg font-bold mono">
-                <span className={rep.replay.roiOnVolume >= 0 ? 'us-up' : 'us-down'}>{(rep.replay.roiOnVolume * 100).toFixed(2)}%</span>
+                <span className={rep.replay.roiOnVolume >= 0 ? 'us-up' : 'us-down'}>{fmtNumber(rep.replay.roiOnVolume * 100,2)}%</span>
               </div>
               <div className="mt-0.5 text-[11px] text-[var(--ink-3)] mono">
                 额 {money(rep.replay.totalGross)} · 费 {money(rep.replay.totalFees)}
@@ -429,16 +430,16 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
             <div className="panel p-3.5">
               <div className="text-xs text-[var(--ink-2)]">最大回撤 / 平均滑点</div>
               <div className="mt-1 text-lg font-bold mono">
-                <span className="us-down">{(rep.replay.maxDD * 100).toFixed(2)}%</span>
+                <span className="us-down">{fmtNumber(rep.replay.maxDD * 100,2)}%</span>
               </div>
               <div className="mt-0.5 text-[11px] text-[var(--ink-3)] mono">
                 滑点 {rep.replay.avgSlippage >= 0 ? '+' : ''}
-                {(rep.replay.avgSlippage * 100).toFixed(2)}¢
+                {fmtNumber(rep.replay.avgSlippage * 100,2)}¢
               </div>
             </div>
             <div className="panel p-3.5">
               <div className="text-xs text-[var(--ink-2)]">聚类夏普 / 跳过笔数</div>
-              <div className="mt-1 text-lg font-bold mono">{rep.replay.clusterSharpe.toFixed(2)}</div>
+              <div className="mt-1 text-lg font-bold mono">{fmtNumber(rep.replay.clusterSharpe,2)}</div>
               <div className="mt-0.5 text-[11px] text-[var(--ink-3)] mono">
                 超时 {rep.replay.skippedStale} · 缺簿 {rep.replay.skippedNoBook} · 风控 {rep.replay.skippedRisk} · 未成 {rep.replay.skippedNoFill}
               </div>
@@ -543,9 +544,9 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
                       <td className="small muted">{KSRC_LABEL[tr.kSrc] ?? tr.kSrc}</td>
                       <td className="num mono small">{tr.tau}s</td>
                       <td className="num mono small">{pct(tr.p)}</td>
-                      <td className="num mono small">{(tr.signalAsk * 100).toFixed(1)}¢</td>
-                      <td className="num mono small">{tr.status === 'filled' ? `${(tr.fillAvg * 100).toFixed(1)}¢` : '—'}</td>
-                      <td className="num mono small">{tr.status === 'filled' ? tr.shares.toFixed(1) : '—'}</td>
+                      <td className="num mono small">{fmtNumber(tr.signalAsk * 100,1)}¢</td>
+                      <td className="num mono small">{tr.status === 'filled' ? `${fmtNumber(tr.fillAvg * 100,1)}¢` : '—'}</td>
+                      <td className="num mono small">{tr.status === 'filled' ? fmtNumber(tr.shares,1) : '—'}</td>
                       <td className="num mono small">{tr.status === 'filled' ? signedMoney(tr.pnl) : '—'}</td>
                       <td className="small">
                         {tr.status === 'filled' ? (
@@ -601,12 +602,12 @@ function BucketTable({ title, rows, labelOf }: { title: string; rows: PMBucketSt
                 <td className="num mono">{b.resolved}</td>
                 <td className="num mono">{b.resolved > 0 ? pct(b.winRate) : '—'}</td>
                 <td className="num mono">{pct(b.avgModelP)}</td>
-                <td className="num mono">{(b.avgAsk * 100).toFixed(1)}¢</td>
-                <td className="num mono">{b.resolved > 0 ? b.brier.toFixed(4) : '—'}</td>
+                <td className="num mono">{fmtNumber(b.avgAsk * 100,1)}¢</td>
+                <td className="num mono">{b.resolved > 0 ? fmtNumber(b.brier,4) : '—'}</td>
                 <td className="num mono">
                   <span className={b.theoreticalPnL > 0 ? 'us-up' : b.theoreticalPnL < 0 ? 'us-down' : ''}>
                     {b.theoreticalPnL >= 0 ? '+' : ''}
-                    {b.theoreticalPnL.toFixed(2)}
+                    {fmtNumber(b.theoreticalPnL,2)}
                   </span>
                 </td>
               </tr>
@@ -624,3 +625,4 @@ function BucketTable({ title, rows, labelOf }: { title: string; rows: PMBucketSt
     </section>
   )
 }
+

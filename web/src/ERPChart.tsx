@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useEffect, useMemo, useState } from 'react'
 import { api, type ERPHistory } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
@@ -60,7 +61,7 @@ export default function ERPChart({ id, modelERP }: { id?: string; modelERP?: { p
       grid: { left: 54, right: 59, top: 29, bottom: 49 },
       xAxis: { type: 'category', data: dates, boundaryGap: false, axisLabel: { color: ink, hideOverlap: true } },
       yAxis: [
-        { type: 'value', name: 'ERP', min: +(lower - pad).toFixed(2), max: +(upper + pad).toFixed(2), axisLabel: { color: ink, formatter: '{value}%' }, splitLine: { lineStyle: { color: grid } } },
+        { type: 'value', name: 'ERP', min: +fmtNumber(lower - pad,2), max: +fmtNumber(upper + pad,2), axisLabel: { color: ink, formatter: '{value}%' }, splitLine: { lineStyle: { color: grid } } },
         { type: 'value', name: overlay === 'close' ? '点' : '收益率', scale: true, axisLabel: { color: ink, ...(overlay === 'bondY10' ? { formatter: '{value}%' } : {}) }, splitLine: { show: false } },
       ],
       dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: 8, height: 16, borderColor: cssVar('--line') }],
@@ -68,7 +69,7 @@ export default function ERPChart({ id, modelERP }: { id?: string; modelERP?: { p
         {
           name: '股债利差', type: 'line', data: values, showSymbol: false, connectNulls: false, sampling: 'lttb',
           lineStyle: { width: 1.8, color: accent }, itemStyle: { color: accent },
-          tooltip: { valueFormatter: (v: number | null) => v == null ? '—' : `${v.toFixed(2)}%` },
+          tooltip: { valueFormatter: (v: number | null) => v == null ? '—' : `${fmtNumber(v,2)}%` },
           markLine: { silent: true, symbol: 'none', label: { show: false }, lineStyle: { color: ink, type: 'dashed' }, data: [{ name: '全历史均值', yAxis: data.mean }] },
           markArea: { silent: true, data: [
             [{ yAxis: data.plus1Std, itemStyle: { color: high, opacity: 0.12 } }, { yAxis: upper + pad }],
@@ -78,7 +79,7 @@ export default function ERPChart({ id, modelERP }: { id?: string; modelERP?: { p
         {
           name: secondary, type: 'line', data: data[overlay].slice(first, end), yAxisIndex: 1, showSymbol: false, sampling: 'lttb',
           lineStyle: { color: ink, opacity: 0.65, width: 1.1 }, itemStyle: { color: ink },
-          tooltip: { valueFormatter: (v: number | null) => v == null ? '—' : `${v.toFixed(2)}${overlay === 'close' ? ' 点' : '%'}` },
+          tooltip: { valueFormatter: (v: number | null) => v == null ? '—' : `${fmtNumber(v,2)}${overlay === 'close' ? ' 点' : '%'}` },
         },
       ],
     }

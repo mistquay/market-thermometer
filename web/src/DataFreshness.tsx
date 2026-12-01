@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { api, type FreshnessKey, type FreshnessReport, type FreshnessSettings, type JobStatus } from './api'
@@ -79,7 +80,7 @@ export default function DataFreshness({ revision, running, onJob, onCore, onStoc
       <div className="grid gap-px bg-[var(--line)] sm:grid-cols-2 xl:grid-cols-3">
         {data.domains.map((domain) => {
           const info = state[domain.status]
-          const coverage = domain.total ? (100 * domain.covered / domain.total).toFixed(0) : null
+          const coverage = domain.total ? fmtNumber(100 * domain.covered / domain.total,0) : null
           return <article key={domain.key} className="grid content-start gap-2 bg-[var(--panel)] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="m-0 text-sm font-semibold">{domain.name}</h3>

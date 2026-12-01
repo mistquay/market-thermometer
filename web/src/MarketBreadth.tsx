@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { ArrowUpRight } from 'lucide-react'
 import type { MarketBreadth, Num } from './api'
 
@@ -15,7 +16,7 @@ function HeatCell({ value }: { value: Num }) {
   const tone = value === null || value === 0 ? '' : value > 0 ? 'up' : 'down'
   const tint = value === null || value === 0 ? undefined : `color-mix(in sRGB, var(${value > 0 ? '--cn-up' : '--cn-down'}) ${Math.min(24, 5 + Math.abs(value) * 280)}%, transparent)`
   return <td className="num mono"><span className={`inline-block min-w-14 rounded px-1.5 py-0.5 ${tone}`} style={{ backgroundColor: tint }}>
-    {value === null ? '—' : `${value > 0 ? '+' : ''}${(value * 100).toFixed(1)}%`}
+    {value === null ? '—' : `${value > 0 ? '+' : ''}${fmtNumber(value * 100,1)}%`}
   </span></td>
 }
 
@@ -53,7 +54,7 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
             <dl className="mb-0 grid grid-cols-3 gap-2 pt-2">
               {data.movingAverage.map(({ period, above, coverage }) => <div key={period}>
                 <dt className="muted mono">MA{period}</dt>
-                <dd className="m-0 mono text-base font-semibold">{coverage ? `${(100 * above / coverage).toFixed(1)}%` : '—'}</dd>
+                <dd className="m-0 mono text-base font-semibold">{coverage ? `${fmtNumber(100 * above / coverage,1)}%` : '—'}</dd>
                 <dd className="muted m-0">{above.toLocaleString()} / {coverage.toLocaleString()} 只</dd>
               </div>)}
             </dl>

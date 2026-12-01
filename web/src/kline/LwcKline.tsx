@@ -1,3 +1,4 @@
+import { fmtNumber } from '../fmt'
 // TradingView Lightweight Charts 渲染器（Apache-2.0）。按许可要求保留图上的 TradingView 归属标志
 // （库的类型说明：保留 attributionLogo 即满足链接要求）。
 import { useEffect, useRef, useState } from 'react'
@@ -8,7 +9,7 @@ import {
 import { cssVar } from '../EChart'
 import { useTheme } from '../theme'
 import { marketPalette } from '../marketPalette'
-import { DOWN, UP, tradeFocusBounds, type KlineData, type KlineProps, type Num } from './kline'
+import { DOWN, tradeFocusBounds, type KlineData, type KlineProps, type Num } from './kline'
 import { priceOverlays } from './priceOverlays'
 
 type Legend = { date: string; o?: number; h?: number; l?: number; c?: number; v?: number; lines: { name: string; color: string; v: Num }[]; pane: { name: string; color: string; v: Num }[] }
@@ -32,8 +33,8 @@ const timeKey = (t: Time) => typeof t === 'object'
 
 const fmt = (x: number | undefined | null, digits = 3) => (x === undefined || x === null ? '—' : x.toFixed(digits))
 const fmtVol = (x: number | undefined, unit?: string) => (x === undefined ? '—'
-  : unit ? `${x >= 1e4 ? x.toFixed(0) : x.toPrecision(4)} ${unit}`
-  : x >= 1e8 ? `${(x / 1e8).toFixed(2)} 亿股` : `${(x / 1e4).toFixed(0)} 万股`)
+  : unit ? `${x >= 1e4 ? fmtNumber(x,0) : x.toPrecision(4)} ${unit}`
+  : x >= 1e8 ? `${fmtNumber(x / 1e8,2)} 亿股` : `${fmtNumber(x / 1e4,0)} 万股`)
 
 export default function LwcKline({ data, height, seriesKey, onReachLeft, loadingMore, palette = 'cn' }: KlineProps) {
   const box = useRef<HTMLDivElement>(null)
@@ -178,7 +179,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
           .map((m) => ({
             time: m.date as Time,
             position: m.side === 'buy' ? 'belowBar' : 'aboveBar',
-            color: m.side === 'buy' ? UP : DOWN,
+            color: m.side === 'buy' ? cssVar('--signal-buy') : DOWN,
             shape: m.side === 'buy' ? 'arrowUp' : 'arrowDown',
             text: m.text,
             size: 1.2,
@@ -301,3 +302,4 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
     </div>
   )
 }
+

@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
@@ -75,7 +76,7 @@ function GaugeMeter({
     const b = Math.max(a, to - (to === 100 ? 0 : gap))
     const p1 = polar(a)
     const p2 = polar(b)
-    return `M ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} A ${r} ${r} 0 0 1 ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`
+    return `M ${fmtNumber(p1.x,2)} ${fmtNumber(p1.y,2)} A ${r} ${r} 0 0 1 ${fmtNumber(p2.x,2)} ${fmtNumber(p2.y,2)}`
   }
 
   const needle = clamped !== null ? polar(clamped, r) : null
@@ -187,7 +188,7 @@ function Delta({ cur, prev }: { cur: Num; prev: Num }) {
     >
       {up ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
       {up ? '+' : ''}
-      {d.toFixed(1)}
+      {fmtNumber(d,1)}
       <span className="ml-0.5 text-[10px] opacity-80">较前日</span>
     </span>
   )
@@ -385,11 +386,11 @@ export default function Overview() {
     const accent = cssVar('--accent')
     const pts = valid.map((x) => {
       const pct10 = x.pePct10Y!
-      const dist = +(x.ma200Dist! * 100).toFixed(1)
+      const dist = +fmtNumber(x.ma200Dist! * 100,1)
       const erp = x.erp ?? null
       const color = pct10 <= 30 ? cold : pct10 >= 70 ? hot : accent
       const value: [number, number, Num, Num, Num, Num] = [
-        +pct10.toFixed(1), dist, erp, x.pe ?? null, x.pePct5Y ?? null, x.ret60d == null ? null : x.ret60d * 100,
+        +fmtNumber(pct10,1), dist, erp, x.pe ?? null, x.pePct5Y ?? null, x.ret60d == null ? null : x.ret60d * 100,
       ]
       return {
         name: x.name,
@@ -566,7 +567,7 @@ export default function Overview() {
     if (values.filter(value => value !== null).length < 2) return null
     const accent = cssVar('--accent')
     return { animation: false, grid: { left: 1, right: 2, top: 7, bottom: 5 },
-      tooltip: { trigger: 'axis', confine: true, valueFormatter: (v: unknown) => typeof v === 'number' ? `${v.toFixed(2)}%` : '—' },
+      tooltip: { trigger: 'axis', confine: true, valueFormatter: (v: unknown) => typeof v === 'number' ? `${fmtNumber(v,2)}%` : '—' },
       xAxis: { type: 'category', show: false, boundaryGap: false, data: recent.map(row => row.date) },
       yAxis: { type: 'value', show: false, scale: true },
       series: [{ type: 'line', name: '股债利差', data: values, showSymbol: false, lineStyle: { color: accent, width: 1.6 }, itemStyle: { color: accent }, areaStyle: { color: accent, opacity: 0.08 } }],
@@ -792,7 +793,7 @@ export default function Overview() {
                           const pct10 = x.pePct10Y
                           const pctColor = (v: Num) =>
                             v === null ? 'var(--ink-2)' : v <= 30 ? 'var(--t-cold-2)' : v >= 70 ? 'var(--t-hot-2)' : 'var(--accent)'
-                          const pFmt = (v: Num) => (v == null ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}%`)
+                          const pFmt = (v: Num) => (v == null ? '—' : `${v >= 0 ? '+' : ''}${fmtNumber(v * 100,1)}%`)
                           const direction = (v: Num) => v == null ? 'muted' : v >= 0 ? 'up' : 'down'
                           return (
                             <tr key={x.code}>
@@ -807,14 +808,14 @@ export default function Overview() {
                                 <td colSpan={5} className="muted small">暂不可用：{x.error}</td>
                               ) : (
                                 <>
-                                  <td className="num mono nowrap">{x.close.toFixed(2)}</td>
+                                  <td className="num mono nowrap">{fmtNumber(x.close,2)}</td>
                                   <td className="num mono nowrap">
-                                    {x.pe !== null ? x.pe.toFixed(2) : '—'}
+                                    {x.pe !== null ? fmtNumber(x.pe,2) : '—'}
                                     {x.peDegraded && <div className="small muted">成分估算</div>}
                                     {x.peDate && x.peDate !== x.date && <div className="small muted">{x.peDate}</div>}
                                   </td>
                                   <td className="num mono nowrap">
-                                    <strong style={{ color: pctColor(pct10) }}>{pct10 !== null ? `${pct10.toFixed(0)}%` : '—'}</strong>
+                                    <strong style={{ color: pctColor(pct10) }}>{pct10 !== null ? `${fmtNumber(pct10,0)}%` : '—'}</strong>
                                   </td>
                                   <td className="num mono small nowrap">
                                     <span className={direction(x.ret20d)}>{pFmt(x.ret20d)}</span>
@@ -946,7 +947,7 @@ export default function Overview() {
                         const sLabel =
                           etf.status === 'cold' ? '冰点低迷' : etf.status === 'cool' ? '低温蓄势' : etf.status === 'hot' ? '短期过热' : '趋势活跃'
                         const rFmt = (v: Num) =>
-                          v === null ? '—' : <span className={v > 0 ? 'up' : v < 0 ? 'down' : ''}>{`${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`}</span>
+                          v === null ? '—' : <span className={v > 0 ? 'up' : v < 0 ? 'down' : ''}>{`${v > 0 ? '+' : ''}${fmtNumber(v * 100,1)}%`}</span>
                         return (
                           <tr
                             key={etf.code}
@@ -962,14 +963,14 @@ export default function Overview() {
                             <td className="nowrap">
                               <span className="tag tag-muted">{etf.category}</span>
                             </td>
-                            <td className="num mono nowrap">{etf.close.toFixed(3)}</td>
+                            <td className="num mono nowrap">{fmtNumber(etf.close,3)}</td>
                             <td className="nowrap">
                               <div className="flex items-center gap-2.5">
                                 <div className="h-2 w-24 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                                   <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(2, etf.temp))}%`, background: tColor }} />
                                 </div>
                                 <strong className="mono text-xs" style={{ color: tColor }}>
-                                  {etf.temp.toFixed(0)}°
+                                  {fmtNumber(etf.temp,0)}°
                                 </strong>
                                 <span className="text-[11px]" style={{ color: tColor }}>
                                   {sLabel}
@@ -999,11 +1000,11 @@ export default function Overview() {
                 <div className="mt-2 rounded-lg border border-[var(--line)] bg-[var(--panel)] px-3 py-2 mono">
                   <div>ERP = 1/PE(T-1) − Y10(T-1)</div>
                   {data.raw?.peDegraded && data.raw.pe != null && (
-                    <div className="mt-1">当日成分估算 PE {data.raw.pe.toFixed(2)}</div>
+                    <div className="mt-1">当日成分估算 PE {fmtNumber(data.raw.pe,2)}</div>
                   )}
                   {!data.raw?.peDegraded && data.raw?.pe != null && data.raw?.bondY10 != null && (
                     <div className="mt-1 text-[var(--ink)]">
-                      = 1/{data.raw.pe.toFixed(2)} − {data.raw.bondY10.toFixed(2)}% ={' '}
+                      = 1/{fmtNumber(data.raw.pe,2)} − {fmtNumber(data.raw.bondY10,2)}% ={' '}
                       <strong className="text-[var(--accent)]">{fmt(d.erp === null ? null : d.erp * 100, 2, '%')}</strong>
                     </div>
                   )}

@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownRight, ArrowUpRight, CandlestickChart, NotebookPen, RefreshCw, Search, Star, Wallet, X } from 'lucide-react'
 import { api, type IntradayBar, type LiveQuote, type SecurityHit, type SecuritySeries } from './api'
@@ -515,7 +516,7 @@ export default function Quote() {
       side: fl.side,
       text: fl.side === 'buy' ? `买 ${fl.qty}` : `卖 ${fl.qty}`,
       price: fl.fillPrice,
-      detail: `${fl.fillDate} [${fl.accountName}] ${fl.side === 'buy' ? '买入' : '卖出'} ${fl.qty} 股 @ ${fl.fillPrice.toFixed(3)}`,
+      detail: `${fl.fillDate} [${fl.accountName}] ${fl.side === 'buy' ? '买入' : '卖出'} ${fl.qty} 股 @ ${fmtNumber(fl.fillPrice,3)}`,
     }))
     if (tradeFocus) {
       markers.push({ date: tradeFocus.from, side: 'buy', text: '策略买入' })
@@ -578,9 +579,9 @@ export default function Quote() {
         lineStyle: { type: 'dashed' as const, width: 1.1 },
         label: { fontSize: 10.5, position: 'insideEndTop' as const },
         data: [
-          { yAxis: b.p20, lineStyle: { color: cold }, label: { formatter: `20% 低估 ${b.p20.toFixed(2)}`, color: cold } },
-          { yAxis: b.p50, lineStyle: { color: ink }, label: { formatter: `50% 中位 ${b.p50.toFixed(2)}`, color: ink } },
-          { yAxis: b.p80, lineStyle: { color: hot }, label: { formatter: `80% 高估 ${b.p80.toFixed(2)}`, color: hot } },
+          { yAxis: b.p20, lineStyle: { color: cold }, label: { formatter: `20% 低估 ${fmtNumber(b.p20,2)}`, color: cold } },
+          { yAxis: b.p50, lineStyle: { color: ink }, label: { formatter: `50% 中位 ${fmtNumber(b.p50,2)}`, color: ink } },
+          { yAxis: b.p80, lineStyle: { color: hot }, label: { formatter: `80% 高估 ${fmtNumber(b.p80,2)}`, color: hot } },
         ],
       },
       markArea: {
@@ -602,7 +603,7 @@ export default function Quote() {
               borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
               borderWidth: 1,
               textStyle: { color: inkMain, fontSize: 12 },
-              valueFormatter: (v: unknown) => (typeof v === 'number' ? v.toFixed(2) : '—'),
+              valueFormatter: (v: unknown) => (typeof v === 'number' ? fmtNumber(v,2) : '—'),
             },
             legend: { top: 0, left: 0, textStyle: { color: ink, fontSize: 12 }, itemWidth: 14, itemHeight: 3 },
             grid: { left: 52, right: 52, top: 34, bottom: 50 },
@@ -656,7 +657,7 @@ export default function Quote() {
                 borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
                 borderWidth: 1,
                 textStyle: { color: inkMain, fontSize: 12 },
-                valueFormatter: (v: unknown) => (typeof v === 'number' ? v.toFixed(2) : '—'),
+                valueFormatter: (v: unknown) => (typeof v === 'number' ? fmtNumber(v,2) : '—'),
               },
               legend: { top: 0, left: 0, textStyle: { color: ink, fontSize: 12 }, itemWidth: 14, itemHeight: 3 },
               grid: { left: 52, right: 24, top: 34, bottom: 50 },
@@ -869,7 +870,7 @@ export default function Quote() {
                       <span className="text-xs text-[var(--ink-3)] mono">{showTime}</span>
                       {liveQuote && liveQuote.amount > 0 && (
                         <span className="text-xs text-[var(--ink-2)] mono">
-                          额 {(liveQuote.amount / 1e8).toFixed(2)} 亿
+                          额 {fmtNumber(liveQuote.amount / 1e8,2)} 亿
                         </span>
                       )}
                       {liveQuote && (liveQuote.bids?.length || liveQuote.asks?.length) ? (
@@ -897,8 +898,8 @@ export default function Quote() {
               {stats && (
                 <div className="hidden border-l border-[var(--line)] pl-4 xl:block">
                   <div className="flex items-center justify-between gap-6 text-[11px] text-[var(--ink-3)]">
-                    <span>52 周低 {stats.lo.toFixed(2)}</span>
-                    <span>52 周高 {stats.hi.toFixed(2)}</span>
+                    <span>52 周低 {fmtNumber(stats.lo,2)}</span>
+                    <span>52 周高 {fmtNumber(stats.hi,2)}</span>
                   </div>
                   <div className="relative mt-1.5 h-1.5 w-44 rounded-full bg-[var(--bg-subtle)]">
                     <div
@@ -1103,7 +1104,7 @@ export default function Quote() {
                     <td>
                       <span className={`tag ${fl.side === 'buy' ? 'tag-hot' : 'tag-ok'}`}>{fl.side === 'buy' ? '买入' : '卖出'}</span>
                     </td>
-                    <td className="num mono small">{fl.fillPrice.toFixed(3)}</td>
+                    <td className="num mono small">{fmtNumber(fl.fillPrice,3)}</td>
                     <td className="num mono small">{fl.qty.toLocaleString('zh-CN')}</td>
                     <td className="num mono small">{fl.amount.toLocaleString('zh-CN', { maximumFractionDigits: 0 })}</td>
                     <td className="muted small">{fl.note || '—'}</td>
@@ -1156,18 +1157,18 @@ export default function Quote() {
                 <span>市盈率 PE(TTM)</span>
                 {valuation.pe ? (
                   <span className={`tag ${valuation.pe.pct <= 25 ? 'tag-cold' : valuation.pe.pct >= 75 ? 'tag-hot' : 'tag-muted'}`}>
-                    {valuation.pe.pct <= 25 ? '低估机会区' : valuation.pe.pct >= 75 ? '高估警戒区' : '合理区间'} · {valuation.pe.pct.toFixed(0)}% 分位
+                    {valuation.pe.pct <= 25 ? '低估机会区' : valuation.pe.pct >= 75 ? '高估警戒区' : '合理区间'} · {fmtNumber(valuation.pe.pct,0)}% 分位
                   </span>
                 ) : (
                   <span className="tag tag-muted">亏损或无 PE</span>
                 )}
               </div>
               <div className="mt-1.5 text-xl font-bold mono text-[var(--ink)]">
-                {valuation.pe ? valuation.pe.last.toFixed(2) : '—'}
+                {valuation.pe ? fmtNumber(valuation.pe.last,2) : '—'}
               </div>
               {valuation.pe && (
                 <div className="mt-1 text-[11px] mono text-[var(--ink-3)]">
-                  机会线 {valuation.pe.p20.toFixed(1)} · 中位 {valuation.pe.p50.toFixed(1)} · 警戒线 {valuation.pe.p80.toFixed(1)}
+                  机会线 {fmtNumber(valuation.pe.p20,1)} · 中位 {fmtNumber(valuation.pe.p50,1)} · 警戒线 {fmtNumber(valuation.pe.p80,1)}
                 </div>
               )}
             </div>
@@ -1177,16 +1178,16 @@ export default function Quote() {
                 <span>市净率 PB</span>
                 {valuation.pb && (
                   <span className={`tag ${valuation.pb.pct <= 25 ? 'tag-cold' : valuation.pb.pct >= 75 ? 'tag-hot' : 'tag-muted'}`}>
-                    {valuation.pb.pct <= 25 ? '低估机会区' : valuation.pb.pct >= 75 ? '高估警戒区' : '合理区间'} · {valuation.pb.pct.toFixed(0)}% 分位
+                    {valuation.pb.pct <= 25 ? '低估机会区' : valuation.pb.pct >= 75 ? '高估警戒区' : '合理区间'} · {fmtNumber(valuation.pb.pct,0)}% 分位
                   </span>
                 )}
               </div>
               <div className="mt-1.5 text-xl font-bold mono text-[var(--ink)]">
-                {valuation.pb ? valuation.pb.last.toFixed(2) : '—'}
+                {valuation.pb ? fmtNumber(valuation.pb.last,2) : '—'}
               </div>
               {valuation.pb && (
                 <div className="mt-1 text-[11px] mono text-[var(--ink-3)]">
-                  机会线 {valuation.pb.p20.toFixed(2)} · 中位 {valuation.pb.p50.toFixed(2)} · 警戒线 {valuation.pb.p80.toFixed(2)}
+                  机会线 {fmtNumber(valuation.pb.p20,2)} · 中位 {fmtNumber(valuation.pb.p50,2)} · 警戒线 {fmtNumber(valuation.pb.p80,2)}
                 </div>
               )}
             </div>
@@ -1197,7 +1198,7 @@ export default function Quote() {
                 <span className="tag tag-muted mono">{valuation.from} 起</span>
               </div>
               <div className="mt-1.5 text-xl font-bold mono text-[var(--ink)]">
-                {valuation.lastMv != null ? `${valuation.lastMv.toFixed(1)} 亿` : '—'}
+                {valuation.lastMv != null ? `${fmtNumber(valuation.lastMv,1)} 亿` : '—'}
               </div>
               <div className="mt-1 text-[11px] text-[var(--ink-3)]">
                 蓝色阴影 ≤20% 历史低估带，红色阴影 ≥80% 历史高估带

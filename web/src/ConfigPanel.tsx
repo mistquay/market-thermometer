@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useState } from 'react'
 import { Archive, CheckCircle2, Database, Download, Globe, HardDriveDownload, KeyRound, PackagePlus, Save, Sparkles, Trash2, Wifi } from 'lucide-react'
 import { api, ApiError, type AppConfig, type AppConfigResp, type EngineStats } from './api'
@@ -10,7 +11,7 @@ function formatBytes(n?: number) {
   if (!n || n <= 0) return '0 MB'
   if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`
   if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`
-  return `${(n / 1024).toFixed(0)} KB`
+  return `${fmtNumber(n / 1024,0)} KB`
 }
 
 export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {

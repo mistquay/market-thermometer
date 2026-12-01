@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Plus, RefreshCw, Search, Trash2, Wallet, X } from 'lucide-react'
 import { api, ApiError, type PortfolioData, type SecurityHit, type SimAccount, type SimOrder, type SimParams, type SimPlan, type SimView } from './api'
@@ -218,7 +219,7 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
         borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
-        valueFormatter: (v: unknown) => (typeof v === 'number' ? v.toFixed(4) : String(v)),
+        valueFormatter: (v: unknown) => (typeof v === 'number' ? fmtNumber(v,4) : String(v)),
       },
       legend: { top: 0, left: 0, textStyle: { color: ink, fontSize: 12 }, itemWidth: 14, itemHeight: 3 },
       grid: { left: 54, right: 24, top: 34, bottom: 50 },
@@ -249,7 +250,7 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
     {
       k: '年化 / 夏普',
       v: st?.cagr != null ? pct(st.cagr, 1) : '—',
-      sub: st?.sharpe != null ? `夏普 ${st.sharpe.toFixed(2)} · 波动 ${pct(st.vol ?? 0, 1).replace('+', '')}` : `交易日 ${st?.tradingDays ?? curve.length} 天`,
+      sub: st?.sharpe != null ? `夏普 ${fmtNumber(st.sharpe,2)} · 波动 ${pct(st.vol ?? 0, 1).replace('+', '')}` : `交易日 ${st?.tradingDays ?? curve.length} 天`,
       cls: st?.cagr != null ? dir(st.cagr) : '',
     },
     {
@@ -265,8 +266,8 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
         <div className="panel-head">
           <strong>{a.name}</strong>
           <span className="muted text-xs">
-            {a.start} 起 · 回放到 {s.asOf || '—'}（撮合 {view.cutoff} 前日线）· 佣金万 {(a.params.commissionRate * 1e4).toFixed(1)}、最低 {a.params.minCommission} 元、
-            印花税万 {(a.params.stampDuty * 1e4).toFixed(1)}、滑点 {a.params.slippageBps} bp
+            {a.start} 起 · 回放到 {s.asOf || '—'}（撮合 {view.cutoff} 前日线）· 佣金万 {fmtNumber(a.params.commissionRate * 1e4,1)}、最低 {a.params.minCommission} 元、
+            印花税万 {fmtNumber(a.params.stampDuty * 1e4,1)}、滑点 {a.params.slippageBps} bp
             {a.params.maxOrderAmount > 0 && `、单笔上限 ${money(a.params.maxOrderAmount)}`}
             {a.params.checkPriceLimit && '、启用涨跌停约束'}
           </span>
@@ -307,7 +308,7 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
                   <td><a className="mono" href={`#/quote/${p.kind}/${p.code}`}>{p.code}</a> {name(p.code)}</td>
                   <td className="num mono">{qtyText(p.qty)}</td>
                   <td className="num mono">{money(p.cost)}</td>
-                  <td className="num mono">{p.price.toFixed(3)} <span className="muted small">{p.priceDate.slice(5)}</span></td>
+                  <td className="num mono">{fmtNumber(p.price,3)} <span className="muted small">{p.priceDate.slice(5)}</span></td>
                   <td className="num mono">{money(p.value)}</td>
                   <td className={`num mono ${dir(p.pnl)}`}>{money(p.pnl)}</td>
                   <td className="num mono">{((p.value / s.equity) * 100).toFixed(1)}%</td>
@@ -576,9 +577,9 @@ function RebalanceForm({ accountId, onPlaced }: { accountId: number; onPlaced: (
       {sp && (
         <div className="mx-4 mb-3 rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-xs text-[var(--ink-2)]">
           大盘温度模型参考仓位（{sp.date}）：估值档 <strong className="text-[var(--ink)]">{TIER_TEXT[sp.tier] ?? '—'}</strong> 底仓{' '}
-          <strong className="mono text-[var(--ink)]">{(sp.base * 100).toFixed(0)}%</strong>
-          {sp.overlay !== 0 && `，温度信号调节 ${sp.overlay > 0 ? '+' : ''}${(sp.overlay * 100).toFixed(0)}%`} → 目标总仓位{' '}
-          <strong className="mono text-[var(--accent)]">{(sp.weight * 100).toFixed(0)}%</strong>（保留现金 {(100 - sp.weight * 100).toFixed(0)}%）。
+          <strong className="mono text-[var(--ink)]">{fmtNumber(sp.base * 100,0)}%</strong>
+          {sp.overlay !== 0 && `，温度信号调节 ${sp.overlay > 0 ? '+' : ''}${fmtNumber(sp.overlay * 100,0)}%`} → 目标总仓位{' '}
+          <strong className="mono text-[var(--accent)]">{fmtNumber(sp.weight * 100,0)}%</strong>（保留现金 {fmtNumber(100 - sp.weight * 100,0)}%）。
         </div>
       )}
       {plan && (planOrders.length === 0 ? (
@@ -645,7 +646,7 @@ function Orders({ orders, name, accountId, onChanged, onError }: { orders: SimOr
                     <td className="num mono">{qtyText(o.qty)}</td>
                     <td><span className={`tag ${cls}`}>{label}</span>{o.reason && <div className="muted small">{o.reason}</div>}</td>
                     <td className="mono nowrap">{o.fillDate || '—'}</td>
-                    <td className="num mono">{o.status === 'filled' ? (o.fillPrice ?? 0).toFixed(3) : '—'}</td>
+                    <td className="num mono">{o.status === 'filled' ? fmtNumber(o.fillPrice ?? 0,3) : '—'}</td>
                     <td className="num mono">{o.status === 'filled' ? money(o.amount ?? 0) : '—'}</td>
                     <td className="num mono">{o.status === 'filled' ? money(o.fee ?? 0) : '—'}</td>
                     <td className="small"><span className="muted">{SOURCE[o.source] ?? o.source}</span>{o.note && <div className="muted">{o.note}</div>}</td>

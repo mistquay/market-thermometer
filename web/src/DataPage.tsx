@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { JOB_TEXT, jobETA, jobPhaseLabel } from './jobLabels'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Check, Database, Download, RefreshCw, Settings2, ShieldCheck } from 'lucide-react'
@@ -8,7 +9,7 @@ import DataFreshness from './DataFreshness'
 
 function formatter(unit: string): (v: number) => string {
   if (unit === '元') return (v) => `${(v / 1e8).toLocaleString('zh-CN', { maximumFractionDigits: 0 })} 亿`
-  if (unit === '%') return (v) => `${v.toFixed(2)}%`
+  if (unit === '%') return (v) => `${fmtNumber(v,2)}%`
   return (v) => v.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
 }
 

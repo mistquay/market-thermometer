@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownRight, ArrowUpRight, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
 import { api, type CryptoState, type CryptoTick, type Kline } from './api'
@@ -387,11 +388,11 @@ export default function Crypto() {
                       style={{ backgroundColor: `color-mix(in srgb, ${chg >= 0 ? colors.up : colors.down} 14%, transparent)` }}
                     >
                       {chg >= 0 ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
-                      {(chg * 100).toFixed(2)}%
+                      {fmtNumber(chg * 100,2)}%
                       <span className="ml-1 font-normal">本根 K 线</span>
                     </span>
                   )}
-                  {price.pct24h !== undefined && <span className={price.pct24h >= 0 ? colors.upClass : colors.downClass}>{price.pct24h.toFixed(2)}% / 24h</span>}
+                  {price.pct24h !== undefined && <span className={price.pct24h >= 0 ? colors.upClass : colors.downClass}>{fmtNumber(price.pct24h,2)}% / 24h</span>}
                   <span className="text-[11px] text-[var(--ink-3)] uppercase">{price.source}</span>
                 </div>
               )}

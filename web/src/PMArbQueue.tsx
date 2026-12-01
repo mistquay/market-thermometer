@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useState } from 'react'
 import { Check, Fish, Plus, RefreshCw, Scale, ShieldCheck, Trash2, X } from 'lucide-react'
 import { api, type PMAccountView, type PMArbResp, type PMExecConfig, type PMProposal, type PMTrade, type PMWhale } from './api'
@@ -172,7 +173,7 @@ export function ArbAndQueuePanel({ accounts }: { accounts: PMAccountView[] }) {
                 <option value={0}>未绑定</option>
                 {accounts.map((a) => (
                   <option key={a.account.id} value={a.account.id}>
-                    {a.account.name} (${a.equity.toFixed(0)})
+                    {a.account.name} (${fmtNumber(a.equity,0)})
                   </option>
                 ))}
               </select>
@@ -259,10 +260,10 @@ export function ArbAndQueuePanel({ accounts }: { accounts: PMAccountView[] }) {
                     <td>
                       <span className={`tag ${p.outcome === 0 ? 'tag-hot' : 'tag-cold'}`}>{p.outcome === 0 ? 'Up' : 'Down'}</span>
                     </td>
-                    <td className="num mono small">{(p.p * 100).toFixed(1)}%</td>
-                    <td className="num mono small">{(p.ask * 100).toFixed(1)}¢</td>
-                    <td className="num mono small us-up">+{(p.edge * 100).toFixed(1)}¢</td>
-                    <td className="num mono small">${p.suggestedUsd.toFixed(0)}</td>
+                    <td className="num mono small">{fmtNumber(p.p * 100,1)}%</td>
+                    <td className="num mono small">{fmtNumber(p.ask * 100,1)}¢</td>
+                    <td className="num mono small us-up">+{fmtNumber(p.edge * 100,1)}¢</td>
+                    <td className="num mono small">${fmtNumber(p.suggestedUsd,0)}</td>
                     <td>
                       <span className={`tag ${st.cls}`}>{st.text}</span>
                       {p.status === 'pending' && <span className="ml-1 mono text-[11px] text-[var(--ink-3)]">{leftSec}s</span>}
@@ -352,15 +353,15 @@ export function ArbAndQueuePanel({ accounts }: { accounts: PMAccountView[] }) {
                           {o.title}
                         </a>
                       </td>
-                      <td className="num mono">{o.shares.toFixed(1)}</td>
-                      <td className="num mono">{(o.rawSumAsk * 100).toFixed(2)}¢</td>
-                      <td className="num mono">${o.totalCost.toFixed(2)}</td>
+                      <td className="num mono">{fmtNumber(o.shares,1)}</td>
+                      <td className="num mono">{fmtNumber(o.rawSumAsk * 100,2)}¢</td>
+                      <td className="num mono">${fmtNumber(o.totalCost,2)}</td>
                       <td className={`num mono font-semibold ${o.netPerUnit > 0 ? 'us-up' : 'us-down'}`}>
                         {o.netPerUnit >= 0 ? '+' : ''}
-                        {(o.netPerUnit * 100).toFixed(2)}¢
+                        {fmtNumber(o.netPerUnit * 100,2)}¢
                       </td>
                       <td className={`num mono ${o.netProfit > 0 ? 'us-up' : 'us-down'}`}>
-                        {o.netProfit >= 0 ? '+' : '−'}${Math.abs(o.netProfit).toFixed(2)} ({(o.roi * 100).toFixed(2)}%)
+                        {o.netProfit >= 0 ? '+' : '−'}${fmtNumber(Math.abs(o.netProfit),2)} ({fmtNumber(o.roi * 100,2)}%)
                       </td>
                     </tr>
                   ))}
@@ -403,9 +404,9 @@ export function ArbAndQueuePanel({ accounts }: { accounts: PMAccountView[] }) {
                               {h.title}
                             </a>
                           </td>
-                          <td className="num mono small">{(h.rawSumAsk * 100).toFixed(2)}¢</td>
-                          <td className="num mono small us-up">+{(h.netPerUnit * 100).toFixed(2)}¢</td>
-                          <td className="num mono small us-up">+${h.netProfit.toFixed(2)}</td>
+                          <td className="num mono small">{fmtNumber(h.rawSumAsk * 100,2)}¢</td>
+                          <td className="num mono small us-up">+{fmtNumber(h.netPerUnit * 100,2)}¢</td>
+                          <td className="num mono small us-up">+${fmtNumber(h.netProfit,2)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -520,8 +521,8 @@ export function ArbAndQueuePanel({ accounts }: { accounts: PMAccountView[] }) {
                     )}
                     {tr.outcome && <span className="ml-1.5 tag tag-muted">{tr.outcome}</span>}
                   </td>
-                  <td className="num mono small">{(tr.price * 100).toFixed(1)}¢</td>
-                  <td className="num mono small">{tr.size.toFixed(0)}</td>
+                  <td className="num mono small">{fmtNumber(tr.price * 100,1)}¢</td>
+                  <td className="num mono small">{fmtNumber(tr.size,0)}</td>
                   <td className="num mono small font-semibold">${tr.usdc.toLocaleString('en-US', { maximumFractionDigits: 0 })}</td>
                   <td className="num nowrap">
                     {!tr.whaleLabel && tr.wallet && (
@@ -546,3 +547,4 @@ export function ArbAndQueuePanel({ accounts }: { accounts: PMAccountView[] }) {
     </div>
   )
 }
+

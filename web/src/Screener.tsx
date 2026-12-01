@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BookmarkPlus, CandlestickChart, ChevronLeft, ChevronRight, Download, Filter, History, RefreshCw, RotateCcw, Star, Wallet, X } from 'lucide-react'
 import { api, ApiError, type FactorWeights, type ScreenerPreset, type ScreenerResp, type ScreenerRow } from './api'
@@ -87,7 +88,7 @@ const inputCls =
   'h-8.5 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 text-xs mono text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] focus:outline-none'
 
 const fmtPct = (v: number | null | undefined) =>
-  v == null ? '—' : <span className={v > 0 ? 'up' : v < 0 ? 'down' : ''}>{`${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`}</span>
+  v == null ? '—' : <span className={v > 0 ? 'up' : v < 0 ? 'down' : ''}>{`${v > 0 ? '+' : ''}${fmtNumber(v * 100,1)}%`}</span>
 
 function ValPctCell({ value, factor = false }: { value: number | null; factor?: boolean }) {
   if (value === null) return <span className="muted">—</span>
@@ -95,7 +96,7 @@ function ValPctCell({ value, factor = false }: { value: number | null; factor?: 
   return (
     <div className="ml-auto flex w-14 flex-col items-end gap-0.5">
       <span className="mono text-xs font-medium" style={{ color }}>
-        {value.toFixed(0)}{!factor && '%'}
+        {fmtNumber(value,0)}{!factor && '%'}
       </span>
       <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
         <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, value))}%`, background: color }} />
@@ -280,19 +281,19 @@ export default function Screener() {
       r.kind,
       r.name,
       r.date,
-      r.close.toFixed(2),
+      fmtNumber(r.close,2),
       r.totalMv?.toFixed(2) ?? '',
       r.peTtm?.toFixed(2) ?? '',
       r.pePct5Y?.toFixed(1) ?? '',
       r.pb?.toFixed(2) ?? '',
       r.pbPct5Y?.toFixed(1) ?? '',
-      r.ret20 !== null ? (r.ret20 * 100).toFixed(2) : '',
-      r.ret60 !== null ? (r.ret60 * 100).toFixed(2) : '',
-      r.distMa200 !== null ? (r.distMa200 * 100).toFixed(2) : '',
+      r.ret20 !== null ? fmtNumber(r.ret20 * 100,2) : '',
+      r.ret60 !== null ? fmtNumber(r.ret60 * 100,2) : '',
+      r.distMa200 !== null ? fmtNumber(r.distMa200 * 100,2) : '',
       r.amount?.toFixed(1) ?? '',
-      r.ret20Fwd != null ? (r.ret20Fwd * 100).toFixed(2) : '',
-      r.ret60Fwd != null ? (r.ret60Fwd * 100).toFixed(2) : '',
-      r.ret120Fwd != null ? (r.ret120Fwd * 100).toFixed(2) : '',
+      r.ret20Fwd != null ? fmtNumber(r.ret20Fwd * 100,2) : '',
+      r.ret60Fwd != null ? fmtNumber(r.ret60Fwd * 100,2) : '',
+      r.ret120Fwd != null ? fmtNumber(r.ret120Fwd * 100,2) : '',
       ...(data.factorWeights ? [r.compositeScore?.toFixed(2) ?? '', ...FACTORS.map(({ key }) => r.factorScores?.[key]?.toFixed(2) ?? '')] : []),
     ])
     const csv = '\uFEFF' + [head, ...rows].map((line) => line.map(esc).join(',')).join('\n')
@@ -607,7 +608,7 @@ export default function Screener() {
                   <div className="text-right">
                     <div className="text-[11px] text-[var(--ink-3)]">上涨胜率</div>
                     <div className="text-lg font-semibold mono text-[var(--ink)]">
-                      {h.winRate != null ? `${h.winRate.toFixed(1)}%` : '—'}
+                      {h.winRate != null ? `${fmtNumber(h.winRate,1)}%` : '—'}
                     </div>
                   </div>
                 </div>
@@ -746,12 +747,12 @@ export default function Screener() {
                   <td className="num mono nowrap">{r.close.toFixed(r.kind === 'fund' ? 3 : 2)}</td>
                   {!isFundOnly && (
                     <>
-                      <td className="num mono nowrap">{r.totalMv !== null ? r.totalMv.toFixed(1) : '—'}</td>
-                      <td className="num mono nowrap">{r.peTtm !== null ? r.peTtm.toFixed(1) : '—'}</td>
+                      <td className="num mono nowrap">{r.totalMv !== null ? fmtNumber(r.totalMv,1) : '—'}</td>
+                      <td className="num mono nowrap">{r.peTtm !== null ? fmtNumber(r.peTtm,1) : '—'}</td>
                       <td className="num nowrap">
                         <ValPctCell value={r.pePct5Y} />
                       </td>
-                      <td className="num mono nowrap">{r.pb !== null ? r.pb.toFixed(2) : '—'}</td>
+                      <td className="num mono nowrap">{r.pb !== null ? fmtNumber(r.pb,2) : '—'}</td>
                       <td className="num nowrap">
                         <ValPctCell value={r.pbPct5Y} />
                       </td>
@@ -774,7 +775,7 @@ export default function Screener() {
                         ) : (
                           <span className={r.distMa200 >= 0 ? 'up font-medium' : 'down font-medium'}>
                             {r.distMa200 >= 0 ? '+' : ''}
-                            {(r.distMa200 * 100).toFixed(1)}%
+                            {fmtNumber(r.distMa200 * 100,1)}%
                           </span>
                         )}
                       </td>

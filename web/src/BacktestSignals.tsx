@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useMemo, useState } from 'react'
 import { AlertCircle, ArrowDownRight, ArrowUpRight, Info } from 'lucide-react'
 import type { BtResult } from './api'
@@ -43,7 +44,7 @@ export default function BacktestSignals({ r, split }: { r: BtResult; split: stri
     const inkMain = cssVar('--ink')
     const line = cssVar('--chart-grid') || cssVar('--line')
 
-    const toPct = (v: number | null | undefined) => (v === null || v === undefined ? null : +(v * 100).toFixed(2))
+    const toPct = (v: number | null | undefined) => (v === null || v === undefined ? null : +fmtNumber(v * 100,2))
 
     const series = [
       ...SOURCES.map((s) => {
@@ -76,7 +77,7 @@ export default function BacktestSignals({ r, split }: { r: BtResult; split: stri
         borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
-        valueFormatter: (v: unknown) => (typeof v === 'number' ? `${v > 0 ? '+' : ''}${v.toFixed(2)}%` : '—'),
+        valueFormatter: (v: unknown) => (typeof v === 'number' ? `${v > 0 ? '+' : ''}${fmtNumber(v,2)}%` : '—'),
       },
       legend: { top: 0, left: 0, textStyle: { color: ink, fontSize: 12 }, itemWidth: 12, itemHeight: 8 },
       xAxis: {
@@ -205,7 +206,7 @@ export default function BacktestSignals({ r, split }: { r: BtResult; split: stri
                                   title={`同期任意一天买入中位收益 ${pct(baseMed)}`}
                                 >
                                   ({edge > 0 ? '+' : ''}
-                                  {(edge * 100).toFixed(1)}% vs 基准)
+                                  {fmtNumber(edge * 100,1)}% vs 基准)
                                 </span>
                               )}
                             </div>
