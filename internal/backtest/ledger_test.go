@@ -19,7 +19,7 @@ func TestPartialPositionDoesNotRebalanceWithoutSignal(t *testing.T) {
 	custom := RunCustom(pts, spec)
 	target := RunTargetPositions(pts, []TargetPosition{{}, {Weight: .5}, {Weight: .5}, {Weight: .5}}, spec)
 	days := []engine.Day{{Date: pts[1].Date, Close: 10}, {Date: pts[2].Date, Close: 5}, {Date: pts[3].Date, Close: 10}}
-	core := strategies(days, nil, []float64{0, 0, 0}, 0, len(days), engine.PositionParams{BaseFair: .5}, 0, 0)[1]
+	core := strategies(days, nil, []float64{0, 0, 0}, 0, len(days), Config{Position: engine.PositionParams{BaseFair: .5}})[1]
 	for name, equity := range map[string][]float64{"custom": custom.Equity, "plugin": target.Equity, "core": core.Equity} {
 		if len(equity) != 3 || equity[1] != .75 || equity[2] != 1 {
 			t.Errorf("%s equity=%v, want [1 .75 1]", name, equity)

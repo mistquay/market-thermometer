@@ -13,6 +13,7 @@ import (
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/indicator"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/perf"
 	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/portfolio"
 	"market-thermometer/internal/store"
@@ -68,6 +69,13 @@ func (r *Runner) ScanCustomBacktest(ctx context.Context, spec backtest.CustomSpe
 }
 
 func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomSpec, refresh bool) ([]backtest.CustomSeriesPoint, backtest.CustomSpec, error) {
+	if spec.RiskFree == perf.RiskFreeBond {
+		yields, err := LoadBondRiskFree(ctx, r.store, r.runtime(ctx).hub)
+		if err != nil {
+			return nil, spec, err
+		}
+		spec.BondYields = yields
+	}
 	// 加载生效参数的大盘温度/估值序列（供 index 目标或个股叠加大盘择时使用）
 	thermoByDate := map[string][2]float64{}
 	p, err := r.store.ActiveParams(ctx, r.now())

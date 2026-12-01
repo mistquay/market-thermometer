@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckSquare, ChevronDown, ChevronRight, Eye, EyeOff, FlaskConical, Layers, PanelLeftClose, PanelLeftOpen, Play, Plus, RotateCcw, Save, ShieldCheck, SlidersHorizontal, Square, Trash2, TrendingUp, X } from 'lucide-react'
-import { api, type AblationResp, type BacktestResp, type FullParams, type ParamsResp, type ValuationMode } from './api'
+import { api, type AblationResp, type BacktestResp, type FullParams, type ParamsResp, type RiskFreeMode, type ValuationMode } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { pct, TIER_SHORT, VALUATION_ANCHORS } from './temperature'
 import { useTheme } from './theme'
@@ -189,6 +189,7 @@ export default function Backtest() {
   const [split, setSplit] = useState('2021-01-01')
   const [costBps, setCostBps] = useState(0)
   const [execLag, setExecLag] = useState(1)
+  const [riskFree, setRiskFree] = useState<RiskFreeMode>('fixed')
   const [res, setRes] = useState<BacktestResp | null>(null)
   const [ablation, setAblation] = useState<AblationResp | null>(null)
   const [ablationBusy, setAblationBusy] = useState(false)
@@ -242,7 +243,7 @@ export default function Backtest() {
       setBusy(true)
       setError('')
       try {
-        const out = await api.backtest(p, { from, split, costBps, execLag })
+        const out = await api.backtest(p, { from, split, costBps, execLag, riskFree })
         if (!out.result.dates?.length || !out.result.strategies?.length) {
           setRes(null)
           setError('当前区间暂无大盘温度回测数据')
@@ -260,7 +261,7 @@ export default function Backtest() {
         setBusy(false)
       }
     },
-    [from, split, costBps, execLag],
+    [from, split, costBps, execLag, riskFree],
   )
 
   const runAblation = useCallback(
@@ -268,14 +269,14 @@ export default function Backtest() {
       setAblationBusy(true)
       setError('')
       try {
-        setAblation(await api.ablation(p, { from, split, costBps, execLag }))
+        setAblation(await api.ablation(p, { from, split, costBps, execLag, riskFree }))
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e))
       } finally {
         setAblationBusy(false)
       }
     },
-    [from, split, costBps, execLag],
+    [from, split, costBps, execLag, riskFree],
   )
 
   const loadMeta = useCallback(() => {
@@ -926,6 +927,13 @@ export default function Backtest() {
                     <option value={0}>信号日收盘</option>
                   </select>
                 </label>
+                <label className="field-inline">
+                  <span>无风险利率</span>
+                  <select value={riskFree} onChange={(e) => setRiskFree(e.target.value === 'bond10y' ? 'bond10y' : 'fixed')}>
+                    <option value="fixed">固定 2%</option>
+                    <option value="bond10y">本地十年期国债</option>
+                  </select>
+                </label>
               </div>
 
               {params && (
@@ -1173,6 +1181,11 @@ export default function Backtest() {
                         <th className="num">总收益</th>
                         <th className="num">年化收益</th>
                         <th className="num">最大回撤</th>
+                        <th className="num">夏普</th>
+                        <th className="num">Sortino</th>
+                        <th className="num">Calmar</th>
+                        <th className="num">信息比率</th>
+                        <th className="num">累计换手</th>
                         <th className="num">平均仓位</th>
                         <th className="num">调仓次数</th>
                         <th className="num">买卖点明细</th>
@@ -1210,6 +1223,11 @@ export default function Backtest() {
                             <td className={`num mono font-semibold ${dirClass(s.totalRet)}`}>{pct(s.totalRet)}</td>
                             <td className={`num mono ${dirClass(s.cagr)}`}>{pct(s.cagr)}</td>
                             <td className="num mono down">{pct(s.maxDD)}</td>
+                            <td className="num mono">{s.sharpe?.toFixed(2) ?? '—'}</td>
+                            <td className="num mono">{s.sortino?.toFixed(2) ?? '—'}</td>
+                            <td className="num mono">{s.calmar?.toFixed(2) ?? '—'}</td>
+                            <td className="num mono">{s.informationRatio?.toFixed(2) ?? '—'}</td>
+                            <td className="num mono">{pct(s.turnover ?? null)}</td>
                             <td className="num mono">{Math.round(s.exposure * 100)}%</td>
                             <td className="num mono">{s.switches}</td>
                             <td className="num">

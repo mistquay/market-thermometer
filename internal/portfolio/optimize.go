@@ -3,6 +3,8 @@ package portfolio
 import (
 	"fmt"
 	"math"
+
+	"market-thermometer/internal/perf"
 	"math/rand"
 	"sort"
 )
@@ -111,7 +113,7 @@ func optimize(p pricePanel, start string, cap float64) AllocationAnalysis {
 	mu, daily := make([]float64, n), make([][]float64, n)
 	for i, px := range p.prices {
 		daily[i] = returns(px[first:])
-		mu[i] = 252 * mean(daily[i])
+		mu[i] = perf.CNPeriods * mean(daily[i])
 	}
 	cov := make([][]float64, n)
 	out.Corr = make([][]*float64, n)
@@ -120,7 +122,7 @@ func optimize(p pricePanel, start string, cap float64) AllocationAnalysis {
 		cov[i] = make([]float64, n)
 		out.Corr[i] = make([]*float64, n)
 		for j := range i + 1 {
-			cov[i][j] = 252 * covariance(daily[i], daily[j])
+			cov[i][j] = perf.CNPeriods * covariance(daily[i], daily[j])
 			cov[j][i] = cov[i][j]
 			if i == j {
 				largest = max(largest, cov[i][i])
@@ -241,18 +243,18 @@ func optimizeWeighted(mu []float64, cov [][]float64, cap float64, seed []float64
 	objective := func(weights []float64) float64 {
 		v := quadratic(cov, weights, product)
 		if sharpe {
-			return dot(weights, mu) / math.Sqrt(v)
+			return (dot(weights, mu) - perf.DefaultRiskFree) / math.Sqrt(v)
 		}
 		return -v
 	}
 	for range 280 {
 		current := objective(w)
-		varW, reward := dot(w, product), dot(w, mu)
+		varW, reward := dot(w, product), dot(w, mu)-perf.DefaultRiskFree
 		var scale float64
 		for i := range n {
 			g[i] = -2 * product[i]
 			if sharpe {
-				g[i] = (mu[i] - reward*product[i]/varW) / math.Sqrt(varW)
+				g[i] = (mu[i] - perf.DefaultRiskFree - reward*product[i]/varW) / math.Sqrt(varW)
 			}
 			scale = max(scale, math.Abs(g[i]))
 		}
@@ -281,7 +283,7 @@ func optimizeWeighted(mu []float64, cov [][]float64, cap float64, seed []float64
 func point(mu []float64, cov [][]float64, w []float64) FrontierPoint {
 	vol := math.Sqrt(quadratic(cov, w, make([]float64, len(w))))
 	ret := dot(mu, w)
-	return FrontierPoint{Vol: vol, Ret: ret, Sharpe: ptr(ret / vol)}
+	return FrontierPoint{Vol: vol, Ret: ret, Sharpe: ptr((ret - perf.DefaultRiskFree) / vol)}
 }
 
 func allocation(assets []Asset, name string, w, mu []float64, cov [][]float64) Allocation {

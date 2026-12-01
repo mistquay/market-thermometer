@@ -830,6 +830,13 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
                 <option value={0}>信号日收盘</option>
               </select>
             </label>
+            <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]">
+              <span>无风险利率</span>
+              <select value={spec.riskFree ?? 'fixed'} onChange={(e) => setSpec((s) => ({ ...s, riskFree: e.target.value === 'bond10y' ? 'bond10y' : 'fixed' }))}>
+                <option value="fixed">固定 2%</option>
+                <option value="bond10y">本地十年期国债</option>
+              </select>
+            </label>
           </div>
         </section>
 

@@ -8,17 +8,20 @@ import (
 
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/indicator"
+	"market-thermometer/internal/perf"
 )
 
 // Config 是回测设置。
 type Config struct {
-	From      string  `json:"from"`      // 统计区间起点（含）
-	To        string  `json:"to"`        // 终点（含），空为不限
-	Split     string  `json:"split"`     // 样本内 / 样本外分界：< Split 为样本内
-	Horizons  []int   `json:"horizons"`  // 前瞻收益的交易日数
-	MAEWindow int     `json:"maeWindow"` // 最大不利波动的观察窗口
-	CostBps   float64 `json:"costBps"`   // 单边换手交易成本（基点，如 10 = 万 10，默认 0）
-	ExecLag   int     `json:"execLag"`   // 0 信号日收盘，1 下一交易日收盘
+	From       string           `json:"from"`               // 统计区间起点（含）
+	To         string           `json:"to"`                 // 终点（含），空为不限
+	Split      string           `json:"split"`              // 样本内 / 样本外分界：< Split 为样本内
+	Horizons   []int            `json:"horizons"`           // 前瞻收益的交易日数
+	MAEWindow  int              `json:"maeWindow"`          // 最大不利波动的观察窗口
+	CostBps    float64          `json:"costBps"`            // 单边换手交易成本（基点，如 10 = 万 10，默认 0）
+	ExecLag    int              `json:"execLag"`            // 0 信号日收盘，1 下一交易日收盘
+	RiskFree   string           `json:"riskFree,omitempty"` // fixed（默认）或 bond10y
+	BondYields []perf.BondYield `json:"-"`
 
 	Position engine.PositionParams `json:"-"` // 分层持仓参数，取自打分参数
 }
@@ -83,6 +86,8 @@ type Strategy struct {
 	Switches int       `json:"switches"` // 开平仓次数
 	Equity   []float64 `json:"equity"`
 	Position []float64 `json:"position"` // 每日收盘后的目标仓位（0–1），与 Result.Dates 对齐
+	Sharpe   *float64  `json:"sharpe"`
+	perf.Ratios
 }
 
 // Result 是一次回测的完整输出。
@@ -171,7 +176,7 @@ func Run(days []engine.Day, events []engine.Event, cfg Config) Result {
 		res.Dates = append(res.Dates, days[i].Date)
 	}
 	res.Close = closes[lo:hi]
-	res.Strategies = strategies(days, events, ma, lo, hi, cfg.Position, cfg.CostBps, cfg.ExecLag)
+	res.Strategies = strategies(days, events, ma, lo, hi, cfg)
 	res.CorrNames, res.Corr = correlations(days[lo:hi])
 	return res
 }
@@ -296,8 +301,9 @@ func baseRate(closes []float64, lo, hi int, cfg Config) []HStat {
 }
 
 // strategies 以信号日或下一交易日的收盘价成交，成交后持有现金与份额。
-func strategies(days []engine.Day, events []engine.Event, ma []float64, lo, hi int, pp engine.PositionParams, costBps float64, execLag int) []Strategy {
+func strategies(days []engine.Day, events []engine.Event, ma []float64, lo, hi int, cfg Config) []Strategy {
 	n := hi - lo
+	pp := cfg.Position
 	thermo := make([]float64, len(days))
 	layered := make([]float64, len(days))
 	pos, overlay := false, 0.0
@@ -334,11 +340,16 @@ func strategies(days []engine.Day, events []engine.Event, ma []float64, lo, hi i
 	for i := range hold {
 		hold[i] = 1
 	}
-	costRate := max(0, costBps) / 10000
+	prices, dates := make([]float64, n), make([]string, n)
+	for k, day := range days[lo:hi] {
+		prices[k], dates[k] = day.Close, day.Date
+	}
+	costRate := max(0, cfg.CostBps) / 10000
 	mk := func(name, label string, p []float64, lag int) Strategy {
 		s := Strategy{Name: name, Label: label, Equity: make([]float64, n), Position: make([]float64, n)}
 		ledger := positionLedger{cash: 1}
-		peak, held := 1.0, 0.0
+		var held float64
+		turnover := make([]float64, n)
 		previousTarget := 0.0
 		for k := 0; k < n; k++ {
 			i := lo + k
@@ -352,30 +363,33 @@ func strategies(days []engine.Day, events []engine.Event, ma []float64, lo, hi i
 				ledger.rebalance(price, target, 0)
 			} else {
 				held += s.Position[k-1]
-				if math.Abs(target-previousTarget) > 1e-9 && ledger.rebalance(price, target, costRate) != 0 {
-					s.Switches++
+				if math.Abs(target-previousTarget) > 1e-9 {
+					preTrade := ledger.equity(price)
+					if units := ledger.rebalance(price, target, costRate); units != 0 {
+						s.Switches++
+						turnover[k] = perf.TradeFraction(units*price, preTrade)
+					}
 				}
 			}
 			previousTarget = target
 			eq := ledger.equity(price)
-			peak = math.Max(peak, eq)
-			s.MaxDD = math.Min(s.MaxDD, eq/peak-1)
 			s.Equity[k] = eq
 			s.Position[k] = ledger.position(price)
 		}
 		eq := s.Equity[n-1]
 		s.TotalRet = eq - 1
+		perfStats := perf.Analyze(s.Equity, prices, perf.Config{Dates: dates, BondYields: cfg.BondYields, Turnover: turnover})
+		s.CAGR, s.MaxDD, s.Sharpe, s.Ratios = perfStats.CAGR, perfStats.MaxDD, perfStats.Sharpe, perfStats.Ratios
 		if n > 1 {
-			s.CAGR = math.Pow(eq, 252/float64(n-1)) - 1
 			s.Exposure = held / float64(n-1)
 		}
 		return s
 	}
 	return []Strategy{
-		mk("thermometer", "温度计信号持仓", thermo, execLag),
-		mk("layered", "估值底仓 + 温度计加减仓", layered, execLag),
-		mk("valuation", "估值档持仓（便宜买、昂贵卖）", valuation, execLag),
-		mk("ma200", "200 日均线择时", maPos, execLag),
+		mk("thermometer", "温度计信号持仓", thermo, cfg.ExecLag),
+		mk("layered", "估值底仓 + 温度计加减仓", layered, cfg.ExecLag),
+		mk("valuation", "估值档持仓（便宜买、昂贵卖）", valuation, cfg.ExecLag),
+		mk("ma200", "200 日均线择时", maPos, cfg.ExecLag),
 		mk("hold", "买入持有", hold, 0),
 	}
 }

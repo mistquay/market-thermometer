@@ -12,6 +12,7 @@ import (
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/perf"
 )
 
 // signals：生效参数下的全部状态机事件 + 当前阶段。
@@ -134,6 +135,18 @@ func (s *Server) backtestRequest(w http.ResponseWriter, r *http.Request) (p, act
 	if req.Config != nil {
 		cfg.From, cfg.To, cfg.Split = req.Config.From, req.Config.To, req.Config.Split
 		cfg.ExecLag = req.Config.ExecLag
+		cfg.RiskFree = req.Config.RiskFree
+		if !perf.ValidRiskFree(cfg.RiskFree) {
+			writeErr(w, http.StatusBadRequest, "无风险利率须为固定 2% 或本地十年期国债")
+			return
+		}
+		if cfg.RiskFree == perf.RiskFreeBond {
+			cfg.BondYields, err = job.LoadBondRiskFree(r.Context(), s.store, s.hub)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "读取本地国债收益率失败")
+				return
+			}
+		}
 		if cfg.ExecLag < 0 || cfg.ExecLag > 1 {
 			writeErr(w, http.StatusBadRequest, "执行延迟仅支持 0 或 1 个交易日")
 			return

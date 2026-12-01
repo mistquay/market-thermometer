@@ -5,6 +5,8 @@ package portfolio
 import (
 	"math"
 	"sort"
+
+	"market-thermometer/internal/perf"
 )
 
 // Asset 是一个持仓。Prices 为复权价格（股票、场内基金用后复权价，场外基金用累计净值），键为 YYYY-MM-DD。
@@ -36,13 +38,14 @@ type DCASummary struct {
 	BenchRet   float64 `json:"benchRet"`
 }
 
-// Stats 是收益风险指标（无风险利率按 0 计）。
+// Stats 是收益风险指标，使用统一年化和无风险利率口径。
 type Stats struct {
 	TotalRet float64  `json:"totalRet"`
 	CAGR     float64  `json:"cagr"`
 	Vol      float64  `json:"vol"` // 年化波动
 	MaxDD    float64  `json:"maxDD"`
 	Sharpe   *float64 `json:"sharpe"`
+	perf.Ratios
 }
 
 // AssetStat 是单个持仓的结果。
@@ -170,6 +173,7 @@ func Analyze(in Input) Output {
 	}
 	out.Rebalance = rebal
 	out.NAV = make([]float64, n)
+	turnover := make([]float64, n)
 	for i := range cal {
 		val := 0.0
 		for k := range assets {
@@ -179,6 +183,7 @@ func Analyze(in Input) Output {
 		if i > 0 && val > 0 && shouldRebalance(rebal, cal[i-1], cal[i], units, px, weights, i, val) {
 			for k := range assets {
 				if px[k][i] > 0 {
+					turnover[i] += perf.TradeFraction(weights[k]*val-units[k]*px[k][i], val)
 					units[k] = weights[k] * val / px[k][i]
 				}
 			}
@@ -194,7 +199,7 @@ func Analyze(in Input) Output {
 		out.DCA = simulateDCA(cal, out.NAV, out.BenchNAV, in.DCA)
 	}
 	out.Drawdown = drawdown(out.NAV)
-	out.Stats, out.Bench = stats(out.NAV), stats(out.BenchNAV)
+	out.Stats, out.Bench = stats(out.NAV, out.BenchNAV, turnover), stats(out.BenchNAV, nil, nil)
 
 	rp, rb := returns(out.NAV), returns(out.BenchNAV)
 	if v := variance(rb); v > 0 {
@@ -209,7 +214,7 @@ func Analyze(in Input) Output {
 			nav[i] = px[k][i] / px[k][0]
 		}
 		rets[k] = returns(nav)
-		st := AssetStat{Key: a.Key, Label: a.Label, Weight: a.Weight / totalW, First: firsts[a.Key], Last: lasts[a.Key], Stats: stats(nav)}
+		st := AssetStat{Key: a.Key, Label: a.Label, Weight: a.Weight / totalW, First: firsts[a.Key], Last: lasts[a.Key], Stats: stats(nav, out.BenchNAV, nil)}
 		st.Stale = st.Last < cal[n-1]
 		st.Contribution = st.Weight * st.TotalRet // 买入持有：贡献 = 初始权重 × 区间收益，合计等于组合收益
 		st.EndWeight = units[k] * px[k][n-1] / out.NAV[n-1]
@@ -245,21 +250,9 @@ func drawdown(nav []float64) []float64 {
 	return dd
 }
 
-func stats(nav []float64) Stats {
-	n := len(nav)
-	s := Stats{TotalRet: nav[n-1]/nav[0] - 1}
-	if n > 1 {
-		s.CAGR = math.Pow(nav[n-1]/nav[0], 252/float64(n-1)) - 1
-	}
-	r := returns(nav)
-	s.Vol = math.Sqrt(variance(r) * 252)
-	for _, d := range drawdown(nav) {
-		s.MaxDD = math.Min(s.MaxDD, d)
-	}
-	if s.Vol > 0 {
-		s.Sharpe = ptr(mean(r) * 252 / s.Vol)
-	}
-	return s
+func stats(nav, benchmark, turnover []float64) Stats {
+	result := perf.Analyze(nav, benchmark, perf.Config{Turnover: turnover})
+	return Stats{TotalRet: nav[len(nav)-1]/nav[0] - 1, CAGR: result.CAGR, Vol: result.Vol, MaxDD: result.MaxDD, Sharpe: result.Sharpe, Ratios: result.Ratios}
 }
 
 func years(cal []string, nav, bench []float64) []Year {

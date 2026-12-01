@@ -1,6 +1,7 @@
 package backtest
 
 import (
+	"market-thermometer/internal/perf"
 	"math"
 	"sort"
 )
@@ -16,6 +17,7 @@ func RunTargetPositions(points []CustomSeriesPoint, target []TargetPosition, spe
 	result := CustomResult{Spec: spec}
 	previousWeight, previousClose, bench := 0.0, 0.0, 1.0
 	ledger := positionLedger{cash: 1}
+	risk := perf.Config{BondYields: spec.BondYields}
 	lag := min(1, max(0, spec.ExecLag))
 	benchmarkBase := 0.0
 	for i, point := range points {
@@ -34,19 +36,23 @@ func RunTargetPositions(points []CustomSeriesPoint, target []TargetPosition, spe
 			bench = point.BenchmarkClose / benchmarkBase
 		}
 		var choice TargetPosition
+		var turnover float64
 		if j := i - lag; j >= 0 && j < len(target) {
 			choice = target[j]
 		}
 		if math.Abs(choice.Weight-previousWeight) > 1e-6 {
+			preTrade := ledger.equity(point.Close)
 			delta := ledger.rebalance(point.Close, choice.Weight, max(0, spec.CostBps)/1e4)
 			side := "buy"
 			if delta < 0 {
 				side = "sell"
 			}
 			if delta != 0 {
+				turnover = perf.TradeFraction(delta*point.Close, preTrade)
 				result.Marks = append(result.Marks, CustomSignalMark{Date: point.Date, Side: side, Price: point.Close, Reason: choice.Reason})
 			}
 		}
+		risk.Turnover = append(risk.Turnover, turnover)
 		previousWeight, previousClose = choice.Weight, point.Close
 		result.Dates = append(result.Dates, point.Date)
 		result.Close = append(result.Close, point.Close)
@@ -61,7 +67,7 @@ func RunTargetPositions(points []CustomSeriesPoint, target []TargetPosition, spe
 	result.From, result.To, result.Days = result.Dates[0], result.Dates[n-1], n
 	result.TargetWeight = previousWeight
 	metrics := func(period string, from, to int) CustomMetrics {
-		return calcCustomMetrics(period, result.Dates, result.Equity, result.BenchEquity, result.Position, nil, from, to)
+		return calcCustomMetrics(period, result.Dates, result.Equity, result.BenchEquity, result.Position, nil, from, to, risk)
 	}
 	result.Summary = metrics("all", 0, n)
 	if split := sort.SearchStrings(result.Dates, spec.Split); split > 1 && split < n-1 {

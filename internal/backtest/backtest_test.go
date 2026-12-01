@@ -124,3 +124,18 @@ func TestLayeredPosition(t *testing.T) {
 		t.Fatalf("layered %+v want %v", s, want-1)
 	}
 }
+
+func TestCoreAnnualizesWith242TradingSessions(t *testing.T) {
+	prices := make([]float64, 243)
+	for i := range prices {
+		prices[i] = 100 + float64(i)/242*20
+	}
+	days := mkDays(prices)
+	cfg := DefaultConfig()
+	cfg.From = days[0].Date
+	result := Run(days, nil, cfg)
+	hold := result.Strategies[4]
+	if !near(hold.CAGR, .2) {
+		t.Fatalf("one A-share year, got annual return %.6f, want .2", hold.CAGR)
+	}
+}

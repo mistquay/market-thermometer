@@ -5,6 +5,8 @@ import (
 	"math"
 	"slices"
 	"time"
+
+	"market-thermometer/internal/perf"
 )
 
 // ComboMember holds the net equity of an already simulated strategy in trading date order.
@@ -44,6 +46,7 @@ type ComboMetrics struct {
 	MaxDD    float64  `json:"maxDD"`
 	From     string   `json:"from"`
 	To       string   `json:"to"`
+	perf.Ratios
 }
 
 type ComboComparison struct {
@@ -119,6 +122,7 @@ func RunStrategyComboPeriod(members []ComboMember, weights []float64, rebalance 
 		Equity: make([]float64, days), Drawdown: make([]float64, days)}
 	out.Equity[0] = 1
 	current := slices.Clone(target)
+	turnover := make([]float64, days)
 	peak := 1.0
 	for i := 1; i < days; i++ {
 		var growth float64
@@ -137,23 +141,36 @@ func RunStrategyComboPeriod(members []ComboMember, weights []float64, rebalance 
 		}
 		if comboBucket(dates[i-1], quarterly) != comboBucket(dates[i], quarterly) {
 			out.Rebalances++
+			previous := slices.Clone(current)
 			copy(current, target)
 			if inverse && i >= 20 {
 				applyComboInverseVol(current, returns, i)
 			}
+			for k := range current {
+				turnover[i] += math.Abs(current[k] - previous[k])
+			}
 		}
 	}
 	out.FinalWeights = current
-	out.Summary = comboMetrics(dates, out.Equity)
-	cut, _ := slices.BinarySearch(dates, period.Split)
-	if cut >= 2 {
-		out.InSample = new(comboMetrics(dates[:cut], out.Equity[:cut]))
-	}
-	if days-cut >= 2 {
-		out.OutSample = new(comboMetrics(dates[cut:], out.Equity[cut:]))
-	}
+	out.Summary = comboMetrics(dates, out.Equity, nil, turnover)
 	out.Correlation = comboCorrelations(returns)
 	out.Comparison, out.Yearly = compareCombo(out.Summary, dates, out.Equity, aligned)
+	benchmark := aligned[0].Equity
+	for _, member := range aligned {
+		if member.Name == out.Comparison.BenchmarkMember {
+			benchmark = member.Equity
+			break
+		}
+	}
+	out.Summary.InformationRatio = perf.Analyze(out.Equity, benchmark, perf.Config{}).InformationRatio
+	cut, _ := slices.BinarySearch(dates, period.Split)
+	if cut >= 2 {
+		out.InSample = new(comboMetrics(dates[:cut], out.Equity[:cut], benchmark[:cut], turnover[:cut]))
+	}
+	if days-cut >= 2 {
+		out.OutSample = new(comboMetrics(dates[cut:], out.Equity[cut:], benchmark[cut:], turnover[cut:]))
+	}
+
 	return out, nil
 }
 
@@ -277,22 +294,15 @@ func comboMeanVol(series []float64) (float64, float64) {
 	return mean, math.Sqrt(max(0, ss/float64(len(series)-1)))
 }
 
-func comboMetrics(dates []string, equity []float64) ComboMetrics {
+func comboMetrics(dates []string, equity, benchmark, turnover []float64) ComboMetrics {
 	last := len(equity) - 1
-	ratio := equity[last] / equity[0]
-	out := ComboMetrics{TotalRet: ratio - 1, MaxDD: maxDrawdown(equity), From: dates[0], To: dates[last]}
+	stats := perf.Analyze(equity, benchmark, perf.Config{Turnover: turnover})
+	out := ComboMetrics{TotalRet: equity[last]/equity[0] - 1, MaxDD: stats.MaxDD, From: dates[0], To: dates[last], Ratios: stats.Ratios}
 	if last >= 25 {
-		out.CAGR = ptr(math.Pow(ratio, 242/float64(last)) - 1)
+		out.CAGR = &stats.CAGR
 	}
 	if last >= 3 {
-		returns := make([]float64, last)
-		for i := 1; i <= last; i++ {
-			returns[i-1] = equity[i]/equity[i-1] - 1
-		}
-		mean, vol := comboMeanVol(returns)
-		if vol > 1e-12 {
-			out.Sharpe = ptr((mean - 0.02/242) / vol * math.Sqrt(242))
-		}
+		out.Sharpe = stats.Sharpe
 	}
 	return out
 }
@@ -319,7 +329,7 @@ func compareCombo(summary ComboMetrics, dates []string, equity []float64, member
 	benchmark := members[0].Equity
 	out.BenchmarkMember = members[0].Name
 	for _, member := range members {
-		m := comboMetrics(dates, member.Equity)
+		m := comboMetrics(dates, member.Equity, nil, nil)
 		if m.Sharpe != nil && *m.Sharpe > bestSharpe {
 			bestSharpe, out.SharpeMember, benchmark = *m.Sharpe, member.Name, member.Equity
 			out.BenchmarkMember = member.Name

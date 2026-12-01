@@ -8,6 +8,7 @@ import (
 
 	"market-thermometer/internal/datasource"
 	"market-thermometer/internal/indicator"
+	"market-thermometer/internal/perf"
 )
 
 // CustomTarget 是自定义策略的回测标的。
@@ -50,6 +51,8 @@ type CustomSpec struct {
 	Split          string             `json:"split"`   // 样本内 / 样本外分界日
 	CostBps        float64            `json:"costBps"` // 单边换手成本（bps）
 	ExecLag        int                `json:"execLag"` // 0 信号日收盘，1 下一交易日收盘
+	RiskFree       string             `json:"riskFree,omitempty"`
+	BondYields     []perf.BondYield   `json:"-"`
 }
 
 // CustomSeriesPoint 是对齐后的每日行情与附加指标点（纯函数输入）。
@@ -106,6 +109,7 @@ type CustomMetrics struct {
 	BenchRet     float64 `json:"benchRet"`
 	BenchCAGR    float64 `json:"benchCAGR"`
 	BenchMaxDD   float64 `json:"benchMaxDD"`
+	perf.Ratios
 }
 
 // CustomResult 是自定义可视化策略的完整回测结果。
@@ -130,6 +134,9 @@ type CustomResult struct {
 
 // ValidateCustomSpec 校验并补齐自定义策略默认值。
 func ValidateCustomSpec(s *CustomSpec) error {
+	if !perf.ValidRiskFree(s.RiskFree) {
+		return fmt.Errorf("无风险利率须为固定 2%% 或本地十年期国债")
+	}
 	if s.ExecLag < 0 || s.ExecLag > 1 {
 		return fmt.Errorf("执行延迟仅支持 0 或 1 个交易日")
 	}
@@ -788,6 +795,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 	res.Equity = make([]float64, n)
 	res.BenchEquity = make([]float64, n)
 	res.Position = make([]float64, n)
+	risk := perf.Config{BondYields: spec.BondYields, Turnover: make([]float64, n)}
 
 	buyStep := spec.BuyStepPct
 	if buyStep <= 0 || buyStep > spec.PositionPct {
@@ -812,6 +820,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 		i := lo + k
 		p := pts[i]
 		ledger.mark(p.Close)
+		preTrade, oldUnits := ledger.equity(p.Close), ledger.units
 		res.Dates[k] = p.Date
 		res.Close[k] = round4(p.Close)
 		if k > 0 && pts[i-1].Close > 0 {
@@ -927,6 +936,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 
 			pos = nextPos
 		}
+		risk.Turnover[k] = perf.TradeFraction((ledger.units-oldUnits)*p.Close, preTrade)
 		res.Equity[k] = round4(ledger.equity(p.Close))
 		res.BenchEquity[k] = round4(bench)
 		res.Position[k] = round4(ledger.position(p.Close))
@@ -950,13 +960,13 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 	}
 	res.TargetWeight = pos
 
-	res.Summary = calcCustomMetrics("all", res.Dates, res.Equity, res.BenchEquity, res.Position, res.Trades, 0, n)
+	res.Summary = calcCustomMetrics("all", res.Dates, res.Equity, res.BenchEquity, res.Position, res.Trades, 0, n, risk)
 	res.Yearly = yearlyStats(res.Dates, res.Equity, res.BenchEquity)
 	if spec.Split != "" {
 		sp := sort.Search(n, func(k int) bool { return res.Dates[k] >= spec.Split })
 		if sp > 1 && sp < n-1 {
-			inM := calcCustomMetrics("in", res.Dates, res.Equity, res.BenchEquity, res.Position, res.Trades, 0, sp)
-			outM := calcCustomMetrics("out", res.Dates, res.Equity, res.BenchEquity, res.Position, res.Trades, sp, n)
+			inM := calcCustomMetrics("in", res.Dates, res.Equity, res.BenchEquity, res.Position, res.Trades, 0, sp, risk)
+			outM := calcCustomMetrics("out", res.Dates, res.Equity, res.BenchEquity, res.Position, res.Trades, sp, n, risk)
 			res.InSample = &inM
 			res.OutSample = &outM
 		}
@@ -964,48 +974,33 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 	return res
 }
 
-func calcCustomMetrics(period string, dates []string, eq, bench, pos []float64, trades []CustomTrade, lo, hi int) CustomMetrics {
+func calcCustomMetrics(period string, dates []string, eq, bench, pos []float64, trades []CustomTrade, lo, hi int, cfg perf.Config) CustomMetrics {
 	m := CustomMetrics{Period: period}
 	if lo >= hi || hi-lo < 2 {
 		return m
 	}
 	m.From, m.To, m.Days = dates[lo], dates[hi-1], hi-lo
-	years := float64(hi-lo-1) / 242.0
+	cfg.Dates = dates[lo:hi]
+	if len(cfg.Turnover) == len(eq) {
+		cfg.Turnover = cfg.Turnover[lo:hi]
+	}
+	stats := perf.Analyze(eq[lo:hi], bench[lo:hi], cfg)
+	baseline := perf.Analyze(bench[lo:hi], nil, perf.Config{Periods: cfg.Periods})
 	m.TotalRet = round4(eq[hi-1]/eq[lo] - 1)
 	m.BenchRet = round4(bench[hi-1]/bench[lo] - 1)
-	if years > 0.1 {
-		m.CAGR = round4(math.Pow(eq[hi-1]/eq[lo], 1/years) - 1)
-		m.BenchCAGR = round4(math.Pow(bench[hi-1]/bench[lo], 1/years) - 1)
+	if hi-lo > 25 {
+		m.CAGR, m.BenchCAGR = round4(stats.CAGR), round4(baseline.CAGR)
 	}
-	m.MaxDD = round4(maxDrawdown(eq[lo:hi]))
-	m.BenchMaxDD = round4(maxDrawdown(bench[lo:hi]))
-
-	var rets []float64
-	expSum := 0.0
-	for i := lo; i < hi; i++ {
-		expSum += pos[i]
-		if i > lo && eq[i-1] > 0 {
-			rets = append(rets, eq[i]/eq[i-1]-1)
-		}
+	m.MaxDD, m.BenchMaxDD = round4(stats.MaxDD), round4(baseline.MaxDD)
+	if stats.Sharpe != nil {
+		m.Sharpe = round4(*stats.Sharpe)
+	}
+	m.Ratios = stats.Ratios
+	var expSum float64
+	for _, weight := range pos[lo:hi] {
+		expSum += weight
 	}
 	m.Exposure = round4(expSum / float64(hi-lo))
-	if len(rets) > 2 {
-		var mean float64
-		for _, r := range rets {
-			mean += r
-		}
-		mean /= float64(len(rets))
-		var variance float64
-		for _, r := range rets {
-			d := r - mean
-			variance += d * d
-		}
-		sd := math.Sqrt(variance / float64(len(rets)-1))
-		if sd > 1e-12 {
-			rfDaily := 0.02 / 242.0
-			m.Sharpe = round4((mean - rfDaily) / sd * math.Sqrt(242.0))
-		}
-	}
 
 	var wins int
 	var gainSum, lossSum float64
@@ -1030,21 +1025,6 @@ func calcCustomMetrics(period string, dates []string, eq, bench, pos []float64, 
 		m.ProfitFactor = 99
 	}
 	return m
-}
-
-func maxDrawdown(xs []float64) float64 {
-	peak, dd := 0.0, 0.0
-	for _, v := range xs {
-		if v > peak {
-			peak = v
-		}
-		if peak > 0 {
-			if cur := v/peak - 1; cur < dd {
-				dd = cur
-			}
-		}
-	}
-	return dd
 }
 
 func round4(x float64) float64 {

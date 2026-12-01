@@ -16,6 +16,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/perf"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
 )
@@ -31,6 +32,7 @@ type SimStats struct {
 	ExcessRet    *float64 `json:"excessRet"`
 	FilledOrders int      `json:"filledOrders"`
 	TradingDays  int      `json:"tradingDays"`
+	perf.Ratios
 }
 
 // SimView 是一个模拟账户回放后的完整视图。
@@ -345,53 +347,33 @@ func computeSimStats(initCash, equity float64, curve []sim.Point, bench []float6
 	if initCash > 0 {
 		st.TotalRet = equity/initCash - 1
 	}
+	traded := map[string]float64{}
 	for _, o := range orders {
 		if o.Status == sim.StatusFilled {
 			st.FilledOrders++
+			traded[o.FillDate] += o.Amount
 		}
 	}
 	if len(curve) < 2 {
 		return st
 	}
-	peak := curve[0].Equity
-	var rets []float64
-	for i, pt := range curve {
-		if pt.Equity > peak {
-			peak = pt.Equity
+	nav, turnover := make([]float64, len(curve)), make([]float64, len(curve))
+	for i, point := range curve {
+		previous := initCash
+		if i > 0 {
+			previous = curve[i-1].Equity
 		}
-		if peak > 0 {
-			dd := pt.Equity/peak - 1
-			if dd < st.MaxDD {
-				st.MaxDD = dd
-			}
-		}
-		if i > 0 && curve[i-1].Equity > 0 {
-			rets = append(rets, pt.Equity/curve[i-1].Equity-1)
+		nav[i], turnover[i] = point.Equity, perf.TradeFraction(traded[point.Date], previous)
+	}
+	result := perf.Analyze(nav, bench, perf.Config{Turnover: turnover})
+	st.MaxDD, st.Ratios = result.MaxDD, result.Ratios
+	if len(nav) >= 6 && initCash > 0 && equity > 0 {
+		st.CAGR = new(perf.Annualized(initCash, equity, len(nav)-1, perf.CNPeriods))
+		if result.Vol > 0 {
+			st.Vol, st.Sharpe = &result.Vol, result.Sharpe
 		}
 	}
-	n := len(rets)
-	if n >= 5 && initCash > 0 && equity > 0 {
-		cagr := math.Pow(equity/initCash, 252.0/float64(n)) - 1
-		st.CAGR = &cagr
-		mean := 0.0
-		for _, r := range rets {
-			mean += r
-		}
-		mean /= float64(n)
-		var vsum float64
-		for _, r := range rets {
-			d := r - mean
-			vsum += d * d
-		}
-		if n > 1 && vsum > 0 {
-			vol := math.Sqrt(vsum/float64(n-1)) * math.Sqrt(252)
-			st.Vol = &vol
-			if vol > 1e-9 {
-				sh := (cagr - 0.02) / vol
-				st.Sharpe = &sh
-			}
-		}
-	}
+
 	if len(bench) == len(curve) && bench[0] > 0 && bench[len(bench)-1] > 0 {
 		br := bench[len(bench)-1]/bench[0] - 1
 		ex := st.TotalRet - br

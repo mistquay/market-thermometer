@@ -2,6 +2,7 @@ package backtest
 
 import (
 	"fmt"
+	"market-thermometer/internal/perf"
 	"math"
 	"slices"
 	"sort"
@@ -141,6 +142,7 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 	slices.Sort(calendar)
 	var pending map[string]float64
 	position := []float64{}
+	var risk perf.Config
 	cash, benchCash := 1.0, 1.0
 	var lastBucket string
 	for _, date := range calendar {
@@ -162,8 +164,8 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 				}
 			}
 		}
+		var turnover float64
 		if pending != nil {
-			var turnover float64
 			cash, turnover = executeRotation(assets, pending, date, day, cash, spec.CostBps/1e4, &res.Trades)
 			res.Turnover += turnover
 			if turnover > 0 {
@@ -181,6 +183,7 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 		res.Equity = append(res.Equity, nav)
 		res.BenchEquity = append(res.BenchEquity, benchmark)
 		position = append(position, 1-cash/nav)
+		risk.Turnover = append(risk.Turnover, turnover)
 		for _, a := range assets {
 			res.Weights[a.code] = append(res.Weights[a.code], a.shares*a.last/nav)
 		}
@@ -208,10 +211,10 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 			res.Trades = append(res.Trades, asset.trade.round(asset.code, res.Dates[n-1], n-1, asset.last, asset.shares, true))
 		}
 	}
-	res.Summary = calcCustomMetrics("all", res.Dates, res.Equity, res.BenchEquity, position, nil, 0, n)
+	res.Summary = calcCustomMetrics("all", res.Dates, res.Equity, res.BenchEquity, position, nil, 0, n, risk)
 	if split := sort.SearchStrings(res.Dates, spec.Split); split > 1 && split < n-1 {
-		res.InSample = new(calcCustomMetrics("in", res.Dates, res.Equity, res.BenchEquity, position, nil, 0, split))
-		res.OutSample = new(calcCustomMetrics("out", res.Dates, res.Equity, res.BenchEquity, position, nil, split, n))
+		res.InSample = new(calcCustomMetrics("in", res.Dates, res.Equity, res.BenchEquity, position, nil, 0, split, risk))
+		res.OutSample = new(calcCustomMetrics("out", res.Dates, res.Equity, res.BenchEquity, position, nil, split, n, risk))
 	}
 	res.Yearly = yearlyStats(res.Dates, res.Equity, res.BenchEquity)
 	return res
