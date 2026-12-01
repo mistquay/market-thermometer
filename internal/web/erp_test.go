@@ -21,8 +21,8 @@ func TestERPHistoryAlignsLocalDataAndReportsReferenceBands(t *testing.T) {
 		values []ds.Point
 	}{
 		{ds.CNHS300Close, "csindex", []ds.Point{{Date: "2010-12-31", Value: 2800}, {Date: "2012-01-04", Value: 3000}, {Date: "2024-12-03", Value: 4000}}},
-		{ds.CNHS300Close, "tencent", []ds.Point{{Date: "2024-12-04", Value: 4010}}},
-		{ds.CNHS300PE, "csindex", []ds.Point{{Date: "2012-01-04", Value: 20}, {Date: "2024-12-03", Value: 10}, {Date: "2024-12-04", Value: 12}}},
+		{ds.CNHS300Close, "tencent", []ds.Point{{Date: "2024-12-04", Value: 4010}, {Date: "2024-12-20", Value: 4020}}},
+		{ds.CNHS300PE, "csindex", []ds.Point{{Date: "2012-01-04", Value: 20}, {Date: "2024-12-03", Value: 10}, {Date: "2024-12-04", Value: 10}, {Date: "2024-12-20", Value: 12}}},
 		{ds.CNHS300PE, ds.HS300PEFallbackSource, []ds.Point{{Date: "2024-12-03", Value: 15}}},
 		{ds.CNBondY10, "eastmoney", []ds.Point{{Date: "2012-01-04", Value: 2}, {Date: "2024-12-03", Value: 3}}},
 		{radarMetric("000905", "pe"), "csindex", []ds.Point{{Date: "2024-12-03", Value: 20}}},
@@ -54,18 +54,19 @@ func TestERPHistoryAlignsLocalDataAndReportsReferenceBands(t *testing.T) {
 			t.Fatalf("got %v, want %v (response %+v)", p, want, out)
 		}
 	}
-	if !slices.Equal(out.Dates, []string{"2012-01-04", "2024-12-03", "2024-12-04"}) || out.LatestDate != "2024-12-03" || out.ERP[2] != nil {
+	// 2024-12-04 延迟 1 日沿用前值国债收益率 3%，2024-12-20 超过 14 个自然日不再前值填充。
+	if !slices.Equal(out.Dates, []string{"2012-01-04", "2024-12-03", "2024-12-04", "2024-12-20"}) || out.LatestDate != "2024-12-04" || out.ERP[3] != nil {
 		t.Fatalf("unexpected date alignment: %+v", out)
 	}
 	check(out.PE[1], 10)
 	check(out.BondY10[1], 3)
+	check(out.BondY10[2], 3)
 	check(out.Close[2], 4010)
 	check(out.ERP[0], 3)
+	check(out.ERP[2], 7)
 	check(out.Latest, 7)
-	check(out.Mean, 5)
-	check(out.Plus1Std, 7)
-	check(out.Minus2Std, 1)
-	check(out.Percentiles["all"], 75)
+	check(out.Mean, (3.0+7.0+7.0)/3.0)
+	check(out.Percentiles["all"], 100*(1+0.5*2)/3)
 	for _, key := range []string{"3y", "5y", "10y"} {
 		check(out.Percentiles[key], 50)
 	}

@@ -112,17 +112,42 @@ func summarizeERP(def radarDef, closes, pes, bonds map[string]float64) erpHistor
 		}
 	}
 	sort.Strings(dates)
+	var bondDates []string
+	for date, v := range bonds {
+		if !math.IsNaN(v) && !math.IsInf(v, 0) {
+			bondDates = append(bondDates, date)
+		}
+	}
+	sort.Strings(bondDates)
+	const maxBondFillDays = 5
+	const maxBondCalDays = 14 * 24 * time.Hour
+	bondIdx := -1
+	lastBondBar := -1
 	var validDates []string
 	var values []float64
 	var mean, sumSquares float64
-	for _, date := range dates {
+	for i, date := range dates {
+		for bondIdx+1 < len(bondDates) && bondDates[bondIdx+1] <= date {
+			bondIdx++
+			lastBondBar = i
+		}
 		pe := pes[date]
 		validPE := pe > 0 && !math.IsInf(pe, 0)
 		if len(out.Dates) == 0 && !validPE {
 			continue
 		}
-		bond, found := bonds[date]
-		validBond := found && !math.IsNaN(bond) && !math.IsInf(bond, 0)
+		var bond float64
+		validBond := false
+		if bondIdx >= 0 && i-lastBondBar <= maxBondFillDays {
+			bd := bondDates[bondIdx]
+			if bd == date {
+				bond, validBond = bonds[bd], true
+			} else if d1, err1 := time.Parse(time.DateOnly, bd); err1 == nil {
+				if d2, err2 := time.Parse(time.DateOnly, date); err2 == nil && d2.Sub(d1) <= maxBondCalDays {
+					bond, validBond = bonds[bd], true
+				}
+			}
+		}
 		var peValue, bondValue, erpValue *float64
 		if validPE {
 			peValue = &pe

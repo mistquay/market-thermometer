@@ -13,17 +13,42 @@ export default function JobStatusPill() {
 
   useEffect(() => {
     let disposed = false
+    let inFlight = false
     let timer: number | undefined
+    const schedule = (delay: number) => {
+      window.clearTimeout(timer)
+      if (!disposed && document.visibilityState !== 'hidden') {
+        timer = window.setTimeout(() => { void poll() }, delay)
+      }
+    }
     const poll = async () => {
+      if (disposed || inFlight || document.visibilityState === 'hidden') return
+      inFlight = true
       let next: JobStatus | null = null
       try {
         next = await api.currentJob()
         if (!disposed) setJob(next)
       } catch { /* retry on the next interval */ }
-      if (!disposed) timer = window.setTimeout(poll, next?.state === 'running' ? 850 : 1800)
+      finally {
+        inFlight = false
+      }
+      schedule(next?.state === 'running' ? 1000 : 8000)
     }
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        window.clearTimeout(timer)
+        timer = undefined
+      } else {
+        void poll()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
     void poll()
-    return () => { disposed = true; window.clearTimeout(timer) }
+    return () => {
+      disposed = true
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [])
 
   useEffect(() => {

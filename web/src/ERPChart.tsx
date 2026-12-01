@@ -108,7 +108,7 @@ export default function ERPChart({ id }: { id?: string }) {
               <div className="flex items-baseline gap-2"><dt className="muted">全历史均值</dt><dd className="m-0 tabular-nums">{data.mean?.toFixed(2)}%</dd></div>
             </dl>
             <div className="px-2 py-2"><EChart option={option} height={335} /></div>
-            <p className="m-0 px-4 pb-3 text-xs text-[var(--ink-2)]">以同交易日 PE(TTM) 和 10Y 国债收益率计算，绿色与红色分别标出高于和低于全历史均值 1σ 的区间。</p>
+            <p className="m-0 px-4 pb-3 text-xs text-[var(--ink-2)]">以同交易日 PE(TTM) 与 10Y 国债收益率计算（国债遇休市或延迟公布时沿用近 5 个交易日内前值），绿色与红色分别标出高于和低于全历史均值 1σ 的区间。</p>
           </> : <p className="empty">当前区间暂无可对齐的股债利差数据。可扩大区间，或在数据页补齐宽基估值与国债收益率。</p>}
     </section>
   )
