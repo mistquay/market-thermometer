@@ -100,6 +100,8 @@ export default function Quote() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 767px)').matches)
   const [refreshing, setRefreshing] = useState(false)
+  const [workspaceLeft, setWorkspaceLeft] = useState(() => Number(localStorage.getItem('mt-quote-left') || 220))
+  const [workspaceRight, setWorkspaceRight] = useState(() => Number(localStorage.getItem('mt-quote-right') || 260))
   const hasMoreRef = useRef(false)
   const loadingMoreRef = useRef(false)
   const earliestRef = useRef('')
@@ -119,6 +121,33 @@ export default function Quote() {
     media.addEventListener('change', resize)
     return () => media.removeEventListener('change', resize)
   }, [])
+
+  const workspaceItems = useMemo(() => {
+    const seen = new Set<string>()
+    return [...(watched ?? []), ...recent, ...CORE_ETFS].filter((item) => {
+      const key = `${item.kind}:${item.code}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+  }, [recent, watched])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') || workspaceItems.length === 0) return
+      event.preventDefault()
+      const index = workspaceItems.findIndex((item) => item.kind === target?.kind && item.code === target?.code)
+      const next = workspaceItems[(index + (event.key === 'ArrowDown' ? 1 : -1) + workspaceItems.length) % workspaceItems.length]
+      location.hash = quoteHash(next)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [target, workspaceItems])
+
+  useEffect(() => {
+    localStorage.setItem('mt-quote-left', String(workspaceLeft))
+    localStorage.setItem('mt-quote-right', String(workspaceRight))
+  }, [workspaceLeft, workspaceRight])
 
   useEffect(() => {
     const on = () => setTarget(fromHash())
@@ -814,6 +843,32 @@ export default function Quote() {
           </a>
         })}
       </nav>
+
+      <div className="quote-workspace" style={{ '--quote-left': `${workspaceLeft}px`, '--quote-right': `${workspaceRight}px` } as React.CSSProperties}>
+        <aside className="quote-workspace-pane" aria-label="自选与最近浏览">
+          <div className="quote-workspace-title">自选 / 最近浏览</div>
+          <div className="quote-workspace-list">
+            {workspaceItems.slice(0, 12).map((item) => (
+              <a key={`${item.kind}:${item.code}`} href={quoteHash(item)} className={target?.kind === item.kind && target.code === item.code ? 'on' : ''}>
+                <span className="mono">{item.code}</span><span>{item.name || KIND_TEXT[item.kind]}</span>
+              </a>
+            ))}
+          </div>
+          <label className="quote-workspace-slider">左栏宽度<input type="range" min="180" max="340" value={workspaceLeft} onChange={(event) => setWorkspaceLeft(Number(event.target.value))} /></label>
+        </aside>
+        <section className="quote-workspace-center" aria-label="当前证券">
+          <CandlestickChart className="h-4 w-4 text-[var(--accent)]" />
+          <span>{data ? `${data.code} ${data.name || ''}` : '选择证券查看 K 线'}</span>
+          <span className="muted text-xs">Alt + ↑ / ↓ 切换</span>
+        </section>
+        <aside className="quote-workspace-pane quote-workspace-actions" aria-label="盘口与研究工具">
+          <div className="quote-workspace-title">盘口与研究</div>
+          <button type="button" className="btn btn-ghost text-xs" onClick={() => setShowOrderbook(true)} disabled={!liveQuote?.bids?.length && !liveQuote?.asks?.length}>打开五档盘口</button>
+          <button type="button" className="btn btn-ghost text-xs" onClick={() => notesRef.current?.scrollIntoView({ behavior: 'smooth' })}>打开研究笔记</button>
+          <a href="#/funds" className="btn btn-ghost text-xs no-underline">场外基金</a>
+          <label className="quote-workspace-slider">右栏宽度<input type="range" min="220" max="380" value={workspaceRight} onChange={(event) => setWorkspaceRight(Number(event.target.value))} /></label>
+        </aside>
+      </div>
 
       {error && (
         <div className="error" role="alert">

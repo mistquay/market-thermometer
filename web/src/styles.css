@@ -577,9 +577,24 @@
   .lwc-box { position: absolute; inset: 0 8px 8px; }
   .lwc-legend { position: absolute; top: 6px; left: 16px; z-index: 3; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; pointer-events: none; }
 
+  /* 看盘三栏工作区 */
+  .quote-workspace { display: grid; grid-template-columns: var(--quote-left) minmax(0, 1fr) var(--quote-right); gap: 10px; align-items: stretch; }
+  .quote-workspace-pane, .quote-workspace-center { min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px; }
+  .quote-workspace-center { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; font-weight: 600; }
+  .quote-workspace-title { margin-bottom: 6px; color: var(--ink-2); font-size: 11px; font-weight: 600; letter-spacing: .04em; }
+  .quote-workspace-list { display: grid; gap: 2px; max-height: 128px; overflow-y: auto; }
+  .quote-workspace-list a { display: flex; justify-content: space-between; gap: 6px; border-radius: 6px; padding: 5px 6px; color: var(--ink-2); font-size: 11px; text-decoration: none; }
+  .quote-workspace-list a:hover, .quote-workspace-list a.on { background: var(--accent-soft); color: var(--accent); }
+  .quote-workspace-actions { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 5px; }
+  .quote-workspace-actions .quote-workspace-title { width: 100%; }
+  .quote-workspace-slider { display: flex; width: 100%; align-items: center; gap: 6px; color: var(--ink-3); font-size: 10px; }
+  .quote-workspace-slider input { min-width: 0; flex: 1; accent-color: var(--accent); }
+
   @media (max-width: 1000px) {
     .bt-layout, .pf-layout, .pf-two { grid-template-columns: 1fr; }
     .bt-form { position: static; max-height: none; }
+    .quote-workspace { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .quote-workspace-center { grid-column: 1 / -1; grid-row: 1; }
   }
   @media (max-width: 767px) {
     .page { gap: 14px; }
@@ -589,6 +604,8 @@
     .backtest-workbenches, .sim-rebalance-modes { flex-wrap: wrap; max-width: 100%; }
     .sim-search { min-width: min(14rem, 100%); }
     .field input, .field select, .field textarea { min-width: 0; max-width: 100%; }
+    .quote-workspace { grid-template-columns: 1fr; }
+    .quote-workspace-center { grid-column: auto; grid-row: auto; min-height: 42px; }
   }
 }
 
