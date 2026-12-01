@@ -9,9 +9,9 @@ import { NotesBox } from './NotesBox'
 import { useToast } from './ui/Feedback'
 import { useLiveStream } from './hooks/useLiveStream'
 import { SetAlertButton } from './PriceAlerts'
+import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from './kline/TechnicalControls'
 
 const KIND_TEXT: Record<string, string> = { stock: '股票', fund: '场内基金', ofund: '场外基金' }
-const MAS = [20, 60, 250]
 const RECENT_KEY = 'mt-recent-securities'
 
 export type RecentSec = { kind: string; code: string; name: string }
@@ -25,17 +25,6 @@ function recordRecent(item: RecentSec) {
   } catch {
     // ignore storage errors
   }
-}
-
-function sma(xs: number[], n: number): (number | null)[] {
-  const out: (number | null)[] = []
-  let s = 0
-  xs.forEach((x, i) => {
-    s += x
-    if (i >= n) s -= xs[i - n]
-    out.push(i >= n - 1 ? s / n : null)
-  })
-  return out
 }
 
 /** 计算最新值分位以及 20% / 50% / 80% 历史分位带阈值。 */
@@ -385,14 +374,29 @@ export default function Quote() {
           ? '后复权'
           : '不复权'
   const hasK = !!data?.high
+  const [technical, setTechnical] = useTechnicalSettings()
+  const [benchmark, setBenchmark] = useState<{ from: string; closes: Record<string, number> }>()
+  const [benchmarkError, setBenchmarkError] = useState('')
+  const comparisonFrom = technical.relative && interval === '1d' && data?.kind !== 'ofund' ? data?.dates[0] : undefined
+  useEffect(() => {
+    if (!comparisonFrom) return
+    let current = true
+    setBenchmarkError('')
+    api.indicesHistory(['000300'], comparisonFrom).then(({ series }) => {
+      if (!current) return
+      const closes = series['000300']
+      if (closes && Object.keys(closes).length) setBenchmark({ from: comparisonFrom, closes })
+      else setBenchmarkError('暂无可用的沪深300日线')
+    }, () => { if (current) setBenchmarkError('沪深300日线加载失败') })
+    return () => { current = false }
+  }, [comparisonFrom])
 
   const kline = useMemo<KlineData | null>(() => {
-    const colors = [cssVar('--t-hot-1'), cssVar('--t-cold-2'), cssVar('--dim-2')]
     if (interval !== '1d' && target && (target.kind === 'stock' || target.kind === 'fund')) {
       if (intradayBars.length === 0) return null
       const close = intradayBars.map((b) => b.c)
       const ivLabel = QUOTE_INTERVALS.find((x) => x.id === interval)?.label ?? interval
-      return {
+      return withTechnicalIndicators({
         dates: intradayBars.map((b) => b.label),
         times: intradayBars.map((b) => b.t),
         close,
@@ -400,10 +404,9 @@ export default function Quote() {
         high: intradayBars.map((b) => b.h),
         low: intradayBars.map((b) => b.l),
         volume: intradayBars.map((b) => b.v),
-        lines: [5, 20, 60].map((n, i) => ({ name: `MA${n}`, color: colors[i], data: sma(close, n) })),
         title: `${ivLabel} K 线（实时）`,
         digits: target.kind === 'fund' ? 3 : 2,
-      }
+      }, technical)
     }
     if (!data || data.dates.length === 0) return null
     const scaled = (xs: (number | null)[] | undefined) =>
@@ -456,19 +459,20 @@ export default function Quote() {
       price: fl.fillPrice,
       detail: `${fl.fillDate} [${fl.accountName}] ${fl.side === 'buy' ? '买入' : '卖出'} ${fl.qty} 股 @ ${fl.fillPrice.toFixed(3)}`,
     }))
-    return {
+    const base = {
       dates,
       close,
       open,
       high,
       low,
       volume,
-      lines: data.kind === 'ofund' ? [] : MAS.map((n, i) => ({ name: `MA${n}`, color: colors[i], data: sma(close, n) })),
       markers,
       title: hasK ? `日线（${modeText}）` : data.kind === 'ofund' ? modeText : `收盘（${modeText}）`,
       digits: data.kind === 'fund' ? 3 : 2,
     }
-  }, [data, prices, modeText, hasK, fills, theme, interval, intradayBars, target, liveQuote, mode])
+    return data.kind === 'ofund' ? { ...base, lines: [] } : withTechnicalIndicators(base, technical,
+      comparisonFrom && benchmark?.from === comparisonFrom && !benchmarkError ? benchmark.closes : undefined)
+  }, [data, prices, modeText, hasK, fills, theme, interval, intradayBars, target, liveQuote, mode, technical, comparisonFrom, benchmark, benchmarkError])
 
   const [renderer, setRenderer] = useKlineRenderer()
 
@@ -901,6 +905,8 @@ export default function Quote() {
                     </button>
                   ))}
                 </div>
+                <TechnicalControls settings={technical} onChange={setTechnical} relative={interval === '1d'} />
+                {comparisonFrom && benchmarkError && <span className="muted text-xs" role="status">{benchmarkError}</span>}
                 {interval !== '1d' && (
                   <span className="text-[11px] text-[var(--ink-3)]">
                     向左拖动自动加载更早分钟线{liveQuote?.trading ? ' · 盘中随报价更新' : ''}

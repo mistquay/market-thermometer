@@ -5,6 +5,8 @@ import EChart, { cssVar, type EChartsOption } from '../EChart'
 import { useTheme } from '../theme'
 import { DOWN, UP, type KlineProps } from './kline'
 
+const replaceSeries = ['series', 'legend']
+
 export default function EChartsKline({ data, height, seriesKey, onReachLeft, loadingMore }: KlineProps) {
   const { theme } = useTheme()
   const onReachLeftRef = useRef(onReachLeft)
@@ -54,10 +56,12 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       }
       zoomRef.current = zoom
     } else if (zoomRef.current) {
+      const shift = zoomRef.current.endValue >= prevLenRef.current - 2 ? Math.max(0, n - prevLenRef.current) : 0
       zoom = {
-        startValue: Math.min(n - 1, Math.max(0, zoomRef.current.startValue)),
-        endValue: Math.min(n - 1, Math.max(0, zoomRef.current.endValue)),
+        startValue: Math.min(n - 1, Math.max(0, zoomRef.current.startValue + shift)),
+        endValue: Math.min(n - 1, Math.max(0, zoomRef.current.endValue + shift)),
       }
+      zoomRef.current = zoom
     } else {
       zoom = { startValue: Math.max(0, n - 250), endValue: Math.max(0, n - 1) }
       zoomRef.current = zoom
@@ -73,10 +77,19 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       borderWidth: 1,
       textStyle: { color: inkMain, fontSize: 12 },
     }
-    const lines = data.lines.map((l) => ({
-      name: l.name, type: 'line', data: l.data, showSymbol: false,
+    const asLine = (l: (typeof data.lines)[number], pane = 0) => ({
+      id: `${pane}:${l.name}`, name: l.name, type: 'line', data: l.data, showSymbol: false, xAxisIndex: pane, yAxisIndex: pane,
       lineStyle: { width: 1.1, color: l.color }, itemStyle: { color: l.color },
-    }))
+    })
+    const lines = data.lines.map((l) => asLine(l))
+    const band = data.band
+    const bandSeries = band ? [
+      { id: 'boll-base', type: 'line', stack: 'boll-band', stackStrategy: 'all', data: band.lower, showSymbol: false, silent: true,
+        tooltip: { show: false }, lineStyle: { opacity: 0 } },
+      { id: 'boll-fill', type: 'line', stack: 'boll-band', stackStrategy: 'all', showSymbol: false, silent: true,
+        data: band.upper.map((v, i) => v === null ? null : v - band.lower[i]!), tooltip: { show: false },
+        lineStyle: { opacity: 0 }, areaStyle: { color: band.color, opacity: 0.11 }, z: 0 },
+    ] : []
     const dateIdx = new Map(data.dates.map((d, i) => [d, i]))
     const markData = (data.markers ?? [])
       .map((m) => {
@@ -95,61 +108,46 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       })
       .filter((x): x is NonNullable<typeof x> => x !== null)
 
-    const markPoint = markData.length
-      ? { data: markData, tooltip: { formatter: (p: { name: string }) => p.name } }
-      : undefined
+    const markPoint = { data: markData, tooltip: { formatter: (p: { name: string }) => p.name } }
 
-    const { open, high, low, volume } = data
-    if (open && high && low) {
-      const k = data.dates.map((_, i) => {
+    const { open, high, low, pane } = data
+    const candle = !!(open && high && low)
+    const main = candle ? {
+      id: 'price', name: data.title, type: 'candlestick', data: data.dates.map((_, i) => {
         const o = open[i], h = high[i], l = low[i]
         return o === null || h === null || l === null ? ['-', '-', '-', '-'] : [o, data.close[i], l, h]
-      })
-      const vols = data.dates.map((_, i) => {
-        const v = volume?.[i]
-        if (v === null || v === undefined) return null
-        return { value: v / 100, itemStyle: { color: data.close[i] >= (open[i] ?? 0) ? UP : DOWN } }
-      })
-      return {
-        animation: false,
-        tooltip: { ...tooltipBase, axisPointer: { type: 'cross' } },
-        legend: { top: 0, left: 0, textStyle: { color: ink, fontSize: 12 }, itemWidth: 14, itemHeight: 2 },
-        axisPointer: { link: [{ xAxisIndex: 'all' }] },
-        grid: [{ left: 64, right: 24, top: 34, height: '60%' }, { left: 64, right: 24, top: '75%', bottom: 48 }],
-        xAxis: [
-          { type: 'category', data: data.dates, axisLine: { lineStyle: { color: line } }, axisLabel: { show: false }, axisTick: { show: false } },
-          { type: 'category', gridIndex: 1, data: data.dates, axisLine: { lineStyle: { color: line } }, axisLabel: { color: ink, fontSize: 11 } },
-        ],
-        yAxis: [
-          { type: 'value', scale: true, splitLine: { lineStyle: { color: line, type: 'dashed' } }, axisLabel: { color: ink, fontSize: 11 } },
-          { type: 'value', gridIndex: 1, splitLine: { show: false }, axisLabel: { color: ink, fontSize: 11, formatter: (v: number) => (v >= 1e4 ? `${(v / 1e4).toFixed(0)}万` : `${v}`) } },
-        ],
-        dataZoom: [
-          { type: 'inside', xAxisIndex: [0, 1], ...zoom },
-          { type: 'slider', xAxisIndex: [0, 1], height: 18, bottom: 8, borderColor: cssVar('--line'), textStyle: { color: ink }, ...zoom },
-        ],
-        series: [
-          { name: data.title, type: 'candlestick', data: k, itemStyle: { color: UP, color0: DOWN, borderColor: UP, borderColor0: DOWN }, markPoint },
-          ...lines,
-          { name: '成交量（手）', type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: vols },
-        ],
-      }
+      }), itemStyle: { color: UP, color0: DOWN, borderColor: UP, borderColor0: DOWN }, markPoint,
+    } : {
+      id: 'price', name: data.title, type: 'line', data: data.close, showSymbol: false,
+      lineStyle: { width: 1.6, color: cssVar('--accent') }, itemStyle: { color: cssVar('--accent') }, markPoint,
     }
+    const paneSeries = pane?.lines.map((l, i) => ({
+      ...asLine(l, 1),
+      markLine: i === 0 && pane.levels ? { symbol: 'none', silent: true, data: pane.levels.map((level) => ({ yAxis: level })),
+        lineStyle: { color: cssVar('--ink-3'), type: 'dashed' }, label: { color: ink, position: 'insideEndTop' } } : undefined,
+    })) ?? []
+    const bars = pane?.bars
+    const paneBars = bars ? [{ id: `bars:${pane.name}`, name: bars.name, type: 'bar', xAxisIndex: 1, yAxisIndex: 1,
+      data: bars.values.map((value, i) => value === null ? null : { value, itemStyle: { color: bars.colors[i] } }) }] : []
+    const xAxis = { type: 'category', data: data.dates, boundaryGap: candle || !!pane, axisLine: { lineStyle: { color: line } }, axisLabel: { color: ink, fontSize: 11 } }
+    const yAxis = { type: 'value', scale: true, splitLine: { lineStyle: { color: line, type: 'dashed' } }, axisLabel: { color: ink, fontSize: 11 } }
+    const xAxisIndex = pane ? [0, 1] : [0]
     return {
       animation: false,
-      grid: { left: 64, right: 24, top: 36, bottom: 54 },
-      tooltip: { ...tooltipBase, valueFormatter: (v: unknown) => (typeof v === 'number' ? v.toFixed(data.digits ?? 3) : '—') },
-      legend: { top: 0, left: 0, textStyle: { color: ink, fontSize: 12 }, itemWidth: 14, itemHeight: 2 },
-      xAxis: { type: 'category', data: data.dates, boundaryGap: false, axisLine: { lineStyle: { color: line } }, axisLabel: { color: ink, fontSize: 11 } },
-      yAxis: { type: 'value', scale: true, splitLine: { lineStyle: { color: line, type: 'dashed' } }, axisLabel: { color: ink, fontSize: 11 } },
+      grid: pane ? [{ left: 64, right: 28, top: 46, height: '58%' }, { left: 64, right: 28, top: '72%', bottom: 48 }] : { left: 64, right: 28, top: 36, bottom: 54 },
+      tooltip: { ...tooltipBase, axisPointer: { type: 'cross' } },
+      legend: { top: 0, left: 0, type: 'scroll', textStyle: { color: ink, fontSize: 12 }, itemWidth: 14, itemHeight: 2,
+        data: [data.title, ...lines.map((l) => l.name), ...paneSeries.map((l) => l.name), ...paneBars.map((l) => l.name)] },
+      axisPointer: { link: [{ xAxisIndex: 'all' }] },
+      xAxis: pane ? [{ ...xAxis, axisLabel: { show: false }, axisTick: { show: false } }, { ...xAxis, gridIndex: 1 }] : [xAxis],
+      yAxis: pane ? [yAxis, { ...yAxis, gridIndex: 1, scale: pane.name !== 'VOL', min: pane.name === 'RSI' ? 0 : null,
+        max: pane.name === 'RSI' ? 100 : null, splitLine: { show: false }, axisLabel: { color: ink, fontSize: 11,
+          formatter: (v: number) => pane.name === 'VOL' && v >= 1e4 ? `${(v / 1e4).toFixed(0)}万` : `${v}` } }] : [yAxis],
       dataZoom: [
-        { type: 'inside', ...zoom },
-        { type: 'slider', height: 18, bottom: 8, borderColor: cssVar('--line'), textStyle: { color: ink }, ...zoom },
+        { type: 'inside', xAxisIndex, ...zoom },
+        { type: 'slider', xAxisIndex, height: 18, bottom: 8, borderColor: cssVar('--line'), textStyle: { color: ink }, ...zoom },
       ],
-      series: [
-        { name: data.title, type: 'line', data: data.close, showSymbol: false, lineStyle: { width: 1.6, color: cssVar('--accent') }, itemStyle: { color: cssVar('--accent') }, markPoint },
-        ...lines,
-      ],
+      series: [...bandSeries, main, ...lines, ...paneBars, ...paneSeries],
     }
   }, [data, theme])
 
@@ -161,7 +159,7 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
           正在加载更早历史…
         </div>
       )}
-      <EChart option={option} height={height} onReady={handleReady} />
+      <EChart key={`${curKey}:${!!data.pane}:${!!data.open}`} option={option} height={height} onReady={handleReady} replaceMerge={replaceSeries} />
     </div>
   )
 }

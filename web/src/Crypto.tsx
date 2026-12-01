@@ -1,12 +1,12 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownRight, ArrowUpRight, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
 import { api, type CryptoState, type Kline } from './api'
-import { cssVar } from './EChart'
 import { useTheme } from './theme'
 import { RENDERERS, useKlineRenderer, type KlineData } from './kline/kline'
 import { useToast } from './ui/Feedback'
 import { useLiveStream } from './hooks/useLiveStream'
 import { SetAlertButton } from './PriceAlerts'
+import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from './kline/TechnicalControls'
 
 const IV_TEXT: Record<string, string> = { '1m': '1 分', '5m': '5 分', '15m': '15 分', '1h': '1 小时', '4h': '4 小时', '1d': '日线' }
 const IV_MS: Record<string, number> = {
@@ -17,7 +17,6 @@ const IV_MS: Record<string, number> = {
   '4h': 14_400_000,
   '1d': 86_400_000,
 }
-const MAS = [20, 60]
 type CryptoTick = { symbol: string; price: number; source: string; time: string; pct24h?: number }
 type CryptoBar = { symbol: string; source: string; bar: Kline; closed: boolean }
 
@@ -29,15 +28,6 @@ function label(ms: number, daily: boolean) {
 }
 const digitsFor = (p: number) => (p >= 100 ? 2 : p >= 1 ? 4 : 6)
 const baseOf = (sym: string) => sym.replace(/(USDT|USDC|FDUSD|USD)$/, '')
-
-function sma(xs: number[], n: number): (number | null)[] {
-  let s = 0
-  return xs.map((x, i) => {
-    s += x
-    if (i >= n) s -= xs[i - n]
-    return i >= n - 1 ? s / n : null
-  })
-}
 
 export default function Crypto() {
   const [state, setState] = useState<CryptoState | null>(null)
@@ -55,6 +45,7 @@ export default function Crypto() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [renderer, setRenderer] = useKlineRenderer()
+  const [technical, setTechnical] = useTechnicalSettings()
   const { theme } = useTheme()
   const toast = useToast()
 
@@ -257,8 +248,7 @@ export default function Crypto() {
     if (bars.length === 0) return null
     const daily = interval === '1d'
     const close = bars.map((b) => b.c)
-    const colors = [cssVar('--t-hot-1'), cssVar('--t-cold-2')]
-    return {
+    return withTechnicalIndicators({
       dates: bars.map((b) => label(b.t, daily)),
       times: daily ? undefined : bars.map((b) => b.t / 1000),
       close,
@@ -266,12 +256,11 @@ export default function Crypto() {
       high: bars.map((b) => b.h),
       low: bars.map((b) => b.l),
       volume: bars.map((b) => b.v),
-      lines: MAS.map((n, i) => ({ name: `MA${n}`, color: colors[i], data: sma(close, n) })),
       title: `${symbol} ${IV_TEXT[interval] ?? interval}`,
       digits: digitsFor(close[close.length - 1]),
       volUnit: baseOf(symbol),
-    }
-  }, [bars, interval, symbol, theme])
+    }, technical)
+  }, [bars, interval, symbol, theme, technical])
 
   const sync = () => {
     setBusy(true)
@@ -395,6 +384,9 @@ export default function Crypto() {
             </div>
           </div>
 
+          <div className="border-b border-[var(--line)] px-4 py-2">
+            <TechnicalControls settings={technical} onChange={setTechnical} />
+          </div>
           <div className="p-2">
             {kline ? (
               <Suspense fallback={<div className="empty" style={{ height: 550 }}>加载图表…</div>}>

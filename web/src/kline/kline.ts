@@ -3,6 +3,14 @@
 import { lazy, useState, type ComponentType, type LazyExoticComponent } from 'react'
 
 export type Num = number | null
+export type KlineLine = { name: string; color: string; data: Num[] }
+export type KlineBand = { lower: Num[]; upper: Num[]; color: string }
+export type KlinePane = {
+  name: string
+  lines: KlineLine[]
+  bars?: { name: string; values: Num[]; colors: string[] }
+  levels?: number[]
+}
 
 export type KlineMarker = {
   date: string
@@ -20,7 +28,9 @@ export type KlineData = {
   high: Num[] | null
   low: Num[] | null
   volume: Num[] | null // 股
-  lines: { name: string; color: string; data: Num[] }[] // 均线等叠加线
+  lines: KlineLine[] // 均线等叠加线
+  band?: KlineBand
+  pane?: KlinePane
   markers?: KlineMarker[] // 模拟盘成交买卖点等事件标记
   title: string // 主序列名，如 “K 线（前复权）”
   /** 日内 K 线：与 dates 一一对应的 Unix 秒（UTC）；有它时按时间轴画（显示本地时间），dates 只用作图例文字。 */

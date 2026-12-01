@@ -2,14 +2,15 @@
 // （库的类型说明：保留 attributionLogo 即满足链接要求）。
 import { useEffect, useRef, useState } from 'react'
 import {
-  CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, createChart, createSeriesMarkers,
+  CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
   type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type LogicalRange, type MouseEventParams, type SeriesMarker, type Time,
 } from 'lightweight-charts'
 import { cssVar } from '../EChart'
 import { useTheme } from '../theme'
 import { DOWN, UP, type KlineData, type KlineProps, type Num } from './kline'
+import { bollBand } from './bollBand'
 
-type Legend = { date: string; o?: number; h?: number; l?: number; c?: number; v?: number; lines: { name: string; color: string; v: Num }[] }
+type Legend = { date: string; o?: number; h?: number; l?: number; c?: number; v?: number; lines: { name: string; color: string; v: Num }[]; pane: { name: string; color: string; v: Num }[] }
 
 function legendAt(d: KlineData, i: number): Legend {
   return {
@@ -17,8 +18,17 @@ function legendAt(d: KlineData, i: number): Legend {
     o: d.open?.[i] ?? undefined, h: d.high?.[i] ?? undefined, l: d.low?.[i] ?? undefined, c: d.close[i],
     v: d.volume?.[i] ?? undefined,
     lines: d.lines.map((x) => ({ name: x.name, color: x.color, v: x.data[i] })),
+    pane: [
+      ...d.pane?.lines.map((x) => ({ name: x.name, color: x.color, v: x.data[i] })) ?? [],
+      ...d.pane?.name === 'MACD' && d.pane.bars ? [{ name: d.pane.bars.name, color: d.pane.bars.colors[i], v: d.pane.bars.values[i] }] : [],
+    ],
   }
 }
+
+const localOffset = -new Date().getTimezoneOffset() * 60
+const timeAt = (d: KlineData, i: number) => (d.times ? d.times[i] + localOffset : d.dates[i]) as Time
+const timeKey = (t: Time) => typeof t === 'object'
+  ? `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}` : String(t)
 
 const fmt = (x: number | undefined | null, digits = 3) => (x === undefined || x === null ? '—' : x.toFixed(digits))
 const fmtVol = (x: number | undefined, unit?: string) => (x === undefined ? '—'
@@ -32,7 +42,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
 
   const chartRef = useRef<IChartApi | null>(null)
   const mainRef = useRef<ISeriesApi<'Candlestick'> | ISeriesApi<'Line'> | null>(null)
-  const lineRefs = useRef<ISeriesApi<'Line'>[]>([])
+  const lineRefs = useRef(new Map<string, ISeriesApi<'Line'>>())
   const volRef = useRef<ISeriesApi<'Histogram'> | null>(null)
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
   const dataRef = useRef<KlineData>(data)
@@ -42,16 +52,16 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
   const initializedRangeRef = useRef(false)
   const prevFirstKeyRef = useRef('')
   const prevLenRef = useRef(0)
+  const lastLegendTime = useRef<string | null>(null)
+  const reachFrameRef = useRef(0)
 
   onReachLeftRef.current = onReachLeft
 
   const hasCandle = !!(data.open && data.high && data.low)
-  const hasVolume = !!data.volume
+  const hasPane = !!data.pane
   const hasTimes = !!data.times
-  const lineCount = data.lines.length
-  const lineColors = data.lines.map((l) => l.color).join(',')
   const digits = data.digits ?? 3
-  const chartKey = `${seriesKey ?? data.title}|${theme}|${hasCandle ? 1 : 0}|${hasVolume ? 1 : 0}|${hasTimes ? 1 : 0}|${lineCount}|${lineColors}|${digits}`
+  const chartKey = `${seriesKey ?? data.title}|${theme}|${hasCandle ? 1 : 0}|${hasPane ? 1 : 0}|${hasTimes ? 1 : 0}`
 
   // 1. 图表实例仅在标的/周期/主题/结构变化时重建；加载更早数据时不销毁图表
   useEffect(() => {
@@ -81,29 +91,28 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
         }, 0)
       : chart.addSeries(LineSeries, { color: cssVar('--accent'), lineWidth: 2, priceLineVisible: false, priceFormat }, 0)
 
-    const lines = data.lines.map((l) =>
-      chart.addSeries(LineSeries, { color: l.color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }, 0),
-    )
-
-    let vol: ISeriesApi<'Histogram'> | null = null
-    if (hasVolume) {
-      vol = chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false }, 1)
-      chart.panes()[1]?.setStretchFactor(0.28)
+    if (hasPane) {
+      const technicalPane = chart.addPane(true)
+      chart.panes()[0].setStretchFactor(1)
+      technicalPane.setStretchFactor(0.30)
+      mainSeries.attachPrimitive(bollBand(chart, (price) => mainSeries.priceToCoordinate(price), () => dataRef.current, timeAt))
     }
 
     chartRef.current = chart
     mainRef.current = mainSeries
-    lineRefs.current = lines
-    volRef.current = vol
+    lineRefs.current = new Map()
+    volRef.current = null
     markersRef.current = null
     initializedRangeRef.current = false
     prevFirstKeyRef.current = ''
     prevLenRef.current = 0
+    lastLegendTime.current = null
 
     const onMove = (p: MouseEventParams) => {
       const d = dataRef.current
       if (!d.dates.length) return
-      const i = p.time === undefined ? d.dates.length - 1 : indexRef.current.get(String(p.time))
+      lastLegendTime.current = p.time === undefined ? null : timeKey(p.time)
+      const i = lastLegendTime.current === null ? d.dates.length - 1 : indexRef.current.get(lastLegendTime.current)
       if (i !== undefined && i >= 0 && i < d.dates.length) setLegend(legendAt(d, i))
     }
     const onRangeChange = (range: LogicalRange | null) => {
@@ -118,10 +127,11 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
     return () => {
       chart.unsubscribeCrosshairMove(onMove)
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeChange)
+      cancelAnimationFrame(reachFrameRef.current)
       chart.remove()
       chartRef.current = null
       mainRef.current = null
-      lineRefs.current = []
+      lineRefs.current.clear()
       volRef.current = null
       markersRef.current = null
     }
@@ -134,17 +144,18 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
     const mainSeries = mainRef.current
     if (!chart || !mainSeries || data.dates.length === 0) return
 
-    const tz = -new Date().getTimezoneOffset() * 60
-    const { times, open, high, low, volume } = data
-    const t = (i: number) => (times ? times[i] + tz : data.dates[i]) as Time
+    const { times, open, high, low, pane } = data
+    const t = (i: number) => timeAt(data, i)
     const n = data.dates.length
-    const newFirstKey = String(t(0))
+    const newFirstKey = timeKey(t(0))
     const prevFirstKey = prevFirstKeyRef.current
     const prevLen = prevLenRef.current
     const prevRange = initializedRangeRef.current ? chart.timeScale().getVisibleLogicalRange() : null
 
     suppressReachRef.current = true
     try {
+      mainSeries.applyOptions({ priceFormat: { type: 'price', precision: digits, minMove: 10 ** -digits } })
+      dataRef.current = data
       if (open && high && low) {
         ;(mainSeries as ISeriesApi<'Candlestick'>).setData(
           data.dates.map((_, i) => {
@@ -177,25 +188,39 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
         }
       }
 
-      data.lines.forEach((l, idx) => {
-        const s = lineRefs.current[idx]
-        if (s) s.setData(l.data.map((v, i) => (v === null ? { time: t(i) } : { time: t(i), value: v })))
-      })
-
-      if (volume && volRef.current) {
-        volRef.current.setData(
-          volume.map((v, i) =>
-            v === null
-              ? { time: t(i) }
-              : { time: t(i), value: v, color: data.close[i] >= (open?.[i] ?? data.close[i]) ? UP : DOWN },
-          ),
-        )
+      const expected = new Set<string>()
+      const renderLine = (panel: number, name: string, color: string, values: Num[], guide = false) => {
+        const id = `${panel}:${name}`
+        expected.add(id)
+        let series = lineRefs.current.get(id)
+        if (!series) {
+          series = chart.addSeries(LineSeries, { color, lineWidth: 1, lineStyle: guide ? LineStyle.Dashed : LineStyle.Solid,
+            priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }, panel)
+          lineRefs.current.set(id, series)
+        }
+        series.setData(values.map((value, i) => value === null ? { time: t(i) } : { time: t(i), value }))
+      }
+      data.lines.forEach((l) => renderLine(0, l.name, l.color, l.data))
+      pane?.lines.forEach((l) => renderLine(1, l.name, l.color, l.data))
+      pane?.levels?.forEach((level) => renderLine(1, String(level), cssVar('--ink-3'), data.dates.map(() => level), true))
+      for (const [id, series] of lineRefs.current) {
+        if (expected.has(id)) continue
+        chart.removeSeries(series)
+        lineRefs.current.delete(id)
+      }
+      if (pane?.bars) {
+        const bar = pane.bars
+        volRef.current ??= chart.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, 1)
+        volRef.current.applyOptions({ priceFormat: { type: pane.name === 'VOL' ? 'volume' : 'price', precision: 2, minMove: 0.01 } })
+        volRef.current.setData(bar.values.map((value, i) => value === null ? { time: t(i) } : { time: t(i), value, color: bar.colors[i] }))
+      } else if (volRef.current) {
+        chart.removeSeries(volRef.current)
+        volRef.current = null
       }
 
       const idxMap = new Map<string, number>()
-      for (let i = 0; i < n; i++) idxMap.set(String(t(i)), i)
+      for (let i = 0; i < n; i++) idxMap.set(timeKey(t(i)), i)
       indexRef.current = idxMap
-      dataRef.current = data
 
       if (!initializedRangeRef.current) {
         chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 250), to: n + 5 })
@@ -222,14 +247,15 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
 
       prevFirstKeyRef.current = newFirstKey
       prevLenRef.current = n
-      setLegend(legendAt(data, n - 1))
+      setLegend(legendAt(data, (lastLegendTime.current ? idxMap.get(lastLegendTime.current) : undefined) ?? n - 1))
     } finally {
       // 延迟一帧释放，避免 setVisibleLogicalRange 触发的回调误判为用户拖动
-      requestAnimationFrame(() => {
+      cancelAnimationFrame(reachFrameRef.current)
+      reachFrameRef.current = requestAnimationFrame(() => {
         suppressReachRef.current = false
       })
     }
-  }, [data, chartKey])
+  }, [data, chartKey, digits])
 
   const barH = 30
   return (
@@ -254,7 +280,8 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
               {x.name} {fmt(x.v, data.digits)}
             </span>
           ))}
-          {legend.v !== undefined && <span className="muted">量 {fmtVol(legend.v, data.volUnit)}</span>}
+          {data.pane?.name === 'VOL' && legend.v !== undefined && <span className="muted">量 {fmtVol(legend.v, data.volUnit)}</span>}
+          {legend.pane.map((x) => <span key={x.name} style={{ color: x.color }}>{x.name} {fmt(x.v, 2)}</span>)}
         </div>
       )}
       <div className="relative flex-1" style={{ minHeight: Math.max(200, height - barH) }}>

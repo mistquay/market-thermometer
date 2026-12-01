@@ -6,6 +6,7 @@ import {
   DataZoomComponent,
   GridComponent,
   LegendComponent,
+  LegendScrollComponent,
   MarkAreaComponent,
   MarkLineComponent,
   MarkPointComponent,
@@ -25,6 +26,7 @@ echarts.use([
   TooltipComponent,
   DataZoomComponent,
   LegendComponent,
+  LegendScrollComponent,
   MarkLineComponent,
   MarkPointComponent,
   MarkAreaComponent,
@@ -38,15 +40,17 @@ export function cssVar(name: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
 }
 
-/** 通用 ECharts 容器：option 变化时整体替换（notMerge），尺寸严格跟随容器宽度，防止初始窄宽坍塌。 */
+/** 通用 ECharts 容器，尺寸跟随容器宽度。 */
 export default function EChart({
   option,
   height,
   onReady,
+  replaceMerge,
 }: {
   option: EChartsOption
   height: number
   onReady?: (chart: echarts.ECharts) => (() => void) | void
+  replaceMerge?: string[]
 }) {
   const el = useRef<HTMLDivElement>(null)
   const chart = useRef<echarts.ECharts | null>(null)
@@ -81,7 +85,7 @@ export default function EChart({
   useEffect(() => {
     const c = chart.current
     if (!c) return
-    c.setOption(option, { notMerge: true })
+    c.setOption(option, replaceMerge ? { replaceMerge } : { notMerge: true })
     const raf = requestAnimationFrame(() => {
       if (el.current && chart.current && el.current.clientWidth > 0) {
         if (Math.abs(chart.current.getWidth() - el.current.clientWidth) > 2) {
@@ -90,7 +94,7 @@ export default function EChart({
       }
     })
     return () => cancelAnimationFrame(raf)
-  }, [option, height])
+  }, [option, height, replaceMerge])
 
   return <div ref={el} className="w-full min-w-0" style={{ height, width: '100%' }} />
 }

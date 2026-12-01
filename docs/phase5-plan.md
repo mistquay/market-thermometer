@@ -140,6 +140,7 @@ flowchart LR
 - **验收标准**：
   - 为 `web/src/kline/indicators.ts` 增加边界验证（空数据、不足周期、NaN 处理），`tsc -b && vite build` 零报错；
   - 浏览器实测 `Quote.tsx`（A 股/ETF）与 `Crypto.tsx`（2s 实时跳动）切换 `BOLL / MACD / RSI / KDJ` 时实时更新流畅、无内存泄漏。
+- **验证记录**：Chrome 用独立合成行情覆盖 A 股、ETF 和每 2 秒更新的加密行情，并在 TradingView、ECharts 上检查切换后保留原画布与时间轴。60 次连续切换后，主动垃圾回收测得保留堆约增加 1.8 MiB，DOM 增加 29 个节点，事件监听器增加 1 个。偏好刷新后可恢复。
 
 ---
 
@@ -264,7 +265,7 @@ flowchart LR
 ### 阶段五：实战化、专业化与平台自愈
 - **Batch A（看盘与告警实战）**
   - [x] `T5.1` 多条件价格 / 估值 / 指标盯盘告警引擎（WS/SSE + 推送）
-  - [ ] `T5.2` K 线看盘技术副图与主图叠加（BOLL / MACD / RSI / KDJ + 相对强弱）
+  - [x] `T5.2` K 线看盘技术副图与主图叠加（BOLL / MACD / RSI / KDJ + 相对强弱）
   - [ ] `T5.3` 纯本地市场广度详情与核心主题 ETF 热度面板
 - **Batch B（回测与模拟盘深度闭环）**
   - [ ] `T5.4` 自定义策略支持全宽基与海外指数回测 + 交易明细定位 K 线
