@@ -342,6 +342,8 @@ export type PortfolioAnalysis = {
   }
 }
 
+export type FactorWeights = Record<'value' | 'quality' | 'dividend' | 'growth' | 'momentum' | 'lowVol', number>
+
 export type ScreenerRow = {
   code: string; kind: 'stock' | 'fund'; name: string; date: string; close: number
   ret20: number | null; ret60: number | null; aboveMa200: boolean | null; distMa200: number | null
@@ -349,6 +351,7 @@ export type ScreenerRow = {
   totalMv: number | null; amount: number | null; watched?: boolean
   ret20Fwd?: number | null; ret60Fwd?: number | null; ret120Fwd?: number | null
   roe: Num; divYieldTtm: Num; profitYoY: Num; debtRatio: Num; vol20: Num
+  compositeScore?: number; factorScores?: FactorWeights
 }
 export type ScreenerHorizonStat = {
   days: number; sample: number; avgRet: Num; medianRet: Num; winRate: Num; benchRet: Num; alpha: Num
@@ -384,6 +387,7 @@ export type WorkspaceImportReport = { groups: Partial<Record<WorkspaceGroup, { a
 export type ScreenerResp = {
   asOf: string; universe: number; total: number; watched?: number; elapsedMs: number; items: ScreenerRow[]
   backtest?: ScreenerBacktestSummary | null
+  factorWeights?: FactorWeights
 }
 export type ResearchNote = { id: number; target: string; title: string; content: string; tags: string; createdAt: string; updatedAt: string }
 
@@ -819,6 +823,7 @@ export const api = {
   saveFreshnessSettings: (patch: Partial<FreshnessSettings>) => request<FreshnessSettings>('PUT', '/api/data/freshness/settings', patch),
   startIndexWarmup: (scope: 'cn-indices' | 'global-indices') => request<JobStatus>('POST', `/api/data/freshness/${scope}/sync`, {}),
   stockWatch: () => request<{ kind: 'stock' | 'fund' | 'ofund'; code: string; name: string }[]>('GET', '/api/stocks/watch'),
+  watchStocks: (items: Pick<ScreenerRow, 'kind' | 'code'>[]) => request<{ added: number }>('POST', '/api/stocks/watch/bulk', items),
   watchStock: (kind: string, code: string) => request<{ ok: boolean }>('POST', '/api/stocks/watch', { kind, code }),
   unwatchStock: (kind: string, code: string) => request<{ ok: boolean }>('DELETE', `/api/stocks/watch/${encodeURIComponent(kind)}/${encodeURIComponent(code)}`),
   securityFills: (kind: string, code: string) =>

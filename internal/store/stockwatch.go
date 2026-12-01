@@ -62,6 +62,36 @@ func (s *Store) WatchStock(ctx context.Context, kind, code string, now time.Time
 	return nil
 }
 
+// WatchMarketStocks 批量加入股票与场内基金，并保留已有记录的加入时间。
+func (s *Store) WatchMarketStocks(ctx context.Context, items []StockWatch, now time.Time) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO stock_watch(kind, code, added_at) VALUES(?,?,?) ON CONFLICT(kind, code) DO NOTHING`)
+	if err != nil {
+		return 0, err
+	}
+	defer stmt.Close()
+	var added int64
+	for _, item := range items {
+		result, err := stmt.ExecContext(ctx, item.Kind, item.Code, ts(now))
+		if err != nil {
+			return 0, err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		added += count
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return added, nil
+}
+
 func (s *Store) UnwatchStock(ctx context.Context, kind, code string) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM stock_watch WHERE kind=? AND code=?`, kind, code); err != nil {
 		return err

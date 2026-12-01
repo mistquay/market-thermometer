@@ -48,6 +48,11 @@ func (s *Server) syncFundamentals(w http.ResponseWriter, r *http.Request) {
 func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := r.URL.Query()
+	weights, err := parseScreenerWeights(q.Get("factorWeights"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	refresh := q.Get("refresh") == "1"
 	asOfReq := strings.TrimSpace(q.Get("asOf"))
 	if asOfReq != "" {
@@ -61,7 +66,6 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		rows      []store.ScreenerRow
 		asOf      string
 		elapsedMs int64
-		err       error
 	)
 	if asOfReq != "" {
 		began := time.Now()
@@ -187,8 +191,16 @@ marketRows:
 		sortKey = "mv"
 	}
 	desc := q.Get("desc") != "0"
+	if weights != nil {
+		scoreScreenerRows(matched, weights)
+		sortKey, desc = "compositeScore", true
+	}
 	valOf := func(r store.ScreenerRow) (float64, bool) {
 		switch sortKey {
+		case "compositeScore":
+			if r.CompositeScore != nil {
+				return *r.CompositeScore, true
+			}
 		case "roe":
 			if r.ROE != nil {
 				return *r.ROE, true
@@ -286,7 +298,7 @@ marketRows:
 		elapsedMs += time.Since(btBegan).Milliseconds()
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"asOf":      asOf,
 		"universe":  len(rows),
 		"total":     total,
@@ -294,7 +306,11 @@ marketRows:
 		"elapsedMs": elapsedMs,
 		"items":     matched,
 		"backtest":  backtest,
-	})
+	}
+	if weights != nil {
+		response["factorWeights"] = weights
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (s *Server) screenerPresetsList(w http.ResponseWriter, r *http.Request) {

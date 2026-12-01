@@ -17,7 +17,7 @@ const blank = (): PortfolioData => ({ id: 0, name: '', note: '', start: '', item
 
 export default function Portfolio() {
   const [list, setList] = useState<PortfolioData[]>([])
-  const [selected, setSelected] = useState(0)
+  const [selected, setSelected] = useState(() => Number(new URLSearchParams(location.hash.split('?')[1]).get('id')) || 0)
   const [draft, setDraft] = useState<PortfolioData | null>(null)
   const [analysis, setAnalysis] = useState<PortfolioAnalysis | null>(null)
   const [rebalance, setRebalance] = useState<'none' | 'monthly' | 'quarterly' | 'yearly' | 'threshold'>('none')

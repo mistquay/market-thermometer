@@ -1,0 +1,141 @@
+package web
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"sort"
+
+	"market-thermometer/internal/store"
+)
+
+type rankInput struct {
+	read            func(store.ScreenerRow) *float64
+	inverse         bool
+	positiveOnly    bool
+	nonnegativeOnly bool
+}
+
+var screenerFactors = []struct {
+	key    string
+	inputs []rankInput
+}{
+	{"value", []rankInput{
+		{read: func(r store.ScreenerRow) *float64 { return r.PETTM }, inverse: true, positiveOnly: true},
+		{read: func(r store.ScreenerRow) *float64 { return r.PB }, inverse: true, positiveOnly: true},
+	}},
+	{"quality", []rankInput{
+		{read: func(r store.ScreenerRow) *float64 { return r.ROE }},
+		{read: func(r store.ScreenerRow) *float64 { return r.DebtRatio }, inverse: true, nonnegativeOnly: true},
+	}},
+	{"dividend", []rankInput{{read: func(r store.ScreenerRow) *float64 { return r.DivYieldTTM }, nonnegativeOnly: true}}},
+	{"growth", []rankInput{{read: func(r store.ScreenerRow) *float64 { return r.ProfitYoY }}}},
+	{"momentum", []rankInput{
+		{read: func(r store.ScreenerRow) *float64 { return r.Ret20 }},
+		{read: func(r store.ScreenerRow) *float64 { return r.Ret60 }},
+	}},
+	{"lowVol", []rankInput{{read: func(r store.ScreenerRow) *float64 { return r.Vol20 }, inverse: true, nonnegativeOnly: true}}},
+}
+
+func parseScreenerWeights(raw string) (map[string]float64, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var weights map[string]float64
+	if err := json.Unmarshal([]byte(raw), &weights); err != nil {
+		return nil, errors.New("综合打分权重格式无效")
+	}
+	var total float64
+	for key, value := range weights {
+		valid := false
+		for _, factor := range screenerFactors {
+			if key == factor.key {
+				valid = true
+				break
+			}
+		}
+		if !valid || value < 0 || value > 100 {
+			return nil, fmt.Errorf("因子 %q 的权重无效，须使用已支持的 0–100 权重", key)
+		}
+	}
+	for _, factor := range screenerFactors {
+		total += weights[factor.key]
+	}
+	if total == 0 {
+		return nil, errors.New("至少一个因子权重须大于 0")
+	}
+	for _, factor := range screenerFactors {
+		weights[factor.key] /= total
+	}
+	return weights, nil
+}
+
+func (input rankInput) value(row store.ScreenerRow) (float64, bool) {
+	v := input.read(row)
+	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || (input.positiveOnly && *v <= 0) || (input.nonnegativeOnly && *v < 0) {
+		return 0, false
+	}
+	return *v, true
+}
+
+func (s *Server) stockWatchAddMany(w http.ResponseWriter, r *http.Request) {
+	var items []store.StockWatch
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&items); err != nil || len(items) == 0 || len(items) > 100 {
+		writeErr(w, http.StatusBadRequest, "请选择 1–100 个股票或场内基金")
+		return
+	}
+	for _, item := range items {
+		if (item.Kind != store.SecStock && item.Kind != store.SecFund) || !reFundCode.MatchString(item.Code) {
+			writeErr(w, http.StatusBadRequest, "自选中包含无效的证券类别或代码")
+			return
+		}
+	}
+	added, err := s.store.WatchMarketStocks(r.Context(), items, s.now())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "批量加入自选失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"added": added})
+}
+
+func scoreScreenerRows(rows []store.ScreenerRow, weights map[string]float64) {
+	for i := range rows {
+		rows[i].FactorScores = make(map[string]float64, len(screenerFactors))
+	}
+	for _, factor := range screenerFactors {
+		sums := make([]float64, len(rows))
+		for _, input := range factor.inputs {
+			values := make([]float64, 0, len(rows))
+			for _, row := range rows {
+				if v, ok := input.value(row); ok {
+					values = append(values, v)
+				}
+			}
+			sort.Float64s(values)
+			for i, row := range rows {
+				score := 50.0
+				if v, ok := input.value(row); ok && len(values) > 1 {
+					lower := sort.SearchFloat64s(values, v)
+					upper := sort.Search(len(values), func(i int) bool { return values[i] > v })
+					score = 100 * float64(lower+upper-1) / (2 * float64(len(values)-1))
+					if input.inverse {
+						score = 100 - score
+					}
+				}
+				sums[i] += score
+			}
+		}
+		for i, score := range sums {
+			rows[i].FactorScores[factor.key] = score / float64(len(factor.inputs))
+		}
+	}
+	for i := range rows {
+		var score float64
+		for _, factor := range screenerFactors {
+			score += weights[factor.key] * rows[i].FactorScores[factor.key]
+		}
+		rows[i].CompositeScore = new(math.Round(score*10000) / 10000)
+	}
+}

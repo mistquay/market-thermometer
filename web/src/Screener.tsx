@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BookmarkPlus, CandlestickChart, ChevronLeft, ChevronRight, Download, Filter, History, RefreshCw, RotateCcw, Star, Wallet, X } from 'lucide-react'
-import { api, ApiError, type ScreenerPreset, type ScreenerResp, type ScreenerRow } from './api'
+import { api, ApiError, type FactorWeights, type ScreenerPreset, type ScreenerResp, type ScreenerRow } from './api'
 import { useToast } from './ui/Feedback'
 import { SetAlertButton } from './PriceAlerts'
+import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFactors'
 
 type FilterState = {
   kind: 'stock' | 'fund' | 'all'
@@ -29,6 +30,7 @@ type FilterState = {
   sort: string
   desc: '1' | '0'
   limit: number
+  factorWeights?: FactorWeights
 }
 
 const INIT: FilterState = {
@@ -87,13 +89,13 @@ const inputCls =
 const fmtPct = (v: number | null | undefined) =>
   v == null ? '—' : <span className={v > 0 ? 'up' : v < 0 ? 'down' : ''}>{`${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`}</span>
 
-function ValPctCell({ value }: { value: number | null }) {
+function ValPctCell({ value, factor = false }: { value: number | null; factor?: boolean }) {
   if (value === null) return <span className="muted">—</span>
-  const color = value <= 25 ? 'var(--t-cold-2)' : value >= 75 ? 'var(--t-hot-2)' : 'var(--ink-2)'
+  const color = factor ? 'var(--accent)' : value <= 25 ? 'var(--t-cold-2)' : value >= 75 ? 'var(--t-hot-2)' : 'var(--ink-2)'
   return (
     <div className="ml-auto flex w-14 flex-col items-end gap-0.5">
       <span className="mono text-xs font-medium" style={{ color }}>
-        {value.toFixed(0)}%
+        {value.toFixed(0)}{!factor && '%'}
       </span>
       <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
         <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, value))}%`, background: color }} />
@@ -117,7 +119,11 @@ export default function Screener() {
   const [error, setError] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
+  const [topN, setTopN] = useState(20)
+  const [applyingTop, setApplyingTop] = useState(false)
   const mounted = useRef(false)
+  const requestNumber = useRef(0)
+  const appliedFilters = useRef('')
   const toast = useToast()
 
   const loadPresets = useCallback(() => {
@@ -129,9 +135,19 @@ export default function Screener() {
   }, [loadPresets])
 
   const run = useCallback((st: FilterState, refresh = false) => {
+    const request = ++requestNumber.current
     setBusy(true)
     setError('')
     const params: Record<string, string> = { kind: st.kind, sort: st.sort, desc: st.desc, limit: String(st.limit) }
+    if (st.factorWeights) {
+      if (!FACTORS.some(({ key }) => st.factorWeights![key] > 0)) {
+        setError('至少一个因子权重须大于 0。')
+        setData(null)
+        setBusy(false)
+        return
+      }
+      params.factorWeights = JSON.stringify(st.factorWeights)
+    }
     if (st.q.trim()) params.q = st.q.trim()
     if (st.asOf) params.asOf = st.asOf
     for (const key of ['roeMin', 'divYieldMin', 'profitYoYMin', 'debtRatioMax', 'vol20Max'] as const) {
@@ -155,12 +171,14 @@ export default function Screener() {
       .screener(params)
       .then(
         (res) => {
+          if (request !== requestNumber.current) return
+          appliedFilters.current = JSON.stringify(st)
           setData(res)
           setPage(1)
         },
-        (e: Error) => setError(e.message),
+        (e: Error) => { if (request === requestNumber.current) setError(e.message) },
       )
-      .finally(() => setBusy(false))
+      .finally(() => { if (request === requestNumber.current) setBusy(false) })
   }, [])
 
   useEffect(() => {
@@ -252,6 +270,7 @@ export default function Screener() {
   const exportCSV = () => {
     if (!data?.items?.length) return
     const head = ['代码', '类别', '名称', '日期', '收盘价', '总市值(亿)', 'PE(TTM)', '5年PE分位(%)', 'PB', '5年PB分位(%)', '20日涨跌(%)', '60日涨跌(%)', '相对MA200(%)', '成交额(万)', '后20日收益(%)', '后60日收益(%)', '后120日收益(%)']
+    if (data.factorWeights) head.push('综合得分', ...FACTORS.map(({ label }) => `${label}得分`))
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
     const rows = data.items.map((r) => [
       r.code,
@@ -271,6 +290,7 @@ export default function Screener() {
       r.ret20Fwd != null ? (r.ret20Fwd * 100).toFixed(2) : '',
       r.ret60Fwd != null ? (r.ret60Fwd * 100).toFixed(2) : '',
       r.ret120Fwd != null ? (r.ret120Fwd * 100).toFixed(2) : '',
+      ...(data.factorWeights ? [r.compositeScore?.toFixed(2) ?? '', ...FACTORS.map(({ key }) => r.factorScores?.[key]?.toFixed(2) ?? '')] : []),
     ])
     const csv = '\uFEFF' + [head, ...rows].map((line) => line.map(esc).join(',')).join('\n')
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
@@ -280,6 +300,31 @@ export default function Screener() {
     a.click()
     URL.revokeObjectURL(a.href)
     toast.success(`已导出 ${data.items.length} 条筛选结果`)
+  }
+
+  const applyTop = async (destination: 'watch' | 'portfolio') => {
+    if (!data?.factorWeights || appliedFilters.current !== JSON.stringify(f) || applyingTop) return
+    const top = data.items.slice(0, topN)
+    if (!top.length) return
+    setApplyingTop(true)
+    try {
+      if (destination === 'watch') {
+        const { added } = await api.watchStocks(top.map(({ kind, code }) => ({ kind, code })))
+        toast.success(added ? `已加入自选 ${added} 只` : '这些证券均已加入自选')
+        const selected = new Set(top.map(row => `${row.kind}:${row.code}`))
+        setData(current => current ? { ...current, watched: (current.watched ?? 0) + added,
+          items: current.items.map(row => selected.has(`${row.kind}:${row.code}`) ? { ...row, watched: true } : row) } : current)
+      } else {
+        const pf = await api.savePortfolio({ id: 0, name: `多因子前 ${top.length} 名`, note: `选股截面 ${data.asOf || '最新'}`, start: '', updatedAt: '',
+          items: top.map(({ kind, code, name }) => ({ kind, code, name, weight: 1 / top.length })) })
+        toast.success(`已创建 ${top.length} 只证券的等权组合`)
+        location.hash = `#/portfolio?id=${pf.id}`
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e))
+    } finally {
+      setApplyingTop(false)
+    }
   }
 
   const sortMark = (key: string) => (f.sort === key ? (f.desc === '1' ? ' ↓' : ' ↑') : '')
@@ -292,6 +337,7 @@ export default function Screener() {
     () => allItems.slice((curPage - 1) * pageSize, curPage * pageSize),
     [allItems, curPage, pageSize],
   )
+  const isRanked = Boolean(f.factorWeights && data?.factorWeights)
 
   return (
     <div className="page">
@@ -310,6 +356,7 @@ export default function Screener() {
         </div>
         <div className="actions flex-wrap">
           <SetAlertButton />
+          <button type="button" className="btn" aria-pressed={Boolean(f.factorWeights)} onClick={() => patchFilter({ factorWeights: f.factorWeights ? undefined : DEFAULT_FACTOR_WEIGHTS })}>综合打分模式</button>
           <button className="btn" disabled={!data?.items?.length} onClick={exportCSV}>
             <Download className="h-3.5 w-3.5" />
             导出 CSV
@@ -335,6 +382,10 @@ export default function Screener() {
           {error}
         </div>
       )}
+
+      {f.factorWeights && <ScreenerFactors weights={f.factorWeights} onChange={factorWeights => patchFilter({ factorWeights })}
+        count={isRanked ? allItems.length : 0} topN={topN} setTopN={setTopN} onWatch={() => void applyTop('watch')} onPortfolio={() => void applyTop('portfolio')}
+        pending={busy || applyingTop || appliedFilters.current !== JSON.stringify(f)} />}
 
       {/* 快捷预设药丸 + 自定义收藏 + 历史截面选股栏 */}
       <section className="panel overflow-hidden">
@@ -599,6 +650,10 @@ export default function Screener() {
               <tr>
                 <th style={{ width: 34 }}></th>
                 <th className="nowrap">代码 / 名称</th>
+                {isRanked ? <>
+                  <th className="num nowrap" aria-sort="descending">综合得分</th>
+                  {FACTORS.map(({ key, label, detail }) => <th key={key} title={detail} className="num nowrap">{label}</th>)}
+                </> : <>
                 <th className="num nowrap cursor-pointer" onClick={() => toggleSort('close')}>
                   {isBacktest ? '当时收盘' : '收盘价'}
                   {sortMark('close')}
@@ -647,6 +702,7 @@ export default function Screener() {
                     </th>
                   </>
                 )}
+                </>}
                 <th className="num nowrap">快捷</th>
               </tr>
             </thead>
@@ -672,6 +728,10 @@ export default function Screener() {
                     <span className="mono font-medium text-[var(--accent)]">{r.code}</span>
                     <span className="ml-2 font-medium text-[var(--ink)]">{r.name || '—'}</span>
                   </td>
+                  {isRanked ? <>
+                    <td className="num mono font-semibold text-[var(--accent)]">{r.compositeScore?.toFixed(1) ?? '—'}</td>
+                    {FACTORS.map(({ key }) => <td key={key} className="num"><ValPctCell value={r.factorScores?.[key] ?? null} factor /></td>)}
+                  </> : <>
                   <td className="num mono nowrap">{r.close.toFixed(r.kind === 'fund' ? 3 : 2)}</td>
                   {!isFundOnly && (
                     <>
@@ -712,6 +772,7 @@ export default function Screener() {
                       </td>
                     </>
                   )}
+                  </>}
                   <td className="num nowrap" onClick={(e) => e.stopPropagation()}>
                     <div className="inline-flex items-center gap-1">
                       <a
@@ -734,7 +795,7 @@ export default function Screener() {
               ))}
               {data && data.items.length === 0 && (
                 <tr>
-                  <td colSpan={isFundOnly ? 8 : 17} className="empty">
+                  <td colSpan={isRanked ? 10 : isFundOnly ? 8 : 17} className="empty">
                     没有符合条件的证券，可尝试放宽市值或估值分位限制。
                   </td>
                 </tr>

@@ -294,6 +294,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/sector-etfs", s.auth(s.sectorETFs))
 	api.HandleFunc("GET /api/stocks/watch", s.auth(s.stockWatchList))
 	api.HandleFunc("POST /api/stocks/watch", s.auth(s.stockWatchAdd))
+	api.HandleFunc("POST /api/stocks/watch/bulk", s.auth(s.stockWatchAddMany))
 	api.HandleFunc("DELETE /api/stocks/watch/{kind}/{code}", s.auth(s.stockWatchDelete))
 	api.HandleFunc("GET /api/notes", s.auth(s.notesList))
 	api.HandleFunc("POST /api/notes", s.auth(s.noteSave))
