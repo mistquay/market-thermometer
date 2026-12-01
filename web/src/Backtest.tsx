@@ -9,6 +9,8 @@ import BacktestVisuals from './BacktestVisuals'
 import CustomStrategy from './CustomStrategy'
 import RotationStrategy from './RotationStrategy'
 import ComboWorkbench from './ComboWorkbench'
+import ResearchReportActions from './ResearchReport'
+import { temperatureReport } from './researchReports'
 import Robustness from './Robustness'
 import { useConfirm, useToast } from './ui/Feedback'
 
@@ -208,7 +210,7 @@ export default function Backtest() {
   const [notice, setNotice] = useState('')
   const [name, setName] = useState('')
   const [paramsOpen, setParamsOpen] = useState(true)
-  const [shortViewport, setShortViewport] = useState(() => window.matchMedia('(max-height: 790px)').matches)
+  const [shortViewport, setShortViewport] = useState(() => window.matchMedia('(max-height: 790px), (max-width: 767px)').matches)
   const [comparisonPreference, setComparisonPreference] = useState<boolean | null>(null)
   const comparisonOpen = comparisonPreference ?? !shortViewport
   const equityHeight = shortViewport ? 288 : 390
@@ -217,7 +219,7 @@ export default function Backtest() {
   const toast = useToast()
 
   useEffect(() => {
-    const media = window.matchMedia('(max-height: 790px)')
+    const media = window.matchMedia('(max-height: 790px), (max-width: 767px)')
     const resize = () => setShortViewport(media.matches)
     media.addEventListener('change', resize)
     return () => media.removeEventListener('change', resize)
@@ -685,10 +687,10 @@ export default function Backtest() {
   return (
     <div className="page">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="m-0">策略回测</h1>
-            <div className="seg">
+            <div className="seg backtest-workbenches">
               <button className={workbench === 'thermo' ? 'on' : ''} onClick={() => setWorkbench('thermo')}>
                 大盘温度回测
               </button>
@@ -1094,6 +1096,7 @@ export default function Backtest() {
           </div>
 
           {r && r.days === 0 && <div className="panel empty">所选区间暂无行情数据，请先前往「数据同步」同步指标。</div>}
+          {res && r && r.days > 0 && <ResearchReportActions report={temperatureReport(r, visibleStrats, res.paramsVersion)} />}
 
           {r && r.days > 0 && tab === 'equity' && (
             <>

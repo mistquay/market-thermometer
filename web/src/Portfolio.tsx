@@ -6,6 +6,8 @@ import { useTheme } from './theme'
 import { NotesBox } from './NotesBox'
 import { useConfirm, useToast } from './ui/Feedback'
 import PortfolioAdvanced, { METHOD_NAMES } from './PortfolioAdvanced'
+import ResearchReportActions from './ResearchReport'
+import { portfolioReport } from './researchReports'
 
 const KIND_TEXT: Record<string, string> = { stock: '股票', fund: '场内基金', ofund: '场外基金' }
 
@@ -148,7 +150,7 @@ export default function Portfolio() {
                 <span>{trial.label}权重试算</span><button type="button" className="btn btn-ghost" onClick={() => setTrial(null)}>恢复组合权重</button>
               </div>}
               {busy && <div className="panel empty">计算中…</div>}
-              {analysis && <Analysis a={analysis} />}
+              {analysis && <Analysis a={analysis} trialName={trial?.id === current.id ? trial.label : undefined} />}
               <PortfolioAdvanced key={current.id} id={current.id} onTrial={solution => setTrial({ id: current.id, label: METHOD_NAMES[solution.method], weights: solution.weights })} />
               <NotesBox target={`portfolio:${current.id}`} label={current.name} />
             </>
@@ -224,7 +226,7 @@ function Editor({ draft, setDraft, onSave, onCancel }: { draft: PortfolioData; s
         )}
       </div>
       {draft.items.length > 0 && (
-        <table className="table static">
+        <div className="table-scroll"><table className="table static">
           <thead><tr><th>证券</th><th>类别</th><th className="num">权重</th><th className="num">占比</th><th /></tr></thead>
           <tbody>
             {draft.items.map((it, i) => (
@@ -237,7 +239,7 @@ function Editor({ draft, setDraft, onSave, onCancel }: { draft: PortfolioData; s
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
       <div className="form-foot" style={{ padding: '0 16px 16px' }}>
         <span className="muted small">场外基金会自动加入“基金”页的自选，每日同步净值；新加入的需先同步一次净值才有数据。</span>
@@ -249,7 +251,7 @@ function Editor({ draft, setDraft, onSave, onCancel }: { draft: PortfolioData; s
   )
 }
 
-function Analysis({ a }: { a: PortfolioAnalysis }) {
+function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }) {
   const r = a.result
   const { theme } = useTheme()
   const labels = useMemo(() => Object.fromEntries(r.assets.map((x) => [x.key, x.label])), [r.assets])
@@ -321,6 +323,7 @@ function Analysis({ a }: { a: PortfolioAnalysis }) {
   ]
   return (
     <>
+      <ResearchReportActions report={portfolioReport(a, trialName)} />
       {r.assets.some((x) => x.stale) && (
         <div className="notice">
           以下持仓的本地数据早于 {r.to} 结束（退市、停更或尚未同步），之后的日子按最后价格计算：
@@ -361,7 +364,7 @@ function Analysis({ a }: { a: PortfolioAnalysis }) {
       </section>
       <section className="panel">
         <div className="panel-head"><strong>持仓</strong><span className="muted">买入持有：贡献 = 初始权重 × 区间收益，合计等于组合总收益；期末权重因涨跌漂移</span></div>
-        <table className="table static">
+        <div className="table-scroll"><table className="table static">
           <thead><tr><th>证券</th><th className="num">初始权重</th><th className="num">期末权重</th><th className="num">区间收益</th><th className="num">贡献</th><th className="num">年化波动</th><th className="num">最大回撤</th><th>本地数据</th></tr></thead>
           <tbody>
             {r.assets.map((x) => (
@@ -380,7 +383,7 @@ function Analysis({ a }: { a: PortfolioAnalysis }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </section>
       <div className="pf-two">
         {corrOption && (
@@ -391,7 +394,7 @@ function Analysis({ a }: { a: PortfolioAnalysis }) {
         )}
         <section className="panel">
           <div className="panel-head"><strong>分年度</strong></div>
-          <table className="table static">
+          <div className="table-scroll"><table className="table static">
             <thead><tr><th>年份</th><th className="num">组合</th><th className="num">沪深300</th><th className="num">超额</th></tr></thead>
             <tbody>
               {r.years.map((y) => (
@@ -403,7 +406,7 @@ function Analysis({ a }: { a: PortfolioAnalysis }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         </section>
       </div>
       <p className="disclaimer">

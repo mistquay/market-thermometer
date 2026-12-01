@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, type ResearchBrief as Report } from './api'
+import ResearchReportActions from './ResearchReport'
+import { marketBriefDocument } from './researchReports'
 
 export default function ResearchBrief({ initialDate = '' }: { initialDate?: string }) {
   const [history, setHistory] = useState<Report[]>([])
@@ -40,6 +42,7 @@ export default function ResearchBrief({ initialDate = '' }: { initialDate?: stri
       </label>}
       <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={model} disabled={busy} onChange={(e) => setModel(e.target.checked)} />使用已配置模型整理</label>
       <button type="button" className="btn" disabled={busy} onClick={load}>{busy ? '生成中…' : '生成最新简报'}</button>
+      {report && <ResearchReportActions report={marketBriefDocument(report)} />}
     </div>
     {(error || report?.modelError) && <div className="error" role="alert">{error || report?.modelError}</div>}
     {report && <div className="mt-3 grid gap-3">

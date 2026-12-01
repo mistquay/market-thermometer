@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import {
   Activity,
   Blocks,
@@ -116,6 +116,7 @@ export default function App() {
   const [path, setPath] = useState(currentPath)
   const [collapsed, setCollapsed] = useState(initialCollapsed)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const mobileDrawer = useRef<HTMLDialogElement>(null)
   const [cmdOpen, setCmdOpen] = useState(false)
   const [newAlertOpen, setNewAlertOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
@@ -218,6 +219,16 @@ export default function App() {
     if (visit) rememberPaletteVisit({ href: `#/${visit.path}`, title: visit.label, detail: visit.group })
   }, [auth, path])
 
+  useEffect(() => {
+    const dialog = mobileDrawer.current
+    if (!mobileOpen || auth !== 'in' || !dialog) return
+    const desktop = window.matchMedia('(min-width: 1024px)')
+    const closeOnDesktop = () => { if (desktop.matches) setMobileOpen(false) }
+    dialog.showModal()
+    desktop.addEventListener('change', closeOnDesktop)
+    return () => { dialog.close(); desktop.removeEventListener('change', closeOnDesktop) }
+  }, [auth, mobileOpen])
+
   const actions: PaletteAction[] = [
     { key: 'sync', title: '极速刷新首页与自选', search: 'sync refresh 数据同步', run: () => {
       api.startSyncFast().then(job => {
@@ -253,7 +264,7 @@ export default function App() {
   const page = ALL_PAGES.find((x) => x.path === path) ?? ALL_PAGES[0]
   const activeNavPath = page.parentPath ?? page.path
 
-  const renderNav = (compact: boolean) => (
+  const renderNav = (compact: boolean, inDrawer = false) => (
     <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-4">
       {GROUPS.map((group) => {
         const items = sidebarItems.filter((p) => p.group === group)
@@ -272,6 +283,7 @@ export default function App() {
                 <a
                   key={item.path}
                   href={`#/${item.path}`}
+                  onClick={inDrawer ? () => setMobileOpen(false) : undefined}
                   title={compact ? `${item.group} · ${item.label}` : undefined}
                   aria-current={active ? 'page' : undefined}
                   className={`group flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13.5px] font-medium no-underline transition-colors ${
@@ -350,21 +362,24 @@ export default function App() {
 
       {/* 移动端抽屉侧边栏 */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
-          <div className="fixed inset-0 bg-black/55 backdrop-blur-xs" onClick={() => setMobileOpen(false)} />
-          <aside className="relative z-10 flex h-full w-64 flex-col border-r border-[var(--line)] bg-[var(--bg-subtle)] shadow-2xl">
+        <dialog ref={mobileDrawer} id="mobile-navigation" aria-label="站点导航" className="mobile-drawer"
+          onCancel={event => { event.preventDefault(); setMobileOpen(false) }} onClick={event => {
+            if (event.target === mobileDrawer.current && event.clientX > event.currentTarget.getBoundingClientRect().right) setMobileOpen(false)
+          }}>
+          <div className="flex h-full min-h-0 flex-col">
             <div className="flex h-14 items-center justify-between border-b border-[var(--line)] px-4">
-              <div className="flex items-center gap-2.5">
+              <div className="flex min-w-0 items-center gap-2.5">
                 <span
                   className="flex h-7 w-7 items-center justify-center rounded-lg"
                   style={{ background: 'linear-gradient(135deg, var(--t-cold-2) 0%, var(--accent) 52%, var(--t-hot-2) 100%)' }}
                 >
                   <Gauge className="h-4 w-4 text-white" />
                 </span>
-                <span className="font-semibold">脉图投研 · Market Terminal</span>
+                <span className="truncate font-semibold">脉图投研</span>
               </div>
               <button
                 type="button"
+                autoFocus
                 onClick={() => setMobileOpen(false)}
                 className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-2)] hover:bg-[var(--panel-2)]"
                 aria-label="关闭菜单"
@@ -372,7 +387,7 @@ export default function App() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            {renderNav(false)}
+            {renderNav(false, true)}
             <div className="border-t border-[var(--line)] p-3">
               <button
                 type="button"
@@ -383,19 +398,21 @@ export default function App() {
                 退出登录
               </button>
             </div>
-          </aside>
-        </div>
+          </div>
+        </dialog>
       )}
 
       {/* 右侧主区域 */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-[var(--line)] bg-[var(--bg)]/85 px-4 backdrop-blur-md lg:px-6">
+        <header className="sticky top-0 z-30 flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--line)] bg-[var(--bg)]/85 px-3 py-2 backdrop-blur-md sm:px-4 lg:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-2)] hover:bg-[var(--panel-2)] hover:text-[var(--ink)] lg:hidden"
               aria-label="打开菜单"
+              aria-expanded={mobileOpen}
+              aria-controls={mobileOpen ? 'mobile-navigation' : undefined}
             >
               <Menu className="h-4 w-4" />
             </button>

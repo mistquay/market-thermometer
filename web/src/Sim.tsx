@@ -284,7 +284,7 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
       <section className="panel">
         <div className="panel-head"><strong>持仓</strong><span className="muted">分红送转按除权乘数折算为持股数（相当于红利再投资）</span></div>
         {s.positions && s.positions.length > 0 ? (
-          <table className="table static">
+          <div className="table-scroll"><table className="table static">
             <thead><tr><th>证券</th><th className="num">数量</th><th className="num">成本</th><th className="num">最新价</th><th className="num">市值</th><th className="num">浮动盈亏</th><th className="num">占比</th></tr></thead>
             <tbody>
               {s.positions.map((p) => (
@@ -299,7 +299,7 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         ) : <div className="empty">空仓。</div>}
       </section>
       <SimAttributionPanel view={view} />
@@ -503,7 +503,7 @@ function RebalanceForm({ accountId, onPlaced }: { accountId: number; onPlaced: (
         <span className="muted">结合今日大盘温度参考仓位与最新收盘价，自动算出每只标的应买/应卖整手股数（预览确认后才下单）</span>
       </div>
       <div className="sim-order flex-wrap">
-        <div className="seg">
+        <div className="seg sim-rebalance-modes">
           <button className={mode === 'thermo_pf' ? 'on' : ''} onClick={() => { setMode('thermo_pf'); setPlan(null) }}>
             组合 × 温度仓位（推荐）
           </button>
@@ -570,7 +570,7 @@ function RebalanceForm({ accountId, onPlaced }: { accountId: number; onPlaced: (
         <div className="empty">当前持仓已接近目标仓位，无需调仓操作。</div>
       ) : (
         <>
-          <table className="table static">
+          <div className="table-scroll"><table className="table static">
             <thead><tr><th>方向</th><th>证券代码 / 名称</th><th className="num">委托数量（股/份）</th><th>调仓说明</th></tr></thead>
             <tbody>
               {planOrders.map((o, i) => (
@@ -587,7 +587,7 @@ function RebalanceForm({ accountId, onPlaced }: { accountId: number; onPlaced: (
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
           <div className="form-foot" style={{ padding: '8px 16px 16px' }}>
             <span className="muted small">{plan.plan.note}</span>
             <span style={{ flex: 1 }} />
@@ -615,7 +615,7 @@ function Orders({ orders, name, accountId, onChanged, onError }: { orders: SimOr
     <section className="panel">
       <div className="panel-head"><strong>委托</strong><span className="muted">{orders.length} 笔；委托只新增、不删除</span></div>
       {list.length === 0 ? <div className="empty">还没有委托。</div> : (
-        <div className="scroll-y">
+        <div className="table-scroll scroll-y">
           <table className="table static sim-orders">
             <thead><tr><th>#</th><th>提交</th><th>证券</th><th>方向</th><th className="num">数量</th><th>状态</th><th>成交</th><th className="num">成交价</th><th className="num">金额</th><th className="num">费用</th><th>来源 / 说明</th><th>操作 / 复盘</th></tr></thead>
             <tbody>

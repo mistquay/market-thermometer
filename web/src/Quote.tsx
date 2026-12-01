@@ -97,6 +97,7 @@ export default function Quote() {
   const [openHits, setOpenHits] = useState(false)
   const [error, setError] = useState('')
   const [loadingMore, setLoadingMore] = useState(false)
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 767px)').matches)
   const [refreshing, setRefreshing] = useState(false)
   const hasMoreRef = useRef(false)
   const loadingMoreRef = useRef(false)
@@ -110,6 +111,13 @@ export default function Quote() {
   const notesRef = useRef<HTMLDivElement>(null)
   const { theme } = useTheme()
   const toast = useToast()
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 767px)')
+    const resize = () => setNarrow(media.matches)
+    media.addEventListener('change', resize)
+    return () => media.removeEventListener('change', resize)
+  }, [])
 
   useEffect(() => {
     const on = () => setTarget(fromHash())
@@ -1049,7 +1057,7 @@ export default function Quote() {
               <Suspense fallback={<div className="empty" style={{ height: hasK || interval !== '1d' ? 540 : 480 }}>加载图表…</div>}>
                 <renderer.Component
                   data={kline}
-                  height={hasK || interval !== '1d' ? 540 : 480}
+                  height={narrow ? 352 : hasK || interval !== '1d' ? 540 : 480}
                   seriesKey={`${data.kind}:${data.code}:${interval}:${tradeFocus ? `${tradeFocus.from}:${tradeFocus.to}` : ''}`}
                   onReachLeft={data.kind === 'stock' || data.kind === 'fund' ? loadOlder : undefined}
                   loadingMore={loadingMore}

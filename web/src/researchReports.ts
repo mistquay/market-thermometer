@@ -1,0 +1,87 @@
+import type { BtResult, ComboMetrics, ComboResult, CustomMetrics, PortfolioAnalysis, ResearchBrief, YearlyStat } from './api'
+import type { ReportSection, ResearchDocument } from './ResearchReport'
+import { pct } from './temperature'
+
+const fmt = (value?: number | null, digits = 2) => value == null || !Number.isFinite(value) ? '—' : value.toFixed(digits)
+const range = (from: string, to: string) => `${from} 至 ${to}`
+
+function yearlySection(yearly: YearlyStat[], benchmark = '基准'): ReportSection[] {
+  return yearly?.length ? [{ title: '分年度收益', table: {
+    columns: ['年度', '收益', benchmark, '超额', '最大回撤'],
+    rows: yearly.map(row => [row.year, pct(row.return), pct(row.benchmark), pct(row.excess), pct(row.maxDD)]),
+  } }] : []
+}
+
+export function marketBriefDocument(brief: ResearchBrief): ResearchDocument {
+  return {
+    title: '盘后投研简报', filename: `盘后投研简报-${brief.date}`,
+    meta: [`行情日期 ${brief.date} · ${brief.modelUsed ? '模型整理' : '规则简报'}`],
+    sections: [
+      ...(brief.narrative ? [{ title: '市场解读', paragraphs: brief.narrative.split(/\r?\n/).filter(Boolean) }] : []),
+      ...brief.sections.map(section => ({ title: section.title, bullets: section.lines })),
+    ],
+  }
+}
+
+export function temperatureReport(result: BtResult, visible: string[], paramsVersion: string): ResearchDocument {
+  return {
+    title: '大盘温度回测报告', filename: `大盘温度回测-${result.to}`,
+    meta: [`回测区间 ${range(result.from, result.to)} · ${result.days} 个交易日`, `参数版本 ${paramsVersion}${result.config?.split ? ` · 样本外起始日 ${result.config.split}` : ''}`],
+    sections: [{ title: '策略表现', table: {
+      columns: ['策略', '累计收益', '年化收益', '最大回撤', '持仓比例', '换仓次数'],
+      rows: result.strategies.filter(strategy => !visible.length || visible.includes(strategy.name)).map(strategy => [strategy.label, pct(strategy.totalRet), pct(strategy.cagr), pct(strategy.maxDD), pct(strategy.exposure), String(strategy.switches)]),
+    } }],
+  }
+}
+
+export function strategyReport(title: string, name: string, result: { summary: CustomMetrics; inSample?: CustomMetrics; outSample?: CustomMetrics; yearly: YearlyStat[] }): ResearchDocument {
+  const metrics = (['全区间', '样本内', '样本外'] as const).map((label, i) => ({ label, data: [result.summary, result.inSample, result.outSample][i] }))
+  return {
+    title, filename: `${title}-${result.summary.to}`,
+    meta: [name || '未命名策略', `回测区间 ${range(result.summary.from, result.summary.to)} · ${result.summary.days} 个交易日`],
+    sections: [{ title: '样本表现', table: {
+      columns: ['样本', '区间', '累计收益', '年化收益', '最大回撤', '夏普', '基准收益'],
+      rows: metrics.flatMap(({ label, data }) => data ? [[label, range(data.from, data.to), pct(data.totalRet), pct(data.cagr), pct(data.maxDD), fmt(data.sharpe), pct(data.benchRet)]] : []),
+    } }, ...yearlySection(result.yearly)],
+  }
+}
+
+export function comboReport(result: ComboResult): ResearchDocument {
+  const members = result.members.map(member => member.name)
+  const metrics: [string, ComboMetrics | undefined][] = [['全区间', result.summary], ['样本内', result.inSample], ['样本外', result.outSample]]
+  return {
+    title: '多策略组合回测报告', filename: `多策略组合回测-${result.summary.to}`,
+    meta: [`回测区间 ${range(result.summary.from, result.summary.to)} · ${result.dates.length} 个共同交易日`, `样本外起始日 ${result.split} · 再平衡 ${result.rebalances} 次`],
+    sections: [{ title: '样本表现', table: {
+      columns: ['样本', '区间', '累计收益', '年化收益', '最大回撤', '夏普'],
+      rows: metrics.flatMap(([label, data]) => data ? [[label, range(data.from, data.to), pct(data.totalRet), pct(data.cagr), pct(data.maxDD), fmt(data.sharpe)]] : []),
+    } }, { title: '子策略日收益相关性', table: {
+      columns: ['子策略', ...members], rows: members.map((member, i) => [member, ...result.correlation[i].map(value => fmt(value))]),
+    } }, ...yearlySection(result.yearly, `对照 ${result.comparison.benchmarkMember}`)],
+  }
+}
+
+export function portfolioReport(analysis: PortfolioAnalysis, trialName?: string): ResearchDocument {
+  const { portfolio, result } = analysis
+  const rebalance = { none: '买入持有', monthly: '按月', quarterly: '按季', yearly: '按年', threshold: '阈值再平衡' }[result.rebalance ?? 'none'] ?? '买入持有'
+  const sections: ReportSection[] = [{ title: '组合与基准', table: {
+    columns: ['对象', '累计收益', '年化收益', '年化波动', '最大回撤', '夏普'],
+    rows: [{ label: '组合', data: result.stats }, { label: '沪深300', data: result.bench }].map(({ label, data }) => [label, pct(data.totalRet), pct(data.cagr), pct(data.vol), pct(data.maxDD), fmt(data.sharpe)]),
+  } }, { title: '持仓与贡献', table: {
+    columns: ['标的', '目标权重', '期末权重', '收益贡献', '本地行情区间'],
+    rows: result.assets.map(asset => [asset.label, pct(asset.weight), pct(asset.endWeight), pct(asset.contribution), range(asset.first, asset.last)]),
+  } }]
+  if (result.years?.length) sections.push({ title: '分年度收益', table: {
+    columns: ['年度', '组合', '沪深300', '超额'], rows: result.years.map(y => [y.year, pct(y.ret), pct(y.bench), pct(y.excess)]),
+  } })
+  if (result.dca) sections.push({ title: '定投分析', table: {
+    columns: ['月投入（元）', '期数', '累计本金（元）', '期末价值（元）', '定投收益', '基准收益'],
+    rows: [[fmt(result.dca.monthly), String(result.dca.months), fmt(result.dca.invested), fmt(result.dca.finalValue), pct(result.dca.totalRet), pct(result.dca.benchRet)]],
+  } })
+  if (result.missing?.length || result.note) sections.push({ title: '数据说明', bullets: [...(result.missing?.length ? [`缺少行情 ${result.missing.join('、')}`] : []), ...(result.note ? [result.note] : [])] })
+  return {
+    title: '组合分析报告', filename: `组合分析-${result.to}`,
+    meta: [`${portfolio.name}${trialName ? ` · ${trialName}权重试算` : ''}`, `分析区间 ${range(result.from, result.to)} · ${rebalance}${result.rebalances ? ` · 再平衡 ${result.rebalances} 次` : ''}`],
+    sections,
+  }
+}

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import ResearchReportActions from './ResearchReport'
+import { strategyReport } from './researchReports'
 import { Layers, Play, Plus, Save, Search, ShieldCheck, Trash2, TrendingDown, TrendingUp, X } from 'lucide-react'
 import {
   api,
@@ -1067,6 +1069,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
       {/* 第 3 层：全宽回测报告 */}
       {result && (
         <div className="space-y-4">
+          <ResearchReportActions report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} />
           <StrategyRebalance key={JSON.stringify(result.spec)} input={{ spec: result.spec }} />
           <StrategyYearly years={result.yearly ?? []} />
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">

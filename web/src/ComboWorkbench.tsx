@@ -4,6 +4,8 @@ import { api, type ComboMetrics, type ComboResult, type ComboRun, type CustomStr
 import EChart, { cssVar } from './EChart'
 import { pct } from './temperature'
 import { useTheme } from './theme'
+import ResearchReportActions from './ResearchReport'
+import { comboReport } from './researchReports'
 
 const thermo = [
   ['layered', '估值底仓＋温度计加减仓'], ['thermometer', '温度计信号持仓'], ['valuation', '估值档持仓'],
@@ -77,6 +79,7 @@ function ComboReport({ result }: { result: ComboResult }) {
   const equity = [{ type: 'line', name: '母组合', data: result.equity, showSymbol: false, lineStyle: { width: 2.5 }, emphasis: { focus: 'series' } },
     ...members.map((member, i) => ({ type: 'line', name: labels[i], data: member.equity, showSymbol: false, lineStyle: { width: 1.1 }, emphasis: { focus: 'series' } }))]
   return <>
+    <ResearchReportActions report={comboReport(result)} />
     <section className="panel space-y-2 p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2"><strong>净值与回撤</strong><span className="muted small mono">{dates[0]} – {dates.at(-1)} · {dates.length} 个共同交易日 · 再平衡 {result.rebalances} 次</span></div>
       <EChart height={284} option={{ tooltip: { trigger: 'axis' }, legend: { type: 'scroll', top: 2 }, grid: { left: 48, right: 18, top: 34, bottom: 24 },

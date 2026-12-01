@@ -9,6 +9,8 @@ import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
 import StrategyRebalance from './StrategyRebalance'
 import { RotationDiagnostics } from './StrategyDiagnostics'
 import TradeDetails from './TradeDetails'
+import ResearchReportActions from './ResearchReport'
+import { strategyReport } from './researchReports'
 
 const defaults: RotationSpec = {
   universe: ['510300', '159915', '588000'], lookback: 20, factor: 'roc', frequency: 'weekly', every: 5,
@@ -162,6 +164,7 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
       {error && <div className="error" role="alert">{error}</div>}
       {!result && <div className="panel p-5" aria-live="polite">{busy === 'run' ? '正在读取日线并计算轮动表现…' : '选择一套模板，或填写轮动条件后运行。'}</div>}
       {result && <>
+        <ResearchReportActions report={strategyReport('轮动策略回测报告', `轮动标的 ${result.spec.universe.join('、')}`, result)} />
         <div className="tabs-bar" role="tablist" aria-label="轮动回测结果">
           <button type="button" role="tab" aria-selected={resultTab === 'summary'} className={`tab-btn ${resultTab === 'summary' ? 'on' : ''}`} onClick={() => setResultTab('summary')}>回测明细</button>
           <button type="button" role="tab" aria-selected={resultTab === 'visuals'} className={`tab-btn ${resultTab === 'visuals' ? 'on' : ''}`} onClick={() => setResultTab('visuals')}>专业图表</button>
