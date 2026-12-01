@@ -17,6 +17,18 @@ func (r *Runner) RunRotationBacktest(ctx context.Context, spec backtest.Rotation
 	if err := backtest.ValidateRotationSpec(&spec); err != nil {
 		return backtest.RotationResult{}, err
 	}
+	universe, err := r.rotationUniverse(ctx, spec, refresh)
+	if err != nil {
+		return backtest.RotationResult{}, err
+	}
+	result := backtest.RunRotation(spec, universe)
+	if len(result.Dates) < 2 {
+		return result, fmt.Errorf("回测区间内有效行情不足两日")
+	}
+	return result, nil
+}
+
+func (r *Runner) rotationUniverse(ctx context.Context, spec backtest.RotationSpec, refresh bool) (map[string][]backtest.CustomSeriesPoint, error) {
 	codes := slices.Clone(spec.Universe)
 	if spec.SafeAsset != "" {
 		codes = append(codes, spec.SafeAsset)
@@ -66,18 +78,14 @@ func (r *Runner) RunRotationBacktest(ctx context.Context, spec backtest.Rotation
 				}
 			}
 		} else {
-			return backtest.RotationResult{}, fmt.Errorf("轮动标的 %s 须为场内 ETF 或支持的宽基指数", code)
+			return nil, fmt.Errorf("轮动标的 %s 须为场内 ETF 或支持的宽基指数", code)
 		}
 		if err != nil {
-			return backtest.RotationResult{}, err
+			return nil, err
 		}
 		if len(universe[code]) == 0 {
-			return backtest.RotationResult{}, fmt.Errorf("%s 缺少日线，请先同步该标的", code)
+			return nil, fmt.Errorf("%s 缺少日线，请先同步该标的", code)
 		}
 	}
-	result := backtest.RunRotation(spec, universe)
-	if len(result.Dates) < 2 {
-		return result, fmt.Errorf("回测区间内有效行情不足两日")
-	}
-	return result, nil
+	return universe, nil
 }

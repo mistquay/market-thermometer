@@ -441,6 +441,13 @@ export type CustomBacktestResult = {
 }
 export type ScanAxis = { field: string; side?: 'buy' | 'sell'; rule?: number; values: number[] }
 export type ScanResult = { axes: ScanAxis[]; cells: { return: number; sharpe: number; maxDD: number }[][] }
+export type DiagnosticsConfig = { axis: ScanAxis; trainMonths: number; testMonths: number; stepMonths: number; runs: number }
+export type WalkWindow = { trainFrom: string; trainTo: string; testFrom: string; testTo: string; selected: number; trainRet: number; testRet: number; benchRet: number; excess: number; winRate: Num }
+export type StrategyDiagnosticsResult = {
+  walk: { windows: WalkWindow[]; dates: string[]; equity: number[]; benchmark: number[] }
+  monteCarlo: { runs: number; trades: number; seed: number; p5: number; p25: number; p50: number; p75: number; p95: number; drawdownP95: number; lossRate: number } | null
+  tradeCount: number
+}
 export type StrategyDraft = Pick<CustomSpec, 'buyLogic' | 'buyRules' | 'sellLogic' | 'sellRules' | 'stopLossPct' | 'takeProfitPct' | 'trailingPct'>
 export type ResearchBrief = { date: string; sections: { title: string; lines: string[] }[]; narrative?: string; modelError?: string }
 
@@ -728,6 +735,8 @@ export const api = {
   runCustomBacktest: (spec: CustomSpec) =>
     request<{ result: CustomBacktestResult; elapsedMs: number }>('POST', '/api/backtest/custom', spec),
   scanCustomBacktest: (spec: CustomSpec, axes: ScanAxis[]) => request<ScanResult>('POST', '/api/backtest/custom/scan', { spec, axes }),
+  strategyDiagnostics: (spec: CustomSpec | { rotation: RotationSpec }, config: DiagnosticsConfig) =>
+    request<StrategyDiagnosticsResult>('POST', '/api/backtest/custom/diagnostics', { spec, config }),
   draftStrategy: (text: string, model: boolean) => request<StrategyDraft>('POST', '/api/ai/strategy-draft', { text, model }),
   researchBrief: (model: boolean) => request<ResearchBrief>('POST', '/api/ai/research-brief', { model }),
   funds: () => request<{ watched: WatchedFund[]; infoCount: number; configured: boolean }>('GET', '/api/funds'),

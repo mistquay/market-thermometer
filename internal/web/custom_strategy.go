@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -302,6 +303,25 @@ func (s *Server) scanCustomBacktest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.runner.ScanCustomBacktest(r.Context(), req.Spec, req.Axes)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) runStrategyDiagnostics(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Spec   backtest.CustomSpec        `json:"spec"`
+		Config backtest.DiagnosticsConfig `json:"config"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "策略诊断请求无效")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	res, err := s.runner.RunStrategyDiagnostics(ctx, req.Spec, req.Config)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

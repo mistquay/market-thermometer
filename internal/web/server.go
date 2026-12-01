@@ -153,6 +153,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/backtest/ablation", s.auth(s.runAblation))
 	api.HandleFunc("POST /api/backtest/custom", s.auth(s.runCustomBacktest))
 	api.HandleFunc("POST /api/backtest/custom/scan", s.auth(s.scanCustomBacktest))
+	api.HandleFunc("POST /api/backtest/custom/diagnostics", s.auth(s.runStrategyDiagnostics))
 	api.HandleFunc("POST /api/ai/strategy-draft", s.auth(s.strategyDraft))
 	api.HandleFunc("POST /api/ai/research-brief", s.auth(s.researchBrief))
 	api.HandleFunc("POST /api/backtest/rotation", s.auth(s.runRotationBacktest))

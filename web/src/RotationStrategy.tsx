@@ -5,6 +5,7 @@ import EChart, { type EChartsOption } from './EChart'
 import { useConfirm, useToast } from './ui/Feedback'
 import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
 import StrategyRebalance from './StrategyRebalance'
+import { RotationDiagnostics } from './StrategyDiagnostics'
 
 const defaults: RotationSpec = {
   universe: ['510300', '159915', '588000'], lookback: 20, factor: 'roc', frequency: 'weekly', every: 5,
@@ -147,6 +148,7 @@ export default function RotationStrategy() {
           </tbody></table></div>
         </section>
       </>}
+      <RotationDiagnostics spec={inputSpec()} />
     </div>
   </div>
 }

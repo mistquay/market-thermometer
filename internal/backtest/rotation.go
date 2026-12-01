@@ -35,21 +35,22 @@ type YearlyStat struct {
 }
 
 type RotationResult struct {
-	Spec          RotationSpec         `json:"spec"`
-	Dates         []string             `json:"dates"`
-	Equity        []float64            `json:"equity"`
-	BenchEquity   []float64            `json:"benchEquity"`
-	Weights       map[string][]float64 `json:"weights"`
-	Target        map[string]float64   `json:"target"`
-	TargetDate    string               `json:"targetDate"`
-	TargetChanged bool                 `json:"targetChanged"`
-	TargetPrices  map[string]float64   `json:"targetPrices"`
-	Turnover      float64              `json:"turnover"`
-	Rebalances    int                  `json:"rebalances"`
-	Summary       CustomMetrics        `json:"summary"`
-	InSample      *CustomMetrics       `json:"inSample,omitempty"`
-	OutSample     *CustomMetrics       `json:"outSample,omitempty"`
-	Yearly        []YearlyStat         `json:"yearly"`
+	Spec             RotationSpec         `json:"spec"`
+	Dates            []string             `json:"dates"`
+	Equity           []float64            `json:"equity"`
+	BenchEquity      []float64            `json:"benchEquity"`
+	Weights          map[string][]float64 `json:"weights"`
+	Target           map[string]float64   `json:"target"`
+	TargetDate       string               `json:"targetDate"`
+	TargetChanged    bool                 `json:"targetChanged"`
+	TargetPrices     map[string]float64   `json:"targetPrices"`
+	Turnover         float64              `json:"turnover"`
+	Rebalances       int                  `json:"rebalances"`
+	RebalanceIndices []int                `json:"-"`
+	Summary          CustomMetrics        `json:"summary"`
+	InSample         *CustomMetrics       `json:"inSample,omitempty"`
+	OutSample        *CustomMetrics       `json:"outSample,omitempty"`
+	Yearly           []YearlyStat         `json:"yearly"`
 }
 
 func validRotationCode(code string) bool {
@@ -165,6 +166,7 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 			res.Turnover += turnover
 			if turnover > 0 {
 				res.Rebalances++
+				res.RebalanceIndices = append(res.RebalanceIndices, day)
 			}
 			pending = nil
 		}

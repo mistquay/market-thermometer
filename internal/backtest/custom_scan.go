@@ -33,19 +33,8 @@ func ScanCustom(ctx context.Context, pts []CustomSeriesPoint, spec CustomSpec, a
 		return ScanResult{}, fmt.Errorf("扫描参数须互不相同")
 	}
 	for _, a := range axes {
-		if len(a.Values) < 2 || len(a.Values) > 12 {
-			return ScanResult{}, fmt.Errorf("每个扫描参数须提供 2–12 个取值")
-		}
-		seen := map[float64]bool{}
-		for _, v := range a.Values {
-			if seen[v] || math.IsNaN(v) || math.IsInf(v, 0) {
-				return ScanResult{}, fmt.Errorf("扫描取值须为不同的有限数字")
-			}
-			seen[v] = true
-			copy := copyScanSpec(spec)
-			if err := applyScanValue(&copy, a, v); err != nil {
-				return ScanResult{}, err
-			}
+		if err := validateCustomScanAxis(spec, a); err != nil {
+			return ScanResult{}, err
 		}
 	}
 	out := ScanResult{Axes: axes}
@@ -76,6 +65,36 @@ func ScanCustom(ctx context.Context, pts []CustomSeriesPoint, spec CustomSpec, a
 		out.Cells = append(out.Cells, row)
 	}
 	return out, nil
+}
+
+func validateScanValues(values []float64) error {
+	if len(values) < 2 || len(values) > 12 {
+		return fmt.Errorf("每个扫描参数须提供 2–12 个取值")
+	}
+	seen := map[float64]bool{}
+	for _, v := range values {
+		if seen[v] || math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("扫描取值须为不同的有限数字")
+		}
+		seen[v] = true
+	}
+	return nil
+}
+
+func validateCustomScanAxis(spec CustomSpec, axis ScanAxis) error {
+	if err := validateScanValues(axis.Values); err != nil {
+		return err
+	}
+	for _, value := range axis.Values {
+		copy := copyScanSpec(spec)
+		if err := applyScanValue(&copy, axis, value); err != nil {
+			return err
+		}
+		if err := ValidateCustomSpec(&copy); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func copyScanSpec(spec CustomSpec) CustomSpec {
