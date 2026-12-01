@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,5 +65,21 @@ func TestStrategySimPreviewThenConfirmedOrders(t *testing.T) {
 	orders, err := st.SimOrders(t.Context(), id)
 	if err != nil || len(orders) != 1 || orders[0].Source != "strategy" || orders[0].Status != sim.StatusPending {
 		t.Fatalf("stored orders: %+v (%v)", orders, err)
+	}
+
+	params := sim.DefaultParams()
+	params.MaxOrderAmount = 1000
+	limitedID, err := st.CreateSimAccount(t.Context(), store.SimAccount{Name: "限额策略模拟盘", Cash: 100000, Start: "2026-01-01", Params: params}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limitedPath := fmt.Sprintf("/api/sim/accounts/%d/from-strategy", limitedID)
+	denied := do(h, http.MethodPost, limitedPath, body+`}`, cookies, "http://mt.local")
+	if denied.Code != http.StatusBadRequest || !strings.Contains(denied.Body.String(), "超过上限 1000 元") {
+		t.Fatalf("risk-limited strategy preview: %d %s", denied.Code, denied.Body)
+	}
+	orders, err = st.SimOrders(t.Context(), limitedID)
+	if err != nil || len(orders) != 0 {
+		t.Fatalf("orders after risk rejection: %+v (%v)", orders, err)
 	}
 }
