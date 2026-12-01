@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"market-thermometer/internal/backtest"
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
@@ -136,6 +138,23 @@ func (s *Server) backtestRequest(w http.ResponseWriter, r *http.Request) (p, act
 		cfg.From, cfg.To, cfg.Split = req.Config.From, req.Config.To, req.Config.Split
 		cfg.ExecLag = req.Config.ExecLag
 		cfg.RiskFree = req.Config.RiskFree
+		cfg.CashYield = req.Config.CashYield
+		cfg.CashRate = req.Config.CashRate
+		cfg.Benchmark = req.Config.Benchmark
+		if cfg.CashYield == "" {
+			cfg.CashYield = "none"
+		}
+		if cfg.Benchmark == "" {
+			cfg.Benchmark = "price"
+		}
+		if cfg.CashYield != "none" && cfg.CashYield != "fixed" && cfg.CashYield != "bond10y" {
+			writeErr(w, http.StatusBadRequest, "现金收益须为 none、fixed 或 bond10y")
+			return
+		}
+		if cfg.Benchmark != "price" && cfg.Benchmark != "total_return" {
+			writeErr(w, http.StatusBadRequest, "基准须为 price 或 total_return")
+			return
+		}
 		if !perf.ValidRiskFree(cfg.RiskFree) {
 			writeErr(w, http.StatusBadRequest, "无风险利率须为固定 2% 或本地十年期国债")
 			return
@@ -185,10 +204,45 @@ func (s *Server) runBacktest(w http.ResponseWriter, r *http.Request) {
 	}
 	_, events := engine.RunSignals(days, p.SignalRules())
 	res := backtest.Run(days, events, cfg)
+	if cfg.Benchmark == "total_return" {
+		coverage, coverageErr := s.store.Coverage(r.Context())
+		if points, _, err := job.LoadMetricRange(r.Context(), s.store, ds.CNHS300TRClose, s.hub.Route(ds.CNHS300TRClose), coverage, res.From, res.To); coverageErr == nil && err == nil {
+			res.Benchmark, res.BenchmarkName = alignBenchmark(res.Dates, points)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"paramsVersion": p.Version(), "activeVersion": active.Version(), "params": p,
 		"elapsedMs": time.Since(start).Milliseconds(), "result": res,
 	})
+}
+
+func alignBenchmark(dates []string, points []ds.Point) ([]float64, string) {
+	values := make(map[string]float64, len(points))
+	for _, point := range points {
+		if point.Value > 0 {
+			values[point.Date] = point.Value
+		}
+	}
+	base := 0.0
+	for _, date := range dates {
+		if values[date] > 0 {
+			base = values[date]
+			break
+		}
+	}
+	if base == 0 {
+		return nil, ""
+	}
+	benchmark := make([]float64, len(dates))
+	for i, date := range dates {
+		if values[date] > 0 {
+			benchmark[i] = values[date] / base
+		}
+	}
+	if slices.Contains(benchmark, 0) {
+		return nil, ""
+	}
+	return benchmark, "沪深300全收益"
 }
 
 // robustRow 是一个扰动变体的结果。

@@ -20,6 +20,9 @@ type Config struct {
 	MAEWindow  int              `json:"maeWindow"`          // 最大不利波动的观察窗口
 	CostBps    float64          `json:"costBps"`            // 单边换手交易成本（基点，如 10 = 万 10，默认 0）
 	ExecLag    int              `json:"execLag"`            // 0 信号日收盘，1 下一交易日收盘
+	CashYield  string           `json:"cashYield"`          // none、fixed 或 bond10y
+	CashRate   float64          `json:"cashRate"`           // fixed 模式年化收益率
+	Benchmark  string           `json:"benchmark"`          // price 或 total_return
 	RiskFree   string           `json:"riskFree,omitempty"` // fixed（默认）或 bond10y
 	BondYields []perf.BondYield `json:"-"`
 
@@ -27,7 +30,7 @@ type Config struct {
 }
 
 func DefaultConfig() Config {
-	return Config{From: "2014-01-01", Split: "2021-01-01", Horizons: []int{20, 60, 120}, MAEWindow: 60}
+	return Config{From: "2014-01-01", Split: "2021-01-01", Horizons: []int{20, 60, 120}, MAEWindow: 60, CashYield: "none", Benchmark: "price"}
 }
 
 // EventOut 是可安全编码为 JSON 的事件（NaN → null）。
@@ -92,19 +95,21 @@ type Strategy struct {
 
 // Result 是一次回测的完整输出。
 type Result struct {
-	Config     Config       `json:"config"`
-	From       string       `json:"from"`
-	To         string       `json:"to"`
-	Days       int          `json:"days"`
-	Signals    []Signal     `json:"signals"`
-	Groups     []Group      `json:"groups"`
-	BaseRate   []HStat      `json:"baseRate"` // 区间内任意一天买入的前瞻收益（无条件）
-	Strategies []Strategy   `json:"strategies"`
-	Dates      []string     `json:"dates"`
-	Close      []float64    `json:"close"`
-	CorrNames  []string     `json:"corrNames"`
-	Corr       [][]*float64 `json:"corr"`
-	Events     []EventOut   `json:"events"` // 区间内状态机全部事件（含武装/失效）
+	Config        Config       `json:"config"`
+	From          string       `json:"from"`
+	To            string       `json:"to"`
+	Days          int          `json:"days"`
+	Signals       []Signal     `json:"signals"`
+	Groups        []Group      `json:"groups"`
+	BaseRate      []HStat      `json:"baseRate"` // 区间内任意一天买入的前瞻收益（无条件）
+	Strategies    []Strategy   `json:"strategies"`
+	Dates         []string     `json:"dates"`
+	Close         []float64    `json:"close"`
+	Benchmark     []float64    `json:"benchmark,omitempty"`
+	BenchmarkName string       `json:"benchmarkName,omitempty"`
+	CorrNames     []string     `json:"corrNames"`
+	Corr          [][]*float64 `json:"corr"`
+	Events        []EventOut   `json:"events"` // 区间内状态机全部事件（含武装/失效）
 }
 
 // Run 执行回测。days 为全量引擎输出（含预热期），events 为对应的状态机事件。
@@ -355,6 +360,9 @@ func strategies(days []engine.Day, events []engine.Event, ma []float64, lo, hi i
 			i := lo + k
 			price := days[i].Close
 			ledger.mark(price)
+			if k > 0 && cfg.CashYield != "none" {
+				ledger.cash *= 1 + cashDailyRate(cfg, dates[k-1], cfg.BondYields)
+			}
 			target := 0.0
 			if i >= lag {
 				target = p[i-lag]
@@ -392,6 +400,23 @@ func strategies(days []engine.Day, events []engine.Event, ma []float64, lo, hi i
 		mk("ma200", "200 日均线择时", maPos, cfg.ExecLag),
 		mk("hold", "买入持有", hold, 0),
 	}
+}
+
+func cashDailyRate(cfg Config, date string, bonds []perf.BondYield) float64 {
+	rate := cfg.CashRate
+	if cfg.CashYield == "bond10y" {
+		rate = perf.DefaultRiskFree
+		for _, bond := range bonds {
+			if bond.Date > date {
+				break
+			}
+			rate = bond.Rate
+		}
+	}
+	if rate == 0 {
+		return 0
+	}
+	return math.Pow(1+rate, 1/float64(perf.CNPeriods)) - 1
 }
 
 // correlations：择时层已启用维度两两的 Pearson 相关系数（只用各维度均有值的日子）。

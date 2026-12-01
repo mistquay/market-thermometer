@@ -132,7 +132,7 @@ export type BtStrategy = {
   sharpe?: Num; sortino?: Num; calmar?: Num; informationRatio?: Num; turnover?: Num
 }
 export type RiskFreeMode = 'fixed' | 'bond10y'
-export type BtConfig = { from: string; to: string; split: string; horizons: number[]; maeWindow: number; costBps?: number; execLag?: number; riskFree?: RiskFreeMode }
+export type BtConfig = { from: string; to: string; split: string; horizons: number[]; maeWindow: number; costBps?: number; execLag?: number; riskFree?: RiskFreeMode; cashYield?: 'none' | 'fixed' | 'bond10y'; cashRate?: number; benchmark?: 'price' | 'total_return' }
 export type AblationPeriod = {
   thermoRet: number; thermoDD: number; layeredRet: number; layeredDD: number; valRet: number; holdRet: number; buys: number; sells: number
 }
@@ -154,6 +154,8 @@ export type BtResult = {
   strategies: BtStrategy[]
   dates: string[]
   close: number[]
+  benchmark?: number[]
+  benchmarkName?: string
   corrNames: string[] | null
   corr: Num[][] | null
   events: SignalEvent[] | null
@@ -801,11 +803,11 @@ export const api = {
     request<{ version: string }>('POST', '/api/params', { name, params, activate }),
   deleteParams: (version: string) =>
     request<{ ok: boolean }>('DELETE', `/api/params/${encodeURIComponent(version)}`),
-  backtest: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree'>) =>
+  backtest: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>) =>
     request<BacktestResp>('POST', '/api/backtest', { params: params ?? undefined, config }),
-  robust: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree'>) =>
+  robust: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>) =>
     request<RobustResp>('POST', '/api/backtest/robust', { params: params ?? undefined, config }),
-  ablation: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree'>) =>
+  ablation: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>) =>
     request<AblationResp>('POST', '/api/backtest/ablation', { params: params ?? undefined, config }),
   customStrategies: (signal?: AbortSignal) =>
     request<{ items: CustomStrategyItem[]; templates: CustomStrategyTemplate[]; plugins: { name: string; label: string }[]; indices: StrategyIndex[] }>('GET', '/api/custom-strategies', undefined, signal),

@@ -139,3 +139,15 @@ func TestCoreAnnualizesWith242TradingSessions(t *testing.T) {
 		t.Fatalf("one A-share year, got annual return %.6f, want .2", hold.CAGR)
 	}
 }
+
+func TestCashYieldAccruesOnlyWhileOutOfMarket(t *testing.T) {
+	days := mkDays([]float64{100, 100, 100})
+	cfg := DefaultConfig()
+	cfg.From = days[0].Date
+	cfg.CashYield = "fixed"
+	cfg.CashRate = 0.242
+	r := Run(days, nil, cfg)
+	if r.Strategies[0].TotalRet <= 0 || r.Strategies[4].TotalRet != 0 {
+		t.Fatalf("cash yield: thermometer=%v hold=%v", r.Strategies[0].TotalRet, r.Strategies[4].TotalRet)
+	}
+}

@@ -187,9 +187,12 @@ export default function Backtest() {
   const [params, setParams] = useState<FullParams | null>(null)
   const [from, setFrom] = useState('2014-01-01')
   const [split, setSplit] = useState('2021-01-01')
-  const [costBps, setCostBps] = useState(0)
+  const [costBps, setCostBps] = useState(5)
   const [execLag, setExecLag] = useState(1)
   const [riskFree, setRiskFree] = useState<RiskFreeMode>('fixed')
+  const [cashYield, setCashYield] = useState<'none' | 'fixed' | 'bond10y'>('none')
+  const [cashRate, setCashRate] = useState(0.02)
+  const [benchmark, setBenchmark] = useState<'price' | 'total_return'>('price')
   const [res, setRes] = useState<BacktestResp | null>(null)
   const [ablation, setAblation] = useState<AblationResp | null>(null)
   const [ablationBusy, setAblationBusy] = useState(false)
@@ -243,7 +246,7 @@ export default function Backtest() {
       setBusy(true)
       setError('')
       try {
-        const out = await api.backtest(p, { from, split, costBps, execLag, riskFree })
+        const out = await api.backtest(p, { from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark })
         if (!out.result.dates?.length || !out.result.strategies?.length) {
           setRes(null)
           setError('当前区间暂无大盘温度回测数据')
@@ -261,7 +264,7 @@ export default function Backtest() {
         setBusy(false)
       }
     },
-    [from, split, costBps, execLag, riskFree],
+    [from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark],
   )
 
   const runAblation = useCallback(
@@ -269,14 +272,14 @@ export default function Backtest() {
       setAblationBusy(true)
       setError('')
       try {
-        setAblation(await api.ablation(p, { from, split, costBps, execLag, riskFree }))
+        setAblation(await api.ablation(p, { from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark }))
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e))
       } finally {
         setAblationBusy(false)
       }
     },
-    [from, split, costBps, execLag, riskFree],
+    [from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark],
   )
 
   const loadMeta = useCallback(() => {
@@ -683,6 +686,7 @@ export default function Backtest() {
   const holdBase = stratOf('hold')
   const focusStrat = activeStratObj ?? layered ?? thermo
   const strategyForVisuals = r?.strategies.find((strategy) => strategy.name === visualStrategy) ?? focusStrat
+  const benchmarkRet = r?.benchmark && r.benchmark.length > 0 ? r.benchmark[r.benchmark.length - 1] - 1 : null
 
   const shownGroups = SCHEMA.filter((g) => !g.advanced || showAdvanced)
 
@@ -934,6 +938,12 @@ export default function Backtest() {
                     <option value="bond10y">本地十年期国债</option>
                   </select>
                 </label>
+                <label className="field-inline" title="空仓现金按日计息">
+                  <span>现金收益</span>
+                  <select value={cashYield} onChange={(e) => setCashYield(e.target.value as typeof cashYield)}><option value="none">不计息</option><option value="fixed">固定年化</option><option value="bond10y">本地十年期国债</option></select>
+                </label>
+                {cashYield === 'fixed' && <label className="field-inline"><span>现金年化 (%)</span><input type="number" min={0} max={20} step={0.1} value={cashRate * 100} onChange={(e) => setCashRate(Math.max(0, e.target.valueAsNumber || 0) / 100)} /></label>}
+                <label className="field-inline"><span>比较基准</span><select value={benchmark} onChange={(e) => setBenchmark(e.target.value as typeof benchmark)}><option value="price">沪深300价格指数</option><option value="total_return">沪深300全收益指数</option></select></label>
               </div>
 
               {params && (
@@ -1070,12 +1080,12 @@ export default function Backtest() {
                 </div>
               </div>
               <div className="panel p-4">
-                <div className="text-xs text-[var(--ink-2)]">沪深300买入持有</div>
+                <div className="text-xs text-[var(--ink-2)]">{r?.benchmarkName ?? '沪深300价格指数'}基准</div>
                 <div className={`mt-1 text-2xl font-bold tracking-tight mono ${dirClass(holdBase?.totalRet ?? null)}`}>
-                  {holdBase ? pct(holdBase.totalRet) : '—'}
+                  {benchmarkRet !== null ? pct(benchmarkRet) : holdBase ? pct(holdBase.totalRet) : '—'}
                 </div>
                 <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-                  期间触发 {thermoSignals.length} 次温度信号
+                  {r?.config.cashYield === 'none' ? '空仓不计息' : r?.config.cashYield === 'fixed' ? `空仓现金年化 ${((r.config.cashRate ?? 0) * 100).toFixed(1)}%` : '空仓按本地十年期国债计息'} · 期间触发 {thermoSignals.length} 次温度信号
                 </div>
               </div>
             </div>
