@@ -834,7 +834,7 @@ export default function CustomStrategy() {
 
       {/* 第 2 层：宽敞清晰的三列策略构建卡片（买入 | 卖出 | 分批建仓与风控） */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        {(plugins.length > 0 || spec.plugin) && <section className="panel p-4">
+        {(plugins.length > 0 || spec.plugin) && <section className="panel p-4 lg:col-span-3">
           <label className="grid gap-1.5 text-xs">策略执行方式
             <select value={spec.plugin ?? ''} onChange={(e) => setSpec((current) => ({ ...current, plugin: e.target.value || undefined }))}>
               <option value="">可视化规则</option>

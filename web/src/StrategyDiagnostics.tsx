@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, type CustomBacktestResult, type CustomSpec, type CustomStrategyItem, type ScanAxis, type ScanResult, type YearlyStat } from './api'
+import { api, type CustomBacktestResult, type CustomRule, type CustomSpec, type CustomStrategyItem, type ScanAxis, type ScanResult, type YearlyStat } from './api'
 import EChart from './EChart'
 
 const pct = (n: number) => `${(n * 100).toFixed(1)}%`
@@ -15,7 +15,7 @@ export function StrategyYearly({ years }: { years: YearlyStat[] }) {
 }
 
 const labels = { return: '收益', sharpe: '夏普比率', maxDD: '最大回撤' }
-type ScanOption = Omit<ScanAxis, 'values'> & { key: string; label: string }
+type ScanOption = Omit<ScanAxis, 'values'> & { key: string; label: string; condition?: CustomRule }
 type Compared = { id: number; name: string; result: CustomBacktestResult }
 
 function axesFor(spec: CustomSpec): ScanOption[] {
@@ -28,7 +28,7 @@ function axesFor(spec: CustomSpec): ScanOption[] {
     rules.forEach((rule, index) => {
       for (const [field, fieldLabel] of [['param1', '周期一'], ['param2', '周期二'], ['value', '阈值']] as const) {
         if (rule[field] === undefined || (field !== 'value' && !rule[field])) continue
-        options.push({ key: `${side}-${index}-${field}`, label: `${label}条件 ${index + 1} · ${fieldLabel}`, side, rule: index, field })
+        options.push({ key: `${side}-${index}-${field}`, label: `${label}条件 ${index + 1} · ${fieldLabel}`, side, rule: index, field, condition: rule })
       }
     })
   }
@@ -37,8 +37,8 @@ function axesFor(spec: CustomSpec): ScanOption[] {
 
 export default function StrategyDiagnostics({ spec, saved }: { spec: CustomSpec; saved: CustomStrategyItem[] }) {
   const options = axesFor(spec)
-  const [x, setX] = useState('stopLossPct')
-  const [y, setY] = useState('')
+  const [x, setX] = useState<ScanOption>()
+  const [y, setY] = useState<ScanOption>()
   const [xValues, setXValues] = useState('4, 6, 8, 10, 12')
   const [yValues, setYValues] = useState('5, 10, 15, 20')
   const [metric, setMetric] = useState<keyof typeof labels>('return')
@@ -48,14 +48,22 @@ export default function StrategyDiagnostics({ spec, saved }: { spec: CustomSpec;
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
 
+  // 条件删除会改变索引，需要按条件本身确认扫描轴仍指向同一条规则。
+  const currentOption = (selected?: ScanOption) => options.find((option) =>
+    selected && option.side === selected.side && option.field === selected.field && option.condition === selected.condition,
+  )
+  const effectiveX = currentOption(x) ?? options[0]
+  const selectedY = currentOption(y)
+  const effectiveY = selectedY?.key === effectiveX.key ? undefined : selectedY
+
   const runScan = async () => {
-    const inputs = y ? [[x, xValues], [y, yValues]] : [[x, xValues]]
+    const inputs: [ScanOption, string][] = [[effectiveX, xValues]]
+    if (effectiveY) inputs.push([effectiveY, yValues])
     const axes: ScanAxis[] = []
     const axisLabels: string[] = []
-    for (const [key, text] of inputs) {
-      const option = options.find((item) => item.key === key)
+    for (const [option, text] of inputs) {
       const values = text.split(/[,，、\s]+/).filter(Boolean).map(Number)
-      if (!option || values.length < 2 || values.length > 12 || !values.every(Number.isFinite)) {
+      if (values.length < 2 || values.length > 12 || !values.every(Number.isFinite)) {
         setError('每个参数填写 2–12 个数值，以逗号或空格分隔')
         return
       }
@@ -87,10 +95,13 @@ export default function StrategyDiagnostics({ spec, saved }: { spec: CustomSpec;
     {error && <div className="error" role="alert">{error}</div>}
     <h3 className="mt-3 text-sm font-semibold">参数扫描</h3>
     <div className="flex flex-wrap items-end gap-3 text-xs">
-      <label className="grid gap-1">横轴参数<select value={x} onChange={(e) => setX(e.target.value)}>{options.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}</select></label>
+      <label className="grid gap-1">横轴参数<select value={effectiveX.key} onChange={(e) => {
+        setX(options.find((o) => o.key === e.target.value))
+        if (effectiveY?.key === e.target.value) setY(undefined)
+      }}>{options.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}</select></label>
       <label className="grid gap-1">横轴取值<input value={xValues} onChange={(e) => setXValues(e.target.value)} /></label>
-      <label className="grid gap-1">纵轴参数<select value={y} onChange={(e) => setY(e.target.value)}><option value="">单参数扫描</option>{options.filter((o) => o.key !== x).map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}</select></label>
-      {y && <label className="grid gap-1">纵轴取值<input value={yValues} onChange={(e) => setYValues(e.target.value)} /></label>}
+      <label className="grid gap-1">纵轴参数<select value={effectiveY?.key ?? ''} onChange={(e) => setY(options.find((o) => o.key === e.target.value))}><option value="">单参数扫描</option>{options.filter((o) => o.key !== effectiveX.key).map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}</select></label>
+      {effectiveY && <label className="grid gap-1">纵轴取值<input value={yValues} onChange={(e) => setYValues(e.target.value)} /></label>}
       <button type="button" className="btn" disabled={!!busy} onClick={runScan}>{busy === 'scan' ? '扫描中…' : '运行扫描'}</button>
     </div>
     {scan && <div className="mt-3 grid gap-2 text-xs">
