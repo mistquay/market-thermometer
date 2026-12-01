@@ -40,18 +40,41 @@ func (s *Store) SaveCashDividends(ctx context.Context, items []ds.CashDividend) 
 		return err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO stock_cash_dividend(code,ex_date,report_date,cash_per_share) VALUES(?,?,?,?)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO stock_cash_dividend(code,ex_date,report_date,cash_per_share)
+		SELECT ?,?,?,? WHERE ? <> '' OR NOT EXISTS (SELECT 1 FROM stock_cash_dividend WHERE code=? AND ex_date=? AND report_date <> '')
 		ON CONFLICT(code,ex_date,report_date) DO UPDATE SET cash_per_share=excluded.cash_per_share`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 	for _, item := range items {
-		if _, err := stmt.ExecContext(ctx, item.Code, item.ExDate, item.ReportDate, item.CashPerShare); err != nil {
+		if item.ReportDate != "" {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM stock_cash_dividend WHERE code=? AND ex_date=? AND report_date=''`, item.Code, item.ExDate); err != nil {
+				return err
+			}
+		}
+		if _, err := stmt.ExecContext(ctx, item.Code, item.ExDate, item.ReportDate, item.CashPerShare, item.ReportDate, item.Code, item.ExDate); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+func (s *Store) FundamentalCodes(ctx context.Context, reportDate string) (map[string]bool, error) {
+	rows, err := s.duck.QueryContext(ctx, `SELECT DISTINCT code FROM stock_fundamental WHERE (?='' OR report_date=?)`, reportDate, reportDate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	codes := make(map[string]bool)
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return nil, err
+		}
+		codes[code] = true
+	}
+	return codes, rows.Err()
 }
 
 func (s *Store) LatestDividendDate(ctx context.Context) (string, error) {

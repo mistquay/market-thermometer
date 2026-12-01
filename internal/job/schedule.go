@@ -17,6 +17,7 @@ import (
 const SettingScheduleDone = "schedule.done"
 const SettingWeeklyFundamentals = "schedule.weekly_fundamentals"
 const SettingIndexPrewarm = "schedule.prewarm_indices"
+const SettingFirstBackfill = "schedule.first_backfill"
 const settingWeeklyFundamentalsDone = "schedule.weekly_fundamentals.done"
 const SettingFullStocksMode = "schedule.full_stocks_mode"
 
@@ -27,6 +28,8 @@ const (
 	settingFullStocksDone  = "schedule.full_stocks.done"
 	settingFullStocksRetry = "schedule.full_stocks.retry"
 	settingMaintenanceDone = "schedule.daily_maintenance.done"
+	settingFastSuccess     = "schedule.fast.success"
+	settingStocksSuccess   = "schedule.full_stocks.success"
 	fullStocksDelay        = 90 * time.Second
 	fullStocksMaxAttempts  = 4
 	fullStocksRetryDelay   = 30 * time.Minute
@@ -53,6 +56,7 @@ type Scheduler struct {
 	dispatch           func(ctx context.Context) (PushReport, error)
 	syncStocks         func(context.Context) error
 	weeklyFundamentals func(context.Context) error
+	firstGlobals       func(context.Context) error
 
 	nextTry     time.Time
 	weekMu      sync.Mutex
@@ -90,6 +94,7 @@ func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 		s.dispatch = p.Dispatch
 	}
 	s.weeklyFundamentals = r.runWeeklyFundamentals
+	s.firstGlobals = NewIndexWarmup(r, nil).runGlobal
 	return s
 }
 
@@ -176,6 +181,59 @@ func (s *Scheduler) tickStocks(ctx context.Context) {
 			}
 		}
 	}
+	s.tickFirstBackfill(ctx, today)
+}
+
+func (s *Scheduler) tickFirstBackfill(ctx context.Context, today string) {
+	st := s.runner.store
+	flag, err := st.Setting(ctx, SettingFirstBackfill)
+	if err != nil || flag == "off" {
+		return
+	}
+	for _, key := range []string{settingFastSuccess, settingStocksSuccess} {
+		if date, err := st.Setting(ctx, key); err != nil || date != today {
+			return
+		}
+	}
+	for _, domain := range []struct {
+		key     string
+		missing func(context.Context) (bool, error)
+		run     func(context.Context) error
+	}{
+		{"fundamentals", func(ctx context.Context) (bool, error) {
+			codes, err := st.FundamentalCodes(ctx, "")
+			return len(codes) == 0, err
+		}, s.weeklyFundamentals},
+		{"global-indices", func(ctx context.Context) (bool, error) {
+			dates, err := st.LatestIndexDates(ctx)
+			for _, def := range ds.StrategyIndices() {
+				if def.Global != nil && dates[def.Code] != "" {
+					return false, err
+				}
+			}
+			return true, err
+		}, s.firstGlobals},
+	} {
+		key := SettingFirstBackfill + "." + domain.key + ".done"
+		if done, err := st.Setting(ctx, key); err != nil || done != "" {
+			continue
+		}
+		if missing, err := domain.missing(ctx); err != nil || !missing {
+			continue
+		}
+		runCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+		err := domain.run(runCtx)
+		cancel()
+		if ctx.Err() != nil || errors.Is(err, ErrBusy) {
+			return
+		}
+		if err != nil {
+			s.logf("首次回填 %s：%v", domain.key, err)
+		}
+		if err := st.SetSetting(ctx, key, today); err != nil {
+			s.logf("保存首次回填状态 %s：%v", domain.key, err)
+		}
+	}
 }
 
 func (s *Scheduler) tryFullStocks(ctx context.Context, date string) bool {
@@ -195,7 +253,11 @@ func (s *Scheduler) tryFullStocks(ctx context.Context, date string) bool {
 		return false
 	}
 	if err == nil || errors.Is(err, ErrNoStockSource) || errors.Is(err, ErrJobCanceled) {
-		if saveErr := st.SetSetting(ctx, settingFullStocksDone, date); saveErr != nil {
+		settings := map[string]string{settingFullStocksDone: date}
+		if err == nil {
+			settings[settingStocksSuccess] = date
+		}
+		if saveErr := st.SetSettings(ctx, settings); saveErr != nil {
 			s.logf("调度：保存全市场同步状态失败：%v", saveErr)
 		}
 		return !errors.Is(err, ErrJobCanceled)
@@ -309,6 +371,9 @@ func (s *Scheduler) tick(ctx context.Context) {
 		return
 	}
 	if have && syncErr == nil {
+		if err := s.runner.store.SetSetting(ctx, settingFastSuccess, today); err != nil {
+			s.logf("调度：保存极速同步成功状态失败：%v", err)
+		}
 		if err := s.queueStocks(ctx, today); err != nil {
 			s.logf("调度：无法安排全市场后台同步：%v", err)
 		}

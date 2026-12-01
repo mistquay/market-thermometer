@@ -100,12 +100,14 @@ func (s *Server) stockWatchAddMany(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int64{"added": added})
 }
 
-func scoreScreenerRows(rows []store.ScreenerRow, weights map[string]float64) {
+func scoreScreenerRows(rows []store.ScreenerRow, weights map[string]float64) []string {
+	neutral := make([]string, 0)
 	for i := range rows {
 		rows[i].FactorScores = make(map[string]float64, len(screenerFactors))
 	}
 	for _, factor := range screenerFactors {
 		sums := make([]float64, len(rows))
+		hasRanking := false
 		for _, input := range factor.inputs {
 			values := make([]float64, 0, len(rows))
 			for _, row := range rows {
@@ -114,6 +116,7 @@ func scoreScreenerRows(rows []store.ScreenerRow, weights map[string]float64) {
 				}
 			}
 			sort.Float64s(values)
+			hasRanking = hasRanking || len(values) > 1
 			for i, row := range rows {
 				score := 50.0
 				if v, ok := input.value(row); ok && len(values) > 1 {
@@ -127,6 +130,9 @@ func scoreScreenerRows(rows []store.ScreenerRow, weights map[string]float64) {
 				sums[i] += score
 			}
 		}
+		if !hasRanking {
+			neutral = append(neutral, factor.key)
+		}
 		for i, score := range sums {
 			rows[i].FactorScores[factor.key] = score / float64(len(factor.inputs))
 		}
@@ -138,4 +144,5 @@ func scoreScreenerRows(rows []store.ScreenerRow, weights map[string]float64) {
 		}
 		rows[i].CompositeScore = new(math.Round(score*10000) / 10000)
 	}
+	return neutral
 }

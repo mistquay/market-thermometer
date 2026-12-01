@@ -7,6 +7,23 @@ import (
 	ds "market-thermometer/internal/datasource"
 )
 
+func TestConfirmedDividendReplacesUndatedReportWithoutDoubleCounting(t *testing.T) {
+	s := openTemp(t)
+	ctx := t.Context()
+	approximate := ds.CashDividend{Code: "600519", ExDate: "2026-10-28", CashPerShare: 4}
+	confirmed := approximate
+	confirmed.ReportDate = "2025-12-31"
+	for _, row := range []ds.CashDividend{approximate, confirmed, approximate} {
+		if err := s.SaveCashDividends(ctx, []ds.CashDividend{row}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	values, err := s.dividendsTTMAt(ctx, "2026-12-01")
+	if err != nil || values["600519"] != 4 {
+		t.Fatalf("dividends: %v, %v", values, err)
+	}
+}
+
 func TestFundamentalSnapshotRespectsReportReleaseAndDividendDates(t *testing.T) {
 	s := openTemp(t)
 	ctx := t.Context()

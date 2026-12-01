@@ -29,6 +29,7 @@ type freshnessDomain struct {
 type freshnessSettings struct {
 	PrewarmIndices     bool   `json:"prewarmIndices"`
 	WeeklyFundamentals bool   `json:"weeklyFundamentals"`
+	FirstBackfill      bool   `json:"firstBackfill"`
 	FullStocksMode     string `json:"fullStocksMode"`
 }
 
@@ -41,11 +42,15 @@ func (s *Server) getFreshnessSettings(ctx context.Context) (freshnessSettings, e
 	if err != nil {
 		return freshnessSettings{}, err
 	}
+	first, err := s.store.Setting(ctx, job.SettingFirstBackfill)
+	if err != nil {
+		return freshnessSettings{}, err
+	}
 	mode, err := s.store.Setting(ctx, job.SettingFullStocksMode)
 	if mode != job.FullStocksManual {
 		mode = job.FullStocksDelayed
 	}
-	return freshnessSettings{PrewarmIndices: a != "off", WeeklyFundamentals: b != "off", FullStocksMode: mode}, err
+	return freshnessSettings{PrewarmIndices: a != "off", WeeklyFundamentals: b != "off", FirstBackfill: first != "off", FullStocksMode: mode}, err
 }
 
 func (s *Server) dataFreshness(w http.ResponseWriter, r *http.Request) {
@@ -67,9 +72,10 @@ func (s *Server) saveFreshnessSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		PrewarmIndices     *bool   `json:"prewarmIndices"`
 		WeeklyFundamentals *bool   `json:"weeklyFundamentals"`
+		FirstBackfill      *bool   `json:"firstBackfill"`
 		FullStocksMode     *string `json:"fullStocksMode"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil || (req.PrewarmIndices == nil && req.WeeklyFundamentals == nil && req.FullStocksMode == nil) {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil || (req.PrewarmIndices == nil && req.WeeklyFundamentals == nil && req.FirstBackfill == nil && req.FullStocksMode == nil) {
 		writeErr(w, http.StatusBadRequest, "请指定数据维护开关")
 		return
 	}
@@ -83,6 +89,7 @@ func (s *Server) saveFreshnessSettings(w http.ResponseWriter, r *http.Request) {
 		value *bool
 	}{
 		{job.SettingIndexPrewarm, req.PrewarmIndices}, {job.SettingWeeklyFundamentals, req.WeeklyFundamentals},
+		{job.SettingFirstBackfill, req.FirstBackfill},
 	} {
 		if field.value == nil {
 			continue

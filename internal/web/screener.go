@@ -191,8 +191,9 @@ marketRows:
 		sortKey = "mv"
 	}
 	desc := q.Get("desc") != "0"
+	var neutralFactors []string
 	if weights != nil {
-		scoreScreenerRows(matched, weights)
+		neutralFactors = scoreScreenerRows(matched, weights)
 		sortKey, desc = "compositeScore", true
 	}
 	valOf := func(r store.ScreenerRow) (float64, bool) {
@@ -298,17 +299,28 @@ marketRows:
 		elapsedMs += time.Since(btBegan).Milliseconds()
 	}
 
+	stockCount, reportCount := 0, 0
+	for _, row := range rows {
+		if row.Kind == "stock" {
+			stockCount++
+			if row.ROE != nil || row.ProfitYoY != nil || row.DebtRatio != nil {
+				reportCount++
+			}
+		}
+	}
 	response := map[string]any{
-		"asOf":      asOf,
-		"universe":  len(rows),
-		"total":     total,
-		"watched":   len(watchedList),
-		"elapsedMs": elapsedMs,
-		"items":     matched,
-		"backtest":  backtest,
+		"asOf":                asOf,
+		"universe":            len(rows),
+		"total":               total,
+		"watched":             len(watchedList),
+		"elapsedMs":           elapsedMs,
+		"items":               matched,
+		"backtest":            backtest,
+		"fundamentalCoverage": map[string]int{"covered": reportCount, "total": stockCount},
 	}
 	if weights != nil {
 		response["factorWeights"] = weights
+		response["neutralFactors"] = neutralFactors
 	}
 	writeJSON(w, http.StatusOK, response)
 }

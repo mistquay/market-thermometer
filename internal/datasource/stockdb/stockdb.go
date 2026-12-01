@@ -90,6 +90,45 @@ func (s *Source) get(ctx context.Context, query string, v any) error {
 	return nil
 }
 
+// LocalDividends 只探测已运行的本机服务，复权表按单只股票读取。
+func LocalDividends(ctx context.Context, codes []string, from, to string) ([]ds.CashDividend, map[string]bool, error) {
+	const base = "http://127.0.0.1:7899/?json=1&"
+	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if _, err := ds.GetBodyOnce(ctx, client, base+"cmd=len&t="+tblDaily, nil); err != nil {
+		return nil, nil, err
+	}
+	var out []ds.CashDividend
+	covered := make(map[string]bool)
+	for _, code := range codes {
+		if ds.KindOf(code) != ds.KindStock || strings.Trim(code, "0123456789") != "" {
+			continue
+		}
+		body, err := ds.GetBodyOnce(ctx, client, base+"cmd=get&t="+tblAdj+"&k1=key:"+code+"&k2=all:", nil)
+		if err != nil {
+			return out, covered, err
+		}
+		var pairs [][2]json.RawMessage
+		if err := json.Unmarshal(body, &pairs); err != nil {
+			return out, covered, err
+		}
+		for _, pair := range pairs {
+			var key string
+			var v struct {
+				Div float64 `json:"div"`
+			}
+			if json.Unmarshal(pair[0], &key) != nil || json.Unmarshal(pair[1], &v) != nil {
+				return out, covered, fmt.Errorf("stockdb: invalid dividend row for %s", code)
+			}
+			date, ok := fmtDate(key[strings.LastIndexByte(key, ':')+1:])
+			if ok && date >= from && date <= to && v.Div > 0 {
+				out = append(out, ds.CashDividend{Code: code, ExDate: date, ReportDate: "", CashPerShare: v.Div})
+			}
+		}
+		covered[code] = true
+	}
+	return out, covered, nil
+}
+
 func (s *Source) ListStocks(ctx context.Context) ([]ds.Stock, error) {
 	var groups map[string][]string
 	if err := s.get(ctx, "cmd=get&t="+tblCodes, &groups); err != nil {

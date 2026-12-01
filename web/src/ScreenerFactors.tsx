@@ -17,9 +17,10 @@ const templates: { name: string; weights: FactorWeights }[] = [
 ]
 export const DEFAULT_FACTOR_WEIGHTS = templates[0].weights
 
-export default function ScreenerFactors({ weights, onChange, count, topN, setTopN, onWatch, onPortfolio, pending }: {
+export default function ScreenerFactors({ weights, onChange, count, topN, setTopN, onWatch, onPortfolio, pending, neutralFactors }: {
   weights: FactorWeights; onChange: (weights: FactorWeights) => void; count: number; topN: number; setTopN: (n: number) => void
   onWatch: () => void; onPortfolio: () => void; pending: boolean
+  neutralFactors?: (keyof FactorWeights)[]
 }) {
   const total = FACTORS.reduce((sum, item) => sum + (weights[item.key] ?? 0), 0)
   return <section className="panel min-w-0" aria-label="多因子综合打分">
@@ -33,6 +34,7 @@ export default function ScreenerFactors({ weights, onChange, count, topN, setTop
       {FACTORS.map(({ key, label, detail }) => <label key={key} className="grid min-w-0 gap-1 text-xs" title={detail}>
         <span className="flex items-center justify-between gap-2"><strong>{label}</strong><output className="muted tabular-nums">{total ? `${(100 * (weights[key] ?? 0) / total).toFixed(1)}%` : '0%'}</output></span>
         <input type="range" aria-label={`${label}权重`} min={0} max={100} step={1} value={weights[key] ?? 0} className="min-w-0 accent-[var(--accent)]" onChange={(e) => onChange({ ...weights, [key]: e.target.valueAsNumber })} />
+        {neutralFactors?.includes(key) && <span className="muted">数据不足，已按中性处理</span>}
       </label>)}
     </div>
     <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] px-4 py-2.5 text-xs">

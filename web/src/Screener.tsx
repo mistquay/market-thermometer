@@ -334,6 +334,8 @@ export default function Screener() {
   const allItems = data?.items ?? []
   const isBacktest = !!f.asOf
   const isFundOnly = f.kind === 'fund'
+  const coverage = data?.fundamentalCoverage
+  const showFundamentalColumns = !!coverage?.total && coverage.covered / coverage.total >= 0.2
   const totalPages = Math.max(1, Math.ceil(allItems.length / pageSize))
   const curPage = Math.min(page, totalPages)
   const pageItems = useMemo(
@@ -388,7 +390,7 @@ export default function Screener() {
 
       {f.factorWeights && <ScreenerFactors weights={f.factorWeights} onChange={factorWeights => patchFilter({ factorWeights })}
         count={isRanked ? allItems.length : 0} topN={topN} setTopN={setTopN} onWatch={() => void applyTop('watch')} onPortfolio={() => void applyTop('portfolio')}
-        pending={busy || applyingTop || appliedFilters.current !== JSON.stringify(f)} />}
+        pending={busy || applyingTop || appliedFilters.current !== JSON.stringify(f)} neutralFactors={data?.neutralFactors} />}
 
       {/* 快捷预设药丸 + 自定义收藏 + 历史截面选股栏 */}
       <section className="panel overflow-hidden">
@@ -631,7 +633,7 @@ export default function Screener() {
                 {reportQuarters.map((date) => <option key={date} value={date}>{date}</option>)}
               </select>
             </label>
-            <button type="button" className="btn" disabled={fundamentalBusy} onClick={syncFundamentals}>同步财报与分红</button>
+            {(!coverage?.total || showFundamentalColumns) && <button type="button" className="btn" disabled={fundamentalBusy} onClick={syncFundamentals}>同步财报与分红</button>}
           </div>
         </div>
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
@@ -644,6 +646,12 @@ export default function Screener() {
       {isFundOnly && (
         <div className="notice text-xs" role="status">
           提示：场内 ETF 是一篮子指数/行业基金，本身没有单一上市公司的总市值、PE(TTM) 或 5 年 PE/PB 分位数据，已自动隐藏个股估值列并聚焦价格、区间动量与均线趋势。
+        </div>
+      )}
+      {!isFundOnly && !!coverage?.total && !showFundamentalColumns && (
+        <div className="notice flex flex-wrap items-center gap-2 text-xs" role="status">
+          <span>{coverage.covered ? '财报数据覆盖不足 20%' : '财报数据尚未回填'}（{coverage.covered.toLocaleString('zh-CN')}/{coverage.total.toLocaleString('zh-CN')}）</span>
+          <button type="button" className="btn btn-ghost" disabled={fundamentalBusy} onClick={syncFundamentals}>立即回填</button>
         </div>
       )}
       <section className="panel overflow-hidden">
@@ -678,7 +686,7 @@ export default function Screener() {
                     <th className="num nowrap cursor-pointer" onClick={() => toggleSort('pbPct')}>
                       5年PB分位{sortMark('pbPct')}
                     </th>
-                    {([['roe', 'ROE'], ['divYieldTtm', '股息率'], ['profitYoY', '净利润同比'], ['debtRatio', '负债率']] as const).map(([field, label]) => (
+                    {showFundamentalColumns && ([['roe', 'ROE'], ['divYieldTtm', '股息率'], ['profitYoY', '净利润同比'], ['debtRatio', '负债率']] as const).map(([field, label]) => (
                       <th key={field} className="num nowrap"><button className="btn btn-ghost" onClick={() => toggleSort(field)}>{label}{sortMark(field)}</button></th>
                     ))}
                   </>
@@ -747,7 +755,7 @@ export default function Screener() {
                       <td className="num nowrap">
                         <ValPctCell value={r.pbPct5Y} />
                       </td>
-                      {(['roe', 'divYieldTtm', 'profitYoY', 'debtRatio'] as const).map((field) => <td key={field} className="num mono nowrap">{r[field] == null ? '—' : `${r[field].toFixed(1)}%`}</td>)}
+                      {showFundamentalColumns && (['roe', 'divYieldTtm', 'profitYoY', 'debtRatio'] as const).map((field) => <td key={field} className="num mono nowrap">{r[field] == null ? '—' : `${r[field].toFixed(1)}%`}</td>)}
                     </>
                   )}
                   <td className="num mono nowrap">{fmtPct(r.ret20)}</td>
@@ -798,7 +806,7 @@ export default function Screener() {
               ))}
               {data && data.items.length === 0 && (
                 <tr>
-                  <td colSpan={isRanked ? 10 : isFundOnly ? 8 : 17} className="empty">
+                  <td colSpan={isRanked ? 10 : isFundOnly ? 8 : showFundamentalColumns ? 17 : 13} className="empty">
                     没有符合条件的证券，可尝试放宽市值或估值分位限制。
                   </td>
                 </tr>

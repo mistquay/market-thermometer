@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -15,6 +17,7 @@ import (
 type FundamentalSource struct {
 	Client   *http.Client
 	Endpoint string
+	Codes    []string
 	lastCall time.Time
 }
 
@@ -28,6 +31,17 @@ type pageReply[T any] struct {
 }
 
 func fundamentalPages[T any](ctx context.Context, source *FundamentalSource, report, fields, sortColumns, filter string) ([]T, error) {
+	if len(source.Codes) == 0 || len(source.Codes) > 50 {
+		return nil, fmt.Errorf("东财财报单批须指定 1–50 只股票")
+	}
+	codes := make([]string, 0, len(source.Codes))
+	for _, code := range source.Codes {
+		if ds.KindOf(code) != ds.KindStock || strings.Trim(code, "0123456789") != "" {
+			return nil, fmt.Errorf("无效的股票代码 %q", code)
+		}
+		codes = append(codes, strconv.Quote(code))
+	}
+	filter += "(SECURITY_CODE in (" + strings.Join(codes, ",") + "))"
 	client := source.Client
 	if client == nil {
 		client = &http.Client{Timeout: 12 * time.Second}
@@ -103,7 +117,7 @@ func (s *FundamentalSource) Quarter(ctx context.Context, date string) ([]ds.Fund
 	}
 	var out []ds.Fundamental
 	for _, row := range earn {
-		if ds.KindOf(row.Code) != ds.KindStock || len(row.Notice) < 10 {
+		if !slices.Contains(s.Codes, row.Code) || len(row.Notice) < 10 {
 			continue
 		}
 		f := ds.Fundamental{Code: row.Code, ReportDate: date, Published: row.Notice[:10], ROE: row.ROE, ProfitYoY: row.Profit, RevenueYoY: row.Revenue}
@@ -134,7 +148,7 @@ func (s *FundamentalSource) Dividends(ctx context.Context, from, to string) ([]d
 	}
 	var out []ds.CashDividend
 	for _, r := range rows {
-		if len(r.ExDate) >= 10 && len(r.ReportDate) >= 10 && r.Cash > 0 && ds.KindOf(r.Code) == ds.KindStock {
+		if len(r.ExDate) >= 10 && len(r.ReportDate) >= 10 && r.Cash > 0 && slices.Contains(s.Codes, r.Code) {
 			out = append(out, ds.CashDividend{Code: r.Code, ExDate: r.ExDate[:10], ReportDate: r.ReportDate[:10], CashPerShare: r.Cash / 10})
 		}
 	}

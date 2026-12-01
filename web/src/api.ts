@@ -401,7 +401,7 @@ export type StyleGroup = {
 }
 
 export type FreshnessKey = 'core' | 'stocks' | 'fundamentals' | 'cn-indices' | 'global-indices' | 'crypto'
-export type FreshnessSettings = { prewarmIndices: boolean; weeklyFundamentals: boolean; fullStocksMode: 'delayed' | 'manual' }
+export type FreshnessSettings = { prewarmIndices: boolean; weeklyFundamentals: boolean; firstBackfill: boolean; fullStocksMode: 'delayed' | 'manual' }
 export type FreshnessReport = { settings: FreshnessSettings; domains: {
   key: FreshnessKey; name: string; latest: string; expected: string; covered: number; current: number; total: number
   status: 'missing' | 'lagging' | 'partial' | 'fresh' | 'disabled'; detail?: string
@@ -413,6 +413,8 @@ export type ScreenerResp = {
   asOf: string; universe: number; total: number; watched?: number; elapsedMs: number; items: ScreenerRow[]
   backtest?: ScreenerBacktestSummary | null
   factorWeights?: FactorWeights
+  neutralFactors?: (keyof FactorWeights)[]
+  fundamentalCoverage: { covered: number; total: number }
 }
 export type ResearchNote = { id: number; target: string; title: string; content: string; tags: string; createdAt: string; updatedAt: string }
 

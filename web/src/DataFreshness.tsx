@@ -103,6 +103,7 @@ export default function DataFreshness({ revision, running, onJob, onCore, onStoc
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[var(--line)] px-4 py-3 text-xs">
         <label className="flex items-center gap-2"><input type="checkbox" checked={data.settings.prewarmIndices} disabled={!!action} onChange={(e) => void updateSettings({ prewarmIndices: e.target.checked })} />收盘预热指数和估值雷达</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={data.settings.weeklyFundamentals} disabled={!!action} onChange={(e) => void updateSettings({ weeklyFundamentals: e.target.checked })} />周末检查财报及分红</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={data.settings.firstBackfill} disabled={!!action} onChange={(e) => void updateSettings({ firstBackfill: e.target.checked })} />盘后自动首次回填缺失财报与海外指数</label>
         <label className="flex items-center gap-2">
           <span>全市场个股同步</span>
           <select value={data.settings.fullStocksMode} disabled={!!action} onChange={(e) => void updateSettings({ fullStocksMode: e.target.value === 'manual' ? 'manual' : 'delayed' })}>

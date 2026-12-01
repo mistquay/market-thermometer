@@ -38,7 +38,42 @@ func newTestScheduler(t *testing.T, clock *time.Time) (*Scheduler, *schedProbe) 
 	s.complete = func(context.Context, string) (bool, bool, error) { return pr.have, pr.degraded, nil }
 	s.dispatch = func(context.Context) (PushReport, error) { pr.dispatches++; return PushReport{}, pr.dispatchErr }
 	s.weeklyFundamentals = func(context.Context) error { return nil }
+	s.firstGlobals = func(context.Context) error { return nil }
 	return s, pr
+}
+
+func TestFirstBackfillRunsOnlyOnceAfterBothSyncs(t *testing.T) {
+	const day = "2026-12-01"
+	clock := at(day, "18:00")
+	s, _ := newTestScheduler(t, &clock)
+	ctx := t.Context()
+	st := s.runner.store
+	var attempts []string
+	s.weeklyFundamentals = func(context.Context) error { attempts = append(attempts, "fundamentals"); return nil }
+	s.firstGlobals = func(context.Context) error { attempts = append(attempts, "global-indices"); return nil }
+	set := func(key, value string) {
+		t.Helper()
+		if err := st.SetSetting(ctx, key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(settingFastSuccess, day)
+	s.tickFirstBackfill(ctx, day)
+	if len(attempts) != 0 {
+		t.Fatalf("ran before full-market sync: %v", attempts)
+	}
+	set(settingStocksSuccess, day)
+	set(SettingFirstBackfill, "off")
+	s.tickFirstBackfill(ctx, day)
+	if len(attempts) != 0 {
+		t.Fatalf("ran while disabled: %v", attempts)
+	}
+	set(SettingFirstBackfill, "on")
+	s.tickFirstBackfill(ctx, day)
+	s.tickFirstBackfill(ctx, day)
+	if fmt.Sprint(attempts) != "[fundamentals global-indices]" {
+		t.Fatalf("first backfill attempts: %v", attempts)
+	}
 }
 
 func at(day, hhmm string) time.Time {
@@ -256,6 +291,9 @@ func TestSchedulerAt19UpdatesPrioritySecuritiesBeforeFullMarket(t *testing.T) {
 	probe, _ := newTestScheduler(t, &clock)
 	r := probe.runner
 	r.now = func() time.Time { return clock }
+	if err := r.store.SetSetting(ctx, SettingFirstBackfill, "off"); err != nil {
+		t.Fatal(err)
+	}
 	primary := eveningCloseSource{}
 	ds.Register(primary.Name(), func(ds.Env) (ds.Source, error) { return primary, nil })
 	t.Cleanup(func() { ds.Unregister(primary.Name()) })

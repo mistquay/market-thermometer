@@ -100,24 +100,40 @@ func (w *IndexWarmup) Start(global bool) (*Status, error) {
 	initial := w.runner.Current()
 	go func() {
 		defer w.busy.Store(false)
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-		defer cancel()
-		state, detail := "done", "指数行情检查完成"
-		progress := func(total int, code string, done bool) {
-			w.runner.update(func(s *Status) {
-				s.Total, s.Current = total, code
-				if done {
-					s.Done++
-				}
-			})
-		}
-		if err := w.warm(ctx, global, "", progress); err != nil {
-			state, detail = "partial", err.Error()
-			w.runner.logf("✗ %s", detail)
-		}
-		w.runner.finish(id, state, detail)
+		_ = w.finishWarmup(ctx, id, global)
 	}()
 	return initial, nil
+}
+
+func (w *IndexWarmup) runGlobal(ctx context.Context) error {
+	ctx, id, err := w.runner.begin(ctx, "global-index-warmup")
+	if err != nil {
+		return err
+	}
+	return w.finishWarmup(ctx, id, true)
+}
+
+func (w *IndexWarmup) finishWarmup(ctx context.Context, id int64, global bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	progress := func(total int, code string, done bool) {
+		w.runner.update(func(s *Status) {
+			s.Total, s.Current = total, code
+			if done {
+				s.Done++
+			}
+		})
+	}
+	err := w.warm(ctx, global, "", progress)
+	state, detail := "done", "指数行情检查完成"
+	if err != nil {
+		state, detail = "partial", err.Error()
+		w.runner.logf("✗ %s", detail)
+	}
+	if w.runner.finish(id, state, detail).State == "canceled" {
+		return ErrJobCanceled
+	}
+	return err
 }
 
 func (w *IndexWarmup) warm(ctx context.Context, global bool, day string, progress func(total int, code string, done bool)) error {
@@ -140,11 +156,16 @@ func (w *IndexWarmup) warm(ctx context.Context, global bool, day string, progres
 		}
 	}
 	var lastRequest time.Time
+	var yahooBlocked bool
 	for _, def := range ds.StrategyIndices() {
 		if (def.Global != nil) != global {
 			continue
 		}
-		if wait := time.Until(lastRequest.Add(300 * time.Millisecond)); wait > 0 {
+		interval := 300 * time.Millisecond
+		if global {
+			interval = time.Second
+		}
+		if wait := time.Until(lastRequest.Add(interval)); wait > 0 {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -157,9 +178,19 @@ func (w *IndexWarmup) warm(ctx context.Context, global bool, day string, progres
 		if progress != nil {
 			progress(total, def.Name, false)
 		}
+		if yahooBlocked && def.Global.Code != "HSTECH" {
+			failures = append(failures, fmt.Errorf("%s：Yahoo 行情已限流，本轮跳过", def.Name))
+			if progress != nil {
+				progress(total, def.Name, true)
+			}
+			continue
+		}
 		lastRequest = time.Now()
 		bars, err := w.load(ctx, def.Code, "", day, true)
-		if err != nil || len(bars) == 0 || (day != "" && bars[len(bars)-1].Date < day) {
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", def.Name, err))
+			yahooBlocked = yahooBlocked || (global && def.Global.Code != "HSTECH" && ds.IsBlocked(err))
+		} else if len(bars) == 0 || (day != "" && bars[len(bars)-1].Date < day) {
 			failures = append(failures, fmt.Errorf("%s 未补齐目标日线", def.Name))
 		}
 		if progress != nil {
