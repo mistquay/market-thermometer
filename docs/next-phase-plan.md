@@ -210,6 +210,7 @@
 - **设计要点**：
   - 接入免费公开源（如 FRED CSV / Yahoo / Stooq / 腾讯港美股指数接口，具体接入前先实测连通性与代理配置），入库标普500、纳斯达克100、恒生科技、美债 10Y 收益率、美元指数、COMEX 黄金、VIX；
   - 在「历史走势」支持跨市场对比（如中美 10Y 利差、纳指 vs 恒科 vs 沪深300 归一化走势），服务于 QDII ETF（纳指 ETF、恒生科技 ETF）的择时与轮动。
+- **2026-12-01 数据源验收**：使用项目的行情客户端直连查询 11 月 20 日至 30 日的日线。腾讯返回 7 条恒生科技日线，Yahoo 返回其他 6 个指标各 6 至 7 条日线，7 个指标的最近数据日期均为 11 月 30 日。
 
 ### T3.3 外部 Python 策略插件协议（`strategy.run`）
 - **建议 Commit**：`feat(plugin): implement external strategy.run JSON-RPC adapter with Python example`
