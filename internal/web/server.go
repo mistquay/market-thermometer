@@ -180,6 +180,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/ai/research-brief", s.auth(s.researchBrief))
 	api.HandleFunc("GET /api/ai/research-briefs", s.auth(s.researchBriefs))
 	api.HandleFunc("POST /api/backtest/rotation", s.auth(s.runRotationBacktest))
+	api.HandleFunc("POST /api/backtest/combo", s.auth(s.runComboBacktest))
 	api.HandleFunc("GET /api/custom-strategies", s.auth(s.listCustomStrategies))
 	api.HandleFunc("POST /api/custom-strategies", s.auth(s.saveCustomStrategy))
 	api.HandleFunc("PUT /api/custom-strategies/{id}", s.auth(s.saveCustomStrategy))

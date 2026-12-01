@@ -8,6 +8,7 @@ import BacktestSignals from './BacktestSignals'
 import BacktestVisuals from './BacktestVisuals'
 import CustomStrategy from './CustomStrategy'
 import RotationStrategy from './RotationStrategy'
+import ComboWorkbench from './ComboWorkbench'
 import Robustness from './Robustness'
 import { useConfirm, useToast } from './ui/Feedback'
 
@@ -185,7 +186,7 @@ export default function Backtest() {
   const [tab, setTab] = useState<TabKey>('equity')
   const [visualStrategy, setVisualStrategy] = useState('')
   const [rotationPool] = useState(styleRotationPool)
-  const [workbench, setWorkbench] = useState<'thermo' | 'custom' | 'rotation'>(() => rotationPool.length > 1 ? 'rotation' : 'thermo')
+  const [workbench, setWorkbench] = useState<'thermo' | 'custom' | 'rotation' | 'combo'>(() => rotationPool.length > 1 ? 'rotation' : 'thermo')
 
   // 支持多选勾选曲线对比 + 可点击展开/再次点击取消单策略检视
   const [visibleStrats, setVisibleStrats] = useState<string[]>(['layered', 'thermometer', 'valuation', 'ma200', 'hold'])
@@ -678,6 +679,7 @@ export default function Backtest() {
               <button className={workbench === 'rotation' ? 'on' : ''} onClick={() => setWorkbench('rotation')}>
                 多标的轮动策略
               </button>
+              <button className={workbench === 'combo' ? 'on' : ''} onClick={() => setWorkbench('combo')}>多策略组合</button>
             </div>
             {workbench === 'thermo' && res && (
               <span className={`tag ${dirty ? 'tag-warn' : 'tag-ok'}`}>
@@ -693,6 +695,8 @@ export default function Backtest() {
               </>
             ) : workbench === 'rotation' ? (
               '按动量对 ETF 或宽基指数排序，比较组合净值、持仓与样本外表现。'
+            ) : workbench === 'combo' ? (
+              '在共同交易日对齐子策略净值，比较固定权重与逆波动率配置。'
             ) : (
               '自由组合买卖规则，回测境内宽基、海外指数、A 股与场内 ETF，支持指定指数作为比较基准。'
             )}
@@ -710,6 +714,8 @@ export default function Backtest() {
         <CustomStrategy />
       ) : workbench === 'rotation' ? (
         <RotationStrategy initialPool={rotationPool.length > 1 ? rotationPool : undefined} />
+      ) : workbench === 'combo' ? (
+        <ComboWorkbench />
       ) : (
         <>
 

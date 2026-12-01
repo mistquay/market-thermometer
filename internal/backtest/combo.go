@@ -1,0 +1,336 @@
+package backtest
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"time"
+)
+
+// ComboMember holds the net equity of an already simulated strategy in trading date order.
+type ComboMember struct {
+	Name   string    `json:"name"`
+	Dates  []string  `json:"-"`
+	Equity []float64 `json:"equity"`
+}
+
+type ComboPeriod struct {
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Split string `json:"split"`
+}
+
+func (p *ComboPeriod) Validate() error {
+	for _, date := range []string{p.From, p.To, p.Split} {
+		if date != "" {
+			if _, err := time.Parse(time.DateOnly, date); err != nil {
+				return fmt.Errorf("母组合日期格式应为 YYYY-MM-DD")
+			}
+		}
+	}
+	if p.To != "" && p.From > p.To {
+		return fmt.Errorf("起始日不得晚于结束日")
+	}
+	if p.Split == "" {
+		p.Split = DefaultConfig().Split
+	}
+	return nil
+}
+
+type ComboMetrics struct {
+	TotalRet float64  `json:"totalRet"`
+	CAGR     *float64 `json:"cagr"`
+	Sharpe   *float64 `json:"sharpe"`
+	MaxDD    float64  `json:"maxDD"`
+	From     string   `json:"from"`
+	To       string   `json:"to"`
+}
+
+type ComboComparison struct {
+	SharpeMember    string   `json:"sharpeMember"`
+	SharpeDelta     *float64 `json:"sharpeDelta"`
+	DrawdownMember  string   `json:"drawdownMember"`
+	DrawdownDelta   float64  `json:"drawdownDelta"`
+	BenchmarkMember string   `json:"benchmarkMember"`
+}
+
+type ComboResult struct {
+	Dates          []string        `json:"dates"`
+	Equity         []float64       `json:"equity"`
+	Drawdown       []float64       `json:"drawdown"`
+	Members        []ComboMember   `json:"members"`
+	InitialWeights []float64       `json:"initialWeights"`
+	FinalWeights   []float64       `json:"finalWeights"`
+	Rebalances     int             `json:"rebalances"`
+	Correlation    [][]*float64    `json:"correlation"`
+	Summary        ComboMetrics    `json:"summary"`
+	InSample       *ComboMetrics   `json:"inSample,omitempty"`
+	OutSample      *ComboMetrics   `json:"outSample,omitempty"`
+	Split          string          `json:"split"`
+	Yearly         []YearlyStat    `json:"yearly"`
+	Comparison     ComboComparison `json:"comparison"`
+}
+
+func RunStrategyCombo(members []ComboMember, weights []float64, rebalance string) (ComboResult, error) {
+	return RunStrategyComboPeriod(members, weights, rebalance, ComboPeriod{})
+}
+
+// RunStrategyComboPeriod aligns exact common dates and uses closing weights for the next return.
+func RunStrategyComboPeriod(members []ComboMember, weights []float64, rebalance string, period ComboPeriod) (ComboResult, error) {
+	if err := period.Validate(); err != nil {
+		return ComboResult{}, err
+	}
+	var inverse, quarterly bool
+	switch rebalance {
+	case "", "fixed", "fixed_monthly":
+	case "fixed_quarterly":
+		quarterly = true
+	case "inverse_vol", "inverse_vol_monthly":
+		inverse = true
+	case "inverse_vol_quarterly":
+		inverse, quarterly = true, true
+	default:
+		return ComboResult{}, fmt.Errorf("不支持的母组合配置方式或再平衡频率")
+	}
+	if len(members) < 2 || len(members) > 6 {
+		return ComboResult{}, fmt.Errorf("请选择 2–6 条子策略")
+	}
+	target, err := comboWeights(weights, len(members))
+	if err != nil {
+		return ComboResult{}, err
+	}
+	dates, aligned, err := alignComboMembers(members, period)
+	if err != nil {
+		return ComboResult{}, err
+	}
+	days := len(dates)
+	returns := make([][]float64, len(aligned))
+	for k, member := range aligned {
+		returns[k] = make([]float64, days-1)
+		for i := 1; i < days; i++ {
+			ratio := member.Equity[i] / member.Equity[i-1]
+			if !comboPositive(ratio) {
+				return ComboResult{}, fmt.Errorf("%s 的单日收益超出有效范围", member.Name)
+			}
+			returns[k][i-1] = ratio - 1
+		}
+	}
+	out := ComboResult{Dates: dates, Members: aligned, InitialWeights: target, Split: period.Split,
+		Equity: make([]float64, days), Drawdown: make([]float64, days)}
+	out.Equity[0] = 1
+	current := slices.Clone(target)
+	peak := 1.0
+	for i := 1; i < days; i++ {
+		var growth float64
+		for k := range current {
+			current[k] *= aligned[k].Equity[i] / aligned[k].Equity[i-1]
+			growth += current[k]
+		}
+		out.Equity[i] = out.Equity[i-1] * growth
+		if !comboPositive(out.Equity[i]) {
+			return ComboResult{}, fmt.Errorf("母组合净值超出有效范围")
+		}
+		peak = max(peak, out.Equity[i])
+		out.Drawdown[i] = out.Equity[i]/peak - 1
+		for k := range current {
+			current[k] /= growth
+		}
+		if comboBucket(dates[i-1], quarterly) != comboBucket(dates[i], quarterly) {
+			out.Rebalances++
+			copy(current, target)
+			if inverse && i >= 20 {
+				applyComboInverseVol(current, returns, i)
+			}
+		}
+	}
+	out.FinalWeights = current
+	out.Summary = comboMetrics(dates, out.Equity)
+	cut, _ := slices.BinarySearch(dates, period.Split)
+	if cut >= 2 {
+		out.InSample = new(comboMetrics(dates[:cut], out.Equity[:cut]))
+	}
+	if days-cut >= 2 {
+		out.OutSample = new(comboMetrics(dates[cut:], out.Equity[cut:]))
+	}
+	out.Correlation = comboCorrelations(returns)
+	out.Comparison, out.Yearly = compareCombo(out.Summary, dates, out.Equity, aligned)
+	return out, nil
+}
+
+func comboWeights(weights []float64, count int) ([]float64, error) {
+	if len(weights) == 0 {
+		out := make([]float64, count)
+		for k := range out {
+			out[k] = 1 / float64(count)
+		}
+		return out, nil
+	}
+	if len(weights) != count {
+		return nil, fmt.Errorf("初始权重数量与子策略数量不一致")
+	}
+	for _, w := range weights {
+		if w < 0 || math.IsNaN(w) || math.IsInf(w, 0) {
+			return nil, fmt.Errorf("初始权重必须为有限非负数")
+		}
+	}
+	if slices.Max(weights) == 0 {
+		return nil, fmt.Errorf("至少一条策略的初始权重须大于零")
+	}
+	out := slices.Clone(weights)
+	normalizeComboWeights(out)
+	return out, nil
+}
+
+func normalizeComboWeights(weights []float64) {
+	maxWeight := slices.Max(weights)
+	var sum float64
+	for i := range weights {
+		weights[i] /= maxWeight
+		sum += weights[i]
+	}
+	for i := range weights {
+		weights[i] /= sum
+	}
+}
+
+func alignComboMembers(members []ComboMember, period ComboPeriod) ([]string, []ComboMember, error) {
+	aligned := make([]ComboMember, len(members))
+	for k, member := range members {
+		if len(member.Dates) != len(member.Equity) || len(member.Dates) < 2 {
+			return nil, nil, fmt.Errorf("%s 没有完整的子策略净值", member.Name)
+		}
+		for i, date := range member.Dates {
+			if _, err := time.Parse(time.DateOnly, date); err != nil || (i > 0 && date <= member.Dates[i-1]) || !comboPositive(member.Equity[i]) {
+				return nil, nil, fmt.Errorf("%s 的子策略净值或日期无效", member.Name)
+			}
+		}
+		aligned[k].Name = member.Name
+	}
+	indices := make([]int, len(members))
+	var dates []string
+	for _, date := range members[0].Dates {
+		if date < period.From || (period.To != "" && date > period.To) {
+			continue
+		}
+		common := true
+		for k, member := range members {
+			i := indices[k]
+			for i < len(member.Dates) && member.Dates[i] < date {
+				i++
+			}
+			indices[k] = i
+			if i == len(member.Dates) || member.Dates[i] != date {
+				common = false
+				break
+			}
+		}
+		if common {
+			dates = append(dates, date)
+			for k, member := range members {
+				aligned[k].Equity = append(aligned[k].Equity, member.Equity[indices[k]])
+			}
+		}
+	}
+	if len(dates) < 2 {
+		return nil, nil, fmt.Errorf("子策略共同交易日不足两日")
+	}
+	for _, member := range aligned {
+		base := member.Equity[0]
+		for i := range member.Equity {
+			member.Equity[i] /= base
+			if !comboPositive(member.Equity[i]) {
+				return nil, nil, fmt.Errorf("%s 的净值超出有效范围", member.Name)
+			}
+		}
+	}
+	return dates, aligned, nil
+}
+
+func comboBucket(date string, quarterly bool) string {
+	if !quarterly {
+		return date[:7]
+	}
+	month := (date[5]-'0')*10 + date[6] - '0'
+	return date[:4] + string(rune('1'+(month-1)/3))
+}
+
+func comboPositive(x float64) bool { return x > 0 && !math.IsInf(x, 0) }
+
+func applyComboInverseVol(weights []float64, returns [][]float64, end int) {
+	for k := range weights {
+		_, vol := comboMeanVol(returns[k][max(0, end-60):end])
+		weights[k] = 1 / max(vol, 0.0001)
+	}
+	normalizeComboWeights(weights)
+}
+
+func comboMeanVol(series []float64) (float64, float64) {
+	var mean, ss float64
+	for i, x := range series {
+		diff := x - mean
+		mean += diff / float64(i+1)
+		ss += diff * (x - mean)
+	}
+	if len(series) < 2 {
+		return mean, 0
+	}
+	return mean, math.Sqrt(max(0, ss/float64(len(series)-1)))
+}
+
+func comboMetrics(dates []string, equity []float64) ComboMetrics {
+	last := len(equity) - 1
+	ratio := equity[last] / equity[0]
+	out := ComboMetrics{TotalRet: ratio - 1, MaxDD: maxDrawdown(equity), From: dates[0], To: dates[last]}
+	if last >= 25 {
+		out.CAGR = ptr(math.Pow(ratio, 242/float64(last)) - 1)
+	}
+	if last >= 3 {
+		returns := make([]float64, last)
+		for i := 1; i <= last; i++ {
+			returns[i-1] = equity[i]/equity[i-1] - 1
+		}
+		mean, vol := comboMeanVol(returns)
+		if vol > 1e-12 {
+			out.Sharpe = ptr((mean - 0.02/242) / vol * math.Sqrt(242))
+		}
+	}
+	return out
+}
+
+func comboCorrelations(returns [][]float64) [][]*float64 {
+	out := make([][]*float64, len(returns))
+	for i := range out {
+		out[i] = make([]*float64, len(returns))
+		out[i][i] = new(1.0)
+		for j := range i {
+			value := pearson(returns[i], returns[j])
+			if !math.IsNaN(value) {
+				out[i][j] = new(max(-1, min(1, value)))
+			}
+			out[j][i] = out[i][j]
+		}
+	}
+	return out
+}
+
+func compareCombo(summary ComboMetrics, dates []string, equity []float64, members []ComboMember) (ComboComparison, []YearlyStat) {
+	var out ComboComparison
+	bestSharpe, bestDD := math.Inf(-1), math.Inf(-1)
+	benchmark := members[0].Equity
+	out.BenchmarkMember = members[0].Name
+	for _, member := range members {
+		m := comboMetrics(dates, member.Equity)
+		if m.Sharpe != nil && *m.Sharpe > bestSharpe {
+			bestSharpe, out.SharpeMember, benchmark = *m.Sharpe, member.Name, member.Equity
+			out.BenchmarkMember = member.Name
+		}
+		if m.MaxDD > bestDD {
+			bestDD, out.DrawdownMember = m.MaxDD, member.Name
+		}
+	}
+	if summary.Sharpe != nil && !math.IsInf(bestSharpe, 0) {
+		out.SharpeDelta = new(*summary.Sharpe - bestSharpe)
+	}
+	out.DrawdownDelta = summary.MaxDD - bestDD
+	return out, yearlyStats(dates, equity, benchmark)
+}

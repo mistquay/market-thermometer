@@ -459,6 +459,18 @@ export type RotationResult = {
   summary: CustomMetrics; inSample?: CustomMetrics; outSample?: CustomMetrics; yearly: YearlyStat[]
   trades?: (CustomTrade & { code: string })[]
 }
+export type ComboMetrics = { totalRet: number; cagr: Num; sharpe: Num; maxDD: number; from: string; to: string }
+export type ComboRun = {
+  members: ({ strategyId: number } | { thermo: string })[]; weights: number[]
+  rebalance: 'fixed_monthly' | 'fixed_quarterly' | 'inverse_vol_monthly' | 'inverse_vol_quarterly'
+  period: { split: string; from: string; to: string }
+}
+export type ComboResult = {
+  dates: string[]; equity: number[]; drawdown: number[]; members: { name: string; equity: number[] }[]
+  initialWeights: number[]; finalWeights: number[]; rebalances: number; correlation: Num[][]; split: string
+  summary: ComboMetrics; inSample?: ComboMetrics; outSample?: ComboMetrics; yearly: YearlyStat[]
+  comparison: { sharpeMember: string; sharpeDelta: Num; drawdownMember: string; drawdownDelta: number; benchmarkMember: string }
+}
 export type CustomStrategyItem = { id: number; name: string; description: string; spec: CustomSpec & { rotation?: RotationSpec }; createdAt: string; updatedAt: string; watchEnabled: boolean; lastSignalDate?: string; lastSignalSide?: 'buy' | 'sell' | 'rebalance'; lastSignalSummary?: string }
 export type CustomStrategyTemplate = { id: string; name: string; description: string; spec: CustomSpec }
 export type StrategyIndex = { code: string; name: string }
@@ -778,6 +790,7 @@ export const api = {
   customStrategies: () =>
     request<{ items: CustomStrategyItem[]; templates: CustomStrategyTemplate[]; plugins: { name: string; label: string }[]; indices: StrategyIndex[] }>('GET', '/api/custom-strategies'),
   rotationBacktest: (spec: RotationSpec) => request<RotationResult>('POST', '/api/backtest/rotation', spec),
+  comboBacktest: (spec: ComboRun) => request<ComboResult>('POST', '/api/backtest/combo', spec),
   saveCustomStrategy: (body: { id?: number; name: string; description?: string; spec: CustomSpec | { rotation: RotationSpec } }) =>
     body.id
       ? request<{ id: number }>('PUT', `/api/custom-strategies/${body.id}`, body)
