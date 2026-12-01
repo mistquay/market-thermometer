@@ -74,7 +74,7 @@ func (l *loginLimiter) Blocked(ip string, now time.Time) (bool, time.Duration) {
 	if a := l.fails[ip]; a.count >= loginMaxFails {
 		left = max(left, a.until.Sub(now))
 	}
-	if l.global.count >= loginMaxGlobalFails {
+	if !isLoopbackIP(ip) && l.global.count >= loginMaxGlobalFails {
 		left = max(left, l.global.until.Sub(now))
 	}
 	return left > 0, left
@@ -85,7 +85,13 @@ func (l *loginLimiter) Fail(ip string, now time.Time) {
 	defer l.mu.Unlock()
 	l.sweep(now)
 	l.fails[ip] = l.fails[ip].record(now)
-	l.global = l.global.record(now)
+	if !isLoopbackIP(ip) {
+		l.global = l.global.record(now)
+	}
+}
+
+func isLoopbackIP(raw string) bool {
+	return net.ParseIP(strings.Trim(raw, "[]")) != nil && net.ParseIP(strings.Trim(raw, "[]")).IsLoopback()
 }
 
 func (l *loginLimiter) Reset(ip string) {

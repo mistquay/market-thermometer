@@ -7,10 +7,22 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"market-thermometer/internal/config"
 	"market-thermometer/internal/store"
 )
+
+func TestLoopbackLoginFailuresDoNotTripGlobalLimiter(t *testing.T) {
+	l := newLoginLimiter()
+	now := time.Unix(0, 0)
+	for range loginMaxGlobalFails {
+		l.Fail("127.0.0.1", now)
+	}
+	if blocked, _ := l.Blocked("192.168.1.5", now); blocked {
+		t.Fatal("loopback login failures exhausted the global limiter")
+	}
+}
 
 func TestAuthHostAndFramePolicy(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "auth.db"))
