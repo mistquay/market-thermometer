@@ -43,7 +43,8 @@ func fetchHS300PEFallback(ctx context.Context, client *http.Client, endpoint str
 	}
 	quotes := make(map[string]constituent, 300)
 	var quoteDate string
-	for page := 1; page <= 3; page++ {
+	pages := 1
+	for page := 1; page <= pages; page++ {
 		if page > 1 {
 			select {
 			case <-ctx.Done():
@@ -65,10 +66,16 @@ func fetchHS300PEFallback(ctx context.Context, client *http.Client, endpoint str
 		if err := json.Unmarshal(body, &response); err != nil {
 			return nil, fmt.Errorf("东财成分报价格式：%w", err)
 		}
-		if response.Code != 0 || response.Data.Total != 300 || len(response.Data.Rows) == 0 {
+		if response.Code != 0 || response.Data.Total < 290 || response.Data.Total > 310 || len(response.Data.Rows) == 0 {
 			return nil, fmt.Errorf("东财沪深300成分列表不完整")
 		}
+		if page == 1 {
+			pages = min(4, (response.Data.Total+99)/100)
+		}
 		for _, row := range response.Data.Rows {
+			if row.Code == "" {
+				continue
+			}
 			quotes[row.Code] = row
 			if row.Time > 0 {
 				date := time.Unix(int64(row.Time), 0).In(Shanghai).Format(time.DateOnly)
@@ -76,7 +83,7 @@ func fetchHS300PEFallback(ctx context.Context, client *http.Client, endpoint str
 			}
 		}
 	}
-	if quoteDate < from.Format(time.DateOnly) || quoteDate > latest || len(quotes) != 300 {
+	if quoteDate < from.Format(time.DateOnly) || quoteDate > latest || len(quotes) < 290 {
 		return nil, fmt.Errorf("东财沪深300成分报价日期或覆盖率不满足要求")
 	}
 	var total, covered, earnings float64

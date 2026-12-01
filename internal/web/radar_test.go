@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -116,6 +118,96 @@ func TestRadarDoesNotCacheEmptySnapshot(t *testing.T) {
 	resp := requestRadar(t, s, primary, fallback, true)
 	if !resp.Stale || countRadarItems(resp) != 0 || s.radarState.snapshot != nil {
 		t.Fatalf("empty response was cached: %+v", resp)
+	}
+}
+
+type radarTransport func(*http.Request) (*http.Response, error)
+
+func (f radarTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestRadarPerfCacheHitSkipsPacing(t *testing.T) {
+	s := &Server{}
+	var calls atomic.Int32
+	client := &http.Client{Transport: radarTransport(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		if got := r.URL.Query().Get("endDate"); got != "20261201" {
+			return nil, fmt.Errorf("unexpected exclusive end date %s", got)
+		}
+		body := `{"code":"200","data":[{"tradeDate":"20261130","close":4200,"peg":12}]}`
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	to := from.AddDate(0, 0, 29)
+	if rows, err := s.fetchRadarPerf(t.Context(), client, "000300", from, to); err != nil || len(rows) != 1 {
+		t.Fatalf("prime PE cache: %v, %v", rows, err)
+	}
+	// 占用当前限速槽，使下一次实际请求必须等待至少约 450ms。
+	if err := ds.PaceCSIndex(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if rows, err := s.fetchRadarPerf(ctx, client, "000300", from, to); err != nil || len(rows) != 1 || calls.Load() != 1 {
+		t.Fatalf("cached radar result: %v, %v, %d upstream calls", rows, err, calls.Load())
+	}
+}
+
+func TestRadarServesStaleSnapshotDuringSingleRefresh(t *testing.T) {
+	_, st := newTestServerStore(t)
+	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	s := &Server{store: st, now: func() time.Time { return now }}
+	old := missingRadar(now.Add(-2*time.Hour), "fixture")
+	old.Items[0].Error, old.Items[0].Close = "", 100
+	s.radarState.snapshot, s.radarState.expires = &old, now.Add(-time.Hour)
+	entered := make(chan struct{}, len(radarIndices))
+	release := make(chan struct{})
+	var calls atomic.Int32
+	primary := func(ctx context.Context, _ string, _, to time.Time) ([]csindex.Row, error) {
+		calls.Add(1)
+		entered <- struct{}{}
+		select {
+		case <-release:
+			return []csindex.Row{{Date: to.Format(time.DateOnly), Close: new(200.0)}}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	defer func() {
+		close(release)
+		s.radarState.mu.Lock()
+		refresh := s.radarState.refresh
+		s.radarState.mu.Unlock()
+		if refresh != nil {
+			<-refresh.done
+		}
+	}()
+	requestWithoutWaiting := func(path string) {
+		t.Helper()
+		reply := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			w := httptest.NewRecorder()
+			s.serveRadar(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil), primary, nil)
+			reply <- w
+		}()
+		select {
+		case w := <-reply:
+			var resp radarResp
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || !resp.Stale || !resp.AsOf.Equal(old.AsOf) {
+				t.Fatalf("expected the old snapshot: %s (%v)", w.Body.String(), err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("snapshot request blocked on upstream refresh")
+		}
+	}
+	requestWithoutWaiting("/api/radar")
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("refresh did not start")
+	}
+	requestWithoutWaiting("/api/radar?refresh=1")
+	if got := calls.Load(); got > 2 {
+		t.Fatalf("overlapping client started duplicate refresh: %d calls", got)
 	}
 }
 

@@ -256,7 +256,7 @@ flowchart LR
 ### 返修阶段（Review Fixes · 优先清零）
 - [x] `R1` 修复外部策略插件 `000300` `Low=0` 畸变 + `strategy_sim.go` 显式校验 `000300`
 - [x] `R2` 选股页财报同步改用季末下拉框 + 东财分页空数据防死循环
-- [ ] `R3` 放宽沪深300 PE 备用源成分数量校验 + 消除估值雷达双重限速与长锁
+- [x] `R3` 放宽沪深300 PE 备用源成分数量校验 + 消除估值雷达双重限速与长锁
 - [ ] `R4` 增强 AI 策略草稿 Markdown 围栏剥离与 JSON 容错解析
 - [ ] `R5` 修复 `StrategyDiagnostics` 扫描轴失效残留 & `CustomStrategy` 插件卡三列错行
 - [ ] `R6` 返修收口全量门禁验证（`gofmt`/`go vet`/`go test -race`/`npm run build`）

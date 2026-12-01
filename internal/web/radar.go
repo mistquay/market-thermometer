@@ -33,16 +33,15 @@ var radarIndices = []radarDef{
 type radarPerfFetcher func(context.Context, string, time.Time, time.Time) ([]csindex.Row, error)
 type radarPriceFetcher func(context.Context, string, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 
-func fetchRadarPerf(ctx context.Context, client *http.Client, code string, from, to time.Time) ([]csindex.Row, error) {
-	if err := ds.PaceCSIndex(ctx); err != nil {
-		return nil, err
-	}
+func (s *Server) fetchRadarPerf(ctx context.Context, client *http.Client, code string, from, to time.Time) ([]csindex.Row, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	if p := ext.Get("metric_source/csindex"); p != nil && !p.Status().Disabled {
-		return ext.FetchCSIndexPerf(ctx, p, code, from, to)
-	}
-	return csindex.FetchPerf(ctx, client, code, from, to)
+	return s.radarState.perf.Fetch(ctx, code, from, to, func(ctx context.Context) ([]csindex.Row, error) {
+		if p := ext.Get("metric_source/csindex"); p != nil && !p.Status().Disabled {
+			return ext.FetchCSIndexPerf(ctx, p, code, from, to)
+		}
+		return csindex.FetchPerf(ctx, client, code, from, to)
+	})
 }
 
 type radarRow struct {
@@ -80,12 +79,25 @@ type radarState struct {
 	snapshot *radarResp
 	expires  time.Time
 	cooldown time.Time
+	refresh  *radarRefresh
+	perf     csindex.PerfCache
+}
+
+type radarRefresh struct {
+	done chan struct{}
+	resp radarResp
+}
+
+type radarUpdate struct {
+	resp     radarResp
+	ttl      time.Duration
+	cooldown time.Duration
 }
 
 func (s *Server) radar(w http.ResponseWriter, r *http.Request) {
 	client := &http.Client{Timeout: 8 * time.Second}
 	primary := func(ctx context.Context, code string, from, to time.Time) ([]csindex.Row, error) {
-		return fetchRadarPerf(ctx, client, code, from, to)
+		return s.fetchRadarPerf(ctx, client, code, from, to)
 	}
 	fallback := func(ctx context.Context, code string, from, to time.Time) (string, []ds.IndexDailyBar, error) {
 		return ds.FetchIndexDailyFallback(ctx, code, false, from, to, s.now())
@@ -94,35 +106,77 @@ func (s *Server) radar(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) serveRadar(w http.ResponseWriter, r *http.Request, primary radarPerfFetcher, fallback radarPriceFetcher) {
-	force := r.URL.Query().Get("refresh") == "1"
-	cache := &s.radarState
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
 	if r.Context().Err() != nil {
 		return
 	}
-
+	force := r.URL.Query().Get("refresh") == "1"
 	now := s.now()
+	cache := &s.radarState
+	cache.mu.Lock()
+	previous := cache.snapshot
 	if now.Before(cache.cooldown) {
+		cache.mu.Unlock()
 		resp := missingRadar(now, "数据源暂不可用，稍后重试")
-		if cache.snapshot != nil {
-			resp = *cache.snapshot
+		if previous != nil {
+			resp = *previous
 			resp.Stale = true
 		}
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
-	if !force && cache.snapshot != nil && now.Before(cache.expires) {
-		writeJSON(w, http.StatusOK, cache.snapshot)
+	if !force && previous != nil && now.Before(cache.expires) {
+		cache.mu.Unlock()
+		writeJSON(w, http.StatusOK, previous)
 		return
 	}
+	refresh := cache.refresh
+	started := refresh == nil
+	if started {
+		refresh = &radarRefresh{done: make(chan struct{})}
+		cache.refresh = refresh
+	}
+	cache.mu.Unlock()
+	if started {
+		go s.refreshRadarSnapshot(context.WithoutCancel(r.Context()), refresh, previous, now, force, primary, fallback)
+	}
+	if previous != nil && (!force || !started) {
+		resp := *previous
+		resp.Stale = true
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	select {
+	case <-r.Context().Done():
+	case <-refresh.done:
+		writeJSON(w, http.StatusOK, refresh.resp)
+	}
+}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
+func (s *Server) refreshRadarSnapshot(ctx context.Context, refresh *radarRefresh, previous *radarResp, now time.Time, force bool, primary radarPerfFetcher, fallback radarPriceFetcher) {
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
+	update := s.loadRadarSnapshot(ctx, previous, now, force, primary, fallback)
+	cache := &s.radarState
+	finished := s.now()
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if update.ttl > 0 {
+		cache.snapshot, cache.expires = &update.resp, finished.Add(update.ttl)
+	}
+	if update.cooldown > 0 {
+		cache.cooldown = finished.Add(update.cooldown)
+		cache.expires = cache.cooldown
+	}
+	refresh.resp = update.resp
+	cache.refresh = nil
+	close(refresh.done)
+}
+
+func (s *Server) loadRadarSnapshot(ctx context.Context, previous *radarResp, now time.Time, force bool, primary radarPerfFetcher, fallback radarPriceFetcher) radarUpdate {
 	from := now.In(ds.Shanghai).AddDate(-10, 0, 0)
 	to, _ := time.Parse(time.DateOnly, ds.LatestFinalDate(now))
 	local := make([][]csindex.Row, len(radarIndices))
-	if cache.snapshot == nil {
+	if previous == nil {
 		for i, def := range radarIndices {
 			local[i] = s.readRadarRows(ctx, def, from, to)
 		}
@@ -130,9 +184,7 @@ func (s *Server) serveRadar(w http.ResponseWriter, r *http.Request, primary rada
 			resp := s.radarResponse(ctx, now, local)
 			if countRadarItems(resp) > 0 {
 				resp.Stale = true
-				cache.snapshot, cache.expires = &resp, now.Add(30*time.Second)
-				writeJSON(w, http.StatusOK, resp)
-				return
+				return radarUpdate{resp: resp, ttl: 30 * time.Second}
 			}
 		}
 	}
@@ -151,19 +203,13 @@ func (s *Server) serveRadar(w http.ResponseWriter, r *http.Request, primary rada
 	}
 	wg.Wait()
 	resp := s.radarResponse(ctx, now, rows)
-	if r.Context().Err() != nil {
-		return
-	}
-	ok := countRadarItems(resp)
-	if ok == 0 {
-		cache.cooldown = now.Add(2 * time.Minute)
-		cache.expires = cache.cooldown
-		if cache.snapshot != nil {
-			resp = *cache.snapshot
+	const retryDelay = 2 * time.Minute
+	if countRadarItems(resp) == 0 {
+		if previous != nil {
+			resp = *previous
 		}
 		resp.Stale = true
-		writeJSON(w, http.StatusOK, resp)
-		return
+		return radarUpdate{resp: resp, cooldown: retryDelay}
 	}
 
 	fetched := false
@@ -174,31 +220,27 @@ func (s *Server) serveRadar(w http.ResponseWriter, r *http.Request, primary rada
 			resp.Stale = true
 			ttl = 5 * time.Minute
 		}
-		if cache.snapshot != nil && resp.Items[i].Error != "" && cache.snapshot.Items[i].Error == "" {
-			resp.Items[i] = cache.snapshot.Items[i]
+		if previous != nil && resp.Items[i].Error != "" && previous.Items[i].Error == "" {
+			resp.Items[i] = previous.Items[i]
 		}
 	}
 	if !fetched {
-		cache.cooldown = now.Add(2 * time.Minute)
-		cache.expires = cache.cooldown
-		if cache.snapshot != nil {
-			resp = *cache.snapshot
+		if previous != nil {
+			resp = *previous
 			resp.Stale = true
-			writeJSON(w, http.StatusOK, resp)
-			return
+			return radarUpdate{resp: resp, cooldown: retryDelay}
 		}
-		ttl = 2 * time.Minute
+		return radarUpdate{resp: resp, ttl: retryDelay, cooldown: retryDelay}
 	}
-	if cache.snapshot != nil {
+	if previous != nil {
 		if resp.TRSpread1 == nil {
-			resp.TRSpread1 = cache.snapshot.TRSpread1
+			resp.TRSpread1 = previous.TRSpread1
 		}
 		if resp.TRSpread5 == nil {
-			resp.TRSpread5 = cache.snapshot.TRSpread5
+			resp.TRSpread5 = previous.TRSpread5
 		}
 	}
-	cache.snapshot, cache.expires = &resp, now.Add(ttl)
-	writeJSON(w, http.StatusOK, resp)
+	return radarUpdate{resp: resp, ttl: ttl}
 }
 
 func (s *Server) radarResponse(ctx context.Context, now time.Time, rows [][]csindex.Row) radarResp {
