@@ -22,15 +22,17 @@ const templates: { name: string; spec: RotationSpec }[] = [
 ]
 const percent = (value: number) => `${(value * 100).toFixed(1)}%`
 
-export default function RotationStrategy() {
-  const [spec, setSpec] = useState<RotationSpec>(defaults)
-  const [codes, setCodes] = useState(defaults.universe.join('、'))
+export default function RotationStrategy({ initialPool }: { initialPool?: string[] }) {
+  const [spec, setSpec] = useState<RotationSpec>(() => initialPool
+    ? { ...defaults, universe: initialPool, safeAsset: initialPool.includes(defaults.safeAsset) ? '' : defaults.safeAsset }
+    : defaults)
+  const [codes, setCodes] = useState(() => spec.universe.join('、'))
   const [result, setResult] = useState<RotationResult | null>(null)
   const [resultTab, setResultTab] = useState<'summary' | 'visuals'>('summary')
   const [rulesOpen, setRulesOpen] = useState(true)
   const [saved, setSaved] = useState<CustomStrategyItem[]>([])
   const [selected, setSelected] = useState<number | undefined>()
-  const [name, setName] = useState(templates[0].name)
+  const [name, setName] = useState(initialPool ? '风格轮动' : templates[0].name)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const toast = useToast()

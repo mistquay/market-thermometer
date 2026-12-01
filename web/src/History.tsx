@@ -6,6 +6,7 @@ import ERPChart from './ERPChart'
 import { pct } from './temperature'
 import { useTheme } from './theme'
 import GlobalMarketHistory from './GlobalMarketHistory'
+import StyleCompass from './StyleCompass'
 
 const RANGES = [
   { key: '1y', label: '1 年', years: 1 },
@@ -347,6 +348,7 @@ export default function History() {
       </div>
 
       <ERPChart />
+      <StyleCompass />
 
       {error && <p className="error" role="alert">温度与估值走势读取失败：{error}</p>}
 

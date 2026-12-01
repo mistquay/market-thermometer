@@ -383,6 +383,11 @@ export type MarketBreadth = {
   movingAverage: { period: number; above: number; coverage: number }[]
   themes: { code: string; name: string; date: string; ret1d: Num; ret5d: Num; ret20d: Num; distMa20: Num }[]
 }
+export type StyleGroup = {
+  id: string; title: string; left: { code: string; name: string }; right: { code: string; name: string }; etfPool: string[]
+  asOf: string; momentum20: Num; momentum60: Num; percentile: number; samples: number; leader: string
+  series: { date: string; value: number }[]
+}
 
 export type FreshnessKey = 'core' | 'stocks' | 'fundamentals' | 'cn-indices' | 'global-indices' | 'crypto'
 export type FreshnessSettings = { prewarmIndices: boolean; weeklyFundamentals: boolean; fullStocksMode: 'delayed' | 'manual' }
@@ -832,6 +837,7 @@ export const api = {
   deleteScreenerPreset: (id: number) => request<{ ok: boolean }>('DELETE', `/api/screener/presets/${id}`),
   sectorETFs: () => request<{ asOf: string; items: SectorETFRow[]; elapsedMs: number }>('GET', '/api/sector-etfs'),
   marketBreadth: () => request<MarketBreadth>('GET', '/api/market/breadth-detail'),
+  styleCompass: () => request<{ groups: StyleGroup[] }>('GET', '/api/market/style-compass'),
   dataFreshness: () => request<FreshnessReport>('GET', '/api/data/freshness'),
   importWorkspace: (mode: 'preview' | 'merge', workspace: unknown, selection: WorkspaceGroup[], confirm?: string) =>
     request<WorkspaceImportReport>('POST', '/api/workspace/import', { mode, workspace, selection, confirm }),

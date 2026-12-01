@@ -167,6 +167,12 @@ function dirClass(x: number | null) {
   return x > 0 ? 'up' : 'down'
 }
 
+function styleRotationPool() {
+  const query = new URLSearchParams(location.hash.split('?')[1])
+  if (query.get('workbench') !== 'rotation') return []
+  return [...new Set((query.get('universe') ?? '').split(',').filter(code => /^\d{6}$/.test(code)))].slice(0, 12)
+}
+
 export default function Backtest() {
   const [meta, setMeta] = useState<ParamsResp | null>(null)
   const [params, setParams] = useState<FullParams | null>(null)
@@ -178,7 +184,8 @@ export default function Backtest() {
   const [ablationBusy, setAblationBusy] = useState(false)
   const [tab, setTab] = useState<TabKey>('equity')
   const [visualStrategy, setVisualStrategy] = useState('')
-  const [workbench, setWorkbench] = useState<'thermo' | 'custom' | 'rotation'>('thermo')
+  const [rotationPool] = useState(styleRotationPool)
+  const [workbench, setWorkbench] = useState<'thermo' | 'custom' | 'rotation'>(() => rotationPool.length > 1 ? 'rotation' : 'thermo')
 
   // 支持多选勾选曲线对比 + 可点击展开/再次点击取消单策略检视
   const [visibleStrats, setVisibleStrats] = useState<string[]>(['layered', 'thermometer', 'valuation', 'ma200', 'hold'])
@@ -702,7 +709,7 @@ export default function Backtest() {
       {workbench === 'custom' ? (
         <CustomStrategy />
       ) : workbench === 'rotation' ? (
-        <RotationStrategy />
+        <RotationStrategy initialPool={rotationPool.length > 1 ? rotationPool : undefined} />
       ) : (
         <>
 
