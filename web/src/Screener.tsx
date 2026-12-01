@@ -70,6 +70,16 @@ const HIST_DATES = [
   { date: '2022-10-31', label: '2022-10-31 历史低谷' },
 ]
 
+const reportCalendar = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', year: 'numeric', month: 'numeric' })
+
+function endedReportQuarters(now: Date) {
+  const parts = reportCalendar.formatToParts(now)
+  const year = Number(parts.find((p) => p.type === 'year')?.value)
+  const month = Number(parts.find((p) => p.type === 'month')?.value)
+  const quarterStartMonth = Math.floor((month - 1) / 3) * 3
+  return Array.from({ length: 24 }, (_, i) => new Date(Date.UTC(year, quarterStartMonth - 3 * i, 0)).toISOString().slice(0, 10))
+}
+
 const inputCls =
   'h-8.5 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 text-xs mono text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] focus:outline-none'
 
@@ -101,6 +111,8 @@ export default function Screener() {
   const [busy, setBusy] = useState(false)
   const [fundamentalBusy, setFundamentalBusy] = useState(false)
   const [fundamentalFrom, setFundamentalFrom] = useState('')
+  const reportQuarters = endedReportQuarters(new Date())
+  const reportFrom = reportQuarters.includes(fundamentalFrom) ? fundamentalFrom : ''
   const [error, setError] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
@@ -163,7 +175,7 @@ export default function Screener() {
   const syncFundamentals = async () => {
     setFundamentalBusy(true)
     setError('')
-    try { await api.syncFundamentals(fundamentalFrom); toast.success('财报同步已启动，可在数据同步页查看进度') }
+    try { await api.syncFundamentals(reportFrom); toast.success('财报同步已启动，可在数据同步页查看进度') }
     catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setFundamentalBusy(false) }
   }
@@ -556,7 +568,13 @@ export default function Screener() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="m-0 text-sm font-semibold">基本面与红利</h2>
           <div className="flex flex-wrap items-end gap-2 text-xs">
-            <label className="grid gap-1">起始报告期<input type="date" value={fundamentalFrom} onChange={(e) => setFundamentalFrom(e.target.value)} /></label>
+            <label className="grid gap-1">
+              起始报告期
+              <select className={inputCls} value={reportFrom} onChange={(e) => setFundamentalFrom(e.target.value)}>
+                <option value="">默认最近两季</option>
+                {reportQuarters.map((date) => <option key={date} value={date}>{date}</option>)}
+              </select>
+            </label>
             <button type="button" className="btn" disabled={fundamentalBusy} onClick={syncFundamentals}>同步财报与分红</button>
           </div>
         </div>

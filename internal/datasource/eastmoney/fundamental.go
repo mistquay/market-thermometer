@@ -38,7 +38,8 @@ func fundamentalPages[T any](ctx context.Context, source *FundamentalSource, rep
 	}
 	q := url.Values{"reportName": {report}, "columns": {fields}, "sortColumns": {sortColumns}, "filter": {filter}, "pageSize": {"500"}, "source": {"WEB"}, "client": {"WEB"}}
 	var out []T
-	for page := 1; ; page++ {
+	const maxPages = 100
+	for page := 1; page <= maxPages; page++ {
 		if delay := time.Until(source.lastCall.Add(time.Second)); delay > 0 {
 			select {
 			case <-ctx.Done():
@@ -60,10 +61,11 @@ func fundamentalPages[T any](ctx context.Context, source *FundamentalSource, rep
 			return nil, fmt.Errorf("东财 %s: %s", report, reply.Message)
 		}
 		out = append(out, reply.Result.Data...)
-		if page >= reply.Result.Pages {
+		if len(reply.Result.Data) == 0 || page >= reply.Result.Pages {
 			return out, nil
 		}
 	}
+	return nil, fmt.Errorf("东财 %s: 分页超过 %d 页", report, maxPages)
 }
 
 func (s *FundamentalSource) Quarter(ctx context.Context, date string) ([]ds.Fundamental, error) {
