@@ -26,6 +26,7 @@ func (s *Server) invalidateScreenerCache() {
 	s.screenerCache.rows = nil
 	s.screenerCache.asOf = ""
 	s.screenerCache.builtAt = time.Time{}
+	_ = s.store.ClearScreenerSnapshot(context.Background())
 }
 
 func (s *Server) syncFundamentals(w http.ResponseWriter, r *http.Request) {

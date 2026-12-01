@@ -96,6 +96,13 @@ CREATE TABLE IF NOT EXISTS stock_cash_dividend (
   PRIMARY KEY (code, ex_date, report_date)
 );
 
+CREATE TABLE IF NOT EXISTS screener_snapshot (
+  as_of TEXT NOT NULL,
+  code TEXT NOT NULL,
+  row_json TEXT NOT NULL,
+  PRIMARY KEY (as_of, code)
+);
+
 CREATE TABLE IF NOT EXISTS breadth_state (
   code       TEXT PRIMARY KEY,
   state_json TEXT NOT NULL

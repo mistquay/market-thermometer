@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"math"
 )
 
@@ -43,6 +44,11 @@ func (s *Store) BuildScreenerSnapshot(ctx context.Context) ([]ScreenerRow, strin
 
 // BuildScreenerSnapshotAt 按指定历史交易日截面（asOfOverride 为空时取最新交易日）构建全市场无未来函数快照。
 func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string) ([]ScreenerRow, string, error) {
+	if asOfOverride == "" {
+		if rows, asOf, ok, err := s.LoadScreenerSnapshot(ctx); err != nil || ok {
+			return rows, asOf, err
+		}
+	}
 	var asOfInt int
 	if asOfOverride != "" {
 		reqD := dateInt(asOfOverride)
@@ -292,7 +298,70 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 		}
 		out = append(out, row)
 	}
+	if asOfOverride == "" && len(out) > 0 {
+		_ = s.SaveScreenerSnapshot(ctx, asOf, out)
+	}
 	return out, asOf, nil
+}
+
+func (s *Store) LoadScreenerSnapshot(ctx context.Context) ([]ScreenerRow, string, bool, error) {
+	var asOf sql.NullString
+	if err := s.duck.QueryRowContext(ctx, `SELECT max(as_of) FROM screener_snapshot`).Scan(&asOf); err != nil || !asOf.Valid || asOf.String == "" {
+		return nil, "", false, err
+	}
+	rows, err := s.duck.QueryContext(ctx, `SELECT row_json FROM screener_snapshot WHERE as_of=? ORDER BY code`, asOf.String)
+	if err != nil {
+		return nil, "", false, err
+	}
+	defer rows.Close()
+	result := make([]ScreenerRow, 0)
+	for rows.Next() {
+		var encoded string
+		var row ScreenerRow
+		if err := rows.Scan(&encoded); err != nil {
+			return nil, "", false, err
+		}
+		if err := json.Unmarshal([]byte(encoded), &row); err != nil {
+			return nil, "", false, err
+		}
+		result = append(result, row)
+	}
+	return result, asOf.String, true, rows.Err()
+}
+
+func (s *Store) SaveScreenerSnapshot(ctx context.Context, asOf string, rows []ScreenerRow) error {
+	s.duckWriteMu.Lock()
+	defer s.duckWriteMu.Unlock()
+	tx, err := s.duck.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM screener_snapshot WHERE as_of<>?`, asOf); err != nil {
+		return err
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO screener_snapshot(as_of,code,row_json) VALUES(?,?,?) ON CONFLICT(as_of,code) DO UPDATE SET row_json=excluded.row_json`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, row := range rows {
+		encoded, err := json.Marshal(row)
+		if err != nil {
+			return err
+		}
+		if _, err := stmt.ExecContext(ctx, asOf, row.Code, string(encoded)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) ClearScreenerSnapshot(ctx context.Context) error {
+	s.duckWriteMu.Lock()
+	defer s.duckWriteMu.Unlock()
+	_, err := s.duck.ExecContext(ctx, `DELETE FROM screener_snapshot`)
+	return err
 }
 
 func round4(x float64) float64 { return math.Round(x*1e4) / 1e4 }
