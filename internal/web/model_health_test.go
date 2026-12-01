@@ -26,6 +26,15 @@ func TestHealthPeriodUsesLayeredStrategyAndSharpeDifference(t *testing.T) {
 	}
 }
 
+func TestHealthHoldComparisonsUseLayeredStrategy(t *testing.T) {
+	row, ok := healthPeriod("3y", "最近 3 年", backtest.Result{From: "2024-01-01", To: "2026-12-01", Strategies: []backtest.Strategy{
+		{Name: "thermometer", TotalRet: .1}, {Name: "layered", TotalRet: .2}, {Name: "hold", TotalRet: .05}, {Name: "ma200", TotalRet: .03},
+	}})
+	if !ok || math.Abs(row.ExcessHold-.15) > 1e-9 || math.Abs(row.ExcessMA200-.17) > 1e-9 {
+		t.Fatalf("hold comparisons should use layered return: %+v", row)
+	}
+}
+
 func TestHealthStatusDoesNotMarkLargeFullSampleUnderperformanceGreen(t *testing.T) {
 	periods := []modelHealthPeriod{
 		{Key: "3y", ExcessValuation: 0},

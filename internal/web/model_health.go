@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"market-thermometer/internal/backtest"
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
@@ -39,13 +40,21 @@ type modelHealthResponse struct {
 func (s *Server) invalidateModelHealth() {
 	s.modelHealthMu.Lock()
 	s.modelHealthCacheAt = time.Time{}
+	s.modelHealthGeneration++
 	s.modelHealthMu.Unlock()
 }
 
 func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
+	p, err := s.store.ActiveParams(r.Context(), now)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "读取生效参数失败")
+		return
+	}
+	latest, _ := s.store.LastDate(r.Context(), ds.CNHS300Close)
+	cacheKey := p.Version() + "|" + latest
 	s.modelHealthMu.Lock()
-	if !s.modelHealthCacheAt.IsZero() && now.Sub(s.modelHealthCacheAt) < 24*time.Hour {
+	if s.modelHealthCacheKey == cacheKey && !s.modelHealthCacheAt.IsZero() && now.Sub(s.modelHealthCacheAt) < 24*time.Hour {
 		cached := s.modelHealthCache
 		s.modelHealthMu.Unlock()
 		writeJSON(w, http.StatusOK, cached)
@@ -62,17 +71,13 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.modelHealthComputing = true
+	generation := s.modelHealthGeneration
 	s.modelHealthMu.Unlock()
 	defer func() {
 		s.modelHealthMu.Lock()
 		s.modelHealthComputing = false
 		s.modelHealthMu.Unlock()
 	}()
-	p, err := s.store.ActiveParams(r.Context(), s.now())
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "读取生效参数失败")
-		return
-	}
 	days, _, err := job.LoadDays(r.Context(), s.store, s.hub, market.CN, p)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取模型回测数据失败")
@@ -108,7 +113,9 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	result.Status, result.Message = healthStatus(result.Periods)
 	s.modelHealthMu.Lock()
-	s.modelHealthCache, s.modelHealthCacheAt = result, now
+	if s.modelHealthGeneration == generation {
+		s.modelHealthCache, s.modelHealthCacheAt, s.modelHealthCacheKey = result, now, cacheKey
+	}
 	s.modelHealthMu.Unlock()
 	writeJSON(w, http.StatusOK, result)
 }
@@ -137,10 +144,10 @@ func healthPeriod(key, label string, result backtest.Result) (modelHealthPeriod,
 			valuationDD, valuationSharpe = strategy.MaxDD, valueOrZero(strategy.Sharpe)
 		case "hold":
 			row.Hold = strategy.TotalRet
-			row.ExcessHold = row.Thermometer - strategy.TotalRet
+			row.ExcessHold = row.Layered - strategy.TotalRet
 		case "ma200":
 			row.MA200 = strategy.TotalRet
-			row.ExcessMA200 = row.Thermometer - strategy.TotalRet
+			row.ExcessMA200 = row.Layered - strategy.TotalRet
 		}
 	}
 	row.ExcessValuation = row.Layered - row.Valuation
@@ -185,7 +192,7 @@ func healthStatus(periods []modelHealthPeriod) (string, string) {
 		row   *modelHealthPeriod
 	}{{"近 3 年", recent}, {"近 5 年", five}, {"样本外", out}} {
 		if item.row != nil && item.row.ExcessValuation < tolerance {
-			warnings = append(warnings, item.label)
+			warnings = append(warnings, fmt.Sprintf("%s %.1f%%", item.label, item.row.ExcessValuation*100))
 		}
 	}
 	if recent != nil && recent.SharpeDiff < 0 {
