@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"math"
+	"strconv"
 )
 
 // ScreenerRow 是本地 A 股 / 场内基金选股器的一只证券最新快照指标（基于 DuckDB 向量化全市场扫描计算）。
@@ -309,6 +310,18 @@ func (s *Store) LoadScreenerSnapshot(ctx context.Context) ([]ScreenerRow, string
 	if err := s.duck.QueryRowContext(ctx, `SELECT max(as_of) FROM screener_snapshot`).Scan(&asOf); err != nil || !asOf.Valid || asOf.String == "" {
 		return nil, "", false, err
 	}
+	version, err := s.screenerDataVersion(ctx)
+	if err != nil {
+		return nil, "", false, err
+	}
+	storedVersion, err := s.Setting(ctx, "screener.snapshot_version")
+	if err != nil || storedVersion != version {
+		return nil, asOf.String, false, err
+	}
+	storedRows, err := s.Setting(ctx, "screener.snapshot_rows")
+	if err != nil {
+		return nil, asOf.String, false, err
+	}
 	rows, err := s.duck.QueryContext(ctx, `SELECT row_json FROM screener_snapshot WHERE as_of=? ORDER BY code`, asOf.String)
 	if err != nil {
 		return nil, "", false, err
@@ -326,7 +339,13 @@ func (s *Store) LoadScreenerSnapshot(ctx context.Context) ([]ScreenerRow, string
 		}
 		result = append(result, row)
 	}
-	return result, asOf.String, true, rows.Err()
+	if rows.Err() != nil {
+		return nil, "", false, rows.Err()
+	}
+	if storedRows != strconv.Itoa(len(result)) {
+		return nil, asOf.String, false, nil
+	}
+	return result, asOf.String, true, nil
 }
 
 func (s *Store) SaveScreenerSnapshot(ctx context.Context, asOf string, rows []ScreenerRow) error {
@@ -354,7 +373,14 @@ func (s *Store) SaveScreenerSnapshot(ctx context.Context, asOf string, rows []Sc
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	version, err := s.screenerDataVersion(ctx)
+	if err != nil {
+		return err
+	}
+	return s.SetSettings(ctx, map[string]string{"screener.snapshot_version": version, "screener.snapshot_rows": strconv.Itoa(len(rows))})
 }
 
 func (s *Store) ClearScreenerSnapshot(ctx context.Context) error {

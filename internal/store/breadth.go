@@ -173,7 +173,10 @@ func (s *Store) SaveStockBars(ctx context.Context, source string, bars map[strin
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return s.bumpScreenerDataVersion(ctx)
 }
 
 func (s *Store) StockBars(ctx context.Context, code, after string) ([]ds.StockBar, error) {

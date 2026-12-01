@@ -29,7 +29,10 @@ func (s *Store) SaveFundamentals(ctx context.Context, items []ds.Fundamental, no
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return s.bumpScreenerDataVersion(ctx)
 }
 
 func (s *Store) SaveCashDividends(ctx context.Context, items []ds.CashDividend) error {
@@ -57,7 +60,10 @@ func (s *Store) SaveCashDividends(ctx context.Context, items []ds.CashDividend) 
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return s.bumpScreenerDataVersion(ctx)
 }
 
 func (s *Store) FundamentalCodes(ctx context.Context, reportDate string) (map[string]bool, error) {

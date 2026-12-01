@@ -126,7 +126,10 @@ func (s *Store) SaveStockExt(ctx context.Context, ext map[string][]ds.StockExt) 
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return s.bumpScreenerDataVersion(ctx)
 }
 
 func (s *Store) StockExt(ctx context.Context, code string) ([]ds.StockExt, error) {
