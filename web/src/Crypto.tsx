@@ -21,11 +21,8 @@ const IV_MS: Record<string, number> = {
 }
 type CryptoBar = { symbol: string; source: string; bar: Kline; closed: boolean }
 
-const pad = (n: number) => String(n).padStart(2, '0')
 function label(ms: number, daily: boolean) {
-  const d = new Date(ms)
-  if (daily) return d.toISOString().slice(0, 10)
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return new Date(ms).toISOString().slice(0, daily ? 10 : 16).replace('T', ' ')
 }
 const digitsFor = (p: number) => (p >= 100 ? 2 : p >= 1 ? 4 : 6)
 const baseOf = (sym: string) => sym.replace(/(USDT|USDC|FDUSD|USD)$/, '')
@@ -280,6 +277,7 @@ export default function Crypto() {
     return withTechnicalIndicators({
       dates: bars.map((b) => label(b.t, daily)),
       times: daily ? undefined : bars.map((b) => b.t / 1000),
+      tz: 0,
       close,
       open: bars.map((b) => b.o),
       high: bars.map((b) => b.h),

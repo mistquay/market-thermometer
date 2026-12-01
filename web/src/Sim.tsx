@@ -5,6 +5,7 @@ import EChart, { cssVar, type EChartsOption } from './EChart'
 import { pct, TIER_TEXT } from './temperature'
 import { useTheme } from './theme'
 import { useConfirm, useToast } from './ui/Feedback'
+import { useLatest } from './hooks/useLatest'
 import { SimAttributionPanel, SimFollowPanel } from './SimFollow'
 import { SimJournalPanel, SimReview } from './SimJournal'
 
@@ -28,11 +29,13 @@ export default function Sim() {
   const [accounts, setAccounts] = useState<SimAccount[]>([])
   const [defaults, setDefaults] = useState<SimParams | null>(null)
   const [selected, setSelected] = useState(0)
-  const [view, setView] = useState<SimView | null>(null)
+  const [viewState, setView] = useState<SimView | null>(null)
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState('')
   const confirm = useConfirm()
   const toast = useToast()
+  const viewRequest = useLatest()
+  const view = viewState?.account.id === selected ? viewState : null
 
   const loadList = useCallback(() => api.simAccounts().then((r) => {
     setAccounts(r.accounts)
@@ -42,10 +45,19 @@ export default function Sim() {
   useEffect(() => { loadList() }, [loadList])
 
   const loadView = useCallback(() => {
+    const task = viewRequest.start()
     if (!selected) { setView(null); return }
-    api.simAccount(selected).then(setView, (e) => { setView(null); setError(e.message) })
-  }, [selected])
-  useEffect(loadView, [loadView])
+    setError('')
+    api.simAccount(selected, task.signal).then((view) => {
+      if (task.current()) setView(view)
+    }, (e: Error) => {
+      if (task.current()) { setView(null); setError(e.message) }
+    })
+  }, [selected, viewRequest])
+  useEffect(() => {
+    loadView()
+    return viewRequest.cancel
+  }, [loadView, viewRequest])
 
   const remove = async () => {
     if (!view) return
@@ -56,9 +68,13 @@ export default function Sim() {
       danger: true,
     })
     if (!ok) return
-    await api.deleteSimAccount(view.account.id).catch((e) => setError(e.message))
-    toast.success(`已删除模拟账户「${view.account.name}」`)
-    loadList()
+    try {
+      await api.deleteSimAccount(view.account.id)
+      toast.success(`已删除模拟账户「${view.account.name}」`)
+      await loadList()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
   }
 
   const createQuickDefault = async () => {

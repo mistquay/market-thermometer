@@ -23,6 +23,7 @@ import ERPChart from './ERPChart'
 import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_COLOR, TIER_SHORT, TIER_TEXT, VALUATION_ANCHORS, zoneOf } from './temperature'
 import { useTheme } from './theme'
 import MarketBreadthPanel from './MarketBreadth'
+import { useLatest } from './hooks/useLatest'
 
 type GaugeZone = { from: number; to: number; color: string; label?: string }
 const overviewTabs = [
@@ -255,14 +256,18 @@ export default function Overview() {
   const [breadth, setBreadth] = useState<MarketBreadth>()
   const [breadthError, setBreadthError] = useState('')
   const [radarBusy, setRadarBusy] = useState(false)
+  const [radarError, setRadarError] = useState('')
   const [syncing, setSyncing] = useState(false)
   const [syncError, setSyncError] = useState('')
+  const [syncNotice, setSyncNotice] = useState('')
   const [route, setRoute] = useState(readOverviewRoute)
   const [section, setSection] = useState<OverviewTab>(route.tab)
   const [erpOpen, setERPOpen] = useState(false)
   const [error, setError] = useState('')
   const { theme } = useTheme()
   const overviewRequest = useRef(0)
+  const radarRequest = useLatest()
+  const syncRequest = useLatest()
 
   useEffect(() => {
     const onHash = () => {
@@ -276,12 +281,14 @@ export default function Overview() {
   }, [])
 
   const loadRadar = useCallback((refresh = false) => {
+    const task = radarRequest.start()
     setRadarBusy(true)
+    setRadarError('')
     api
-      .radar(refresh)
-      .then(setRadar, () => {})
-      .finally(() => setRadarBusy(false))
-  }, [])
+      .radar(refresh, task.signal)
+      .then((value) => { if (task.current()) setRadar(value) }, (e: Error) => { if (task.current()) setRadarError(e.message) })
+      .finally(() => { if (task.current()) setRadarBusy(false) })
+  }, [radarRequest])
 
   const loadOverview = useCallback(() => {
     const request = ++overviewRequest.current
@@ -335,29 +342,37 @@ export default function Overview() {
 
   const quickSyncToday = async () => {
     if (syncing) return
+    const task = syncRequest.start()
     setSyncing(true)
     try {
       setSyncError('')
-      const started = await api.startSyncFast()
-      for (let i = 0; i < 30; i++) {
+      setSyncNotice('')
+      const started = await api.startSyncFast(task.signal)
+      const deadline = Date.now() + 18_000
+      while (Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 600))
-        const j = await api.currentJob()
+        if (!task.current()) return
+        const j = await api.currentJob(task.signal)
+        if (!task.current()) return
         if (j?.id === started.id && j.state === 'failed') setSyncError('同步失败，请在数据同步页查看任务日志。')
         if (j?.id === started.id && j.state === 'partial') setSyncError('部分数据未能更新，请在数据同步页查看任务日志。')
         if (j?.id === started.id && j.state === 'canceled') setSyncError('同步已取消。')
-        if (!j || j.id !== started.id || j.state !== 'running') break
+        if (!j || j.id !== started.id || j.state !== 'running') {
+          reloadAll(true)
+          return
+        }
       }
-      reloadAll(true)
+      setSyncNotice('仍在后台同步，可从顶部任务进度查看。')
     } catch (e) {
-      setSyncError(e instanceof Error ? e.message : String(e))
+      if (task.current()) setSyncError(e instanceof Error ? e.message : String(e))
     } finally {
-      setSyncing(false)
+      if (task.current()) setSyncing(false)
     }
   }
 
   const radarOption = useMemo<EChartsOption | null>(() => {
     if (!radar?.items?.length) return null
-    const valid = radar.items.filter((x) => !x.error && x.pePct10Y !== null && x.ma200Dist !== null)
+    const valid = radar.items.filter((x) => !x.error && x.pePct10Y != null && x.ma200Dist != null)
     if (valid.length === 0) return null
     const ink = cssVar('--ink-2')
     const inkMain = cssVar('--ink')
@@ -368,13 +383,16 @@ export default function Overview() {
     const pts = valid.map((x) => {
       const pct10 = x.pePct10Y!
       const dist = +(x.ma200Dist! * 100).toFixed(1)
-      const erp = x.erp ?? 3
+      const erp = x.erp ?? null
       const color = pct10 <= 30 ? cold : pct10 >= 70 ? hot : accent
+      const value: [number, number, Num, Num, Num, Num] = [
+        +pct10.toFixed(1), dist, erp, x.pe ?? null, x.pePct5Y ?? null, x.ret60d == null ? null : x.ret60d * 100,
+      ]
       return {
         name: x.name,
-        value: [+pct10.toFixed(1), dist, +erp.toFixed(2), x.pe ?? 0, x.pePct5Y ?? 0, (x.ret60d ?? 0) * 100],
-        symbolSize: Math.max(14, Math.min(34, 12 + Math.max(0, erp) * 2.4)),
-        itemStyle: { color, opacity: 0.86, borderColor: cssVar('--panel'), borderWidth: 2 },
+        value,
+        symbolSize: erp == null ? 16 : Math.max(14, Math.min(34, 12 + Math.max(0, erp) * 2.4)),
+        itemStyle: { color: erp == null ? 'transparent' : color, opacity: 0.86, borderColor: erp == null ? color : cssVar('--panel'), borderWidth: 2 },
         label: { position: x.isTR ? ('bottom' as const) : ('top' as const) },
       }
     })
@@ -392,13 +410,14 @@ export default function Overview() {
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
         formatter: (p: unknown) => {
-          const d = p as { name: string; value: number[] }
+          const { name, value } = p as { name: string; value: [number, number, Num, Num, Num, Num] }
+          const signed = (n: Num) => n == null ? '—' : `${n >= 0 ? '+' : ''}${fmt(n, 1, '%')}`
           return [
-            `<strong>${d.name}</strong>`,
-            `10年 PE 分位：<b>${d.value[0]}%</b>（5年 ${d.value[4].toFixed(0)}%）`,
-            `距 MA200：<b>${d.value[1] >= 0 ? '+' : ''}${d.value[1]}%</b>`,
-            `PE(TTM)：${d.value[3].toFixed(2)} · 股债利差：${d.value[2].toFixed(2)}%`,
-            `60日涨跌：${d.value[5] >= 0 ? '+' : ''}${d.value[5].toFixed(1)}%`,
+            `<strong>${name}</strong>`,
+            `10年 PE 分位：<b>${fmt(value[0], 1, '%')}</b>（5年 ${fmt(value[4], 0, '%')}）`,
+            `距 MA200：<b>${signed(value[1])}</b>`,
+            `PE(TTM)：${fmt(value[3], 2)} · 股债利差：${fmt(value[2], 2, '%')}`,
+            `60日涨跌：${signed(value[5])}`,
           ].join('<br/>')
         },
       },
@@ -574,6 +593,7 @@ export default function Overview() {
             {syncing ? '正在同步…' : '刷新首页与自选（极速）'}
           </button>
           {syncError && <p className="error" role="alert">{syncError}</p>}
+          {syncNotice && <p className="muted" role="status">{syncNotice}</p>}
         </div>
         <MarketBreadthPanel data={breadth} error={breadthError} />
         <ResearchBrief key={`${route.date}:${route.revision}`} initialDate={route.date} />
@@ -611,6 +631,7 @@ export default function Overview() {
       </div>
 
       {syncError && <p className="error" role="alert">{syncError}</p>}
+      {syncNotice && <p className="muted" role="status">{syncNotice}</p>}
 
       {d.degraded && (
         <div className="notice flex items-center gap-2.5" role="status">
@@ -681,6 +702,7 @@ export default function Overview() {
               <div className="flex flex-wrap items-baseline justify-between gap-1 text-xs">
                 <strong>{x.name}</strong><span className="tabular-nums" style={{ color: x.enabled ? z?.color : 'var(--ink-2)' }}>{x.enabled ? fmt(x.score, 0, '°') : '未计权'}</span>
               </div>
+
               <div className="my-1.5 h-1 overflow-hidden rounded bg-[var(--bg-elevated)]" aria-hidden>
                 <div className="h-full rounded" style={{ width: `${x.enabled ? x.score ?? 0 : 0}%`, background: z?.color ?? 'var(--line-strong)' }} />
               </div>
@@ -721,6 +743,10 @@ export default function Overview() {
                 </button>
               </div>
 
+              {radarError && <div className="px-4 py-3" role="alert">
+                <span className="error">估值雷达加载失败，{radarError}</span>
+                <button type="button" className="btn ml-2" disabled={radarBusy} onClick={() => loadRadar()}>重试</button>
+              </div>}
               {radar ? (
                 <>
                   {radarOption && (
@@ -746,7 +772,8 @@ export default function Overview() {
                           const pct10 = x.pePct10Y
                           const pctColor = (v: Num) =>
                             v === null ? 'var(--ink-2)' : v <= 30 ? 'var(--t-cold-2)' : v >= 70 ? 'var(--t-hot-2)' : 'var(--accent)'
-                          const pFmt = (v: Num) => (v === null ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}%`)
+                          const pFmt = (v: Num) => (v == null ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}%`)
+                          const direction = (v: Num) => v == null ? 'muted' : v >= 0 ? 'up' : 'down'
                           return (
                             <tr key={x.code}>
                               <td className="nowrap">
@@ -770,11 +797,11 @@ export default function Overview() {
                                     <strong style={{ color: pctColor(pct10) }}>{pct10 !== null ? `${pct10.toFixed(0)}%` : '—'}</strong>
                                   </td>
                                   <td className="num mono small nowrap">
-                                    <span className={(x.ret20d ?? 0) >= 0 ? 'up' : 'down'}>{pFmt(x.ret20d)}</span>
+                                    <span className={direction(x.ret20d)}>{pFmt(x.ret20d)}</span>
                                     {' / '}
-                                    <span className={(x.ret60d ?? 0) >= 0 ? 'up' : 'down'}>{pFmt(x.ret60d)}</span>
+                                    <span className={direction(x.ret60d)}>{pFmt(x.ret60d)}</span>
                                     {' / '}
-                                    <span className={(x.ret250d ?? 0) >= 0 ? 'up' : 'down'}>{pFmt(x.ret250d)}</span>
+                                    <span className={direction(x.ret250d)}>{pFmt(x.ret250d)}</span>
                                   </td>
                                   <td className="nowrap">
                                     {x.tier ? (
@@ -801,7 +828,7 @@ export default function Overview() {
                   </div>
                 </>
               ) : (
-                <div className="empty">{radarBusy ? '正在获取宽基指数估值…' : '点击右上角刷新加载宽基估值表。'}</div>
+                !radarError && <div className="empty">{radarBusy ? '正在获取宽基指数估值…' : '点击右上角刷新加载宽基估值表。'}</div>
               )}
             </section>
 

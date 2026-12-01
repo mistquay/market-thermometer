@@ -25,8 +25,7 @@ function legendAt(d: KlineData, i: number): Legend {
   }
 }
 
-const localOffset = -new Date().getTimezoneOffset() * 60
-const timeAt = (d: KlineData, i: number) => (d.times ? d.times[i] + localOffset : d.dates[i]) as Time
+const timeAt = (d: KlineData, i: number) => (d.times ? d.times[i] + (d.tz ?? 28_800) : d.dates[i]) as Time
 const timeKey = (t: Time) => typeof t === 'object'
   ? `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}` : String(t)
 

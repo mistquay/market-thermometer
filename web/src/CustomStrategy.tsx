@@ -17,6 +17,7 @@ import {
 } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import BacktestVisuals from './BacktestVisuals'
+import { useLatest } from './hooks/useLatest'
 import { pct } from './temperature'
 import { useTheme } from './theme'
 import { useConfirm, useToast } from './ui/Feedback'
@@ -270,6 +271,13 @@ const DEFAULT_SPEC: CustomSpec = {
   execLag: 1,
 }
 
+function copySpec(spec: CustomSpec): CustomSpec {
+  const next = structuredClone(spec)
+  next.buyRules ??= []
+  next.sellRules ??= []
+  return next
+}
+
 function RuleRow({
   rule,
   side,
@@ -417,10 +425,15 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
   const { theme } = useTheme()
   const toast = useToast()
   const confirm = useConfirm()
+  const libraryRequest = useLatest()
+  const backtestRequest = useLatest()
+  const searchRequest = useLatest()
 
   const loadLibrary = useCallback(() => {
-    return api.customStrategies().then(
+    const task = libraryRequest.start()
+    return api.customStrategies(task.signal).then(
       (r) => {
+        if (!task.current()) return null
         const items = (r.items ?? []).filter(item => !item.spec.rotation)
         setSaved(items)
         setTemplates(r.templates ?? [])
@@ -428,15 +441,21 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
         if (r.indices?.length) setIndices(r.indices)
         return items
       },
-      () => [],
+      (e: Error) => {
+        if (task.current()) setError(`加载策略库失败：${e.message}`)
+        return null
+      },
     )
-  }, [])
+  }, [libraryRequest])
 
   const run = useCallback(async (s: CustomSpec) => {
+    const task = backtestRequest.start()
     setBusy(true)
+    setResult(null)
     setError('')
     try {
-      const r = await api.runCustomBacktest(s)
+      const r = await api.runCustomBacktest(s, task.signal)
+      if (!task.current()) return
       if (!r.result.dates?.length) {
         setResult(null)
         setError('选定区间内没有可用日线，请调整日期或先同步行情。')
@@ -445,14 +464,14 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
       setResult(r.result)
       setElapsedMs(r.elapsedMs)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      if (task.current()) setError(e instanceof Error ? e.message : String(e))
     } finally {
-      setBusy(false)
+      if (task.current()) setBusy(false)
     }
-  }, [])
+  }, [backtestRequest])
 
   const applySaved = useCallback((item: CustomStrategyItem) => {
-    const next = structuredClone(item.spec)
+    const next = copySpec(item.spec)
     setSpec(next)
     setEditingId(item.id)
     setStratName(item.name)
@@ -465,10 +484,10 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
     const library = loadLibrary()
     if (!initialStrategyId) void run(DEFAULT_SPEC)
     else void library.then(items => {
-      if (!active) return
+      if (!active || items === null) return
       const item = items.find(row => row.id === initialStrategyId)
       if (item) applySaved(item)
-      else setError('该自定义策略已不存在或无法读取。')
+      else setError('该自定义策略已不存在。')
     })
     return () => { active = false }
   }, [applySaved, initialStrategyId, loadLibrary, run])
@@ -482,22 +501,24 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
   }, [])
 
   useEffect(() => {
+    const task = searchRequest.start()
     if (!secQ.trim()) {
       setSecHits([])
       setOpenSec(false)
       return
     }
     const t = setTimeout(() => {
-      api.searchSecurities(secQ).then(
+      api.searchSecurities(secQ, task.signal).then(
         (r) => {
+          if (!task.current()) return
           setSecHits(r.items.filter((x) => x.kind === 'stock' || x.kind === 'fund'))
           setOpenSec(true)
         },
         () => {},
       )
     }, 200)
-    return () => clearTimeout(t)
-  }, [secQ])
+    return () => { clearTimeout(t); searchRequest.cancel() }
+  }, [secQ, searchRequest])
 
   const isPhased = (spec.buyStepPct ?? 0) > 0 && (spec.buyStepPct ?? 0) < spec.positionPct
 
@@ -701,14 +722,14 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
     <div className="space-y-4">
       <section className="panel space-y-2 p-3" aria-label="自定义策略工具栏">
         <div className="flex flex-wrap items-center gap-2">
-          {templates.length > 0 && <select aria-label="快捷模板" value="" disabled={busy} onChange={(e) => {
+          {templates.length > 0 && <select aria-label="快捷模板" value="" onChange={(e) => {
             const tpl = templates.find(item => item.id === e.target.value)
             if (!tpl) return
-            const next = { ...structuredClone(tpl.spec), execLag: 1 }
+            const next = { ...copySpec(tpl.spec), execLag: 1 }
             setSpec(next); setEditingId(undefined); setStratName(tpl.name); setStratDesc(tpl.description)
             void run(next)
           }}><option value="">选择模板</option>{templates.map(tpl => <option key={tpl.id} value={tpl.id}>{tpl.name}</option>)}</select>}
-          <select aria-label="已保存策略" value={editingId ?? ''} disabled={busy} onChange={(e) => {
+          <select aria-label="已保存策略" value={editingId ?? ''} onChange={(e) => {
             const item = saved.find(it => String(it.id) === e.target.value)
             if (item) applySaved(item)
           }}><option value="" disabled>已保存策略</option>{saved.map(it => <option key={it.id} value={it.id}>{it.name}{strategySignalLabel(it) ? ` · ${strategySignalLabel(it)}` : ''}</option>)}</select>

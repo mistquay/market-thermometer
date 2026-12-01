@@ -4,6 +4,7 @@ import { api, ApiError, type FundInfo, type FundNAV, type JobStatus, type Watche
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { pct } from './temperature'
 import { useTheme } from './theme'
+import { useLatest } from './hooks/useLatest'
 
 const RANGES = [
   { key: '3m', label: '3 月', days: 90 },
@@ -13,6 +14,7 @@ const RANGES = [
 ] as const
 
 type RangeKey = (typeof RANGES)[number]['key']
+const emptyNAV: FundNAV[] = []
 
 function maxDrawdown(vals: number[]): number | null {
   if (vals.length < 2) return null
@@ -46,13 +48,15 @@ export default function Funds() {
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<FundInfo[]>([])
   const [selected, setSelected] = useState('')
-  const [navs, setNavs] = useState<FundNAV[]>([])
+  const [navData, setNAV] = useState<{ code: string; rows: FundNAV[] } | null>(null)
   const [range, setRange] = useState<RangeKey>('1y')
   const [job, setJob] = useState<JobStatus | null>(null)
   const [error, setError] = useState('')
   const [openHits, setOpenHits] = useState(false)
   const searchRef = useRef<HTMLDivElement>(null)
   const { theme } = useTheme()
+  const navRequest = useLatest()
+  const navs = navData?.code === selected ? navData.rows : emptyNAV
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -96,31 +100,38 @@ export default function Funds() {
     return () => clearTimeout(t)
   }, [q])
 
+  const loadNAV = useCallback(() => {
+    const task = navRequest.start()
+    if (!selected) { setNAV(null); return }
+    api.fundNAV(selected, task.signal).then(
+      (rows) => { if (task.current()) setNAV({ code: selected, rows }) },
+      (e: Error) => { if (task.current()) setError(e.message) },
+    )
+  }, [navRequest, selected])
   useEffect(() => {
-    if (!selected) {
-      setNavs([])
-      return
-    }
-    api.fundNAV(selected).then(setNavs, (e) => setError(e.message))
-  }, [selected])
+    loadNAV()
+    return navRequest.cancel
+  }, [loadNAV, navRequest])
 
   const running = job?.state === 'running'
   useEffect(() => {
     if (!running) return
+    let active = true
     const t = setInterval(() => {
       api.currentJob().then(
         (j) => {
+          if (!active) return
           setJob(j)
           if (j?.state !== 'running') {
             load()
-            if (selected) api.fundNAV(selected).then(setNavs, () => {})
+            loadNAV()
           }
         },
         () => {},
       )
     }, 1500)
-    return () => clearInterval(t)
-  }, [running, load, selected])
+    return () => { active = false; clearInterval(t) }
+  }, [running, load, loadNAV])
 
   async function run(f: () => Promise<unknown>) {
     setError('')
@@ -146,7 +157,7 @@ export default function Funds() {
       await api.unwatchFund(code)
       if (selected === code) {
         setSelected('')
-        setNavs([])
+        setNAV(null)
       }
       load()
     })

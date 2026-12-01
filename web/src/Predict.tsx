@@ -8,6 +8,7 @@ import { EvalPanel } from './PMEval'
 import { ArbAndQueuePanel } from './PMArbQueue'
 import { NotesBox } from './NotesBox'
 import { useToast } from './ui/Feedback'
+import { useLatest } from './hooks/useLatest'
 
 const pad = (n: number) => String(n).padStart(2, '0')
 function when(iso: string | number) {
@@ -21,6 +22,9 @@ const secs = (iso: string) => Math.floor(new Date(iso).getTime() / 1000)
 const slugFromHash = () => decodeURIComponent(location.hash.replace(/^#\/?predict\/?/, '').split('/')[0] ?? '')
 
 type HomeTab = 'markets' | 'shadow' | 'eval' | 'arb' | 'sim'
+type ConfiguredPM = Extract<PMState, { configured: true }>
+const noPrices: PricePoint[] = []
+const noSnaps: BookSnap[] = []
 
 function Outcome({ m }: { m: PMMarket }) {
   if (m.winner >= 0) return <span className={m.winner === 0 ? 'tag tag-hot' : 'tag tag-cold'}>{m.outcomes[m.winner]}</span>
@@ -56,7 +60,7 @@ export default function Predict() {
   }, [])
   const acct = /^#\/?predict\/acct\/(\d+)/.exec(location.hash)
   if (slug === 'acct' && acct) return <AccountPage id={Number(acct[1])} />
-  return slug ? <EventDetail slug={slug} /> : <Home />
+  return slug ? <EventDetail key={slug} slug={slug} /> : <Home />
 }
 
 function Home() {
@@ -73,6 +77,7 @@ function Home() {
   const [hits, setHits] = useState<PMEvent[] | null>(null)
   const [error, setError] = useState('')
   const searchRef = useRef<HTMLDivElement>(null)
+  const lastCompletedSync = useRef<string | undefined>(undefined)
 
   const load = useCallback(() => {
     api.pm().then(setState, (e: Error) => setError(e.message))
@@ -85,15 +90,16 @@ function Home() {
   // SSE 实时流：持续更新影子策略、盘口状态、待批提案与正套利计数，无需手工刷新
   useEffect(() => {
     if (typeof EventSource === 'undefined') return
-    const es = new EventSource('/api/stream')
+    const es = new EventSource('/api/stream?topics=pm')
     es.onopen = () => setSseLive(true)
     es.onerror = () => setSseLive(false)
     es.addEventListener('tick', (ev: MessageEvent) => {
       setSseLive(true)
       try {
         const d = JSON.parse(ev.data) as {
-          pmShadow?: PMState extends { configured: true } ? PMState['shadow'] : never
-          pmBook?: { running: boolean; every: string; targets: unknown[]; ticks: number; books: number; spots: number; lastRun?: string; errors: number; wsEnabled?: boolean; wsSpotOk?: boolean; wsBookOk?: boolean }
+          pmShadow?: ConfiguredPM['shadow']
+          pmBook?: Extract<ConfiguredPM['book'], { configured: true }>['status']
+          pmSync?: ConfiguredPM['status']
           pendingProposals?: number
           arbPositive?: number
         }
@@ -103,6 +109,7 @@ function Home() {
           if (!cur || !cur.configured) return cur
           return {
             ...cur,
+            status: d.pmSync ?? cur.status,
             shadow: d.pmShadow ?? cur.shadow,
             book: cur.book.configured && d.pmBook ? { ...cur.book, status: d.pmBook as typeof cur.book.status } : cur.book,
           }
@@ -117,11 +124,18 @@ function Home() {
     if (state?.configured && !series && state.series.length) setSeries(state.series[0])
   }, [state, series])
   const running = state?.configured && state.status.running
+  const lastRun = state?.configured ? state.status.lastRun : undefined
   useEffect(() => {
-    if (!running) return
+    if (running || !lastRun) return
+    const previous = lastCompletedSync.current
+    lastCompletedSync.current = lastRun
+    if (sseLive && previous && previous !== lastRun) load()
+  }, [lastRun, running, load, sseLive])
+  useEffect(() => {
+    if (!running || sseLive) return
     const id = window.setInterval(load, 3000)
     return () => window.clearInterval(id)
-  }, [running, load])
+  }, [running, load, sseLive])
   useEffect(() => {
     if (!series) return
     api.pmEvents(series, 'upcoming', 10).then(setUpcoming, (e: Error) => setError(e.message))
@@ -563,85 +577,110 @@ function EventDetail({ slug }: { slug: string }) {
   const [watched, setWatched] = useState(false)
   const [mi, setMi] = useState(0)
   const [oi, setOi] = useState(0)
-  const [points, setPoints] = useState<PricePoint[]>([])
-  const [priceSrc, setPriceSrc] = useState('')
-  const [book, setBook] = useState<Book | null>(null)
-  const [snaps, setSnaps] = useState<BookSnap[]>([])
+  const [priceData, setPriceData] = useState<{ token: string; points: PricePoint[]; source: string } | null>(null)
+  const [bookData, setBookData] = useState<{ token: string; book: Book } | null>(null)
+  const [snapData, setSnapData] = useState<{ token: string; snaps: BookSnap[] } | null>(null)
   const [evSignals, setEvSignals] = useState<PMSignal[]>([])
   const [evOrders, setEvOrders] = useState<{ id: number; accountName: string; time: string; outcome: number; outcomeName: string; side: string; shares: number; gross: number; avgPrice: number }[]>([])
   const [presetLimit, setPresetLimit] = useState<{ cents: string; side?: 'buy' | 'sell'; seq: number } | null>(null)
   const [error, setError] = useState('')
   const { theme } = useTheme()
   const toast = useToast()
+  const eventRequest = useLatest()
+  const pricesRequest = useLatest()
+  const bookRequest = useLatest()
+  const snapsRequest = useLatest()
 
   useEffect(() => {
-    setEv(null)
-    setMi(0)
-    setOi(0)
-    setError('')
-    setEvSignals([])
-    setEvOrders([])
-    api.pmEvent(slug).then(
+    const task = eventRequest.start()
+    api.pmEvent(slug, task.signal).then(
       (r) => {
+        if (!task.current()) return
         setEv(r.event)
         setWatched(r.watched)
       },
-      (e: Error) => setError(e.message),
+      (e: Error) => { if (task.current()) setError(e.message) },
     )
-    api.pmEventMarkers(slug).then(
+    api.pmEventMarkers(slug, task.signal).then(
       (r) => {
+        if (!task.current()) return
         setEvSignals(r.signals ?? [])
         setEvOrders(r.orders ?? [])
       },
       () => {},
     )
-  }, [slug])
+    return eventRequest.cancel
+  }, [slug, eventRequest])
 
   const m: PMMarket | undefined = ev?.markets[mi]
   const token = m?.tokens[oi]
+  const firstToken = m?.tokens[0]
+  const prices = priceData && priceData.token === token ? priceData : null
+  const points = prices?.points ?? noPrices
+  const priceSrc = prices?.source ?? ''
+  const book = bookData && bookData.token === token && !m?.closed ? bookData.book : null
+  const snaps = snapData && snapData.token === firstToken ? snapData.snaps : noSnaps
 
   useEffect(() => {
     if (!m || !token) return
-    setPoints([])
+    const task = pricesRequest.start()
+    setError('')
     const start = secs(m.start)
     const end = secs(m.end)
     const span = end - start
     const short = span > 0 && span <= 86400 && start > 0
     const to = m.closed && end > 0 ? end : 0
     const req = short
-      ? api.pmPrices(token, start - span, end, 1)
-      : api.pmPrices(token, to ? to - 7 * 86400 : 0, to)
+      ? api.pmPrices(token, start - span, end, 1, task.signal)
+      : api.pmPrices(token, to ? to - 7 * 86400 : 0, to, 0, task.signal)
     req.then(
       (r) => {
-        setPoints(r.points)
-        setPriceSrc(r.source)
+        if (task.current()) setPriceData({ token, ...r })
       },
-      (e: Error) => setError(e.message),
+      (e: Error) => { if (task.current()) setError(e.message) },
     )
-  }, [m, token])
+    return pricesRequest.cancel
+  }, [m, token, pricesRequest])
 
   useEffect(() => {
-    setBook(null)
     if (!m || !token || m.closed) return
-    const get = () => api.pmBook(token).then(setBook, () => setBook(null))
-    get()
-    const id = window.setInterval(get, 5000)
-    return () => window.clearInterval(id)
-  }, [m, token])
+    const task = bookRequest.start()
+    let timer: number | undefined
+    const get = async () => {
+      try {
+        const book = await api.pmBook(token, task.signal)
+        if (task.current()) setBookData({ token, book })
+      } catch {
+        if (task.current()) setBookData(null)
+      } finally {
+        if (task.current()) timer = window.setTimeout(get, 5000)
+      }
+    }
+    void get()
+    return () => { bookRequest.cancel(); window.clearTimeout(timer) }
+  }, [m, token, bookRequest])
 
   useEffect(() => {
-    setSnaps([])
-    if (!m || m.tokens.length === 0) return
+    if (!m || !firstToken) return
     const start = secs(m.start)
     const end = secs(m.end)
     const span = end - start
     if (!(span > 0 && span <= 86400 && start > 0)) return
-    const get = () => api.pmBooks(m.tokens[0], (start - span) * 1000, end * 1000).then(setSnaps, () => setSnaps([]))
-    get()
-    if (m.closed) return
-    const id = window.setInterval(get, 10000)
-    return () => window.clearInterval(id)
-  }, [m])
+    const task = snapsRequest.start()
+    let timer: number | undefined
+    const get = async () => {
+      try {
+        const snaps = await api.pmBooks(firstToken, (start - span) * 1000, end * 1000, task.signal)
+        if (task.current()) setSnapData({ token: firstToken, snaps })
+      } catch {
+        if (task.current()) setSnapData(null)
+      } finally {
+        if (task.current() && !m.closed) timer = window.setTimeout(get, 10000)
+      }
+    }
+    void get()
+    return () => { snapsRequest.cancel(); window.clearTimeout(timer) }
+  }, [m, firstToken, snapsRequest])
 
   const option = useMemo<EChartsOption | null>(() => {
     if (points.length === 0 && snaps.length === 0) return null

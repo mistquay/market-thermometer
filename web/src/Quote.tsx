@@ -456,6 +456,7 @@ export default function Quote() {
       return withTechnicalIndicators({
         dates: intradayBars.map((b) => b.label),
         times: intradayBars.map((b) => b.t),
+        tz: 28_800,
         close,
         open: intradayBars.map((b) => b.o),
         high: intradayBars.map((b) => b.h),

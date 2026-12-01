@@ -13,7 +13,8 @@ import (
 
 // stream 提供认证后的 SSE 实时事件流（每 2.5s 推送任务状态、PM 盘口/影子信号与 HITL/套利计数），替代前端轮询。
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
-	if topics := r.URL.Query().Get("topics"); topics != "" {
+	topics := r.URL.Query().Get("topics")
+	if topics != "" && topics != "pm" {
 		s.streamLive(w, r, topics)
 		return
 	}
@@ -28,9 +29,12 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 
 	send := func() bool {
-		payload := map[string]any{
-			"at":  s.now().UTC().Format(time.RFC3339),
-			"job": s.runner.Current(),
+		payload := map[string]any{"at": s.now().UTC().Format(time.RFC3339)}
+		if topics == "" && s.runner != nil {
+			payload["job"] = s.runner.Current()
+		}
+		if s.opt.PM.Configured() {
+			payload["pmSync"] = s.opt.PM.Status()
 		}
 		if s.opt.PMShadow != nil {
 			payload["pmShadow"] = s.opt.PMShadow.Status()

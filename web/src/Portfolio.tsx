@@ -76,10 +76,14 @@ export default function Portfolio() {
       danger: true,
     })
     if (!ok) return
-    await api.deletePortfolio(current.id).catch((e) => setError(e.message))
-    toast.success(`已删除组合「${current.name}」`)
-    setAnalysis(null)
-    load()
+    try {
+      await api.deletePortfolio(current.id)
+      toast.success(`已删除组合「${current.name}」`)
+      setAnalysis(null)
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
   }
 
   return (
