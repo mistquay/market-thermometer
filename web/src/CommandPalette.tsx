@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Clock, Moon, Search, Sparkles, Sun, X } from 'lucide-react'
 import { api, type SecurityHit } from './api'
-import type { RecentSec } from './Quote'
+import { quoteHash, readRecentSecurities, type RecentSec } from './quoteTargets'
 
 export type NavItem = {
   path: string
@@ -14,18 +14,7 @@ const KIND_LABEL: Record<string, string> = {
   stock: '股票',
   fund: '场内基金',
   ofund: '场外基金',
-}
-
-const RECENT_KEY = 'mt-recent-securities'
-
-function loadRecent(): RecentSec[] {
-  try {
-    const raw = localStorage.getItem(RECENT_KEY)
-    const parsed = raw ? JSON.parse(raw) : []
-    return Array.isArray(parsed) ? parsed.slice(0, 5) : []
-  } catch {
-    return []
-  }
+  index: '指数',
 }
 
 type PaletteEntry = {
@@ -61,7 +50,7 @@ export default function CommandPalette({
     if (!open) return
     setQuery('')
     setSecHits([])
-    setRecent(loadRecent())
+    setRecent(readRecentSecurities().slice(0, 5))
     setActive(0)
     const id = requestAnimationFrame(() => inputRef.current?.focus())
     return () => cancelAnimationFrame(id)
@@ -138,7 +127,7 @@ export default function CommandPalette({
           title: `${r.code} ${r.name}`,
           subtitle: KIND_LABEL[r.kind] ?? r.kind,
           kind: 'recent',
-          run: () => go(`#/quote/${r.kind}/${r.code}`),
+          run: () => go(quoteHash(r)),
         })
       }
     }

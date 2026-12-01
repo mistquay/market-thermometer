@@ -10,22 +10,16 @@ import { useToast } from './ui/Feedback'
 import { useLiveStream } from './hooks/useLiveStream'
 import { SetAlertButton } from './PriceAlerts'
 import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from './kline/TechnicalControls'
+import { isQuoteTarget, quoteHash, readRecentSecurities, rememberSecurity, type RecentSec } from './quoteTargets'
 
 const KIND_TEXT: Record<string, string> = { stock: '股票', fund: '场内基金', ofund: '场外基金', index: '指数' }
-const RECENT_KEY = 'mt-recent-securities'
-
-export type RecentSec = { kind: string; code: string; name: string }
-
-function recordRecent(item: RecentSec) {
-  try {
-    const raw = localStorage.getItem(RECENT_KEY)
-    const list: RecentSec[] = raw ? JSON.parse(raw) : []
-    const next = [item, ...list.filter((x) => !(x.kind === item.kind && x.code === item.code))].slice(0, 6)
-    localStorage.setItem(RECENT_KEY, JSON.stringify(next))
-  } catch {
-    // ignore storage errors
-  }
-}
+const CORE_ETFS: RecentSec[] = [
+  ['510300', '沪深300ETF'], ['588000', '科创50ETF'], ['159915', '创业板ETF'], ['515080', '中证红利ETF'],
+  ['513180', '恒生科技ETF'], ['513100', '纳指ETF'], ['518880', '黄金ETF'], ['511010', '国债ETF'],
+].map(([code, name]) => ({ kind: 'fund', code, name }))
+const MAJOR_INDICES: RecentSec[] = [
+  ['000300', '沪深300'], ['000001', '上证指数'], ['399006', '创业板指'], ['000688', '科创50'],
+].map(([code, name]) => ({ kind: 'index', code, name }))
 
 /** 计算最新值分位以及 20% / 50% / 80% 历史分位带阈值。 */
 function percentileBands(xs: (number | null)[]) {
@@ -53,11 +47,12 @@ const datePattern = /^\d{4}-\d{2}-\d{2}$/
 
 function fromHash(): QuoteTarget | null {
   const [path, query] = location.hash.split('?')
-  const old = path.match(/^#\/quote\/(stock|fund|ofund)\/(\d{6})/)
+  const old = path.match(/^#\/quote\/(stock|fund|ofund)\/(\d{6})$/)
   if (old) return { kind: old[1], code: old[2] }
+  if (path !== '#/quote') return null
   const params = new URLSearchParams(query)
   const kind = params.get('kind') ?? '', code = params.get('code') ?? ''
-  if (!Object.hasOwn(KIND_TEXT, kind) || !(kind === 'index' ? /^(?:\d{6}|global:[A-Z0-9]+)$/.test(code) : /^\d{6}$/.test(code))) return null
+  if (!isQuoteTarget(kind, code)) return null
   const date = params.get('date') ?? '', end = params.get('end') || date
   const tradeFocus = datePattern.test(date) && datePattern.test(end) && date <= end ? { from: date, to: end, open: params.get('open') === '1' } : undefined
   return { kind, code, tradeFocus }
@@ -82,7 +77,11 @@ const QUOTE_INTERVALS: { id: QuoteInterval; label: string }[] = [
 
 export default function Quote() {
   const [target, setTarget] = useState(fromHash)
-  const [data, setData] = useState<SecuritySeries | null>(null)
+  const [series, setData] = useState<SecuritySeries | null>(null)
+  const data = series?.kind === target?.kind && series?.code === target?.code ? series : null
+  const [recent, setRecent] = useState(readRecentSecurities)
+  const [watched, setWatched] = useState<RecentSec[] | null>(null)
+  const [quickGroup, setQuickGroup] = useState('')
   const [liveQuote, setLiveQuote] = useState<LiveQuote | null>(null)
   const [interval, setInterval_] = useState<QuoteInterval>('1d')
   const [intradayBars, setIntradayBars] = useState<IntradayBar[]>([])
@@ -104,7 +103,8 @@ export default function Quote() {
   const intradayNextOffsetRef = useRef(0)
   const intradayHasMoreRef = useRef(false)
   const activeKeyRef = useRef('')
-  const activeIvKeyRef = useRef('')
+  const seriesRequest = useRef(0)
+  const intradayRequest = useRef(0)
   const searchRef = useRef<HTMLDivElement>(null)
   const notesRef = useRef<HTMLDivElement>(null)
   const { theme } = useTheme()
@@ -117,6 +117,24 @@ export default function Quote() {
   }, [])
 
   useEffect(() => {
+    let current = true
+    api.stockWatch().then((items) => {
+      if (current) setWatched(items.filter((item) => isQuoteTarget(item.kind, item.code)))
+    }, () => { if (current) setWatched([]) })
+    return () => { current = false }
+  }, [])
+
+  useEffect(() => {
+    if (target || location.hash !== '#/quote') return
+    const remembered = recent[0]
+    if (!remembered && watched === null) return
+    const preferred = remembered ?? watched?.find((item) => item.kind === 'stock' || item.kind === 'fund') ?? watched?.[0] ?? CORE_ETFS[0]
+    const next = { kind: preferred.kind, code: preferred.code }
+    history.replaceState(history.state, '', quoteHash(next))
+    setTarget(next)
+  }, [target, recent, watched])
+
+  useEffect(() => {
     const onClick = (e: MouseEvent) => {
       if (searchRef.current && !searchRef.current.contains(e.target as Node)) setOpenHits(false)
     }
@@ -127,32 +145,46 @@ export default function Quote() {
   useEffect(() => {
     if (!target) return
     const reqKey = `${target.kind}:${target.code}`
+    const request = ++seriesRequest.current
+    const current = () => seriesRequest.current === request
     activeKeyRef.current = reqKey
     hasMoreRef.current = false
     loadingMoreRef.current = false
     earliestRef.current = ''
     setLoadingMore(false)
+    setRefreshing(false)
+    setData(null)
     setLiveQuote(null)
     setIntradayBars([])
     if (target.kind === 'ofund' || target.kind === 'index' || target.tradeFocus) setInterval_('1d')
     setError('')
     setFills([])
-    api.securitySeries(target.kind, target.code, { from: target.tradeFocus?.from }).then(
+    const options = { from: target.tradeFocus?.from }
+    const applySeries = (res: SecuritySeries) => {
+      if (!current()) return
+      setData(res)
+      hasMoreRef.current = !!res.hasMore
+      earliestRef.current = res.dates[0] ?? ''
+      if (res.dates.length) setRecent(rememberSecurity({ kind: res.kind, code: res.code, name: res.name || res.code }))
+    }
+    api.securitySeries(target.kind, target.code, { ...options, local: true }).then(
       (res) => {
-        if (activeKeyRef.current !== reqKey) return
-        setData(res)
-        hasMoreRef.current = !!res.hasMore
-        earliestRef.current = res.dates[0] ?? ''
-        recordRecent({ kind: res.kind, code: res.code, name: res.name || res.code })
+        if (!current()) return
+        if (!res.needsRefresh || res.dates.length) applySeries(res)
+        if (res.needsRefresh) {
+          api.securitySeries(target.kind, target.code, options).then(applySeries, (e: Error) => {
+            if (current() && !res.dates.length) setError(e.message)
+          })
+        }
       },
-      (e) => {
-        if (activeKeyRef.current !== reqKey) return
-        setData(null)
-        setError(e.message)
-      },
+      (e: Error) => { if (current()) setError(e.message) },
     )
     if (target.kind === 'stock' || target.kind === 'fund') {
-      api.securityFills(target.kind, target.code).then(setFills, () => {})
+      api.securityFills(target.kind, target.code).then((result) => { if (current()) setFills(result) }, () => {})
+    }
+    return () => {
+      seriesRequest.current++
+      activeKeyRef.current = ''
     }
   }, [target])
 
@@ -163,11 +195,11 @@ export default function Quote() {
 
   const pullIntraday = useCallback((initial: boolean) => {
     if (!target || (target.kind !== 'stock' && target.kind !== 'fund') || interval === '1d') return
-    const key = `${target.kind}:${target.code}:${interval}`
+    const request = intradayRequest.current
     minuteRefresh.current = true
     api.securityIntraday(target.kind, target.code, interval, 0, initial ? 320 : 5).then(
       (res) => {
-        if (activeIvKeyRef.current !== key) return
+        if (intradayRequest.current !== request) return
         if (initial) {
           setIntradayBars(res.bars)
           intradayNextOffsetRef.current = res.nextOffset
@@ -181,33 +213,31 @@ export default function Quote() {
           })
         }
       },
-      (e: Error) => { if (initial && activeIvKeyRef.current === key) setError(e.message) },
+      (e: Error) => { if (initial && intradayRequest.current === request) setError(e.message) },
     ).finally(() => {
-      if (activeIvKeyRef.current !== key) return
+      if (intradayRequest.current !== request) return
       minuteRefresh.current = false
       if (initial) setIntradayLoading(false)
     })
   }, [target, interval])
 
   useEffect(() => {
+    intradayRequest.current++
     lastMinute.current = ''
     minuteReady.current = false
     minuteRefresh.current = false
     if (!stockTarget || interval === '1d') {
-      activeIvKeyRef.current = ''
       setIntradayBars([])
       setIntradayLoading(false)
       return
     }
-    const key = `${stockTarget.kind}:${stockTarget.code}:${interval}`
-    activeIvKeyRef.current = key
     intradayNextOffsetRef.current = 0
     intradayHasMoreRef.current = false
     loadingMoreRef.current = false
     setLoadingMore(false)
     setIntradayLoading(true)
     pullIntraday(true)
-    return () => { if (activeIvKeyRef.current === key) activeIvKeyRef.current = '' }
+    return () => { intradayRequest.current++ }
   }, [stockTarget, interval, pullIntraday])
 
   useLiveStream<{ stock_quote: LiveQuote }>(
@@ -228,7 +258,7 @@ export default function Quote() {
   const loadOlder = useCallback(() => {
     if (!target || (target.kind !== 'stock' && target.kind !== 'fund')) return
     if (interval !== '1d') {
-      const ivKey = `${target.kind}:${target.code}:${interval}`
+      const request = intradayRequest.current
       if (!intradayHasMoreRef.current || loadingMoreRef.current) return
       loadingMoreRef.current = true
       setLoadingMore(true)
@@ -237,7 +267,7 @@ export default function Quote() {
         .securityIntraday(target.kind, target.code, interval, off, 320)
         .then(
           (res) => {
-            if (activeIvKeyRef.current !== ivKey) return
+            if (intradayRequest.current !== request) return
             if (res.bars.length === 0) {
               intradayHasMoreRef.current = false
               return
@@ -255,18 +285,18 @@ export default function Quote() {
             })
           },
           () => {
-            if (activeIvKeyRef.current === ivKey) intradayHasMoreRef.current = false
+            if (intradayRequest.current === request) intradayHasMoreRef.current = false
           },
         )
         .finally(() => {
-          if (activeIvKeyRef.current === ivKey) {
+          if (intradayRequest.current === request) {
             loadingMoreRef.current = false
             setLoadingMore(false)
           }
         })
       return
     }
-    const reqKey = `${target.kind}:${target.code}`
+    const request = seriesRequest.current
     if (!hasMoreRef.current || loadingMoreRef.current || !earliestRef.current) return
     loadingMoreRef.current = true
     setLoadingMore(true)
@@ -275,7 +305,7 @@ export default function Quote() {
       .securitySeries(target.kind, target.code, { before })
       .then(
         (res) => {
-          if (activeKeyRef.current !== reqKey) return
+          if (seriesRequest.current !== request) return
           const nextFirst = res.dates[0] ?? ''
           if (!nextFirst || nextFirst >= before) {
             hasMoreRef.current = false
@@ -286,11 +316,11 @@ export default function Quote() {
           setData(res)
         },
         () => {
-          if (activeKeyRef.current === reqKey) hasMoreRef.current = false
+          if (seriesRequest.current === request) hasMoreRef.current = false
         },
       )
       .finally(() => {
-        if (activeKeyRef.current === reqKey) {
+        if (seriesRequest.current === request) {
           loadingMoreRef.current = false
           setLoadingMore(false)
         }
@@ -299,12 +329,14 @@ export default function Quote() {
 
   const refreshLive = useCallback(() => {
     if (!target || (target.kind !== 'stock' && target.kind !== 'fund') || refreshing) return
-    const reqKey = `${target.kind}:${target.code}`
+    const request = seriesRequest.current
+    const current = () => seriesRequest.current === request
+    const showError = (e: Error) => { if (current()) toast.error(e.message) }
     setRefreshing(true)
     const tasks: Promise<unknown>[] = [
       api.securityQuote(target.kind, target.code).then(
         (qres) => {
-          if (activeKeyRef.current === reqKey) setLiveQuote(qres)
+          if (current()) setLiveQuote(qres)
         },
         () => {},
       ),
@@ -313,33 +345,33 @@ export default function Quote() {
       tasks.push(
         api.securitySeries(target.kind, target.code, { refresh: true }).then(
           (res) => {
-            if (activeKeyRef.current !== reqKey) return
+            if (!current()) return
             setData(res)
             hasMoreRef.current = !!res.hasMore
             earliestRef.current = res.dates[0] ?? ''
           },
-          (e: Error) => toast.error(e.message),
+          showError,
         ),
       )
     } else {
-      const ivKey = `${target.kind}:${target.code}:${interval}`
+      const minuteRequest = intradayRequest.current
       tasks.push(
         api.securityIntraday(target.kind, target.code, interval, 0, 320).then(
           (res) => {
-            if (activeIvKeyRef.current !== ivKey) return
+            if (intradayRequest.current !== minuteRequest) return
             setIntradayBars((prev) => {
               const map = new Map(prev.map((b) => [b.t, b]))
               for (const b of res.bars) map.set(b.t, b)
               return Array.from(map.values()).sort((a, b) => a.t - b.t)
             })
           },
-          (e: Error) => toast.error(e.message),
+          showError,
         ),
       )
     }
     Promise.all(tasks)
-      .then(() => toast.success('行情已刷新'))
-      .finally(() => setRefreshing(false))
+      .then(() => { if (current()) toast.success('行情已刷新') })
+      .finally(() => { if (current()) setRefreshing(false) })
   }, [target, interval, refreshing, toast])
 
   useEffect(() => {
@@ -348,10 +380,12 @@ export default function Quote() {
       setOpenHits(false)
       return
     }
+    let active = true
     const t = setTimeout(
       () =>
         api.searchSecurities(q).then(
           (r) => {
+            if (!active) return
             setHits(r.items)
             setOpenHits(true)
           },
@@ -359,7 +393,7 @@ export default function Quote() {
         ),
       200,
     )
-    return () => clearTimeout(t)
+    return () => { active = false; clearTimeout(t) }
   }, [q])
 
   const prices = useMemo(() => {
@@ -664,10 +698,22 @@ export default function Quote() {
   const quickWatch = () => {
     if (!data) return
     api.watchStock(data.kind, data.code).then(
-      () => toast.success(`已将 ${data.code} ${data.name || ''} 加入自选清单`),
+      () => {
+        const item = { code: data.code, kind: data.kind, name: data.name }
+        setWatched((prev) => [item, ...(prev ?? []).filter((sec) => sec.code !== item.code || sec.kind !== item.kind)])
+        toast.success(`已将 ${data.code} ${data.name || ''} 加入自选清单`)
+      },
       (e: Error) => toast.error(e.message),
     )
   }
+
+  const groups = [
+    { key: 'watch', label: '自选', items: watched ?? [] },
+    { key: 'recent', label: '最近浏览', items: recent },
+    { key: 'core', label: '核心 ETF', items: CORE_ETFS },
+    { key: 'index', label: '宽基指数', items: MAJOR_INDICES },
+  ].filter((group) => group.items.length > 0)
+  const activeGroup = groups.find((group) => group.key === quickGroup) ?? groups.find((group) => group.key === 'watch') ?? groups.find((group) => group.key === 'core')!
 
   return (
     <div className="page">
@@ -716,7 +762,7 @@ export default function Quote() {
               {hits.map((h) => (
                 <li key={h.kind + h.code}>
                   <a
-                    href={`#/quote/${h.kind}/${h.code}`}
+                    href={quoteHash(h)}
                     onClick={() => {
                       setQ('')
                       setHits([])
@@ -740,6 +786,24 @@ export default function Quote() {
           </div>
         </div>
       </div>
+
+      <nav aria-label="快速切换证券" className="flex h-10 min-w-0 items-center gap-1.5 overflow-x-auto whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--panel)] px-2">
+        {groups.map((group) => (
+          <button type="button" key={group.key} aria-pressed={activeGroup === group} onClick={() => setQuickGroup(group.key)}
+            className={`h-7 shrink-0 rounded-md px-2 text-xs ${activeGroup === group ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]' : 'text-[var(--ink-2)] hover:bg-[var(--panel-2)]'}`}>
+            {group.label}
+          </button>
+        ))}
+        <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-[var(--line)]" />
+        {activeGroup.items.map((item) => {
+          const active = target?.code === item.code && target.kind === item.kind
+          return <a key={`${item.kind}:${item.code}`} href={quoteHash(item)} aria-current={active ? 'true' : undefined}
+            className={`flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs no-underline ${active ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-[var(--line)] text-[var(--ink-2)] hover:border-[var(--accent)]'}`}>
+            <span className="tabular-nums">{item.code}</span>
+            {item.name && item.name !== item.code && <span>{item.name}</span>}
+          </a>
+        })}
+      </nav>
 
       {error && (
         <div className="error" role="alert">
@@ -1148,10 +1212,12 @@ export default function Quote() {
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--panel-2)] text-[var(--ink-3)]">
             <CandlestickChart className="h-6 w-6" />
           </span>
-          <div className="text-sm font-medium text-[var(--ink)]">搜索一只股票或基金查看走势</div>
-          <p className="m-0 max-w-md text-xs text-[var(--ink-2)]">
+          {target || location.hash === '#/quote' ? <div className="text-sm font-medium text-[var(--ink)]" role="status">{target ? `正在加载 ${target.code} 行情…` : '正在读取默认看盘标的…'}</div> : <>
+            <div className="text-sm font-medium text-[var(--ink)]">选择证券查看走势</div>
+            <p className="m-0 max-w-md text-xs text-[var(--ink-2)]">
             在右上角输入 6 位代码或简称，也可以随时按 <kbd className="mono rounded border border-[var(--line)] px-1.5 py-0.5">Ctrl K</kbd> 全局搜索直达。
-          </p>
+            </p>
+          </>}
         </div>
       )}
     </div>

@@ -215,7 +215,7 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 		hasMore := false
 		if before != "" {
 			// 向更早历史按需翻页：从 before 往前再拉 6 年
-			if hasSrc && before > "1990-12-19" {
+			if hasSrc && q.Get("local") != "1" && before > "1990-12-19" {
 				if bt, perr := time.Parse("2006-01-02", before); perr == nil {
 					fetchFrom := bt.AddDate(-6, 0, 0).Format("2006-01-02")
 					if fetchFrom < "1990-01-01" {
@@ -235,7 +235,9 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 			// 首次加载或主动刷新：若本地为空或最新日期落后于最新定稿交易日，实时按需补齐单只标的
 			latestFinal := ds.LatestFinalDate(s.now())
 			needLive := hasSrc && (len(bars) == 0 || bars[len(bars)-1].Date < latestFinal || q.Get("refresh") == "1")
-			if needLive {
+			if needLive && q.Get("local") == "1" {
+				out["needsRefresh"] = true
+			} else if needLive {
 				fetchFrom := s.now().In(ds.Shanghai).AddDate(-5, 0, 0).Format("2006-01-02")
 				if len(bars) > 0 {
 					if lt, perr := time.Parse("2006-01-02", bars[len(bars)-1].Date); perr == nil {
@@ -346,7 +348,9 @@ func (s *Server) strategyIndexSeries(w http.ResponseWriter, r *http.Request, cod
 		writeErr(w, http.StatusBadRequest, "未知指数代码")
 		return
 	}
-	bars, err := s.runner.LoadStrategyIndex(r.Context(), code, r.URL.Query().Get("from"), "", true)
+	query := r.URL.Query()
+	from, localOnly := query.Get("from"), query.Get("local") == "1"
+	bars, err := s.runner.LoadStrategyIndex(r.Context(), code, from, "", !localOnly)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -355,7 +359,17 @@ func (s *Server) strategyIndexSeries(w http.ResponseWriter, r *http.Request, cod
 	for i, bar := range bars {
 		dates[i], close[i] = bar.Date, bar.Close
 	}
+	needsRefresh := false
+	if localOnly {
+		now := s.now()
+		end, _ := time.Parse(time.DateOnly, ds.LatestFinalDate(now))
+		if def.Global != nil {
+			end = now.UTC().AddDate(0, 0, -1)
+		}
+		end = latestWeekday(end)
+		needsRefresh = len(dates) == 0 || dates[len(dates)-1] < end.Format(time.DateOnly) || (from != "" && dates[0] > from)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"kind": "index", "code": code, "name": def.Name, "dates": dates, "close": close, "adjusted": close,
+		"kind": "index", "code": code, "name": def.Name, "dates": dates, "close": close, "adjusted": close, "needsRefresh": needsRefresh,
 	})
 }

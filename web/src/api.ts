@@ -474,7 +474,7 @@ export type ResearchBrief = { date: string; sections: { title: string; lines: st
 
 export type SecuritySeries = {
   kind: string; code: string; name: string; dates: string[]; close: number[]; adjusted: number[]
-  hasMore?: boolean
+  hasMore?: boolean; needsRefresh?: boolean
   // 扩展字段（只有股票、且回填过时才有），与 dates 对齐
   open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[]; volume?: (number | null)[]
   peTtm?: (number | null)[]; pb?: (number | null)[]; totalMv?: (number | null)[]; extFrom?: string
@@ -779,11 +779,12 @@ export const api = {
   savePriceAlert: (data: PriceAlertInput, id?: number) => request<PriceAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/${id}` : '/api/alerts', data),
   deletePriceAlert: (id: number) => request<{ ok: boolean }>('DELETE', `/api/alerts/${id}`),
   priceAlertLogs: (limit = 50) => request<PriceAlertLog[]>('GET', `/api/alerts/logs?limit=${limit}`),
-  securitySeries: (kind: string, code: string, opts?: { before?: string; refresh?: boolean; from?: string }) => {
+  securitySeries: (kind: string, code: string, opts?: { before?: string; refresh?: boolean; from?: string; local?: boolean }) => {
     const q = new URLSearchParams()
     if (opts?.before) q.set('before', opts.before)
     if (opts?.refresh) q.set('refresh', '1')
     if (opts?.from) q.set('from', opts.from)
+    if (opts?.local) q.set('local', '1')
     const qs = q.toString()
     return request<SecuritySeries>('GET', `/api/securities/${kind}/${encodeURIComponent(code)}/series${qs ? `?${qs}` : ''}`)
   },
@@ -814,6 +815,7 @@ export const api = {
     request<WorkspaceImportReport>('POST', '/api/workspace/import', { mode, workspace, selection, confirm }),
   saveFreshnessSettings: (patch: Partial<FreshnessSettings>) => request<FreshnessSettings>('PUT', '/api/data/freshness/settings', patch),
   startIndexWarmup: (scope: 'cn-indices' | 'global-indices') => request<JobStatus>('POST', `/api/data/freshness/${scope}/sync`, {}),
+  stockWatch: () => request<{ kind: 'stock' | 'fund' | 'ofund'; code: string; name: string }[]>('GET', '/api/stocks/watch'),
   watchStock: (kind: string, code: string) => request<{ ok: boolean }>('POST', '/api/stocks/watch', { kind, code }),
   unwatchStock: (kind: string, code: string) => request<{ ok: boolean }>('DELETE', `/api/stocks/watch/${encodeURIComponent(kind)}/${encodeURIComponent(code)}`),
   securityFills: (kind: string, code: string) =>
