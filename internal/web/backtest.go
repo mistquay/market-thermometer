@@ -152,6 +152,10 @@ func (s *Server) backtestRequest(w http.ResponseWriter, r *http.Request) (p, act
 			writeErr(w, http.StatusBadRequest, "现金收益须为 none、fixed 或 bond10y")
 			return
 		}
+		if cfg.CashRate < 0 || cfg.CashRate > 0.2 {
+			writeErr(w, http.StatusBadRequest, "现金年化收益率须在 0–20% 之间")
+			return
+		}
 		if cfg.Benchmark != "price" && cfg.Benchmark != "total_return" {
 			writeErr(w, http.StatusBadRequest, "基准须为 price 或 total_return")
 			return
@@ -162,6 +166,13 @@ func (s *Server) backtestRequest(w http.ResponseWriter, r *http.Request) (p, act
 		}
 		if cfg.RiskFree == perf.RiskFreeBond {
 			cfg.BondYields, err = job.LoadBondRiskFree(r.Context(), s.store, s.hub)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "读取本地国债收益率失败")
+				return
+			}
+		}
+		if cfg.CashYield == "bond10y" {
+			cfg.CashBonds, err = job.LoadBondRiskFree(r.Context(), s.store, s.hub)
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, "读取本地国债收益率失败")
 				return

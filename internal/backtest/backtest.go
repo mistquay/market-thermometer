@@ -5,6 +5,7 @@ package backtest
 import (
 	"math"
 	"sort"
+	"time"
 
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/indicator"
@@ -25,6 +26,7 @@ type Config struct {
 	Benchmark  string           `json:"benchmark"`          // price 或 total_return
 	RiskFree   string           `json:"riskFree,omitempty"` // fixed（默认）或 bond10y
 	BondYields []perf.BondYield `json:"-"`
+	CashBonds  []perf.BondYield `json:"-"`
 
 	Position engine.PositionParams `json:"-"` // 分层持仓参数，取自打分参数
 }
@@ -356,12 +358,13 @@ func strategies(days []engine.Day, events []engine.Event, ma []float64, lo, hi i
 		var held float64
 		turnover := make([]float64, n)
 		previousTarget := 0.0
+		cashBondIndex := 0
 		for k := 0; k < n; k++ {
 			i := lo + k
 			price := days[i].Close
 			ledger.mark(price)
 			if k > 0 && cfg.CashYield != "none" {
-				ledger.cash *= 1 + cashDailyRate(cfg, dates[k-1], cfg.BondYields)
+				ledger.cash *= 1 + cashDailyRate(cfg, dates[k-1], cfg.CashBonds, &cashBondIndex)
 			}
 			target := 0.0
 			if i >= lag {
@@ -402,15 +405,24 @@ func strategies(days []engine.Day, events []engine.Event, ma []float64, lo, hi i
 	}
 }
 
-func cashDailyRate(cfg Config, date string, bonds []perf.BondYield) float64 {
+func cashDailyRate(cfg Config, date string, bonds []perf.BondYield, index *int) float64 {
 	rate := cfg.CashRate
 	if cfg.CashYield == "bond10y" {
 		rate = perf.DefaultRiskFree
-		for _, bond := range bonds {
-			if bond.Date > date {
-				break
+		if index == nil {
+			index = new(int)
+		}
+		for *index < len(bonds) && bonds[*index].Date <= date {
+			rate = bonds[*index].Rate
+			(*index)++
+		}
+		if *index > 0 {
+			last := bonds[*index-1]
+			current, currentErr := time.Parse(time.DateOnly, date)
+			observed, observedErr := time.Parse(time.DateOnly, last.Date)
+			if currentErr != nil || observedErr != nil || current.Sub(observed) > 14*24*time.Hour {
+				rate = perf.DefaultRiskFree
 			}
-			rate = bond.Rate
 		}
 	}
 	if rate == 0 {

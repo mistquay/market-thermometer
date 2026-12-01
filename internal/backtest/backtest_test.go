@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"market-thermometer/internal/engine"
+	"market-thermometer/internal/perf"
 )
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
@@ -149,5 +150,17 @@ func TestCashYieldAccruesOnlyWhileOutOfMarket(t *testing.T) {
 	r := Run(days, nil, cfg)
 	if r.Strategies[0].TotalRet <= 0 || r.Strategies[4].TotalRet != 0 {
 		t.Fatalf("cash yield: thermometer=%v hold=%v", r.Strategies[0].TotalRet, r.Strategies[4].TotalRet)
+	}
+}
+
+func TestBondCashYieldUsesObservedCurveAndFallsBackAfterFourteenDays(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.CashYield = "bond10y"
+	cfg.CashBonds = []perf.BondYield{{Date: "2026-01-01", Rate: 0.04}}
+	if got := cashDailyRate(cfg, "2026-01-10", cfg.CashBonds, nil); math.Abs(got-(math.Pow(1.04, 1/242.0)-1)) > 1e-12 {
+		t.Fatalf("bond cash rate = %v", got)
+	}
+	if got := cashDailyRate(cfg, "2026-01-20", cfg.CashBonds, nil); math.Abs(got-(math.Pow(1.02, 1/242.0)-1)) > 1e-12 {
+		t.Fatalf("stale bond cash rate = %v", got)
 	}
 }
