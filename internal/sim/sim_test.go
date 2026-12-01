@@ -241,6 +241,16 @@ func TestAtPriceLimitUsesIntegerCentRounding(t *testing.T) {
 	if !AtPriceLimit("600000", "", Buy, 1.15, 1.27, 1) || AtPriceLimit("600000", "", Buy, 1.15, 1.26, 1) {
 		t.Fatal("1.15 * 1.10 must round to a 1.27 limit-up price")
 	}
+	for prevUnits := int64(100); prevUnits <= 20000; prevUnits++ {
+		up := (prevUnits*110 + 50) / 100
+		down := (prevUnits*90 + 50) / 100
+		if AtPriceLimit("600000", "", Buy, float64(prevUnits)/100, float64(up-1)/100, 1) || !AtPriceLimit("600000", "", Buy, float64(prevUnits)/100, float64(up)/100, 1) {
+			t.Fatalf("buy limit mismatch at %.2f -> %d", float64(prevUnits)/100, up)
+		}
+		if AtPriceLimit("600000", "", Sell, float64(prevUnits)/100, float64(down+1)/100, 1) || !AtPriceLimit("600000", "", Sell, float64(prevUnits)/100, float64(down)/100, 1) {
+			t.Fatalf("sell limit mismatch at %.2f -> %d", float64(prevUnits)/100, down)
+		}
+	}
 }
 
 func TestSTBoardLimitUsesBoardBeforeSTRate(t *testing.T) {
