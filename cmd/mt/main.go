@@ -143,7 +143,7 @@ func defaultDBPath() string {
 func setup(fs *flag.FlagSet, args []string) (*app, error) {
 	cfgPath := fs.String("c", "", "可选：旧版 YAML 配置文件导入路径（留空则零配置启动，完全从数据库读取配置）")
 	dbFlag := fs.String("db", "", "SQLite 主数据库路径（默认 data/mt.db，时序库自动落盘至同目录 market.duckdb）")
-	tickFlag := fs.String("tick-db", "", "可选：旧版高频盘口 SQLite 路径（启动时自动无损迁入 market.duckdb）")
+	tickFlag := fs.String("tick-db", "", "可选：旧版高频盘口 SQLite 路径（启动时自动无损迁入 tick.duckdb）")
 	listenFlag := fs.String("listen", "", "可选：临时覆盖 HTTP 监听地址（如 127.0.0.1:8091）")
 	allowedHostsFlag := fs.String("allowed-hosts", "", "可选：额外允许的 Host，逗号分隔（也可用 MT_ALLOWED_HOSTS）")
 	if err := fs.Parse(args); err != nil {

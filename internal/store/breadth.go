@@ -136,25 +136,14 @@ func (s *Store) SaveStockBars(ctx context.Context, source string, bars map[strin
 			s.duckWriteMu.Unlock()
 			return err
 		}
-		const chunk = 600
-		for i := 0; i < len(flat); i += chunk {
-			part := flat[i:min(i+chunk, len(flat))]
-			var sb strings.Builder
-			sb.WriteString(`INSERT INTO stock_bar(code,d,close,mult,source) VALUES `)
-			args := make([]any, 0, len(part)*5)
-			for j, r := range part {
-				if j > 0 {
-					sb.WriteByte(',')
-				}
-				sb.WriteString(`(?,?,?,?,?)`)
-				args = append(args, r.code, r.d, r.close, r.mult, source)
-			}
-			sb.WriteString(` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close, mult=excluded.mult, source=excluded.source`)
-			if _, err := dtx.ExecContext(ctx, sb.String(), args...); err != nil {
-				dtx.Rollback()
-				s.duckWriteMu.Unlock()
-				return err
-			}
+		rows := make([][]any, len(flat))
+		for i, r := range flat {
+			rows[i] = []any{r.code, r.d, r.close, r.mult, source}
+		}
+		if err := bulkUpsert(ctx, dtx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `, ` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close, mult=excluded.mult, source=excluded.source`, 5, rows, 600); err != nil {
+			dtx.Rollback()
+			s.duckWriteMu.Unlock()
+			return err
 		}
 		err = dtx.Commit()
 		s.duckWriteMu.Unlock()
