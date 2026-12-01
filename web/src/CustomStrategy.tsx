@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CandlestickChart, Layers, Play, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, TrendingDown, TrendingUp, X } from 'lucide-react'
+import { Layers, Play, Plus, Save, Search, ShieldCheck, Trash2, TrendingDown, TrendingUp, X } from 'lucide-react'
 import {
   api,
   type CustomBacktestResult,
@@ -22,6 +22,7 @@ import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
 import StrategyRebalance from './StrategyRebalance'
 import StrategyDiagnostics, { StrategyYearly } from './StrategyDiagnostics'
 import StrategyDraft from './StrategyDraft'
+import TradeDetails from './TradeDetails'
 
 type RuleDef = {
   label: string
@@ -370,6 +371,16 @@ function RuleRow({
   )
 }
 
+function describeRules(rules: CustomRule[], logic: 'and' | 'or', side: 'buy' | 'sell') {
+  return rules.map(rule => {
+    const def = RULE_DEFS[rule.type]
+    const defaults = def.defaultRule(side)
+    const args = [def.p1Label ? rule.param1 ?? defaults.param1 : undefined, def.p2Label ? rule.param2 ?? defaults.param2 : undefined].filter(v => v != null)
+    const threshold = def.valLabel ? ` ${rule.value ?? defaults.value ?? 0}` : ''
+    return `${def.label}${args.length ? `(${args.join(', ')})` : ''} ${def.ops.find(op => op.id === rule.op)?.label ?? rule.op}${threshold}`
+  }).join(logic === 'and' ? ' 且 ' : ' 或 ')
+}
+
 function IndexOptions({ indices }: { indices: StrategyIndex[] }) {
   return <>
     {['境内宽基', '海外与宏观'].map((group, i) => <optgroup key={group} label={group}>
@@ -391,8 +402,9 @@ export default function CustomStrategy() {
   const [resultTab, setResultTab] = useState<'summary' | 'visuals'>('summary')
   const [elapsedMs, setElapsedMs] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [saveOpen, setSaveOpen] = useState(false)
+  const [rulesOpen, setRulesOpen] = useState(true)
 
   // 标的搜索框（股票 / 场内 ETF）
   const [secQ, setSecQ] = useState('')
@@ -473,6 +485,7 @@ export default function CustomStrategy() {
       toast.error('请先输入策略名称')
       return
     }
+    setSaving(true)
     try {
       const r = await api.saveCustomStrategy({
         id: asNew ? undefined : editingId,
@@ -481,11 +494,12 @@ export default function CustomStrategy() {
         spec,
       })
       setEditingId(r.id)
-      setSaveOpen(false)
       loadLibrary()
       toast.success(asNew || !editingId ? `已保存策略「${name}」` : `已更新策略「${name}」`)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -652,124 +666,59 @@ export default function CustomStrategy() {
   }, [result])
 
   const trades = result?.trades ?? []
+  const savedItem = saved.find(item => item.id === editingId)
+  const rulesSummary = [
+    `${spec.target.name || spec.target.code} (${spec.target.code})`,
+    spec.plugin ? `策略插件 ${plugins.find(plugin => plugin.name === spec.plugin)?.label ?? spec.plugin}` : `买入 ${describeRules(spec.buyRules, spec.buyLogic, 'buy') || '未设条件'}`,
+    !spec.plugin && spec.sellRules.length > 0 ? `卖出 ${describeRules(spec.sellRules, spec.sellLogic, 'sell')}` : '',
+    !spec.plugin && isPhased ? `每批 ${Math.round((spec.buyStepPct ?? 0) * 100)}%` : '',
+    !spec.plugin && spec.stopLossPct > 0 ? `止损 ${spec.stopLossPct}%` : '',
+  ].filter(Boolean).join(' · ')
 
   return (
     <div className="space-y-4">
-      {/* 第 1 层：清爽顶部策略库 + 标的 + 回测参数栏 */}
-      <section className="panel space-y-3 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--ink-2)]">
-              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-              快捷模板：
-            </span>
-            {templates.map((tpl) => (
-              <button
-                key={tpl.id}
-                type="button"
-                title={tpl.description}
-                onClick={() => {
-                  const next = structuredClone(tpl.spec)
-                  setSpec(next)
-                  setEditingId(undefined)
-                  setStratName(tpl.name)
-                  setStratDesc(tpl.description)
-                  run(next)
-                }}
-                className="rounded-full border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--ink-2)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
-              >
-                {tpl.name}
-              </button>
-            ))}
-            {saved.map((it) => (
-              <span
-                key={it.id}
-                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-                  editingId === it.id
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink)] hover:border-[var(--accent)]'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = structuredClone(it.spec)
-                    setSpec(next)
-                    setEditingId(it.id)
-                    setStratName(it.name)
-                    setStratDesc(it.description)
-                    run(next)
-                  }}
-                >
-                  {it.name}
-                </button>
-                {strategySignalLabel(it) && <span title={it.lastSignalSummary} className="tag tag-muted">{strategySignalLabel(it)}</span>}
-                <button
-                  type="button"
-                  title="删除该策略"
-                  className="text-[var(--ink-3)] hover:text-[var(--bad)]"
-                  onClick={async () => {
-                    const ok = await confirm({
-                      title: `删除策略「${it.name}」`,
-                      message: '删除后不可恢复，确认删除？',
-                      confirmText: '确认删除',
-                      danger: true,
-                    })
-                    if (!ok) return
-                    await api.deleteCustomStrategy(it.id)
-                    if (editingId === it.id) setEditingId(undefined)
-                    loadLibrary()
-                    toast.success('已删除策略')
-                  }}
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </span>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button type="button" className="btn h-8 px-3 text-xs" onClick={() => setSaveOpen((v) => !v)}>
-              <Save className="h-3.5 w-3.5" />
-              保存策略
-            </button>
-            <button type="button" className="btn btn-primary h-8 px-3.5 text-xs" disabled={busy} onClick={() => run(spec)}>
-              <Play className="h-3.5 w-3.5" />
-              {busy ? '回测中…' : '运行回测'}
-            </button>
-          </div>
+      <section className="panel space-y-2 p-3" aria-label="自定义策略工具栏">
+        <div className="flex flex-wrap items-center gap-2">
+          {templates.length > 0 && <select aria-label="快捷模板" value="" disabled={busy} onChange={(e) => {
+            const tpl = templates.find(item => item.id === e.target.value)
+            if (!tpl) return
+            const next = structuredClone(tpl.spec)
+            setSpec(next); setEditingId(undefined); setStratName(tpl.name); setStratDesc(tpl.description)
+            void run(next)
+          }}><option value="">选择模板</option>{templates.map(tpl => <option key={tpl.id} value={tpl.id}>{tpl.name}</option>)}</select>}
+          <select aria-label="已保存策略" value={editingId ?? ''} disabled={busy} onChange={(e) => {
+            const item = saved.find(it => String(it.id) === e.target.value)
+            if (!item) return
+            const next = structuredClone(item.spec)
+            setSpec(next); setEditingId(item.id); setStratName(item.name); setStratDesc(item.description)
+            void run(next)
+          }}><option value="" disabled>已保存策略</option>{saved.map(it => <option key={it.id} value={it.id}>{it.name}{strategySignalLabel(it) ? ` · ${strategySignalLabel(it)}` : ''}</option>)}</select>
+          <button type="button" className="btn" disabled={busy} onClick={() => {
+            setSpec(structuredClone(DEFAULT_SPEC)); setEditingId(undefined); setStratName(''); setStratDesc(''); setRulesOpen(true); setResult(null)
+          }}><Plus size={14} />新建</button>
+          <button type="button" className="btn ml-auto" aria-expanded={rulesOpen} aria-controls="custom-strategy-rules" onClick={() => setRulesOpen(!rulesOpen)}>
+            {rulesOpen ? '收起规则，全屏看回测结果' : '展开规则'}
+          </button>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input aria-label="策略名称" value={stratName} maxLength={40} placeholder="策略名称" onChange={(e) => setStratName(e.target.value)} className="h-8 min-w-0 grow rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-2 text-xs sm:max-w-72" />
+          <button type="button" className="btn" disabled={busy || saving || !stratName.trim()} onClick={() => void saveCurrent(!editingId)}><Save size={14} />{editingId ? '更新策略' : '保存策略'}</button>
+          {savedItem && <>
+            <button type="button" className="btn" disabled={busy || saving || !stratName.trim()} onClick={() => void saveCurrent(true)}>另存为</button>
+            <button type="button" className="btn btn-ghost" disabled={busy} aria-label="删除当前策略" onClick={async () => {
+              if (!await confirm({ title: `删除策略「${savedItem.name}」`, message: '删除后不可恢复，确认删除？', confirmText: '确认删除', danger: true })) return
+              try { await api.deleteCustomStrategy(savedItem.id); setEditingId(undefined); loadLibrary(); toast.success('已删除策略') }
+              catch (e) { toast.error(e instanceof Error ? e.message : String(e)) }
+            }}><Trash2 size={14} /></button>
+          </>}
+          <button type="button" className="btn btn-primary sm:ml-auto" disabled={busy} onClick={() => void run(spec)}><Play size={14} />{busy ? '回测中…' : '运行回测'}</button>
+        </div>
+        {!rulesOpen && <p className="m-0 truncate text-xs text-[var(--ink-2)]" title={rulesSummary}>{rulesSummary}</p>}
+      </section>
 
-        {saved.filter((item) => item.id === editingId).map((item) => <StrategyWatch key={item.id} item={item} onChanged={loadLibrary} />)}
-
-        {saveOpen && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--accent)]/40 bg-[var(--bg-subtle)] p-2.5">
-            <input
-              value={stratName}
-              onChange={(e) => setStratName(e.target.value)}
-              maxLength={40}
-              placeholder="输入自定义策略名称…"
-              className="h-8 min-w-[200px] flex-1 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] px-2.5 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-            />
-            {editingId ? (
-              <>
-                <button type="button" className="btn btn-primary h-8 px-3 text-xs" onClick={() => saveCurrent(false)}>
-                  覆盖更新
-                </button>
-                <button type="button" className="btn h-8 px-3 text-xs" onClick={() => saveCurrent(true)}>
-                  另存为新策略
-                </button>
-              </>
-            ) : (
-              <button type="button" className="btn btn-primary h-8 px-3 text-xs" onClick={() => saveCurrent(true)}>
-                确认保存
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* 标的 + 区间一行整齐排布 */}
-        <div className="flex flex-wrap items-center gap-3 border-t border-[var(--line)] pt-3 text-xs">
+      <div id="custom-strategy-rules" className="space-y-4" hidden={!rulesOpen}>
+        {savedItem && <StrategyWatch key={savedItem.id} item={savedItem} onChanged={loadLibrary} />}
+        <section className="panel flex flex-wrap items-center gap-3 p-3 text-xs">
           <div className="flex items-center gap-2">
             <span className="font-semibold text-[var(--ink-2)]">回测标的：</span>
             <select aria-label="指数标的" value={spec.target.kind === 'index' ? spec.target.code : ''} onChange={(e) => {
@@ -856,8 +805,7 @@ export default function CustomStrategy() {
               />
             </label>
           </div>
-        </div>
-      </section>
+        </section>
 
       {/* 第 2 层：宽敞清晰的三列策略构建卡片（买入 | 卖出 | 分批建仓与风控） */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -1090,18 +1038,15 @@ export default function CustomStrategy() {
         </>}
       </section>
 
-      {error && (
-        <div className="error" role="alert">
-          {error}
-        </div>
-      )}
-
       <StrategyDraft onApply={(draft) => {
         setSpec((current) => ({ ...current, ...draft, plugin: undefined, pluginSettings: undefined }))
         setResult(null)
         setEditingId(undefined)
       }} />
       {!spec.plugin && <StrategyDiagnostics spec={spec} saved={saved} />}
+      </div>
+
+      {error && <div className="error" role="alert">{error}</div>}
 
       {/* 第 3 层：全宽回测报告 */}
       {result && (
@@ -1200,57 +1145,7 @@ export default function CustomStrategy() {
             </section>
           )}
 
-          <section className="panel overflow-hidden">
-            <div className="panel-head border-b border-[var(--line)]">
-              <strong>逐轮交易明细（{trades.length} 轮）</strong>
-            </div>
-            {trades.length === 0 ? (
-              <div className="empty">当前规则组合在选定区间内未触发任何交易，请放宽买入条件或调整区间。</div>
-            ) : (
-              <div className="table-scroll max-h-96 overflow-y-auto">
-                <table className="table static">
-                  <thead>
-                    <tr>
-                      <th>首次买入</th>
-                      <th className="num">建仓均价</th>
-                      <th className="num">分批</th>
-                      <th>买入触发因子</th>
-                      <th>清仓日期</th>
-                      <th className="num">清仓价</th>
-                      <th>离场触发原因</th>
-                      <th className="num">持有</th>
-                      <th className="num">本轮收益</th>
-                      <th>看盘</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {trades
-                      .slice()
-                      .reverse()
-                      .map((tr, idx) => (
-                        <tr key={idx}>
-                          <td className="mono small nowrap">{tr.buyDate}</td>
-                          <td className="num mono small">{tr.buyPrice.toFixed(2)}</td>
-                          <td className="num mono small">{tr.tranches && tr.tranches > 1 ? `${tr.tranches}批` : '1批'}</td>
-                          <td className="small text-[var(--ink-2)]">{tr.buyWhy}</td>
-                          <td className="mono small nowrap">
-                            {tr.sellDate}
-                            {tr.open && <span className="tag tag-cold ml-1 text-[10px]">持仓中</span>}
-                          </td>
-                          <td className="num mono small">{tr.sellPrice.toFixed(2)}</td>
-                          <td className="small text-[var(--ink-2)]">{tr.sellWhy}</td>
-                          <td className="num mono small">{tr.holdDays}天</td>
-                          <td className={`num mono small font-semibold ${tr.ret >= 0 ? 'up' : 'down'}`}>{pct(tr.ret, 2)}</td>
-                          <td className="nowrap"><a className="btn btn-ghost" href={`#/quote?${new URLSearchParams({
-                            kind: result.spec.target.kind, code: result.spec.target.code, date: tr.buyDate, end: tr.sellDate, ...(tr.open ? { open: '1' } : {}),
-                          })}`}><CandlestickChart className="h-3.5 w-3.5" aria-hidden />定位 K 线</a></td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+          <TradeDetails trades={trades} target={result.spec.target} filename="custom-trades.csv" />
           </>}
         </div>
       )}

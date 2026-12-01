@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Play, Save, Trash2 } from 'lucide-react'
+import { Play, Plus, Save, Trash2 } from 'lucide-react'
 import { api, type CustomStrategyItem, type RotationResult, type RotationSpec } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import BacktestVisuals from './BacktestVisuals'
@@ -8,6 +8,7 @@ import { useConfirm, useToast } from './ui/Feedback'
 import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
 import StrategyRebalance from './StrategyRebalance'
 import { RotationDiagnostics } from './StrategyDiagnostics'
+import TradeDetails from './TradeDetails'
 
 const defaults: RotationSpec = {
   universe: ['510300', '159915', '588000'], lookback: 20, factor: 'roc', frequency: 'weekly', every: 5,
@@ -26,6 +27,7 @@ export default function RotationStrategy() {
   const [codes, setCodes] = useState(defaults.universe.join('、'))
   const [result, setResult] = useState<RotationResult | null>(null)
   const [resultTab, setResultTab] = useState<'summary' | 'visuals'>('summary')
+  const [rulesOpen, setRulesOpen] = useState(true)
   const [saved, setSaved] = useState<CustomStrategyItem[]>([])
   const [selected, setSelected] = useState<number | undefined>()
   const [name, setName] = useState(templates[0].name)
@@ -90,26 +92,38 @@ export default function RotationStrategy() {
     })),
   } : {}, [result, legend])
   const invested = useMemo(() => result?.weights.cash?.map(cash => Math.max(0, Math.min(1, 1 - cash))), [result])
+  const savedItem = saved.find(item => item.id === selected)
+  const summary = [codes || '标的池为空', `${spec.lookback} 日${{ roc: '涨幅', sharpe: '动量／波动率', slope_r2: '趋势斜率 × R²' }[spec.factor]}`,
+    spec.frequency === 'days' ? `每 ${spec.every} 个交易日调仓` : spec.frequency === 'weekly' ? '每周调仓' : '每月调仓',
+    `前 ${spec.top} 只，${spec.weighting === 'equal' ? '等权' : '逆波动率'}`, spec.safeAsset ? `避险 ${spec.safeAsset}` : '无合格标的时持现金'].join(' · ')
 
-  return <div className="grid grid-cols-1 gap-4 xl:grid-cols-[300px_minmax(0,1fr)]">
-    <section className="panel self-start p-4" aria-label="轮动条件">
-      <h2 className="mt-0 text-base font-semibold">轮动条件</h2>
-      <div className="flex flex-col gap-2">
-        {templates.map((item) => <button className="btn justify-between" disabled={!!busy} key={item.name} onClick={() => { applySpec(item.spec, item.name); void run(item.spec) }}>
-          {item.name}<Play size={14} aria-hidden="true" />
-        </button>)}
-      </div>
-      <label className="mt-4 grid gap-1 text-xs">已保存策略
-        <select value={selected ?? ''} onChange={(event) => {
-          const item = saved.find(({ id }) => String(id) === event.target.value)
+  return <div className="space-y-4">
+    <section className="panel space-y-2 p-3" aria-label="轮动策略工具栏">
+      <div className="flex flex-wrap items-center gap-2">
+        <select aria-label="快捷模板" value="" disabled={!!busy} onChange={(e) => {
+          const item = templates.find(t => t.name === e.target.value)
+          if (item) { applySpec(item.spec, item.name); void run(item.spec) }
+        }}><option value="">选择模板</option>{templates.map(item => <option key={item.name}>{item.name}</option>)}</select>
+        <select aria-label="已保存策略" value={selected ?? ''} disabled={!!busy} onChange={(e) => {
+          const item = saved.find(row => String(row.id) === e.target.value)
           if (item?.spec.rotation) applySpec(item.spec.rotation, item.name, item.id)
-          else setSelected(undefined)
-        }}>
-          <option value="">新策略</option>{saved.map((item) => <option key={item.id} value={item.id}>{item.name}{strategySignalLabel(item) ? ` · ${strategySignalLabel(item)}` : ''}</option>)}
-        </select>
-      </label>
-      {saved.filter((item) => item.id === selected).map((item) => <StrategyWatch key={item.id} item={item} onChanged={() => { void loadSaved().catch((err: Error) => setError(err.message)) }} />)}
-      <label className="mt-3 grid gap-1 text-xs">策略名称<input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} /></label>
+        }}><option value="" disabled>已保存策略</option>{saved.map(item => <option key={item.id} value={item.id}>{item.name}{strategySignalLabel(item) ? ` · ${strategySignalLabel(item)}` : ''}</option>)}</select>
+        <button type="button" className="btn" disabled={!!busy} onClick={() => { applySpec(structuredClone(defaults), ''); setResult(null); setRulesOpen(true) }}><Plus size={14} />新建</button>
+        <button type="button" className="btn ml-auto" aria-controls="rotation-strategy-rules" aria-expanded={rulesOpen} onClick={() => setRulesOpen(!rulesOpen)}>
+          {rulesOpen ? '收起规则，全屏看回测结果' : '展开规则'}
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input aria-label="策略名称" value={name} placeholder="策略名称" maxLength={40} onChange={(e) => setName(e.target.value)} className="h-8 min-w-0 grow rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-2 text-xs sm:max-w-72" />
+        <button type="button" className="btn" disabled={!!busy || !name.trim()} onClick={save}><Save size={14} />{selected ? '更新策略' : '保存策略'}</button>
+        {selected && <button type="button" className="btn btn-ghost" aria-label="删除当前策略" disabled={!!busy} onClick={remove}><Trash2 size={14} /></button>}
+        <button type="button" className="btn btn-primary sm:ml-auto" disabled={!!busy} onClick={() => void run(inputSpec())}><Play size={14} />{busy === 'run' ? '回测中…' : '运行回测'}</button>
+      </div>
+      {!rulesOpen && <p className="m-0 truncate text-xs text-[var(--ink-2)]" title={summary}>{summary}</p>}
+    </section>
+    <div className={`grid grid-cols-1 gap-4 ${rulesOpen ? 'xl:grid-cols-[300px_minmax(0,1fr)]' : ''}`}>
+    <section className="panel self-start p-4" aria-label="轮动条件" id="rotation-strategy-rules" hidden={!rulesOpen}>
+      {savedItem && <StrategyWatch key={savedItem.id} item={savedItem} onChanged={() => { void loadSaved().catch((err: Error) => setError(err.message)) }} />}
       <label className="mt-3 grid gap-1 text-xs">标的池<input value={codes} onChange={(e) => setCodes(e.target.value)} /></label>
       <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
         <label className="grid gap-1">动量指标<select value={spec.factor} onChange={(e) => update('factor', e.target.value as RotationSpec['factor'])}><option value="roc">区间涨幅</option><option value="sharpe">动量／波动率</option><option value="slope_r2">趋势斜率 × R²</option></select></label>
@@ -127,11 +141,6 @@ export default function RotationStrategy() {
         <label className="grid gap-1">起始日期<input type="date" value={spec.from} onChange={(e) => update('from', e.target.value)} /></label>
         <label className="grid gap-1">结束日期<input type="date" value={spec.to} onChange={(e) => update('to', e.target.value)} /></label>
         <label className="grid gap-1">样本外起始日期<input type="date" value={spec.split} onChange={(e) => update('split', e.target.value)} /></label>
-      </div>
-      <div className="mt-4 flex flex-wrap gap-2">
-        <button className="btn btn-primary" disabled={!!busy} onClick={() => void run(inputSpec())}><Play size={14} />{busy === 'run' ? '回测中…' : '运行'}</button>
-        <button className="btn" disabled={!!busy || !name.trim()} onClick={save}><Save size={14} />保存</button>
-        {selected && <button className="btn" disabled={!!busy} onClick={remove}><Trash2 size={14} />删除</button>}
       </div>
     </section>
     <div className="min-w-0 space-y-4">
@@ -158,9 +167,11 @@ export default function RotationStrategy() {
             {result.yearly.map((row) => <tr key={row.year}><th scope="row">{row.year}</th><td>{percent(row.return)}</td><td>{percent(row.benchmark)}</td><td>{percent(row.excess)}</td><td>{percent(row.maxDD)}</td></tr>)}
           </tbody></table></div>
         </section>
+        <TradeDetails trades={result.trades ?? []} filename="rotation-trades.csv" />
         </>}
       </>}
-      <RotationDiagnostics spec={inputSpec()} />
+      <div hidden={!rulesOpen}><RotationDiagnostics spec={inputSpec()} /></div>
+    </div>
     </div>
   </div>
 }

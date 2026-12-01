@@ -43,3 +43,27 @@ func TestRotationSafeAssetAndMissingTradingDay(t *testing.T) {
 		t.Fatalf("safe asset, missing day and later fill: %+v", result.Weights)
 	}
 }
+
+func TestRotationReportsClosedAndOpenHoldingRounds(t *testing.T) {
+	spec := RotationSpec{Universe: []string{"510300", "159915"}, Lookback: 2, Top: 1, Factor: "roc", Frequency: "days", Every: 1, Weighting: "equal", Filter: "none"}
+	prices := map[string][]CustomSeriesPoint{
+		"510300": rotationSeries(90, 94, 100, 110, 115, 116, 117),
+		"159915": rotationSeries(100, 100, 100, 106, 150, 160, 170),
+	}
+	result := RunRotation(spec, prices)
+	if len(result.Trades) != 2 {
+		t.Fatalf("unexpected rotation trades: %+v", result.Trades)
+	}
+	closed, open := result.Trades[0], result.Trades[1]
+	if closed.Code != "510300" || closed.Open || closed.BuyDate != "2026-01-04" || closed.SellDate != "2026-01-06" || closed.HoldDays != 2 || math.Abs(closed.Ret-(116.0/110-1)) > 1e-12 {
+		t.Fatalf("closed trade: %+v", closed)
+	}
+	if open.Code != "159915" || !open.Open || open.BuyDate != closed.SellDate || math.Abs(open.Ret-(170.0/160-1)) > 1e-12 {
+		t.Fatalf("open trade: %+v", open)
+	}
+	spec.CostBps = 10
+	paid := RunRotation(spec, prices)
+	if len(paid.Trades) != 2 || paid.Trades[0].Ret >= closed.Ret || paid.Trades[1].Ret >= open.Ret {
+		t.Fatalf("rotation trade returns did not reflect fees: %+v", paid.Trades)
+	}
+}

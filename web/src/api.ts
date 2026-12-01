@@ -438,6 +438,7 @@ export type RotationResult = {
   spec: RotationSpec; dates: string[]; equity: number[]; benchEquity: number[]; weights: Record<string, number[]>
   target: Record<string, number>; targetDate: string; turnover: number; rebalances: number
   summary: CustomMetrics; inSample?: CustomMetrics; outSample?: CustomMetrics; yearly: YearlyStat[]
+  trades?: (CustomTrade & { code: string })[]
 }
 export type CustomStrategyItem = { id: number; name: string; description: string; spec: CustomSpec & { rotation?: RotationSpec }; createdAt: string; updatedAt: string; watchEnabled: boolean; lastSignalDate?: string; lastSignalSide?: 'buy' | 'sell' | 'rebalance'; lastSignalSummary?: string }
 export type CustomStrategyTemplate = { id: string; name: string; description: string; spec: CustomSpec }

@@ -51,6 +51,7 @@ type RotationResult struct {
 	InSample         *CustomMetrics       `json:"inSample,omitempty"`
 	OutSample        *CustomMetrics       `json:"outSample,omitempty"`
 	Yearly           []YearlyStat         `json:"yearly"`
+	Trades           []RotationTrade      `json:"trades"`
 }
 
 func validRotationCode(code string) bool {
@@ -104,6 +105,7 @@ type rotationAsset struct {
 	last        float64
 	shares      float64
 	benchShares float64
+	trade       rotationTradeState
 }
 
 type rankedRotation struct {
@@ -113,7 +115,7 @@ type rankedRotation struct {
 
 // RunRotation 以当日收盘价评分，下一交易日用可成交的收盘价执行调仓。
 func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) RotationResult {
-	res := RotationResult{Spec: spec, Weights: map[string][]float64{}, Target: map[string]float64{}}
+	res := RotationResult{Spec: spec, Weights: map[string][]float64{}, Target: map[string]float64{}, Trades: []RotationTrade{}}
 	if ValidateRotationSpec(&spec) != nil {
 		return res
 	}
@@ -162,7 +164,7 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 		}
 		if pending != nil {
 			var turnover float64
-			cash, turnover = executeRotation(assets, pending, date, cash, spec.CostBps/1e4)
+			cash, turnover = executeRotation(assets, pending, date, day, cash, spec.CostBps/1e4, &res.Trades)
 			res.Turnover += turnover
 			if turnover > 0 {
 				res.Rebalances++
@@ -200,6 +202,11 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 	n := len(res.Dates)
 	if n == 0 {
 		return res
+	}
+	for _, asset := range assets {
+		if asset.trade.cost > 0 {
+			res.Trades = append(res.Trades, asset.trade.round(asset.code, res.Dates[n-1], n-1, asset.last, asset.shares, true))
+		}
 	}
 	res.Summary = calcCustomMetrics("all", res.Dates, res.Equity, res.BenchEquity, position, nil, 0, n)
 	if split := sort.SearchStrings(res.Dates, spec.Split); split > 1 && split < n-1 {
@@ -318,7 +325,7 @@ func rotationSlope(window []float64) float64 {
 	return cov / varX * cov * cov / (varX * varY)
 }
 
-func executeRotation(assets []rotationAsset, target map[string]float64, date string, cash, cost float64) (float64, float64) {
+func executeRotation(assets []rotationAsset, target map[string]float64, date string, day int, cash, cost float64, trades *[]RotationTrade) (float64, float64) {
 	available := cash
 	for _, a := range assets {
 		if a.bars[date] > 0 {
@@ -335,13 +342,28 @@ func executeRotation(assets []rotationAsset, target map[string]float64, date str
 		}
 	}
 	budget := max(0, available-turnover*cost)
+	var volume float64
+	for _, asset := range assets {
+		if asset.bars[date] > 0 {
+			volume += math.Abs(budget*target[asset.code] - asset.shares*asset.last)
+		}
+	}
 	cash = budget
 	for i := range assets {
-		if assets[i].bars[date] <= 0 {
+		asset := &assets[i]
+		if asset.bars[date] <= 0 {
 			continue
 		}
-		desired := budget * target[assets[i].code]
-		assets[i].shares = desired / assets[i].last
+		desired := budget * target[asset.code]
+		shares := desired / asset.last
+		notional := math.Abs(desired - asset.shares*asset.last)
+		if volume > 0 && (notional > 1e-12*available || (shares == 0 && asset.trade.cost > 0)) {
+			fee := (available - budget) * notional / volume
+			if closed := asset.recordTrade(date, day, shares, fee); closed != nil {
+				*trades = append(*trades, *closed)
+			}
+		}
+		asset.shares = shares
 		cash -= desired
 	}
 	return max(0, cash), turnover / available
