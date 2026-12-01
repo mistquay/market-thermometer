@@ -186,6 +186,7 @@ export type Overview = {
   phase?: string
   recentEvents?: SignalEvent[] | null
 }
+export type ModelHealth = { status: 'green' | 'yellow' | 'red'; message: string; generatedAt: string; periods: { key: string; label: string; from: string; to: string; thermometer: number; valuation: number; hold: number; ma200: number; excessValuation: number; excessHold: number; excessMA200: number; maxDDDiff: number; sharpeDiff: number }[] }
 
 export type AppConfig = {
   listen: string
@@ -784,6 +785,7 @@ export const api = {
   currentJob: (signal?: AbortSignal) => request<JobStatus | null>('GET', '/api/jobs/current', undefined, signal),
   cancelJob: (id: number) => request<{ ok: boolean }>('POST', '/api/jobs/cancel', { id }),
   overview: () => request<Overview>('GET', '/api/overview'),
+  modelHealth: () => request<ModelHealth>('GET', '/api/model/health'),
   radar: (refresh = false, signal?: AbortSignal) => request<RadarResp>('GET', `/api/radar${refresh ? '?refresh=1' : ''}`, undefined, signal),
   erpHistory: (code: string) => request<ERPHistory>('GET', `/api/erp/history?code=${encodeURIComponent(code)}`),
   scores: (from = '', to = '') =>

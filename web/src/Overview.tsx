@@ -16,7 +16,7 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-react'
-import { api, type DayScore, type MarketBreadth, type Num, type Overview as OverviewData, type RadarResp, type SectorETFRow } from './api'
+import { api, type DayScore, type MarketBreadth, type ModelHealth, type Num, type Overview as OverviewData, type RadarResp, type SectorETFRow } from './api'
 import ResearchBrief from './ResearchBrief'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import ERPChart from './ERPChart'
@@ -264,6 +264,8 @@ export default function Overview() {
   const [section, setSection] = useState<OverviewTab>(route.tab)
   const [erpOpen, setERPOpen] = useState(false)
   const [error, setError] = useState('')
+  const [modelHealth, setModelHealth] = useState<ModelHealth>()
+  const [healthOpen, setHealthOpen] = useState(false)
   const { theme } = useTheme()
   const overviewRequest = useRef(0)
   const radarRequest = useLatest()
@@ -310,6 +312,7 @@ export default function Overview() {
 
   useEffect(() => {
     reloadAll(false)
+    api.modelHealth().then(setModelHealth, () => {})
     let active = true
     let timer: ReturnType<typeof window.setTimeout>
     let watching = 0
@@ -648,7 +651,7 @@ export default function Overview() {
           <dl className="m-0 flex flex-wrap gap-x-8 gap-y-2">
             <div><dt className="muted text-xs">今日温度</dt><dd className="m-0 font-semibold"><span className="text-xl tabular-nums" style={{ color: zone?.color }}>{fmt(d.tS, 1, '°')}</span> <span className="text-xs">{zone?.label}</span></dd></div>
             <div><dt className="muted text-xs">模型估值档（V）</dt><dd className="m-0 text-xl font-semibold" style={{ color: tierColor }}>{TIER_SHORT[d.tier] ?? '—'}</dd></div>
-            <div><dt className="muted text-xs">模型目标仓位</dt><dd className="m-0 text-xl font-semibold tabular-nums">{data.position ? `${posFinalPct}%` : '—'}</dd></div>
+            <div><dt className="muted text-xs">模型目标仓位</dt><dd className="m-0 flex items-center gap-2 text-xl font-semibold tabular-nums">{data.position ? `${posFinalPct}%` : '—'}{modelHealth && <button type="button" className={`tag tag-${modelHealth.status === 'green' ? 'ok' : modelHealth.status === 'yellow' ? 'warn' : 'bad'}`} onClick={() => setHealthOpen((open) => !open)} aria-expanded={healthOpen}>模型体检</button>}</dd></div>
           </dl>
           <button type="button" className="btn btn-primary" disabled={syncing} onClick={quickSyncToday} title="更新大盘温度、自选、模拟盘标的和核心 ETF">
             <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin motion-reduce:animate-none' : ''}`} />
@@ -663,6 +666,11 @@ export default function Overview() {
           </div>}
         </div>
       </section>
+
+      {healthOpen && modelHealth && <section className="panel" aria-label="模型体检">
+        <div className="panel-head flex-wrap"><strong>模型体检</strong><span className="muted text-xs">{modelHealth.message} · {modelHealth.generatedAt.slice(0, 10)}</span><a className="btn btn-ghost ml-auto no-underline" href="#/backtest">去回测页调参</a></div>
+        <div className="table-scroll"><table className="table static"><thead><tr><th>区间</th><th className="num">温度计</th><th className="num">估值基线</th><th className="num">相对估值</th><th className="num">买入持有</th><th className="num">MA200</th></tr></thead><tbody>{modelHealth.periods.map((period) => <tr key={period.key}><td>{period.label}<div className="muted text-xs">{period.from} ~ {period.to}</div></td><td className="num mono">{fmt(period.thermometer * 100, 1, '%')}</td><td className="num mono">{fmt(period.valuation * 100, 1, '%')}</td><td className={`num mono ${period.excessValuation >= 0 ? 'up' : 'down'}`}>{fmt(period.excessValuation * 100, 1, '%')}</td><td className="num mono">{fmt(period.hold * 100, 1, '%')}</td><td className="num mono">{fmt(period.ma200 * 100, 1, '%')}</td></tr>)}</tbody></table></div>
+      </section>}
 
       <div className="grid gap-3 md:grid-cols-2">
         <section className="panel min-w-0 p-4" aria-label="情绪温度计">

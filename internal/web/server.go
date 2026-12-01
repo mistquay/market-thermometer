@@ -60,21 +60,24 @@ type Server struct {
 	startedAt    time.Time
 	allowedHosts map[string]bool
 
-	pmSim          *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
-	stockSource    string       // 个股数据源名称，仅用于展示
-	screenerCache  screenerCache
-	marketBreadth  marketBreadthCache
-	radarState     radarState
-	liveQuotes     *job.LiveQuoteHub
-	funding        fundingMonitor
-	priceAlerts    *job.AlertEngine
-	indexWarmup    *job.IndexWarmup
-	intraday       *tdxIntradayPool
-	indexHistoryMu sync.Mutex
-	indexRetryAt   map[string]time.Time
-	now            func() time.Time
-	autoBriefMu    sync.Mutex
-	lastAutoBrief  string
+	pmSim              *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
+	stockSource        string       // 个股数据源名称，仅用于展示
+	screenerCache      screenerCache
+	marketBreadth      marketBreadthCache
+	radarState         radarState
+	liveQuotes         *job.LiveQuoteHub
+	funding            fundingMonitor
+	priceAlerts        *job.AlertEngine
+	indexWarmup        *job.IndexWarmup
+	intraday           *tdxIntradayPool
+	indexHistoryMu     sync.Mutex
+	indexRetryAt       map[string]time.Time
+	modelHealthMu      sync.Mutex
+	modelHealthCache   modelHealthResponse
+	modelHealthCacheAt time.Time
+	now                func() time.Time
+	autoBriefMu        sync.Mutex
+	lastAutoBrief      string
 }
 
 func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server {
@@ -154,6 +157,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /api/metrics/route", s.auth(s.saveMetricRoute))
 	api.HandleFunc("GET /api/series", s.auth(s.series))
 	api.HandleFunc("GET /api/overview", s.auth(s.overview))
+	api.HandleFunc("GET /api/model/health", s.auth(s.modelHealth))
 	api.HandleFunc("GET /api/radar", s.auth(s.radar))
 	api.HandleFunc("GET /api/erp/history", s.auth(s.erpHistory))
 	api.HandleFunc("GET /api/scores", s.auth(s.scores))
