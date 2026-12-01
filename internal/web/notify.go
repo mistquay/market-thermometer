@@ -167,6 +167,7 @@ func (s *Server) deleteChannel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit(r.Context(), "notify.channel.delete", strconv.FormatInt(c.ID, 10), map[string]any{"kind": c.Kind})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

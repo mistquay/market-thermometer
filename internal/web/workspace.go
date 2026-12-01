@@ -37,7 +37,7 @@ func (s *Server) importWorkspace(w http.ResponseWriter, r *http.Request) {
 		Workspace store.WorkspaceBackup `json:"workspace"`
 		Confirm   string                `json:"confirm"`
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, workspaceRequestLimit))
+	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	err := decoder.Decode(&req)
 	if err == nil {

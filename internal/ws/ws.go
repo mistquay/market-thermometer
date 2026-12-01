@@ -53,8 +53,8 @@ func Dial(ctx context.Context, rawURL, proxyURL string) (*Conn, error) {
 	var nc net.Conn
 	if proxyURL != "" {
 		pu, err := url.Parse(proxyURL)
-		if err != nil {
-			return nil, fmt.Errorf("ws proxy: %w", err)
+		if err != nil || pu.Host == "" {
+			return nil, fmt.Errorf("ws proxy: invalid proxy address")
 		}
 		pHost := pu.Host
 		if !strings.Contains(pHost, ":") {

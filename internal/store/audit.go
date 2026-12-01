@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"net/url"
 	"time"
 )
 
@@ -45,13 +47,38 @@ func (s *Store) AddAudit(ctx context.Context, actor, action, target string, deta
 	if detail == nil {
 		detail = map[string]any{}
 	}
-	js, err := json.Marshal(detail)
+	js, err := json.Marshal(redactAuditURL(action, detail))
 	if err != nil {
 		js = []byte("{}")
 	}
 	_, err = s.db.ExecContext(ctx, insertAudit,
 		ts(now), actor, action, target, string(js))
 	return err
+}
+
+func redactAuditURL(action string, detail map[string]any) map[string]any {
+	var key string
+	switch action {
+	case "config.save":
+		key = "httpProxy"
+	case "plugin.source.add":
+		key = "url"
+	default:
+		return detail
+	}
+	raw, ok := detail[key].(string)
+	if !ok || raw == "" {
+		return detail
+	}
+	detail = maps.Clone(detail)
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		delete(detail, key)
+		return detail
+	}
+	u.User, u.RawQuery, u.Fragment, u.ForceQuery = nil, "", "", false
+	detail[key] = u.String()
+	return detail
 }
 
 // RecentAudits 返回最近的审计记录（按 ID 倒序）；action 非空时按 action 前缀或精确过滤。
@@ -83,6 +110,7 @@ func (s *Store) RecentAudits(ctx context.Context, action string, limit int) ([]A
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(js), &e.Detail)
+		e.Detail = redactAuditURL(e.Action, e.Detail)
 		out = append(out, e)
 	}
 	return out, rows.Err()

@@ -58,3 +58,20 @@ func TestWorkspaceRejectsJSONAboveFiveMegabytes(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceAcceptsValidPayloadAboveOneMegabyte(t *testing.T) {
+	h := newTestServer(t)
+	cookies := testAdminCookies(t, h)
+	notes := make([]store.WorkspaceNote, 80)
+	for i := range notes {
+		notes[i] = store.WorkspaceNote{Title: "note", Target: "general", Content: strings.Repeat("x", 16000)}
+	}
+	workspace, err := json.Marshal(store.WorkspaceBackup{SchemaVersion: 1, Notes: notes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := `{"mode":"preview","selection":["notes"],"workspace":` + string(workspace) + `}`
+	if w := do(h, http.MethodPost, "/api/workspace/import", payload, cookies, ""); w.Code != http.StatusOK {
+		t.Fatalf("workspace preview %d bytes: %d %s", len(payload), w.Code, w.Body)
+	}
+}

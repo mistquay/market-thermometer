@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -275,7 +274,7 @@ func (s *Server) configTestProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := url.Parse(proxyStr)
 	if err != nil || u.Host == "" {
-		writeErr(w, http.StatusBadRequest, fmt.Sprintf("代理地址格式不正确：%q", proxyStr))
+		writeErr(w, http.StatusBadRequest, "代理地址格式不正确")
 		return
 	}
 	target := strings.TrimSpace(req.TargetURL)
@@ -289,13 +288,13 @@ func (s *Server) configTestProxy(w http.ResponseWriter, r *http.Request) {
 	began := time.Now()
 	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodHead, target, nil)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, "检测目标地址格式不正确")
 		return
 	}
 	resp, err := client.Do(httpReq)
 	elapsed := time.Since(began).Milliseconds()
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "elapsedMs": elapsed, "error": err.Error(), "target": target})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "elapsedMs": elapsed, "error": "通过代理连接目标失败", "target": target})
 		return
 	}
 	resp.Body.Close()

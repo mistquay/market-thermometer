@@ -155,6 +155,7 @@ func (s *Server) deletePMSimAccount(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit(r.Context(), "pm.account.delete", strconv.FormatInt(id, 10), nil)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

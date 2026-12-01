@@ -117,7 +117,19 @@ func (s *Store) snapshotsDir() string {
 	return filepath.Join(filepath.Dir(s.path), "snapshots")
 }
 
-var reSnapshotName = regexp.MustCompile(`^[A-Za-z0-9._-]{3,64}$`)
+var reSnapshotName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{1,62}[A-Za-z0-9_-]$`)
+
+func snapshotPath(root, name string) (string, error) {
+	if !reSnapshotName.MatchString(name) {
+		return "", errors.New("非法的快照包名称")
+	}
+	path := filepath.Join(root, name)
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel != name || rel == "." || !filepath.IsLocal(rel) {
+		return "", errors.New("非法的快照包路径")
+	}
+	return path, nil
+}
 
 var parquetTables = []struct {
 	name string
@@ -185,7 +197,7 @@ func (s *Store) ExportParquetSnapshot(ctx context.Context, label string, now tim
 		return SnapshotInfo{}, errors.New("内存数据库不支持磁盘快照导出")
 	}
 	name := now.Format("20060102-150405")
-	if clean := strings.TrimSpace(label); clean != "" && reSnapshotName.MatchString(clean) {
+	if clean := strings.TrimSpace(label); reSnapshotName.MatchString(clean) && reSnapshotName.MatchString(name+"-"+clean) {
 		name = name + "-" + clean
 	}
 	dir := filepath.Join(root, name)
@@ -235,14 +247,14 @@ func (s *Store) ImportParquetSnapshot(ctx context.Context, name string, now time
 	if AnalyticalEngine != "duckdb" {
 		return nil, errors.New("当前为无 CGO 模式，不支持原生 Parquet 快照导入")
 	}
-	if !reSnapshotName.MatchString(name) {
-		return nil, errors.New("非法的快照包名称")
-	}
 	root := s.snapshotsDir()
 	if root == "" {
 		return nil, errors.New("内存数据库不支持磁盘快照导入")
 	}
-	dir := filepath.Join(root, name)
+	dir, err := snapshotPath(root, name)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err != nil {
 		return nil, errors.New("快照包不存在或已损坏")
 	}
@@ -298,12 +310,13 @@ func (s *Store) ImportParquetSnapshot(ctx context.Context, name string, now time
 
 // DeleteSnapshot 删除指定的本地 Parquet 快照包。
 func (s *Store) DeleteSnapshot(name string) error {
-	if !reSnapshotName.MatchString(name) {
-		return errors.New("非法的快照包名称")
-	}
 	root := s.snapshotsDir()
+	path, err := snapshotPath(root, name)
+	if err != nil {
+		return err
+	}
 	if root == "" {
 		return nil
 	}
-	return os.RemoveAll(filepath.Join(root, name))
+	return os.RemoveAll(path)
 }

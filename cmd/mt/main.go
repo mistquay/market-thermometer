@@ -524,7 +524,7 @@ func outboundTransport(cfg *config.Config, proxy bool) (*http.Transport, error) 
 	}
 	u, err := url.Parse(cfg.HTTPProxy)
 	if err != nil {
-		return nil, fmt.Errorf("http_proxy: %w", err)
+		return nil, errors.New("http_proxy: 代理地址格式不正确")
 	}
 	return &http.Transport{Proxy: http.ProxyURL(u)}, nil
 }
@@ -535,7 +535,7 @@ func buildNotifyEnv(httpProxy string) (notify.Env, error) {
 	if httpProxy != "" {
 		u, err := url.Parse(httpProxy)
 		if err != nil || u.Host == "" {
-			return notify.Env{}, fmt.Errorf("代理地址格式不正确：%q", httpProxy)
+			return notify.Env{}, errors.New("代理地址格式不正确")
 		}
 		proxied = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u)}}
 	}
