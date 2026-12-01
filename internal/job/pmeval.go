@@ -61,5 +61,5 @@ func EvaluatePMSignals(ctx context.Context, st *store.Store, fromMs, toMs int64,
 			return sp.T, true, nil
 		},
 	}
-	return pmeval.Evaluate(sigs, cfg, feed), nil
+	return pmeval.Evaluate(sigs, cfg, feed)
 }

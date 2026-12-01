@@ -9,6 +9,7 @@
 package pmeval
 
 import (
+	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -283,7 +284,7 @@ func askBucket(ask float64) string {
 }
 
 // Evaluate 对升序信号列表执行过滤、分层统计、校准检验与（当 feed != nil 时）历史盘口回放。
-func Evaluate(signals []Signal, cfg Config, feed *Feed) Report {
+func Evaluate(signals []Signal, cfg Config, feed *Feed) (Report, error) {
 	cfg = cfg.normalize()
 	rep := Report{Config: cfg, RawSignals: len(signals)}
 
@@ -344,8 +345,12 @@ func Evaluate(signals []Signal, cfg Config, feed *Feed) Report {
 	rep.Calibration = calcCalibration(filtered)
 
 	// 3. 本地盘口回放
-	rep.Replay = runReplay(filtered, cfg, feed)
-	return rep
+	replay, err := runReplay(filtered, cfg, feed)
+	if err != nil {
+		return Report{}, err
+	}
+	rep.Replay = replay
+	return rep, nil
 }
 
 func calcBucket(key string, list []Signal) BucketStat {
@@ -445,10 +450,10 @@ func calcCalibration(list []Signal) []CalibBin {
 	return out
 }
 
-func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
+func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 	res := ReplaySummary{InitialCash: cfg.InitialCash, FinalEquity: cfg.InitialCash, Curve: []EquityPoint{}, Trades: []ReplayTrade{}}
 	if feed == nil || len(list) == 0 {
-		return res
+		return res, nil
 	}
 	type openPos struct {
 		asset string
@@ -530,7 +535,10 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 		sym := symbolOf(s.Series, s.Slug)
 		if feed.LastSpotT != nil && sym != "" {
 			st, ok, err := feed.LastSpotT(sym, execMs)
-			if err != nil || !ok || execMs-st > cfg.HeartbeatMs {
+			if err != nil {
+				return ReplaySummary{}, fmt.Errorf("读取信号 %d 的现货心跳: %w", s.ID, err)
+			}
+			if !ok || execMs-st > cfg.HeartbeatMs {
 				res.SkippedStale++
 				tr.SkipReason = "stale"
 				allTrades = append(allTrades, tr)
@@ -540,14 +548,21 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 		// 查盘口：优先取执行时刻之后的下一张快照，若期间无变化（且心跳存活）则沿用执行时刻前的最近快照
 		var book ds.Book
 		var ok bool
+		var err error
 		if s.Token0 != "" && feed.NextBook != nil {
-			book, ok, _ = feed.NextBook(s.Token0, execMs, endMs-1)
+			book, ok, err = feed.NextBook(s.Token0, execMs, endMs-1)
+			if err != nil {
+				return ReplaySummary{}, fmt.Errorf("读取信号 %d 的下一张盘口: %w", s.ID, err)
+			}
 			if ok {
 				tr.BookSource = "next"
 			}
 		}
 		if !ok && s.Token0 != "" && feed.PrevBook != nil {
-			book, ok, _ = feed.PrevBook(s.Token0, execMs)
+			book, ok, err = feed.PrevBook(s.Token0, execMs)
+			if err != nil {
+				return ReplaySummary{}, fmt.Errorf("读取信号 %d 的上一张盘口: %w", s.ID, err)
+			}
 			if ok {
 				tr.BookSource = "carried"
 			}
@@ -613,7 +628,10 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 				allTrades = append(allTrades, tr)
 				continue
 			}
-			snaps, _ := feed.BooksInRange(s.Token0, execMs, endMs-1)
+			snaps, err := feed.BooksInRange(s.Token0, execMs, endMs-1)
+			if err != nil {
+				return ReplaySummary{}, fmt.Errorf("读取信号 %d 的 Maker 盘口序列: %w", s.ID, err)
+			}
 			crossed := false
 			for _, sn := range snaps {
 				sob := pmsim.OutcomeBook(sn, s.Outcome)
@@ -737,7 +755,7 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 		allTrades = allTrades[:200]
 	}
 	res.Trades = allTrades
-	return res
+	return res, nil
 }
 
 func addReplayPnL(buckets map[string]ReplayBucket, key string, pnl float64) {

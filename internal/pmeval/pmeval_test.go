@@ -1,12 +1,49 @@
 package pmeval
 
 import (
+	"errors"
 	"math"
 	"testing"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 )
+
+func requireEvaluation(t *testing.T, signals []Signal, cfg Config, feed *Feed) Report {
+	t.Helper()
+	report, err := Evaluate(signals, cfg, feed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+func TestReplayReturnsFeedErrors(t *testing.T) {
+	readErr := errors.New("query failed")
+	book := ds.Book{Bids: []ds.BookLevel{{Price: .5, Size: 100}}, Asks: []ds.BookLevel{{Price: .6, Size: 100}}}
+	nextBook := func(string, int64, int64) (ds.Book, bool, error) { return book, true, nil }
+	signal := Signal{ID: 1, T: 1_700_000_000_000, Cond: "condition", Token0: "token", Series: "btc-up-or-down-15m",
+		EndT: 1_700_000_015, P: .7, Ask: .6, Edge: .1, Winner: 0}
+	for _, test := range []struct {
+		name string
+		mode string
+		feed Feed
+	}{
+		{"spot", "taker", Feed{LastSpotT: func(string, int64) (int64, bool, error) { return 0, false, readErr }}},
+		{"next book", "taker", Feed{NextBook: func(string, int64, int64) (ds.Book, bool, error) { return ds.Book{}, false, readErr }}},
+		{"previous book", "taker", Feed{PrevBook: func(string, int64) (ds.Book, bool, error) { return ds.Book{}, false, readErr }}},
+		{"maker books", "maker", Feed{NextBook: nextBook, BooksInRange: func(string, int64, int64) ([]ds.Book, error) { return nil, readErr }}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.ExecMode = test.mode
+			report, err := Evaluate([]Signal{signal}, cfg, &test.feed)
+			if !errors.Is(err, readErr) || report.RawSignals != 0 {
+				t.Fatalf("expected query error and no partial report, got %+v, %v", report, err)
+			}
+		})
+	}
+}
 
 func TestReplayStopsAtMarketEnd(t *testing.T) {
 	base := int64(1_700_000_000_000)
@@ -45,7 +82,7 @@ func TestReplayStopsAtMarketEnd(t *testing.T) {
 					return nil, nil
 				},
 			}
-			rep := Evaluate([]Signal{expired, active}, cfg, feed).Replay
+			rep := requireEvaluation(t, []Signal{expired, active}, cfg, feed).Replay
 			if rep.Executed != 0 || checked["expired"] || !checked["active"] {
 				t.Fatalf("replay %+v, consulted books %v", rep, checked)
 			}
@@ -69,13 +106,13 @@ func TestReplaySettlementEquityIncludesOpenPositions(t *testing.T) {
 	second := first
 	second.ID, second.T, second.Cond, second.Token0, second.Winner = 2, base+2000, "second", "second", 0
 	// A simultaneous loss and win change the equity by zero at the shared expiry.
-	sameEnd := Evaluate([]Signal{first, second}, DefaultConfig(), feed).Replay
+	sameEnd := requireEvaluation(t, []Signal{first, second}, DefaultConfig(), feed).Replay
 	if sameEnd.Executed != 2 || sameEnd.NetPnL != 0 || len(sameEnd.Curve) != 1 || sameEnd.Curve[0].Equity != 1000 || sameEnd.MaxDD != 0 {
 		t.Fatalf("simultaneous settlement: %+v", sameEnd)
 	}
 	// The second position remains valued at cost at the first settlement.
 	second.EndT += 10
-	staggered := Evaluate([]Signal{first, second}, DefaultConfig(), feed).Replay
+	staggered := requireEvaluation(t, []Signal{first, second}, DefaultConfig(), feed).Replay
 	if len(staggered.Curve) != 2 || staggered.Curve[0].Equity != 980 || staggered.Curve[1].Equity != 1000 || staggered.MaxDD != -.02 {
 		t.Fatalf("staggered settlement: %+v", staggered)
 	}
@@ -98,7 +135,7 @@ func TestReplayDailyPnLCoversAllFills(t *testing.T) {
 	}}
 	cfg := DefaultConfig()
 	cfg.FirstPerMarket = false
-	r := Evaluate(sigs, cfg, feed).Replay
+	r := requireEvaluation(t, sigs, cfg, feed).Replay
 	if len(r.Trades) != 200 || len(r.ByDay) != 2 {
 		t.Fatalf("trade detail count %d, daily totals %+v", len(r.Trades), r.ByDay)
 	}
@@ -149,7 +186,7 @@ func TestEvaluateAndReplay(t *testing.T) {
 
 	cfg := DefaultConfig()
 	cfg.OrderUSD = 20
-	rep := Evaluate(sigs, cfg, feed)
+	rep := requireEvaluation(t, sigs, cfg, feed)
 
 	if rep.RawSignals != 4 || rep.FilteredSignals != 3 || rep.UniqueMarkets != 3 {
 		t.Fatalf("counts %+v", rep)
@@ -191,7 +228,7 @@ func TestEvaluateAndReplay(t *testing.T) {
 	mcfg := DefaultConfig()
 	mcfg.ExecMode = "maker"
 	mcfg.OrderUSD = 20
-	mrep := Evaluate(sigs[:1], mcfg, feed)
+	mrep := requireEvaluation(t, sigs[:1], mcfg, feed)
 	if mrep.Replay.Executed != 1 || mrep.Replay.TotalFees != 0 || mrep.Replay.Wins != 1 {
 		t.Fatalf("maker replay %+v", mrep.Replay)
 	}
