@@ -395,6 +395,7 @@ export type MarketBreadth = {
   themes: { code: string; name: string; date: string; ret1d: Num; ret5d: Num; ret20d: Num; distMa20: Num }[]
 }
 export type StyleGroup = {
+  stale: boolean; behindTradingDays: number
   id: string; title: string; left: { code: string; name: string }; right: { code: string; name: string }; etfPool: string[]
   asOf: string; momentum20: Num; momentum60: Num; percentile: number; samples: number; leader: string
   series: { date: string; value: number }[]

@@ -11,6 +11,7 @@ import (
 
 	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
 )
 
 // LoadStrategyIndex keeps the index close history in DuckDB and fills missing ranges on demand.
@@ -52,7 +53,7 @@ func (r *Runner) loadStrategyIndex(ctx context.Context, code, from, to string, r
 		if err != nil || code != "000300" || r.runtime(ctx).hub == nil {
 			return rows, err
 		}
-		return r.withLegacyHS300Closes(ctx, rows, base, end.Format(time.DateOnly))
+		return withLegacyHS300Closes(ctx, r.store, r.runtime(ctx).hub.Route(ds.CNHS300Close), rows, base, end.Format(time.DateOnly))
 	}
 	rows, err := read()
 	if err != nil || !refresh {
@@ -80,12 +81,12 @@ func (r *Runner) loadStrategyIndex(ctx context.Context, code, from, to string, r
 	return read()
 }
 
-func (r *Runner) withLegacyHS300Closes(ctx context.Context, rows []ds.IndexDailyBar, from, to string) ([]ds.IndexDailyBar, error) {
-	coverage, err := r.store.Coverage(ctx)
+func withLegacyHS300Closes(ctx context.Context, st *store.Store, route []string, rows []ds.IndexDailyBar, from, to string) ([]ds.IndexDailyBar, error) {
+	coverage, err := st.Coverage(ctx)
 	if err != nil {
 		return nil, err
 	}
-	legacy, _, err := LoadMetricRange(ctx, r.store, ds.CNHS300Close, r.runtime(ctx).hub.Route(ds.CNHS300Close), coverage, from, to)
+	legacy, _, err := LoadMetricRange(ctx, st, ds.CNHS300Close, route, coverage, from, to)
 	if err != nil {
 		return nil, err
 	}

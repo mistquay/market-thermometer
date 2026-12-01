@@ -25,6 +25,8 @@ type StyleGroup struct {
 	Right      StyleLeg   `json:"right"`
 	ETFPool    []string   `json:"etfPool"`
 	AsOf       string     `json:"asOf"`
+	Stale      bool       `json:"stale"`
+	Behind     int        `json:"behindTradingDays"`
 	Momentum20 *float64   `json:"momentum20"`
 	Momentum60 *float64   `json:"momentum60"`
 	Percentile float64    `json:"percentile"`
@@ -54,7 +56,7 @@ var styleGroups = []struct {
 	{"gold", "股票 / 黄金", []stylePair{{StyleLeg{"510300", "股票", store.SecFund}, StyleLeg{"518880", "黄金", store.SecFund}, []string{"510300", "518880"}}}},
 }
 
-func LoadStyleCompass(ctx context.Context, st *store.Store, now time.Time) ([]StyleGroup, error) {
+func LoadStyleCompass(ctx context.Context, st *store.Store, route []string, now time.Time) ([]StyleGroup, error) {
 	to := ds.LatestFinalDate(now)
 	end, err := time.Parse(time.DateOnly, to)
 	if err != nil {
@@ -67,12 +69,16 @@ func LoadStyleCompass(ctx context.Context, st *store.Store, now time.Time) ([]St
 		if data, ok := cache[key]; ok {
 			return data, nil
 		}
-		prices, err := stylePrices(ctx, st, leg, from, to)
+		prices, err := stylePrices(ctx, st, route, leg, from, to)
 		if err != nil {
 			return nil, err
 		}
 		cache[key] = prices
 		return prices, nil
+	}
+	calendar, err := load(StyleLeg{Code: "000300", Kind: styleIndex})
+	if err != nil {
+		return nil, err
 	}
 	groups := make([]StyleGroup, 0, len(styleGroups))
 	for _, def := range styleGroups {
@@ -88,6 +94,12 @@ func LoadStyleCompass(ctx context.Context, st *store.Store, now time.Time) ([]St
 			group, ok := calculateStyle(left, right, end.AddDate(-1, 0, 0).Format(time.DateOnly), pair)
 			if ok {
 				group.ID, group.Title = def.id, def.title
+				for date := range calendar {
+					if date > group.AsOf {
+						group.Behind++
+					}
+				}
+				group.Stale = group.Behind > 2
 				groups = append(groups, group)
 				break
 			}
@@ -96,9 +108,12 @@ func LoadStyleCompass(ctx context.Context, st *store.Store, now time.Time) ([]St
 	return groups, nil
 }
 
-func stylePrices(ctx context.Context, st *store.Store, leg StyleLeg, from time.Time, to string) (map[string]float64, error) {
+func stylePrices(ctx context.Context, st *store.Store, route []string, leg StyleLeg, from time.Time, to string) (map[string]float64, error) {
 	if leg.Kind == styleIndex {
 		bars, _, err := st.IndexBars(ctx, leg.Code, from.Format(time.DateOnly), to)
+		if err == nil && leg.Code == "000300" {
+			bars, err = withLegacyHS300Closes(ctx, st, route, bars, from.Format(time.DateOnly), to)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -157,6 +172,8 @@ func calculateStyle(left, right map[string]float64, plotFrom string, pair styleP
 		change := last.Value/points[len(points)-21].Value - 1
 		row.Momentum20 = &change
 		switch {
+		case row.Momentum60 != nil && change**row.Momentum60 < 0:
+			row.Leader = "分歧"
 		case change > 0:
 			row.Leader = pair.left.Name + "占优"
 		case change < 0:

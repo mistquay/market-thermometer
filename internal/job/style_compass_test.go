@@ -44,7 +44,7 @@ func TestStyleCompassLocalPairsAndFallback(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	groups, err := LoadStyleCompass(ctx, st, now)
+	groups, err := LoadStyleCompass(ctx, st, nil, now)
 	if err != nil || len(groups) != 2 {
 		t.Fatalf("groups=%+v err=%v", groups, err)
 	}
@@ -58,5 +58,34 @@ func TestStyleCompassLocalPairsAndFallback(t *testing.T) {
 	if growth.ID != "growth" || growth.Left.Code != "159915" || !slices.Equal(growth.ETFPool, []string{"159915", "510880"}) ||
 		len(growth.Series) != 2 || growth.Series[1].Value != 1 || growth.Percentile != 0.5 || growth.Momentum20 != nil {
 		t.Fatalf("growth=%+v", growth)
+	}
+}
+
+func TestStyleCompassCombinesLegacyClosesAndFlagsDelayedPairs(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "market.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := t.Context()
+	now := time.Date(2026, 12, 1, 18, 0, 0, 0, ds.Shanghai)
+	dates := []string{"2026-11-25", "2026-11-26", "2026-11-27", "2026-11-30", "2026-12-01"}
+	var points []ds.Point
+	var small []ds.IndexDailyBar
+	for _, date := range dates {
+		points = append(points, ds.Point{Date: date, Value: 100})
+		small = append(small, ds.IndexDailyBar{Date: date, Close: 10})
+	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", points, now); err != nil {
+		t.Fatal(err)
+	}
+	for code, bars := range map[string][]ds.IndexDailyBar{"000852": small, "000688": small[:2]} {
+		if err := st.UpsertIndexBars(ctx, code, "fixture", bars, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	groups, err := LoadStyleCompass(ctx, st, nil, now)
+	if err != nil || len(groups) != 2 || groups[0].AsOf != dates[4] || groups[0].Stale || !groups[1].Stale || groups[1].AsOf != dates[1] || groups[1].Behind != 3 {
+		t.Fatalf("groups=%+v err=%v", groups, err)
 	}
 }
