@@ -48,7 +48,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 				payload["arbHistory"] = len(hist)
 			}
 		}
-		if props, err := s.store.PMProposals(r.Context(), 50, s.now()); err == nil {
+		if props, err := s.currentPMProposals(r.Context(), s.now()); err == nil {
 			pending := 0
 			for _, pr := range props {
 				if pr.Status == "pending" {
