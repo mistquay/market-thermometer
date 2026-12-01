@@ -9,6 +9,7 @@ import { SetAlertButton } from './PriceAlerts'
 import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from './kline/TechnicalControls'
 import { CryptoSignals, CryptoTickerStrip } from './CryptoDashboard'
 import { cryptoHash, rememberPaletteVisit } from './paletteRoutes'
+import { marketPalette, useCryptoPalette } from './marketPalette'
 
 const IV_TEXT: Record<string, string> = { '1m': '1 分', '5m': '5 分', '15m': '15 分', '1h': '1 小时', '4h': '4 小时', '1d': '日线' }
 const IV_MS: Record<string, number> = {
@@ -46,6 +47,8 @@ export default function Crypto() {
   const [renderer, setRenderer] = useKlineRenderer()
   const [technical, setTechnical] = useTechnicalSettings()
   const { theme } = useTheme()
+  const palette = useCryptoPalette()
+  const colors = marketPalette(palette)
   const toast = useToast()
 
   const moreRef = useRef(false)
@@ -286,8 +289,8 @@ export default function Crypto() {
       title: `${symbol} ${IV_TEXT[interval] ?? interval}`,
       digits: digitsFor(close[close.length - 1]),
       volUnit: baseOf(symbol),
-    }, technical)
-  }, [bars, interval, symbol, theme, technical])
+    }, technical, undefined, palette)
+  }, [bars, interval, symbol, theme, technical, palette])
 
   const sync = () => {
     setBusy(true)
@@ -320,8 +323,7 @@ export default function Crypto() {
   }
 
   const last = bars[bars.length - 1]
-  const prev = bars[bars.length - 2]
-  const chg = last && prev ? last.c / prev.c - 1 : null
+  const chg = last && last.o > 0 ? last.c / last.o - 1 : null
   const cov = state?.configured ? state.coverage.filter((c) => c.symbol === symbol) : []
   const price = ticks[symbol]
 
@@ -347,8 +349,8 @@ export default function Crypto() {
         </div>
       )}
 
-      {state?.configured && <CryptoTickerStrip symbols={state.symbols} symbol={symbol} ticks={ticks} onSelect={selectSymbol} />}
-      {state?.configured && symbol && <CryptoSignals key={symbol} symbol={symbol} intervals={IV_TEXT} syncing={!!running} />}
+      {state?.configured && <CryptoTickerStrip symbols={state.symbols} symbol={symbol} ticks={ticks} onSelect={selectSymbol} market={palette} />}
+      {state?.configured && symbol && <CryptoSignals key={symbol} symbol={symbol} intervals={IV_TEXT} syncing={!!running} market={palette} />}
 
       {state?.configured && (
         <section className="panel overflow-hidden">
@@ -381,17 +383,15 @@ export default function Crypto() {
                   </span>
                   {chg !== null && (
                     <span
-                      className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-xs font-semibold mono ${
-                        chg >= 0
-                          ? 'bg-[color-mix(in_srgb,var(--us-up)_14%,transparent)] us-up'
-                          : 'bg-[color-mix(in_srgb,var(--us-down)_14%,transparent)] us-down'
-                      }`}
+                      className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-xs font-semibold mono ${chg >= 0 ? colors.upClass : colors.downClass}`}
+                      style={{ backgroundColor: `color-mix(in srgb, ${chg >= 0 ? colors.up : colors.down} 14%, transparent)` }}
                     >
                       {chg >= 0 ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
                       {(chg * 100).toFixed(2)}%
+                      <span className="ml-1 font-normal">本根 K 线</span>
                     </span>
                   )}
-                  {price.pct24h !== undefined && <span className={price.pct24h >= 0 ? 'up' : 'down'}>{price.pct24h.toFixed(2)}% / 24h</span>}
+                  {price.pct24h !== undefined && <span className={price.pct24h >= 0 ? colors.upClass : colors.downClass}>{price.pct24h.toFixed(2)}% / 24h</span>}
                   <span className="text-[11px] text-[var(--ink-3)] uppercase">{price.source}</span>
                 </div>
               )}
@@ -415,6 +415,7 @@ export default function Crypto() {
             {kline ? (
               <Suspense fallback={<div className="empty" style={{ height: 550 }}>加载图表…</div>}>
                 <renderer.Component
+                  palette={palette}
                   data={kline}
                   height={550}
                   seriesKey={`${symbol}:${interval}`}

@@ -1057,6 +1057,7 @@ export default function Quote() {
             ) : kline ? (
               <Suspense fallback={<div className="empty" style={{ height: hasK || interval !== '1d' ? 540 : 480 }}>加载图表…</div>}>
                 <renderer.Component
+                  palette="cn"
                   data={kline}
                   height={narrow ? 352 : hasK || interval !== '1d' ? 540 : 480}
                   seriesKey={`${data.kind}:${data.code}:${interval}:${tradeFocus ? `${tradeFocus.from}:${tradeFocus.to}` : ''}`}

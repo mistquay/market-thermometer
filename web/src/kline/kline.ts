@@ -1,6 +1,7 @@
 // K 线渲染器插件：行情页只组装与图表库无关的 KlineData，具体画法由可替换的渲染器实现。
 // 新增渲染器 = 实现 KlineProps 组件 + 在 RENDERERS 里登记一行；按需懒加载，不进主包。
 import { lazy, useState, type ComponentType, type LazyExoticComponent } from 'react'
+import type { Market } from '../marketPalette'
 
 export type Num = number | null
 export type KlineLine = { name: string; color: string; data: Num[] }
@@ -45,6 +46,7 @@ export type KlineData = {
 export type KlineProps = {
   data: KlineData
   height: number
+  palette?: Market
   /** 标识同一条标的/周期序列；变化时重置视图，不变时原地更新数据并保持当前视口 */
   seriesKey?: string
   /** 向左拖动接近左边缘时触发，用于无缝自动加载更早的历史 K 线 */

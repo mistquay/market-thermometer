@@ -3,11 +3,12 @@ import { useCallback, useMemo, useRef } from 'react'
 import type * as echarts from 'echarts/core'
 import EChart, { cssVar, type EChartsOption } from '../EChart'
 import { useTheme } from '../theme'
+import { marketPalette } from '../marketPalette'
 import { DOWN, UP, tradeFocusBounds, type KlineProps } from './kline'
 
 const replaceSeries = ['series', 'legend']
 
-export default function EChartsKline({ data, height, seriesKey, onReachLeft, loadingMore }: KlineProps) {
+export default function EChartsKline({ data, height, seriesKey, onReachLeft, loadingMore, palette = 'cn' }: KlineProps) {
   const { theme } = useTheme()
   const onReachLeftRef = useRef(onReachLeft)
   onReachLeftRef.current = onReachLeft
@@ -115,12 +116,13 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       data: focus ? [[{ xAxis: data.dates[focus.first] }, { xAxis: data.dates[focus.last] }]] : [] }
 
     const { open, high, low, pane } = data
+    const { up, down } = marketPalette(palette)
     const candle = !!(open && high && low)
     const main = candle ? {
       id: 'price', name: data.title, type: 'candlestick', data: data.dates.map((_, i) => {
         const o = open[i], h = high[i], l = low[i]
         return o === null || h === null || l === null ? ['-', '-', '-', '-'] : [o, data.close[i], l, h]
-      }), itemStyle: { color: UP, color0: DOWN, borderColor: UP, borderColor0: DOWN }, markPoint, markArea,
+      }), itemStyle: { color: up, color0: down, borderColor: up, borderColor0: down }, markPoint, markArea,
     } : {
       id: 'price', name: data.title, type: 'line', data: data.close, showSymbol: false,
       lineStyle: { width: 1.6, color: cssVar('--accent') }, itemStyle: { color: cssVar('--accent') }, markPoint, markArea,
@@ -153,7 +155,7 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       ],
       series: [...bandSeries, main, ...lines, ...paneBars, ...paneSeries],
     }
-  }, [data, theme])
+  }, [data, theme, palette])
 
   return (
     <div className="relative">

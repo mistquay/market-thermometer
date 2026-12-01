@@ -7,6 +7,7 @@ import {
 } from 'lightweight-charts'
 import { cssVar } from '../EChart'
 import { useTheme } from '../theme'
+import { marketPalette } from '../marketPalette'
 import { DOWN, UP, tradeFocusBounds, type KlineData, type KlineProps, type Num } from './kline'
 import { priceOverlays } from './priceOverlays'
 
@@ -34,7 +35,7 @@ const fmtVol = (x: number | undefined, unit?: string) => (x === undefined ? '—
   : unit ? `${x >= 1e4 ? x.toFixed(0) : x.toPrecision(4)} ${unit}`
   : x >= 1e8 ? `${(x / 1e8).toFixed(2)} 亿股` : `${(x / 1e4).toFixed(0)} 万股`)
 
-export default function LwcKline({ data, height, seriesKey, onReachLeft, loadingMore }: KlineProps) {
+export default function LwcKline({ data, height, seriesKey, onReachLeft, loadingMore, palette = 'cn' }: KlineProps) {
   const box = useRef<HTMLDivElement>(null)
   const [legend, setLegend] = useState<Legend | null>(null)
   const { theme } = useTheme()
@@ -60,7 +61,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
   const hasPane = !!data.pane
   const hasTimes = !!data.times
   const digits = data.digits ?? 3
-  const chartKey = `${seriesKey ?? data.title}|${theme}|${hasCandle ? 1 : 0}|${hasPane ? 1 : 0}|${hasTimes ? 1 : 0}`
+  const chartKey = `${seriesKey ?? data.title}|${theme}|${palette}|${hasCandle ? 1 : 0}|${hasPane ? 1 : 0}|${hasTimes ? 1 : 0}`
 
   // 1. 图表实例仅在标的/周期/主题/结构变化时重建；加载更早数据时不销毁图表
   useEffect(() => {
@@ -83,9 +84,10 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
     })
 
     const priceFormat = { type: 'price' as const, precision: digits, minMove: 10 ** -digits }
+    const { up, down } = marketPalette(palette)
     const mainSeries = hasCandle
       ? chart.addSeries(CandlestickSeries, {
-          upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,
+          upColor: up, downColor: down, borderUpColor: up, borderDownColor: down, wickUpColor: up, wickDownColor: down,
           priceLineVisible: false, priceFormat,
         }, 0)
       : chart.addSeries(LineSeries, { color: cssVar('--accent'), lineWidth: 2, priceLineVisible: false, priceFormat }, 0)

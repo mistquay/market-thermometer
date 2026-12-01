@@ -3,8 +3,9 @@ import { api, type CryptoDirection, type CryptoFunding, type CryptoResonance, ty
 import EChart, { cssVar } from './EChart'
 import { pct } from './temperature'
 import { useTheme } from './theme'
+import { marketPalette, type Market } from './marketPalette'
 
-export function CryptoTickerStrip({ symbols, symbol, ticks, onSelect }: { symbols: string[]; symbol: string; ticks: Record<string, CryptoTick>; onSelect: (value: string) => void }) {
+export function CryptoTickerStrip({ symbols, symbol, ticks, onSelect, market }: { symbols: string[]; symbol: string; ticks: Record<string, CryptoTick>; onSelect: (value: string) => void; market: Market }) {
   const [snapshots, setSnapshots] = useState<Record<string, CryptoTickerSnapshot>>({})
   const symbolsKey = [...new Set(symbols)].sort().join(',')
   useEffect(() => {
@@ -18,12 +19,13 @@ export function CryptoTickerStrip({ symbols, symbol, ticks, onSelect }: { symbol
   }, [symbolsKey])
 
   return <div className="flex gap-2 overflow-x-auto pb-1" aria-label="加密交易对">
-    {[...new Set(symbols)].map(code => <TickerCard key={code} symbol={code} active={code === symbol} live={ticks[code]} snapshot={snapshots[code]} onSelect={onSelect} />)}
+    {[...new Set(symbols)].map(code => <TickerCard key={code} symbol={code} active={code === symbol} live={ticks[code]} snapshot={snapshots[code]} onSelect={onSelect} market={market} />)}
   </div>
 }
 
-const TickerCard = memo(function TickerCard({ symbol, active, snapshot, live, onSelect }: { symbol: string; active: boolean; snapshot?: CryptoTickerSnapshot; live?: CryptoTick; onSelect: (value: string) => void }) {
+const TickerCard = memo(function TickerCard({ symbol, active, snapshot, live, onSelect, market }: { symbol: string; active: boolean; snapshot?: CryptoTickerSnapshot; live?: CryptoTick; onSelect: (value: string) => void; market: Market }) {
   useTheme()
+  const colors = marketPalette(market)
   const tick = live ?? snapshot?.tick
   const change = live?.pct24h ?? (live ? undefined : snapshot?.tick?.pct24h)
   const points = (snapshot?.points ?? []).map(point => [point.t, point.price])
@@ -33,11 +35,11 @@ const TickerCard = memo(function TickerCard({ symbol, active, snapshot, live, on
   }
   const first = points[0]?.[1]
   const last = points.at(-1)?.[1]
-  const color = cssVar(first === undefined || last === undefined || first === last ? '--accent' : last > first ? '--us-up' : '--us-down')
+  const color = first === undefined || last === undefined || first === last ? cssVar('--accent') : last > first ? colors.up : colors.down
 
   return <button type="button" onClick={() => onSelect(symbol)} aria-pressed={active} className="panel min-w-36 shrink-0 text-left p-2.5"
     style={active ? { borderColor: 'var(--accent)', backgroundColor: 'var(--accent-soft)' } : undefined}>
-    <span className="flex items-center justify-between gap-2 text-xs"><strong>{symbol}</strong><span className={change == null ? 'muted' : change >= 0 ? 'us-up' : 'us-down'}>{pct(change == null ? null : change / 100, 2)}</span></span>
+    <span className="flex items-center justify-between gap-2 text-xs"><strong>{symbol}</strong><span className={change == null ? 'muted' : change >= 0 ? colors.upClass : colors.downClass}>{pct(change == null ? null : change / 100, 2)}</span></span>
     <span className="block text-lg font-semibold mono">{tick?.price ? `$${tick.price.toLocaleString('en-US', { maximumFractionDigits: tick.price >= 100 ? 2 : 6 })}` : '—'}</span>
     {points.length > 1 && <EChart height={36} option={{ animation: false, grid: { left: 1, right: 1, top: 2, bottom: 2 },
       xAxis: { type: 'time', show: false }, yAxis: { type: 'value', show: false, scale: true },
@@ -48,11 +50,11 @@ const TickerCard = memo(function TickerCard({ symbol, active, snapshot, live, on
 })
 
 const dirLabel: Record<CryptoDirection, string> = { up: '多', down: '空', flat: '震荡', unavailable: '—' }
-const dirClass: Record<CryptoDirection, string> = { up: 'us-up', down: 'us-down', flat: 'muted', unavailable: 'muted' }
-
-export function CryptoSignals({ symbol, intervals, syncing }: { symbol: string; intervals: Record<string, string>; syncing: boolean }) {
+export function CryptoSignals({ symbol, intervals, syncing, market }: { symbol: string; intervals: Record<string, string>; syncing: boolean; market: Market }) {
   const [signals, setSignals] = useState<CryptoResonance>()
   const [funding, setFunding] = useState<CryptoFunding | null>(null)
+  const colors = marketPalette(market)
+  const dirClass = (direction: CryptoDirection) => direction === 'up' ? colors.upClass : direction === 'down' ? colors.downClass : 'muted'
   useEffect(() => {
     let active = true
     const load = () => api.cryptoResonance(symbol).then(result => { if (active) setSignals(result) }, () => {})
@@ -73,8 +75,8 @@ export function CryptoSignals({ symbol, intervals, syncing }: { symbol: string; 
     <div><strong className="text-sm">周期共振</strong><div className="muted small">{signals ? alignment : '读取本地指标…'}</div></div>
     <div className="flex flex-wrap gap-3">
       {signals?.periods.map(period => <div key={period.interval} className="border-l border-[var(--line)] pl-2 text-xs" title={period.asOf ? `截至 ${new Date(period.asOf).toLocaleString('zh-CN')}` : undefined}>
-        <div><strong>{intervals[period.interval] ?? period.interval}</strong> <span className={dirClass[period.trend]}>{dirLabel[period.trend]}</span></div>
-        <div className="muted">RSI {period.rsi?.toFixed(0) ?? '—'} · MACD <span className={dirClass[period.macd]}>{dirLabel[period.macd]}</span></div>
+        <div><strong>{intervals[period.interval] ?? period.interval}</strong> <span className={dirClass(period.trend)}>{dirLabel[period.trend]}</span></div>
+        <div className="muted">RSI {period.rsi?.toFixed(0) ?? '—'} · MACD <span className={dirClass(period.macd)}>{dirLabel[period.macd]}</span></div>
       </div>)}
     </div>
     {funding && <div className="border-l border-[var(--line)] pl-2 text-xs" title="按当前费率与结算间隔简单年化">

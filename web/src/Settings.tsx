@@ -4,6 +4,7 @@ import { api, ApiError, type AuditEntry, type NotifyChannel, type NotifyKind, ty
 import { ConfigPanel } from './ConfigPanel'
 import { useConfirm, useToast } from './ui/Feedback'
 import WorkspaceTransfer from './WorkspaceTransfer'
+import { setCryptoPalette, useCryptoPalette } from './marketPalette'
 
 type Draft = { id: number; kind: string; name: string; config: Record<string, string>; masked: Record<string, string>; enabled: boolean }
 type SettingsTab = 'notify' | 'system' | 'audit'
@@ -50,6 +51,7 @@ export default function Settings() {
   const [error, setError] = useState('')
   const confirm = useConfirm()
   const toast = useToast()
+  const cryptoPalette = useCryptoPalette()
 
   const load = useCallback(() => {
     api.notify().then(
@@ -448,6 +450,12 @@ export default function Settings() {
       )}
 
       {tab === 'system' && <>
+        <section className="panel px-4 py-3">
+          <label className="inline-flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={cryptoPalette === 'cn'} onChange={(e) => setCryptoPalette(e.target.checked ? 'cn' : 'us')} />
+            加密货币也使用红涨绿跌
+          </label>
+        </section>
         <WorkspaceTransfer onRestored={loadAudits} />
         <ConfigPanel onSaved={loadAudits} />
       </>}

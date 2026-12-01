@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { cssVar } from '../EChart'
 import { boll, compareCloses, kdj, macd, rsi, sma } from './indicators'
-import { DOWN, UP, type KlineData, type KlineLine } from './kline'
+import { type KlineData, type KlineLine } from './kline'
+import { marketPalette, type Market } from '../marketPalette'
 
 const panes = { volume: 'VOL', macd: 'MACD', rsi: 'RSI', kdj: 'KDJ' }
 type Pane = keyof typeof panes
@@ -41,8 +42,9 @@ export function TechnicalControls({ settings, onChange, relative }: {
   </div>
 }
 
-export function withTechnicalIndicators(data: Omit<KlineData, 'lines'>, settings: Preferences, benchmark?: Record<string, number>): KlineData {
+export function withTechnicalIndicators(data: Omit<KlineData, 'lines'>, settings: Preferences, benchmark?: Record<string, number>, market: Market = 'cn'): KlineData {
   const { close, high, low, open, volume } = data
+  const { up, down } = marketPalette(market)
   const [first, second, third, fourth] = ['--t-hot-1', '--t-cold-2', '--dim-2', '--warn'].map(cssVar)
   const lines: KlineLine[] = []
   if (settings.ma) {
@@ -66,7 +68,7 @@ export function withTechnicalIndicators(data: Omit<KlineData, 'lines'>, settings
     case 'macd': {
       const { dif, dea, bars } = macd(close)
       pane = { name: 'MACD', lines: [{ name: 'DIF', color: first, data: dif }, { name: 'DEA', color: second, data: dea }],
-        bars: { name: 'MACD 柱', values: bars, colors: bars.map((v) => v !== null && v >= 0 ? UP : DOWN) } }
+        bars: { name: 'MACD 柱', values: bars, colors: bars.map((v) => v !== null && v >= 0 ? up : down) } }
       break
     }
     case 'rsi':
@@ -79,7 +81,7 @@ export function withTechnicalIndicators(data: Omit<KlineData, 'lines'>, settings
     }
     default:
       pane = { name: 'VOL', lines: [], bars: volume ? { name: data.volUnit ? `成交量 (${data.volUnit})` : '成交量 (股)', values: volume,
-        colors: close.map((v, i) => v >= (open?.[i] ?? close[i - 1] ?? v) ? UP : DOWN) } : undefined }
+        colors: close.map((v, i) => v >= (open?.[i] ?? close[i - 1] ?? v) ? up : down) } : undefined }
   }
   return { ...data, lines, band, pane }
 }
