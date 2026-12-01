@@ -1000,7 +1000,7 @@ func cmdPMEval(args []string) error {
 	for _, section := range []struct {
 		title   string
 		buckets []pmeval.ReplayBucket
-	}{{"Edge", r.ByEdge}, {"信号卖一", r.ByAsk}} {
+	}{{"Edge", r.ByEdge}, {"信号卖一", r.ByAsk}, {"信号 UTC 日期", r.ByDay}} {
 		fmt.Printf("--- 回放净盈亏按%s分组 ---\n", section.title)
 		for _, b := range section.buckets {
 			fmt.Printf("  %-8s 成交 %d 笔，净盈亏 %+.2f\n", b.Key, b.Executed, b.NetPnL)

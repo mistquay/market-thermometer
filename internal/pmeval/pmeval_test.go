@@ -3,6 +3,7 @@ package pmeval
 import (
 	"math"
 	"testing"
+	"time"
 
 	ds "market-thermometer/internal/datasource"
 )
@@ -77,6 +78,38 @@ func TestReplaySettlementEquityIncludesOpenPositions(t *testing.T) {
 	staggered := Evaluate([]Signal{first, second}, DefaultConfig(), feed).Replay
 	if len(staggered.Curve) != 2 || staggered.Curve[0].Equity != 980 || staggered.Curve[1].Equity != 1000 || staggered.MaxDD != -.02 {
 		t.Fatalf("staggered settlement: %+v", staggered)
+	}
+}
+
+func TestReplayDailyPnLCoversAllFills(t *testing.T) {
+	base := time.Date(2026, 12, 1, 23, 50, 0, 0, time.UTC)
+	var sigs []Signal
+	for i := range 202 {
+		at := base.Add(time.Duration(i) * time.Minute)
+		winner := 0
+		if i < 10 {
+			winner = 1
+		}
+		sigs = append(sigs, Signal{ID: int64(i + 1), T: at.UnixMilli(), Cond: "sample", Token0: "sample",
+			EndT: at.Unix() + 30, P: .7, Ask: .5, Edge: .2, Winner: winner})
+	}
+	feed := &Feed{NextBook: func(string, int64, int64) (ds.Book, bool, error) {
+		return ds.Book{Asks: []ds.BookLevel{{Price: .5, Size: 100}}}, true, nil
+	}}
+	cfg := DefaultConfig()
+	cfg.FirstPerMarket = false
+	r := Evaluate(sigs, cfg, feed).Replay
+	if len(r.Trades) != 200 || len(r.ByDay) != 2 {
+		t.Fatalf("trade detail count %d, daily totals %+v", len(r.Trades), r.ByDay)
+	}
+	if got := r.ByDay[0]; got != (ReplayBucket{Key: "2026-12-01", Executed: 10, NetPnL: -200}) {
+		t.Fatalf("first day %+v", got)
+	}
+	if got := r.ByDay[1]; got != (ReplayBucket{Key: "2026-12-02", Executed: 192, NetPnL: 3840}) {
+		t.Fatalf("second day %+v", got)
+	}
+	if r.ByDay[0].NetPnL+r.ByDay[1].NetPnL != r.NetPnL {
+		t.Fatalf("daily totals %+v, replay total %f", r.ByDay, r.NetPnL)
 	}
 }
 

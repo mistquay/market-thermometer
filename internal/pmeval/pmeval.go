@@ -12,6 +12,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/pmsim"
@@ -191,6 +192,7 @@ type ReplaySummary struct {
 	ClusterSharpe  float64        `json:"clusterSharpe"`  // 聚类收益均值 / 标准差（衡量扣除相关性后的显著性）
 	ByEdge         []ReplayBucket `json:"byEdge"`         // 按信号 Edge 分组的回放净盈亏
 	ByAsk          []ReplayBucket `json:"byAsk"`          // 按信号时刻卖一分组的回放净盈亏
+	ByDay          []ReplayBucket `json:"byDay"`          // 按信号 UTC 日期分组的回放净盈亏
 	Curve          []EquityPoint  `json:"curve"`
 	Trades         []ReplayTrade  `json:"trades"` // 最近 200 笔
 }
@@ -464,6 +466,7 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 	clusterSpan := int64(cfg.ClusterMin) * 60 * 1000
 	clusterPnL := map[int64]float64{}
 	edgePnL, askPnL := make(map[string]ReplayBucket), make(map[string]ReplayBucket)
+	dayPnL := make(map[string]ReplayBucket)
 	var slipSum float64
 
 	settleUntil := func(nowMs int64) {
@@ -669,6 +672,7 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 		clusterPnL[s.T/clusterSpan] += pnl
 		addReplayPnL(edgePnL, edgeBucket(s.Edge), pnl)
 		addReplayPnL(askPnL, askBucket(s.Ask), pnl)
+		addReplayPnL(dayPnL, time.UnixMilli(s.T).UTC().Format(time.DateOnly), pnl)
 		open = append(open, openPos{asset: asset, cost: cost, endMs: endMs, pnl: pnl, won: won, t: s.T})
 		tr.Status = "filled"
 		tr.FillAvg = round4(avg)
@@ -696,6 +700,7 @@ func runReplay(list []Signal, cfg Config, feed *Feed) ReplaySummary {
 	}
 	res.ByEdge = orderedReplayBuckets(edgePnL, edgeOrder)
 	res.ByAsk = orderedReplayBuckets(askPnL, askOrder)
+	res.ByDay = orderedReplayBuckets(dayPnL, nil)
 	if len(clusterPnL) > 0 {
 		res.Clusters = len(clusterPnL)
 		var xs []float64
@@ -749,7 +754,13 @@ func orderedReplayBuckets(buckets map[string]ReplayBucket, order map[string]int)
 		bucket.NetPnL = round2(bucket.NetPnL)
 		out = append(out, bucket)
 	}
-	sort.Slice(out, func(i, j int) bool { return order[out[i].Key] < order[out[j].Key] })
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i].Key, out[j].Key
+		if order[a] != order[b] {
+			return order[a] < order[b]
+		}
+		return a < b
+	})
 	return out
 }
 
