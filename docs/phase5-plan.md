@@ -3,7 +3,7 @@
 > **编制日期**：2026-12-01  
 > **基线 Commit**：`e554525`（阶段一～三及 `T4.2` 已完成；`gofmt` / `go vet` / 全量 `go test` / `-race` / 前端 `npm run build` 均已通过）  
 > **适用对象**：Codex 等后续编码 Agent  
-> **提交纪律**：严格遵守根目录 [AGENTS.md](../AGENTS.md) —— **每完成一个带编号的子任务（`R1`–`R5`、`T5.1`–`T5.10`），立即跑通门禁验证并做一次独立本地 Commit（Conventional Commits），顺手勾选底部进度表，未经要求严禁 `git push`。**
+> **提交纪律**：严格遵守根目录 [AGENTS.md](../AGENTS.md) —— **每完成一个带编号的子任务（`R1`–`R6`、`T5.1`–`T5.10`），立即跑通门禁验证并做一次独立本地 Commit（Conventional Commits），顺手勾选底部进度表，未经要求严禁 `git push`。**
 
 ---
 
@@ -259,7 +259,7 @@ flowchart LR
 - [x] `R3` 放宽沪深300 PE 备用源成分数量校验 + 消除估值雷达双重限速与长锁
 - [x] `R4` 增强 AI 策略草稿 Markdown 围栏剥离与 JSON 容错解析
 - [x] `R5` 修复 `StrategyDiagnostics` 扫描轴失效残留 & `CustomStrategy` 插件卡三列错行
-- [ ] `R6` 返修收口全量门禁验证（`gofmt`/`go vet`/`go test -race`/`npm run build`）
+- [x] `R6` 返修收口全量门禁通过（`gofmt`、`go vet`、`go test -race -count=1 ./...`、`npm run build`、`go build ./...`），本地 `mt.exe` 已用 `CGO_ENABLED=1` 重编。
 
 ### 阶段五：实战化、专业化与平台自愈
 - **Batch A（看盘与告警实战）**
