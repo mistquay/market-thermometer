@@ -39,7 +39,7 @@ import { AlertCenter } from './PriceAlerts'
 import JobStatusPill from './JobStatusPill'
 import { rememberPaletteVisit } from './paletteRoutes'
 import { useToast } from './ui/Feedback'
-import { HASH_ALIASES } from './navigation'
+import { HASH_ALIASES, visibleWorkspaceNavigation } from './navigationModel'
 
 const Overview = lazy(() => import('./Overview'))
 const History = lazy(() => import('./History'))
@@ -72,8 +72,6 @@ type PageDef = {
   el: () => ReactNode
 }
 
-const GROUPS = ['核心看盘', '进阶投研', '全球扩展', '管理与设置'] as const
-
 const ALL_PAGES: PageDef[] = [
   // 核心看盘（常驻精简入口，子视图通过页内胶囊无缝切换）
   { path: 'overview', label: '今日市场', group: '核心看盘', icon: Gauge, keywords: 'temperature dashboard 温度计 总览 首页', el: () => <Overview /> },
@@ -105,9 +103,9 @@ const WORKSPACE_NAV: PageDef[] = [
   { path: 'overview', label: '市场', group: '投研工作区', icon: Gauge, keywords: 'market overview history signals 市场 历史 信号', el: () => <Overview /> },
   { path: 'quote', label: '看盘', group: '投研工作区', icon: CandlestickChart, keywords: 'quote kline funds 看盘 K线 基金', el: () => <Quote /> },
   { path: 'screener', label: '选股', group: '投研工作区', icon: Filter, wide: true, keywords: 'screener 选股', el: () => <Screener /> },
-  { path: 'backtest', label: '策略工作台', group: '投研工作区', icon: FlaskConical, wide: true, keywords: 'backtest strategy 策略', el: () => <Backtest /> },
-  { path: 'portfolio', label: '组合与模拟盘', group: '投研工作区', icon: Wallet, wide: true, keywords: 'portfolio sim 组合 模拟', el: () => <Portfolio /> },
-  { path: 'crypto', label: '全球市场', group: '投研工作区', icon: TrendingUp, wide: true, moduleKey: 'crypto', keywords: 'crypto polymarket 全球', el: () => <Crypto /> },
+  { path: 'backtest', label: '策略工作台', group: '投研工作区', icon: FlaskConical, wide: true, moduleKey: 'backtest', keywords: 'backtest strategy 策略', el: () => <Backtest /> },
+  { path: 'portfolio', label: '组合与模拟盘', group: '投研工作区', icon: Wallet, wide: true, moduleKey: 'portfolio', keywords: 'portfolio sim 组合 模拟', el: () => <Portfolio /> },
+  { path: 'crypto', label: '全球市场', group: '投研工作区', icon: TrendingUp, wide: true, moduleKey: 'global', keywords: 'crypto polymarket 全球', el: () => <Crypto /> },
   { path: 'data', label: '系统', group: '投研工作区', icon: SettingsIcon, keywords: 'data quality plugins settings 系统', el: () => <DataPage /> },
 ]
 
@@ -143,11 +141,15 @@ export default function App() {
     crypto: false,
     predict: false,
   })
+  const [modulesLoaded, setModulesLoaded] = useState(false)
   const { theme, toggleTheme } = useTheme()
   const toast = useToast()
 
   const loadModules = useCallback(() => {
-    api.uiModules().then(setModules, () => {})
+    api.uiModules().then(
+      (next) => { setModules(next); setModulesLoaded(true) },
+      () => setModulesLoaded(true),
+    )
   }, [])
 
   useEffect(() => {
@@ -170,7 +172,7 @@ export default function App() {
     }
     const onMods = (ev: Event) => {
       const detail = (ev as CustomEvent<Record<string, boolean>>).detail
-      if (detail) setModules(detail)
+      if (detail) { setModules(detail); setModulesLoaded(true) }
       else loadModules()
     }
     window.addEventListener('hashchange', onHash)
@@ -193,6 +195,22 @@ export default function App() {
     if (overviewData === undefined || overviewData.last) return
     setGuideOpen(true)
   }, [auth, loadModules, overviewData])
+
+  useEffect(() => {
+    if (auth !== 'in' || !modulesLoaded) return
+    const selected = ALL_PAGES.find((item) => item.path === path)
+    if (!selected?.moduleKey) return
+    const enabled = selected.moduleKey === 'global'
+      ? modules.crypto || modules.predict
+      : modules[selected.moduleKey]
+    if (enabled) return
+    if (path === 'crypto' && modules.predict) {
+      location.hash = '#/predict'
+      return
+    }
+    location.hash = '#/overview'
+    toast.info(`${selected.label}模块已关闭，已返回首页`)
+  }, [auth, modules, modulesLoaded, path, toast])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -218,7 +236,7 @@ export default function App() {
   }
 
   const sidebarItems = useMemo(
-    () => WORKSPACE_NAV.filter((p) => !p.moduleKey || modules[p.moduleKey]),
+    () => visibleWorkspaceNavigation(WORKSPACE_NAV, modules),
     [modules],
   )
 
@@ -283,17 +301,13 @@ export default function App() {
 
   const renderNav = (compact: boolean, inDrawer = false) => (
     <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-4">
-      {GROUPS.map((group) => {
-        const items = sidebarItems.filter((p) => p.group === group)
-        if (items.length === 0) return null
-        return (
-          <div key={group} className="flex flex-col gap-1">
-            {!compact && (
-              <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wider text-[var(--ink-3)] uppercase">
-                {group}
-              </div>
-            )}
-            {items.map((item) => {
+      <div className="flex flex-col gap-1">
+        {!compact && (
+          <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wider text-[var(--ink-3)] uppercase">
+            投研工作区
+          </div>
+        )}
+        {sidebarItems.map((item) => {
               const Icon = item.icon
               const active = item.path === activeNavPath
               return (
@@ -320,9 +334,7 @@ export default function App() {
                 </a>
               )
             })}
-          </div>
-        )
-      })}
+      </div>
     </div>
   )
 

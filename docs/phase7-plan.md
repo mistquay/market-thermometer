@@ -571,6 +571,7 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | RB8 | `177bdca` | 风格罗盘全局截止日取本地沪深300最新日与 `LatestFinalDate` 的较晚者，现有延迟样本回归更新。 |
 | RB9 | `ceca299` | 科创50、中证1000改用分类色，History 数值改用数值 round，暗浅主题三级文字对比度均达到 4.5:1。 |
 | RB10 | `e5b839d` | 首次引导通过 Overview context 判断，等待数据请求完成，仅在无 last 数据且未标记时弹出，不额外发 overview 请求。 |
+| RC1 | 待提交 | 修复侧栏按旧分组过滤导致完全空白，删除重复导航模板并直接渲染单一工作区数据源；模块关闭时 hash/命令路径回首页，Polymarket 独立开关仍保留全球入口。测试通过，真实副本截图为 `data/scratch/p7/_verify/rc1-desktop-sidebar.png` 与 `rc1-mobile-drawer.png`。 |
 
 ### Batch D（投研进阶，按额度挑做）
 - [ ] `D1` 交易日历 + 数据源健康度
