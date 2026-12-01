@@ -98,6 +98,25 @@ func TestDisablingFollowInvalidatesPendingProposal(t *testing.T) {
 	}
 }
 
+func TestPlanFromStrategyUsesLatestSignalWithExecutionLag(t *testing.T) {
+	r, now, _ := simFollowFixture(t)
+	params := sim.DefaultParams()
+	account, err := r.store.CreateSimAccount(t.Context(), store.SimAccount{Name: "lagged", Cash: 100000, Start: "2026-11-30", Params: params}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, date, err := r.planFromStrategy(t.Context(), account, backtest.CustomSpec{
+		Target: backtest.CustomTarget{Kind: "stock", Code: "600000"}, From: "2026-11-30", PositionPct: .5,
+		ExecLag: 1, BuyRules: []backtest.CustomRule{{Type: "roc", Op: "gt", Param1: 1, Value: 0}}, StopLossPct: 10,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if date != "2026-12-01" || len(plan.Targets) != 1 || plan.Targets[0].Weight != .5 {
+		t.Fatalf("lagged strategy should use the latest signal target: date=%s targets=%+v", date, plan.Targets)
+	}
+}
+
 func simFollowFixture(t *testing.T) (*Runner, time.Time, int64) {
 	t.Helper()
 	ctx := t.Context()

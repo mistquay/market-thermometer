@@ -211,6 +211,23 @@ func TestBlockedPendingBuyExpiresWhenStopLossTriggers(t *testing.T) {
 	if !hasStopLoss || result.Position[4] != 0 {
 		t.Fatalf("pending buy must not suppress stop loss: marks=%+v position=%v", result.Marks, result.Position)
 	}
+	if result.HasPending || result.PendingTargetWeight != 0 {
+		t.Fatalf("cleared pending buy must not leave a follow target: pending=%v weight=%v", result.HasPending, result.PendingTargetWeight)
+	}
+}
+
+func TestBlockedFinalSellExposesZeroPendingTarget(t *testing.T) {
+	points := []CustomSeriesPoint{
+		{Date: "2026-11-23", Close: 10, High: 10, Low: 10, PE: 3},
+		{Date: "2026-11-24", Close: 10, High: 10, Low: 10, Volume: 1000, PE: 1},
+		{Date: "2026-11-25", Close: 9, High: 9, Low: 9, Volume: 1000, PE: 3},
+	}
+	spec := CustomSpec{Target: CustomTarget{Kind: "stock", Code: "600000"}, PositionPct: 1,
+		StopLossPct: 5, BuyRules: []CustomRule{{Type: "pe", Op: "lt", Value: 2}}}
+	result := RunCustom(points, spec)
+	if !result.HasPending || result.PendingTargetWeight != 0 {
+		t.Fatalf("blocked final sell must preserve an explicit zero target: pending=%v weight=%v marks=%+v position=%v target=%v", result.HasPending, result.PendingTargetWeight, result.Marks, result.Position, result.TargetWeight)
+	}
 }
 
 func TestValidateCustomSpecErrors(t *testing.T) {

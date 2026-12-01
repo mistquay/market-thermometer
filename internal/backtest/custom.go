@@ -133,6 +133,7 @@ type CustomResult struct {
 	Position            []float64          `json:"position"`
 	TargetWeight        float64            `json:"-"` // 最后的策略目标，用于模拟盘跟随。
 	PendingTargetWeight float64            `json:"-"` // 最后一个被交易约束顺延的目标，用于模拟盘跟随。
+	HasPending          bool               `json:"-"` // 期末仍有顺延委托时为 true，目标可以明确为 0。
 	Marks               []CustomSignalMark `json:"marks"`
 	Trades              []CustomTrade      `json:"trades"`
 	Summary             CustomMetrics      `json:"summary"`
@@ -897,8 +898,6 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 					order.reason += "（顺延）"
 				}
 				pending = order
-				res.PendingTargetWeight = order.target
-				res.PendingTargetWeight = order.target
 			} else {
 				weight := ledger.position(p.Close)
 				lot := spec.executionLot(p)
@@ -962,6 +961,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 	}
 	res.TargetWeight = pos
 	if pending != nil {
+		res.HasPending = true
 		res.PendingTargetWeight = pending.target
 	}
 

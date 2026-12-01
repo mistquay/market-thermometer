@@ -93,7 +93,7 @@ func (r *Runner) planFromStrategy(ctx context.Context, id int64, spec backtest.C
 		}
 		date = result.To
 		weight := result.TargetWeight
-		if result.PendingTargetWeight > 0 {
+		if result.HasPending {
 			weight = result.PendingTargetWeight
 		}
 		targets = []sim.Target{{Code: code, Weight: weight}}
