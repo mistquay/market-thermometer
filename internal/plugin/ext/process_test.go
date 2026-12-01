@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -125,6 +126,31 @@ func TestProcessOmitsUnlistedEnvironment(t *testing.T) {
 	}
 	if result.Inherited {
 		t.Fatal("plugin received an unlisted environment variable")
+	}
+}
+
+func TestPluginEnvironmentIncludesNonSecretRuntimeVariables(t *testing.T) {
+	for _, name := range []string{"HOME", "NO_PROXY", "ALL_PROXY"} {
+		t.Setenv(name, "fixture")
+	}
+	if runtime.GOOS == "windows" {
+		for _, name := range []string{"USERPROFILE", "APPDATA", "LOCALAPPDATA", "WINDIR", "SYSTEMDRIVE"} {
+			t.Setenv(name, "fixture")
+		}
+	}
+	items := pluginEnvironment(nil, nil)
+	got := map[string]bool{}
+	for _, item := range items {
+		name, _, _ := strings.Cut(item, "=")
+		got[strings.ToUpper(name)] = true
+	}
+	for _, name := range []string{"NO_PROXY", "ALL_PROXY"} {
+		if !got[name] {
+			t.Errorf("missing %s from plugin environment", name)
+		}
+	}
+	if runtime.GOOS != "windows" && !got["HOME"] {
+		t.Error("missing HOME from plugin environment")
 	}
 }
 

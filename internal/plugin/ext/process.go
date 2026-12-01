@@ -258,16 +258,34 @@ func pluginEnvironment(declared, explicit []string) []string {
 		if runtime.GOOS == "windows" {
 			key = strings.ToUpper(key)
 		}
-		switch strings.ToUpper(name) {
-		case "PATH", "SYSTEMROOT", "TEMP", "TMP", "HTTP_PROXY", "HTTPS_PROXY":
+		upper := strings.ToUpper(name)
+		if allowedRuntimeEnv(upper) {
 			env = append(env, item)
-		default:
-			if allowed[key] || strings.HasPrefix(strings.ToUpper(name), "PYTHON") {
-				env = append(env, item)
-			}
+			continue
+		}
+		if allowed[key] {
+			env = append(env, item)
 		}
 	}
 	return append(env, explicit...)
+}
+
+func allowedRuntimeEnv(name string) bool {
+	if strings.HasPrefix(name, "PYTHON") || strings.HasPrefix(name, "LC_") {
+		return true
+	}
+	switch name {
+	case "PATH", "SYSTEMROOT", "TEMP", "TMP", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY":
+		return true
+	}
+	if runtime.GOOS != "windows" {
+		return name == "HOME" || name == "LANG" || name == "TZ" || name == "SSL_CERT_FILE" || name == "SSL_CERT_DIR"
+	}
+	switch name {
+	case "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH", "COMSPEC", "PATHEXT", "WINDIR", "SYSTEMDRIVE", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE":
+		return true
+	}
+	return false
 }
 
 func (p *processWorker) start(ctx context.Context) error {
