@@ -35,6 +35,7 @@ func newTestScheduler(t *testing.T, clock *time.Time) (*Scheduler, *schedProbe) 
 	s.sync = func(context.Context) error { pr.syncs++; return pr.syncErr }
 	s.complete = func(context.Context, string) (bool, bool, error) { return pr.have, pr.degraded, nil }
 	s.dispatch = func(context.Context) (PushReport, error) { pr.dispatches++; return PushReport{}, pr.dispatchErr }
+	s.weeklyFundamentals = func(context.Context) error { return nil }
 	return s, pr
 }
 

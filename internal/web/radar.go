@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"math"
 	"net/http"
@@ -95,6 +96,11 @@ type radarUpdate struct {
 }
 
 func (s *Server) radar(w http.ResponseWriter, r *http.Request) {
+	primary, fallback := s.radarFetchers()
+	s.serveRadar(w, r, primary, fallback)
+}
+
+func (s *Server) radarFetchers() (radarPerfFetcher, radarPriceFetcher) {
 	client := &http.Client{Timeout: 8 * time.Second}
 	primary := func(ctx context.Context, code string, from, to time.Time) ([]csindex.Row, error) {
 		return s.fetchRadarPerf(ctx, client, code, from, to)
@@ -102,7 +108,37 @@ func (s *Server) radar(w http.ResponseWriter, r *http.Request) {
 	fallback := func(ctx context.Context, code string, from, to time.Time) (string, []ds.IndexDailyBar, error) {
 		return ds.FetchIndexDailyFallback(ctx, code, false, from, to, s.now())
 	}
-	s.serveRadar(w, r, primary, fallback)
+	return primary, fallback
+}
+
+func (s *Server) warmRadar(ctx context.Context) error {
+	now := s.now()
+	cache := &s.radarState
+	cache.mu.Lock()
+	previous, refresh := cache.snapshot, cache.refresh
+	started := refresh == nil
+	if started {
+		if now.Before(cache.cooldown) {
+			cache.mu.Unlock()
+			return fmt.Errorf("估值雷达处于上游失败冷却期")
+		}
+		refresh = &radarRefresh{done: make(chan struct{})}
+		cache.refresh = refresh
+	}
+	cache.mu.Unlock()
+	if started {
+		primary, fallback := s.radarFetchers()
+		s.refreshRadarSnapshot(ctx, refresh, previous, now, true, primary, fallback)
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-refresh.done:
+		if countRadarItems(refresh.resp) == 0 {
+			return fmt.Errorf("估值雷达暂无可用快照")
+		}
+		return nil
+	}
 }
 
 func (s *Server) serveRadar(w http.ResponseWriter, r *http.Request, primary radarPerfFetcher, fallback radarPriceFetcher) {

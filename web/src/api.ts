@@ -359,6 +359,13 @@ export type MarketBreadth = {
   movingAverage: { period: number; above: number; coverage: number }[]
   themes: { code: string; name: string; date: string; ret1d: Num; ret5d: Num; ret20d: Num; distMa20: Num }[]
 }
+
+export type FreshnessKey = 'core' | 'stocks' | 'fundamentals' | 'cn-indices' | 'global-indices' | 'crypto'
+export type FreshnessSettings = { prewarmIndices: boolean; weeklyFundamentals: boolean }
+export type FreshnessReport = { settings: FreshnessSettings; domains: {
+  key: FreshnessKey; name: string; latest: string; expected: string; covered: number; current: number; total: number
+  status: 'missing' | 'lagging' | 'partial' | 'fresh' | 'disabled'; detail?: string
+}[] }
 export type ScreenerResp = {
   asOf: string; universe: number; total: number; watched?: number; elapsedMs: number; items: ScreenerRow[]
   backtest?: ScreenerBacktestSummary | null
@@ -785,6 +792,9 @@ export const api = {
   deleteScreenerPreset: (id: number) => request<{ ok: boolean }>('DELETE', `/api/screener/presets/${id}`),
   sectorETFs: () => request<{ asOf: string; items: SectorETFRow[]; elapsedMs: number }>('GET', '/api/sector-etfs'),
   marketBreadth: () => request<MarketBreadth>('GET', '/api/market/breadth-detail'),
+  dataFreshness: () => request<FreshnessReport>('GET', '/api/data/freshness'),
+  saveFreshnessSettings: (patch: Partial<FreshnessSettings>) => request<FreshnessSettings>('PUT', '/api/data/freshness/settings', patch),
+  startIndexWarmup: (scope: 'cn-indices' | 'global-indices') => request<JobStatus>('POST', `/api/data/freshness/${scope}/sync`, {}),
   watchStock: (kind: string, code: string) => request<{ ok: boolean }>('POST', '/api/stocks/watch', { kind, code }),
   unwatchStock: (kind: string, code: string) => request<{ ok: boolean }>('DELETE', `/api/stocks/watch/${encodeURIComponent(kind)}/${encodeURIComponent(code)}`),
   securityFills: (kind: string, code: string) =>

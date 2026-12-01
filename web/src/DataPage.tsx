@@ -3,6 +3,7 @@ import { ArrowRight, Check, Database, Download, RefreshCw, Settings2, ShieldChec
 import { api, ApiError, type JobStatus, type Metric, type Series } from './api'
 import LineChart from './LineChart'
 import { useConfirm, useToast } from './ui/Feedback'
+import DataFreshness from './DataFreshness'
 
 function formatter(unit: string): (v: number) => string {
   if (unit === '元') return (v) => `${(v / 1e8).toLocaleString('zh-CN', { maximumFractionDigits: 0 })} 亿`
@@ -48,6 +49,9 @@ const JOB_TEXT: Record<string, string> = {
   gapfill: '补齐个股日线缺口',
   names: '更新股票与基金名称',
   'ext-backfill': '回填 K 线与估值指标',
+  fundamentals: '同步财报与现金分红',
+  'cn-index-warmup': '补齐境内宽基与估值雷达',
+  'global-index-warmup': '补齐海外与宏观指数',
   derived: '本地重算派生指标',
 }
 
@@ -260,6 +264,9 @@ export default function DataPage() {
           </button>
         </div>
       </div>
+
+      <DataFreshness revision={`${job?.id ?? 0}:${job?.state ?? ''}`} running={!!running} onJob={setJob}
+        onCore={() => startSync(false, true)} onStocks={syncStocksIncremental} />
 
       {showProOps && (
         <section className="panel flex flex-wrap items-center justify-between gap-3 bg-[var(--bg-subtle)] px-5 py-3.5">

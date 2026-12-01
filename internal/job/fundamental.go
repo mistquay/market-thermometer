@@ -22,13 +22,7 @@ func (r *Runner) StartFundamentalSync(from string) (*Status, error) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
-		source := &eastmoney.FundamentalSource{}
-		state, detail := "done", "财报与现金分红同步完成"
-		if err := r.syncFundamental(ctx, source, quarters); err != nil {
-			state, detail = "partial", err.Error()
-			r.logf("✗ %s", detail)
-		}
-		r.finish(id, state, detail)
+		_ = r.finishFundamentalSync(ctx, id, &eastmoney.FundamentalSource{}, quarters, "")
 	}()
 	return r.Current(), nil
 }
@@ -59,7 +53,38 @@ type fundamentalInput interface {
 	Dividends(context.Context, string, string) ([]ds.CashDividend, error)
 }
 
-func (r *Runner) syncFundamental(ctx context.Context, source fundamentalInput, dates []string) error {
+func (r *Runner) runWeeklyFundamentals(ctx context.Context) error {
+	quarters, err := fundamentalQuarters("", r.now())
+	if err != nil {
+		return err
+	}
+	latestDividend, err := r.store.LatestDividendDate(ctx)
+	if err != nil {
+		return err
+	}
+	var from string
+	if date, err := time.Parse(time.DateOnly, latestDividend); err == nil {
+		from = date.AddDate(0, 0, -30).Format(time.DateOnly)
+	}
+	id, err := r.begin("fundamentals")
+	if err != nil {
+		return err
+	}
+	return r.finishFundamentalSync(ctx, id, &eastmoney.FundamentalSource{}, quarters, from)
+}
+
+func (r *Runner) finishFundamentalSync(ctx context.Context, id int64, source fundamentalInput, quarters []string, dividendFrom string) error {
+	err := r.syncFundamental(ctx, source, quarters, dividendFrom)
+	state, detail := "done", "财报与现金分红同步完成"
+	if err != nil {
+		state, detail = "partial", err.Error()
+		r.logf("✗ %s", detail)
+	}
+	r.finish(id, state, detail)
+	return err
+}
+
+func (r *Runner) syncFundamental(ctx context.Context, source fundamentalInput, dates []string, dividendFrom string) error {
 	r.update(func(s *Status) { s.Total = len(dates) + 1 })
 	defer r.stocksUpdated()
 	for _, d := range dates {
@@ -76,8 +101,11 @@ func (r *Runner) syncFundamental(ctx context.Context, source fundamentalInput, d
 	}
 	first, _ := time.Parse(time.DateOnly, dates[len(dates)-1])
 	end := ds.LatestFinalDate(r.now())
+	if dividendFrom == "" || dividendFrom > end {
+		dividendFrom = first.AddDate(-1, 0, 0).Format(time.DateOnly)
+	}
 	r.update(func(s *Status) { s.Current = "现金分红" })
-	rows, err := source.Dividends(ctx, first.AddDate(-1, 0, 0).Format(time.DateOnly), end)
+	rows, err := source.Dividends(ctx, dividendFrom, end)
 	if err != nil {
 		return err
 	}

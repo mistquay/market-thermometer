@@ -7,6 +7,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -14,6 +15,9 @@ import (
 
 // SettingScheduleDone：调度已处理完的最后一个日期（YYYY-MM-DD），保证同一天只处理一次、重启后不重复。
 const SettingScheduleDone = "schedule.done"
+const SettingWeeklyFundamentals = "schedule.weekly_fundamentals"
+const SettingIndexPrewarm = "schedule.prewarm_indices"
+const settingWeeklyFundamentalsDone = "schedule.weekly_fundamentals.done"
 
 // Scheduler 是 mt serve 内置的每日任务（设计文档 §6.4）：
 // 工作日 17:30 起增量同步并打分；当日数据不完整时每 30 分钟重试，22:00 截止。
@@ -30,11 +34,14 @@ type Scheduler struct {
 	logf   func(format string, args ...any)
 
 	// 以下可在测试中替换
-	sync     func(ctx context.Context) error
-	complete func(ctx context.Context, date string) (have, degraded bool, err error)
-	dispatch func(ctx context.Context) (PushReport, error)
+	sync               func(ctx context.Context) error
+	complete           func(ctx context.Context, date string) (have, degraded bool, err error)
+	dispatch           func(ctx context.Context) (PushReport, error)
+	weeklyFundamentals func(context.Context) error
 
-	nextTry time.Time
+	nextTry     time.Time
+	weekMu      sync.Mutex
+	nextWeekTry time.Time
 }
 
 func NewScheduler(r *Runner, p *Pusher) *Scheduler {
@@ -51,6 +58,7 @@ func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 	}
 	s.complete = s.scoredToday
 	s.dispatch = p.Dispatch
+	s.weeklyFundamentals = r.runWeeklyFundamentals
 	return s
 }
 
@@ -103,6 +111,7 @@ func (s *Scheduler) window(ctx context.Context) (start, deadline time.Duration) 
 func (s *Scheduler) tick(ctx context.Context) {
 	now := s.now().In(ds.Shanghai)
 	if wd := now.Weekday(); wd == time.Saturday || wd == time.Sunday {
+		s.tickWeekend(ctx, now)
 		return
 	}
 	today := now.Format("2006-01-02")
@@ -174,6 +183,35 @@ func (s *Scheduler) tick(ctx context.Context) {
 		s.logf("调度：未推送（%s）", rep.Skipped)
 	}
 	s.finish(ctx, today)
+}
+
+func (s *Scheduler) tickWeekend(ctx context.Context, now time.Time) {
+	if now.Hour() < 10 || s.runner == nil || s.runner.store == nil || !s.weekMu.TryLock() {
+		return
+	}
+	defer s.weekMu.Unlock()
+	if now.Before(s.nextWeekTry) {
+		return
+	}
+	enabled, err := s.runner.store.Setting(ctx, SettingWeeklyFundamentals)
+	if err != nil || enabled == "off" {
+		return
+	}
+	year, week := now.ISOWeek()
+	key := fmt.Sprintf("%04d-W%02d", year, week)
+	if done, err := s.runner.store.Setting(ctx, settingWeeklyFundamentalsDone); err != nil || done == key {
+		return
+	}
+	weeklyCtx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+	defer cancel()
+	if err := s.weeklyFundamentals(weeklyCtx); err != nil {
+		s.nextWeekTry = now.Add(time.Hour)
+		s.logf("财报周检未完成：%v", err)
+		return
+	}
+	if err := s.runner.store.SetSetting(ctx, settingWeeklyFundamentalsDone, key); err != nil {
+		s.logf("财报周检未能保存完成日期：%v", err)
+	}
 }
 
 // retryLater 安排下一次尝试，不晚于截止时间（截止时刻还会再试最后一次）。

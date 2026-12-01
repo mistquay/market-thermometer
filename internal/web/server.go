@@ -63,6 +63,7 @@ type Server struct {
 	radarState     radarState
 	liveQuotes     *job.LiveQuoteHub
 	priceAlerts    *job.AlertEngine
+	indexWarmup    *job.IndexWarmup
 	intraday       *tdxIntradayPool
 	indexHistoryMu sync.Mutex
 	indexRetryAt   map[string]time.Time
@@ -82,9 +83,11 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	}, func() bool { return isCNTradingSession(srv.now()) })
 	srv.priceAlerts = job.NewAlertEngine(st, srv.liveQuotes, pusher, func() time.Time { return srv.now() })
 	if runner != nil {
+		srv.indexWarmup = job.NewIndexWarmup(runner, srv.warmRadar)
 		runner.OnStocksUpdated(srv.invalidateScreenerCache)
 		runner.OnStocksUpdated(srv.invalidateMarketBreadth)
 		runner.OnDailySync(srv.priceAlerts.QueueDaily)
+		runner.OnDailySync(srv.indexWarmup.QueueDaily)
 	}
 	if opt.PM.Configured() {
 		srv.pmSim = pmtrade.NewSim(st, opt.PM.Source())
@@ -93,6 +96,8 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 }
 
 func (s *Server) RunPriceAlerts(ctx context.Context) { s.priceAlerts.Run(ctx) }
+
+func (s *Server) RunIndexWarmup(ctx context.Context) { s.indexWarmup.Run(ctx) }
 
 func (s *Server) ConfigureLiveCrypto(sources []string, proxy string) {
 	s.liveQuotes.ConfigureCrypto(sources, s.opt.Crypto.Symbols(), proxy)
@@ -143,6 +148,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/scores", s.auth(s.scores))
 	api.HandleFunc("GET /api/indices/history", s.auth(s.indicesHistory))
 	api.HandleFunc("GET /api/market/breadth-detail", s.auth(s.marketBreadthDetail))
+	api.HandleFunc("GET /api/data/freshness", s.auth(s.dataFreshness))
+	api.HandleFunc("PUT /api/data/freshness/settings", s.auth(s.saveFreshnessSettings))
+	api.HandleFunc("POST /api/data/freshness/{scope}/sync", s.auth(s.startIndexWarmup))
 	api.HandleFunc("GET /api/markets/history", s.auth(s.globalMarketHistory))
 	api.HandleFunc("GET /api/signals", s.auth(s.signals))
 	api.HandleFunc("GET /api/params", s.auth(s.params))

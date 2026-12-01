@@ -634,6 +634,7 @@ func cmdServe(args []string) error {
 	a.runner.SetStrategyWatcher(strategyWatcher)
 	strategyWatchDone := make(chan struct{})
 	priceAlertsDone := make(chan struct{})
+	indexWarmupDone := make(chan struct{})
 	go func() {
 		defer close(strategyWatchDone)
 		strategyWatcher.Run(ctx)
@@ -642,10 +643,17 @@ func cmdServe(args []string) error {
 		defer close(priceAlertsDone)
 		webSrv.RunPriceAlerts(ctx)
 	}()
+	go func() {
+		defer close(indexWarmupDone)
+		if *schedule {
+			webSrv.RunIndexWarmup(ctx)
+		}
+	}()
 	defer func() {
 		stop()
 		<-strategyWatchDone
 		<-priceAlertsDone
+		<-indexWarmupDone
 	}()
 
 	srv := &http.Server{

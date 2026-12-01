@@ -1,0 +1,267 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
+)
+
+type freshnessDomain struct {
+	Key      string `json:"key"`
+	Name     string `json:"name"`
+	Latest   string `json:"latest"`
+	Expected string `json:"expected"`
+	Covered  int    `json:"covered"`
+	Current  int    `json:"current"`
+	Total    int    `json:"total"`
+	Status   string `json:"status"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+type freshnessSettings struct {
+	PrewarmIndices     bool `json:"prewarmIndices"`
+	WeeklyFundamentals bool `json:"weeklyFundamentals"`
+}
+
+func (s *Server) getFreshnessSettings(ctx context.Context) (freshnessSettings, error) {
+	a, err := s.store.Setting(ctx, job.SettingIndexPrewarm)
+	if err != nil {
+		return freshnessSettings{}, err
+	}
+	b, err := s.store.Setting(ctx, job.SettingWeeklyFundamentals)
+	return freshnessSettings{PrewarmIndices: a != "off", WeeklyFundamentals: b != "off"}, err
+}
+
+func (s *Server) dataFreshness(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	domains, err := s.loadFreshness(ctx, s.now())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "数据新鲜度读取失败")
+		return
+	}
+	settings, err := s.getFreshnessSettings(ctx)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "数据维护设置读取失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"domains": domains, "settings": settings})
+}
+
+func (s *Server) saveFreshnessSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PrewarmIndices     *bool `json:"prewarmIndices"`
+		WeeklyFundamentals *bool `json:"weeklyFundamentals"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil || (req.PrewarmIndices == nil && req.WeeklyFundamentals == nil) {
+		writeErr(w, http.StatusBadRequest, "请指定数据维护开关")
+		return
+	}
+	changes := map[string]any{}
+	for _, field := range []struct {
+		key   string
+		value *bool
+	}{
+		{job.SettingIndexPrewarm, req.PrewarmIndices}, {job.SettingWeeklyFundamentals, req.WeeklyFundamentals},
+	} {
+		if field.value == nil {
+			continue
+		}
+		value := "off"
+		if *field.value {
+			value = "on"
+		}
+		if err := s.store.SetSetting(r.Context(), field.key, value); err != nil {
+			writeErr(w, http.StatusInternalServerError, "数据维护设置保存失败")
+			return
+		}
+		changes[field.key] = *field.value
+	}
+	s.audit(r.Context(), "data.freshness.settings", "settings", changes)
+	settings, err := s.getFreshnessSettings(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "数据维护设置读取失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, settings)
+}
+
+func (s *Server) startIndexWarmup(w http.ResponseWriter, r *http.Request) {
+	scope := r.PathValue("scope")
+	if scope != "cn-indices" && scope != "global-indices" {
+		writeErr(w, http.StatusBadRequest, "未知的指数同步范围")
+		return
+	}
+	if s.indexWarmup == nil {
+		writeErr(w, http.StatusServiceUnavailable, "数据同步暂不可用")
+		return
+	}
+	status, err := s.indexWarmup.Start(scope == "global-indices")
+	if errors.Is(err, job.ErrBusy) {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "指数同步启动失败")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, status)
+}
+
+func latestWeekday(t time.Time) time.Time {
+	for t.Weekday() == time.Sunday || t.Weekday() == time.Saturday {
+		t = t.AddDate(0, 0, -1)
+	}
+	return t
+}
+
+func (s *Server) loadFreshness(ctx context.Context, now time.Time) ([]freshnessDomain, error) {
+	marketDate, _ := time.Parse(time.DateOnly, ds.LatestFinalDate(now))
+	marketDate = latestWeekday(marketDate)
+	expected := marketDate.Format(time.DateOnly)
+	prior := latestWeekday(marketDate.AddDate(0, 0, -1)).Format(time.DateOnly)
+	global := latestWeekday(now.UTC().AddDate(0, 0, -1)).Format(time.DateOnly)
+	coverage, err := s.store.Coverage(ctx)
+	if err != nil {
+		return nil, err
+	}
+	last := map[ds.MetricID]string{}
+	for _, item := range coverage {
+		last[item.Metric] = max(last[item.Metric], item.Last)
+	}
+	core := freshnessDomain{Key: "core", Name: "大盘核心指标", Latest: last[ds.CNHS300Close], Expected: expected, Detail: "两融与市场流通市值按 T+1 口径检查。"}
+	for role, metric := range market.CN.Roles {
+		if role == market.RoleBreadth {
+			continue
+		}
+		due := expected
+		if role == market.RoleFloatMV || role == market.RoleMarginBuy {
+			due = prior
+		}
+		core.countDate(last[metric], due)
+	}
+	stocks, err := s.store.FreshStockCoverage(ctx, expected)
+	if err != nil {
+		return nil, err
+	}
+	stock := freshnessDomain{Key: "stocks", Name: "全市场个股日线", Latest: stocks.Latest, Expected: expected,
+		Covered: stocks.Covered, Current: stocks.Current, Total: stocks.Total}
+	quarter := latestRequiredReport(now.In(ds.Shanghai))
+	reports, err := s.store.FreshFundamentalCoverage(ctx, quarter)
+	if err != nil {
+		return nil, err
+	}
+	fundamental := freshnessDomain{Key: "fundamentals", Name: "财报与现金分红", Latest: reports.Report, Expected: quarter,
+		Covered: reports.Covered, Current: reports.Current, Total: max(stocks.Total, reports.Covered), Detail: "财报按已过披露期限的报告期检查。"}
+	if reports.Dividend != "" {
+		fundamental.Detail += fmt.Sprintf(" 分红除权截至 %s。", reports.Dividend)
+	}
+	if reports.Dividend == "" {
+		fundamental.Detail += " 暂无分红记录。"
+	}
+	index, err := s.store.LatestIndexDates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	index["000300"] = max(index["000300"], last[ds.CNHS300Close])
+	cn := freshnessDomain{Key: "cn-indices", Name: "境内宽基指数", Expected: expected}
+	overseas := freshnessDomain{Key: "global-indices", Name: "海外与宏观指数", Expected: global}
+	for _, def := range ds.StrategyIndices() {
+		domain := &cn
+		if def.Global != nil {
+			domain = &overseas
+		}
+		domain.Latest = max(domain.Latest, index[def.Code])
+		domain.countDate(index[def.Code], domain.Expected)
+	}
+	crypto, err := s.cryptoFreshness(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	domains := []freshnessDomain{core, stock, fundamental, cn, overseas, crypto}
+	for i := range domains {
+		domains[i].classify()
+	}
+	return domains, nil
+}
+
+func latestRequiredReport(now time.Time) string {
+	quarterStart := time.Date(now.Year(), (now.Month()-1)/3*3+1, 1, 0, 0, 0, 0, now.Location())
+	for i := range 3 {
+		quarter := quarterStart.AddDate(0, -3*i, -1)
+		lag := 1
+		switch quarter.Month() {
+		case time.June:
+			lag = 2
+		case time.December:
+			lag = 4
+		}
+		endOfDisclosure := time.Date(quarter.Year(), quarter.Month()+time.Month(lag)+1, 1, 0, 0, 0, 0, now.Location())
+		if !now.Before(endOfDisclosure) {
+			return quarter.Format(time.DateOnly)
+		}
+	}
+	return ""
+}
+
+func (m *freshnessDomain) countDate(latest, expected string) {
+	m.Total++
+	if latest != "" {
+		m.Covered++
+	}
+	if latest != "" && latest >= expected {
+		m.Current++
+	}
+}
+
+func (m *freshnessDomain) classify() {
+	if m.Status != "" {
+		return
+	}
+	switch {
+	case m.Covered == 0:
+		m.Status = "missing"
+	case m.Current == 0:
+		m.Status = "lagging"
+	case m.Current < m.Total:
+		m.Status = "partial"
+	default:
+		m.Status = "fresh"
+	}
+}
+
+func (s *Server) cryptoFreshness(ctx context.Context, now time.Time) (freshnessDomain, error) {
+	m := freshnessDomain{Key: "crypto", Name: "加密行情"}
+	c := s.opt.Crypto
+	if !c.Configured() {
+		m.Status = "disabled"
+		m.Detail = "加密行情数据源未启用。"
+		return m, nil
+	}
+	symbols, intervals := c.Symbols(), c.Intervals()
+	m.Total, m.Detail = len(symbols)*len(intervals), "按已配置交易对和归档周期统计。"
+	rows, err := s.store.KlineCoverages(ctx)
+	if err != nil {
+		return m, err
+	}
+	for _, item := range rows {
+		if !slices.Contains(symbols, item.Symbol) || !slices.Contains(intervals, item.Interval) {
+			continue
+		}
+		m.Covered++
+		duration := ds.KlineIntervals[item.Interval]
+		closed := time.UnixMilli(item.Last).Add(duration)
+		m.Latest = max(m.Latest, closed.In(ds.Shanghai).Format("2006-01-02 15:04"))
+		if !closed.After(now) && now.Sub(closed) <= max(duration, 30*time.Minute) {
+			m.Current++
+		}
+	}
+	return m, nil
+}

@@ -54,6 +54,12 @@ func (s *Store) SaveCashDividends(ctx context.Context, items []ds.CashDividend) 
 	return tx.Commit()
 }
 
+func (s *Store) LatestDividendDate(ctx context.Context) (string, error) {
+	var date string
+	err := s.duck.QueryRowContext(ctx, `SELECT coalesce(max(ex_date),'') FROM stock_cash_dividend`).Scan(&date)
+	return date, err
+}
+
 func (s *Store) FundamentalsForStock(ctx context.Context, code string) ([]ds.Fundamental, error) {
 	rows, err := s.duck.QueryContext(ctx, `SELECT code,report_date,published_at,roe,net_profit_yoy,rev_yoy,div_yield_ttm,debt_ratio FROM stock_fundamental
 		WHERE code=? ORDER BY published_at,report_date`, code)
