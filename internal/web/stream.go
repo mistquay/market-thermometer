@@ -92,7 +92,7 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string) 
 		parts := strings.Split(topic, ":")
 		validCrypto := len(parts) == 2 && parts[0] == "crypto" && s.opt.Crypto.Configured() && slices.Contains(symbols, parts[1])
 		validStock := len(parts) == 3 && parts[0] == "quote" && (parts[1] == store.SecStock || parts[1] == store.SecFund) && reFundCode.MatchString(parts[2])
-		if !validCrypto && !validStock {
+		if !validCrypto && !validStock && topic != "alerts" {
 			writeErr(w, http.StatusBadRequest, "无效的行情主题")
 			return
 		}

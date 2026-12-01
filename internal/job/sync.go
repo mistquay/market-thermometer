@@ -55,7 +55,15 @@ type Runner struct {
 	mu              sync.Mutex
 	cur             *Status
 	onStocksUpdated []func()
+	onDailySync     []func(string)
 	strategyWatcher *StrategyWatcher
+}
+
+// OnDailySync registers a callback that queues work after daily sync and simulated matching finish.
+func (r *Runner) OnDailySync(fn func(string)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onDailySync = append(r.onDailySync, fn)
 }
 
 func (r *Runner) SetStrategyWatcher(w *StrategyWatcher) {
@@ -300,9 +308,17 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) {
 	if ctx.Err() == nil && state != "failed" {
 		r.mu.Lock()
 		watcher := r.strategyWatcher
+		daily := append([]func(string){}, r.onDailySync...)
 		r.mu.Unlock()
+		now := r.now()
 		if watcher != nil {
-			watcher.enqueue(r.now())
+			watcher.enqueue(now)
+		}
+		local := now.In(ds.Shanghai)
+		if date := local.Format(time.DateOnly); local.Weekday() != time.Saturday && local.Weekday() != time.Sunday && date == ds.LatestFinalDate(now) {
+			for _, fn := range daily {
+				fn(date)
+			}
 		}
 	}
 }

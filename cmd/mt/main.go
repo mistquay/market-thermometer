@@ -633,13 +633,19 @@ func cmdServe(args []string) error {
 	strategyWatcher := job.NewStrategyWatcher(a.runner, pusher)
 	a.runner.SetStrategyWatcher(strategyWatcher)
 	strategyWatchDone := make(chan struct{})
+	priceAlertsDone := make(chan struct{})
 	go func() {
 		defer close(strategyWatchDone)
 		strategyWatcher.Run(ctx)
 	}()
+	go func() {
+		defer close(priceAlertsDone)
+		webSrv.RunPriceAlerts(ctx)
+	}()
 	defer func() {
 		stop()
 		<-strategyWatchDone
+		<-priceAlertsDone
 	}()
 
 	srv := &http.Server{

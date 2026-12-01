@@ -1,0 +1,59 @@
+package web
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"market-thermometer/internal/store"
+)
+
+func TestPriceAlertsCRUDAndValidation(t *testing.T) {
+	h := newTestServer(t)
+	cookies := testAdminCookies(t, h)
+	const origin = "http://mt.local"
+	const endpoint = "/api/alerts"
+	const rule = `{"kind":"stock","code":"600519","name":"贵州茅台","metric":"pe_pct","op":"lte","threshold":20}`
+	for _, input := range []string{
+		strings.Replace(rule, `"600519"`, `"ABCXYZ"`, 1),
+		strings.Replace(rule, `"stock"`, `"fund"`, 1),
+		strings.Replace(rule, `"lte"`, `"xor"`, 1),
+		strings.Replace(rule, `:20`, `:120`, 1),
+		rule + rule,
+	} {
+		if w := do(h, "POST", endpoint, input, cookies, origin); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid rule: %d %s", w.Code, w.Body)
+		}
+	}
+	w := do(h, "POST", endpoint, rule, cookies, origin)
+	var created store.PriceAlert
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || w.Code != http.StatusCreated || created.ID <= 0 || !created.Enabled || created.CooldownMin != 60 {
+		t.Fatalf("create: %d %s, %v", w.Code, w.Body, err)
+	}
+	path := fmt.Sprintf("%s/%d", endpoint, created.ID)
+	updated := strings.TrimSuffix(rule, "}") + `,"enabled":false,"cooldownMin":5}`
+	if w := do(h, "PUT", path, updated, cookies, origin); w.Code != http.StatusOK {
+		t.Fatalf("update: %d %s", w.Code, w.Body)
+	}
+	var items []store.PriceAlert
+	w = do(h, "GET", endpoint, "", cookies, origin)
+	if err := json.Unmarshal(w.Body.Bytes(), &items); err != nil || w.Code != http.StatusOK || len(items) != 1 || items[0].Enabled || items[0].CooldownMin != 5 {
+		t.Fatalf("list: %d %s, %v", w.Code, w.Body, err)
+	}
+	for _, tc := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{"GET", endpoint + "/logs", "", http.StatusOK},
+		{"GET", endpoint + "/logs?limit=201", "", http.StatusBadRequest},
+		{"DELETE", path, "", http.StatusOK},
+		{"DELETE", path, "", http.StatusNotFound},
+		{"PUT", path, rule, http.StatusNotFound},
+	} {
+		if w := do(h, tc.method, tc.path, tc.body, cookies, origin); w.Code != tc.status {
+			t.Fatalf("%s %s: %d %s", tc.method, tc.path, w.Code, w.Body)
+		}
+	}
+}

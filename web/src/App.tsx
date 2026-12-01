@@ -33,6 +33,7 @@ import CommandPalette from './CommandPalette'
 import Login from './Login'
 import { OnboardingModal } from './OnboardingModal'
 import { ErrorBoundary } from './ui/ErrorBoundary'
+import { AlertCenter } from './PriceAlerts'
 
 const Overview = lazy(() => import('./Overview'))
 const History = lazy(() => import('./History'))
@@ -372,6 +373,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            <AlertCenter />
             <button
               type="button"
               onClick={() => setGuideOpen(true)}

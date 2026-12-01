@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"sort"
@@ -57,6 +58,15 @@ type LiveQuote struct {
 	Source    string       `json:"source"`
 	Bids      []QuoteLevel `json:"bids,omitempty"`
 	Asks      []QuoteLevel `json:"asks,omitempty"`
+}
+
+func (q LiveQuote) AlertSample() (float64, float64, time.Time, bool) {
+	at, err := time.ParseInLocation("2006-01-02 15:04:05", q.Time, ds.Shanghai)
+	change := q.ChangePct
+	if q.PreClose <= 0 {
+		change = math.NaN()
+	}
+	return q.Price, change, at, q.Trading && err == nil
 }
 
 // tdxIntradayPool 管理当前 Web 服务的分钟行情与盘口连接。

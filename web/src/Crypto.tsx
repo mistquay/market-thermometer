@@ -6,6 +6,7 @@ import { useTheme } from './theme'
 import { RENDERERS, useKlineRenderer, type KlineData } from './kline/kline'
 import { useToast } from './ui/Feedback'
 import { useLiveStream } from './hooks/useLiveStream'
+import { SetAlertButton } from './PriceAlerts'
 
 const IV_TEXT: Record<string, string> = { '1m': '1 分', '5m': '5 分', '15m': '15 分', '1h': '1 小时', '4h': '4 小时', '1d': '日线' }
 const IV_MS: Record<string, number> = {
@@ -314,10 +315,13 @@ export default function Crypto() {
           <h1 className="m-0">加密行情</h1>
           <p className="sub mt-1">7×24 本地 K 线与实时现价监控（存储于本地 DuckDB 时序库）。</p>
         </div>
-        <button type="button" className="btn" onClick={openModuleCfg}>
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          交易对与代理设置
-        </button>
+        <div className="actions flex-wrap">
+          {state?.configured && symbol && <SetAlertButton target={{ kind: 'crypto', code: symbol, name: '' }} />}
+          <button type="button" className="btn" onClick={openModuleCfg}>
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            交易对与代理设置
+          </button>
+        </div>
       </div>
 
       {error && (

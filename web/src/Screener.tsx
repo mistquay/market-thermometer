@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BookmarkPlus, CandlestickChart, ChevronLeft, ChevronRight, Download, Filter, History, RefreshCw, RotateCcw, Star, Wallet, X } from 'lucide-react'
 import { api, ApiError, type ScreenerPreset, type ScreenerResp, type ScreenerRow } from './api'
 import { useToast } from './ui/Feedback'
+import { SetAlertButton } from './PriceAlerts'
 
 type FilterState = {
   kind: 'stock' | 'fund' | 'all'
@@ -308,6 +309,7 @@ export default function Screener() {
           </p>
         </div>
         <div className="actions flex-wrap">
+          <SetAlertButton />
           <button className="btn" disabled={!data?.items?.length} onClick={exportCSV}>
             <Download className="h-3.5 w-3.5" />
             导出 CSV

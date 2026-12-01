@@ -195,7 +195,9 @@ func (h *LiveQuoteHub) publish(key string, forTopic *liveTopic, event LiveEvent,
 	if previousPriority >= 0 && (priority < 0 || priority > previousPriority) && now.Sub(last.at) < 10*time.Second {
 		return
 	}
-	t.latest[event.Type] = liveSnapshot{event: event, at: now, source: source}
+	if key != "alerts" {
+		t.latest[event.Type] = liveSnapshot{event: event, at: now, source: source}
+	}
 	for client := range t.clients {
 		select {
 		case client <- event:

@@ -1,0 +1,147 @@
+package job
+
+import (
+	"context"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/notify"
+	"market-thermometer/internal/store"
+)
+
+func TestAlertCrossingCooldownDisabledAndConcurrentDelivery(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "alerts.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	start := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	rule := store.PriceAlert{Kind: "stock", Code: "600519", Metric: "price", Op: "gte", Threshold: 100, Enabled: true, CooldownMin: 60}
+	rule, err = st.SavePriceAlert(ctx, rule, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer hub.Close()
+	events, release := hub.Subscribe("alerts")
+	defer release()
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return start })
+	pushes := make(chan notify.Message, 4)
+	engine.send = func(_ context.Context, msg notify.Message) { pushes <- msg }
+	done := make(chan struct{})
+	go func() { defer close(done); engine.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	observe := func(min int, price float64) {
+		t.Helper()
+		at := start.Add(time.Duration(min) * time.Minute)
+		if err := engine.observe(ctx, rule, price, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe(0, 105) // Establish an initial baseline inside the condition.
+	observe(1, 99)
+	observe(2, 100)
+	observe(3, 99)
+	observe(4, 105)  // Cooldown prevents a notification.
+	observe(61, 105) // Remaining inside the range does not retrigger.
+	observe(62, 99)
+	var wg sync.WaitGroup
+	var failed atomic.Bool
+	for range 8 {
+		wg.Go(func() {
+			at := start.Add(63 * time.Minute)
+			if err := engine.observe(ctx, rule, 101, at, at); err != nil {
+				failed.Store(true)
+			}
+		})
+	}
+	wg.Wait()
+	if failed.Load() {
+		t.Fatal("concurrent observations returned errors")
+	}
+	deactivated := rule
+	deactivated.Enabled = false
+	if _, err := st.SavePriceAlert(ctx, deactivated, start); err != nil {
+		t.Fatal(err)
+	}
+	observe(125, 99)
+	observe(126, 102)
+	logs, err := st.PriceAlertLogs(ctx, 50)
+	if err != nil || len(logs) != 2 || logs[0].Value != 101 || logs[1].Value != 100 {
+		t.Fatalf("unexpected alert history: %v, %v", logs, err)
+	}
+	for i := len(logs) - 1; i >= 0; i-- {
+		select {
+		case event := <-events:
+			if event.Type != "alert_triggered" || event.Data.(store.PriceAlertLog).ID != logs[i].ID {
+				t.Fatalf("unexpected SSE event %v", event)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("missing SSE event")
+		}
+		select {
+		case push := <-pushes:
+			if len(push.Lines) != 1 || push.Lines[0] != logs[i].Message {
+				t.Fatalf("unexpected notification %v", push)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("missing notification")
+		}
+	}
+}
+
+func TestDailyAlertsReadOnlyFinalDatedLocalIndicators(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "daily-alerts.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer hub.Close()
+	now := time.Date(2026, 11, 30, 18, 0, 0, 0, ds.Shanghai)
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	for _, rule := range []store.PriceAlert{
+		{Kind: "stock", Code: "600519", Metric: "pe_pct", Op: "lte", Threshold: 20, Enabled: true, CooldownMin: 60},
+		{Kind: "stock", Code: "600519", Metric: "rsi14", Op: "lte", Threshold: 40, Enabled: true, CooldownMin: 60},
+	} {
+		if _, err := st.SavePriceAlert(ctx, rule, now.AddDate(0, 0, -1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var prices []ds.StockBar
+	var valuations []ds.StockExt
+	for i := range 65 {
+		date := now.AddDate(0, 0, i-63).Format(time.DateOnly)
+		close, pe := 100+float64(i), 20+float64(i)
+		if i == 63 {
+			close, pe = 110, 5
+		}
+		prices = append(prices, ds.StockBar{Date: date, Close: close, Mult: 1})
+		valuations = append(valuations, ds.StockExt{Date: date, PETTM: &pe})
+	}
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600519": prices}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{"600519": valuations}); err != nil {
+		t.Fatal(err)
+	}
+	for _, date := range []string{"2026-11-29", "2026-11-30", "2026-11-30"} {
+		if err := engine.EvaluateDaily(ctx, date); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logs, err := st.PriceAlertLogs(ctx, 10)
+	if err != nil || len(logs) != 2 {
+		t.Fatalf("expected exact-date local RSI and PE triggers: %v, %v", logs, err)
+	}
+	if logs[0].Metric != "pe_pct" || logs[0].Value != 1.6 || logs[1].Metric != "rsi14" || logs[1].Value > 40 {
+		t.Fatalf("unexpected daily alert values: %v", logs)
+	}
+}

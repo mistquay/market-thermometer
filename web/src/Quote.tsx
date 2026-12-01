@@ -8,6 +8,7 @@ import { RENDERERS, useKlineRenderer, type KlineData, type KlineMarker } from '.
 import { NotesBox } from './NotesBox'
 import { useToast } from './ui/Feedback'
 import { useLiveStream } from './hooks/useLiveStream'
+import { SetAlertButton } from './PriceAlerts'
 
 const KIND_TEXT: Record<string, string> = { stock: '股票', fund: '场内基金', ofund: '场外基金' }
 const MAS = [20, 60, 250]
@@ -820,6 +821,7 @@ export default function Quote() {
             <div className="flex flex-wrap items-center gap-2">
               {(data.kind === 'stock' || data.kind === 'fund') && (
                 <>
+                  <SetAlertButton target={{ kind: data.kind, code: data.code, name: data.name ?? '' }} />
                   <button
                     type="button"
                     className="btn btn-ghost h-8 px-2.5 text-xs"

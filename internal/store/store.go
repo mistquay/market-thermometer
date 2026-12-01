@@ -147,6 +147,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"stockwatch", st.migrateStockWatch},
 		{"screener-preset", st.migrateScreenerPresets},
 		{"custom-strategy", st.migrateCustomStrategy},
+		{"price-alerts", st.migrateAlerts},
 		{"appconfig", st.migrateAppConfig},
 		{"plugins", st.migratePlugins},
 		{"duckdb-legacy", st.migrateLegacyToDuckDB},

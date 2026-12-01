@@ -304,6 +304,14 @@ export type PluginsCatalogResp = {
 }
 
 export type SecurityHit = { code: string; kind: 'stock' | 'fund' | 'ofund'; name: string; type?: string; hasData: boolean; delisted?: boolean }
+
+export type AlertTarget = { kind: 'stock' | 'fund' | 'crypto'; code: string; name: string }
+export type AlertMetric = 'price' | 'change_pct' | 'pe_pct' | 'rsi14'
+export type PriceAlertInput = AlertTarget & {
+  metric: AlertMetric; op: 'gte' | 'lte'; threshold: number; cooldownMin: number; enabled: boolean; note: string
+}
+export type PriceAlert = PriceAlertInput & { id: number; createdAt: number; lastTriggeredAt: number }
+export type PriceAlertLog = AlertTarget & { id: number; alertId: number; metric: AlertMetric; value: number; message: string; triggeredAt: number }
 export type PortfolioItem = { kind: string; code: string; weight: number; name?: string }
 export type PortfolioData = { id: number; name: string; note: string; start: string; items: PortfolioItem[]; updatedAt: string }
 export type PfStats = { totalRet: number; cagr: number; vol: number; maxDD: number; sharpe: number | null }
@@ -716,6 +724,10 @@ export const api = {
   startExtBackfill: () => request<JobStatus>('POST', '/api/jobs/ext-backfill'),
   startGapFill: (source: string, codes: string[]) => request<JobStatus>('POST', '/api/jobs/gapfill', { source, codes }),
   searchSecurities: (q: string) => request<{ items: SecurityHit[]; names: number }>('GET', `/api/securities/search?q=${encodeURIComponent(q)}`),
+  priceAlerts: () => request<PriceAlert[]>('GET', '/api/alerts'),
+  savePriceAlert: (data: PriceAlertInput, id?: number) => request<PriceAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/${id}` : '/api/alerts', data),
+  deletePriceAlert: (id: number) => request<{ ok: boolean }>('DELETE', `/api/alerts/${id}`),
+  priceAlertLogs: (limit = 50) => request<PriceAlertLog[]>('GET', `/api/alerts/logs?limit=${limit}`),
   securitySeries: (kind: string, code: string, opts?: { before?: string; refresh?: boolean }) => {
     const q = new URLSearchParams()
     if (opts?.before) q.set('before', opts.before)

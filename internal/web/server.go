@@ -61,6 +61,7 @@ type Server struct {
 	screenerCache  screenerCache
 	radarState     radarState
 	liveQuotes     *job.LiveQuoteHub
+	priceAlerts    *job.AlertEngine
 	intraday       *tdxIntradayPool
 	indexHistoryMu sync.Mutex
 	simOrderMu     sync.Mutex
@@ -79,14 +80,18 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	srv.liveQuotes = job.NewLiveQuoteHub(opt.Crypto, func(ctx context.Context, kind, code string) (any, error) {
 		return srv.loadSecurityQuote(ctx, kind, code)
 	}, func() bool { return isCNTradingSession(srv.now()) })
+	srv.priceAlerts = job.NewAlertEngine(st, srv.liveQuotes, pusher, func() time.Time { return srv.now() })
 	if runner != nil {
 		runner.OnStocksUpdated(srv.invalidateScreenerCache)
+		runner.OnDailySync(srv.priceAlerts.QueueDaily)
 	}
 	if opt.PM.Configured() {
 		srv.pmSim = pmtrade.NewSim(st, opt.PM.Source())
 	}
 	return srv
 }
+
+func (s *Server) RunPriceAlerts(ctx context.Context) { s.priceAlerts.Run(ctx) }
 
 func (s *Server) ConfigureLiveCrypto(sources []string, proxy string) {
 	s.liveQuotes.ConfigureCrypto(sources, s.opt.Crypto.Symbols(), proxy)
@@ -173,6 +178,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/securities/{kind}/{code}/intraday", s.auth(s.securityIntraday))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/fills", s.auth(s.securityFills))
 	api.HandleFunc("GET /api/stream", s.auth(s.stream))
+	api.HandleFunc("GET /api/alerts", s.auth(s.listPriceAlerts))
+	api.HandleFunc("POST /api/alerts", s.auth(s.savePriceAlert))
+	api.HandleFunc("PUT /api/alerts/{id}", s.auth(s.savePriceAlert))
+	api.HandleFunc("DELETE /api/alerts/{id}", s.auth(s.deletePriceAlert))
+	api.HandleFunc("GET /api/alerts/logs", s.auth(s.listPriceAlertLogs))
 	api.HandleFunc("POST /api/jobs/names", s.auth(s.startNames))
 	api.HandleFunc("GET /api/portfolios", s.auth(s.portfolios))
 	api.HandleFunc("POST /api/portfolios", s.auth(s.savePortfolio))
