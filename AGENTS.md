@@ -1,6 +1,6 @@
 # AGENTS.md — Market Thermometer（脉图投研）工程与协作规范
 
-> 本文件面向所有接手本仓库的编码 Agent（Codex、Claude Code、Antigravity 等）。动手改代码前请先通读本文件以及 `docs/phase5-plan.md`。
+> 本文件面向所有接手本仓库的编码 Agent（Codex、Claude Code、Antigravity 等）。动手改代码前请先通读本文件以及 `docs/phase6-plan.md`。
 
 ---
 
@@ -10,12 +10,13 @@
 
 ### 必读文档（按顺序）
 
-1. `docs/phase5-plan.md`：**当前主任务清单（2026-12-01）**——包含本次 Code Review 返修项（`R1`–`R6`，优先清零）与下一期阶段五（`T5.1`–`T5.10`）可执行实施方案。
-2. `docs/next-phase-plan.md`：上一周期（阶段一～四）完成记录与 `T4.1` Polymarket 14 天采样窗口验收明细。
-3. `docs/roadmap.md`：平台整体演进历史、核心与插件边界、交易安全红线。
-4. `docs/design.md`：温度计打分模型、数据源实测结论、回测基线结论。
-5. `docs/plugin-protocol.md`：外部子进程插件 JSON-RPC 2.0 协议规范。
-6. `docs/handoff.md`：历史踩坑记录、实盘/本地验证清单。
+1. `docs/phase6-plan.md`：**当前主任务清单（2026-12-01 晚）**——包含 P0 核心缺陷根治（多源序列合并、首页 5 秒极速优先同步、ERP 独立曲线与估值解耦、K 线看盘开屏即用、回测排版与图例重叠修复）、UI 重塑与高级投研功能长周期规划（`T6.1`–`T6.18`）。
+2. `docs/phase5-plan.md`：阶段五（`R1`–`R6`、`T5.1`–`T5.9`）完成记录与 `T5.10`（延续 `T4.1`）门禁说明。
+3. `docs/next-phase-plan.md`：阶段一～四完成记录与 `T4.1` Polymarket 14 天采样窗口验收明细。
+4. `docs/roadmap.md`：平台整体演进历史、核心与插件边界、交易安全红线。
+5. `docs/design.md`：温度计打分模型、数据源实测结论、回测基线结论。
+6. `docs/plugin-protocol.md`：外部子进程插件 JSON-RPC 2.0 协议规范。
+7. `docs/handoff.md`：历史踩坑记录、实盘/本地验证清单。
 
 ### 当前架构基线（2026-12-01）
 
@@ -84,4 +85,4 @@
    - 东财 `push2his`（K 线）容易封 IP，已配置 10 分钟冷却短路，核心指标不依赖它；
    - 腾讯 `fqkline` 批量高频易触发 WAF 501，且其“后复权”口径不一致（不要用后复权）。
 5. **`stock_daily_ext` 历史脏数据**：约 625 行历史 `stockdb` 数据存在 `high < close` 或 `low > close`，因子/回测读取高低价时必须做防御性修正（`high = max(high, open, close)`, `low = min(low, open, close)`），并在阶段一执行一次性清洗。
-6. **文档同步**：每完成 `docs/phase5-plan.md`（及历史遗留项 `docs/next-phase-plan.md`）中的任务项，顺手勾选状态并在阶段完成时同步更新 `docs/roadmap.md`。
+6. **文档同步**：每完成 `docs/phase6-plan.md`（及历史门禁项 `docs/phase5-plan.md` / `docs/next-phase-plan.md`）中的任务项，顺手勾选状态并在阶段完成时同步更新 `docs/roadmap.md`。

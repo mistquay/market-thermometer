@@ -142,4 +142,4 @@
 
 - **阶段五（2026-12-01）**：R1–R6 与 T5.1–T5.9 已完成。看盘新增多条件告警、技术副图和本地市场广度。回测覆盖境内外指数、独立基准、交易区间定位和走步压力检验。模拟盘新增独立跟随设置、提案审批、自动模拟和收益归因。数据同步页提供六域新鲜度及定时保鲜，设置页可备份和选择性恢复投研工作区，总览可查历史简报并按设置在盘后归档推送。T5.10 保持等待北京时间 12 月 15 日 10:30 的样本窗到期。
 
-当前活跃执行清单（2026-12-01 Review 返修 + 阶段五规划）见 [docs/phase5-plan.md](phase5-plan.md)，上一周期执行与采样记录见 [docs/next-phase-plan.md](next-phase-plan.md)，协作与分段提交规范见 [AGENTS.md](../AGENTS.md)（历史交接备忘见 `docs/handoff.md`）。
+当前活跃执行清单（阶段六：核心缺陷根治 + 界面重塑 + 高级投研 `T6.1`–`T6.18`）见 [docs/phase6-plan.md](phase6-plan.md)，阶段五记录见 [docs/phase5-plan.md](phase5-plan.md)，早期阶段一～四记录见 [docs/next-phase-plan.md](next-phase-plan.md)，协作与分段提交规范见 [AGENTS.md](../AGENTS.md)（历史交接备忘见 `docs/handoff.md`）。
