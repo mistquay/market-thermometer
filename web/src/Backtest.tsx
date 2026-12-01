@@ -14,6 +14,7 @@ import ResearchReportActions from './ResearchReport'
 import { temperatureReport } from './researchReports'
 const Robustness = lazy(() => import('./Robustness'))
 import { useConfirm, useToast } from './ui/Feedback'
+import { readBacktestRoute, type Workbench } from './backtestRoute'
 
 type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean }
 type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
@@ -169,18 +170,6 @@ function setPath(p: FullParams, path: string, v: number | boolean): FullParams {
 function dirClass(x: number | null) {
   if (x === null || Math.abs(x) < 0.0005) return ''
   return x > 0 ? 'up' : 'down'
-}
-
-type Workbench = 'thermo' | 'custom' | 'rotation' | 'combo'
-
-function readBacktestRoute() {
-  const query = new URLSearchParams(location.hash.split('?')[1])
-  const tab = query.get('workbench')
-  const workbench: Workbench = tab === 'custom' || tab === 'rotation' || tab === 'combo' ? tab : 'thermo'
-  const id = Number(query.get('strategy'))
-  const strategyId = Number.isSafeInteger(id) && id > 0 ? id : undefined
-  const pool = workbench === 'rotation' ? [...new Set((query.get('universe') ?? '').split(',').filter(code => /^\d{6}$/.test(code)))].slice(0, 12) : []
-  return { workbench, strategyId, pool: pool.length > 1 ? pool : undefined }
 }
 
 export default function Backtest() {
