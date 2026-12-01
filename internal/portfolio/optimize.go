@@ -149,8 +149,8 @@ func optimize(p pricePanel, start string, cap float64) AllocationAnalysis {
 	}
 	normalizeWeights(inverseVol)
 	parity := riskParity(cov, inverseVol)
-	projectWeights(inverseVol, inverseVol, cap)
-	projectWeights(parity, parity, cap)
+	projectRiskWeights(inverseVol, inverseVol, cap)
+	projectRiskWeights(parity, parity, cap)
 	minimum := optimizeWeighted(mu, cov, cap, initial, false)
 	maximum := optimizeWeighted(mu, cov, cap, minimum, true)
 	cloud, sampledBest := sampleFrontier(mu, cov, cap)
@@ -284,6 +284,51 @@ func projectWeights(raw, out []float64, cap float64) {
 	}
 	for i, value := range raw {
 		out[i] = min(cap, max(0, value-(lo+hi)/2))
+	}
+}
+
+// projectRiskWeights caps risk-derived weights while preserving the original
+// proportions among assets that are still below the cap.
+func projectRiskWeights(raw, out []float64, cap float64) {
+	source := append([]float64(nil), raw...)
+	for i := range out {
+		out[i] = 0
+	}
+	active := make([]int, 0, len(source))
+	for i, value := range source {
+		if value > 0 {
+			active = append(active, i)
+		}
+	}
+	remaining := 1.0
+	for len(active) > 0 && remaining > 1e-12 {
+		var total float64
+		for _, i := range active {
+			total += source[i]
+		}
+		if total <= 0 {
+			break
+		}
+		next := active[:0]
+		capped := false
+		for _, i := range active {
+			weight := remaining * source[i] / total
+			if weight > cap {
+				out[i] += cap
+				remaining -= cap
+				capped = true
+			} else {
+				next = append(next, i)
+			}
+		}
+		if !capped {
+			for _, i := range next {
+				out[i] += remaining * source[i] / total
+			}
+			remaining = 0
+			break
+		}
+		active = next
 	}
 }
 

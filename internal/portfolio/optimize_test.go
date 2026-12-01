@@ -126,3 +126,15 @@ func TestAllAllocationMethodsRespectSingleAssetCap(t *testing.T) {
 		}
 	}
 }
+
+func TestRiskWeightCapPreservesRelativeWeightsAfterCapping(t *testing.T) {
+	raw := []float64{.8, .1, .06, .04}
+	out := make([]float64, len(raw))
+	projectRiskWeights(raw, out, .3)
+	want := []float64{.3, .3, .24, .16}
+	for i := range want {
+		if math.Abs(out[i]-want[i]) > 1e-9 {
+			t.Fatalf("risk weight projection = %v, want %v", out, want)
+		}
+	}
+}
