@@ -236,3 +236,18 @@ func TestSimulationUsesBoardLimitsAndRoundedPrice(t *testing.T) {
 		t.Fatal("incorrect split-adjusted ST down-limit price")
 	}
 }
+
+func TestAtPriceLimitUsesIntegerCentRounding(t *testing.T) {
+	if !AtPriceLimit("600000", "", Buy, 1.15, 1.27, 1) || AtPriceLimit("600000", "", Buy, 1.15, 1.26, 1) {
+		t.Fatal("1.15 * 1.10 must round to a 1.27 limit-up price")
+	}
+}
+
+func TestSTBoardLimitUsesBoardBeforeSTRate(t *testing.T) {
+	if AtPriceLimit("300001", "ST 创业板", Buy, 10, 10.8, 1) {
+		t.Fatal("ST创业板 should not use the 5% main-board limit")
+	}
+	if !AtPriceLimit("300001", "ST 创业板", Buy, 10, 12, 1) {
+		t.Fatal("ST创业板 should use the 20% board limit")
+	}
+}

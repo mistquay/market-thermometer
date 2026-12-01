@@ -327,16 +327,16 @@ func round(x float64, digits int) float64 {
 
 func priceLimitRate(code, name string) float64 {
 	name = strings.TrimSpace(strings.ToUpper(name))
-	for _, prefix := range []string{"ST", "*ST", "SST", "S*ST"} {
-		if strings.HasPrefix(name, prefix) {
-			return .05
-		}
-	}
 	if ds.IsBeijingShare(code) {
 		return .30
 	}
 	if strings.HasPrefix(code, "300") || strings.HasPrefix(code, "301") || strings.HasPrefix(code, "688") || strings.HasPrefix(code, "689") {
 		return .20
+	}
+	for _, prefix := range []string{"ST", "*ST", "SST", "S*ST"} {
+		if strings.HasPrefix(name, prefix) {
+			return .05
+		}
 	}
 	return .10
 }
@@ -355,11 +355,18 @@ func AtPriceLimit(code, name, side string, previous, close, mult float64) bool {
 	if ds.IsExchangeFund(code) {
 		precision = 3
 	}
+	scale := math.Pow10(precision)
+	prevUnits := int64(math.Round(base * scale))
+	pct := int64(math.Round(rate * 100))
+	limitUnits := func(delta int64) int64 {
+		return (prevUnits*(100+delta) + 50) / 100
+	}
+	closeUnits := int64(math.Round(close * scale))
 	switch side {
 	case Buy:
-		return round(close, precision) >= round(base*(1+rate), precision)
+		return closeUnits >= limitUnits(pct)
 	case Sell:
-		return round(close, precision) <= round(base*(1-rate), precision)
+		return closeUnits <= limitUnits(-pct)
 	}
 	return false
 }
