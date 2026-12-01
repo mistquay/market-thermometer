@@ -311,7 +311,7 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
                   <td className="num mono">{fmtNumber(p.price,3)} <span className="muted small">{p.priceDate.slice(5)}</span></td>
                   <td className="num mono">{money(p.value)}</td>
                   <td className={`num mono ${dir(p.pnl)}`}>{money(p.pnl)}</td>
-                  <td className="num mono">{((p.value / s.equity) * 100).toFixed(1)}%</td>
+                  <td className="num mono">{fmtNumber((p.value / s.equity) * 100,1)}%</td>
                 </tr>
               ))}
             </tbody>

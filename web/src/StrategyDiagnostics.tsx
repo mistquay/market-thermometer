@@ -111,7 +111,7 @@ export default function StrategyDiagnostics({ spec, saved }: { spec: CustomSpec;
         {Object.entries(labels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select></label>
       <div className="table-scroll"><table className="table static"><caption>{scan.axisLabels.join(' × ')}</caption><thead><tr><th>参数值</th>{scan.result.axes[0].values.map((value) => <th key={value}>{value}</th>)}</tr></thead><tbody>
-        {scan.result.cells.map((row, index) => <tr key={index}><th scope="row">{scan.result.axes[1]?.values[index] ?? '结果'}</th>{row.map((cell, column) => <td key={column} style={{ backgroundColor: `color-mix(in srgb, var(--accent) ${high > low ? 7 + (cell[metric] - low) / (high - low) * 27 : 12}%, var(--panel))` }}>{metric === 'sharpe' ? cell[metric].toFixed(2) : pct(cell[metric])}</td>)}</tr>)}
+        {scan.result.cells.map((row, index) => <tr key={index}><th scope="row">{scan.result.axes[1]?.values[index] ?? '结果'}</th>{row.map((cell, column) => <td key={column} style={{ backgroundColor: `color-mix(in srgb, var(--accent) ${high > low ? 7 + (cell[metric] - low) / (high - low) * 27 : 12}%, var(--panel))` }}>{metric === 'sharpe' ? fmtNumber(cell[metric],2) : pct(cell[metric])}</td>)}</tr>)}
       </tbody></table></div>
     </div>}
     <WalkForwardDiagnostics spec={spec} axis={effectiveX} axisLabel={effectiveX.label} candidates={xValues} />

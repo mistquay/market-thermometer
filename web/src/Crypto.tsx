@@ -380,7 +380,7 @@ export default function Crypto() {
                     {liveOn ? '实时 · 2s' : '已暂停'}
                   </button>
                   <span className="text-lg font-bold tracking-tight mono text-[var(--ink)]">
-                    ${price.price.toFixed(digitsFor(price.price))}
+                    ${fmtNumber(price.price,digitsFor(price.price))}
                   </span>
                   {chg !== null && (
                     <span

@@ -157,7 +157,7 @@ export default function History() {
         }
       }
       if (!base) return raw
-      return raw.map((v) => (v == null ? null : +(((v / base!) - 1) * 100).toFixed(2)))
+      return raw.map((v) => (v == null ? null : +fmtNumber(((v / base!) - 1) * 100,2)))
     }
 
     const hs300Raw = col('close')
@@ -378,7 +378,7 @@ export default function History() {
               )}
             </div>
             <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-              区间 {sliceInfo.cLow?.toFixed(0)} ~ {sliceInfo.cHigh?.toFixed(0)}
+              区间 {fmtNumber(sliceInfo.cLow,0)} ~ {fmtNumber(sliceInfo.cHigh,0)}
             </div>
           </div>
 

@@ -239,7 +239,7 @@ function Editor({ draft, setDraft, onSave, onCancel }: { draft: PortfolioData; s
                 <td><span className="mono">{it.code}</span> {it.name}</td>
                 <td className="muted">{KIND_TEXT[it.kind]}</td>
                 <td className="num"><input className="pf-weight" type="number" min={0} step="any" value={it.weight} onChange={(e) => setItem(i, { weight: e.target.valueAsNumber || 0 })} /></td>
-                <td className="num mono">{total > 0 ? `${((it.weight / total) * 100).toFixed(1)}%` : '—'}</td>
+                <td className="num mono">{total > 0 ? `${fmtNumber((it.weight / total) * 100,1)}%` : '—'}</td>
                 <td className="num"><button className="btn btn-ghost" onClick={() => setDraft({ ...draft, items: draft.items.filter((_, k) => k !== i) })}>移除</button></td>
               </tr>
             ))}

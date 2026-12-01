@@ -355,7 +355,7 @@ export default function Backtest() {
       let peak = 0
       return eq.map((v) => {
         if (v > peak) peak = v
-        return peak > 0 ? +((v / peak - 1) * 100).toFixed(2) : 0
+        return peak > 0 ? +fmtNumber((v / peak - 1) * 100,2) : 0
       })
     }
 
@@ -1086,7 +1086,7 @@ export default function Backtest() {
                   {benchmarkRet !== null ? pct(benchmarkRet) : holdBase ? pct(holdBase.totalRet) : '—'}
                 </div>
                 <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-                  {r?.config.cashYield === 'none' ? '空仓不计息' : r?.config.cashYield === 'fixed' ? `空仓现金年化 ${((r.config.cashRate ?? 0) * 100).toFixed(1)}%` : '空仓按本地十年期国债计息'} · 期间触发 {thermoSignals.length} 次温度信号
+                  {r?.config.cashYield === 'none' ? '空仓不计息' : r?.config.cashYield === 'fixed' ? `空仓现金年化 ${fmtNumber((r.config.cashRate ?? 0) * 100,1)}%` : '空仓按本地十年期国债计息'} · 期间触发 {thermoSignals.length} 次温度信号
                 </div>
               </div>
             </div>
@@ -1234,10 +1234,10 @@ export default function Backtest() {
                             <td className={`num mono font-semibold ${dirClass(s.totalRet)}`}>{pct(s.totalRet)}</td>
                             <td className={`num mono ${dirClass(s.cagr)}`}>{pct(s.cagr)}</td>
                             <td className="num mono down">{pct(s.maxDD)}</td>
-                            <td className="num mono">{s.sharpe?.toFixed(2) ?? '—'}</td>
-                            <td className="num mono">{s.sortino?.toFixed(2) ?? '—'}</td>
-                            <td className="num mono">{s.calmar?.toFixed(2) ?? '—'}</td>
-                            <td className="num mono">{s.informationRatio?.toFixed(2) ?? '—'}</td>
+                            <td className="num mono">{fmtNumber(s.sharpe,2) ?? '—'}</td>
+                            <td className="num mono">{fmtNumber(s.sortino,2) ?? '—'}</td>
+                            <td className="num mono">{fmtNumber(s.calmar,2) ?? '—'}</td>
+                            <td className="num mono">{fmtNumber(s.informationRatio,2) ?? '—'}</td>
                             <td className="num mono">{pct(s.turnover ?? null)}</td>
                             <td className="num mono">{Math.round(s.exposure * 100)}%</td>
                             <td className="num mono">{s.switches}</td>

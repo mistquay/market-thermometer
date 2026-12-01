@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { memo, useEffect, useState } from 'react'
 import { api, type CryptoDirection, type CryptoFunding, type CryptoResonance, type CryptoTick, type CryptoTickerSnapshot } from './api'
 import EChart, { cssVar } from './EChart'
@@ -76,7 +77,7 @@ export function CryptoSignals({ symbol, intervals, syncing, market }: { symbol: 
     <div className="flex flex-wrap gap-3">
       {signals?.periods.map(period => <div key={period.interval} className="border-l border-[var(--line)] pl-2 text-xs" title={period.asOf ? `截至 ${new Date(period.asOf).toLocaleString('zh-CN')}` : undefined}>
         <div><strong>{intervals[period.interval] ?? period.interval}</strong> <span className={dirClass(period.trend)}>{dirLabel[period.trend]}</span></div>
-        <div className="muted">RSI {period.rsi?.toFixed(0) ?? '—'} · MACD <span className={dirClass(period.macd)}>{dirLabel[period.macd]}</span></div>
+        <div className="muted">RSI {fmtNumber(period.rsi,0)} · MACD <span className={dirClass(period.macd)}>{dirLabel[period.macd]}</span></div>
       </div>)}
     </div>
     {funding && <div className="border-l border-[var(--line)] pl-2 text-xs" title="按当前费率与结算间隔简单年化">

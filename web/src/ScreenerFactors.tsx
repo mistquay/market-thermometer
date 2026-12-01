@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import type { FactorWeights } from './api'
 
 export const FACTORS = [
@@ -32,7 +33,7 @@ export default function ScreenerFactors({ weights, onChange, count, topN, setTop
     </div>
     <div className="grid grid-cols-2 gap-x-5 gap-y-3 px-4 py-3 md:grid-cols-3 xl:grid-cols-6">
       {FACTORS.map(({ key, label, detail }) => <label key={key} className="grid min-w-0 gap-1 text-xs" title={detail}>
-        <span className="flex items-center justify-between gap-2"><strong>{label}</strong><output className="muted tabular-nums">{total ? `${(100 * (weights[key] ?? 0) / total).toFixed(1)}%` : '0%'}</output></span>
+        <span className="flex items-center justify-between gap-2"><strong>{label}</strong><output className="muted tabular-nums">{total ? `${fmtNumber(100 * (weights[key] ?? 0) / total,1)}%` : '0%'}</output></span>
         <input type="range" aria-label={`${label}权重`} min={0} max={100} step={1} value={weights[key] ?? 0} className="min-w-0 accent-[var(--accent)]" onChange={(e) => onChange({ ...weights, [key]: e.target.valueAsNumber })} />
         {neutralFactors?.includes(key) && <span className="muted">数据不足，已按中性处理</span>}
       </label>)}
@@ -45,3 +46,4 @@ export default function ScreenerFactors({ weights, onChange, count, topN, setTop
     </div>
   </section>
 }
+

@@ -482,7 +482,7 @@ function Home() {
                       </td>
                       <td className="num mono nowrap">{s.events.toLocaleString()}</td>
                       <td className="num mono nowrap">{s.closed.toLocaleString()}</td>
-                      <td className="num mono nowrap">{s.resolved ? `${((s.firstWins / s.resolved) * 100).toFixed(1)}%` : '—'}</td>
+                      <td className="num mono nowrap">{s.resolved ? `${fmtNumber((s.firstWins / s.resolved) * 100,1)}%` : '—'}</td>
                       <td className="num mono nowrap">{s.withHistory.toLocaleString()}</td>
                       <td className="mono small nowrap text-[var(--ink-2)]">
                         {when(s.first)} ~ {when(s.last)}

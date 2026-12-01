@@ -1,3 +1,4 @@
+import { fmtNumber } from './fmt'
 import { useState } from 'react'
 import { api } from './api'
 import EChart from './EChart'
@@ -45,7 +46,7 @@ export default function GlobalMarketHistory({ from, hs300 }: { from: string; hs3
         const first = dates.find((date) => points[date] > 0)
         if (!first) return []
         return [{ name: markets.find(([key]) => key === code)?.[1] ?? '沪深300', type: 'line', showSymbol: false, connectNulls: true,
-          data: dates.map((date) => points[date] === undefined ? null : +((points[date] / points[first] - 1) * 100).toFixed(2)) }]
+          data: dates.map((date) => points[date] === undefined ? null : +fmtNumber((points[date] / points[first] - 1) * 100,2)) }]
       }),
     }} />}
     {data?.series.US10Y && (rateDates.length > 0 ? <>
@@ -59,3 +60,4 @@ export default function GlobalMarketHistory({ from, hs300 }: { from: string; hs3
     {data && <p className="muted text-xs">{Object.entries(data.sources).map(([code, source]) => `${code} · ${source}`).join('　')}</p>}
   </section>
 }
+

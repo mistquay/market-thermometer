@@ -557,7 +557,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
       let peak = 0
       return xs.map((v) => {
         if (v > peak) peak = v
-        return peak > 0 ? +((v / peak - 1) * 100).toFixed(2) : 0
+        return peak > 0 ? +fmtNumber((v / peak - 1) * 100,2) : 0
       })
     }
     const splitDate = spec.split ? result.dates.find((d) => d >= spec.split) : undefined

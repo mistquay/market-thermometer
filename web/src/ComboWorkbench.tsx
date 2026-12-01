@@ -98,7 +98,7 @@ function ComboReport({ result }: { result: ComboResult }) {
       </tbody></table></div>
       <div className="flex flex-wrap gap-x-4 gap-y-1 small">
         <span>夏普差值 {metricNumber(comparison.sharpeDelta)}{comparison.sharpeMember && ` · 对照 ${comparison.sharpeMember}`}</span>
-        <span>最大回撤改善 {((comparison.drawdownDelta ?? 0) * 100).toFixed(2)} 个百分点 · 对照 {comparison.drawdownMember}</span>
+        <span>最大回撤改善 {fmtNumber((comparison.drawdownDelta ?? 0) * 100,2)} 个百分点 · 对照 {comparison.drawdownMember}</span>
       </div>
     </section>
     <section className="panel space-y-2 p-3">

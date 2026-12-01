@@ -9,8 +9,8 @@ const inputCls =
 
 function formatBytes(n?: number) {
   if (!n || n <= 0) return '0 MB'
-  if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`
-  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`
+  if (n >= 1024 * 1024 * 1024) return `${fmtNumber(n / (1024 * 1024 * 1024),2)} GB`
+  if (n >= 1024 * 1024) return `${fmtNumber(n / (1024 * 1024),1)} MB`
   return `${fmtNumber(n / 1024,0)} KB`
 }
 

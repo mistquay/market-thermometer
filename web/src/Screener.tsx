@@ -282,19 +282,19 @@ export default function Screener() {
       r.name,
       r.date,
       fmtNumber(r.close,2),
-      r.totalMv?.toFixed(2) ?? '',
-      r.peTtm?.toFixed(2) ?? '',
-      r.pePct5Y?.toFixed(1) ?? '',
-      r.pb?.toFixed(2) ?? '',
-      r.pbPct5Y?.toFixed(1) ?? '',
+      fmtNumber(r.totalMv,2) ?? '',
+      fmtNumber(r.peTtm,2) ?? '',
+      fmtNumber(r.pePct5Y,1) ?? '',
+      fmtNumber(r.pb,2) ?? '',
+      fmtNumber(r.pbPct5Y,1) ?? '',
       r.ret20 !== null ? fmtNumber(r.ret20 * 100,2) : '',
       r.ret60 !== null ? fmtNumber(r.ret60 * 100,2) : '',
       r.distMa200 !== null ? fmtNumber(r.distMa200 * 100,2) : '',
-      r.amount?.toFixed(1) ?? '',
+      fmtNumber(r.amount,1) ?? '',
       r.ret20Fwd != null ? fmtNumber(r.ret20Fwd * 100,2) : '',
       r.ret60Fwd != null ? fmtNumber(r.ret60Fwd * 100,2) : '',
       r.ret120Fwd != null ? fmtNumber(r.ret120Fwd * 100,2) : '',
-      ...(data.factorWeights ? [r.compositeScore?.toFixed(2) ?? '', ...FACTORS.map(({ key }) => r.factorScores?.[key]?.toFixed(2) ?? '')] : []),
+      ...(data.factorWeights ? [fmtNumber(r.compositeScore,2) ?? '', ...FACTORS.map(({ key }) => fmtNumber(r.factorScores?.[key],2))] : []),
     ])
     const csv = '\uFEFF' + [head, ...rows].map((line) => line.map(esc).join(',')).join('\n')
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
@@ -741,10 +741,10 @@ export default function Screener() {
                     <span className="ml-2 font-medium text-[var(--ink)]">{r.name || '—'}</span>
                   </td>
                   {isRanked ? <>
-                    <td className="num mono font-semibold text-[var(--accent)]">{r.compositeScore?.toFixed(1) ?? '—'}</td>
+                    <td className="num mono font-semibold text-[var(--accent)]">{fmtNumber(r.compositeScore,1) ?? '—'}</td>
                     {FACTORS.map(({ key }) => <td key={key} className="num"><ValPctCell value={r.factorScores?.[key] ?? null} factor /></td>)}
                   </> : <>
-                  <td className="num mono nowrap">{r.close.toFixed(r.kind === 'fund' ? 3 : 2)}</td>
+                  <td className="num mono nowrap">{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}</td>
                   {!isFundOnly && (
                     <>
                       <td className="num mono nowrap">{r.totalMv !== null ? fmtNumber(r.totalMv,1) : '—'}</td>
@@ -756,7 +756,7 @@ export default function Screener() {
                       <td className="num nowrap">
                         <ValPctCell value={r.pbPct5Y} />
                       </td>
-                      {showFundamentalColumns && (['roe', 'divYieldTtm', 'profitYoY', 'debtRatio'] as const).map((field) => <td key={field} className="num mono nowrap">{r[field] == null ? '—' : `${r[field].toFixed(1)}%`}</td>)}
+                      {showFundamentalColumns && (['roe', 'divYieldTtm', 'profitYoY', 'debtRatio'] as const).map((field) => <td key={field} className="num mono nowrap">{r[field] == null ? '—' : `${fmtNumber(r[field],1)}%`}</td>)}
                     </>
                   )}
                   <td className="num mono nowrap">{fmtPct(r.ret20)}</td>

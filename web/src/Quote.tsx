@@ -849,7 +849,7 @@ export default function Quote() {
                   return (
                     <div className="mt-1 flex flex-wrap items-center gap-2.5">
                       <span className="text-2xl font-bold tracking-tight mono text-[var(--ink)]">
-                        {showPrice.toFixed(digits)}
+                        {fmtNumber(showPrice,digits)}
                       </span>
                       <span
                         className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-xs font-semibold mono ${
@@ -1004,10 +1004,10 @@ export default function Quote() {
               </div>
               {liveQuote && (
                 <div className="flex flex-wrap items-center gap-3 text-xs mono text-[var(--ink-2)]">
-                  <span>今开 {liveQuote.open.toFixed(data.kind === 'fund' ? 3 : 2)}</span>
-                  <span>昨收 {liveQuote.preClose.toFixed(data.kind === 'fund' ? 3 : 2)}</span>
-                  <span className="up">最高 {liveQuote.high.toFixed(data.kind === 'fund' ? 3 : 2)}</span>
-                  <span className="down">最低 {liveQuote.low.toFixed(data.kind === 'fund' ? 3 : 2)}</span>
+                  <span>今开 {fmtNumber(liveQuote.open,data.kind === 'fund' ? 3 : 2)}</span>
+                  <span>昨收 {fmtNumber(liveQuote.preClose,data.kind === 'fund' ? 3 : 2)}</span>
+                  <span className="up">最高 {fmtNumber(liveQuote.high,data.kind === 'fund' ? 3 : 2)}</span>
+                  <span className="down">最低 {fmtNumber(liveQuote.low,data.kind === 'fund' ? 3 : 2)}</span>
                 </div>
               )}
             </div>
@@ -1030,7 +1030,7 @@ export default function Quote() {
                 <span className="font-sans font-medium text-[var(--ink-2)]">买盘</span>
                 {(liveQuote.bids ?? []).map((lv, i) => (
                   <span key={i} className="up">
-                    买{i + 1} {lv.price.toFixed(data.kind === 'fund' ? 3 : 2)}{' '}
+                    买{i + 1} {fmtNumber(lv.price,data.kind === 'fund' ? 3 : 2)}{' '}
                     <span className="text-[var(--ink-3)]">({lv.vol}手)</span>
                   </span>
                 ))}
@@ -1039,7 +1039,7 @@ export default function Quote() {
                 <span className="font-sans font-medium text-[var(--ink-2)]">卖盘</span>
                 {(liveQuote.asks ?? []).map((lv, i) => (
                   <span key={i} className="down">
-                    卖{i + 1} {lv.price.toFixed(data.kind === 'fund' ? 3 : 2)}{' '}
+                    卖{i + 1} {fmtNumber(lv.price,data.kind === 'fund' ? 3 : 2)}{' '}
                     <span className="text-[var(--ink-3)]">({lv.vol}手)</span>
                   </span>
                 ))}

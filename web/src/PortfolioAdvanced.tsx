@@ -85,7 +85,7 @@ export default function PortfolioAdvanced({ id, onTrial }: { id: number; onTrial
           <label className="flex items-center gap-1.5">查看权重<select value={selected} onChange={(e) => setSelected(e.target.value)}>
             {allocation?.allocations?.map(item => <option key={item.method} value={item.method}>{METHOD_NAMES[item.method]}</option>)}
           </select></label>
-          <span className="muted tabular-nums">年化收益 {pct(solution.ret)} · 波动 {percent(solution.vol)} · 夏普 {solution.sharpe?.toFixed(2) ?? '—'}</span>
+          <span className="muted tabular-nums">年化收益 {pct(solution.ret)} · 波动 {percent(solution.vol)} · 夏普 {fmtNumber(solution.sharpe,2) ?? '—'}</span>
           {(solution.method === 'risk_parity' || solution.method === 'max_sharpe') && <button type="button" className="btn ml-auto" onClick={() => onTrial(solution)}>试算{METHOD_NAMES[solution.method]}</button>}
         </div>
         <div className="table-scroll max-h-64 overflow-auto"><table className="table static"><thead><tr><th>标的</th><th className="num">建议权重</th><th className="num">风险贡献</th></tr></thead>
