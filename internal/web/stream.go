@@ -83,19 +83,24 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string) {
 	topics := strings.Split(raw, ",")
-	if len(topics) > 16 {
-		writeErr(w, http.StatusBadRequest, "最多订阅 16 个行情主题")
-		return
-	}
 	symbols := s.opt.Crypto.Symbols()
+	slices.Sort(topics)
+	topics = slices.Compact(topics)
+	cryptoConfigured := s.opt.Crypto.Configured()
+	allCrypto := true
 	for _, topic := range topics {
 		parts := strings.Split(topic, ":")
-		validCrypto := len(parts) == 2 && parts[0] == "crypto" && s.opt.Crypto.Configured() && slices.Contains(symbols, parts[1])
+		validCrypto := len(parts) == 2 && parts[0] == "crypto" && cryptoConfigured && slices.Contains(symbols, parts[1])
+		allCrypto = allCrypto && validCrypto
 		validStock := len(parts) == 3 && parts[0] == "quote" && (parts[1] == store.SecStock || parts[1] == store.SecFund) && reFundCode.MatchString(parts[2])
 		if !validCrypto && !validStock && topic != "alerts" {
 			writeErr(w, http.StatusBadRequest, "无效的行情主题")
 			return
 		}
+	}
+	if len(topics) > 16 && !allCrypto {
+		writeErr(w, http.StatusBadRequest, "最多订阅 16 个混合行情主题")
+		return
 	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -105,8 +110,7 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string) 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
-	slices.Sort(topics)
-	events, unsubscribe := s.liveQuotes.Subscribe(slices.Compact(topics)...)
+	events, unsubscribe := s.liveQuotes.Subscribe(topics...)
 	defer unsubscribe()
 	controller := http.NewResponseController(w)
 	send := func(event string) bool {

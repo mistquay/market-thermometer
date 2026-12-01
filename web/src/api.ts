@@ -594,6 +594,11 @@ export type KlineCoverage = { symbol: string; interval: string; first: number; l
 export type CryptoState =
   | { configured: false }
   | { configured: true; symbols: string[]; intervals: string[]; status: SyncStatus; coverage: KlineCoverage[] }
+export type CryptoTick = { symbol: string; price: number; source: string; time: string; pct24h?: number }
+export type CryptoTickerSnapshot = { symbol: string; points: { t: number; price: number }[]; tick: CryptoTick | null }
+export type CryptoDirection = 'up' | 'down' | 'flat' | 'unavailable'
+export type CryptoResonance = { periods: { interval: string; trend: CryptoDirection; rsi: Num; macd: CryptoDirection; asOf: number }[]; up: number; down: number; ready: number }
+export type CryptoFunding = { source: string; rate: number; annual: Num; hours: number }
 
 export type PMMarket = {
   conditionId: string; slug: string; question: string; groupTitle?: string
@@ -928,7 +933,10 @@ export const api = {
       'GET',
       `/api/crypto/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&to=${to}&limit=${limit}${live ? '&live=1' : ''}`,
     ),
-  cryptoPrice: (symbol: string) => request<{ symbol: string; price: number; source: string; time: string }>('GET', `/api/crypto/price?symbol=${encodeURIComponent(symbol)}`),
+  cryptoPrice: (symbol: string) => request<CryptoTick>('GET', `/api/crypto/price?symbol=${encodeURIComponent(symbol)}`),
+  cryptoTickers: () => request<{ items: CryptoTickerSnapshot[] }>('GET', '/api/crypto/tickers'),
+  cryptoResonance: (symbol: string) => request<CryptoResonance>('GET', `/api/crypto/resonance?symbol=${encodeURIComponent(symbol)}`),
+  cryptoFunding: (symbol: string) => request<{ funding: CryptoFunding | null }>('GET', `/api/crypto/funding?symbol=${encodeURIComponent(symbol)}`),
   syncCrypto: () => request<{ ok: boolean }>('POST', '/api/crypto/sync'),
   pm: () => request<PMState>('GET', '/api/pm'),
   pmEvents: (series: string, state: 'upcoming' | 'closed', limit = 50, before = 0) =>

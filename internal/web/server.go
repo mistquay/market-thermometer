@@ -62,6 +62,7 @@ type Server struct {
 	marketBreadth  marketBreadthCache
 	radarState     radarState
 	liveQuotes     *job.LiveQuoteHub
+	funding        fundingMonitor
 	priceAlerts    *job.AlertEngine
 	indexWarmup    *job.IndexWarmup
 	intraday       *tdxIntradayPool
@@ -108,11 +109,13 @@ func (s *Server) RunIndexWarmup(ctx context.Context) {
 
 func (s *Server) ConfigureLiveCrypto(sources []string, proxy string) {
 	s.liveQuotes.ConfigureCrypto(sources, s.opt.Crypto.Symbols(), proxy)
+	s.funding.configure(sources, proxy)
 }
 
 // Close 停止行情推流并回收盘中行情连接。
 func (s *Server) Close() {
 	s.liveQuotes.Close()
+	s.funding.configure(nil, "")
 	s.intraday.close()
 }
 
@@ -257,6 +260,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/crypto", s.auth(s.cryptoState))
 	api.HandleFunc("GET /api/crypto/klines", s.auth(s.cryptoKlines))
 	api.HandleFunc("GET /api/crypto/price", s.auth(s.cryptoPrice))
+	api.HandleFunc("GET /api/crypto/tickers", s.auth(s.cryptoTickers))
+	api.HandleFunc("GET /api/crypto/resonance", s.auth(s.cryptoResonance))
+	api.HandleFunc("GET /api/crypto/funding", s.auth(s.cryptoFunding))
 	api.HandleFunc("POST /api/crypto/sync", s.auth(s.startCryptoSync))
 	api.HandleFunc("GET /api/pm", s.auth(s.pmState))
 	api.HandleFunc("GET /api/pm/events", s.auth(s.pmEvents))

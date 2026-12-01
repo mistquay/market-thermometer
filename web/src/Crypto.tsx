@@ -1,12 +1,13 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownRight, ArrowUpRight, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
-import { api, type CryptoState, type Kline } from './api'
+import { api, type CryptoState, type CryptoTick, type Kline } from './api'
 import { useTheme } from './theme'
 import { RENDERERS, useKlineRenderer, type KlineData } from './kline/kline'
 import { useToast } from './ui/Feedback'
 import { useLiveStream } from './hooks/useLiveStream'
 import { SetAlertButton } from './PriceAlerts'
 import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from './kline/TechnicalControls'
+import { CryptoSignals, CryptoTickerStrip } from './CryptoDashboard'
 
 const IV_TEXT: Record<string, string> = { '1m': '1 分', '5m': '5 分', '15m': '15 分', '1h': '1 小时', '4h': '4 小时', '1d': '日线' }
 const IV_MS: Record<string, number> = {
@@ -17,7 +18,6 @@ const IV_MS: Record<string, number> = {
   '4h': 14_400_000,
   '1d': 86_400_000,
 }
-type CryptoTick = { symbol: string; price: number; source: string; time: string; pct24h?: number }
 type CryptoBar = { symbol: string; source: string; bar: Kline; closed: boolean }
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -35,7 +35,7 @@ export default function Crypto() {
   const [interval, setInterval_] = useState('1h')
   const [bars, setBars] = useState<Kline[]>([])
   const [loadingMore, setLoadingMore] = useState(false)
-  const [price, setPrice] = useState<CryptoTick | null>(null)
+  const [ticks, setTicks] = useState<Record<string, CryptoTick>>({})
   const [liveOn, setLiveOn] = useState(true)
   const [cfgModal, setCfgModal] = useState(false)
   const [symbolsText, setSymbolsText] = useState('BTCUSDT, ETHUSDT')
@@ -101,6 +101,7 @@ export default function Crypto() {
 
   useEffect(() => {
     if (!symbol) return
+    let valid = true
     const reqKey = `${symbol}:${interval}`
     activeKeyRef.current = reqKey
     moreRef.current = false
@@ -111,25 +112,26 @@ export default function Crypto() {
     setError('')
     api.cryptoKlines(symbol, interval, 0, 600, true).then(
       (r) => {
-        if (activeKeyRef.current !== reqKey) return
+        if (!valid || activeKeyRef.current !== reqKey) return
         setBars(r.klines)
         moreRef.current = r.more
         earliestRef.current = r.klines[0]?.t ?? 0
       },
       (e: Error) => {
-        if (activeKeyRef.current !== reqKey) return
+        if (!valid || activeKeyRef.current !== reqKey) return
         setError(e.message)
       },
     )
+    return () => { valid = false }
   }, [symbol, interval])
 
   const applyTick = (tick: CryptoTick) => {
+    const time = Date.parse(tick.time)
+    if (!Number.isFinite(time) || !Number.isFinite(tick.price) || tick.price <= 0) return
+    setTicks(prev => prev[tick.symbol] && Date.parse(prev[tick.symbol].time) > time ? prev : { ...prev, [tick.symbol]: tick })
     const key = `${symbol}:${interval}`
     if (tick.symbol !== symbol || activeKeyRef.current !== key) return
-    setPrice(tick)
     const duration = IV_MS[interval] ?? 60_000
-    const time = Date.parse(tick.time)
-    if (!Number.isFinite(time)) return
     const bucket = Math.floor(time / duration) * duration
     if (formedRef.current.key !== key) formedRef.current = { key, bucket: 0, exactMinute: 0 }
     const state = formedRef.current
@@ -163,10 +165,11 @@ export default function Crypto() {
       return [...prev.slice(0, -2), bar, last]
     })
   }
+  const topics = state?.configured ? [...new Set(state.symbols)].sort().map(code => `crypto:${code}`).join(',') : ''
   useLiveStream<{ crypto_tick: CryptoTick; crypto_bar: CryptoBar }>(
-    symbol && liveOn ? `crypto:${symbol}` : null,
+    topics && liveOn ? topics : null,
     { crypto_tick: applyTick, crypto_bar: applyMinute },
-    async () => ({ crypto_tick: await api.cryptoPrice(symbol) }),
+    async () => symbol ? { crypto_tick: await api.cryptoPrice(symbol) } : {},
   )
 
   const openModuleCfg = async () => {
@@ -296,6 +299,7 @@ export default function Crypto() {
   const prev = bars[bars.length - 2]
   const chg = last && prev ? last.c / prev.c - 1 : null
   const cov = state?.configured ? state.coverage.filter((c) => c.symbol === symbol) : []
+  const price = ticks[symbol]
 
   return (
     <div className="page">
@@ -319,17 +323,13 @@ export default function Crypto() {
         </div>
       )}
 
+      {state?.configured && <CryptoTickerStrip symbols={state.symbols} symbol={symbol} ticks={ticks} onSelect={setSymbol} />}
+      {state?.configured && symbol && <CryptoSignals key={symbol} symbol={symbol} intervals={IV_TEXT} syncing={!!running} />}
+
       {state?.configured && (
         <section className="panel overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-3">
             <div className="flex flex-wrap items-center gap-3">
-              <div className="seg">
-                {state.symbols.map((s) => (
-                  <button key={s} className={s === symbol ? 'on' : ''} onClick={() => setSymbol(s)}>
-                    {baseOf(s)}
-                  </button>
-                ))}
-              </div>
               <div className="seg">
                 {state.intervals.map((iv) => (
                   <button key={iv} className={iv === interval ? 'on' : ''} onClick={() => setInterval_(iv)}>
