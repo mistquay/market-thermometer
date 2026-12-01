@@ -30,6 +30,17 @@ func (s *Store) migrateSim() error {
 	if _, err := s.db.Exec(simSchema); err != nil {
 		return err
 	}
+	for _, col := range []string{"review_tags", "review_note"} {
+		var present int
+		if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info('sim_order') WHERE name=?`, col).Scan(&present); err != nil {
+			return err
+		}
+		if present == 0 {
+			if _, err := s.db.Exec(`ALTER TABLE sim_order ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
+		}
+	}
 	return s.migrateSimFollow()
 }
 
@@ -117,7 +128,7 @@ func (s *Store) DeleteSimAccount(ctx context.Context, id int64) error {
 
 // SimOrders 返回账户的全部委托（按 ID 升序）。
 func (s *Store) SimOrders(ctx context.Context, accountID int64) ([]sim.Order, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, code, kind, side, qty, placed_date, source, note, status, fill_date, fill_price, amount, fee, reason
+	rows, err := s.db.QueryContext(ctx, `SELECT id, code, kind, side, qty, placed_date, source, note, status, fill_date, fill_price, amount, fee, reason, review_tags, review_note
 		FROM sim_order WHERE account_id=? ORDER BY id`, accountID)
 	if err != nil {
 		return nil, err
@@ -127,12 +138,25 @@ func (s *Store) SimOrders(ctx context.Context, accountID int64) ([]sim.Order, er
 	for rows.Next() {
 		var o sim.Order
 		if err := rows.Scan(&o.ID, &o.Code, &o.Kind, &o.Side, &o.Qty, &o.PlacedDate, &o.Source, &o.Note, &o.Status,
-			&o.FillDate, &o.FillPrice, &o.Amount, &o.Fee, &o.Reason); err != nil {
+			&o.FillDate, &o.FillPrice, &o.Amount, &o.Fee, &o.Reason, &o.ReviewTags, &o.ReviewNote); err != nil {
 			return nil, err
 		}
 		out = append(out, o)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) UpdateSimOrderReview(ctx context.Context, accountID, orderID int64, tags, note *string) error {
+	r, err := s.db.ExecContext(ctx, `UPDATE sim_order SET review_tags=coalesce(?,review_tags), review_note=coalesce(?,review_note)
+		WHERE account_id=? AND id=? AND status='filled'`, tags, note, accountID, orderID)
+	if err != nil {
+		return err
+	}
+	n, err := r.RowsAffected()
+	if err == nil && n == 0 {
+		return sql.ErrNoRows
+	}
+	return err
 }
 
 // InsertSimOrders 在一个事务里新增一批委托（状态为待成交），返回分配的 ID。

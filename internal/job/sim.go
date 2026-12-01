@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -82,6 +83,26 @@ func simInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Mar
 		}
 	}
 	return in, prices, benchAt, cutoff, nil
+}
+
+func LoadSimJournal(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, now time.Time) (sim.JournalStats, error) {
+	acc, err := st.SimAccount(ctx, id)
+	if err != nil {
+		return sim.JournalStats{}, err
+	}
+	orders, err := st.SimOrders(ctx, id)
+	if err != nil {
+		return sim.JournalStats{}, err
+	}
+	orders = slices.DeleteFunc(orders, func(o sim.Order) bool { return o.Status != sim.StatusFilled })
+	if len(orders) == 0 {
+		return sim.TradeJournal(sim.Input{}), nil
+	}
+	in, _, _, _, err := simInputs(ctx, st, hub, mkt, acc, orders, nil, now)
+	if err != nil {
+		return sim.JournalStats{}, err
+	}
+	return sim.TradeJournal(in), nil
 }
 
 // LoadSim 回放账户，保存新产生的撮合结果，返回视图。extra 为额外需要最新价的证券（下单、调仓时用）。

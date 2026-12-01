@@ -6,6 +6,7 @@ import { pct, TIER_TEXT } from './temperature'
 import { useTheme } from './theme'
 import { useConfirm, useToast } from './ui/Feedback'
 import { SimAttributionPanel, SimFollowPanel } from './SimFollow'
+import { SimJournalPanel, SimReview } from './SimJournal'
 
 const STATUS: Record<string, [string, string]> = {
   pending: ['待成交', 'tag-warn'],
@@ -302,10 +303,11 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
         ) : <div className="empty">空仓。</div>}
       </section>
       <SimAttributionPanel view={view} />
+      <SimJournalPanel key={a.id} accountId={a.id} orders={view.orders} />
       <SimFollowPanel key={a.id} view={view} reload={reload} />
       <OrderForm accountId={a.id} onPlaced={reload} onError={onError} />
       <RebalanceForm accountId={a.id} onPlaced={reload} />
-      <Orders orders={view.orders ?? []} name={name} accountId={a.id} onChanged={reload} onError={onError} />
+      <Orders key={a.id} orders={view.orders ?? []} name={name} accountId={a.id} onChanged={reload} onError={onError} />
     </>
   )
 }
@@ -599,6 +601,7 @@ function RebalanceForm({ accountId, onPlaced }: { accountId: number; onPlaced: (
 }
 
 function Orders({ orders, name, accountId, onChanged, onError }: { orders: SimOrder[]; name: (c: string) => string; accountId: number; onChanged: () => void; onError: (s: string) => void }) {
+  const [reviewId, setReviewId] = useState<number>()
   const list = [...(orders ?? [])].reverse()
   const cancel = async (o: SimOrder) => {
     try {
@@ -614,7 +617,7 @@ function Orders({ orders, name, accountId, onChanged, onError }: { orders: SimOr
       {list.length === 0 ? <div className="empty">还没有委托。</div> : (
         <div className="scroll-y">
           <table className="table static sim-orders">
-            <thead><tr><th>#</th><th>提交</th><th>证券</th><th>方向</th><th className="num">数量</th><th>状态</th><th>成交</th><th className="num">成交价</th><th className="num">金额</th><th className="num">费用</th><th>来源 / 说明</th><th /></tr></thead>
+            <thead><tr><th>#</th><th>提交</th><th>证券</th><th>方向</th><th className="num">数量</th><th>状态</th><th>成交</th><th className="num">成交价</th><th className="num">金额</th><th className="num">费用</th><th>来源 / 说明</th><th>操作 / 复盘</th></tr></thead>
             <tbody>
               {list.map((o) => {
                 const [label, cls] = STATUS[o.status] ?? [o.status, 'tag-muted']
@@ -631,7 +634,14 @@ function Orders({ orders, name, accountId, onChanged, onError }: { orders: SimOr
                     <td className="num mono">{o.status === 'filled' ? money(o.amount ?? 0) : '—'}</td>
                     <td className="num mono">{o.status === 'filled' ? money(o.fee ?? 0) : '—'}</td>
                     <td className="small"><span className="muted">{SOURCE[o.source] ?? o.source}</span>{o.note && <div className="muted">{o.note}</div>}</td>
-                    <td>{o.status === 'pending' && <button className="btn btn-ghost" onClick={() => cancel(o)}>撤单</button>}</td>
+                    <td>
+                      {o.status === 'pending' && <button className="btn btn-ghost" onClick={() => cancel(o)}>撤单</button>}
+                      {o.status === 'filled' && (reviewId === o.id
+                        ? <SimReview accountId={accountId} order={o} onClose={() => setReviewId(undefined)} onSaved={onChanged} />
+                        : <><button className="btn btn-ghost" onClick={() => setReviewId(o.id)}>复盘</button>
+                          {o.reviewTags && <div className="small">{o.reviewTags.replaceAll(',', ' · ')}</div>}
+                          {o.reviewNote && <div className="muted small whitespace-pre-wrap break-words max-w-60">{o.reviewNote}</div>}</>)}
+                    </td>
                   </tr>
                 )
               })}

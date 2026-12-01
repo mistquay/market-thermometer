@@ -1,0 +1,81 @@
+import { useEffect, useState } from 'react'
+import { api, type SimJournalGroup, type SimJournalStats, type SimOrder } from './api'
+import EChart, { cssVar } from './EChart'
+import { pct } from './temperature'
+import { useTheme } from './theme'
+
+const quickTags = ['按计划执行', '信号触发', '追高', '恐慌止损', '过早止盈']
+const splitTags = (value: string) => [...new Set(value.split(/[,，]/).map(tag => tag.trim()).filter(Boolean))]
+const amount = (value: number) => value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+export function SimReview({ accountId, order, onClose, onSaved }: { accountId: number; order: SimOrder; onClose: () => void; onSaved: () => void }) {
+  const [tags, setTags] = useState(order.reviewTags?.replaceAll(',', '，') ?? '')
+  const [note, setNote] = useState(order.reviewNote ?? '')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const selected = splitTags(tags)
+  const save = async () => {
+    setSaving(true)
+    setError('')
+    try {
+      await api.updateSimReview(accountId, order.id, { tags: selected, note })
+      onSaved()
+      onClose()
+    } catch (err) {
+      setError((err as Error).message)
+      setSaving(false)
+    }
+  }
+
+  return <div className="grid gap-2 min-w-56 max-w-80">
+    <div className="flex flex-wrap gap-1">
+      {quickTags.map(tag => <button key={tag} type="button" className={`btn ${selected.includes(tag) ? 'btn-primary' : 'btn-ghost'}`}
+        disabled={saving} aria-pressed={selected.includes(tag)} onClick={() => setTags((selected.includes(tag) ? selected.filter(item => item !== tag) : [...selected, tag]).join('，'))}>{tag}</button>)}
+    </div>
+    <label className="field"><span>复盘标签（逗号分隔，最多 8 个）</span><input value={tags} disabled={saving} onChange={e => setTags(e.target.value)} /></label>
+    <label className="field"><span>复盘心得</span><textarea rows={3} value={note} disabled={saving} onChange={e => setNote(e.target.value)} /></label>
+    {error && <div className="error" role="alert">{error}</div>}
+    <div className="actions"><button className="btn btn-primary" disabled={saving} onClick={save}>保存</button><button className="btn btn-ghost" disabled={saving} onClick={onClose}>取消</button></div>
+  </div>
+}
+
+export function SimJournalPanel({ accountId, orders }: { accountId: number; orders: SimOrder[] }) {
+  const [data, setData] = useState<SimJournalStats>()
+  const [error, setError] = useState('')
+  useTheme()
+  useEffect(() => {
+    if (!orders.some(o => o.status === 'filled')) {
+      setData(undefined)
+      setError('')
+      return
+    }
+    let active = true
+    api.simJournal(accountId).then(result => {
+      if (active) { setData(result); setError('') }
+    }, (err: Error) => { if (active) setError(err.message) })
+    return () => { active = false }
+  }, [accountId, orders])
+
+  return <section className="panel">
+    <div className="panel-head"><strong>行为复盘统计</strong><span className="muted small">盈亏以卖出成交的已实现净额计算</span></div>
+    {error && <div className="error" role="alert">{error}</div>}
+    {!data ? <div className="empty">{orders.some(o => o.status === 'filled') ? '正在读取成交统计…' : '有成交后即可开始复盘。'}</div> : <div className="grid gap-4 px-4 pb-4">
+      <div><h3>复盘标签</h3>{data.tags.length ? <JournalTable rows={data.tags} label="标签" /> : <div className="muted">在成交行添加复盘标签后查看统计。</div>}</div>
+      <div><h3>持有交易日</h3><JournalTable rows={data.holds} label="交易日" /></div>
+      {data.months.length > 0 && <div><h3>月度已实现盈亏（元）</h3><EChart height={210} option={{
+        grid: { left: 16, right: 16, top: 12, bottom: 12, containLabel: true },
+        tooltip: { trigger: 'axis' }, xAxis: { type: 'category', data: data.months.map(row => row.label) }, yAxis: { type: 'value' },
+        series: [{ name: '已实现盈亏', type: 'bar', barMaxWidth: 38, data: data.months.map(row => ({ value: +row.pnl.toFixed(2), itemStyle: { color: cssVar(row.pnl >= 0 ? '--cn-up' : '--cn-down') } })) }],
+      }} /></div>}
+    </div>}
+  </section>
+}
+
+function JournalTable({ rows, label }: { rows: SimJournalGroup[]; label: string }) {
+  return <div className="overflow-x-auto"><table className="table static">
+    <thead><tr><th>{label}</th><th className="num">成交</th><th className="num">卖出样本</th><th className="num">盈亏</th><th className="num">平均盈亏</th><th className="num">胜率</th></tr></thead>
+    <tbody>{rows.map(row => <tr key={row.label}><td>{row.label}</td><td className="num">{row.fills}</td><td className="num">{row.sales}</td>
+      <td className="num">{row.sales ? amount(row.pnl) : '—'}</td><td className="num">{row.avgPnl == null ? '—' : amount(row.avgPnl)}</td>
+      <td className="num">{pct(row.winRate)}</td></tr>)}</tbody>
+  </table></div>
+}

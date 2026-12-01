@@ -83,7 +83,9 @@ type Order struct {
 	FillPrice  float64 `json:"fillPrice,omitempty"`
 	Amount     float64 `json:"amount,omitempty"` // 成交金额（不含费用）
 	Fee        float64 `json:"fee,omitempty"`
-	Reason     string  `json:"reason,omitempty"` // 拒绝 / 过期原因
+	Reason     string  `json:"reason,omitempty"`     // 拒绝 / 过期原因
+	ReviewTags string  `json:"reviewTags,omitempty"` // 逗号分隔
+	ReviewNote string  `json:"reviewNote,omitempty"`
 }
 
 // Position 是一只证券的持仓。
@@ -138,6 +140,10 @@ type pos struct {
 
 // Replay 回放账户：按交易日处理除权、撮合待成交委托、计算净值。返回更新后的委托（状态可能变化）与账户状态。
 func Replay(in Input) ([]Order, State) {
+	return replay(in, nil)
+}
+
+func replay(in Input, journal *journalAccumulator) ([]Order, State) {
 	orders := append([]Order(nil), in.Orders...)
 	sort.Slice(orders, func(i, j int) bool { return orders[i].ID < orders[j].ID })
 	bar := map[string]map[string]ds.StockBar{}
@@ -179,7 +185,7 @@ func Replay(in Input) ([]Order, State) {
 			o := &orders[i]
 			switch {
 			case o.Status == StatusFilled && o.FillDate == d:
-				dc, dr := tallySimFill(ps, contributions, o, day, in.Params)
+				dc, dr := tallySimFill(ps, contributions, o, day, in.Params, journal)
 				cash, st.Realized = cash+dc, st.Realized+dr
 			case o.Status == StatusPending && o.PlacedDate < d:
 				b, ok := bar[o.Code][d]
@@ -215,7 +221,7 @@ func Replay(in Input) ([]Order, State) {
 					o.Status, o.Reason, o.FillDate = StatusRejected, reason, d
 					continue
 				}
-				dc, dr := tallySimFill(ps, contributions, o, day, in.Params)
+				dc, dr := tallySimFill(ps, contributions, o, day, in.Params, nil)
 				cash, st.Realized = cash+dc, st.Realized+dr
 			}
 		}

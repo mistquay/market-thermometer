@@ -223,6 +223,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/sim/accounts/{id}/proposals/{proposal}/approve", s.auth(s.approveSimProposal))
 	api.HandleFunc("POST /api/sim/accounts/{id}/proposals/{proposal}/dismiss", s.auth(s.dismissSimProposal))
 	api.HandleFunc("GET /api/sim/accounts/{id}/attribution", s.auth(s.simAttribution))
+	api.HandleFunc("GET /api/sim/accounts/{id}/journal-stats", s.auth(s.simJournalStats))
+	api.HandleFunc("PATCH /api/sim/accounts/{id}/orders/{oid}/review", s.auth(s.updateSimOrderReview))
 	api.HandleFunc("POST /api/sim/accounts/{id}/orders/{oid}/cancel", s.auth(s.cancelSimOrder))
 	api.HandleFunc("POST /api/sim/accounts/{id}/rebalance", s.auth(s.planSimRebalance))
 	api.HandleFunc("POST /api/sim/accounts/{id}/from-strategy", s.auth(s.simFromStrategy))

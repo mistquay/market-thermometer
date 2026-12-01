@@ -25,7 +25,7 @@ type holdingStats struct {
 	sold, shareDays float64
 }
 
-func tallySimFill(positions map[string]*pos, stats map[string]*holdingStats, o *Order, day int, params Params) (float64, float64) {
+func tallySimFill(positions map[string]*pos, stats map[string]*holdingStats, o *Order, day int, params Params, journal *journalAccumulator) (float64, float64) {
 	row := stats[o.Code]
 	if row == nil {
 		row = &holdingStats{HoldingAttribution: HoldingAttribution{Code: o.Code, Kind: o.Kind}}
@@ -36,6 +36,9 @@ func tallySimFill(positions map[string]*pos, stats map[string]*holdingStats, o *
 		previousQty, entryDay = p.qty, p.entryDay
 	}
 	cash, realized := applyFill(positions, o)
+	if journal != nil {
+		journal.record(o, o.Side == Sell && previousQty > 0, float64(day)-entryDay, realized)
+	}
 	stamp := 0.0
 	if o.Side == Sell {
 		if o.Kind == "stock" {
