@@ -153,6 +153,8 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"price-alerts", st.migrateAlerts},
 		{"appconfig", st.migrateAppConfig},
 		{"plugins", st.migratePlugins},
+		{"trade-calendar", st.migrateTradeCalendar},
+		{"source-health", st.migrateSourceHealth},
 		{"duckdb-legacy", st.migrateLegacyToDuckDB},
 		{"stock-ext-ohlc", st.sanitizeStockDailyExt},
 		{"duckdb-tick-split", st.migrateTickSplitV1},

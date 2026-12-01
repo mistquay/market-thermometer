@@ -45,6 +45,7 @@ func getWithBackoff(ctx context.Context, c *http.Client, url string, header map[
 }
 
 func getOnce(ctx context.Context, c *http.Client, url string, header map[string]string) ([]byte, bool, error) {
+	started := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, false, err
@@ -55,6 +56,7 @@ func getOnce(ctx context.Context, c *http.Client, url string, header map[string]
 	}
 	resp, err := c.Do(req)
 	if err != nil {
+		RecordSourceHealth(url, 0, time.Since(started), true)
 		return nil, ctx.Err() == nil, err
 	}
 	defer resp.Body.Close()
@@ -63,9 +65,11 @@ func getOnce(ctx context.Context, c *http.Client, url string, header map[string]
 		return nil, true, err
 	}
 	if resp.StatusCode != http.StatusOK {
+		RecordSourceHealth(url, resp.StatusCode, time.Since(started), true)
 		retry := (resp.StatusCode >= 500 && resp.StatusCode != http.StatusNotImplemented) || resp.StatusCode == 429
 		return nil, retry, &HTTPError{Status: resp.StatusCode}
 	}
+	RecordSourceHealth(url, resp.StatusCode, time.Since(started), false)
 	return body, false, nil
 }
 

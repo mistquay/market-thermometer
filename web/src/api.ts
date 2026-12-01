@@ -405,6 +405,7 @@ export type StyleGroup = {
 }
 
 export type FreshnessKey = 'core' | 'stocks' | 'fundamentals' | 'cn-indices' | 'global-indices' | 'crypto'
+export type SourceHealth = { host: string; requests: number; successes: number; failures: number; forbidden: number; notImplemented: number; lastStatus: number; lastMs: number; lastAt: string }
 export type FreshnessSettings = { prewarmIndices: boolean; weeklyFundamentals: boolean; firstBackfill: boolean; fullStocksMode: 'delayed' | 'manual' }
 export type FreshnessReport = { settings: FreshnessSettings; domains: {
   key: FreshnessKey; name: string; latest: string; expected: string; covered: number; current: number; total: number
@@ -881,6 +882,7 @@ export const api = {
   marketBreadth: () => request<MarketBreadth>('GET', '/api/market/breadth-detail'),
   styleCompass: () => request<{ groups: StyleGroup[] }>('GET', '/api/market/style-compass'),
   dataFreshness: () => request<FreshnessReport>('GET', '/api/data/freshness'),
+  sourceHealth: () => request<{ scope: string; items: SourceHealth[] }>('GET', '/api/data/source-health'),
   importWorkspace: (mode: 'preview' | 'merge', workspace: unknown, selection: WorkspaceGroup[], confirm?: string) =>
     request<WorkspaceImportReport>('POST', '/api/workspace/import', { mode, workspace, selection, confirm }),
   saveFreshnessSettings: (patch: Partial<FreshnessSettings>) => request<FreshnessSettings>('PUT', '/api/data/freshness/settings', patch),

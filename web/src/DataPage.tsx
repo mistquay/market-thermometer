@@ -2,7 +2,7 @@ import { fmtNumber } from './fmt'
 import { JOB_TEXT, jobETA, jobPhaseLabel } from './jobLabels'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Check, Database, Download, RefreshCw, Settings2, ShieldCheck } from 'lucide-react'
-import { api, ApiError, type FreshnessReport, type JobStatus, type Metric, type Series } from './api'
+import { api, ApiError, type FreshnessReport, type JobStatus, type Metric, type Series, type SourceHealth } from './api'
 import LineChart from './LineChart'
 import { useConfirm, useToast } from './ui/Feedback'
 import DataFreshness from './DataFreshness'
@@ -52,6 +52,7 @@ export default function DataPage() {
   const [showProOps, setShowProOps] = useState(false)
   const [error, setError] = useState('')
   const [stocks, setStocks] = useState<Awaited<ReturnType<typeof api.stockStats>> | null>(null)
+  const [sourceHealth, setSourceHealth] = useState<SourceHealth[]>([])
   const confirm = useConfirm()
   const toast = useToast()
 
@@ -71,6 +72,7 @@ export default function DataPage() {
     loadMetrics()
     loadStocks()
     api.currentJob().then(setJob, () => {})
+    api.sourceHealth().then((report) => setSourceHealth(report.items), () => {})
   }, [loadMetrics, loadStocks])
 
   useEffect(() => {
@@ -254,6 +256,15 @@ export default function DataPage() {
 
       <DataFreshness revision={`${job?.id ?? 0}:${job?.state ?? ''}`} running={!!running} onJob={setJob} onDomains={setDomains}
         onCore={() => startSync()} onStocks={syncStocksIncremental} />
+
+      <section className="panel overflow-hidden" aria-label="数据源健康">
+        <div className="panel-head flex-wrap">
+          <strong>数据源健康</strong>
+          <span className="muted text-xs">仅统计当前进程通过统一 HTTP 客户端发出的真实请求</span>
+          <button type="button" className="btn btn-ghost ml-auto text-xs" onClick={() => api.sourceHealth().then((report) => setSourceHealth(report.items), () => {})}>刷新</button>
+        </div>
+        {sourceHealth.length === 0 ? <div className="empty py-8">暂无请求样本</div> : <div className="table-scroll"><table className="table static"><thead><tr><th>主机</th><th className="num">请求</th><th className="num">成功率</th><th className="num">403 / 501</th><th>最近延迟</th><th>最近状态</th></tr></thead><tbody>{sourceHealth.map((item) => <tr key={item.host}><td className="mono text-xs">{item.host}</td><td className="num mono">{item.requests}</td><td className="num mono">{item.requests ? fmtNumber(item.successes / item.requests * 100, 1) : '—'}%</td><td className="num mono">{item.forbidden} / {item.notImplemented}</td><td className="num mono">{item.lastMs} ms</td><td><span className={`tag ${item.lastStatus >= 200 && item.lastStatus < 300 ? 'tag-ok' : 'tag-warn'}`}>{item.lastStatus || '网络错误'}</span></td></tr>)}</tbody></table></div>}
+      </section>
 
       {showProOps && (
         <section className="panel flex flex-wrap items-center justify-between gap-3 bg-[var(--bg-subtle)] px-5 py-3.5">

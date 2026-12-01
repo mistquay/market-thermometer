@@ -419,22 +419,11 @@ func (r *Runner) IsTradingDay(ctx context.Context, date string) bool {
 	if err != nil || day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
 		return false
 	}
-	last, err := r.store.LastDate(ctx, ds.CNHS300Close)
-	if err != nil {
-		log.Printf("交易日检查失败：%v", err)
-		return false
-	}
-	if last == "" || last == date {
-		return true
-	}
-	if last < date {
-		return false
-	}
-	exists, err := r.store.HasMetricDate(ctx, ds.CNHS300Close, date)
+	open, err := r.store.IsTradingDay(ctx, date)
 	if err != nil {
 		log.Printf("交易日检查失败：%v", err)
 	}
-	return err == nil && exists
+	return err == nil && open
 }
 
 func dailySyncDate(now time.Time) string {
