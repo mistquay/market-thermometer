@@ -455,6 +455,8 @@ export type CustomSpec = {
   costBps: number
   execLag?: number
   riskFree?: RiskFreeMode
+  initialCash?: number
+  roundLots?: boolean
 }
 export type RotationSpec = {
   universe: string[]; lookback: number; factor: 'roc' | 'sharpe' | 'slope_r2'; frequency: 'days' | 'weekly' | 'monthly'

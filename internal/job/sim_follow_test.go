@@ -110,7 +110,7 @@ func simFollowFixture(t *testing.T) (*Runner, time.Time, int64) {
 	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: "2026-11-30", Value: 4000}, {Date: "2026-12-01", Value: 4100}}, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600000": {{Date: "2026-11-30", Close: 10, Mult: 1}, {Date: "2026-12-01", Close: 11, Mult: 1}}}); err != nil {
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600000": {{Date: "2026-11-30", Close: 10, Mult: 1}, {Date: "2026-12-01", Close: 10.5, Mult: 1}}}); err != nil {
 		t.Fatal(err)
 	}
 	strategy, err := st.SaveCustomStrategy(ctx, store.CustomStrategyItem{Name: "跟随测试", Spec: backtest.CustomSpec{

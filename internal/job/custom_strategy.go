@@ -182,9 +182,10 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 		if len(bars) == 0 {
 			return nil, spec, fmt.Errorf("未找到该标的的历史日线数据")
 		}
-		if spec.Target.Name == "" {
-			if names, nerr := r.store.SecurityNames(ctx, []store.Security{{Kind: kind, Code: code}}); nerr == nil {
-				spec.Target.Name = names[kind+":"+code]
+		if names, nerr := r.store.SecurityNames(ctx, []store.Security{{Kind: kind, Code: code}}); nerr == nil {
+			spec.ExecutionName = names[kind+":"+code]
+			if spec.Target.Name == "" {
+				spec.Target.Name = spec.ExecutionName
 			}
 		}
 		dates, closes, mults := make([]string, len(bars)), make([]float64, len(bars)), make([]float64, len(bars))
@@ -240,6 +241,7 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 			}
 			pe, pb := math.NaN(), math.NaN()
 			hi, lo, vol := hfq[b.Date], hfq[b.Date], 0.0
+			var volumeKnown bool
 			if e, ok := extMap[b.Date]; ok {
 				if e.PETTM != nil && *e.PETTM > 0 {
 					pe = *e.PETTM
@@ -249,6 +251,7 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 				}
 				hi, lo = adjustedStockRange(e, b.Close, hfq[b.Date])
 				vol = e.Volume
+				volumeKnown = e.Open > 0 || e.Volume > 0 || e.Amount > 0
 			}
 			pts = append(pts, backtest.CustomSeriesPoint{
 				Date:        b.Date,
@@ -256,6 +259,9 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 				High:        hi,
 				Low:         lo,
 				Volume:      vol,
+				VolumeKnown: volumeKnown,
+				RawClose:    b.Close,
+				Mult:        b.Mult,
 				ThermoTS:    tsVal,
 				ThermoV:     vVal,
 				PE:          pe,

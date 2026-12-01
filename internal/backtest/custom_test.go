@@ -125,6 +125,40 @@ func TestStopLossCooldownAppliesWhileFlat(t *testing.T) {
 	}
 }
 
+func TestStockBacktestDefersAnOrderFromLimitUp(t *testing.T) {
+	points := []CustomSeriesPoint{
+		{Date: "2026-11-23", Close: 10, High: 10, Low: 9.8, Volume: 1000, PE: 3},
+		{Date: "2026-11-24", Close: 11, High: 11, Low: 10.5, Volume: 1000, PE: 1},
+		{Date: "2026-11-25", Close: 11, High: 11, Low: 11, VolumeKnown: true, PE: 3},
+		{Date: "2026-11-26", Close: 10.8, High: 11, Low: 10.5, Volume: 1000, PE: 3},
+	}
+	spec := CustomSpec{Target: CustomTarget{Kind: "stock", Code: "600000"}, PositionPct: 1,
+		InitialCash: 2500, StopLossPct: 5, BuyRules: []CustomRule{{Type: "pe", Op: "lt", Value: 2}}}
+	result := RunCustom(points, spec)
+	if len(result.Marks) != 1 || result.Marks[0].Date != points[3].Date || result.Position[3] != .864 {
+		t.Fatalf("expected two lots after limit-up and suspension: %+v, %v", result.Marks, result.Position)
+	}
+	spec.RoundLots = new(false)
+	if full := RunCustom(points, spec); full.Position[3] != 1 {
+		t.Fatalf("with lot sizing disabled the same order should reach full weight, got %v", full.Position)
+	}
+}
+
+func TestStockBacktestDefersSaleFromLimitDown(t *testing.T) {
+	points := []CustomSeriesPoint{
+		{Date: "2026-11-23", Close: 10, PE: 3},
+		{Date: "2026-11-24", Close: 10, PE: 1},
+		{Date: "2026-11-25", Close: 9, High: 9.5, Low: 9, PE: 3},
+		{Date: "2026-11-26", Close: 8.5, High: 9, Low: 8.2, PE: 3},
+	}
+	spec := CustomSpec{Target: CustomTarget{Kind: "stock", Code: "600000"}, PositionPct: 1,
+		InitialCash: 2500, StopLossPct: 5, BuyRules: []CustomRule{{Type: "pe", Op: "lt", Value: 2}}}
+	result := RunCustom(points, spec)
+	if len(result.Marks) != 2 || result.Marks[1].Date != points[3].Date || result.Marks[1].Side != "sell" || result.Position[3] != 0 {
+		t.Fatalf("expected deferred sell on next executable close: %+v, %v", result.Marks, result.Position)
+	}
+}
+
 func TestValidateCustomSpecErrors(t *testing.T) {
 	var empty CustomSpec
 	if err := ValidateCustomSpec(&empty); err == nil {

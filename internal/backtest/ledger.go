@@ -44,6 +44,10 @@ func (l positionLedger) avgCost() float64 {
 
 // rebalance 在触发目标变化时成交，并按成交额收取费用，返回净增减份额。
 func (l *positionLedger) rebalance(price, target, cost float64) float64 {
+	return l.rebalanceLots(price, target, cost, 0)
+}
+
+func (l *positionLedger) rebalanceLots(price, target, cost, lot float64) float64 {
 	if price <= 0 || math.IsNaN(price) || math.IsInf(price, 0) {
 		return 0
 	}
@@ -55,13 +59,14 @@ func (l *positionLedger) rebalance(price, target, cost float64) float64 {
 	marketValue := l.markedValue
 	delta := l.equity(price)*target - marketValue
 	switch {
-	case delta > 0 && oldUnits == 0 && target == 1:
+	case delta > 0 && oldUnits == 0 && target == 1 && lot == 0:
 		gross := l.cash * (1 - cost)
 		l.cash, l.units, l.basis, l.markedValue = 0, gross/price, gross, gross
 	case delta > 0:
 		gross := min(delta/(1+target*cost), l.cash/(1+cost))
-		l.cash -= gross * (1 + cost)
-		if target == 1 {
+		gross = orderLotAmount(gross, lot*price)
+		l.cash = max(0, l.cash-gross*(1+cost))
+		if target == 1 && lot == 0 {
 			l.cash = 0
 		}
 		l.units += gross / price
@@ -69,6 +74,9 @@ func (l *positionLedger) rebalance(price, target, cost float64) float64 {
 		l.markedValue += gross
 	case delta < 0:
 		gross := min(-delta/(1-target*cost), marketValue)
+		if target > 0 {
+			gross = orderLotAmount(gross, lot*price)
+		}
 		l.cash += gross * (1 - cost)
 		l.units -= gross / price
 		l.markedValue -= gross
@@ -78,4 +86,11 @@ func (l *positionLedger) rebalance(price, target, cost float64) float64 {
 		l.basis *= l.units / oldUnits
 	}
 	return l.units - oldUnits
+}
+
+func orderLotAmount(amount, lotValue float64) float64 {
+	if lotValue == 0 {
+		return amount
+	}
+	return math.Floor(amount/lotValue+1e-10) * lotValue
 }

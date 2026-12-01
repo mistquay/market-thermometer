@@ -837,6 +837,17 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
                 <option value="bond10y">本地十年期国债</option>
               </select>
             </label>
+            {spec.target.kind === 'stock' && <>
+              <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]">
+                <span>初始资金（元）</span>
+                <input type="number" min={1} step={10000} value={spec.initialCash ?? 1000000}
+                  onChange={(e) => setSpec((s) => ({ ...s, initialCash: e.target.valueAsNumber > 0 ? e.target.valueAsNumber : undefined }))} />
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]">
+                <input type="checkbox" checked={spec.roundLots ?? true} onChange={(e) => setSpec((s) => ({ ...s, roundLots: e.target.checked }))} />
+                按 100 股取整
+              </label>
+            </>}
           </div>
         </section>
 

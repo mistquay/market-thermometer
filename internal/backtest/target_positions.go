@@ -16,7 +16,8 @@ type TargetPosition struct {
 func RunTargetPositions(points []CustomSeriesPoint, target []TargetPosition, spec CustomSpec) CustomResult {
 	result := CustomResult{Spec: spec}
 	previousWeight, previousClose, bench := 0.0, 0.0, 1.0
-	ledger := positionLedger{cash: 1}
+	capital := spec.startingCapital()
+	ledger := positionLedger{cash: capital}
 	risk := perf.Config{BondYields: spec.BondYields}
 	lag := min(1, max(0, spec.ExecLag))
 	benchmarkBase := 0.0
@@ -42,22 +43,26 @@ func RunTargetPositions(points []CustomSeriesPoint, target []TargetPosition, spe
 		}
 		if math.Abs(choice.Weight-previousWeight) > 1e-6 {
 			preTrade := ledger.equity(point.Close)
-			delta := ledger.rebalance(point.Close, choice.Weight, max(0, spec.CostBps)/1e4)
 			side := "buy"
-			if delta < 0 {
+			if choice.Weight < ledger.position(point.Close) {
 				side = "sell"
 			}
-			if delta != 0 {
-				turnover = perf.TradeFraction(delta*point.Close, preTrade)
-				result.Marks = append(result.Marks, CustomSignalMark{Date: point.Date, Side: side, Price: point.Close, Reason: choice.Reason})
+			if !spec.stockOrderBlocked(points, i, side) {
+				lot := spec.executionLot(point)
+				delta := ledger.rebalanceLots(point.Close, choice.Weight, max(0, spec.CostBps)/1e4, lot)
+				if delta != 0 {
+					turnover = perf.TradeFraction(delta*point.Close, preTrade)
+					result.Marks = append(result.Marks, CustomSignalMark{Date: point.Date, Side: side, Price: point.Close, Reason: choice.Reason})
+				}
+				previousWeight = choice.Weight
 			}
 		}
 		risk.Turnover = append(risk.Turnover, turnover)
-		previousWeight, previousClose = choice.Weight, point.Close
+		previousClose = point.Close
 		result.Dates = append(result.Dates, point.Date)
 		result.Close = append(result.Close, point.Close)
 		result.Position = append(result.Position, ledger.position(point.Close))
-		result.Equity = append(result.Equity, ledger.equity(point.Close))
+		result.Equity = append(result.Equity, ledger.equity(point.Close)/capital)
 		result.BenchEquity = append(result.BenchEquity, bench)
 	}
 	n := len(result.Dates)
