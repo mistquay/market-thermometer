@@ -370,12 +370,15 @@ func hashToken(token string) string {
 }
 
 func (s *Store) CreateSession(ctx context.Context, token string, now time.Time, ttl time.Duration) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO web_session(token_hash, created_at, expires_at) VALUES(?,?,?)`,
-		hashToken(token), ts(now), ts(now.Add(ttl)))
-	if err != nil {
+	if err := insertSession(ctx, s.db, token, now, ttl); err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM web_session WHERE expires_at < ?`, ts(now))
+	_, err := s.db.ExecContext(ctx, `DELETE FROM web_session WHERE expires_at < ?`, ts(now))
+	return err
+}
+
+func insertSession(ctx context.Context, db sqliteExecutor, token string, now time.Time, ttl time.Duration) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO web_session(token_hash,created_at,expires_at) VALUES(?,?,?)`, hashToken(token), ts(now), ts(now.Add(ttl)))
 	return err
 }
 
@@ -393,5 +396,12 @@ func (s *Store) ValidSession(ctx context.Context, token string, now time.Time) (
 
 func (s *Store) DeleteSession(ctx context.Context, token string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM web_session WHERE token_hash=?`, hashToken(token))
+	return err
+}
+
+func (s *Store) DeleteAllSessions(ctx context.Context) error { return deleteAllSessions(ctx, s.db) }
+
+func deleteAllSessions(ctx context.Context, db sqliteExecutor) error {
+	_, err := db.ExecContext(ctx, `DELETE FROM web_session`)
 	return err
 }

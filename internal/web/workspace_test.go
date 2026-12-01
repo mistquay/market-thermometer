@@ -21,7 +21,7 @@ func TestWorkspaceDownloadAndSelectiveImportEndpoints(t *testing.T) {
 	}
 	const workspace = `{"schemaVersion":1,"watchlist":[{"kind":"stock","code":"600519"}],"notes":[{"title":"合成笔记","target":"general"}]}`
 	const selection = `["notes"]`
-	const origin = "http://mt.local"
+	const origin = "http://localhost"
 	w = do(h, http.MethodPost, importPath, `{"mode":"preview","selection":`+selection+`,"workspace":`+workspace+`}`, cookies, origin)
 	var preview store.WorkspaceReport
 	if err := json.Unmarshal(w.Body.Bytes(), &preview); err != nil || w.Code != http.StatusOK || preview.Groups["notes"].Added != 1 || len(preview.Groups) != 1 {
@@ -45,9 +45,9 @@ func TestWorkspaceRejectsJSONAboveFiveMegabytes(t *testing.T) {
 	const path = "/api/workspace/import"
 	payload := `{"mode":"preview","workspace":{"schemaVersion":1,"notes":[{"title":"large","content":"` + strings.Repeat("x", workspaceRequestLimit) + `"}]}}`
 	for _, length := range []int64{int64(len(payload)), -1} {
-		req := httptest.NewRequest(http.MethodPost, "http://mt.local"+path, strings.NewReader(payload))
+		req := httptest.NewRequest(http.MethodPost, "http://localhost"+path, strings.NewReader(payload))
 		req.ContentLength = length
-		req.Header.Set("Origin", "http://mt.local")
+		req.Header.Set("Origin", "http://localhost")
 		for _, cookie := range cookies {
 			req.AddCookie(cookie)
 		}

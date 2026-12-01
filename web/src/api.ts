@@ -179,6 +179,7 @@ export type Overview = {
 
 export type AppConfig = {
   listen: string
+  allowedHosts?: string[]
   dbPath: string
   tickDbPath: string
   httpProxy: string
@@ -744,8 +745,8 @@ export const api = {
   changePassword: (oldPassword: string, newPassword: string) =>
     request<{ ok: boolean }>('POST', '/api/auth/password', { oldPassword, newPassword }),
   appConfig: () => request<AppConfigResp>('GET', '/api/config'),
-  saveAppConfig: (cfg: AppConfig) =>
-    request<{ ok: boolean; config: AppConfig; hotApplied?: string[]; restartRequired?: boolean }>('PUT', '/api/config', cfg),
+  saveAppConfig: (cfg: AppConfig, confirmPublic = false) =>
+    request<{ ok: boolean; config: AppConfig; hotApplied?: string[]; restartRequired?: boolean }>('PUT', '/api/config', { ...cfg, confirmPublic }),
   resetAppConfig: () => request<{ ok: boolean; config: AppConfig; restartRequired?: boolean }>('POST', '/api/config/reset'),
   testProxy: (httpProxy: string, targetUrl = '') =>
     request<{ ok: boolean; elapsedMs: number; status?: number; error?: string; target: string }>('POST', '/api/config/test-proxy', { httpProxy, targetUrl }),

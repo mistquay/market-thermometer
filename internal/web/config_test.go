@@ -39,7 +39,7 @@ func TestZeroConfigSetupAndHotReload(t *testing.T) {
 
 	// 1. 首次启动：initialized=false
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/auth/status", nil))
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "http://localhost/api/auth/status", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status=%d %s", rec.Code, rec.Body.String())
 	}
@@ -53,9 +53,9 @@ func TestZeroConfigSetupAndHotReload(t *testing.T) {
 	}
 
 	// 2. 通过 /api/auth/setup 初始化管理员口令并自动获得登录 Cookie
-	req := httptest.NewRequest("POST", "/api/auth/setup", bytes.NewBufferString(`{"password":"zeroconfig123"}`))
-	req.Header.Set("Origin", "http://example.com")
-	req.Host = "example.com"
+	req := httptest.NewRequest("POST", "http://localhost/api/auth/setup", bytes.NewBufferString(`{"password":"zeroconfig123"}`))
+	req.Header.Set("Origin", "http://localhost")
+	req.Host = "localhost"
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -68,9 +68,9 @@ func TestZeroConfigSetupAndHotReload(t *testing.T) {
 	cookie := cookies[0]
 
 	// 二次 setup 必须被拒绝
-	req2 := httptest.NewRequest("POST", "/api/auth/setup", bytes.NewBufferString(`{"password":"anotherpass1"}`))
-	req2.Header.Set("Origin", "http://example.com")
-	req2.Host = "example.com"
+	req2 := httptest.NewRequest("POST", "http://localhost/api/auth/setup", bytes.NewBufferString(`{"password":"anotherpass1"}`))
+	req2.Header.Set("Origin", "http://localhost")
+	req2.Host = "localhost"
 	rec2 := httptest.NewRecorder()
 	h.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusConflict {
@@ -83,9 +83,9 @@ func TestZeroConfigSetupAndHotReload(t *testing.T) {
 	next.Polymarket.Strategy.MinEdge = 0.05
 	next.Plugins = []config.Plugin{{Dir: "/evil", Command: []string{"sh", "-c", "rm -rf /"}}}
 	body, _ := json.Marshal(next)
-	putReq := httptest.NewRequest("PUT", "/api/config", bytes.NewReader(body))
-	putReq.Header.Set("Origin", "http://example.com")
-	putReq.Host = "example.com"
+	putReq := httptest.NewRequest("PUT", "http://localhost/api/config", bytes.NewReader(body))
+	putReq.Header.Set("Origin", "http://localhost")
+	putReq.Host = "localhost"
 	putReq.AddCookie(cookie)
 	putRec := httptest.NewRecorder()
 	h.ServeHTTP(putRec, putReq)

@@ -2,10 +2,13 @@ package web
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,20 +75,16 @@ func (s *Server) authSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.now()
-	if err := s.store.SaveAdminPasswordHash(r.Context(), string(hash), now); err != nil {
+	token := newToken()
+	if err := s.store.SetAdminPasswordSession(r.Context(), string(hash), token, now, sessionTTL, true); errors.Is(err, sql.ErrNoRows) {
+		writeErr(w, http.StatusConflict, "管理员口令已初始化，请直接登录")
+		return
+	} else if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	s.audit(r.Context(), "auth.setup", "admin", map[string]any{"zeroConfig": true})
-	token := newToken()
-	if err := s.store.CreateSession(r.Context(), token, now, sessionTTL); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookie, Value: token, Path: "/", MaxAge: int(sessionTTL.Seconds()),
-		HttpOnly: true, Secure: isHTTPS(r), SameSite: http.SameSiteLaxMode,
-	})
+	setSessionCookie(w, r, token)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -99,13 +98,15 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
 	cur, err := s.passwordHash(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if cur != "" && bcrypt.CompareHashAndPassword([]byte(cur), []byte(req.OldPassword)) != nil {
-		writeErr(w, http.StatusUnauthorized, "当前口令不正确")
+	if cur == "" || bcrypt.CompareHashAndPassword([]byte(cur), []byte(req.OldPassword)) != nil {
+		writeErr(w, http.StatusForbidden, "当前口令不正确")
 		return
 	}
 	np := strings.TrimSpace(req.NewPassword)
@@ -118,11 +119,13 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := s.store.SaveAdminPasswordHash(r.Context(), string(hash), s.now()); err != nil {
+	token := newToken()
+	if err := s.store.SetAdminPasswordSession(r.Context(), string(hash), token, s.now(), sessionTTL, false); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	s.audit(r.Context(), "auth.password", "admin", map[string]any{"changed": true})
+	setSessionCookie(w, r, token)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -152,18 +155,22 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 		"tickDbPath":      tickPath,
 		"engineStats":     s.store.EngineStats(),
 		"hotReloadKeys":   []string{"httpProxy", "backfillStart", "sources", "stocks", "funds", "crypto", "polymarket"},
-		"restartKeys":     []string{"listen"},
+		"restartKeys":     []string{"listen", "allowedHosts"},
 		"pluginsReadOnly": false,
 	})
 }
 
 // configSave 将 Web 编辑的配置写入数据库并触发运行时热重载（仅监听端口变更才需重启）。
 func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
-	var next config.Config
-	if err := json.NewDecoder(r.Body).Decode(&next); err != nil {
+	var request struct {
+		config.Config
+		ConfirmPublic bool `json:"confirmPublic"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
+	next := request.Config
 	if err := next.Normalize(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -175,6 +182,14 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ok && s.opt.Config != nil {
 		prev = s.opt.Config.Clone()
+	}
+	prevListen := config.Default().Listen
+	if prev != nil {
+		prevListen = prev.Listen
+	}
+	if prevListen != next.Listen && publicListen(next.Listen) && !request.ConfirmPublic {
+		writeErr(w, http.StatusBadRequest, "更改为非回环监听地址需要确认")
+		return
 	}
 	// 安全边界：config.Plugins 中的手工命令不能经由 /api/config 篡改
 	if prev != nil {
@@ -201,7 +216,7 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	restartRequired := prev != nil && prev.Listen != next.Listen
+	restartRequired := prevListen != next.Listen || (prev == nil && len(next.AllowedHosts) > 0) || (prev != nil && !slices.Equal(prev.AllowedHosts, next.AllowedHosts))
 
 	s.audit(r.Context(), "config.save", "app_config", map[string]any{
 		"listen":          next.Listen,
@@ -220,9 +235,9 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 // configReset 将数据库配置重置为内置零配置默认值并热更新。
 func (s *Server) configReset(w http.ResponseWriter, r *http.Request) {
 	def := config.Default()
-	var prevListen string
+	var restartRequired bool
 	if prev, _, _, ok, err := s.store.LoadAppConfig(r.Context()); err == nil && ok {
-		prevListen = prev.Listen
+		restartRequired = prev.Listen != def.Listen || len(prev.AllowedHosts) != 0
 		def.Plugins = prev.Plugins
 		def.DBPath = prev.DBPath
 		def.TickDBPath = prev.TickDBPath
@@ -238,7 +253,7 @@ func (s *Server) configReset(w http.ResponseWriter, r *http.Request) {
 		_ = s.opt.OnReload(r.Context())
 	}
 	s.audit(r.Context(), "config.reset", "app_config", map[string]any{"resetTo": "default"})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": def, "restartRequired": prevListen != "" && prevListen != def.Listen})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": def, "restartRequired": restartRequired})
 }
 
 // configTestProxy 一键检测出站代理连通性。

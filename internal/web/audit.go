@@ -22,9 +22,10 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		"ok":        ok,
 		"uptimeSec": int64(s.now().Sub(s.startedAt).Seconds()),
 		"dbOk":      ok,
+		"status":    "ok",
 	}
 	if dbErr != nil {
-		out["dbError"] = dbErr.Error()
+		out["status"] = "degraded"
 	}
 	if s.opt.PMBook.Configured() {
 		st := s.opt.PMBook.Status()

@@ -92,3 +92,39 @@ func (s *Store) SaveAdminPasswordHash(ctx context.Context, hash string, now time
 		string(b), ts(now))
 	return err
 }
+
+// SetAdminPasswordSession 写入口令哈希、撤销旧会话并建立当前会话，全部在同一事务内完成。
+// initialize 为 true 时只允许首次初始化，已存在口令时返回 sql.ErrNoRows。
+func (s *Store) SetAdminPasswordSession(ctx context.Context, hash, token string, now time.Time, ttl time.Duration, initialize bool) error {
+	b, err := json.Marshal(map[string]string{"passwordHash": hash})
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if initialize {
+		result, err := tx.ExecContext(ctx, `INSERT INTO app_config(key,value_json,source,updated_at)
+			SELECT 'auth', ?, 'db', ? WHERE NOT EXISTS (SELECT 1 FROM app_config WHERE key='auth')`, string(b), ts(now))
+		if err != nil {
+			return err
+		}
+		if count, err := result.RowsAffected(); err != nil {
+			return err
+		} else if count == 0 {
+			return sql.ErrNoRows
+		}
+	} else if _, err := tx.ExecContext(ctx, `INSERT INTO app_config(key,value_json,source,updated_at) VALUES('auth', ?, 'db', ?)
+		ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at`, string(b), ts(now)); err != nil {
+		return err
+	}
+	if err := deleteAllSessions(ctx, tx); err != nil {
+		return err
+	}
+	if err := insertSession(ctx, tx, token, now, ttl); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

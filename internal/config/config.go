@@ -7,17 +7,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 )
 
 type Config struct {
-	Listen            string `yaml:"listen" json:"listen"`
-	DBPath            string `yaml:"db_path" json:"dbPath"`
-	TickDBPath        string `yaml:"tick_db_path" json:"tickDbPath"` // 高频盘口快照独立 SQLite 路径；为空则由 db_path 自动推导（*-tick.db）
-	AdminPasswordHash string `yaml:"admin_password_hash" json:"-"`   // 密码哈希单独存库，绝不通过 /api/config 暴露
+	Listen            string   `yaml:"listen" json:"listen"`
+	AllowedHosts      []string `yaml:"allowed_hosts" json:"allowedHosts,omitempty"`
+	DBPath            string   `yaml:"db_path" json:"dbPath"`
+	TickDBPath        string   `yaml:"tick_db_path" json:"tickDbPath"` // 高频盘口快照独立 SQLite 路径；为空则由 db_path 自动推导（*-tick.db）
+	AdminPasswordHash string   `yaml:"admin_password_hash" json:"-"`   // 密码哈希单独存库，绝不通过 /api/config 暴露
 	// HTTPProxy 仅用于需要代理的出站请求（如 Telegram、海外交易所），A股数据源默认直连。
 	HTTPProxy string `yaml:"http_proxy" json:"httpProxy"`
 	// BackfillStart 是全量回填的起始日期。
@@ -167,8 +170,18 @@ func Default() *Config {
 
 // Normalize 补全缺省字段并校验合法性。
 func (c *Config) Normalize() error {
+	c.Listen = strings.TrimSpace(c.Listen)
 	if c.Listen == "" {
 		c.Listen = "127.0.0.1:8080"
+	}
+	if _, _, err := net.SplitHostPort(c.Listen); err != nil {
+		return errors.New("监听地址须为 host:port，例如 127.0.0.1:8080")
+	}
+	for i, host := range c.AllowedHosts {
+		c.AllowedHosts[i] = NormalizeHost(host)
+		if c.AllowedHosts[i] == "" {
+			return errors.New("allowed_hosts 须填写主机名或 IP 地址")
+		}
 	}
 	if c.DBPath == "" {
 		c.DBPath = "data/mt.db"
@@ -222,6 +235,29 @@ func (c *Config) Normalize() error {
 		c.Crypto.Options = map[string]map[string]any{}
 	}
 	return nil
+}
+
+// NormalizeHost 校验不含端口的主机名或 IP，并统一比较形式。
+func NormalizeHost(raw string) string {
+	host := strings.TrimSpace(raw)
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.String()
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return ""
+		}
+		for _, ch := range label {
+			if !(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-') {
+				return ""
+			}
+		}
+	}
+	return host
 }
 
 // Clone 深拷贝配置。

@@ -16,6 +16,7 @@ function formatBytes(n?: number) {
 export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
   const [resp, setResp] = useState<AppConfigResp | null>(null)
   const [cfg, setCfg] = useState<AppConfig | null>(null)
+  const [allowedHosts, setAllowedHosts] = useState('')
   const [eng, setEng] = useState<EngineStats | null>(null)
   const [tickBooks, setTickBooks] = useState(0)
   const [migrationBackups, setMigrationBackups] = useState<{ name: string; bytes: number }[]>([])
@@ -39,6 +40,7 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
       (r) => {
         setResp(r)
         setCfg(structuredClone(r.config))
+        setAllowedHosts(r.config.allowedHosts?.join(', ') ?? '')
         if (r.engineStats) setEng(r.engineStats)
       },
       (e: Error) => setError(e.message),
@@ -59,12 +61,22 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
 
   const saveNetwork = async () => {
     if (!cfg) return
+    const listen = cfg.listen.trim()
+    const host = listen.slice(0, listen.lastIndexOf(':')).toLowerCase()
+    const loopback = host === 'localhost' || host === 'localhost.' || host === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(host)
+    const confirmPublic = listen !== (resp?.config.listen ?? resp?.defaults.listen) && listen.includes(':') && !loopback
+    if (confirmPublic && !(await confirm({
+      title: '确认开放网络访问',
+      message: `监听地址 ${listen} 将在重启后允许其他设备访问。请仅在受信任的网络中使用。`,
+      confirmText: '确认保存',
+      danger: true,
+    }))) return
     setBusy(true)
     setError('')
     try {
-      const r = await api.saveAppConfig(cfg)
+      const r = await api.saveAppConfig({ ...cfg, allowedHosts: allowedHosts.split(/[,，\s]+/).filter(Boolean) }, confirmPublic)
       setCfg(structuredClone(r.config))
-      toast.success(r.restartRequired ? '配置已保存（监听端口变更将在下次启动生效）' : '网络与基础设置已保存并立即生效')
+      toast.success(r.restartRequired ? '配置已保存，访问设置将在重启后生效' : '网络与基础设置已保存并立即生效')
       load()
       onSaved?.()
     } catch (e) {
@@ -287,6 +299,12 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
               onChange={(e) => setCfg({ ...cfg, listen: e.target.value })}
             />
             <small className="text-[11px] text-[var(--ink-3)]">默认 127.0.0.1:8080（仅本机可访问）</small>
+          </label>
+
+          <label className="flex flex-col gap-1.5 text-xs text-[var(--ink-2)]">
+            <span className="font-medium text-[var(--ink)]">额外允许的主机名</span>
+            <input className={inputCls} value={allowedHosts} onChange={(e) => setAllowedHosts(e.target.value)} />
+            <small className="text-[11px] text-[var(--ink-3)]">填写反向代理使用的域名或 IP，多个地址用逗号分隔。</small>
           </label>
 
           <label className="flex flex-col gap-1.5 text-xs text-[var(--ink-2)]">

@@ -48,14 +48,16 @@ type Options struct {
 }
 
 type Server struct {
-	mu        sync.RWMutex
-	opt       Options
-	store     *store.Store
-	hub       *ds.Hub
-	runner    *job.Runner
-	pusher    *job.Pusher
-	limiter   *loginLimiter
-	startedAt time.Time
+	mu           sync.RWMutex
+	authMu       sync.RWMutex
+	opt          Options
+	store        *store.Store
+	hub          *ds.Hub
+	runner       *job.Runner
+	pusher       *job.Pusher
+	limiter      *loginLimiter
+	startedAt    time.Time
+	allowedHosts map[string]bool
 
 	pmSim          *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
 	stockSource    string       // 个股数据源名称，仅用于展示
@@ -81,6 +83,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		pusher = job.NewPusher(st, notify.Env{HTTP: c, Proxy: c}, market.CN)
 	}
 	srv := &Server{opt: opt, stockSource: opt.StockSource, store: st, hub: hub, runner: runner, pusher: pusher, limiter: newLoginLimiter(), startedAt: time.Now(), now: time.Now}
+	srv.allowedHosts = allowedHosts(opt.Config)
 	srv.intraday = newTDXIntradayPool()
 	srv.liveQuotes = job.NewLiveQuoteHub(opt.Crypto, func(ctx context.Context, kind, code string) (any, error) {
 		return srv.loadSecurityQuote(ctx, kind, code)
@@ -315,9 +318,20 @@ func (s *Server) Handler() http.Handler {
 	root.HandleFunc("GET /healthz", s.healthz)
 	root.Handle("/api/", s.guard(api))
 	if s.opt.Static != nil {
-		root.Handle("/", spaHandler(s.opt.Static))
+		spa := spaHandler(s.opt.Static)
+		root.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Frame-Options", "DENY")
+			w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+			spa.ServeHTTP(w, r)
+		})
 	}
-	return root
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.allowedHosts[requestHost(r.Host)] {
+			writeErr(w, http.StatusForbidden, "host not allowed")
+			return
+		}
+		root.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) guard(next http.Handler) http.Handler {
@@ -356,7 +370,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	if blocked, left := s.limiter.Blocked(ip, now); blocked {
 		w.Header().Set("Retry-After", strconv.Itoa(int(left.Seconds())+1))
-		writeErr(w, http.StatusTooManyRequests, "登录失败次数过多，请 "+strconv.Itoa(int(left.Minutes())+1)+" 分钟后再试")
+		writeErr(w, http.StatusTooManyRequests, "登录失败次数过多，请稍后再试")
 		return
 	}
 	var req struct {
@@ -366,6 +380,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
+	s.authMu.RLock()
+	defer s.authMu.RUnlock()
 	pwHash, err := s.passwordHash(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -386,10 +402,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookie, Value: token, Path: "/", MaxAge: int(sessionTTL.Seconds()),
-		HttpOnly: true, Secure: isHTTPS(r), SameSite: http.SameSiteLaxMode,
-	})
+	setSessionCookie(w, r, token)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

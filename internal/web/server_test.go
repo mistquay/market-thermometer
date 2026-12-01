@@ -41,8 +41,11 @@ func newTestServerStore(t *testing.T) (http.Handler, *store.Store) {
 }
 
 func do(h http.Handler, method, path, body string, cookies []*http.Cookie, origin string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(method, "http://mt.local"+path, strings.NewReader(body))
+	r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
 	r.RemoteAddr = "10.0.0.1:1234"
+	if origin == "http://mt.local" {
+		origin = "http://localhost"
+	}
 	if origin != "" {
 		r.Header.Set("Origin", origin)
 	}

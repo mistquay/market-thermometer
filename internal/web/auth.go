@@ -6,16 +6,20 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
+
+	"market-thermometer/internal/config"
 )
 
 const (
 	sessionCookie = "mt_session"
 	sessionTTL    = 7 * 24 * time.Hour
 
-	loginMaxFails = 5
-	loginWindow   = 15 * time.Minute
+	loginMaxFails       = 5
+	loginMaxGlobalFails = 30
+	loginWindow         = time.Minute
 )
 
 func newToken() string {
@@ -26,44 +30,62 @@ func newToken() string {
 	return hex.EncodeToString(b)
 }
 
-// loginLimiter 按来源 IP 限制登录失败次数：窗口内失败达到上限后，直到窗口结束前拒绝登录。
-type loginLimiter struct {
-	mu    sync.Mutex
-	fails map[string][]time.Time
+type failedAttempts struct {
+	count int
+	until time.Time
 }
 
-func newLoginLimiter() *loginLimiter { return &loginLimiter{fails: map[string][]time.Time{}} }
+// loginLimiter 限制来源和全局的失败次数，按窗口清理过期来源。
+type loginLimiter struct {
+	mu        sync.Mutex
+	fails     map[string]failedAttempts
+	global    failedAttempts
+	nextSweep time.Time
+}
 
-func (l *loginLimiter) recent(ip string, now time.Time) []time.Time {
-	var keep []time.Time
-	for _, t := range l.fails[ip] {
-		if now.Sub(t) < loginWindow {
-			keep = append(keep, t)
+func newLoginLimiter() *loginLimiter { return &loginLimiter{fails: map[string]failedAttempts{}} }
+
+func (l *loginLimiter) sweep(now time.Time) {
+	if now.Before(l.nextSweep) {
+		return
+	}
+	for ip, attempts := range l.fails {
+		if !now.Before(attempts.until) {
+			delete(l.fails, ip)
 		}
 	}
-	if keep == nil {
-		delete(l.fails, ip)
-	} else {
-		l.fails[ip] = keep
+	l.nextSweep = now.Add(loginWindow)
+}
+
+func (a failedAttempts) record(now time.Time) failedAttempts {
+	if !now.Before(a.until) {
+		a = failedAttempts{until: now.Add(loginWindow)}
 	}
-	return keep
+	a.count++
+	return a
 }
 
 // Blocked 返回该 IP 是否已被锁定，以及剩余锁定时间。
 func (l *loginLimiter) Blocked(ip string, now time.Time) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	r := l.recent(ip, now)
-	if len(r) < loginMaxFails {
-		return false, 0
+	l.sweep(now)
+	var left time.Duration
+	if a := l.fails[ip]; a.count >= loginMaxFails {
+		left = max(left, a.until.Sub(now))
 	}
-	return true, loginWindow - now.Sub(r[0])
+	if l.global.count >= loginMaxGlobalFails {
+		left = max(left, l.global.until.Sub(now))
+	}
+	return left > 0, left
 }
 
 func (l *loginLimiter) Fail(ip string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.fails[ip] = append(l.recent(ip, now), now)
+	l.sweep(now)
+	l.fails[ip] = l.fails[ip].record(now)
+	l.global = l.global.record(now)
 }
 
 func (l *loginLimiter) Reset(ip string) {
@@ -74,8 +96,8 @@ func (l *loginLimiter) Reset(ip string) {
 
 func clientIP(r *http.Request, trustProxy bool) string {
 	if trustProxy {
-		if ip := r.Header.Get("X-Real-IP"); ip != "" {
-			return ip
+		if ip := net.ParseIP(r.Header.Get("X-Real-IP")); ip != nil {
+			return ip.String()
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -97,4 +119,40 @@ func sameOrigin(r *http.Request) bool {
 
 func isHTTPS(r *http.Request) bool {
 	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+}
+
+func setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: token, Path: "/", MaxAge: int(sessionTTL.Seconds()),
+		HttpOnly: true, Secure: isHTTPS(r), SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func requestHost(addr string) string {
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		addr = host
+	}
+	return config.NormalizeHost(addr)
+}
+
+func allowedHosts(cfg *config.Config) map[string]bool {
+	hosts := map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true}
+	if cfg == nil {
+		return hosts
+	}
+	listen := requestHost(cfg.Listen)
+	if listen != "" && !net.ParseIP(listen).IsUnspecified() {
+		hosts[listen] = true
+	}
+	for _, name := range cfg.AllowedHosts {
+		if host := config.NormalizeHost(name); host != "" {
+			hosts[host] = true
+		}
+	}
+	return hosts
+}
+
+func publicListen(addr string) bool {
+	host := requestHost(addr)
+	return !strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback()
 }
