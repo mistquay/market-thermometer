@@ -561,6 +561,6 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | 批次 | 提交范围 | 门禁结果 | 真实数据验证 | 跳过项及原因 | 审核结论 |
 |---|---|---|---|---|---|
 | A | `0db6346` 至 `cc5e23b`（22 个功能提交） | `gofmt -l` 无输出，`go vet ./...`、`go build ./...`、`CGO_ENABLED=1 go test -count=1 ./...`、并发相关包 `-race`、`npm run build` 和 7 项前端单测通过。Vite 报告一个 533.46 kB 的 ECharts 分块。 | `review-1201` 副本复制至 `data/scratch/p7/`，关闭调度、通知和告警，在 8092 验收。核心五策略逐项对比见 A9 提交说明，分层策略收益由 68.14% 经记账修正到 67.16%、经次日收盘执行到 62.66%。A10 慢网切换、A11 危险确认键盘操作、A12 BTCUSDT 与 600519 亮暗主题通过，截图位于 `data/scratch/p7/_verify/output/playwright/`。A8 两源同日 PE 重叠为 0，校准由回归测试覆盖。Q12 抽查的 3,138 个沪深300交易日无历史开高低价，界面提示按收盘价估算。 | Q13–Q21 按本轮范围延后。Q5 随 A1 提交。 | 待审核 |
-| B | | | | | |
+| B | `950c95e`, `056fb8a`, `2804eeb`, `963d315`, `6e5422d`, `01daf28`, `d065b6d`, `b326570`, `1795662`, `20b9418`, `3f8081e`, `defcef4` | `gofmt -l ./cmd ./internal` 无输出，`go vet ./...`、`CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./internal/job ./internal/web ./internal/store`、`cd web && npm run build` 和 9 项前端单测通过。Vite 仍提示 533.46 kB ECharts 安装分块，留给 C2。 | 8092 副本验证：B1 沪深300合并 5,321 天；B2 财报 300/5,231、前 300 中 268 只股息率、海外 7/7；B3 五组罗盘至 12-01；B4 V=20.7 对应 ERP 79.3%、雷达 PE 分位 52.5%；B5 全收益 463 日对齐；B6 五组模型体检状态 green；B7 预热后选股 12 ms、广度 2 ms；B8 Playwright 首页初始 overview 请求基线为 2 次，改动移除引导重复请求；B9 9 项单测和亮暗主题 token 构建通过。截图位于 `data/scratch/p7/_verify/output/playwright/`。 | B2 StockDB 未启动，未运行其二进制；全球指数先受副本代理影响，临时直连后完成 7/7 并恢复配置。B7 首次全市场物化仍有 DuckDB 冷构建耗时，启动预热仅在嵌入式生产静态服务启用，避免测试竞态。B9 保留格式工具与图表/输入精度计算中的 `.toFixed`。 | 待审核 |
 | C | | | | | |
 | D | | | | | |
