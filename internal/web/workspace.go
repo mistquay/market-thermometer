@@ -1,7 +1,7 @@
 package web
 
 import (
-	"encoding/json"
+	"bytes"
 	"errors"
 	"io"
 	"net/http"
@@ -31,30 +31,21 @@ func (s *Server) importWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "工作区 JSON 请求须不超过 5 MB")
 		return
 	}
+	if r.ContentLength < 0 {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, workspaceRequestLimit+1))
+		if err != nil || int64(len(body)) > workspaceRequestLimit {
+			writeErr(w, http.StatusBadRequest, "工作区 JSON 请求须不超过 5 MB")
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
 	var req struct {
 		Mode      string                `json:"mode"`
 		Selection []string              `json:"selection"`
 		Workspace store.WorkspaceBackup `json:"workspace"`
 		Confirm   string                `json:"confirm"`
 	}
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	err := decoder.Decode(&req)
-	if err == nil {
-		if extra := decoder.Decode(new(json.RawMessage)); extra != io.EOF {
-			err = extra
-			if err == nil {
-				err = errors.New("multiple JSON values")
-			}
-		}
-	}
-	if err != nil {
-		var oversize *http.MaxBytesError
-		if errors.As(err, &oversize) {
-			writeErr(w, http.StatusBadRequest, "工作区 JSON 请求须不超过 5 MB")
-		} else {
-			writeErr(w, http.StatusBadRequest, "工作区 JSON 格式或字段无效")
-		}
+	if !decodeJSON(w, r, &req, workspaceRequestLimit) {
 		return
 	}
 	if req.Mode != "preview" && req.Mode != "merge" {
