@@ -899,7 +899,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 					if pos <= 1e-6 {
 						entryIdx, avgCost, entryPeak, entryWhy, tranches = i, p.Close, p.Close, why, 1
 					} else {
-						avgCost = (pos*avgCost + add*p.Close) / nextPos
+						avgCost = nextPos / (pos/avgCost + add/p.Close)
 						if p.Close > entryPeak {
 							entryPeak = p.Close
 						}

@@ -89,6 +89,25 @@ func TestRunCustomThermoAndStopLoss(t *testing.T) {
 	}
 }
 
+func TestPhasedEntryUsesShareWeightedCostForTakeProfit(t *testing.T) {
+	points := []CustomSeriesPoint{
+		{Date: "2026-11-24", Close: 10, PE: 3},
+		{Date: "2026-11-25", Close: 10, PE: 1},
+		{Date: "2026-11-26", Close: 5, PE: 1},
+		{Date: "2026-11-27", Close: 8.1, PE: 1},
+	}
+	spec := CustomSpec{PositionPct: 1, BuyStepPct: 0.5, TakeProfitPct: 20,
+		BuyRules: []CustomRule{{Type: "pe", Op: "lt", Value: 2}}}
+	result := RunCustom(points, spec)
+	if len(result.Trades) != 1 {
+		t.Fatalf("expected one trade: %+v", result.Trades)
+	}
+	trade := result.Trades[0]
+	if trade.BuyPrice != 6.6667 || trade.SellDate != points[3].Date || trade.Open || trade.Ret != .215 {
+		t.Fatalf("expected break at +21.5%% from cost 6.6667: %+v", trade)
+	}
+}
+
 func TestValidateCustomSpecErrors(t *testing.T) {
 	var empty CustomSpec
 	if err := ValidateCustomSpec(&empty); err == nil {
