@@ -5,6 +5,7 @@ import { api, ApiError, type FactorWeights, type ScreenerPreset, type ScreenerRe
 import { useConfirm, useToast } from './ui/Feedback'
 import { SetAlertButton } from './PriceAlerts'
 import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFactors'
+import DataTable, { type DataColumn } from './ui/DataTable'
 
 type FilterState = {
   kind: 'stock' | 'fund' | 'all'
@@ -344,6 +345,20 @@ export default function Screener() {
     [allItems, curPage, pageSize],
   )
   const isRanked = Boolean(f.factorWeights && data?.factorWeights)
+  const screenerColumns = useMemo<DataColumn<ScreenerRow>[]>(() => {
+    const columns: DataColumn<ScreenerRow>[] = [
+      { key: 'code', label: '代码 / 名称', render: (r) => <><span className="mono text-[var(--accent)]">{r.code}</span> <span>{r.name || '—'}</span></>, sortValue: (r) => r.code },
+      { key: 'close', label: isBacktest ? '当时收盘' : '收盘价', render: (r) => <span className="mono">{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}</span>, sortValue: (r) => r.close, className: 'num' },
+      { key: 'ret20', label: '前20日', render: (r) => fmtPct(r.ret20), sortValue: (r) => r.ret20, className: 'num mono' },
+      { key: 'ret60', label: '60日涨跌', render: (r) => fmtPct(r.ret60), sortValue: (r) => r.ret60, className: 'num mono' },
+      { key: 'mv', label: '总市值(亿)', render: (r) => r.totalMv == null ? '—' : fmtNumber(r.totalMv, 1), sortValue: (r) => r.totalMv, className: 'num mono' },
+      { key: 'pe', label: 'PE(TTM)', render: (r) => r.peTtm == null ? '—' : fmtNumber(r.peTtm, 1), sortValue: (r) => r.peTtm, className: 'num mono' },
+      { key: 'roe', label: 'ROE', render: (r) => r.roe == null ? '—' : `${fmtNumber(r.roe, 1)}%`, sortValue: (r) => r.roe, className: 'num mono' },
+      { key: 'dividend', label: '股息率', render: (r) => r.divYieldTtm == null ? '—' : `${fmtNumber(r.divYieldTtm, 1)}%`, sortValue: (r) => r.divYieldTtm, className: 'num mono' },
+      { key: 'actions', label: '快捷', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线"><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘"><Wallet className="h-3.5 w-3.5" /></a></div> },
+    ]
+    return columns
+  }, [isBacktest])
 
   return (
     <div className="page">
@@ -660,7 +675,8 @@ export default function Screener() {
         </div>
       )}
       <section className="panel overflow-hidden">
-        <div className="table-scroll scroll-y" style={{ maxHeight: 620 }}>
+        <div className="p-4 pb-0"><DataTable rows={pageItems} columns={screenerColumns} rowKey={(r) => `${r.kind}-${r.code}`} storageKey="screener" empty="没有符合条件的证券" onRowClick={(r) => { location.hash = `#/quote/${r.kind}/${r.code}` }} /></div>
+        <div className="hidden table-scroll scroll-y" style={{ maxHeight: 620 }}>
           <table className="table">
             <thead>
               <tr>

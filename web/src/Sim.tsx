@@ -9,6 +9,7 @@ import { useConfirm, useToast } from './ui/Feedback'
 import { useLatest } from './hooks/useLatest'
 import { SimAttributionPanel, SimFollowPanel } from './SimFollow'
 import { SimJournalPanel, SimReview } from './SimJournal'
+import DataTable, { type DataColumn } from './ui/DataTable'
 
 const STATUS: Record<string, [string, string]> = {
   pending: ['待成交', 'tag-warn'],
@@ -627,11 +628,26 @@ function Orders({ orders, name, accountId, onChanged, onError }: { orders: SimOr
       onError(e instanceof ApiError ? e.message : String(e))
     }
   }
+  const columns: DataColumn<SimOrder>[] = [
+    { key: 'id', label: '#', render: (o) => <span className="mono muted">{o.id}</span>, sortValue: (o) => o.id },
+    { key: 'placed', label: '提交', render: (o) => <span className="mono nowrap">{o.placedDate}</span>, sortValue: (o) => o.placedDate },
+    { key: 'security', label: '证券', render: (o) => <><span className="mono">{o.code}</span> {name(o.code)}</> },
+    { key: 'side', label: '方向', render: (o) => <span className={o.side === 'buy' ? 'up' : 'down'}>{o.side === 'buy' ? '买入' : '卖出'}</span> },
+    { key: 'qty', label: '数量', render: (o) => qtyText(o.qty), sortValue: (o) => o.qty, className: 'num mono' },
+    { key: 'status', label: '状态', render: (o) => { const [label, cls] = STATUS[o.status] ?? [o.status, 'tag-muted']; return <><span className={`tag ${cls}`}>{label}</span>{o.reason && <div className="muted small">{o.reason}</div>}</> } },
+    { key: 'fillDate', label: '成交', render: (o) => o.fillDate || '—' },
+    { key: 'price', label: '成交价', render: (o) => o.status === 'filled' ? fmtNumber(o.fillPrice ?? 0, 3) : '—', sortValue: (o) => o.fillPrice, className: 'num mono' },
+    { key: 'amount', label: '金额', render: (o) => o.status === 'filled' ? money(o.amount ?? 0) : '—', sortValue: (o) => o.amount, className: 'num mono' },
+    { key: 'fee', label: '费用', render: (o) => o.status === 'filled' ? money(o.fee ?? 0) : '—', sortValue: (o) => o.fee, className: 'num mono' },
+    { key: 'source', label: '来源 / 说明', render: (o) => <><span className="muted">{SOURCE[o.source] ?? o.source}</span>{o.note && <div className="muted">{o.note}</div>}</> },
+    { key: 'actions', label: '操作 / 复盘', render: (o) => <div onClick={(e) => e.stopPropagation()}>{o.status === 'pending' && <button className="btn btn-ghost" onClick={() => cancel(o)}>撤单</button>}{o.status === 'filled' && (reviewId === o.id ? <SimReview accountId={accountId} order={o} onClose={() => setReviewId(undefined)} onSaved={onChanged} /> : <><button className="btn btn-ghost" onClick={() => setReviewId(o.id)}>复盘</button>{o.reviewTags && <div className="small">{o.reviewTags.replaceAll(',', ' · ')}</div>}{o.reviewNote && <div className="muted small whitespace-pre-wrap break-words max-w-60">{o.reviewNote}</div>}</>)}</div> },
+  ]
   return (
     <section className="panel">
       <div className="panel-head"><strong>委托</strong><span className="muted">{orders.length} 笔；委托只新增、不删除</span></div>
-      {list.length === 0 ? <div className="empty">还没有委托。</div> : (
-        <div className="table-scroll scroll-y">
+      {list.length === 0 ? <div className="empty">还没有委托。</div> : (<>
+        <DataTable rows={list} columns={columns} rowKey={(o) => o.id} storageKey="sim-orders" />
+        <div className="hidden table-scroll scroll-y">
           <table className="table static sim-orders">
             <thead><tr><th>#</th><th>提交</th><th>证券</th><th>方向</th><th className="num">数量</th><th>状态</th><th>成交</th><th className="num">成交价</th><th className="num">金额</th><th className="num">费用</th><th>来源 / 说明</th><th>操作 / 复盘</th></tr></thead>
             <tbody>
@@ -663,8 +679,7 @@ function Orders({ orders, name, accountId, onChanged, onError }: { orders: SimOr
               })}
             </tbody>
           </table>
-        </div>
-      )}
+        </div></>)}
     </section>
   )
 }
