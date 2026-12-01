@@ -1,6 +1,6 @@
 # AGENTS.md — Market Thermometer（脉图投研）工程与协作规范
 
-> 本文件面向所有接手本仓库的编码 Agent（Codex、Claude Code、Antigravity 等）。动手改代码前请先通读本文件以及 `docs/phase6-plan.md`。
+> 本文件面向所有接手本仓库的编码 Agent（Codex、Claude Code、Antigravity 等）。动手改代码前请先通读本文件以及 `docs/phase7-plan.md`。
 
 ---
 
@@ -10,19 +10,20 @@
 
 ### 必读文档（按顺序）
 
-1. `docs/phase6-plan.md`：**当前主任务清单（2026-12-01 晚）**——包含 P0 核心缺陷根治（多源序列合并、首页 5 秒极速优先同步、ERP 独立曲线与估值解耦、K 线看盘开屏即用、回测排版与图例重叠修复）、UI 重塑与高级投研功能长周期规划（`T6.1`–`T6.18`）。
-2. `docs/phase5-plan.md`：阶段五（`R1`–`R6`、`T5.1`–`T5.9`）完成记录与 `T5.10`（延续 `T4.1`）门禁说明。
-3. `docs/next-phase-plan.md`：阶段一～四完成记录与 `T4.1` Polymarket 14 天采样窗口验收明细。
-4. `docs/roadmap.md`：平台整体演进历史、核心与插件边界、交易安全红线。
-5. `docs/design.md`：温度计打分模型、数据源实测结论、回测基线结论。
-6. `docs/plugin-protocol.md`：外部子进程插件 JSON-RPC 2.0 协议规范。
-7. `docs/handoff.md`：历史踩坑记录、实盘/本地验证清单。
+1. `docs/phase7-plan.md`：**当前主任务清单（2026-12-01 晚审查后）**——审查修复（安全、量化口径、竞态）、真实数据闭环、工程与交互地基、投研进阶（`A1`–`A12`、`Q1`–`Q21`、`B1`–`B9`、`C1`–`C8`、`D1`–`D8`），含「真实数据副本验证规范」与分批审核节奏。
+2. `docs/phase6-plan.md`：阶段六完成记录（2026-12-01）——包含 P0 核心缺陷根治（多源序列合并、首页 5 秒极速优先同步、ERP 独立曲线与估值解耦、K 线看盘开屏即用、回测排版与图例重叠修复）、UI 重塑与高级投研功能长周期规划（`T6.1`–`T6.18`）。
+3. `docs/phase5-plan.md`：阶段五（`R1`–`R6`、`T5.1`–`T5.9`）完成记录与 `T5.10`（延续 `T4.1`）门禁说明。
+4. `docs/next-phase-plan.md`：阶段一～四完成记录与 `T4.1` Polymarket 14 天采样窗口验收明细。
+5. `docs/roadmap.md`：平台整体演进历史、核心与插件边界、交易安全红线。
+6. `docs/design.md`：温度计打分模型、数据源实测结论、回测基线结论。
+7. `docs/plugin-protocol.md`：外部子进程插件 JSON-RPC 2.0 协议规范。
+8. `docs/handoff.md`：历史踩坑记录、实盘/本地验证清单。
 
 ### 当前架构基线（2026-12-01）
 
 - **三库冷热分层**：
   - `data/mt.db`（SQLite）：元数据、配置（`app_config`）、参数集、自定义/轮动策略与监控信号、模拟盘、笔记、审计日志、Polymarket 元数据。
-  - `data/analytics.duckdb`（DuckDB，需 `CGO_ENABLED=1`）：全市场 A 股/ETF 日线（`stock_bar`、`stock_daily_ext`）、宽基与海外指数日线（`index_bar`）、财报与分红（`stock_fundamental`、`stock_cash_dividend`）、加密 K 线（`crypto_kline`）、历史选股截面。
+  - `data/market.duckdb`（DuckDB，需 `CGO_ENABLED=1`）：全市场 A 股/ETF 日线（`stock_bar`、`stock_daily_ext`）、宽基与海外指数日线（`index_bar`）、财报与分红（`stock_fundamental`、`stock_cash_dividend`）、加密 K 线（`crypto_kline`）、历史选股截面。
   - `data/tick.duckdb`（DuckDB）：Polymarket 高频盘口与现货快照（`pm_book`、`pm_book_token`、`pm_spot`）。
 - **外部子进程插件**：`internal/plugin/ext`（已支持 `PoolSize` 并发进程池与 `strategy.run`），实际可执行插件位于 `data/plugins/`（由 `installed_plugin` 表管理）。
 - **实时推流底座**：`job.LiveQuoteHub`（OKX/Binance WS + A 股按需聚合）经 `GET /api/stream?topics=...` 推送至前端 `useLiveStream`。
@@ -68,7 +69,7 @@
 - **核心与插件边界**：除核心存储/宿主/调度/Web 外壳/审计/风控外，数据源、因子、通知、交易通道优先插件化。
 - **严禁运行闭源 `stockdb`**：绝不替用户启动 `stockdb` 的 exe/pyd；对 `stockdb` 严禁发 `k1=*` 全市场查询。
 - **严禁破坏用户本地库与口令**：
-  - 开发调试/自测请使用独立临时库和端口（例如 `mt-dev.exe serve -schedule=false -db data/scratch/dev.db -listen 127.0.0.1:8091`），不要同时启动两个进程写入 `data/mt.db` / `data/*.duckdb`。
+  - 开发调试/自测请使用独立临时库和端口（例如 `mt-dev.exe serve -schedule=false -db data/scratch/dev.db -listen 127.0.0.1:8091`），不要同时启动两个进程写入 `data/mt.db` / `data/*.duckdb`。需要真实数据验收时，复制 `data/mt.db` 与 `data/market.duckdb` 到 `data/scratch/<任务>/`，并先在副本中禁用 `notify_channel` 与 `price_alert`（见 `docs/phase7-plan.md` §0.3）。
   - 严禁改动生产库中的管理员口令哈希；不要在日志、API 响应或文档中泄露 webhook / secret / token。
 - **交易安全红线**：所有下单/模拟撮合必须经过核心风控校验（不可被插件绕过）；未经用户明确授权不得开启实盘自动下单。
 
@@ -85,4 +86,4 @@
    - 东财 `push2his`（K 线）容易封 IP，已配置 10 分钟冷却短路，核心指标不依赖它；
    - 腾讯 `fqkline` 批量高频易触发 WAF 501，且其“后复权”口径不一致（不要用后复权）。
 5. **`stock_daily_ext` 历史脏数据**：约 625 行历史 `stockdb` 数据存在 `high < close` 或 `low > close`，因子/回测读取高低价时必须做防御性修正（`high = max(high, open, close)`, `low = min(low, open, close)`），并在阶段一执行一次性清洗。
-6. **文档同步**：每完成 `docs/phase6-plan.md`（及历史门禁项 `docs/phase5-plan.md` / `docs/next-phase-plan.md`）中的任务项，顺手勾选状态并在阶段完成时同步更新 `docs/roadmap.md`。
+6. **文档同步**：每完成 `docs/phase7-plan.md`（及历史门禁项 `docs/phase6-plan.md` / `docs/phase5-plan.md` / `docs/next-phase-plan.md`）中的任务项，顺手勾选状态并在阶段完成时同步更新 `docs/roadmap.md`。

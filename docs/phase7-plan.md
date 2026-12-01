@@ -1,0 +1,542 @@
+# Market Thermometer 阶段七实施方案（审查修复 + 真实数据闭环 + 工程地基 + 投研进阶）
+
+> **编制日期**：2026-12-01 晚  
+> **审查基线 Commit**：`163aa90`（阶段六 `T6.1`–`T6.18` 全部勾选）  
+> **审查方式**：四路只读代码审查（数据管道 / 量化引擎 / API·安全·插件 / 前端），并用生产库副本（`data/scratch/review-1201/`，端口 8091，`-schedule=false`）实测各页面。  
+> **适用对象**：Codex（开发）+ Claude（审核）  
+> **纪律**：严格遵守根目录 [AGENTS.md](../AGENTS.md)。每个编号任务单独提交一次，提交前跑通门禁（`gofmt -l ./cmd ./internal` 为空、`go vet ./...`、受影响包 `go test -count=1`、涉及前端时 `cd web && npm run build`），然后在本文底部进度表勾选并写一行验证说明。**严禁 `git push`。**
+
+---
+
+## 0. 本期要点与执行规则
+
+### 0.1 审查得出的四个核心判断
+
+1. **阶段六的验收大量依赖合成数据**，真实库里有几块功能是空的或者过期的：
+   - 财报与分红覆盖 `0 / 5,231`，选股页的 ROE、股息率、净利同比、负债率四列全部显示「—」；多因子打分里的质量、红利、成长三个维度实际上没有数据。
+   - 海外与宏观指数覆盖 `0 / 7`，跨市场走势没有数据。
+   - 风格罗盘的「大盘/小盘」「科技/核心」两组停在 `2026-11-19`，但数据新鲜度页显示境内宽基 `8/8` 已是最新，界面也没有任何过期提示。
+   - 数据页的「沪深300 收盘价」行显示主源为东财、覆盖 `2026-11-20 ~ 2026-12-01`、共 8 天、状态「最新」。这正是 T6.1 修的那个问题在展示层的残留：打分已经合并了多源，但展示仍按单一来源统计。
+2. **核心策略跑输自己的基线，而首页仍给出「目标仓位 100%」**。真实数据回测 2014-01 ~ 2026-12：「估值底仓 + 温度计加减仓」+68.1%，「纯估值档」+111.0%，「200 日均线择时」+99.5%，「买入持有」+75.8%；默认交易费率 0 bps，基准是不含分红的价格指数，空仓部分收益按 0 计。需要做一次诚实的模型体检和口径修正（见 Batch B、D）。
+3. **安全与一致性有几处真实缺口**：模拟盘风控可被并发绕过；插件市场允许 http 明文下载、不强制校验 SHA256、可以覆盖内置插件；改口令后旧会话仍然有效；Windows 下快照名 `...` 会删除整个快照目录。
+4. **前端已经能用，但缺少地基**：请求竞态有 6 处以上，缺失值被显示成假数字，红涨绿跌在加密页混用，数字格式化散落在 246 处 `.toFixed` 调用里，首屏 echarts chunk 533KB，侧栏 13 项。
+
+### 0.2 执行顺序与审核节奏
+
+```
+Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B（真实数据闭环与口径，约 9 项）→ Claude 审核
+→ Batch C（工程与交互地基，约 8 项）→ Claude 审核 → Batch D（投研进阶方向，按剩余额度挑做）
+```
+
+- **Codex 每做完一个 Batch 就停下来**，在进度表下方的「批次交付记录」写明：提交列表、门禁结果、真实数据验证截图或数值，以及跳过的项和原因。然后等待 Claude 审核，不要直接进入下一批。
+- 审核未通过的项由 Codex 按审核意见追加 `fix(...)` 提交，**不要 amend 或 rebase 已有提交**。
+- 如果额度紧张，按任务编号顺序做，Batch A 和 B 优先于 C 和 D。
+
+### 0.3 真实数据验证规范（本期新增，强制执行）
+
+- 先停掉占用端口的进程，复制生产库到隔离目录，然后在隔离目录里启动：
+
+  ```bash
+  mkdir -p data/scratch/p7 && cp data/mt.db data/market.duckdb data/scratch/p7/
+  sqlite3 data/scratch/p7/mt.db "UPDATE notify_channel SET enabled=0; UPDATE price_alert SET enabled=0;"
+  CGO_ENABLED=1 go build -o data/scratch/p7/mt-dev.exe ./cmd/mt
+  ./data/scratch/p7/mt-dev.exe serve -schedule=false -db data/scratch/p7/mt.db -listen 127.0.0.1:8092
+  ```
+
+  > 必须先禁用副本里的通知渠道和告警，否则开发实例会往用户真实的 webhook 推送消息。
+- 凡是涉及「数据展示 / 回测数值 / 页面渲染」的任务，**验收必须包含一次真实数据副本上的核对**（数值或截图）。合成数据只能用于单测。
+- 严禁写 `data/mt.db`、`data/market.duckdb`、`data/tick.duckdb`；严禁启动 `stockdb`；联网同步要遵守限速（腾讯 / 东财封禁阈值见 `docs/handoff.md`）。
+
+---
+
+## Batch A：P0 / P1 正确性与安全修复（最高优先级）
+
+### A1 全进程唯一模拟撮合实例 + 风控检查与落库同事务
+- **Commit**：`fix(pmtrade,sim): share a single broker and run risk checks inside the order transaction`
+- **问题**：
+  - `internal/pmtrade/pmtrade.go:58,113` 只靠实例自己的锁串行下单。
+  - 但进程里有多个 Sim 实例：`cmd/mt/main.go:595`（影子 broker）、`internal/web/server.go:97`，并且 `server.go:133` 每次热重载都会新建一个。
+  - 后果：auto_sim 自动单和人工 / 人工审批单同时下到同一账户时，都能通过现金和日限额检查，导致超买。
+  - 同类问题：`internal/web/pmsim.go:20,39,99,165` 读取 `s.pmSim` 不加锁，而 `server.go:133` 加锁写入，存在数据竞争，可能读到 nil 导致 panic。
+- **修法**：
+  1. 在 `cmd/mt` 只构造一个 broker，通过 `web.Options` 和 shadow 注入；热重载时复用这个实例，不再新建。
+  2. 把 `place` 的「状态回放 → 风控检查 → 写库」放进同一个 SQLite `BEGIN IMMEDIATE` 事务。
+  3. `s.pmSim` 统一走加锁的 getter，一个请求只取一次。
+  4. 同时检查 A 股模拟盘 `internal/sim` 下单路径是否有相同模式，如有一并修复。
+- **验收**：新增并发测试（20 个 goroutine 同时下单，总额超过现金），断言成交总额不超过现金、日限额不被突破；`go test -race ./internal/pmtrade/... ./internal/sim/... ./internal/web/...` 全绿。
+
+### A2 熔断告警上下文修复 + Polymarket WS 重连退避
+- **Commit**：`fix(pm): detach breaker alerts from request context and back off websocket reconnects`
+- **问题与修法**：
+  1. `internal/web/pmsim.go:197` 执行 `go SendAlert(r.Context(), …)`，handler 返回后 ctx 立即被取消，告警基本发不出去。改为 `context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)`。
+  2. `internal/job/pmws.go:159-162,242-245` 拨号成功就重置 backoff，读取返回后立即重拨；`:238-240` 写失败直接 `continue`。如果服务端握手后立刻断开，会形成热循环，有被封 IP 的风险。参照 `liveexchange.go:86` 修改：**收到第一条有效数据后**才重置 backoff，每次重连前按 backoff 加 ±20% jitter 等待。
+- **验收**：用 httptest WS 服务端模拟「握手后立即关闭」，断言 5 秒内重连次数 ≤ 4；告警测试断言 handler 返回后告警仍然送达。
+
+### A3 插件市场信任模型收紧
+- **Commit**：`fix(plugin): require https and sha256 for marketplace installs and forbid overriding builtins`
+- **问题**：roadmap 规定「Web 不能修改可执行路径」，但插件市场实际上绕过了这条限制：
+  - `internal/plugin/market/manager.go:260` 的 `AddSource` 接受任意 URL 和本机目录；
+  - `:348`、`:397` 允许 http 明文下载；`:959` 的 SHA256 可以不填；
+  - `internal/plugin/ext/adapters.go:41,93,106,111` 的 `replace=true` 允许清单覆盖同名内置插件，例如插件名叫 `notifier/telegram` 就能接管已保存渠道的 token；
+  - `:466` 没有校验 `entry.ID` 与 `mf.ID()` 是否一致；
+  - `:389` 的 `git clone` 没有加 `--`；
+  - `ext/process.go:247` 让子进程继承全部环境变量，第三方插件能读到 `MT_RESEARCH_AI_API_KEY`。
+- **修法**：
+  1. Web 端只接受 `https://` 源；本地目录源只能通过 CLI（`mt plugin add-source`，没有就新增）添加。
+  2. 下载必须带 SHA256，校验不通过就拒绝安装。
+  3. 禁止外部插件与内置插件（Builtin）重名，并要求 `mf.ID() == entry.NormalizedID()`。
+  4. `git clone -- <url>`，并只允许 `https://` 协议。
+  5. 子进程环境改为白名单：`PATH`、`SYSTEMROOT`、`TEMP`、`TMP`、`PYTHON*`、`HTTP(S)_PROXY`，以及插件清单里显式声明的变量。
+  6. 安装或升级第三方源插件时，要求再次输入管理员口令。
+- **待核实**：`manager.go:150` 的兜底 GitHub 组织是否属于用户。如果不属于，首次启动 `:176` 的自动安装推荐插件要改为默认关闭，并在提交说明里写明。
+- **验收**：单测覆盖 http 源被拒、缺 SHA256 被拒、与内置插件重名被拒、ID 不一致被拒、子进程拿不到未列入白名单的环境变量。
+
+### A4 Web 鉴权与会话加固
+- **Commit**：`fix(web): host allowlist, revoke sessions on password change and harden setup`
+- **问题与修法**：
+  1. **DNS rebinding**：`internal/web/auth.go:89` 只比对 Origin 和 Host。在 guard 中增加 Host 白名单：`localhost`、`127.0.0.1`、`[::1]`、配置的 `listen` 主机名，以及新增的可选配置 `allowed_hosts`。
+  2. **改口令后旧会话仍有效**（`config.go:121`）：store 新增 `DeleteAllSessions`；改口令时清空 `web_session`，并给当前请求重新签发会话。
+  3. **首次初始化竞态**（`config.go:53` 与 `store/appconfig.go:90`）：改为 `INSERT … WHERE NOT EXISTS`，冲突时返回 409。
+  4. **登录限速 map 不清理**（`auth.go:63`）：加定期清理。另外，由于本机请求全部来自 127.0.0.1，按 IP 限速会让攻击者把管理员锁在门外，需要改为「按 IP 计数 + 全局计数」并设置较短的冷却时间。
+  5. 静态页面加 `X-Frame-Options: DENY`，以及 `Content-Security-Policy: frame-ancestors 'none'`。
+  6. `audit.go:27` 中不需要鉴权的 healthz 不再返回 `dbError` 原文，只返回 `ok` 或 `degraded`。
+  7. 修改监听地址（`config.go:161-204`）为非回环地址时，要求请求体带 `confirmPublic: true`，前端弹出风险确认。
+- **验收**：httptest 覆盖：伪造 Host 返回 403；改口令后旧 cookie 返回 401；并发 setup 只有一个成功；healthz 不泄露错误原文。
+
+### A5 文件与敏感信息泄露修补
+- **Commit**：`fix(store,web): reject dot-only snapshot names, redact proxy credentials and per-route body limits`
+- **问题与修法**：
+  1. `internal/store/storage_ops.go:120` 的快照名正则允许 `...`。在 Windows 上 `snapshots\...` 会解析成 snapshots 目录本身，导致 `DELETE /api/storage/snapshots/...` 删除全部快照。正则改为「首字符必须是字母或数字，且不能以点结尾」，并用 `filepath.Rel` 二次校验路径确实在快照目录内。
+  2. `internal/web/config.go:208` 把含 `user:pass` 的 httpProxy 原样写进 `audit_log`，`/api/audit` 也会返回。记录前去掉 userinfo。另外检查其它审计和日志点有没有同类问题。
+  3. `server.go:337` 的全局 1MB 请求体限制先于 `workspace.go:40` 的 5MB 生效，所以超过 1MB 的工作区导入一定失败，报错文案却写「5MB」。改为按路由设置上限。
+  4. `notify.go:161` 删除推送渠道、`pmsim.go:141` 删除账户时补写审计日志。
+- **验收**：Windows 下 `...`、`..`、`.` 均返回 400，快照目录保持完好；审计接口不出现代理口令。
+
+### A6 Runner 运行时配置无锁竞态 + 打分写库原子化
+- **Commit**：`fix(job): snapshot runtime config per job and persist score bundles atomically`
+- **问题**：
+  1. `internal/job/sync.go:122-131`、`breadth.go:30-38`、`funds.go:19` 的各个 Set 方法写 `r.start`、`r.stocks`、`r.funds`、`r.skipFunds`、`r.fundNAV` 时不加锁，而同步 worker 在并发读取这些字段。全市场同步运行期间如果用户保存配置，会触发 `cmd/mt/main.go:367` 的 Reload → `applyRuntime`，出现撕裂读，或同一次同步中途换了数据源链。`applyRuntime` 本身也没有串行化。
+  2. `score.go:135-151` 的 `ReplaceScores`、`UpdateStates`、`ReplaceEvents`、`PruneDerived` 是 4 次独立写入，读者可能看到新分数配旧状态；`config_cmd.go:107`、`main.go:1145`、`web/backtest.go:81` 还可能与 Runner 并发调用 Score。
+- **修法**：
+  1. 把这组字段收拢成不可变的 `runtimeCfg`，用 `atomic.Pointer[runtimeCfg]` 存放，Set 方法整体替换；每个任务在 `begin()` 时取一次快照，整个任务期间只用这个快照。
+  2. `applyRuntime` 加 `a.reloadMu`；删除没有调用方的 `SetHub`。
+  3. store 新增 `ReplaceScoreBundle(ctx, scores, states, events, pruneBefore)`，用单个 DuckDB 事务完成；Runner 增加进程级 `scoreMu`。
+- **验收**：新增「同步进行中热重载」的 `-race` 测试；打分中途注入失败时，断言旧数据保持不变。
+
+### A7 调度健壮性：失败重试、跨午夜、节假日、错误可见
+- **Commit**：`fix(schedule): retry failed full-market sync, use trading calendar for post-close hooks`
+- **问题与修法**：
+  1. `internal/job/schedule.go:155-163`：`syncStocks` 无论因为什么失败都把 `full_stocks.done` 写成今天，当天不再重试，市场广度停在旧数据。改为只有 `err == nil`、`ErrNoStockSource`、`ErrJobCanceled` 时才写 done；其它错误写 `full_stocks.due = now + 30min`，当天最多重试 3 次，22:00 截止。
+  2. `:128/139` 的 `due` 等于当前时间加 90 秒，可能落到次日，按 `today+"T"` 前缀匹配就再也匹配不上。改为比较日期：`done < date(due)`。
+  3. `sync.go:417-424` 的 `dailySyncDate` 只排除了周末，工作日节假日也会触发 `priceAlerts.QueueDaily` 和 `indexWarmup.QueueDaily`。新增 `job.IsTradingDay(ctx, date)`：优先用沪深300 收盘价序列的最新日期判断，没有数据时回退到「排除周末」。（Batch D 的交易日历落库会替换这个实现。）
+  4. `schedule.go:276` 日志打印的是 `s.Deadline`，应改为用户实际配置的 `dl`。
+  5. `sync.go:452` `JobFinish` 的错误被丢弃，需要用 `log.Printf` 记录。
+  6. `migrate_duck.go:412-424` 迁移旧 tick 库失败时也会写 `migrated_v1=1`，以后永远不再重试；`:390` 的 `DROP TABLE` 错误也被忽略。改为失败时记日志，并写 `duckdb.legacy_tick_pending`，下次启动重试。
+  7. `breadth.go:375` 每个批次都调用 `r.Current()` 复制整份日志，改用 `r.update` 读取 Done 计数；任务日志上限 500 行。
+- **验收**：单测覆盖：网络失败后 30 分钟重排、当天第 4 次失败后放弃、截止时间 23:59 时跨午夜、节假日（周三、沪深300 当日无数据）不触发收盘回调。
+
+### A8 日线数据质量：写入即修正 + 估值备用口径隔离
+- **Commit**：`fix(store,job): clamp OHLC on write and keep fallback PE out of historical percentiles`
+- **问题与修法**：
+  1. `internal/store/ext.go:54-113`：`sanitizeStockDailyExt` 只是一次性迁移，之后 `SaveStockExt` 原样写入 high/low，读取时也不修正。修法：写入 SQL 用 `GREATEST(high, open, close)`、`LEAST(low, open, close)`；读取 `StockExt` 时也统一修正；删除各消费方的重复修正代码，或至少保持一致。
+  2. `internal/datasource/index_pe.go:89-108` 与 `job/score.go:71-121`：沪深300 PE 的备用源用东财 TTM 按「流通市值」加权估算，中证官网口径按总股本加权；`LoadMetricRange` 合并时不做水平校准，所以 csindex 缺失的日子会用另一种口径参与估值分位。修法：
+     - 备用值只用于当日展示，并标记 `degraded`；
+     - 计算历史分位时，如果 csindex 只缺最近几天，用重叠日的比值校准备用点，并在 Day 上标记 `degraded`；
+     - 在提交说明里写明两源重叠期的实测偏差，用真实副本核对。
+  3. `internal/web/custom_strategy.go:111` 回测只读 csindex 一个源，与温度计口径不一致，统一改为合并序列。
+  4. `internal/datasource/hub.go:126` `Hub.Fetch` 遇到「成功但结果为空」就提前结束；统一改为空结果也回退到下一个源，然后删除 `syncOne` 里针对 PE 和 TR 的特判。
+- **验收**：单测覆盖写入脏 OHLC 后读回已修正、备用 PE 校准、空结果回退；在真实副本上核对沪深300 PE 最近 10 个交易日。
+
+### A9 量化引擎正确性修复（由量化审查结论驱动）
+- **Commit**：按问题拆分，例如 `fix(backtest): ...`、`fix(indicator): ...`
+- **内容**：见本文 **附录 Q（量化审查清单）**，按 P0 → P1 顺序逐项修复，每项附回归测试（给出构造数据和期望数值）。
+
+### A10 前端 P0/P1：假数据、假成功、请求竞态
+- **Commit**：`fix(ui): stop masking missing values and guard async races across workbenches`
+- **问题与修法**：
+  1. **P0**：`web/src/Overview.tsx:371,375,398-401` 估值雷达用 `erp ?? 3`、`pe ?? 0`、`pePct5Y ?? 0`、`ret60d ?? 0` 填充缺失值，提示框里显示假数字，气泡大小也按假 ERP 计算。改为传 `null`，formatter 显示「—」；ERP 缺失时用固定大小的空心气泡。`:772-776` 用 `(x ?? 0) >= 0` 判断颜色，导致缺失值的「—」被染成红色，一并修复。
+  2. `Sim.tsx:59-60`、`Portfolio.tsx:79-80`：删除失败仍提示「已删除」。改为 try/catch，成功才弹 toast 并刷新。
+  3. `CustomStrategy.tsx:434-460`：回测请求没有序号保护，A 慢 B 快时会显示 B 的名称配 A 的曲线；`:430` 策略库加载失败被当成「策略不存在」；`:489` 标的搜索没有过期保护。
+  4. `Predict.tsx:577-644` 的 4 个 effect（pmEvent、pmPrices、pmBook、pmBooks）都没有过期保护，旧 token 的盘口会覆盖新的显示；`:88` 额外开了一个不带 topics 的 SSE，`:122` 还在每 3 秒轮询一次，SSE 连上后应停止轮询。
+  5. `Sim.tsx:44-48`、`Funds.tsx:104`：快速切换账户或基金时，左侧高亮和右侧内容不一致。
+  6. `kline/LwcKline.tsx:28`：A 股分时时区取浏览器本地时区。改为 A 股固定 `+28800`，加密货币由 KlineData 的 `tz` 字段决定。
+  7. `Overview.tsx:282`：雷达请求出错时页面只有一块空白，没有任何提示；改为显示错误信息和「重试」按钮。
+  8. `Overview.tsx:336-356`：首页快速同步的轮询最多 18 秒，超时后即使任务还在跑也会 reloadAll，离开页面后循环继续。加 unmount 标志；超时后提示「仍在后台同步」，并交给 JobStatusPill 继续跟踪。
+- **实现建议**：新增 `web/src/hooks/useLatest.ts`（请求序号 + AbortController 的最小封装），以上竞态统一改用它；`api.ts` 的 `request()` 增加可选的 `signal` 参数。
+- **验收**：`npm run build` 通过；在真实副本上用 DevTools 把网络限速到 Slow 3G，快速切换策略、账户、事件，界面不错乱。
+
+### A11 确认框与 Toast 可访问性
+- **Commit**：`fix(ui): default focus to cancel on destructive confirms and trap focus in dialogs`
+- **问题与修法**：
+  1. `web/src/ui/Feedback.tsx:100`：危险确认框默认聚焦「确认」，按回车会直接执行删除。改为 danger 时默认聚焦「取消」。
+  2. 弹窗没有焦点圈定，Tab 会跳到弹窗后面的页面；改用原生 `<dialog>.showModal()`。
+  3. 弹窗打开期间再次调用 confirm，前一个 Promise 永远不会 resolve；新调用到来时先对旧的 `resolve(false)`。
+  4. Toast 容器在窄屏会溢出左边界，改为 `left-4 right-4 sm:left-auto`；`aria-live` 区域要常驻渲染，不能按条件渲染。
+  5. 选股页 `Screener.tsx:229` 删除收藏方案补上二次确认；`:301` 的 `revokeObjectURL` 用 `setTimeout` 延后执行。
+- **验收**：用键盘完成删除流程，默认不会误删；在 390px 宽度下 toast 不溢出。
+
+### A12 加密与看盘配色统一（红涨绿跌 / 绿涨红跌按市场区分）
+- **Commit**：`fix(ui): apply market-specific up/down palettes to crypto and kline views`
+- **问题**：实测加密页同一行里，`-0.80%` 是红色带下箭头（美股习惯），`2.42% / 24h` 也是红色（A 股习惯）；行情卡片用绿色表示上涨，K 线却是红涨。原因：`Crypto.tsx:388` 用 `us-up`，`:396` 用 `up`；`kline/kline.ts:76-77` 把 `UP=#d8453b / DOWN=#1f8a4c` 写死。
+- **修法**：
+  1. 新增 `web/src/marketPalette.ts`：`marketPalette('cn' | 'us')` 从 CSS 变量 `--cn-up / --cn-down / --us-up / --us-down` 取色。
+  2. KlineProps 增加 `palette` 参数。
+  3. 加密模块统一用 `us`；在设置页提供偏好开关「加密货币也使用红涨绿跌」。
+  4. 加密页头部的 `-0.80%` 补充说明文字（例如「本根 K 线」），避免与 24 小时涨跌混淆。
+- **验收**：在真实副本上截图核对加密页和 A 股 K 线的亮暗两种主题。
+
+---
+
+## Batch B：真实数据闭环与口径一致性
+
+### B1 数据页覆盖统计改为合并序列口径
+- **Commit**：`fix(data,ui): report merged metric coverage and per-source breakdown`
+- **现象**：数据页「沪深300 收盘价」显示主源为东财，覆盖 `2026-11-20 ~ 2026-12-01`、共 8 天、状态「最新」；标题徽章「8 / 8 项就绪」统计的是指标行（`DataPage.tsx:238`），而同页的健康卡片显示 2 项待回填、3 项部分就绪，两处说法互相矛盾。
+- **修法**：
+  1. 后端覆盖接口返回合并后的 `first / last / days`（复用 T6.1 的 `loadMetricSeries` 合并逻辑），同时返回 `sources: [{source, first, last, days, priority}]`。
+  2. 前端主行显示合并口径，展开后显示各个源的明细。
+  3. 当主路由源覆盖天数不足合并序列的 5% 时，显示提示「主源覆盖过短，建议切换来源」。
+  4. 标题徽章改为基于 freshness 的各个数据域计算（例如「4/6 数据域就绪」），文案与健康卡片保持一致。
+- **验收**：真实副本上沪深300 收盘价显示 2005 年起约 5,300 天；徽章与卡片状态一致。
+
+### B2 缺失数据域的首次回填（财报分红、海外指数）
+- **Commit**：`feat(sync): auto-queue first-run backfill for missing fundamentals and global indices`
+- **现象**：真实库中财报与分红 `0/5,231`、海外指数 `0/7`。每周任务要到周末才会触发，新用户或新装环境长期没有数据，导致多因子打分里的质量、红利、成长三个维度全部变成中性值，选股页四列都是「—」。
+- **修法**：
+  1. 数据新鲜度状态为 `missing` 时，在当日快速同步和全市场同步都完成后，自动排队一次低优先级的首次回填。只排一次，记录 `schedule.first_backfill.<domain>.done`；受用户开关控制，默认开启。
+  2. 财报按批次拉取，每批 50 只，批间延时遵守东财限流（参考 `docs/handoff.md`），支持取消和断点续传。
+  3. 选股页在基本面覆盖率低于 20% 时隐藏这四列，并在表头上方显示提示条「财报数据尚未回填（0/5,231），[立即回填]」；多因子打分面板对数据不足的维度显示「数据不足，已按中性处理」。
+- **验收**：在真实副本上（允许联网，但限速）回填至少 300 只股票的财报，选股页 ROE 和股息率列有值，多因子质量和红利维度不再是常数。实际耗时与封禁情况写入 `docs/handoff.md`。
+
+### B3 风格罗盘过期数据与新鲜度检查不一致
+- **Commit**：`fix(market): refresh stale compass indices and flag stale pairs`
+- **现象**：`/api/market/style-compass` 中 `size`（000300/000852）和 `technology`（000688/000300）的 `asOf=2026-11-19`，但新鲜度页显示境内宽基 `8/8` 都是 12-01。界面没有过期提示，「占优」结论仍按旧数据显示。
+- **修法**：
+  1. 查清罗盘读取的 `index_bar` 键与新鲜度统计的 `StrategyIndices()` 是否为同一批代码或同一张表（`internal/web/data_freshness.go:194-203` 对比 `style_compass.go`），修正不一致。
+  2. 每组比价的两条腿取共同最新日期；如果比全局最新交易日落后超过 2 个交易日，返回 `stale: true`，前端卡片显示「数据截至 11-19」的灰色角标，并降低「占优」结论的视觉权重。
+  3. 「占优」目前只看 20 日动量，在卡片上明确写出判断规则；60 日方向相反时显示「分歧」。
+- **验收**：真实副本上 5 组全部到 12-01，或正确显示过期标记。
+
+### B4 估值口径与术语统一（首页 / 雷达 / ERP 专题）
+- **Commit**：`fix(ui,engine): unify valuation terminology across overview, radar and ERP views`
+- **现象**：同一时刻三个地方说法不同：
+  - 首页写「估值参考：低估便宜」「估值水位 · 股债利差分位 21」；
+  - 雷达里沪深300 的档位是 `fair`（PE 10 年分位 53）；
+  - ERP 专题写「5 年分位 61.9%」。
+
+  这三个数值分别来自 V（ERP 10 年分位反向）、PE 分位和 ERP 正向分位，但界面没有说明。读者很容易得出「ERP 分位 21 = 股债性价比低」这种相反的结论。
+- **修法**：
+  1. 建立统一术语表（写入 `docs/design.md`）：`V 估值水位（0 便宜 ~ 100 昂贵，= 100 − ERP 分位，窗口 10 年）`、`ERP 分位（越高越便宜）`、`PE 分位（越低越便宜）`。
+  2. 首页卡片改为「估值水位 V = 21（越低越便宜） · 依据：股债利差 10 年分位 79%」。
+  3. 雷达档位旁注明「按 PE 10 年分位」；首页与雷达结论不一致时显示一行说明。
+  4. 所有分位值都标注窗口（3 年 / 5 年 / 10 年）。
+- **验收**：真实副本截图，三个地方的数字可以互相推导。
+
+### B5 回测口径更贴近真实（成本、现金收益、全收益基准）
+- **Commit**：`feat(backtest): realistic defaults for costs, cash yield and total-return benchmark`
+- **现象**：大盘温度回测的默认交易费率为 0 bps；基准「沪深300 买入持有」用的是价格指数，不含分红（本地已有 `H00300` 全收益）；空仓部分收益按 0 计算。这些都会系统性扭曲择时与持有之间的对比。
+- **修法**：
+  1. 前端各回测页的默认 `costBps` 改为 5，显示「单边万 5，含佣金、印花税和滑点的近似」；**后端结构体默认值保持不变**，保证已存参数的哈希和「与线上生效参数一致」的判断不变。
+  2. 新增 `cashYield` 选项：`none`（默认，兼容历史结果）、`fixed`（年化 x%）、`bond10y`（用本地 10 年国债收益率的日化值）。空仓部分按日计息。
+  3. 新增基准选项 `price`（默认）和 `total_return`（H00300）；KPI 卡片同时显示两种基准。
+  4. 回测页顶部固定显示一行口径说明：费率、现金收益、基准、信号与成交时点。
+- **验收**：单测覆盖 cashYield 计息和全收益基准对齐；真实副本上记录 2014 年至今在新口径下 5 条策略的结果，写入提交说明。
+
+### B6 核心温度计模型体检（诚实标注 + 研究入口）
+- **Commit**：`feat(backtest,ui): add model health scorecard comparing thermometer to its baselines`
+- **现象**：真实数据下「估值底仓 + 温度计加减仓」跑输「纯估值档」42.9 个百分点，也跑输「200 日均线」和「买入持有」，但首页仍以 100% 目标仓位作为主结论。
+- **前置**：必须在 `A9` 的 Q1–Q3 和 `B5` 完成后再做，否则体检结论建立在有偏差的回测之上。
+- **修法**：
+  1. 新增 `GET /api/model/health`：最近 1、3、5 年和全样本里，温度计策略相对纯估值档、买入持有、200 日均线的超额收益、最大回撤差、夏普差、样本外表现。结果按日缓存。
+  2. 首页目标仓位旁增加「模型体检」徽章（绿 / 黄 / 红）。点开显示上述对比表，并提供「去回测页调参」的入口。
+  3. 如果近 3 年和样本外都跑输纯估值基线，首页文案降级为「参考仓位」，并提示「当前参数近 3 年未跑赢估值基线」。
+- **验收**：真实副本截图；单测覆盖缓存和分级阈值。
+
+### B7 选股与市场广度首屏性能
+- **Commit**：`perf(screener,breadth): materialize daily cross-section and cache breadth detail`
+- **现象**：真实副本冷启动时，选股首次筛选耗时 9,890 ms（页面写着「秒级扫描」）；`/api/market/breadth-detail` 首次加载 2,170 ms。
+- **修法**：
+  1. 全市场同步完成后，生成当日截面物化表 `screener_snapshot(d, code, …全部列)`，DuckDB 单表加列式索引；选股查询直接读这张表，历史日期仍走原路径。
+  2. 市场广度明细在同步完成后预计算并缓存（按 `d` 作缓存键）。
+  3. 服务启动后在后台预热一次。
+- **验收**：真实副本冷启动后，首次筛选 ≤ 1.5 秒，breadth-detail ≤ 300 ms；记录前后对比数值。
+
+### B8 首页与雷达细节打磨
+- **Commit**：`style(ui): fix radar label collisions, empty states and duplicate requests`
+- **内容**：
+  1. 估值雷达里「沪深300」和「沪深300全收益」两个气泡几乎完全重叠，标签互相遮挡。全收益默认隐藏，或用 ECharts `labelLayout: { hideOverlap: true, moveOverlap: 'shiftY' }`。
+  2. `/api/overview` 在首页加载时被请求两次（`App.tsx:175` 和 `Overview.tsx:288` 各一次），改为共享同一个请求或用 context。
+  3. 模拟盘无账户时，页面只在左上角有一个小卡片，其余整页空白，且有两个功能相同的创建按钮。改为居中的引导空状态，说明模拟盘能做什么，只保留一个主按钮。
+  4. 选股页数据加载完成后，副标题变长把按钮挤到下一行，造成布局跳动；给统计信息预留位置或单独放一行。
+  5. K 线看盘页内的「选股筛选 / K线看盘 / 场外基金」分段控件与侧栏重复，删除（导航结构调整在 C3 统一处理）。
+- **验收**：真实副本截图对比。
+
+### B9 前端数字格式化与配色 token 收敛
+- **Commit**：`refactor(ui): centralize number formatting and tighten ink color tokens`
+- **内容**：
+  1. 新增 `web/src/fmt.ts`：`num / pct / signedPct / price / money / bigNum`，统一处理 `null / undefined / NaN / Infinity`（显示「—」）和小数位；逐个页面替换散落的 `.toFixed` 调用（全仓 246 处，可以分 2–3 次提交）。
+  2. 暗色主题下 `--ink-2 #8b95a7` 与 `--ink-3 #818da0` 几乎一样，二、三级文字分不开，需要拉开层级差距。
+  3. `History.tsx:26-32` 的指数线用了红绿两色，容易被读成涨跌，改为避开红绿的分类色板。
+  4. 买入信号在 `charts.ts` 是冷色蓝，在 K 线标记上却是红色，统一为一种语义色。
+- **验收**：`node --test` 覆盖 fmt.ts；亮暗两种主题截图核对。
+
+---
+
+## Batch C：工程与交互地基
+
+### C1 前端异步数据层与任务轮询统一
+- **Commit**：`refactor(ui): add useAsync and useJobPoll hooks and migrate pages`
+- **内容**：
+  1. 在 A10 的 `useLatest` 基础上扩展为 `useAsync(key, fetcher)`：内置请求序号、AbortController、loading / error / retry。
+  2. `useJobPoll`：把 DataPage、Funds、Quality、Portfolio、Overview 各自实现的任务轮询收进 JobStatusPill 的全局任务中心，各页面只订阅「任务完成」事件。
+  3. `api.ts` 中所有路径参数统一用 `encodeURIComponent`（securityQuote、securityIntraday、fundNAV、unwatchFund、savePlugin、uninstallPlugin 的 kind 和 name）。
+
+### C2 包体积与懒加载
+- **Commit**：`perf(ui): lazy-load workbenches and split echarts`
+- **内容**：
+  1. Backtest 中的 Custom、Rotation、Combo、Diagnostics 改为 `React.lazy` 按需加载。
+  2. echarts 按需引入（`echarts/core` + 用到的图表和组件）并单独拆包。
+  3. lucide 图标收拢到少数 chunk。
+- **目标**：入口 chunk ≤ 200KB（gzip 前），首页不加载 lightweight-charts，构建不再出现大小告警。把前后体积对比写进提交说明。
+
+### C3 信息架构：侧栏收敛到 8 项以内
+- **Commit**：`feat(ui): regroup navigation into workspaces`
+- **建议结构**（Codex 可以微调，但需要在提交说明里解释理由）：
+  - 市场（今日市场 / 历史走势 / 择时信号）
+  - 看盘（K 线 / 场外基金）
+  - 选股
+  - 策略工作台（大盘温度回测 / 自定义 / 轮动 / 多策略组合 / 盯盘信号）
+  - 组合与模拟盘（投资组合 / 模拟交易 / 跟单 / 复盘）
+  - 全球（加密 / Polymarket）
+  - 系统（数据同步 / 健康诊断 / 插件 / 设置）
+- **要求**：
+  1. 保留旧的 hash 地址并重定向到新位置。
+  2. 已关闭的模块不能再通过 hash 或命令面板的历史记录进入（`App.tsx:103`）。
+  3. 在同一页面内切换标的或交易对时不要滚回顶部（`App.tsx:151`）。
+
+### C4 通用数据表格组件
+- **Commit**：`feat(ui): shared DataTable with keyboard sort, sticky header and virtualization`
+- **内容**：
+  1. 排序表头用 `<button>` 实现，带 `aria-sort`，支持键盘操作。
+  2. 表头吸顶；超过 500 行时启用虚拟滚动（自己实现简单的窗口化，不引入新依赖）。
+  3. 支持列显隐和列宽记忆。
+  4. 先迁移选股、模拟盘委托、Polymarket 成交三张表。
+  5. 选股页收藏方案（`Screener.tsx:417-425`）改为 `<button>`，JSON 解析失败时提示。
+
+### C5 后端路由与错误处理统一
+- **Commit**：`refactor(web): authed sub-mux, decodeJSON helper and sanitized error envelope`
+- **内容**：
+  1. `server.go:139-327` 有 180 行路由注册，每条都手工包一层 `s.auth`。改为「默认需要鉴权的子 mux」加一份显式公开路由清单，并按领域拆成 `registerPM`、`registerSim` 等函数。
+  2. 新增统一的 `decodeJSON(w, r, &v, limit)`：负责请求体上限、未知字段、尾随数据和错误码映射。
+  3. 统一错误响应结构为 `{code, error}`；500 错误对外只返回通用文案并带 requestId，原文写日志；Runner 忙返回 409，插件不可用返回 503（不再一律返回 400）。
+  4. 主 SSE 流（`stream.go:60`）补上写超时；每 60 秒复核一次会话，过期则断开；`PMProposals` 改为共享一次查询再分发，而不是每个客户端每 2.5 秒各查一次。
+- **验收**：现有 httptest 全部通过；新增测试：未注册到公开清单的路由必须鉴权。
+
+### C6 cmd/mt 拆分与批量写入复用
+- **Commit**：`refactor(cmd,store): split runtime wiring and extract bulkUpsert`
+- **内容**：
+  1. `cmd/mt/main.go` 的 `applyRuntime`（约 384–512 行）拆成 `runtime_stock.go`、`runtime_crypto.go`、`runtime_pm.go`，每块各自构建配置、做差异比较后应用。
+  2. 带分块的多行 `INSERT … ON CONFLICT` 在 `store.go:231`、`breadth.go:139/272/301`、`ext.go:90`、`crypto.go` 里重复了 6 次以上，抽成 `bulkUpsert(tx, table, cols, conflict, rows)`。
+  3. tencent 与 stockdb 各有一份 `clipFinal`，统一用 `ds.ClipFinal`。
+  4. 修正 `main.go:143` `-tick-db` 的帮助文字（实际迁入的是 `tick.duckdb`）。
+- **验收**：纯重构，行为不变；全量 `go test -race` 通过。
+
+### C7 前端大文件拆分
+- **Commit**：分多次提交，例如 `refactor(ui): split Backtest into panels`
+- **内容**：
+  - Backtest 拆为参数面板、净值图、消融实验、信号四块；
+  - Quote 拆为行情头、K 线区、估值分位、盘口、成交；
+  - Predict 拆为 Home 和 EventDetail；
+  - CustomStrategy 把规则编辑器与结果区分开；
+  - api.ts 按领域拆成 `api/types/*` 和 `api/endpoints/*`，保留 `api.ts` 统一导出，保证现有 import 不变。
+- **要求**：每个文件拆完后单独提交，功能零变化。
+
+### C8 前端测试脚本与关键单测
+- **Commit**：`test(ui): add npm test script and cover formatters, storage parsing and live kline merge`
+- **内容**：
+  1. `package.json` 增加 `"test": "node --test src/**/*.test.mjs"`。直接运行 `node --test src/` 会把整个目录当成一个文件而失败，要用通配符逐个列出文件。
+  2. 补充以下测试：`fmt.ts`、`quoteTargets` / `paletteRoutes` 的 localStorage 解析容错、实时 K 线合成逻辑、`marketPalette`。
+  3. 在 AGENTS.md 的门禁里加入 `npm test`。
+
+---
+
+## Batch D：投研进阶方向（按剩余额度挑做，建议顺序如下）
+
+### D1 交易日历与数据源健康度面板
+- **Commit**：`feat(data): persist trading calendar and add source health dashboard`
+- **内容**：
+  - 新增交易日历表 `trade_calendar`：用沪深300 历史交易日，加上手工维护的未来交易所休市日（JSON 内置，每年更新）。调度、告警、ETA、回测统一使用这张表，替换 A7 的临时实现。
+  - 各数据源的成功率、403 / 501 次数、冷却状态、最近一次延迟写入 `source_health`，数据页新增「数据源健康」标签页。
+  - 多源交叉核对：沪深300 收盘价每天用 csindex、tdx、tencent 三个源互相对账，偏差超过 0.1% 时写入 quality 表并告警。
+
+### D2 看盘工作区（三栏布局）
+- **Commit**：`feat(ui,quote): three-pane trading workspace with resizable panels`
+- **内容**：
+  - 左栏：自选和最近浏览列表，支持键盘上下切换标的，显示实时涨跌。
+  - 中栏：K 线。
+  - 右栏：盘口、成交、告警、笔记，可折叠。
+  - 栏宽可以拖动调整，布局记住在 localStorage；窄屏时退化为单栏加抽屉。
+
+### D3 温度计模型研究实验室（承接 B6）
+- **Commit**：`feat(backtest): walk-forward parameter search with out-of-sample scorecard`
+- **内容**：
+  - 参数网格：底仓比例、加减仓步长、阈值、平滑方式等。
+  - 用滚动 walk-forward（训练 3 年、测试 1 年）选参，按样本外夏普和回撤综合排序，并做防过拟合惩罚（例如参数稳定性、Deflated Sharpe 近似）。
+  - 前端展示参数热力图和样本外曲线，「一键应用为候选参数集」需要经过人工确认后才生效（写入审计日志）。
+
+### D4 因子研究：IC / 分层回测 / 衰减
+- **Commit**：`feat(screener): factor IC, quantile backtests and decay analysis`
+- **依赖**：B2 完成财报回填。
+- **内容**：
+  - 对 6 个选股因子（价值、质量、红利、成长、动量、低波）在历史截面上计算月度 Rank IC、IR、5 分位组合净值、换手率和因子衰减（1–12 个月）。
+  - 截面数据必须使用 `Published < date` 的财报，避免前视偏差。
+  - 结果缓存到 DuckDB，前端在选股页新增「因子研究」标签。
+
+### D5 行业分类与组合归因
+- **Commit**：`feat(portfolio): industry classification and Brinson attribution`
+- **内容**：
+  - 从免费公开源拉取申万或中证一级行业分类，按月快照保存。
+  - 组合页新增行业暴露分析和 Brinson 归因（配置效应、选股效应），基准为沪深300。
+  - 模拟盘持仓按行业汇总；选股页可以按行业筛选。
+
+### D6 事件日历（财报披露、除权除息、解禁）
+- **Commit**：`feat(market): corporate event calendar for watchlist and holdings`
+- **内容**：
+  - 用东财免费接口（遵守限流）拉取自选和持仓标的未来 30 天的财报披露日、除权除息日、限售解禁。
+  - 在首页和 K 线标记上展示，并支持提前 N 天推送。
+  - 模拟盘在除权除息日按分红方案自动调整持仓与现金（如果 A9 的审查结论已经覆盖这一点，以那边为准）。
+
+### D7 告警 2.0：复合条件
+- **Commit**：`feat(alerts): composite conditions across price, factors and thermometer`
+- **内容**：
+  - 条件构建器支持 AND / OR 组合：价格、涨跌幅、均线、RSI、估值分位、温度计档位变化、因子排名进出前 N。
+  - 告警去重和静默时段；推送内容附上下文（触发值、近 5 日走势迷你图链接）。
+
+### D8 运维：DuckDB 维护与备份策略
+- **Commit**：`chore(ops): scheduled duckdb checkpoint, parquet cold backup and retention`
+- **内容**：
+  - 每周执行一次 `CHECKPOINT`；可选把冷数据导出为 Parquet。
+  - `data/backup` 已占用 2.7GB，增加保留策略（例如保留最近 7 个日备份、4 个周备份），并在设置页展示空间占用。
+  - 提示用户清理残留文件 `data/mt-tick.db-shm/-wal` 和 `mt-tick.db.migrated.bak`（只提示，不自动删除）。
+  - 新增 `/api/metrics`，暴露连接数、重连次数、任务耗时等运行指标。
+
+---
+
+## 附录 Q：量化引擎审查清单（A9 的具体内容）
+
+> 由量化审查代理产出。Q1–Q3 已由 Claude 对照源码复核（`custom.go:812,902`，`backtest.go:297-371`）。Codex 按顺序逐项修复，每项一个 `fix(...)` 提交，并附带用构造数据给出期望数值的回归测试。  
+> **兼容原则**：改动会改变历史回测数值时，**先在提交说明里给出真实副本上修复前后 5 条策略的对比**。线上生效参数（engine.Params）的哈希不能变；新的执行口径作为回测选项引入，不写进 engine.Params。
+
+### P1（会改变回测结论）
+
+- **Q1 分批建仓均价按资金占比加权，应按股数加权**（`internal/backtest/custom.go:902`）
+  - 现状：`avgCost = (pos*avgCost + add*P) / nextPos`。
+  - 例子：先在 10 元买 50% 仓位，再在 5 元买 50%。真实均价是 6.667，代码算出 7.5；价格到 8.1 时，真实收益 +21.5%，代码只算出 +8%，所以 20% 止盈不会触发。止损和 `Trade.Ret` 也一起算错。
+  - 修法：`avgCost = nextPos / (pos/avgCost + add/P)`。Q2 改为按份额记账后，直接用「累计成本 / 累计份额」。
+  - 测试：上面这个例子，断言均价为 6.667，且止盈在 8.1 触发。
+- **Q2 部分仓位相当于每天免费再平衡**（`custom.go:812`、`backtest.go:343`、`target_positions.go:25`）
+  - 现状：`eq *= 1 + pos*dayRet` 把仓位当成固定权重，等于每天收盘免费调回目标比例。
+  - 例子：仓位 50%，标的先跌 50% 再涨 100%。代码算出净值 1.125，真实持股的净值只有 1.0，凭空多出 12.5%。
+  - 修法：新增 `internal/backtest/ledger.go`，按现金和份额记账：`eq = cash + units*P`。仓位只在「信号要求调仓」时变化；展示用的仓位按当日市值计算。三个回测入口共用这个 ledger。
+  - 测试：上面的例子断言净值 1.0；满仓与空仓两种情况下，结果与旧实现逐位一致（保证回归安全）。
+- **Q3 信号日收盘即成交，过于乐观**（`custom.go:819-916`、`backtest.go:297-371`、`target_positions.go`）
+  - 现状：用第 i 日收盘后的仓位吃第 i+1 日的收益，等价于按信号日收盘价成交。但广度、成交额等维度要到 17:30 同步后才有，收盘时根本拿不到。`backtest.go:296` 的注释「第 t+1 日起生效」容易让人误以为是次日成交。只有 `RunRotation` 真正晚一天成交。
+  - 另外，`job/custom_strategy.go:111-121` 用的是当日指数 PE，而引擎有意用 T-1 的 PE，两边口径不一致。
+  - 修法：
+    - 回测配置新增 `execLag`（0 = 信号日收盘成交，即旧口径；1 = 次日收盘成交）。前端新跑的回测默认 1，并在口径说明行里写明；后端零值保持旧口径。
+    - PE 改为 Shift 1，与引擎一致。
+    - 修正误导性的注释。
+  - 测试：构造在第 i 日触发信号的数据，断言 `execLag=1` 时成交价为第 i+1 日收盘价。
+- **Q4 模拟盘「先卖后买」整批被风控拒绝**（`internal/sim/risk.go:76`、`internal/job/sim.go:222-227`）
+  - 现状：风控检查不计入同一批次里卖单的回款。已复现：满仓从 510300 换到 510500，买单显示「可用 500 元」，整批被拒。跟随策略和轮动转模拟盘因此无法使用（出错方向是安全的）。
+  - 修法：在 `NewCheckInput` 中，把同批次待成交卖单的净回款（估算价 ×(1 − 滑点)− 费用）加到可用资金。`Replay` 按 ID 撮合、卖单在前，这样做是安全的。
+  - 测试：满仓换仓的批次能全部通过；卖单失败时，买单按实际现金重新检查。
+- **Q5 Polymarket 风控并发绕过**：与 `A1` 合并处理，不重复提交。
+
+### P2
+
+- **Q6 止损后冷却期不生效**（`custom.go:883`）：买入冷却只在 `pos > 0` 时检查，止损清仓后，条件型买入规则下一根 K 线就会重新进场。改为空仓时也用 `lastSellIdx` 做冷却判断。
+- **Q7 年化与无风险利率口径统一**：
+  - `backtest.go:359`、`portfolio.go:252-260`、`optimize.go:114`、`job/sim.go:372` 用 252 天、无风险利率 0；
+  - `custom.go:960/992`、`combo.go:285/294` 用 242 天、无风险利率 2%。
+  - 新增 `internal/perf` 包（或 `backtest/perf.go`）：A 股使用 242 天，加密使用 365 天；无风险利率默认 2%，可选用本地 10 年国债序列。同时补充 Sortino、Calmar、信息比率和换手率。所有调用方都改用这个包。
+- **Q8 组合优化权重上限对两种方法无效**（`portfolio/optimize.go:147-148`）：`inverse_vol` 和 `risk_parity` 不受 cap 约束，例如 cap=30% 时，低波动债券 ETF 仍可能拿到 70%。修法：结果过一遍 `projectWeights`，或对风险平价做带上限的迭代；协方差改用 Ledoit-Wolf 收缩，避免奇异矩阵。
+- **Q9 涨跌停规则不全**（`sim/sim.go:206,332`）：
+  - 按板块确定涨跌幅：主板 10%、创业板和科创板 20%、北交所 30%、ST 5%；
+  - 涨停价按 `round(prev*(1+limit), 2)` 精确计算，不再用 9.8% 近似；
+  - `CheckPriceLimit` 默认开启。
+- **Q10 个股回测没有交易约束**（`RunCustom`）：收盘涨停时不能买入、跌停时不能卖出（判定条件：High == Close 且涨幅达到涨停限制），顺延到下一个交易日；停牌日（无成交）不成交；按 100 股整手取整（选项，默认开启，需要初始资金参数，默认 100 万）。
+- **Q11 轮动基准留着现金**（`rotation.go:158-163`）：起始日还没上市的标的，那 1/N 份额一直以现金留在基准里，导致基准被低估。改为在已上市标的之间等权分配，新标的上市后在下次再平衡时纳入。
+- **Q12 指数标的没有高低价，ATR 平滑方式不对**（`custom_strategy.go:130`、`custom.go:451`）：
+  - 指数改为从 `index_bar` 读取真实的 OHLC，缺失时才退化为只用收盘价，并在结果里提示；
+  - ATR 改为 Wilder 平滑，与 `internal/indicator` 保持一致（如有差异以 indicator 为准，并补测试）。
+
+### P3
+
+- **Q13** 夏普用的是四舍五入到 4 位小数后的净值计算的（`custom.go:919`），改为用原始数值计算，只在输出时取整。
+- **Q14** 期末未平仓的交易也计入了胜率（`custom.go:999`），改为单独列为「持仓中」。
+- **Q15** 母组合用全区间夏普最高的成员作基准，属于事后选择；再平衡也不计成本（`combo.go:316`）。改为基准由用户指定（默认等权母组合），再平衡按换手扣除 costBps。
+- **Q16** 走步检验拼接窗口时，每个窗口之间丢一天收益（`diagnostics.go:133`）。
+- **Q17** `pmarb.ScanBinary` 用镜像盘口，两边卖价之和恒 ≥ 1，而调用方只保留 `NetProfit > 0` 的结果（`job/pmarb.go:168`），所以这个检测永远报不出机会。改为分别读取两个 token 的真实盘口。
+- **Q18** `KellyFraction` 和 `pmshadow.go:326` 计算手续费时没有使用 `FeeExp`；pmeval 的 maker 模式假设全量成交，至少要在结果里标注「未考虑排队」。
+- **Q19** `sim.Checkers` 是导出的可变变量，外部可以改掉风控列表。改为未导出变量加只读访问器，确保风控链不能被插件替换。
+- **Q20** 复权乘数 `Mult = 0` 时，`breadth.Feed` 和 `portfolio.HFQ` 会把整条复权链污染下去，防御为 1 并记录告警。
+- **Q21** 插件策略能拿到全部行情，核心无法保证它不偷看未来。新增前视抽查：把行情截到第 k 日后重新运行，比较第 k 日之前的信号是否一致；不一致时在结果里标红。
+
+---
+
+## 执行进度追踪表
+
+### Batch A（P0/P1 正确性与安全）
+- [ ] `A1` 全进程唯一撮合实例 + 风控检查与落库同事务
+- [ ] `A2` 熔断告警上下文 + PM WS 重连退避
+- [ ] `A3` 插件市场信任模型收紧
+- [ ] `A4` Web 鉴权与会话加固
+- [ ] `A5` 快照路径 / 代理口令 / 请求体上限
+- [ ] `A6` Runner 运行时配置快照 + 打分原子写入
+- [ ] `A7` 调度失败重试 / 跨午夜 / 节假日
+- [ ] `A8` OHLC 写入修正 + 备用 PE 口径隔离 + Hub 空结果回退
+- [ ] `A9` 量化引擎正确性（附录 Q：Q1–Q4 必做，Q6–Q12 本批完成，Q13–Q21 可延后到 Batch C 末尾）
+- [ ] `A10` 前端假数据 / 假成功 / 请求竞态
+- [ ] `A11` 确认框与 Toast 可访问性
+- [ ] `A12` 加密与看盘配色统一
+
+### Batch B（真实数据闭环与口径）
+- [ ] `B1` 数据页合并口径覆盖统计
+- [ ] `B2` 财报分红 / 海外指数首次回填
+- [ ] `B3` 风格罗盘过期数据
+- [ ] `B4` 估值术语统一
+- [ ] `B5` 回测口径（成本 / 现金收益 / 全收益基准）
+- [ ] `B6` 温度计模型体检
+- [ ] `B7` 选股与广度首屏性能
+- [ ] `B8` 首页与雷达细节打磨
+- [ ] `B9` 数字格式化与配色 token
+
+### Batch C（工程与交互地基）
+- [ ] `C1` useAsync / useJobPoll / 路径编码
+- [ ] `C2` 懒加载与 echarts 拆包
+- [ ] `C3` 导航重组（≤ 8 项）
+- [ ] `C4` 通用 DataTable
+- [ ] `C5` 后端路由与错误处理统一
+- [ ] `C6` cmd/mt 拆分 + bulkUpsert
+- [ ] `C7` 前端大文件拆分
+- [ ] `C8` 前端测试脚本
+
+### Batch D（投研进阶，按额度挑做）
+- [ ] `D1` 交易日历 + 数据源健康度
+- [ ] `D2` 看盘三栏工作区
+- [ ] `D3` 温度计模型研究实验室
+- [ ] `D4` 因子 IC / 分层回测
+- [ ] `D5` 行业分类与 Brinson 归因
+- [ ] `D6` 事件日历
+- [ ] `D7` 复合条件告警
+- [ ] `D8` DuckDB 维护与备份策略
+
+### 批次交付记录（Codex 每批结束时填写，供 Claude 审核）
+
+| 批次 | 提交范围 | 门禁结果 | 真实数据验证 | 跳过项及原因 | 审核结论 |
+|---|---|---|---|---|---|
+| A | | | | | |
+| B | | | | | |
+| C | | | | | |
+| D | | | | | |
