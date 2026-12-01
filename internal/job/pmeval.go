@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/pmeval"
@@ -33,14 +34,14 @@ func EvaluatePMSignals(ctx context.Context, st *store.Store, fromMs, toMs int64,
 			if err != nil || !ok {
 				return ds.Book{}, false, err
 			}
-			return ds.Book{Token: token, Bids: snap.Bids, Asks: snap.Asks}, true, nil
+			return ds.Book{Token: token, Time: time.UnixMilli(snap.T), Bids: snap.Bids, Asks: snap.Asks}, true, nil
 		},
 		PrevBook: func(token string, atMs int64) (ds.Book, bool, error) {
 			snap, ok, err := st.PMBookAtOrBefore(ctx, token, atMs)
 			if err != nil || !ok {
 				return ds.Book{}, false, err
 			}
-			return ds.Book{Token: token, Bids: snap.Bids, Asks: snap.Asks}, true, nil
+			return ds.Book{Token: token, Time: time.UnixMilli(snap.T), Bids: snap.Bids, Asks: snap.Asks}, true, nil
 		},
 		BooksInRange: func(token string, fromMs, toMs int64) ([]ds.Book, error) {
 			snaps, err := st.PMBooks(ctx, token, fromMs, toMs, 5000)
@@ -49,7 +50,7 @@ func EvaluatePMSignals(ctx context.Context, st *store.Store, fromMs, toMs int64,
 			}
 			out := make([]ds.Book, 0, len(snaps))
 			for _, sn := range snaps {
-				out = append(out, ds.Book{Token: token, Bids: sn.Bids, Asks: sn.Asks})
+				out = append(out, ds.Book{Token: token, Time: time.UnixMilli(sn.T), Bids: sn.Bids, Asks: sn.Asks})
 			}
 			return out, nil
 		},

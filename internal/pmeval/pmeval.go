@@ -100,9 +100,9 @@ func (c Config) normalize() Config {
 
 // Feed 提供本地历史盘口与现货心跳查询（由调用方注入 Store 实现）。
 type Feed struct {
-	// NextBook 返回 token 在 [atMs, endMs] 内的第一条快照。
+	// NextBook 返回 token 在 [atMs, endMs] 内的第一条快照，含其时间戳。
 	NextBook func(token string, atMs, endMs int64) (ds.Book, bool, error)
-	// PrevBook 返回 token 在 atMs 之前（含）的最近一条快照（仅当心跳存活时，表明盘口 hash 未变化）。
+	// PrevBook 返回 token 在 atMs 之前（含）的最近一条快照，含其时间戳（仅当心跳存活时使用）。
 	PrevBook func(token string, atMs int64) (ds.Book, bool, error)
 	// BooksInRange 返回 token 在 [fromMs, toMs] 内的全部快照（升序，用于 Maker 限价挂单穿越检测）。
 	BooksInRange func(token string, fromMs, toMs int64) ([]ds.Book, error)
@@ -615,7 +615,7 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 				continue
 			}
 			myBid := ob.Bids[0].Price + cfg.MakerOffset
-			if bestAsk > 0.02 && myBid >= bestAsk {
+			if myBid >= bestAsk {
 				myBid = bestAsk - 0.01
 			}
 			if cfg.UseFairLimit && myBid > s.P-cfg.MinEdge {
@@ -628,7 +628,15 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 				allTrades = append(allTrades, tr)
 				continue
 			}
-			snaps, err := feed.BooksInRange(s.Token0, execMs, endMs-1)
+			// 定价快照用于挂单，成交只能由之后的快照触发。
+			fromMs := max(execMs, book.Time.UnixMilli()+1)
+			if fromMs >= endMs {
+				res.SkippedNoFill++
+				tr.SkipReason = "no_fill"
+				allTrades = append(allTrades, tr)
+				continue
+			}
+			snaps, err := feed.BooksInRange(s.Token0, fromMs, endMs-1)
 			if err != nil {
 				return ReplaySummary{}, fmt.Errorf("读取信号 %d 的 Maker 盘口序列: %w", s.ID, err)
 			}

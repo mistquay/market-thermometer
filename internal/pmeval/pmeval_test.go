@@ -96,6 +96,34 @@ func TestReplayStopsAtMarketEnd(t *testing.T) {
 	}
 }
 
+func TestMakerCrossMustFollowPricingSnapshot(t *testing.T) {
+	base := int64(1_700_000_000_000)
+	signal := Signal{ID: 1, T: base, Cond: "market", Token0: "token", EndT: base/1000 + 10,
+		P: .7, Ask: .55, Edge: .15, Winner: 0}
+	cfg := DefaultConfig()
+	cfg.ExecMode = "maker"
+	pricing := ds.Book{Time: time.UnixMilli(base + 2_500), Bids: []ds.BookLevel{{Price: .52, Size: 100}}, Asks: []ds.BookLevel{{Price: .55, Size: 100}}}
+	cross := ds.Book{Time: time.UnixMilli(base + 3_000), Asks: []ds.BookLevel{{Price: .5, Size: 100}}}
+	var scanCount int
+	feed := &Feed{
+		NextBook: func(string, int64, int64) (ds.Book, bool, error) { return pricing, true, nil },
+		BooksInRange: func(_ string, from, to int64) ([]ds.Book, error) {
+			scanCount++
+			if from != pricing.Time.UnixMilli()+1 || to != signal.EndT*1000-1 {
+				t.Fatalf("maker scan range [%d, %d] does not follow %d", from, to, pricing.Time.UnixMilli())
+			}
+			return []ds.Book{cross}, nil
+		},
+	}
+	if got := requireEvaluation(t, []Signal{signal}, cfg, feed).Replay; got.Executed != 1 || scanCount != 1 {
+		t.Fatalf("expected one maker fill on the following snapshot, got %+v", got)
+	}
+	pricing.Time = time.UnixMilli(signal.EndT*1000 - 1)
+	if got := requireEvaluation(t, []Signal{signal}, cfg, feed).Replay; got.Executed != 0 || scanCount != 1 {
+		t.Fatalf("no snapshot can cross after the final pricing snapshot, got %+v", got)
+	}
+}
+
 func TestReplaySettlementEquityIncludesOpenPositions(t *testing.T) {
 	base := int64(1_700_000_000_000)
 	feed := &Feed{NextBook: func(_ string, _, _ int64) (ds.Book, bool, error) {
