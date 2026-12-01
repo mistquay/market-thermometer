@@ -61,6 +61,10 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return false
 		}
+		controller := http.NewResponseController(w)
+		if err := controller.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			return false
+		}
 		if _, err := fmt.Fprintf(w, "event: tick\ndata: %s\n\n", b); err != nil {
 			return false
 		}
@@ -73,10 +77,21 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	t := time.NewTicker(2500 * time.Millisecond)
 	defer t.Stop()
+	sessionCheck := time.NewTicker(60 * time.Second)
+	defer sessionCheck.Stop()
+	session, _ := r.Cookie(sessionCookie)
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-sessionCheck.C:
+			if session == nil {
+				return
+			}
+			valid, err := s.store.ValidSession(r.Context(), session.Value, s.now())
+			if err != nil || !valid {
+				return
+			}
 		case <-t.C:
 			if !send() {
 				return

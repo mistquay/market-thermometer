@@ -329,9 +329,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/notes", s.auth(s.noteSave))
 	api.HandleFunc("PUT /api/notes/{id}", s.auth(s.noteSave))
 	api.HandleFunc("DELETE /api/notes/{id}", s.auth(s.noteDelete))
-	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+	api.Handle("/api/", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not found")
-	})
+	})))
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", s.healthz)
@@ -810,5 +810,13 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
+	if code >= http.StatusInternalServerError {
+		requestID := strconv.FormatInt(time.Now().UnixNano(), 16)
+		log.Printf("web: request %s failed: %s", requestID, msg)
+		w.Header().Set("X-Request-ID", requestID)
+		msg = "internal server error"
+		writeJSON(w, code, map[string]any{"code": code, "error": msg, "requestId": requestID})
+		return
+	}
 	writeJSON(w, code, map[string]any{"code": code, "error": msg})
 }

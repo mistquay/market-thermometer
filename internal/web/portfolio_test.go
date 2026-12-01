@@ -43,7 +43,7 @@ func TestPortfolioAPI(t *testing.T) {
 		t.Fatalf("update: %d %s", w.Code, w.Body)
 	}
 	// 没有指标数据时分析报错而不是崩溃
-	if w := do(h, "GET", "/api/portfolios/"+id+"/analysis", "", cookies, ""); w.Code != 500 || !strings.Contains(w.Body.String(), "先同步指标") {
+	if w := do(h, "GET", "/api/portfolios/"+id+"/analysis", "", cookies, ""); w.Code != 500 || !strings.Contains(w.Body.String(), `"requestId"`) || strings.Contains(w.Body.String(), "先同步指标") {
 		t.Fatalf("analysis: %d %s", w.Code, w.Body)
 	}
 	if w := do(h, "DELETE", "/api/portfolios/"+id, "", cookies, origin); w.Code != 200 {

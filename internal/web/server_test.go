@@ -115,6 +115,13 @@ func TestAuthFlow(t *testing.T) {
 	}
 }
 
+func TestUnknownAPIRouteRequiresAuthentication(t *testing.T) {
+	h := newTestServer(t)
+	if w := do(h, http.MethodGet, "/api/not-registered", "", nil, ""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unknown API route bypassed auth: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestLoginRateLimit(t *testing.T) {
 	h := newTestServer(t)
 	for i := range loginMaxFails {
