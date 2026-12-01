@@ -108,10 +108,31 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 					}
 				}
 			}
-			if pes, err := r.store.Series(ctx, datasource.CNHS300PE, "csindex", "", ""); err == nil {
-				for _, pt := range pes {
-					peMap[pt.Date] = pt.Value
-				}
+			coverage, err := r.store.Coverage(ctx)
+			if err != nil {
+				return nil, spec, err
+			}
+			var route []string
+			if hub := r.runtime(ctx).hub; hub != nil {
+				route = hub.Route(datasource.CNHS300PE)
+			}
+			pes, _, err := LoadMetricRange(ctx, r.store, datasource.CNHS300PE, route, coverage, "", "")
+			if err != nil {
+				return nil, spec, err
+			}
+			dates := make([]string, len(bars))
+			for i, bar := range bars {
+				dates[i] = bar.Date
+			}
+			fallback, err := readHS300PEFallback(ctx, r.store, dates)
+			if err != nil {
+				return nil, spec, err
+			}
+			for _, pt := range pes {
+				peMap[pt.Date] = pt.Value
+			}
+			for date, v := range hs300PEEstimates(pes, fallback, dates) {
+				peMap[date] = v
 			}
 		}
 		pts = make([]backtest.CustomSeriesPoint, 0, len(bars))

@@ -297,6 +297,20 @@ func (s *Store) LatestPoint(ctx context.Context, metric ds.MetricID) (ds.Point, 
 	return p, err == nil, err
 }
 
+// LatestHS300PEForDisplay 仅允许最新收盘交易日显示成分股估算，同日中证正式值优先。
+func (s *Store) LatestHS300PEForDisplay(ctx context.Context, date string) (ds.Point, bool, error) {
+	var p ds.Point
+	var source string
+	err := s.duck.QueryRowContext(ctx, `SELECT trade_date,value,source FROM raw_metric
+		WHERE metric=? AND value>0 AND trade_date<=? AND (source<>? OR trade_date=?)
+		ORDER BY trade_date DESC, CASE WHEN source='csindex' THEN 0 WHEN source=? THEN 2 ELSE 1 END, source LIMIT 1`,
+		string(ds.CNHS300PE), date, ds.HS300PEFallbackSource, date, ds.HS300PEFallbackSource).Scan(&p.Date, &p.Value, &source)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, false, nil
+	}
+	return p, source == ds.HS300PEFallbackSource, err
+}
+
 func (s *Store) Series(ctx context.Context, metric ds.MetricID, source, from, to string) ([]ds.Point, error) {
 	if to == "" {
 		to = "9999-12-31"

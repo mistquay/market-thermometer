@@ -43,6 +43,22 @@ func TestHubFallback(t *testing.T) {
 	}
 }
 
+func TestHubFallsBackAfterEmptySuccessfulResponse(t *testing.T) {
+	const empty = "test-empty-metric"
+	Register(empty, func(Env) (Source, error) {
+		return &fakeSource{name: empty, ms: []MetricID{"test.m"}}, nil
+	})
+	defer Unregister(empty)
+	hub, err := NewHub(Env{}, []string{empty, "test-ok"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, points, err := hub.Fetch(t.Context(), "test.m", time.Time{}, time.Time{})
+	if err != nil || name != "test-ok" || len(points) != 1 {
+		t.Fatalf("fetch = %q %v %v", name, points, err)
+	}
+}
+
 func TestHubExplicitRouteAndAllFail(t *testing.T) {
 	h, err := NewHub(Env{}, []string{"test-broken", "test-ok"}, map[string][]string{"test.m": {"test-broken"}}, nil)
 	if err != nil {

@@ -313,14 +313,14 @@ func (r *Runner) syncStockTasks(ctx, saveCtx context.Context, tasks []stockBarTa
 		if err := saveCtx.Err(); err != nil {
 			return err
 		}
-		if err := r.collectExt(saveCtx); err != nil {
-			return err
-		}
 		for src, b := range batch {
 			if err := r.store.SaveStockBars(saveCtx, src, b); err != nil {
 				return err
 			}
 			*changed = true
+		}
+		if err := r.collectExt(saveCtx); err != nil {
+			return err
 		}
 		batch, pending = map[string]map[string][]ds.StockBar{}, 0
 		return nil

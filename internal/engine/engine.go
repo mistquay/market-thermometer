@@ -13,8 +13,9 @@ import (
 // Inputs 是按交易日历对齐后的输入。Dates 为日历（标的指数有收盘价的日子），
 // Series[role][t] 为该日的值，缺失为 NaN。
 type Inputs struct {
-	Dates  []string
-	Series map[market.Role][]float64
+	Dates      []string
+	Series     map[market.Role][]float64
+	PEDegraded []bool // 与 Dates 对齐：当日展示或计算用了备用估值。
 }
 
 // Align 把各角色的原始点对齐到 close 的交易日历。
@@ -81,7 +82,7 @@ type Day struct {
 	TS       float64    `json:"tS"`
 	NLow     int        `json:"nLow"`
 	NHigh    int        `json:"nHigh"`
-	Degraded bool       `json:"degraded"` // 有一个已启用维度缺数
+	Degraded bool       `json:"degraded"` // 已启用维度缺数或使用备用估值
 }
 
 // Compute 逐日计算全部得分。
@@ -167,6 +168,9 @@ func Compute(in Inputs, p Params) []Day {
 		if sumW > 0 && missing < 2 {
 			tbase[t] = sum / sumW
 			d.Degraded = missing == 1
+		}
+		if t < len(in.PEDegraded) && in.PEDegraded[t] {
+			d.Degraded = true
 		}
 		d.TBase = tbase[t]
 		days[t] = d

@@ -509,8 +509,7 @@ func (r *Runner) syncOne(ctx context.Context, m ds.Metric, from, to time.Time, p
 	}
 	src, pts, err := r.runtime(ctx).hub.Fetch(primaryCtx, m.ID, from, to)
 	cancel()
-	needsFallback := err != nil || (len(pts) == 0 && (m.ID == ds.CNHS300PE || m.ID == ds.CNHS300TRClose))
-	if needsFallback && ctx.Err() == nil {
+	if err != nil && ctx.Err() == nil {
 		// 中证官网 / 东财 K 线触发 403 或限流冷却时，自动回退腾讯 / 通达信指数备用源
 		if fbSrc, fbPts, fbErr := r.fallbackMetric(ctx, m.ID, from, to); fbErr == nil && len(fbPts) > 0 {
 			src, pts, err = fbSrc, fbPts, nil

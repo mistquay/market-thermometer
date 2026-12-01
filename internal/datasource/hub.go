@@ -104,8 +104,12 @@ func (h *Hub) AvailableProviders(m MetricID) []string {
 func (h *Hub) Route(m MetricID) []string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	return slices.Clone(h.route(m))
+}
+
+func (h *Hub) route(m MetricID) []string {
 	if r, ok := h.routes[m]; ok {
-		return append([]string(nil), r...)
+		return r
 	}
 	var out []string
 	for _, name := range h.order {
@@ -116,13 +120,14 @@ func (h *Hub) Route(m MetricID) []string {
 	return out
 }
 
-// Fetch 依路由顺序尝试各数据源，返回第一个成功的结果及其来源名。
+// Fetch 依路由顺序尝试各数据源，返回第一个非空的成功结果及其来源名。
 func (h *Hub) Fetch(ctx context.Context, m MetricID, from, to time.Time) (string, []Point, error) {
-	route := h.Route(m)
+	h.mu.RLock()
+	route := h.route(m)
 	if len(route) == 0 {
+		h.mu.RUnlock()
 		return "", nil, fmt.Errorf("no source provides %s", m)
 	}
-	h.mu.RLock()
 	srcs := make([]Source, 0, len(route))
 	for _, name := range route {
 		if s, ok := h.sources[name]; ok {
@@ -134,11 +139,14 @@ func (h *Hub) Fetch(ctx context.Context, m MetricID, from, to time.Time) (string
 	var errs []error
 	for _, src := range srcs {
 		pts, err := src.Fetch(ctx, m, from, to)
-		if err == nil {
+		if err == nil && len(pts) > 0 {
 			return src.Name(), pts, nil
 		}
 		if ctx.Err() != nil {
 			return "", nil, ctx.Err()
+		}
+		if err == nil {
+			err = errors.New("empty result")
 		}
 		errs = append(errs, fmt.Errorf("%s: %w", src.Name(), err))
 	}

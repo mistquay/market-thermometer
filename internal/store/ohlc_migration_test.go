@@ -44,3 +44,18 @@ func TestStockDailyExtOHLCMigrationOnOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStockExtClampsOnWrite(t *testing.T) {
+	s, ctx := openTemp(t), t.Context()
+	const code, date = "600519", "2026-12-01"
+	if err := s.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{code: {{Date: date, Close: 12, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveStockExt(ctx, map[string][]ds.StockExt{code: {{Date: date, Open: 10, High: 11, Low: 11}}}); err != nil {
+		t.Fatal(err)
+	}
+	var high, low float64
+	if err := s.duck.QueryRowContext(ctx, `SELECT high,low FROM stock_daily_ext WHERE code=?`, code).Scan(&high, &low); err != nil || high != 12 || low != 10 {
+		t.Fatalf("written OHLC high=%v low=%v: %v", high, low, err)
+	}
+}

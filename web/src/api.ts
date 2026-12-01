@@ -132,7 +132,7 @@ export type AblationRow = { key: string; label: string; desc: string; params: Fu
 export type AblationResp = { from: string; split: string; costBps: number; rows: AblationRow[]; elapsedMs: number }
 export type RadarRow = {
   code: string; name: string; style: string; isTR?: boolean; date: string; close: number
-  pe: Num; peDate?: string; erp: Num; pePct5Y: Num; pePct10Y: Num; ret20d: Num; ret60d: Num; ret250d: Num; ma200Dist: Num; tier: string; error?: string
+  pe: Num; peDate?: string; peDegraded?: boolean; erp: Num; pePct5Y: Num; pePct10Y: Num; ret20d: Num; ret60d: Num; ret250d: Num; ma200Dist: Num; tier: string; error?: string
 }
 export type RadarResp = { asOf: string; stale: boolean; bondY10: Num; bondDate?: string; trSpread1y?: Num; trSpread5y?: Num; items: RadarRow[] }
 export type BtResult = {
@@ -168,7 +168,7 @@ export type Overview = {
   paramsVersion: string
   paramsName?: string
   params: Params
-  raw?: { pe?: number | null; peDate?: string; bondY10?: number | null; bondDate?: string }
+  raw?: { pe?: number | null; peDate?: string; peDegraded?: boolean; bondY10?: number | null; bondDate?: string }
   position?: { tier: string; base: number; overlay: number; weight: number; lastSignal?: string }
   last?: DayScore
   prev?: DayScore

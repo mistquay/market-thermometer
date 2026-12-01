@@ -132,7 +132,7 @@ func RunSignals(days []Day, p SignalParams) ([]State, []Event) {
 		}
 		hist = append(hist, d.TS)
 		if d.Degraded {
-			emit(EvDegraded, "有一个维度缺数，本日不武装、不触发")
+			emit(EvDegraded, "数据缺失或使用备用估值，本日不武装、不触发")
 		}
 		rising := risingDays(hist, p.RiseDays)
 

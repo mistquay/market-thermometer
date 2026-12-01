@@ -60,8 +60,9 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	raw := map[string]any{}
-	if pt, ok, err := s.store.LatestPoint(r.Context(), datasource.CNHS300PE); err == nil && ok {
+	if pt, degraded, err := s.store.LatestHS300PEForDisplay(r.Context(), datasource.LatestFinalDate(s.now())); err == nil && pt.Date != "" {
 		raw["pe"], raw["peDate"] = jf(pt.Value), pt.Date
+		raw["peDegraded"] = degraded
 	}
 	if pt, ok, err := s.store.LatestPoint(r.Context(), datasource.CNBondY10); err == nil && ok {
 		raw["bondY10"], raw["bondDate"] = jf(pt.Value), pt.Date

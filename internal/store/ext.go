@@ -50,6 +50,19 @@ func np(p *float64) any {
 	return *p
 }
 
+// stockExtBounds 共用写入与读取的价格边界，保留缺失的低价（0）。
+func stockExtBounds() (string, string) {
+	greatest, least := "GREATEST", "LEAST"
+	if AnalyticalEngine != "duckdb" {
+		greatest, least = "MAX", "MIN"
+	}
+	high := greatest + `(COALESCE(e.high,0),COALESCE(e.open,0),COALESCE(b.close,0))`
+	low := `CASE WHEN e.low>0 THEN ` + least + `(e.low,
+		CASE WHEN e.open>0 THEN e.open ELSE e.low END,
+		CASE WHEN b.close>0 THEN b.close ELSE e.low END) ELSE COALESCE(e.low,0) END`
+	return high, low
+}
+
 // SaveStockExt 写入扩展字段（DuckDB 列式表，同一天已有时覆盖，估值/市值为空保留原值）。
 func (s *Store) SaveStockExt(ctx context.Context, ext map[string][]ds.StockExt) error {
 	if len(ext) == 0 {
@@ -88,10 +101,11 @@ func (s *Store) SaveStockExt(ctx context.Context, ext map[string][]ds.StockExt) 
 	defer tx.Rollback()
 
 	const chunk = 300
+	high, low := stockExtBounds()
 	for i := 0; i < len(flat); i += chunk {
 		part := flat[i:min(i+chunk, len(flat))]
 		var sb strings.Builder
-		sb.WriteString(`INSERT INTO stock_daily_ext(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv) VALUES `)
+		sb.WriteString(`WITH e(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv) AS (VALUES `)
 		args := make([]any, 0, len(part)*11)
 		for j, r := range part {
 			if j > 0 {
@@ -101,7 +115,10 @@ func (s *Store) SaveStockExt(ctx context.Context, ext map[string][]ds.StockExt) 
 			args = append(args, r.code, r.d, r.e.Open, r.e.High, r.e.Low, r.e.Volume, r.e.Amount,
 				np(r.e.PETTM), np(r.e.PB), np(r.e.TotalMV), np(r.e.FloatMV))
 		}
-		sb.WriteString(` ON CONFLICT(code,d) DO UPDATE SET open=excluded.open, high=excluded.high, low=excluded.low,
+		sb.WriteString(`) INSERT INTO stock_daily_ext(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv)
+			SELECT e.code,e.d,e.open,` + high + `,` + low + `,e.volume,e.amount,e.pe_ttm,e.pb,e.total_mv,e.float_mv
+			FROM e LEFT JOIN stock_bar b ON b.code=e.code AND b.d=e.d WHERE TRUE
+			ON CONFLICT(code,d) DO UPDATE SET open=excluded.open, high=excluded.high, low=excluded.low,
 			volume=excluded.volume, amount=excluded.amount,
 			pe_ttm=COALESCE(excluded.pe_ttm, stock_daily_ext.pe_ttm), pb=COALESCE(excluded.pb, stock_daily_ext.pb),
 			total_mv=COALESCE(excluded.total_mv, stock_daily_ext.total_mv), float_mv=COALESCE(excluded.float_mv, stock_daily_ext.float_mv)`)
@@ -113,8 +130,10 @@ func (s *Store) SaveStockExt(ctx context.Context, ext map[string][]ds.StockExt) 
 }
 
 func (s *Store) StockExt(ctx context.Context, code string) ([]ds.StockExt, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT d, COALESCE(open,0), COALESCE(high,0), COALESCE(low,0), COALESCE(volume,0), COALESCE(amount,0),
-		pe_ttm, pb, total_mv, float_mv FROM stock_daily_ext WHERE code=? ORDER BY d`, code)
+	high, low := stockExtBounds()
+	rows, err := s.duck.QueryContext(ctx, `SELECT e.d,COALESCE(e.open,0),`+high+`,`+low+`,COALESCE(e.volume,0),COALESCE(e.amount,0),
+		e.pe_ttm,e.pb,e.total_mv,e.float_mv FROM stock_daily_ext e LEFT JOIN stock_bar b ON b.code=e.code AND b.d=e.d
+		WHERE e.code=? ORDER BY e.d`, code)
 	if err != nil {
 		return nil, err
 	}

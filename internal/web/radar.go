@@ -46,23 +46,24 @@ func (s *Server) fetchRadarPerf(ctx context.Context, client *http.Client, code s
 }
 
 type radarRow struct {
-	Code      string   `json:"code"`
-	Name      string   `json:"name"`
-	Style     string   `json:"style"`
-	IsTR      bool     `json:"isTR,omitempty"`
-	Date      string   `json:"date"`
-	Close     float64  `json:"close"`
-	PE        *float64 `json:"pe"`
-	PEDate    string   `json:"peDate,omitempty"`
-	ERP       *float64 `json:"erp"`       // 1/PE - 10Y国债，百分点形式如 5.8
-	PEPct5Y   *float64 `json:"pePct5Y"`   // 近 5 年 PE 分位（0–100）
-	PEPct10Y  *float64 `json:"pePct10Y"`  // 近 10 年 PE 分位（0–100）
-	Ret20D    *float64 `json:"ret20d"`    // 近 20 交易日涨跌幅（小数）
-	Ret60D    *float64 `json:"ret60d"`    // 近 60 交易日涨跌幅
-	Ret250D   *float64 `json:"ret250d"`   // 近 250 交易日涨跌幅
-	MA200Dist *float64 `json:"ma200Dist"` // (Close/MA200 - 1)
-	Tier      string   `json:"tier"`      // cheap / fair / expensive
-	Error     string   `json:"error,omitempty"`
+	Code       string   `json:"code"`
+	Name       string   `json:"name"`
+	Style      string   `json:"style"`
+	IsTR       bool     `json:"isTR,omitempty"`
+	Date       string   `json:"date"`
+	Close      float64  `json:"close"`
+	PE         *float64 `json:"pe"`
+	PEDate     string   `json:"peDate,omitempty"`
+	PEDegraded bool     `json:"peDegraded,omitempty"`
+	ERP        *float64 `json:"erp"`       // 1/PE - 10Y国债，百分点形式如 5.8
+	PEPct5Y    *float64 `json:"pePct5Y"`   // 近 5 年 PE 分位（0–100）
+	PEPct10Y   *float64 `json:"pePct10Y"`  // 近 10 年 PE 分位（0–100）
+	Ret20D     *float64 `json:"ret20d"`    // 近 20 交易日涨跌幅（小数）
+	Ret60D     *float64 `json:"ret60d"`    // 近 60 交易日涨跌幅
+	Ret250D    *float64 `json:"ret250d"`   // 近 250 交易日涨跌幅
+	MA200Dist  *float64 `json:"ma200Dist"` // (Close/MA200 - 1)
+	Tier       string   `json:"tier"`      // cheap / fair / expensive
+	Error      string   `json:"error,omitempty"`
 }
 
 type radarResp struct {
@@ -286,6 +287,20 @@ func (s *Server) radarResponse(ctx context.Context, now time.Time, rows [][]csin
 	}
 	for i, def := range radarIndices {
 		resp.Items[i] = summarizeRadar(def, rows[i], resp.BondY10)
+		if def.Code == "000300" {
+			item := &resp.Items[i]
+			latest := ds.LatestFinalDate(now)
+			if item.Date == latest && item.PEDate != latest {
+				if pt, degraded, err := s.store.LatestHS300PEForDisplay(ctx, latest); err == nil && degraded {
+					item.PE, item.PEDate, item.PEDegraded = &pt.Value, pt.Date, true
+					item.PEPct5Y, item.PEPct10Y, item.Tier, item.ERP = nil, nil, "", nil
+					if resp.BondY10 != nil {
+						erp := 100/pt.Value - *resp.BondY10
+						item.ERP = &erp
+					}
+				}
+			}
+		}
 	}
 	resp.TRSpread1 = trSpread(rows[0], rows[1], 250, 1)
 	resp.TRSpread5 = trSpread(rows[0], rows[1], 1250, 5)
@@ -357,7 +372,6 @@ func (s *Server) readRadarRows(ctx context.Context, def radarDef, from, to time.
 			merge(read(metric, src), nil)
 		}
 		if !def.IsTR {
-			merge(nil, read(ds.CNHS300PE, ds.HS300PEFallbackSource))
 			merge(nil, read(ds.CNHS300PE, "csindex"))
 		}
 	}

@@ -763,6 +763,7 @@ export default function Overview() {
                                   <td className="num mono nowrap">{x.close.toFixed(2)}</td>
                                   <td className="num mono nowrap">
                                     {x.pe !== null ? x.pe.toFixed(2) : '—'}
+                                    {x.peDegraded && <div className="small muted">成分估算</div>}
                                     {x.peDate && x.peDate !== x.date && <div className="small muted">{x.peDate}</div>}
                                   </td>
                                   <td className="num mono nowrap">
@@ -950,7 +951,10 @@ export default function Overview() {
                 <div className="font-semibold text-[var(--ink)]">宏观参考指标 · 股债性价比</div>
                 <div className="mt-2 rounded-lg border border-[var(--line)] bg-[var(--panel)] px-3 py-2 mono">
                   <div>ERP = 1/PE(T-1) − Y10(T-1)</div>
-                  {data.raw?.pe != null && data.raw?.bondY10 != null && (
+                  {data.raw?.peDegraded && data.raw.pe != null && (
+                    <div className="mt-1">当日成分估算 PE {data.raw.pe.toFixed(2)}</div>
+                  )}
+                  {!data.raw?.peDegraded && data.raw?.pe != null && data.raw?.bondY10 != null && (
                     <div className="mt-1 text-[var(--ink)]">
                       = 1/{data.raw.pe.toFixed(2)} − {data.raw.bondY10.toFixed(2)}% ={' '}
                       <strong className="text-[var(--accent)]">{fmt(d.erp === null ? null : d.erp * 100, 2, '%')}</strong>

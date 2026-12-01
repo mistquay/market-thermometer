@@ -65,7 +65,33 @@ func Run(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p
 	if _, ok := raw[market.RoleBreadth]; !ok {
 		p.Weights[2] = 0 // 完全没有广度数据（未配置个股数据源）：视为不启用，而不是每天都降级
 	}
-	return strat.Run(engine.Align(raw, p.MaxFillDays), p), sources, nil
+	inputs := engine.Align(raw, p.MaxFillDays)
+	if mkt.Roles[market.RolePE] == ds.CNHS300PE {
+		fallback, err := readHS300PEFallback(ctx, st, inputs.Dates)
+		if err != nil {
+			return strategy.Result{}, nil, err
+		}
+		estimates := hs300PEEstimates(raw[market.RolePE], fallback, inputs.Dates)
+		if len(fallback) > 0 {
+			inputs.PEDegraded = make([]bool, len(inputs.Dates))
+			latest := len(inputs.Dates) - 1
+			official := raw[market.RolePE]
+			lastFallback := fallback[len(fallback)-1]
+			if lastFallback.Date == inputs.Dates[latest] && (len(official) == 0 || official[len(official)-1].Date < lastFallback.Date) {
+				inputs.PEDegraded[latest] = true
+			}
+			for i, date := range inputs.Dates {
+				if estimate, ok := estimates[date]; ok {
+					inputs.Series[market.RolePE][i] = estimate
+					inputs.PEDegraded[i] = true
+					if i+1 < len(inputs.Dates) {
+						inputs.PEDegraded[i+1] = true // 估值模型使用 T-1 PE。
+					}
+				}
+			}
+		}
+	}
+	return strat.Run(inputs, p), sources, nil
 }
 
 // loadMetricSeries 合并已落盘的全部来源，并返回最高优先级的实际来源。
@@ -77,6 +103,9 @@ func loadMetricSeries(ctx context.Context, st *store.Store, metric ds.MetricID, 
 func LoadMetricRange(ctx context.Context, st *store.Store, metric ds.MetricID, route []string, cov []store.Coverage, from, to string) ([]ds.Point, string, error) {
 	available := make(map[string]bool)
 	for _, c := range cov {
+		if metric == ds.CNHS300PE && c.Source == ds.HS300PEFallbackSource {
+			continue
+		}
 		if c.Metric == metric && (from == "" || c.Last >= from) && (to == "" || c.First <= to) {
 			available[c.Source] = true
 		}
