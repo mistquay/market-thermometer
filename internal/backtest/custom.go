@@ -109,21 +109,22 @@ type CustomMetrics struct {
 
 // CustomResult 是自定义可视化策略的完整回测结果。
 type CustomResult struct {
-	Spec        CustomSpec         `json:"spec"`
-	From        string             `json:"from"`
-	To          string             `json:"to"`
-	Days        int                `json:"days"`
-	Dates       []string           `json:"dates"`
-	Close       []float64          `json:"close"`
-	Equity      []float64          `json:"equity"`
-	BenchEquity []float64          `json:"benchEquity"`
-	Position    []float64          `json:"position"`
-	Marks       []CustomSignalMark `json:"marks"`
-	Trades      []CustomTrade      `json:"trades"`
-	Summary     CustomMetrics      `json:"summary"`
-	InSample    *CustomMetrics     `json:"inSample,omitempty"`
-	OutSample   *CustomMetrics     `json:"outSample,omitempty"`
-	Yearly      []YearlyStat       `json:"yearly"`
+	Spec         CustomSpec         `json:"spec"`
+	From         string             `json:"from"`
+	To           string             `json:"to"`
+	Days         int                `json:"days"`
+	Dates        []string           `json:"dates"`
+	Close        []float64          `json:"close"`
+	Equity       []float64          `json:"equity"`
+	BenchEquity  []float64          `json:"benchEquity"`
+	Position     []float64          `json:"position"`
+	TargetWeight float64            `json:"-"` // 最后的策略目标，用于模拟盘跟随。
+	Marks        []CustomSignalMark `json:"marks"`
+	Trades       []CustomTrade      `json:"trades"`
+	Summary      CustomMetrics      `json:"summary"`
+	InSample     *CustomMetrics     `json:"inSample,omitempty"`
+	OutSample    *CustomMetrics     `json:"outSample,omitempty"`
+	Yearly       []YearlyStat       `json:"yearly"`
 }
 
 // ValidateCustomSpec 校验并补齐自定义策略默认值。
@@ -793,10 +794,11 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 		sellStep = 1.0
 	}
 
-	costRate := spec.CostBps / 1e4
-	eq, bench := 1.0, 1.0
+	costRate := max(0, spec.CostBps) / 1e4
+	ledger := positionLedger{cash: 1}
+	bench := 1.0
 	pos := 0.0
-	avgCost, entryIdx, entryPeak := 0.0, -1, 0.0
+	entryIdx, entryPeak := -1, 0.0
 	lastBuyIdx, lastBuyPrice, lastSellIdx := -999999, 0.0, -999999
 	tranches := 0
 	entryWhy := ""
@@ -804,22 +806,23 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 	for k := 0; k < n; k++ {
 		i := lo + k
 		p := pts[i]
+		ledger.mark(p.Close)
 		res.Dates[k] = p.Date
 		res.Close[k] = round4(p.Close)
 		if k > 0 && pts[i-1].Close > 0 {
 			dayRet := p.Close/pts[i-1].Close - 1
 			bench *= 1 + dayRet
-			eq *= 1 + pos*dayRet
 		}
 		if spec.Benchmark != "" && pts[lo].BenchmarkClose > 0 {
 			bench = p.BenchmarkClose / pts[lo].BenchmarkClose
 		}
 
 		nextPos := pos
+		avgCost := ledger.avgCost()
 		actedSell := false
 
 		// 1. 若有持仓：优先检查止损/止盈/移动止盈（清仓风控），再检查自定义卖出规则（支持分批减仓）
-		if pos > 1e-6 {
+		if ledger.units > 0 {
 			if p.Close > entryPeak {
 				entryPeak = p.Close
 			}
@@ -851,28 +854,30 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 				} else {
 					nextPos = math.Max(0, pos-sellStep*spec.PositionPct)
 				}
-				delta := pos - nextPos
-				eq *= 1 - delta*costRate
-				lastSellIdx = i
-				labelWhy := sellWhy
-				if nextPos > 1e-6 {
-					labelWhy = fmt.Sprintf("减仓至 %.0f%%（%s）", nextPos*100, sellWhy)
-				}
-				res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "sell", Price: round4(p.Close), Reason: labelWhy})
-				if nextPos <= 1e-6 {
-					res.Trades = append(res.Trades, CustomTrade{
-						BuyDate:   pts[entryIdx].Date,
-						BuyPrice:  round4(avgCost),
-						SellDate:  p.Date,
-						SellPrice: round4(p.Close),
-						HoldDays:  i - entryIdx,
-						Ret:       round4(p.Close/avgCost - 1),
-						BuyWhy:    entryWhy,
-						SellWhy:   sellWhy,
-						Tranches:  tranches,
-					})
-					entryIdx, avgCost, entryPeak, entryWhy, tranches = -1, 0, 0, "", 0
-					lastBuyPrice = 0
+				if nextPos < ledger.position(p.Close) && ledger.rebalance(p.Close, nextPos, costRate) < 0 {
+					lastSellIdx = i
+					labelWhy := sellWhy
+					if nextPos > 1e-6 {
+						labelWhy = fmt.Sprintf("减仓至 %.0f%%（%s）", nextPos*100, sellWhy)
+					}
+					res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "sell", Price: round4(p.Close), Reason: labelWhy})
+					if ledger.units == 0 {
+						res.Trades = append(res.Trades, CustomTrade{
+							BuyDate:   pts[entryIdx].Date,
+							BuyPrice:  round4(avgCost),
+							SellDate:  p.Date,
+							SellPrice: round4(p.Close),
+							HoldDays:  i - entryIdx,
+							Ret:       round4(p.Close/avgCost - 1),
+							BuyWhy:    entryWhy,
+							SellWhy:   sellWhy,
+							Tranches:  tranches,
+						})
+						entryIdx, entryPeak, entryWhy, tranches = -1, 0, "", 0
+						lastBuyPrice = 0
+					}
+				} else {
+					nextPos = pos
 				}
 			}
 		}
@@ -893,36 +898,35 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 			}
 			if canAdd {
 				if hit, why := evalGroup(cache, spec.BuyRules, spec.BuyLogic, i); hit {
-					add := math.Min(buyStep, spec.PositionPct-pos)
-					nextPos = pos + add
-					eq *= 1 - add*costRate
-					if pos <= 1e-6 {
-						entryIdx, avgCost, entryPeak, entryWhy, tranches = i, p.Close, p.Close, why, 1
-					} else {
-						avgCost = nextPos / (pos/avgCost + add/p.Close)
-						if p.Close > entryPeak {
-							entryPeak = p.Close
+					candidate := min(pos+buyStep, spec.PositionPct)
+					if candidate > ledger.position(p.Close) && ledger.rebalance(p.Close, candidate, costRate) > 0 {
+						nextPos = candidate
+						if entryIdx < 0 {
+							entryIdx, entryPeak, entryWhy, tranches = i, p.Close, why, 1
+						} else {
+							entryPeak = max(entryPeak, p.Close)
+							tranches++
 						}
-						tranches++
+						lastBuyIdx, lastBuyPrice = i, p.Close
+						markWhy := why
+						if tranches > 1 || nextPos < spec.PositionPct-1e-4 {
+							markWhy = fmt.Sprintf("第%d批建仓至 %.0f%%（%s）", tranches, nextPos*100, why)
+						}
+						res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "buy", Price: round4(p.Close), Reason: markWhy})
 					}
-					lastBuyIdx, lastBuyPrice = i, p.Close
-					markWhy := why
-					if tranches > 1 || nextPos < spec.PositionPct-1e-4 {
-						markWhy = fmt.Sprintf("第%d批建仓至 %.0f%%（%s）", tranches, nextPos*100, why)
-					}
-					res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "buy", Price: round4(p.Close), Reason: markWhy})
 				}
 			}
 		}
 
 		pos = nextPos
-		res.Equity[k] = round4(eq)
+		res.Equity[k] = round4(ledger.equity(p.Close))
 		res.BenchEquity[k] = round4(bench)
-		res.Position[k] = round4(pos)
+		res.Position[k] = round4(ledger.position(p.Close))
 	}
 
-	if pos > 1e-6 && entryIdx >= 0 {
+	if ledger.units > 0 && entryIdx >= 0 {
 		last := pts[hi-1]
+		avgCost := ledger.avgCost()
 		res.Trades = append(res.Trades, CustomTrade{
 			BuyDate:   pts[entryIdx].Date,
 			BuyPrice:  round4(avgCost),
@@ -931,11 +935,12 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 			HoldDays:  hi - 1 - entryIdx,
 			Ret:       round4(last.Close/avgCost - 1),
 			BuyWhy:    entryWhy,
-			SellWhy:   fmt.Sprintf("期末持仓 %.0f%%", pos*100),
+			SellWhy:   fmt.Sprintf("期末持仓 %.0f%%", ledger.position(last.Close)*100),
 			Tranches:  tranches,
 			Open:      true,
 		})
 	}
+	res.TargetWeight = pos
 
 	res.Summary = calcCustomMetrics("all", res.Dates, res.Equity, res.BenchEquity, res.Position, res.Trades, 0, n)
 	res.Yearly = yearlyStats(res.Dates, res.Equity, res.BenchEquity)

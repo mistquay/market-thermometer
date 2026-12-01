@@ -117,7 +117,9 @@ func TestLayeredPosition(t *testing.T) {
 			s = x
 		}
 	}
-	want := (1 + 0.5*(90.0/100-1)) * (1 + 0.7*(80.0/90-1)) * (1 + 0.7*(100.0/80-1)) * (1 + 0.7*(120.0/100-1)) * (1 + 0.3*(110.0/120-1))
+	// 90 元时以净值 0.95 调至 70%，持有现金与份额直到 120 元的卖出信号。
+	beforeSale := 0.95*0.3 + (0.95*0.7/90)*120
+	want := beforeSale*0.7 + (beforeSale*0.3/120)*110
 	if !near(s.TotalRet, want-1) || s.Switches != 2 {
 		t.Fatalf("layered %+v want %v", s, want-1)
 	}

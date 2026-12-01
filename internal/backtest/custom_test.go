@@ -82,9 +82,11 @@ func TestRunCustomThermoAndStopLoss(t *testing.T) {
 	if len(res.Trades) == 0 {
 		t.Fatalf("expected thermo trades")
 	}
-	for _, p := range res.Position {
-		if p > 0.8001 {
-			t.Fatalf("position exceeded target 0.8: %v", p)
+	for i, date := range res.Dates {
+		for _, mark := range res.Marks {
+			if mark.Side == "buy" && mark.Date == date && res.Position[i] > 0.8001 {
+				t.Fatalf("bought beyond target 0.8: %v", res.Position[i])
+			}
 		}
 	}
 }

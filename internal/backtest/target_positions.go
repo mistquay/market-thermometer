@@ -14,15 +14,16 @@ type TargetPosition struct {
 // RunTargetPositions 将插件输出的收盘后目标仓位用于下一交易日的收益计算。
 func RunTargetPositions(points []CustomSeriesPoint, target []TargetPosition, spec CustomSpec) CustomResult {
 	result := CustomResult{Spec: spec}
-	previousWeight, previousClose, equity, bench := 0.0, 0.0, 1.0, 1.0
+	previousWeight, previousClose, bench := 0.0, 0.0, 1.0
+	ledger := positionLedger{cash: 1}
 	benchmarkBase := 0.0
 	for i, point := range points {
 		if point.Date < spec.From || (spec.To != "" && point.Date > spec.To) || point.Close <= 0 {
 			continue
 		}
+		ledger.mark(point.Close)
 		if previousClose > 0 {
 			change := point.Close/previousClose - 1
-			equity *= 1 + change*previousWeight
 			bench *= 1 + change
 		}
 		if spec.Benchmark != "" && point.BenchmarkClose > 0 {
@@ -32,19 +33,21 @@ func RunTargetPositions(points []CustomSeriesPoint, target []TargetPosition, spe
 			bench = point.BenchmarkClose / benchmarkBase
 		}
 		choice := target[i]
-		if delta := choice.Weight - previousWeight; math.Abs(delta) > 1e-6 {
+		if math.Abs(choice.Weight-previousWeight) > 1e-6 {
+			delta := ledger.rebalance(point.Close, choice.Weight, max(0, spec.CostBps)/1e4)
 			side := "buy"
 			if delta < 0 {
 				side = "sell"
 			}
-			equity *= 1 - math.Abs(delta)*spec.CostBps/1e4
-			result.Marks = append(result.Marks, CustomSignalMark{Date: point.Date, Side: side, Price: point.Close, Reason: choice.Reason})
+			if delta != 0 {
+				result.Marks = append(result.Marks, CustomSignalMark{Date: point.Date, Side: side, Price: point.Close, Reason: choice.Reason})
+			}
 		}
 		previousWeight, previousClose = choice.Weight, point.Close
 		result.Dates = append(result.Dates, point.Date)
 		result.Close = append(result.Close, point.Close)
-		result.Position = append(result.Position, choice.Weight)
-		result.Equity = append(result.Equity, equity)
+		result.Position = append(result.Position, ledger.position(point.Close))
+		result.Equity = append(result.Equity, ledger.equity(point.Close))
 		result.BenchEquity = append(result.BenchEquity, bench)
 	}
 	n := len(result.Dates)
@@ -52,6 +55,7 @@ func RunTargetPositions(points []CustomSeriesPoint, target []TargetPosition, spe
 		return result
 	}
 	result.From, result.To, result.Days = result.Dates[0], result.Dates[n-1], n
+	result.TargetWeight = previousWeight
 	metrics := func(period string, from, to int) CustomMetrics {
 		return calcCustomMetrics(period, result.Dates, result.Equity, result.BenchEquity, result.Position, nil, from, to)
 	}

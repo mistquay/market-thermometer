@@ -336,24 +336,27 @@ func strategies(days []engine.Day, events []engine.Event, ma []float64, lo, hi i
 	costRate := max(0, costBps) / 10000
 	mk := func(name, label string, p []float64) Strategy {
 		s := Strategy{Name: name, Label: label, Equity: make([]float64, n), Position: make([]float64, n)}
-		eq, peak, held := 1.0, 1.0, 0.0
+		ledger := positionLedger{cash: 1}
+		peak, held := 1.0, 0.0
 		for k := 0; k < n; k++ {
 			i := lo + k
-			if k > 0 {
-				eq *= 1 + p[i-1]*(days[i].Close/days[i-1].Close-1)
-				held += p[i-1]
-				if dp := math.Abs(p[i] - p[i-1]); dp > 1e-9 {
+			price := days[i].Close
+			ledger.mark(price)
+			if k == 0 {
+				ledger.rebalance(price, p[i], 0)
+			} else {
+				held += s.Position[k-1]
+				if math.Abs(p[i]-p[i-1]) > 1e-9 && ledger.rebalance(price, p[i], costRate) != 0 {
 					s.Switches++
-					if costRate > 0 {
-						eq *= 1 - dp*costRate
-					}
 				}
 			}
+			eq := ledger.equity(price)
 			peak = math.Max(peak, eq)
 			s.MaxDD = math.Min(s.MaxDD, eq/peak-1)
 			s.Equity[k] = eq
-			s.Position[k] = p[i]
+			s.Position[k] = ledger.position(price)
 		}
+		eq := s.Equity[n-1]
 		s.TotalRet = eq - 1
 		if n > 1 {
 			s.CAGR = math.Pow(eq, 252/float64(n-1)) - 1

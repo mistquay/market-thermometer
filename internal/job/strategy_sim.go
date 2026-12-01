@@ -90,7 +90,7 @@ func (r *Runner) planFromStrategy(ctx context.Context, id int64, spec backtest.C
 			code = etf
 		}
 		date = result.To
-		targets = []sim.Target{{Code: code, Weight: result.Position[len(result.Position)-1]}}
+		targets = []sim.Target{{Code: code, Weight: result.TargetWeight}}
 	}
 	if date == "" {
 		return nil, "", fmt.Errorf("策略尚无目标仓位")
