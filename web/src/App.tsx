@@ -98,9 +98,22 @@ const ALL_PAGES: PageDef[] = [
   { path: 'settings', label: '系统设置', group: '管理与设置', icon: SettingsIcon, keywords: 'notify push 设置 推送 密码 代理', el: () => <Settings /> },
 ]
 
+const WORKSPACE_NAV: PageDef[] = [
+  { path: 'overview', label: '市场', group: '投研工作区', icon: Gauge, keywords: 'market overview history signals 市场 历史 信号', el: () => <Overview /> },
+  { path: 'quote', label: '看盘', group: '投研工作区', icon: CandlestickChart, keywords: 'quote kline funds 看盘 K线 基金', el: () => <Quote /> },
+  { path: 'screener', label: '选股', group: '投研工作区', icon: Filter, wide: true, keywords: 'screener 选股', el: () => <Screener /> },
+  { path: 'backtest', label: '策略工作台', group: '投研工作区', icon: FlaskConical, wide: true, keywords: 'backtest strategy 策略', el: () => <Backtest /> },
+  { path: 'portfolio', label: '组合与模拟盘', group: '投研工作区', icon: Wallet, wide: true, keywords: 'portfolio sim 组合 模拟', el: () => <Portfolio /> },
+  { path: 'crypto', label: '全球市场', group: '投研工作区', icon: TrendingUp, wide: true, moduleKey: 'crypto', keywords: 'crypto polymarket 全球', el: () => <Crypto /> },
+  { path: 'data', label: '系统', group: '投研工作区', icon: SettingsIcon, keywords: 'data quality plugins settings 系统', el: () => <DataPage /> },
+]
+
+const HASH_ALIASES: Record<string, string> = { market: 'overview', watch: 'quote', strategy: 'backtest', global: 'crypto', system: 'data' }
+
 function currentPath() {
   const p = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]
-  return ALL_PAGES.some((x) => x.path === p) ? p : ALL_PAGES[0].path
+  const canonical = HASH_ALIASES[p] ?? p
+  return ALL_PAGES.some((x) => x.path === canonical) ? canonical : ALL_PAGES[0].path
 }
 
 function initialCollapsed() {
@@ -146,9 +159,12 @@ export default function App() {
         ),
     )
     const onHash = () => {
-      setPath(currentPath())
+      const next = currentPath()
+      setPath((previous) => {
+        if (previous !== next) window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
+        return next
+      })
       setMobileOpen(false)
-      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
     }
     const onMods = (ev: Event) => {
       const detail = (ev as CustomEvent<Record<string, boolean>>).detail
@@ -199,7 +215,7 @@ export default function App() {
   }
 
   const sidebarItems = useMemo(
-    () => ALL_PAGES.filter((p) => !p.parentPath && (!p.moduleKey || modules[p.moduleKey])),
+    () => WORKSPACE_NAV.filter((p) => !p.moduleKey || modules[p.moduleKey]),
     [modules],
   )
 
@@ -257,7 +273,10 @@ export default function App() {
   if (auth === 'out' || auth === 'setup') return <Login needsSetup={auth === 'setup'} onDone={() => setAuth('in')} />
 
   const page = ALL_PAGES.find((x) => x.path === path) ?? ALL_PAGES[0]
-  const activeNavPath = page.parentPath ?? page.path
+  const activeNavPath = ({
+    history: 'overview', signals: 'overview', funds: 'quote', notes: 'backtest', sim: 'portfolio', predict: 'crypto',
+    quality: 'data', plugins: 'data', settings: 'data',
+  } as Record<string, string>)[path] ?? page.parentPath ?? page.path
 
   const renderNav = (compact: boolean, inDrawer = false) => (
     <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-4">
