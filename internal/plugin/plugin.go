@@ -99,6 +99,8 @@ func (m Manifest) Validate() error {
 	for _, name := range m.Env {
 		if name == "" || strings.ContainsAny(name, "=\x00") || strings.TrimSpace(name) != name {
 			errs = append(errs, fmt.Errorf("环境变量名 %q 不合法", name))
+		} else if strings.HasPrefix(strings.ToUpper(name), "MT_") {
+			errs = append(errs, fmt.Errorf("环境变量名 %q 属于宿主 MT_ 命名空间，不能由插件清单申请", name))
 		}
 	}
 	return errors.Join(errs...)
