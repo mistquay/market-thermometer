@@ -1,4 +1,4 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, round } from './fmt'
 import { useEffect, useMemo, useState } from 'react'
 import { Activity, ArrowDownRight, ArrowUpRight, Flame, Snowflake, TrendingUp } from 'lucide-react'
 import { api, type ScoreSeries } from './api'
@@ -27,9 +27,9 @@ const OVERLAY_INDICES = [
   { code: '000001', label: '上证指数', color: '#2563eb' },
   { code: '399001', label: '深证成指', color: '#7c3aed' },
   { code: '399006', label: '创业板指', color: '#ea580c' },
-  { code: '000688', label: '科创50', color: '#dc2626' },
+  { code: '000688', label: '科创50', color: '#0ea5e9' },
   { code: '000905', label: '中证500', color: '#0891b2' },
-  { code: '000852', label: '中证1000', color: '#16a34a' },
+  { code: '000852', label: '中证1000', color: '#9333ea' },
   { code: '000985', label: '中证全指(全A)', color: '#ca8a04' },
 ] as const
 
@@ -157,7 +157,7 @@ export default function History() {
         }
       }
       if (!base) return raw
-      return raw.map((v) => (v == null ? null : +fmtNumber(((v / base!) - 1) * 100,2)))
+      return raw.map((v) => (v == null ? null : round(((v / base!) - 1) * 100, 2)))
     }
 
     const hs300Raw = col('close')
