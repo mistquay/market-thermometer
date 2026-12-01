@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
+	"math/rand/v2"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +23,7 @@ type PMWSFeed struct {
 	proxySpot string
 	proxyPM   string
 	logf      func(string, ...any)
+	dial      func(context.Context, string, string) (*ws.Conn, error)
 
 	mu        sync.RWMutex
 	symbols   []string
@@ -40,7 +43,7 @@ type wsSpot struct {
 
 func NewPMWSFeed(proxySpot, proxyPM string) *PMWSFeed {
 	return &PMWSFeed{
-		proxySpot: proxySpot, proxyPM: proxyPM, logf: log.Printf,
+		proxySpot: proxySpot, proxyPM: proxyPM, logf: log.Printf, dial: ws.Dial,
 		spots: map[string]wsSpot{}, books: map[string]ds.Book{},
 		resubSpot: make(chan struct{}, 1), resubBook: make(chan struct{}, 1),
 	}
@@ -120,8 +123,22 @@ func (f *PMWSFeed) Run(ctx context.Context) {
 	go f.runBookLoop(ctx)
 }
 
+const pmWSBackoff = 2 * time.Second
+
+func waitPMReconnect(ctx context.Context, backoff time.Duration) bool {
+	delay := time.Duration(float64(backoff) * (0.8 + 0.4*rand.Float64()))
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
 func (f *PMWSFeed) runSpotLoop(ctx context.Context) {
-	backoff := 2 * time.Second
+	backoff := pmWSBackoff
 	for {
 		if ctx.Err() != nil {
 			return
@@ -144,27 +161,24 @@ func (f *PMWSFeed) runSpotLoop(ctx context.Context) {
 		}
 		u := "wss://stream.binance.com:9443/stream?streams=" + strings.Join(streams, "/")
 		dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		conn, err := ws.Dial(dctx, u, f.proxySpot)
+		conn, err := f.dial(dctx, u, f.proxySpot)
 		cancel()
-		if err != nil {
-			f.setSpotOK(false)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
+		if err == nil {
+			f.setSpotOK(true)
+			if f.readSpotConn(ctx, conn) {
+				backoff = pmWSBackoff
 			}
-			backoff = min(backoff*2, 30*time.Second)
-			continue
+			conn.Close()
 		}
-		backoff = 2 * time.Second
-		f.setSpotOK(true)
-		f.readSpotConn(ctx, conn)
-		conn.Close()
 		f.setSpotOK(false)
+		if !waitPMReconnect(ctx, backoff) {
+			return
+		}
+		backoff = min(backoff*2, 30*time.Second)
 	}
 }
 
-func (f *PMWSFeed) readSpotConn(ctx context.Context, conn *ws.Conn) {
+func (f *PMWSFeed) readSpotConn(ctx context.Context, conn *ws.Conn) bool {
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -176,10 +190,11 @@ func (f *PMWSFeed) readSpotConn(ctx context.Context, conn *ws.Conn) {
 		case <-done:
 		}
 	}()
+	received := false
 	for {
 		raw, err := conn.ReadMessage(30 * time.Second)
 		if err != nil {
-			return
+			return received
 		}
 		var env struct {
 			Data struct {
@@ -193,18 +208,19 @@ func (f *PMWSFeed) readSpotConn(ctx context.Context, conn *ws.Conn) {
 		}
 		b, err1 := strconv.ParseFloat(env.Data.B, 64)
 		a, err2 := strconv.ParseFloat(env.Data.A, 64)
-		if err1 != nil || err2 != nil || b <= 0 || a <= 0 {
+		if err1 != nil || err2 != nil || !(b > 0 && a > 0) || math.IsInf(b, 0) || math.IsInf(a, 0) {
 			continue
 		}
 		mid := (b + a) / 2
 		f.mu.Lock()
 		f.spots[env.Data.S] = wsSpot{p: mid, at: time.Now()}
 		f.mu.Unlock()
+		received = true
 	}
 }
 
 func (f *PMWSFeed) runBookLoop(ctx context.Context) {
-	backoff := 2 * time.Second
+	backoff := pmWSBackoff
 	for {
 		if ctx.Err() != nil {
 			return
@@ -222,32 +238,27 @@ func (f *PMWSFeed) runBookLoop(ctx context.Context) {
 			continue
 		}
 		dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		conn, err := ws.Dial(dctx, "wss://ws-subscriptions-clob.polymarket.com/ws/market", f.proxyPM)
+		conn, err := f.dial(dctx, "wss://ws-subscriptions-clob.polymarket.com/ws/market", f.proxyPM)
 		cancel()
-		if err != nil {
-			f.setBookOK(false)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
+		if err == nil {
+			sub, _ := json.Marshal(map[string]any{"assets_ids": toks, "type": "market"})
+			if conn.WriteText(sub) == nil {
+				f.setBookOK(true)
+				if f.readBookConn(ctx, conn) {
+					backoff = pmWSBackoff
+				}
 			}
-			backoff = min(backoff*2, 30*time.Second)
-			continue
-		}
-		sub, _ := json.Marshal(map[string]any{"assets_ids": toks, "type": "market"})
-		if err := conn.WriteText(sub); err != nil {
 			conn.Close()
-			continue
 		}
-		backoff = 2 * time.Second
-		f.setBookOK(true)
-		f.readBookConn(ctx, conn)
-		conn.Close()
 		f.setBookOK(false)
+		if !waitPMReconnect(ctx, backoff) {
+			return
+		}
+		backoff = min(backoff*2, 30*time.Second)
 	}
 }
 
-func (f *PMWSFeed) readBookConn(ctx context.Context, conn *ws.Conn) {
+func (f *PMWSFeed) readBookConn(ctx context.Context, conn *ws.Conn) bool {
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -262,16 +273,20 @@ func (f *PMWSFeed) readBookConn(ctx context.Context, conn *ws.Conn) {
 				conn.Close()
 				return
 			case <-ping.C:
-				_ = conn.WriteText([]byte("PING"))
+				if conn.WriteText([]byte("PING")) != nil {
+					conn.Close()
+					return
+				}
 			case <-done:
 				return
 			}
 		}
 	}()
+	received := false
 	for {
 		raw, err := conn.ReadMessage(45 * time.Second)
 		if err != nil {
-			return
+			return received
 		}
 		s := strings.TrimSpace(string(raw))
 		if s == "" || s == "PONG" {
@@ -301,21 +316,21 @@ func (f *PMWSFeed) readBookConn(ctx context.Context, conn *ws.Conn) {
 					Size  string `json:"size"`
 				} `json:"asks"`
 			}
-			if json.Unmarshal(it, &ev) != nil || ev.EventType != "book" || ev.AssetID == "" {
+			if json.Unmarshal(it, &ev) != nil || ev.EventType != "book" || ev.AssetID == "" || ev.Bids == nil || ev.Asks == nil {
 				continue
 			}
 			b := ds.Book{Token: ev.AssetID, Time: now, Hash: ev.Hash}
 			for _, l := range ev.Bids {
 				p, e1 := strconv.ParseFloat(l.Price, 64)
 				sz, e2 := strconv.ParseFloat(l.Size, 64)
-				if e1 == nil && e2 == nil && sz > 0 {
+				if e1 == nil && e2 == nil && p >= 0 && p <= 1 && sz > 0 && !math.IsInf(sz, 0) {
 					b.Bids = append(b.Bids, ds.BookLevel{Price: p, Size: sz})
 				}
 			}
 			for _, l := range ev.Asks {
 				p, e1 := strconv.ParseFloat(l.Price, 64)
 				sz, e2 := strconv.ParseFloat(l.Size, 64)
-				if e1 == nil && e2 == nil && sz > 0 {
+				if e1 == nil && e2 == nil && p >= 0 && p <= 1 && sz > 0 && !math.IsInf(sz, 0) {
 					b.Asks = append(b.Asks, ds.BookLevel{Price: p, Size: sz})
 				}
 			}
@@ -327,6 +342,7 @@ func (f *PMWSFeed) readBookConn(ctx context.Context, conn *ws.Conn) {
 			f.mu.Lock()
 			f.books[ev.AssetID] = b
 			f.mu.Unlock()
+			received = true
 		}
 	}
 }

@@ -1,12 +1,14 @@
 package web
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/pmsim"
@@ -200,9 +202,13 @@ func (s *Server) setPMHalt(w http.ResponseWriter, r *http.Request) {
 		if req.On {
 			state = "已开启（拒绝所有新委托）"
 		}
-		go s.pusher.SendAlert(r.Context(), "pm-halt-"+strconv.FormatBool(req.On), "🛑【风控告警 · Polymarket 全局熔断"+state+"】", []string{
-			"操作来源：Web 控制台",
-		})
+		go func(ctx context.Context) {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			s.pusher.SendAlert(ctx, "pm-halt-"+strconv.FormatBool(req.On), "🛑【风控告警 · Polymarket 全局熔断"+state+"】", []string{
+				"操作来源：Web 控制台",
+			})
+		}(r.Context())
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"on": req.On})
 }
