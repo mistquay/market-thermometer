@@ -186,7 +186,7 @@ export type Overview = {
   phase?: string
   recentEvents?: SignalEvent[] | null
 }
-export type ModelHealth = { status: 'green' | 'yellow' | 'red'; message: string; generatedAt: string; periods: { key: string; label: string; from: string; to: string; thermometer: number; valuation: number; hold: number; ma200: number; excessValuation: number; excessHold: number; excessMA200: number; maxDDDiff: number; sharpeDiff: number }[] }
+export type ModelHealth = { status: 'green' | 'yellow' | 'red'; message: string; generatedAt: string; periods: { key: string; label: string; from: string; to: string; thermometer: number; layered: number; valuation: number; hold: number; ma200: number; excessValuation: number; excessHold: number; excessMA200: number; maxDDDiff: number; sharpeDiff: number }[] }
 
 export type AppConfig = {
   listen: string

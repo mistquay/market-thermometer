@@ -87,6 +87,7 @@ func (s *Server) saveParams(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out["events"], out["days"] = res.Events, res.Days
+		s.invalidateModelHealth()
 	}
 	s.audit(r.Context(), "params.save", req.Params.Version(), map[string]any{"name": req.Name, "activate": req.Activate})
 	writeJSON(w, http.StatusOK, out)

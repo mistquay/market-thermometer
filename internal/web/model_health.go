@@ -1,7 +1,9 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"market-thermometer/internal/backtest"
@@ -16,6 +18,7 @@ type modelHealthPeriod struct {
 	From            string  `json:"from"`
 	To              string  `json:"to"`
 	Thermometer     float64 `json:"thermometer"`
+	Layered         float64 `json:"layered"`
 	Valuation       float64 `json:"valuation"`
 	Hold            float64 `json:"hold"`
 	MA200           float64 `json:"ma200"`
@@ -33,13 +36,38 @@ type modelHealthResponse struct {
 	Periods     []modelHealthPeriod `json:"periods"`
 }
 
-func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
+func (s *Server) invalidateModelHealth() {
 	s.modelHealthMu.Lock()
-	defer s.modelHealthMu.Unlock()
-	if !s.modelHealthCacheAt.IsZero() && s.now().Sub(s.modelHealthCacheAt) < 24*time.Hour {
-		writeJSON(w, http.StatusOK, s.modelHealthCache)
+	s.modelHealthCacheAt = time.Time{}
+	s.modelHealthMu.Unlock()
+}
+
+func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
+	now := s.now()
+	s.modelHealthMu.Lock()
+	if !s.modelHealthCacheAt.IsZero() && now.Sub(s.modelHealthCacheAt) < 24*time.Hour {
+		cached := s.modelHealthCache
+		s.modelHealthMu.Unlock()
+		writeJSON(w, http.StatusOK, cached)
 		return
 	}
+	if s.modelHealthComputing {
+		cached, hasCache := s.modelHealthCache, !s.modelHealthCacheAt.IsZero()
+		s.modelHealthMu.Unlock()
+		if hasCache {
+			writeJSON(w, http.StatusOK, cached)
+		} else {
+			writeErr(w, http.StatusServiceUnavailable, "模型体检正在计算，请稍后重试")
+		}
+		return
+	}
+	s.modelHealthComputing = true
+	s.modelHealthMu.Unlock()
+	defer func() {
+		s.modelHealthMu.Lock()
+		s.modelHealthComputing = false
+		s.modelHealthMu.Unlock()
+	}()
 	p, err := s.store.ActiveParams(r.Context(), s.now())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取生效参数失败")
@@ -65,7 +93,7 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 	periods := []struct{ key, label, from string }{
 		{"1y", "最近 1 年", cutoffDate(end, 1)}, {"3y", "最近 3 年", cutoffDate(end, 3)}, {"5y", "最近 5 年", cutoffDate(end, 5)}, {"all", "全样本", days[0].Date}, {"out", "样本外", cfg.Split},
 	}
-	result := modelHealthResponse{GeneratedAt: s.now().Format(time.RFC3339), Periods: make([]modelHealthPeriod, 0, len(periods))}
+	result := modelHealthResponse{GeneratedAt: now.Format(time.RFC3339), Periods: make([]modelHealthPeriod, 0, len(periods))}
 	for _, period := range periods {
 		if period.from == "" || period.from > end {
 			continue
@@ -79,7 +107,9 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	result.Status, result.Message = healthStatus(result.Periods)
-	s.modelHealthCache, s.modelHealthCacheAt = result, s.now()
+	s.modelHealthMu.Lock()
+	s.modelHealthCache, s.modelHealthCacheAt = result, now
+	s.modelHealthMu.Unlock()
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -93,15 +123,18 @@ func cutoffDate(end string, years int) string {
 
 func healthPeriod(key, label string, result backtest.Result) (modelHealthPeriod, bool) {
 	row := modelHealthPeriod{Key: key, Label: label, From: result.From, To: result.To}
-	thermoDD, thermoSharpe := 0.0, 0.0
+	var layeredSharpe, valuationSharpe float64
+	var layeredDD, valuationDD float64
 	for _, strategy := range result.Strategies {
 		switch strategy.Name {
 		case "thermometer":
-			row.Thermometer, thermoDD, thermoSharpe = strategy.TotalRet, strategy.MaxDD, valueOrZero(strategy.Sharpe)
+			row.Thermometer = strategy.TotalRet
+		case "layered":
+			row.Layered = strategy.TotalRet
+			layeredDD, layeredSharpe = strategy.MaxDD, valueOrZero(strategy.Sharpe)
 		case "valuation":
 			row.Valuation = strategy.TotalRet
-			row.ExcessValuation = row.Thermometer - strategy.TotalRet
-			row.MaxDDDiff = thermoDD - strategy.MaxDD
+			valuationDD, valuationSharpe = strategy.MaxDD, valueOrZero(strategy.Sharpe)
 		case "hold":
 			row.Hold = strategy.TotalRet
 			row.ExcessHold = row.Thermometer - strategy.TotalRet
@@ -110,7 +143,9 @@ func healthPeriod(key, label string, result backtest.Result) (modelHealthPeriod,
 			row.ExcessMA200 = row.Thermometer - strategy.TotalRet
 		}
 	}
-	row.SharpeDiff = thermoSharpe
+	row.ExcessValuation = row.Layered - row.Valuation
+	row.MaxDDDiff = layeredDD - valuationDD
+	row.SharpeDiff = layeredSharpe - valuationSharpe
 	return row, row.To != ""
 }
 
@@ -122,7 +157,7 @@ func valueOrZero(value *float64) float64 {
 }
 
 func healthStatus(periods []modelHealthPeriod) (string, string) {
-	var recent, out *modelHealthPeriod
+	var recent, five, all, out *modelHealthPeriod
 	for i := range periods {
 		if periods[i].Key == "3y" {
 			recent = &periods[i]
@@ -130,12 +165,42 @@ func healthStatus(periods []modelHealthPeriod) (string, string) {
 		if periods[i].Key == "out" {
 			out = &periods[i]
 		}
+		if periods[i].Key == "5y" {
+			five = &periods[i]
+		}
+		if periods[i].Key == "all" {
+			all = &periods[i]
+		}
 	}
-	if recent != nil && out != nil && recent.ExcessValuation < 0 && out.ExcessValuation < 0 {
-		return "red", "当前参数近 3 年和样本外未跑赢估值基线"
+	const tolerance = 0.01
+	if recent != nil && out != nil && recent.ExcessValuation < -tolerance && out.ExcessValuation < -tolerance {
+		return "red", fmtHealthMessage("近 3 年、样本外", recent.ExcessValuation, out.ExcessValuation)
 	}
-	if recent != nil && recent.ExcessValuation < 0 {
-		return "yellow", "当前参数近 3 年未跑赢估值基线"
+	if all != nil && five != nil && all.ExcessValuation < -0.20 && five.ExcessValuation < -tolerance {
+		return "red", fmtHealthMessage("全样本、近 5 年", all.ExcessValuation, five.ExcessValuation)
+	}
+	var warnings []string
+	for _, item := range []struct {
+		label string
+		row   *modelHealthPeriod
+	}{{"近 3 年", recent}, {"近 5 年", five}, {"样本外", out}} {
+		if item.row != nil && item.row.ExcessValuation < tolerance {
+			warnings = append(warnings, item.label)
+		}
+	}
+	if recent != nil && recent.SharpeDiff < 0 {
+		warnings = append(warnings, "近 3 年夏普")
+	}
+	if len(warnings) > 0 {
+		return "yellow", "当前参数在" + strings.Join(warnings, "、") + "相对估值基线偏弱或持平"
 	}
 	return "green", "当前参数未发现相对估值基线的近期劣势"
+}
+
+func fmtHealthMessage(label string, values ...float64) string {
+	parts := make([]string, 0, len(values))
+	for _, value := range values {
+		parts = append(parts, fmt.Sprintf("%.1f 个百分点", value*100))
+	}
+	return "当前参数在" + label + "跑输估值基线（" + strings.Join(parts, "、") + "）"
 }
