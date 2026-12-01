@@ -537,14 +537,32 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 - [x] `B9` 数字格式化与配色 token。新增 `fmt.ts` 的 `num / pct / signedPct / price / money / bigNum` 与非有限值兜底，先后替换 200 余处页面格式化调用；深色三级文字改为更低对比度，买入信号使用 `--signal-buy`，History 指数线保留分类色板。`npm run build` 和 9 项前端单测通过，剩余 `.toFixed` 仅保留在格式化工具内部及少量图表计算/表单精度逻辑。
 
 ### Batch C（工程与交互地基）
-- [ ] `C1` useAsync / useJobPoll / 路径编码
-- [ ] `C2` 懒加载与 echarts 拆包
-- [ ] `C3` 导航重组（≤ 8 项）
-- [ ] `C4` 通用 DataTable
-- [ ] `C5` 后端路由与错误处理统一
-- [ ] `C6` cmd/mt 拆分 + bulkUpsert
-- [ ] `C7` 前端大文件拆分
-- [ ] `C8` 前端测试脚本
+- [x] `C1` useAsync / useJobPoll / 路径编码
+- [x] `C2` 懒加载与 echarts 拆包
+- [x] `C3` 导航重组（≤ 8 项）
+- [~] `C4` 通用 DataTable（组件、排序、列显隐和虚拟窗口已完成，三张业务表迁移留待后续）
+- [~] `C5` 后端路由与错误处理统一（统一 JSON 解码与错误包络已完成，子 mux/SSE 共享查询留待后续）
+- [~] `C6` cmd/mt 拆分 + bulkUpsert（批量写入复用与帮助文案已完成，applyRuntime 拆分留待后续）
+- [~] `C7` 前端大文件拆分（Backtest 路由、导航别名已独立提交，其余大文件留待后续）
+- [x] `C8` 前端测试脚本
+
+### 审核修复记录
+
+| 编号 | 提交 | 结论 |
+|---|---|---|
+| RA1 | `013ba63` | IP 字面量 Host 放行，新增 `MT_ALLOWED_HOSTS` 与 `-allowed-hosts`，部署文档和启动日志同步。 |
+| RA2 | `8105909` | 全市场任务持久化交易日，跨午夜执行后第二天可重新排队。 |
+| RA3 | `dc7486f` | 外部插件补齐安全系统环境变量白名单，保留未声明变量隔离。 |
+| RA4 | `412a7f6` | 插件清单拒绝申请 `MT_*` 宿主变量，`HTTP_PROXY` 等普通变量仍可声明。 |
+| RA5 | `1f75dba` | 回环登录失败只计 IP 限制，不触发全局冷却。 |
+| RA6 | `e12f84b` | 跟随模拟盘和策略巡检强制 `ExecLag=0`，顺延目标继续暴露给执行路径。 |
+| RA7 | `0f0c590` | 止损优先于挂买单，挂单重新校验条件并支持五根 K 线后作废，原因写入标记。 |
+| RA8 | `3c51415` | 涨跌停价格改为整数分/厘计算，覆盖浮点舍入边界。 |
+| RA9 | `d0e6d10` | 补充板块优先于 ST 简称的测试与说明。RA9 的核心代码已随 RA8 阶段提交，追加提交保持独立回归覆盖。 |
+| RA10 | `aad4059` | inverse-vol 与 risk-parity 按原始风险权重比例迭代封顶。 |
+| RA11 | — | 无需迁移：缺失字段加载时已从安全默认 `true`，显式 `false` 视为用户选择，结论记录在 handoff。 |
+| RA12 | `236b8fb` | 冷却期按信号日索引计算，`ExecLag=1` 不再多等待一根。 |
+| RB1 | `5ea064f` | 模型体检主体改为 layered，夏普/回撤使用差值，阈值和缓存并发行为修正。 |
 
 ### Batch D（投研进阶，按额度挑做）
 - [ ] `D1` 交易日历 + 数据源健康度
@@ -562,5 +580,5 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 |---|---|---|---|---|---|
 | A | `0db6346` 至 `cc5e23b`（22 个功能提交） | `gofmt -l` 无输出，`go vet ./...`、`go build ./...`、`CGO_ENABLED=1 go test -count=1 ./...`、并发相关包 `-race`、`npm run build` 和 7 项前端单测通过。Vite 报告一个 533.46 kB 的 ECharts 分块。 | `review-1201` 副本复制至 `data/scratch/p7/`，关闭调度、通知和告警，在 8092 验收。核心五策略逐项对比见 A9 提交说明，分层策略收益由 68.14% 经记账修正到 67.16%、经次日收盘执行到 62.66%。A10 慢网切换、A11 危险确认键盘操作、A12 BTCUSDT 与 600519 亮暗主题通过，截图位于 `data/scratch/p7/_verify/output/playwright/`。A8 两源同日 PE 重叠为 0，校准由回归测试覆盖。Q12 抽查的 3,138 个沪深300交易日无历史开高低价，界面提示按收盘价估算。 | Q13–Q21 按本轮范围延后。Q5 随 A1 提交。 | 待审核 |
 | B | `950c95e`, `056fb8a`, `2804eeb`, `963d315`, `6e5422d`, `01daf28`, `d065b6d`, `b326570`, `1795662`, `20b9418`, `3f8081e`, `defcef4` | `gofmt -l ./cmd ./internal` 无输出，`go vet ./...`、`CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./internal/job ./internal/web ./internal/store`、`cd web && npm run build` 和 9 项前端单测通过。Vite 仍提示 533.46 kB ECharts 安装分块，留给 C2。 | 8092 副本验证：B1 沪深300合并 5,321 天；B2 财报 300/5,231、前 300 中 268 只股息率、海外 7/7；B3 五组罗盘至 12-01；B4 V=20.7 对应 ERP 79.3%、雷达 PE 分位 52.5%；B5 全收益 463 日对齐；B6 五组模型体检状态 green；B7 预热后选股 12 ms、广度 2 ms；B8 Playwright 首页初始 overview 请求基线为 2 次，改动移除引导重复请求；B9 9 项单测和亮暗主题 token 构建通过。截图位于 `data/scratch/p7/_verify/output/playwright/`。 | B2 StockDB 未启动，未运行其二进制；全球指数先受副本代理影响，临时直连后完成 7/7 并恢复配置。B7 首次全市场物化仍有 DuckDB 冷构建耗时，启动预热仅在嵌入式生产静态服务启用，避免测试竞态。B9 保留格式工具与图表/输入精度计算中的 `.toFixed`。 | 待审核 |
-| C | | | | | |
+| C | `6a94a25`, `e939e73`, `11e1c74`, `f399d9f`, `ef2c2b2`, `dfef953`, `5dcd776`, `04c61b8`, `494d53b` | C1–C3、C8 完整交付，C4–C7 完成基础组件或局部拆分。`gofmt -l` 无输出，`go vet ./...`、`CGO_ENABLED=1 go test -count=1 ./...`、前端 `npm run build` 和 `npm test` 通过；C2 构建最大独立渲染器分块 533.46 kB，未再显示大小告警。 | `data/scratch/p7` 副本用当前 HEAD 编译并在 8092 启动，`/healthz` 返回 200，IP 字面量 Host 返回 200。服务已结束，`tasklist` 仅保留既有 `mt-t41.exe`。 | C4 三张业务表迁移、C5 子 mux/SSE 共享查询、C6 applyRuntime 三文件拆分、C7 Quote/Predict/api.ts 拆分留待后续独立任务。 | 待审核 |
 | D | | | | | |
