@@ -13,11 +13,29 @@ import (
 // AnalyzePortfolio 读取本地数据分析组合：股票、场内基金用后复权价（由不复权收盘价与除权乘数链式计算），
 // 场外基金用累计净值；交易日历与基准为该市场的标的指数（沪深300）。
 func AnalyzePortfolio(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p store.Portfolio, start string, rebalance string, dca float64) (portfolio.Output, error) {
-	bench, err := loadMetric(ctx, st, hub, mkt.Roles[market.RoleClose])
+	in, err := portfolioInput(ctx, st, hub, mkt, p)
 	if err != nil {
 		return portfolio.Output{}, err
 	}
-	in := portfolio.Input{Bench: map[string]float64{}, Start: start, Rebalance: rebalance, DCA: dca}
+	in.Start, in.Rebalance, in.DCA = start, rebalance, dca
+	return portfolio.Analyze(in), nil
+}
+
+func AnalyzeAdvancedPortfolio(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p store.Portfolio, cap float64) (portfolio.AdvancedOutput, error) {
+	in, err := portfolioInput(ctx, st, hub, mkt, p)
+	if err != nil {
+		return portfolio.AdvancedOutput{}, err
+	}
+	in.Start = p.Start
+	return portfolio.AnalyzeAdvanced(in, cap)
+}
+
+func portfolioInput(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p store.Portfolio) (portfolio.Input, error) {
+	bench, err := loadMetric(ctx, st, hub, mkt.Roles[market.RoleClose])
+	if err != nil {
+		return portfolio.Input{}, err
+	}
+	in := portfolio.Input{Bench: map[string]float64{}}
 	for _, pt := range bench {
 		in.Calendar = append(in.Calendar, pt.Date)
 		in.Bench[pt.Date] = pt.Value
@@ -31,7 +49,7 @@ func AnalyzePortfolio(ctx context.Context, st *store.Store, hub *ds.Hub, mkt mar
 		case store.SecStock, store.SecFund:
 			bars, err := st.StockBars(ctx, it.Code, "")
 			if err != nil {
-				return portfolio.Output{}, err
+				return portfolio.Input{}, err
 			}
 			dates, closes, mults := make([]string, len(bars)), make([]float64, len(bars)), make([]float64, len(bars))
 			for i, b := range bars {
@@ -41,7 +59,7 @@ func AnalyzePortfolio(ctx context.Context, st *store.Store, hub *ds.Hub, mkt mar
 		case store.SecOFund:
 			navs, err := st.FundNAV(ctx, it.Code)
 			if err != nil {
-				return portfolio.Output{}, err
+				return portfolio.Input{}, err
 			}
 			for _, n := range navs {
 				if n.AccNAV > 0 {
@@ -49,11 +67,11 @@ func AnalyzePortfolio(ctx context.Context, st *store.Store, hub *ds.Hub, mkt mar
 				}
 			}
 		default:
-			return portfolio.Output{}, fmt.Errorf("未知的证券类别 %q", it.Kind)
+			return portfolio.Input{}, fmt.Errorf("未知的证券类别 %q", it.Kind)
 		}
 		in.Assets = append(in.Assets, a)
 	}
-	return portfolio.Analyze(in), nil
+	return in, nil
 }
 
 // loadMetric 读取按来源优先级合并的整段序列。

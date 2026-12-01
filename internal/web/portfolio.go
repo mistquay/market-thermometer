@@ -155,6 +155,21 @@ func (s *Server) analyzePortfolio(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "组合不存在")
 		return
 	}
+	if r.Method == http.MethodPost {
+		var req struct {
+			Weights map[string]float64 `json:"weights"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, "组合试算权重格式无效")
+			return
+		}
+		items, err := trialPortfolioWeights(p.Items, req.Weights)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		p.Items = items
+	}
 	start := p.Start
 	if q := r.URL.Query().Get("start"); q != "" {
 		if _, err := time.Parse("2006-01-02", q); err != nil {
@@ -181,6 +196,56 @@ func (s *Server) analyzePortfolio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"portfolio": p, "result": out, "elapsedMs": time.Since(began).Milliseconds()})
+}
+
+func trialPortfolioWeights(items []store.PortfolioItem, weights map[string]float64) ([]store.PortfolioItem, error) {
+	var trial []store.PortfolioItem
+	matched := 0
+	for _, item := range items {
+		value, ok := weights[item.Kind+":"+item.Code]
+		if !ok {
+			continue
+		}
+		matched++
+		if value < 0 || value > 1 {
+			return nil, errors.New("试算权重须在 0–100% 之间")
+		}
+		if value > 0 {
+			item.Weight = value
+			trial = append(trial, item)
+		}
+	}
+	if matched != len(weights) || len(trial) == 0 {
+		return nil, errors.New("试算须包含至少一项正权重，并且只能使用当前组合持仓")
+	}
+	return trial, nil
+}
+
+func (s *Server) advancedPortfolio(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "组合不存在")
+		return
+	}
+	p, err := s.store.Portfolio(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "组合不存在")
+		return
+	}
+	cap := 1.0
+	if raw := r.URL.Query().Get("maxWeight"); raw != "" {
+		cap, err = strconv.ParseFloat(raw, 64)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "单资产权重上限格式无效")
+			return
+		}
+	}
+	out, err := job.AnalyzeAdvancedPortfolio(r.Context(), s.store, s.hub, market.CN, p, cap)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // securitySeries 返回一只证券的本地价格序列：股票、场内基金给不复权收盘价与后复权价；场外基金给单位净值与累计净值。

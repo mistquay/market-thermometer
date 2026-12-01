@@ -211,6 +211,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /api/portfolios/{id}", s.auth(s.savePortfolio))
 	api.HandleFunc("DELETE /api/portfolios/{id}", s.auth(s.deletePortfolio))
 	api.HandleFunc("GET /api/portfolios/{id}/analysis", s.auth(s.analyzePortfolio))
+	api.HandleFunc("POST /api/portfolios/{id}/analysis", s.auth(s.analyzePortfolio))
+	api.HandleFunc("GET /api/portfolios/{id}/advanced", s.auth(s.advancedPortfolio))
 	api.HandleFunc("GET /api/sim/accounts", s.auth(s.simAccounts))
 	api.HandleFunc("POST /api/sim/accounts", s.auth(s.createSimAccount))
 	api.HandleFunc("GET /api/sim/accounts/{id}", s.auth(s.simAccount))

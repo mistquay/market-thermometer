@@ -341,6 +341,15 @@ export type PortfolioAnalysis = {
     dca?: { monthly: number; months: number; invested: number; finalValue: number; totalRet: number; benchValue: number; benchRet: number } | null
   }
 }
+export type FrontierPoint = { vol: number; ret: number; sharpe: Num }
+export type PortfolioAllocation = FrontierPoint & { method: string; weights: Record<string, number>; riskContribution: Record<string, number> }
+export type PortfolioStress = { return: number; maxDrawdown: number; recoveryDays: Num }
+export type PortfolioAdvanced = {
+  allocation: { from?: string; to?: string; samples: number; assets: { key: string; label: string; weight: number }[]; missing: string[];
+    corr: Num[][] | null; allocations: PortfolioAllocation[] | null; cloud: FrontierPoint[] | null; frontier: FrontierPoint[] | null; note?: string }
+  stress: { name: string; from: string; to: string; dataFrom?: string; dataTo?: string;
+    portfolio: PortfolioStress | null; equal: PortfolioStress | null; benchmark: PortfolioStress | null }[]
+}
 
 export type FactorWeights = Record<'value' | 'quality' | 'dividend' | 'growth' | 'momentum' | 'lowVol', number>
 
@@ -808,6 +817,9 @@ export const api = {
   deletePortfolio: (id: number) => request<{ ok: boolean }>('DELETE', `/api/portfolios/${id}`),
   analyzePortfolio: (id: number, rebalance = 'none', dca = 0) =>
     request<PortfolioAnalysis>('GET', `/api/portfolios/${id}/analysis?rebalance=${encodeURIComponent(rebalance)}&dca=${dca}`),
+  tryPortfolioWeights: (id: number, weights: Record<string, number>, rebalance = 'none', dca = 0) =>
+    request<PortfolioAnalysis>('POST', `/api/portfolios/${id}/analysis?rebalance=${encodeURIComponent(rebalance)}&dca=${dca}`, { weights }),
+  advancedPortfolio: (id: number, maxWeight: number) => request<PortfolioAdvanced>('GET', `/api/portfolios/${id}/advanced?maxWeight=${maxWeight}`),
   syncFundamentals: (from = '') => request<JobStatus>('POST', '/api/screener/sync-fundamentals', { from }),
   screener: (params: Record<string, string>) =>
     request<ScreenerResp>('GET', `/api/screener?${new URLSearchParams(params).toString()}`),

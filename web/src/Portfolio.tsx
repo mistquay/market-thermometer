@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, type JobStatus, type PortfolioAnalysis, type PortfolioData, type PortfolioItem, type SecurityHit } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { pct } from './temperature'
 import { useTheme } from './theme'
 import { NotesBox } from './NotesBox'
 import { useConfirm, useToast } from './ui/Feedback'
+import PortfolioAdvanced, { METHOD_NAMES } from './PortfolioAdvanced'
 
 const KIND_TEXT: Record<string, string> = { stock: '股票', fund: '场内基金', ofund: '场外基金' }
 
@@ -20,6 +21,8 @@ export default function Portfolio() {
   const [selected, setSelected] = useState(() => Number(new URLSearchParams(location.hash.split('?')[1]).get('id')) || 0)
   const [draft, setDraft] = useState<PortfolioData | null>(null)
   const [analysis, setAnalysis] = useState<PortfolioAnalysis | null>(null)
+  const [trial, setTrial] = useState<{ id: number; label: string; weights: Record<string, number> } | null>(null)
+  const analysisRequest = useRef(0)
   const [rebalance, setRebalance] = useState<'none' | 'monthly' | 'quarterly' | 'yearly' | 'threshold'>('none')
   const [dca, setDca] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -34,11 +37,17 @@ export default function Portfolio() {
   useEffect(() => { load() }, [load])
 
   const analyze = useCallback((id: number, rb = rebalance, monthly = dca) => {
+    const request = ++analysisRequest.current
     if (!id) return
     setBusy(true)
     setError('')
-    api.analyzePortfolio(id, rb, monthly).then(setAnalysis, (e) => { setAnalysis(null); setError(e.message) }).finally(() => setBusy(false))
-  }, [rebalance, dca])
+    const pending = trial?.id === id ? api.tryPortfolioWeights(id, trial.weights, rb, monthly) : api.analyzePortfolio(id, rb, monthly)
+    pending.then((value) => {
+      if (request === analysisRequest.current) setAnalysis(value)
+    }, (e: Error) => {
+      if (request === analysisRequest.current) { setAnalysis(null); setError(e.message) }
+    }).finally(() => { if (request === analysisRequest.current) setBusy(false) })
+  }, [rebalance, dca, trial])
   useEffect(() => { setAnalysis(null); analyze(selected, rebalance, dca) }, [selected, rebalance, dca, analyze])
 
   const current = list.find((p) => p.id === selected)
@@ -131,12 +140,16 @@ export default function Portfolio() {
                       onChange={(e) => setDca(Math.max(0, e.target.valueAsNumber || 0))}
                     />
                   </label>
-                  <button className="btn btn-ghost" onClick={() => setDraft(structuredClone(current))}>编辑</button>
+                  <button className="btn btn-ghost" onClick={() => { setTrial(null); setDraft(structuredClone(current)) }}>编辑</button>
                   <button className="btn btn-ghost" onClick={remove}>删除</button>
                 </div>
               </section>
+              {trial?.id === current.id && <div className="notice flex flex-wrap items-center justify-between gap-2" role="status">
+                <span>{trial.label}权重试算</span><button type="button" className="btn btn-ghost" onClick={() => setTrial(null)}>恢复组合权重</button>
+              </div>}
               {busy && <div className="panel empty">计算中…</div>}
               {analysis && <Analysis a={analysis} />}
+              <PortfolioAdvanced key={current.id} id={current.id} onTrial={solution => setTrial({ id: current.id, label: METHOD_NAMES[solution.method], weights: solution.weights })} />
               <NotesBox target={`portfolio:${current.id}`} label={current.name} />
             </>
           ) : null}
