@@ -122,7 +122,7 @@ export default function Settings() {
       setTests((t) => ({ ...t, [c.id]: { busy: false, error: e instanceof Error ? e.message : String(e) } }))
     }
   }
-  const toggle = (body: { signals?: boolean; daily?: boolean; weekly?: boolean; opsAlerts?: boolean }) =>
+  const toggle = (body: Parameters<typeof api.saveNotifySettings>[0]) =>
     run(async () => {
       if (body.signals) {
         const ok = await confirm({
@@ -242,6 +242,17 @@ export default function Settings() {
                     checked={!!state.daily}
                     onChange={(e) => toggle({ daily: e.target.checked })}
                   />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-5 py-4">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium text-[var(--ink)]">盘后投研简报归档与推送</div>
+                  <div className="mt-0.5 text-xs text-[var(--ink-2)]">收盘巡检后保存大盘温度、估值、自选异动和策略信号，并推送到启用的机器人。</div>
+                </div>
+                <div className="grid gap-2 text-xs">
+                  <label className="flex items-center gap-2"><input type="checkbox" checked={!!state.dailyBrief} onChange={(e) => toggle({ dailyBrief: e.target.checked })} />每日发送投研简报</label>
+                  <label className="flex items-center gap-2"><input type="checkbox" checked={!!state.dailyBriefModel} disabled={!state.dailyBrief} onChange={(e) => toggle({ dailyBriefModel: e.target.checked })} />用已配置模型整理自动简报</label>
                 </div>
               </div>
 

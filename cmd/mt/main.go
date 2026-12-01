@@ -637,7 +637,7 @@ func cmdServe(args []string) error {
 	indexWarmupDone := make(chan struct{})
 	go func() {
 		defer close(strategyWatchDone)
-		strategyWatcher.Run(ctx)
+		strategyWatcher.Run(ctx, webSrv.PushResearchBriefAfterSync)
 	}()
 	go func() {
 		defer close(priceAlertsDone)

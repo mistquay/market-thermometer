@@ -68,6 +68,8 @@ type Server struct {
 	indexHistoryMu sync.Mutex
 	indexRetryAt   map[string]time.Time
 	now            func() time.Time
+	autoBriefMu    sync.Mutex
+	lastAutoBrief  string
 }
 
 func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server {
@@ -166,6 +168,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/backtest/custom/diagnostics", s.auth(s.runStrategyDiagnostics))
 	api.HandleFunc("POST /api/ai/strategy-draft", s.auth(s.strategyDraft))
 	api.HandleFunc("POST /api/ai/research-brief", s.auth(s.researchBrief))
+	api.HandleFunc("GET /api/ai/research-briefs", s.auth(s.researchBriefs))
 	api.HandleFunc("POST /api/backtest/rotation", s.auth(s.runRotationBacktest))
 	api.HandleFunc("GET /api/custom-strategies", s.auth(s.listCustomStrategies))
 	api.HandleFunc("POST /api/custom-strategies", s.auth(s.saveCustomStrategy))

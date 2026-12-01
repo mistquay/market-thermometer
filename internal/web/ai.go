@@ -21,10 +21,7 @@ import (
 	"market-thermometer/internal/store"
 )
 
-type briefSection struct {
-	Title string   `json:"title"`
-	Lines []string `json:"lines"`
-}
+type briefSection = store.ResearchBriefSection
 
 func (s *Server) strategyDraft(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -68,40 +65,17 @@ func decodeModelStrategyDraft(content string) (backtest.StrategyDraft, error) {
 	return draft, backtest.ValidateStrategyDraft(draft)
 }
 
-func (s *Server) researchBrief(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Model bool `json:"model"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "简报请求无效")
-		return
-	}
-	date, sections, err := s.buildResearchBrief(r.Context())
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "盘后简报生成失败")
-		return
-	}
-	response := map[string]any{"date": date, "sections": sections}
-	if req.Model {
-		input, _ := json.Marshal(response)
-		narrative, err := completeResearch(r.Context(), "仅根据给定事实写一段简明的中文盘后简报。保留日期和数据口径，数据缺失时如实保留，不添加未提供的事实、预测或交易建议。", string(input))
-		if err != nil {
-			response["modelError"] = err.Error()
-		} else {
-			response["narrative"] = narrative
-		}
-	}
-	writeJSON(w, http.StatusOK, response)
-}
-
-func (s *Server) buildResearchBrief(ctx context.Context) (string, []briefSection, error) {
+func (s *Server) buildResearchBrief(ctx context.Context, tradeDate string) (string, []briefSection, error) {
 	now := s.now().In(ds.Shanghai)
 	date := ds.LatestFinalDate(now)
+	if tradeDate != "" {
+		date = tradeDate
+	}
 	active, err := s.store.ActiveParams(ctx, now)
 	if err != nil {
 		return "", nil, err
 	}
-	days, err := s.store.Scores(ctx, market.CN.ID, active.Version(), "", date)
+	days, err := s.store.Scores(ctx, market.CN.ID, active.Version(), tradeDate, date)
 	if err != nil {
 		return "", nil, err
 	}

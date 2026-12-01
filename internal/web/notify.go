@@ -48,7 +48,7 @@ func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settings := map[string]string{}
-	for _, k := range []string{job.SettingSignals, job.SettingSignalsSince, job.SettingDaily, job.SettingWeekly, job.SettingOpsAlerts, job.SettingScheduleStart, job.SettingScheduleDeadline} {
+	for _, k := range []string{job.SettingSignals, job.SettingSignalsSince, job.SettingDaily, job.SettingDailyBrief, job.SettingDailyBriefModel, job.SettingWeekly, job.SettingOpsAlerts, job.SettingScheduleStart, job.SettingScheduleDeadline} {
 		v, err := s.store.Setting(ctx, k)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -71,6 +71,8 @@ func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
 		"signals":          settings[job.SettingSignals] == "on",
 		"since":            settings[job.SettingSignalsSince],
 		"daily":            settings[job.SettingDaily] == "on",
+		"dailyBrief":       settings[job.SettingDailyBrief] == "on",
+		"dailyBriefModel":  settings[job.SettingDailyBriefModel] == "on",
 		"weekly":           settings[job.SettingWeekly] == "on",
 		"opsAlerts":        settings[job.SettingOpsAlerts] == "on",
 		"scheduleStart":    schedStart,
@@ -197,6 +199,8 @@ func (s *Server) saveNotifySettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Signals          *bool   `json:"signals"`
 		Daily            *bool   `json:"daily"`
+		DailyBrief       *bool   `json:"dailyBrief"`
+		DailyBriefModel  *bool   `json:"dailyBriefModel"`
 		Weekly           *bool   `json:"weekly"`
 		OpsAlerts        *bool   `json:"opsAlerts"`
 		ScheduleStart    *string `json:"scheduleStart"`
@@ -235,6 +239,25 @@ func (s *Server) saveNotifySettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		changes["weekly"] = *req.Weekly
+	}
+	for _, field := range []struct {
+		name, key string
+		value     *bool
+	}{
+		{"dailyBrief", job.SettingDailyBrief, req.DailyBrief}, {"dailyBriefModel", job.SettingDailyBriefModel, req.DailyBriefModel},
+	} {
+		if field.value == nil {
+			continue
+		}
+		value := ""
+		if *field.value {
+			value = "on"
+		}
+		if err := s.store.SetSetting(ctx, field.key, value); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		changes[field.name] = *field.value
 	}
 	if req.OpsAlerts != nil {
 		v := ""

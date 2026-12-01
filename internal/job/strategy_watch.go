@@ -38,7 +38,7 @@ func NewStrategyWatcher(r *Runner, p *Pusher) *StrategyWatcher {
 	}}
 }
 
-func (w *StrategyWatcher) Run(ctx context.Context) {
+func (w *StrategyWatcher) Run(ctx context.Context, afterEvaluation func(context.Context, string)) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -49,6 +49,9 @@ func (w *StrategyWatcher) Run(ctx context.Context) {
 			cancel()
 			if err != nil && ctx.Err() == nil {
 				log.Printf("策略收盘巡检 %s: %v", date, err)
+			}
+			if afterEvaluation != nil && ctx.Err() == nil {
+				afterEvaluation(ctx, date)
 			}
 		}
 	}

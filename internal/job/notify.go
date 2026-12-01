@@ -26,7 +26,9 @@ const (
 	// SettingWeekly：周报开关（"on" 为开），与信号开关独立。
 	SettingWeekly = "notify.weekly"
 	// SettingDaily：每日盘后收盘简报开关（"on" 为开）。
-	SettingDaily = "notify.daily"
+	SettingDaily           = "notify.daily"
+	SettingDailyBrief      = "notify.daily_brief"
+	SettingDailyBriefModel = "notify.daily_brief_model"
 	// SettingOpsAlerts：运维告警开关（"on" 为开），盘口采集中断、同步失败、熔断等异常立即推送。
 	SettingOpsAlerts = "notify.ops"
 	// SettingScheduleStart / SettingScheduleDeadline：A 股每日调度窗口（北京时间 HH:MM，默认 17:30 / 22:00）。
@@ -134,6 +136,34 @@ func (p *Pusher) SendTo(ctx context.Context, chs []store.NotifyChannel, m notify
 		out = append(out, r)
 	}
 	return out
+}
+
+// SendResearchBrief sends once per trade date and channel, retaining failed channels for another attempt.
+func (p *Pusher) SendResearchBrief(ctx context.Context, date string, message notify.Message) error {
+	channels, err := p.enabledChannels(ctx)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, c := range channels {
+		key := fmt.Sprintf("research-brief:%s:%d", date, c.ID)
+		sent, err := p.store.NotifySent(ctx, key)
+		if err != nil {
+			return err
+		}
+		if sent {
+			continue
+		}
+		result := p.SendTo(ctx, []store.NotifyChannel{c}, message)[0]
+		if result.Error != "" {
+			failures = append(failures, fmt.Errorf("投研简报发送失败，渠道 ID %d", c.ID))
+			continue
+		}
+		if err := p.store.LogNotify(ctx, store.NotifyLog{Key: key, Title: message.Title, Result: c.Name + "：成功"}, p.now()); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
+	}
+	return errors.Join(failures...)
 }
 
 // PushReport 是一次推送检查的摘要。

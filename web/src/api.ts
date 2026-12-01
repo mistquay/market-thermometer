@@ -228,6 +228,7 @@ export type NotifyChannel = { id: number; kind: string; kindLabel: string; name:
 export type NotifyLog = { key: string; title: string; result: string; sentAt: string }
 export type NotifyState = {
   kinds: NotifyKind[]; channels: NotifyChannel[]; logs: NotifyLog[]; signals: boolean; since: string; daily: boolean; weekly: boolean
+  dailyBrief: boolean; dailyBriefModel: boolean
   opsAlerts: boolean; scheduleStart: string; scheduleDeadline: string
 }
 export type AuditEntry = { id: number; at: string; actor: string; action: string; target: string; detail: Record<string, unknown> }
@@ -459,7 +460,7 @@ export type StrategyDiagnosticsResult = {
   tradeCount: number
 }
 export type StrategyDraft = Pick<CustomSpec, 'buyLogic' | 'buyRules' | 'sellLogic' | 'sellRules' | 'stopLossPct' | 'takeProfitPct' | 'trailingPct'>
-export type ResearchBrief = { date: string; sections: { title: string; lines: string[] }[]; narrative?: string; modelError?: string }
+export type ResearchBrief = { date: string; sections: { title: string; lines: string[] }[]; narrative?: string; modelError?: string; modelUsed?: boolean; createdAt?: string }
 
 export type SecuritySeries = {
   kind: string; code: string; name: string; dates: string[]; close: number[]; adjusted: number[]
@@ -749,6 +750,7 @@ export const api = {
     request<StrategyDiagnosticsResult>('POST', '/api/backtest/custom/diagnostics', { spec, config }),
   draftStrategy: (text: string, model: boolean) => request<StrategyDraft>('POST', '/api/ai/strategy-draft', { text, model }),
   researchBrief: (model: boolean) => request<ResearchBrief>('POST', '/api/ai/research-brief', { model }),
+  researchBriefs: (limit = 30) => request<{ items: ResearchBrief[] }>('GET', `/api/ai/research-briefs?limit=${limit}`),
   funds: () => request<{ watched: WatchedFund[]; infoCount: number; configured: boolean }>('GET', '/api/funds'),
   searchFunds: (q: string) => request<FundInfo[]>('GET', `/api/funds/search?q=${encodeURIComponent(q)}`),
   watchFund: (code: string) => request<{ ok: boolean }>('POST', '/api/funds/watch', { code }),
@@ -851,7 +853,7 @@ export const api = {
   saveUIModules: (modules: Record<string, boolean>) =>
     request<Record<string, boolean>>('PUT', '/api/modules', modules),
   notify: () => request<NotifyState>('GET', '/api/notify'),
-  saveNotifySettings: (body: { signals?: boolean; daily?: boolean; weekly?: boolean; opsAlerts?: boolean; scheduleStart?: string; scheduleDeadline?: string }) =>
+  saveNotifySettings: (body: { signals?: boolean; daily?: boolean; dailyBrief?: boolean; dailyBriefModel?: boolean; weekly?: boolean; opsAlerts?: boolean; scheduleStart?: string; scheduleDeadline?: string }) =>
     request<NotifyState>('POST', '/api/notify/settings', body),
   sendDailyTest: () =>
     request<{ results: { id: number; name: string; kind: string; error?: string }[] }>('POST', '/api/notify/daily-test'),

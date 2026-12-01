@@ -144,6 +144,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"audit", st.migrateAudit},
 		{"pmproposal", st.migratePMProposal},
 		{"notes", st.migrateNotes},
+		{"research-brief", st.migrateResearchBriefs},
 		{"pmwhale", st.migratePMWhale},
 		{"stockwatch", st.migrateStockWatch},
 		{"screener-preset", st.migrateScreenerPresets},

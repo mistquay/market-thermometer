@@ -52,7 +52,32 @@ func TestStrategyWatchSendsNewSignalOnce(t *testing.T) {
 	if err := st.SetCustomStrategyWatch(ctx, id, true); err != nil {
 		t.Fatal(err)
 	}
-	eval()
+	watchCtx, cancel := context.WithCancel(ctx)
+	completed, done := make(chan string, 1), make(chan struct{})
+	go func() {
+		defer close(done)
+		w.Run(watchCtx, func(ctx context.Context, date string) {
+			items, err := st.ListCustomStrategies(ctx)
+			if err != nil || len(items) != 1 || items[0].LastSignalDate != date {
+				completed <- ""
+				return
+			}
+			completed <- date
+		})
+	}()
+	w.enqueue(now)
+	select {
+	case date := <-completed:
+		cancel()
+		<-done
+		if date != today {
+			t.Fatal("post-sync callback ran before the strategy signal was saved")
+		}
+	case <-time.After(3 * time.Second):
+		cancel()
+		<-done
+		t.Fatal("post-sync callback did not run")
+	}
 	eval()
 	items, err := st.ListCustomStrategies(ctx)
 	if err != nil || len(items) != 1 || items[0].LastSignalDate != today || items[0].LastSignalSide != "buy" || len(messages) != 1 {

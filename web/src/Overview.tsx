@@ -488,6 +488,7 @@ export default function Overview() {
           </a>
         </div>
         <MarketBreadthPanel data={breadth} error={breadthError} />
+        <ResearchBrief />
       </div>
     )
   }

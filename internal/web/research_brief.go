@@ -1,0 +1,148 @@
+package web
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/notify"
+	"market-thermometer/internal/store"
+)
+
+type researchBriefResponse struct {
+	store.ResearchBrief
+	ModelError string `json:"modelError,omitempty"`
+}
+
+func (s *Server) researchBrief(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Model bool `json:"model"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "简报请求无效")
+		return
+	}
+	response, err := s.generateResearchBrief(r.Context(), "", req.Model)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "盘后简报生成或归档失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) researchBriefs(w http.ResponseWriter, r *http.Request) {
+	limit := 30
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 100 {
+			writeErr(w, http.StatusBadRequest, "简报历史数量须为 1–100")
+			return
+		}
+		limit = n
+	}
+	items, err := s.store.ResearchBriefs(r.Context(), limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "盘后简报历史读取失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) generateResearchBrief(ctx context.Context, tradeDate string, model bool) (researchBriefResponse, error) {
+	date, sections, err := s.buildResearchBrief(ctx, tradeDate)
+	if err != nil {
+		return researchBriefResponse{}, err
+	}
+	out := researchBriefResponse{ResearchBrief: store.ResearchBrief{Date: date, Sections: sections}}
+	if model {
+		input, err := json.Marshal(map[string]any{"date": date, "sections": sections})
+		if err != nil {
+			return out, err
+		}
+		narrative, err := completeResearch(ctx, "仅根据给定事实写一段简明的中文盘后简报。保留日期和数据口径，数据缺失时如实保留，不添加未提供的事实、预测或交易建议。", string(input))
+		switch {
+		case err != nil:
+			out.ModelError = err.Error()
+		case sensitiveNarrative(narrative):
+			out.ModelError = "投研模型未返回可用的简报内容"
+		default:
+			out.Narrative = truncateRunes(narrative, 2000)
+			out.ModelUsed = true
+		}
+	}
+	err = s.store.SaveResearchBrief(ctx, &out.ResearchBrief, s.now())
+	return out, err
+}
+
+func sensitiveNarrative(narrative string) bool {
+	key := os.Getenv("MT_RESEARCH_AI_API_KEY")
+	return narrative == "" || (key != "" && strings.Contains(narrative, key))
+}
+
+func (s *Server) PushResearchBriefAfterSync(ctx context.Context, date string) {
+	pushCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if err := s.pushResearchBrief(pushCtx, date); err != nil && ctx.Err() == nil {
+		log.Printf("盘后投研简报 %s: %v", date, err)
+	}
+}
+
+func (s *Server) pushResearchBrief(ctx context.Context, date string) error {
+	flag, err := s.store.Setting(ctx, job.SettingDailyBrief)
+	if err != nil || flag != "on" {
+		return err
+	}
+	latest, err := s.store.LastDate(ctx, ds.CNHS300Close)
+	if err != nil || latest != date {
+		return err
+	}
+	model, err := s.store.Setting(ctx, job.SettingDailyBriefModel)
+	if err != nil {
+		return err
+	}
+	s.autoBriefMu.Lock()
+	defer s.autoBriefMu.Unlock()
+	var brief store.ResearchBrief
+	if s.lastAutoBrief == date {
+		brief, err = s.store.ResearchBriefForDate(ctx, date)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	if brief.Date == "" {
+		out, err := s.generateResearchBrief(ctx, date, model == "on")
+		if err != nil {
+			return err
+		}
+		if out.ModelError != "" {
+			log.Printf("盘后投研简报 %s 模型整理失败，使用规则版：%s", date, out.ModelError)
+		}
+		brief = out.ResearchBrief
+		s.lastAutoBrief = date
+	}
+	return s.pusher.SendResearchBrief(ctx, date, researchBriefMessage(brief, model == "on"))
+}
+
+func researchBriefMessage(brief store.ResearchBrief, includeModel bool) notify.Message {
+	message := notify.Message{Title: fmt.Sprintf("盘后投研简报 · %s", brief.Date)}
+	if includeModel && brief.ModelUsed && brief.Narrative != "" {
+		message.Lines = append(message.Lines, truncateRunes(brief.Narrative, 180))
+	}
+	for _, section := range brief.Sections {
+		message.Lines = append(message.Lines, "**"+section.Title+"**")
+		for _, line := range section.Lines[:min(3, len(section.Lines))] {
+			message.Lines = append(message.Lines, "• "+truncateRunes(line, 65))
+		}
+	}
+	return message
+}
