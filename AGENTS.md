@@ -55,6 +55,7 @@
      - `go test -count=1 ./...`（至少跑通所有受影响包；阶段收口前必须跑全量）
    - 前端改动（`web/`）：
      - `cd web && npm run build`（含 `tsc -b && vite build`）
+     - `cd web && npm test`
    - 若用户需要直接运行最新二进制：先停掉正在运行的 `mt.exe`，再执行 `go build -o mt.exe ./cmd/mt`。
 4. **禁止擅自推送远端**：
    - 除非用户明确要求，**严禁执行 `git push`**、**严禁强推（`--force`）** 或重写已推送历史。
