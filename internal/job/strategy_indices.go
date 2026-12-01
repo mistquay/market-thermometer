@@ -15,6 +15,10 @@ import (
 
 // LoadStrategyIndex keeps the index close history in DuckDB and fills missing ranges on demand.
 func (r *Runner) LoadStrategyIndex(ctx context.Context, code, from, to string, refresh bool) ([]ds.IndexDailyBar, error) {
+	return r.loadStrategyIndex(ctx, code, from, to, refresh, true)
+}
+
+func (r *Runner) loadStrategyIndex(ctx context.Context, code, from, to string, refresh, shareFetch bool) ([]ds.IndexDailyBar, error) {
 	def, ok := ds.LookupStrategyIndex(code)
 	if !ok {
 		return nil, fmt.Errorf("未知指数代码：%s", code)
@@ -56,7 +60,7 @@ func (r *Runner) LoadStrategyIndex(ctx context.Context, code, from, to string, r
 	}
 	start, _ := time.Parse(time.DateOnly, base)
 	if len(rows) == 0 {
-		if err := r.fillStrategyIndex(ctx, def, "tail", start, end, now); err != nil {
+		if err := r.fillStrategyIndex(ctx, def, "tail", start, end, now, shareFetch); err != nil {
 			return nil, err
 		}
 		return read()
@@ -68,10 +72,10 @@ func (r *Runner) LoadStrategyIndex(ctx context.Context, code, from, to string, r
 	}
 	if missingHead {
 		first, _ := time.Parse(time.DateOnly, rows[0].Date)
-		_ = r.fillStrategyIndex(ctx, def, "head", start, first.AddDate(0, 0, -1), now)
+		_ = r.fillStrategyIndex(ctx, def, "head", start, first.AddDate(0, 0, -1), now, shareFetch)
 	}
 	if last.Before(end) {
-		_ = r.fillStrategyIndex(ctx, def, "tail", last.AddDate(0, 0, 1), end, now)
+		_ = r.fillStrategyIndex(ctx, def, "tail", last.AddDate(0, 0, 1), end, now, shareFetch)
 	}
 	return read()
 }
@@ -105,20 +109,20 @@ func (r *Runner) withLegacyHS300Closes(ctx context.Context, rows []ds.IndexDaily
 	return merged, nil
 }
 
-func (r *Runner) fillStrategyIndex(ctx context.Context, def ds.StrategyIndex, direction string, from, end, now time.Time) error {
+func (r *Runner) fillStrategyIndex(ctx context.Context, def ds.StrategyIndex, direction string, from, end, now time.Time, shareFetch bool) error {
 	if from.After(end) {
 		return nil
 	}
 	retryKey := def.Code + "/" + direction
 	key := retryKey + "/" + from.Format(time.DateOnly) + "/" + end.Format(time.DateOnly)
-	result := r.strategyIndexLoads.DoChan(key, func() (any, error) {
+	load := func(parent context.Context) error {
 		r.mu.Lock()
 		wait := now.Before(r.strategyIndexRetry[retryKey])
 		r.mu.Unlock()
 		if wait {
-			return nil, nil
+			return nil
 		}
-		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+		fctx, cancel := context.WithTimeout(parent, 8*time.Second)
 		defer cancel()
 		var source string
 		var bars []ds.IndexDailyBar
@@ -129,7 +133,10 @@ func (r *Runner) fillStrategyIndex(ctx context.Context, def ds.StrategyIndex, di
 			source, bars, err = r.indexFallback(fctx, def.Code, false, from, end, now)
 		}
 		if err == nil && len(bars) > 0 {
-			return nil, r.store.UpsertIndexBars(fctx, def.Code, source, bars, now)
+			return r.store.UpsertIndexBars(fctx, def.Code, source, bars, now)
+		}
+		if parent.Err() != nil {
+			return parent.Err()
 		}
 		r.mu.Lock()
 		if r.strategyIndexRetry == nil {
@@ -137,7 +144,13 @@ func (r *Runner) fillStrategyIndex(ctx context.Context, def ds.StrategyIndex, di
 		}
 		r.strategyIndexRetry[retryKey] = now.Add(5 * time.Minute)
 		r.mu.Unlock()
-		return nil, err
+		return err
+	}
+	if !shareFetch {
+		return load(ctx)
+	}
+	result := r.strategyIndexLoads.DoChan(key, func() (any, error) {
+		return nil, load(context.WithoutCancel(ctx))
 	})
 	select {
 	case <-ctx.Done():

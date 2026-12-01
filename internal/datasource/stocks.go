@@ -41,6 +41,17 @@ type StockSource interface {
 	Bars(ctx context.Context, code, from, to string) ([]StockBar, error)
 }
 
+type StockBarRequest struct {
+	Code string `json:"code"`
+	From string `json:"from"`
+}
+
+// StockBatchSource is an optional, bounded batch API for recently updated symbols.
+// A missing key means that symbol must be retried through the ordinary source chain.
+type StockBatchSource interface {
+	BarsBatch(ctx context.Context, requests []StockBarRequest, to string) (map[string][]StockBar, error)
+}
+
 // StockFactory 构造一个个股数据插件。
 type StockFactory func(env Env) (StockSource, error)
 

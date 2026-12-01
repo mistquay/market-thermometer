@@ -1,4 +1,4 @@
-import { JOB_TEXT } from './jobLabels'
+import { JOB_TEXT, jobETA, jobPhaseLabel } from './jobLabels'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Check, Database, Download, RefreshCw, Settings2, ShieldCheck } from 'lucide-react'
 import { api, ApiError, type JobStatus, type Metric, type Series } from './api'
@@ -44,6 +44,7 @@ const STATE_TEXT: Record<JobStatus['state'], string> = {
   done: '已完成',
   partial: '部分完成',
   failed: '失败',
+  canceled: '已取消',
 }
 
 export default function DataPage() {
@@ -51,6 +52,7 @@ export default function DataPage() {
   const [selected, setSelected] = useState<string>('')
   const [series, setSeries] = useState<Series | null>(null)
   const [job, setJob] = useState<JobStatus | null>(null)
+  const [canceling, setCanceling] = useState(false)
   const [editingMetric, setEditingMetric] = useState<Metric | null>(null)
   const [primarySrc, setPrimarySrc] = useState('')
   const [backupSrc, setBackupSrc] = useState('')
@@ -93,12 +95,13 @@ export default function DataPage() {
 
   const running = job?.state === 'running'
   useEffect(() => {
-    if (!running) return
+    let active = true
     const t = setInterval(() => {
       api.currentJob().then(
         (j) => {
+          if (!active) return
           setJob(j)
-          if (j?.state !== 'running') {
+          if (running && j?.state !== 'running') {
             loadMetrics()
             loadStocks()
             setSelected((cur) => {
@@ -109,9 +112,19 @@ export default function DataPage() {
         },
         () => {},
       )
-    }, 1500)
-    return () => clearInterval(t)
+    }, running ? 1200 : 2500)
+    return () => { active = false; clearInterval(t) }
   }, [running, loadMetrics, loadStocks])
+
+  async function cancelCurrentJob(id: number) {
+    setCanceling(true)
+    setError('')
+    try {
+      await api.cancelJob(id)
+      setJob(current => current?.id === id && current.state === 'running' ? { ...current, cancelRequested: true, cancelable: false } : current)
+    } catch (e) { setError((e as Error).message) }
+    finally { setCanceling(false) }
+  }
 
   const openRouteEditor = (m: Metric, e: React.MouseEvent) => {
     e.stopPropagation()
@@ -287,12 +300,15 @@ export default function DataPage() {
               {JOB_TEXT[job.kind] ?? job.kind} #{job.id}
             </strong>
             <span className={`tag tag-${job.state === 'done' ? 'ok' : job.state === 'running' ? 'muted' : job.state === 'partial' ? 'warn' : 'bad'}`}>
-              {STATE_TEXT[job.state]}
+              {job.cancelRequested ? '正在取消' : STATE_TEXT[job.state]}
             </span>
             <span className="muted">
-              {job.done}/{job.total}
+              {jobPhaseLabel(job)} · {job.done}/{job.total}
               {currentJobLabel && ` · ${currentJobLabel}`}
+              {jobETA(job) && ` · 本阶段剩余 ${jobETA(job)}`}
             </span>
+            {job.startedAt && <time className="muted small" dateTime={job.startedAt}>开始于 {new Date(job.startedAt).toLocaleTimeString('zh-CN')}</time>}
+            {job.cancelable && job.state === 'running' && <button type="button" className="btn" disabled={canceling} onClick={() => void cancelCurrentJob(job.id)}>{canceling ? '正在取消…' : '取消任务'}</button>}
           </div>
           <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={job.total} aria-valuenow={job.done}>
             <div style={{ width: `${job.total ? (job.done / job.total) * 100 : 0}%` }} />

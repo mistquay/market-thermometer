@@ -58,7 +58,7 @@ func TestIndexPrewarmFailureDoesNotChangeCompletedCoreSync(t *testing.T) {
 	if _, err := runner.store.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: day, Value: 4200}}, clock); err != nil {
 		t.Fatal(err)
 	}
-	id, err := runner.begin("sync-core")
+	_, id, err := runner.begin(t.Context(), "sync-core")
 	if err != nil {
 		t.Fatal(err)
 	}

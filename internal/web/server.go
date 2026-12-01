@@ -296,6 +296,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/pm/sim/orders", s.auth(s.placePMSimOrder))
 	api.HandleFunc("POST /api/pm/halt", s.auth(s.setPMHalt))
 	api.HandleFunc("GET /api/jobs/current", s.auth(s.currentJob))
+	api.HandleFunc("POST /api/jobs/cancel", s.auth(s.cancelJob))
 	api.HandleFunc("GET /api/jobs", s.auth(s.recentJobs))
 	api.HandleFunc("GET /api/audit", s.auth(s.audits))
 	api.HandleFunc("GET /api/screener", s.auth(s.screener))
@@ -681,6 +682,22 @@ func (s *Server) stockStats(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) currentJob(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.runner.Current())
+}
+
+func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
+		writeErr(w, http.StatusBadRequest, "请提供正在运行的任务 ID")
+		return
+	}
+	if err := s.runner.Cancel(req.ID); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	s.audit(r.Context(), "job.cancel", strconv.FormatInt(req.ID, 10), nil)
+	writeJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 
 func (s *Server) recentJobs(w http.ResponseWriter, r *http.Request) {

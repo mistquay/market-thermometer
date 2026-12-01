@@ -72,19 +72,20 @@ func (r *Runner) refreshNames(ctx context.Context, force bool) error {
 
 // StartNames 在后台立即取一批证券名称。
 func (r *Runner) StartNames() (*Status, error) {
-	id, err := r.begin("names")
+	ctx, id, err := r.begin(context.Background(), "names")
 	if err != nil {
 		return nil, err
 	}
+	initial := r.Current()
 	go func() {
 		state, detail := "done", "证券名称已更新"
-		if err := r.refreshNames(context.Background(), true); err != nil {
+		if err := r.refreshNames(ctx, true); err != nil {
 			state, detail = "failed", fmt.Sprintf("证券名称：%v", err)
 			r.logf("✗ %v", err)
 		}
 		r.finish(id, state, detail)
 	}()
-	return r.Current(), nil
+	return initial, nil
 }
 
 // collectNames 保存个股数据源在拉取日线时顺带记下的证券名称（如 stockdb 日 K 每行带名称，离线、无需额外请求）。

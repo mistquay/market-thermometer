@@ -22,7 +22,10 @@ type IndexWarmup struct {
 }
 
 func NewIndexWarmup(r *Runner, radar func(context.Context) error) *IndexWarmup {
-	return &IndexWarmup{runner: r, radar: radar, load: r.LoadStrategyIndex, dates: make(chan string, 1), radarQ: make(chan struct{}, 1)}
+	load := func(ctx context.Context, code, from, to string, refresh bool) ([]ds.IndexDailyBar, error) {
+		return r.loadStrategyIndex(ctx, code, from, to, refresh, false)
+	}
+	return &IndexWarmup{runner: r, radar: radar, load: load, dates: make(chan string, 1), radarQ: make(chan struct{}, 1)}
 }
 
 func (w *IndexWarmup) QueueDaily(date string) {
@@ -89,14 +92,15 @@ func (w *IndexWarmup) Start(global bool) (*Status, error) {
 	if global {
 		kind = "global-index-warmup"
 	}
-	id, err := w.runner.begin(kind)
+	ctx, id, err := w.runner.begin(context.Background(), kind)
 	if err != nil {
 		w.busy.Store(false)
 		return nil, err
 	}
+	initial := w.runner.Current()
 	go func() {
 		defer w.busy.Store(false)
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
 		state, detail := "done", "指数行情检查完成"
 		progress := func(total int, code string, done bool) {
@@ -113,7 +117,7 @@ func (w *IndexWarmup) Start(global bool) (*Status, error) {
 		}
 		w.runner.finish(id, state, detail)
 	}()
-	return w.runner.Current(), nil
+	return initial, nil
 }
 
 func (w *IndexWarmup) warm(ctx context.Context, global bool, day string, progress func(total int, code string, done bool)) error {

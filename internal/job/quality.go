@@ -200,19 +200,20 @@ func (r *Runner) StartCrossCheck(codes []string) (*Status, error) {
 	if len(r.stocks) == 0 {
 		return nil, ErrNoStockSource
 	}
-	id, err := r.begin("crosscheck")
+	ctx, id, err := r.begin(context.Background(), "crosscheck")
 	if err != nil {
 		return nil, err
 	}
+	initial := r.Current()
 	go func() {
 		state, detail := "done", "交叉核对完成"
-		if err := r.crossCheck(context.Background(), codes); err != nil {
+		if err := r.crossCheck(ctx, codes); err != nil {
 			state, detail = "failed", err.Error()
 			r.logf("✗ %v", err)
 		}
 		r.finish(id, state, detail)
 	}()
-	return r.Current(), nil
+	return initial, nil
 }
 
 func (r *Runner) crossCheck(ctx context.Context, codes []string) error {
@@ -297,7 +298,7 @@ func (r *Runner) crossCheck(ctx context.Context, codes []string) error {
 			cs.Source, cs.Codes, cs.Compared, cs.Close, cs.Mult, cs.OnlySource, cs.OnlyLocal, cs.Recent)
 		res.Sources = append(res.Sources, cs)
 	}
-	return r.store.SaveJSON(context.WithoutCancel(ctx), SettingCrossCheck, res)
+	return r.store.SaveJSON(ctx, SettingCrossCheck, res)
 }
 
 func toQBars(bars []ds.StockBar, from string) []quality.Bar {
@@ -346,12 +347,12 @@ func (r *Runner) StartGapFill(source string, codes []string) (*Status, error) {
 	if len(codes) == 0 {
 		return nil, errors.New("没有要修补的股票")
 	}
-	id, err := r.begin("gapfill")
+	ctx, id, err := r.begin(context.Background(), "gapfill")
 	if err != nil {
 		return nil, err
 	}
+	initial := r.Current()
 	go func() {
-		ctx := context.Background()
 		state, detail := "done", "补缺口完成"
 		n, err := r.gapFill(ctx, src, codes)
 		if err == nil && n > 0 {
@@ -365,7 +366,7 @@ func (r *Runner) StartGapFill(source string, codes []string) (*Status, error) {
 		}
 		r.finish(id, state, detail)
 	}()
-	return r.Current(), nil
+	return initial, nil
 }
 
 func (r *Runner) gapFill(ctx context.Context, src ds.StockSource, codes []string) (int, error) {

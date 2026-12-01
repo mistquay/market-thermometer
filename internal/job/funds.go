@@ -26,19 +26,20 @@ func (r *Runner) StartFunds() (*Status, error) {
 	if len(r.fundNAV) == 0 {
 		return nil, ErrNoFundSource
 	}
-	id, err := r.begin("funds")
+	ctx, id, err := r.begin(context.Background(), "funds")
 	if err != nil {
 		return nil, err
 	}
+	initial := r.Current()
 	go func() {
 		state, detail := "done", "基金净值同步完成"
-		if err := r.syncFunds(context.Background()); err != nil {
+		if err := r.syncFunds(ctx); err != nil {
 			state, detail = "failed", err.Error()
 			r.logf("✗ %v", err)
 		}
 		r.finish(id, state, detail)
 	}()
-	return r.Current(), nil
+	return initial, nil
 }
 
 // syncFunds 刷新基金清单（本地为空或每次同步都刷新，单次请求），再增量同步自选基金净值。

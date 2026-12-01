@@ -135,12 +135,13 @@ func (r *Runner) StartBreadth(full bool) (*Status, error) {
 	if len(r.stocks) == 0 {
 		return nil, ErrNoStockSource
 	}
-	id, err := r.begin(breadthKind(full))
+	ctx, id, err := r.begin(context.Background(), breadthKind(full))
 	if err != nil {
 		return nil, err
 	}
-	go r.runBreadthJob(context.Background(), id)
-	return r.Current(), nil
+	initial := r.Current()
+	go r.runBreadthJob(ctx, id)
+	return initial, nil
 }
 
 // RunBreadth 同步执行（供 CLI 使用）。
@@ -148,7 +149,7 @@ func (r *Runner) RunBreadth(ctx context.Context, full bool) (*Status, error) {
 	if len(r.stocks) == 0 {
 		return nil, ErrNoStockSource
 	}
-	id, err := r.begin(breadthKind(full))
+	ctx, id, err := r.begin(ctx, breadthKind(full))
 	if err != nil {
 		return nil, err
 	}
@@ -263,17 +264,16 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 	if len(tasks) == 0 {
 		return nil
 	}
-	return r.syncStockTasks(ctx, tasks, &changed, false)
+	return r.syncStockTasks(ctx, ctx, tasks, &changed, false)
 }
 
 type stockBarTask struct{ code, kind, from string }
 
-func (r *Runner) syncStockTasks(ctx context.Context, tasks []stockBarTask, changed *bool, priority bool) error {
+func (r *Runner) syncStockTasks(ctx, saveCtx context.Context, tasks []stockBarTask, changed *bool, priority bool) error {
 	if len(tasks) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	r.fallbacks.Store(0)
 	r.update(func(s *Status) { s.Total, s.Done, s.Current = len(tasks), 0, "stocks" })
 
@@ -282,45 +282,63 @@ func (r *Runner) syncStockTasks(ctx context.Context, tasks []stockBarTask, chang
 		bars            []ds.StockBar
 		err             error
 	}
-	jobs, results := make(chan stockBarTask), make(chan result)
+	to := ds.LatestFinalDate(r.now())
+	groups := r.stockFetchGroups(tasks, to, priority)
+	jobs, results := make(chan []stockBarTask), make(chan result)
 	var wg sync.WaitGroup
-	for range min(len(tasks), max(1, r.stockConc)) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for t := range jobs {
-				bars, src, err := r.fetchBars(ctx, t.code, t.kind, t.from)
-				select {
-				case results <- result{t.code, t.kind, src, bars, err}:
-				case <-ctx.Done():
-					return
+	for range min(len(groups), max(1, r.stockConc)) {
+		wg.Go(func() {
+			for group := range jobs {
+				batched, primary := r.fetchStockBatch(ctx, group, to)
+				for _, task := range group {
+					if ctx.Err() != nil {
+						return
+					}
+					bars, ok := batched[task.code]
+					source, err := primary, error(nil)
+					if !ok {
+						bars, source, err = r.fetchBars(ctx, task.code, task.kind, task.from)
+					}
+					select {
+					case results <- result{task.code, task.kind, source, bars, err}:
+					case <-ctx.Done():
+						return
+					}
 				}
 			}
-		}()
+		})
 	}
-	go func() {
+	wg.Go(func() {
 		defer close(jobs)
-		for _, t := range tasks {
+		for _, group := range groups {
 			select {
-			case jobs <- t:
+			case jobs <- group:
 			case <-ctx.Done():
 				return
 			}
 		}
-	}()
-	go func() { wg.Wait(); close(results) }()
+	})
+	workersDone := make(chan struct{})
+	go func() { wg.Wait(); close(results); close(workersDone) }()
+	defer func() { cancel(); <-workersDone }()
 
 	batch, rows, pending := map[string]map[string][]ds.StockBar{}, 0, 0 // 来源 → 代码 → 日线
 	bySrc := map[string]int{}
 	flush := func() error {
+		if err := saveCtx.Err(); err != nil {
+			return err
+		}
+		if err := r.collectExt(saveCtx); err != nil {
+			return err
+		}
 		for src, b := range batch {
-			if err := r.store.SaveStockBars(context.WithoutCancel(ctx), src, b); err != nil {
+			if err := r.store.SaveStockBars(saveCtx, src, b); err != nil {
 				return err
 			}
 			*changed = true
 		}
 		batch, pending = map[string]map[string][]ds.StockBar{}, 0
-		return r.collectExt(context.WithoutCancel(ctx)) // 同一次请求顺带取到的 OHLC、估值等
+		return nil
 	}
 	var failed []string
 	failedStocks, stockTasks := 0, 0
@@ -362,7 +380,7 @@ func (r *Runner) syncStockTasks(ctx context.Context, tasks []stockBarTask, chang
 	if err := flush(); err != nil {
 		return err
 	}
-	r.collectNames(context.WithoutCancel(ctx))
+	r.collectNames(saveCtx)
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("已中断（已同步的部分保留，下次继续）：%w", err)
 	}
@@ -381,9 +399,52 @@ func (r *Runner) syncStockTasks(ctx context.Context, tasks []stockBarTask, chang
 	return nil
 }
 
+func (r *Runner) stockFetchGroups(tasks []stockBarTask, to string, priority bool) [][]stockBarTask {
+	end, _ := time.Parse(time.DateOnly, to)
+	cutoff := end.AddDate(0, 0, -90).Format(time.DateOnly)
+	groups := make([][]stockBarTask, 0, len(tasks))
+	for len(tasks) > 0 {
+		first := tasks[0]
+		size := 1
+		sources := r.chain(first.kind)
+		if !priority && len(sources) > 0 && first.from >= cutoff {
+			if _, ok := sources[0].(ds.StockBatchSource); ok {
+				for size < min(40, len(tasks)) && tasks[size].kind == first.kind && tasks[size].from >= cutoff {
+					size++
+				}
+			}
+		}
+		if size < 30 {
+			size = 1
+		}
+		groups = append(groups, tasks[:size])
+		tasks = tasks[size:]
+	}
+	return groups
+}
+
+func (r *Runner) fetchStockBatch(ctx context.Context, group []stockBarTask, to string) (map[string][]ds.StockBar, string) {
+	if len(group) < 2 || ctx.Err() != nil {
+		return nil, ""
+	}
+	primary := r.chain(group[0].kind)[0]
+	requests := make([]ds.StockBarRequest, len(group))
+	for i, task := range group {
+		requests[i] = ds.StockBarRequest{Code: task.code, From: task.from}
+	}
+	bars, err := primary.(ds.StockBatchSource).BarsBatch(ctx, requests, to)
+	if err != nil {
+		if ctx.Err() == nil && !errors.Is(err, ds.ErrNotSupported) {
+			r.logf("%s 批量行情暂不可用，改为逐只查询：%v", primary.Name(), err)
+		}
+		return nil, ""
+	}
+	return bars, primary.Name()
+}
+
 // RunDerivedLocal 只从本地数据全量重算派生指标并打分（不请求任何数据源，供 CLI 使用）。
 func (r *Runner) RunDerivedLocal(ctx context.Context) (*Status, error) {
-	id, err := r.begin("derived")
+	ctx, id, err := r.begin(ctx, "derived")
 	if err != nil {
 		return nil, err
 	}
@@ -394,13 +455,13 @@ func (r *Runner) RunDerivedLocal(ctx context.Context) (*Status, error) {
 	} else {
 		r.score(ctx, &state, &detail)
 	}
-	r.finish(id, state, detail)
-	return r.Current(), nil
+	return r.finish(id, state, detail), nil
 }
 
 // computeDerived 依次运行全部派生指标（如市场广度），只读本地数据。full=true 时全量重算。
 func (r *Runner) computeDerived(ctx context.Context, full bool) error {
 	for _, d := range derived.All() {
+		r.update(func(s *Status) { s.Phase, s.Current, s.Total, s.Done = "derived", d.Name(), 0, 0 })
 		env := derived.Env{Store: r.store, Now: r.now, Logf: r.logf, Progress: func(done, total int) {
 			r.update(func(s *Status) { s.Total, s.Done, s.Current = total, done, d.Name() })
 		}}

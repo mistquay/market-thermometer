@@ -15,16 +15,17 @@ func (r *Runner) StartFundamentalSync(from string) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	id, err := r.begin("fundamentals")
+	ctx, id, err := r.begin(context.Background(), "fundamentals")
 	if err != nil {
 		return nil, err
 	}
+	initial := r.Current()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()
 		_ = r.finishFundamentalSync(ctx, id, &eastmoney.FundamentalSource{}, quarters, "")
 	}()
-	return r.Current(), nil
+	return initial, nil
 }
 
 func fundamentalQuarters(from string, now time.Time) ([]string, error) {
@@ -66,7 +67,7 @@ func (r *Runner) runWeeklyFundamentals(ctx context.Context) error {
 	if date, err := time.Parse(time.DateOnly, latestDividend); err == nil {
 		from = date.AddDate(0, 0, -30).Format(time.DateOnly)
 	}
-	id, err := r.begin("fundamentals")
+	ctx, id, err := r.begin(ctx, "fundamentals")
 	if err != nil {
 		return err
 	}
@@ -80,7 +81,9 @@ func (r *Runner) finishFundamentalSync(ctx context.Context, id int64, source fun
 		state, detail = "partial", err.Error()
 		r.logf("✗ %s", detail)
 	}
-	r.finish(id, state, detail)
+	if r.finish(id, state, detail).State == "canceled" {
+		return ErrJobCanceled
+	}
 	return err
 }
 

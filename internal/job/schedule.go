@@ -63,6 +63,9 @@ func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 	}
 	s.sync = func(ctx context.Context) error {
 		st, err := r.RunSyncFast(ctx)
+		if err == nil && st.State == "canceled" {
+			return ErrJobCanceled
+		}
 		if err == nil && st.State == "failed" {
 			err = errors.New(st.Kind + " 任务失败，详见数据页任务日志")
 		}
@@ -70,6 +73,9 @@ func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 	}
 	s.syncStocks = func(ctx context.Context) error {
 		st, err := r.RunBreadth(ctx, false)
+		if err == nil && st.State == "canceled" {
+			return ErrJobCanceled
+		}
 		if err == nil && st.State == "failed" {
 			err = errors.New("全市场任务失败，详见数据页任务日志")
 		}
@@ -150,15 +156,18 @@ func (s *Scheduler) tickStocks(ctx context.Context) {
 		if errors.Is(err, ErrBusy) || ctx.Err() != nil {
 			return
 		}
-		if err != nil && !errors.Is(err, ErrNoStockSource) {
+		if err != nil && !errors.Is(err, ErrNoStockSource) && !errors.Is(err, ErrJobCanceled) {
 			s.logf("调度：全市场后台同步出错：%v", err)
 		}
 		if err := st.SetSetting(ctx, settingFullStocksDone, today); err != nil {
 			s.logf("调度：保存全市场同步状态失败：%v", err)
 		}
+		if errors.Is(err, ErrJobCanceled) {
+			return
+		}
 	}
 	if done, err := st.Setting(ctx, settingMaintenanceDone); err == nil && done < today {
-		if err := s.runner.runDailyMaintenance(ctx); err == nil && ctx.Err() == nil {
+		if err := s.runner.runDailyMaintenance(ctx); (err == nil || errors.Is(err, ErrJobCanceled)) && ctx.Err() == nil {
 			if err := st.SetSetting(ctx, settingMaintenanceDone, today); err != nil {
 				s.logf("调度：保存证券名称与净值维护状态失败：%v", err)
 			}
@@ -220,6 +229,13 @@ func (s *Scheduler) tick(ctx context.Context) {
 	final := !now.Before(deadline) // 已到截止时间：本次之后不再重试
 
 	syncErr := s.sync(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	if errors.Is(syncErr, ErrJobCanceled) {
+		s.finish(ctx, today)
+		return
+	}
 	if err := syncErr; err != nil {
 		if errors.Is(err, ErrBusy) {
 			s.logf("调度：已有任务在运行，%v 后重试", s.Retry)
@@ -300,7 +316,7 @@ func (s *Scheduler) tickWeekend(ctx context.Context, now time.Time) {
 	}
 	weeklyCtx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
-	if err := s.weeklyFundamentals(weeklyCtx); err != nil {
+	if err := s.weeklyFundamentals(weeklyCtx); err != nil && (!errors.Is(err, ErrJobCanceled) || weeklyCtx.Err() != nil) {
 		s.nextWeekTry = now.Add(time.Hour)
 		s.logf("财报周检未完成：%v", err)
 		return

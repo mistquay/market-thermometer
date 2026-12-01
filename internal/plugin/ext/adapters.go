@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -65,7 +67,11 @@ func install(spec Spec, replace bool) (*Process, error) {
 
 	case plugin.KindStock:
 		ds.UpsertStock(m.Name, func(env ds.Env) (ds.StockSource, error) {
-			return &stockSource{p: p}, nil
+			stock := &stockSource{p: p}
+			if m.Name == "tdx" || slices.Contains(m.Capabilities, "barsBatch") {
+				return &batchStockSource{stockSource: stock}, nil
+			}
+			return stock, nil
 		})
 
 	case plugin.KindFund:
@@ -318,32 +324,70 @@ func (s *stockSource) ListStocks(ctx context.Context) ([]ds.Stock, error) {
 	return res.Stocks, nil
 }
 
+type stockBarResponse struct {
+	Bars  []ds.StockBar `json:"bars"`
+	Ext   []ds.StockExt `json:"ext"`
+	Name  string        `json:"name"`
+	Error string        `json:"error"`
+}
+
 func (s *stockSource) Bars(ctx context.Context, code, from, to string) ([]ds.StockBar, error) {
-	var res struct {
-		Bars []ds.StockBar `json:"bars"`
-		Ext  []ds.StockExt `json:"ext"`
-		Name string        `json:"name"`
-	}
+	var res stockBarResponse
 	if err := s.p.Call(ctx, "stocks.bars", map[string]string{"code": code, "from": from, "to": to}, &res); err != nil {
 		return nil, unwrapRPC(err)
 	}
-	if len(res.Ext) > 0 || res.Name != "" {
-		s.mu.Lock()
-		if len(res.Ext) > 0 {
-			if s.ext == nil {
-				s.ext = map[string][]ds.StockExt{}
-			}
-			s.ext[code] = res.Ext
-		}
-		if res.Name != "" {
-			if s.names == nil {
-				s.names = map[string]string{}
-			}
-			s.names[code] = res.Name
-		}
-		s.mu.Unlock()
-	}
+	s.recordBars(code, res)
 	return res.Bars, nil
+}
+
+func (s *stockSource) recordBars(code string, res stockBarResponse) {
+	if len(res.Ext) == 0 && res.Name == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(res.Ext) > 0 {
+		if s.ext == nil {
+			s.ext = map[string][]ds.StockExt{}
+		}
+		s.ext[code] = res.Ext
+	}
+	if res.Name != "" {
+		if s.names == nil {
+			s.names = map[string]string{}
+		}
+		s.names[code] = res.Name
+	}
+}
+
+type batchStockSource struct {
+	*stockSource
+	unsupported atomic.Bool
+}
+
+func (s *batchStockSource) BarsBatch(ctx context.Context, requests []ds.StockBarRequest, to string) (map[string][]ds.StockBar, error) {
+	if s.unsupported.Load() {
+		return nil, ds.ErrNotSupported
+	}
+	var res struct {
+		Items map[string]stockBarResponse `json:"items"`
+	}
+	if err := s.p.Call(ctx, "stocks.barsBatch", map[string]any{"requests": requests, "to": to}, &res); err != nil {
+		var rpc *rpcError
+		if errors.As(err, &rpc) && (rpc.Code == -32601 || rpc.Code == -32004) {
+			s.unsupported.Store(true)
+			return nil, ds.ErrNotSupported
+		}
+		return nil, unwrapRPC(err)
+	}
+	bars := make(map[string][]ds.StockBar, len(res.Items))
+	for _, req := range requests {
+		if item, ok := res.Items[req.Code]; ok && item.Error == "" {
+			bars[req.Code] = item.Bars
+			s.recordBars(req.Code, item)
+		}
+	}
+	return bars, nil
 }
 
 func (s *stockSource) TakeExt() map[string][]ds.StockExt {

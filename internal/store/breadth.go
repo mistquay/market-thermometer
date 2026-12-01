@@ -166,6 +166,9 @@ func (s *Store) SaveStockBars(ctx context.Context, source string, bars map[strin
 	if len(lastByCode) == 0 {
 		return nil
 	}
+	// DuckDB 已提交。即使请求同时取消，也写完 SQLite 的日期索引，供下次增量续传。
+	ctx, finishMetadata := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer finishMetadata()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

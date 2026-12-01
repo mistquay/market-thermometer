@@ -73,6 +73,7 @@
 | `metric_source` | `metric.fetch` | `{metric, from, to}` | `{points: [{date, value}]}` |
 | `stock_source` | `stocks.list` | `{}` | `{stocks: [{code, kind, delisted}]}` |
 | `stock_source` | `stocks.bars` | `{code, from, to}` | `{bars: [{date, close, mult}]}` |
+| `stock_source` | `stocks.barsBatch`（可选） | `{requests: [{code, from}], to}` | `{items: {"600000": {bars, ext?, name?}, "000001": {error}}}` |
 | `stock_source` | `stocks.ext`（可选） | `{code, from}` | `{rows: [{date, open, high, low, close, volume, amount, turnover, peTtm, pb, totalMv}]}` |
 | `stock_source` | `stocks.names`（可选） | `{}` | `{names: [{code, kind, name}]}` |
 | `fund_source` | `funds.list` | `{}` | `{funds: [{code, name, type}]}` |
@@ -87,6 +88,8 @@
 | `notifier` | `notify.send` | `{config, title, lines, markdown, text}` | `{}` |
 | `broker` | `broker.account` / `place` / `cancel` / `orders` | 见交易风控规范 | 订单与持仓快照 |
 | `strategy` | `strategy.run` | `{bars: [{date, close, high, low, volume}], settings: {window: 20}}` | `{positions: [{date, weight, reason}]}` |
+
+`stocks.barsBatch` 可在清单的 `capabilities` 中声明为 `barsBatch`。TDX 的单批上限为 50 只，查询区间最多回看 90 个自然日，宿主的全市场增量同步按 30–40 只分批。响应中的空 `bars` 表示请求成功但暂无数据，省略代码或返回 `error` 则由宿主逐只重试。旧 TDX 返回 `-32601` 时，宿主记住该能力缺失，后续直接走单标的接口。
 
 外部策略须按输入顺序返回每个交易日一条目标仓位。`weight` 的范围为 0–1。第 `t` 日的仓位只能引用截至该日的行情，宿主用它计算下一交易日的收益，并生成模拟盘调仓预览。
 

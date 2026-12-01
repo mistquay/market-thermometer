@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -12,7 +13,7 @@ import (
 
 // collectExt 保存个股数据源在拉取日线时顺带记下的扩展字段（OHLC、成交、估值），不额外请求。
 func (r *Runner) collectExt(ctx context.Context) error {
-	for _, s := range r.stocks {
+	for _, s := range append(slices.Clone(r.stocks), r.funds...) {
 		ec, ok := s.(ds.ExtCollector)
 		if !ok {
 			continue
@@ -37,19 +38,20 @@ func (r *Runner) StartExtBackfill(from string) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	id, err := r.begin("ext-backfill")
+	ctx, id, err := r.begin(context.Background(), "ext-backfill")
 	if err != nil {
 		return nil, err
 	}
+	initial := r.Current()
 	go func() {
 		state, detail := "done", "扩展字段回填完成"
-		if err := r.extBackfill(context.Background(), src, from); err != nil {
+		if err := r.extBackfill(ctx, src, from); err != nil {
 			state, detail = "failed", err.Error()
 			r.logf("✗ %v", err)
 		}
 		r.finish(id, state, detail)
 	}()
-	return r.Current(), nil
+	return initial, nil
 }
 
 // RunExtBackfill 同步执行（供 CLI 使用）。
@@ -58,7 +60,7 @@ func (r *Runner) RunExtBackfill(ctx context.Context, from string) (*Status, erro
 	if err != nil {
 		return nil, err
 	}
-	id, err := r.begin("ext-backfill")
+	ctx, id, err := r.begin(ctx, "ext-backfill")
 	if err != nil {
 		return nil, err
 	}
@@ -67,8 +69,7 @@ func (r *Runner) RunExtBackfill(ctx context.Context, from string) (*Status, erro
 		state, detail = "failed", err.Error()
 		r.logf("✗ %v", err)
 	}
-	r.finish(id, state, detail)
-	return r.Current(), nil
+	return r.finish(id, state, detail), nil
 }
 
 func (r *Runner) extSource() (ds.StockSource, error) {
@@ -131,7 +132,7 @@ func (r *Runner) extBackfill(ctx context.Context, src ds.StockSource, from strin
 	}()
 	save := func() error {
 		ext := ec.TakeExt()
-		if err := r.store.SaveStockExt(context.WithoutCancel(ctx), ext); err != nil {
+		if err := r.store.SaveStockExt(ctx, ext); err != nil {
 			return err
 		}
 		changed = changed || len(ext) > 0
@@ -154,7 +155,7 @@ func (r *Runner) extBackfill(ctx context.Context, src ds.StockSource, from strin
 	if err := save(); saveErr == nil {
 		saveErr = err
 	}
-	r.collectNames(context.WithoutCancel(ctx))
+	r.collectNames(ctx)
 	if saveErr != nil {
 		return saveErr
 	}

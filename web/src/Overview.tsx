@@ -321,6 +321,7 @@ export default function Overview() {
         const j = await api.currentJob()
         if (j?.id === started.id && j.state === 'failed') setSyncError('同步失败，请在数据同步页查看任务日志。')
         if (j?.id === started.id && j.state === 'partial') setSyncError('部分数据未能更新，请在数据同步页查看任务日志。')
+        if (j?.id === started.id && j.state === 'canceled') setSyncError('同步已取消。')
         if (!j || j.id !== started.id || j.state !== 'running') break
       }
       reloadAll(true)

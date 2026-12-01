@@ -246,7 +246,7 @@ func TestSchedulerAt19UpdatesPrioritySecuritiesBeforeFullMarket(t *testing.T) {
 	s.now = r.now
 	clock = clock.Add(time.Second)
 	s.tickStocks(ctx)
-	if stocks.lists != 1 || r.Current().Phase != "stocks" || stocks.shown[len(stocks.shown)-1] != "600001" {
+	if stocks.lists != 1 || r.Current().Kind != "breadth" || r.Current().Phase != "derived" || len(stocks.shown) != len(seen)+1 || stocks.shown[len(stocks.shown)-1] != "600001" {
 		t.Fatalf("background task should only fetch stale securities: lists=%d, codes=%v", stocks.lists, stocks.shown)
 	}
 	s.tickStocks(ctx)

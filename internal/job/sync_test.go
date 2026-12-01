@@ -62,7 +62,7 @@ func TestCoreSyncIndexFallbacks(t *testing.T) {
 	r.indexFallback = func(context.Context, string, bool, time.Time, time.Time, time.Time) (string, []ds.IndexDailyBar, error) {
 		return "tencent", []ds.IndexDailyBar{{Date: "2026-11-30", Close: 4100}}, nil
 	}
-	id, err := r.begin("sync-core")
+	_, id, err := r.begin(t.Context(), "sync-core")
 	if err != nil {
 		t.Fatal(err)
 	}

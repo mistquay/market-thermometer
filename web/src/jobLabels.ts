@@ -14,6 +14,15 @@ export function jobPhaseLabel(job: JobStatus) {
     case 'core': return job.current === 'score' ? '重算市场温度' : '同步核心指标'
     case 'watchlist': return '同步自选与持仓'
     case 'stocks': return '后台个股同步'
+    case 'derived': return job.current === 'score' ? '重算市场温度' : '计算本地派生指标'
     default: return JOB_TEXT[job.kind] ?? job.kind
   }
+}
+
+export function jobETA(job: JobStatus) {
+  const seconds = job.etaSec ?? 0
+  if (seconds <= 0 || job.cancelRequested || job.state !== 'running') return ''
+  if (seconds >= 3600) return `约 ${Math.floor(seconds / 3600)} 小时 ${Math.floor((seconds % 3600) / 60)} 分`
+  if (seconds >= 60) return `约 ${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`
+  return `约 ${seconds} 秒`
 }

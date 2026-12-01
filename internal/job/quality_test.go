@@ -108,7 +108,7 @@ func TestQualityAndCrossCheck(t *testing.T) {
 	r := NewRunner(st, hub, market.CN, now)
 	r.now = func() time.Time { return now }
 	r.SetStocks([]ds.StockSource{a, b}, 1)
-	if _, err := r.begin("crosscheck"); err != nil {
+	if _, _, err := r.begin(t.Context(), "crosscheck"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.crossCheck(ctx, []string{"600000", "000001"}); err != nil {
@@ -185,7 +185,7 @@ func TestSyncEmptyFirst(t *testing.T) {
 	r := NewRunner(st, nil, market.CN, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	r.now = func() time.Time { return now }
 	r.SetStocks([]ds.StockSource{src}, 1)
-	if _, err := r.begin("breadth"); err != nil {
+	if _, _, err := r.begin(t.Context(), "breadth"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.syncStocks(ctx); err != nil {
@@ -225,7 +225,7 @@ func TestSyncSkipsWhenListSourceDown(t *testing.T) {
 	r := NewRunner(st, nil, market.CN, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	r.now = func() time.Time { return now }
 	r.SetStocks([]ds.StockSource{&downList{srcStocks{name: "primary"}}, backup}, 2)
-	if _, err := r.begin("breadth"); err != nil {
+	if _, _, err := r.begin(t.Context(), "breadth"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.syncStocks(ctx); err != nil || len(backup.order) != 0 {

@@ -15,18 +15,18 @@ const fastSyncKind = "sync-fast"
 
 // StartSyncFast 在后台更新首页指标、自选、模拟盘标的及核心 ETF。
 func (r *Runner) StartSyncFast() (*Status, error) {
-	id, err := r.begin(fastSyncKind)
+	ctx, id, err := r.begin(context.Background(), fastSyncKind)
 	if err != nil {
 		return nil, err
 	}
 	initial := r.Current()
-	go r.runSyncFast(context.Background(), id)
+	go r.runSyncFast(ctx, id)
 	return initial, nil
 }
 
 // RunSyncFast 供每日调度使用，等待极速同步完成。
 func (r *Runner) RunSyncFast(ctx context.Context) (*Status, error) {
-	id, err := r.begin(fastSyncKind)
+	ctx, id, err := r.begin(ctx, fastSyncKind)
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +41,7 @@ func (r *Runner) runSyncFast(ctx context.Context, id int64) *Status {
 	if ctx.Err() == nil {
 		r.update(func(s *Status) { s.Phase, s.Current, s.Done, s.Total = "watchlist", "", 0, 0 })
 		watchCtx, cancelWatch := context.WithTimeout(ctx, 3*time.Second)
-		err := r.syncWatchlist(watchCtx)
+		err := r.syncWatchlist(watchCtx, ctx)
 		cancelWatch()
 		if err != nil {
 			r.logf("✗ 自选、持仓及核心 ETF：%v", err)
@@ -50,7 +50,7 @@ func (r *Runner) runSyncFast(ctx context.Context, id int64) *Status {
 			}
 			detail += "；部分重点标的未更新"
 		}
-		if dailySyncDate(r.now()) == "" {
+		if ctx.Err() == nil && dailySyncDate(r.now()) == "" {
 			r.mu.Lock()
 			callbacks := slices.Clone(r.onFastSync)
 			r.mu.Unlock()
@@ -71,7 +71,7 @@ func (r *Runner) runDailyMaintenance(ctx context.Context) error {
 	if !hasNames && !hasFunds {
 		return nil
 	}
-	id, err := r.begin("daily-maintenance")
+	ctx, id, err := r.begin(ctx, "daily-maintenance")
 	if err != nil {
 		return err
 	}
@@ -88,11 +88,13 @@ func (r *Runner) runDailyMaintenance(ctx context.Context) error {
 			state, detail = "partial", "部分数据未能更新"
 		}
 	}
-	r.finish(id, state, detail)
+	if r.finish(id, state, detail).State == "canceled" {
+		return ErrJobCanceled
+	}
 	return nil
 }
 
-func (r *Runner) syncWatchlist(ctx context.Context) error {
+func (r *Runner) syncWatchlist(ctx, saveCtx context.Context) error {
 	if !r.HasStockSource() {
 		return nil
 	}
@@ -140,7 +142,7 @@ func (r *Runner) syncWatchlist(ctx context.Context) error {
 		}
 	}
 	changed := false
-	err = r.syncStockTasks(ctx, tasks, &changed, true)
+	err = r.syncStockTasks(ctx, saveCtx, tasks, &changed, true)
 	if changed {
 		r.stocksUpdated()
 	}

@@ -34,10 +34,12 @@ export type Series = { metric: string; source: string; sourceLabel?: string; poi
 
 export type JobStatus = {
   id: number
-  kind: 'sync' | 'sync-core' | 'sync-fast' | 'daily-maintenance' | 'backfill' | 'breadth' | 'breadth-backfill' | 'funds' | 'crosscheck' | 'gapfill' | 'names' | 'ext-backfill' | 'derived'
-  phase?: 'core' | 'watchlist' | 'stocks'
+  kind: 'sync' | 'sync-core' | 'sync-fast' | 'daily-maintenance' | 'backfill' | 'breadth' | 'breadth-backfill' | 'funds' | 'crosscheck' | 'gapfill' | 'names' | 'ext-backfill' | 'derived' | 'fundamentals' | 'cn-index-warmup' | 'global-index-warmup'
+  phase?: 'core' | 'watchlist' | 'stocks' | 'derived'
   cancelable?: boolean
-  state: 'running' | 'done' | 'failed' | 'partial'
+  cancelRequested?: boolean
+  etaSec?: number
+  state: 'running' | 'done' | 'failed' | 'partial' | 'canceled'
   total: number
   done: number
   current: string

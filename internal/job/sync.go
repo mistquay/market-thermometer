@@ -21,22 +21,27 @@ import (
 
 // ErrBusy 表示已有任务在运行。
 var ErrBusy = errors.New("已有任务在运行")
+var ErrJobNotRunning = errors.New("该任务已结束或已被其他任务替换")
+var ErrJobCanceled = errors.New("任务已取消")
 
 // incrementalOverlap：增量同步时向前多取的天数，用于覆盖数据源对近期数据的修订。
 const incrementalOverlap = 10
 
 // Status 是任务的实时状态，供 Web 轮询。
 type Status struct {
-	ID         int64     `json:"id"`
-	Kind       string    `json:"kind"`
-	Phase      string    `json:"phase,omitempty"` // core | watchlist | stocks
-	State      string    `json:"state"`           // running | done | failed | partial
-	Total      int       `json:"total"`
-	Done       int       `json:"done"`
-	Current    string    `json:"current"`
-	Log        []string  `json:"log"`
-	StartedAt  time.Time `json:"startedAt"`
-	FinishedAt time.Time `json:"finishedAt,omitzero"`
+	ID              int64     `json:"id"`
+	Kind            string    `json:"kind"`
+	Phase           string    `json:"phase,omitempty"` // core | watchlist | stocks | derived
+	State           string    `json:"state"`           // running | done | failed | partial | canceled
+	Total           int       `json:"total"`
+	Done            int       `json:"done"`
+	Current         string    `json:"current"`
+	Log             []string  `json:"log"`
+	StartedAt       time.Time `json:"startedAt"`
+	FinishedAt      time.Time `json:"finishedAt,omitzero"`
+	EtaSec          int64     `json:"etaSec,omitempty"`
+	Cancelable      bool      `json:"cancelable"`
+	CancelRequested bool      `json:"cancelRequested,omitempty"`
 }
 
 // Runner 串行执行后台任务：同一时刻只允许一个。
@@ -60,6 +65,9 @@ type Runner struct {
 
 	mu                 sync.Mutex
 	cur                *Status
+	jobContext         context.Context
+	jobCancel          context.CancelFunc
+	phaseStartedAt     time.Time
 	onStocksUpdated    []func()
 	onDailySync        []func(string)
 	onFastSync         []func()
@@ -147,6 +155,12 @@ func (r *Runner) Current() *Status {
 	}
 	c := *r.cur
 	c.Log = append([]string(nil), r.cur.Log...)
+	if c.State == "running" && !c.CancelRequested && c.Done > 0 && c.Done < c.Total && c.Current != "score" {
+		elapsed := r.now().Sub(r.phaseStartedAt).Seconds()
+		if elapsed > 0 {
+			c.EtaSec = max(1, int64(elapsed*float64(c.Total-c.Done)/float64(c.Done)))
+		}
+	}
 	return &c
 }
 
@@ -154,7 +168,11 @@ func (r *Runner) update(f func(s *Status)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.cur != nil {
+		phase, done, total := r.cur.Phase, r.cur.Done, r.cur.Total
 		f(r.cur)
+		if r.cur.Phase != phase || r.cur.Done < done || (total == 0 && r.cur.Total > 0) {
+			r.phaseStartedAt = r.now()
+		}
 	}
 }
 
@@ -165,12 +183,13 @@ func (r *Runner) logf(format string, args ...any) {
 
 // StartSync 在后台启动同步任务。full=true 时从 backfill_start 全量拉取，否则从库中最新日期往前 10 天增量拉取。
 func (r *Runner) StartSync(full bool) (*Status, error) {
-	id, err := r.begin(syncKind(full))
+	ctx, id, err := r.begin(context.Background(), syncKind(full))
 	if err != nil {
 		return nil, err
 	}
-	go r.runSync(context.Background(), id, full, false)
-	return r.Current(), nil
+	initial := r.Current()
+	go r.runSync(ctx, id, full, false)
+	return initial, nil
 }
 
 // StartSyncCore 极速同步核心市场指标并立刻打分（跳过全市场 7000+ 只个股扫描，通常 1~2 秒完成）。
@@ -179,22 +198,22 @@ func (r *Runner) StartSyncCore(full bool) (*Status, error) {
 	if full {
 		kind = "backfill"
 	}
-	id, err := r.begin(kind)
+	ctx, id, err := r.begin(context.Background(), kind)
 	if err != nil {
 		return nil, err
 	}
-	go r.runSync(context.Background(), id, full, true)
-	return r.Current(), nil
+	initial := r.Current()
+	go r.runSync(ctx, id, full, true)
+	return initial, nil
 }
 
 // RunSync 同步执行（供 CLI 使用），返回最终状态。
 func (r *Runner) RunSync(ctx context.Context, full bool) (*Status, error) {
-	id, err := r.begin(syncKind(full))
+	ctx, id, err := r.begin(ctx, syncKind(full))
 	if err != nil {
 		return nil, err
 	}
-	r.runSync(ctx, id, full, false)
-	return r.Current(), nil
+	return r.runSync(ctx, id, full, false), nil
 }
 
 func syncKind(full bool) string {
@@ -204,22 +223,35 @@ func syncKind(full bool) string {
 	return "sync"
 }
 
-func (r *Runner) begin(kind string) (int64, error) {
+func (r *Runner) begin(parent context.Context, kind string) (context.Context, int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.cur != nil && r.cur.State == "running" {
-		return 0, ErrBusy
+		return nil, 0, ErrBusy
 	}
 	now := r.now()
-	id, err := r.store.JobStart(context.Background(), kind, now)
+	id, err := r.store.JobStart(parent, kind, now)
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
-	r.cur = &Status{ID: id, Kind: kind, State: "running", StartedAt: now}
-	return id, nil
+	r.jobContext, r.jobCancel = context.WithCancel(parent)
+	r.phaseStartedAt = now
+	r.cur = &Status{ID: id, Kind: kind, State: "running", StartedAt: now, Cancelable: true}
+	return r.jobContext, id, nil
 }
 
-func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) {
+func (r *Runner) Cancel(id int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cur == nil || r.cur.ID != id || r.cur.State != "running" {
+		return ErrJobNotRunning
+	}
+	r.cur.CancelRequested, r.cur.Cancelable = true, false
+	r.jobCancel()
+	return nil
+}
+
+func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *Status {
 	state, detail := r.syncCoreMetrics(ctx, full, false)
 	r.score(ctx, &state, &detail)
 
@@ -267,7 +299,7 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) {
 	if breadthUpdated {
 		r.score(ctx, &state, &detail)
 	}
-	r.finishDailySync(ctx, id, state, detail)
+	return r.finishDailySync(ctx, id, state, detail)
 }
 
 func (r *Runner) syncCoreMetrics(ctx context.Context, full, concurrent bool) (state, detail string) {
@@ -364,7 +396,7 @@ func (r *Runner) finishDailySync(ctx context.Context, id int64, state, detail st
 		}
 	}
 	status := r.finish(id, state, detail)
-	if ctx.Err() == nil && state != "failed" {
+	if status.State == "done" || status.State == "partial" {
 		r.mu.Lock()
 		watcher := r.strategyWatcher
 		daily := append([]func(string){}, r.onDailySync...)
@@ -410,11 +442,18 @@ func (r *Runner) score(ctx context.Context, state, detail *string) {
 }
 
 func (r *Runner) finish(id int64, state, detail string) *Status {
-	finished := r.now()
-	_ = r.store.JobFinish(context.Background(), id, state, detail, finished)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	finished := r.now()
+	if r.jobContext.Err() != nil {
+		state, detail = "canceled", "任务已取消，已提交的数据可继续使用"
+		r.cur.Log = append(r.cur.Log, finished.In(ds.Shanghai).Format("15:04:05 ")+detail)
+	}
+	_ = r.store.JobFinish(context.Background(), id, state, detail, finished)
+	r.jobCancel()
+	r.jobContext, r.jobCancel = nil, nil
 	r.cur.State, r.cur.Current, r.cur.FinishedAt = state, "", finished
+	r.cur.CancelRequested, r.cur.Cancelable = false, false
 	status := *r.cur
 	status.Log = slices.Clone(status.Log)
 	return &status
