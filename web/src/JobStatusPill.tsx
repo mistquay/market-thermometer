@@ -10,6 +10,7 @@ export default function JobStatusPill() {
   const [canceling, setCanceling] = useState(false)
   const [error, setError] = useState('')
   const box = useRef<HTMLDivElement>(null)
+  const latestJob = useRef<JobStatus | null>(null)
   const open = job?.state === 'running' && expanded === job.id
 
   useEffect(() => {
@@ -29,10 +30,10 @@ export default function JobStatusPill() {
       try {
         next = await api.currentJob()
         if (!disposed) {
-          setJob((previous) => {
-            if (previous?.state === 'running' && next && next.state !== 'running') publishJobCompletion(next)
-            return next
-          })
+          const previous = latestJob.current
+          latestJob.current = next
+          setJob(next)
+          if (previous?.state === 'running' && next && next.state !== 'running') publishJobCompletion(next)
         }
       } catch { /* retry on the next interval */ }
       finally {
