@@ -9,9 +9,10 @@ import (
 const defaultStockCapital = 1_000_000
 
 type customOrder struct {
-	side   string
-	target float64
-	reason string
+	side      string
+	target    float64
+	reason    string
+	placedIdx int
 }
 
 func (s CustomSpec) startingCapital() float64 {

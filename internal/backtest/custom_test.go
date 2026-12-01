@@ -140,8 +140,8 @@ func TestStockBacktestDefersAnOrderFromLimitUp(t *testing.T) {
 	points := []CustomSeriesPoint{
 		{Date: "2026-11-23", Close: 10, High: 10, Low: 9.8, Volume: 1000, PE: 3},
 		{Date: "2026-11-24", Close: 11, High: 11, Low: 10.5, Volume: 1000, PE: 1},
-		{Date: "2026-11-25", Close: 11, High: 11, Low: 11, VolumeKnown: true, PE: 3},
-		{Date: "2026-11-26", Close: 10.8, High: 11, Low: 10.5, Volume: 1000, PE: 3},
+		{Date: "2026-11-25", Close: 11, High: 11, Low: 11, VolumeKnown: true, PE: 1},
+		{Date: "2026-11-26", Close: 10.8, High: 11, Low: 10.5, Volume: 1000, PE: 1},
 	}
 	spec := CustomSpec{Target: CustomTarget{Kind: "stock", Code: "600000"}, PositionPct: 1,
 		InitialCash: 2500, StopLossPct: 5, BuyRules: []CustomRule{{Type: "pe", Op: "lt", Value: 2}}}
@@ -167,6 +167,29 @@ func TestStockBacktestDefersSaleFromLimitDown(t *testing.T) {
 	result := RunCustom(points, spec)
 	if len(result.Marks) != 2 || result.Marks[1].Date != points[3].Date || result.Marks[1].Side != "sell" || result.Position[3] != 0 {
 		t.Fatalf("expected deferred sell on next executable close: %+v, %v", result.Marks, result.Position)
+	}
+}
+
+func TestBlockedPendingBuyExpiresWhenStopLossTriggers(t *testing.T) {
+	points := []CustomSeriesPoint{
+		{Date: "2026-11-23", Close: 10, High: 10, Low: 9.8, Volume: 1000, PE: 3},
+		{Date: "2026-11-24", Close: 10, High: 10, Low: 9.8, Volume: 1000, PE: 1},
+		{Date: "2026-11-25", Close: 12, High: 12, Low: 12, Volume: 1000, PE: 1},      // 创业板涨停，第二批买单顺延
+		{Date: "2026-11-26", Close: 10, High: 10, Low: 10, VolumeKnown: true, PE: 1}, // 停牌
+		{Date: "2026-11-27", Close: 9, High: 9, Low: 9, Volume: 1000, PE: 3},
+	}
+	spec := CustomSpec{Target: CustomTarget{Kind: "stock", Code: "300001"}, PositionPct: 1,
+		BuyStepPct: .5, InitialCash: 2500, StopLossPct: 8,
+		BuyRules: []CustomRule{{Type: "pe", Op: "lt", Value: 2}}}
+	result := RunCustom(points, spec)
+	var hasStopLoss bool
+	for _, mark := range result.Marks {
+		if mark.Side == "sell" && mark.Date == points[4].Date {
+			hasStopLoss = true
+		}
+	}
+	if !hasStopLoss || result.Position[4] != 0 {
+		t.Fatalf("pending buy must not suppress stop loss: marks=%+v position=%v", result.Marks, result.Position)
 	}
 }
 

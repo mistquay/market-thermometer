@@ -842,8 +842,19 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 		}
 
 		order := pending
-		if signalIdx := i - lag; order == nil && signalIdx >= lo {
+		if signalIdx := i - lag; signalIdx >= lo {
 			signal := pts[signalIdx]
+			if pending != nil && pending.side == "buy" {
+				if i-pending.placedIdx >= 5 {
+					res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "cancel", Price: round4(p.Close), Reason: pending.reason + "（作废：顺延超过 5 根）"})
+					pending = nil
+					order = nil
+				} else if hit, _ := evalGroup(cache, spec.BuyRules, spec.BuyLogic, signalIdx); !hit {
+					res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "cancel", Price: round4(p.Close), Reason: pending.reason + "（作废：买入条件已失效）"})
+					pending = nil
+					order = nil
+				}
+			}
 			if ledger.units > 0 {
 				entryPeak = max(entryPeak, signal.Close)
 				gain := (signal.Close/ledger.avgCost() - 1) * 100
@@ -863,17 +874,18 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 					if sellStep >= .999 || target <= .02 {
 						target = 0
 					}
-					order = &customOrder{side: "sell", target: target, reason: reason}
+					pending = nil
+					order = &customOrder{side: "sell", target: target, reason: reason, placedIdx: signalIdx}
 				}
 			}
-			if order == nil && pos < spec.PositionPct-1e-4 {
+			if order == nil && pending == nil && pos < spec.PositionPct-1e-4 {
 				canAdd := signalIdx-lastSellIdx >= spec.CooldownDays
 				if pos > 1e-6 {
 					canAdd = signalIdx-lastBuyIdx >= spec.CooldownDays && (spec.AddDropPct <= 0 || lastBuyPrice <= 0 || (1-signal.Close/lastBuyPrice)*100 >= spec.AddDropPct)
 				}
 				if canAdd {
 					if hit, why := evalGroup(cache, spec.BuyRules, spec.BuyLogic, signalIdx); hit {
-						order = &customOrder{side: "buy", target: min(pos+buyStep, spec.PositionPct), reason: why}
+						order = &customOrder{side: "buy", target: min(pos+buyStep, spec.PositionPct), reason: why, placedIdx: signalIdx}
 					}
 				}
 			}
@@ -881,7 +893,11 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 		if order != nil {
 			pending = nil
 			if spec.stockOrderBlocked(pts, i, order.side) {
+				if order.side == "buy" && !strings.Contains(order.reason, "顺延") {
+					order.reason += "（顺延）"
+				}
 				pending = order
+				res.PendingTargetWeight = order.target
 				res.PendingTargetWeight = order.target
 			} else {
 				weight := ledger.position(p.Close)
@@ -945,6 +961,9 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 		})
 	}
 	res.TargetWeight = pos
+	if pending != nil {
+		res.PendingTargetWeight = pending.target
+	}
 
 	res.Summary = calcCustomMetrics("all", res.Dates, res.Equity, res.BenchEquity, res.Position, res.Trades, 0, n, risk)
 	res.Yearly = yearlyStats(res.Dates, res.Equity, res.BenchEquity)
