@@ -106,6 +106,10 @@ type PMEventQuery struct {
 }
 
 func (s *Store) PMEvents(ctx context.Context, q PMEventQuery) ([]ds.PMEvent, error) {
+	return pmSimDB{s.db}.pmEvents(ctx, q)
+}
+
+func (db pmSimDB) pmEvents(ctx context.Context, q PMEventQuery) ([]ds.PMEvent, error) {
 	where, args := "1=1", []any{}
 	if q.Series != "" {
 		where += " AND series=?"
@@ -136,7 +140,7 @@ func (s *Store) PMEvents(ctx context.Context, q PMEventQuery) ([]ds.PMEvent, err
 		limit = 200
 	}
 	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, `SELECT id, slug, title, series, tags, start_t, end_t, closed, neg_risk, volume, volume24h, liquidity, price_to_beat
+	rows, err := db.db.QueryContext(ctx, `SELECT id, slug, title, series, tags, start_t, end_t, closed, neg_risk, volume, volume24h, liquidity, price_to_beat
 		FROM pm_event WHERE `+where+` ORDER BY end_t `+order+` LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
@@ -161,7 +165,7 @@ func (s *Store) PMEvents(ctx context.Context, q PMEventQuery) ([]ds.PMEvent, err
 	}
 	rows.Close()
 	for i := range out {
-		ms, err := s.pmMarkets(ctx, out[i].ID)
+		ms, err := db.pmMarkets(ctx, out[i].ID)
 		if err != nil {
 			return nil, err
 		}
@@ -170,8 +174,8 @@ func (s *Store) PMEvents(ctx context.Context, q PMEventQuery) ([]ds.PMEvent, err
 	return out, nil
 }
 
-func (s *Store) pmMarkets(ctx context.Context, eventID string) ([]ds.PMMarket, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT data FROM pm_market WHERE event_id=? ORDER BY start_t, condition_id`, eventID)
+func (q pmSimDB) pmMarkets(ctx context.Context, eventID string) ([]ds.PMMarket, error) {
+	rows, err := q.db.QueryContext(ctx, `SELECT data FROM pm_market WHERE event_id=? ORDER BY start_t, condition_id`, eventID)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +196,11 @@ func (s *Store) pmMarkets(ctx context.Context, eventID string) ([]ds.PMMarket, e
 }
 
 func (s *Store) PMSeriesSync(ctx context.Context, series string) (since, through int64, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT since, through FROM pm_series_sync WHERE series=?`, series).Scan(&since, &through)
+	return pmSimDB{s.db}.PMSeriesSync(ctx, series)
+}
+
+func (q pmSimDB) PMSeriesSync(ctx context.Context, series string) (since, through int64, err error) {
+	err = q.db.QueryRowContext(ctx, `SELECT since, through FROM pm_series_sync WHERE series=?`, series).Scan(&since, &through)
 	if err == sql.ErrNoRows {
 		return 0, 0, nil
 	}
@@ -379,7 +387,11 @@ func (s *Store) PMUnresolved(ctx context.Context, series string, from, now int64
 }
 
 func (s *Store) WatchPM(ctx context.Context, slug string, now time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO pm_watch(slug,added_at) VALUES(?,?) ON CONFLICT(slug) DO NOTHING`, slug, ts(now))
+	return pmSimDB{s.db}.WatchPM(ctx, slug, now)
+}
+
+func (q pmSimDB) WatchPM(ctx context.Context, slug string, now time.Time) error {
+	_, err := q.db.ExecContext(ctx, `INSERT INTO pm_watch(slug,added_at) VALUES(?,?) ON CONFLICT(slug) DO NOTHING`, slug, ts(now))
 	return err
 }
 
@@ -406,7 +418,11 @@ func (s *Store) PMWatched(ctx context.Context) ([]string, error) {
 }
 
 func (s *Store) PMEventBySlug(ctx context.Context, slug string) (ds.PMEvent, error) {
-	evs, err := s.PMEvents(ctx, PMEventQuery{Slug: slug, Limit: 1})
+	return pmSimDB{s.db}.PMEventBySlug(ctx, slug)
+}
+
+func (q pmSimDB) PMEventBySlug(ctx context.Context, slug string) (ds.PMEvent, error) {
+	evs, err := q.pmEvents(ctx, PMEventQuery{Slug: slug, Limit: 1})
 	if err != nil {
 		return ds.PMEvent{}, err
 	}

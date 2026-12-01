@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"sync"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -53,20 +52,24 @@ type Broker interface {
 // ErrInvalid 表示请求本身无效（与风控拒单不同：风控拒单会作为 rejected 委托记账）。
 var ErrInvalid = errors.New("无效请求")
 
+var errBookRequired = errors.New("需要重新读取盘口")
+
 // Sim 是模拟盘 Broker：按实时（或注入的）盘口逐档吃单撮合。
 type Sim struct {
-	mu    sync.Mutex // 下单串行化：避免并发下单同时通过现金与上限检查
-	store *store.Store
-	src   ds.PredictionSource
-	now   func() time.Time
-	// BookOf 返回第一个结果代币的盘口；默认实时取。策略回测可以换成“决策时刻之后的第一张本地快照”。
+	store  *store.Store
+	source func() ds.PredictionSource
+	now    func() time.Time
+	// BookOf 可在使用前注入第一个结果代币的盘口；默认为当前数据源的实时盘口。
 	BookOf func(ctx context.Context, firstToken string) (ds.Book, error)
 }
 
 func NewSim(st *store.Store, src ds.PredictionSource) *Sim {
-	s := &Sim{store: st, src: src, now: time.Now}
-	s.BookOf = func(ctx context.Context, tok string) (ds.Book, error) { return src.Book(ctx, tok) }
-	return s
+	return NewRuntimeSim(st, func() ds.PredictionSource { return src })
+}
+
+// NewRuntimeSim 允许同一个撮合实例在热重载后读取新配置的数据源。
+func NewRuntimeSim(st *store.Store, source func() ds.PredictionSource) *Sim {
+	return &Sim{store: st, source: source, now: time.Now}
 }
 
 func invalid(f string, a ...any) error {
@@ -74,27 +77,31 @@ func invalid(f string, a ...any) error {
 }
 
 // market 找到事件与市场：优先用本地（同步器与关注列表会刷新它），本地没有时才实时取并存入本地。
-func (s *Sim) market(ctx context.Context, slug, cond string) (ds.PMEvent, ds.PMMarket, error) {
+func (s *Sim) market(ctx context.Context, src ds.PredictionSource, slug string) (ds.PMEvent, error) {
 	ev, err := s.store.PMEventBySlug(ctx, slug)
-	if errors.Is(err, sql.ErrNoRows) && s.src != nil {
-		evs, ferr := s.src.Events(ctx, ds.PMEventQuery{Slug: slug, Limit: 1})
+	if errors.Is(err, sql.ErrNoRows) && src != nil {
+		evs, ferr := src.Events(ctx, ds.PMEventQuery{Slug: slug, Limit: 1})
 		if ferr == nil && len(evs) == 0 {
 			ferr = errors.New("事件不存在")
 		}
 		if ferr != nil {
-			return ev, ds.PMMarket{}, invalid("%v", ferr)
+			return ev, invalid("%v", ferr)
 		}
 		ev, err = evs[0], s.store.SavePMEvents(context.WithoutCancel(ctx), evs[:1], s.now())
 	}
-	if err != nil {
-		return ev, ds.PMMarket{}, err
-	}
+	return ev, err
+}
+
+func orderMarket(ev ds.PMEvent, req OrderReq) (ds.PMMarket, error) {
 	for _, m := range ev.Markets {
-		if cond == "" || m.ConditionID == cond {
-			return ev, m, nil
+		if req.Cond == "" || m.ConditionID == req.Cond {
+			if len(m.Tokens) < 2 || req.Outcome < 0 || req.Outcome >= len(m.Tokens) || req.Outcome >= len(m.Outcomes) {
+				return ds.PMMarket{}, invalid("结果下标无效（只支持二元市场）")
+			}
+			return m, nil
 		}
 	}
-	return ev, ds.PMMarket{}, invalid("事件中没有这个市场")
+	return ds.PMMarket{}, invalid("事件中没有这个市场")
 }
 
 func (s *Sim) Place(ctx context.Context, req OrderReq) (pmsim.Order, error) {
@@ -110,8 +117,6 @@ func (s *Sim) PlaceProposal(ctx context.Context, proposalID int64, req OrderReq)
 }
 
 func (s *Sim) place(ctx context.Context, req OrderReq, proposalID int64) (pmsim.Order, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	acct, err := s.store.PMSimAccountByID(ctx, req.Account)
 	if errors.Is(err, sql.ErrNoRows) {
 		return pmsim.Order{}, invalid("账户不存在")
@@ -130,12 +135,76 @@ func (s *Sim) place(ctx context.Context, req OrderReq, proposalID int64) (pmsim.
 	if req.Limit < 0 || req.Limit >= 1 {
 		return pmsim.Order{}, invalid("限价应在 0–1 之间")
 	}
-	ev, m, err := s.market(ctx, req.Slug, req.Cond)
+	src := s.source()
+	ev, err := s.market(ctx, src, req.Slug)
 	if err != nil {
 		return pmsim.Order{}, err
 	}
-	if len(m.Tokens) < 2 || req.Outcome < 0 || req.Outcome >= len(m.Tokens) || req.Outcome >= len(m.Outcomes) {
-		return pmsim.Order{}, invalid("结果下标无效（只支持二元市场）")
+	m, err := orderMarket(ev, req)
+	if err != nil {
+		return pmsim.Order{}, err
+	}
+	// 盘口请求可能涉及网络，先读取盘口，再锁定 SQLite 写事务复核市场与账户。
+	var book ds.Book
+	bookErr := errBookRequired
+	fetchBook := func() {
+		switch {
+		case s.BookOf != nil:
+			book, bookErr = s.BookOf(ctx, m.Tokens[0])
+		case src != nil:
+			book, bookErr = src.Book(ctx, m.Tokens[0])
+		default:
+			bookErr = errors.New("未配置预测市场数据源")
+		}
+	}
+	halted, err := GlobalHalt(ctx, s.store)
+	if err != nil {
+		return pmsim.Order{}, err
+	}
+	if !halted && !acct.Params.Halted && !marketEnded(m, s.now()) {
+		fetchBook()
+	}
+	var order pmsim.Order
+	req.Cond = m.ConditionID
+	place := func() error {
+		return s.store.WithPMSimOrderTx(ctx, func(tx *store.PMSimOrderTx) error {
+			ev, err := tx.PMEventBySlug(ctx, ev.Slug)
+			if err != nil {
+				return err
+			}
+			current, err := orderMarket(ev, req)
+			if err != nil {
+				return err
+			}
+			if current.Tokens[0] != m.Tokens[0] || current.Tokens[req.Outcome] != m.Tokens[req.Outcome] {
+				return invalid("结果代币已变更，请重试")
+			}
+			order, err = s.placeInTx(ctx, tx, req, proposalID, ev, current, book, bookErr)
+			return err
+		})
+	}
+	err = place()
+	if errors.Is(err, errBookRequired) {
+		fetchBook()
+		err = place()
+	}
+	if err != nil {
+		return pmsim.Order{}, err
+	}
+	return order, nil
+}
+
+func marketEnded(m ds.PMMarket, now time.Time) bool {
+	return m.Closed || (!m.End.IsZero() && !now.Before(m.End))
+}
+
+func (s *Sim) placeInTx(ctx context.Context, tx *store.PMSimOrderTx, req OrderReq, proposalID int64,
+	ev ds.PMEvent, m ds.PMMarket, book ds.Book, bookErr error) (pmsim.Order, error) {
+	acct, err := tx.PMSimAccountByID(ctx, req.Account)
+	if errors.Is(err, sql.ErrNoRows) {
+		return pmsim.Order{}, invalid("账户不存在")
+	} else if err != nil {
+		return pmsim.Order{}, err
 	}
 	src := req.Source
 	if src == "" {
@@ -147,21 +216,25 @@ func (s *Sim) place(ctx context.Context, req OrderReq, proposalID int64) (pmsim.
 	if req.Side == pmsim.Buy && req.Shares > 0 {
 		o.ReqAmount = 0 // 同时给了股数与金额时按股数
 	}
+	save := func() (pmsim.Order, error) {
+		if req.DryRun {
+			return o, nil
+		}
+		id, err := tx.SaveOrder(ctx, o, proposalID, now)
+		o.ID = id
+		return o, err
+	}
 	reject := func(reason string) (pmsim.Order, error) {
 		o.Status, o.Reason = pmsim.StatusRejected, reason
-		return s.save(ctx, o, req.DryRun, proposalID)
+		return save()
 	}
 
 	// 账户状态：回放委托 + 结算
-	view, err := s.state(ctx, acct, false)
+	view, _, err := replayAccount(ctx, tx, acct)
 	if err != nil {
 		return pmsim.Order{}, err
 	}
-	halt, err := s.store.Meta(ctx, HaltKey)
-	if err != nil {
-		return pmsim.Order{}, err
-	}
-	in := pmsim.CheckInput{Side: req.Side, Shares: req.Shares, Cash: view.State.Cash, GlobalHalt: halt == "1"}
+	in := pmsim.CheckInput{Side: req.Side, Shares: req.Shares, Cash: view.State.Cash, GlobalHalt: view.GlobalHalt}
 	targetAsset := slugAsset(ev.Slug)
 	for _, p := range view.State.Positions {
 		if p.Settled {
@@ -187,14 +260,12 @@ func (s *Sim) place(ctx context.Context, req OrderReq, proposalID int64) (pmsim.
 	if err := pmsim.Check(acct.Params, pmsim.CheckInput{Side: req.Side, Shares: in.Shares, Held: in.Held, Cash: 1e18, GlobalHalt: in.GlobalHalt}); err != nil {
 		return reject(err.Error())
 	}
-	switch {
-	case m.Closed || (!m.End.IsZero() && !now.Before(m.End)):
+	if marketEnded(m, now) {
 		return reject("市场已结束")
 	}
 
-	book, err := s.BookOf(ctx, m.Tokens[0])
-	if err != nil {
-		return pmsim.Order{}, fmt.Errorf("取盘口：%w", err)
+	if bookErr != nil {
+		return pmsim.Order{}, fmt.Errorf("取盘口：%w", bookErr)
 	}
 	o.BookTime = book.Time
 	ob := pmsim.OutcomeBook(book, req.Outcome)
@@ -220,10 +291,10 @@ func (s *Sim) place(ctx context.Context, req OrderReq, proposalID int64) (pmsim.
 	}
 	if !req.DryRun {
 		// 不在同步系列里的事件（如搜索来的）：自动关注，让同步器刷新它的结果，持仓才能结算
-		if _, through, err := s.store.PMSeriesSync(ctx, ev.Series); err != nil {
+		if _, through, err := tx.PMSeriesSync(ctx, ev.Series); err != nil {
 			return pmsim.Order{}, err
 		} else if ev.Series == "" || through == 0 {
-			if err := s.store.WatchPM(context.WithoutCancel(ctx), ev.Slug, now); err != nil {
+			if err := tx.WatchPM(ctx, ev.Slug, now); err != nil {
 				return pmsim.Order{}, err
 			}
 		}
@@ -233,21 +304,7 @@ func (s *Sim) place(ctx context.Context, req OrderReq, proposalID int64) (pmsim.
 	if (o.ReqAmount > 0 && o.Fill.Gross < o.ReqAmount-0.01) || (o.ReqAmount == 0 && o.Fill.Shares < req.Shares-0.005) {
 		o.Status = pmsim.StatusPartial
 	}
-	return s.save(ctx, o, req.DryRun, proposalID)
-}
-
-func (s *Sim) save(ctx context.Context, o pmsim.Order, dry bool, proposalID int64) (pmsim.Order, error) {
-	if dry {
-		return o, nil
-	}
-	if proposalID > 0 {
-		id, err := s.store.SaveApprovedPMOrder(context.WithoutCancel(ctx), proposalID, o, s.now())
-		o.ID = id
-		return o, err
-	}
-	id, err := s.store.AddPMSimOrder(context.WithoutCancel(ctx), o)
-	o.ID = id
-	return o, err
+	return save()
 }
 
 func (s *Sim) Account(ctx context.Context, id int64) (AccountView, error) {
@@ -257,29 +314,12 @@ func (s *Sim) Account(ctx context.Context, id int64) (AccountView, error) {
 	} else if err != nil {
 		return AccountView{}, err
 	}
-	return s.state(ctx, acct, true)
-}
-
-// state 回放账户；mark 为 true 时用实时盘口给未结算持仓估值（买一）。
-func (s *Sim) state(ctx context.Context, acct store.PMSimAccount, mark bool) (AccountView, error) {
-	orders, err := s.store.PMSimOrders(ctx, acct.ID)
+	v, markets, err := replayAccount(ctx, s.store, acct)
 	if err != nil {
 		return AccountView{}, err
 	}
-	markets, err := s.store.PMSimMarkets(ctx, acct.ID)
-	if err != nil {
-		return AccountView{}, err
-	}
-	v := AccountView{Account: acct, State: pmsim.Replay(acct.Cash, orders, markets), Orders: orders}
-	halt, err := s.store.Meta(ctx, HaltKey)
-	if err != nil {
-		return v, err
-	}
-	v.GlobalHalt = halt == "1"
 	v.Equity = v.State.Cash
-	if mark {
-		s.markPositions(ctx, &v, markets)
-	}
+	s.markPositions(ctx, &v, markets)
 	for i := range v.State.Positions {
 		p := v.State.Positions[i]
 		if !p.Settled {
@@ -295,6 +335,28 @@ func (s *Sim) state(ctx context.Context, acct store.PMSimAccount, mark bool) (Ac
 	return v, nil
 }
 
+type accountReader interface {
+	PMSimOrders(context.Context, int64) ([]pmsim.Order, error)
+	PMSimMarkets(context.Context, int64) (map[string]pmsim.Market, error)
+	Meta(context.Context, string) (string, error)
+}
+
+func replayAccount(ctx context.Context, db accountReader, acct store.PMSimAccount) (AccountView, map[string]pmsim.Market, error) {
+	orders, err := db.PMSimOrders(ctx, acct.ID)
+	if err != nil {
+		return AccountView{}, nil, err
+	}
+	markets, err := db.PMSimMarkets(ctx, acct.ID)
+	if err != nil {
+		return AccountView{}, nil, err
+	}
+	halt, err := db.Meta(ctx, HaltKey)
+	if err != nil {
+		return AccountView{}, nil, err
+	}
+	return AccountView{Account: acct, State: pmsim.Replay(acct.Cash, orders, markets), Orders: orders, GlobalHalt: halt == "1"}, markets, nil
+}
+
 // markPositions 用实时盘口（一次批量请求）给未结算持仓估值：取该结果的买一；没有买盘时为 0。
 func (s *Sim) markPositions(ctx context.Context, v *AccountView, markets map[string]pmsim.Market) {
 	var firsts []string
@@ -303,10 +365,11 @@ func (s *Sim) markPositions(ctx context.Context, v *AccountView, markets map[str
 			firsts = append(firsts, m.Tokens[0])
 		}
 	}
-	if len(firsts) == 0 || s.src == nil {
+	src := s.source()
+	if len(firsts) == 0 || src == nil {
 		return
 	}
-	books, err := s.src.Books(ctx, firsts)
+	books, err := src.Books(ctx, firsts)
 	if err != nil {
 		return // 估值失败不影响查看：按 0 估值
 	}

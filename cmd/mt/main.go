@@ -591,8 +591,9 @@ func cmdServe(args []string) error {
 	if a.pmBook != nil {
 		a.pmBook.OnAlert(pusher.SendAlert)
 	}
-	if a.shadow != nil && a.pm.Configured() {
-		a.shadow.WithBroker(pmtrade.NewSim(a.store, a.pm.Source()), pusher)
+	pmBroker := pmtrade.NewRuntimeSim(a.store, a.pm.Source)
+	if a.shadow != nil {
+		a.shadow.WithBroker(pmBroker, pusher)
 	}
 	var pmArb *job.PMArbMonitor
 	if a.pm.Configured() {
@@ -620,6 +621,7 @@ func cmdServe(args []string) error {
 		Crypto:        a.crypto,
 		CryptoSources: activePluginsOfKind(plugin.KindCrypto, a.cfg.Crypto.Sources),
 		PM:            a.pm,
+		PMSim:         pmBroker,
 		PMBook:        a.pmBook,
 		PMShadow:      a.shadow,
 		PMArb:         pmArb,

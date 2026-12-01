@@ -44,6 +44,84 @@ func (f *fakeSrc) Books(_ context.Context, toks []string) ([]ds.Book, error) {
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
 
+func TestConcurrentBrokersRespectAccountLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cash  float64
+		daily float64
+	}{
+		{name: "cash", cash: 30, daily: 500},
+		{name: "daily", cash: 1000, daily: 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			st, err := store.Open(filepath.Join(t.TempDir(), "orders.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			now := time.Now()
+			ev := ds.PMEvent{ID: "event", Slug: "test-market", Markets: []ds.PMMarket{{
+				ConditionID: "market", Tokens: []string{"yes", "no"}, Outcomes: []string{"Yes", "No"}, Winner: -1,
+			}}}
+			if err := st.SavePMEvents(ctx, []ds.PMEvent{ev}, now); err != nil {
+				t.Fatal(err)
+			}
+			params := pmsim.DefaultParams()
+			params.MaxDailyUSD = tc.daily
+			id, err := st.CreatePMSimAccount(ctx, store.PMSimAccount{Cash: tc.cash, Params: params}, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const count = 20
+			entered, release := make(chan struct{}, count), make(chan struct{})
+			done := make(chan error, count)
+			for range count {
+				b := NewSim(st, nil)
+				b.now = func() time.Time { return now }
+				b.BookOf = func(ctx context.Context, _ string) (ds.Book, error) {
+					entered <- struct{}{}
+					select {
+					case <-release:
+						return ds.Book{Asks: []ds.BookLevel{{Price: .5, Size: 100}}}, nil
+					case <-ctx.Done():
+						return ds.Book{}, ctx.Err()
+					}
+				}
+				go func() {
+					_, err := b.Place(ctx, OrderReq{Account: id, Slug: ev.Slug, Side: pmsim.Buy, Amount: 10})
+					done <- err
+				}()
+			}
+			for range count {
+				select {
+				case <-entered:
+				case <-ctx.Done():
+					t.Fatal("orders did not reach the book lookup")
+				}
+			}
+			close(release)
+			for range count {
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+			}
+			orders, err := st.PMSimOrders(ctx, id)
+			if err != nil || len(orders) != count {
+				t.Fatalf("want %d decisions, got %d: %v", count, len(orders), err)
+			}
+			var spent float64
+			for _, o := range orders {
+				spent += o.Fill.Gross
+			}
+			if !near(spent, 30) {
+				t.Fatalf("filled %.2f, want 30.00", spent)
+			}
+		})
+	}
+}
+
 func TestSimBroker(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
@@ -61,9 +139,7 @@ func TestSimBroker(t *testing.T) {
 	src := &fakeSrc{book: ds.Book{Time: now,
 		Bids: []ds.BookLevel{{Price: 0.49, Size: 100}},
 		Asks: []ds.BookLevel{{Price: 0.50, Size: 20}, {Price: 0.52, Size: 100}}}}
-	b := NewSim(st, nil) // 不实时刷新事件（src 为 nil）
-	b.src = src
-	b.BookOf = src.Book
+	b := NewSim(st, src)
 	b.now = func() time.Time { return now }
 	p := pmsim.DefaultParams()
 	id, err := st.CreatePMSimAccount(ctx, store.PMSimAccount{Name: "t", Cash: 100, Params: p}, now)

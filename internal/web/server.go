@@ -39,6 +39,7 @@ type Options struct {
 	Crypto        *job.CryptoSyncer           // 加密行情同步器；为 nil 时加密页显示未配置
 	CryptoSources []string                    // 已配置的加密行情插件名
 	PM            *job.PMSyncer               // Polymarket 同步器；为 nil 时预测市场页显示未配置
+	PMSim         *pmtrade.Sim                // Web、人工审批和自动策略共用的模拟撮合实例
 	PMBook        *job.PMBookCollector        // 盘口采集器；为 nil 时不采集
 	PMShadow      *job.PMShadow               // 策略影子模式；为 nil 时未启用
 	PMArb         *job.PMArbMonitor           // 后台套利扫描器；为 nil 时按需创建
@@ -93,9 +94,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		runner.OnDailySync(srv.indexWarmup.QueueDaily)
 		runner.OnFastSync(srv.indexWarmup.QueueRadar)
 	}
-	if opt.PM.Configured() {
-		srv.pmSim = pmtrade.NewSim(st, opt.PM.Source())
-	}
+	srv.pmSim = opt.PMSim
 	return srv
 }
 
@@ -123,17 +122,12 @@ func (s *Server) getHub() *ds.Hub {
 	return s.hub
 }
 
-// UpdateRuntimeState 在运行时热重载后同步 Server 内的展示元数据与模拟盘句柄。
+// UpdateRuntimeState 在运行时热重载后同步 Server 内的展示元数据。
 func (s *Server) UpdateRuntimeState(stockSource string, cryptoSources []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stockSource = stockSource
 	s.opt.CryptoSources = cryptoSources
-	if s.opt.PM.Configured() {
-		s.pmSim = pmtrade.NewSim(s.store, s.opt.PM.Source())
-	} else {
-		s.pmSim = nil
-	}
 }
 
 func (s *Server) Handler() http.Handler {

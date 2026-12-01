@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"time"
 
@@ -72,7 +73,11 @@ func (s *Store) PMSimAccounts(ctx context.Context) ([]PMSimAccount, error) {
 
 // PMSimAccountByID 读取账户；没有时返回 sql.ErrNoRows。
 func (s *Store) PMSimAccountByID(ctx context.Context, id int64) (PMSimAccount, error) {
-	return scanPMSimAccount(s.db.QueryRowContext(ctx, `SELECT id, name, cash, params_json, note, created_at FROM pm_sim_account WHERE id=?`, id))
+	return pmSimDB{s.db}.PMSimAccountByID(ctx, id)
+}
+
+func (q pmSimDB) PMSimAccountByID(ctx context.Context, id int64) (PMSimAccount, error) {
+	return scanPMSimAccount(q.db.QueryRowContext(ctx, `SELECT id, name, cash, params_json, note, created_at FROM pm_sim_account WHERE id=?`, id))
 }
 
 func (s *Store) CreatePMSimAccount(ctx context.Context, a PMSimAccount, now time.Time) (int64, error) {
@@ -118,9 +123,11 @@ func (s *Store) AddPMSimOrder(ctx context.Context, o pmsim.Order) (int64, error)
 	return insertPMSimOrder(ctx, s.db, o)
 }
 
-func insertPMSimOrder(ctx context.Context, db interface {
+type sqliteExecutor interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, o pmsim.Order) (int64, error) {
+}
+
+func insertPMSimOrder(ctx context.Context, db sqliteExecutor, o pmsim.Order) (int64, error) {
 	lv, _ := json.Marshal(o.Fill.Levels)
 	var bookT int64
 	if !o.BookTime.IsZero() {
@@ -138,7 +145,11 @@ func insertPMSimOrder(ctx context.Context, db interface {
 
 // PMSimOrders 返回账户的委托（按时间升序）。
 func (s *Store) PMSimOrders(ctx context.Context, account int64) ([]pmsim.Order, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,account_id,t,slug,cond,token,outcome,outcome_name,question,side,req_shares,req_amount,limit_p,
+	return pmSimDB{s.db}.PMSimOrders(ctx, account)
+}
+
+func (q pmSimDB) PMSimOrders(ctx context.Context, account int64) ([]pmsim.Order, error) {
+	rows, err := q.db.QueryContext(ctx, `SELECT id,account_id,t,slug,cond,token,outcome,outcome_name,question,side,req_shares,req_amount,limit_p,
 		source,status,reason,shares,gross,fee,levels,book_t FROM pm_sim_order WHERE account_id=? ORDER BY t, id`, account)
 	if err != nil {
 		return nil, err
@@ -165,8 +176,12 @@ func (s *Store) PMSimOrders(ctx context.Context, account int64) ([]pmsim.Order, 
 
 // PMSimMarkets 读取账户委托涉及的市场（回放结算、估值用）。
 func (s *Store) PMSimMarkets(ctx context.Context, account int64) (map[string]pmsim.Market, error) {
+	return pmSimDB{s.db}.PMSimMarkets(ctx, account)
+}
+
+func (q pmSimDB) PMSimMarkets(ctx context.Context, account int64) (map[string]pmsim.Market, error) {
 	out := map[string]pmsim.Market{}
-	rows, err := s.db.QueryContext(ctx, `SELECT m.condition_id, m.data, m.winner, e.slug FROM pm_market m JOIN pm_event e ON e.id=m.event_id
+	rows, err := q.db.QueryContext(ctx, `SELECT m.condition_id, m.data, m.winner, e.slug FROM pm_market m JOIN pm_event e ON e.id=m.event_id
 		WHERE m.condition_id IN (SELECT DISTINCT cond FROM pm_sim_order WHERE account_id=?)`, account)
 	if err != nil {
 		return nil, err
@@ -190,8 +205,12 @@ func (s *Store) PMSimMarkets(ctx context.Context, account int64) (map[string]pms
 // ---- 全局开关（meta 表） ----
 
 func (s *Store) Meta(ctx context.Context, key string) (string, error) {
+	return pmSimDB{s.db}.Meta(ctx, key)
+}
+
+func (q pmSimDB) Meta(ctx context.Context, key string) (string, error) {
 	var v string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, key).Scan(&v)
+	err := q.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, key).Scan(&v)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -201,4 +220,47 @@ func (s *Store) Meta(ctx context.Context, key string) (string, error) {
 func (s *Store) SetMeta(ctx context.Context, key, value string) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
 	return err
+}
+
+type pmSimDB struct {
+	db interface {
+		sqliteExecutor
+		QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	}
+}
+
+// PMSimOrderTx 在同一 SQLite 写事务内读取账户状态并提交委托。
+type PMSimOrderTx struct{ pmSimDB }
+
+func (s *Store) WithPMSimOrderTx(ctx context.Context, fn func(*PMSimOrderTx) error) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			if _, err := conn.ExecContext(context.Background(), `ROLLBACK`); err != nil {
+				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			}
+		}
+	}()
+	if err := fn(&PMSimOrderTx{pmSimDB{conn}}); err != nil {
+		return err
+	}
+	_, err = conn.ExecContext(ctx, `COMMIT`)
+	committed = err == nil
+	return err
+}
+
+func (tx *PMSimOrderTx) SaveOrder(ctx context.Context, o pmsim.Order, proposalID int64, now time.Time) (int64, error) {
+	if proposalID > 0 {
+		return approvePMOrder(ctx, tx.db, proposalID, o, now)
+	}
+	return insertPMSimOrder(ctx, tx.db, o)
 }

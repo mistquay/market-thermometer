@@ -16,16 +16,20 @@ import (
 
 // ---- 预测市场模拟盘 ----
 
-func (s *Server) pmSimReady(w http.ResponseWriter) bool {
-	if s.pmSim == nil {
+func (s *Server) getPMSim(w http.ResponseWriter) *pmtrade.Sim {
+	s.mu.RLock()
+	broker, pm := s.pmSim, s.opt.PM
+	s.mu.RUnlock()
+	if broker == nil || (pm != nil && !pm.Configured()) {
 		writeErr(w, http.StatusBadRequest, "未配置预测市场数据源")
-		return false
+		return nil
 	}
-	return true
+	return broker
 }
 
 func (s *Server) pmSimState(w http.ResponseWriter, r *http.Request) {
-	if !s.pmSimReady(w) {
+	broker := s.getPMSim(w)
+	if broker == nil {
 		return
 	}
 	ctx := r.Context()
@@ -36,7 +40,7 @@ func (s *Server) pmSimState(w http.ResponseWriter, r *http.Request) {
 	}
 	views := []pmtrade.AccountView{}
 	for _, a := range accts {
-		v, err := s.pmSim.Account(ctx, a.ID)
+		v, err := broker.Account(ctx, a.ID)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
@@ -53,7 +57,7 @@ func (s *Server) pmSimState(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) createPMSimAccount(w http.ResponseWriter, r *http.Request) {
-	if !s.pmSimReady(w) {
+	if s.getPMSim(w) == nil {
 		return
 	}
 	var req struct {
@@ -88,7 +92,8 @@ func (s *Server) createPMSimAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pmSimAccount(w http.ResponseWriter, r *http.Request) {
-	if !s.pmSimReady(w) {
+	broker := s.getPMSim(w)
+	if broker == nil {
 		return
 	}
 	id, ok := pathID(r, "id")
@@ -96,7 +101,7 @@ func (s *Server) pmSimAccount(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "账户 ID 无效")
 		return
 	}
-	v, err := s.pmSim.Account(r.Context(), id)
+	v, err := broker.Account(r.Context(), id)
 	if errors.Is(err, pmtrade.ErrInvalid) {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
@@ -153,7 +158,8 @@ func (s *Server) deletePMSimAccount(w http.ResponseWriter, r *http.Request) {
 
 // placePMSimOrder 下单（dryRun 为 true 时只试算）。风控拒单返回 200 与 status=rejected；请求无效返回 400。
 func (s *Server) placePMSimOrder(w http.ResponseWriter, r *http.Request) {
-	if !s.pmSimReady(w) {
+	broker := s.getPMSim(w)
+	if broker == nil {
 		return
 	}
 	var req pmtrade.OrderReq
@@ -162,7 +168,7 @@ func (s *Server) placePMSimOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Source = "manual" // 网页下单一律记为人工
-	o, err := s.pmSim.Place(r.Context(), req)
+	o, err := broker.Place(r.Context(), req)
 	if errors.Is(err, pmtrade.ErrInvalid) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -247,11 +253,8 @@ func (s *Server) pmProposals(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pmProposalApprove(w http.ResponseWriter, r *http.Request) {
-	s.mu.RLock()
-	sim := s.pmSim
-	s.mu.RUnlock()
-	if sim == nil {
-		writeErr(w, http.StatusBadRequest, "未配置预测市场数据源")
+	broker := s.getPMSim(w)
+	if broker == nil {
 		return
 	}
 	id, ok := pathID(r, "id")
@@ -294,7 +297,7 @@ func (s *Server) pmProposalApprove(w http.ResponseWriter, r *http.Request) {
 	if amt <= 0 {
 		amt = prop.SuggestedUSD
 	}
-	o, err := sim.PlaceProposal(ctx, id, pmtrade.OrderReq{
+	o, err := broker.PlaceProposal(ctx, id, pmtrade.OrderReq{
 		Account: acctID, Slug: prop.Slug, Cond: prop.Cond, Outcome: prop.Outcome,
 		Side: pmsim.Buy, Amount: amt, Limit: prop.P, Source: "hitl:" + prop.Strategy,
 	})
