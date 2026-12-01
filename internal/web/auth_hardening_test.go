@@ -8,6 +8,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"market-thermometer/internal/config"
 	"market-thermometer/internal/store"
 )
 
@@ -29,6 +30,31 @@ func TestAuthHostAndFramePolicy(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost/", nil))
 	if w.Code != http.StatusOK || w.Header().Get("X-Frame-Options") != "DENY" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
 		t.Fatalf("static response: %d %v", w.Code, w.Header())
+	}
+}
+
+func TestHostAllowlistAcceptsIPLiteralAndConfiguredHost(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "auth-hosts.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg := config.Default()
+	cfg.Listen = "0.0.0.0:8080"
+	cfg.AllowedHosts = []string{"example.com"}
+	h := New(Options{Config: cfg}, st, nil, nil).Handler()
+	for _, host := range []string{"192.168.1.5:8080", "[::1]:8080", "example.com"} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "http://"+host+"/healthz", nil)
+		h.ServeHTTP(w, r)
+		if w.Code == http.StatusForbidden {
+			t.Errorf("host %q was rejected: %s", host, w.Body.String())
+		}
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://evil.com/healthz", nil))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("unconfigured hostname status = %d", w.Code)
 	}
 }
 

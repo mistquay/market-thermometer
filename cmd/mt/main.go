@@ -145,6 +145,7 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 	dbFlag := fs.String("db", "", "SQLite 主数据库路径（默认 data/mt.db，时序库自动落盘至同目录 market.duckdb）")
 	tickFlag := fs.String("tick-db", "", "可选：旧版高频盘口 SQLite 路径（启动时自动无损迁入 market.duckdb）")
 	listenFlag := fs.String("listen", "", "可选：临时覆盖 HTTP 监听地址（如 127.0.0.1:8091）")
+	allowedHostsFlag := fs.String("allowed-hosts", "", "可选：额外允许的 Host，逗号分隔（也可用 MT_ALLOWED_HOSTS）")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -234,6 +235,23 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 		cfg.Listen = *listenFlag
 	} else if v := strings.TrimSpace(os.Getenv("MT_LISTEN")); v != "" {
 		cfg.Listen = v
+	}
+	allowedHosts := strings.TrimSpace(os.Getenv("MT_ALLOWED_HOSTS"))
+	if strings.TrimSpace(*allowedHostsFlag) != "" {
+		allowedHosts = strings.Trim(strings.TrimSpace(allowedHosts+","+*allowedHostsFlag), ",")
+	}
+	if allowedHosts != "" {
+		seen := make(map[string]bool, len(cfg.AllowedHosts))
+		for _, host := range cfg.AllowedHosts {
+			seen[config.NormalizeHost(host)] = true
+		}
+		for _, raw := range strings.Split(allowedHosts, ",") {
+			host := config.NormalizeHost(raw)
+			if host != "" && !seen[host] {
+				cfg.AllowedHosts = append(cfg.AllowedHosts, host)
+				seen[host] = true
+			}
+		}
 	}
 	if err := cfg.Normalize(); err != nil {
 		st.Close()
@@ -705,7 +723,7 @@ func cmdServe(args []string) error {
 			log.Printf("Polymarket 后台套利扫描已启用：每 90s")
 		}
 	}
-	log.Printf("mt %s (%s) listening on http://%s  已启用指标源: %v  分析引擎: %s", version, commit, a.cfg.Listen, a.hub.Sources(), store.AnalyticalEngine)
+	log.Printf("mt %s (%s) listening on http://%s  允许的 Host: %v  已启用指标源: %v  分析引擎: %s", version, commit, a.cfg.Listen, a.cfg.AllowedHosts, a.hub.Sources(), store.AnalyticalEngine)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

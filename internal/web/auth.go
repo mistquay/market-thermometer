@@ -152,6 +152,16 @@ func allowedHosts(cfg *config.Config) map[string]bool {
 	return hosts
 }
 
+func hostAllowed(host string, allow map[string]bool) bool {
+	host = config.NormalizeHost(host)
+	if allow[host] {
+		return true
+	}
+	// IP literals are safe to accept even when the service listens on all
+	// interfaces. A rebinding page can only supply a DNS name as Host.
+	return net.ParseIP(host) != nil
+}
+
 func publicListen(addr string) bool {
 	host := requestHost(addr)
 	return !strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback()

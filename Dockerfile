@@ -41,6 +41,7 @@ USER nonroot:nonroot
 ENV TZ=Asia/Shanghai \
     MT_DB=/app/data/mt.db \
     MT_LISTEN=0.0.0.0:8080
+# 如通过 Caddy/Nginx 使用域名访问，可在运行时设置 MT_ALLOWED_HOSTS=research.example.com
 
 EXPOSE 8080
 VOLUME ["/app/data"]

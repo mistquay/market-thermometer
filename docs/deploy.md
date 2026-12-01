@@ -31,7 +31,7 @@ sudo chmod 600 /opt/mt/config.yaml
 
 `config.yaml` 要点（完整字段见 `config.example.yaml`）：
 
-- `listen: 127.0.0.1:8080`：只监听本机，由 Caddy 对外提供 HTTPS。
+- `listen: 127.0.0.1:8080`：只监听本机，由 Caddy 对外提供 HTTPS。若服务直接监听 `0.0.0.0`，IP 字面量自动允许，域名请用 `MT_ALLOWED_HOSTS=research.example.com` 或 `mt serve -allowed-hosts research.example.com` 配置。Caddy 的 `Host` 会透传到后端，因此必须加入该域名。
 - `db_path: data/mt.db`：相对路径以工作目录为准（systemd 里设为 `/opt/mt`）。
 - `http_proxy`：只给 Telegram 用，大陆服务器直连不了 `api.telegram.org`。可以填海外 HTTP 代理，或者不用 Telegram 渠道。A 股数据源一律直连。
 - `stocks`：服务器上用通达信插件 `tdx`（见第 6 节）。

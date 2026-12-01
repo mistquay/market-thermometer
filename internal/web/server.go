@@ -344,8 +344,9 @@ func (s *Server) Handler() http.Handler {
 		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.allowedHosts[requestHost(r.Host)] {
-			writeErr(w, http.StatusForbidden, "host not allowed")
+		host := requestHost(r.Host)
+		if !hostAllowed(host, s.allowedHosts) {
+			writeErr(w, http.StatusForbidden, "host "+host+" not allowed; configure allowed_hosts, MT_ALLOWED_HOSTS, or -allowed-hosts")
 			return
 		}
 		root.ServeHTTP(w, r)

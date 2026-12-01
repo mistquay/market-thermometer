@@ -10,6 +10,8 @@ services:
       TZ: Asia/Shanghai
       MT_DB: /app/data/mt.db
       MT_LISTEN: 0.0.0.0:8080
+      # 反向代理域名按逗号分隔，IP 字面量会自动允许
+      # MT_ALLOWED_HOSTS: research.example.com
     volumes:
       # 持久化 SQLite 主库（mt.db）、高频盘口库（mt-tick.db）与日志
       # 镜像以 distroless nonroot (65532:65532) 运行；若宿主机挂载目录无写权限可执行: chown -R 65532:65532 ./data
