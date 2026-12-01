@@ -128,7 +128,16 @@ func TestFullMarketDueSurvivesMidnight(t *testing.T) {
 	s.tickStocks(ctx)
 	s.tickStocks(ctx)
 	if calls != 1 {
-		t.Fatalf("got %d attempts across midnight, want one", calls)
+		t.Fatalf("got %d attempts for the queued trading day, want one", calls)
+	}
+	clock = at("2026-12-02", "17:00")
+	if err := s.queueStocks(ctx, "2026-12-02"); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(fullStocksDelay)
+	s.tickStocks(ctx)
+	if calls != 2 {
+		t.Fatalf("next trading day should queue a new full-market sync, got %d calls", calls)
 	}
 }
 

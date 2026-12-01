@@ -25,6 +25,7 @@ const (
 	FullStocksDelayed      = "delayed"
 	FullStocksManual       = "manual"
 	settingFullStocksDue   = "schedule.full_stocks.due"
+	settingFullStocksDate  = "schedule.full_stocks.date"
 	settingFullStocksDone  = "schedule.full_stocks.done"
 	settingFullStocksRetry = "schedule.full_stocks.retry"
 	settingMaintenanceDone = "schedule.daily_maintenance.done"
@@ -129,15 +130,16 @@ func (s *Scheduler) runStocks(ctx context.Context) {
 
 func (s *Scheduler) queueStocks(ctx context.Context, today string) error {
 	st := s.runner.store
-	due, err := st.Setting(ctx, settingFullStocksDue)
+	queuedDate, err := st.Setting(ctx, settingFullStocksDate)
 	if err != nil {
 		return err
 	}
-	if queued, err := time.Parse(time.RFC3339Nano, due); err == nil && queued.In(ds.Shanghai).Format(time.DateOnly) >= today {
+	if queuedDate == today {
 		return nil
 	}
 	return st.SetSettings(ctx, map[string]string{
 		settingFullStocksDue:   s.now().In(ds.Shanghai).Add(fullStocksDelay).Format(time.RFC3339Nano),
+		settingFullStocksDate:  today,
 		settingFullStocksRetry: "0",
 	})
 }
@@ -157,8 +159,14 @@ func (s *Scheduler) tickStocks(ctx context.Context) {
 	if err != nil || now.Before(due) {
 		return
 	}
-	dueDate := due.In(ds.Shanghai).Format(time.DateOnly)
-	if dueDate != today {
+	taskDate, err := st.Setting(ctx, settingFullStocksDate)
+	if err != nil {
+		return
+	}
+	if taskDate == "" {
+		taskDate = due.In(ds.Shanghai).Format(time.DateOnly)
+	}
+	if now.Sub(due) > 24*time.Hour {
 		return
 	}
 	done, err := st.Setting(ctx, settingFullStocksDone)
@@ -169,8 +177,8 @@ func (s *Scheduler) tickStocks(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	if mode != FullStocksManual && done < dueDate {
-		if !s.tryFullStocks(ctx, dueDate) {
+	if mode != FullStocksManual && done < taskDate {
+		if !s.tryFullStocks(ctx, taskDate) {
 			return
 		}
 	}
