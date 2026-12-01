@@ -5,6 +5,7 @@ import EChart, { cssVar, type EChartsOption } from './EChart'
 import { pct, TIER_SHORT, VALUATION_ANCHORS } from './temperature'
 import { useTheme } from './theme'
 import BacktestSignals from './BacktestSignals'
+import BacktestVisuals from './BacktestVisuals'
 import CustomStrategy from './CustomStrategy'
 import RotationStrategy from './RotationStrategy'
 import Robustness from './Robustness'
@@ -12,7 +13,7 @@ import { useConfirm, useToast } from './ui/Feedback'
 
 type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean }
 type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
-type TabKey = 'equity' | 'signals' | 'robust' | 'ablation'
+type TabKey = 'equity' | 'visuals' | 'signals' | 'robust' | 'ablation'
 
 const BEGINNER_PRESETS: { id: string; label: string; desc: string; apply: (base: FullParams) => FullParams }[] = [
   {
@@ -176,6 +177,7 @@ export default function Backtest() {
   const [ablation, setAblation] = useState<AblationResp | null>(null)
   const [ablationBusy, setAblationBusy] = useState(false)
   const [tab, setTab] = useState<TabKey>('equity')
+  const [visualStrategy, setVisualStrategy] = useState('')
   const [workbench, setWorkbench] = useState<'thermo' | 'custom' | 'rotation'>('thermo')
 
   // 支持多选勾选曲线对比 + 可点击展开/再次点击取消单策略检视
@@ -649,6 +651,7 @@ export default function Backtest() {
   const valBase = stratOf('valuation')
   const holdBase = stratOf('hold')
   const focusStrat = activeStratObj ?? layered ?? thermo
+  const strategyForVisuals = r?.strategies.find((strategy) => strategy.name === visualStrategy) ?? focusStrat
 
   const shownGroups = SCHEMA.filter((g) => !g.advanced || showAdvanced)
 
@@ -1033,6 +1036,7 @@ export default function Backtest() {
               <TrendingUp className="h-4 w-4" />
               策略净值对比
             </button>
+            <button type="button" role="tab" aria-selected={tab === 'visuals'} className={`tab-btn ${tab === 'visuals' ? 'on' : ''}`} onClick={() => setTab('visuals')}>专业图表</button>
             <button type="button" role="tab" aria-selected={tab === 'signals'} className={`tab-btn ${tab === 'signals' ? 'on' : ''}`} onClick={() => setTab('signals')}>
               <FlaskConical className="h-4 w-4" />
               信号胜率评估
@@ -1245,6 +1249,16 @@ export default function Backtest() {
               )}
             </>
           )}
+
+          {r && r.days > 0 && tab === 'visuals' && strategyForVisuals && <BacktestVisuals
+            dates={r.dates} equity={strategyForVisuals.equity} benchEquity={holdBase?.equity ?? []} position={strategyForVisuals.position}
+            label={strategyForVisuals.label}
+            toolbar={<label className="flex items-center gap-2 text-xs">分析策略
+              <select value={strategyForVisuals.name} onChange={(event) => setVisualStrategy(event.target.value)}>
+                {r.strategies.map((s) => <option key={s.name} value={s.name}>{s.label}</option>)}
+              </select>
+            </label>}
+          />}
 
           {r && r.days > 0 && tab === 'signals' && <BacktestSignals r={r} split={split} />}
 

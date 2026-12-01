@@ -14,6 +14,7 @@ import {
   type StrategyIndex,
 } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
+import BacktestVisuals from './BacktestVisuals'
 import { pct } from './temperature'
 import { useTheme } from './theme'
 import { useConfirm, useToast } from './ui/Feedback'
@@ -387,6 +388,7 @@ export default function CustomStrategy() {
   const [plugins, setPlugins] = useState<{name: string; label: string}[]>([])
   const [indices, setIndices] = useState<StrategyIndex[]>([{ code: '000300', name: '沪深300' }])
   const [result, setResult] = useState<CustomBacktestResult | null>(null)
+  const [resultTab, setResultTab] = useState<'summary' | 'visuals'>('summary')
   const [elapsedMs, setElapsedMs] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -1123,6 +1125,12 @@ export default function CustomStrategy() {
             ))}
           </section>
 
+          <div className="tabs-bar" role="tablist" aria-label="单标的回测结果">
+            <button type="button" role="tab" aria-selected={resultTab === 'summary'} className={`tab-btn ${resultTab === 'summary' ? 'on' : ''}`} onClick={() => setResultTab('summary')}>回测明细</button>
+            <button type="button" role="tab" aria-selected={resultTab === 'visuals'} className={`tab-btn ${resultTab === 'visuals' ? 'on' : ''}`} onClick={() => setResultTab('visuals')}>专业图表</button>
+          </div>
+          {resultTab === 'visuals' ? <BacktestVisuals dates={result.dates} equity={result.equity} benchEquity={result.benchEquity}
+            position={result.position} trades={trades} label={stratName.trim() || '自定义策略'} /> : <>
           {equityOption && (
             <section className="panel overflow-hidden">
               <div className="panel-head border-b border-[var(--line)]">
@@ -1243,6 +1251,7 @@ export default function CustomStrategy() {
               </div>
             )}
           </section>
+          </>}
         </div>
       )}
     </div>

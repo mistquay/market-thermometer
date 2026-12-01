@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Play, Save, Trash2 } from 'lucide-react'
 import { api, type CustomStrategyItem, type RotationResult, type RotationSpec } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
+import BacktestVisuals from './BacktestVisuals'
 import { useTheme } from './theme'
 import { useConfirm, useToast } from './ui/Feedback'
 import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
@@ -24,6 +25,7 @@ export default function RotationStrategy() {
   const [spec, setSpec] = useState<RotationSpec>(defaults)
   const [codes, setCodes] = useState(defaults.universe.join('、'))
   const [result, setResult] = useState<RotationResult | null>(null)
+  const [resultTab, setResultTab] = useState<'summary' | 'visuals'>('summary')
   const [saved, setSaved] = useState<CustomStrategyItem[]>([])
   const [selected, setSelected] = useState<number | undefined>()
   const [name, setName] = useState(templates[0].name)
@@ -87,6 +89,7 @@ export default function RotationStrategy() {
       type: 'line', name: code === 'cash' ? '现金' : code, stack: 'positions', showSymbol: false, step: 'end', areaStyle: {}, data: values,
     })),
   } : {}, [result, legend])
+  const invested = useMemo(() => result?.weights.cash?.map(cash => Math.max(0, Math.min(1, 1 - cash))), [result])
 
   return <div className="grid grid-cols-1 gap-4 xl:grid-cols-[300px_minmax(0,1fr)]">
     <section className="panel self-start p-4" aria-label="轮动条件">
@@ -135,6 +138,11 @@ export default function RotationStrategy() {
       {error && <div className="error" role="alert">{error}</div>}
       {!result && <div className="panel p-5" aria-live="polite">{busy === 'run' ? '正在读取日线并计算轮动表现…' : '选择一套模板，或填写轮动条件后运行。'}</div>}
       {result && <>
+        <div className="tabs-bar" role="tablist" aria-label="轮动回测结果">
+          <button type="button" role="tab" aria-selected={resultTab === 'summary'} className={`tab-btn ${resultTab === 'summary' ? 'on' : ''}`} onClick={() => setResultTab('summary')}>回测明细</button>
+          <button type="button" role="tab" aria-selected={resultTab === 'visuals'} className={`tab-btn ${resultTab === 'visuals' ? 'on' : ''}`} onClick={() => setResultTab('visuals')}>专业图表</button>
+        </div>
+        {resultTab === 'visuals' ? <BacktestVisuals dates={result.dates} equity={result.equity} benchEquity={result.benchEquity} position={invested} label="轮动净值" /> : <>
         <section className="panel p-4">
           <h2 className="mt-0 text-base font-semibold">轮动净值</h2>
           <p className="muted text-xs">累计换手 {percent(result.turnover)} · 成交调仓 {result.rebalances} 次 · 收盘评分，下一交易日成交</p>
@@ -150,6 +158,7 @@ export default function RotationStrategy() {
             {result.yearly.map((row) => <tr key={row.year}><th scope="row">{row.year}</th><td>{percent(row.return)}</td><td>{percent(row.benchmark)}</td><td>{percent(row.excess)}</td><td>{percent(row.maxDD)}</td></tr>)}
           </tbody></table></div>
         </section>
+        </>}
       </>}
       <RotationDiagnostics spec={inputSpec()} />
     </div>
