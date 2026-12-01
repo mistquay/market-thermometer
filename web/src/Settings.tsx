@@ -3,6 +3,7 @@ import { Bell, Clock, FileCheck2, Plus, Send, Shield, Trash2 } from 'lucide-reac
 import { api, ApiError, type AuditEntry, type NotifyChannel, type NotifyKind, type NotifyState } from './api'
 import { ConfigPanel } from './ConfigPanel'
 import { useConfirm, useToast } from './ui/Feedback'
+import WorkspaceTransfer from './WorkspaceTransfer'
 
 type Draft = { id: number; kind: string; name: string; config: Record<string, string>; masked: Record<string, string>; enabled: boolean }
 type SettingsTab = 'notify' | 'system' | 'audit'
@@ -33,6 +34,7 @@ const ACTION_LABEL: Record<string, string> = {
   'storage.export_parquet': '导出 Parquet 投研快照',
   'storage.import_parquet': '导入 Parquet 投研快照',
   'storage.delete_snapshot': '删除本地快照包',
+  'workspace.import': '合并恢复投研工作区',
 }
 
 export default function Settings() {
@@ -434,7 +436,10 @@ export default function Settings() {
         </>
       )}
 
-      {tab === 'system' && <ConfigPanel onSaved={loadAudits} />}
+      {tab === 'system' && <>
+        <WorkspaceTransfer onRestored={loadAudits} />
+        <ConfigPanel onSaved={loadAudits} />
+      </>}
 
       {tab === 'audit' && (
         <section className="panel">

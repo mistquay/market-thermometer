@@ -366,6 +366,9 @@ export type FreshnessReport = { settings: FreshnessSettings; domains: {
   key: FreshnessKey; name: string; latest: string; expected: string; covered: number; current: number; total: number
   status: 'missing' | 'lagging' | 'partial' | 'fresh' | 'disabled'; detail?: string
 }[] }
+
+export type WorkspaceGroup = 'strategies' | 'rotations' | 'params' | 'portfolios' | 'watchlist' | 'presets' | 'alerts' | 'notes'
+export type WorkspaceImportReport = { groups: Partial<Record<WorkspaceGroup, { added: number; skipped: number; unlinked?: number }>>; confirm: string }
 export type ScreenerResp = {
   asOf: string; universe: number; total: number; watched?: number; elapsedMs: number; items: ScreenerRow[]
   backtest?: ScreenerBacktestSummary | null
@@ -793,6 +796,8 @@ export const api = {
   sectorETFs: () => request<{ asOf: string; items: SectorETFRow[]; elapsedMs: number }>('GET', '/api/sector-etfs'),
   marketBreadth: () => request<MarketBreadth>('GET', '/api/market/breadth-detail'),
   dataFreshness: () => request<FreshnessReport>('GET', '/api/data/freshness'),
+  importWorkspace: (mode: 'preview' | 'merge', workspace: unknown, selection: WorkspaceGroup[], confirm?: string) =>
+    request<WorkspaceImportReport>('POST', '/api/workspace/import', { mode, workspace, selection, confirm }),
   saveFreshnessSettings: (patch: Partial<FreshnessSettings>) => request<FreshnessSettings>('PUT', '/api/data/freshness/settings', patch),
   startIndexWarmup: (scope: 'cn-indices' | 'global-indices') => request<JobStatus>('POST', `/api/data/freshness/${scope}/sync`, {}),
   watchStock: (kind: string, code: string) => request<{ ok: boolean }>('POST', '/api/stocks/watch', { kind, code }),

@@ -137,6 +137,8 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	}))
 	api.HandleFunc("GET /api/config", s.auth(s.configGet))
+	api.HandleFunc("GET /api/workspace/export", s.auth(s.exportWorkspace))
+	api.HandleFunc("POST /api/workspace/import", s.auth(s.importWorkspace))
 	api.HandleFunc("PUT /api/config", s.auth(s.configSave))
 	api.HandleFunc("POST /api/config/reset", s.auth(s.configReset))
 	api.HandleFunc("POST /api/config/test-proxy", s.auth(s.configTestProxy))

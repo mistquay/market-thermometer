@@ -107,6 +107,14 @@ func (s *Store) SavePortfolio(ctx context.Context, p Portfolio, now time.Time) (
 		return 0, err
 	}
 	defer tx.Rollback()
+	id, err := savePortfolioTx(ctx, tx, p, now)
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
+}
+
+func savePortfolioTx(ctx context.Context, tx *sql.Tx, p Portfolio, now time.Time) (int64, error) {
 	id := p.ID
 	if id == 0 {
 		r, err := tx.ExecContext(ctx, `INSERT INTO portfolio(name,note,start_date,created_at,updated_at) VALUES(?,?,?,?,?)`,
@@ -136,7 +144,7 @@ func (s *Store) SavePortfolio(ctx context.Context, p Portfolio, now time.Time) (
 			return 0, err
 		}
 	}
-	return id, tx.Commit()
+	return id, nil
 }
 
 // DeletePortfolio 删除组合及其持仓。

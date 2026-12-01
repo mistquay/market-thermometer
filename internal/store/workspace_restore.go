@@ -1,0 +1,350 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"market-thermometer/internal/backtest"
+)
+
+var ErrWorkspaceConfirmation = errors.New("请先预览同一份备份和恢复范围，再确认合并")
+
+type WorkspaceCount struct {
+	Added    int `json:"added"`
+	Skipped  int `json:"skipped"`
+	Unlinked int `json:"unlinked,omitempty"`
+}
+
+type WorkspaceReport struct {
+	Groups  map[string]WorkspaceCount `json:"groups"`
+	Confirm string                    `json:"confirm"`
+}
+
+type WorkspaceValidationError struct{ Message string }
+
+func (e *WorkspaceValidationError) Error() string { return e.Message }
+
+func invalidWorkspace(message string, args ...any) error {
+	return &WorkspaceValidationError{Message: fmt.Sprintf(message, args...)}
+}
+
+type workspaceMerge struct {
+	ctx           context.Context
+	tx            *sql.Tx
+	now           time.Time
+	report        WorkspaceReport
+	portfolioRefs map[string]int64
+}
+
+// RestoreWorkspace runs preview against the same transaction as a merge, rolling back the preview.
+func (s *Store) RestoreWorkspace(ctx context.Context, backup WorkspaceBackup, selected []string, preview bool, confirmed string, now time.Time) (WorkspaceReport, error) {
+	var out WorkspaceReport
+	if backup.SchemaVersion != WorkspaceVersion {
+		return out, invalidWorkspace("仅支持版本 %d 的投研工作区备份", WorkspaceVersion)
+	}
+	if selected == nil {
+		selected = slices.Clone(WorkspaceGroups)
+	} else {
+		selected = slices.Clone(selected)
+	}
+	if len(selected) == 0 || len(selected) > len(WorkspaceGroups) {
+		return out, invalidWorkspace("请选择要恢复的投研资产")
+	}
+	slices.Sort(selected)
+	for i, key := range selected {
+		if !slices.Contains(WorkspaceGroups, key) || (i > 0 && selected[i-1] == key) {
+			return out, invalidWorkspace("恢复范围中含未知或重复的资产类别")
+		}
+	}
+	backup.ExportedAt = ""
+	encoded, err := json.Marshal(struct {
+		Backup   WorkspaceBackup
+		Selected []string
+	}{backup, selected})
+	if err != nil {
+		return out, err
+	}
+	sum := sha256.Sum256(encoded)
+	out = WorkspaceReport{Groups: map[string]WorkspaceCount{}, Confirm: hex.EncodeToString(sum[:])}
+	if !preview && confirmed != out.Confirm {
+		return out, ErrWorkspaceConfirmation
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	m := workspaceMerge{ctx: ctx, tx: tx, now: now, report: out, portfolioRefs: map[string]int64{}}
+	for _, group := range WorkspaceGroups {
+		if !slices.Contains(selected, group) {
+			continue
+		}
+		out.Groups[group] = WorkspaceCount{}
+		switch group {
+		case "strategies":
+			err = m.strategies(group, backup.Strategies)
+		case "rotations":
+			err = m.strategies(group, backup.Rotations)
+		case "params":
+			err = m.params(backup.Params)
+		case "portfolios":
+			err = m.portfolios(backup.Portfolios, true)
+		case "watchlist":
+			err = m.watchlist(backup.Watchlist)
+		case "presets":
+			err = m.presets(backup.Presets)
+		case "alerts":
+			err = m.alerts(backup.Alerts)
+		case "notes":
+			if !slices.Contains(selected, "portfolios") {
+				if err = m.portfolios(backup.Portfolios, false); err != nil {
+					break
+				}
+			}
+			err = m.notes(backup.Notes)
+		}
+		if err != nil {
+			return WorkspaceReport{}, err
+		}
+	}
+	if preview {
+		return out, nil
+	}
+	return out, tx.Commit()
+}
+
+func validWorkspaceName(name string, limit int) bool {
+	return name != "" && len([]rune(name)) <= limit
+}
+
+func (m *workspaceMerge) count(group string, added, unlinked bool) {
+	v := m.report.Groups[group]
+	if added {
+		v.Added++
+	} else {
+		v.Skipped++
+	}
+	if unlinked {
+		v.Unlinked++
+	}
+	m.report.Groups[group] = v
+}
+
+func (m *workspaceMerge) insert(group, query string, args ...any) error {
+	r, err := m.tx.ExecContext(m.ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	n, err := r.RowsAffected()
+	if err == nil {
+		m.count(group, n > 0, false)
+	}
+	return err
+}
+
+func (m *workspaceMerge) strategies(group string, items []WorkspaceStrategy) error {
+	for _, v := range items {
+		v.Name = strings.TrimSpace(v.Name)
+		if !validWorkspaceName(v.Name, 40) || (v.Spec.Rotation != nil) != (group == "rotations") {
+			return invalidWorkspace("备份中的策略名称或类别无效")
+		}
+		if v.Spec.Plugin != "" && !workspacePluginID.MatchString(v.Spec.Plugin) {
+			return invalidWorkspace("备份中的插件标识无效")
+		}
+		for key := range v.Spec.PluginSettings {
+			if workspaceSensitiveKey(key) || !workspacePluginID.MatchString(strings.ToLower(key)) {
+				return invalidWorkspace("备份中的策略插件参数包含不支持的字段")
+			}
+		}
+		if err := backtest.ValidateCustomSpec(&v.Spec); err != nil {
+			return invalidWorkspace("备份中有无效策略：%s", err)
+		}
+		spec, err := json.Marshal(v.Spec)
+		if err != nil {
+			return err
+		}
+		if err := m.insert(group, `INSERT INTO custom_strategy(name,description,spec_json,created_at,updated_at,watch_enabled)
+			SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM custom_strategy WHERE name=? AND description=? AND spec_json=?)`,
+			v.Name, v.Description, string(spec), ts(m.now), ts(m.now), v.WatchEnabled, v.Name, v.Description, string(spec)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *workspaceMerge) params(items []WorkspaceParams) error {
+	for _, v := range items {
+		v.Name = strings.TrimSpace(v.Name)
+		if !validWorkspaceName(v.Name, 80) {
+			return invalidWorkspace("备份中的参数集名称无效")
+		}
+		if err := v.Params.Validate(); err != nil {
+			return invalidWorkspace("备份中有无效参数集：%s", err)
+		}
+		params, err := json.Marshal(v.Params)
+		if err != nil {
+			return err
+		}
+		if err := m.insert("params", `INSERT INTO param_set(version,name,params_json,is_active,created_at) VALUES(?,?,?,0,?) ON CONFLICT(version) DO NOTHING`,
+			v.Params.Version(), v.Name, string(params), ts(m.now)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validWorkspaceWatch(kind, code string) bool {
+	return (kind == SecStock || kind == SecFund || kind == SecOFund) && alertCNCode.MatchString(code)
+}
+
+func (m *workspaceMerge) portfolios(items []WorkspacePortfolio, write bool) error {
+	for _, v := range items {
+		v.Name = strings.TrimSpace(v.Name)
+		if !validWorkspaceName(v.Name, 40) || !validWorkspaceName(v.Ref, 40) || len([]rune(v.Note)) > 500 || len(v.Items) < 1 || len(v.Items) > 100 {
+			return invalidWorkspace("备份中的投资组合名称、引用或持仓数量无效")
+		}
+		if _, duplicate := m.portfolioRefs[v.Ref]; duplicate {
+			return invalidWorkspace("备份中有重复的组合引用")
+		}
+		if v.Start != "" {
+			if _, err := time.Parse(time.DateOnly, v.Start); err != nil {
+				return invalidWorkspace("备份中的组合起始日期无效")
+			}
+		}
+		positions := slices.Clone(v.Items)
+		slices.SortFunc(positions, func(a, b PortfolioItem) int { return strings.Compare(a.Kind+":"+a.Code, b.Kind+":"+b.Code) })
+		for i := range positions {
+			p := &positions[i]
+			if !validWorkspaceWatch(p.Kind, p.Code) || !(p.Weight > 0 && p.Weight <= 1e6) || (i > 0 && positions[i-1].Kind == p.Kind && positions[i-1].Code == p.Code) {
+				return invalidWorkspace("备份中的组合持仓类别、代码或权重无效")
+			}
+			p.Name = ""
+		}
+		candidates, err := workspaceRows(m.ctx, m.tx, `SELECT id FROM portfolio WHERE name=? AND note=? AND start_date=? ORDER BY id`, func(row scanner) (int64, error) {
+			var id int64
+			err := row.Scan(&id)
+			return id, err
+		}, v.Name, v.Note, v.Start)
+		if err != nil {
+			return err
+		}
+		var id int64
+		for _, candidate := range candidates {
+			existing, err := workspacePortfolioItems(m.ctx, m.tx, candidate)
+			if err != nil {
+				return err
+			}
+			if slices.Equal(existing, positions) {
+				id = candidate
+				break
+			}
+		}
+		if write {
+			added := id == 0
+			if added {
+				id, err = savePortfolioTx(m.ctx, m.tx, Portfolio{Name: v.Name, Note: v.Note, Start: v.Start, Items: positions}, m.now)
+				if err != nil {
+					return err
+				}
+			}
+			m.count("portfolios", added, false)
+		}
+		m.portfolioRefs[v.Ref] = id
+	}
+	return nil
+}
+
+func (m *workspaceMerge) watchlist(items []WorkspaceWatch) error {
+	for _, v := range items {
+		if !validWorkspaceWatch(v.Kind, v.Code) {
+			return invalidWorkspace("备份中的自选证券代码或类别无效")
+		}
+		if err := m.insert("watchlist", `INSERT INTO stock_watch(kind,code,added_at) VALUES(?,?,?) ON CONFLICT DO NOTHING`, v.Kind, v.Code, ts(m.now)); err != nil {
+			return err
+		}
+		if v.Kind == SecOFund {
+			if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO fund_watch(code,added_at) VALUES(?,?) ON CONFLICT DO NOTHING`, v.Code, ts(m.now)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (m *workspaceMerge) presets(items []WorkspacePreset) error {
+	for _, v := range items {
+		v.Name = strings.TrimSpace(v.Name)
+		clean := cleanWorkspaceFilters(v.Filters)
+		if !validWorkspaceName(v.Name, 32) || len(clean) != len(v.Filters) {
+			return invalidWorkspace("备份中的选股方案名称或筛选字段无效")
+		}
+		filter, err := json.Marshal(clean)
+		if err != nil {
+			return err
+		}
+		if len(filter) > 8192 {
+			return invalidWorkspace("备份中的选股条件数据过大")
+		}
+		if err := m.insert("presets", `INSERT INTO screener_preset(name,filters_json,created_at) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING`, v.Name, string(filter), ts(m.now)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *workspaceMerge) alerts(items []WorkspaceAlert) error {
+	for _, v := range items {
+		a := PriceAlert{Kind: v.Kind, Code: v.Code, Name: v.Name, Metric: v.Metric, Op: v.Op, Threshold: v.Threshold, CooldownMin: v.CooldownMin, Enabled: v.Enabled, Note: v.Note}
+		if err := a.Validate(); err != nil {
+			return invalidWorkspace("备份中有无效告警：%s", err)
+		}
+		if err := m.insert("alerts", `INSERT INTO price_alert(kind,code,name,metric,op,threshold,cooldown_min,enabled,note,created_at)
+			SELECT ?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM price_alert WHERE kind=? AND code=? AND name=? AND metric=? AND op=? AND threshold=? AND cooldown_min=? AND note=?)`,
+			a.Kind, a.Code, a.Name, a.Metric, a.Op, a.Threshold, a.CooldownMin, a.Enabled, a.Note, m.now.UnixMilli(), a.Kind, a.Code, a.Name, a.Metric, a.Op, a.Threshold, a.CooldownMin, a.Note); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *workspaceMerge) notes(items []WorkspaceNote) error {
+	for _, v := range items {
+		v.Title, v.Target, v.Tags = strings.TrimSpace(v.Title), strings.TrimSpace(v.Target), strings.TrimSpace(v.Tags)
+		if !validWorkspaceName(v.Title, 120) || len([]rune(v.Content)) > 20000 || strings.HasPrefix(v.Target, "portfolio:") {
+			return invalidWorkspace("备份中的研究笔记标题、内容或绑定无效")
+		}
+		if v.PortfolioRef != "" {
+			id := m.portfolioRefs[v.PortfolioRef]
+			if id == 0 {
+				m.count("notes", false, true)
+				continue
+			}
+			v.Target = fmt.Sprintf("portfolio:%d", id)
+		} else if v.Target == "" {
+			v.Target = "general"
+		}
+		for _, date := range []*string{&v.CreatedAt, &v.UpdatedAt} {
+			if *date == "" {
+				*date = ts(m.now)
+			} else if at, err := time.Parse(time.RFC3339, *date); err != nil {
+				return invalidWorkspace("备份中的研究笔记时间无效")
+			} else {
+				*date = ts(at)
+			}
+		}
+		if err := m.insert("notes", `INSERT INTO research_note(target,title,content,tags,created_at,updated_at)
+			SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM research_note WHERE target=? AND title=? AND content=? AND tags=?)`,
+			v.Target, v.Title, v.Content, v.Tags, v.CreatedAt, v.UpdatedAt, v.Target, v.Title, v.Content, v.Tags); err != nil {
+			return err
+		}
+	}
+	return nil
+}
