@@ -571,14 +571,14 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | RB8 | `177bdca` | 风格罗盘全局截止日取本地沪深300最新日与 `LatestFinalDate` 的较晚者，现有延迟样本回归更新。 |
 | RB9 | `ceca299` | 科创50、中证1000改用分类色，History 数值改用数值 round，暗浅主题三级文字对比度均达到 4.5:1。 |
 | RB10 | `e5b839d` | 首次引导通过 Overview context 判断，等待数据请求完成，仅在无 last 数据且未标记时弹出，不额外发 overview 请求。 |
-| RC1 | 待提交 | 修复侧栏按旧分组过滤导致完全空白，删除重复导航模板并直接渲染单一工作区数据源；模块关闭时 hash/命令路径回首页，Polymarket 独立开关仍保留全球入口。测试通过，真实副本截图为 `data/scratch/p7/_verify/rc1-desktop-sidebar.png` 与 `rc1-mobile-drawer.png`。 |
-| RC2 | 待提交 | 清除已失效的顺延目标并新增 `HasPending`，允许期末被阻塞的清仓显式传递 0 目标；回归覆盖止损清空、跌停末根清仓和 `ExecLag=1` 经策略计划取最新信号。 |
-| RC3 | 待提交 | 模型体检的持有/均线差值统一基于 layered，缓存键加入生效参数版本与最新评分日，失效增加 generation 防止旧结果写回；黄色文案带窗口和幅度。 |
-| RC4 | 待提交 | 止损/卖出优先于挂买单，先取消挂买单并写入“作废：止损/卖出优先”标记；回归覆盖止损前买入条件仍为真和挂单被覆盖场景。 |
-| RC5 | 待提交 | 增加 1.00–200.00 每 0.01 的主板整数分涨跌停边界遍历，并保留跌停边界断言。 |
-| RC6 | 待提交 | 主板 ST 在缺少历史逐日帽子状态时继续采用 5% 幅度，依据当前 `priceLimitRate` 的名称前缀规则；待取得逐日帽子数据后再核实。 |
-| RC8 | 待提交 | `NormalizeHost` 先解析带端口的主机名和 IPv6，再统一规范化；无效环境变量条目写日志并忽略。 |
-| RC7 | 待提交 | DataTable 迁移沿用上一轮已完成部分；修复 `JobStatusPill` 在 StrictMode 下于 setState updater 内发布完成事件的问题，并补充源代码回归测试。 |
+| RC1 | `91544e2` | 修复侧栏按旧分组过滤导致完全空白，删除重复导航模板并直接渲染单一工作区数据源；模块关闭时 hash/命令路径回首页，Polymarket 独立开关仍保留全球入口。测试通过，真实副本截图为 `data/scratch/p7/_verify/rc1-desktop-sidebar.png` 与 `rc1-mobile-drawer.png`。 |
+| RC2 | `a66b636` | 清除已失效的顺延目标并新增 `HasPending`，允许期末被阻塞的清仓显式传递 0 目标；回归覆盖止损清空、跌停末根清仓和 `ExecLag=1` 经策略计划取最新信号。 |
+| RC3 | `a191ed7` | 模型体检的持有/均线差值统一基于 layered，缓存键加入生效参数版本与最新评分日，失效增加 generation 防止旧结果写回；黄色文案带窗口和幅度。 |
+| RC4 | `e89ae66` | 止损/卖出优先于挂买单，先取消挂买单并写入“作废：止损/卖出优先”标记；回归覆盖止损前买入条件仍为真和挂单被覆盖场景。 |
+| RC5 | `11d1186` | 增加 1.00–200.00 每 0.01 的主板整数分涨跌停边界遍历，并保留跌停边界断言。 |
+| RC6 | `69687f1` | 主板 ST 在缺少历史逐日帽子状态时继续采用 5% 幅度，依据当前 `priceLimitRate` 的名称前缀规则；待取得逐日帽子数据后再核实。 |
+| RC8 | `544c52c` | `NormalizeHost` 先解析带端口的主机名和 IPv6，再统一规范化；无效环境变量条目写日志并忽略。 |
+| RC7 | `de327a6` | DataTable 迁移沿用上一轮已完成部分；修复 `JobStatusPill` 在 StrictMode 下于 setState updater 内发布完成事件的问题，并补充源代码回归测试。 |
 
 ### Batch D（投研进阶，按额度挑做）
 - [x] `D1` 交易日历 + 数据源健康度（新增 SQLite `trade_calendar` 与 2026/2027 内置休市日，调度改用日历判断；统一 HTTP 请求统计成功率、403/501、延迟并按健康接口访问时持久化到 SQLite）
@@ -596,5 +596,5 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 |---|---|---|---|---|---|
 | A | `0db6346` 至 `cc5e23b`（22 个功能提交） | `gofmt -l` 无输出，`go vet ./...`、`go build ./...`、`CGO_ENABLED=1 go test -count=1 ./...`、并发相关包 `-race`、`npm run build` 和 7 项前端单测通过。Vite 报告一个 533.46 kB 的 ECharts 分块。 | `review-1201` 副本复制至 `data/scratch/p7/`，关闭调度、通知和告警，在 8092 验收。核心五策略逐项对比见 A9 提交说明，分层策略收益由 68.14% 经记账修正到 67.16%、经次日收盘执行到 62.66%。A10 慢网切换、A11 危险确认键盘操作、A12 BTCUSDT 与 600519 亮暗主题通过，截图位于 `data/scratch/p7/_verify/output/playwright/`。A8 两源同日 PE 重叠为 0，校准由回归测试覆盖。Q12 抽查的 3,138 个沪深300交易日无历史开高低价，界面提示按收盘价估算。 | Q13–Q21 按本轮范围延后。Q5 随 A1 提交。 | 待审核 |
 | B | `950c95e`, `056fb8a`, `2804eeb`, `963d315`, `6e5422d`, `01daf28`, `d065b6d`, `b326570`, `1795662`, `20b9418`, `3f8081e`, `defcef4` | `gofmt -l ./cmd ./internal` 无输出，`go vet ./...`、`CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./internal/job ./internal/web ./internal/store`、`cd web && npm run build` 和 9 项前端单测通过。Vite 仍提示 533.46 kB ECharts 安装分块，留给 C2。 | 8092 副本验证：B1 沪深300合并 5,321 天；B2 财报 300/5,231、前 300 中 268 只股息率、海外 7/7；B3 五组罗盘至 12-01；B4 V=20.7 对应 ERP 79.3%、雷达 PE 分位 52.5%；B5 全收益 463 日对齐；B6 五组模型体检状态 green；B7 预热后选股 12 ms、广度 2 ms；B8 Playwright 首页初始 overview 请求基线为 2 次，改动移除引导重复请求；B9 9 项单测和亮暗主题 token 构建通过。截图位于 `data/scratch/p7/_verify/output/playwright/`。 | B2 StockDB 未启动，未运行其二进制；全球指数先受副本代理影响，临时直连后完成 7/7 并恢复配置。B7 首次全市场物化仍有 DuckDB 冷构建耗时，启动预热仅在嵌入式生产静态服务启用，避免测试竞态。B9 保留格式工具与图表/输入精度计算中的 `.toFixed`。 | 待审核 |
-| C | `6a94a25`, `e939e73`, `11e1c74`, `f399d9f`, `ef2c2b2`, `dfef953`, `5dcd776`, `04c61b8`, `494d53b`, `f01d6cf`, `9c1cb2f`, `ffc0aa2`, `ad96e6a` | C1–C4、C8 完整交付，C5 兜底鉴权/错误脱敏/SSE 已交付，C2 恢复默认 500 kB 阈值并以 Rolldown codeSplitting 将 ECharts 分块控制在 400 kB。`go vet ./...`、受影响 Go 测试、前端 `npm run build` 和 16 项 `npm test` 通过。 | 本轮未重新启动副本服务，前端构建产物最大独立分块 297.78 kB，ECharts 分块均低于 103 kB；C4 页面使用 DataTable。 | C5 完整领域子 mux、PMProposals 跨客户端共享查询、C6 applyRuntime 三文件拆分、C7 Quote/Predict/api.ts 拆分留待后续；未重复执行 8092 截图验收。 | 待审核 |
-| D | 未开始独立 D 提交；现有工作区已有手动备份清单与 CHECKPOINT 能力 | 本轮全量 Go 门禁、指定包 `-race`、前端构建与 16 项单测通过 | 当前 HEAD 编译 `data/scratch/p7/mt-dev.exe` 并在 8092 启动，`/healthz` 返回 200，未登录未知 API 路由返回 401；已结束自己启动的 `mt-dev.exe`，保留既有 `mt-t41.exe` | D1–D7 未做：交易日历/健康度、看盘三栏、参数搜索、因子研究、行业归因、事件日历、复合告警均超出本轮剩余额度；D8 未做自动保留策略，仅保留已有展示与确认后手动清理，避免自动删除 `data/` 备份 | 待审核 |
+| C | `5454c34`, `6426ba5`, `91544e2`, `de327a6` | C5 完整领域路由注册与 PMProposals 短缓存共享查询，C6 `applyRuntime` 三领域拆分与统一日线截止裁剪，RC1/RC7 补齐导航与任务完成事件；`gofmt`、`go vet`、受影响 Go 测试、前端 `npm run build` 和 20 项 `npm test` 通过。 | 8092 副本确认侧栏桌面/移动抽屉可见，截图 `rc1-desktop-sidebar.png`、`rc1-mobile-drawer.png`；未知 API 仍返回 401。 | C7 Quote/Predict/CustomStrategy/api.ts 大文件拆分留待下一轮，RC7 仅修复任务完成事件，DataTable 迁移按上一轮结论跳过。 | 待审核 |
+| D | `0021d73`, `0b98aea`, `c7ffee4` | D1–D3 受影响 Go 测试、`go vet`、前端 `npm run build` 和 20 项 `npm test` 通过。 | D1 数据页真实副本截图 `data/scratch/p7/_verify/d1-source-health.png`，显示健康面板与真实副本数据。D2 代码测试通过，浏览器截图 `d2-quote-workspace.png` 仍遇已有 ECharts/行情渲染器 `x is not a constructor`，工作区未完成可见验收。D3 使用已有真实副本回测数据路径的走步/压力测试和参数扫描回归。 | D4–D8 未做：因子 IC、行业归因、事件日历、复合告警、DuckDB 保留策略留待后续；D1 直接绕过统一 `datasource.GetBody` 的插件请求暂不计入健康统计。 | 待审核 |

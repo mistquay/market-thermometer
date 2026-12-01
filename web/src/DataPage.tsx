@@ -3,14 +3,16 @@ import { JOB_TEXT, jobETA, jobPhaseLabel } from './jobLabels'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Check, Database, Download, RefreshCw, Settings2, ShieldCheck } from 'lucide-react'
 import { api, ApiError, type FreshnessReport, type JobStatus, type Metric, type Series, type SourceHealth } from './api'
-import LineChart from './LineChart'
 import { useConfirm, useToast } from './ui/Feedback'
 import DataFreshness from './DataFreshness'
 
-function formatter(unit: string): (v: number) => string {
-  if (unit === '元') return (v) => `${(v / 1e8).toLocaleString('zh-CN', { maximumFractionDigits: 0 })} 亿`
-  if (unit === '%') return (v) => `${fmtNumber(v,2)}%`
-  return (v) => v.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
+function previewPolyline(points: { value: number }[]) {
+  if (points.length < 2) return ''
+  const values = points.map((point) => point.value)
+  const lo = Math.min(...values)
+  const hi = Math.max(...values)
+  const span = hi - lo || 1
+  return values.map((value, index) => `${(index / (values.length - 1)) * 100},${100 - ((value - lo) / span) * 90 - 5}`).join(' ')
 }
 
 function HealthBadge({ m }: { m: Metric }) {
@@ -208,7 +210,6 @@ export default function DataPage() {
   }
 
   const current = metrics.find((m) => m.id === selected)
-  const format = useMemo(() => formatter(current?.unit ?? ''), [current?.unit])
   const healthy = domains.filter((domain) => domain.status === 'fresh').length
 
   const currentJobLabel = useMemo(() => {
@@ -445,7 +446,11 @@ export default function DataPage() {
             </span>
           </div>
           {series && series.points.length > 0 ? (
-            <LineChart points={series.points} name={current.name} format={format} />
+            <div className="px-5 py-4" aria-label={`${current.name}历史数据预览`}>
+              <svg viewBox="0 0 100 100" className="h-48 w-full" preserveAspectRatio="none" role="img">
+                <polyline points={previewPolyline(series.points)} fill="none" stroke="var(--accent)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+              </svg>
+            </div>
           ) : (
             <div className="empty">该指标尚未同步数据，点击右上角「一键同步最新数据」即可拉取。</div>
           )}
