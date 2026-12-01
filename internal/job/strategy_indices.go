@@ -81,19 +81,12 @@ func (r *Runner) withLegacyHS300Closes(ctx context.Context, rows []ds.IndexDaily
 	if err != nil {
 		return nil, err
 	}
-	have := map[string]bool{}
-	for _, c := range coverage {
-		if c.Metric == ds.CNHS300Close {
-			have[c.Source] = true
-		}
-	}
-	source := pickSource(r.hub.Route(ds.CNHS300Close), have)
-	if source == "" {
-		return rows, nil
-	}
-	legacy, err := r.store.Series(ctx, ds.CNHS300Close, source, from, to)
+	legacy, _, err := loadMetricRange(ctx, r.store, ds.CNHS300Close, r.hub.Route(ds.CNHS300Close), coverage, from, to)
 	if err != nil {
 		return nil, err
+	}
+	if len(legacy) == 0 {
+		return rows, nil
 	}
 	byDate := make(map[string]ds.IndexDailyBar, len(legacy)+len(rows))
 	for _, point := range legacy {

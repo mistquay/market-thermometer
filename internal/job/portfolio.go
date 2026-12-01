@@ -56,21 +56,18 @@ func AnalyzePortfolio(ctx context.Context, st *store.Store, hub *ds.Hub, mkt mar
 	return portfolio.Analyze(in), nil
 }
 
-// loadMetric 按路由优先级取库中有数据的来源，读出整段序列。
+// loadMetric 读取按来源优先级合并的整段序列。
 func loadMetric(ctx context.Context, st *store.Store, hub *ds.Hub, metric ds.MetricID) ([]ds.Point, error) {
 	cov, err := st.Coverage(ctx)
 	if err != nil {
 		return nil, err
 	}
-	have := map[string]bool{}
-	for _, c := range cov {
-		if c.Metric == metric {
-			have[c.Source] = true
-		}
+	pts, _, err := loadMetricSeries(ctx, st, metric, hub.Route(metric), cov)
+	if err != nil {
+		return nil, err
 	}
-	src := pickSource(hub.Route(metric), have)
-	if src == "" {
+	if len(pts) == 0 {
 		return nil, fmt.Errorf("本地没有 %s 的数据，先同步指标", metric)
 	}
-	return st.Series(ctx, metric, src, "", "")
+	return pts, nil
 }

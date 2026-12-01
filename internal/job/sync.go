@@ -393,10 +393,6 @@ func (r *Runner) syncOne(ctx context.Context, m ds.Metric, from, to time.Time) e
 	if err != nil {
 		return err
 	}
-	// 若走备用源补齐了收盘价/成交额，同时写入路由首选源条目以便按主源路由读取时也能拿到最新日期
-	if route := r.hub.Route(m.ID); len(route) > 0 && route[0] != src && (src == "tencent" || src == "tdx") {
-		_, _ = r.store.UpsertPoints(ctx, m.ID, route[0], pts, r.now())
-	}
 	rangeText := "无新数据"
 	if n > 0 {
 		rangeText = pts[0].Date + " ~ " + pts[n-1].Date

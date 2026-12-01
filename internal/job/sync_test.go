@@ -76,6 +76,7 @@ func TestCoreSyncIndexFallbacks(t *testing.T) {
 		source string
 		value  float64
 	}{
+		{ds.CNHS300Close, "tencent", 4100},
 		{ds.CNHS300PE, ds.HS300PEFallbackSource, 13},
 		{ds.CNHS300TRClose, ds.HS300TREstimatedSource, 8200},
 	} {
@@ -83,6 +84,9 @@ func TestCoreSyncIndexFallbacks(t *testing.T) {
 		if err != nil || len(rows) != 1 || rows[0].Value != item.value {
 			t.Fatalf("%s/%s: %v (%v)", item.metric, item.source, rows, err)
 		}
+	}
+	if rows, err := st.Series(ctx, ds.CNHS300Close, src.Name(), "", ""); err != nil || len(rows) != 0 {
+		t.Fatalf("fallback data was attributed to the primary source: %v (%v)", rows, err)
 	}
 	active, err := st.ActiveParams(ctx, now)
 	if err != nil {

@@ -40,33 +40,18 @@ func Run(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p
 	if err != nil {
 		return strategy.Result{}, nil, err
 	}
-	have := map[ds.MetricID]map[string]bool{}
-	for _, c := range cov {
-		if have[c.Metric] == nil {
-			have[c.Metric] = map[string]bool{}
-		}
-		have[c.Metric][c.Source] = true
-	}
 	sources := map[market.Role]string{}
 	raw := map[market.Role][]ds.Point{}
 	for role, metric := range mkt.Roles {
-		src := pickSource(hub.Route(metric), have[metric])
-		if src == "" {
+		pts, src, err := loadMetricSeries(ctx, st, metric, hub.Route(metric), cov)
+		if err != nil {
+			return strategy.Result{}, nil, err
+		}
+		if len(pts) == 0 {
 			if role == market.RoleClose {
 				return strategy.Result{}, nil, fmt.Errorf("尚未同步核心指数历史收盘价，请先在「数据同步」页执行同步")
 			}
 			continue // 缺维度由引擎按降级处理
-		}
-		pts, err := st.Series(ctx, metric, src, "", "")
-		if err != nil {
-			return strategy.Result{}, nil, err
-		}
-		if metric == ds.CNHS300PE && src != ds.HS300PEFallbackSource && have[metric][ds.HS300PEFallbackSource] {
-			secondary, err := st.Series(ctx, metric, ds.HS300PEFallbackSource, "", "")
-			if err != nil {
-				return strategy.Result{}, nil, err
-			}
-			pts = fillMissingPoints(pts, secondary)
 		}
 		raw[role] = pts
 		sources[role] = src
@@ -77,18 +62,61 @@ func Run(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p
 	return strat.Run(engine.Align(raw, p.MaxFillDays), p), sources, nil
 }
 
-func fillMissingPoints(preferred, secondary []ds.Point) []ds.Point {
-	dates := make(map[string]bool, len(preferred))
-	for _, p := range preferred {
-		dates[p.Date] = true
-	}
-	for _, p := range secondary {
-		if !dates[p.Date] {
-			preferred = append(preferred, p)
+// loadMetricSeries 合并已落盘的全部来源，并返回最高优先级的实际来源。
+func loadMetricSeries(ctx context.Context, st *store.Store, metric ds.MetricID, route []string, cov []store.Coverage) ([]ds.Point, string, error) {
+	return loadMetricRange(ctx, st, metric, route, cov, "", "")
+}
+
+func loadMetricRange(ctx context.Context, st *store.Store, metric ds.MetricID, route []string, cov []store.Coverage, from, to string) ([]ds.Point, string, error) {
+	available := make(map[string]bool)
+	for _, c := range cov {
+		if c.Metric == metric && (from == "" || c.Last >= from) && (to == "" || c.First <= to) {
+			available[c.Source] = true
 		}
 	}
-	slices.SortFunc(preferred, func(a, b ds.Point) int { return strings.Compare(a.Date, b.Date) })
-	return preferred
+	var order []string
+	for _, priorities := range [][]string{route, {"csindex", "eastmoney", "tencent", "tdx", ds.HS300PEFallbackSource, ds.HS300TREstimatedSource}} {
+		for _, source := range priorities {
+			if available[source] {
+				order = append(order, source)
+				delete(available, source)
+			}
+		}
+	}
+	var remaining []string
+	for source := range available {
+		remaining = append(remaining, source)
+	}
+	slices.Sort(remaining)
+	order = append(order, remaining...)
+	if len(order) == 0 {
+		return nil, "", nil
+	}
+	if len(order) == 1 {
+		pts, err := st.Series(ctx, metric, order[0], from, to)
+		return pts, order[0], err
+	}
+
+	byDate := make(map[string]float64)
+	var primary string
+	for _, source := range slices.Backward(order) {
+		pts, err := st.Series(ctx, metric, source, from, to)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(pts) > 0 {
+			primary = source
+		}
+		for _, pt := range pts {
+			byDate[pt.Date] = pt.Value
+		}
+	}
+	merged := make([]ds.Point, 0, len(byDate))
+	for date, value := range byDate {
+		merged = append(merged, ds.Point{Date: date, Value: value})
+	}
+	slices.SortFunc(merged, func(a, b ds.Point) int { return strings.Compare(a.Date, b.Date) })
+	return merged, primary, nil
 }
 
 // Score 按生效参数重算该市场全部得分、状态机与事件并写库（全量重算，幂等）。
@@ -125,17 +153,4 @@ func Score(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market,
 		res.Last, res.State = days[n-1], states[n-1]
 	}
 	return res, nil
-}
-
-// pickSource：按路由优先级取第一个库里有数据的来源；路由里都没有时退而取任一有数据的来源。
-func pickSource(route []string, have map[string]bool) string {
-	for _, s := range route {
-		if have[s] {
-			return s
-		}
-	}
-	for s := range have {
-		return s
-	}
-	return ""
 }
