@@ -906,7 +906,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 				case order.side == "sell" && order.target < weight:
 					cost := ledger.avgCost()
 					if ledger.rebalanceLots(p.Close, order.target, costRate, lot) < 0 {
-						pos, lastSellIdx = order.target, i
+						pos, lastSellIdx = order.target, order.placedIdx
 						label := order.reason
 						if pos > 1e-6 {
 							label = fmt.Sprintf("减仓至 %.0f%%（%s）", pos*100, order.reason)
@@ -928,7 +928,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 							entryPeak = max(entryPeak, p.Close)
 							tranches++
 						}
-						lastBuyIdx, lastBuyPrice = i, p.Close
+						lastBuyIdx, lastBuyPrice = order.placedIdx, pts[order.placedIdx].Close
 						label := order.reason
 						if tranches > 1 || pos < spec.PositionPct-1e-4 {
 							label = fmt.Sprintf("第%d批建仓至 %.0f%%（%s）", tranches, pos*100, order.reason)

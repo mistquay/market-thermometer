@@ -125,6 +125,26 @@ func TestStopLossCooldownAppliesWhileFlat(t *testing.T) {
 	}
 }
 
+func TestLaggedCooldownStartsOnSignalDay(t *testing.T) {
+	points := []CustomSeriesPoint{
+		{Date: "2026-11-20", Close: 10, PE: 3},
+		{Date: "2026-11-21", Close: 10, PE: 1}, // 买入信号
+		{Date: "2026-11-22", Close: 10, PE: 3},
+		{Date: "2026-11-23", Close: 8, PE: 3}, // 止损信号
+		{Date: "2026-11-24", Close: 8, PE: 3},
+		{Date: "2026-11-25", Close: 8, PE: 1}, // 与止损信号相隔三根，应允许重新入场
+		{Date: "2026-11-26", Close: 8, PE: 1},
+		{Date: "2026-11-27", Close: 8, PE: 1},
+	}
+	spec := CustomSpec{Target: CustomTarget{Kind: "fund", Code: "513180"}, PositionPct: 1,
+		StopLossPct: 10, CooldownDays: 3, ExecLag: 1,
+		BuyRules: []CustomRule{{Type: "pe", Op: "lt", Value: 2}}}
+	result := RunCustom(points, spec)
+	if len(result.Marks) != 3 || result.Marks[1].Side != "sell" || result.Marks[2].Side != "buy" || result.Marks[2].Date != points[7].Date {
+		t.Fatalf("cooldown should start on signal day: %+v", result.Marks)
+	}
+}
+
 func TestATRPercentageUsesWilderSmoothing(t *testing.T) {
 	var points []CustomSeriesPoint
 	for _, tr := range []float64{2, 6, 2, 10} {
