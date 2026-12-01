@@ -9,7 +9,7 @@ import (
 
 func init() {
 	strategy.Register(Thermometer{}, plugin.Manifest{Label: "市场波段温度计",
-		Description:  "估值层（ERP 分位）定背景，择时层（资金热度、杠杆情绪、市场广度、价格动量）出温度，状态机产生武装 / 底部 / 顶部信号；参数在回测页校准",
+		Description:  "估值参考锚可选，择时层由资金热度、杠杆情绪、市场广度与价格动量生成温度，参数可在回测页校准",
 		Capabilities: []string{"score", "signals", "position"}})
 }
 
@@ -20,6 +20,6 @@ func (Thermometer) Name() string { return strategy.Default }
 
 func (Thermometer) Run(in engine.Inputs, p engine.Params) strategy.Result {
 	days := engine.Compute(in, p)
-	states, events := engine.RunSignals(days, p.Signal)
+	states, events := engine.RunSignals(days, p.SignalRules())
 	return strategy.Result{Days: days, States: states, Events: events}
 }

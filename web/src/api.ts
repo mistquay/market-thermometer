@@ -81,11 +81,14 @@ export type DayScore = {
   degraded: boolean
 }
 
+export type ValuationMode = 'erp' | 'pe' | 'blend' | 'neutral'
+
 export type Params = {
   cheapBelow: number
   expensiveAbove: number
   extreme: number
   weights: [number, number, number, number]
+  valuationMode?: ValuationMode
   [k: string]: unknown
 }
 
@@ -103,7 +106,13 @@ export type SignalEvent = {
 export type SignalsResp = { paramsVersion: string; events: SignalEvent[]; phase: string; phaseDate: string }
 
 export type SignalParams = Record<string, number>
-export type FullParams = Record<string, unknown> & { signal: SignalParams; weights: number[] }
+export type FullParams = Record<string, unknown> & { signal: SignalParams; weights: number[]; valuationMode?: ValuationMode }
+
+export type ERPHistory = {
+  code: string; name: string; dates: string[]; erp: Num[]; pe: Num[]; bondY10: Num[]; close: Num[]
+  latestDate: string; latest: Num; mean: Num; plus1Std: Num; plus2Std: Num; minus1Std: Num; minus2Std: Num
+  percentiles: Record<'3y' | '5y' | '10y' | 'all', Num>
+}
 
 export type ParamSet = { version: string; name: string; active: boolean; createdAt: string; params: FullParams }
 export type ParamsResp = { sets: ParamSet[]; defaults: FullParams; defaultsVersion: string }
@@ -713,6 +722,7 @@ export const api = {
   currentJob: () => request<JobStatus | null>('GET', '/api/jobs/current'),
   overview: () => request<Overview>('GET', '/api/overview'),
   radar: (refresh = false) => request<RadarResp>('GET', `/api/radar${refresh ? '?refresh=1' : ''}`),
+  erpHistory: (code: string) => request<ERPHistory>('GET', `/api/erp/history?code=${encodeURIComponent(code)}`),
   scores: (from = '', to = '') =>
     request<ScoreSeries>('GET', `/api/scores?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   indicesHistory: (codes: string[], from = '') =>

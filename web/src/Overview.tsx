@@ -21,7 +21,8 @@ import {
 import { api, type DayScore, type MarketBreadth, type Num, type Overview as OverviewData, type RadarResp, type SectorETFRow } from './api'
 import ResearchBrief from './ResearchBrief'
 import EChart, { cssVar, type EChartsOption } from './EChart'
-import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_COLOR, TIER_SHORT, TIER_TEXT, zoneOf } from './temperature'
+import ERPChart from './ERPChart'
+import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_COLOR, TIER_SHORT, TIER_TEXT, VALUATION_ANCHORS, zoneOf } from './temperature'
 import { useTheme } from './theme'
 import MarketBreadthPanel from './MarketBreadth'
 
@@ -241,6 +242,7 @@ export default function Overview() {
   const [syncing, setSyncing] = useState(false)
   const [syncError, setSyncError] = useState('')
   const [proOpen, setProOpen] = useState(false)
+  const [erpOpen, setERPOpen] = useState(false)
   const [error, setError] = useState('')
   const { theme } = useTheme()
   const overviewRequest = useRef(0)
@@ -538,6 +540,7 @@ export default function Overview() {
   }
 
   const p = data.params
+  const valuationMode = p.valuationMode ?? 'erp'
   const zone = zoneOf(d.tS)
   const tierColor = TIER_COLOR[d.tier] ?? 'var(--ink-2)'
   const dimList = dims(d, p.weights)
@@ -716,7 +719,7 @@ export default function Overview() {
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-2)]">
               <TrendingUp className="h-3.5 w-3.5 text-[var(--accent)]" />
-              中长期估值水位（对比 10 年国债性价比）
+              估值水位 · {VALUATION_ANCHORS[valuationMode]}
             </span>
             {d.tier && (
               <span className="tag" style={{ color: tierColor, background: `color-mix(in srgb, ${tierColor} 14%, transparent)` }}>
@@ -737,11 +740,16 @@ export default function Overview() {
             ]}
           />
 
-          <p className="mt-3 mb-0 text-center text-xs leading-relaxed text-[var(--ink-2)]">
-            数值越低代表股票相对国债越便宜：≤{p.cheapBelow}° 低估便宜 · ≥{p.expensiveAbove}° 高估偏贵
-          </p>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-2)]">
+            <span>{valuationMode === 'neutral' ? '估值档固定为合理' : `≤${p.cheapBelow} 便宜 · ≥${p.expensiveAbove} 偏贵`}</span>
+            <button type="button" className="btn btn-ghost" aria-expanded={erpOpen} aria-controls="overview-erp" onClick={() => setERPOpen(!erpOpen)}>
+              股债性价比 {fmt(d.erp === null ? null : d.erp * 100, 2, '%')}{erpOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            </button>
+          </div>
         </section>
       </div>
+
+      {erpOpen && <ERPChart id="overview-erp" />}
 
       {/* 最近信号动态 */}
       <section className="panel grid grid-cols-1 gap-5 p-5 md:grid-cols-[230px_1fr]">
@@ -1036,7 +1044,7 @@ export default function Overview() {
         {proOpen && (
           <div className="grid grid-cols-1 gap-3 border-t border-[var(--line)] p-5 lg:grid-cols-3">
             <div className="rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] p-4 text-xs text-[var(--ink-2)]">
-              <div className="font-semibold text-[var(--ink)]">① 估值层股债利差 ERP</div>
+              <div className="font-semibold text-[var(--ink)]">宏观参考指标 · 股债性价比</div>
               <div className="mt-2 rounded-lg border border-[var(--line)] bg-[var(--panel)] px-3 py-2 mono">
                 <div>ERP = 1/PE(T-1) − Y10(T-1)</div>
                 {data.raw?.pe != null && data.raw?.bondY10 != null && (
@@ -1047,7 +1055,7 @@ export default function Overview() {
                 )}
               </div>
               <div className="mt-2">
-                近 {String(p.valuationWindow ?? 2520)} 日分位取反得到 <strong className="mono">V = {fmt(d.v)}</strong>
+                估值参考锚为 {VALUATION_ANCHORS[valuationMode]}{valuationMode !== 'neutral' && `（近 ${String(p.valuationWindow ?? 2520)} 个有效样本）`}，<strong className="mono">V = {fmt(d.v)}</strong>
               </div>
             </div>
 

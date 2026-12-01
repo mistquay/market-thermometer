@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CheckSquare, ChevronDown, ChevronRight, Eye, EyeOff, FlaskConical, Layers, PanelLeftClose, PanelLeftOpen, Play, Plus, RotateCcw, Save, ShieldCheck, SlidersHorizontal, Square, Trash2, TrendingUp, X } from 'lucide-react'
-import { api, type AblationResp, type BacktestResp, type FullParams, type ParamsResp } from './api'
+import { api, type AblationResp, type BacktestResp, type FullParams, type ParamsResp, type ValuationMode } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
-import { pct, TIER_SHORT } from './temperature'
+import { pct, TIER_SHORT, VALUATION_ANCHORS } from './temperature'
 import { useTheme } from './theme'
 import BacktestSignals from './BacktestSignals'
 import CustomStrategy from './CustomStrategy'
@@ -88,7 +88,7 @@ const SCHEMA: Group[] = [
       { path: 'cheapBelow', label: '便宜线 V ≤' },
       { path: 'expensiveAbove', label: '昂贵线 V ≥' },
       { path: 'tierHysteresis', label: '切换缓冲带', hint: '避免在分界线附近频繁来回切换' },
-      { path: 'valuationWindow', label: 'ERP 分位窗口（日）', step: 10 },
+      { path: 'valuationWindow', label: '估值分位窗口（日）', step: 10 },
     ],
   },
   {
@@ -843,6 +843,15 @@ export default function Backtest() {
               )}
 
               <div className="space-y-2 border-t border-[var(--line)] pt-3 pb-3">
+                {params && <label className="field-inline">
+                  <span>估值参考锚</span>
+                  <select value={params.valuationMode ?? 'erp'} onChange={(e) => {
+                    const mode = e.target.value as ValuationMode
+                    setParams({ ...params, valuationMode: mode === 'erp' ? undefined : mode })
+                  }}>
+                    {Object.entries(VALUATION_ANCHORS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </select>
+                </label>}
                 <label className="field-inline">
                   <span>回测起点</span>
                   <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />

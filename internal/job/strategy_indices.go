@@ -81,7 +81,7 @@ func (r *Runner) withLegacyHS300Closes(ctx context.Context, rows []ds.IndexDaily
 	if err != nil {
 		return nil, err
 	}
-	legacy, _, err := loadMetricRange(ctx, r.store, ds.CNHS300Close, r.hub.Route(ds.CNHS300Close), coverage, from, to)
+	legacy, _, err := LoadMetricRange(ctx, r.store, ds.CNHS300Close, r.hub.Route(ds.CNHS300Close), coverage, from, to)
 	if err != nil {
 		return nil, err
 	}

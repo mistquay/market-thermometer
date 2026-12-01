@@ -10,7 +10,8 @@ import (
 // Params 是打分参数集。所有阈值都是初始值，需由回测校准（设计文档 §10）。
 type Params struct {
 	// 估值层
-	ValuationWindow int     `json:"valuationWindow"` // ERP 分位窗口（交易日）
+	ValuationMode   string  `json:"valuationMode,omitempty"`
+	ValuationWindow int     `json:"valuationWindow"` // 分位窗口（交易日）
 	ValuationMinW   int     `json:"valuationMinW"`
 	CheapBelow      float64 `json:"cheapBelow"`     // V ≤ 此值 → 便宜
 	ExpensiveAbove  float64 `json:"expensiveAbove"` // V ≥ 此值 → 昂贵
@@ -36,6 +37,20 @@ type Params struct {
 
 	// 持仓建议（分层：估值档决定底仓，温度计信号在底仓上加减）
 	Position PositionParams `json:"position"`
+}
+
+const (
+	ValuationERP     = "erp"
+	ValuationPE      = "pe"
+	ValuationBlend   = "blend"
+	ValuationNeutral = "neutral"
+)
+
+func (p Params) SignalRules() SignalParams {
+	if p.ValuationMode == ValuationNeutral {
+		p.Signal.TopOnlyExpensive = false
+	}
+	return p.Signal
 }
 
 // PositionParams：仓位 = clamp(底仓(估值档) ± Step, 0, 1)。底部信号后 +Step，顶部信号后 −Step，直到反向信号。
@@ -80,6 +95,9 @@ func CalibratedParams() Params {
 
 // Version 是参数的内容哈希，用作 score_daily.params_version。
 func (p Params) Version() string {
+	if p.ValuationMode == ValuationERP {
+		p.ValuationMode = ""
+	}
 	b, _ := json.Marshal(p)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:6])
@@ -92,6 +110,11 @@ func (p Params) Validate() error {
 		if !ok {
 			errs = append(errs, errors.New(msg))
 		}
+	}
+	switch p.ValuationMode {
+	case "", ValuationERP, ValuationPE, ValuationBlend, ValuationNeutral:
+	default:
+		check(false, "估值参考锚须为 erp、pe、blend 或 neutral")
 	}
 	check(p.ValuationWindow >= 20 && p.ValuationMinW >= 20 && p.ValuationMinW <= p.ValuationWindow, "估值窗口须 ≥20，且最少样本不大于窗口")
 	check(p.TimingWindow >= 20 && p.TimingMinW >= 20 && p.TimingMinW <= p.TimingWindow, "择时窗口须 ≥20，且最少样本不大于窗口")

@@ -95,16 +95,7 @@ func Compute(in Inputs, p Params) []Day {
 	}
 	closes := s(market.RoleClose)
 
-	// 估值层：ERP_t = 1/PE_{t-1} - Y10_{t-1}/100（当日 PE 发布时间未知，统一用 T-1）
-	pe, y10 := indicator.Shift(s(market.RolePE), 1), indicator.Shift(s(market.RoleBondY10), 1)
-	erp := make([]float64, n)
-	for t := range erp {
-		erp[t] = math.NaN()
-		if pe[t] > 0 {
-			erp[t] = 1/pe[t] - y10[t]/100
-		}
-	}
-	erpPct := indicator.RollingPct(erp, p.ValuationWindow, p.ValuationMinW)
+	erp, valuation := valuationScores(s(market.RolePE), s(market.RoleBondY10), p)
 
 	// T1：中证全指成交额(T) / 全A流通市值(T-1)
 	amount, floatMV := s(market.RoleAmount), indicator.Shift(s(market.RoleFloatMV), 1)
@@ -144,9 +135,13 @@ func Compute(in Inputs, p Params) []Day {
 	tbase := make([]float64, n)
 	prevTier := ""
 	for t := range days {
-		d := Day{Date: in.Dates[t], Close: closes[t], ERP: erp[t], V: 100 - erpPct[t],
+		d := Day{Date: in.Dates[t], Close: closes[t], ERP: erp[t], V: valuation[t],
 			Heat: heat[t], Leverage: lev[t], Breadth: breadth[t], RSID: rsiD[t], RSIW: rsiW[t], RMix: rmix[t]}
-		d.Tier = nextTier(prevTier, d.V, p)
+		if p.ValuationMode == ValuationNeutral {
+			d.Tier = TierFair
+		} else {
+			d.Tier = nextTier(prevTier, d.V, p)
+		}
 		prevTier = d.Tier
 		var sumW, sum float64
 		missing := 0

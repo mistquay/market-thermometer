@@ -1,6 +1,13 @@
 // 温度、估值档与择时信号状态的通俗化展示规则。
 
-import type { Num } from './api'
+import type { Num, ValuationMode } from './api'
+
+export const VALUATION_ANCHORS: Record<ValuationMode, string> = {
+  erp: '股债利差分位',
+  pe: 'PE(TTM) 分位',
+  blend: 'ERP 与 PE 各半',
+  neutral: '仅按择时温度',
+}
 
 export type Zone = { key: string; label: string; color: string; advice: string }
 

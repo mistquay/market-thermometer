@@ -154,6 +154,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/series", s.auth(s.series))
 	api.HandleFunc("GET /api/overview", s.auth(s.overview))
 	api.HandleFunc("GET /api/radar", s.auth(s.radar))
+	api.HandleFunc("GET /api/erp/history", s.auth(s.erpHistory))
 	api.HandleFunc("GET /api/scores", s.auth(s.scores))
 	api.HandleFunc("GET /api/indices/history", s.auth(s.indicesHistory))
 	api.HandleFunc("GET /api/market/breadth-detail", s.auth(s.marketBreadthDetail))

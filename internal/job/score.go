@@ -64,10 +64,11 @@ func Run(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p
 
 // loadMetricSeries 合并已落盘的全部来源，并返回最高优先级的实际来源。
 func loadMetricSeries(ctx context.Context, st *store.Store, metric ds.MetricID, route []string, cov []store.Coverage) ([]ds.Point, string, error) {
-	return loadMetricRange(ctx, st, metric, route, cov, "", "")
+	return LoadMetricRange(ctx, st, metric, route, cov, "", "")
 }
 
-func loadMetricRange(ctx context.Context, st *store.Store, metric ds.MetricID, route []string, cov []store.Coverage, from, to string) ([]ds.Point, string, error) {
+// LoadMetricRange 读取指定日期范围内按来源优先级合并的本地日线。
+func LoadMetricRange(ctx context.Context, st *store.Store, metric ds.MetricID, route []string, cov []store.Coverage, from, to string) ([]ds.Point, string, error) {
 	available := make(map[string]bool)
 	for _, c := range cov {
 		if c.Metric == metric && (from == "" || c.Last >= from) && (to == "" || c.First <= to) {

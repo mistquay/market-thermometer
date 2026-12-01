@@ -165,7 +165,7 @@ func (s *Server) runBacktest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_, events := engine.RunSignals(days, p.Signal)
+	_, events := engine.RunSignals(days, p.SignalRules())
 	res := backtest.Run(days, events, cfg)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"paramsVersion": p.Version(), "activeVersion": active.Version(), "params": p,
@@ -205,7 +205,7 @@ func (s *Server) runRobust(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return backtest.Outcome{Error: err.Error()}
 		}
-		_, events := engine.RunSignals(days, q.Signal)
+		_, events := engine.RunSignals(days, q.SignalRules())
 		c := cfg
 		c.Position = q.Position
 		return backtest.Summarize(backtest.Run(days, events, c))
@@ -225,7 +225,7 @@ func (s *Server) runRobust(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, row)
 	}
 	days, _ := load(p)
-	_, events := engine.RunSignals(days, p.Signal)
+	_, events := engine.RunSignals(days, p.SignalRules())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"paramsVersion": p.Version(), "ratio": backtest.PerturbRatio, "from": cfg.From,
 		"base": base, "rows": rows, "years": backtest.Years(days, events, cfg),
@@ -251,7 +251,7 @@ func (s *Server) runAblation(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
-		_, events := engine.RunSignals(days, cs.Params.Signal)
+		_, events := engine.RunSignals(days, cs.Params.SignalRules())
 		cAll := cfg
 		cAll.Position = cs.Params.Position
 		cIn := cAll

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Activity, ArrowDownRight, ArrowUpRight, Flame, Snowflake, TrendingUp } from 'lucide-react'
 import { api, type ScoreSeries } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
+import ERPChart from './ERPChart'
 import { pct } from './temperature'
 import { useTheme } from './theme'
 import GlobalMarketHistory from './GlobalMarketHistory'
@@ -315,8 +316,6 @@ export default function History() {
 
   const toggleDim = (k: DimKey) => setActiveDims((prev) => ({ ...prev, [k]: !prev[k] }))
 
-  if (error) return <div className="error" role="alert">{error}</div>
-
   return (
     <div className="page">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -346,6 +345,10 @@ export default function History() {
           </div>
         </div>
       </div>
+
+      <ERPChart />
+
+      {error && <p className="error" role="alert">温度与估值走势读取失败：{error}</p>}
 
       <GlobalMarketHistory from={sliceInfo?.fromDate ?? '2021-01-01'} hs300={Object.fromEntries((data?.dates ?? []).flatMap((date, index) => {
         const close = data?.series.close[index]
