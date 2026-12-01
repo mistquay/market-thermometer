@@ -33,6 +33,17 @@ const overviewTabs = [
 ] as const
 type OverviewTab = (typeof overviewTabs)[number]['key']
 
+function readOverviewRoute() {
+  const query = new URLSearchParams(location.hash.split('?')[1])
+  const date = query.get('date') ?? ''
+  return {
+    tab: overviewTabs.find(item => item.key === query.get('tab'))?.key ?? 'market',
+    date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '',
+    revision: query.get('revision') ?? '',
+    sync: query.get('sync') ?? '',
+  }
+}
+
 function GaugeMeter({
   value,
   prev,
@@ -246,11 +257,23 @@ export default function Overview() {
   const [radarBusy, setRadarBusy] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [syncError, setSyncError] = useState('')
-  const [section, setSection] = useState<OverviewTab>('market')
+  const [route, setRoute] = useState(readOverviewRoute)
+  const [section, setSection] = useState<OverviewTab>(route.tab)
   const [erpOpen, setERPOpen] = useState(false)
   const [error, setError] = useState('')
   const { theme } = useTheme()
   const overviewRequest = useRef(0)
+
+  useEffect(() => {
+    const onHash = () => {
+      if (!/^#\/overview(?:\?|$)/.test(location.hash)) return
+      const next = readOverviewRoute()
+      setRoute(next)
+      setSection(next.tab)
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
 
   const loadRadar = useCallback((refresh = false) => {
     setRadarBusy(true)
@@ -308,7 +331,7 @@ export default function Overview() {
       active = false
       window.clearTimeout(timer)
     }
-  }, [loadOverview, reloadAll])
+  }, [loadOverview, reloadAll, route.sync])
 
   const quickSyncToday = async () => {
     if (syncing) return
@@ -553,7 +576,7 @@ export default function Overview() {
           {syncError && <p className="error" role="alert">{syncError}</p>}
         </div>
         <MarketBreadthPanel data={breadth} error={breadthError} />
-        <ResearchBrief />
+        <ResearchBrief key={`${route.date}:${route.revision}`} initialDate={route.date} />
       </div>
     )
   }
@@ -919,7 +942,7 @@ export default function Overview() {
             )}
 
           </>}
-          {section === 'brief' && <ResearchBrief />}
+          {section === 'brief' && <ResearchBrief key={`${route.date}:${route.revision}`} initialDate={route.date} />}
           {section === 'model' && <section className="panel overflow-hidden">
             <div className="panel-head"><strong>生效模型</strong><span className="muted text-xs">{data.paramsName || '默认校准方案'}</span></div>
             <div className="grid grid-cols-1 gap-3 border-t border-[var(--line)] p-5 lg:grid-cols-3">

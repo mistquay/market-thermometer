@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckSquare, ChevronDown, ChevronRight, Eye, EyeOff, FlaskConical, Layers, PanelLeftClose, PanelLeftOpen, Play, Plus, RotateCcw, Save, ShieldCheck, SlidersHorizontal, Square, Trash2, TrendingUp, X } from 'lucide-react'
 import { api, type AblationResp, type BacktestResp, type FullParams, type ParamsResp, type ValuationMode } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
@@ -168,10 +168,16 @@ function dirClass(x: number | null) {
   return x > 0 ? 'up' : 'down'
 }
 
-function styleRotationPool() {
+type Workbench = 'thermo' | 'custom' | 'rotation' | 'combo'
+
+function readBacktestRoute() {
   const query = new URLSearchParams(location.hash.split('?')[1])
-  if (query.get('workbench') !== 'rotation') return []
-  return [...new Set((query.get('universe') ?? '').split(',').filter(code => /^\d{6}$/.test(code)))].slice(0, 12)
+  const tab = query.get('workbench')
+  const workbench: Workbench = tab === 'custom' || tab === 'rotation' || tab === 'combo' ? tab : 'thermo'
+  const id = Number(query.get('strategy'))
+  const strategyId = Number.isSafeInteger(id) && id > 0 ? id : undefined
+  const pool = workbench === 'rotation' ? [...new Set((query.get('universe') ?? '').split(',').filter(code => /^\d{6}$/.test(code)))].slice(0, 12) : []
+  return { workbench, strategyId, pool: pool.length > 1 ? pool : undefined }
 }
 
 export default function Backtest() {
@@ -185,8 +191,9 @@ export default function Backtest() {
   const [ablationBusy, setAblationBusy] = useState(false)
   const [tab, setTab] = useState<TabKey>('equity')
   const [visualStrategy, setVisualStrategy] = useState('')
-  const [rotationPool] = useState(styleRotationPool)
-  const [workbench, setWorkbench] = useState<'thermo' | 'custom' | 'rotation' | 'combo'>(() => rotationPool.length > 1 ? 'rotation' : 'thermo')
+  const [launch, setLaunch] = useState(readBacktestRoute)
+  const [workbench, setWorkbench] = useState<Workbench>(launch.workbench)
+  const thermoStarted = useRef(false)
 
   // 支持多选勾选曲线对比 + 可点击展开/再次点击取消单策略检视
   const [visibleStrats, setVisibleStrats] = useState<string[]>(['layered', 'thermometer', 'valuation', 'ma200', 'hold'])
@@ -214,6 +221,17 @@ export default function Backtest() {
     const resize = () => setShortViewport(media.matches)
     media.addEventListener('change', resize)
     return () => media.removeEventListener('change', resize)
+  }, [])
+
+  useEffect(() => {
+    const onHash = () => {
+      if (!/^#\/backtest(?:\?|$)/.test(location.hash)) return
+      const next = readBacktestRoute()
+      setLaunch(next)
+      setWorkbench(next.workbench)
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
   const run = useCallback(
@@ -268,12 +286,13 @@ export default function Backtest() {
   }, [])
 
   useEffect(() => {
+    if (workbench !== 'thermo' || thermoStarted.current) return
+    thermoStarted.current = true
     loadMeta().then(
       (p) => run(p),
       (e) => setError(e.message),
     )
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [loadMeta, run, workbench])
 
   const active = meta?.sets.find((s) => s.active)
   const dirty = res && active && res.paramsVersion !== active.version
@@ -711,9 +730,9 @@ export default function Backtest() {
       </div>
 
       {workbench === 'custom' ? (
-        <CustomStrategy />
+        <CustomStrategy key={launch.strategyId ?? 'custom'} initialStrategyId={launch.workbench === 'custom' ? launch.strategyId : undefined} />
       ) : workbench === 'rotation' ? (
-        <RotationStrategy initialPool={rotationPool.length > 1 ? rotationPool : undefined} />
+        <RotationStrategy key={`${launch.strategyId ?? ''}:${launch.pool?.join(',') ?? ''}`} initialPool={launch.pool} initialStrategyId={launch.workbench === 'rotation' ? launch.strategyId : undefined} />
       ) : workbench === 'combo' ? (
         <ComboWorkbench />
       ) : (

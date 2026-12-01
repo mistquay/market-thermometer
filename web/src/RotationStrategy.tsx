@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Play, Plus, Save, Trash2 } from 'lucide-react'
 import { api, type CustomStrategyItem, type RotationResult, type RotationSpec } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
@@ -22,7 +22,7 @@ const templates: { name: string; spec: RotationSpec }[] = [
 ]
 const percent = (value: number) => `${(value * 100).toFixed(1)}%`
 
-export default function RotationStrategy({ initialPool }: { initialPool?: string[] }) {
+export default function RotationStrategy({ initialPool, initialStrategyId }: { initialPool?: string[]; initialStrategyId?: number }) {
   const [spec, setSpec] = useState<RotationSpec>(() => initialPool
     ? { ...defaults, universe: initialPool, safeAsset: initialPool.includes(defaults.safeAsset) ? '' : defaults.safeAsset }
     : defaults)
@@ -39,16 +39,29 @@ export default function RotationStrategy({ initialPool }: { initialPool?: string
   const { theme } = useTheme()
   const confirm = useConfirm()
 
-  const applySpec = (value: RotationSpec, label: string, id?: number) => {
+  const applySpec = useCallback((value: RotationSpec, label: string, id?: number) => {
     setSpec(value)
     setCodes(value.universe.join('、'))
     setName(label)
     setSelected(id)
-  }
+  }, [])
   const inputSpec = () => ({ ...spec, universe: codes.split(/[,，、\s]+/).filter(Boolean), safeAsset: spec.safeAsset.trim() })
   const update = <K extends keyof RotationSpec>(key: K, value: RotationSpec[K]) => setSpec((prev) => ({ ...prev, [key]: value }))
-  const loadSaved = () => api.customStrategies().then((res) => setSaved(res.items.filter((item) => item.spec.rotation)))
-  useEffect(() => { void loadSaved().catch((err: Error) => setError(err.message)) }, [])
+  const loadSaved = useCallback(() => api.customStrategies().then(res => {
+    const items = res.items.filter(item => item.spec.rotation)
+    setSaved(items)
+    return items
+  }), [])
+  useEffect(() => {
+    let active = true
+    void loadSaved().then(items => {
+      if (!active || !initialStrategyId) return
+      const item = items.find(row => row.id === initialStrategyId)
+      if (item?.spec.rotation) applySpec(item.spec.rotation, item.name, item.id)
+      else setError('该轮动策略已不存在或无法读取。')
+    }, (err: Error) => { if (active) setError(err.message) })
+    return () => { active = false }
+  }, [applySpec, initialStrategyId, loadSaved])
 
   const run = async (value: RotationSpec) => {
     setBusy('run')

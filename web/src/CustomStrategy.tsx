@@ -389,7 +389,7 @@ function IndexOptions({ indices }: { indices: StrategyIndex[] }) {
   </>
 }
 
-export default function CustomStrategy() {
+export default function CustomStrategy({ initialStrategyId }: { initialStrategyId?: number }) {
   const [spec, setSpec] = useState<CustomSpec>(DEFAULT_SPEC)
   const [editingId, setEditingId] = useState<number | undefined>(undefined)
   const [stratName, setStratName] = useState('越跌越买 · 分批建仓')
@@ -416,14 +416,16 @@ export default function CustomStrategy() {
   const confirm = useConfirm()
 
   const loadLibrary = useCallback(() => {
-    api.customStrategies().then(
+    return api.customStrategies().then(
       (r) => {
-        setSaved((r.items ?? []).filter((item) => !item.spec.rotation))
+        const items = (r.items ?? []).filter(item => !item.spec.rotation)
+        setSaved(items)
         setTemplates(r.templates ?? [])
         setPlugins(r.plugins ?? [])
         if (r.indices?.length) setIndices(r.indices)
+        return items
       },
-      () => {},
+      () => [],
     )
   }, [])
 
@@ -446,10 +448,27 @@ export default function CustomStrategy() {
     }
   }, [])
 
+  const applySaved = useCallback((item: CustomStrategyItem) => {
+    const next = structuredClone(item.spec)
+    setSpec(next)
+    setEditingId(item.id)
+    setStratName(item.name)
+    setStratDesc(item.description)
+    void run(next)
+  }, [run])
+
   useEffect(() => {
-    loadLibrary()
-    run(DEFAULT_SPEC)
-  }, [loadLibrary, run])
+    let active = true
+    const library = loadLibrary()
+    if (!initialStrategyId) void run(DEFAULT_SPEC)
+    else void library.then(items => {
+      if (!active) return
+      const item = items.find(row => row.id === initialStrategyId)
+      if (item) applySaved(item)
+      else setError('该自定义策略已不存在或无法读取。')
+    })
+    return () => { active = false }
+  }, [applySaved, initialStrategyId, loadLibrary, run])
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -688,10 +707,7 @@ export default function CustomStrategy() {
           }}><option value="">选择模板</option>{templates.map(tpl => <option key={tpl.id} value={tpl.id}>{tpl.name}</option>)}</select>}
           <select aria-label="已保存策略" value={editingId ?? ''} disabled={busy} onChange={(e) => {
             const item = saved.find(it => String(it.id) === e.target.value)
-            if (!item) return
-            const next = structuredClone(item.spec)
-            setSpec(next); setEditingId(item.id); setStratName(item.name); setStratDesc(item.description)
-            void run(next)
+            if (item) applySaved(item)
           }}><option value="" disabled>已保存策略</option>{saved.map(it => <option key={it.id} value={it.id}>{it.name}{strategySignalLabel(it) ? ` · ${strategySignalLabel(it)}` : ''}</option>)}</select>
           <button type="button" className="btn" disabled={busy} onClick={() => {
             setSpec(structuredClone(DEFAULT_SPEC)); setEditingId(undefined); setStratName(''); setStratDesc(''); setRulesOpen(true); setResult(null)

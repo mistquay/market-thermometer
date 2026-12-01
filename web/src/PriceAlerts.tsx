@@ -148,14 +148,14 @@ export function SetAlertButton({ target }: { target?: AlertTarget }) {
   </>
 }
 
-export function AlertCenter() {
+export function AlertCenter({ createOpen, onCreateClose }: { createOpen: boolean; onCreateClose: () => void }) {
   const toast = useToast()
   const [open, setOpen] = useState(false)
   const [unread, setUnread] = useState(false)
   const [recent, setRecent] = useState<PriceAlertLog>()
   useLiveStream<{ alert_triggered: PriceAlertLog }>('alerts', { alert_triggered: (entry) => {
     setRecent(entry)
-    setUnread(!open)
+    setUnread(!open && !createOpen)
     toast.info(entry.message)
   } }, async () => ({}))
   return <>
@@ -164,6 +164,6 @@ export function AlertCenter() {
       <Bell className="h-4 w-4" />
       {unread && <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--bad)]" />}
     </button>
-    {open && <AlertDialog recent={recent} onClose={() => setOpen(false)} />}
+    {(open || createOpen) && <AlertDialog key={createOpen ? 'new' : 'center'} startWithForm={createOpen} recent={recent} onClose={() => { setOpen(false); onCreateClose() }} />}
   </>
 }

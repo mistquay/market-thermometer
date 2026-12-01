@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, type ResearchBrief as Report } from './api'
 
-export default function ResearchBrief() {
+export default function ResearchBrief({ initialDate = '' }: { initialDate?: string }) {
   const [history, setHistory] = useState<Report[]>([])
   const [selected, setSelected] = useState('')
   const [model, setModel] = useState(false)
@@ -14,10 +14,10 @@ export default function ResearchBrief() {
     api.researchBriefs().then(({ items = [] }) => {
       if (!active) return
       setHistory((current) => [...new Map([...items, ...current].map((item) => [item.date, item])).values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30))
-      setSelected((current) => current || items[0]?.date || '')
+      setSelected((current) => current || items.find(item => item.date === initialDate)?.date || items[0]?.date || '')
     }, (e: Error) => { if (active) setError(e.message) })
     return () => { active = false }
-  }, [])
+  }, [initialDate])
 
   const load = async () => {
     setBusy(true)

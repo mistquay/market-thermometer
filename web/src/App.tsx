@@ -29,12 +29,14 @@ import {
 } from 'lucide-react'
 import { api, setUnauthorizedHandler } from './api'
 import { useTheme } from './theme'
-import CommandPalette from './CommandPalette'
+import CommandPalette, { type PaletteAction } from './CommandPalette'
 import Login from './Login'
 import { OnboardingModal } from './OnboardingModal'
 import { ErrorBoundary } from './ui/ErrorBoundary'
 import { AlertCenter } from './PriceAlerts'
 import JobStatusPill from './JobStatusPill'
+import { rememberPaletteVisit } from './paletteRoutes'
+import { useToast } from './ui/Feedback'
 
 const Overview = lazy(() => import('./Overview'))
 const History = lazy(() => import('./History'))
@@ -115,6 +117,7 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(initialCollapsed)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [cmdOpen, setCmdOpen] = useState(false)
+  const [newAlertOpen, setNewAlertOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [modules, setModules] = useState<Record<string, boolean>>({
     backtest: true,
@@ -125,6 +128,7 @@ export default function App() {
     predict: false,
   })
   const { theme, toggleTheme } = useTheme()
+  const toast = useToast()
 
   const loadModules = useCallback(() => {
     api.uiModules().then(setModules, () => {})
@@ -207,6 +211,35 @@ export default function App() {
     () => ALL_PAGES.filter((p) => !p.moduleKey || modules[p.moduleKey]),
     [modules],
   )
+
+  useEffect(() => {
+    if (auth !== 'in' || location.hash.includes('?')) return
+    const visit = ALL_PAGES.find(item => item.path === path)
+    if (visit) rememberPaletteVisit({ href: `#/${visit.path}`, title: visit.label, detail: visit.group })
+  }, [auth, path])
+
+  const actions: PaletteAction[] = [
+    { key: 'sync', title: '极速刷新首页与自选', search: 'sync refresh 数据同步', run: () => {
+      api.startSyncFast().then(job => {
+        location.hash = `#/overview?sync=${job.id}`
+        toast.info('正在刷新首页与自选')
+      }, (err: Error) => toast.error(err.message))
+    } },
+    { key: 'alert', title: '新建盯盘告警', search: 'alert 报警 提醒 规则', run: () => setNewAlertOpen(true) },
+    { key: 'brief', title: '生成今日盘后简报', search: 'brief report 研究报告 盘后', run: () => {
+      toast.info('正在生成盘后简报')
+      api.researchBrief(false).then(report => {
+        location.hash = `#/overview?${new URLSearchParams({ tab: 'brief', date: report.date, revision: String(Date.now()) })}`
+      }, (err: Error) => toast.error(err.message))
+    } },
+    { key: 'workspace', title: '导出投研工作区 JSON', search: 'export workspace 备份 下载', run: () => {
+      const link = document.createElement('a')
+      link.href = '/api/workspace/export'
+      link.download = 'market-thermometer-workspace.json'
+      link.click()
+    } },
+    { key: 'theme', title: theme === 'dark' ? '切换为浅色主题' : '切换为深色主题', search: 'theme dark light 明暗主题 切换暗亮主题', run: toggleTheme },
+  ]
 
   if (auth === 'checking') {
     return (
@@ -375,7 +408,7 @@ export default function App() {
 
           <div className="flex items-center gap-2">
             <JobStatusPill />
-            <AlertCenter />
+            <AlertCenter createOpen={newAlertOpen} onCreateClose={() => setNewAlertOpen(false)} />
             <button
               type="button"
               onClick={() => setGuideOpen(true)}
@@ -389,11 +422,12 @@ export default function App() {
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
+              aria-label="打开投研命令面板"
               className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:border-[var(--ink-3)] hover:text-[var(--ink)] sm:w-56 sm:justify-between"
             >
               <span className="flex items-center gap-2 whitespace-nowrap">
                 <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ink-3)]" />
-                <span className="hidden sm:inline">搜股票 / 跳转功能…</span>
+                <span className="hidden sm:inline">搜索或执行指令…</span>
               </span>
               <kbd className="mono hidden shrink-0 rounded border border-[var(--line)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ink-3)] sm:inline">
                 Ctrl K
@@ -427,13 +461,7 @@ export default function App() {
         </main>
       </div>
 
-      <CommandPalette
-        open={cmdOpen}
-        onClose={() => setCmdOpen(false)}
-        items={cmdItems}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-      />
+      {cmdOpen && <CommandPalette onClose={() => setCmdOpen(false)} items={cmdItems} actions={actions} />}
 
       <OnboardingModal
         open={guideOpen}

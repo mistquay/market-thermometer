@@ -11,6 +11,7 @@ import { useLiveStream } from './hooks/useLiveStream'
 import { SetAlertButton } from './PriceAlerts'
 import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from './kline/TechnicalControls'
 import { isQuoteTarget, quoteHash, readRecentSecurities, rememberSecurity, type RecentSec } from './quoteTargets'
+import { rememberPaletteVisit } from './paletteRoutes'
 
 const KIND_TEXT: Record<string, string> = { stock: '股票', fund: '场内基金', ofund: '场外基金', index: '指数' }
 const CORE_ETFS: RecentSec[] = [
@@ -165,7 +166,11 @@ export default function Quote() {
       setData(res)
       hasMoreRef.current = !!res.hasMore
       earliestRef.current = res.dates[0] ?? ''
-      if (res.dates.length) setRecent(rememberSecurity({ kind: res.kind, code: res.code, name: res.name || res.code }))
+      if (res.dates.length) {
+        const entry = { kind: res.kind, code: res.code, name: res.name || res.code }
+        setRecent(rememberSecurity(entry))
+        rememberPaletteVisit({ href: quoteHash(entry), title: `${entry.code} ${entry.name}`, detail: 'K 线看盘' })
+      }
     }
     api.securitySeries(target.kind, target.code, { ...options, local: true }).then(
       (res) => {

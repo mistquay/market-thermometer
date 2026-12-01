@@ -1,292 +1,173 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Clock, Moon, Search, Sparkles, Sun, X } from 'lucide-react'
-import { api, type SecurityHit } from './api'
-import { quoteHash, readRecentSecurities, type RecentSec } from './quoteTargets'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { ArrowRight, Clock, Search, X } from 'lucide-react'
+import { api, type CustomStrategyItem, type SecurityHit, type StrategyIndex } from './api'
+import { quoteHash, readRecentSecurities } from './quoteTargets'
+import { cryptoHash, readPaletteVisits, rememberPaletteVisit, strategyHash, type PaletteVisit } from './paletteRoutes'
 
-export type NavItem = {
-  path: string
-  label: string
-  group: string
-  keywords?: string
-}
+export type NavItem = { path: string; label: string; group: string; keywords?: string }
+export type PaletteAction = { key: string; title: string; search: string; run: () => void }
 
-const KIND_LABEL: Record<string, string> = {
-  stock: '股票',
-  fund: '场内基金',
-  ofund: '场外基金',
-  index: '指数',
-}
-
-type PaletteEntry = {
+type PaletteItem = {
   key: string
   section: string
   title: string
-  subtitle: string
-  badge?: string
-  kind?: 'action' | 'recent' | 'page' | 'sec'
-  run: () => void
+  detail: string
+  href?: string
+  run?: () => void
 }
 
-export default function CommandPalette({
-  open,
-  onClose,
-  items,
-  theme = 'dark',
-  onToggleTheme,
-}: {
-  open: boolean
-  onClose: () => void
-  items: NavItem[]
-  theme?: 'dark' | 'light'
-  onToggleTheme?: () => void
-}) {
+const kinds: Record<string, string> = { stock: '股票', fund: '场内 ETF', ofund: '场外基金', index: '指数', crypto: '加密交易对' }
+const coinNames: Record<string, string> = { BTC: '比特币 Bitcoin', ETH: '以太坊 Ethereum', SOL: '索拉纳 Solana', XRP: '瑞波币 Ripple' }
+const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase()
+
+export default function CommandPalette({ onClose, items, actions }: { onClose: () => void; items: NavItem[]; actions: PaletteAction[] }) {
   const [query, setQuery] = useState('')
-  const [secHits, setSecHits] = useState<SecurityHit[]>([])
-  const [recent, setRecent] = useState<RecentSec[]>([])
-  const [active, setActive] = useState(0)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const [matches, setMatches] = useState<{ term: string; hits: SecurityHit[] }>({ term: '', hits: [] })
+  const [library, setLibrary] = useState<{ strategies: CustomStrategyItem[]; indices: StrategyIndex[] }>({ strategies: [], indices: [] })
+  const [symbols, setSymbols] = useState<string[]>([])
+  const [recent] = useState(() => [
+    ...readPaletteVisits(),
+    ...readRecentSecurities().map(s => ({ href: quoteHash(s), title: `${s.code} ${s.name}`.trim(), detail: kinds[s.kind] ?? s.kind })),
+  ])
+  const [activeKey, setActiveKey] = useState('')
+  const dialog = useRef<HTMLDialogElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
+  const listId = useId()
+  const idFor = (index: number) => `${listId}-${index}`
 
   useEffect(() => {
-    if (!open) return
-    setQuery('')
-    setSecHits([])
-    setRecent(readRecentSecurities().slice(0, 5))
-    setActive(0)
-    const id = requestAnimationFrame(() => inputRef.current?.focus())
-    return () => cancelAnimationFrame(id)
-  }, [open])
+    const el = dialog.current
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    el?.showModal()
+    input.current?.focus()
+    return () => { el?.close(); before?.focus({ preventScroll: true }) }
+  }, [])
 
+  const cryptoEnabled = items.some(item => item.path === 'crypto')
+  const backtestEnabled = items.some(item => item.path === 'backtest')
   useEffect(() => {
-    const q = query.trim()
-    if (!open || q.length < 2) {
-      setSecHits([])
-      return
+    const request = new AbortController()
+    api.customStrategies(request.signal).then(({ items, indices }) => {
+      if (!request.signal.aborted) setLibrary({ strategies: items ?? [], indices: indices ?? [] })
+    }, () => {})
+    if (cryptoEnabled) api.crypto(request.signal).then(result => {
+      if (!request.signal.aborted && result.configured) setSymbols(result.symbols)
+    }, () => {})
+    return () => request.abort()
+  }, [cryptoEnabled])
+
+  const q = normalize(query)
+  useEffect(() => {
+    if (!q) return
+    const request = new AbortController()
+    const timer = window.setTimeout(() => {
+      api.searchSecurities(q, request.signal).then(({ items }) => {
+        if (!request.signal.aborted) setMatches({ term: q, hits: items ?? [] })
+      }, () => { if (!request.signal.aborted) setMatches({ term: q, hits: [] }) })
+    }, 150)
+    return () => { request.abort(); window.clearTimeout(timer) }
+  }, [q])
+
+  const match = (...values: (string | undefined)[]) => values.some(value => value && normalize(value).includes(q))
+  const belongsToEnabledPage = (href: string) => items.some(page => page.path === href.slice(2).split(/[/?]/)[0])
+  const recentItems: PaletteItem[] = []
+  if (!q) {
+    const unique = new Map<string, PaletteVisit>()
+    for (const item of recent) {
+      if (belongsToEnabledPage(item.href) && !unique.has(item.href)) unique.set(item.href, item)
     }
-    const t = setTimeout(() => {
-      api.searchSecurities(q).then(
-        (r) => setSecHits(r.items.slice(0, 8)),
-        () => setSecHits([]),
-      )
-    }, 180)
-    return () => clearTimeout(t)
-  }, [open, query])
-
-  const go = (href: string) => {
-    location.hash = href
-    onClose()
+    recentItems.push(...[...unique.values()].slice(0, 6).map(item => ({ ...item, key: `recent:${item.href}`, section: '最近访问' })))
+  }
+  const navItems = items.filter(item => !q || match(item.label, item.path, item.group, item.keywords)).map(item => ({
+    key: `page:${item.path}`, section: '页面导航', title: item.label, detail: item.group, href: `#/${item.path}`,
+  }))
+  const actionItems = actions.filter(action => !q || match(action.title, action.search)).map(action => ({
+    ...action, section: '快捷指令', detail: '',
+  }))
+  const securities: PaletteItem[] = []
+  const strategies: PaletteItem[] = []
+  if (q) {
+    const local = matches.term === q ? matches.hits : []
+    const securitiesByKind = [
+      ...library.indices.filter(index => match(index.code, index.name)).map(index => ({ ...index, kind: 'index' })),
+      ...symbols.flatMap(code => {
+        const name = coinNames[code.replace(/(USDT|USDC|FDUSD|USD)$/, '')] ?? ''
+        return match(code, name) ? [{ code, name, kind: 'crypto' }] : []
+      }),
+      ...local,
+    ]
+    securitiesByKind.sort((a, b) => Number(normalize(b.code) === q) - Number(normalize(a.code) === q))
+    securities.push(...securitiesByKind.slice(0, 14).map(sec => ({
+      key: `security:${sec.kind}:${sec.code}`, section: '秒切看盘', title: `${sec.code} ${sec.name}`.trim(), detail: kinds[sec.kind],
+      href: sec.kind === 'crypto' ? cryptoHash(sec.code) : quoteHash(sec),
+    })))
+    if (backtestEnabled) strategies.push(...library.strategies.filter(item => match(item.name, item.description, item.spec.rotation ? '轮动 rotation' : '自定义 custom')).slice(0, 10).map(item => ({
+      key: `strategy:${item.id}`, section: '已保存策略', title: item.name, detail: item.spec.rotation ? '轮动策略' : '自定义策略',
+      href: strategyHash(item.id, Boolean(item.spec.rotation)),
+    })))
   }
 
-  const combined = useMemo<PaletteEntry[]>(() => {
-    const q = query.trim().toLowerCase()
-    const list: PaletteEntry[] = []
+  const commands = q ? [...securities, ...strategies, ...actionItems, ...navItems]
+    : [...recentItems, ...navItems.slice(0, 4), ...actionItems, ...navItems.slice(4).map(item => ({ ...item, section: '更多页面' }))]
+  const active = Math.max(0, commands.findIndex(item => item.key === activeKey))
+  const activeID = commands.length > 0 ? idFor(active) : undefined
+  useEffect(() => { if (activeID) document.getElementById(activeID)?.scrollIntoView({ block: 'nearest' }) }, [activeID])
 
-    // 快捷动作
-    const actions: { id: string; title: string; subtitle: string; kw: string; run: () => void }[] = [
-      ...(onToggleTheme
-        ? [
-            {
-              id: 'toggle-theme',
-              title: theme === 'dark' ? '切换为清爽浅色主题' : '切换为暗色终端主题',
-              subtitle: '快捷动作',
-              kw: 'theme dark light 主题 浅色 暗色 亮色',
-              run: () => {
-                onToggleTheme()
-                onClose()
-              },
-            },
-          ]
-        : []),
-      {
-        id: 'new-note',
-        title: '前往研究笔记（查看/新建复盘）',
-        subtitle: '快捷动作',
-        kw: 'note research journal 笔记 复盘',
-        run: () => go('#/notes'),
-      },
-      {
-        id: 'go-screener',
-        title: '打开本地选股器（5年 PE/PB 分位筛选）',
-        subtitle: '快捷动作',
-        kw: 'screener 选股 低估 pe pb',
-        run: () => go('#/screener'),
-      },
-      {
-        id: 'go-predict',
-        title: '打开 Polymarket 信号回放与套利中心',
-        subtitle: '快捷动作',
-        kw: 'polymarket eval arb shadow 回放 影子 套利',
-        run: () => go('#/predict'),
-      },
-    ]
-
-    if (!q && recent.length > 0) {
-      for (const r of recent) {
-        list.push({
-          key: `r:${r.kind}:${r.code}`,
-          section: '最近访问标的',
-          title: `${r.code} ${r.name}`,
-          subtitle: KIND_LABEL[r.kind] ?? r.kind,
-          kind: 'recent',
-          run: () => go(quoteHash(r)),
-        })
-      }
+  const dismiss = () => {
+    dialog.current?.close()
+    onClose()
+  }
+  const select = (item: PaletteItem) => {
+    dismiss()
+    if (item.href) {
+      rememberPaletteVisit({ href: item.href, title: item.title, detail: item.detail })
+      location.hash = item.href
+    } else item.run?.()
+  }
+  const keyboard = (event: KeyboardEvent<HTMLDialogElement>) => {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === 'Tab') {
+      event.preventDefault()
+      if (document.activeElement === input.current) closeButton.current?.focus()
+      else input.current?.focus()
     }
-
-    const matchedActions = q
-      ? actions.filter((a) => a.title.toLowerCase().includes(q) || a.kw.toLowerCase().includes(q))
-      : actions.slice(0, 2)
-    for (const a of matchedActions) {
-      list.push({
-        key: `a:${a.id}`,
-        section: '快捷动作',
-        title: a.title,
-        subtitle: a.subtitle,
-        kind: 'action',
-        run: a.run,
-      })
+    if (event.target !== input.current) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (!commands.length) return
+      const next = (active + (event.key === 'ArrowDown' ? 1 : -1) + commands.length) % commands.length
+      setActiveKey(commands[next].key)
     }
-
-    const pageHits = !q
-      ? items
-      : items.filter(
-          (x) =>
-            x.label.toLowerCase().includes(q) ||
-            x.path.toLowerCase().includes(q) ||
-            x.group.toLowerCase().includes(q) ||
-            (x.keywords?.toLowerCase().includes(q) ?? false),
-        )
-    for (const p of pageHits) {
-      list.push({
-        key: `p:${p.path}`,
-        section: '功能页面',
-        title: p.label,
-        subtitle: p.group,
-        kind: 'page',
-        run: () => go(`#/${p.path}`),
-      })
+    if (event.key === 'Enter' && commands[active]) {
+      event.preventDefault()
+      select(commands[active])
     }
+  }
 
-    for (const s of secHits) {
-      list.push({
-        key: `s:${s.kind}:${s.code}`,
-        section: '证券行情直达',
-        title: `${s.code} ${s.name || '（无名称）'}`,
-        subtitle: KIND_LABEL[s.kind] ?? s.kind,
-        badge: s.hasData ? undefined : '无本地数据',
-        kind: 'sec',
-        run: () => go(`#/quote/${s.kind}/${s.code}`),
-      })
-    }
-    return list
-  }, [items, query, secHits, recent, theme, onToggleTheme])
-
-  useEffect(() => {
-    setActive(0)
-  }, [query, secHits.length])
-
-  if (!open) return null
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[11vh] backdrop-blur-xs"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label="快速跳转与搜索"
-    >
-      <div
-        className="w-full max-w-lg overflow-hidden rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] shadow-[var(--shadow-md)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center gap-3 border-b border-[var(--line)] px-4 py-3">
-          <Search className="h-4 w-4 shrink-0 text-[var(--ink-2)]" />
-          <input
-            ref={inputRef}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.preventDefault()
-                onClose()
-              } else if (e.key === 'ArrowDown') {
-                e.preventDefault()
-                setActive((i) => (combined.length ? (i + 1) % combined.length : 0))
-              } else if (e.key === 'ArrowUp') {
-                e.preventDefault()
-                setActive((i) => (combined.length ? (i - 1 + combined.length) % combined.length : 0))
-              } else if (e.key === 'Enter' && combined[active]) {
-                e.preventDefault()
-                combined[active].run()
-              }
-            }}
-            placeholder="跳转页面、执行快捷动作，或输入代码/名称搜股票…"
-            className="w-full border-0 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none"
-          />
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-2)] hover:bg-[var(--panel-2)] hover:text-[var(--ink)]"
-            aria-label="关闭"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="max-h-96 overflow-y-auto p-2">
-          {combined.length === 0 ? (
-            <div className="py-10 text-center text-xs text-[var(--ink-2)]">没有找到匹配的页面、动作或证券</div>
-          ) : (
-            <ul className="m-0 list-none space-y-0.5 p-0">
-              {combined.map((item, idx) => {
-                const isOn = idx === active
-                const showHead = idx === 0 || combined[idx - 1].section !== item.section
-                return (
-                  <li key={item.key}>
-                    {showHead && (
-                      <div className="px-3 pt-2 pb-1 text-[10.5px] font-semibold tracking-wider text-[var(--ink-3)] uppercase">
-                        {item.section}
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      onMouseEnter={() => setActive(idx)}
-                      onClick={item.run}
-                      className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
-                        isOn ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--ink)] hover:bg-[var(--panel-2)]'
-                      }`}
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        {item.kind === 'recent' && <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--ink-3)]" />}
-                        {item.kind === 'action' &&
-                          (item.key === 'a:toggle-theme' ? (
-                            theme === 'dark' ? (
-                              <Sun className="h-3.5 w-3.5 shrink-0 text-[var(--warn)]" />
-                            ) : (
-                              <Moon className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                            )
-                          ) : (
-                            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                          ))}
-                        <span className="truncate font-medium">{item.title}</span>
-                        {item.badge && <span className="tag tag-warn">{item.badge}</span>}
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2 text-xs text-[var(--ink-2)]">
-                        <span>{item.subtitle}</span>
-                        {isOn && <ArrowRight className="h-3.5 w-3.5 text-[var(--accent)]" />}
-                      </div>
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </div>
-
-        <div className="flex items-center justify-between border-t border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2 text-[11px] text-[var(--ink-3)]">
-          <span>↑↓ 选择 · Enter 执行 · Esc 关闭</span>
-          <span className="mono">Ctrl K</span>
-        </div>
-      </div>
+  return <dialog ref={dialog} aria-label="投研命令面板" aria-modal="true" onKeyDown={keyboard}
+    onCancel={event => { event.preventDefault(); dismiss() }} onClick={event => { if (event.target === dialog.current) dismiss() }}
+    className="mx-auto mt-[min(10vh,5rem)] mb-0 w-[min(38rem,calc(100%-1.5rem))] max-w-none overflow-hidden rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-0 text-[var(--ink)] shadow-[var(--shadow-md)] backdrop:bg-black/55 backdrop:backdrop-blur-xs">
+    <div className="flex items-center gap-3 border-b border-[var(--line)] px-4 py-3">
+      <Search aria-hidden className="h-4 w-4 shrink-0 text-[var(--ink-2)]" />
+      <input ref={input} value={query} role="combobox" aria-label="搜索证券、策略、指令或页面" aria-expanded="true" aria-controls={listId} aria-autocomplete="list" aria-activedescendant={activeID}
+        onChange={event => { setQuery(event.target.value); setActiveKey('') }} placeholder="搜代码、策略，或输入快捷指令…"
+        className="w-full border-0 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none" />
+      <button ref={closeButton} type="button" className="btn btn-ghost" aria-label="关闭命令面板" onClick={dismiss}><X size={16} /></button>
     </div>
-  )
+    <div className="max-h-[min(60dvh,28rem)] overflow-y-auto p-2">
+      <ul id={listId} role="listbox" aria-label="命令结果" className="m-0 list-none space-y-0.5 p-0">
+        {commands.map((item, index) => <li key={item.key} role="presentation">
+          {(index === 0 || commands[index - 1].section !== item.section) && <div className="px-3 pt-2 pb-1 text-[11px] font-medium text-[var(--ink-3)]">{item.section}</div>}
+          <div id={idFor(index)} role="option" aria-selected={index === active} onMouseMove={() => setActiveKey(item.key)} onMouseDown={event => event.preventDefault()} onClick={() => select(item)}
+            className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm ${index === active ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--ink)] hover:bg-[var(--panel-2)]'}`}>
+            <span className="flex min-w-0 items-center gap-2"><span className="truncate font-medium">{item.title}</span>{item.section === '最近访问' && <Clock size={12} className="shrink-0 muted" aria-hidden />}</span>
+            <span className="flex shrink-0 items-center gap-2 text-xs text-[var(--ink-2)]">{item.detail}{index === active && <ArrowRight size={14} aria-hidden />}</span>
+          </div>
+        </li>)}
+      </ul>
+      {commands.length === 0 && <div className="py-8 text-center text-xs muted" role="status">{q && matches.term !== q ? '正在搜索…' : '暂无匹配结果'}</div>}
+    </div>
+    <div className="border-t border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2 text-[11px] text-[var(--ink-3)]">↑↓ 选择 · Enter 执行 · Esc 关闭</div>
+  </dialog>
 }

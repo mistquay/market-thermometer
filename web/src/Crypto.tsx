@@ -8,6 +8,7 @@ import { useLiveStream } from './hooks/useLiveStream'
 import { SetAlertButton } from './PriceAlerts'
 import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from './kline/TechnicalControls'
 import { CryptoSignals, CryptoTickerStrip } from './CryptoDashboard'
+import { cryptoHash, rememberPaletteVisit } from './paletteRoutes'
 
 const IV_TEXT: Record<string, string> = { '1m': '1 分', '5m': '5 分', '15m': '15 分', '1h': '1 小时', '4h': '4 小时', '1d': '日线' }
 const IV_MS: Record<string, number> = {
@@ -28,6 +29,7 @@ function label(ms: number, daily: boolean) {
 }
 const digitsFor = (p: number) => (p >= 100 ? 2 : p >= 1 ? 4 : 6)
 const baseOf = (sym: string) => sym.replace(/(USDT|USDC|FDUSD|USD)$/, '')
+const hashSymbol = () => new URLSearchParams(location.hash.split('?')[1]).get('symbol') ?? ''
 
 export default function Crypto() {
   const [state, setState] = useState<CryptoState | null>(null)
@@ -61,10 +63,34 @@ export default function Crypto() {
   }, [loadState])
   useEffect(() => {
     if (state?.configured) {
-      if (!symbol || !state.symbols.includes(symbol)) setSymbol(state.symbols[0])
+      if (!state.symbols.includes(symbol)) {
+        const requested = hashSymbol()
+        setSymbol(state.symbols.includes(requested) ? requested : state.symbols[0])
+      }
       if (!state.intervals.includes(interval)) setInterval_(state.intervals[state.intervals.length - 1])
     }
   }, [state, symbol, interval])
+
+  useEffect(() => {
+    if (!state?.configured) return
+    const onHash = () => {
+      if (!/^#\/crypto(?:\?|$)/.test(location.hash)) return
+      const requested = hashSymbol()
+      if (state.symbols.includes(requested)) setSymbol(requested)
+    }
+    onHash()
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [state])
+
+  useEffect(() => {
+    if (symbol) rememberPaletteVisit({ href: cryptoHash(symbol), title: symbol, detail: '加密交易对' })
+  }, [symbol])
+
+  const selectSymbol = useCallback((code: string) => {
+    setSymbol(code)
+    location.hash = cryptoHash(code)
+  }, [])
 
   const running = state?.configured && state.status.running
   useEffect(() => {
@@ -323,7 +349,7 @@ export default function Crypto() {
         </div>
       )}
 
-      {state?.configured && <CryptoTickerStrip symbols={state.symbols} symbol={symbol} ticks={ticks} onSelect={setSymbol} />}
+      {state?.configured && <CryptoTickerStrip symbols={state.symbols} symbol={symbol} ticks={ticks} onSelect={selectSymbol} />}
       {state?.configured && symbol && <CryptoSignals key={symbol} symbol={symbol} intervals={IV_TEXT} syncing={!!running} />}
 
       {state?.configured && (
