@@ -59,7 +59,7 @@ export default function TemperatureLab() {
       equity.push(curveEquity[index] ?? null)
       benchmark.push(curveBenchmark[index] ?? null)
     })
-    return { tooltip: { trigger: 'axis' }, legend: { data: ['样本外策略', '沪深300'] }, grid: { top: 36, right: 20, bottom: 36, left: 52 }, xAxis: { type: 'category', data: dates }, yAxis: { type: 'value', scale: true }, series: [{ type: 'line', name: '样本外策略', data: equity, showSymbol: false }, { type: 'line', name: '沪深300', data: benchmark, showSymbol: false }] }
+    return { tooltip: { trigger: 'axis' }, legend: { top: 0, data: ['样本外策略', '沪深300'] }, grid: { top: 52, right: 20, bottom: 36, left: 52 }, xAxis: { type: 'category', data: dates }, yAxis: { type: 'value', scale: true }, series: [{ type: 'line', name: '样本外策略', data: equity, showSymbol: false }, { type: 'line', name: '沪深300', data: benchmark, showSymbol: false }] }
   }, [result])
   const curveDates = result?.oosCurve?.dates ?? []
   const lastCompleteTestTo = curveDates.length ? curveDates[curveDates.length - 1] : ''
