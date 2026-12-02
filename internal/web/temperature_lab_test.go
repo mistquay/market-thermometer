@@ -12,6 +12,12 @@ import (
 	"market-thermometer/internal/market"
 )
 
+type normalizeTextSlice []string
+
+func (normalizeTextSlice) MarshalText() ([]byte, error) {
+	return []byte("text"), nil
+}
+
 func TestTemperatureLabRejectsConcurrentRuns(t *testing.T) {
 	temperatureLabMu.Lock()
 	defer temperatureLabMu.Unlock()
@@ -230,9 +236,9 @@ func TestTemperatureLabMergesEquivalentCandidates(t *testing.T) {
 func TestTemperatureLabResponseUsesEmptyArraysForNestedSlices(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	writeJSON(recorder, 200, temperatureLabResponse{
-		Candidates: []temperatureLabCandidate{{EquivalentParams: []engine.Params{}, EquivalentVersions: []string{}}},
-		InertDims:  []string{}, Heatmap: []temperatureLabHeatPoint{},
-		OOSCurve: temperatureLabCurve{Dates: []string{}, Equity: []float64{}, Benchmark: []float64{}, Breaks: []int{}},
+		Candidates: []temperatureLabCandidate{{EquivalentParams: nil, EquivalentVersions: nil}},
+		InertDims:  nil, Heatmap: nil,
+		OOSCurve: temperatureLabCurve{Dates: nil, Equity: nil, Benchmark: nil, Breaks: nil},
 	})
 	var decoded map[string]any
 	if err := json.Unmarshal(recorder.Body.Bytes(), &decoded); err != nil {
@@ -251,6 +257,72 @@ func TestTemperatureLabResponseUsesEmptyArraysForNestedSlices(t *testing.T) {
 		if oos[key] == nil {
 			t.Fatalf("oosCurve.%s encoded as null: %s", key, recorder.Body.String())
 		}
+	}
+}
+
+func TestNormalizeJSONSlicesPreservesJSONSpecialSlicesAndNestedNilSlices(t *testing.T) {
+	type nested struct {
+		Values []int `json:"values"`
+	}
+	type payload struct {
+		Raw     json.RawMessage `json:"raw"`
+		Bytes   []byte          `json:"bytes"`
+		Values  []int           `json:"values"`
+		Pointer *nested         `json:"pointer"`
+		Map     map[string]any  `json:"map"`
+		Any     any             `json:"any"`
+	}
+	recorder := httptest.NewRecorder()
+	writeJSON(recorder, 200, payload{
+		Pointer: &nested{},
+		Map:     map[string]any{"values": []string(nil)},
+		Any:     []int(nil),
+	})
+	if recorder.Code != 200 {
+		t.Fatalf("status = %d, want 200", recorder.Code)
+	}
+	var decoded map[string]json.RawMessage
+	if err := json.Unmarshal(recorder.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("normalized payload is not valid JSON: %v, body=%s", err, recorder.Body.String())
+	}
+	for _, test := range []struct {
+		name string
+		want string
+	}{
+		{name: "raw", want: "null"},
+		{name: "bytes", want: "null"},
+		{name: "values", want: "[]"},
+		{name: "any", want: "[]"},
+	} {
+		if got := string(decoded[test.name]); got != test.want {
+			t.Fatalf("%s = %s, want %s", test.name, got, test.want)
+		}
+	}
+	var pointer map[string]json.RawMessage
+	if err := json.Unmarshal(decoded["pointer"], &pointer); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(pointer["values"]); got != "[]" {
+		t.Fatalf("pointer.values = %s, want []", got)
+	}
+	var nestedMap map[string]json.RawMessage
+	if err := json.Unmarshal(decoded["map"], &nestedMap); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(nestedMap["values"]); got != "[]" {
+		t.Fatalf("map.values = %s, want []", got)
+	}
+}
+
+func TestNormalizeJSONSlicesReusesNonNilScalarSlices(t *testing.T) {
+	input := []int{1, 2, 3}
+	got, ok := normalizeListJSON(input).([]int)
+	if !ok || len(got) != len(input) || &got[0] != &input[0] {
+		t.Fatalf("normalized slice = %#v, want the original backing array", got)
+	}
+	text, ok := normalizeListJSON(normalizeTextSlice(nil)).(normalizeTextSlice)
+	if !ok || text != nil {
+		t.Fatalf("text marshaler slice = %#v, want nil value preserved", text)
 	}
 }
 

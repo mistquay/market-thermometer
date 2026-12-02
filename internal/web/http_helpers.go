@@ -1,12 +1,20 @@
 package web
 
 import (
+	"encoding"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"reflect"
 )
+
+var (
+	jsonMarshalerType = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
+	textMarshalerType = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
+)
+
+const normalizeJSONMaxDepth = 64
 
 // decodeJSON applies one request-size limit and rejects unknown fields or a
 // second JSON value so handlers do not each implement subtly different rules.
@@ -51,7 +59,14 @@ func normalizeListJSON(v any) any {
 // empty slices. This also covers slices nested in structs, maps, interfaces,
 // and pointers, which a top-level list check cannot reach.
 func normalizeJSONSlices(value reflect.Value) reflect.Value {
+	return normalizeJSONSlicesDepth(value, 0)
+}
+
+func normalizeJSONSlicesDepth(value reflect.Value, depth int) reflect.Value {
 	if !value.IsValid() {
+		return value
+	}
+	if preservesJSONEncoding(value.Type()) || depth >= normalizeJSONMaxDepth {
 		return value
 	}
 	switch value.Kind() {
@@ -59,7 +74,7 @@ func normalizeJSONSlices(value reflect.Value) reflect.Value {
 		if value.IsNil() {
 			return value
 		}
-		element := normalizeJSONSlices(value.Elem())
+		element := normalizeJSONSlicesDepth(value.Elem(), depth+1)
 		out := reflect.New(value.Type()).Elem()
 		out.Set(element)
 		return out
@@ -68,15 +83,18 @@ func normalizeJSONSlices(value reflect.Value) reflect.Value {
 			return value
 		}
 		out := reflect.New(value.Type().Elem())
-		out.Elem().Set(normalizeJSONSlices(value.Elem()))
+		out.Elem().Set(normalizeJSONSlicesDepth(value.Elem(), depth+1))
 		return out
 	case reflect.Slice:
 		if value.IsNil() {
 			return reflect.MakeSlice(value.Type(), 0, 0)
 		}
+		if !sliceNeedsNormalization(value.Type().Elem()) {
+			return value
+		}
 		out := reflect.MakeSlice(value.Type(), value.Len(), value.Len())
 		for i := 0; i < value.Len(); i++ {
-			out.Index(i).Set(normalizeJSONSlices(value.Index(i)))
+			out.Index(i).Set(normalizeJSONSlicesDepth(value.Index(i), depth+1))
 		}
 		return out
 	case reflect.Map:
@@ -86,7 +104,7 @@ func normalizeJSONSlices(value reflect.Value) reflect.Value {
 		out := reflect.MakeMapWithSize(value.Type(), value.Len())
 		iter := value.MapRange()
 		for iter.Next() {
-			out.SetMapIndex(iter.Key(), normalizeJSONSlices(iter.Value()))
+			out.SetMapIndex(iter.Key(), normalizeJSONSlicesDepth(iter.Value(), depth+1))
 		}
 		return out
 	case reflect.Struct:
@@ -96,16 +114,41 @@ func normalizeJSONSlices(value reflect.Value) reflect.Value {
 			if !out.Field(i).CanSet() || value.Type().Field(i).PkgPath != "" {
 				continue
 			}
-			out.Field(i).Set(normalizeJSONSlices(value.Field(i)))
+			out.Field(i).Set(normalizeJSONSlicesDepth(value.Field(i), depth+1))
 		}
 		return out
 	case reflect.Array:
 		out := reflect.New(value.Type()).Elem()
 		for i := 0; i < value.Len(); i++ {
-			out.Index(i).Set(normalizeJSONSlices(value.Index(i)))
+			out.Index(i).Set(normalizeJSONSlicesDepth(value.Index(i), depth+1))
 		}
 		return out
 	default:
 		return value
+	}
+}
+
+func preservesJSONEncoding(t reflect.Type) bool {
+	if t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
+		return true
+	}
+	if t.Implements(jsonMarshalerType) || t.Implements(textMarshalerType) {
+		return true
+	}
+	if t.Kind() == reflect.Pointer {
+		return false
+	}
+	pointer := reflect.PointerTo(t)
+	return pointer.Implements(jsonMarshalerType) || pointer.Implements(textMarshalerType)
+}
+
+func sliceNeedsNormalization(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Slice, reflect.Map, reflect.Pointer, reflect.Interface, reflect.Struct:
+		return true
+	case reflect.Array:
+		return sliceNeedsNormalization(t.Elem())
+	default:
+		return false
 	}
 }
