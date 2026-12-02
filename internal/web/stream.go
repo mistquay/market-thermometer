@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -77,7 +78,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	t := time.NewTicker(2500 * time.Millisecond)
 	defer t.Stop()
-	sessionCheck := time.NewTicker(60 * time.Second)
+	sessionCheck := time.NewTicker(s.sessionCheckInterval)
 	defer sessionCheck.Stop()
 	session, _ := r.Cookie(sessionCookie)
 	for {
@@ -85,11 +86,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-sessionCheck.C:
-			if session == nil {
-				return
-			}
-			valid, err := s.store.ValidSession(r.Context(), session.Value, s.now())
-			if err != nil || !valid {
+			if !s.streamSessionValid(r.Context(), session) {
 				return
 			}
 		case <-t.C:
@@ -145,10 +142,17 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string) 
 	}
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
+	sessionCheck := time.NewTicker(s.sessionCheckInterval)
+	defer sessionCheck.Stop()
+	session, _ := r.Cookie(sessionCookie)
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-sessionCheck.C:
+			if !s.streamSessionValid(r.Context(), session) {
+				return
+			}
 		case <-heartbeat.C:
 			if !send(": heartbeat\n\n") {
 				return
@@ -164,6 +168,14 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string) 
 			}
 		}
 	}
+}
+
+func (s *Server) streamSessionValid(ctx context.Context, session *http.Cookie) bool {
+	if session == nil || session.Value == "" {
+		return false
+	}
+	valid, err := s.store.ValidSession(ctx, session.Value, s.now())
+	return err == nil && valid
 }
 
 // pmEventMarkers 返回某个 Polymarket 事件的策略影子信号与模拟盘成交标记，用于叠加在价格走势图上。

@@ -78,6 +78,7 @@ type Server struct {
 	modelHealthCacheKey   string
 	modelHealthGeneration uint64
 	modelHealthComputing  bool
+	sessionCheckInterval  time.Duration
 	pmProposalMu          sync.Mutex
 	pmProposalCache       []store.PMProposal
 	pmProposalCacheAt     time.Time
@@ -93,7 +94,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		c := &http.Client{Timeout: 30 * time.Second}
 		pusher = job.NewPusher(st, notify.Env{HTTP: c, Proxy: c}, market.CN)
 	}
-	srv := &Server{opt: opt, stockSource: opt.StockSource, store: st, hub: hub, runner: runner, pusher: pusher, limiter: newLoginLimiter(), startedAt: time.Now(), now: time.Now}
+	srv := &Server{opt: opt, stockSource: opt.StockSource, store: st, hub: hub, runner: runner, pusher: pusher, limiter: newLoginLimiter(), startedAt: time.Now(), now: time.Now, sessionCheckInterval: 60 * time.Second}
 	srv.pmProposalQuery = st.PMProposals
 	srv.allowedHosts = allowedHosts(opt.Config)
 	srv.intraday = newTDXIntradayPool()
