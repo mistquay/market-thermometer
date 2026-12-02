@@ -423,3 +423,17 @@ func TestCompositeAlertTopicsAreScopedByCondition(t *testing.T) {
 		t.Fatalf("unexpected scoped topics: %#v", got)
 	}
 }
+
+func TestCompositeRealtimeSkipsCloseOnlyConditions(t *testing.T) {
+	engine := &AlertEngine{}
+	alert := store.CompositeAlert{ID: 2, Enabled: true, Conditions: []store.AlertCondition{
+		{Kind: "stock", Code: "600000", Metric: "price", Op: "gte", Threshold: 10},
+		{Kind: "stock", Code: "600000", Metric: "ma20", Op: "gte", Threshold: 100},
+	}}
+	if got := engine.compositeTopics([]store.CompositeAlert{alert}); len(got) != 0 {
+		t.Fatalf("mixed realtime and close-only rule must not subscribe to quote ticks: %#v", got)
+	}
+	if engine.compositeSatisfiedForTopic(alert, "quote:stock:600000", 150, nil, time.Now()) {
+		t.Fatal("a realtime quote must not evaluate a close-only condition as price")
+	}
+}

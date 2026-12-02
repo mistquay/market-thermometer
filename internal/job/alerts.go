@@ -204,6 +204,11 @@ func (e *AlertEngine) compositeTopics(alerts []store.CompositeAlert) map[string]
 		if !alert.Enabled {
 			continue
 		}
+		if slices.ContainsFunc(alert.Conditions, func(condition store.AlertCondition) bool {
+			return !isRealtimeCompositeMetric(condition.Metric)
+		}) {
+			continue
+		}
 		seen := map[string]bool{}
 		for _, condition := range alert.Conditions {
 			if (condition.Metric != "price" && condition.Metric != "change_pct") || strings.TrimSpace(condition.Code) == "" {
@@ -225,6 +230,10 @@ func (e *AlertEngine) compositeTopics(alerts []store.CompositeAlert) map[string]
 		}
 	}
 	return topics
+}
+
+func isRealtimeCompositeMetric(metric string) bool {
+	return metric == "price" || metric == "change_pct"
 }
 
 func (e *AlertEngine) setCompositeRules(alerts []store.CompositeAlert) {
@@ -315,6 +324,11 @@ func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchR
 }
 
 func (e *AlertEngine) compositeSatisfiedForTopic(alert store.CompositeAlert, topic string, price float64, change *float64, at time.Time) bool {
+	if slices.ContainsFunc(alert.Conditions, func(condition store.AlertCondition) bool {
+		return !isRealtimeCompositeMetric(condition.Metric)
+	}) {
+		return false
+	}
 	e.compositeMu.Lock()
 	defer e.compositeMu.Unlock()
 	if e.compositeReadings == nil {
