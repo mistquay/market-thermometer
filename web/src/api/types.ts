@@ -171,8 +171,8 @@ export type RobustResp = {
   years: { from: string; to: string; label: string; outcome: RobustOutcome }[]
 }
 export type BacktestResp = { paramsVersion: string; activeVersion: string; params: FullParams; elapsedMs: number; result: BtResult }
-export type TemperatureLabCandidate = { params: FullParams; version: string; trainSharpe: number; trainReturn: number; outSharpe: number; outReturn: number; outDrawdown: number; stabilityPenalty: number; score: number; windows?: number }
-export type TemperatureLabResp = { activeVersion: string; activeOutSharpe?: number; activeOutReturn?: number; activeOutDrawdown?: number; count: number; windows?: number; trainMonths?: number; testMonths?: number; stepMonths?: number; cancelable: boolean; candidates: TemperatureLabCandidate[]; heatmap?: { x: number; y: number; value: number; version: string }[]; oosCurve?: { dates: string[]; equity: (number | null)[]; benchmark: (number | null)[]; breaks?: number[] } }
+export type TemperatureLabCandidate = { params: FullParams; version: string; trainSharpe: number; trainReturn: number; outSharpe: number; outReturn: number; outDrawdown: number; stabilityPenalty: number; score: number; windows?: number; equivalentCount?: number; equivalentParams?: FullParams[]; equivalentVersions?: string[] }
+export type TemperatureLabResp = { activeVersion: string; activeOutSharpe?: number; activeOutReturn?: number; activeOutDrawdown?: number; count: number; windows?: number; trainMonths?: number; testMonths?: number; stepMonths?: number; cancelable: boolean; inertDims?: string[]; candidates: TemperatureLabCandidate[]; heatmap?: { x: number; y: number; value: number; version: string }[]; oosCurve?: { dates: string[]; equity: (number | null)[]; benchmark: (number | null)[]; breaks?: number[] } }
 export type FactorResearchResp = { asOf: string; from: string; to: string; samples: number; factors: { key: string; label: string; months: number; rankIc: number; ir: number; turnover: number; quintiles: number[]; decay: number[]; sampleCount: number }[] }
 
 export type Overview = {

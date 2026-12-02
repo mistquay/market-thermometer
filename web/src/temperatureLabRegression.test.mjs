@@ -10,6 +10,9 @@ test('temperature lab renders the OOS heatmap and stitched curve', async () => {
   assert.match(source, /样本外拼接曲线/)
   assert.match(source, /AbortController/)
   assert.match(source, /取消搜索/)
+  assert.match(source, /inertDims/)
+  assert.match(source, /等价参数/)
+  assert.match(source, /equivalentParams/)
 })
 
 test('composite factor rank explains insufficient data behavior', async () => {
