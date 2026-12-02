@@ -324,6 +324,24 @@ func TestFrontAdjustedSeriesCarriesMultipliersAcrossInvalidRows(t *testing.T) {
 	}
 }
 
+func TestCompositeStockDailyValueReturnsNilWhenLatestCloseIsInvalid(t *testing.T) {
+	bars := make([]ds.StockBar, 20)
+	for i := range bars {
+		bars[i] = ds.StockBar{Date: time.Date(2026, 1, 1+i, 0, 0, 0, 0, ds.Shanghai).Format(time.DateOnly), Close: 0, Mult: 1}
+	}
+	for _, metric := range []string{"rsi14", "ma20", "change_pct", "price"} {
+		t.Run(metric, func(t *testing.T) {
+			value, err := compositeStockDailyValue(store.AlertCondition{Metric: metric}, bars)
+			if err != nil {
+				t.Fatalf("metric %s returned error: %v", metric, err)
+			}
+			if value != nil {
+				t.Fatalf("metric %s returned %v, want nil", metric, *value)
+			}
+		})
+	}
+}
+
 func TestCompositeDailyChangePctUsesFrontAdjustedSeries(t *testing.T) {
 	ctx := t.Context()
 	st, err := store.Open(filepath.Join(t.TempDir(), "change-pct-adjusted.db"))
@@ -483,6 +501,40 @@ func TestCompositeDailyEvaluationContinuesAfterRuleError(t *testing.T) {
 	logs, err := st.PriceAlertLogs(ctx, 10)
 	if err != nil || len(logs) != 1 || logs[0].AlertID != -good.ID {
 		t.Fatalf("later rule was not evaluated after error: logs=%v err=%v", logs, err)
+	}
+}
+
+func TestCompositeDailyEvaluationContinuesAfterRulePanic(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "composite-rule-panic.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	date := time.Date(2026, 11, 30, 18, 0, 0, 0, ds.Shanghai)
+	if _, err := st.SaveCompositeAlert(ctx, store.CompositeAlert{Name: "panic", Logic: "and", Conditions: []store.AlertCondition{{Kind: "stock", Code: "panic", Metric: "price", Op: "gte", Threshold: 1}, {Kind: "stock", Code: "panic", Metric: "price", Op: "gte", Threshold: 1}}, CooldownMin: 1}, date); err != nil {
+		t.Fatal(err)
+	}
+	good, err := st.SaveCompositeAlert(ctx, store.CompositeAlert{Name: "good", Logic: "and", Conditions: []store.AlertCondition{{Kind: "stock", Code: "good", Metric: "price", Op: "gte", Threshold: 1}, {Kind: "stock", Code: "good", Metric: "price", Op: "gte", Threshold: 1}}, CooldownMin: 1}, date)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer hub.Close()
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return date })
+	err = engine.evaluateCompositeDailyWithValue(ctx, date, func(_ context.Context, condition store.AlertCondition, _ time.Time) (*float64, error) {
+		if condition.Code == "panic" {
+			panic("synthetic condition panic")
+		}
+		value := 10.0
+		return &value, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "panic") {
+		t.Fatalf("expected panic to be recorded as an error, got %v", err)
+	}
+	logs, err := st.PriceAlertLogs(ctx, 10)
+	if err != nil || len(logs) != 1 || logs[0].AlertID != -good.ID {
+		t.Fatalf("later rule was not evaluated after panic: logs=%v err=%v", logs, err)
 	}
 }
 

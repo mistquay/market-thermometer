@@ -98,11 +98,18 @@ func (e *AlertEngine) Run(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 			case day := <-e.dates:
-				dailyCtx, cancel := context.WithTimeout(ctx, time.Minute)
-				if err := e.EvaluateDaily(dailyCtx, day); err != nil && ctx.Err() == nil {
-					log.Printf("盯盘告警收盘评估 %s: %v", day, err)
-				}
-				cancel()
+				func() {
+					defer func() {
+						if recovered := recover(); recovered != nil {
+							log.Printf("盯盘告警收盘评估 %s panic: %v", day, recovered)
+						}
+					}()
+					dailyCtx, cancel := context.WithTimeout(ctx, time.Minute)
+					defer cancel()
+					if err := e.EvaluateDaily(dailyCtx, day); err != nil && ctx.Err() == nil {
+						log.Printf("盯盘告警收盘评估 %s: %v", day, err)
+					}
+				}()
 			}
 		}
 	})
@@ -140,6 +147,11 @@ func (e *AlertEngine) Run(ctx context.Context) {
 				}
 				wg.Go(func() {
 					defer release()
+					defer func() {
+						if recovered := recover(); recovered != nil {
+							log.Printf("盯盘告警实时评估 %s panic: %v", topic, recovered)
+						}
+					}()
 					e.watch(watchCtx, topic, rules, events)
 				})
 			}
@@ -303,7 +315,12 @@ func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchR
 				}
 			}
 			for _, composite := range rules.composites {
-				if !e.compositeSatisfiedForTopic(composite, topic, price, change, at) {
+				satisfied, panicErr := safeCompositeSatisfied(e, composite, topic, price, change, at)
+				if panicErr != nil {
+					log.Printf("复合告警 %d 实时评估失败: %v", composite.ID, panicErr)
+					continue
+				}
+				if !satisfied {
 					continue
 				}
 				triggered, err := e.store.ObserveComposite(ctx, composite, true, now)
@@ -386,6 +403,15 @@ func (e *AlertEngine) compositeSatisfiedForTopic(alert store.CompositeAlert, top
 	return true
 }
 
+func safeCompositeSatisfied(e *AlertEngine, alert store.CompositeAlert, topic string, price float64, change *float64, at time.Time) (satisfied bool, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("panic: %v", recovered)
+		}
+	}()
+	return e.compositeSatisfiedForTopic(alert, topic, price, change, at), nil
+}
+
 func compositeTopic(condition store.AlertCondition) string {
 	if condition.Kind == "crypto" {
 		return "crypto:" + condition.Code
@@ -428,20 +454,27 @@ func (e *AlertEngine) EvaluateDaily(ctx context.Context, day string) error {
 		if a.Metric != "pe_pct" && a.Metric != "rsi14" {
 			continue
 		}
-		key := [3]string{a.Kind, a.Code, a.Metric}
-		data, ok := readings[key]
-		if !ok {
-			if a.Metric == "pe_pct" {
-				data.value, data.err = e.store.StockPEPercentile(ctx, a.Code, date)
-			} else {
-				data.value, data.err = e.dailyRSI(ctx, a, date)
+		func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					failures = append(failures, fmt.Errorf("告警 %d (%s) 收盘评估 panic: %v", a.ID, a.Name, recovered))
+				}
+			}()
+			key := [3]string{a.Kind, a.Code, a.Metric}
+			data, ok := readings[key]
+			if !ok {
+				if a.Metric == "pe_pct" {
+					data.value, data.err = e.store.StockPEPercentile(ctx, a.Code, date)
+				} else {
+					data.value, data.err = e.dailyRSI(ctx, a, date)
+				}
+				readings[key] = data
+				failures = append(failures, data.err)
 			}
-			readings[key] = data
-			failures = append(failures, data.err)
-		}
-		if data.value != nil {
-			failures = append(failures, e.observe(ctx, a, *data.value, date, e.now()))
-		}
+			if data.value != nil {
+				failures = append(failures, e.observe(ctx, a, *data.value, date, e.now()))
+			}
+		}()
 	}
 	if err := e.evaluateCompositeDaily(ctx, date); err != nil {
 		failures = append(failures, err)
@@ -451,6 +484,15 @@ func (e *AlertEngine) EvaluateDaily(ctx context.Context, day string) error {
 
 func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time) error {
 	return e.evaluateCompositeDailyWithValue(ctx, date, e.compositeDailyValue)
+}
+
+func safeCompositeDailyValue(dailyValue func(context.Context, store.AlertCondition, time.Time) (*float64, error), ctx context.Context, condition store.AlertCondition, date time.Time) (value *float64, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("复合告警条件 %s/%s 收盘评估 panic: %v", condition.Code, condition.Metric, recovered)
+		}
+	}()
+	return dailyValue(ctx, condition, date)
 }
 
 func (e *AlertEngine) evaluateCompositeDailyWithValue(ctx context.Context, date time.Time, dailyValue func(context.Context, store.AlertCondition, time.Time) (*float64, error)) error {
@@ -464,7 +506,7 @@ func (e *AlertEngine) evaluateCompositeDailyWithValue(ctx context.Context, date 
 		var conditionFailures []error
 		ready := true
 		for _, condition := range alert.Conditions {
-			value, valueErr := dailyValue(ctx, condition, date)
+			value, valueErr := safeCompositeDailyValue(dailyValue, ctx, condition, date)
 			if valueErr != nil {
 				if errors.Is(valueErr, errCompositeNoDailyValue) {
 					values = append(values, false)
@@ -648,7 +690,7 @@ func (e *AlertEngine) compositeDailyValue(ctx context.Context, condition store.A
 }
 
 func compositeStockDailyValue(condition store.AlertCondition, bars []datasource.StockBar) (*float64, error) {
-	if len(bars) == 0 {
+	if len(bars) == 0 || bars[len(bars)-1].Close <= 0 || math.IsNaN(bars[len(bars)-1].Close) || math.IsInf(bars[len(bars)-1].Close, 0) {
 		return nil, nil
 	}
 	closes := make([]float64, 0, len(bars))
@@ -678,6 +720,9 @@ func compositeStockDailyValue(condition store.AlertCondition, bars []datasource.
 		value := sum / 20
 		return &value, nil
 	case "rsi14":
+		if len(series) < 15 {
+			return nil, nil
+		}
 		value := indicator.RSI(series, 14)[len(series)-1]
 		return &value, nil
 	default:
