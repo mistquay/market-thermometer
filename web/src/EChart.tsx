@@ -1,41 +1,8 @@
 import { useEffect, useRef } from 'react'
-import * as echarts from 'echarts/core'
-import { BarChart, CandlestickChart, HeatmapChart, LineChart, ScatterChart } from 'echarts/charts'
-import {
-  AxisPointerComponent,
-  DataZoomComponent,
-  GridComponent,
-  LegendComponent,
-  LegendScrollComponent,
-  MarkAreaComponent,
-  MarkLineComponent,
-  MarkPointComponent,
-  TooltipComponent,
-  VisualMapComponent,
-} from 'echarts/components'
-import { CanvasRenderer } from 'echarts/renderers'
+import { echarts, type EChartsOption } from './echarts'
 import { useTheme } from './theme'
 
-echarts.use([
-  LineChart,
-  HeatmapChart,
-  CandlestickChart,
-  BarChart,
-  ScatterChart,
-  VisualMapComponent,
-  GridComponent,
-  TooltipComponent,
-  DataZoomComponent,
-  LegendComponent,
-  LegendScrollComponent,
-  MarkLineComponent,
-  MarkPointComponent,
-  MarkAreaComponent,
-  AxisPointerComponent,
-  CanvasRenderer,
-])
-
-export type EChartsOption = echarts.EChartsCoreOption
+export type { EChartsOption } from './echarts'
 
 export function cssVar(name: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim()

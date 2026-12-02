@@ -8,13 +8,6 @@ export default defineConfig({
   build: {
     outDir: '../internal/webui/dist',
     emptyOutDir: true,
-    rolldownOptions: {
-      output: {
-        codeSplitting: {
-          groups: [{ name: 'echarts', test: /[\\/]node_modules[\\/]echarts[\\/]/, minSize: 0, maxSize: 400_000 }],
-        },
-      },
-    },
   },
   server: {
     proxy: {

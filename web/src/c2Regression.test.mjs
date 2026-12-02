@@ -2,12 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
-test('echarts build uses the default warning threshold and bounded code-splitting', async () => {
+test('echarts stays in one registered core module to prevent constructor-order regressions', async () => {
   const config = await readFile(new URL('../vite.config.ts', import.meta.url), 'utf8')
   const chart = await readFile(new URL('./EChart.tsx', import.meta.url), 'utf8')
+  const registry = await readFile(new URL('./echarts.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(config, /chunkSizeWarningLimit/)
-  assert.match(config, /codeSplitting/)
-  assert.match(config, /maxSize: 400_000/)
-  assert.match(chart, /from 'echarts\/core'/)
-  assert.match(chart, /CanvasRenderer/)
+  assert.doesNotMatch(config, /codeSplitting/)
+  assert.doesNotMatch(chart, /from 'echarts\/(core|charts|components|renderers)'/)
+  assert.match(chart, /from '\.\/echarts'/)
+  assert.match(registry, /from 'echarts\/core'/)
+  assert.match(registry, /CanvasRenderer/)
+  assert.match(registry, /echarts\.use\(\[/)
 })

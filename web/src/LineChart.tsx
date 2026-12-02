@@ -1,12 +1,7 @@
 import { useEffect, useRef } from 'react'
-import * as echarts from 'echarts/core'
-import { LineChart as ELine } from 'echarts/charts'
-import { DataZoomComponent, GridComponent, TooltipComponent } from 'echarts/components'
-import { CanvasRenderer } from 'echarts/renderers'
+import { echarts } from './echarts'
 import type { Point } from './api'
 import { useTheme } from './theme'
-
-echarts.use([ELine, GridComponent, TooltipComponent, DataZoomComponent, CanvasRenderer])
 
 type Props = {
   points: Point[]

@@ -1,8 +1,8 @@
 import { fmtNumber } from '../fmt'
 // ECharts 渲染器：K 线 + 成交量双网格，或收盘价折线，支持模拟盘买卖点叠加与向左拖动无限加载。
 import { useCallback, useMemo, useRef } from 'react'
-import type * as echarts from 'echarts/core'
 import EChart, { cssVar, type EChartsOption } from '../EChart'
+import { echarts } from '../echarts'
 import { useTheme } from '../theme'
 import { marketPalette } from '../marketPalette'
 import { DOWN, tradeFocusBounds, type KlineProps } from './kline'
