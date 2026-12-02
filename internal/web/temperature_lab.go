@@ -498,10 +498,7 @@ func appendTemperatureCurve(curve *temperatureLabCurve, result backtest.Result, 
 	if len(strategy.Equity) == 0 || len(result.Dates) != len(strategy.Equity) {
 		return
 	}
-	benchmark := result.Benchmark
-	if len(benchmark) != len(result.Dates) && len(result.Close) == len(result.Dates) {
-		benchmark = append([]float64(nil), result.Close...)
-	}
+	benchmark := normalizedTemperatureBenchmark(result)
 	// The strategy equity is already aligned to the test window. Rebase each
 	// window to the prior endpoint so the returned series is a continuous OOS path.
 	scale := 1.0
@@ -509,8 +506,8 @@ func appendTemperatureCurve(curve *temperatureLabCurve, result backtest.Result, 
 		scale = curve.Equity[len(curve.Equity)-1] / strategy.Equity[0]
 	}
 	benchmarkScale := 1.0
-	if len(curve.Benchmark) > 0 && len(benchmark) == len(result.Dates) && benchmark[0] != 0 {
-		benchmarkScale = curve.Benchmark[len(curve.Benchmark)-1] / benchmark[0]
+	if len(curve.Benchmark) > 0 && len(benchmark) == len(result.Dates) {
+		benchmarkScale = curve.Benchmark[len(curve.Benchmark)-1]
 	}
 	start := 0
 	if len(curve.Dates) > 0 && curve.Dates[len(curve.Dates)-1] == result.Dates[0] {
@@ -525,6 +522,25 @@ func appendTemperatureCurve(curve *temperatureLabCurve, result backtest.Result, 
 			curve.Benchmark = append(curve.Benchmark, benchmark[i]*benchmarkScale)
 		}
 	}
+}
+
+func normalizedTemperatureBenchmark(result backtest.Result) []float64 {
+	benchmark := result.Benchmark
+	if len(benchmark) != len(result.Dates) && len(result.Close) == len(result.Dates) {
+		benchmark = result.Close
+	}
+	if len(benchmark) != len(result.Dates) || len(benchmark) == 0 || benchmark[0] == 0 || math.IsNaN(benchmark[0]) || math.IsInf(benchmark[0], 0) {
+		return nil
+	}
+	base := benchmark[0]
+	normalized := make([]float64, len(benchmark))
+	for i, value := range benchmark {
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return nil
+		}
+		normalized[i] = value / base
+	}
+	return normalized
 }
 
 func appendTemperatureGap(curve *temperatureLabCurve) {

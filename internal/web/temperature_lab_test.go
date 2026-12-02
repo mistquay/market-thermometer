@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http/httptest"
 	"testing"
 
@@ -47,11 +48,17 @@ func TestTemperatureLabBuildsContinuousOutOfSampleCurve(t *testing.T) {
 	var curve temperatureLabCurve
 	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-01", "2024-01-02"}, Close: []float64{100, 110}}, backtest.Strategy{Equity: []float64{1, 1.2}})
 	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-02", "2024-01-03"}, Close: []float64{110, 99}}, backtest.Strategy{Equity: []float64{1, 0.8}})
-	if len(curve.Dates) != 3 || curve.Dates[2] != "2024-01-03" || curve.Equity[2] != 0.96 {
+	if len(curve.Dates) != 3 || len(curve.Equity) != 3 || len(curve.Benchmark) != 3 || curve.Dates[2] != "2024-01-03" || curve.Equity[2] != 0.96 {
 		t.Fatalf("curve=%+v", curve)
 	}
-	if len(curve.Benchmark) != 3 || curve.Benchmark[2] != 99 {
-		t.Fatalf("benchmark curve=%v, want close-based fallback", curve.Benchmark)
+	wantBenchmark := []float64{1, 1.1, 0.99}
+	for i, want := range wantBenchmark {
+		if math.Abs(curve.Benchmark[i]-want) > 1e-12 {
+			t.Fatalf("benchmark[%d]=%v, want %v: %v", i, curve.Benchmark[i], want, curve.Benchmark)
+		}
+	}
+	if got := curve.Benchmark[len(curve.Benchmark)-1]/curve.Benchmark[0] - 1; math.Abs(got-(-0.01)) > 1e-12 {
+		t.Fatalf("benchmark total return=%v, want -0.01", got)
 	}
 }
 
