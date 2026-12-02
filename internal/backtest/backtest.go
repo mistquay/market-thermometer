@@ -417,6 +417,7 @@ func cashDailyRate(cfg Config, date string, bonds []perf.BondYield, index *int) 
 			(*index)++
 		}
 		if *index > 0 {
+			rate = bonds[*index-1].Rate
 			last := bonds[*index-1]
 			current, currentErr := time.Parse(time.DateOnly, date)
 			observed, observedErr := time.Parse(time.DateOnly, last.Date)

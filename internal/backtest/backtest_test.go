@@ -164,3 +164,15 @@ func TestBondCashYieldUsesObservedCurveAndFallsBackAfterFourteenDays(t *testing.
 		t.Fatalf("stale bond cash rate = %v", got)
 	}
 }
+
+func TestBondCashYieldKeepsLastObservationBetweenCurveUpdates(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.CashYield = "bond10y"
+	bonds := []perf.BondYield{{Date: "2026-01-01", Rate: 0.04}, {Date: "2026-01-05", Rate: 0.03}}
+	index := 0
+	first := cashDailyRate(cfg, "2026-01-01", bonds, &index)
+	between := cashDailyRate(cfg, "2026-01-03", bonds, &index)
+	if math.Abs(first-between) > 1e-12 {
+		t.Fatalf("bond cash rate between observations = %v, want %v", between, first)
+	}
+}
