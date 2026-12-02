@@ -193,10 +193,13 @@ export default function App() {
     }
   }, [loadModules])
 
-  // 登录后拉取侧栏模块配置，并检查是否需要弹出新手 3 步引导
+  useEffect(() => {
+    if (auth === 'in') loadModules()
+  }, [auth, loadModules])
+
+  // 登录后检查是否需要弹出新手 3 步引导
   useEffect(() => {
     if (auth !== 'in') return
-    loadModules()
     try {
       if (localStorage.getItem('mt-onboarded-v1') === '1') return
     } catch {
@@ -204,7 +207,7 @@ export default function App() {
     }
     if (overviewData === undefined || overviewData.last) return
     setGuideOpen(true)
-  }, [auth, loadModules, overviewData])
+  }, [auth, overviewData])
 
   useEffect(() => {
     if (auth !== 'in' || !modulesLoaded) return

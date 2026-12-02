@@ -7,4 +7,6 @@ test('onboarding waits for overview context and only opens for an empty overview
   assert.match(app, /overviewData === undefined \|\| overviewData\.last/)
   assert.match(app, /OverviewDataContext\.Provider/)
   assert.doesNotMatch(app, /api\.overview\(\)/)
+  assert.match(app, /if \(auth === 'in'\) loadModules\(\)/)
+  assert.match(app, /\}, \[auth, loadModules\]\)/)
 })
