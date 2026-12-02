@@ -48,6 +48,7 @@ type temperatureLabCandidate struct {
 	OutDrawdown      float64       `json:"outDrawdown"`
 	StabilityPenalty float64       `json:"stabilityPenalty"`
 	Score            float64       `json:"score"`
+	Windows          int           `json:"windows"`
 }
 
 func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +97,40 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "滚动训练和测试窗口须为 1–120 个月，步长至少等于测试窗口")
 		return
 	}
-	results := make([]temperatureLabCandidate, 0, count)
+	// 先建立固定的滚动窗。每个测试窗只使用训练窗选出的参数，避免把全样本成绩冒充样本外成绩。
+	firstDate := days[0].Date
+	if cfg.From != "" && cfg.From > firstDate {
+		firstDate = cfg.From
+	}
+	lastDate := days[len(days)-1].Date
+	if cfg.To != "" && cfg.To < lastDate {
+		lastDate = cfg.To
+	}
+	first, parseErr := time.Parse(time.DateOnly, firstDate)
+	if parseErr != nil {
+		writeErr(w, http.StatusBadRequest, "行情日期无效")
+		return
+	}
+	type labWindow struct{ trainFrom, trainTo, testFrom, testTo string }
+	var windows []labWindow
+	for shift := 0; ; shift += req.StepMonths {
+		trainFrom := first.AddDate(0, shift, 0)
+		trainTo := first.AddDate(0, shift+req.TrainMonths, 0)
+		testTo := first.AddDate(0, shift+req.TrainMonths+req.TestMonths, 0)
+		if trainTo.Format(time.DateOnly) > lastDate || testTo.Format(time.DateOnly) > lastDate {
+			break
+		}
+		trainFromS, trainToS := trainFrom.Format(time.DateOnly), trainTo.AddDate(0, 0, -1).Format(time.DateOnly)
+		testFromS, testToS := trainTo.Format(time.DateOnly), testTo.AddDate(0, 0, -1).Format(time.DateOnly)
+		windows = append(windows, labWindow{trainFromS, trainToS, testFromS, testToS})
+	}
+	if len(windows) == 0 {
+		writeErr(w, http.StatusBadRequest, "历史行情不足以组成训练 3 年与测试 1 年窗口")
+		return
+	}
+	resultsByVersion := make(map[string]*temperatureLabCandidate, count)
+	eventsByVersion := make(map[string][]engine.Event, count)
+	paramsByVersion := make(map[string]engine.Params, count)
 	forEachTemperatureParams(grid, active, func(p engine.Params) bool {
 		if ctx.Err() != nil {
 			return false
@@ -104,42 +138,65 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		if err := p.Validate(); err != nil {
 			return true
 		}
+		version := p.Version()
 		_, events := engine.RunSignals(days, p.SignalRules())
-		all := backtest.Run(days, events, cfg)
-		outCfg := cfg
-		outCfg.From = req.From
-		outCfg.To = req.To
-		if outCfg.From == "" {
-			outCfg.From = cfg.From
-		}
-		allStrat := findLayered(all)
-		out := allStrat
-		if req.To != "" || req.From != "" {
-			outCfg.From = req.From
-			if outCfg.From == "" {
-				outCfg.From = cfg.From
-			}
-			outCfg.To = req.To
-			part := backtest.Run(days, events, outCfg)
-			out = findLayered(part)
-		}
-		sharpe := derefFloat(out.Sharpe)
-		train := allStrat
-		trainReturn := train.TotalRet
-		trainSharpe := derefFloat(train.Sharpe)
-		stability := math.Abs(trainSharpe-sharpe) * 0.1
-		results = append(results, temperatureLabCandidate{Params: p, Version: p.Version(), TrainSharpe: trainSharpe, TrainReturn: trainReturn, OutSharpe: sharpe, OutReturn: out.TotalRet, OutDrawdown: out.MaxDD, StabilityPenalty: stability, Score: sharpe - math.Abs(out.MaxDD) - stability})
+		eventsByVersion[version], paramsByVersion[version] = events, p
+		resultsByVersion[version] = &temperatureLabCandidate{Params: p, Version: version}
 		return true
 	})
 	if err := ctx.Err(); err != nil {
 		writeErr(w, http.StatusRequestTimeout, "参数搜索已取消")
 		return
 	}
+	for _, window := range windows {
+		bestVersion, bestTrainScore := "", math.Inf(-1)
+		bestTrain, bestTest := backtest.Strategy{}, backtest.Strategy{}
+		for version, events := range eventsByVersion {
+			p := paramsByVersion[version]
+			trainCfg, testCfg := cfg, cfg
+			trainCfg.From, trainCfg.To, trainCfg.Position = window.trainFrom, window.trainTo, p.Position
+			testCfg.From, testCfg.To, testCfg.Position = window.testFrom, window.testTo, p.Position
+			train := findLayered(backtest.Run(days, events, trainCfg))
+			score := derefFloat(train.Sharpe) - math.Abs(train.MaxDD)
+			if score > bestTrainScore {
+				bestTrainScore, bestVersion, bestTrain = score, version, train
+			}
+		}
+		if bestVersion == "" {
+			continue
+		}
+		p := paramsByVersion[bestVersion]
+		testCfg := cfg
+		testCfg.From, testCfg.To, testCfg.Position = window.testFrom, window.testTo, p.Position
+		bestTest = findLayered(backtest.Run(days, eventsByVersion[bestVersion], testCfg))
+		row := resultsByVersion[bestVersion]
+		row.Windows++
+		row.TrainSharpe += derefFloat(bestTrain.Sharpe)
+		row.TrainReturn += bestTrain.TotalRet
+		row.OutSharpe += derefFloat(bestTest.Sharpe)
+		row.OutReturn += bestTest.TotalRet
+		row.OutDrawdown += bestTest.MaxDD
+		row.StabilityPenalty += math.Abs(derefFloat(bestTrain.Sharpe)-derefFloat(bestTest.Sharpe)) * 0.1
+	}
+	results := make([]temperatureLabCandidate, 0, len(resultsByVersion))
+	for _, row := range resultsByVersion {
+		if row.Windows == 0 {
+			continue
+		}
+		row.TrainSharpe /= float64(row.Windows)
+		row.TrainReturn /= float64(row.Windows)
+		row.OutSharpe /= float64(row.Windows)
+		row.OutReturn /= float64(row.Windows)
+		row.OutDrawdown /= float64(row.Windows)
+		row.StabilityPenalty /= float64(row.Windows)
+		row.Score = row.OutSharpe - math.Abs(row.OutDrawdown) - row.StabilityPenalty
+		results = append(results, *row)
+	}
 	sort.Slice(results, func(i, j int) bool { return results[i].Score > results[j].Score })
 	if len(results) > 100 {
 		results = results[:100]
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"activeVersion": active.Version(), "count": count, "candidates": results, "cancelable": true})
+	writeJSON(w, http.StatusOK, map[string]any{"activeVersion": active.Version(), "count": count, "windows": len(windows), "trainMonths": req.TrainMonths, "testMonths": req.TestMonths, "stepMonths": req.StepMonths, "candidates": results, "cancelable": true})
 }
 
 func findLayered(result backtest.Result) backtest.Strategy {
