@@ -923,3 +923,53 @@ func TestAlertWatchDoesNotSpinWhenRetrySucceedsOutsideTradingHours(t *testing.T)
 	cancel()
 	<-runDone
 }
+
+func TestRealtimeCompositeRuleComparisonIgnoresDailyEvaluationDate(t *testing.T) {
+	engine := &AlertEngine{}
+	base := store.CompositeAlert{ID: 1, Enabled: true, LastEvalDate: "2026-12-02", Conditions: []store.AlertCondition{
+		{Kind: "stock", Code: "600519", Metric: "price", Op: "gte", Threshold: 1},
+		{Kind: "stock", Code: "600519", Metric: "price", Op: "lte", Threshold: 200},
+	}}
+	changed := base
+	changed.LastEvalDate = "2026-12-03"
+	oldRules := engine.alertTopics(nil, []store.CompositeAlert{base})["quote:stock:600519"]
+	newRules := engine.alertTopics(nil, []store.CompositeAlert{changed})["quote:stock:600519"]
+	if !sameAlertWatchRules(oldRules, newRules) {
+		t.Fatalf("daily evaluation date changed realtime subscription rules: old=%+v new=%+v", oldRules, newRules)
+	}
+}
+
+func TestRealtimeCompositeIsNotClaimedByDailyEvaluation(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "realtime-daily-claim.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	date := time.Date(2026, 12, 3, 18, 0, 0, 0, ds.Shanghai)
+	alert, err := st.SaveCompositeAlert(ctx, store.CompositeAlert{
+		Name: "只实时", Logic: "and", Conditions: []store.AlertCondition{
+			{Kind: "stock", Code: "600519", Metric: "price", Op: "gte", Threshold: 1},
+			{Kind: "stock", Code: "600519", Metric: "price", Op: "lte", Threshold: 200},
+		}, CooldownMin: 1,
+	}, date)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600519": {{Date: date.Format(time.DateOnly), Close: 100, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return true })
+	defer hub.Close()
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return date })
+	if err := engine.evaluateCompositeDaily(ctx, date); err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.CompositeAlerts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != alert.ID || items[0].LastEvalDate != "" {
+		t.Fatalf("realtime composite was claimed by daily evaluation: %+v", items)
+	}
+}

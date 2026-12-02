@@ -329,6 +329,7 @@ func (e *AlertEngine) compositeTopics(alerts []store.CompositeAlert) map[string]
 			continue
 		}
 		alert.LastTriggeredAt = 0 // Delivery updates do not change a subscription.
+		alert.LastEvalDate = ""   // Daily evaluation bookkeeping does not change a subscription.
 		if slices.ContainsFunc(alert.Conditions, func(condition store.AlertCondition) bool {
 			return !isRealtimeCompositeMetric(condition.Metric)
 		}) {
@@ -359,6 +360,18 @@ func (e *AlertEngine) compositeTopics(alerts []store.CompositeAlert) map[string]
 
 func isRealtimeCompositeMetric(metric string) bool {
 	return metric == "price" || metric == "change_pct"
+}
+
+func isRealtimeOnlyComposite(alert store.CompositeAlert) bool {
+	if len(alert.Conditions) == 0 {
+		return false
+	}
+	for _, condition := range alert.Conditions {
+		if !isRealtimeCompositeMetric(condition.Metric) {
+			return false
+		}
+	}
+	return true
 }
 
 func (e *AlertEngine) setCompositeRules(alerts []store.CompositeAlert) {
@@ -621,7 +634,7 @@ func (e *AlertEngine) EvaluateDaily(ctx context.Context, day string) error {
 }
 
 func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time) error {
-	return e.evaluateCompositeDailyWithValue(ctx, date, e.compositeDailyValue)
+	return e.evaluateCompositeDailyWithValueMode(ctx, date, e.compositeDailyValue, true)
 }
 
 func safeCompositeDailyValue(dailyValue func(context.Context, store.AlertCondition, time.Time) (*float64, error), ctx context.Context, condition store.AlertCondition, date time.Time) (value *float64, err error) {
@@ -634,12 +647,19 @@ func safeCompositeDailyValue(dailyValue func(context.Context, store.AlertConditi
 }
 
 func (e *AlertEngine) evaluateCompositeDailyWithValue(ctx context.Context, date time.Time, dailyValue func(context.Context, store.AlertCondition, time.Time) (*float64, error)) error {
+	return e.evaluateCompositeDailyWithValueMode(ctx, date, dailyValue, false)
+}
+
+func (e *AlertEngine) evaluateCompositeDailyWithValueMode(ctx context.Context, date time.Time, dailyValue func(context.Context, store.AlertCondition, time.Time) (*float64, error), skipRealtime bool) error {
 	alerts, err := e.store.CompositeAlerts(ctx)
 	if err != nil {
 		return err
 	}
 	var failures []error
 	for _, alert := range alerts {
+		if skipRealtime && isRealtimeOnlyComposite(alert) {
+			continue
+		}
 		values := make([]bool, 0, len(alert.Conditions))
 		var conditionFailures []error
 		ready := true
