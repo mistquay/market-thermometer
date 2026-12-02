@@ -8,6 +8,8 @@ export default defineConfig({
   build: {
     outDir: '../internal/webui/dist',
     emptyOutDir: true,
+    // ECharts 按需注册后仍需单一分块约 655 kB。历史内部切分会破坏构造顺序，禁止 code splitting。
+    chunkSizeWarningLimit: 700,
   },
   server: {
     proxy: {
