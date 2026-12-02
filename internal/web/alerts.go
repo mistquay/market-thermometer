@@ -111,10 +111,26 @@ func (s *Server) listCompositeAlerts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) saveCompositeAlert(w http.ResponseWriter, r *http.Request) {
-	var alert store.CompositeAlert
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&alert); err != nil {
+	var request struct {
+		ID              int64                  `json:"id"`
+		Name            string                 `json:"name"`
+		Logic           string                 `json:"logic"`
+		Conditions      []store.AlertCondition `json:"conditions"`
+		Enabled         *bool                  `json:"enabled"`
+		CooldownMin     int                    `json:"cooldownMin"`
+		MuteStart       string                 `json:"muteStart"`
+		MuteEnd         string                 `json:"muteEnd"`
+		LastTriggeredAt int64                  `json:"lastTriggeredAt"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&request); err != nil {
 		writeErr(w, http.StatusBadRequest, "复合告警数据无效")
 		return
+	}
+	alert := store.CompositeAlert{ID: request.ID, Name: request.Name, Logic: request.Logic, Conditions: request.Conditions, CooldownMin: request.CooldownMin, MuteStart: request.MuteStart, MuteEnd: request.MuteEnd, LastTriggeredAt: request.LastTriggeredAt, EnabledSet: request.Enabled != nil}
+	if request.Enabled != nil {
+		alert.Enabled = *request.Enabled
+	} else if r.Method == http.MethodPost {
+		alert.Enabled = true
 	}
 	if r.Method == http.MethodPut {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)

@@ -18,6 +18,7 @@ type CompositeAlert struct {
 	Logic           string           `json:"logic"` // and | or
 	Conditions      []AlertCondition `json:"conditions"`
 	Enabled         bool             `json:"enabled"`
+	EnabledSet      bool             `json:"-"`
 	CooldownMin     int              `json:"cooldownMin"`
 	MuteStart       string           `json:"muteStart,omitempty"`
 	MuteEnd         string           `json:"muteEnd,omitempty"`
@@ -174,7 +175,7 @@ func (s *Store) CompositeAlerts(ctx context.Context) ([]CompositeAlert, error) {
 	return out, rows.Err()
 }
 func (s *Store) SaveCompositeAlert(ctx context.Context, a CompositeAlert, now time.Time) (CompositeAlert, error) {
-	if a.ID == 0 && !a.Enabled {
+	if a.ID == 0 && !a.Enabled && !a.EnabledSet {
 		a.Enabled = true
 	}
 	if err := a.Validate(); err != nil {

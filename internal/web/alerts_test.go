@@ -69,3 +69,31 @@ func TestCompositeAlertsEmptyListIsJSONArray(t *testing.T) {
 		t.Fatalf("empty composite alerts = %s, want []", got)
 	}
 }
+
+func TestCompositeAlertCreatePreservesExplicitDisabledState(t *testing.T) {
+	h := newTestServer(t)
+	cookies := testAdminCookies(t, h)
+	body := `{"name":"创建即禁用","logic":"and","enabled":false,"conditions":[{"kind":"stock","code":"600519","metric":"price","op":"gte","threshold":1},{"kind":"stock","code":"600519","metric":"price","op":"lte","threshold":200000}],"cooldownMin":5}`
+	w := do(h, http.MethodPost, "/api/alerts/composite", body, cookies, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("create composite alert: %d %s", w.Code, w.Body)
+	}
+	var created store.CompositeAlert
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Enabled {
+		t.Fatal("explicit enabled=false was changed to true")
+	}
+	w = do(h, http.MethodGet, "/api/alerts/composite", "", cookies, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("list composite alerts: %d %s", w.Code, w.Body)
+	}
+	var listed []store.CompositeAlert
+	if err := json.Unmarshal(w.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].Enabled {
+		t.Fatalf("listed composite alert = %+v, want disabled", listed)
+	}
+}
