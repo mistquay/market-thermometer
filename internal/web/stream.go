@@ -58,7 +58,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 			}
 			payload["pendingProposals"] = pending
 		}
-		b, err := json.Marshal(payload)
+		b, err := json.Marshal(normalizeListJSON(payload))
 		if err != nil {
 			return false
 		}
@@ -161,7 +161,7 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string) 
 			if !open {
 				return
 			}
-			if data, err := json.Marshal(event.Data); err == nil {
+			if data, err := json.Marshal(normalizeListJSON(event.Data)); err == nil {
 				if !send(fmt.Sprintf("event: %s\ndata: %s\n\n", event.Type, data)) {
 					return
 				}
