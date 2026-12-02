@@ -813,6 +813,9 @@ func (e *AlertEngine) dailyRSI(ctx context.Context, a store.PriceAlert, date tim
 		if len(dates) == 0 || dates[len(dates)-1] != day {
 			return nil, nil
 		}
+		if raw[len(raw)-1] <= 0 || math.IsNaN(raw[len(raw)-1]) || math.IsInf(raw[len(raw)-1], 0) {
+			return nil, nil
+		}
 		closes = frontAdjustedSeries(raw, mults)
 	}
 	if len(closes) < 15 {

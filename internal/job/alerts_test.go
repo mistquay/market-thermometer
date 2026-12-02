@@ -350,6 +350,37 @@ func TestCompositeStockDailyValueReturnsNilWhenLatestCloseIsInvalid(t *testing.T
 	}
 }
 
+func TestDailyRSIReturnsNilWhenLatestStockCloseIsInvalid(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "daily-rsi-invalid-close.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	date := time.Date(2026, 11, 30, 18, 0, 0, 0, ds.Shanghai)
+	bars := make([]ds.StockBar, 0, 20)
+	for i := range 20 {
+		close := 100 + float64(i%4)
+		if i == 19 {
+			close = 0
+		}
+		bars = append(bars, ds.StockBar{Date: date.AddDate(0, 0, i-19).Format(time.DateOnly), Close: close, Mult: 1})
+	}
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600519": bars}); err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer hub.Close()
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return date })
+	value, err := engine.dailyRSI(ctx, store.PriceAlert{Kind: "stock", Code: "600519", Metric: "rsi14"}, date)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value != nil {
+		t.Fatalf("invalid latest close should return nil, got RSI %v", *value)
+	}
+}
+
 func TestCompositeDailyChangePctUsesFrontAdjustedSeries(t *testing.T) {
 	ctx := t.Context()
 	st, err := store.Open(filepath.Join(t.TempDir(), "change-pct-adjusted.db"))
