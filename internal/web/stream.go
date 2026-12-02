@@ -187,12 +187,12 @@ func (s *Server) pmEventMarkers(w http.ResponseWriter, r *http.Request) {
 	}
 	sigs, err := s.store.PMSignalsBySlug(r.Context(), slug)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	orders, err := s.store.PMOrdersBySlug(r.Context(), slug)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"signals": sigs, "orders": orders})
@@ -207,7 +207,7 @@ func (s *Server) securityFills(w http.ResponseWriter, r *http.Request) {
 	}
 	fills, err := s.store.SimFillsByCode(r.Context(), code)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, fills)

@@ -21,7 +21,7 @@ import (
 func (s *Server) simAccounts(w http.ResponseWriter, r *http.Request) {
 	list, err := s.store.SimAccounts(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"accounts": list, "defaults": sim.DefaultParams()})
@@ -43,7 +43,7 @@ func (s *Server) createSimAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := req.Params.Validate(); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	if req.Start == "" {
@@ -54,7 +54,7 @@ func (s *Server) createSimAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.store.CreateSimAccount(r.Context(), req, s.now())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int64{"id": id})
@@ -72,7 +72,7 @@ func (s *Server) deleteSimAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.DeleteSimAccount(r.Context(), id); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -99,9 +99,9 @@ func (s *Server) simErr(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, sql.ErrNoRows):
 		writeErr(w, http.StatusNotFound, "账户不存在")
 	case errors.Is(err, store.ErrSimProposalChanged):
-		writeErr(w, http.StatusConflict, err.Error())
+		writeInternal(w, http.StatusConflict, err)
 	default:
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 	}
 	return true
 }
@@ -156,7 +156,7 @@ func (s *Server) cancelSimOrder(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "只能撤销待成交的委托")
 		return
 	} else if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -189,13 +189,13 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if targets, err = job.PortfolioTargets(p); err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
+			writeInternal(w, http.StatusBadRequest, err)
 			return
 		}
 		if req.UseThermometer {
 			sp, err := job.ThermometerPosition(r.Context(), s.store, s.hub, market.CN, s.now())
 			if err != nil {
-				writeErr(w, http.StatusInternalServerError, err.Error())
+				writeInternal(w, http.StatusInternalServerError, err)
 				return
 			}
 			pos = &sp
@@ -213,7 +213,7 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 		}
 		sp, err := job.ThermometerPosition(r.Context(), s.store, s.hub, market.CN, s.now())
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		pos = &sp

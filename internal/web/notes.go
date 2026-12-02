@@ -16,7 +16,7 @@ func (s *Server) notesList(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	list, err := s.store.Notes(r.Context(), target, limit)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
@@ -54,7 +54,7 @@ func (s *Server) noteSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	n.ID = id
@@ -68,7 +68,7 @@ func (s *Server) noteDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.DeleteNote(r.Context(), id); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

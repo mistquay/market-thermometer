@@ -38,7 +38,7 @@ func (s *Server) savePriceAlert(w http.ResponseWriter, r *http.Request) {
 		alert.ID = id
 	}
 	if err := alert.Validate(); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	if alert.Enabled && alert.Kind == "crypto" && !slices.Contains(s.opt.Crypto.Symbols(), alert.Code) {

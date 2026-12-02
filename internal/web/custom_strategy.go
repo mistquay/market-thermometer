@@ -151,7 +151,7 @@ var builtinCustomTemplates = []struct {
 func (s *Server) listCustomStrategies(w http.ResponseWriter, r *http.Request) {
 	items, err := s.store.ListCustomStrategies(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	plugs := []map[string]string{}
@@ -195,7 +195,7 @@ func (s *Server) saveCustomStrategy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := backtest.ValidateCustomSpec(&req.Spec); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	id, err := s.store.SaveCustomStrategy(r.Context(), store.CustomStrategyItem{
@@ -209,7 +209,7 @@ func (s *Server) saveCustomStrategy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.audit(r.Context(), "custom_strategy.save", strconv.FormatInt(id, 10), map[string]any{"name": req.Name})
@@ -226,7 +226,7 @@ func (s *Server) deleteCustomStrategy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "策略不存在")
 		return
 	} else if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.audit(r.Context(), "custom_strategy.delete", strconv.FormatInt(id, 10), nil)
@@ -250,7 +250,7 @@ func (s *Server) setCustomStrategyWatch(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusNotFound, "策略不存在")
 		return
 	} else if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.audit(r.Context(), "custom_strategy.watch", strconv.FormatInt(id, 10), map[string]any{"enabled": *req.Enabled})
@@ -264,7 +264,7 @@ func (s *Server) runCustomBacktest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := backtest.ValidateCustomSpec(&spec); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	if spec.Rotation != nil {
@@ -275,7 +275,7 @@ func (s *Server) runCustomBacktest(w http.ResponseWriter, r *http.Request) {
 
 	res, err := s.runner.RunCustomBacktest(r.Context(), spec, true)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -304,7 +304,7 @@ func (s *Server) scanCustomBacktest(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.runner.ScanCustomBacktest(r.Context(), req.Spec, req.Axes)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -323,7 +323,7 @@ func (s *Server) runStrategyDiagnostics(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 	res, err := s.runner.RunStrategyDiagnostics(ctx, req.Spec, req.Config)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -332,7 +332,7 @@ func (s *Server) runStrategyDiagnostics(w http.ResponseWriter, r *http.Request) 
 func (s *Server) writeRotationBacktest(w http.ResponseWriter, r *http.Request, spec backtest.RotationSpec) {
 	res, err := s.runner.RunRotationBacktest(r.Context(), spec, true)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)

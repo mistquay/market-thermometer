@@ -59,7 +59,7 @@ func (s *Server) importWorkspace(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &invalid):
 		writeErr(w, http.StatusBadRequest, invalid.Error())
 	case errors.Is(err, store.ErrWorkspaceConfirmation):
-		writeErr(w, http.StatusConflict, err.Error())
+		writeInternal(w, http.StatusConflict, err)
 	case err != nil:
 		writeErr(w, http.StatusInternalServerError, "工作区恢复失败")
 	default:

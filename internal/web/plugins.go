@@ -24,13 +24,13 @@ func (s *Server) plugins(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	modules, err := s.store.UIModules(ctx)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if s.opt.PluginManager != nil {
 		items, srcs, err := s.opt.PluginManager.Catalog(ctx)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		if items == nil {
@@ -131,7 +131,7 @@ func (s *Server) installPlugin(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	rec, err := s.opt.PluginManager.Install(ctx, req.SourceID, req.ID)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	s.audit(r.Context(), "plugin.install", rec.ID, map[string]any{"sourceId": rec.SourceID, "version": rec.Version})
@@ -145,7 +145,7 @@ func (s *Server) uninstallPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("kind") + "/" + r.PathValue("name")
 	if err := s.opt.PluginManager.Uninstall(r.Context(), id); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	s.audit(r.Context(), "plugin.uninstall", id, nil)
@@ -164,7 +164,7 @@ func (s *Server) savePlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.opt.PluginManager != nil {
 		if err := s.opt.PluginManager.UpdateConfig(r.Context(), id, req.Enabled, req.Config); err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
+			writeInternal(w, http.StatusBadRequest, err)
 			return
 		}
 		s.audit(r.Context(), "plugin.config", id, map[string]any{"enabled": req.Enabled})
@@ -185,12 +185,12 @@ func (s *Server) savePlugin(w http.ResponseWriter, r *http.Request) {
 	cfg := plugin.Merge(m.Config, p.Config(), req.Config)
 	if req.Enabled {
 		if err := plugin.ValidateConfig(m.Config, cfg); err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
+			writeInternal(w, http.StatusBadRequest, err)
 			return
 		}
 	}
 	if err := s.store.SavePluginConfig(r.Context(), m.ID(), store.PluginConfig{Enabled: req.Enabled, Config: cfg}); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	p.SetConfig(cfg)
@@ -219,7 +219,7 @@ func (s *Server) addPluginSource(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	src, err := s.opt.PluginManager.AddSource(ctx, req.Name, req.URL)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	s.audit(r.Context(), "plugin.source.add", src.ID, map[string]any{"name": src.Name, "url": src.URL})
@@ -244,7 +244,7 @@ func (s *Server) refreshPluginSources(w http.ResponseWriter, r *http.Request) {
 		err = s.opt.PluginManager.RefreshAllSources(ctx)
 	}
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -257,7 +257,7 @@ func (s *Server) removePluginSource(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	if err := s.opt.PluginManager.RemoveSource(r.Context(), id); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	s.audit(r.Context(), "plugin.source.remove", id, nil)
@@ -267,7 +267,7 @@ func (s *Server) removePluginSource(w http.ResponseWriter, r *http.Request) {
 func (s *Server) uiModulesGet(w http.ResponseWriter, r *http.Request) {
 	mods, err := s.store.UIModules(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, mods)
@@ -280,7 +280,7 @@ func (s *Server) uiModulesSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.SaveUIModules(r.Context(), req); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	mods, _ := s.store.UIModules(r.Context())

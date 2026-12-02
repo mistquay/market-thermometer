@@ -30,7 +30,7 @@ func (s *Server) passwordHash(ctx context.Context) (string, error) {
 func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 	h, err := s.passwordHash(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	authed := false
@@ -49,7 +49,7 @@ func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 func (s *Server) authSetup(w http.ResponseWriter, r *http.Request) {
 	cur, err := s.passwordHash(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if cur != "" {
@@ -70,7 +70,7 @@ func (s *Server) authSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	now := s.now()
@@ -79,7 +79,7 @@ func (s *Server) authSetup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "管理员口令已初始化，请直接登录")
 		return
 	} else if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.audit(r.Context(), "auth.setup", "admin", map[string]any{"zeroConfig": true})
@@ -101,7 +101,7 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	defer s.authMu.Unlock()
 	cur, err := s.passwordHash(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if cur == "" || bcrypt.CompareHashAndPassword([]byte(cur), []byte(req.OldPassword)) != nil {
@@ -115,12 +115,12 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(np), bcrypt.DefaultCost)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	token := newToken()
 	if err := s.store.SetAdminPasswordSession(r.Context(), string(hash), token, s.now(), sessionTTL, false); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.audit(r.Context(), "auth.password", "admin", map[string]any{"changed": true})
@@ -132,7 +132,7 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 	cfg, source, updatedAt, ok, err := s.store.LoadAppConfig(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if !ok {
@@ -171,12 +171,12 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 	}
 	next := request.Config
 	if err := next.Normalize(); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	prev, _, _, ok, err := s.store.LoadAppConfig(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if !ok && s.opt.Config != nil {
@@ -200,7 +200,7 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.store.SaveAppConfig(r.Context(), &next, "db", s.now()); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 
@@ -242,7 +242,7 @@ func (s *Server) configReset(w http.ResponseWriter, r *http.Request) {
 		def.TickDBPath = prev.TickDBPath
 	}
 	if err := s.store.SaveAppConfig(r.Context(), def, "default", s.now()); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if s.opt.PMShadow != nil {

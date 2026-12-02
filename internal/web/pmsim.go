@@ -37,14 +37,14 @@ func (s *Server) pmSimState(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	accts, err := s.store.PMSimAccounts(ctx)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	views := []pmtrade.AccountView{}
 	for _, a := range accts {
 		v, err := broker.Account(ctx, a.ID)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		v.Orders = nil // 列表只给汇总
@@ -52,7 +52,7 @@ func (s *Server) pmSimState(w http.ResponseWriter, r *http.Request) {
 	}
 	halt, err := pmtrade.GlobalHalt(ctx, s.store)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"accounts": views, "globalHalt": halt, "defaults": pmsim.DefaultParams()})
@@ -82,12 +82,12 @@ func (s *Server) createPMSimAccount(w http.ResponseWriter, r *http.Request) {
 		p = *req.Params
 	}
 	if err := p.Validate(); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	id, err := s.store.CreatePMSimAccount(r.Context(), store.PMSimAccount{Name: req.Name, Cash: req.Cash, Params: p, Note: req.Note}, s.now())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int64{"id": id})
@@ -105,10 +105,10 @@ func (s *Server) pmSimAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	v, err := broker.Account(r.Context(), id)
 	if errors.Is(err, pmtrade.ErrInvalid) {
-		writeErr(w, http.StatusNotFound, err.Error())
+		writeInternal(w, http.StatusNotFound, err)
 		return
 	} else if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if len(v.Orders) > 300 {
@@ -129,14 +129,14 @@ func (s *Server) setPMSimParams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := p.Validate(); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	if err := s.store.SetPMSimParams(r.Context(), id, p); errors.Is(err, sql.ErrNoRows) {
 		writeErr(w, http.StatusNotFound, "账户不存在")
 		return
 	} else if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.audit(r.Context(), "pm.account.params", strconv.FormatInt(id, 10), map[string]any{
@@ -152,7 +152,7 @@ func (s *Server) deletePMSimAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.DeletePMSimAccount(r.Context(), id); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.audit(r.Context(), "pm.account.delete", strconv.FormatInt(id, 10), nil)
@@ -173,10 +173,10 @@ func (s *Server) placePMSimOrder(w http.ResponseWriter, r *http.Request) {
 	req.Source = "manual" // 网页下单一律记为人工
 	o, err := broker.Place(r.Context(), req)
 	if errors.Is(err, pmtrade.ErrInvalid) {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	} else if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
+		writeInternal(w, http.StatusBadGateway, err)
 		return
 	}
 	s.audit(r.Context(), "pm.order", req.Slug, map[string]any{
@@ -194,7 +194,7 @@ func (s *Server) setPMHalt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := pmtrade.SetGlobalHalt(r.Context(), s.store, req.On); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.audit(r.Context(), "pm.halt", "global", map[string]any{"on": req.On})
@@ -241,7 +241,7 @@ func (s *Server) pmExecSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.SaveJSON(r.Context(), job.SettingPMExec, cfg); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.audit(r.Context(), "pm.exec", "config", map[string]any{
@@ -253,7 +253,7 @@ func (s *Server) pmExecSave(w http.ResponseWriter, r *http.Request) {
 func (s *Server) pmProposals(w http.ResponseWriter, r *http.Request) {
 	list, err := s.store.PMProposals(r.Context(), 100, s.now())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
@@ -280,7 +280,7 @@ func (s *Server) pmProposalApprove(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "提案不存在")
 		return
 	} else if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if prop.Status != "pending" {
@@ -313,7 +313,7 @@ func (s *Server) pmProposalApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
+		writeInternal(w, http.StatusBadGateway, err)
 		return
 	}
 	s.audit(ctx, "pm.proposal.approve", strconv.FormatInt(id, 10), map[string]any{
@@ -332,7 +332,7 @@ func (s *Server) pmProposalReject(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "提案不存在或已处理")
 		return
 	} else if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.audit(r.Context(), "pm.proposal.reject", strconv.FormatInt(id, 10), map[string]any{})

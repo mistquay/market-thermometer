@@ -13,7 +13,7 @@ import (
 func (s *Server) quality(w http.ResponseWriter, r *http.Request) {
 	rep, err := job.Quality(r.Context(), s.store, s.hub, market.CN, s.now())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, rep)
@@ -24,9 +24,9 @@ func (s *Server) startExtBackfill(w http.ResponseWriter, r *http.Request) {
 	st, err := s.runner.StartExtBackfill(job.ExtBackfillFrom)
 	switch {
 	case errors.Is(err, job.ErrBusy):
-		writeErr(w, http.StatusConflict, err.Error())
+		writeInternal(w, http.StatusConflict, err)
 	case err != nil:
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 	default:
 		writeJSON(w, http.StatusAccepted, st)
 	}
@@ -51,9 +51,9 @@ func (s *Server) startGapFill(w http.ResponseWriter, r *http.Request) {
 	st, err := s.runner.StartGapFill(req.Source, req.Codes)
 	switch {
 	case errors.Is(err, job.ErrBusy):
-		writeErr(w, http.StatusConflict, err.Error())
+		writeInternal(w, http.StatusConflict, err)
 	case err != nil:
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 	default:
 		writeJSON(w, http.StatusAccepted, st)
 	}
@@ -81,11 +81,11 @@ func (s *Server) startCrossCheck(w http.ResponseWriter, r *http.Request) {
 	st, err := s.runner.StartCrossCheck(req.Codes)
 	switch {
 	case errors.Is(err, job.ErrBusy):
-		writeErr(w, http.StatusConflict, err.Error())
+		writeInternal(w, http.StatusConflict, err)
 	case errors.Is(err, job.ErrNoStockSource):
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 	case err != nil:
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 	default:
 		writeJSON(w, http.StatusAccepted, st)
 	}

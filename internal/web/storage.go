@@ -38,7 +38,7 @@ func (s *Server) storageCleanupBackups(w http.ResponseWriter, r *http.Request) {
 	}
 	report, err := s.store.CleanupMigrationBackups(req.Names)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	s.audit(r.Context(), "storage.cleanup_backups", "migration", map[string]any{"deleted": report.Deleted, "bytes": report.Bytes, "failed": report.Failed})
@@ -50,7 +50,7 @@ func (s *Server) storageCompact(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	rep, err := s.store.CompactStorage(ctx)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.audit(ctx, "storage.compact", "all", map[string]any{"savedBytes": rep.SavedBytes, "elapsedMs": rep.ElapsedMs})
@@ -72,7 +72,7 @@ func (s *Server) storagePruneTick(w http.ResponseWriter, r *http.Request) {
 	}
 	deleted, err := s.store.PruneTickHistory(ctx, req.KeepDays, s.now())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.audit(ctx, "storage.prune_tick", "tick.duckdb", map[string]any{"keepDays": req.KeepDays, "deleted": deleted})
@@ -89,7 +89,7 @@ func (s *Server) storageBackupMeta(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tmpDir, err := os.MkdirTemp("", "mt-meta-backup-*")
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	defer os.RemoveAll(tmpDir)
@@ -97,7 +97,7 @@ func (s *Server) storageBackupMeta(w http.ResponseWriter, r *http.Request) {
 	fileName := fmt.Sprintf("maitou-meta-%s.db", s.now().In(ds.Shanghai).Format("20060102-150405"))
 	dstFile := filepath.Join(tmpDir, fileName)
 	if err := s.store.BackupMetaTo(ctx, dstFile); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.audit(ctx, "storage.backup_meta", fileName, nil)
@@ -115,7 +115,7 @@ func (s *Server) storageExportParquet(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	info, err := s.store.ExportParquetSnapshot(ctx, strings.TrimSpace(req.Label), s.now().In(ds.Shanghai))
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	s.audit(ctx, "storage.export_parquet", info.Name, map[string]any{"bytes": info.Bytes, "tables": info.Tables})
@@ -137,7 +137,7 @@ func (s *Server) storageImportParquet(w http.ResponseWriter, r *http.Request) {
 	}
 	imported, err := s.store.ImportParquetSnapshot(ctx, strings.TrimSpace(req.Name), s.now())
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	// 清空选股器缓存使新导入的数据立即生效
@@ -155,7 +155,7 @@ func (s *Server) storageImportParquet(w http.ResponseWriter, r *http.Request) {
 func (s *Server) storageDeleteSnapshot(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PathValue("name"))
 	if err := s.store.DeleteSnapshot(name); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	s.audit(r.Context(), "storage.delete_snapshot", name, nil)

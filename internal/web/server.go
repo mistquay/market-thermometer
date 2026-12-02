@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -87,6 +88,8 @@ type Server struct {
 	autoBriefMu           sync.Mutex
 	lastAutoBrief         string
 }
+
+var requestSequence atomic.Uint64
 
 func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server {
 	pusher := opt.Pusher
@@ -220,7 +223,7 @@ func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 		if err == nil {
 			ok, err := s.store.ValidSession(r.Context(), c.Value, s.now())
 			if err != nil {
-				writeErr(w, http.StatusInternalServerError, err.Error())
+				writeInternal(w, http.StatusInternalServerError, err)
 				return
 			}
 			if ok {
@@ -251,7 +254,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	defer s.authMu.RUnlock()
 	pwHash, err := s.passwordHash(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if pwHash == "" {
@@ -266,7 +269,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.limiter.Reset(ip)
 	token := newToken()
 	if err := s.store.CreateSession(r.Context(), token, now, sessionTTL); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	setSessionCookie(w, r, token)
@@ -336,7 +339,7 @@ func pluginDisplayLabel(kind plugin.Kind, name string) string {
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	cov, err := s.store.Coverage(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	byMetric := map[ds.MetricID][]store.Coverage{}
@@ -365,7 +368,7 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		mcov := byMetric[m.ID]
 		points, _, err := job.LoadMetricRange(r.Context(), s.store, m.ID, route, mcov, "", "")
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		priority := make(map[string]int)
@@ -439,7 +442,7 @@ func (s *Server) saveMetricRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg, _, _, exists, err := s.store.LoadAppConfig(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if !exists {
@@ -467,7 +470,7 @@ func (s *Server) saveMetricRoute(w http.ResponseWriter, r *http.Request) {
 		cfg.Sources.Routes[req.Metric] = cleaned
 	}
 	if err := s.store.SaveAppConfig(r.Context(), cfg, "db", s.now()); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if s.opt.OnReload != nil {
@@ -490,7 +493,7 @@ func (s *Server) series(w http.ResponseWriter, r *http.Request) {
 	if source == "" {
 		cov, err := s.store.Coverage(r.Context())
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		have := map[string]bool{}
@@ -510,7 +513,7 @@ func (s *Server) series(w http.ResponseWriter, r *http.Request) {
 	if source != "" {
 		var err error
 		if pts, err = s.store.Series(r.Context(), id, source, q.Get("from"), q.Get("to")); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 	}
@@ -539,11 +542,11 @@ func (s *Server) startSync(w http.ResponseWriter, r *http.Request) {
 		st, err = s.runner.StartSync(req.Full)
 	}
 	if errors.Is(err, job.ErrBusy) {
-		writeErr(w, http.StatusConflict, err.Error())
+		writeInternal(w, http.StatusConflict, err)
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, st)
@@ -566,11 +569,11 @@ func (s *Server) startBreadth(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case errors.Is(err, job.ErrBusy):
-		writeErr(w, http.StatusConflict, err.Error())
+		writeInternal(w, http.StatusConflict, err)
 	case errors.Is(err, job.ErrNoStockSource):
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 	case err != nil:
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 	default:
 		writeJSON(w, http.StatusAccepted, st)
 	}
@@ -579,7 +582,7 @@ func (s *Server) startBreadth(w http.ResponseWriter, r *http.Request) {
 func (s *Server) stockStats(w http.ResponseWriter, r *http.Request) {
 	st, err := s.store.StockStats(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.mu.RLock()
@@ -601,7 +604,7 @@ func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.runner.Cancel(req.ID); err != nil {
-		writeErr(w, http.StatusConflict, err.Error())
+		writeInternal(w, http.StatusConflict, err)
 		return
 	}
 	s.audit(r.Context(), "job.cancel", strconv.FormatInt(req.ID, 10), nil)
@@ -611,7 +614,7 @@ func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request) {
 func (s *Server) recentJobs(w http.ResponseWriter, r *http.Request) {
 	jobs, err := s.store.RecentJobs(r.Context(), 20)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if jobs == nil {
@@ -653,13 +656,16 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
-	if code >= http.StatusInternalServerError {
-		requestID := strconv.FormatInt(time.Now().UnixNano(), 16)
-		log.Printf("web: request %s failed: %s", requestID, msg)
-		w.Header().Set("X-Request-ID", requestID)
-		msg = "internal server error"
-		writeJSON(w, code, map[string]any{"code": code, "error": msg, "requestId": requestID})
+	writeJSON(w, code, map[string]any{"code": code, "error": msg})
+}
+
+func writeInternal(w http.ResponseWriter, code int, err error) {
+	if code < http.StatusInternalServerError {
+		writeErr(w, code, err.Error())
 		return
 	}
-	writeJSON(w, code, map[string]any{"code": code, "error": msg})
+	requestID := strconv.FormatUint(requestSequence.Add(1), 16)
+	log.Printf("web: request %s failed: %v", requestID, err)
+	w.Header().Set("X-Request-ID", requestID)
+	writeJSON(w, code, map[string]any{"code": code, "error": "internal server error", "requestId": requestID})
 }

@@ -72,7 +72,7 @@ func (s *Server) updateSimOrderReview(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, sql.ErrNoRows):
 		writeErr(w, http.StatusNotFound, "已成交委托不存在")
 	case err != nil:
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}

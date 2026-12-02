@@ -54,7 +54,7 @@ func (s *Server) audits(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := s.store.RecentAudits(r.Context(), q.Get("action"), limit)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, list)

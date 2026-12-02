@@ -20,7 +20,7 @@ func (s *Server) cryptoState(w http.ResponseWriter, r *http.Request) {
 	}
 	cov, err := s.store.KlineCoverages(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "symbols": c.Symbols(), "intervals": c.Intervals(),
@@ -79,7 +79,7 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 		}
 		ks, err := s.store.KlinesBefore(r.Context(), sym, iv, 0, limit+1)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		more := len(ks) > limit
@@ -95,7 +95,7 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 
 	ks, err := s.store.KlinesBefore(r.Context(), sym, iv, to, limit+1)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if len(ks) > limit {
@@ -140,7 +140,7 @@ func (s *Server) cryptoPrice(w http.ResponseWriter, r *http.Request) {
 	}
 	p, src, err := s.opt.Crypto.Price(r.Context(), sym)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
+		writeInternal(w, http.StatusBadGateway, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"symbol": sym, "price": p, "source": src, "time": s.now()})

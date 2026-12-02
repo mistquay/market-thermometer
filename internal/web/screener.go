@@ -39,7 +39,7 @@ func (s *Server) syncFundamentals(w http.ResponseWriter, r *http.Request) {
 	}
 	status, err := s.runner.StartFundamentalSync(strings.TrimSpace(req.From))
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, status)
@@ -51,7 +51,7 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	weights, err := parseScreenerWeights(q.Get("factorWeights"))
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	refresh := q.Get("refresh") == "1"
@@ -76,7 +76,7 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		rows, asOf, elapsedMs, err = s.loadScreener(ctx, refresh)
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	watchedList, _ := s.store.StockWatched(ctx)
@@ -329,7 +329,7 @@ marketRows:
 func (s *Server) screenerPresetsList(w http.ResponseWriter, r *http.Request) {
 	items, err := s.store.ScreenerPresets(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -355,7 +355,7 @@ func (s *Server) screenerPresetSave(w http.ResponseWriter, r *http.Request) {
 	}
 	saved, err := s.store.SaveScreenerPreset(r.Context(), name, req.FiltersJSON, s.now())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, saved)
@@ -368,7 +368,7 @@ func (s *Server) screenerPresetDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.DeleteScreenerPreset(r.Context(), id); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -378,7 +378,7 @@ func (s *Server) sectorETFs(w http.ResponseWriter, r *http.Request) {
 	began := time.Now()
 	items, asOf, err := s.store.SectorETFRadar(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -391,7 +391,7 @@ func (s *Server) sectorETFs(w http.ResponseWriter, r *http.Request) {
 func (s *Server) stockWatchList(w http.ResponseWriter, r *http.Request) {
 	list, err := s.store.StockWatched(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
@@ -412,7 +412,7 @@ func (s *Server) stockWatchAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.WatchStock(r.Context(), req.Kind, req.Code, s.now()); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if req.Kind == "ofund" {
@@ -425,7 +425,7 @@ func (s *Server) stockWatchDelete(w http.ResponseWriter, r *http.Request) {
 	kind := r.PathValue("kind")
 	code := r.PathValue("code")
 	if err := s.store.UnwatchStock(r.Context(), kind, code); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if kind == "ofund" {

@@ -20,12 +20,12 @@ import (
 func (s *Server) searchSecurities(w http.ResponseWriter, r *http.Request) {
 	list, err := s.store.SearchSecurities(r.Context(), r.URL.Query().Get("q"), 30)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	n, err := s.store.NameCount(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": list, "names": n})
@@ -34,11 +34,11 @@ func (s *Server) searchSecurities(w http.ResponseWriter, r *http.Request) {
 func (s *Server) startNames(w http.ResponseWriter, r *http.Request) {
 	st, err := s.runner.StartNames()
 	if errors.Is(err, job.ErrBusy) {
-		writeErr(w, http.StatusConflict, err.Error())
+		writeInternal(w, http.StatusConflict, err)
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, st)
@@ -47,7 +47,7 @@ func (s *Server) startNames(w http.ResponseWriter, r *http.Request) {
 func (s *Server) portfolios(w http.ResponseWriter, r *http.Request) {
 	list, err := s.store.Portfolios(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
@@ -71,7 +71,7 @@ func (s *Server) savePortfolio(w http.ResponseWriter, r *http.Request) {
 	}
 	p.Name, p.Note = strings.TrimSpace(p.Name), strings.TrimSpace(p.Note)
 	if err := validatePortfolio(p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	id, err := s.store.SavePortfolio(r.Context(), p, s.now())
@@ -80,20 +80,20 @@ func (s *Server) savePortfolio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	for _, it := range p.Items {
 		if it.Kind == store.SecOFund {
 			if err := s.store.WatchFund(r.Context(), it.Code, s.now()); err != nil {
-				writeErr(w, http.StatusInternalServerError, err.Error())
+				writeInternal(w, http.StatusInternalServerError, err)
 				return
 			}
 		}
 	}
 	saved, err := s.store.Portfolio(r.Context(), id)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, saved)
@@ -138,7 +138,7 @@ func (s *Server) deletePortfolio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.DeletePortfolio(r.Context(), id); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -165,7 +165,7 @@ func (s *Server) analyzePortfolio(w http.ResponseWriter, r *http.Request) {
 		}
 		items, err := trialPortfolioWeights(p.Items, req.Weights)
 		if err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
+			writeInternal(w, http.StatusBadRequest, err)
 			return
 		}
 		p.Items = items
@@ -192,7 +192,7 @@ func (s *Server) analyzePortfolio(w http.ResponseWriter, r *http.Request) {
 	began := time.Now()
 	out, err := job.AnalyzePortfolio(r.Context(), s.store, s.hub, market.CN, p, start, rebalance, dca)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"portfolio": p, "result": out, "elapsedMs": time.Since(began).Milliseconds()})
@@ -242,7 +242,7 @@ func (s *Server) advancedPortfolio(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := job.AnalyzeAdvancedPortfolio(r.Context(), s.store, s.hub, market.CN, p, cap)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -263,7 +263,7 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 	}
 	names, err := s.store.SecurityNames(r.Context(), []store.Security{{Kind: kind, Code: code}})
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	out := map[string]any{"kind": kind, "code": code, "name": names[kind+":"+code]}
@@ -271,7 +271,7 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 	case store.SecStock, store.SecFund:
 		bars, err := s.store.StockBars(r.Context(), code, "")
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		q := r.URL.Query()
@@ -337,7 +337,7 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 		// 扩展字段（OHLC、成交量、估值）按日期对齐；没有的日子为 null
 		ext, err := s.store.StockExt(r.Context(), code)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		if len(ext) > 0 {
@@ -392,7 +392,7 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 	case store.SecOFund:
 		navs, err := s.store.FundNAV(r.Context(), code)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		dates, nav, acc := make([]string, len(navs)), make([]float64, len(navs)), make([]float64, len(navs))
@@ -417,7 +417,7 @@ func (s *Server) strategyIndexSeries(w http.ResponseWriter, r *http.Request, cod
 	from, localOnly := query.Get("from"), query.Get("local") == "1"
 	bars, err := s.runner.LoadStrategyIndex(r.Context(), code, from, "", !localOnly)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	dates, close := make([]string, len(bars)), make([]float64, len(bars))

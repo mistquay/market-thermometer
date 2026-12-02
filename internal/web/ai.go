@@ -44,7 +44,7 @@ func (s *Server) strategyDraft(w http.ResponseWriter, r *http.Request) {
 		draft, err = backtest.ParseStrategyDraft(req.Text)
 	}
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	if draft.BuyRules == nil {

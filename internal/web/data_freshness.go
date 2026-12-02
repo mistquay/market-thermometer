@@ -132,7 +132,7 @@ func (s *Server) startIndexWarmup(w http.ResponseWriter, r *http.Request) {
 	}
 	status, err := s.indexWarmup.Start(scope == "global-indices")
 	if errors.Is(err, job.ErrBusy) {
-		writeErr(w, http.StatusConflict, err.Error())
+		writeInternal(w, http.StatusConflict, err)
 		return
 	}
 	if err != nil {

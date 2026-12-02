@@ -40,12 +40,12 @@ func dayJSON(d engine.Day) map[string]any {
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	p, err := s.store.ActiveParams(r.Context(), s.now())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	days, err := s.store.Scores(r.Context(), market.CN.ID, p.Version(), "", "")
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	out := map[string]any{
@@ -125,13 +125,13 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 func (s *Server) scores(w http.ResponseWriter, r *http.Request) {
 	p, err := s.store.ActiveParams(r.Context(), s.now())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	q := r.URL.Query()
 	days, err := s.store.Scores(r.Context(), market.CN.ID, p.Version(), q.Get("from"), q.Get("to"))
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	n := len(days)

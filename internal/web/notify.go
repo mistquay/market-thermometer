@@ -35,7 +35,7 @@ func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	chs, err := s.store.NotifyChannels(ctx)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	out := make([]channelOut, 0, len(chs))
@@ -44,14 +44,14 @@ func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
 	}
 	logs, err := s.store.RecentNotifyLogs(ctx, 20)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	settings := map[string]string{}
 	for _, k := range []string{job.SettingSignals, job.SettingSignalsSince, job.SettingDaily, job.SettingDailyBrief, job.SettingDailyBriefModel, job.SettingWeekly, job.SettingOpsAlerts, job.SettingScheduleStart, job.SettingScheduleDeadline} {
 		v, err := s.store.Setting(ctx, k)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		settings[k] = v
@@ -106,7 +106,7 @@ func (s *Server) saveChannel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		if req.Kind != old.Kind {
@@ -120,7 +120,7 @@ func (s *Server) saveChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := k.Merge(old.Config, req.Config)
 	if _, err := notify.Build(req.Kind, cfg, notify.Env{}); err != nil { // 校验必填项与 webhook 域名
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	name := strings.TrimSpace(req.Name)
@@ -129,12 +129,12 @@ func (s *Server) saveChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.store.SaveNotifyChannel(ctx, store.NotifyChannel{ID: old.ID, Kind: req.Kind, Name: name, Config: cfg, Enabled: req.Enabled})
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	c, err := s.store.NotifyChannel(ctx, id)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.audit(ctx, "notify.channel", strconv.FormatInt(id, 10), map[string]any{"kind": req.Kind, "name": name, "enabled": req.Enabled})
@@ -153,7 +153,7 @@ func (s *Server) channelByPath(w http.ResponseWriter, r *http.Request) (store.No
 	case errors.Is(err, sql.ErrNoRows), errors.Is(err, strconv.ErrSyntax):
 		writeErr(w, http.StatusNotFound, "渠道不存在")
 	default:
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 	}
 	return c, false
 }
@@ -164,7 +164,7 @@ func (s *Server) deleteChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.DeleteNotifyChannel(r.Context(), c.ID); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.audit(r.Context(), "notify.channel.delete", strconv.FormatInt(c.ID, 10), map[string]any{"kind": c.Kind})
@@ -189,7 +189,7 @@ func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) {
 func (s *Server) sendDailyTest(w http.ResponseWriter, r *http.Request) {
 	results, err := s.pusher.SendDailyNow(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
@@ -214,7 +214,7 @@ func (s *Server) saveNotifySettings(w http.ResponseWriter, r *http.Request) {
 	changes := map[string]any{}
 	if req.Signals != nil {
 		if err := s.pusher.SetSignals(ctx, *req.Signals); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		changes["signals"] = *req.Signals
@@ -225,7 +225,7 @@ func (s *Server) saveNotifySettings(w http.ResponseWriter, r *http.Request) {
 			v = "on"
 		}
 		if err := s.store.SetSetting(ctx, job.SettingDaily, v); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		changes["daily"] = *req.Daily
@@ -236,7 +236,7 @@ func (s *Server) saveNotifySettings(w http.ResponseWriter, r *http.Request) {
 			v = "on"
 		}
 		if err := s.store.SetSetting(ctx, job.SettingWeekly, v); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		changes["weekly"] = *req.Weekly
@@ -255,7 +255,7 @@ func (s *Server) saveNotifySettings(w http.ResponseWriter, r *http.Request) {
 			value = "on"
 		}
 		if err := s.store.SetSetting(ctx, field.key, value); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		changes[field.name] = *field.value
@@ -266,7 +266,7 @@ func (s *Server) saveNotifySettings(w http.ResponseWriter, r *http.Request) {
 			v = "on"
 		}
 		if err := s.store.SetSetting(ctx, job.SettingOpsAlerts, v); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		changes["opsAlerts"] = *req.OpsAlerts
@@ -293,11 +293,11 @@ func (s *Server) saveNotifySettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.store.SetSetting(ctx, job.SettingScheduleStart, stStr); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		if err := s.store.SetSetting(ctx, job.SettingScheduleDeadline, dlStr); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		changes["scheduleStart"], changes["scheduleDeadline"] = stStr, dlStr

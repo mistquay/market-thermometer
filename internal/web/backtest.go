@@ -21,17 +21,17 @@ import (
 func (s *Server) signals(w http.ResponseWriter, r *http.Request) {
 	p, err := s.store.ActiveParams(r.Context(), s.now())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	evs, err := s.store.Events(r.Context(), market.CN.ID, p.Version())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	date, phase, err := s.store.LatestPhase(r.Context(), market.CN.ID, p.Version())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -42,12 +42,12 @@ func (s *Server) signals(w http.ResponseWriter, r *http.Request) {
 // params：已保存的参数集 + 默认参数。
 func (s *Server) params(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.store.ActiveParams(r.Context(), s.now()); err != nil { // 确保至少有默认参数集
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	sets, err := s.store.ListParams(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sets": sets, "defaults": engine.DefaultParams(),
@@ -72,11 +72,11 @@ func (s *Server) saveParams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := req.Params.Validate(); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	if err := s.store.SaveParams(r.Context(), req.Name, req.Params, req.Activate, s.now()); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	out := map[string]any{"version": req.Params.Version()}
@@ -105,9 +105,9 @@ func (s *Server) deleteParams(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, sql.ErrNoRows):
 		writeErr(w, http.StatusNotFound, "方案不存在")
 	case err != nil && strings.Contains(err.Error(), "不可删除"):
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 	case err != nil:
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 	default:
 		s.audit(r.Context(), "params.delete", version, nil)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -118,7 +118,7 @@ func (s *Server) deleteParams(w http.ResponseWriter, r *http.Request) {
 func (s *Server) backtestRequest(w http.ResponseWriter, r *http.Request) (p, active engine.Params, cfg backtest.Config, ok bool) {
 	active, err := s.store.ActiveParams(r.Context(), s.now())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	p = active
@@ -131,7 +131,7 @@ func (s *Server) backtestRequest(w http.ResponseWriter, r *http.Request) (p, act
 		return
 	}
 	if err := p.Validate(); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	cfg = backtest.DefaultConfig()
@@ -211,7 +211,7 @@ func (s *Server) runBacktest(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	_, events := engine.RunSignals(days, p.SignalRules())

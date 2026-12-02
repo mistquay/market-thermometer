@@ -27,7 +27,7 @@ func (s *Server) simFromStrategy(w http.ResponseWriter, r *http.Request) {
 	if req.StrategyID > 0 {
 		items, err := s.store.ListCustomStrategies(ctx)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		for _, item := range items {

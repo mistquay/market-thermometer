@@ -25,7 +25,7 @@ func (s *Server) runComboBacktest(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	result, err := s.runner.RunComboBacktest(ctx, req.Members, req.Weights, req.Rebalance, req.Period)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)

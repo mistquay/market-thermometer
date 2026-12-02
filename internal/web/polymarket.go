@@ -42,7 +42,7 @@ func (s *Server) pmState(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	all, err := s.store.PMSeriesStatsAll(ctx)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	stats := []store.PMSeriesStats{} // 只列配置的系列（查看过的其他事件也会带着系列名存进本地）
@@ -53,7 +53,7 @@ func (s *Server) pmState(w http.ResponseWriter, r *http.Request) {
 	}
 	slugs, err := s.store.PMWatched(ctx)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	watched := []ds.PMEvent{}
@@ -62,7 +62,7 @@ func (s *Server) pmState(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, sql.ErrNoRows) {
 			e = ds.PMEvent{Slug: slug, Title: slug} // 还没同步到
 		} else if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		watched = append(watched, e)
@@ -71,7 +71,7 @@ func (s *Server) pmState(w http.ResponseWriter, r *http.Request) {
 	if s.opt.PMBook.Configured() {
 		bs, err := s.store.PMBookStatsAll(ctx)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		book["status"], book["stats"] = s.opt.PMBook.Status(), bs
@@ -135,7 +135,7 @@ func (s *Server) pmArb(w http.ResponseWriter, r *http.Request) {
 func (s *Server) pmWhales(w http.ResponseWriter, r *http.Request) {
 	list, err := s.store.PMWhales(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
@@ -157,7 +157,7 @@ func (s *Server) pmWhaleSave(w http.ResponseWriter, r *http.Request) {
 		req.Label = addr[:6] + "…" + addr[38:]
 	}
 	if err := s.store.SavePMWhale(r.Context(), req, s.now()); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -166,7 +166,7 @@ func (s *Server) pmWhaleSave(w http.ResponseWriter, r *http.Request) {
 func (s *Server) pmWhaleDelete(w http.ResponseWriter, r *http.Request) {
 	addr := strings.ToLower(strings.TrimSpace(r.PathValue("addr")))
 	if err := s.store.DeletePMWhale(r.Context(), addr); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -191,7 +191,7 @@ func (s *Server) pmTrades(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, err := act.RecentTrades(r.Context(), user, cond, limit)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
+		writeInternal(w, http.StatusBadGateway, err)
 		return
 	}
 	whales, _ := s.store.PMWhales(r.Context())
@@ -229,7 +229,7 @@ func (s *Server) pmEval(w http.ResponseWriter, r *http.Request) {
 	began := time.Now()
 	rep, err := job.EvaluatePMSignals(r.Context(), s.store, fromMs, 0, req.Config)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"report": rep, "elapsedMs": time.Since(began).Milliseconds()})
@@ -240,7 +240,7 @@ func (s *Server) pmSignals(w http.ResponseWriter, r *http.Request) {
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
 	sigs, err := s.store.PMSignals(r.Context(), since, 500)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, sigs)
@@ -258,7 +258,7 @@ func (s *Server) pmBooks(w http.ResponseWriter, r *http.Request) {
 	to, _ := strconv.ParseInt(q.Get("to"), 10, 64)
 	snaps, err := s.store.PMBooks(r.Context(), token, from, to, 5000)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, snaps)
@@ -290,7 +290,7 @@ func (s *Server) pmEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	evs, err := s.store.PMEvents(r.Context(), sq)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if evs == nil {
@@ -312,7 +312,7 @@ func (s *Server) pmEvent(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	e, err := s.store.PMEventBySlug(ctx, slug)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if err != nil || !e.Closed {
@@ -327,7 +327,7 @@ func (s *Server) pmEvent(w http.ResponseWriter, r *http.Request) {
 	}
 	watched, err := s.store.PMWatched(ctx)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	isWatched := false
@@ -362,7 +362,7 @@ func (s *Server) pmSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	evs, err := s.opt.PM.Source().Search(r.Context(), text, 20)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
+		writeInternal(w, http.StatusBadGateway, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, evs)
@@ -395,13 +395,13 @@ func (s *Server) pmPrices(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	pts, err := s.store.PMPrices(ctx, token, from, to)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	src := "local"
 	if len(pts) < 2 {
 		if pts, err = s.opt.PM.Source().PriceHistory(ctx, token, from, to, fidelity); err != nil {
-			writeErr(w, http.StatusBadGateway, err.Error())
+			writeInternal(w, http.StatusBadGateway, err)
 			return
 		}
 		src = s.opt.PM.Source().Name()
@@ -423,7 +423,7 @@ func (s *Server) pmBook(w http.ResponseWriter, r *http.Request) {
 	}
 	b, err := s.opt.PM.Source().Book(r.Context(), token)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
+		writeInternal(w, http.StatusBadGateway, err)
 		return
 	}
 	if b.Bids == nil {
@@ -449,15 +449,15 @@ func (s *Server) pmWatch(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if _, err := s.store.PMEventBySlug(ctx, req.Slug); errors.Is(err, sql.ErrNoRows) {
 		if _, err := s.fetchPMEvent(ctx, req.Slug); err != nil {
-			writeErr(w, http.StatusBadGateway, err.Error())
+			writeInternal(w, http.StatusBadGateway, err)
 			return
 		}
 	} else if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if err := s.store.WatchPM(ctx, req.Slug, s.now()); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -470,7 +470,7 @@ func (s *Server) pmUnwatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.UnwatchPM(r.Context(), slug); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
