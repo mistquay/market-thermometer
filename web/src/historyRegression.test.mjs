@@ -16,6 +16,7 @@ test('history uses categorical colors and readable tertiary text', async () => {
   const dark = styles.match(/--bg: #090b10;[\s\S]*?--ink-3: (#[0-9a-f]{6})/i)?.[1]
   const light = styles.match(/--bg: #f1f5f9;[\s\S]*?--ink-3: (#[0-9a-f]{6})/i)?.[1]
   assert.ok(dark && light)
+  assert.notEqual(light, '#475569')
   assert.ok((luminance(dark) + 0.05) / (luminance('#090b10') + 0.05) >= 4.5)
   assert.ok((luminance('#f1f5f9') + 0.05) / (luminance(light) + 0.05) >= 4.5)
 })
