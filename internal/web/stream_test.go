@@ -43,7 +43,7 @@ func TestStreamLiveClosesAfterSessionDeletion(t *testing.T) {
 	}
 	ts := httptest.NewServer(h)
 	defer ts.Close()
-	req, err := http.NewRequest(http.MethodGet, ts.URL+"/api/stream?topics=quote:stock:600000", nil)
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/api/stream?topics=alerts", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestStreamLiveClosesAfterSessionDeletion(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("stream status = %d", resp.StatusCode)
 	}
-	connected := make([]byte, 16)
+	connected := make([]byte, len(": connected\n\n"))
 	if _, err := io.ReadFull(resp.Body, connected); err != nil {
 		t.Fatalf("connected event: %v", err)
 	}
