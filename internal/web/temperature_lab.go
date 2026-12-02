@@ -196,7 +196,22 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 	if len(results) > 100 {
 		results = results[:100]
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"activeVersion": active.Version(), "count": count, "windows": len(windows), "trainMonths": req.TrainMonths, "testMonths": req.TestMonths, "stepMonths": req.StepMonths, "candidates": results, "cancelable": true})
+	activeEvents := func() []engine.Event { _, ev := engine.RunSignals(days, active.SignalRules()); return ev }()
+	activeSharpe, activeReturn, activeDD := 0.0, 0.0, 0.0
+	for _, window := range windows {
+		c := cfg
+		c.From, c.To, c.Position = window.testFrom, window.testTo, active.Position
+		strategy := findLayered(backtest.Run(days, activeEvents, c))
+		activeSharpe += derefFloat(strategy.Sharpe)
+		activeReturn += strategy.TotalRet
+		activeDD += strategy.MaxDD
+	}
+	if len(windows) > 0 {
+		activeSharpe /= float64(len(windows))
+		activeReturn /= float64(len(windows))
+		activeDD /= float64(len(windows))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"activeVersion": active.Version(), "activeOutSharpe": activeSharpe, "activeOutReturn": activeReturn, "activeOutDrawdown": activeDD, "count": count, "windows": len(windows), "trainMonths": req.TrainMonths, "testMonths": req.TestMonths, "stepMonths": req.StepMonths, "candidates": results, "cancelable": true})
 }
 
 func findLayered(result backtest.Result) backtest.Strategy {

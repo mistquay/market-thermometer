@@ -172,7 +172,7 @@ export type RobustResp = {
 }
 export type BacktestResp = { paramsVersion: string; activeVersion: string; params: FullParams; elapsedMs: number; result: BtResult }
 export type TemperatureLabCandidate = { params: FullParams; version: string; trainSharpe: number; trainReturn: number; outSharpe: number; outReturn: number; outDrawdown: number; stabilityPenalty: number; score: number; windows?: number }
-export type TemperatureLabResp = { activeVersion: string; count: number; windows?: number; trainMonths?: number; testMonths?: number; stepMonths?: number; cancelable: boolean; candidates: TemperatureLabCandidate[] }
+export type TemperatureLabResp = { activeVersion: string; activeOutSharpe?: number; activeOutReturn?: number; activeOutDrawdown?: number; count: number; windows?: number; trainMonths?: number; testMonths?: number; stepMonths?: number; cancelable: boolean; candidates: TemperatureLabCandidate[] }
 export type FactorResearchResp = { asOf: string; from: string; to: string; samples: number; factors: { key: string; label: string; months: number; rankIc: number; ir: number; turnover: number; quintiles: number[]; decay: number[]; sampleCount: number }[] }
 
 export type Overview = {
