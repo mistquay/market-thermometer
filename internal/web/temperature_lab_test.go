@@ -275,3 +275,20 @@ func TestTemperatureLabEvaluatesEachCandidateOnceAcrossWindows(t *testing.T) {
 		t.Fatalf("CheapBelow candidates must produce different OOS returns: %+v", rows)
 	}
 }
+
+func TestTemperatureLabContextMessagesDistinguishTimeoutAndCancellation(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "timeout", err: context.DeadlineExceeded, want: "参数搜索超出 2 分钟时限，请缩小网格"},
+		{name: "cancel", err: context.Canceled, want: "参数搜索已取消"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := temperatureLabContextMessage(test.err); got != test.want {
+				t.Fatalf("message = %q, want %q", got, test.want)
+			}
+		})
+	}
+}

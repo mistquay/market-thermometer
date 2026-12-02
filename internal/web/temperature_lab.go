@@ -274,11 +274,14 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeTemperatureLabContextError(w http.ResponseWriter, err error) {
+	writeErr(w, http.StatusRequestTimeout, temperatureLabContextMessage(err))
+}
+
+func temperatureLabContextMessage(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
-		writeErr(w, http.StatusRequestTimeout, "参数搜索超出 2 分钟时限，请缩小网格")
-		return
+		return "参数搜索超出 2 分钟时限，请缩小网格"
 	}
-	writeErr(w, http.StatusRequestTimeout, "参数搜索已取消")
+	return "参数搜索已取消"
 }
 
 type temperatureLabCandidateCompute func(engine.Params) ([]engine.Day, []engine.Event)
