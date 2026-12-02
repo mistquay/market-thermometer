@@ -59,3 +59,14 @@ func TestCorporateEventCSVRoundTrip(t *testing.T) {
 		t.Fatalf("events=%+v err=%v", got, err)
 	}
 }
+
+func TestCorporateEventImportCountReportsRowsWritten(t *testing.T) {
+	s := openTestStore(t)
+	count, err := s.ImportCorporateEventsCount(t.Context(), []CorporateEvent{
+		{Kind: SecStock, Code: "600519", Type: "earnings", Date: "2026-12-15", Title: "年报披露", Source: "csv"},
+		{Kind: "bad", Code: "sh600519", Type: "earnings", Date: "2026-12-15", Title: "无效", Source: "csv"},
+	}, time.Now())
+	if err != nil || count != 1 {
+		t.Fatalf("imported=%d err=%v, want one written row", count, err)
+	}
+}

@@ -41,3 +41,15 @@ func TestBrinsonAttributionSatisfiesActiveReturnIdentity(t *testing.T) {
 		t.Fatalf("Brinson identity failed: allocation=%v selection=%v interaction=%v portfolio=%v benchmark=%v", allocation, selection, interaction, portfolioReturn, benchmark)
 	}
 }
+
+func TestCorporateEventCSVRejectsPrefixedSecurityCode(t *testing.T) {
+	if _, err := parseCorporateEventCSVRow([]string{"stock", "sh600519", "earnings", "2026-12-15", "年报"}); err == nil {
+		t.Fatal("prefixed security codes must be rejected")
+	}
+}
+
+func TestCalendarDateUsesShanghaiDayBoundary(t *testing.T) {
+	if got := calendarDate(1796054400); got != "2026-12-01" {
+		t.Fatalf("calendar date = %s, want Shanghai date 2026-12-01", got)
+	}
+}

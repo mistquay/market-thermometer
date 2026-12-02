@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/csv"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
 )
 
@@ -47,7 +49,7 @@ func (s *Server) eventCalendar(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	fromDate, toDate := time.Unix(from, 0).UTC().Format(time.DateOnly), time.Unix(to, 0).UTC().Format(time.DateOnly)
+	fromDate, toDate := calendarDate(from), calendarDate(to)
 	corporate, err := s.store.CorporateEvents(r.Context(), codes, fromDate, toDate)
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
@@ -74,17 +76,43 @@ func (s *Server) importCorporateEvents(w http.ResponseWriter, r *http.Request) {
 		if row == 0 && strings.EqualFold(strings.TrimSpace(fields[0]), "kind") {
 			continue
 		}
-		if _, err := time.Parse(time.DateOnly, strings.TrimSpace(fields[3])); err != nil {
-			writeErr(w, http.StatusBadRequest, "事件日期应为 YYYY-MM-DD")
+		event, parseErr := parseCorporateEventCSVRow(fields)
+		if parseErr != nil {
+			writeErr(w, http.StatusBadRequest, parseErr.Error())
 			return
 		}
-		events = append(events, store.CorporateEvent{Kind: strings.TrimSpace(fields[0]), Code: strings.TrimSpace(fields[1]), Type: strings.TrimSpace(fields[2]), Date: strings.TrimSpace(fields[3]), Title: strings.TrimSpace(fields[4]), Source: "csv"})
+		events = append(events, event)
 	}
-	if err := s.store.ImportCorporateEvents(r.Context(), events, s.now()); err != nil {
+	imported, err := s.store.ImportCorporateEventsCount(r.Context(), events, s.now())
+	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"imported": len(events)})
+	writeJSON(w, http.StatusOK, map[string]any{"imported": imported})
+}
+
+func calendarDate(unix int64) string {
+	return time.Unix(unix, 0).In(datasource.Shanghai).Format(time.DateOnly)
+}
+
+func parseCorporateEventCSVRow(fields []string) (store.CorporateEvent, error) {
+	if len(fields) < 5 {
+		return store.CorporateEvent{}, fmt.Errorf("事件 CSV 格式应为 kind,code,type,date,title")
+	}
+	kind, code, eventType, date := strings.TrimSpace(fields[0]), strings.TrimSpace(fields[1]), strings.TrimSpace(fields[2]), strings.TrimSpace(fields[3])
+	if kind != store.SecStock && kind != store.SecFund {
+		return store.CorporateEvent{}, fmt.Errorf("事件类别必须为 stock 或 fund")
+	}
+	if len(code) != 6 || strings.Trim(code, "0123456789") != "" || datasource.KindOf(code) != kind {
+		return store.CorporateEvent{}, fmt.Errorf("证券代码必须是与类别匹配的 6 位数字")
+	}
+	if eventType == "" {
+		return store.CorporateEvent{}, fmt.Errorf("事件类型不能为空")
+	}
+	if _, err := time.Parse(time.DateOnly, date); err != nil {
+		return store.CorporateEvent{}, fmt.Errorf("事件日期应为 YYYY-MM-DD")
+	}
+	return store.CorporateEvent{Kind: kind, Code: code, Type: eventType, Date: date, Title: strings.TrimSpace(fields[4]), Source: "csv"}, nil
 }
 
 func (s *Server) industryAttribution(w http.ResponseWriter, r *http.Request) {
