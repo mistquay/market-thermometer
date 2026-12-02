@@ -299,6 +299,29 @@ func TestFrontAdjustedSeriesAnchorsOnLatestClose(t *testing.T) {
 	}
 }
 
+func TestCompositeDailyChangePctUsesFrontAdjustedSeries(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "change-pct-adjusted.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	date := time.Date(2026, 11, 30, 18, 0, 0, 0, ds.Shanghai)
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600000": {
+		{Date: date.AddDate(0, 0, -1).Format(time.DateOnly), Close: 10, Mult: 1},
+		{Date: date.Format(time.DateOnly), Close: 5, Mult: 2},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer hub.Close()
+	alerts := NewAlertEngine(st, hub, nil, func() time.Time { return date })
+	value, err := alerts.compositeDailyValue(ctx, store.AlertCondition{Kind: "stock", Code: "600000", Metric: "change_pct"}, date)
+	if err != nil || value == nil || *value != 0 {
+		t.Fatalf("adjusted change pct = %v, err=%v, want 0", value, err)
+	}
+}
+
 func TestCompositeRealtimeRequiresMatchingInstrument(t *testing.T) {
 	alert := store.CompositeAlert{Logic: "and", Conditions: []store.AlertCondition{
 		{Kind: "stock", Code: "600000", Metric: "price", Op: "gte", Threshold: 10},

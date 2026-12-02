@@ -573,10 +573,10 @@ func (e *AlertEngine) compositeDailyValue(ctx context.Context, condition store.A
 	case "price":
 		return &closes[len(closes)-1], nil
 	case "change_pct":
-		if len(closes) < 2 || closes[len(closes)-2] == 0 {
+		if len(series) < 2 || series[len(series)-2] == 0 {
 			return nil, nil
 		}
-		value := (closes[len(closes)-1]/closes[len(closes)-2] - 1) * 100
+		value := (series[len(series)-1]/series[len(series)-2] - 1) * 100
 		return &value, nil
 	case "ma20":
 		if len(series) < 20 {
