@@ -30,6 +30,11 @@ type CryptoBar struct {
 	Bar    ds.Kline `json:"bar"`
 }
 
+type StockQuoteRequest struct {
+	Kind string
+	Code string
+}
+
 type liveSnapshot struct {
 	event  LiveEvent
 	at     time.Time
@@ -44,20 +49,28 @@ type liveTopic struct {
 
 // LiveQuoteHub 在同标的 SSE 客户端间共享一个上游采样任务。
 type LiveQuoteHub struct {
-	ctx        context.Context
-	cancel     context.CancelFunc
-	wg         sync.WaitGroup
-	mu         sync.Mutex
-	topics     map[string]*liveTopic
-	crypto     *CryptoSyncer
-	stock      func(context.Context, string, string) (any, error)
-	trading    func() bool
-	stockEvery time.Duration
+	ctx         context.Context
+	cancel      context.CancelFunc
+	wg          sync.WaitGroup
+	mu          sync.Mutex
+	topics      map[string]*liveTopic
+	crypto      *CryptoSyncer
+	stock       func(context.Context, string, string) (any, error)
+	stockBatch  func(context.Context, []StockQuoteRequest) (map[string]any, error)
+	trading     func() bool
+	stockEvery  time.Duration
+	quoteCancel context.CancelFunc
 
 	venues       []string
 	symbols      []string
 	proxy        string
 	stopExchange context.CancelFunc
+}
+
+func (h *LiveQuoteHub) SetStockBatch(batch func(context.Context, []StockQuoteRequest) (map[string]any, error)) {
+	h.mu.Lock()
+	h.stockBatch = batch
+	h.mu.Unlock()
 }
 
 func NewLiveQuoteHub(crypto *CryptoSyncer, stock func(context.Context, string, string) (any, error), trading func() bool) *LiveQuoteHub {
@@ -80,7 +93,11 @@ func (h *LiveQuoteHub) Subscribe(topics ...string) (<-chan LiveEvent, func()) {
 			ctx, cancel := context.WithCancel(h.ctx)
 			t = &liveTopic{clients: map[chan LiveEvent]struct{}{}, cancel: cancel, latest: map[string]liveSnapshot{}}
 			h.topics[topic] = t
-			h.wg.Go(func() { h.pollTopic(ctx, topic, t) })
+			if !isQuoteTopic(topic) {
+				h.wg.Go(func() { h.pollTopic(ctx, topic, t) })
+			} else {
+				h.ensureQuotePollerLocked()
+			}
 		}
 		t.clients[client] = struct{}{}
 		for _, last := range t.latest {
@@ -105,9 +122,36 @@ func (h *LiveQuoteHub) unsubscribe(topics []string, client chan LiveEvent) {
 		if len(t.clients) == 0 {
 			t.cancel()
 			delete(h.topics, topic)
+			if isQuoteTopic(topic) && h.noQuoteTopicsLocked() && h.quoteCancel != nil {
+				h.quoteCancel()
+				h.quoteCancel = nil
+			}
 		}
 	}
 	close(client)
+}
+
+func isQuoteTopic(topic string) bool {
+	parts := strings.Split(topic, ":")
+	return len(parts) == 3 && parts[0] == "quote"
+}
+
+func (h *LiveQuoteHub) noQuoteTopicsLocked() bool {
+	for key := range h.topics {
+		if isQuoteTopic(key) {
+			return false
+		}
+	}
+	return true
+}
+
+func (h *LiveQuoteHub) ensureQuotePollerLocked() {
+	if h.quoteCancel != nil || h.stock == nil && h.stockBatch == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(h.ctx)
+	h.quoteCancel = cancel
+	h.wg.Go(func() { h.pollQuotes(ctx) })
 }
 
 func (h *LiveQuoteHub) Close() {
@@ -132,8 +176,11 @@ func (h *LiveQuoteHub) pollTopic(ctx context.Context, key string, topic *liveTop
 		h.pollCrypto(ctx, key, topic, symbol)
 		return
 	}
+	if !isQuoteTopic(key) {
+		return
+	}
 	parts := strings.Split(key, ":")
-	if len(parts) != 3 || parts[0] != "quote" || h.stock == nil {
+	if h.stock == nil {
 		return
 	}
 	timer := time.NewTicker(h.stockEvery)
@@ -146,6 +193,54 @@ func (h *LiveQuoteHub) pollTopic(ctx context.Context, key string, topic *liveTop
 			if err == nil {
 				h.publish(key, topic, LiveEvent{"stock_quote", quote}, "")
 			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (h *LiveQuoteHub) pollQuotes(ctx context.Context) {
+	timer := time.NewTicker(h.stockEvery)
+	defer timer.Stop()
+	for first := true; ctx.Err() == nil; first = false {
+		h.mu.Lock()
+		requests := make([]StockQuoteRequest, 0)
+		for topic := range h.topics {
+			if !isQuoteTopic(topic) {
+				continue
+			}
+			parts := strings.Split(topic, ":")
+			requests = append(requests, StockQuoteRequest{Kind: parts[1], Code: parts[2]})
+		}
+		batch := h.stockBatch
+		trading := h.trading == nil || h.trading()
+		h.mu.Unlock()
+		if len(requests) == 0 {
+			return
+		}
+		if first || trading {
+			requestCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+			if batch != nil {
+				quotes, err := batch(requestCtx, requests)
+				if err == nil {
+					for _, request := range requests {
+						if quote, ok := quotes[request.Kind+":"+request.Code]; ok {
+							h.publish("quote:"+request.Kind+":"+request.Code, nil, LiveEvent{"stock_quote", quote}, "")
+						}
+					}
+				}
+			} else if h.stock != nil {
+				for _, request := range requests {
+					quote, err := h.stock(requestCtx, request.Kind, request.Code)
+					if err == nil {
+						h.publish("quote:"+request.Kind+":"+request.Code, nil, LiveEvent{"stock_quote", quote}, "")
+					}
+				}
+			}
+			cancel()
 		}
 		select {
 		case <-ctx.Done():

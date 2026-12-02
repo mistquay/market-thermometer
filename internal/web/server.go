@@ -104,6 +104,9 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	srv.liveQuotes = job.NewLiveQuoteHub(opt.Crypto, func(ctx context.Context, kind, code string) (any, error) {
 		return srv.loadSecurityQuote(ctx, kind, code)
 	}, func() bool { return isCNTradingSession(srv.now()) })
+	srv.liveQuotes.SetStockBatch(func(ctx context.Context, requests []job.StockQuoteRequest) (map[string]any, error) {
+		return srv.loadSecurityQuotes(ctx, requests)
+	})
 	srv.priceAlerts = job.NewAlertEngine(st, srv.liveQuotes, pusher, func() time.Time { return srv.now() })
 	if runner != nil {
 		srv.indexWarmup = job.NewIndexWarmup(runner, srv.warmRadar)

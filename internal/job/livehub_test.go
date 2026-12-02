@@ -61,6 +61,34 @@ func TestLiveQuoteHubStockInitialSnapshotOutsideSession(t *testing.T) {
 	}
 }
 
+func TestLiveQuoteHubBatchesStockTopics(t *testing.T) {
+	var batches atomic.Int64
+	h := NewLiveQuoteHub(nil, nil, func() bool { return true })
+	h.SetStockBatch(func(_ context.Context, requests []StockQuoteRequest) (map[string]any, error) {
+		batches.Add(1)
+		if len(requests) != 2 {
+			t.Fatalf("batch size = %d, want 2", len(requests))
+		}
+		return map[string]any{"stock:600519": 1, "fund:513180": 2}, nil
+	})
+	h.stockEvery = 20 * time.Millisecond
+	t.Cleanup(h.Close)
+	a, stopA := h.Subscribe("quote:stock:600519")
+	b, stopB := h.Subscribe("quote:fund:513180")
+	defer stopA()
+	defer stopB()
+	for _, events := range []<-chan LiveEvent{a, b} {
+		select {
+		case <-events:
+		case <-time.After(time.Second):
+			t.Fatal("missing batched quote")
+		}
+	}
+	if got := batches.Load(); got != 1 {
+		t.Fatalf("batch requests = %d, want 1", got)
+	}
+}
+
 func TestLiveExchangeReconnectsAndCancels(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()

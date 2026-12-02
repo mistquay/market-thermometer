@@ -18,6 +18,7 @@ import (
 	"github.com/bensema/gotdx/types"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
 	"market-thermometer/internal/store"
 )
 
@@ -368,7 +369,10 @@ func (p *tdxIntradayPool) fetchTencentQuote(ctx context.Context, kind, code stri
 	if err != nil {
 		return LiveQuote{}, err
 	}
-	text := string(body)
+	return parseTencentQuote(kind, code, string(body), now)
+}
+
+func parseTencentQuote(kind, code, text string, now time.Time) (LiveQuote, error) {
 	start := strings.IndexByte(text, '"')
 	end := strings.LastIndexByte(text, '"')
 	if start < 0 || end <= start+1 {
@@ -448,6 +452,69 @@ func (p *tdxIntradayPool) fetchTencentQuote(ctx context.Context, kind, code stri
 		Bids:      bids,
 		Asks:      asks,
 	}, nil
+}
+
+func (p *tdxIntradayPool) fetchTencentQuotes(ctx context.Context, requests []job.StockQuoteRequest, now time.Time) (map[string]LiveQuote, error) {
+	if len(requests) == 0 {
+		return map[string]LiveQuote{}, nil
+	}
+	parts := make([]string, 0, len(requests))
+	lookup := make(map[string]job.StockQuoteRequest, len(requests))
+	for _, request := range requests {
+		prefix := ds.MarketPrefix(request.Code)
+		if prefix == "" {
+			continue
+		}
+		key := prefix + request.Code
+		parts = append(parts, key)
+		lookup[key] = request
+	}
+	u := fmt.Sprintf("https://qt.gtimg.cn/q=%s", strings.Join(parts, ","))
+	body, err := ds.GetBodyOnce(ctx, p.http, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]LiveQuote, len(lookup))
+	for _, line := range strings.Split(string(body), ";") {
+		start := strings.IndexByte(line, '"')
+		end := strings.LastIndexByte(line, '"')
+		if start < 0 || end <= start {
+			continue
+		}
+		key := strings.TrimPrefix(strings.TrimSpace(line[:start]), "v_")
+		request, ok := lookup[key]
+		if !ok {
+			continue
+		}
+		if quote, parseErr := parseTencentQuote(request.Kind, request.Code, line[start:end+1], now); parseErr == nil {
+			result[request.Kind+":"+request.Code] = quote
+		}
+	}
+	return result, nil
+}
+
+func (s *Server) loadSecurityQuotes(ctx context.Context, requests []job.StockQuoteRequest) (map[string]any, error) {
+	result := make(map[string]any, len(requests))
+	for start := 0; start < len(requests); start += 50 {
+		if start > 0 {
+			timer := time.NewTimer(3 * time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return result, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		end := min(start+50, len(requests))
+		quotes, err := s.intraday.fetchTencentQuotes(ctx, requests[start:end], s.now())
+		if err != nil {
+			return result, err
+		}
+		for key, quote := range quotes {
+			result[key] = quote
+		}
+	}
+	return result, nil
 }
 
 func (p *tdxIntradayPool) fetchTDXQuote(kind, code string, now time.Time) (LiveQuote, error) {
