@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"market-thermometer/internal/job"
 	"market-thermometer/internal/store"
 )
 
@@ -35,6 +36,10 @@ func (s *Server) syncFundamentals(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "财报同步参数无效")
+		return
+	}
+	if err := job.ResetFirstBackfillFailures(r.Context(), s.store, "fundamentals"); err != nil {
+		writeErr(w, http.StatusInternalServerError, "首次回填重试状态清理失败")
 		return
 	}
 	status, err := s.runner.StartFundamentalSync(strings.TrimSpace(req.From))

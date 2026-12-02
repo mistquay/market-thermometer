@@ -148,6 +148,36 @@ func TestFirstBackfillTimeoutCountsTowardTotalFailureLimit(t *testing.T) {
 	}
 }
 
+func TestFirstBackfillRunnerTimeoutCountsAsFailure(t *testing.T) {
+	const day = "2026-12-01"
+	clock := at(day, "18:00")
+	s, _ := newTestScheduler(t, &clock)
+	s.firstBackfillTimeout = time.Millisecond
+	ctx := t.Context()
+	st := s.runner.store
+	for key, value := range map[string]string{settingFastSuccess: day, settingStocksSuccess: day, SettingFirstBackfill: "on"} {
+		if err := st.SetSetting(ctx, key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.weeklyFundamentals = func(parent context.Context) error {
+		jobCtx, id, err := s.runner.begin(parent, "fundamental")
+		if err != nil {
+			return err
+		}
+		<-jobCtx.Done()
+		if status := s.runner.finish(id, "done", "fixture"); status.State == "canceled" {
+			return ErrJobCanceled
+		}
+		return nil
+	}
+	s.tickFirstBackfill(ctx, day)
+	failures, err := st.Setting(ctx, SettingFirstBackfill+".fundamentals.done.failures")
+	if err != nil || failures != "1" {
+		t.Fatalf("runner timeout failure total = %q err=%v", failures, err)
+	}
+}
+
 func at(day, hhmm string) time.Time {
 	t, err := time.ParseInLocation("2006-01-02 15:04", day+" "+hhmm, ds.Shanghai)
 	if err != nil {

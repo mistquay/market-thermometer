@@ -11,6 +11,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
 )
 
 // SettingScheduleDone：调度已处理完的最后一个日期（YYYY-MM-DD），保证同一天只处理一次、重启后不重复。
@@ -257,11 +258,15 @@ func (s *Scheduler) tickFirstBackfill(ctx context.Context, today string) {
 		}
 		runCtx, cancel := context.WithTimeout(ctx, s.firstBackfillTimeout)
 		err := domain.run(runCtx)
+		timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
 		cancel()
 		if ctx.Err() != nil || errors.Is(err, ErrBusy) {
 			return
 		}
-		if errors.Is(err, ErrJobCanceled) {
+		if timedOut && err == nil {
+			err = context.DeadlineExceeded
+		}
+		if errors.Is(err, ErrJobCanceled) && !timedOut {
 			if saveErr := st.SetSetting(ctx, cancelKey, today); saveErr != nil {
 				s.logf("保存首次回填取消状态 %s：%v", domain.key, saveErr)
 			}
@@ -282,6 +287,22 @@ func (s *Scheduler) tickFirstBackfill(ctx context.Context, today string) {
 			s.logf("保存首次回填状态 %s：%v", domain.key, err)
 		}
 	}
+}
+
+// ResetFirstBackfillFailures clears the persisted automatic retry counters after
+// a user manually retries a domain or changes the automatic backfill setting.
+func ResetFirstBackfillFailures(ctx context.Context, st *store.Store, domains ...string) error {
+	values := make(map[string]string, len(domains)*2)
+	for _, domain := range domains {
+		key := SettingFirstBackfill + "." + domain + ".done"
+		values[key+".failures"] = ""
+		values[key+".retry"] = ""
+		values[key+".canceled"] = ""
+	}
+	if len(values) == 0 {
+		return nil
+	}
+	return st.SetSettings(ctx, values)
 }
 
 func (s *Scheduler) tryFullStocks(ctx context.Context, date string) bool {

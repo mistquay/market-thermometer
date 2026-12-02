@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -104,6 +105,12 @@ func (s *Server) saveFreshnessSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		changes[field.key] = *field.value
 	}
+	if req.FirstBackfill != nil {
+		if err := job.ResetFirstBackfillFailures(r.Context(), s.store, "fundamentals", "global-indices"); err != nil {
+			writeErr(w, http.StatusInternalServerError, "首次回填重试状态清理失败")
+			return
+		}
+	}
 	if req.FullStocksMode != nil {
 		if err := s.store.SetSetting(r.Context(), job.SettingFullStocksMode, *req.FullStocksMode); err != nil {
 			writeErr(w, http.StatusInternalServerError, "全市场同步模式保存失败")
@@ -129,6 +136,12 @@ func (s *Server) startIndexWarmup(w http.ResponseWriter, r *http.Request) {
 	if s.indexWarmup == nil {
 		writeErr(w, http.StatusServiceUnavailable, "数据同步暂不可用")
 		return
+	}
+	if scope == "global-indices" {
+		if err := job.ResetFirstBackfillFailures(r.Context(), s.store, "global-indices"); err != nil {
+			writeErr(w, http.StatusInternalServerError, "首次回填重试状态清理失败")
+			return
+		}
 	}
 	status, err := s.indexWarmup.Start(scope == "global-indices")
 	if errors.Is(err, job.ErrBusy) {
@@ -193,6 +206,7 @@ func (s *Server) loadFreshness(ctx context.Context, now time.Time) ([]freshnessD
 	if reports.Dividend == "" {
 		fundamental.Detail += " 暂无分红记录。"
 	}
+	s.appendBackfillFailure(ctx, &fundamental, "fundamentals")
 	index, err := s.store.LatestIndexDates(ctx)
 	if err != nil {
 		return nil, err
@@ -208,6 +222,7 @@ func (s *Server) loadFreshness(ctx context.Context, now time.Time) ([]freshnessD
 		domain.Latest = max(domain.Latest, index[def.Code])
 		domain.countDate(index[def.Code], domain.Expected)
 	}
+	s.appendBackfillFailure(ctx, &overseas, "global-indices")
 	crypto, err := s.cryptoFreshness(ctx, now)
 	if err != nil {
 		return nil, err
@@ -217,6 +232,18 @@ func (s *Server) loadFreshness(ctx context.Context, now time.Time) ([]freshnessD
 		domains[i].classify()
 	}
 	return domains, nil
+}
+
+func (s *Server) appendBackfillFailure(ctx context.Context, domain *freshnessDomain, name string) {
+	key := job.SettingFirstBackfill + "." + name + ".done.failures"
+	value, err := s.store.Setting(ctx, key)
+	if err != nil {
+		return
+	}
+	failures, _ := strconv.Atoi(value)
+	if failures >= 3 {
+		domain.Detail += fmt.Sprintf(" 自动回填已暂停（连续失败 %d 次），点击“补齐数据”手动重试。", failures)
+	}
 }
 
 func latestRequiredReport(now time.Time) string {
