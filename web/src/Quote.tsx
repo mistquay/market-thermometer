@@ -102,6 +102,7 @@ export default function Quote() {
   const [refreshing, setRefreshing] = useState(false)
   const [workspaceLeft, setWorkspaceLeft] = useState(() => Number(localStorage.getItem('mt-quote-left') || 220))
   const [workspaceRight, setWorkspaceRight] = useState(() => Number(localStorage.getItem('mt-quote-right') || 260))
+  const [mobilePane, setMobilePane] = useState<'left' | 'right' | null>(null)
   const hasMoreRef = useRef(false)
   const loadingMoreRef = useRef(false)
   const earliestRef = useRef('')
@@ -147,6 +148,24 @@ export default function Quote() {
   useEffect(() => {
     localStorage.setItem('mt-quote-left', String(workspaceLeft))
     localStorage.setItem('mt-quote-right', String(workspaceRight))
+  }, [workspaceLeft, workspaceRight])
+
+  const beginResize = useCallback((side: 'left' | 'right', event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    const startX = event.clientX
+    const startWidth = side === 'left' ? workspaceLeft : workspaceRight
+    const onMove = (move: PointerEvent) => {
+      const delta = move.clientX - startX
+      const next = Math.max(side === 'left' ? 180 : 220, Math.min(side === 'left' ? 340 : 380, startWidth + (side === 'left' ? delta : -delta)))
+      if (side === 'left') setWorkspaceLeft(next)
+      else setWorkspaceRight(next)
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp, { once: true })
   }, [workspaceLeft, workspaceRight])
 
   useEffect(() => {
@@ -844,8 +863,9 @@ export default function Quote() {
         })}
       </nav>
 
-      <div className="quote-workspace" style={{ '--quote-left': `${workspaceLeft}px`, '--quote-right': `${workspaceRight}px` } as React.CSSProperties}>
-        <aside className="quote-workspace-pane" aria-label="自选与最近浏览">
+      <div className="quote-workspace-shell" style={{ '--quote-left': `${workspaceLeft}px`, '--quote-right': `${workspaceRight}px` } as React.CSSProperties}>
+        <div className="quote-workspace">
+        <aside className={`quote-workspace-pane ${mobilePane === 'left' ? 'mobile-open' : ''}`} aria-label="自选与最近浏览">
           <div className="quote-workspace-title">自选 / 最近浏览</div>
           <div className="quote-workspace-list">
             {workspaceItems.slice(0, 12).map((item) => (
@@ -854,21 +874,27 @@ export default function Quote() {
               </a>
             ))}
           </div>
-          <label className="quote-workspace-slider">左栏宽度<input type="range" min="180" max="340" value={workspaceLeft} onChange={(event) => setWorkspaceLeft(Number(event.target.value))} /></label>
+          <button type="button" className="quote-mobile-close" onClick={() => setMobilePane(null)}>关闭</button>
         </aside>
-        <section className="quote-workspace-center" aria-label="当前证券">
+        <div className="quote-resizer quote-resizer-left" role="separator" aria-orientation="vertical" aria-label="调整左栏宽度" onPointerDown={(event) => beginResize('left', event)} />
+        {!data && <section className="quote-workspace-center" aria-label="当前证券">
           <CandlestickChart className="h-4 w-4 text-[var(--accent)]" />
-          <span>{data ? `${data.code} ${data.name || ''}` : '选择证券查看 K 线'}</span>
+          <span>{target ? `${target.code} ${KIND_TEXT[target.kind] ?? ''}` : '选择证券查看 K 线'}</span>
           <span className="muted text-xs">Alt + ↑ / ↓ 切换</span>
-        </section>
-        <aside className="quote-workspace-pane quote-workspace-actions" aria-label="盘口与研究工具">
+        </section>}
+        <div className="quote-resizer quote-resizer-right" role="separator" aria-orientation="vertical" aria-label="调整右栏宽度" onPointerDown={(event) => beginResize('right', event)} />
+        <aside className={`quote-workspace-pane quote-workspace-actions ${mobilePane === 'right' ? 'mobile-open' : ''}`} aria-label="盘口与研究工具">
           <div className="quote-workspace-title">盘口与研究</div>
           <button type="button" className="btn btn-ghost text-xs" onClick={() => setShowOrderbook(true)} disabled={!liveQuote?.bids?.length && !liveQuote?.asks?.length}>打开五档盘口</button>
           <button type="button" className="btn btn-ghost text-xs" onClick={() => notesRef.current?.scrollIntoView({ behavior: 'smooth' })}>打开研究笔记</button>
           <a href="#/funds" className="btn btn-ghost text-xs no-underline">场外基金</a>
-          <label className="quote-workspace-slider">右栏宽度<input type="range" min="220" max="380" value={workspaceRight} onChange={(event) => setWorkspaceRight(Number(event.target.value))} /></label>
+          <button type="button" className="quote-mobile-close" onClick={() => setMobilePane(null)}>关闭</button>
         </aside>
-      </div>
+        </div>
+        <div className="quote-mobile-actions" aria-label="移动端工作区抽屉">
+          <button type="button" className="btn btn-ghost text-xs" onClick={() => setMobilePane('left')}>自选 / 最近</button>
+          <button type="button" className="btn btn-ghost text-xs" onClick={() => setMobilePane('right')}>盘口 / 研究</button>
+        </div>
 
       {error && (
         <div className="error" role="alert">
@@ -1128,6 +1154,8 @@ export default function Quote() {
           )}
         </section>
       )}
+
+      </div>
 
       {data && fills.length > 0 && (
         <section className="panel overflow-hidden">
