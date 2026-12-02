@@ -43,7 +43,7 @@ func (s *Store) FactorResearchMonthly(ctx context.Context, from, to string) (Fac
 	if to == "" {
 		to = time.Now().Format(time.DateOnly)
 	}
-	key := from + "|" + to
+	key := "v2|" + from + "|" + to
 	if _, err := s.duck.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS factor_research_cache(cache_key VARCHAR PRIMARY KEY, payload VARCHAR, created_at TIMESTAMP)`); err != nil {
 		return FactorResearch{}, err
 	}
@@ -75,7 +75,7 @@ func (s *Store) FactorResearchMonthly(ctx context.Context, from, to string) (Fac
 		e.pe_ttm, e.pb, f.roe, f.div_yield_ttm, f.net_profit_yoy, e.amount,
 		m.f20,m.f40,m.f60,m.f80,m.f100,m.f120,m.f140,m.f160,m.f180,m.f200,m.f220,m.f240
 	FROM m LEFT JOIN stock_daily_ext e ON e.code=m.code AND e.d=m.d
-	LEFT JOIN stock_fundamental f ON f.code=m.code AND f.published_at=(SELECT MAX(f2.published_at) FROM stock_fundamental f2 WHERE f2.code=m.code AND f2.published_at < CAST(m.d AS VARCHAR))`
+	LEFT JOIN stock_fundamental f ON f.code=m.code AND f.published_at=(SELECT MAX(f2.published_at) FROM stock_fundamental f2 WHERE f2.code=m.code AND f2.published_at < CAST(STRPTIME(CAST(m.d AS VARCHAR), '%Y%m%d') AS VARCHAR))`
 	rows, err := s.duck.QueryContext(ctx, query, dateInt(from), dateInt(to))
 	if err != nil {
 		return FactorResearch{}, err
