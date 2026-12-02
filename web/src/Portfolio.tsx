@@ -157,6 +157,7 @@ export default function Portfolio() {
               {busy && <div className="panel empty">计算中…</div>}
               {analysis && <Analysis a={analysis} trialName={trial?.id === current.id ? trial.label : undefined} />}
               <PortfolioAdvanced key={current.id} id={current.id} onTrial={solution => setTrial({ id: current.id, label: METHOD_NAMES[solution.method], weights: solution.weights })} />
+              <IndustryAttributionPanel id={current.id} />
               <NotesBox target={`portfolio:${current.id}`} label={current.name} />
             </>
           ) : null}
@@ -164,6 +165,15 @@ export default function Portfolio() {
       </div>
     </div>
   )
+}
+
+function IndustryAttributionPanel({ id }: { id: number }) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.industryAttribution>>>()
+  const [error, setError] = useState('')
+  useEffect(() => { api.industryAttribution(id).then(setData, (e: Error) => setError(e.message)) }, [id])
+  if (error) return <section className="panel p-4"><p className="error m-0">{error}</p></section>
+  if (!data) return <section className="panel p-4"><p className="muted m-0 text-xs">正在计算行业归因…</p></section>
+  return <section className="panel overflow-hidden"><div className="panel-head"><strong>行业 Brinson 归因</strong><span className="muted text-xs">基准沪深300 · 近 20 日 · 配置效应 + 选股效应</span></div><div className="table-scroll"><table className="table static"><thead><tr><th>行业</th><th className="num">组合权重</th><th className="num">基准权重</th><th className="num">配置效应</th><th className="num">选股效应</th><th className="num">主动贡献</th></tr></thead><tbody>{data.items.map((item) => <tr key={item.category}><th>{item.category}</th><td className="num mono">{fmtNumber(item.portfolioWeight * 100, 1)}%</td><td className="num mono">{fmtNumber(item.benchmarkWeight * 100, 1)}%</td><td className="num mono">{fmtNumber(item.allocationEffect * 100, 2)}%</td><td className="num mono">{fmtNumber(item.selectionEffect * 100, 2)}%</td><td className={`num mono ${dir(item.activeContribution)}`}>{fmtNumber(item.activeContribution * 100, 2)}%</td></tr>)}</tbody></table></div></section>
 }
 
 function Editor({ draft, setDraft, onSave, onCancel }: { draft: PortfolioData; setDraft: (p: PortfolioData) => void; onSave: () => void; onCancel: () => void }) {

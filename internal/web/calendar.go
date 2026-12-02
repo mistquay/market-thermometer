@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -92,26 +93,70 @@ func (s *Server) industryAttribution(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	// 行业分类使用本地维护的 ETF 分类。归因返回各行业相对组合平均动量的主动贡献，缺少组合权重时以等权展示。
-	var total float64
-	var n int
-	for _, item := range items {
-		if item.Ret20D != nil {
-			total += *item.Ret20D
-			n++
+	portfolioID, _ := strconv.ParseInt(r.URL.Query().Get("portfolio"), 10, 64)
+	var portfolio *store.Portfolio
+	if portfolioID > 0 {
+		loaded, loadErr := s.store.Portfolio(r.Context(), portfolioID)
+		if loadErr == nil {
+			portfolio = &loaded
 		}
 	}
 	benchmark := 0.0
-	if n > 0 {
-		benchmark = total / float64(n)
+	if bars, _, indexErr := s.store.IndexBars(r.Context(), "000300", "", ""); indexErr == nil && len(bars) >= 2 {
+		benchmark = bars[len(bars)-1].Close/bars[max(0, len(bars)-21)].Close - 1
 	}
-	out := make([]map[string]any, 0, len(items))
+	byCode := make(map[string]store.SectorETFRow, len(items))
 	for _, item := range items {
-		active := 0.0
-		if item.Ret20D != nil {
-			active = *item.Ret20D - benchmark
-		}
-		out = append(out, map[string]any{"code": item.Code, "name": item.Name, "category": item.Category, "weight": 1 / max(1, len(items)), "return": item.Ret20D, "benchmark": benchmark, "activeContribution": active})
+		byCode[item.Code] = item
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"asOf": asOf, "benchmark": benchmark, "items": out})
+	weights := map[string]float64{}
+	returns := map[string]float64{}
+	if portfolio != nil {
+		var total float64
+		for _, item := range portfolio.Items {
+			total += item.Weight
+		}
+		for _, holding := range portfolio.Items {
+			weight := holding.Weight / max(total, 1.0)
+			category, ret := "其他", benchmark
+			if sector, ok := byCode[holding.Code]; ok {
+				category = sector.Category
+				if sector.Ret20D != nil {
+					ret = *sector.Ret20D
+				}
+			}
+			weights[category] += weight
+			returns[category] += weight * ret
+		}
+	}
+	if len(weights) == 0 {
+		for _, item := range items {
+			weights[item.Category] += 1 / float64(max(1, len(items)))
+			if item.Ret20D != nil {
+				returns[item.Category] += *item.Ret20D / float64(max(1, len(items)))
+			}
+		}
+	}
+	benchmarkWeights := map[string]float64{}
+	benchmarkReturns := map[string]float64{}
+	for _, item := range items {
+		benchmarkWeights[item.Category] = 1 / float64(max(1, len(items)))
+		if item.Ret20D != nil {
+			benchmarkReturns[item.Category] = *item.Ret20D
+		}
+	}
+	categories := make([]string, 0, len(weights))
+	for category := range weights {
+		categories = append(categories, category)
+	}
+	slices.Sort(categories)
+	out := make([]map[string]any, 0, len(categories))
+	for _, category := range categories {
+		pw, bw, pr := weights[category], benchmarkWeights[category], returns[category]/max(weights[category], 1e-9)
+		categoryBenchmark := benchmarkReturns[category]
+		allocation := (pw - bw) * (categoryBenchmark - benchmark)
+		selection := pw * (pr - categoryBenchmark)
+		out = append(out, map[string]any{"category": category, "portfolioWeight": pw, "benchmarkWeight": bw, "portfolioReturn": pr, "benchmarkReturn": categoryBenchmark, "allocationEffect": allocation, "selectionEffect": selection, "activeContribution": allocation + selection})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"asOf": asOf, "benchmark": benchmark, "portfolio": portfolioID, "items": out})
 }
