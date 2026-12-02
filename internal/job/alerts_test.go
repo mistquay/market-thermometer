@@ -303,13 +303,23 @@ func TestFrontAdjustedSeriesAnchorsOnLatestClose(t *testing.T) {
 
 func TestFrontAdjustedSeriesSkipsZeroCloseRows(t *testing.T) {
 	got := frontAdjustedSeries([]float64{10, 0, 12}, []float64{1, 1, 1})
+	if len(got) != 2 {
+		t.Fatalf("invalid close rows should be filtered: %v", got)
+	}
 	for i, value := range got {
 		if math.IsNaN(value) || math.IsInf(value, 0) {
 			t.Fatalf("front-adjusted[%d] is non-finite: %v", i, value)
 		}
 	}
-	if got[0] != 10 || got[1] != 0 || got[2] != 12 {
+	if got[0] != 10 || got[1] != 12 {
 		t.Fatalf("zero-close row should be skipped: %v", got)
+	}
+}
+
+func TestFrontAdjustedSeriesCarriesMultipliersAcrossInvalidRows(t *testing.T) {
+	got := frontAdjustedSeries([]float64{10, 0, 5}, []float64{1, 2, 3})
+	if len(got) != 2 || math.Abs(got[0]-5.0/3.0) > 1e-12 || got[1] != 5 {
+		t.Fatalf("invalid-row multiplier was not carried forward: %v", got)
 	}
 }
 

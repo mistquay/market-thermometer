@@ -706,16 +706,31 @@ func frontAdjustedSeries(close, mult []float64) []float64 {
 	if len(close) == 0 {
 		return nil
 	}
-	out := append([]float64(nil), close...)
-	for i := len(out) - 2; i >= 0; i-- {
-		if close[i] == 0 || close[i+1] == 0 {
+	filteredClose := make([]float64, 0, len(close))
+	filteredMult := make([]float64, 0, len(close))
+	pendingMult := 1.0
+	for i, value := range close {
+		if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+			if i < len(mult) && mult[i] > 0 && !math.IsNaN(mult[i]) && !math.IsInf(mult[i], 0) {
+				pendingMult *= mult[i]
+			}
 			continue
 		}
-		factor := 1.0
-		if i+1 < len(mult) && mult[i+1] > 0 {
-			factor = mult[i+1]
+		factor := pendingMult
+		if i < len(mult) && mult[i] > 0 && !math.IsNaN(mult[i]) && !math.IsInf(mult[i], 0) {
+			factor *= mult[i]
 		}
-		out[i] = out[i+1] * close[i] / (close[i+1] * factor)
+		filteredClose = append(filteredClose, value)
+		filteredMult = append(filteredMult, factor)
+		pendingMult = 1
+	}
+	out := append([]float64(nil), filteredClose...)
+	for i := len(out) - 2; i >= 0; i-- {
+		factor := 1.0
+		if i+1 < len(filteredMult) && filteredMult[i+1] > 0 {
+			factor = filteredMult[i+1]
+		}
+		out[i] = out[i+1] * filteredClose[i] / (filteredClose[i+1] * factor)
 	}
 	return out
 }
