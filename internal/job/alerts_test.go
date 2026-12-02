@@ -177,6 +177,19 @@ func TestDailyCompositeAlertsEvaluateMovingAverageAndRSI(t *testing.T) {
 	}
 }
 
+func TestFrontAdjustedSeriesAnchorsOnLatestClose(t *testing.T) {
+	got := frontAdjustedSeries([]float64{10, 5, 6}, []float64{1, 2, 1})
+	want := []float64{5, 5, 6}
+	if len(got) != len(want) {
+		t.Fatalf("front-adjusted length = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("front-adjusted[%d] = %v, want %v", i, got[i], want[i])
+		}
+	}
+}
+
 func TestCompositeRealtimeRequiresMatchingInstrument(t *testing.T) {
 	alert := store.CompositeAlert{Logic: "and", Conditions: []store.AlertCondition{
 		{Kind: "stock", Code: "600000", Metric: "price", Op: "gte", Threshold: 10},

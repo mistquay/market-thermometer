@@ -15,7 +15,6 @@ import (
 	"market-thermometer/internal/indicator"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/notify"
-	"market-thermometer/internal/portfolio"
 	"market-thermometer/internal/store"
 )
 
@@ -492,20 +491,15 @@ func (e *AlertEngine) compositeDailyValue(ctx context.Context, condition store.A
 	if len(dates) == 0 || dates[len(dates)-1] != date.Format(time.DateOnly) {
 		return nil, nil
 	}
-	adjusted := portfolio.HFQ(dates, closes, mults)
-	series := make([]float64, 0, len(dates))
-	for _, item := range dates {
-		series = append(series, adjusted[item])
-	}
-	last := series[len(series)-1]
+	series := frontAdjustedSeries(closes, mults)
 	switch condition.Metric {
 	case "price":
-		return &last, nil
+		return &closes[len(closes)-1], nil
 	case "change_pct":
-		if len(series) < 2 || series[len(series)-2] == 0 {
+		if len(closes) < 2 || closes[len(closes)-2] == 0 {
 			return nil, nil
 		}
-		value := (last/series[len(series)-2] - 1) * 100
+		value := (closes[len(closes)-1]/closes[len(closes)-2] - 1) * 100
 		return &value, nil
 	case "ma20":
 		if len(series) < 20 {
@@ -555,6 +549,23 @@ func matchComposite(condition store.AlertCondition, value float64) bool {
 	}
 }
 
+// frontAdjustedSeries builds a pre-adjusted series anchored to the latest raw close.
+// The multiplier at i describes the corporate action between i-1 and i.
+func frontAdjustedSeries(close, mult []float64) []float64 {
+	if len(close) == 0 {
+		return nil
+	}
+	out := append([]float64(nil), close...)
+	for i := len(out) - 2; i >= 0; i-- {
+		factor := 1.0
+		if i+1 < len(mult) && mult[i+1] > 0 && close[i+1] != 0 {
+			factor = mult[i+1]
+		}
+		out[i] = out[i+1] * close[i] / (close[i+1] * factor)
+	}
+	return out
+}
+
 func (e *AlertEngine) dailyRSI(ctx context.Context, a store.PriceAlert, date time.Time) (*float64, error) {
 	var closes []float64
 	if a.Kind == "crypto" {
@@ -584,10 +595,7 @@ func (e *AlertEngine) dailyRSI(ctx context.Context, a store.PriceAlert, date tim
 		if len(dates) == 0 || dates[len(dates)-1] != day {
 			return nil, nil
 		}
-		adjusted := portfolio.HFQ(dates, raw, mults)
-		for _, d := range dates {
-			closes = append(closes, adjusted[d])
-		}
+		closes = frontAdjustedSeries(raw, mults)
 	}
 	if len(closes) < 15 {
 		return nil, nil
