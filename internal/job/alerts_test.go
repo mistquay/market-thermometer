@@ -214,6 +214,32 @@ func TestDailyCompositeFactorRankTriggersWhenDailyRankExists(t *testing.T) {
 	}
 }
 
+func TestDailyCompositeFactorRankDoesNotTriggerWithoutDailyRank(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "factor-rank-missing-alert.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	date := time.Date(2026, 11, 30, 18, 0, 0, 0, ds.Shanghai)
+	if _, err := st.SaveCompositeAlert(ctx, store.CompositeAlert{Name: "无因子排名", Logic: "and", Conditions: []store.AlertCondition{{Kind: "stock", Code: "600000", Metric: "factor_rank", Op: "gte", Threshold: 80}, {Kind: "stock", Code: "600000", Metric: "price", Op: "gte", Threshold: 1}}, CooldownMin: 1}, date); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600000": {{Date: date.Format(time.DateOnly), Close: 10, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer hub.Close()
+	alerts := NewAlertEngine(st, hub, nil, func() time.Time { return date })
+	if err := alerts.EvaluateDaily(ctx, date.Format(time.DateOnly)); err != nil {
+		t.Fatal(err)
+	}
+	logs, err := st.PriceAlertLogs(ctx, 10)
+	if err != nil || len(logs) != 0 {
+		t.Fatalf("missing factor rank must not trigger: logs=%v err=%v", logs, err)
+	}
+}
+
 func TestFrontAdjustedSeriesAnchorsOnLatestClose(t *testing.T) {
 	got := frontAdjustedSeries([]float64{10, 5, 6}, []float64{1, 2, 1})
 	want := []float64{5, 5, 6}
