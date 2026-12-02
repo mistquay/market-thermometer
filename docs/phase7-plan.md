@@ -631,7 +631,7 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | RK8 | 本提交 | 统一 D3、D7 与 roadmap 的审查状态，去除已修复 RI7/RI8 的「待修」旧文案，阶段状态保持待 Claude 最终审核。 |
 | RK9 | 本提交 | 前复权序列遇到收盘价为 0 的异常行时跳过该行，保持原始值且不向后传播 NaN 或 Inf。 |
 
-本轮已知遗留项：factor rank 尚无独立本地排名数据源，因此该条件会保持数据不足；浏览器真实副本逐页验收和完整全量收口门禁仍需在本轮末完成。阶段七状态改为待审核，不能因上一轮 `a711fe4` 提前标记完成而提前宣告收口。
+本轮已知遗留项：factor rank 尚无独立本地排名数据源，因此该条件会保持数据不足；浏览器真实副本逐页验收仍需由 Claude 完成。Go 全量、指定包 race 与前端最终门禁已通过，阶段七状态保持待 Claude 最终审核，不能因上一轮 `a711fe4` 提前标记完成而提前宣告收口。
 
 ### Batch D（投研进阶，按额度挑做）
 - [x] `D1` 交易日历 + 数据源健康度（新增 SQLite `trade_calendar` 与 2026/2027 内置休市日，调度改用日历判断；统一 HTTP 请求统计成功率、403/501、延迟并按健康接口访问时持久化到 SQLite）
@@ -654,3 +654,11 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | Round6 | `4768141`, `ce65f93`, `c847bf9`, `9bc4e0a`, `b8157ba`, `6e69aac`, `b6611ae`, `6b46fc4`, `fa7a64a`, `c09b6ac`, `f5ce456`, `cf31ab2`, `893f2b8`, `cca6285` | RD1–RD9、RE1–RE3、RE5–RE6 受影响包测试、`go vet`、全量 Go 测试、指定包 `-race`、前端构建和 24 项前端单测通过；RE1 后 ECharts 单分块约 655 kB，构建仅保留 Vite 警告。 | 最终 HEAD 在 `review-1201` 副本以 8092 启动，overview/quote/screener/backtest/history/data 六页控制台错误均为 0（仅登录表单无障碍 verbose）。截图为 `overview-final.png`、`quote-final.png`、`screener-final.png`、`backtest-final.png`、`history-final.png`、`data-final.png`，RE2 另有 `quote-desktop-re2.png`、`quote-mobile-re2.png`，均位于 `data/scratch/p7/_verify/round6/`。 | RE4 跳过，温度计专用 walk-forward 热力图、候选参数集确认和审计未在本轮实现。C7 剩余 Quote/Predict/CustomStrategy/api.ts 拆分及 D4–D8 未做，避免扩大改动面。 | 待审核 |
 | Round7 | `d3faf48`, `bb190db`, `5a29c43`, `141eaaf`, `4769ad6`, `31a9838`, `5d73ac9`, `860f214`, `7896f11` | `gofmt -l ./cmd ./internal` 无输出；`go vet ./...`、全量 `go test -count=1 ./...`、`go test -race -count=1 ./internal/job ./internal/web ./internal/store ./internal/backtest ./internal/sim`、`cd web && npm run build && npm test` 全部通过。ECharts 单块约 655 kB 的既有 Vite 警告仍存在。 | `review-1201` 副本 8092 上实验室 64 组、18 个滚动窗真实运行，当前生效版本 `a465e921f38f` 的样本外基线与最高候选均由接口返回，已核实最高候选版本 `64f9ccc43a25` 样本外夏普 `1.92`、收益 `44.95%`、回撤 `-16.87%`、稳定性惩罚 `0.14`、综合分 `1.61`；因子研究 712,522 行样本页面、看盘/选股/实验室及 overview、backtest、history、data、crypto、portfolio、predict 九页最终控制台无 error。截图位于 `data/scratch/p7/_verify/round7/`。 | C7 Quote/Predict/CustomStrategy/api.ts 大文件拆分未做；D3 二维热力图和 OOS 拼接曲线、D5 完整 Brinson 页面、D6 统一事件日历、D7 完整条件构建器与收盘指标评估未做；D5/D6 接口未通过浏览器认证态单独核验。StockDB 未启动，未进行全市场联网拉取。 | 待审核 |
 | Round8 | `18841ba`, `3552a4c`, `a00f9b3`, `ed61de8`, `462e661`, `a24e933`, `b063d9f`, `056865b`, `06e55f1`, `fb62cf3`, `2e47a70`, `b20520b`, `01c35ea`, `e13bfc3` | RG1–RG6、D3、D5、D6、D7、C7 独立提交；受影响 Go 测试、web/store/job race、前端构建和 27 项单测通过。ECharts 约 655 kB 分块警告仍存在。 | 8092 登录副本逐页访问 overview、quote、screener、backtest、history、data、crypto、portfolio、predict、temperature-lab、calendar，控制台 errors 均为 0，截图位于 `data/scratch/p7/_verify/round8/`。RG2 普通历史截面后 20/60/120 日列与多因子综合得分及六因子列均可见。 | StockDB 未启动，未做全市场联网拉取。全量收口门禁仍在执行。 | 待审核 |
+| Round9 | `007a411`, `d612012`, `ff7300c`, `028779d`, `5d231c4`, `ec4e509`, `92f4cfd`, `fc944d8`, `26e4d88` | RK1–RK9 逐项失败回归后独立提交；`gofmt -l ./cmd ./internal` 无输出，`go vet ./...`、全量 `CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./internal/job ./internal/web ./internal/store ./internal/backtest ./internal/sim`、`npm run build` 和 30 项 `npm test` 全部通过。 | 本轮按红线未启动浏览器，也未启动或修改真实副本；合成夹具覆盖收盘认领、除权涨跌幅、长假穿越、实时指标隔离、样本外拼接、Brinson、DataTable 和零收盘价。真实副本逐页验收留给 Claude。 | C7 其余大文件拆分、factor rank 独立本地排名数据源和 D3/D5/D7 浏览器收口留待后续审核；未运行 StockDB、未做全市场联网拉取。 | 待 Claude 最终审核 |
+
+### 阶段七收口记录（待 Claude 最终审核）
+
+- 必须修 RK1–RK5 已完成。收盘复合告警在数据齐全后才认领交易日，`change_pct` 使用前复权，穿越取前一交易 K 线，实时路径不再把收盘指标当价格，样本外曲线按窗口衔接日收益拼接。
+- 建议修 RK6–RK9 已完成。Brinson、DataTable、阶段文档状态和前复权零值边界均有回归覆盖。
+- 本轮提交均已本地提交，未 push，未启动浏览器，未写生产库，未结束 `mt-t41.exe`，未运行 StockDB。
+- 阶段状态为「待 Claude 最终审核」。已知遗留包括 factor rank 独立本地排名数据源、C7 余下大文件拆分，以及 D3/D5/D7 的真实副本浏览器收口。
