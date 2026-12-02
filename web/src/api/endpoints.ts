@@ -1,0 +1,408 @@
+import type {
+  AblationResp,
+  AppConfig,
+  AppConfigResp,
+  AuditEntry,
+  BacktestResp,
+  Book,
+  BookSnap,
+  BtConfig,
+  CalendarEvent,
+  ChannelInput,
+  ComboResult,
+  ComboRun,
+  CompositeAlert,
+  CryptoFunding,
+  CryptoResonance,
+  CryptoState,
+  CryptoTick,
+  CryptoTickerSnapshot,
+  CustomBacktestResult,
+  CustomSpec,
+  CustomStrategyItem,
+  CustomStrategyTemplate,
+  DiagnosticsConfig,
+  ERPHistory,
+  EngineStats,
+  FactorResearchResp,
+  FreshnessReport,
+  FreshnessSettings,
+  FullParams,
+  FundInfo,
+  FundNAV,
+  IndustryAttribution,
+  IntradayResp,
+  JobRun,
+  JobStatus,
+  Kline,
+  LiveQuote,
+  MarketBreadth,
+  Metric,
+  ModelHealth,
+  NotifyChannel,
+  NotifyState,
+  Overview,
+  PMAccountView,
+  PMArbResp,
+  PMEvalConfig,
+  PMEvalReport,
+  PMEvent,
+  PMExecConfig,
+  PMOrder,
+  PMOrderReq,
+  PMProposal,
+  PMSignal,
+  PMSimParams,
+  PMState,
+  PMTrade,
+  PMWhale,
+  ParamsResp,
+  PluginSource,
+  PluginsCatalogResp,
+  PortfolioAdvanced,
+  PortfolioAnalysis,
+  PortfolioData,
+  PriceAlert,
+  PriceAlertInput,
+  PriceAlertLog,
+  PricePoint,
+  QualityReport,
+  RadarResp,
+  ResearchBrief,
+  ResearchNote,
+  RobustResp,
+  RotationResult,
+  RotationSpec,
+  ScanAxis,
+  ScanResult,
+  ScoreSeries,
+  ScreenerPreset,
+  ScreenerResp,
+  ScreenerRow,
+  SectorETFRow,
+  SecurityHit,
+  SecuritySeries,
+  Series,
+  SignalsResp,
+  SimAccount,
+  SimAttribution,
+  SimFollowMode,
+  SimJournalStats,
+  SimOrderInput,
+  SimParams,
+  SimPlan,
+  SimProposal,
+  SimStrategyInput,
+  SimStrategyPreview,
+  SimView,
+  SnapshotInfo,
+  SourceHealth,
+  StrategyDiagnosticsResult,
+  StrategyDraft,
+  StrategyIndex,
+  StyleGroup,
+  TemperatureLabResp,
+  WatchedFund,
+  WorkspaceGroup,
+  WorkspaceImportReport
+} from './types'
+
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+let onUnauthorized: () => void = () => {}
+export function setUnauthorizedHandler(f: () => void) {
+  onUnauthorized = f
+}
+
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, headers?: Record<string, string>): Promise<T> {
+  const rawBody = typeof body === 'string'
+  const res = await fetch(path, {
+    method,
+    credentials: 'same-origin',
+    signal,
+    headers: body === undefined ? undefined : headers ?? { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : rawBody ? body : JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => null)
+  if (!res.ok) {
+    if (res.status === 401 && path !== '/api/auth/login') onUnauthorized()
+    throw new ApiError(res.status, data?.error ?? `HTTP ${res.status}`)
+  }
+  return data as T
+}
+
+// ---- 加密货币与预测市场 ----
+
+export const api = {
+  authStatus: () => request<{ initialized: boolean; authenticated: boolean }>('GET', '/api/auth/status'),
+  authSetup: (password: string) => request<{ ok: boolean }>('POST', '/api/auth/setup', { password }),
+  changePassword: (oldPassword: string, newPassword: string) =>
+    request<{ ok: boolean }>('POST', '/api/auth/password', { oldPassword, newPassword }),
+  appConfig: () => request<AppConfigResp>('GET', '/api/config'),
+  saveAppConfig: (cfg: AppConfig, confirmPublic = false) =>
+    request<{ ok: boolean; config: AppConfig; hotApplied?: string[]; restartRequired?: boolean }>('PUT', '/api/config', { ...cfg, confirmPublic }),
+  resetAppConfig: () => request<{ ok: boolean; config: AppConfig; restartRequired?: boolean }>('POST', '/api/config/reset'),
+  testProxy: (httpProxy: string, targetUrl = '') =>
+    request<{ ok: boolean; elapsedMs: number; status?: number; error?: string; target: string }>('POST', '/api/config/test-proxy', { httpProxy, targetUrl }),
+  me: () => request<{ ok: boolean }>('GET', '/api/auth/me'),
+  login: (password: string) => request<{ ok: boolean }>('POST', '/api/auth/login', { password }),
+  logout: () => request<{ ok: boolean }>('POST', '/api/auth/logout'),
+  metrics: () => request<Metric[]>('GET', '/api/metrics'),
+  saveMetricRoute: (metric: string, sources: string[]) =>
+    request<{ ok: boolean; route: string[] }>('PUT', '/api/metrics/route', { metric, sources }),
+  series: (metric: string, source = '') =>
+    request<Series>('GET', `/api/series?metric=${encodeURIComponent(metric)}&source=${encodeURIComponent(source)}`),
+  startSync: (full: boolean, coreOnly = false) => request<JobStatus>('POST', '/api/jobs/sync', { full, coreOnly }),
+  startSyncFast: (signal?: AbortSignal) => request<JobStatus>('POST', '/api/jobs/sync', { fast: true }, signal),
+  stockStats: () =>
+    request<{ stats: { stocks: number; withBars: number; delisted: number; funds: number; first: string; last: string }; source: string }>('GET', '/api/stocks/stats'),
+  startBreadth: (full: boolean) => request<JobStatus>('POST', '/api/jobs/breadth', { full }),
+  currentJob: (signal?: AbortSignal) => request<JobStatus | null>('GET', '/api/jobs/current', undefined, signal),
+  cancelJob: (id: number) => request<{ ok: boolean }>('POST', '/api/jobs/cancel', { id }),
+  overview: () => request<Overview>('GET', '/api/overview'),
+  modelHealth: () => request<ModelHealth>('GET', '/api/model/health'),
+  radar: (refresh = false, signal?: AbortSignal) => request<RadarResp>('GET', `/api/radar${refresh ? '?refresh=1' : ''}`, undefined, signal),
+  erpHistory: (code: string) => request<ERPHistory>('GET', `/api/erp/history?code=${encodeURIComponent(code)}`),
+  scores: (from = '', to = '') =>
+    request<ScoreSeries>('GET', `/api/scores?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+  indicesHistory: (codes: string[], from = '') =>
+    request<{
+      catalog: { code: string; market: string; name: string; short: string; color: string }[]
+      series: Record<string, Record<string, number>>
+      sources: Record<string, string>
+    }>('GET', `/api/indices/history?codes=${encodeURIComponent(codes.join(','))}&from=${encodeURIComponent(from)}`),
+  globalMarketHistory: (codes: string[], from: string) => request<{
+    series: Record<string, Record<string, number>>; sources: Record<string, string>; errors: Record<string, string>
+  }>('GET', `/api/markets/history?codes=${encodeURIComponent(codes.join(','))}&from=${encodeURIComponent(from)}`),
+  signals: () => request<SignalsResp>('GET', '/api/signals'),
+  params: () => request<ParamsResp>('GET', '/api/params'),
+  saveParams: (name: string, params: FullParams, activate: boolean) =>
+    request<{ version: string }>('POST', '/api/params', { name, params, activate }),
+  deleteParams: (version: string) =>
+    request<{ ok: boolean }>('DELETE', `/api/params/${encodeURIComponent(version)}`),
+  backtest: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>) =>
+    request<BacktestResp>('POST', '/api/backtest', { params: params ?? undefined, config }),
+  robust: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>) =>
+    request<RobustResp>('POST', '/api/backtest/robust', { params: params ?? undefined, config }),
+  ablation: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>) =>
+    request<AblationResp>('POST', '/api/backtest/ablation', { params: params ?? undefined, config }),
+  temperatureLab: (body: Record<string, unknown>, signal?: AbortSignal) => request<TemperatureLabResp>('POST', '/api/backtest/temperature-lab', body, signal),
+  factorResearch: (from = '', to = '') => request<FactorResearchResp>('GET', `/api/screener/factor-research?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+  customStrategies: (signal?: AbortSignal) =>
+    request<{ items: CustomStrategyItem[]; templates: CustomStrategyTemplate[]; plugins: { name: string; label: string }[]; indices: StrategyIndex[] }>('GET', '/api/custom-strategies', undefined, signal),
+  rotationBacktest: (spec: RotationSpec) => request<RotationResult>('POST', '/api/backtest/rotation', spec),
+  comboBacktest: (spec: ComboRun) => request<ComboResult>('POST', '/api/backtest/combo', spec),
+  saveCustomStrategy: (body: { id?: number; name: string; description?: string; spec: CustomSpec | { rotation: RotationSpec } }) =>
+    body.id
+      ? request<{ id: number }>('PUT', `/api/custom-strategies/${body.id}`, body)
+      : request<{ id: number }>('POST', '/api/custom-strategies', body),
+  deleteCustomStrategy: (id: number) => request<{ ok: boolean }>('DELETE', `/api/custom-strategies/${id}`),
+  setStrategyWatch: (id: number, enabled: boolean) => request<{ enabled: boolean }>('PATCH', `/api/custom-strategies/${id}/watch`, { enabled }),
+  runCustomBacktest: (spec: CustomSpec, signal?: AbortSignal) =>
+    request<{ result: CustomBacktestResult; elapsedMs: number }>('POST', '/api/backtest/custom', spec, signal),
+  scanCustomBacktest: (spec: CustomSpec, axes: ScanAxis[]) => request<ScanResult>('POST', '/api/backtest/custom/scan', { spec, axes }),
+  strategyDiagnostics: (spec: CustomSpec | { rotation: RotationSpec }, config: DiagnosticsConfig) =>
+    request<StrategyDiagnosticsResult>('POST', '/api/backtest/custom/diagnostics', { spec, config }),
+  draftStrategy: (text: string, model: boolean) => request<StrategyDraft>('POST', '/api/ai/strategy-draft', { text, model }),
+  researchBrief: (model: boolean) => request<ResearchBrief>('POST', '/api/ai/research-brief', { model }),
+  researchBriefs: (limit = 30) => request<{ items: ResearchBrief[] }>('GET', `/api/ai/research-briefs?limit=${limit}`),
+  funds: () => request<{ watched: WatchedFund[]; infoCount: number; configured: boolean }>('GET', '/api/funds'),
+  searchFunds: (q: string) => request<FundInfo[]>('GET', `/api/funds/search?q=${encodeURIComponent(q)}`),
+  watchFund: (code: string) => request<{ ok: boolean }>('POST', '/api/funds/watch', { code }),
+  unwatchFund: (code: string) => request<{ ok: boolean }>('DELETE', `/api/funds/watch/${encodeURIComponent(code)}`),
+  fundNAV: (code: string, signal?: AbortSignal) => request<FundNAV[]>('GET', `/api/funds/${encodeURIComponent(code)}/nav`, undefined, signal),
+  startFunds: () => request<JobStatus>('POST', '/api/jobs/funds'),
+  jobs: () => request<JobRun[]>('GET', '/api/jobs'),
+  quality: () => request<QualityReport>('GET', '/api/quality'),
+  startCrossCheck: (codes: string[]) => request<JobStatus>('POST', '/api/jobs/crosscheck', { codes }),
+  startExtBackfill: () => request<JobStatus>('POST', '/api/jobs/ext-backfill'),
+  startGapFill: (source: string, codes: string[]) => request<JobStatus>('POST', '/api/jobs/gapfill', { source, codes }),
+  searchSecurities: (q: string, signal?: AbortSignal) => request<{ items: SecurityHit[]; names: number }>('GET', `/api/securities/search?q=${encodeURIComponent(q)}`, undefined, signal),
+  priceAlerts: () => request<PriceAlert[]>('GET', '/api/alerts'),
+  savePriceAlert: (data: PriceAlertInput, id?: number) => request<PriceAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/${id}` : '/api/alerts', data),
+  deletePriceAlert: (id: number) => request<{ ok: boolean }>('DELETE', `/api/alerts/${id}`),
+  priceAlertLogs: (limit = 50) => request<PriceAlertLog[]>('GET', `/api/alerts/logs?limit=${limit}`),
+  compositeAlerts: () => request<CompositeAlert[]>('GET', '/api/alerts/composite'),
+  saveCompositeAlert: (data: Omit<CompositeAlert, 'id' | 'createdAt' | 'lastTriggeredAt'>, id?: number) => request<CompositeAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/composite/${id}` : '/api/alerts/composite', data),
+  deleteCompositeAlert: (id: number) => request<{ ok: boolean }>('DELETE', `/api/alerts/composite/${id}`),
+  eventCalendar: (from?: string, to?: string) => request<{ from: string; to: string; source: string; fallback: string; items: CalendarEvent[] }>('GET', `/api/calendar/events${from && to ? `?from=${Math.floor(new Date(from).getTime() / 1000)}&to=${Math.floor(new Date(to).getTime() / 1000)}` : ''}`),
+  importCorporateEvents: (csv: string) => request<{ imported: number }>('POST', '/api/calendar/import', csv, undefined, { 'Content-Type': 'text/csv' }),
+  industryAttribution: (portfolio?: number) => request<IndustryAttribution>('GET', `/api/industry/attribution${portfolio ? `?portfolio=${portfolio}` : ''}`),
+  securitySeries: (kind: string, code: string, opts?: { before?: string; refresh?: boolean; from?: string; local?: boolean }) => {
+    const q = new URLSearchParams()
+    if (opts?.before) q.set('before', opts.before)
+    if (opts?.refresh) q.set('refresh', '1')
+    if (opts?.from) q.set('from', opts.from)
+    if (opts?.local) q.set('local', '1')
+    const qs = q.toString()
+    return request<SecuritySeries>('GET', `/api/securities/${kind}/${encodeURIComponent(code)}/series${qs ? `?${qs}` : ''}`)
+  },
+  securityQuote: (kind: string, code: string) =>
+    request<LiveQuote>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/quote`),
+  securityIntraday: (kind: string, code: string, interval: string, offset = 0, limit = 320) =>
+    request<IntradayResp>(
+      'GET',
+      `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/intraday?interval=${encodeURIComponent(interval)}&offset=${offset}&limit=${limit}`,
+    ),
+  startNames: () => request<JobStatus>('POST', '/api/jobs/names'),
+  portfolios: () => request<PortfolioData[]>('GET', '/api/portfolios'),
+  savePortfolio: (p: PortfolioData) => (p.id ? request<PortfolioData>('PUT', `/api/portfolios/${p.id}`, p) : request<PortfolioData>('POST', '/api/portfolios', p)),
+  deletePortfolio: (id: number) => request<{ ok: boolean }>('DELETE', `/api/portfolios/${id}`),
+  analyzePortfolio: (id: number, rebalance = 'none', dca = 0) =>
+    request<PortfolioAnalysis>('GET', `/api/portfolios/${id}/analysis?rebalance=${encodeURIComponent(rebalance)}&dca=${dca}`),
+  tryPortfolioWeights: (id: number, weights: Record<string, number>, rebalance = 'none', dca = 0) =>
+    request<PortfolioAnalysis>('POST', `/api/portfolios/${id}/analysis?rebalance=${encodeURIComponent(rebalance)}&dca=${dca}`, { weights }),
+  advancedPortfolio: (id: number, maxWeight: number) => request<PortfolioAdvanced>('GET', `/api/portfolios/${id}/advanced?maxWeight=${maxWeight}`),
+  syncFundamentals: (from = '') => request<JobStatus>('POST', '/api/screener/sync-fundamentals', { from }),
+  screener: (params: Record<string, string>) =>
+    request<ScreenerResp>('GET', `/api/screener?${new URLSearchParams(params).toString()}`),
+  screenerPresets: () => request<{ items: ScreenerPreset[] }>('GET', '/api/screener/presets'),
+  saveScreenerPreset: (name: string, filtersJson: string) =>
+    request<ScreenerPreset>('POST', '/api/screener/presets', { name, filtersJson }),
+  deleteScreenerPreset: (id: number) => request<{ ok: boolean }>('DELETE', `/api/screener/presets/${id}`),
+  sectorETFs: () => request<{ asOf: string; items: SectorETFRow[]; elapsedMs: number }>('GET', '/api/sector-etfs'),
+  marketBreadth: () => request<MarketBreadth>('GET', '/api/market/breadth-detail'),
+  styleCompass: () => request<{ groups: StyleGroup[] }>('GET', '/api/market/style-compass'),
+  dataFreshness: () => request<FreshnessReport>('GET', '/api/data/freshness'),
+  sourceHealth: () => request<{ scope: string; items: SourceHealth[] }>('GET', '/api/data/source-health'),
+  importWorkspace: (mode: 'preview' | 'merge', workspace: unknown, selection: WorkspaceGroup[], confirm?: string) =>
+    request<WorkspaceImportReport>('POST', '/api/workspace/import', { mode, workspace, selection, confirm }),
+  saveFreshnessSettings: (patch: Partial<FreshnessSettings>) => request<FreshnessSettings>('PUT', '/api/data/freshness/settings', patch),
+  startIndexWarmup: (scope: 'cn-indices' | 'global-indices') => request<JobStatus>('POST', `/api/data/freshness/${scope}/sync`, {}),
+  stockWatch: () => request<{ kind: 'stock' | 'fund' | 'ofund'; code: string; name: string }[]>('GET', '/api/stocks/watch'),
+  watchStocks: (items: Pick<ScreenerRow, 'kind' | 'code'>[]) => request<{ added: number }>('POST', '/api/stocks/watch/bulk', items),
+  watchStock: (kind: string, code: string) => request<{ ok: boolean }>('POST', '/api/stocks/watch', { kind, code }),
+  unwatchStock: (kind: string, code: string) => request<{ ok: boolean }>('DELETE', `/api/stocks/watch/${encodeURIComponent(kind)}/${encodeURIComponent(code)}`),
+  securityFills: (kind: string, code: string) =>
+    request<{ id: number; accountId: number; accountName: string; side: 'buy' | 'sell'; fillDate: string; fillPrice: number; qty: number; amount: number; note?: string }[]>(
+      'GET',
+      `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/fills`,
+    ),
+  pmEventMarkers: (slug: string, signal?: AbortSignal) =>
+    request<{
+      signals: PMSignal[]
+      orders: { id: number; accountName: string; time: string; outcome: number; outcomeName: string; side: string; shares: number; gross: number; avgPrice: number }[]
+    }>('GET', `/api/pm/events/${encodeURIComponent(slug)}/markers`, undefined, signal),
+  notes: (target = '', limit = 50) =>
+    request<ResearchNote[]>('GET', `/api/notes?target=${encodeURIComponent(target)}&limit=${limit}`),
+  saveNote: (n: { id?: number; target: string; title: string; content: string; tags: string }) =>
+    n.id ? request<ResearchNote>('PUT', `/api/notes/${n.id}`, n) : request<ResearchNote>('POST', '/api/notes', n),
+  deleteNote: (id: number) => request<{ ok: boolean }>('DELETE', `/api/notes/${id}`),
+  simAccounts: () => request<{ accounts: SimAccount[]; defaults: SimParams }>('GET', '/api/sim/accounts'),
+  createSimAccount: (a: { name: string; cash: number; start: string; params: SimParams }) => request<{ id: number }>('POST', '/api/sim/accounts', a),
+  simAccount: (id: number, signal?: AbortSignal) => request<SimView>('GET', `/api/sim/accounts/${id}`, undefined, signal),
+  deleteSimAccount: (id: number) => request<{ ok: boolean }>('DELETE', `/api/sim/accounts/${id}`),
+  setSimFollow: (id: number, strategyId: number, mode: SimFollowMode) => request<{ ok: boolean }>('PUT', `/api/sim/accounts/${id}/follow`, { strategyId, mode }),
+  simProposals: (id: number) => request<SimProposal[]>('GET', `/api/sim/accounts/${id}/proposals`),
+  approveSimProposal: (id: number, proposal: number) => request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/proposals/${proposal}/approve`, {}),
+  dismissSimProposal: (id: number, proposal: number) => request<{ ok: boolean }>('POST', `/api/sim/accounts/${id}/proposals/${proposal}/dismiss`, {}),
+  simAttribution: (id: number) => request<SimAttribution>('GET', `/api/sim/accounts/${id}/attribution`),
+  simJournal: (id: number) => request<SimJournalStats>('GET', `/api/sim/accounts/${id}/journal-stats`),
+  updateSimReview: (id: number, orderId: number, review: { tags: string[]; note: string }) => request<void>('PATCH', `/api/sim/accounts/${id}/orders/${orderId}/review`, review),
+  placeSimOrders: (id: number, source: string, orders: SimOrderInput[]) => request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/orders`, { source, orders }),
+  cancelSimOrder: (id: number, oid: number) => request<{ ok: boolean }>('POST', `/api/sim/accounts/${id}/orders/${oid}/cancel`),
+  planSimRebalance: (id: number, body: { portfolioId?: number; strategyCode?: string; useThermometer?: boolean }) =>
+    request<SimPlan>('POST', `/api/sim/accounts/${id}/rebalance`, body),
+  previewSimStrategy: (id: number, body: SimStrategyInput) => request<SimStrategyPreview>('POST', `/api/sim/accounts/${id}/from-strategy`, body),
+  confirmSimStrategy: (id: number, body: SimStrategyInput, confirm: string) => request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/from-strategy`, { ...body, confirm }),
+  pluginsCatalog: () => request<PluginsCatalogResp>('GET', '/api/plugins'),
+  installPlugin: (sourceId: string, id: string, password: string) =>
+    request<{ ok: boolean }>('POST', '/api/plugins/install', { sourceId, id, password }),
+  uninstallPlugin: (kind: string, name: string) =>
+    request<{ ok: boolean }>('DELETE', `/api/plugins/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`),
+  savePlugin: (kind: string, name: string, body: { enabled: boolean; config: Record<string, string> }) =>
+    request<{ ok: boolean }>('PUT', `/api/plugins/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`, body),
+  testPlugin: (kind: string, name: string) =>
+    request<{ target: string; count: number; elapsedMs: number; last?: unknown; error?: string }>('POST', `/api/plugins/${kind}/${name}/test`),
+  addPluginSource: (name: string, url: string) =>
+    request<PluginSource>('POST', '/api/plugins/sources', { name, url }),
+  refreshPluginSources: (id = '') =>
+    request<{ ok: boolean }>('POST', '/api/plugins/sources/refresh', { id }),
+  removePluginSource: (id: string) =>
+    request<{ ok: boolean }>('DELETE', `/api/plugins/sources/${encodeURIComponent(id)}`),
+  uiModules: () => request<Record<string, boolean>>('GET', '/api/modules'),
+  saveUIModules: (modules: Record<string, boolean>) =>
+    request<Record<string, boolean>>('PUT', '/api/modules', modules),
+  notify: () => request<NotifyState>('GET', '/api/notify'),
+  saveNotifySettings: (body: { signals?: boolean; daily?: boolean; dailyBrief?: boolean; dailyBriefModel?: boolean; weekly?: boolean; opsAlerts?: boolean; scheduleStart?: string; scheduleDeadline?: string }) =>
+    request<NotifyState>('POST', '/api/notify/settings', body),
+  sendDailyTest: () =>
+    request<{ results: { id: number; name: string; kind: string; error?: string }[] }>('POST', '/api/notify/daily-test'),
+  storageState: () =>
+    request<{ engineStats: EngineStats; tickStats: { books: number; tokens: number; spots: number; first: number; last: number }; migrationBackups: { name: string; bytes: number }[] }>('GET', '/api/storage'),
+  cleanupMigrationBackups: (names: string[]) =>
+    request<{ deleted: string[]; failed: string[]; bytes: number }>('POST', '/api/storage/cleanup-backups', { names }),
+  compactStorage: () =>
+    request<{ report: { beforeBytes: number; afterBytes: number; savedBytes: number; elapsedMs: number }; engineStats: EngineStats }>('POST', '/api/storage/compact'),
+  pruneTickHistory: (keepDays: number) =>
+    request<{ deleted: number; engineStats: EngineStats; tickStats: { books: number; tokens: number; spots: number; first: number; last: number } }>('POST', '/api/storage/prune-tick', { keepDays }),
+  exportParquetSnapshot: (label = '') =>
+    request<{ snapshot: SnapshotInfo; engineStats: EngineStats }>('POST', '/api/storage/snapshots/export', { label }),
+  importParquetSnapshot: (name: string) =>
+    request<{ imported: Record<string, number>; engineStats: EngineStats }>('POST', '/api/storage/snapshots/import', { name }),
+  deleteSnapshot: (name: string) =>
+    request<{ engineStats: EngineStats }>('DELETE', `/api/storage/snapshots/${encodeURIComponent(name)}`),
+  audits: (action = '', limit = 100) =>
+    request<AuditEntry[]>('GET', `/api/audit?action=${encodeURIComponent(action)}&limit=${limit}`),
+  saveChannel: (id: number, c: ChannelInput) =>
+    id ? request<NotifyChannel>('PUT', `/api/notify/channels/${id}`, c) : request<NotifyChannel>('POST', '/api/notify/channels', c),
+  deleteChannel: (id: number) => request<{ ok: boolean }>('DELETE', `/api/notify/channels/${id}`),
+  testChannel: (id: number) => request<{ id: number; name: string; error?: string }>('POST', `/api/notify/channels/${id}/test`),
+  crypto: (signal?: AbortSignal) => request<CryptoState>('GET', '/api/crypto', undefined, signal),
+  cryptoKlines: (symbol: string, interval: string, to = 0, limit = 1500, live = false) =>
+    request<{ klines: Kline[]; more: boolean }>(
+      'GET',
+      `/api/crypto/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&to=${to}&limit=${limit}${live ? '&live=1' : ''}`,
+    ),
+  cryptoPrice: (symbol: string) => request<CryptoTick>('GET', `/api/crypto/price?symbol=${encodeURIComponent(symbol)}`),
+  cryptoTickers: () => request<{ items: CryptoTickerSnapshot[] }>('GET', '/api/crypto/tickers'),
+  cryptoResonance: (symbol: string) => request<CryptoResonance>('GET', `/api/crypto/resonance?symbol=${encodeURIComponent(symbol)}`),
+  cryptoFunding: (symbol: string) => request<{ funding: CryptoFunding | null }>('GET', `/api/crypto/funding?symbol=${encodeURIComponent(symbol)}`),
+  syncCrypto: () => request<{ ok: boolean }>('POST', '/api/crypto/sync'),
+  pm: () => request<PMState>('GET', '/api/pm'),
+  pmEvents: (series: string, state: 'upcoming' | 'closed', limit = 50, before = 0) =>
+    request<PMEvent[]>('GET', `/api/pm/events?series=${encodeURIComponent(series)}&state=${state}&limit=${limit}&before=${before}`),
+  pmEvent: (slug: string, signal?: AbortSignal) => request<{ event: PMEvent; watched: boolean }>('GET', `/api/pm/events/${encodeURIComponent(slug)}`, undefined, signal),
+  pmSearch: (q: string) => request<PMEvent[]>('GET', `/api/pm/search?q=${encodeURIComponent(q)}`),
+  pmPrices: (token: string, from = 0, to = 0, fidelity = 0, signal?: AbortSignal) =>
+    request<{ points: PricePoint[]; source: string }>('GET', `/api/pm/prices?token=${encodeURIComponent(token)}&from=${from}&to=${to}&fidelity=${fidelity}`, undefined, signal),
+  pmSignals: (since = 0) => request<PMSignal[]>('GET', `/api/pm/signals?since=${since}`),
+  pmEval: (cfg: Partial<PMEvalConfig>) => request<{ report: PMEvalReport; elapsedMs: number }>('POST', '/api/pm/eval', cfg),
+  pmArb: (shares = 50, discover = true, cached = false) =>
+    request<PMArbResp>('GET', `/api/pm/arb?shares=${shares}&discover=${discover ? 1 : 0}&cached=${cached ? 1 : 0}`),
+  pmWhales: () => request<PMWhale[]>('GET', '/api/pm/whales'),
+  pmWhaleSave: (w: { address: string; label?: string; note?: string }) => request<{ ok: boolean }>('POST', '/api/pm/whales', w),
+  pmWhaleDelete: (addr: string) => request<{ ok: boolean }>('DELETE', `/api/pm/whales/${encodeURIComponent(addr)}`),
+  pmTrades: (params: { user?: string; cond?: string; minUsd?: number; limit?: number } = {}) => {
+    const q = new URLSearchParams()
+    if (params.user) q.set('user', params.user)
+    if (params.cond) q.set('cond', params.cond)
+    if (params.minUsd) q.set('minUsd', String(params.minUsd))
+    if (params.limit) q.set('limit', String(params.limit))
+    return request<PMTrade[]>('GET', `/api/pm/trades?${q.toString()}`)
+  },
+  pmExec: () => request<PMExecConfig>('GET', '/api/pm/exec'),
+  pmExecSave: (cfg: PMExecConfig) => request<PMExecConfig>('POST', '/api/pm/exec', cfg),
+  pmProposals: () => request<PMProposal[]>('GET', '/api/pm/proposals'),
+  pmProposalApprove: (id: number, body: { accountId?: number; amount?: number }) =>
+    request<{ order: PMOrder }>('POST', `/api/pm/proposals/${id}/approve`, body),
+  pmProposalReject: (id: number) => request<{ ok: boolean }>('POST', `/api/pm/proposals/${id}/reject`),
+  pmBooks: (token: string, from = 0, to = 0, signal?: AbortSignal) => request<BookSnap[]>('GET', `/api/pm/books?token=${encodeURIComponent(token)}&from=${from}&to=${to}`, undefined, signal),
+  pmBook: (token: string, signal?: AbortSignal) => request<Book>('GET', `/api/pm/book?token=${encodeURIComponent(token)}`, undefined, signal),
+  pmWatch: (slug: string) => request<{ ok: boolean }>('POST', '/api/pm/watch', { slug }),
+  pmUnwatch: (slug: string) => request<{ ok: boolean }>('DELETE', `/api/pm/watch/${encodeURIComponent(slug)}`),
+  syncPM: () => request<{ ok: boolean }>('POST', '/api/pm/sync'),
+  pmSim: () => request<{ accounts: PMAccountView[]; globalHalt: boolean; defaults: PMSimParams }>('GET', '/api/pm/sim'),
+  pmSimCreate: (name: string, cash: number, params?: PMSimParams) => request<{ id: number }>('POST', '/api/pm/sim/accounts', { name, cash, params }),
+  pmSimAccount: (id: number) => request<PMAccountView>('GET', `/api/pm/sim/accounts/${id}`),
+  pmSimParams: (id: number, p: PMSimParams) => request<{ ok: boolean }>('PUT', `/api/pm/sim/accounts/${id}/params`, p),
+  pmSimDelete: (id: number) => request<{ ok: boolean }>('DELETE', `/api/pm/sim/accounts/${id}`),
+  pmSimOrder: (o: PMOrderReq) => request<PMOrder>('POST', '/api/pm/sim/orders', o),
+  pmHalt: (on: boolean) => request<{ on: boolean }>('POST', '/api/pm/halt', { on }),
+}
