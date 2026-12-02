@@ -197,26 +197,44 @@ func (e *AlertEngine) Run(ctx context.Context) {
 		composites, compositeErr := e.store.CompositeAlerts(ctx)
 		if err == nil && compositeErr == nil {
 			e.setCompositeRules(composites)
-			desired := e.alertTopics(alerts, composites)
+			configured := e.alertTopics(alerts, composites)
+			desired := e.activeAlertTopics(configured)
 			for topic, current := range subs {
-				if rules := desired[topic]; len(rules.alerts) == 0 && len(rules.composites) == 0 {
+				if _, configured := configured[topic]; !configured {
 					current.cancel()
 					delete(subs, topic)
-					delete(health, topic)
+					if state, ok := health[topic]; ok {
+						delete(health, topic)
+						if state.isolated {
+							e.publishWatchStatus(topic, "", false)
+						}
+					}
+					continue
+				}
+				if _, active := desired[topic]; !active {
+					current.cancel()
+					delete(subs, topic)
 				}
 			}
 			for topic := range health {
-				if _, ok := desired[topic]; !ok {
+				if _, ok := configured[topic]; !ok {
+					state := health[topic]
 					delete(health, topic)
+					if state.isolated {
+						e.publishWatchStatus(topic, "", false)
+					}
 				}
 			}
 			for topic, rules := range desired {
 				old := subs[topic]
 				state := health[topic]
 				if (state.isolated || state.failures > 0) && !sameAlertWatchRules(state.rules, rules) {
+					wasIsolated := state.isolated
 					delete(health, topic)
 					state = watchHealth{}
-					e.publishWatchStatus(topic, "该标的告警已恢复评估", false)
+					if wasIsolated {
+						e.publishWatchStatus(topic, "该标的告警已恢复评估", false)
+					}
 				}
 				if sameAlertWatchRules(old.rules, rules) {
 					continue
@@ -285,7 +303,6 @@ func (e *AlertEngine) alertTopics(alerts []store.PriceAlert, composites []store.
 	if e.hub != nil && e.hub.crypto != nil {
 		cryptoSymbols, cryptoConfigured = e.hub.crypto.Symbols(), e.hub.crypto.Configured()
 	}
-	trading := e.hub != nil && e.hub.trading != nil && e.hub.trading()
 	for _, a := range alerts {
 		if a.Metric != "price" && a.Metric != "change_pct" {
 			continue
@@ -298,7 +315,7 @@ func (e *AlertEngine) alertTopics(alerts []store.PriceAlert, composites []store.
 				rules.alerts = append(rules.alerts, a)
 				topics[topic] = rules
 			}
-		} else if trading {
+		} else {
 			topic := "quote:" + a.Kind + ":" + a.Code
 			rules := topics[topic]
 			rules.alerts = append(rules.alerts, a)
@@ -311,6 +328,20 @@ func (e *AlertEngine) alertTopics(alerts []store.PriceAlert, composites []store.
 		topics[topic] = current
 	}
 	return topics
+}
+
+func (e *AlertEngine) activeAlertTopics(configured map[string]alertWatchRules) map[string]alertWatchRules {
+	if e.hub != nil && e.hub.trading != nil && e.hub.trading() {
+		return configured
+	}
+	active := make(map[string]alertWatchRules, len(configured))
+	for topic, rules := range configured {
+		if strings.HasPrefix(topic, "quote:") {
+			continue
+		}
+		active[topic] = rules
+	}
+	return active
 }
 
 func sameAlertWatchRules(a, b alertWatchRules) bool {

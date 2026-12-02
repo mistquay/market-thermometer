@@ -791,6 +791,92 @@ func TestAlertWatchIsolatesRepeatedPanicAndResumesAfterRuleChange(t *testing.T) 
 	<-runDone
 }
 
+func TestAlertWatchIsolationSurvivesTradingSessionSwitch(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "watch-session-switch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now()
+	if _, err := st.SavePriceAlert(ctx, store.PriceAlert{
+		Kind: "stock", Code: "600519", Metric: "price", Op: "gte", Threshold: 1, CooldownMin: 1, Enabled: true,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	var trading atomic.Bool
+	trading.Store(true)
+	hub := NewLiveQuoteHub(nil, nil, trading.Load)
+	defer hub.Close()
+	statusEvents, stopStatus := hub.Subscribe("alerts")
+	defer stopStatus()
+	topic := "quote:stock:600519"
+	_, stopSide := hub.Subscribe(topic)
+	defer stopSide()
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	engine.watchRetryBase = 10 * time.Millisecond
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		engine.Run(ctx)
+	}()
+	deadline := time.After(2 * time.Second)
+	for {
+		hub.mu.Lock()
+		_, subscribed := hub.topics[topic]
+		hub.mu.Unlock()
+		if subscribed {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("watch did not subscribe")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	panicNow := &atomic.Bool{}
+	panics := &atomic.Int32{}
+	quote := repeatedPanicAlertQuote{panicNow: panicNow, panics: panics}
+	panicNow.Store(true)
+	hub.publish(topic, nil, LiveEvent{Type: "stock_quote", Data: quote}, "")
+	paused := false
+	deadline = time.After(20 * time.Second)
+	for !paused {
+		select {
+		case event := <-statusEvents:
+			if event.Type == "alert_watch_paused" {
+				paused = true
+			}
+		case <-deadline:
+			t.Fatalf("watch did not enter isolation, panics=%d", panics.Load())
+		}
+	}
+	if got := panics.Load(); got != 5 {
+		t.Fatalf("initial isolation panics = %d, want 5", got)
+	}
+
+	trading.Store(false)
+	engine.Reload()
+	time.Sleep(50 * time.Millisecond)
+	trading.Store(true)
+	engine.Reload()
+	time.Sleep(200 * time.Millisecond)
+	if got := panics.Load(); got != 5 {
+		t.Fatalf("trading session switch restarted isolated watch: panics=%d", got)
+	}
+	select {
+	case event := <-statusEvents:
+		if event.Type == "alert_watch_paused" {
+			t.Fatal("trading session switch emitted a second pause event")
+		}
+	default:
+	}
+	cancel()
+	<-runDone
+}
+
 func TestAlertWatchStopsRetryLoopWhenRuleIsDeleted(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
