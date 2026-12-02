@@ -25,6 +25,7 @@ type AlertEngine struct {
 	hub               *LiveQuoteHub
 	now               func() time.Time
 	reload            chan struct{}
+	watchFailures     chan string
 	dates             chan string
 	delivery          chan store.PriceAlertLog
 	send              func(context.Context, notify.Message)
@@ -46,7 +47,7 @@ type alertWatchRules struct {
 }
 
 func NewAlertEngine(st *store.Store, hub *LiveQuoteHub, pusher *Pusher, now func() time.Time) *AlertEngine {
-	return &AlertEngine{store: st, hub: hub, now: now, reload: make(chan struct{}, 1), dates: make(chan string, 1), compositeRules: map[int64]store.CompositeAlert{}, compositeReadings: map[int64]map[int]compositeReading{},
+	return &AlertEngine{store: st, hub: hub, now: now, reload: make(chan struct{}, 1), watchFailures: make(chan string, 16), dates: make(chan string, 1), compositeRules: map[int64]store.CompositeAlert{}, compositeReadings: map[int64]map[int]compositeReading{},
 		delivery: make(chan store.PriceAlertLog, 64), send: func(ctx context.Context, msg notify.Message) {
 			if pusher == nil {
 				return
@@ -122,6 +123,18 @@ func (e *AlertEngine) Run(ctx context.Context) {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
+		for {
+			select {
+			case topic := <-e.watchFailures:
+				if current, ok := subs[topic]; ok {
+					current.cancel()
+					delete(subs, topic)
+				}
+			default:
+				goto watchFailuresDrained
+			}
+		}
+	watchFailuresDrained:
 		alerts, err := e.store.PriceAlerts(ctx, true)
 		composites, compositeErr := e.store.CompositeAlerts(ctx)
 		if err == nil && compositeErr == nil {
@@ -150,6 +163,11 @@ func (e *AlertEngine) Run(ctx context.Context) {
 					defer func() {
 						if recovered := recover(); recovered != nil {
 							log.Printf("盯盘告警实时评估 %s panic: %v", topic, recovered)
+							select {
+							case e.watchFailures <- topic:
+							case <-ctx.Done():
+							}
+							e.Reload()
 						}
 					}()
 					e.watch(watchCtx, topic, rules, events)

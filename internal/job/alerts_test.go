@@ -603,3 +603,77 @@ func TestCompositeRealtimeSkipsCloseOnlyConditions(t *testing.T) {
 		t.Fatal("a realtime quote must not evaluate a close-only condition as price")
 	}
 }
+
+type panicOnceAlertQuote struct {
+	panicked *atomic.Bool
+}
+
+func (q panicOnceAlertQuote) AlertSample() (float64, float64, time.Time, bool) {
+	if q.panicked.CompareAndSwap(false, true) {
+		panic("synthetic watch panic")
+	}
+	return 100, 0, time.Now(), true
+}
+
+func TestAlertWatchResubscribesAfterPanic(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "watch-recover.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now()
+	alert, err := st.SaveCompositeAlert(ctx, store.CompositeAlert{
+		Name: "重订阅测试", Logic: "and", Conditions: []store.AlertCondition{
+			{Kind: "stock", Code: "600519", Metric: "price", Op: "gte", Threshold: 1},
+			{Kind: "stock", Code: "600519", Metric: "price", Op: "lte", Threshold: 200},
+		}, CooldownMin: 1,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return true })
+	defer hub.Close()
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		engine.Run(ctx)
+	}()
+	topic := "quote:stock:600519"
+	deadline := time.After(2 * time.Second)
+	for {
+		hub.mu.Lock()
+		_, subscribed := hub.topics[topic]
+		hub.mu.Unlock()
+		if subscribed {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("watch did not subscribe")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	quote := panicOnceAlertQuote{panicked: &atomic.Bool{}}
+	hub.publish(topic, nil, LiveEvent{Type: "stock_quote", Data: quote}, "")
+	deadline = time.After(2 * time.Second)
+	for {
+		hub.publish(topic, nil, LiveEvent{Type: "stock_quote", Data: quote}, "")
+		logs, err := st.PriceAlertLogs(ctx, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(logs) == 1 && logs[0].AlertID == -alert.ID {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("watch did not evaluate after recovering from panic")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	cancel()
+	<-runDone
+}
