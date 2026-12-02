@@ -651,6 +651,7 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | RO5 | 本轮 | Validate 拒绝 crypto 的所有收盘指标，以及 index 除 `thermo_tier` 外的收盘指标；编辑器同步过滤不可用指标，并保留已有非法条件供修正。 |
 | RO6 | 本轮 | 当前 HEAD 无法复现：`DailyEvaluationNote` 已对纯实时 crypto/index 条件返回说明；补充纯实时 crypto 回归测试确认现状。 |
 | RO7 | 本轮 | ErrorBoundary 支持可选关闭回调，告警弹窗各入口传入关闭逻辑，错误兜底面板可关闭并回到宿主弹窗状态；补充前端静态回归。 |
+| RO8 | 本轮 | 当前 HEAD 无法复现：RN2 已改为每个窗口独立保存 `bestWindows`，曲线拼接只处理当前窗口最优结果，不再维护跨窗口 `previousTestEnd` 状态。 |
 
 本轮已知遗留项：浏览器真实副本逐页验收仍需由 Claude 完成。当前 `factor_rank_daily` 已由每日股票截面同步落库，综合排名采用股票截面平均秩分位；C7 的 Quote、Predict、CustomStrategy 和 `api.ts` 拆分已在 Round8 完成。阶段七状态保持待 Claude 最终审核，不能因上一轮 `a711fe4` 提前标记完成而提前宣告收口。
 
