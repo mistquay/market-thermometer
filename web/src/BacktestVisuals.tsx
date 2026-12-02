@@ -63,7 +63,10 @@ export default function BacktestVisuals({ dates, equity, benchEquity, position, 
   const [mode, setMode] = useState<Mode>('equity')
   const { theme } = useTheme()
   const color = useMemo<ChartColor>(() => ({ ink: cssVar('--ink-2'), line: cssVar('--chart-grid'), accent: cssVar('--accent'),
-    up: cssVar('--cn-up'), down: cssVar('--cn-down'), panel: cssVar('--panel') }), [theme])
+    up: cssVar('--cn-up'), down: cssVar('--cn-down'), panel: cssVar('--panel') }),
+    // Theme changes refresh CSS variables used while building this chart option.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [theme])
   const linked = useMemo(() => linkedOption(dates, equity, benchEquity, position, label, mode, color), [dates, equity, benchEquity, position, label, mode, color])
   const months = useMemo(() => monthlyReturns(dates, equity), [dates, equity])
   const rolling = useMemo<EChartsOption | null>(() => {

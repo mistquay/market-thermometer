@@ -207,6 +207,7 @@ export default function Quote() {
 
   useEffect(() => {
     if (!target) return
+    const requestRef = seriesRequest
     const reqKey = `${target.kind}:${target.code}`
     const request = ++seriesRequest.current
     const current = () => seriesRequest.current === request
@@ -250,7 +251,7 @@ export default function Quote() {
       api.securityFills(target.kind, target.code).then((result) => { if (current()) setFills(result) }, () => {})
     }
     return () => {
-      seriesRequest.current++
+      requestRef.current++
       activeKeyRef.current = ''
     }
   }, [target])
@@ -289,6 +290,7 @@ export default function Quote() {
   }, [target, interval])
 
   useEffect(() => {
+    const requestRef = intradayRequest
     intradayRequest.current++
     lastMinute.current = ''
     minuteReady.current = false
@@ -304,7 +306,7 @@ export default function Quote() {
     setLoadingMore(false)
     setIntradayLoading(true)
     pullIntraday(true)
-    return () => { intradayRequest.current++ }
+    return () => { requestRef.current++ }
   }, [stockTarget, interval, pullIntraday])
 
   useLiveStream<{ stock_quote: LiveQuote }>(
@@ -608,6 +610,8 @@ export default function Quote() {
     }
     return data.kind === 'ofund' ? { ...base, lines: [] } : withTechnicalIndicators(base, technical,
       comparisonFrom && benchmark?.from === comparisonFrom && !benchmarkError ? benchmark.closes : undefined)
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, prices, modeText, hasK, fills, theme, interval, intradayBars, target, liveQuote, mode, technical, comparisonFrom, benchmark, benchmarkError, tradeFocus])
 
   const [renderer, setRenderer] = useKlineRenderer()
@@ -766,6 +770,8 @@ export default function Quote() {
             }
           })()
     return { pe, pb, lastMv, option, effectiveTab, from: data.dates[absFrom] }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, valTab, valWin, theme])
 
   const n = prices.length

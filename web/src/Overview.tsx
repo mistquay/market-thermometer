@@ -475,6 +475,8 @@ export default function Overview() {
         },
       ],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [radar, theme])
 
   const chartOption = useMemo<EChartsOption | null>(() => {
@@ -575,6 +577,8 @@ export default function Overview() {
       yAxis: { type: 'value', show: false, scale: true },
       series: [{ type: 'line', name: '股债利差', data: values, showSymbol: false, lineStyle: { color: accent, width: 1.6 }, itemStyle: { color: accent }, areaStyle: { color: accent, opacity: 0.08 } }],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, theme])
 
   if (error) return <div className="error" role="alert">{error}</div>

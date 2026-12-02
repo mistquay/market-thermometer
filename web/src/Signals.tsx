@@ -46,6 +46,8 @@ export default function Signals() {
     const idx = prices.series.tS.findIndex((x) => x !== null)
     if (idx < 0) return null
     return priceWithSignals(prices.dates.slice(idx), prices.series.close.slice(idx), asMarkers(data.events))
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prices, data, theme])
 
   if (error) return <div className="error" role="alert">{error}</div>

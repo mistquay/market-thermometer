@@ -86,7 +86,7 @@ export default function Home() {
     if (!series) return
     api.pmEvents(series, 'upcoming', 10).then(setUpcoming, (e: Error) => setError(e.message))
     api.pmEvents(series, 'closed', 40).then(setRecent, (e: Error) => setError(e.message))
-  }, [series, state?.configured && state.status.lastRun])
+  }, [series, lastRun])
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {

@@ -83,6 +83,8 @@ export default function ERPChart({ id, modelERP }: { id?: string; modelERP?: { p
         },
       ],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, period.years, overlay, theme])
 
   return (

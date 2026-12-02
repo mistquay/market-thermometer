@@ -262,6 +262,8 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
         },
       ],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result, spec.split, stratName, theme, benchmarkName])
 
   const signalOption = useMemo<EChartsOption | null>(() => {
@@ -324,6 +326,8 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
         },
       ],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result, theme])
 
   const periodRows = useMemo<{ label: string; m: CustomMetrics }[]>(() => {

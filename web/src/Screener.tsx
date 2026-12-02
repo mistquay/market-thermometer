@@ -260,7 +260,7 @@ export default function Screener() {
     setF((cur) => ({ ...cur, sort: key, desc: cur.sort === key && cur.desc === '1' ? '0' : '1' }))
   }
 
-  const toggleWatch = (r: ScreenerRow, e: React.MouseEvent) => {
+  const toggleWatch = useCallback((r: ScreenerRow, e: React.MouseEvent) => {
     e.stopPropagation()
     const op = r.watched ? api.unwatchStock(r.kind, r.code) : api.watchStock(r.kind, r.code)
     op.then(
@@ -278,7 +278,7 @@ export default function Screener() {
       },
       (err: Error) => toast.error(err.message),
     )
-  }
+  }, [toast])
 
   const exportCSV = () => {
     if (!data?.items?.length) return
@@ -340,7 +340,7 @@ export default function Screener() {
     }
   }
 
-  const allItems = data?.items ?? []
+  const allItems = useMemo(() => data?.items ?? [], [data?.items])
   const isBacktest = !!f.asOf
   const isFundOnly = f.kind === 'fund'
   const coverage = data?.fundamentalCoverage
@@ -393,7 +393,7 @@ export default function Screener() {
     }
     columns.push({ key: 'actions', label: '快捷', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线"><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘"><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
     return columns
-  }, [isBacktest, isFundOnly, isRanked, showFundamentalColumns])
+  }, [isBacktest, isFundOnly, isRanked, showFundamentalColumns, toggleWatch])
 
   return (
     <div className="page">

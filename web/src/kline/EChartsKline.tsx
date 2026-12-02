@@ -156,6 +156,8 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       ],
       series: [...bandSeries, main, ...lines, ...paneBars, ...paneSeries],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, theme, palette])
 
   return (

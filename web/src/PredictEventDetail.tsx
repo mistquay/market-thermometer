@@ -237,6 +237,8 @@ export default function EventDetail({ slug }: { slug: string }) {
       ],
       legend: bookSeries.length ? { top: 0, left: 54, textStyle: { color: ink, fontSize: 12 }, itemWidth: 14, itemHeight: 3 } : undefined,
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [points, snaps, evSignals, evOrders, m, oi, theme])
 
   const toggleWatch = () => {
@@ -346,6 +348,8 @@ export default function EventDetail({ slug }: { slug: string }) {
         },
       ],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book, theme])
 
   const pickLevel = (price: number, side: 'buy' | 'sell') => {

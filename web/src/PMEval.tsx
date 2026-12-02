@@ -136,6 +136,8 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
         },
       ],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rep, theme])
 
   const curveOption = useMemo<EChartsOption | null>(() => {
@@ -184,6 +186,8 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
         },
       ],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rep, theme])
 
   // 分桶归因柱状图（理论 1 股累计盈亏柱 + 实际胜率 vs 模型均价双折线）
@@ -275,6 +279,8 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
         },
       ],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rep, attrDim, theme])
 
   const inputCls =

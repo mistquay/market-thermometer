@@ -94,6 +94,8 @@ export default function BacktestSignals({ r, split }: { r: BtResult; split: stri
       },
       series,
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groups, horizons, period, r.baseRate, side, theme])
 
   // 明细列表：按当前方向、区间、选中来源筛选

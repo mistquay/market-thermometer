@@ -123,6 +123,8 @@ export function SimAttributionPanel({ view }: { view: SimView }) {
       yAxis: { type: 'category', data: rows.map((row) => row.code), axisLabel: { color: ink } },
       series: [{ name: '净盈亏', type: 'bar', data: rows.map((row) => ({ value: net(row), itemStyle: { color: cssVar(net(row) >= 0 ? '--cn-up' : '--cn-down') } })) }],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result, theme])
   return <section className="panel overflow-hidden" aria-label="持仓收益归因">
     <div className="panel-head flex-wrap border-b border-[var(--line)]">

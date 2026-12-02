@@ -216,7 +216,7 @@ export default function DataPage() {
     if (job.current === 'score') return '正在重算市场温度与信号'
     if (job.current === 'stocks') return job.phase === 'watchlist' ? '正在更新自选、持仓与核心 ETF' : '正在同步全市场日线'
     return metrics.find((x) => x.id === job.current)?.name ?? job.current
-  }, [job?.current, job?.phase, metrics])
+  }, [job, metrics])
 
   return (
     <div className="page">

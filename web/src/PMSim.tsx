@@ -719,6 +719,8 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
           : []),
       ],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.df, s.evals, theme])
 
   return (

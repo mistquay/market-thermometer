@@ -199,6 +199,8 @@ function WalkForwardDiagnostics({ spec, axis, axisLabel, candidates, isRotation 
         .map((value) => ({ value, itemStyle: { color: cssVar(value < 0 ? '--cn-down' : '--cn-up') } })) }],
     }
     return { walkChart, stressChart }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result, theme])
 
   return <div className="mt-5 border-t border-[var(--line)] pt-3">

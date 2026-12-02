@@ -472,6 +472,8 @@ export default function Backtest() {
         }),
       ],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [r, visibleStrats, activeStratObj, split, theme, equityHeight])
 
   const ablationOption = useMemo<EChartsOption | null>(() => {
@@ -532,6 +534,8 @@ export default function Backtest() {
         },
       ],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ablation, theme])
 
   const inspector = useMemo(() => {
@@ -666,6 +670,8 @@ export default function Backtest() {
     }
 
     return { option, count: matched.length, hasPos }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [r, activeStratObj, activeMeta, split, theme])
 
   const thermoSignals = (r?.signals ?? []).filter((s) => s.source === 'thermometer')

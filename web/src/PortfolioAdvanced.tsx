@@ -51,6 +51,8 @@ export default function PortfolioAdvanced({ id, onTrial }: { id: number; onTrial
         { name: '优化权重', type: 'scatter', symbolSize: 9, data: (allocation.allocations ?? []).map(item => ({ name: METHOD_NAMES[item.method], value: point(item) })), itemStyle: { color: cssVar('--warn') } },
       ],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allocation, theme])
 
   const heatmap = useMemo<EChartsOption | null>(() => {
@@ -65,6 +67,8 @@ export default function PortfolioAdvanced({ id, onTrial }: { id: number; onTrial
         textStyle: { color: cssVar('--ink-2') }, inRange: { color: [cssVar('--t-cold-2'), cssVar('--panel'), cssVar('--t-hot-2')] } },
       series: [{ type: 'heatmap', data: values, label: { show: axes.length <= 6, color: cssVar('--ink') } }],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allocation, theme])
 
   return <div className="min-w-0 space-y-4">

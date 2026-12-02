@@ -291,6 +291,8 @@ export default function Crypto() {
       digits: digitsFor(close[close.length - 1]),
       volUnit: baseOf(symbol),
     }, technical, undefined, palette)
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bars, interval, symbol, theme, technical, palette])
 
   const sync = () => {

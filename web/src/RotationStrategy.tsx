@@ -93,6 +93,8 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
     finally { setBusy('') }
   }
 
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const legend = useMemo(() => ({ type: 'scroll', top: 2, left: 8, right: 12, textStyle: { color: cssVar('--ink-2') }, pageTextStyle: { color: cssVar('--ink-2') } }), [theme])
   const chart = useMemo<EChartsOption>(() => result ? {
     tooltip: { trigger: 'axis' }, legend, grid: { left: 54, right: 22, top: 44, bottom: 28 },

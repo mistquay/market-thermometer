@@ -232,6 +232,8 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
         { name: '沪深300', type: 'line', data: bench.map((b) => (bench[0] > 0 ? b / bench[0] : null)), showSymbol: false, lineStyle: { width: 1.3, color: ink }, itemStyle: { color: ink } },
       ],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [curve, bench, a.cash, theme])
 
   const st = view.stats

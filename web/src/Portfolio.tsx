@@ -301,6 +301,8 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
         { name: '回撤', type: 'line', xAxisIndex: 1, yAxisIndex: 1, data: r.drawdown, showSymbol: false, lineStyle: { width: 1.2, color: bad }, itemStyle: { color: bad }, areaStyle: { color: bad, opacity: 0.16 } },
       ],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [r, theme])
   const corrOption = useMemo<EChartsOption | null>(() => {
     if (r.corrKeys.length < 2) return null
@@ -324,6 +326,8 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
         inRange: { color: [cssVar('--t-cold-2'), cssVar('--panel'), cssVar('--t-hot-2')] } },
       series: [{ type: 'heatmap', data, label: { show: names.length <= 10, color: inkMain } }],
     }
+  // Theme changes refresh CSS variables used while building this chart option.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [r, labels, theme])
 
   if (r.note) return <div className="panel empty">{r.note}{r.missing.length > 0 && `（缺数据：${r.missing.join('、')}）`}</div>
