@@ -648,6 +648,7 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | RO2 | 本轮 | Web 请求使用可选布尔字段区分省略与显式 false，新建复合告警显式 `enabled:false` 会保留禁用状态；补充 API 回归。 |
 | RO3 | 本轮 | 当前 HEAD 确认缺失的 5 个复合告警回归测试已恢复，并与现有验证共存。 |
 | RO4 | 本轮 | RSI 在收盘价无效或样本不足时返回空值，收盘与实时评估 goroutine 均捕获 panic 并记录后继续运行；补充零收盘和规则 panic 回归。 |
+| RO5 | 本轮 | Validate 拒绝 crypto 的所有收盘指标，以及 index 除 `thermo_tier` 外的收盘指标；编辑器同步过滤不可用指标，并保留已有非法条件供修正。 |
 
 本轮已知遗留项：浏览器真实副本逐页验收仍需由 Claude 完成。当前 `factor_rank_daily` 已由每日股票截面同步落库，综合排名采用股票截面平均秩分位；C7 的 Quote、Predict、CustomStrategy 和 `api.ts` 拆分已在 Round8 完成。阶段七状态保持待 Claude 最终审核，不能因上一轮 `a711fe4` 提前标记完成而提前宣告收口。
 

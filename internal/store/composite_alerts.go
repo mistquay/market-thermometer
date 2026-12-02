@@ -86,6 +86,12 @@ func (a *CompositeAlert) Validate() error {
 		if (c.Metric == "price" || c.Metric == "change_pct") && (c.Op == "cross_up" || c.Op == "cross_down") {
 			return fmt.Errorf("价格和涨跌幅的上穿/下穿仅支持收盘评估")
 		}
+		if c.Kind == "crypto" && hasCloseMetricForCondition(c.Metric) {
+			return fmt.Errorf("加密条件不支持收盘指标")
+		}
+		if c.Kind == "index" && hasCloseMetricForCondition(c.Metric) && c.Metric != "thermo_tier" {
+			return fmt.Errorf("指数条件仅支持温度计档位收盘指标")
+		}
 		if (c.Kind == "crypto" || c.Kind == "index") && (c.Metric == "price" || c.Metric == "change_pct") {
 			hasRealtimeOnlyPrice = true
 		}
@@ -105,6 +111,15 @@ func (a *CompositeAlert) Validate() error {
 		}
 	}
 	return nil
+}
+
+func hasCloseMetricForCondition(metric string) bool {
+	switch metric {
+	case "ma20", "rsi14", "valuation_pct", "factor_rank", "thermo_tier":
+		return true
+	default:
+		return false
+	}
 }
 
 // DailyEvaluationNote explains legacy rules that contain a condition without

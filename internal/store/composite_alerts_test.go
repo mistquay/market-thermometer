@@ -72,6 +72,30 @@ func TestCompositeAlertRejectsCloseMetricWithCryptoOrIndexPrice(t *testing.T) {
 	}
 }
 
+func TestCompositeAlertRejectsCloseMetricsForCryptoAndIndex(t *testing.T) {
+	for _, tc := range []struct {
+		kind   string
+		metric string
+	}{
+		{kind: "crypto", metric: "ma20"},
+		{kind: "crypto", metric: "rsi14"},
+		{kind: "crypto", metric: "valuation_pct"},
+		{kind: "crypto", metric: "factor_rank"},
+		{kind: "index", metric: "ma20"},
+		{kind: "index", metric: "rsi14"},
+		{kind: "index", metric: "valuation_pct"},
+		{kind: "index", metric: "factor_rank"},
+	} {
+		alert := CompositeAlert{Name: "不支持的收盘指标", Logic: "and", Conditions: []AlertCondition{
+			{Kind: tc.kind, Code: "TEST", Metric: tc.metric, Op: "gte", Threshold: 1},
+			{Kind: tc.kind, Code: "TEST", Metric: tc.metric, Op: "lte", Threshold: 2},
+		}}
+		if err := alert.Validate(); err == nil {
+			t.Fatalf("kind=%s metric=%s should be rejected", tc.kind, tc.metric)
+		}
+	}
+}
+
 func TestCompositeAlertDailyEvaluationNoteForLegacyNoDailyCondition(t *testing.T) {
 	alert := CompositeAlert{Conditions: []AlertCondition{{Kind: "stock", Code: "600519", Metric: "ma20"}, {Kind: "crypto", Code: "BTCUSDT", Metric: "price"}}}
 	if got := alert.DailyEvaluationNote(); got == "" {

@@ -12,7 +12,12 @@ const inputClass = 'rounded-md border border-[var(--line-strong)] bg-[var(--bg-s
 const compositeMetrics: Partial<Record<CompositeMetric, string>> = { price: '价格', change_pct: '涨跌幅 (%)', ma20: 'MA20', rsi14: 'RSI(14)', valuation_pct: '估值分位 (%)', factor_rank: '综合因子排名 (%)', thermo_tier: '温度计档位（1便宜 / 2合理 / 3昂贵）' }
 const compositeKinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对', index: '指数' } as const
 const closeCompositeMetrics = new Set<CompositeMetric>(['ma20', 'rsi14', 'valuation_pct', 'thermo_tier', 'factor_rank'])
-const compositeMetricOptions = (condition: CompositeCondition) => Object.entries(compositeMetrics).filter(([value]) => condition.kind === 'stock' || value !== 'factor_rank' || value === condition.metric)
+const compositeMetricOptions = (condition: CompositeCondition) => Object.entries(compositeMetrics).filter(([value]) => {
+  if (value === 'factor_rank' && condition.kind !== 'stock') return value === condition.metric
+  if (condition.kind === 'crypto' && closeCompositeMetrics.has(value as CompositeMetric)) return value === condition.metric
+  if (condition.kind === 'index' && closeCompositeMetrics.has(value as CompositeMetric) && value !== 'thermo_tier') return value === condition.metric
+  return true
+})
 
 function CompositeAlertPanel() {
   const toast = useToast()
