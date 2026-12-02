@@ -46,6 +46,7 @@ const History = lazy(() => import('./History'))
 const DataPage = lazy(() => import('./DataPage'))
 const Signals = lazy(() => import('./Signals'))
 const Backtest = lazy(() => import('./Backtest'))
+const TemperatureLab = lazy(() => import('./TemperatureLab'))
 const Funds = lazy(() => import('./Funds'))
 const Settings = lazy(() => import('./Settings'))
 const Quality = lazy(() => import('./Quality'))
@@ -84,6 +85,7 @@ const ALL_PAGES: PageDef[] = [
 
   // 进阶投研（全部支持在「插件与模块」按需启用/隐藏）
   { path: 'backtest', label: '策略回测', group: '进阶投研', icon: FlaskConical, wide: true, moduleKey: 'backtest', keywords: 'backtest robust ablation 回测', el: () => <Backtest /> },
+  { path: 'temperature-lab', label: '温度计实验室', group: '进阶投研', icon: FlaskConical, wide: true, moduleKey: 'backtest', keywords: 'temperature lab 参数 热力图', el: () => <TemperatureLab /> },
   { path: 'portfolio', label: '组合与定投', group: '进阶投研', icon: PieChart, moduleKey: 'portfolio', keywords: 'portfolio 组合 定投', el: () => <Portfolio /> },
   { path: 'sim', label: '模拟交易', group: '进阶投研', icon: Wallet, wide: true, moduleKey: 'sim', keywords: 'paper trading 模拟盘', el: () => <Sim /> },
   { path: 'notes', label: '研究笔记', group: '进阶投研', icon: NotebookPen, moduleKey: 'notes', keywords: 'notes 笔记 复盘', el: () => <NotesPage /> },
@@ -112,7 +114,7 @@ const WORKSPACE_NAV: PageDef[] = [
 const BREADCRUMB_GROUP: Record<string, string> = {
   overview: '市场', history: '市场', signals: '市场',
   quote: '看盘', funds: '看盘', screener: '选股',
-  backtest: '策略工作台', portfolio: '策略工作台', sim: '策略工作台', notes: '策略工作台',
+  backtest: '策略工作台', 'temperature-lab': '策略工作台', portfolio: '策略工作台', sim: '策略工作台', notes: '策略工作台',
   crypto: '全球市场', predict: '全球市场',
   plugins: '系统', data: '系统', quality: '系统', settings: '系统',
 }

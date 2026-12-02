@@ -1,0 +1,33 @@
+import { useState } from 'react'
+import { api, type FullParams, type TemperatureLabResp } from './api'
+import { fmtNumber } from './fmt'
+import { useToast } from './ui/Feedback'
+
+const input = 'h-8 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 text-xs mono text-[var(--ink)]'
+
+export default function TemperatureLab() {
+  const [values, setValues] = useState({ baseCheap: '0.6,0.8', baseFair: '0.4,0.5', baseExpensive: '0.2', step: '0.1,0.2', cheapBelow: '25,30', expensiveAbove: '70,75', emaSpan: '3,5' })
+  const [result, setResult] = useState<TemperatureLabResp>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const toast = useToast()
+  const parse = (value: string) => value.split(/[,，\s]+/).filter(Boolean).map(Number).filter(Number.isFinite)
+  const run = async () => {
+    setBusy(true); setError('')
+    try {
+      setResult(await api.temperatureLab({ trainMonths: 36, testMonths: 12, stepMonths: 12, grid: { baseCheap: parse(values.baseCheap), baseFair: parse(values.baseFair), baseExpensive: parse(values.baseExpensive), step: parse(values.step), cheapBelow: parse(values.cheapBelow), expensiveAbove: parse(values.expensiveAbove), emaSpan: parse(values.emaSpan) } }))
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
+  const savePending = async (params: FullParams) => {
+    try { await api.saveParams('温度计实验室候选（待确认）', params, false); toast.success('候选参数集已保存，请在参数页确认生效') }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+  }
+  return <div className="page">
+    <div className="page-head"><div><h1>温度计模型研究实验室</h1><p className="sub">训练 3 年、测试 1 年的滚动样本外参数研究。搜索结果只生成待确认参数集。</p></div></div>
+    <section className="panel p-4"><div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      {Object.entries(values).map(([key, value]) => <label className="grid gap-1 text-xs" key={key}><span>{({ baseCheap: '便宜底仓', baseFair: '合理底仓', baseExpensive: '昂贵底仓', step: '加减仓步长', cheapBelow: '便宜阈值', expensiveAbove: '昂贵阈值', emaSpan: '平滑窗口' } as Record<string, string>)[key]}</span><input className={input} value={value} onChange={(e) => setValues((current) => ({ ...current, [key]: e.target.value }))} /></label>)}
+    </div><div className="mt-3 flex items-center gap-2"><button type="button" className="btn btn-primary" disabled={busy} onClick={run}>{busy ? '搜索中…' : '运行参数网格'}</button><span className="muted text-xs">单次最多 2,000 组，可通过取消请求停止</span></div>{error && <div className="error mt-3" role="alert">{error}</div>}</section>
+    {result && <section className="panel overflow-hidden"><div className="panel-head"><strong>样本外候选排序</strong><span className="muted text-xs">共 {result.count} 组 · 当前生效 {result.activeVersion}</span></div><div className="table-scroll"><table className="table static"><thead><tr><th>排名</th><th>参数版本</th><th className="num">样本外夏普</th><th className="num">样本外收益</th><th className="num">最大回撤</th><th className="num">稳定性惩罚</th><th className="num">综合分</th><th>操作</th></tr></thead><tbody>{result.candidates.map((candidate, index) => <tr key={candidate.version}><td>{index + 1}</td><td className="mono">{candidate.version}</td><td className="num mono">{fmtNumber(candidate.outSharpe, 2)}</td><td className="num mono">{fmtNumber(candidate.outReturn * 100, 1)}%</td><td className="num mono">{fmtNumber(candidate.outDrawdown * 100, 1)}%</td><td className="num mono">{fmtNumber(candidate.stabilityPenalty, 2)}</td><td className="num mono font-semibold">{fmtNumber(candidate.score, 2)}</td><td><button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={() => savePending(candidate.params)}>生成待确认参数集</button></td></tr>)}</tbody></table></div></section>}
+  </div>
+}

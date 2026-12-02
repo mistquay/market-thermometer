@@ -171,6 +171,9 @@ export type RobustResp = {
   years: { from: string; to: string; label: string; outcome: RobustOutcome }[]
 }
 export type BacktestResp = { paramsVersion: string; activeVersion: string; params: FullParams; elapsedMs: number; result: BtResult }
+export type TemperatureLabCandidate = { params: FullParams; version: string; trainSharpe: number; trainReturn: number; outSharpe: number; outReturn: number; outDrawdown: number; stabilityPenalty: number; score: number }
+export type TemperatureLabResp = { activeVersion: string; count: number; cancelable: boolean; candidates: TemperatureLabCandidate[] }
+export type FactorResearchResp = { asOf: string; from: string; to: string; samples: number; factors: { key: string; label: string; months: number; rankIc: number; ir: number; turnover: number; quintiles: number[]; decay: number[]; sampleCount: number }[] }
 
 export type Overview = {
   market: string
@@ -812,6 +815,8 @@ export const api = {
     request<RobustResp>('POST', '/api/backtest/robust', { params: params ?? undefined, config }),
   ablation: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>) =>
     request<AblationResp>('POST', '/api/backtest/ablation', { params: params ?? undefined, config }),
+  temperatureLab: (body: Record<string, unknown>, signal?: AbortSignal) => request<TemperatureLabResp>('POST', '/api/backtest/temperature-lab', body, signal),
+  factorResearch: (from = '', to = '') => request<FactorResearchResp>('GET', `/api/screener/factor-research?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   customStrategies: (signal?: AbortSignal) =>
     request<{ items: CustomStrategyItem[]; templates: CustomStrategyTemplate[]; plugins: { name: string; label: string }[]; indices: StrategyIndex[] }>('GET', '/api/custom-strategies', undefined, signal),
   rotationBacktest: (spec: RotationSpec) => request<RotationResult>('POST', '/api/backtest/rotation', spec),
