@@ -15,16 +15,30 @@ type Props<T> = {
 }
 const rowHeight = 40
 
+function reconcileHiddenColumns<T>(hidden: Set<string>, columns: readonly DataColumn<T>[]) {
+  const keys = new Set(columns.map((column) => column.key))
+  return new Set([...hidden].filter((key) => keys.has(key)))
+}
+
+function readHiddenColumns<T>(storageKey: string, columns: readonly DataColumn<T>[]) {
+  const keys = new Set(columns.map((column) => column.key))
+  try {
+    const hidden = JSON.parse(localStorage.getItem(`${storageKey}:hidden`) || 'null')
+    if (Array.isArray(hidden)) return new Set(hidden.filter((key) => keys.has(key)))
+    const visible = JSON.parse(localStorage.getItem(`${storageKey}:columns`) || 'null')
+    if (Array.isArray(visible)) {
+      localStorage.removeItem(`${storageKey}:columns`)
+      return new Set(columns.map((column) => column.key).filter((key) => !visible.includes(key)))
+    }
+  } catch { /* optional */ }
+  return new Set<string>()
+}
+
 export default function DataTable<T>({ rows, columns, rowKey, storageKey, empty = '暂无数据', onRowClick, sortKey, sortDir = 'asc', onSortChange }: Props<T>) {
   const [sort, setSort] = useState<{ key: string; direction: 'asc' | 'desc' }>()
-  const [visible, setVisible] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(`${storageKey}:columns`) || 'null')
-      return new Set(Array.isArray(saved) ? saved.filter((key) => columns.some((column) => column.key === key)) : columns.map((column) => column.key))
-    } catch { return new Set(columns.map((column) => column.key)) }
-  })
+  const [hidden, setHidden] = useState(() => readHiddenColumns(storageKey, columns))
   const [scrollTop, setScrollTop] = useState(0)
-  const activeColumns = columns.filter((column) => visible.has(column.key))
+  const activeColumns = columns.filter((column) => !hidden.has(column.key))
   const controlled = Boolean(onSortChange)
   const activeSort = controlled ? (sortKey ? { key: sortKey, direction: sortDir } : undefined) : sort
   const sorted = useMemo(() => {
@@ -38,8 +52,15 @@ export default function DataTable<T>({ rows, columns, rowKey, storageKey, empty 
       return sort.direction === 'asc' ? result : -result
     })
   }, [columns, controlled, rows, sort])
-  useEffect(() => { try { localStorage.setItem(`${storageKey}:columns`, JSON.stringify([...visible])) } catch { /* optional */ } }, [storageKey, visible])
-  const toggleColumn = (key: string) => setVisible((current) => { const next = new Set(current); if (next.has(key) && next.size > 1) next.delete(key); else next.add(key); return next })
+  useEffect(() => { setHidden(readHiddenColumns(storageKey, columns)) }, [storageKey])
+  useEffect(() => { setHidden((current) => reconcileHiddenColumns(current, columns)) }, [columns])
+  useEffect(() => { try { localStorage.setItem(`${storageKey}:hidden`, JSON.stringify([...hidden])) } catch { /* optional */ } }, [storageKey, hidden])
+  const toggleColumn = (key: string) => setHidden((current) => {
+    const next = new Set(current)
+    if (next.has(key)) next.delete(key)
+    else if (columns.length - next.size > 1) next.add(key)
+    return next
+  })
   const sortColumn = (key: string) => {
     if (onSortChange) {
       onSortChange(key)
@@ -52,5 +73,5 @@ export default function DataTable<T>({ rows, columns, rowKey, storageKey, empty 
   const shown = sorted.slice(first, virtual ? Math.min(sorted.length, first + 26) : sorted.length)
   const header = <thead><tr>{activeColumns.map((column) => <th key={column.key} className={column.className} title={column.title} style={{ width: column.width }}>{column.sortable === false ? <span>{column.label}</span> : <button type="button" className="btn btn-ghost" aria-sort={activeSort?.key === column.key ? activeSort.direction === 'asc' ? 'ascending' : 'descending' : 'none'} onClick={() => sortColumn(column.key)}>{column.label}</button>}</th>)}</tr></thead>
   const body = <tbody>{shown.map((row, index) => <tr key={rowKey(row, first + index)} onClick={() => onRowClick?.(row)}>{activeColumns.map((column) => <td key={column.key} className={column.className}>{column.render(row)}</td>)}</tr>)}</tbody>
-  return <div className="grid gap-2"><details className="text-xs"><summary className="cursor-pointer text-[var(--ink-2)]">列显示</summary><div className="mt-1 flex flex-wrap gap-2">{columns.map((column) => <label key={column.key} className="inline-flex items-center gap-1"><input type="checkbox" checked={visible.has(column.key)} onChange={() => toggleColumn(column.key)} />{column.label}</label>)}</div></details>{sorted.length === 0 ? <div className="empty">{empty}</div> : <div className="table-scroll" onScroll={virtual ? (event) => setScrollTop(event.currentTarget.scrollTop) : undefined} style={virtual ? { maxHeight: 620, overflowY: 'auto' } : undefined}>{virtual ? <div style={{ height: sorted.length * rowHeight, position: 'relative' }}><table className="table" style={{ position: 'absolute', top: first * rowHeight, left: 0, right: 0 }}>{header}{body}</table></div> : <table className="table">{header}{body}</table>}</div>}</div>
+  return <div className="grid gap-2"><details className="text-xs"><summary className="cursor-pointer text-[var(--ink-2)]">列显示</summary><div className="mt-1 flex flex-wrap gap-2">{columns.map((column) => <label key={column.key} className="inline-flex items-center gap-1"><input type="checkbox" checked={!hidden.has(column.key)} onChange={() => toggleColumn(column.key)} />{column.label}</label>)}</div></details>{sorted.length === 0 ? <div className="empty">{empty}</div> : <div className="table-scroll" onScroll={virtual ? (event) => setScrollTop(event.currentTarget.scrollTop) : undefined} style={virtual ? { maxHeight: 620, overflowY: 'auto' } : undefined}>{virtual ? <div style={{ height: sorted.length * rowHeight, position: 'relative' }}><table className="table" style={{ position: 'absolute', top: first * rowHeight, left: 0, right: 0 }}>{header}{body}</table></div> : <table className="table">{header}{body}</table>}</div>}</div>
 }
