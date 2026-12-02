@@ -45,17 +45,17 @@ func TestTemperatureLabBuildsContinuousOutOfSampleCurve(t *testing.T) {
 	var curve temperatureLabCurve
 	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-01", "2024-01-02"}, Benchmark: []float64{1, 1.1}}, backtest.Strategy{Equity: []float64{1, 1.2}})
 	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-02", "2024-01-03"}, Benchmark: []float64{1, 0.9}}, backtest.Strategy{Equity: []float64{1, 0.8}})
-	if len(curve.Dates) != 4 || curve.Dates[3] != "2024-01-03" || curve.Equity[3] != 0.96 {
+	if len(curve.Dates) != 3 || curve.Dates[2] != "2024-01-03" || curve.Equity[2] != 0.96 {
 		t.Fatalf("curve=%+v", curve)
 	}
 }
 
-func TestTemperatureLabKeepsOverlappingWindowFirstPoint(t *testing.T) {
+func TestTemperatureLabDropsOverlappingWindowFirstPoint(t *testing.T) {
 	var curve temperatureLabCurve
 	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-01", "2024-01-02"}, Benchmark: []float64{1, 1.1}}, backtest.Strategy{Equity: []float64{1, 1.2}})
 	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-02", "2024-01-03"}, Benchmark: []float64{1, 0.9}}, backtest.Strategy{Equity: []float64{1.1, 0.8}})
-	if len(curve.Dates) != 4 || curve.Dates[2] != "2024-01-02" || curve.Equity[2] != 1.2 {
-		t.Fatalf("overlapping first point was dropped: %+v", curve)
+	if len(curve.Dates) != 3 || curve.Dates[1] != "2024-01-02" || curve.Dates[2] != "2024-01-03" || curve.Equity[1] != 1.2 {
+		t.Fatalf("overlapping first point was not dropped: %+v", curve)
 	}
 }
 

@@ -162,7 +162,7 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 	eventsByVersion := make(map[string][]engine.Event, count)
 	paramsByVersion := make(map[string]engine.Params, count)
 	var oosCurve temperatureLabCurve
-	previousTestTo := ""
+	previousTestEnd := ""
 	forEachTemperatureParams(grid, active, func(p engine.Params) bool {
 		if ctx.Err() != nil {
 			return false
@@ -187,6 +187,10 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Strings(versions)
 	for _, window := range windows {
+		testFrom := window.testFrom
+		if previousTestEnd != "" && !temperatureLabHasGap(previousTestEnd, window.testFrom) {
+			testFrom = previousTestEnd
+		}
 		bestVersion, bestTrainScore := "", math.Inf(-1)
 		bestTest := backtest.Strategy{}
 		for _, version := range versions {
@@ -198,7 +202,7 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 			p := paramsByVersion[version]
 			trainCfg, testCfg := cfg, cfg
 			trainCfg.From, trainCfg.To, trainCfg.Position = window.trainFrom, window.trainTo, p.Position
-			testCfg.From, testCfg.To, testCfg.Position = window.testFrom, window.testTo, p.Position
+			testCfg.From, testCfg.To, testCfg.Position = testFrom, window.testTo, p.Position
 			train := findLayered(backtest.Run(days, events, trainCfg))
 			score := derefFloat(train.Sharpe) - math.Abs(train.MaxDD)
 			testResult := backtest.Run(days, events, testCfg)
@@ -219,13 +223,15 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		testCfg := cfg
-		testCfg.From, testCfg.To, testCfg.Position = window.testFrom, window.testTo, paramsByVersion[bestVersion].Position
+		testCfg.From, testCfg.To, testCfg.Position = testFrom, window.testTo, paramsByVersion[bestVersion].Position
 		testResult := backtest.Run(days, eventsByVersion[bestVersion], testCfg)
-		if previousTestTo != "" && temperatureLabHasGap(previousTestTo, window.testFrom) {
+		if previousTestEnd != "" && temperatureLabHasGap(previousTestEnd, window.testFrom) {
 			appendTemperatureGap(&oosCurve)
 		}
 		appendTemperatureCurve(&oosCurve, testResult, bestTest)
-		previousTestTo = window.testTo
+		if len(testResult.Dates) > 0 {
+			previousTestEnd = testResult.Dates[len(testResult.Dates)-1]
+		}
 	}
 	results := make([]temperatureLabCandidate, 0, len(resultsByVersion))
 	for _, row := range resultsByVersion {
@@ -426,8 +432,13 @@ func appendTemperatureCurve(curve *temperatureLabCurve, result backtest.Result, 
 	if len(curve.Benchmark) > 0 && len(result.Benchmark) == len(result.Dates) && result.Benchmark[0] != 0 {
 		benchmarkScale = curve.Benchmark[len(curve.Benchmark)-1] / result.Benchmark[0]
 	}
-	for i, value := range strategy.Equity {
+	start := 0
+	if len(curve.Dates) > 0 && curve.Dates[len(curve.Dates)-1] == result.Dates[0] {
+		start = 1
+	}
+	for i := start; i < len(strategy.Equity); i++ {
 		date := result.Dates[i]
+		value := strategy.Equity[i]
 		curve.Dates = append(curve.Dates, date)
 		curve.Equity = append(curve.Equity, value*scale)
 		if len(result.Benchmark) == len(result.Dates) {
