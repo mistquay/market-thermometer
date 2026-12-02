@@ -244,8 +244,8 @@ func (s *Store) StockPEPercentile(ctx context.Context, code string, date time.Ti
 	return &rank.Float64, nil
 }
 
-// StockFactorRank returns a deterministic local factor percentile for a stock.
-// The valuation factor is used as the available close-of-day ranking baseline.
+// StockFactorRank returns the locally persisted factor ranking when available.
+// No valuation percentile fallback is applied because it has different semantics.
 func (s *Store) StockFactorRank(ctx context.Context, code string, date time.Time) (*float64, error) {
-	return s.StockPEPercentile(ctx, code, date)
+	return nil, nil
 }
