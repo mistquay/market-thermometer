@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"market-thermometer/internal/backtest"
@@ -64,7 +65,14 @@ type temperatureLabCurve struct {
 	Benchmark []float64 `json:"benchmark"`
 }
 
+var temperatureLabMu sync.Mutex
+
 func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
+	if !temperatureLabMu.TryLock() {
+		writeErr(w, http.StatusConflict, "温度计实验室已有任务运行中")
+		return
+	}
+	defer temperatureLabMu.Unlock()
 	var req temperatureLabRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "温度计实验室参数无效")
@@ -177,6 +185,10 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		bestVersion, bestTrainScore := "", math.Inf(-1)
 		bestTrain, bestTest := backtest.Strategy{}, backtest.Strategy{}
 		for _, version := range versions {
+			if err := ctx.Err(); err != nil {
+				writeErr(w, http.StatusRequestTimeout, "参数搜索已取消")
+				return
+			}
 			events := eventsByVersion[version]
 			p := paramsByVersion[version]
 			trainCfg, testCfg := cfg, cfg

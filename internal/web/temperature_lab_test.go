@@ -9,6 +9,15 @@ import (
 	"market-thermometer/internal/market"
 )
 
+func TestTemperatureLabRejectsConcurrentRuns(t *testing.T) {
+	temperatureLabMu.Lock()
+	defer temperatureLabMu.Unlock()
+	if temperatureLabMu.TryLock() {
+		temperatureLabMu.Unlock()
+		t.Fatal("a second temperature lab run must be rejected")
+	}
+}
+
 func TestTemperatureLabGridBoundAndPendingParams(t *testing.T) {
 	base := engine.DefaultParams()
 	base.ValuationMode = engine.ValuationNeutral

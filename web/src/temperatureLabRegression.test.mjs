@@ -8,4 +8,6 @@ test('temperature lab renders the OOS heatmap and stitched curve', async () => {
   assert.match(source, /result\.oosCurve/)
   assert.match(source, /type: 'heatmap'/)
   assert.match(source, /样本外拼接曲线/)
+  assert.match(source, /AbortController/)
+  assert.match(source, /取消搜索/)
 })
