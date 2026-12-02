@@ -649,7 +649,7 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | RO3 | 本轮 | 当前 HEAD 确认缺失的 5 个复合告警回归测试已恢复，并与现有验证共存。 |
 | RO4 | 本轮 | RSI 在收盘价无效或样本不足时返回空值，收盘与实时评估 goroutine 均捕获 panic 并记录后继续运行；补充零收盘和规则 panic 回归。 |
 | RO5 | 本轮 | Validate 拒绝 crypto 的所有收盘指标，以及 index 除 `thermo_tier` 外的收盘指标；编辑器同步过滤不可用指标，并保留已有非法条件供修正。 |
-| RO6 | 本轮 | 当前 HEAD 无法复现：`DailyEvaluationNote` 已对纯实时 crypto/index 条件返回说明；补充纯实时 crypto 回归测试确认现状。 |
+| RO6 | 本轮 | 原测试判断方向错误，纯实时 crypto/index 条件不应显示收盘降级说明；由 RQ2 更正实现和回归断言。 |
 | RO7 | 本轮 | ErrorBoundary 支持可选关闭回调，告警弹窗各入口传入关闭逻辑，错误兜底面板可关闭并回到宿主弹窗状态；补充前端静态回归。 |
 | RO8 | 本轮 | 当前 HEAD 无法复现：RN2 已改为每个窗口独立保存 `bestWindows`，曲线拼接只处理当前窗口最优结果，不再维护跨窗口 `previousTestEnd` 状态。 |
 | RO9 | 本轮 | 当前 HEAD 无法复现：已有同日缺数据后补齐重试测试；本轮补充断言首次评估不认领日期、第二次成功评估认领同一日期。 |
@@ -657,6 +657,11 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | RP2 | `cff01cc` | `normalizeJSONSlices` 保留 `json.Marshaler`、`encoding.TextMarshaler` 和 `[]byte`，非 nil 纯标量切片直接复用，递归深度限制为 64；补充 RawMessage、字节切片、嵌套指针/map/interface 和 TextMarshaler 回归。 |
 | RP3 | `e18f907` | 删除只被测试使用的 `temperatureLabTestStart` 及孤立测试；温度计响应回归已使用 nil 嵌套切片验证 Web 层空数组归一。 |
 | RP4 | `8eb86da` | 将 `mt sync` 与 Web 的 `OnStocksSyncComplete` 重复注册逻辑抽为 `job.RegisterFactorRankSync`，两条入口共用同一实现并补注册回归。 |
+| RQ1 | `a25e889` | PUT 复合告警省略 `enabled` 时先读取原记录并沿用原值；启用和禁用两条路径均有 API 回归。 |
+| RQ2 | `0768e91` | `DailyEvaluationNote` 仅在规则含收盘指标时返回；纯实时 crypto/index 规则返回空字符串，收盘指标与旧实时条件组合仍保留降级说明。 |
+| RQ3 | `4744478` | 单条股票 RSI 在目标日最新收盘价为 0、NaN 或 Inf 时返回 nil，避免过滤无效行后冒用昨日 RSI；补充单条告警回归。 |
+| RQ4 | `a9d1ae6` | watcher panic 通过失败通知清理对应订阅并触发 Reload，规则按当前配置重新订阅；补充一次 panic 后同主题继续评估回归。 |
+| RQ5 | `36bce76` | 温度计实验室跳过无最优结果的窗口时插入曲线断点，避免缺失窗口被绘制为连续区间；补充拼接回归。 |
 
 本轮已知遗留项：浏览器真实副本逐页验收仍需由 Claude 完成。当前 `factor_rank_daily` 已由每日股票截面同步落库，综合排名采用股票截面平均秩分位；C7 的 Quote、Predict、CustomStrategy 和 `api.ts` 拆分已在 Round8 完成。阶段七状态保持待 Claude 最终审核，不能因上一轮 `a711fe4` 提前标记完成而提前宣告收口。
 
@@ -686,6 +691,7 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | Round12 | `aa3f0a9`, `1e4196f`, `2119e00`, `79dd742`, `26dbd9c`, `da8b4da`, `4660622`, `2824074`, `66fe6c4` | RM2–RM10 逐项补失败回归后独立提交；受影响 Go 测试、`gofmt`、`go vet`、前端 `npm test`、`npm run build`、`npm run lint` 通过。lint 保留 35 条 exhaustive-deps warning，无 rules-of-hooks error。 | 本轮未启动浏览器或真实副本，未运行 StockDB，未写生产库，使用离线夹具覆盖列表空数组、Hook 顺序、收盘告警口径、Brinson partial-nil、实验室 gap、前复权异常行和组合空权重。 | 浏览器真实副本验收仍由 Claude 完成；ECharts 约 655 kB 既有分块警告和 lint warning 保留。 | 待 Claude 最终审核 |
 | Round13 | `ab66647`, `2c00d24`, `14ea394`, `0b5862d`, `42fc1ca`, `d1fbfce`, `a189cf2`, `82086d3`, `db09545`, `f137172`, `ce6aac2` | RN1/RN2 温度计实验室响应空切片、价格基准曲线和候选单次计算回归通过；RN3 一次排序计算因子分位；RN4 过滤非股票 `factor_rank`；RN5 CLI 同步注册因子排名回调；RO1 将 35 条 Hook warning 清零。受影响 Go 测试、前端 `npm run build`、`npm test`、`npm run lint` 均通过。结束门禁补跑 `gofmt -l`、`go vet ./...`、`CGO_ENABLED=1 go test -count=1 ./...`、指定五包 `go test -race -count=1`、前端三项命令，全部通过。 | 本轮未启动浏览器或真实副本，未运行 StockDB，未写生产库；RN1 的基准曲线回归使用离线 `backtest.Result.Close`，64 组真实副本数值仍待 Claude 复核。 | RN6 仅补文档，RN1/RN2 因同一实验室重构在 `ab66647` 合并提交；浏览器真实副本验收仍由 Claude 完成；ECharts 约 655 kB 既有分块警告保留。 | 待 Claude 最终审核 |
 | Round15 | `88e5be7`, `cff01cc`, `e18f907`, `8eb86da` | RP1–RP4 逐项失败回归后独立提交；各项均通过 `gofmt -l ./cmd ./internal`、`go vet ./...`、受影响 Go 测试和 `go build ./...`。RP1 另通过 `npm run build`、`npm test`、`npm run lint`；前端回归确认完整测试窗日期文案。 | 本轮未启动浏览器、真实副本或 StockDB，未写生产库；RP1 使用离线窗口夹具验证基准首点 1 和逐日收益连乘，RP2 使用离线 JSON 结构验证特殊切片与嵌套空数组，RP4 使用本地 SQLite 调度夹具验证公共回调注册。 | 真实副本浏览器验收仍由 Claude 完成；ECharts 约 655 kB 的既有单分块警告保留。 | 待 Claude 最终审核 |
+| Round16 | `a25e889`, `0768e91`, `4744478`, `a9d1ae6`, `36bce76` | RQ1–RQ5 逐项先写失败回归再修复并独立提交；每项均通过 `gofmt -l ./cmd ./internal`、`go vet ./...`、受影响包 `CGO_ENABLED=1 go test -count=1` 和 `go build ./...`。收口门禁通过全量 `CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./internal/job ./internal/web ./internal/store ./internal/backtest ./internal/sim`、`web` 的 `npm run build`、`npm test`、`npm run lint`。`npm run build` 保留既有约 655 kB ECharts 单分块警告。 | 本轮未启动浏览器或真实副本，未运行 StockDB，未写生产库；RQ1–RQ5 使用离线 API、SQLite、行情事件和温度计曲线夹具完成回归。 | 真实副本浏览器验收仍由 Claude 完成；ECharts 既有分块警告保留。 | 待 Claude 最终审核 |
 
 ### 阶段七收口记录（待 Claude 最终审核）
 
@@ -693,5 +699,7 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 - 建议修 RK6–RK9 已完成。Brinson、DataTable、阶段文档状态和前复权零值边界均有回归覆盖。
 - RP1–RP4 已完成。样本外基准首点归一、JSON 特殊切片保护、温度计实验室死代码清理和因子排名回调去重均有离线回归覆盖。
 - 本轮提交 `88e5be7`、`cff01cc`、`e18f907`、`8eb86da` 均已本地提交，未 push，未启动浏览器，未写生产库，未结束 `mt-t41.exe`，未运行 StockDB。
-- 阶段状态为「待 Claude 最终审核」。RL1–RL6 与 RP1–RP4 已完成，当前遗留为 D3/D5/D7 的真实副本浏览器收口和 Claude 最终审核；factor rank 本地排名与 C7 文件拆分已据代码完成。
+- RQ1–RQ5 已完成。PUT 启用状态继承、收盘说明口径、单条 RSI 无效收盘保护、实时 watcher panic 重订阅和温度计跳过窗口断点均有失败回归覆盖。
+- 本轮提交 `a25e889`、`0768e91`、`4744478`、`a9d1ae6`、`36bce76` 均已本地提交，未 push，未启动浏览器，未写生产库，未结束 `mt-t41.exe`，未运行 StockDB。
+- 阶段状态为「待 Claude 最终审核」。RL1–RL6、RP1–RP4 与 RQ1–RQ5 已完成，当前遗留为 D3/D5/D7 的真实副本浏览器收口和 Claude 最终审核；factor rank 本地排名与 C7 文件拆分已据代码完成。
 
