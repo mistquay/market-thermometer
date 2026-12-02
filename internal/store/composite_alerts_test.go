@@ -102,3 +102,13 @@ func TestCompositeAlertDailyEvaluationNoteForLegacyNoDailyCondition(t *testing.T
 		t.Fatal("legacy unsupported condition should expose a daily evaluation note")
 	}
 }
+
+func TestCompositeAlertDailyEvaluationNoteForRealtimeOnlyConditions(t *testing.T) {
+	alert := CompositeAlert{Conditions: []AlertCondition{
+		{Kind: "crypto", Code: "BTCUSDT", Metric: "price"},
+		{Kind: "crypto", Code: "ETHUSDT", Metric: "change_pct"},
+	}}
+	if got := alert.DailyEvaluationNote(); got == "" {
+		t.Fatal("pure realtime crypto rules should expose a daily evaluation note")
+	}
+}
