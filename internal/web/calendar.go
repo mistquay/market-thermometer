@@ -130,17 +130,19 @@ func (s *Server) industryAttribution(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(weights) == 0 {
+		weight := equalSectorWeight(len(items))
 		for _, item := range items {
-			weights[item.Category] += 1 / float64(max(1, len(items)))
+			weights[item.Category] += weight
 			if item.Ret20D != nil {
-				returns[item.Category] += *item.Ret20D / float64(max(1, len(items)))
+				returns[item.Category] += *item.Ret20D * weight
 			}
 		}
 	}
 	benchmarkWeights := map[string]float64{}
 	benchmarkReturns := map[string]float64{}
+	weight := equalSectorWeight(len(items))
 	for _, item := range items {
-		benchmarkWeights[item.Category] = 1 / float64(max(1, len(items)))
+		benchmarkWeights[item.Category] = weight
 		if item.Ret20D != nil {
 			benchmarkReturns[item.Category] = *item.Ret20D
 		}
@@ -159,4 +161,11 @@ func (s *Server) industryAttribution(w http.ResponseWriter, r *http.Request) {
 		out = append(out, map[string]any{"category": category, "portfolioWeight": pw, "benchmarkWeight": bw, "portfolioReturn": pr, "benchmarkReturn": categoryBenchmark, "allocationEffect": allocation, "selectionEffect": selection, "activeContribution": allocation + selection})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"asOf": asOf, "benchmark": benchmark, "portfolio": portfolioID, "items": out})
+}
+
+func equalSectorWeight(count int) float64 {
+	if count <= 0 {
+		return 0
+	}
+	return 1 / float64(count)
 }
