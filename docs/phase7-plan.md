@@ -676,6 +676,10 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | RS2 | `df302bb` | 实时复合规则比较忽略系统维护的 `LastEvalDate`，纯实时规则不参与生产收盘评估认领；补充规则快照和收盘认领回归。 |
 | RS3 | `5d8b4fb` | 告警暂停状态按 topic 保存，新增鉴权 `GET /api/alerts/watch-status` 快照接口；前端按 topic 合并快照与 SSE，单个 topic 恢复不会清除其它暂停状态。 |
 | RS4 | 本提交 | 同步 RS1–RS3 的审核结论、独立提交和阶段收口记录，阶段状态保持「待 Claude 最终审核」。 |
+| RT1 | `450dde4` | 将告警 topic 配置集合与交易时段内活动订阅集合分开；午休、收盘和周末暂不订阅 `quote:` topic，但保留其失败次数与隔离状态，交易时段恢复不会重新触发 panic。新增交易时段切换回归。 |
+| RT2 | `5f95960` | 新增隔离规则删除回归，确认健康状态和暂停快照同时清理，并发送对应 `alert_watch_resumed` 事件。 |
+| RT3 | `b230150` | 失败 1–4 次改规则不再发送“已恢复评估”；补充收盘评估对混合实时/收盘复合规则的认领回归。前端快照只补齐未被 SSE 触碰的 topic，SSE 暂停/恢复事件优先，避免异步 GET 覆盖较新的状态。 |
+| RT4 | 本提交 | 修正文档措辞，明确健康表仅按不受交易时段影响的当前规则清理；阶段收口记录同步 RT1–RT3，状态保持「待 Claude 最终审核」。 |
 
 本轮已知遗留项：浏览器真实副本逐页验收仍需由 Claude 完成。当前 `factor_rank_daily` 已由每日股票截面同步落库，综合排名采用股票截面平均秩分位；C7 的 Quote、Predict、CustomStrategy 和 `api.ts` 拆分已在 Round8 完成。告警暂停快照为进程内运行状态，服务重启后由 watcher 重新建立，不写入生产库。阶段七状态保持待 Claude 最终审核，不能因上一轮 `a711fe4` 提前标记完成而提前宣告收口。
 
@@ -708,6 +712,7 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | Round16 | `a25e889`, `0768e91`, `4744478`, `a9d1ae6`, `36bce76` | RQ1–RQ5 逐项先写失败回归再修复并独立提交；每项均通过 `gofmt -l ./cmd ./internal`、`go vet ./...`、受影响包 `CGO_ENABLED=1 go test -count=1` 和 `go build ./...`。收口门禁通过全量 `CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./internal/job ./internal/web ./internal/store ./internal/backtest ./internal/sim`、`web` 的 `npm run build`、`npm test`、`npm run lint`。`npm run build` 保留既有约 655 kB ECharts 单分块警告。 | 本轮未启动浏览器或真实副本，未运行 StockDB，未写生产库；RQ1–RQ5 使用离线 API、SQLite、行情事件和温度计曲线夹具完成回归。 | 真实副本浏览器验收仍由 Claude 完成；ECharts 既有分块警告保留。 | 待 Claude 最终审核 |
 | Round17 | `681e0e6`, `67a6ecd`, `7d33a75`, `0fde0a6`, `6d38424`, `22c0769` | RQ6–RQ11 逐项先写失败回归再修复并独立提交；`gofmt -l ./cmd ./internal` 无输出，`go vet ./...`、全量 `CGO_ENABLED=1 go test -count=1 ./...`、指定五包 `go test -race -count=1 ./internal/job ./internal/web ./internal/store ./internal/backtest ./internal/sim`、`web` 的 `npm run build`、`npm test`、`npm run lint` 全部通过。 | 本轮按红线未启动浏览器或真实副本，未运行 StockDB，未写生产库。 | 真实副本浏览器验收仍由 Claude 完成；ECharts 约 655 kB 的既有单分块警告保留。 | 待 Claude 最终审核 |
 | Round20 | `13bd094`, `df302bb`, `5d8b4fb` | RS1–RS3 逐项先写失败回归再修复并独立提交；受影响 Go 包测试、`gofmt`、`go vet`、`go build ./...`、前端 `npm run build`、`npm test`、`npm run lint` 全部通过。 | 本轮按红线未启动浏览器或真实副本，未运行 StockDB，未写生产库；RS1/RS2 使用离线 SQLite 与行情事件夹具，RS3 使用运行时状态快照和 API 空列表 httptest。 | 浏览器真实副本验收仍由 Claude 完成；ECharts 约 655 kB 的既有单分块警告保留。 | 待 Claude 最终审核 |
+| Round21 | `450dde4`, `5f95960`, `b230150` 及本次文档提交 | RT1–RT3 逐项补失败回归后完成；RT1/RT2/RT3 的受影响 Go 测试、`gofmt`、`go vet`、`go build ./...`、前端 `npm run build`、`npm test`、`npm run lint` 已通过。 | 本轮未启动浏览器或真实副本，未运行 StockDB，未写生产库；交易时段切换、删除隔离规则、未隔离规则改动、收盘混合规则和 SSE/快照合并均使用离线夹具。 | 真实副本浏览器验收仍由 Claude 完成；最终全量 `-race` 门禁在本轮结束前执行。 | 待 Claude 最终审核 |
 
 ### 阶段七收口记录（待 Claude 最终审核）
 
@@ -724,4 +729,6 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 - 本轮提交 `afbcd03`、`6205ea6`、`8bcc56f` 及本次文档提交均已本地提交，未 push，未启动浏览器，未写生产库，未结束 `mt-t41.exe`，未运行 StockDB。阶段状态仍为「待 Claude 最终审核」，真实副本浏览器验收仍由 Claude 完成。
 - RS1–RS3 已完成。过期重试不再空转，删除规则和非交易时段均有回归；纯实时复合规则不会因 `LastEvalDate` 变化而重建订阅，也不会被收盘评估认领；告警面板按 topic 保存暂停快照并提供鉴权 GET 接口。
 - 本轮提交 `13bd094`、`df302bb`、`5d8b4fb` 已本地提交，未 push，未启动浏览器，未写生产库，未结束 `mt-t41.exe`，未运行 StockDB。RS4 文档提交完成后阶段状态仍为「待 Claude 最终审核」，真实副本浏览器验收仍由 Claude 完成。
+- RT1–RT3 已完成。交易时段切换不会解除隔离，删除规则会清理暂停快照，未达到隔离阈值的规则变更不会发送恢复事件；收盘混合规则和前端 SSE/快照合并均有离线回归。
+- 本轮提交 `450dde4`、`5f95960`、`b230150` 及本次 RT4 文档提交均已本地提交，未 push，未启动浏览器，未写生产库，未结束 `mt-t41.exe`，未运行 StockDB。阶段状态保持「待 Claude 最终审核」，真实副本浏览器验收仍由 Claude 完成。
 
