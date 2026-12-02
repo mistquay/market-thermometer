@@ -1,9 +1,43 @@
 package web
 
-import "testing"
+import (
+	"math"
+	"testing"
+
+	"market-thermometer/internal/store"
+)
 
 func TestEqualSectorWeightUsesFloatingPointDivision(t *testing.T) {
 	if got := equalSectorWeight(3); got < 0.333 || got > 0.334 {
 		t.Fatalf("weight = %v, want one third", got)
+	}
+}
+
+func TestBrinsonAttributionSatisfiesActiveReturnIdentity(t *testing.T) {
+	retA, retB, retC := 0.10, 0.00, 0.20
+	items := []store.SectorETFRow{
+		{Code: "A", Category: "甲", Ret20D: &retA},
+		{Code: "B", Category: "乙", Ret20D: &retB},
+		{Code: "C", Category: "丙", Ret20D: &retC},
+	}
+	holdings := []store.PortfolioItem{
+		{Kind: store.SecFund, Code: "A", Weight: 0.6},
+		{Kind: store.SecFund, Code: "B", Weight: 0.3},
+		{Kind: store.SecFund, Code: "C", Weight: 0.1},
+	}
+	rows, benchmark := computeBrinson(items, holdings)
+	var portfolioReturn, allocation, selection, interaction, benchmarkWeight float64
+	for _, row := range rows {
+		portfolioReturn += row.PortfolioWeight * row.PortfolioReturn
+		benchmarkWeight += row.BenchmarkWeight
+		allocation += row.AllocationEffect
+		selection += row.SelectionEffect
+		interaction += row.InteractionEffect
+	}
+	if math.Abs(benchmarkWeight-1) > 1e-12 {
+		t.Fatalf("benchmark weights = %v, want 1", benchmarkWeight)
+	}
+	if math.Abs(allocation+selection+interaction-(portfolioReturn-benchmark)) > 1e-9 {
+		t.Fatalf("Brinson identity failed: allocation=%v selection=%v interaction=%v portfolio=%v benchmark=%v", allocation, selection, interaction, portfolioReturn, benchmark)
 	}
 }
