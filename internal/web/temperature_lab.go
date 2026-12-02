@@ -224,16 +224,7 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		writeTemperatureLabContextError(w, err)
 		return
 	}
-	oosCurve := temperatureLabCurve{Dates: []string{}, Equity: []float64{}, Benchmark: []float64{}, Breaks: []int{}}
-	for index, best := range bestWindows {
-		if best.version == "" {
-			continue
-		}
-		if index > 0 && temperatureLabHasGap(windows[index-1].testTo, windows[index].testFrom) {
-			appendTemperatureGap(&oosCurve)
-		}
-		appendTemperatureCurve(&oosCurve, best.testResult, best.test)
-	}
+	oosCurve := buildTemperatureLabOOSCurve(windows, bestWindows)
 	// Candidate rows are finalized by evaluateTemperatureLabCandidates.
 	sort.Slice(results, func(i, j int) bool {
 		if results[i].Score == results[j].Score {
@@ -522,6 +513,21 @@ func appendTemperatureCurve(curve *temperatureLabCurve, result backtest.Result, 
 			curve.Benchmark = append(curve.Benchmark, benchmark[i]*benchmarkScale)
 		}
 	}
+}
+
+func buildTemperatureLabOOSCurve(windows []temperatureLabWindow, bestWindows []temperatureLabWindowBest) temperatureLabCurve {
+	curve := temperatureLabCurve{Dates: []string{}, Equity: []float64{}, Benchmark: []float64{}, Breaks: []int{}}
+	for index, best := range bestWindows {
+		if best.version == "" {
+			appendTemperatureGap(&curve)
+			continue
+		}
+		if index > 0 && temperatureLabHasGap(windows[index-1].testTo, windows[index].testFrom) {
+			appendTemperatureGap(&curve)
+		}
+		appendTemperatureCurve(&curve, best.testResult, best.test)
+	}
+	return curve
 }
 
 func normalizedTemperatureBenchmark(result backtest.Result) []float64 {

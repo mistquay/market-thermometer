@@ -86,6 +86,23 @@ func TestTemperatureLabMarksGapsBetweenOutOfSampleWindows(t *testing.T) {
 	}
 }
 
+func TestTemperatureLabMarksSkippedWindowAsGap(t *testing.T) {
+	windows := []temperatureLabWindow{
+		{testFrom: "2024-01-01", testTo: "2024-01-02"},
+		{testFrom: "2024-01-03", testTo: "2024-01-04"},
+		{testFrom: "2024-01-05", testTo: "2024-01-06"},
+	}
+	bests := []temperatureLabWindowBest{
+		{version: "first", testResult: backtest.Result{Dates: []string{"2024-01-01", "2024-01-02"}, Benchmark: []float64{1, 1.1}}, test: backtest.Strategy{Equity: []float64{1, 1.2}}},
+		{},
+		{version: "third", testResult: backtest.Result{Dates: []string{"2024-01-05", "2024-01-06"}, Benchmark: []float64{1, 1.1}}, test: backtest.Strategy{Equity: []float64{1, 1.2}}},
+	}
+	curve := buildTemperatureLabOOSCurve(windows, bests)
+	if len(curve.Breaks) != 1 || curve.Breaks[0] != 2 {
+		t.Fatalf("skipped window gap = %+v, want break before index 2", curve.Breaks)
+	}
+}
+
 func TestTemperatureLabHeatmapKeepsBestCandidatePerCell(t *testing.T) {
 	rows := []temperatureLabCandidate{
 		{Version: "low", Score: 0.2, Params: engine.Params{Position: engine.PositionParams{BaseCheap: 0.2, BaseFair: 0.5}}},
