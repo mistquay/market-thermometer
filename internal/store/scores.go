@@ -174,7 +174,7 @@ func (s *Store) SaveParams(ctx context.Context, name string, p engine.Params, ac
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO param_set(version,name,params_json,is_active,created_at) VALUES(?,?,?,?,?)
-		ON CONFLICT(version) DO UPDATE SET name=excluded.name, is_active=MAX(param_set.is_active, excluded.is_active)`,
+		ON CONFLICT(version) DO UPDATE SET is_active=MAX(param_set.is_active, excluded.is_active)`,
 		p.Version(), name, string(b), activate, ts(now)); err != nil {
 		return err
 	}
