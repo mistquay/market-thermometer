@@ -137,6 +137,11 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   return data as T
 }
 
+async function requestList<T>(path: string, signal?: AbortSignal): Promise<T[]> {
+  const data = await request<T[] | null>('GET', path, undefined, signal)
+  return data ?? []
+}
+
 // ---- 加密货币与预测市场 ----
 
 export const api = {
@@ -224,11 +229,11 @@ export const api = {
   startExtBackfill: () => request<JobStatus>('POST', '/api/jobs/ext-backfill'),
   startGapFill: (source: string, codes: string[]) => request<JobStatus>('POST', '/api/jobs/gapfill', { source, codes }),
   searchSecurities: (q: string, signal?: AbortSignal) => request<{ items: SecurityHit[]; names: number }>('GET', `/api/securities/search?q=${encodeURIComponent(q)}`, undefined, signal),
-  priceAlerts: () => request<PriceAlert[]>('GET', '/api/alerts'),
+  priceAlerts: () => requestList<PriceAlert>('/api/alerts'),
   savePriceAlert: (data: PriceAlertInput, id?: number) => request<PriceAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/${id}` : '/api/alerts', data),
   deletePriceAlert: (id: number) => request<{ ok: boolean }>('DELETE', `/api/alerts/${id}`),
-  priceAlertLogs: (limit = 50) => request<PriceAlertLog[]>('GET', `/api/alerts/logs?limit=${limit}`),
-  compositeAlerts: () => request<CompositeAlert[]>('GET', '/api/alerts/composite'),
+  priceAlertLogs: (limit = 50) => requestList<PriceAlertLog>(`/api/alerts/logs?limit=${limit}`),
+  compositeAlerts: () => requestList<CompositeAlert>('/api/alerts/composite'),
   saveCompositeAlert: (data: Omit<CompositeAlert, 'id' | 'createdAt' | 'lastTriggeredAt'>, id?: number) => request<CompositeAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/composite/${id}` : '/api/alerts/composite', data),
   deleteCompositeAlert: (id: number) => request<{ ok: boolean }>('DELETE', `/api/alerts/composite/${id}`),
   eventCalendar: (from?: string, to?: string) => request<{ from: string; to: string; source: string; fallback: string; items: CalendarEvent[] }>('GET', `/api/calendar/events${from && to ? `?from=${Math.floor(new Date(from).getTime() / 1000)}&to=${Math.floor(new Date(to).getTime() / 1000)}` : ''}`),

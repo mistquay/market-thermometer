@@ -3,6 +3,7 @@ import { Bell, BellPlus, X } from 'lucide-react'
 import { api, type AlertMetric, type AlertTarget, type CompositeAlert, type CompositeCondition, type CompositeMetric, type PriceAlert, type PriceAlertInput, type PriceAlertLog } from './api'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useToast } from './ui/Feedback'
+import { ErrorBoundary } from './ui/ErrorBoundary'
 
 const metrics: Record<AlertMetric, string> = { price: '价格', change_pct: '涨跌幅 (%)', pe_pct: '近 5 年 PE 分位 (%)', rsi14: 'RSI(14)' }
 const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对' }
@@ -176,7 +177,7 @@ function AlertDialog({ target, onClose, recent, startWithForm = false }: { targe
               </div>
             </li>)}
           </ul>
-        ) : section === 'composite' ? <CompositeAlertPanel /> : history.length === 0 ? <p className="muted text-sm">暂无触发记录。</p> : <ul className="m-0 grid list-none divide-y divide-[var(--line)] p-0">
+        ) : section === 'composite' ? <ErrorBoundary resetKey="composite-alerts"><CompositeAlertPanel /></ErrorBoundary> : history.length === 0 ? <p className="muted text-sm">暂无触发记录。</p> : <ul className="m-0 grid list-none divide-y divide-[var(--line)] p-0">
           {history.map((item) => <li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span>{item.message}</span><time className="muted text-xs" dateTime={new Date(item.triggeredAt).toISOString()}>{formatTime.format(item.triggeredAt)}</time></li>)}
         </ul>}
       </>}
@@ -188,7 +189,7 @@ export function SetAlertButton({ target }: { target?: AlertTarget }) {
   const [open, setOpen] = useState(false)
   return <>
     <button type="button" className="btn" onClick={() => setOpen(true)}><BellPlus className="h-3.5 w-3.5" />设告警</button>
-    {open && <AlertDialog target={target} startWithForm onClose={() => setOpen(false)} />}
+    {open && <ErrorBoundary resetKey="alert-dialog"><AlertDialog target={target} startWithForm onClose={() => setOpen(false)} /></ErrorBoundary>}
   </>
 }
 
@@ -208,6 +209,6 @@ export function AlertCenter({ createOpen, onCreateClose }: { createOpen: boolean
       <Bell className="h-4 w-4" />
       {unread && <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--bad)]" />}
     </button>
-    {(open || createOpen) && <AlertDialog key={createOpen ? 'new' : 'center'} startWithForm={createOpen} recent={recent} onClose={() => { setOpen(false); onCreateClose() }} />}
+    {(open || createOpen) && <ErrorBoundary resetKey="alert-dialog"><AlertDialog key={createOpen ? 'new' : 'center'} startWithForm={createOpen} recent={recent} onClose={() => { setOpen(false); onCreateClose() }} /></ErrorBoundary>}
   </>
 }

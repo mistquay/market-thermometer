@@ -57,3 +57,15 @@ func TestPriceAlertsCRUDAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestCompositeAlertsEmptyListIsJSONArray(t *testing.T) {
+	h := newTestServer(t)
+	cookies := testAdminCookies(t, h)
+	w := do(h, http.MethodGet, "/api/alerts/composite", "", cookies, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("list composite alerts: %d %s", w.Code, w.Body)
+	}
+	if got := strings.TrimSpace(w.Body.String()); got != "[]" {
+		t.Fatalf("empty composite alerts = %s, want []", got)
+	}
+}

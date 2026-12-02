@@ -663,7 +663,7 @@ func spaHandler(static fs.FS) http.Handler {
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
-	if err := json.NewEncoder(w).Encode(v); err != nil {
+	if err := json.NewEncoder(w).Encode(normalizeListJSON(v)); err != nil {
 		log.Printf("web: encode: %v", err)
 	}
 }
