@@ -37,6 +37,16 @@ func TestCompositeAlertAllowsFactorRankWithoutData(t *testing.T) {
 	}
 }
 
+func TestCompositeAlertRejectsFactorRankForFunds(t *testing.T) {
+	a := CompositeAlert{Name: "基金因子排名", Logic: "and", Enabled: true, Conditions: []AlertCondition{
+		{Kind: "fund", Code: "510300", Metric: "factor_rank", Op: "gte", Threshold: 80},
+		{Kind: "fund", Code: "510300", Metric: "price", Op: "gte", Threshold: 10},
+	}, CooldownMin: 10}
+	if err := a.Validate(); err == nil {
+		t.Fatal("factor_rank must be restricted to stocks")
+	}
+}
+
 func TestCompositeAlertRejectsRealtimeCrossing(t *testing.T) {
 	a := CompositeAlert{Name: "实时上穿", Logic: "and", Enabled: true, Conditions: []AlertCondition{
 		{Kind: "stock", Code: "600000", Metric: "price", Op: "cross_up", Threshold: 10},

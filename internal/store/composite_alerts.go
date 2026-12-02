@@ -70,8 +70,8 @@ func (a *CompositeAlert) Validate() error {
 		switch c.Metric {
 		case "price", "change_pct", "ma20", "rsi14", "valuation_pct", "thermo_tier":
 		case "factor_rank":
-			if c.Kind != "stock" && c.Kind != "fund" {
-				return fmt.Errorf("因子排名仅适用于股票或场内基金")
+			if c.Kind != "stock" {
+				return fmt.Errorf("因子排名仅适用于股票")
 			}
 		default:
 			return fmt.Errorf("条件指标无效")

@@ -8,25 +8,35 @@ import (
 	"time"
 )
 
-type factorRankInput struct {
-	read         func(ScreenerRow) *float64
-	inverse      bool
-	positiveOnly bool
-	nonnegative  bool
+// FactorRankInput describes one cross-sectional input used by both the
+// screener and the persisted composite factor rank.
+type FactorRankInput struct {
+	Read         func(ScreenerRow) *float64
+	Inverse      bool
+	PositiveOnly bool
+	Nonnegative  bool
 }
 
-var factorRankFactors = [][]factorRankInput{
-	{{read: func(r ScreenerRow) *float64 { return r.PETTM }, inverse: true, positiveOnly: true}, {read: func(r ScreenerRow) *float64 { return r.PB }, inverse: true, positiveOnly: true}},
-	{{read: func(r ScreenerRow) *float64 { return r.ROE }}, {read: func(r ScreenerRow) *float64 { return r.DebtRatio }, inverse: true, nonnegative: true}},
-	{{read: func(r ScreenerRow) *float64 { return r.DivYieldTTM }, nonnegative: true}},
-	{{read: func(r ScreenerRow) *float64 { return r.ProfitYoY }}},
-	{{read: func(r ScreenerRow) *float64 { return r.Ret20 }}, {read: func(r ScreenerRow) *float64 { return r.Ret60 }}},
-	{{read: func(r ScreenerRow) *float64 { return r.Vol20 }, inverse: true, nonnegative: true}},
+// FactorDefinition is the shared factor and weight-table definition.
+type FactorDefinition struct {
+	Key    string
+	Inputs []FactorRankInput
 }
 
-func factorRankValue(input factorRankInput, row ScreenerRow) (float64, bool) {
-	value := input.read(row)
-	if value == nil || math.IsNaN(*value) || math.IsInf(*value, 0) || (input.positiveOnly && *value <= 0) || (input.nonnegative && *value < 0) {
+var factorDefinitions = []FactorDefinition{
+	{Key: "value", Inputs: []FactorRankInput{{Read: func(r ScreenerRow) *float64 { return r.PETTM }, Inverse: true, PositiveOnly: true}, {Read: func(r ScreenerRow) *float64 { return r.PB }, Inverse: true, PositiveOnly: true}}},
+	{Key: "quality", Inputs: []FactorRankInput{{Read: func(r ScreenerRow) *float64 { return r.ROE }}, {Read: func(r ScreenerRow) *float64 { return r.DebtRatio }, Inverse: true, Nonnegative: true}}},
+	{Key: "dividend", Inputs: []FactorRankInput{{Read: func(r ScreenerRow) *float64 { return r.DivYieldTTM }, Nonnegative: true}}},
+	{Key: "growth", Inputs: []FactorRankInput{{Read: func(r ScreenerRow) *float64 { return r.ProfitYoY }}}},
+	{Key: "momentum", Inputs: []FactorRankInput{{Read: func(r ScreenerRow) *float64 { return r.Ret20 }}, {Read: func(r ScreenerRow) *float64 { return r.Ret60 }}}},
+	{Key: "lowVol", Inputs: []FactorRankInput{{Read: func(r ScreenerRow) *float64 { return r.Vol20 }, Inverse: true, Nonnegative: true}}},
+}
+
+func FactorDefinitions() []FactorDefinition { return factorDefinitions }
+
+func factorRankValue(input FactorRankInput, row ScreenerRow) (float64, bool) {
+	value := input.Read(row)
+	if value == nil || math.IsNaN(*value) || math.IsInf(*value, 0) || (input.PositiveOnly && *value <= 0) || (input.Nonnegative && *value < 0) {
 		return 0, false
 	}
 	return *value, true
@@ -36,38 +46,64 @@ func factorRankValue(input factorRankInput, row ScreenerRow) (float64, bool) {
 // Missing or single-valued inputs receive the neutral score 50.
 func factorCompositeRanks(rows []ScreenerRow) map[string]float64 {
 	scores := make([]float64, len(rows))
-	for _, inputs := range factorRankFactors {
+	stockIndexes := make([]int, 0, len(rows))
+	for i, row := range rows {
+		if row.Kind == "stock" {
+			stockIndexes = append(stockIndexes, i)
+		}
+	}
+	for _, factor := range factorDefinitions {
+		inputs := factor.Inputs
 		factorScores := make([]float64, len(rows))
 		for _, input := range inputs {
-			values := make([]float64, 0, len(rows))
-			for _, row := range rows {
+			values := make([]float64, 0, len(stockIndexes))
+			for _, index := range stockIndexes {
+				row := rows[index]
 				if value, ok := factorRankValue(input, row); ok {
 					values = append(values, value)
 				}
 			}
 			sort.Float64s(values)
-			for i, row := range rows {
+			for _, index := range stockIndexes {
+				row := rows[index]
 				score := 50.0
 				if value, ok := factorRankValue(input, row); ok && len(values) > 1 {
 					lower := sort.SearchFloat64s(values, value)
 					upper := sort.Search(len(values), func(index int) bool { return values[index] > value })
 					score = 100 * float64(lower+upper-1) / (2 * float64(len(values)-1))
-					if input.inverse {
+					if input.Inverse {
 						score = 100 - score
 					}
 				}
-				factorScores[i] += score
+				factorScores[index] += score
 			}
 		}
-		for i := range scores {
-			scores[i] += factorScores[i] / float64(len(inputs))
+		for _, index := range stockIndexes {
+			scores[index] += factorScores[index] / float64(len(inputs))
 		}
 	}
-	out := make(map[string]float64, len(rows))
-	for i, row := range rows {
-		out[row.Code] = math.Round((scores[i]/float64(len(factorRankFactors)))*10000) / 10000
+	stockScores := make([]float64, 0, len(rows))
+	stockRows := make([]ScreenerRow, 0, len(rows))
+	for _, index := range stockIndexes {
+		stockRows = append(stockRows, rows[index])
+		stockScores = append(stockScores, scores[index]/float64(len(factorDefinitions)))
+	}
+	out := make(map[string]float64, len(stockRows))
+	for i, row := range stockRows {
+		out[row.Code] = math.Round(percentileRank(stockScores, stockScores[i])*10000) / 10000
 	}
 	return out
+}
+
+func percentileRank(values []float64, value float64) float64 {
+	if len(values) <= 1 {
+		return 50
+	}
+	sorted := append([]float64(nil), values...)
+	sort.Float64s(sorted)
+	lower := sort.SearchFloat64s(sorted, value)
+	upper := sort.Search(len(sorted), func(index int) bool { return sorted[index] > value })
+	return 100 * float64(lower+upper-1) / (2 * float64(len(sorted)-1))
 }
 
 // SaveFactorRanks writes one daily cross-section and retains the latest 30 calendar days.

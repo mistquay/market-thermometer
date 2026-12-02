@@ -11,33 +11,7 @@ import (
 	"market-thermometer/internal/store"
 )
 
-type rankInput struct {
-	read            func(store.ScreenerRow) *float64
-	inverse         bool
-	positiveOnly    bool
-	nonnegativeOnly bool
-}
-
-var screenerFactors = []struct {
-	key    string
-	inputs []rankInput
-}{
-	{"value", []rankInput{
-		{read: func(r store.ScreenerRow) *float64 { return r.PETTM }, inverse: true, positiveOnly: true},
-		{read: func(r store.ScreenerRow) *float64 { return r.PB }, inverse: true, positiveOnly: true},
-	}},
-	{"quality", []rankInput{
-		{read: func(r store.ScreenerRow) *float64 { return r.ROE }},
-		{read: func(r store.ScreenerRow) *float64 { return r.DebtRatio }, inverse: true, nonnegativeOnly: true},
-	}},
-	{"dividend", []rankInput{{read: func(r store.ScreenerRow) *float64 { return r.DivYieldTTM }, nonnegativeOnly: true}}},
-	{"growth", []rankInput{{read: func(r store.ScreenerRow) *float64 { return r.ProfitYoY }}}},
-	{"momentum", []rankInput{
-		{read: func(r store.ScreenerRow) *float64 { return r.Ret20 }},
-		{read: func(r store.ScreenerRow) *float64 { return r.Ret60 }},
-	}},
-	{"lowVol", []rankInput{{read: func(r store.ScreenerRow) *float64 { return r.Vol20 }, inverse: true, nonnegativeOnly: true}}},
-}
+var screenerFactors = store.FactorDefinitions()
 
 func parseScreenerWeights(raw string) (map[string]float64, error) {
 	if raw == "" {
@@ -51,7 +25,7 @@ func parseScreenerWeights(raw string) (map[string]float64, error) {
 	for key, value := range weights {
 		valid := false
 		for _, factor := range screenerFactors {
-			if key == factor.key {
+			if key == factor.Key {
 				valid = true
 				break
 			}
@@ -61,20 +35,20 @@ func parseScreenerWeights(raw string) (map[string]float64, error) {
 		}
 	}
 	for _, factor := range screenerFactors {
-		total += weights[factor.key]
+		total += weights[factor.Key]
 	}
 	if total == 0 {
 		return nil, errors.New("至少一个因子权重须大于 0")
 	}
 	for _, factor := range screenerFactors {
-		weights[factor.key] /= total
+		weights[factor.Key] /= total
 	}
 	return weights, nil
 }
 
-func (input rankInput) value(row store.ScreenerRow) (float64, bool) {
-	v := input.read(row)
-	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || (input.positiveOnly && *v <= 0) || (input.nonnegativeOnly && *v < 0) {
+func screenerRankValue(input store.FactorRankInput, row store.ScreenerRow) (float64, bool) {
+	v := input.Read(row)
+	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || (input.PositiveOnly && *v <= 0) || (input.Nonnegative && *v < 0) {
 		return 0, false
 	}
 	return *v, true
@@ -108,10 +82,10 @@ func scoreScreenerRows(rows []store.ScreenerRow, weights map[string]float64) []s
 	for _, factor := range screenerFactors {
 		sums := make([]float64, len(rows))
 		hasRanking := false
-		for _, input := range factor.inputs {
+		for _, input := range factor.Inputs {
 			values := make([]float64, 0, len(rows))
 			for _, row := range rows {
-				if v, ok := input.value(row); ok {
+				if v, ok := screenerRankValue(input, row); ok {
 					values = append(values, v)
 				}
 			}
@@ -119,11 +93,11 @@ func scoreScreenerRows(rows []store.ScreenerRow, weights map[string]float64) []s
 			hasRanking = hasRanking || len(values) > 1
 			for i, row := range rows {
 				score := 50.0
-				if v, ok := input.value(row); ok && len(values) > 1 {
+				if v, ok := screenerRankValue(input, row); ok && len(values) > 1 {
 					lower := sort.SearchFloat64s(values, v)
 					upper := sort.Search(len(values), func(i int) bool { return values[i] > v })
 					score = 100 * float64(lower+upper-1) / (2 * float64(len(values)-1))
-					if input.inverse {
+					if input.Inverse {
 						score = 100 - score
 					}
 				}
@@ -131,16 +105,16 @@ func scoreScreenerRows(rows []store.ScreenerRow, weights map[string]float64) []s
 			}
 		}
 		if !hasRanking {
-			neutral = append(neutral, factor.key)
+			neutral = append(neutral, factor.Key)
 		}
 		for i, score := range sums {
-			rows[i].FactorScores[factor.key] = score / float64(len(factor.inputs))
+			rows[i].FactorScores[factor.Key] = score / float64(len(factor.Inputs))
 		}
 	}
 	for i := range rows {
 		var score float64
 		for _, factor := range screenerFactors {
-			score += weights[factor.key] * rows[i].FactorScores[factor.key]
+			score += weights[factor.Key] * rows[i].FactorScores[factor.Key]
 		}
 		rows[i].CompositeScore = new(math.Round(score*10000) / 10000)
 	}

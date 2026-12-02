@@ -8,8 +8,8 @@ import (
 
 func TestFactorCompositeRanksAreDeterministic(t *testing.T) {
 	rows := []ScreenerRow{
-		{Code: "600000", PETTM: new(10.0), PB: new(1.0), ROE: new(12.0), DivYieldTTM: new(2.0), ProfitYoY: new(8.0), Ret20: new(.1), Ret60: new(.2), Vol20: new(20.0)},
-		{Code: "000001", PETTM: new(20.0), PB: new(2.0), ROE: new(8.0), DivYieldTTM: new(1.0), ProfitYoY: new(4.0), Ret20: new(.05), Ret60: new(.1), Vol20: new(30.0)},
+		{Code: "600000", Kind: "stock", PETTM: new(10.0), PB: new(1.0), ROE: new(12.0), DivYieldTTM: new(2.0), ProfitYoY: new(8.0), Ret20: new(.1), Ret60: new(.2), Vol20: new(20.0)},
+		{Code: "000001", Kind: "stock", PETTM: new(20.0), PB: new(2.0), ROE: new(8.0), DivYieldTTM: new(1.0), ProfitYoY: new(4.0), Ret20: new(.05), Ret60: new(.1), Vol20: new(30.0)},
 	}
 	one := factorCompositeRanks(rows)
 	two := factorCompositeRanks(rows)
@@ -18,6 +18,24 @@ func TestFactorCompositeRanksAreDeterministic(t *testing.T) {
 	}
 	if one["600000"] <= one["000001"] {
 		t.Fatalf("expected stronger row to rank higher: %v", one)
+	}
+}
+
+func TestFactorCompositeRanksAreCrossSectionalPercentilesAndExcludeFunds(t *testing.T) {
+	rows := []ScreenerRow{
+		{Code: "600000", Kind: "stock", PETTM: new(10.0), PB: new(1.0), ROE: new(30.0), DivYieldTTM: new(3.0), ProfitYoY: new(20.0), Ret20: new(.2), Ret60: new(.3), Vol20: new(10.0)},
+		{Code: "000001", Kind: "stock", PETTM: new(20.0), PB: new(2.0), ROE: new(20.0), DivYieldTTM: new(2.0), ProfitYoY: new(10.0), Ret20: new(.1), Ret60: new(.2), Vol20: new(20.0)},
+		{Code: "000002", Kind: "stock", PETTM: new(30.0), PB: new(3.0), ROE: new(10.0), DivYieldTTM: new(1.0), ProfitYoY: new(0.0), Ret20: new(0.0), Ret60: new(.1), Vol20: new(30.0)},
+		{Code: "510300", Kind: "fund", PETTM: new(1.0), PB: new(.1), ROE: new(100.0), DivYieldTTM: new(20.0), ProfitYoY: new(100.0), Ret20: new(1.0), Ret60: new(1.0), Vol20: new(1.0)},
+	}
+	ranks := factorCompositeRanks(rows)
+	if len(ranks) != 3 {
+		t.Fatalf("factor rank should contain stocks only, got %v", ranks)
+	}
+	for code, want := range map[string]float64{"600000": 100, "000001": 50, "000002": 0} {
+		if got := ranks[code]; got != want {
+			t.Fatalf("%s composite percentile = %v, want %v (all=%v)", code, got, want, ranks)
+		}
 	}
 }
 
