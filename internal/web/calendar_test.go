@@ -42,6 +42,40 @@ func TestBrinsonAttributionSatisfiesActiveReturnIdentity(t *testing.T) {
 	}
 }
 
+func TestBrinsonDoesNotCreateSelectionEffectForUnheldCategory(t *testing.T) {
+	retA, retB := 0.10, 0.20
+	rows, _ := computeBrinson([]store.SectorETFRow{
+		{Code: "A", Category: "甲", Ret20D: &retA},
+		{Code: "B", Category: "乙", Ret20D: &retB},
+	}, []store.PortfolioItem{{Kind: store.SecFund, Code: "A", Weight: 1}})
+	for _, row := range rows {
+		if row.Category == "乙" && (row.SelectionEffect != 0 || row.InteractionEffect != 0) {
+			t.Fatalf("unheld category has false active effects: %+v", row)
+		}
+	}
+}
+
+func TestBrinsonUsesTotalBenchmarkForCategoryWithoutReturn(t *testing.T) {
+	retA := 0.10
+	rows, benchmark := computeBrinson([]store.SectorETFRow{
+		{Code: "A", Category: "甲", Ret20D: &retA},
+		{Code: "B", Category: "乙"},
+	}, []store.PortfolioItem{{Kind: store.SecFund, Code: "B", Weight: 1}})
+	for _, row := range rows {
+		if row.Category == "乙" && (row.BenchmarkWeight != 0.5 || row.BenchmarkReturn != benchmark) {
+			t.Fatalf("missing category benchmark = %+v, total=%v", row, benchmark)
+		}
+	}
+}
+
+func TestBrinsonReturnsEmptyPortfolioRowsWhenWeightsAreZero(t *testing.T) {
+	ret := 0.1
+	rows, _ := computeBrinson([]store.SectorETFRow{{Code: "A", Category: "甲", Ret20D: &ret}}, []store.PortfolioItem{{Kind: store.SecFund, Code: "A", Weight: 0}})
+	if len(rows) != 0 {
+		t.Fatalf("zero-weight portfolio should have no attribution rows: %+v", rows)
+	}
+}
+
 func TestCorporateEventCSVRejectsPrefixedSecurityCode(t *testing.T) {
 	if _, err := parseCorporateEventCSVRow([]string{"stock", "sh600519", "earnings", "2026-12-15", "年报"}); err == nil {
 		t.Fatal("prefixed security codes must be rejected")

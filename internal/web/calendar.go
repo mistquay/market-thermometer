@@ -148,7 +148,33 @@ func (s *Server) industryAttribution(w http.ResponseWriter, r *http.Request) {
 			"activeContribution": row.ActiveContribution,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"asOf": asOf, "benchmark": benchmark, "benchmarkLabel": "行业 ETF 等权基准", "portfolio": portfolioID, "items": out})
+	warnings := []string{}
+	if portfolio != nil {
+		total := 0.0
+		for _, holding := range holdings {
+			if holding.Weight > 0 {
+				total += holding.Weight
+			}
+		}
+		if total == 0 {
+			warnings = append(warnings, "组合总权重为 0，暂无可计算的归因")
+		}
+		knownCodes := make(map[string]bool, len(items))
+		for _, item := range items {
+			knownCodes[item.Code] = true
+		}
+		for _, holding := range holdings {
+			if holding.Kind == store.SecStock && holding.Weight > 0 && !knownCodes[holding.Code] {
+				warnings = append(warnings, "个股未映射行业，已计入其他且按基准收益计算")
+				break
+			}
+		}
+	}
+	payload := map[string]any{"asOf": asOf, "benchmark": benchmark, "benchmarkLabel": "行业 ETF 等权基准", "portfolio": portfolioID, "items": out}
+	if len(warnings) > 0 {
+		payload["warning"] = strings.Join(warnings, "；")
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 type brinsonRow struct {
@@ -168,27 +194,40 @@ func computeBrinson(items []store.SectorETFRow, holdings []store.PortfolioItem) 
 	benchmarkWeight := map[string]float64{}
 	benchmarkReturnSum := map[string]float64{}
 	benchmarkCount := map[string]int{}
+	categoryCount := map[string]int{}
 	validItems := 0
 	for _, item := range items {
 		byCode[item.Code] = item
+		categoryCount[item.Category]++
 		if item.Ret20D == nil {
 			continue
 		}
 		validItems++
-		benchmarkWeight[item.Category]++
 		benchmarkReturnSum[item.Category] += *item.Ret20D
 		benchmarkCount[item.Category]++
 	}
-	if validItems > 0 {
-		for category := range benchmarkWeight {
-			benchmarkWeight[category] /= float64(validItems)
+	if len(items) > 0 {
+		for category, count := range categoryCount {
+			benchmarkWeight[category] = float64(count) / float64(len(items))
 		}
 	}
 	benchmarkReturn := 0.0
+	if validItems > 0 {
+		benchmarkReturn = (func() float64 {
+			var sum float64
+			for category, count := range benchmarkCount {
+				sum += benchmarkReturnSum[category] / float64(count) * float64(count)
+			}
+			return sum / float64(validItems)
+		})()
+	}
 	benchmarkReturnByCategory := map[string]float64{}
-	for category, count := range benchmarkCount {
-		benchmarkReturnByCategory[category] = benchmarkReturnSum[category] / float64(count)
-		benchmarkReturn += benchmarkWeight[category] * benchmarkReturnByCategory[category]
+	for category := range categoryCount {
+		if count := benchmarkCount[category]; count > 0 {
+			benchmarkReturnByCategory[category] = benchmarkReturnSum[category] / float64(count)
+		} else {
+			benchmarkReturnByCategory[category] = benchmarkReturn
+		}
 	}
 
 	portfolioWeight := map[string]float64{}
@@ -221,6 +260,8 @@ func computeBrinson(items []store.SectorETFRow, holdings []store.PortfolioItem) 
 				portfolioWeight[category] += weight
 				portfolioReturnSum[category] += weight * ret
 			}
+		} else {
+			return nil, benchmarkReturn
 		}
 	}
 	if portfolioWeight["其他"] > 0 {
@@ -247,8 +288,11 @@ func computeBrinson(items []store.SectorETFRow, holdings []store.PortfolioItem) 
 		}
 		br := benchmarkReturnByCategory[category]
 		allocation := (pw - bw) * (br - benchmarkReturn)
-		selection := bw * (pr - br)
-		interaction := (pw - bw) * (pr - br)
+		selection, interaction := 0.0, 0.0
+		if pw > 0 {
+			selection = bw * (pr - br)
+			interaction = (pw - bw) * (pr - br)
+		}
 		out = append(out, brinsonRow{Category: category, PortfolioWeight: pw, BenchmarkWeight: bw, PortfolioReturn: pr, BenchmarkReturn: br, AllocationEffect: allocation, SelectionEffect: selection, InteractionEffect: interaction, ActiveContribution: allocation + selection + interaction})
 	}
 	return out, benchmarkReturn
