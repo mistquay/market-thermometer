@@ -217,6 +217,10 @@ func TestDailyCompositeAlertRetriesAfterMissingBars(t *testing.T) {
 	if err != nil || len(logs) != 0 {
 		t.Fatalf("missing bars should defer evaluation: logs=%v err=%v", logs, err)
 	}
+	items, err := st.CompositeAlerts(ctx)
+	if err != nil || len(items) != 1 || items[0].LastEvalDate != "" {
+		t.Fatalf("missing bars should leave same-day evaluation claim open: items=%v err=%v", items, err)
+	}
 	bars := make([]ds.StockBar, 0, 20)
 	for i := range 20 {
 		bars = append(bars, ds.StockBar{Date: date.AddDate(0, 0, i-19).Format(time.DateOnly), Close: 100 + float64(i), Mult: 1})
@@ -230,6 +234,10 @@ func TestDailyCompositeAlertRetriesAfterMissingBars(t *testing.T) {
 	logs, err = st.PriceAlertLogs(ctx, 10)
 	if err != nil || len(logs) != 1 || logs[0].AlertID != -alert.ID {
 		t.Fatalf("evaluation should retry after bars arrive: logs=%v err=%v", logs, err)
+	}
+	items, err = st.CompositeAlerts(ctx)
+	if err != nil || len(items) != 1 || items[0].LastEvalDate != date.Format(time.DateOnly) {
+		t.Fatalf("successful same-day retry should claim the date: items=%v err=%v", items, err)
 	}
 }
 
