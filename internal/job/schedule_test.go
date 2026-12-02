@@ -94,6 +94,60 @@ func TestFirstBackfillFailureDoesNotMarkDone(t *testing.T) {
 	}
 }
 
+func TestFirstBackfillCancellationSkipsTheRestOfTheDay(t *testing.T) {
+	const day = "2026-12-01"
+	clock := at(day, "18:00")
+	s, _ := newTestScheduler(t, &clock)
+	ctx := t.Context()
+	st := s.runner.store
+	for key, value := range map[string]string{settingFastSuccess: day, settingStocksSuccess: day, SettingFirstBackfill: "on"} {
+		if err := st.SetSetting(ctx, key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := 0
+	s.weeklyFundamentals = func(context.Context) error { calls++; return ErrJobCanceled }
+	s.tickFirstBackfill(ctx, day)
+	s.tickFirstBackfill(ctx, day)
+	if calls != 1 {
+		t.Fatalf("canceled backfill retried same day: %d", calls)
+	}
+	if canceled, err := st.Setting(ctx, SettingFirstBackfill+".fundamentals.done.canceled"); err != nil || canceled != day {
+		t.Fatalf("cancel marker = %q err=%v", canceled, err)
+	}
+}
+
+func TestFirstBackfillTimeoutCountsTowardTotalFailureLimit(t *testing.T) {
+	const day = "2026-12-01"
+	clock := at(day, "18:00")
+	s, _ := newTestScheduler(t, &clock)
+	s.firstBackfillTimeout = time.Millisecond
+	ctx := t.Context()
+	st := s.runner.store
+	for key, value := range map[string]string{settingFastSuccess: day, settingStocksSuccess: day, SettingFirstBackfill: "on"} {
+		if err := st.SetSetting(ctx, key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.weeklyFundamentals = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+	s.tickFirstBackfill(ctx, day)
+	if retry, err := st.Setting(ctx, SettingFirstBackfill+".fundamentals.done.retry"); err != nil || retry != day+":1" {
+		t.Fatalf("retry marker = %q err=%v", retry, err)
+	}
+	if failures, err := st.Setting(ctx, SettingFirstBackfill+".fundamentals.done.failures"); err != nil || failures != "1" {
+		t.Fatalf("failure total = %q err=%v", failures, err)
+	}
+	if err := st.SetSetting(ctx, SettingFirstBackfill+".fundamentals.done.failures", "3"); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	s.weeklyFundamentals = func(context.Context) error { calls++; return nil }
+	s.tickFirstBackfill(ctx, day)
+	if calls != 0 {
+		t.Fatal("total failure limit did not stop automatic retry")
+	}
+}
+
 func at(day, hhmm string) time.Time {
 	t, err := time.ParseInLocation("2006-01-02 15:04", day+" "+hhmm, ds.Shanghai)
 	if err != nil {

@@ -20,6 +20,7 @@ const SettingIndexPrewarm = "schedule.prewarm_indices"
 const SettingFirstBackfill = "schedule.first_backfill"
 const settingWeeklyFundamentalsDone = "schedule.weekly_fundamentals.done"
 const firstBackfillMaxRetries = 2
+const firstBackfillMaxTotalFailures = 3
 const SettingFullStocksMode = "schedule.full_stocks_mode"
 
 const (
@@ -53,12 +54,13 @@ type Scheduler struct {
 	logf   func(format string, args ...any)
 
 	// 以下可在测试中替换
-	sync               func(ctx context.Context) error
-	complete           func(ctx context.Context, date string) (have, degraded bool, err error)
-	dispatch           func(ctx context.Context) (PushReport, error)
-	syncStocks         func(context.Context) error
-	weeklyFundamentals func(context.Context) error
-	firstGlobals       func(context.Context) error
+	sync                 func(ctx context.Context) error
+	complete             func(ctx context.Context, date string) (have, degraded bool, err error)
+	dispatch             func(ctx context.Context) (PushReport, error)
+	syncStocks           func(context.Context) error
+	weeklyFundamentals   func(context.Context) error
+	firstGlobals         func(context.Context) error
+	firstBackfillTimeout time.Duration
 
 	nextTry     time.Time
 	weekMu      sync.Mutex
@@ -69,6 +71,7 @@ func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 	s := &Scheduler{
 		Start: 17*time.Hour + 30*time.Minute, Deadline: 22 * time.Hour, Retry: 30 * time.Minute,
 		runner: r, pusher: p, now: time.Now, logf: log.Printf,
+		firstBackfillTimeout: 30 * time.Minute,
 	}
 	s.sync = func(ctx context.Context) error {
 		st, err := r.RunSyncFast(ctx)
@@ -227,6 +230,10 @@ func (s *Scheduler) tickFirstBackfill(ctx context.Context, today string) {
 		if done, err := st.Setting(ctx, key); err != nil || done != "" {
 			continue
 		}
+		cancelKey := key + ".canceled"
+		if canceled, err := st.Setting(ctx, cancelKey); err != nil || canceled == today {
+			continue
+		}
 		retryKey := key + ".retry"
 		retryValue, retryErr := st.Setting(ctx, retryKey)
 		if retryErr != nil {
@@ -236,24 +243,37 @@ func (s *Scheduler) tickFirstBackfill(ctx context.Context, today string) {
 		if date, count, ok := strings.Cut(retryValue, ":"); ok && date == today {
 			retries, _ = strconv.Atoi(count)
 		}
-		if retries >= firstBackfillMaxRetries {
+		totalKey := key + ".failures"
+		totalValue, totalErr := st.Setting(ctx, totalKey)
+		if totalErr != nil {
+			continue
+		}
+		totalFailures, _ := strconv.Atoi(totalValue)
+		if retries >= firstBackfillMaxRetries || totalFailures >= firstBackfillMaxTotalFailures {
 			continue
 		}
 		if missing, err := domain.missing(ctx); err != nil || !missing {
 			continue
 		}
-		runCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+		runCtx, cancel := context.WithTimeout(ctx, s.firstBackfillTimeout)
 		err := domain.run(runCtx)
 		cancel()
 		if ctx.Err() != nil || errors.Is(err, ErrBusy) {
 			return
 		}
-		if err != nil {
-			if errors.Is(err, ErrJobCanceled) || runCtx.Err() != nil {
-				return
+		if errors.Is(err, ErrJobCanceled) {
+			if saveErr := st.SetSetting(ctx, cancelKey, today); saveErr != nil {
+				s.logf("保存首次回填取消状态 %s：%v", domain.key, saveErr)
 			}
+			return
+		}
+		if err != nil {
 			s.logf("首次回填 %s：%v", domain.key, err)
-			if saveErr := st.SetSetting(ctx, retryKey, today+":"+strconv.Itoa(retries+1)); saveErr != nil {
+			settings := map[string]string{
+				retryKey: today + ":" + strconv.Itoa(retries+1),
+				totalKey: strconv.Itoa(totalFailures + 1),
+			}
+			if saveErr := st.SetSettings(ctx, settings); saveErr != nil {
 				s.logf("保存首次回填重试状态 %s：%v", domain.key, saveErr)
 			}
 			continue
