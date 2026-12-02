@@ -11,3 +11,8 @@ test('temperature lab renders the OOS heatmap and stitched curve', async () => {
   assert.match(source, /AbortController/)
   assert.match(source, /取消搜索/)
 })
+
+test('composite factor rank explains insufficient data behavior', async () => {
+  const source = await readFile(new URL('./PriceAlerts.tsx', import.meta.url), 'utf8')
+  assert.match(source, /因子排名数据不足时不触发/)
+})
