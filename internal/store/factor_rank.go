@@ -89,8 +89,35 @@ func factorCompositeRanks(rows []ScreenerRow) map[string]float64 {
 		stockScores = append(stockScores, scores[index]/float64(len(factorDefinitions)))
 	}
 	out := make(map[string]float64, len(stockRows))
+	percentiles := percentileRanks(stockScores)
 	for i, row := range stockRows {
-		out[row.Code] = math.Round(percentileRank(stockScores, stockScores[i])*10000) / 10000
+		out[row.Code] = math.Round(percentiles[i]*10000) / 10000
+	}
+	return out
+}
+
+func percentileRanks(values []float64) []float64 {
+	if len(values) <= 1 {
+		out := make([]float64, len(values))
+		for i := range out {
+			out[i] = 50
+		}
+		return out
+	}
+	sorted := append([]float64(nil), values...)
+	sort.Float64s(sorted)
+	ranks := make(map[float64]float64)
+	for start := 0; start < len(sorted); {
+		end := start + 1
+		for end < len(sorted) && sorted[end] == sorted[start] {
+			end++
+		}
+		ranks[sorted[start]] = 100 * float64(start+end-1) / (2 * float64(len(sorted)-1))
+		start = end
+	}
+	out := make([]float64, len(values))
+	for i, value := range values {
+		out[i] = ranks[value]
 	}
 	return out
 }

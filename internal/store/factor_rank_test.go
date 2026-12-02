@@ -1,6 +1,7 @@
 package store
 
 import (
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -35,6 +36,16 @@ func TestFactorCompositeRanksAreCrossSectionalPercentilesAndExcludeFunds(t *test
 	for code, want := range map[string]float64{"600000": 100, "000001": 50, "000002": 0} {
 		if got := ranks[code]; got != want {
 			t.Fatalf("%s composite percentile = %v, want %v (all=%v)", code, got, want, ranks)
+		}
+	}
+}
+
+func TestPercentileRanksHandlesTiesInOneSortedPass(t *testing.T) {
+	got := percentileRanks([]float64{3, 1, 1, 2})
+	want := []float64{100, 16.666666666666668, 16.666666666666668, 66.66666666666667}
+	for i := range want {
+		if math.Abs(got[i]-want[i]) > 1e-12 {
+			t.Fatalf("percentile rank[%d] = %v, want %v", i, got[i], want[i])
 		}
 	}
 }
