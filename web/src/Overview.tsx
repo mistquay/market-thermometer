@@ -398,7 +398,7 @@ export default function Overview() {
       return {
         name: x.name,
         value,
-        symbolSize: erp == null ? 16 : Math.max(14, Math.min(34, 12 + Math.max(0, erp) * 2.4)),
+        symbolSize: x.isTR ? 0 : erp == null ? 16 : Math.max(14, Math.min(34, 12 + Math.max(0, erp) * 2.4)),
         itemStyle: { color: erp == null ? 'transparent' : color, opacity: 0.86, borderColor: erp == null ? color : cssVar('--panel'), borderWidth: 2 },
         label: { position: x.isTR ? ('bottom' as const) : ('top' as const) },
       }
