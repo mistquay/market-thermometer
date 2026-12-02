@@ -322,6 +322,47 @@ func TestCompositeDailyChangePctUsesFrontAdjustedSeries(t *testing.T) {
 	}
 }
 
+func TestCompositeCrossUsesPreviousTradingBarBeyondSevenDays(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "cross-gap.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	date := time.Date(2026, 11, 30, 18, 0, 0, 0, ds.Shanghai)
+	alert, err := st.SaveCompositeAlert(ctx, store.CompositeAlert{
+		Name:  "长假后上穿",
+		Logic: "and",
+		Conditions: []store.AlertCondition{
+			{Kind: "stock", Code: "600000", Metric: "ma20", Op: "cross_up", Threshold: 90.5},
+			{Kind: "stock", Code: "600000", Metric: "rsi14", Op: "gte", Threshold: 50},
+		},
+		CooldownMin: 1,
+	}, date)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bars := make([]ds.StockBar, 0, 21)
+	for i := range 20 {
+		bars = append(bars, ds.StockBar{Date: date.AddDate(0, 0, i-29).Format(time.DateOnly), Close: 90, Mult: 1})
+	}
+	bars = append(bars, ds.StockBar{Date: date.AddDate(0, 0, -9).Format(time.DateOnly), Close: 90, Mult: 1})
+	bars = append(bars, ds.StockBar{Date: date.Format(time.DateOnly), Close: 110, Mult: 1})
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600000": bars}); err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer hub.Close()
+	alerts := NewAlertEngine(st, hub, nil, func() time.Time { return date })
+	if err := alerts.EvaluateDaily(ctx, date.Format(time.DateOnly)); err != nil {
+		t.Fatal(err)
+	}
+	logs, err := st.PriceAlertLogs(ctx, 10)
+	if err != nil || len(logs) != 1 || logs[0].AlertID != -alert.ID {
+		t.Fatalf("crossing after a long gap should trigger: logs=%v err=%v", logs, err)
+	}
+}
+
 func TestCompositeRealtimeRequiresMatchingInstrument(t *testing.T) {
 	alert := store.CompositeAlert{Logic: "and", Conditions: []store.AlertCondition{
 		{Kind: "stock", Code: "600000", Metric: "price", Op: "gte", Threshold: 10},

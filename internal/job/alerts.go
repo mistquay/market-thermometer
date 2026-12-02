@@ -520,13 +520,48 @@ func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time
 }
 
 func (e *AlertEngine) previousCompositeValue(ctx context.Context, condition store.AlertCondition, date time.Time) (*float64, error) {
-	for days := 1; days <= 7; days++ {
-		value, err := e.compositeDailyValue(ctx, condition, date.AddDate(0, 0, -days))
+	if condition.Kind == "stock" || condition.Kind == "fund" {
+		bars, err := e.store.StockBars(ctx, condition.Code, date.AddDate(-1, 0, 0).Format(time.DateOnly))
 		if err != nil {
 			return nil, err
 		}
-		if value != nil {
-			return value, nil
+		var current []datasource.StockBar
+		for _, bar := range bars {
+			if bar.Date > date.Format(time.DateOnly) {
+				break
+			}
+			current = append(current, bar)
+		}
+		if len(current) < 2 || current[len(current)-1].Date != date.Format(time.DateOnly) {
+			return nil, nil
+		}
+		if condition.Metric == "price" || condition.Metric == "change_pct" || condition.Metric == "ma20" || condition.Metric == "rsi14" {
+			return compositeStockDailyValue(condition, current[:len(current)-1])
+		}
+		previousDate, err := time.ParseInLocation(time.DateOnly, current[len(current)-2].Date, datasource.Shanghai)
+		if err != nil {
+			return nil, err
+		}
+		return e.compositeDailyValue(ctx, condition, previousDate)
+	}
+	if condition.Metric == "thermo_tier" && condition.Kind == "index" {
+		params, err := e.store.ActiveParams(ctx, date)
+		if err != nil {
+			return nil, err
+		}
+		days, err := e.store.Scores(ctx, market.CN.ID, params.Version(), date.AddDate(-1, 0, 0).Format(time.DateOnly), date.Format(time.DateOnly))
+		if err != nil {
+			return nil, err
+		}
+		for i := len(days) - 1; i >= 0; i-- {
+			if days[i].Date >= date.Format(time.DateOnly) {
+				continue
+			}
+			value := float64(map[string]int{engine.TierCheap: 1, engine.TierFair: 2, engine.TierExpensive: 3}[days[i].Tier])
+			if value == 0 {
+				return nil, nil
+			}
+			return &value, nil
 		}
 	}
 	return nil, nil
@@ -555,18 +590,48 @@ func (e *AlertEngine) compositeDailyValue(ctx context.Context, condition store.A
 	if err != nil {
 		return nil, err
 	}
-	var dates []string
-	var closes, mults []float64
+	var current []datasource.StockBar
 	for _, bar := range bars {
 		if bar.Date > date.Format(time.DateOnly) {
 			break
 		}
-		dates = append(dates, bar.Date)
+		current = append(current, bar)
+	}
+	if len(current) == 0 || current[len(current)-1].Date != date.Format(time.DateOnly) {
+		return nil, nil
+	}
+	switch condition.Metric {
+	case "price", "change_pct", "ma20", "rsi14":
+		return compositeStockDailyValue(condition, current)
+	case "valuation_pct":
+		return e.store.StockPEPercentile(ctx, condition.Code, date)
+	case "factor_rank":
+		return e.store.StockFactorRank(ctx, condition.Code, date)
+	case "thermo_tier":
+		params, err := e.store.ActiveParams(ctx, date)
+		if err != nil {
+			return nil, err
+		}
+		days, err := e.store.Scores(ctx, market.CN.ID, params.Version(), date.Format(time.DateOnly), date.Format(time.DateOnly))
+		if err != nil || len(days) == 0 {
+			return nil, err
+		}
+		value := float64(map[string]int{engine.TierCheap: 1, engine.TierFair: 2, engine.TierExpensive: 3}[days[0].Tier])
+		return &value, nil
+	default:
+		return nil, nil
+	}
+}
+
+func compositeStockDailyValue(condition store.AlertCondition, bars []datasource.StockBar) (*float64, error) {
+	if len(bars) == 0 {
+		return nil, nil
+	}
+	closes := make([]float64, 0, len(bars))
+	mults := make([]float64, 0, len(bars))
+	for _, bar := range bars {
 		closes = append(closes, bar.Close)
 		mults = append(mults, bar.Mult)
-	}
-	if len(dates) == 0 || dates[len(dates)-1] != date.Format(time.DateOnly) {
-		return nil, nil
 	}
 	series := frontAdjustedSeries(closes, mults)
 	switch condition.Metric {
@@ -590,21 +655,6 @@ func (e *AlertEngine) compositeDailyValue(ctx context.Context, condition store.A
 		return &value, nil
 	case "rsi14":
 		value := indicator.RSI(series, 14)[len(series)-1]
-		return &value, nil
-	case "valuation_pct":
-		return e.store.StockPEPercentile(ctx, condition.Code, date)
-	case "factor_rank":
-		return e.store.StockFactorRank(ctx, condition.Code, date)
-	case "thermo_tier":
-		params, err := e.store.ActiveParams(ctx, date)
-		if err != nil {
-			return nil, err
-		}
-		days, err := e.store.Scores(ctx, market.CN.ID, params.Version(), date.Format(time.DateOnly), date.Format(time.DateOnly))
-		if err != nil || len(days) == 0 {
-			return nil, err
-		}
-		value := float64(map[string]int{engine.TierCheap: 1, engine.TierFair: 2, engine.TierExpensive: 3}[days[0].Tier])
 		return &value, nil
 	default:
 		return nil, nil
