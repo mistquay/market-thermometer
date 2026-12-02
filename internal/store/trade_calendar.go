@@ -7,13 +7,39 @@ import (
 )
 
 func (s *Store) migrateTradeCalendar() error {
-	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS trade_calendar (trade_date TEXT PRIMARY KEY, is_open INTEGER NOT NULL, source TEXT NOT NULL, updated_at TEXT NOT NULL)`)
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS trade_calendar (trade_date TEXT PRIMARY KEY, is_open INTEGER NOT NULL, source TEXT NOT NULL, updated_at TEXT NOT NULL)`); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM trade_calendar WHERE source='builtin' AND trade_date < '2026-01-01'`)
 	return err
+}
+
+// TradingDaysBetween reads known open dates without filling or mutating the calendar.
+func (s *Store) TradingDaysBetween(ctx context.Context, from, to string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT trade_date FROM trade_calendar WHERE is_open=1 AND trade_date>=? AND trade_date<=? ORDER BY trade_date`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var dates []string
+	for rows.Next() {
+		var date string
+		if err := rows.Scan(&date); err != nil {
+			return nil, err
+		}
+		dates = append(dates, date)
+	}
+	return dates, rows.Err()
 }
 
 var builtInClosures = map[string]struct{}{
 	"2026-01-01": {}, "2026-02-16": {}, "2026-02-17": {}, "2026-02-18": {}, "2026-04-06": {}, "2026-05-01": {}, "2026-06-19": {}, "2026-09-25": {}, "2026-10-01": {}, "2026-10-02": {}, "2026-10-05": {}, "2026-10-06": {}, "2026-10-07": {},
 	"2027-01-01": {}, "2027-02-08": {}, "2027-02-09": {}, "2027-02-10": {}, "2027-04-05": {}, "2027-05-03": {}, "2027-06-09": {}, "2027-09-15": {}, "2027-10-01": {}, "2027-10-04": {}, "2027-10-05": {}, "2027-10-06": {}, "2027-10-07": {},
+}
+
+func IsBuiltInClosure(date string) bool {
+	_, ok := builtInClosures[date]
+	return ok
 }
 
 func (s *Store) IsTradingDay(ctx context.Context, date string) (bool, error) {

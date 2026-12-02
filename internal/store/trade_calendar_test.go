@@ -28,3 +28,21 @@ func TestIsTradingDayUsesBuiltInClosureAndPersistsResult(t *testing.T) {
 		t.Fatalf("calendar rows not persisted: %d, %v", count, err)
 	}
 }
+
+func TestTradingDaysBetweenReadsWithoutPersistingMissingDates(t *testing.T) {
+	s := openTestStore(t)
+	days, err := s.TradingDaysBetween(t.Context(), "2025-12-29", "2026-01-02")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(days) != 0 {
+		t.Fatalf("unexpected persisted trading days: %v", days)
+	}
+	var count int
+	if err := s.db.QueryRow(`SELECT count(*) FROM trade_calendar`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("read populated %d calendar rows", count)
+	}
+}
