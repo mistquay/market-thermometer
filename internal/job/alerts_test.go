@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"errors"
 	"math"
 	"path/filepath"
 	"sync"
@@ -421,6 +422,22 @@ func TestCompositeThermoTierSupportsIndexConditions(t *testing.T) {
 	value, err := engine.compositeDailyValue(ctx, store.AlertCondition{Kind: "index", Code: "000300", Metric: "thermo_tier"}, date)
 	if err != nil || value == nil || *value != 3 {
 		t.Fatalf("index thermo tier = %v, err=%v, want 3", value, err)
+	}
+}
+
+func TestCompositeDailyValueDistinguishesMissingDailyQuote(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "unsupported-daily.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer hub.Close()
+	engine := NewAlertEngine(st, hub, nil, time.Now)
+	value, err := engine.compositeDailyValue(ctx, store.AlertCondition{Kind: "crypto", Code: "BTCUSDT", Metric: "price"}, time.Now())
+	if value != nil || !errors.Is(err, errCompositeNoDailyValue) {
+		t.Fatalf("unsupported daily quote = %v, err=%v", value, err)
 	}
 }
 

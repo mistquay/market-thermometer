@@ -24,6 +24,7 @@ type CompositeAlert struct {
 	LastTriggeredAt int64            `json:"lastTriggeredAt"`
 	LastEvalDate    string           `json:"-"`
 	CreatedAt       int64            `json:"createdAt"`
+	DailyNote       string           `json:"dailyNote,omitempty"`
 }
 type AlertCondition struct {
 	Kind      string  `json:"kind"`
@@ -57,6 +58,8 @@ func (a *CompositeAlert) Validate() error {
 	if a.CooldownMin < 1 || a.CooldownMin > 10080 {
 		return fmt.Errorf("静默时间须为 1–10080 分钟")
 	}
+	hasCloseMetric := false
+	hasRealtimeOnlyPrice := false
 	for _, c := range a.Conditions {
 		if c.Kind != "stock" && c.Kind != "fund" && c.Kind != "crypto" && c.Kind != "index" {
 			return fmt.Errorf("条件标的类别无效")
@@ -68,8 +71,11 @@ func (a *CompositeAlert) Validate() error {
 			return fmt.Errorf("条件比较符无效")
 		}
 		switch c.Metric {
-		case "price", "change_pct", "ma20", "rsi14", "valuation_pct", "thermo_tier":
+		case "price", "change_pct":
+		case "ma20", "rsi14", "valuation_pct", "thermo_tier":
+			hasCloseMetric = true
 		case "factor_rank":
+			hasCloseMetric = true
 			if c.Kind != "stock" {
 				return fmt.Errorf("因子排名仅适用于股票")
 			}
@@ -79,9 +85,15 @@ func (a *CompositeAlert) Validate() error {
 		if (c.Metric == "price" || c.Metric == "change_pct") && (c.Op == "cross_up" || c.Op == "cross_down") {
 			return fmt.Errorf("价格和涨跌幅的上穿/下穿仅支持收盘评估")
 		}
+		if (c.Kind == "crypto" || c.Kind == "index") && (c.Metric == "price" || c.Metric == "change_pct") {
+			hasRealtimeOnlyPrice = true
+		}
 		if math.IsNaN(c.Threshold) || math.IsInf(c.Threshold, 0) {
 			return fmt.Errorf("条件阈值须为有限数字")
 		}
+	}
+	if hasCloseMetric && hasRealtimeOnlyPrice {
+		return fmt.Errorf("收盘指标不能与加密或指数价格条件混用")
 	}
 	for _, mute := range []string{a.MuteStart, a.MuteEnd} {
 		if mute == "" {
@@ -92,6 +104,17 @@ func (a *CompositeAlert) Validate() error {
 		}
 	}
 	return nil
+}
+
+// DailyEvaluationNote explains legacy rules that contain a condition without
+// a local daily-series definition.
+func (a CompositeAlert) DailyEvaluationNote() string {
+	for _, c := range a.Conditions {
+		if c.Kind == "crypto" || (c.Kind == "index" && c.Metric != "thermo_tier") {
+			return "含加密或指数条件但没有本地日线口径，收盘评估按 false 处理"
+		}
+	}
+	return ""
 }
 
 func (s *Store) migrateCompositeAlerts() error {

@@ -38,6 +38,8 @@ type compositeReading struct {
 	at    time.Time
 }
 
+var errCompositeNoDailyValue = errors.New("复合告警条件没有本地日线口径")
+
 type alertWatchRules struct {
 	alerts     []store.PriceAlert
 	composites []store.CompositeAlert
@@ -460,6 +462,10 @@ func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time
 		for _, condition := range alert.Conditions {
 			value, valueErr := e.compositeDailyValue(ctx, condition, date)
 			if valueErr != nil {
+				if errors.Is(valueErr, errCompositeNoDailyValue) {
+					values = append(values, false)
+					continue
+				}
 				conditionFailures = append(conditionFailures, valueErr)
 				ready = false
 				continue
@@ -598,7 +604,7 @@ func (e *AlertEngine) compositeDailyValue(ctx context.Context, condition store.A
 		return &value, nil
 	}
 	if condition.Kind != "stock" && condition.Kind != "fund" {
-		return nil, nil
+		return nil, errCompositeNoDailyValue
 	}
 	bars, err := e.store.StockBars(ctx, condition.Code, date.AddDate(-1, 0, 0).Format(time.DateOnly))
 	if err != nil {

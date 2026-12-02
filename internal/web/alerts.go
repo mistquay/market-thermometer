@@ -104,6 +104,9 @@ func (s *Server) listCompositeAlerts(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	for i := range items {
+		items[i].DailyNote = items[i].DailyEvaluationNote()
+	}
 	writeJSON(w, http.StatusOK, items)
 }
 
