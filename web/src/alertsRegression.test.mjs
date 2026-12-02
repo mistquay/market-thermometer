@@ -9,6 +9,15 @@ test('alert list responses are normalized and isolated by error boundaries', asy
   assert.match(endpoints, /priceAlerts: \(\) => requestList<PriceAlert>\('/)
   assert.match(endpoints, /priceAlertLogs: \(limit = 50\) => requestList<PriceAlertLog>\(/)
   assert.match(endpoints, /compositeAlerts: \(\) => requestList<CompositeAlert>\(/)
-  assert.match(source, /<ErrorBoundary resetKey="composite-alerts">\s*<CompositeAlertPanel \/>/s)
-  assert.match(source, /<ErrorBoundary resetKey="alert-dialog">\s*<AlertDialog/s)
+  assert.match(source, /<ErrorBoundary resetKey="composite-alerts"[^>]*>\s*<CompositeAlertPanel \/>/s)
+  assert.match(source, /<ErrorBoundary resetKey="alert-dialog"[^>]*>[\s\S]*<AlertDialog/s)
+})
+
+test('alert error fallback can close its owning dialog', async () => {
+  const boundary = await readFile(new URL('./ui/ErrorBoundary.tsx', import.meta.url), 'utf8')
+  const source = await readFile(new URL('./PriceAlerts.tsx', import.meta.url), 'utf8')
+  assert.match(boundary, /onClose\?: \(\) => void/)
+  assert.match(boundary, /this\.props\.onClose/)
+  assert.match(boundary, /关闭/)
+  assert.match(source, /ErrorBoundary[^>]*onClose=\{\(\) => setOpen\(false\)\}/)
 })

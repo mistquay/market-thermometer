@@ -1,9 +1,10 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
-import { AlertTriangle, Home, RotateCcw } from 'lucide-react'
+import { AlertTriangle, Home, RotateCcw, X } from 'lucide-react'
 
 type Props = {
   resetKey: string
   children: ReactNode
+  onClose?: () => void
 }
 
 type State = {
@@ -49,6 +50,10 @@ export class ErrorBoundary extends Component<Props, State> {
               <Home className="h-3.5 w-3.5" />
               返回总览
             </a>
+            {this.props.onClose && <button type="button" className="btn" onClick={this.props.onClose}>
+              <X className="h-3.5 w-3.5" />
+              关闭
+            </button>}
           </div>
         </div>
       </div>
