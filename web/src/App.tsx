@@ -109,6 +109,16 @@ const WORKSPACE_NAV: PageDef[] = [
   { path: 'data', label: '系统', group: '投研工作区', icon: SettingsIcon, keywords: 'data quality plugins settings 系统', el: () => <DataPage /> },
 ]
 
+const BREADCRUMB_GROUP: Record<string, string> = {
+  overview: '市场', history: '市场', signals: '市场',
+  quote: '看盘', funds: '看盘', screener: '选股',
+  backtest: '策略工作台', portfolio: '策略工作台', sim: '策略工作台', notes: '策略工作台',
+  crypto: '全球市场', predict: '全球市场',
+  plugins: '系统', data: '系统', quality: '系统', settings: '系统',
+}
+
+const BREADCRUMB_LABEL: Record<string, string> = { quote: 'K 线' }
+
 function currentPath() {
   const p = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]
   const canonical = HASH_ALIASES[p] ?? p
@@ -447,9 +457,9 @@ export default function App() {
               <Menu className="h-4 w-4" />
             </button>
             <div className="flex min-w-0 items-center gap-1.5 text-sm">
-              <span className="hidden text-[var(--ink-3)] sm:inline">{page.group}</span>
+              <span className="hidden text-[var(--ink-3)] sm:inline">{BREADCRUMB_GROUP[page.path] ?? page.group}</span>
               <ChevronRight className="hidden h-3.5 w-3.5 text-[var(--ink-3)] sm:inline" />
-              <span className="truncate font-semibold text-[var(--ink)]">{page.label}</span>
+              <span className="truncate font-semibold text-[var(--ink)]">{BREADCRUMB_LABEL[page.path] ?? page.label}</span>
             </div>
           </div>
 
