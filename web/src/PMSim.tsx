@@ -426,57 +426,6 @@ export function AccountPage({ id }: { id: number }) {
           <span className="muted small">最近 300 笔</span>
         </div>
         <div className="px-4 py-3"><DataTable rows={v.orders ?? []} columns={orderColumns} rowKey={(o) => o.id} storageKey="pm-orders" /></div>
-        <div className="hidden table-scroll scroll-y">
-          <table className="table static">
-            <thead>
-              <tr>
-                <th>时间</th>
-                <th>市场</th>
-                <th>方向</th>
-                <th className="num">请求</th>
-                <th>状态</th>
-                <th className="num">成交股数</th>
-                <th className="num">均价</th>
-                <th className="num">成交额</th>
-                <th className="num">手续费</th>
-                <th>来源</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(v.orders ?? []).map((o) => (
-                <tr key={o.id}>
-                  <td className="mono small nowrap text-[var(--ink-2)]">{hms(o.time)}</td>
-                  <td>
-                    <a className="link" href={`#/predict/${o.slug}`}>
-                      {o.question}
-                    </a>
-                  </td>
-                  <td className={o.side === 'buy' ? 'us-up font-medium' : 'us-down font-medium'}>
-                    {o.side === 'buy' ? '买' : '卖'} {o.outcomeName}
-                  </td>
-                  <td className="num mono small">
-                    {o.reqAmount ? money(o.reqAmount) : `${o.reqShares} 股`}
-                    {o.limit ? ` ≤${cents(o.limit)}` : ''}
-                  </td>
-                  <td>
-                    {o.status === 'rejected' ? (
-                      <span className="tag tag-bad" title={o.reason}>
-                        拒单：{o.reason}
-                      </span>
-                    ) : (
-                      <span className="tag tag-ok">{STATUS[o.status]}</span>
-                    )}
-                  </td>
-                  <td className="num mono">{o.fill.shares ? fmtNumber(o.fill.shares,2) : ''}</td>
-                  <td className="num mono">{o.fill.shares ? cents(o.fill.gross / o.fill.shares) : ''}</td>
-                  <td className="num mono">{o.fill.shares ? money(o.fill.gross) : ''}</td>
-                  <td className="num mono text-[var(--ink-2)]">{o.fill.shares ? money(o.fill.fee) : ''}</td>
-                  <td className="muted small">{o.source}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
       </section>
     </div>
   )
