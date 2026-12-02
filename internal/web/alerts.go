@@ -126,6 +126,26 @@ func (s *Server) saveCompositeAlert(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "复合告警数据无效")
 		return
 	}
+	if r.Method == http.MethodPut {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			writeErr(w, http.StatusBadRequest, "无效的复合告警 ID")
+			return
+		}
+		request.ID = id
+		if request.Enabled == nil {
+			existing, err := s.store.CompositeAlert(r.Context(), id)
+			if errors.Is(err, sql.ErrNoRows) {
+				writeErr(w, http.StatusNotFound, "复合告警不存在")
+				return
+			}
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "复合告警读取失败")
+				return
+			}
+			request.Enabled = &existing.Enabled
+		}
+	}
 	alert := store.CompositeAlert{ID: request.ID, Name: request.Name, Logic: request.Logic, Conditions: request.Conditions, CooldownMin: request.CooldownMin, MuteStart: request.MuteStart, MuteEnd: request.MuteEnd, LastTriggeredAt: request.LastTriggeredAt, EnabledSet: request.Enabled != nil}
 	if request.Enabled != nil {
 		alert.Enabled = *request.Enabled
@@ -133,12 +153,7 @@ func (s *Server) saveCompositeAlert(w http.ResponseWriter, r *http.Request) {
 		alert.Enabled = true
 	}
 	if r.Method == http.MethodPut {
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if err != nil || id <= 0 {
-			writeErr(w, http.StatusBadRequest, "无效的复合告警 ID")
-			return
-		}
-		alert.ID = id
+		alert.ID = request.ID
 	}
 	saved, err := s.store.SaveCompositeAlert(r.Context(), alert, s.now())
 	if err != nil {

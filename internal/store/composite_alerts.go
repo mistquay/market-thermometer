@@ -189,6 +189,11 @@ func (s *Store) CompositeAlerts(ctx context.Context) ([]CompositeAlert, error) {
 	}
 	return out, rows.Err()
 }
+
+func (s *Store) CompositeAlert(ctx context.Context, id int64) (CompositeAlert, error) {
+	return scanComposite(s.db.QueryRowContext(ctx, `SELECT id,name,logic,conditions_json,enabled,cooldown_min,mute_start,mute_end,last_triggered_at,last_eval_date,created_at FROM composite_alert WHERE id=?`, id))
+}
+
 func (s *Store) SaveCompositeAlert(ctx context.Context, a CompositeAlert, now time.Time) (CompositeAlert, error) {
 	if a.ID == 0 && !a.Enabled && !a.EnabledSet {
 		a.Enabled = true

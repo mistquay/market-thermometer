@@ -97,3 +97,51 @@ func TestCompositeAlertCreatePreservesExplicitDisabledState(t *testing.T) {
 		t.Fatalf("listed composite alert = %+v, want disabled", listed)
 	}
 }
+
+func TestCompositeAlertUpdatePreservesEnabledWhenOmitted(t *testing.T) {
+	h := newTestServer(t)
+	cookies := testAdminCookies(t, h)
+	base := `{"name":"沿用启用状态","logic":"and","conditions":[{"kind":"stock","code":"600519","metric":"price","op":"gte","threshold":1},{"kind":"stock","code":"600519","metric":"price","op":"lte","threshold":200000}],"cooldownMin":5}`
+
+	created := do(h, http.MethodPost, "/api/alerts/composite", base, cookies, "")
+	if created.Code != http.StatusOK {
+		t.Fatalf("create enabled composite alert: %d %s", created.Code, created.Body)
+	}
+	var enabled store.CompositeAlert
+	if err := json.Unmarshal(created.Body.Bytes(), &enabled); err != nil {
+		t.Fatal(err)
+	}
+	updated := do(h, http.MethodPut, fmt.Sprintf("/api/alerts/composite/%d", enabled.ID), `{"name":"沿用启用状态（更新）","logic":"and","conditions":[{"kind":"stock","code":"600519","metric":"price","op":"gte","threshold":2},{"kind":"stock","code":"600519","metric":"price","op":"lte","threshold":200000}],"cooldownMin":5}`, cookies, "")
+	if updated.Code != http.StatusOK {
+		t.Fatalf("update enabled composite alert: %d %s", updated.Code, updated.Body)
+	}
+	var enabledAfter store.CompositeAlert
+	if err := json.Unmarshal(updated.Body.Bytes(), &enabledAfter); err != nil {
+		t.Fatal(err)
+	}
+	if !enabledAfter.Enabled {
+		t.Fatal("omitted enabled must preserve an enabled rule")
+	}
+
+	disabledBody := strings.Replace(base, `"name":"沿用启用状态"`, `"name":"沿用禁用状态"`, 1)
+	disabledBody = strings.TrimSuffix(disabledBody, "}") + `,"enabled":false}`
+	disabled := do(h, http.MethodPost, "/api/alerts/composite", disabledBody, cookies, "")
+	if disabled.Code != http.StatusOK {
+		t.Fatalf("create disabled composite alert: %d %s", disabled.Code, disabled.Body)
+	}
+	var disabledAlert store.CompositeAlert
+	if err := json.Unmarshal(disabled.Body.Bytes(), &disabledAlert); err != nil {
+		t.Fatal(err)
+	}
+	updated = do(h, http.MethodPut, fmt.Sprintf("/api/alerts/composite/%d", disabledAlert.ID), strings.Replace(disabledBody, `,"enabled":false`, "", 1), cookies, "")
+	if updated.Code != http.StatusOK {
+		t.Fatalf("update disabled composite alert: %d %s", updated.Code, updated.Body)
+	}
+	var disabledAfter store.CompositeAlert
+	if err := json.Unmarshal(updated.Body.Bytes(), &disabledAfter); err != nil {
+		t.Fatal(err)
+	}
+	if disabledAfter.Enabled {
+		t.Fatal("omitted enabled must preserve a disabled rule")
+	}
+}
