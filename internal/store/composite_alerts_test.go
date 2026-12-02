@@ -108,7 +108,17 @@ func TestCompositeAlertDailyEvaluationNoteForRealtimeOnlyConditions(t *testing.T
 		{Kind: "crypto", Code: "BTCUSDT", Metric: "price"},
 		{Kind: "crypto", Code: "ETHUSDT", Metric: "change_pct"},
 	}}
+	if got := alert.DailyEvaluationNote(); got != "" {
+		t.Fatalf("pure realtime crypto rules should not expose a daily evaluation note: %q", got)
+	}
+}
+
+func TestCompositeAlertDailyEvaluationNoteForCloseMetricWithRealtimeLegacyCondition(t *testing.T) {
+	alert := CompositeAlert{Conditions: []AlertCondition{
+		{Kind: "stock", Code: "600519", Metric: "ma20"},
+		{Kind: "crypto", Code: "BTCUSDT", Metric: "price"},
+	}}
 	if got := alert.DailyEvaluationNote(); got == "" {
-		t.Fatal("pure realtime crypto rules should expose a daily evaluation note")
+		t.Fatal("legacy realtime condition alongside a close metric should expose a daily evaluation note")
 	}
 }

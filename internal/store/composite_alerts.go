@@ -125,6 +125,16 @@ func hasCloseMetricForCondition(metric string) bool {
 // DailyEvaluationNote explains legacy rules that contain a condition without
 // a local daily-series definition.
 func (a CompositeAlert) DailyEvaluationNote() string {
+	hasCloseMetric := false
+	for _, c := range a.Conditions {
+		if hasCloseMetricForCondition(c.Metric) {
+			hasCloseMetric = true
+			break
+		}
+	}
+	if !hasCloseMetric {
+		return ""
+	}
 	for _, c := range a.Conditions {
 		if c.Kind == "crypto" || (c.Kind == "index" && c.Metric != "thermo_tier") {
 			return "含加密或指数条件但没有本地日线口径，收盘评估按 false 处理"
