@@ -448,12 +448,13 @@ func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time
 			continue
 		}
 		values := make([]bool, 0, len(alert.Conditions))
+		ruleFailed := false
 		for _, condition := range alert.Conditions {
 			value, valueErr := e.compositeDailyValue(ctx, condition, date)
 			if valueErr != nil {
 				failures = append(failures, valueErr)
-				values = append(values, false)
-				continue
+				ruleFailed = true
+				break
 			}
 			if value == nil {
 				values = append(values, false)
@@ -464,14 +465,17 @@ func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time
 				prior, priorErr := e.previousCompositeValue(ctx, condition, date)
 				if priorErr != nil {
 					failures = append(failures, priorErr)
-					values = append(values, false)
-					continue
+					ruleFailed = true
+					break
 				}
 				if prior != nil {
 					previous = []float64{*prior}
 				}
 			}
 			values = append(values, matchComposite(condition, *value, previous...))
+		}
+		if ruleFailed {
+			continue
 		}
 		satisfied := alert.Logic == "or" && slices.Contains(values, true)
 		if alert.Logic != "or" {
