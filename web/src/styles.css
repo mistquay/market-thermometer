@@ -597,6 +597,9 @@
   .quote-workspace-actions { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 5px; }
   .quote-workspace-actions .quote-workspace-title { width: 100%; }
   .quote-mobile-actions, .quote-mobile-close { display: none; }
+  @media (min-width: 1001px) {
+    .quote-quick-nav { display: none; }
+  }
 
   @media (max-width: 1000px) {
     .bt-layout, .pf-layout, .pf-two { grid-template-columns: 1fr; }
