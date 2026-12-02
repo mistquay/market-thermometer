@@ -450,6 +450,10 @@ func (e *AlertEngine) EvaluateDaily(ctx context.Context, day string) error {
 }
 
 func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time) error {
+	return e.evaluateCompositeDailyWithValue(ctx, date, e.compositeDailyValue)
+}
+
+func (e *AlertEngine) evaluateCompositeDailyWithValue(ctx context.Context, date time.Time, dailyValue func(context.Context, store.AlertCondition, time.Time) (*float64, error)) error {
 	alerts, err := e.store.CompositeAlerts(ctx)
 	if err != nil {
 		return err
@@ -460,7 +464,7 @@ func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time
 		var conditionFailures []error
 		ready := true
 		for _, condition := range alert.Conditions {
-			value, valueErr := e.compositeDailyValue(ctx, condition, date)
+			value, valueErr := dailyValue(ctx, condition, date)
 			if valueErr != nil {
 				if errors.Is(valueErr, errCompositeNoDailyValue) {
 					values = append(values, false)

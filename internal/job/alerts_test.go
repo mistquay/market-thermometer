@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -448,6 +449,40 @@ func TestCompositeDailyValueDistinguishesMissingDailyQuote(t *testing.T) {
 	value, err := engine.compositeDailyValue(ctx, store.AlertCondition{Kind: "crypto", Code: "BTCUSDT", Metric: "price"}, time.Now())
 	if value != nil || !errors.Is(err, errCompositeNoDailyValue) {
 		t.Fatalf("unsupported daily quote = %v, err=%v", value, err)
+	}
+}
+
+func TestCompositeDailyEvaluationContinuesAfterRuleError(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "composite-rule-error.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	date := time.Date(2026, 11, 30, 18, 0, 0, 0, ds.Shanghai)
+	if _, err := st.SaveCompositeAlert(ctx, store.CompositeAlert{Name: "bad", Logic: "and", Conditions: []store.AlertCondition{{Kind: "stock", Code: "bad", Metric: "price", Op: "gte", Threshold: 1}, {Kind: "stock", Code: "bad", Metric: "price", Op: "gte", Threshold: 1}}, CooldownMin: 1}, date); err != nil {
+		t.Fatal(err)
+	}
+	good, err := st.SaveCompositeAlert(ctx, store.CompositeAlert{Name: "good", Logic: "and", Conditions: []store.AlertCondition{{Kind: "stock", Code: "good", Metric: "price", Op: "gte", Threshold: 1}, {Kind: "stock", Code: "good", Metric: "price", Op: "gte", Threshold: 1}}, CooldownMin: 1}, date)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer hub.Close()
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return date })
+	err = engine.evaluateCompositeDailyWithValue(ctx, date, func(_ context.Context, condition store.AlertCondition, _ time.Time) (*float64, error) {
+		if condition.Code == "bad" {
+			return nil, errors.New("synthetic condition failure")
+		}
+		value := 10.0
+		return &value, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "bad") {
+		t.Fatalf("expected bad rule error, got %v", err)
+	}
+	logs, err := st.PriceAlertLogs(ctx, 10)
+	if err != nil || len(logs) != 1 || logs[0].AlertID != -good.ID {
+		t.Fatalf("later rule was not evaluated after error: logs=%v err=%v", logs, err)
 	}
 }
 
