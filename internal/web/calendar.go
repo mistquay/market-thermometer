@@ -213,13 +213,17 @@ func computeBrinson(items []store.SectorETFRow, holdings []store.PortfolioItem) 
 	}
 	benchmarkReturn := 0.0
 	if validItems > 0 {
-		benchmarkReturn = (func() float64 {
-			var sum float64
-			for category, count := range benchmarkCount {
-				sum += benchmarkReturnSum[category] / float64(count) * float64(count)
-			}
-			return sum / float64(validItems)
-		})()
+		// A category contributes with the count of all ETFs in that category,
+		// while the category return itself uses only rows with a known return.
+		var weightedSum float64
+		var weightedCount int
+		for category, count := range benchmarkCount {
+			weightedSum += benchmarkReturnSum[category] / float64(count) * float64(categoryCount[category])
+			weightedCount += categoryCount[category]
+		}
+		if weightedCount > 0 {
+			benchmarkReturn = weightedSum / float64(weightedCount)
+		}
 	}
 	benchmarkReturnByCategory := map[string]float64{}
 	for category := range categoryCount {

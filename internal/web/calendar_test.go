@@ -68,6 +68,30 @@ func TestBrinsonUsesTotalBenchmarkForCategoryWithoutReturn(t *testing.T) {
 	}
 }
 
+func TestBrinsonPartialNilReturnsUseAllETFCountWithinValidCategories(t *testing.T) {
+	retA1, retA2, retB := 0.10, 0.20, 0.00
+	rows, benchmark := computeBrinson([]store.SectorETFRow{
+		{Code: "A1", Category: "甲", Ret20D: &retA1},
+		{Code: "A2", Category: "甲"},
+		{Code: "A3", Category: "甲", Ret20D: &retA2},
+		{Code: "B1", Category: "乙", Ret20D: &retB},
+	}, []store.PortfolioItem{
+		{Kind: store.SecFund, Code: "A1", Weight: 0.5},
+		{Kind: store.SecFund, Code: "B1", Weight: 0.5},
+	})
+	if math.Abs(benchmark-0.1125) > 1e-12 {
+		t.Fatalf("partial-nil benchmark = %v, want 0.1125", benchmark)
+	}
+	var portfolioReturn, effects float64
+	for _, row := range rows {
+		portfolioReturn += row.PortfolioWeight * row.PortfolioReturn
+		effects += row.AllocationEffect + row.SelectionEffect + row.InteractionEffect
+	}
+	if math.Abs(effects-(portfolioReturn-benchmark)) > 1e-9 {
+		t.Fatalf("partial-nil Brinson identity failed: effects=%v portfolio=%v benchmark=%v", effects, portfolioReturn, benchmark)
+	}
+}
+
 func TestBrinsonReturnsEmptyPortfolioRowsWhenWeightsAreZero(t *testing.T) {
 	ret := 0.1
 	rows, _ := computeBrinson([]store.SectorETFRow{{Code: "A", Category: "甲", Ret20D: &ret}}, []store.PortfolioItem{{Kind: store.SecFund, Code: "A", Weight: 0}})
