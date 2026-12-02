@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -20,6 +22,7 @@ type CompositeAlert struct {
 	MuteStart       string           `json:"muteStart,omitempty"`
 	MuteEnd         string           `json:"muteEnd,omitempty"`
 	LastTriggeredAt int64            `json:"lastTriggeredAt"`
+	LastEvalDate    string           `json:"-"`
 	CreatedAt       int64            `json:"createdAt"`
 }
 type AlertCondition struct {
@@ -85,13 +88,38 @@ func (a *CompositeAlert) Validate() error {
 }
 
 func (s *Store) migrateCompositeAlerts() error {
-	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS composite_alert (id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,logic TEXT NOT NULL,conditions_json TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,cooldown_min INTEGER NOT NULL DEFAULT 60,mute_start TEXT NOT NULL DEFAULT '',mute_end TEXT NOT NULL DEFAULT '',last_triggered_at INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL)`)
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS composite_alert (id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,logic TEXT NOT NULL,conditions_json TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,cooldown_min INTEGER NOT NULL DEFAULT 60,mute_start TEXT NOT NULL DEFAULT '',mute_end TEXT NOT NULL DEFAULT '',last_triggered_at INTEGER NOT NULL DEFAULT 0,last_eval_date TEXT NOT NULL DEFAULT '',created_at INTEGER NOT NULL)`); err != nil {
+		return err
+	}
+	rows, err := s.db.Query(`PRAGMA table_info(composite_alert)`)
+	if err != nil {
+		return err
+	}
+	hasEvalDate := false
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, typ string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &defaultValue, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == "last_eval_date" {
+			hasEvalDate = true
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if !hasEvalDate {
+		_, err = s.db.Exec(`ALTER TABLE composite_alert ADD COLUMN last_eval_date TEXT NOT NULL DEFAULT ''`)
+	}
 	return err
 }
 func scanComposite(row interface{ Scan(...any) error }) (CompositeAlert, error) {
 	var a CompositeAlert
 	var encoded string
-	if err := row.Scan(&a.ID, &a.Name, &a.Logic, &encoded, &a.Enabled, &a.CooldownMin, &a.MuteStart, &a.MuteEnd, &a.LastTriggeredAt, &a.CreatedAt); err != nil {
+	if err := row.Scan(&a.ID, &a.Name, &a.Logic, &encoded, &a.Enabled, &a.CooldownMin, &a.MuteStart, &a.MuteEnd, &a.LastTriggeredAt, &a.LastEvalDate, &a.CreatedAt); err != nil {
 		return a, err
 	}
 	if err := json.Unmarshal([]byte(encoded), &a.Conditions); err != nil {
@@ -100,7 +128,7 @@ func scanComposite(row interface{ Scan(...any) error }) (CompositeAlert, error) 
 	return a, nil
 }
 func (s *Store) CompositeAlerts(ctx context.Context) ([]CompositeAlert, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,logic,conditions_json,enabled,cooldown_min,mute_start,mute_end,last_triggered_at,created_at FROM composite_alert ORDER BY id DESC`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,logic,conditions_json,enabled,cooldown_min,mute_start,mute_end,last_triggered_at,last_eval_date,created_at FROM composite_alert ORDER BY id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -124,9 +152,9 @@ func (s *Store) SaveCompositeAlert(ctx context.Context, a CompositeAlert, now ti
 	}
 	encoded, _ := json.Marshal(a.Conditions)
 	if a.ID == 0 {
-		return scanComposite(s.db.QueryRowContext(ctx, `INSERT INTO composite_alert(name,logic,conditions_json,enabled,cooldown_min,mute_start,mute_end,created_at) VALUES(?,?,?,?,?,?,?,?) RETURNING id,name,logic,conditions_json,enabled,cooldown_min,mute_start,mute_end,last_triggered_at,created_at`, a.Name, a.Logic, encoded, a.Enabled, a.CooldownMin, a.MuteStart, a.MuteEnd, now.UnixMilli()))
+		return scanComposite(s.db.QueryRowContext(ctx, `INSERT INTO composite_alert(name,logic,conditions_json,enabled,cooldown_min,mute_start,mute_end,created_at) VALUES(?,?,?,?,?,?,?,?) RETURNING id,name,logic,conditions_json,enabled,cooldown_min,mute_start,mute_end,last_triggered_at,last_eval_date,created_at`, a.Name, a.Logic, encoded, a.Enabled, a.CooldownMin, a.MuteStart, a.MuteEnd, now.UnixMilli()))
 	}
-	return scanComposite(s.db.QueryRowContext(ctx, `UPDATE composite_alert SET name=?,logic=?,conditions_json=?,enabled=?,cooldown_min=?,mute_start=?,mute_end=? WHERE id=? RETURNING id,name,logic,conditions_json,enabled,cooldown_min,mute_start,mute_end,last_triggered_at,created_at`, a.Name, a.Logic, encoded, a.Enabled, a.CooldownMin, a.MuteStart, a.MuteEnd, a.ID))
+	return scanComposite(s.db.QueryRowContext(ctx, `UPDATE composite_alert SET name=?,logic=?,conditions_json=?,enabled=?,cooldown_min=?,mute_start=?,mute_end=? WHERE id=? RETURNING id,name,logic,conditions_json,enabled,cooldown_min,mute_start,mute_end,last_triggered_at,last_eval_date,created_at`, a.Name, a.Logic, encoded, a.Enabled, a.CooldownMin, a.MuteStart, a.MuteEnd, a.ID))
 }
 func (s *Store) DeleteCompositeAlert(ctx context.Context, id int64) error {
 	var n int64
@@ -135,6 +163,17 @@ func (s *Store) DeleteCompositeAlert(ctx context.Context, id int64) error {
 func (s *Store) TouchCompositeAlert(ctx context.Context, id int64, now time.Time) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE composite_alert SET last_triggered_at=? WHERE id=?`, now.UnixMilli(), id)
 	return err
+}
+
+// ClaimCompositeDailyEvaluation atomically reserves one evaluation per trading date.
+func (s *Store) ClaimCompositeDailyEvaluation(ctx context.Context, id int64, date string) (bool, error) {
+	var claimed int64
+	err := s.db.QueryRowContext(ctx, `UPDATE composite_alert SET last_eval_date=?
+		WHERE id=? AND enabled=1 AND (last_eval_date IS NULL OR last_eval_date<>?) RETURNING id`, date, id, date).Scan(&claimed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && claimed > 0, err
 }
 
 // ObserveComposite atomically applies cooldown and silent-window checks for a satisfied rule.

@@ -154,7 +154,7 @@ func TestDailyCompositeAlertsEvaluateMovingAverageAndRSI(t *testing.T) {
 	}
 	defer st.Close()
 	now := time.Date(2026, 11, 30, 18, 0, 0, 0, ds.Shanghai)
-	alert, err := st.SaveCompositeAlert(ctx, store.CompositeAlert{Name: "收盘复合", Logic: "and", Conditions: []store.AlertCondition{{Kind: "stock", Code: "600519", Metric: "ma20", Op: "gte", Threshold: 100}, {Kind: "stock", Code: "600519", Metric: "rsi14", Op: "gte", Threshold: 50}}, CooldownMin: 60}, now)
+	alert, err := st.SaveCompositeAlert(ctx, store.CompositeAlert{Name: "收盘复合", Logic: "and", Conditions: []store.AlertCondition{{Kind: "stock", Code: "600519", Metric: "ma20", Op: "gte", Threshold: 100}, {Kind: "stock", Code: "600519", Metric: "rsi14", Op: "gte", Threshold: 50}}, CooldownMin: 1}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,12 @@ func TestDailyCompositeAlertsEvaluateMovingAverageAndRSI(t *testing.T) {
 	}
 	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
 	defer hub.Close()
-	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	currentNow := now
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return currentNow })
+	if err := engine.EvaluateDaily(ctx, now.Format(time.DateOnly)); err != nil {
+		t.Fatal(err)
+	}
+	currentNow = now.Add(2 * time.Hour)
 	if err := engine.EvaluateDaily(ctx, now.Format(time.DateOnly)); err != nil {
 		t.Fatal(err)
 	}

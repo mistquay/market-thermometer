@@ -437,6 +437,13 @@ func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time
 		return err
 	}
 	for _, alert := range alerts {
+		claimed, claimErr := e.store.ClaimCompositeDailyEvaluation(ctx, alert.ID, date.Format(time.DateOnly))
+		if claimErr != nil {
+			return claimErr
+		}
+		if !claimed {
+			continue
+		}
 		values := make([]bool, 0, len(alert.Conditions))
 		for _, condition := range alert.Conditions {
 			value, valueErr := e.compositeDailyValue(ctx, condition, date)
