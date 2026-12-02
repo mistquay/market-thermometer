@@ -156,8 +156,8 @@ func (s *Server) industryAttribution(w http.ResponseWriter, r *http.Request) {
 				total += holding.Weight
 			}
 		}
-		if total == 0 {
-			warnings = append(warnings, "组合总权重为 0，暂无可计算的归因")
+		if warning := portfolioWeightWarning(total, holdings); warning != "" {
+			warnings = append(warnings, warning)
 		}
 		knownCodes := make(map[string]bool, len(items))
 		for _, item := range items {
@@ -175,6 +175,13 @@ func (s *Server) industryAttribution(w http.ResponseWriter, r *http.Request) {
 		payload["warning"] = strings.Join(warnings, "；")
 	}
 	writeJSON(w, http.StatusOK, payload)
+}
+
+func portfolioWeightWarning(total float64, holdings []store.PortfolioItem) string {
+	if total == 0 && len(holdings) > 0 {
+		return "组合总权重为 0，暂无可计算的归因"
+	}
+	return ""
 }
 
 type brinsonRow struct {

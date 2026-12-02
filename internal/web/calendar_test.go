@@ -100,6 +100,15 @@ func TestBrinsonReturnsEmptyPortfolioRowsWhenWeightsAreZero(t *testing.T) {
 	}
 }
 
+func TestPortfolioWeightWarningSkipsEmptyPortfolio(t *testing.T) {
+	if got := portfolioWeightWarning(0, nil); got != "" {
+		t.Fatalf("empty portfolio warning = %q, want empty", got)
+	}
+	if got := portfolioWeightWarning(0, []store.PortfolioItem{{Code: "A"}}); got == "" {
+		t.Fatal("non-empty zero-weight portfolio should be warned")
+	}
+}
+
 func TestCorporateEventCSVRejectsPrefixedSecurityCode(t *testing.T) {
 	if _, err := parseCorporateEventCSVRow([]string{"stock", "sh600519", "earnings", "2026-12-15", "年报"}); err == nil {
 		t.Fatal("prefixed security codes must be rejected")
