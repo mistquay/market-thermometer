@@ -7,6 +7,8 @@ import { pct } from './temperature'
 import { useTheme } from './theme'
 import { RENDERERS, useKlineRenderer, type KlineData, type KlineMarker, type KlineTradeFocus } from './kline/kline'
 import { NotesBox } from './NotesBox'
+import QuoteQuickNav from './QuoteQuickNav'
+import QuoteResearchPane from './QuoteResearchPane'
 import { useToast } from './ui/Feedback'
 import { useLiveStream } from './hooks/useLiveStream'
 import { SetAlertButton } from './PriceAlerts'
@@ -867,23 +869,7 @@ export default function Quote() {
         </div>
       </div>
 
-      <nav aria-label="快速切换证券" className="quote-quick-nav flex h-10 min-w-0 items-center gap-1.5 overflow-x-auto whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--panel)] px-2">
-        {groups.map((group) => (
-          <button type="button" key={group.key} aria-pressed={activeGroup === group} onClick={() => setQuickGroup(group.key)}
-            className={`h-7 shrink-0 rounded-md px-2 text-xs ${activeGroup === group ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]' : 'text-[var(--ink-2)] hover:bg-[var(--panel-2)]'}`}>
-            {group.label}
-          </button>
-        ))}
-        <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-[var(--line)]" />
-        {activeGroup.items.map((item) => {
-          const active = target?.code === item.code && target.kind === item.kind
-          return <a key={`${item.kind}:${item.code}`} href={quoteHash(item)} aria-current={active ? 'true' : undefined}
-            className={`flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs no-underline ${active ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-[var(--line)] text-[var(--ink-2)] hover:border-[var(--accent)]'}`}>
-            <span className="tabular-nums">{item.code}</span>
-            {item.name && item.name !== item.code && <span>{item.name}</span>}
-          </a>
-        })}
-      </nav>
+      <QuoteQuickNav groups={groups} activeKey={activeGroup.key} target={target} onGroupChange={setQuickGroup} />
 
       <div className="quote-workspace-shell" style={{ '--quote-left': `${workspaceLeft}px`, '--quote-right': `${workspaceRight}px` } as React.CSSProperties}>
         <div className="quote-workspace">
@@ -908,25 +894,7 @@ export default function Quote() {
           <span className="muted text-xs">Alt + ↑ / ↓ 切换</span>
         </section>}
         <div className="quote-resizer quote-resizer-right" role="separator" aria-orientation="vertical" aria-label="调整右栏宽度" onPointerDown={(event) => beginResize('right', event)} />
-        <aside className={`quote-workspace-pane quote-workspace-actions ${mobilePane === 'right' ? 'mobile-open' : ''}`} aria-label="盘口与研究工具">
-          <div className="quote-workspace-title">盘口与研究</div>
-          <details open={rightSections.orderbook} onToggle={(event) => { const open = event.currentTarget.open; setRightSections((current) => ({ ...current, orderbook: open })) }}>
-            <summary className="cursor-pointer text-xs font-semibold">五档盘口</summary>
-            {liveQuote && (liveQuote.bids?.length || liveQuote.asks?.length) ? <div className="mt-2 grid gap-1 text-[11px] mono">
-              {(liveQuote.asks ?? []).slice(0, 5).reverse().map((level, index) => <div className="down" key={`ask-${index}`}>卖{5 - index} {fmtNumber(level.price, data?.kind === 'fund' ? 3 : 2)} <span className="text-[var(--ink-3)]">{level.vol}</span></div>)}
-              {(liveQuote.bids ?? []).slice(0, 5).map((level, index) => <div className="up" key={`bid-${index}`}>买{index + 1} {fmtNumber(level.price, data?.kind === 'fund' ? 3 : 2)} <span className="text-[var(--ink-3)]">{level.vol}</span></div>)}
-            </div> : <div className="muted mt-2 text-xs">暂无盘口数据</div>}
-          </details>
-          <details open={rightSections.alerts} onToggle={(event) => { const open = event.currentTarget.open; setRightSections((current) => ({ ...current, alerts: open })) }}>
-            <summary className="cursor-pointer text-xs font-semibold">最近价格告警</summary>
-            <div className="mt-2 grid gap-1.5 text-[11px]">{recentAlertLogs.length ? recentAlertLogs.map((entry) => <div key={entry.id}><span className="mono">{new Date(entry.triggeredAt).toLocaleString('zh-CN')}</span><div className="text-[var(--ink-2)]">{entry.message}</div></div>) : <div className="muted">暂无触发记录</div>}</div>
-          </details>
-          <details open={rightSections.notes} onToggle={(event) => { const open = event.currentTarget.open; setRightSections((current) => ({ ...current, notes: open })) }}>
-            <summary className="cursor-pointer text-xs font-semibold">该标的研究笔记</summary>
-            <div className="mt-2"><NotesBox target={data ? `${data.kind}:${data.code}` : ''} label={data ? `${data.code} ${data.name}` : '当前标的'} /></div>
-          </details>
-          <button type="button" className="quote-mobile-close" onClick={() => setMobilePane(null)}>关闭</button>
-        </aside>
+        <QuoteResearchPane data={data} liveQuote={liveQuote} recentAlertLogs={recentAlertLogs} rightSections={rightSections} setRightSections={setRightSections} mobilePane={mobilePane} setMobilePane={setMobilePane} />
         </div>
         <div className="quote-mobile-actions" aria-label="移动端工作区抽屉">
           <button type="button" className="btn btn-ghost text-xs" onClick={() => setMobilePane('left')}>自选 / 最近</button>
