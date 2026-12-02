@@ -579,6 +579,21 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | RC6 | `69687f1` | 主板 ST 在缺少历史逐日帽子状态时继续采用 5% 幅度，依据当前 `priceLimitRate` 的名称前缀规则；待取得逐日帽子数据后再核实。 |
 | RC8 | `544c52c` | `NormalizeHost` 先解析带端口的主机名和 IPv6，再统一规范化；无效环境变量条目写日志并忽略。 |
 | RC7 | `de327a6` | DataTable 迁移沿用上一轮已完成部分；修复 `JobStatusPill` 在 StrictMode 下于 setState updater 内发布完成事件的问题，并补充源代码回归测试。 |
+| RD1 | `ce65f93` | 国债现金收益在没有新观测的交易日沿用上一条曲线值，超过 14 个自然日仍回退固定 2%；新增共享游标回归。 |
+| RD2 | `c847bf9` | 选股 DataTable 恢复自选、因子排名、估值分位、基本面、后验收益、MA200 着色和成交额列；表头排序改为服务端受控排序。 |
+| RD3 | `9bc4e0a` | 风格罗盘改用 `LatestFinalDate` 和本地交易日历，盘中未定稿 K 线不再进入计算，沪深300自身滞后也会标记过期。 |
+| RD4 | `b8157ba` | 行情流和 PM 流共用会话复核，支持测试注入复核间隔；会话删除后实时行情流关闭。 |
+| RE1 | `4768141` | 删除破坏 ECharts 初始化顺序的内部分块，集中注册 `echarts/core`，恢复数据页历史 ECharts 预览；浏览器复现的 `i is not a constructor` 消失。单一 ECharts 分块约 655 kB，构建保留默认警告。 |
+| RE2 | `6e69aac` | K 线面板实际位于中栏，左右栏使用 pointer 拖拽分隔条并持久化宽度，1024px 以下改为单栏和移动端抽屉入口。 |
+| RE3 | `b6611ae` | 顶部面包屑按新工作区导航显示，例如「看盘 > K 线」，不再显示旧分组名。 |
+| RD5 | `6b46fc4` | 人工 5xx 提示保留，原始内部错误通过 `writeInternal` 脱敏并记录 requestId；requestId 改用原子计数器。 |
+| RD6 | `fa7a64a` | 首次回填取消按日期记录并跳过当天，30 分钟超时计入失败，跨日累计失败达到 3 次后停止自动排队；新增可注入超时回归。 |
+| RD7 | `c09b6ac` | 选股快照在构建前读取数据版本，`InsertMissingBars` 递增版本，扩展字段、财报和分红写入均覆盖快照失效回归。 |
+| RD8 | `f5ce456` | `loadModules()` 拆到独立 effect，Overview 刷新不再触发模块配置重复请求。 |
+| RD9 | `cf31ab2` | 浅色主题 `--ink-3` 调整为 `#5b6b82`，与 `--ink-2` 分层且小字号对比度达到 4.95:1。 |
+| RE5 | `893f2b8` | 沪深300全收益雷达项默认隐藏气泡，只保留可避让标签，避免与价格指数重叠。 |
+| RE6 | `cca6285` | 删除 Screener、Sim、PMSim 的隐藏旧表，DataTable 成为唯一可见表格路径。 |
+| RE4 | — | 跳过：现有通用策略诊断已有 walk-forward，但温度计专用参数热力图、候选参数集确认和审计仍未形成完整闭环，避免在本轮收口前半成品化。 |
 
 ### Batch D（投研进阶，按额度挑做）
 - [x] `D1` 交易日历 + 数据源健康度（新增 SQLite `trade_calendar` 与 2026/2027 内置休市日，调度改用日历判断；统一 HTTP 请求统计成功率、403/501、延迟并按健康接口访问时持久化到 SQLite）
@@ -598,3 +613,4 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | B | `950c95e`, `056fb8a`, `2804eeb`, `963d315`, `6e5422d`, `01daf28`, `d065b6d`, `b326570`, `1795662`, `20b9418`, `3f8081e`, `defcef4` | `gofmt -l ./cmd ./internal` 无输出，`go vet ./...`、`CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./internal/job ./internal/web ./internal/store`、`cd web && npm run build` 和 9 项前端单测通过。Vite 仍提示 533.46 kB ECharts 安装分块，留给 C2。 | 8092 副本验证：B1 沪深300合并 5,321 天；B2 财报 300/5,231、前 300 中 268 只股息率、海外 7/7；B3 五组罗盘至 12-01；B4 V=20.7 对应 ERP 79.3%、雷达 PE 分位 52.5%；B5 全收益 463 日对齐；B6 五组模型体检状态 green；B7 预热后选股 12 ms、广度 2 ms；B8 Playwright 首页初始 overview 请求基线为 2 次，改动移除引导重复请求；B9 9 项单测和亮暗主题 token 构建通过。截图位于 `data/scratch/p7/_verify/output/playwright/`。 | B2 StockDB 未启动，未运行其二进制；全球指数先受副本代理影响，临时直连后完成 7/7 并恢复配置。B7 首次全市场物化仍有 DuckDB 冷构建耗时，启动预热仅在嵌入式生产静态服务启用，避免测试竞态。B9 保留格式工具与图表/输入精度计算中的 `.toFixed`。 | 待审核 |
 | C | `5454c34`, `6426ba5`, `91544e2`, `de327a6` | C5 完整领域路由注册与 PMProposals 短缓存共享查询，C6 `applyRuntime` 三领域拆分与统一日线截止裁剪，RC1/RC7 补齐导航与任务完成事件；`gofmt`、`go vet`、受影响 Go 测试、前端 `npm run build` 和 20 项 `npm test` 通过。 | 8092 副本确认侧栏桌面/移动抽屉可见，截图 `rc1-desktop-sidebar.png`、`rc1-mobile-drawer.png`；未知 API 仍返回 401。 | C7 Quote/Predict/CustomStrategy/api.ts 大文件拆分留待下一轮，RC7 仅修复任务完成事件，DataTable 迁移按上一轮结论跳过。 | 待审核 |
 | D | `0021d73`, `0b98aea`, `c7ffee4`, `b7b282a` | D1–D3 受影响 Go 测试、`go vet`、前端 `npm run build` 和 20 项 `npm test` 通过；收口另行通过全量 `go test -count=1 ./...`、指定包 `-race`。 | D1 数据页真实副本截图 `data/scratch/p7/_verify/d1-source-health.png`，显示健康面板与真实副本数据。D2 代码测试通过，浏览器截图 `d2-quote-workspace.png` 仍遇已有 ECharts/行情渲染器 `x is not a constructor`，工作区未完成可见验收。D3 使用已有真实副本回测数据路径的走步/压力测试和参数扫描回归。 | D4–D8 未做：因子 IC、行业归因、事件日历、复合告警、DuckDB 保留策略留待后续；D1 直接绕过统一 `datasource.GetBody` 的插件请求暂不计入健康统计。 | 待审核 |
+| Round6 | `4768141`, `ce65f93`, `c847bf9`, `9bc4e0a`, `b8157ba`, `6e69aac`, `b6611ae`, `6b46fc4`, `fa7a64a`, `c09b6ac`, `f5ce456`, `cf31ab2`, `893f2b8`, `cca6285` | RD1–RD9、RE1–RE3、RE5–RE6 受影响包测试、`go vet`、前端构建和 24 项前端单测通过；RE1 后 ECharts 单分块约 655 kB，构建仅保留 Vite 警告。最终收口还需重跑全量 Go 与 race 门禁。 | 当前 HEAD 已在 `review-1201` 副本以 8092 启动，RE1 修复后 overview/quote/screener/backtest/history/data 六页控制台错误均为 0（仅登录表单无障碍 verbose）；RE2 另存 `quote-desktop-re2.png`、`quote-mobile-re2.png`。Round6 截图存于 `data/scratch/p7/_verify/round6/`。 | RE4 跳过，温度计专用 walk-forward 热力图、候选参数集确认和审计未在本轮实现。C7 剩余 Quote/Predict/CustomStrategy/api.ts 拆分及 D4–D8 未做，避免扩大改动面。 | 待审核 |
