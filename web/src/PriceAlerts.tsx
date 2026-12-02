@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Bell, BellPlus, X } from 'lucide-react'
-import { api, type AlertMetric, type AlertTarget, type CompositeAlert, type CompositeCondition, type CompositeMetric, type PriceAlert, type PriceAlertInput, type PriceAlertLog } from './api'
+import { api, type AlertMetric, type AlertTarget, type AlertWatchStatus, type CompositeAlert, type CompositeCondition, type CompositeMetric, type PriceAlert, type PriceAlertInput, type PriceAlertLog } from './api'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useToast } from './ui/Feedback'
 import { ErrorBoundary } from './ui/ErrorBoundary'
@@ -18,8 +18,6 @@ const compositeMetricOptions = (condition: CompositeCondition) => Object.entries
   if (condition.kind === 'index' && closeCompositeMetrics.has(value as CompositeMetric) && value !== 'thermo_tier') return value === condition.metric
   return true
 })
-type AlertWatchStatus = { topic: string; message: string }
-
 function CompositeAlertPanel() {
   const toast = useToast()
   const [items, setItems] = useState<CompositeAlert[]>([])
@@ -62,7 +60,7 @@ function CompositeAlertPanel() {
   </div>
 }
 
-function AlertDialog({ target, onClose, recent, watchStatus, startWithForm = false }: { target?: AlertTarget; onClose: () => void; recent?: PriceAlertLog; watchStatus?: AlertWatchStatus; startWithForm?: boolean }) {
+function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithForm = false }: { target?: AlertTarget; onClose: () => void; recent?: PriceAlertLog; watchStatuses?: AlertWatchStatus[]; startWithForm?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const title = useId()
   const toast = useToast()
@@ -127,7 +125,7 @@ function AlertDialog({ target, onClose, recent, watchStatus, startWithForm = fal
         <button type="button" className="btn btn-ghost" aria-label="关闭告警窗口" onClick={onClose}><X className="h-4 w-4" /></button>
       </div>
       {error && <div className="error" role="alert">{error}</div>}
-      {watchStatus && <div className="error" role="alert">{watchStatus.message}</div>}
+      {watchStatuses.map((status) => <div className="error" role="alert" key={status.topic}>{status.topic}：{status.message}</div>)}
       {creating ? <form onSubmit={save} key={editing?.id ?? 'new'} className="grid gap-4 text-sm">
         {!target && <div className="grid gap-3 sm:grid-cols-3">
           <label className="grid gap-1">类别<select className={inputClass} value={kind} onChange={(e) => {
@@ -208,7 +206,14 @@ export function AlertCenter({ createOpen, onCreateClose }: { createOpen: boolean
   const [open, setOpen] = useState(false)
   const [unread, setUnread] = useState(false)
   const [recent, setRecent] = useState<PriceAlertLog>()
-  const [watchStatus, setWatchStatus] = useState<AlertWatchStatus>()
+  const [watchStatuses, setWatchStatuses] = useState<Record<string, AlertWatchStatus>>({})
+  useEffect(() => {
+    let active = true
+    api.alertWatchStatuses().then((items) => {
+      if (active) setWatchStatuses(Object.fromEntries(items.map((item) => [item.topic, item])))
+    }).catch(() => { /* SSE remains available when the snapshot cannot be read. */ })
+    return () => { active = false }
+  }, [])
   useLiveStream<{ alert_triggered: PriceAlertLog; alert_watch_paused: AlertWatchStatus; alert_watch_resumed: AlertWatchStatus }>('alerts', {
     alert_triggered: (entry) => {
       setRecent(entry)
@@ -216,11 +221,15 @@ export function AlertCenter({ createOpen, onCreateClose }: { createOpen: boolean
       toast.info(entry.message)
     },
     alert_watch_paused: (status) => {
-      setWatchStatus(status)
+      setWatchStatuses((current) => ({ ...current, [status.topic]: status }))
       setUnread(!open && !createOpen)
       toast.error(status.message)
     },
-    alert_watch_resumed: () => setWatchStatus(undefined),
+    alert_watch_resumed: (status) => setWatchStatuses((current) => {
+      const next = { ...current }
+      delete next[status.topic]
+      return next
+    }),
   }, async () => ({}))
   return <>
     <button type="button" className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink-2)] hover:text-[var(--ink)]"
@@ -228,7 +237,7 @@ export function AlertCenter({ createOpen, onCreateClose }: { createOpen: boolean
       <Bell className="h-4 w-4" />
       {unread && <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--bad)]" />}
     </button>
-    {(open || createOpen) && <ErrorBoundary resetKey="alert-dialog" onClose={() => { setOpen(false); onCreateClose() }}><AlertDialog key={createOpen ? 'new' : 'center'} startWithForm={createOpen} recent={recent} watchStatus={watchStatus} onClose={() => { setOpen(false); onCreateClose() }} /></ErrorBoundary>}
+    {(open || createOpen) && <ErrorBoundary resetKey="alert-dialog" onClose={() => { setOpen(false); onCreateClose() }}><AlertDialog key={createOpen ? 'new' : 'center'} startWithForm={createOpen} recent={recent} watchStatuses={Object.values(watchStatuses)} onClose={() => { setOpen(false); onCreateClose() }} /></ErrorBoundary>}
   </>
 }
 

@@ -1,5 +1,6 @@
 import type {
   AblationResp,
+  AlertWatchStatus,
   AppConfig,
   AppConfigResp,
   AuditEntry,
@@ -230,6 +231,7 @@ export const api = {
   startGapFill: (source: string, codes: string[]) => request<JobStatus>('POST', '/api/jobs/gapfill', { source, codes }),
   searchSecurities: (q: string, signal?: AbortSignal) => request<{ items: SecurityHit[]; names: number }>('GET', `/api/securities/search?q=${encodeURIComponent(q)}`, undefined, signal),
   priceAlerts: () => requestList<PriceAlert>('/api/alerts'),
+  alertWatchStatuses: () => requestList<AlertWatchStatus>('/api/alerts/watch-status'),
   savePriceAlert: (data: PriceAlertInput, id?: number) => request<PriceAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/${id}` : '/api/alerts', data),
   deletePriceAlert: (id: number) => request<{ ok: boolean }>('DELETE', `/api/alerts/${id}`),
   priceAlertLogs: (limit = 50) => requestList<PriceAlertLog>(`/api/alerts/logs?limit=${limit}`),

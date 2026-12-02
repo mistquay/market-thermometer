@@ -83,6 +83,7 @@ func (s *Server) registerMarketRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/securities/{kind}/{code}/fills", s.auth(s.securityFills))
 	api.HandleFunc("GET /api/stream", s.auth(s.stream))
 	api.HandleFunc("GET /api/alerts", s.auth(s.listPriceAlerts))
+	api.HandleFunc("GET /api/alerts/watch-status", s.auth(s.listAlertWatchStatuses))
 	api.HandleFunc("POST /api/alerts", s.auth(s.savePriceAlert))
 	api.HandleFunc("PUT /api/alerts/{id}", s.auth(s.savePriceAlert))
 	api.HandleFunc("DELETE /api/alerts/{id}", s.auth(s.deletePriceAlert))

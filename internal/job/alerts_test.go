@@ -924,6 +924,21 @@ func TestAlertWatchDoesNotSpinWhenRetrySucceedsOutsideTradingHours(t *testing.T)
 	<-runDone
 }
 
+func TestAlertWatchStatusesAreScopedByTopic(t *testing.T) {
+	engine := NewAlertEngine(nil, nil, nil, time.Now)
+	engine.publishWatchStatus("quote:stock:600519", "贵州茅台已暂停", true)
+	engine.publishWatchStatus("crypto:BTCUSDT", "BTC 已暂停", true)
+	items := engine.WatchStatuses()
+	if len(items) != 2 || items[0].Topic != "crypto:BTCUSDT" || items[1].Topic != "quote:stock:600519" {
+		t.Fatalf("watch statuses = %+v", items)
+	}
+	engine.publishWatchStatus("quote:stock:600519", "", false)
+	items = engine.WatchStatuses()
+	if len(items) != 1 || items[0].Topic != "crypto:BTCUSDT" {
+		t.Fatalf("resuming one topic cleared the wrong statuses: %+v", items)
+	}
+}
+
 func TestRealtimeCompositeRuleComparisonIgnoresDailyEvaluationDate(t *testing.T) {
 	engine := &AlertEngine{}
 	base := store.CompositeAlert{ID: 1, Enabled: true, LastEvalDate: "2026-12-02", Conditions: []store.AlertCondition{

@@ -31,6 +31,8 @@ type AlertEngine struct {
 	delivery          chan store.PriceAlertLog
 	send              func(context.Context, notify.Message)
 	watchLoopHook     func()
+	watchStatusMu     sync.RWMutex
+	watchStatuses     map[string]AlertWatchStatus
 	compositeMu       sync.Mutex
 	compositeRules    map[int64]store.CompositeAlert
 	compositeReadings map[int64]map[int]compositeReading
@@ -43,7 +45,7 @@ type watchSignal struct {
 	healthy    bool
 }
 
-type alertWatchStatus struct {
+type AlertWatchStatus struct {
 	Topic   string `json:"topic"`
 	Message string `json:"message"`
 }
@@ -61,7 +63,7 @@ type alertWatchRules struct {
 }
 
 func NewAlertEngine(st *store.Store, hub *LiveQuoteHub, pusher *Pusher, now func() time.Time) *AlertEngine {
-	return &AlertEngine{store: st, hub: hub, now: now, watchRetryBase: time.Second, reload: make(chan struct{}, 1), watchFailures: make(chan watchSignal, 16), dates: make(chan string, 1), compositeRules: map[int64]store.CompositeAlert{}, compositeReadings: map[int64]map[int]compositeReading{},
+	return &AlertEngine{store: st, hub: hub, now: now, watchRetryBase: time.Second, reload: make(chan struct{}, 1), watchFailures: make(chan watchSignal, 16), dates: make(chan string, 1), watchStatuses: map[string]AlertWatchStatus{}, compositeRules: map[int64]store.CompositeAlert{}, compositeReadings: map[int64]map[int]compositeReading{},
 		delivery: make(chan store.PriceAlertLog, 64), send: func(ctx context.Context, msg notify.Message) {
 			if pusher == nil {
 				return
@@ -575,7 +577,25 @@ func safePriceAlertObserve(e *AlertEngine, ctx context.Context, rule store.Price
 	return e.observe(ctx, rule, value, at, now)
 }
 
+func (e *AlertEngine) WatchStatuses() []AlertWatchStatus {
+	e.watchStatusMu.RLock()
+	defer e.watchStatusMu.RUnlock()
+	items := make([]AlertWatchStatus, 0, len(e.watchStatuses))
+	for _, status := range e.watchStatuses {
+		items = append(items, status)
+	}
+	slices.SortFunc(items, func(a, b AlertWatchStatus) int { return strings.Compare(a.Topic, b.Topic) })
+	return items
+}
+
 func (e *AlertEngine) publishWatchStatus(topic, message string, paused bool) {
+	e.watchStatusMu.Lock()
+	if paused {
+		e.watchStatuses[topic] = AlertWatchStatus{Topic: topic, Message: message}
+	} else {
+		delete(e.watchStatuses, topic)
+	}
+	e.watchStatusMu.Unlock()
 	if e.hub == nil {
 		return
 	}
@@ -583,7 +603,7 @@ func (e *AlertEngine) publishWatchStatus(topic, message string, paused bool) {
 	if paused {
 		eventType = "alert_watch_paused"
 	}
-	e.hub.publish("alerts", nil, LiveEvent{Type: eventType, Data: alertWatchStatus{Topic: topic, Message: message}}, "")
+	e.hub.publish("alerts", nil, LiveEvent{Type: eventType, Data: AlertWatchStatus{Topic: topic, Message: message}}, "")
 }
 
 func (e *AlertEngine) EvaluateDaily(ctx context.Context, day string) error {

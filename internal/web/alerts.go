@@ -22,6 +22,10 @@ func (s *Server) listPriceAlerts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, items)
 }
 
+func (s *Server) listAlertWatchStatuses(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.priceAlerts.WatchStatuses())
+}
+
 func (s *Server) savePriceAlert(w http.ResponseWriter, r *http.Request) {
 	alert := store.PriceAlert{Enabled: true}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))

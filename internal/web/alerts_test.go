@@ -58,6 +58,15 @@ func TestPriceAlertsCRUDAndValidation(t *testing.T) {
 	}
 }
 
+func TestAlertWatchStatusSnapshotIsAvailablePerTopic(t *testing.T) {
+	h := newTestServer(t)
+	cookies := testAdminCookies(t, h)
+	w := do(h, http.MethodGet, "/api/alerts/watch-status", "", cookies, "")
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "[]" {
+		t.Fatalf("empty watch status snapshot: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestCompositeAlertsEmptyListIsJSONArray(t *testing.T) {
 	h := newTestServer(t)
 	cookies := testAdminCookies(t, h)
