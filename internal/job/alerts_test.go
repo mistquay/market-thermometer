@@ -636,6 +636,8 @@ func TestAlertWatchResubscribesAfterPanic(t *testing.T) {
 	hub := NewLiveQuoteHub(nil, nil, func() bool { return true })
 	defer hub.Close()
 	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	_, stopSide := hub.Subscribe("quote:stock:600519")
+	defer stopSide()
 	runDone := make(chan struct{})
 	go func() {
 		defer close(runDone)
@@ -671,6 +673,117 @@ func TestAlertWatchResubscribesAfterPanic(t *testing.T) {
 		select {
 		case <-deadline:
 			t.Fatal("watch did not evaluate after recovering from panic")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	cancel()
+	<-runDone
+}
+
+type repeatedPanicAlertQuote struct {
+	panicNow *atomic.Bool
+	panics   *atomic.Int32
+}
+
+func (q repeatedPanicAlertQuote) AlertSample() (float64, float64, time.Time, bool) {
+	if q.panicNow.Load() {
+		q.panics.Add(1)
+		panic("synthetic repeated watch panic")
+	}
+	return 100, 0, time.Now(), true
+}
+
+func TestAlertWatchIsolatesRepeatedPanicAndResumesAfterRuleChange(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "watch-isolation.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now()
+	alert, err := st.SaveCompositeAlert(ctx, store.CompositeAlert{
+		Name: "重复 panic 隔离", Logic: "and", Conditions: []store.AlertCondition{
+			{Kind: "stock", Code: "600519", Metric: "price", Op: "gte", Threshold: 1},
+			{Kind: "stock", Code: "600519", Metric: "price", Op: "lte", Threshold: 200},
+		}, CooldownMin: 1,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return true })
+	defer hub.Close()
+	statusEvents, stopStatus := hub.Subscribe("alerts")
+	defer stopStatus()
+	topic := "quote:stock:600519"
+	_, stopSide := hub.Subscribe(topic)
+	defer stopSide()
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		engine.Run(ctx)
+	}()
+	deadline := time.After(2 * time.Second)
+	for {
+		hub.mu.Lock()
+		_, subscribed := hub.topics[topic]
+		hub.mu.Unlock()
+		if subscribed {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("watch did not subscribe")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	panicNow := &atomic.Bool{}
+	panics := &atomic.Int32{}
+	quote := repeatedPanicAlertQuote{panicNow: panicNow, panics: panics}
+	panicNow.Store(true)
+	hub.publish(topic, nil, LiveEvent{Type: "stock_quote", Data: quote}, "")
+	threeSecondCount := make(chan int32, 1)
+	go func() {
+		time.Sleep(3 * time.Second)
+		threeSecondCount <- panics.Load()
+	}()
+	paused := false
+	deadline = time.After(20 * time.Second)
+	for !paused {
+		select {
+		case event := <-statusEvents:
+			if event.Type == "alert_watch_paused" {
+				paused = true
+			}
+		case <-deadline:
+			t.Fatalf("watch did not enter isolation, panics=%d", panics.Load())
+		}
+	}
+	if got := <-threeSecondCount; got > 3 {
+		t.Fatalf("repeated panic hot loop: got %d panics in 3 seconds", got)
+	}
+
+	panicNow.Store(false)
+	alert.Name = "重复 panic 隔离（已修改）"
+	alert.Conditions[0].Threshold = 2
+	if _, err := st.SaveCompositeAlert(ctx, alert, now); err != nil {
+		t.Fatal(err)
+	}
+	engine.Reload()
+	deadline = time.After(2 * time.Second)
+	for {
+		hub.publish(topic, nil, LiveEvent{Type: "stock_quote", Data: quote}, "")
+		logs, err := st.PriceAlertLogs(ctx, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(logs) == 1 && logs[0].AlertID == -alert.ID {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("rule change did not resume evaluation")
 		case <-time.After(20 * time.Millisecond):
 		}
 	}

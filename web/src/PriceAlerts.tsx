@@ -18,6 +18,7 @@ const compositeMetricOptions = (condition: CompositeCondition) => Object.entries
   if (condition.kind === 'index' && closeCompositeMetrics.has(value as CompositeMetric) && value !== 'thermo_tier') return value === condition.metric
   return true
 })
+type AlertWatchStatus = { topic: string; message: string }
 
 function CompositeAlertPanel() {
   const toast = useToast()
@@ -61,7 +62,7 @@ function CompositeAlertPanel() {
   </div>
 }
 
-function AlertDialog({ target, onClose, recent, startWithForm = false }: { target?: AlertTarget; onClose: () => void; recent?: PriceAlertLog; startWithForm?: boolean }) {
+function AlertDialog({ target, onClose, recent, watchStatus, startWithForm = false }: { target?: AlertTarget; onClose: () => void; recent?: PriceAlertLog; watchStatus?: AlertWatchStatus; startWithForm?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const title = useId()
   const toast = useToast()
@@ -126,6 +127,7 @@ function AlertDialog({ target, onClose, recent, startWithForm = false }: { targe
         <button type="button" className="btn btn-ghost" aria-label="关闭告警窗口" onClick={onClose}><X className="h-4 w-4" /></button>
       </div>
       {error && <div className="error" role="alert">{error}</div>}
+      {watchStatus && <div className="error" role="alert">{watchStatus.message}</div>}
       {creating ? <form onSubmit={save} key={editing?.id ?? 'new'} className="grid gap-4 text-sm">
         {!target && <div className="grid gap-3 sm:grid-cols-3">
           <label className="grid gap-1">类别<select className={inputClass} value={kind} onChange={(e) => {
@@ -206,18 +208,27 @@ export function AlertCenter({ createOpen, onCreateClose }: { createOpen: boolean
   const [open, setOpen] = useState(false)
   const [unread, setUnread] = useState(false)
   const [recent, setRecent] = useState<PriceAlertLog>()
-  useLiveStream<{ alert_triggered: PriceAlertLog }>('alerts', { alert_triggered: (entry) => {
-    setRecent(entry)
-    setUnread(!open && !createOpen)
-    toast.info(entry.message)
-  } }, async () => ({}))
+  const [watchStatus, setWatchStatus] = useState<AlertWatchStatus>()
+  useLiveStream<{ alert_triggered: PriceAlertLog; alert_watch_paused: AlertWatchStatus; alert_watch_resumed: AlertWatchStatus }>('alerts', {
+    alert_triggered: (entry) => {
+      setRecent(entry)
+      setUnread(!open && !createOpen)
+      toast.info(entry.message)
+    },
+    alert_watch_paused: (status) => {
+      setWatchStatus(status)
+      setUnread(!open && !createOpen)
+      toast.error(status.message)
+    },
+    alert_watch_resumed: () => setWatchStatus(undefined),
+  }, async () => ({}))
   return <>
     <button type="button" className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink-2)] hover:text-[var(--ink)]"
       aria-label={unread ? '盯盘告警，有新提醒' : '盯盘告警'} title="盯盘告警" onClick={() => { setUnread(false); setOpen(true) }}>
       <Bell className="h-4 w-4" />
       {unread && <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--bad)]" />}
     </button>
-    {(open || createOpen) && <ErrorBoundary resetKey="alert-dialog" onClose={() => { setOpen(false); onCreateClose() }}><AlertDialog key={createOpen ? 'new' : 'center'} startWithForm={createOpen} recent={recent} onClose={() => { setOpen(false); onCreateClose() }} /></ErrorBoundary>}
+    {(open || createOpen) && <ErrorBoundary resetKey="alert-dialog" onClose={() => { setOpen(false); onCreateClose() }}><AlertDialog key={createOpen ? 'new' : 'center'} startWithForm={createOpen} recent={recent} watchStatus={watchStatus} onClose={() => { setOpen(false); onCreateClose() }} /></ErrorBoundary>}
   </>
 }
 

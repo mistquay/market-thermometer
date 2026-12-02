@@ -25,13 +25,26 @@ type AlertEngine struct {
 	hub               *LiveQuoteHub
 	now               func() time.Time
 	reload            chan struct{}
-	watchFailures     chan string
+	watchFailures     chan watchSignal
+	watchRetryBase    time.Duration
 	dates             chan string
 	delivery          chan store.PriceAlertLog
 	send              func(context.Context, notify.Message)
 	compositeMu       sync.Mutex
 	compositeRules    map[int64]store.CompositeAlert
 	compositeReadings map[int64]map[int]compositeReading
+}
+
+type watchSignal struct {
+	topic      string
+	generation uint64
+	err        error
+	healthy    bool
+}
+
+type alertWatchStatus struct {
+	Topic   string `json:"topic"`
+	Message string `json:"message"`
 }
 
 type compositeReading struct {
@@ -47,7 +60,7 @@ type alertWatchRules struct {
 }
 
 func NewAlertEngine(st *store.Store, hub *LiveQuoteHub, pusher *Pusher, now func() time.Time) *AlertEngine {
-	return &AlertEngine{store: st, hub: hub, now: now, reload: make(chan struct{}, 1), watchFailures: make(chan string, 16), dates: make(chan string, 1), compositeRules: map[int64]store.CompositeAlert{}, compositeReadings: map[int64]map[int]compositeReading{},
+	return &AlertEngine{store: st, hub: hub, now: now, watchRetryBase: time.Second, reload: make(chan struct{}, 1), watchFailures: make(chan watchSignal, 16), dates: make(chan string, 1), compositeRules: map[int64]store.CompositeAlert{}, compositeReadings: map[int64]map[int]compositeReading{},
 		delivery: make(chan store.PriceAlertLog, 64), send: func(ctx context.Context, msg notify.Message) {
 			if pusher == nil {
 				return
@@ -116,19 +129,58 @@ func (e *AlertEngine) Run(ctx context.Context) {
 	})
 
 	type subscription struct {
-		cancel context.CancelFunc
-		rules  alertWatchRules
+		cancel     context.CancelFunc
+		rules      alertWatchRules
+		generation uint64
+	}
+	type watchHealth struct {
+		rules    alertWatchRules
+		failures int
+		retryAt  time.Time
+		isolated bool
 	}
 	subs := map[string]subscription{}
-	ticker := time.NewTicker(10 * time.Second)
-	defer ticker.Stop()
+	health := map[string]watchHealth{}
+	var nextGeneration uint64
 	for ctx.Err() == nil {
 		for {
 			select {
-			case topic := <-e.watchFailures:
-				if current, ok := subs[topic]; ok {
-					current.cancel()
-					delete(subs, topic)
+			case signal := <-e.watchFailures:
+				current, ok := subs[signal.topic]
+				if !ok || current.generation != signal.generation {
+					continue
+				}
+				state := health[signal.topic]
+				if signal.healthy {
+					state.failures = 0
+					state.retryAt = time.Time{}
+					health[signal.topic] = state
+					continue
+				}
+				current.cancel()
+				delete(subs, signal.topic)
+				state.rules = current.rules
+				state.failures++
+				if state.failures >= 5 {
+					state.isolated = true
+					state.retryAt = time.Time{}
+					health[signal.topic] = state
+					log.Printf("盯盘告警实时评估 %s 连续失败 %d 次，已暂停该标的告警", signal.topic, state.failures)
+					e.publishWatchStatus(signal.topic, "该标的告警已暂停：评估异常", true)
+				} else {
+					delay := e.watchRetryBase
+					if delay <= 0 {
+						delay = time.Second
+					}
+					for attempt := 1; attempt < state.failures; attempt++ {
+						delay *= 2
+					}
+					if delay > 5*time.Minute {
+						delay = 5 * time.Minute
+					}
+					state.retryAt = time.Now().Add(delay)
+					health[signal.topic] = state
+					log.Printf("盯盘告警实时评估 %s %v，%v 后重试（连续失败 %d 次）", signal.topic, signal.err, delay, state.failures)
 				}
 			default:
 				goto watchFailuresDrained
@@ -144,42 +196,74 @@ func (e *AlertEngine) Run(ctx context.Context) {
 				if rules := desired[topic]; len(rules.alerts) == 0 && len(rules.composites) == 0 {
 					current.cancel()
 					delete(subs, topic)
+					delete(health, topic)
 				}
 			}
 			for topic, rules := range desired {
 				old := subs[topic]
+				state := health[topic]
+				if (state.isolated || !state.retryAt.IsZero()) && !sameAlertWatchRules(state.rules, rules) {
+					delete(health, topic)
+					state = watchHealth{}
+					e.publishWatchStatus(topic, "该标的告警已恢复评估", false)
+				}
 				if sameAlertWatchRules(old.rules, rules) {
+					continue
+				}
+				if state.isolated || (!state.retryAt.IsZero() && time.Now().Before(state.retryAt)) {
 					continue
 				}
 				// Register the new listener before releasing the old one to keep the shared poller alive.
 				events, release := e.hub.Subscribe(topic)
 				watchCtx, stop := context.WithCancel(ctx)
-				subs[topic] = subscription{cancel: func() { stop(); release() }, rules: rules}
+				nextGeneration++
+				generation := nextGeneration
+				subs[topic] = subscription{cancel: func() { stop(); release() }, rules: rules, generation: generation}
 				if old.cancel != nil {
 					old.cancel()
 				}
 				wg.Go(func() {
+					healthy := false
 					defer release()
 					defer func() {
 						if recovered := recover(); recovered != nil {
-							log.Printf("盯盘告警实时评估 %s panic: %v", topic, recovered)
+							signal := watchSignal{topic: topic, generation: generation, err: fmt.Errorf("panic: %v", recovered)}
 							select {
-							case e.watchFailures <- topic:
+							case e.watchFailures <- signal:
 							case <-ctx.Done():
 							}
 							e.Reload()
 						}
 					}()
-					e.watch(watchCtx, topic, rules, events)
+					e.watch(watchCtx, topic, rules, events, generation, &healthy)
 				})
 			}
 		} else if ctx.Err() == nil {
 			log.Printf("盯盘告警读取规则: %v", err)
 		}
+		wait := 10 * time.Second
+		for _, state := range health {
+			if state.retryAt.IsZero() {
+				continue
+			}
+			if delay := time.Until(state.retryAt); delay < wait {
+				if delay < 0 {
+					delay = 0
+				}
+				wait = delay
+			}
+		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
-		case <-ticker.C:
 		case <-e.reload:
+		case <-timer.C:
+		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
 		}
 	}
 }
@@ -236,6 +320,7 @@ func (e *AlertEngine) compositeTopics(alerts []store.CompositeAlert) map[string]
 		if !alert.Enabled {
 			continue
 		}
+		alert.LastTriggeredAt = 0 // Delivery updates do not change a subscription.
 		if slices.ContainsFunc(alert.Conditions, func(condition store.AlertCondition) bool {
 			return !isRealtimeCompositeMetric(condition.Metric)
 		}) {
@@ -291,7 +376,7 @@ type alertQuote interface {
 	AlertSample() (price, change float64, at time.Time, valid bool)
 }
 
-func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchRules, events <-chan LiveEvent) {
+func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchRules, events <-chan LiveEvent, generation uint64, healthy *bool) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -328,7 +413,7 @@ func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchR
 					}
 					value = *change
 				}
-				if err := e.observe(ctx, rule, value, at, now); err != nil && ctx.Err() == nil {
+				if err := safePriceAlertObserve(e, ctx, rule, value, at, now); err != nil && ctx.Err() == nil {
 					log.Printf("盯盘告警 %d: %v", rule.ID, err)
 				}
 			}
@@ -353,6 +438,13 @@ func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchR
 				e.hub.publish("alerts", nil, LiveEvent{Type: "alert_triggered", Data: entry}, "")
 				select {
 				case e.delivery <- entry:
+				case <-ctx.Done():
+				}
+			}
+			if !*healthy {
+				*healthy = true
+				select {
+				case e.watchFailures <- watchSignal{topic: topic, generation: generation, healthy: true}:
 				case <-ctx.Done():
 				}
 			}
@@ -451,6 +543,26 @@ func (e *AlertEngine) observe(ctx context.Context, rule store.PriceAlert, value 
 	case <-ctx.Done():
 	}
 	return nil
+}
+
+func safePriceAlertObserve(e *AlertEngine, ctx context.Context, rule store.PriceAlert, value float64, at, now time.Time) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("告警 %d 评估 panic: %v", rule.ID, recovered)
+		}
+	}()
+	return e.observe(ctx, rule, value, at, now)
+}
+
+func (e *AlertEngine) publishWatchStatus(topic, message string, paused bool) {
+	if e.hub == nil {
+		return
+	}
+	eventType := "alert_watch_resumed"
+	if paused {
+		eventType = "alert_watch_paused"
+	}
+	e.hub.publish("alerts", nil, LiveEvent{Type: eventType, Data: alertWatchStatus{Topic: topic, Message: message}}, "")
 }
 
 func (e *AlertEngine) EvaluateDaily(ctx context.Context, day string) error {
