@@ -64,10 +64,10 @@ type temperatureLabHeatPoint struct {
 }
 
 type temperatureLabCurve struct {
-	Dates     []string  `json:"dates"`
-	Equity    []float64 `json:"equity"`
-	Benchmark []float64 `json:"benchmark"`
-	Breaks    []int     `json:"breaks"`
+	Dates     []string   `json:"dates"`
+	Equity    []float64  `json:"equity"`
+	Benchmark []*float64 `json:"benchmark"`
+	Breaks    []int      `json:"breaks"`
 }
 
 type temperatureLabResponse struct {
@@ -497,8 +497,8 @@ func appendTemperatureCurve(curve *temperatureLabCurve, result backtest.Result, 
 		scale = curve.Equity[len(curve.Equity)-1] / strategy.Equity[0]
 	}
 	benchmarkScale := 1.0
-	if len(curve.Benchmark) > 0 && len(benchmark) == len(result.Dates) {
-		benchmarkScale = curve.Benchmark[len(curve.Benchmark)-1]
+	if previous, ok := lastTemperatureBenchmark(curve.Benchmark); ok && len(benchmark) == len(result.Dates) {
+		benchmarkScale = previous
 	}
 	start := 0
 	if len(curve.Dates) > 0 && curve.Dates[len(curve.Dates)-1] == result.Dates[0] {
@@ -509,14 +509,26 @@ func appendTemperatureCurve(curve *temperatureLabCurve, result backtest.Result, 
 		value := strategy.Equity[i]
 		curve.Dates = append(curve.Dates, date)
 		curve.Equity = append(curve.Equity, value*scale)
+		var benchmarkValue *float64
 		if len(benchmark) == len(result.Dates) {
-			curve.Benchmark = append(curve.Benchmark, benchmark[i]*benchmarkScale)
+			normalized := benchmark[i] * benchmarkScale
+			benchmarkValue = &normalized
 		}
+		curve.Benchmark = append(curve.Benchmark, benchmarkValue)
 	}
 }
 
+func lastTemperatureBenchmark(values []*float64) (float64, bool) {
+	for index := len(values) - 1; index >= 0; index-- {
+		if values[index] != nil {
+			return *values[index], true
+		}
+	}
+	return 0, false
+}
+
 func buildTemperatureLabOOSCurve(windows []temperatureLabWindow, bestWindows []temperatureLabWindowBest) temperatureLabCurve {
-	curve := temperatureLabCurve{Dates: []string{}, Equity: []float64{}, Benchmark: []float64{}, Breaks: []int{}}
+	curve := temperatureLabCurve{Dates: []string{}, Equity: []float64{}, Benchmark: []*float64{}, Breaks: []int{}}
 	for index, best := range bestWindows {
 		if best.version == "" {
 			appendTemperatureGap(&curve)

@@ -59,11 +59,11 @@ func TestTemperatureLabBuildsContinuousOutOfSampleCurve(t *testing.T) {
 	}
 	wantBenchmark := []float64{1, 1.1, 0.99}
 	for i, want := range wantBenchmark {
-		if math.Abs(curve.Benchmark[i]-want) > 1e-12 {
+		if curve.Benchmark[i] == nil || math.Abs(*curve.Benchmark[i]-want) > 1e-12 {
 			t.Fatalf("benchmark[%d]=%v, want %v: %v", i, curve.Benchmark[i], want, curve.Benchmark)
 		}
 	}
-	if got := curve.Benchmark[len(curve.Benchmark)-1]/curve.Benchmark[0] - 1; math.Abs(got-(-0.01)) > 1e-12 {
+	if got := *curve.Benchmark[len(curve.Benchmark)-1] / *curve.Benchmark[0] - 1; math.Abs(got-(-0.01)) > 1e-12 {
 		t.Fatalf("benchmark total return=%v, want -0.01", got)
 	}
 }
@@ -100,6 +100,23 @@ func TestTemperatureLabMarksSkippedWindowAsGap(t *testing.T) {
 	curve := buildTemperatureLabOOSCurve(windows, bests)
 	if len(curve.Breaks) != 1 || curve.Breaks[0] != 2 {
 		t.Fatalf("skipped window gap = %+v, want break before index 2", curve.Breaks)
+	}
+}
+
+func TestTemperatureLabKeepsBenchmarkAlignedWhenWindowHasNoData(t *testing.T) {
+	curve := temperatureLabCurve{Dates: []string{}, Equity: []float64{}, Benchmark: []*float64{}, Breaks: []int{}}
+	appendTemperatureCurve(&curve, backtest.Result{
+		Dates: []string{"2024-01-01", "2024-01-02"},
+	}, backtest.Strategy{Equity: []float64{1, 1.2}})
+	if len(curve.Dates) != 2 || len(curve.Equity) != 2 || len(curve.Benchmark) != 2 {
+		t.Fatalf("curve lengths dates=%d equity=%d benchmark=%d, want all 2", len(curve.Dates), len(curve.Equity), len(curve.Benchmark))
+	}
+	body, err := json.Marshal(curve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != `{"dates":["2024-01-01","2024-01-02"],"equity":[1,1.2],"benchmark":[null,null],"breaks":[]}` {
+		t.Fatalf("curve JSON = %s, want aligned null benchmark values", body)
 	}
 }
 
