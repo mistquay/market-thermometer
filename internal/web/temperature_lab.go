@@ -183,7 +183,7 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(versions)
 	for _, window := range windows {
 		bestVersion, bestTrainScore := "", math.Inf(-1)
-		bestTrain, bestTest := backtest.Strategy{}, backtest.Strategy{}
+		bestTest := backtest.Strategy{}
 		for _, version := range versions {
 			if err := ctx.Err(); err != nil {
 				writeErr(w, http.StatusRequestTimeout, "参数搜索已取消")
@@ -196,27 +196,27 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 			testCfg.From, testCfg.To, testCfg.Position = window.testFrom, window.testTo, p.Position
 			train := findLayered(backtest.Run(days, events, trainCfg))
 			score := derefFloat(train.Sharpe) - math.Abs(train.MaxDD)
+			testResult := backtest.Run(days, events, testCfg)
+			test := findLayered(testResult)
+			row := resultsByVersion[version]
+			row.Windows++
+			row.TrainSharpe += derefFloat(train.Sharpe)
+			row.TrainReturn += train.TotalRet
+			row.OutSharpe += derefFloat(test.Sharpe)
+			row.OutReturn += test.TotalRet
+			row.OutDrawdown += test.MaxDD
+			row.StabilityPenalty += math.Abs(derefFloat(train.Sharpe)-derefFloat(test.Sharpe)) * 0.1
 			if score > bestTrainScore || (score == bestTrainScore && (bestVersion == "" || version < bestVersion)) {
-				bestTrainScore, bestVersion, bestTrain = score, version, train
+				bestTrainScore, bestVersion, bestTest = score, version, test
 			}
 		}
 		if bestVersion == "" {
 			continue
 		}
-		p := paramsByVersion[bestVersion]
 		testCfg := cfg
-		testCfg.From, testCfg.To, testCfg.Position = window.testFrom, window.testTo, p.Position
+		testCfg.From, testCfg.To, testCfg.Position = window.testFrom, window.testTo, paramsByVersion[bestVersion].Position
 		testResult := backtest.Run(days, eventsByVersion[bestVersion], testCfg)
-		bestTest = findLayered(testResult)
 		appendTemperatureCurve(&oosCurve, testResult, bestTest)
-		row := resultsByVersion[bestVersion]
-		row.Windows++
-		row.TrainSharpe += derefFloat(bestTrain.Sharpe)
-		row.TrainReturn += bestTrain.TotalRet
-		row.OutSharpe += derefFloat(bestTest.Sharpe)
-		row.OutReturn += bestTest.TotalRet
-		row.OutDrawdown += bestTest.MaxDD
-		row.StabilityPenalty += math.Abs(derefFloat(bestTrain.Sharpe)-derefFloat(bestTest.Sharpe)) * 0.1
 	}
 	results := make([]temperatureLabCandidate, 0, len(resultsByVersion))
 	for _, row := range resultsByVersion {
@@ -232,7 +232,12 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		row.Score = row.OutSharpe - math.Abs(row.OutDrawdown) - row.StabilityPenalty
 		results = append(results, *row)
 	}
-	sort.Slice(results, func(i, j int) bool { return results[i].Score > results[j].Score })
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].Score == results[j].Score {
+			return results[i].Version < results[j].Version
+		}
+		return results[i].Score > results[j].Score
+	})
 	if len(results) > 100 {
 		results = results[:100]
 	}
