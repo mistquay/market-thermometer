@@ -59,7 +59,7 @@ func (r *Runner) runSyncFast(ctx context.Context, id int64) *Status {
 			}
 		}
 	}
-	return r.finishDailySync(ctx, id, state, detail)
+	return r.finishDailySync(ctx, id, state, detail, false)
 }
 
 // 证券名称和场外基金净值沿用原来的每日维护，避免占用首页同步窗口。

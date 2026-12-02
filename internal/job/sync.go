@@ -303,7 +303,7 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *
 	if breadthUpdated {
 		r.score(ctx, &state, &detail)
 	}
-	return r.finishDailySync(ctx, id, state, detail, !skipStocks)
+	return r.finishDailySync(ctx, id, state, detail, breadthUpdated)
 }
 
 func (r *Runner) syncCoreMetrics(ctx context.Context, full, concurrent bool) (state, detail string) {
@@ -392,7 +392,7 @@ func (r *Runner) syncCoreMetrics(ctx context.Context, full, concurrent bool) (st
 	return state, detail
 }
 
-func (r *Runner) finishDailySync(ctx context.Context, id int64, state, detail string, fullStocks ...bool) *Status {
+func (r *Runner) finishDailySync(ctx context.Context, id int64, state, detail string, breadthUpdated bool) *Status {
 	var date string
 	if ctx.Err() == nil {
 		r.settleSims(ctx) // 新数据到了：撮合模拟账户的待成交委托
@@ -415,7 +415,7 @@ func (r *Runner) finishDailySync(ctx context.Context, id int64, state, detail st
 			watcher.enqueue(now)
 		}
 		if date != "" {
-			if len(fullStocks) > 0 && fullStocks[0] {
+			if breadthUpdated {
 				for _, fn := range stocksComplete {
 					fn(date)
 				}

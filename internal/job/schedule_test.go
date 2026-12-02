@@ -258,9 +258,35 @@ func TestDailySyncDoesNotRunCloseHooksOnWeekdayHoliday(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.finishDailySync(jobCtx, id, "done", "fixture")
+	r.finishDailySync(jobCtx, id, "done", "fixture", false)
 	if len(called) != 0 {
 		t.Fatalf("close hooks ran on holiday: %v", called)
+	}
+}
+
+func TestDailySyncOnlyRunsStockRankingAfterBreadthUpdate(t *testing.T) {
+	ctx := t.Context()
+	clock := at("2026-12-02", "18:00")
+	s, _ := newTestScheduler(t, &clock)
+	r := s.runner
+	r.now = func() time.Time { return clock }
+	var called []string
+	r.OnStocksSyncComplete(func(date string) { called = append(called, date) })
+	jobCtx, id, err := r.begin(ctx, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.finishDailySync(jobCtx, id, "partial", "stocks failed", false)
+	if len(called) != 0 {
+		t.Fatalf("stock ranking callback ran without breadth update: %v", called)
+	}
+	jobCtx, id, err = r.begin(ctx, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.finishDailySync(jobCtx, id, "done", "stocks updated", true)
+	if len(called) != 1 || called[0] != "2026-12-02" {
+		t.Fatalf("stock ranking callback = %v, want one callback for the trading date", called)
 	}
 }
 
