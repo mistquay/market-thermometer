@@ -702,8 +702,11 @@ func frontAdjustedSeries(close, mult []float64) []float64 {
 	}
 	out := append([]float64(nil), close...)
 	for i := len(out) - 2; i >= 0; i-- {
+		if close[i] == 0 || close[i+1] == 0 {
+			continue
+		}
 		factor := 1.0
-		if i+1 < len(mult) && mult[i+1] > 0 && close[i+1] != 0 {
+		if i+1 < len(mult) && mult[i+1] > 0 {
 			factor = mult[i+1]
 		}
 		out[i] = out[i+1] * close[i] / (close[i+1] * factor)

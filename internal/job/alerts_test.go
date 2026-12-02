@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"math"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -296,6 +297,18 @@ func TestFrontAdjustedSeriesAnchorsOnLatestClose(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("front-adjusted[%d] = %v, want %v", i, got[i], want[i])
 		}
+	}
+}
+
+func TestFrontAdjustedSeriesSkipsZeroCloseRows(t *testing.T) {
+	got := frontAdjustedSeries([]float64{10, 0, 12}, []float64{1, 1, 1})
+	for i, value := range got {
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			t.Fatalf("front-adjusted[%d] is non-finite: %v", i, value)
+		}
+	}
+	if got[0] != 10 || got[1] != 0 || got[2] != 12 {
+		t.Fatalf("zero-close row should be skipped: %v", got)
 	}
 }
 
