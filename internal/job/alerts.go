@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"math"
 	"reflect"
@@ -439,42 +440,57 @@ func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time
 	}
 	var failures []error
 	for _, alert := range alerts {
-		claimed, claimErr := e.store.ClaimCompositeDailyEvaluation(ctx, alert.ID, date.Format(time.DateOnly))
-		if claimErr != nil {
-			failures = append(failures, claimErr)
-			continue
-		}
-		if !claimed {
-			continue
-		}
 		values := make([]bool, 0, len(alert.Conditions))
-		ruleFailed := false
+		var conditionFailures []error
+		ready := true
 		for _, condition := range alert.Conditions {
 			value, valueErr := e.compositeDailyValue(ctx, condition, date)
 			if valueErr != nil {
-				failures = append(failures, valueErr)
-				ruleFailed = true
-				break
-			}
-			if value == nil {
-				values = append(values, false)
+				conditionFailures = append(conditionFailures, valueErr)
+				ready = false
 				continue
 			}
-			var previous []float64
+			if value == nil {
+				ready = false
+				continue
+			}
+			var previous float64
+			hasPrevious := true
 			if condition.Op == "cross_up" || condition.Op == "cross_down" {
 				prior, priorErr := e.previousCompositeValue(ctx, condition, date)
 				if priorErr != nil {
-					failures = append(failures, priorErr)
-					ruleFailed = true
-					break
+					conditionFailures = append(conditionFailures, priorErr)
+					ready = false
+					continue
 				}
-				if prior != nil {
-					previous = []float64{*prior}
+				if prior == nil {
+					hasPrevious = false
+				} else {
+					previous = *prior
 				}
 			}
-			values = append(values, matchComposite(condition, *value, previous...))
+			if !hasPrevious {
+				ready = false
+				continue
+			}
+			if condition.Op == "cross_up" || condition.Op == "cross_down" {
+				values = append(values, matchComposite(condition, *value, previous))
+			} else {
+				values = append(values, matchComposite(condition, *value))
+			}
 		}
-		if ruleFailed {
+		if len(conditionFailures) > 0 {
+			failures = append(failures, fmt.Errorf("复合告警 %d (%s): %w", alert.ID, alert.Name, errors.Join(conditionFailures...)))
+		}
+		if !ready {
+			continue
+		}
+		claimed, claimErr := e.store.ClaimCompositeDailyEvaluation(ctx, alert.ID, date.Format(time.DateOnly))
+		if claimErr != nil {
+			failures = append(failures, fmt.Errorf("复合告警 %d (%s) 认领: %w", alert.ID, alert.Name, claimErr))
+			continue
+		}
+		if !claimed {
 			continue
 		}
 		satisfied := alert.Logic == "or" && slices.Contains(values, true)

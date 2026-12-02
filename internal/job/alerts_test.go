@@ -184,6 +184,52 @@ func TestDailyCompositeAlertsEvaluateMovingAverageAndRSI(t *testing.T) {
 	}
 }
 
+func TestDailyCompositeAlertRetriesAfterMissingBars(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "composite-retry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	date := time.Date(2026, 11, 30, 18, 0, 0, 0, ds.Shanghai)
+	alert, err := st.SaveCompositeAlert(ctx, store.CompositeAlert{
+		Name:  "数据补齐后重试",
+		Logic: "and",
+		Conditions: []store.AlertCondition{
+			{Kind: "stock", Code: "600519", Metric: "price", Op: "gte", Threshold: 100},
+			{Kind: "stock", Code: "600519", Metric: "ma20", Op: "gte", Threshold: 100},
+		},
+		CooldownMin: 1,
+	}, date)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer hub.Close()
+	alerts := NewAlertEngine(st, hub, nil, func() time.Time { return date })
+	if err := alerts.EvaluateDaily(ctx, date.Format(time.DateOnly)); err != nil {
+		t.Fatal(err)
+	}
+	logs, err := st.PriceAlertLogs(ctx, 10)
+	if err != nil || len(logs) != 0 {
+		t.Fatalf("missing bars should defer evaluation: logs=%v err=%v", logs, err)
+	}
+	bars := make([]ds.StockBar, 0, 20)
+	for i := range 20 {
+		bars = append(bars, ds.StockBar{Date: date.AddDate(0, 0, i-19).Format(time.DateOnly), Close: 100 + float64(i), Mult: 1})
+	}
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600519": bars}); err != nil {
+		t.Fatal(err)
+	}
+	if err := alerts.EvaluateDaily(ctx, date.Format(time.DateOnly)); err != nil {
+		t.Fatal(err)
+	}
+	logs, err = st.PriceAlertLogs(ctx, 10)
+	if err != nil || len(logs) != 1 || logs[0].AlertID != -alert.ID {
+		t.Fatalf("evaluation should retry after bars arrive: logs=%v err=%v", logs, err)
+	}
+}
+
 func TestDailyCompositeFactorRankTriggersWhenDailyRankExists(t *testing.T) {
 	ctx := t.Context()
 	st, err := store.Open(filepath.Join(t.TempDir(), "factor-rank-alert.db"))
