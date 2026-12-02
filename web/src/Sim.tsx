@@ -620,15 +620,15 @@ function RebalanceForm({ accountId, onPlaced }: { accountId: number; onPlaced: (
 function Orders({ orders, name, accountId, onChanged, onError }: { orders: SimOrder[]; name: (c: string) => string; accountId: number; onChanged: () => void; onError: (s: string) => void }) {
   const [reviewId, setReviewId] = useState<number>()
   const list = [...(orders ?? [])].reverse()
-  const cancel = async (o: SimOrder) => {
+  const cancel = useCallback(async (o: SimOrder) => {
     try {
       await api.cancelSimOrder(accountId, o.id)
       onChanged()
     } catch (e) {
       onError(e instanceof ApiError ? e.message : String(e))
     }
-  }
-  const columns: DataColumn<SimOrder>[] = [
+  }, [accountId, onChanged, onError])
+  const columns = useMemo<DataColumn<SimOrder>[]>(() => [
     { key: 'id', label: '#', render: (o) => <span className="mono muted">{o.id}</span>, sortValue: (o) => o.id },
     { key: 'placed', label: '提交', render: (o) => <span className="mono nowrap">{o.placedDate}</span>, sortValue: (o) => o.placedDate },
     { key: 'security', label: '证券', render: (o) => <><span className="mono">{o.code}</span> {name(o.code)}</> },
@@ -641,7 +641,7 @@ function Orders({ orders, name, accountId, onChanged, onError }: { orders: SimOr
     { key: 'fee', label: '费用', render: (o) => o.status === 'filled' ? money(o.fee ?? 0) : '—', sortValue: (o) => o.fee, className: 'num mono' },
     { key: 'source', label: '来源 / 说明', render: (o) => <><span className="muted">{SOURCE[o.source] ?? o.source}</span>{o.note && <div className="muted">{o.note}</div>}</> },
     { key: 'actions', label: '操作 / 复盘', render: (o) => <div onClick={(e) => e.stopPropagation()}>{o.status === 'pending' && <button className="btn btn-ghost" onClick={() => cancel(o)}>撤单</button>}{o.status === 'filled' && (reviewId === o.id ? <SimReview accountId={accountId} order={o} onClose={() => setReviewId(undefined)} onSaved={onChanged} /> : <><button className="btn btn-ghost" onClick={() => setReviewId(o.id)}>复盘</button>{o.reviewTags && <div className="small">{o.reviewTags.replaceAll(',', ' · ')}</div>}{o.reviewNote && <div className="muted small whitespace-pre-wrap break-words max-w-60">{o.reviewNote}</div>}</>)}</div> },
-  ]
+  ], [accountId, cancel, name, onChanged, reviewId])
   return (
     <section className="panel">
       <div className="panel-head"><strong>委托</strong><span className="muted">{orders.length} 笔；委托只新增、不删除</span></div>

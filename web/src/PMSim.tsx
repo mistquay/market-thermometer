@@ -254,7 +254,7 @@ export function AccountPage({ id }: { id: number }) {
   const positions = v.state.positions ?? []
   const open = positions.filter((x) => !x.settled)
   const settled = positions.filter((x) => x.settled)
-  const orderColumns: DataColumn<PMOrder>[] = [
+  const orderColumns = useMemo<DataColumn<PMOrder>[]>(() => [
     { key: 'time', label: '时间', render: (o) => <span className="mono small text-[var(--ink-2)]">{hms(o.time)}</span>, sortValue: (o) => o.time },
     { key: 'market', label: '市场', render: (o) => <a className="link" href={`#/predict/${o.slug}`}>{o.question}</a> },
     { key: 'side', label: '方向', render: (o) => <span className={o.side === 'buy' ? 'us-up font-medium' : 'us-down font-medium'}>{o.side === 'buy' ? '买' : '卖'} {o.outcomeName}</span> },
@@ -265,7 +265,7 @@ export function AccountPage({ id }: { id: number }) {
     { key: 'gross', label: '成交额', render: (o) => o.fill.shares ? money(o.fill.gross) : '', sortValue: (o) => o.fill.gross, className: 'num mono' },
     { key: 'fee', label: '手续费', render: (o) => o.fill.shares ? money(o.fill.fee) : '', className: 'num mono' },
     { key: 'source', label: '来源', render: (o) => <span className="muted small">{o.source}</span> },
-  ]
+  ], [])
   const num = (k: keyof PMSimParams) => (
     <label className="flex items-center gap-2 text-xs text-[var(--ink-2)]">
       <span>{{ maxOrderUsd: '单笔上限', maxDailyUsd: '单日上限', maxMarketUsd: '单市场上限', maxAssetUsd: '单资产上限', halted: '' }[k]}</span>

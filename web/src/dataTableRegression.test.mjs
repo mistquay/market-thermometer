@@ -12,3 +12,8 @@ test('DataTable stores hidden columns and reveals columns added later', async ()
   assert.doesNotMatch(source, /reconcileHiddenColumns\(current, columns\)/)
   assert.match(source, /activeColumns\.length/)
 })
+
+test('DataTable keeps one fallback column when all columns are hidden', async () => {
+  const source = await readFile(new URL('./ui/DataTable.tsx', import.meta.url), 'utf8')
+  assert.match(source, /activeColumns\.length > 0 \? activeColumns : columns\.slice\(0, 1\)/)
+})
