@@ -658,6 +658,7 @@ func cmdSync(args []string) error {
 	}
 	defer a.store.Close()
 	defer ext.CloseAll()
+	registerFactorRankSync(a.runner, a.store)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	st, err := a.runner.RunSync(ctx, *full)
@@ -671,6 +672,19 @@ func cmdSync(args []string) error {
 		return fmt.Errorf("同步结束状态：%s", st.State)
 	}
 	return nil
+}
+
+func registerFactorRankSync(runner *job.Runner, st *store.Store) {
+	runner.OnStocksSyncComplete(func(date string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		count, err := st.BuildFactorRanks(ctx, date)
+		if err != nil {
+			log.Printf("全市场因子排名生成失败 %s: %v", date, err)
+			return
+		}
+		log.Printf("全市场因子排名已生成 %s：%d 只", date, count)
+	})
 }
 
 func cmdBreadth(args []string) error {
