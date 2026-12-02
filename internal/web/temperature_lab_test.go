@@ -100,6 +100,29 @@ func TestTemperatureLabComputesCandidateDaysWithCandidateParams(t *testing.T) {
 	}
 }
 
+func TestTemperatureLabBacktestUsesCandidateDaysForLayeredPosition(t *testing.T) {
+	base := engine.DefaultParams()
+	base.ValuationMode = engine.ValuationPE
+	base.ValuationWindow, base.ValuationMinW = 2, 1
+	inputs := engine.Inputs{Dates: []string{"2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"}, Series: map[market.Role][]float64{
+		market.RoleClose: {100, 110, 100, 120}, market.RolePE: {10, 10, 100, 100}, market.RoleBondY10: {2, 2, 2, 2},
+	}}
+	first, second := base, base
+	first.CheapBelow, first.ExpensiveAbove = 60, 80
+	second.CheapBelow, second.ExpensiveAbove = 40, 70
+	cfg := backtest.DefaultConfig()
+	cfg.From, cfg.To = "2026-01-02", "2026-01-04"
+	cfg.Position = first.Position
+	firstDays := engine.Compute(inputs, first)
+	_, firstLayered := runTemperatureCandidateBacktest(firstDays, nil, cfg)
+	cfg.Position = second.Position
+	secondDays := engine.Compute(inputs, second)
+	_, secondLayered := runTemperatureCandidateBacktest(secondDays, nil, cfg)
+	if firstLayered.TotalRet == secondLayered.TotalRet {
+		t.Fatalf("candidate-specific valuation tiers must affect layered backtest: first=%+v second=%+v", firstLayered, secondLayered)
+	}
+}
+
 func TestTemperatureLabDetectsDataInertDimensions(t *testing.T) {
 	base := engine.DefaultParams()
 	rows := []temperatureLabCandidate{

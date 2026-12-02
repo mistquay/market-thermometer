@@ -159,10 +159,8 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resultsByVersion := make(map[string]*temperatureLabCandidate, count)
-	eventsByVersion := make(map[string][]engine.Event, count)
-	paramsByVersion := make(map[string]engine.Params, count)
+	var candidateParams []engine.Params
 	var oosCurve temperatureLabCurve
-	previousTestEnd := ""
 	forEachTemperatureParams(grid, active, func(p engine.Params) bool {
 		if ctx.Err() != nil {
 			return false
@@ -170,10 +168,8 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		if err := p.Validate(); err != nil {
 			return true
 		}
-		candidateDays := engine.Compute(inputs, p)
 		version := p.Version()
-		_, events := engine.RunSignals(candidateDays, p.SignalRules())
-		eventsByVersion[version], paramsByVersion[version] = events, p
+		candidateParams = append(candidateParams, p)
 		resultsByVersion[version] = &temperatureLabCandidate{Params: p, Version: version}
 		return true
 	})
@@ -181,11 +177,8 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusRequestTimeout, "参数搜索已取消")
 		return
 	}
-	versions := make([]string, 0, len(eventsByVersion))
-	for version := range eventsByVersion {
-		versions = append(versions, version)
-	}
-	sort.Strings(versions)
+	sort.Slice(candidateParams, func(i, j int) bool { return candidateParams[i].Version() < candidateParams[j].Version() })
+	previousTestEnd := ""
 	for _, window := range windows {
 		testFrom := window.testFrom
 		if previousTestEnd != "" && !temperatureLabHasGap(previousTestEnd, window.testFrom) {
@@ -193,20 +186,21 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		}
 		bestVersion, bestTrainScore := "", math.Inf(-1)
 		bestTest := backtest.Strategy{}
-		for _, version := range versions {
+		bestTestResult := backtest.Result{}
+		for _, p := range candidateParams {
 			if err := ctx.Err(); err != nil {
 				writeErr(w, http.StatusRequestTimeout, "参数搜索已取消")
 				return
 			}
-			events := eventsByVersion[version]
-			p := paramsByVersion[version]
+			version := p.Version()
+			candidateDays := engine.Compute(inputs, p)
+			_, events := engine.RunSignals(candidateDays, p.SignalRules())
 			trainCfg, testCfg := cfg, cfg
 			trainCfg.From, trainCfg.To, trainCfg.Position = window.trainFrom, window.trainTo, p.Position
 			testCfg.From, testCfg.To, testCfg.Position = testFrom, window.testTo, p.Position
-			train := findLayered(backtest.Run(days, events, trainCfg))
+			_, train := runTemperatureCandidateBacktest(candidateDays, events, trainCfg)
 			score := derefFloat(train.Sharpe) - math.Abs(train.MaxDD)
-			testResult := backtest.Run(days, events, testCfg)
-			test := findLayered(testResult)
+			testResult, test := runTemperatureCandidateBacktest(candidateDays, events, testCfg)
 			row := resultsByVersion[version]
 			row.Windows++
 			row.TrainSharpe += derefFloat(train.Sharpe)
@@ -216,21 +210,18 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 			row.OutDrawdown += test.MaxDD
 			row.StabilityPenalty += math.Abs(derefFloat(train.Sharpe)-derefFloat(test.Sharpe)) * 0.1
 			if score > bestTrainScore || (score == bestTrainScore && (bestVersion == "" || version < bestVersion)) {
-				bestTrainScore, bestVersion, bestTest = score, version, test
+				bestTrainScore, bestVersion, bestTest, bestTestResult = score, version, test, testResult
 			}
 		}
 		if bestVersion == "" {
 			continue
 		}
-		testCfg := cfg
-		testCfg.From, testCfg.To, testCfg.Position = testFrom, window.testTo, paramsByVersion[bestVersion].Position
-		testResult := backtest.Run(days, eventsByVersion[bestVersion], testCfg)
 		if previousTestEnd != "" && temperatureLabHasGap(previousTestEnd, window.testFrom) {
 			appendTemperatureGap(&oosCurve)
 		}
-		appendTemperatureCurve(&oosCurve, testResult, bestTest)
-		if len(testResult.Dates) > 0 {
-			previousTestEnd = testResult.Dates[len(testResult.Dates)-1]
+		appendTemperatureCurve(&oosCurve, bestTestResult, bestTest)
+		if len(bestTestResult.Dates) > 0 {
+			previousTestEnd = bestTestResult.Dates[len(bestTestResult.Dates)-1]
 		}
 	}
 	results := make([]temperatureLabCandidate, 0, len(resultsByVersion))
@@ -254,8 +245,8 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		return results[i].Score > results[j].Score
 	})
 	inertDims := detectInertDimensions(results, grid)
-	results = mergeEquivalentCandidates(results)
 	heatmap := buildTemperatureHeatmap(results)
+	results = mergeEquivalentCandidates(results)
 	if len(results) > 100 {
 		results = results[:100]
 	}
@@ -468,6 +459,12 @@ func findLayered(result backtest.Result) backtest.Strategy {
 	}
 	return backtest.Strategy{}
 }
+
+func runTemperatureCandidateBacktest(days []engine.Day, events []engine.Event, cfg backtest.Config) (backtest.Result, backtest.Strategy) {
+	result := backtest.Run(days, events, cfg)
+	return result, findLayered(result)
+}
+
 func derefFloat(v *float64) float64 {
 	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) {
 		return 0
