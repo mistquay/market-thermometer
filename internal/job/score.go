@@ -27,19 +27,22 @@ type ScoreResult struct {
 
 // LoadDays 读取该市场各角色的原始数据，按参数 p 计算全部交易日得分（只读，不写库）。
 func LoadDays(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p engine.Params) ([]engine.Day, map[market.Role]string, error) {
-	res, sources, err := Run(ctx, st, hub, mkt, p)
-	return res.Days, sources, err
-}
-
-// Run 读取该市场各角色的原始数据，用当前策略插件计算得分、状态与事件（只读，不写库）。
-func Run(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p engine.Params) (strategy.Result, map[market.Role]string, error) {
+	inputs, sources, err := LoadInputs(ctx, st, hub, mkt, p)
+	if err != nil {
+		return nil, sources, err
+	}
 	strat, err := strategy.Get(strategy.Default)
 	if err != nil {
-		return strategy.Result{}, nil, err
+		return nil, sources, err
 	}
+	return strat.Run(inputs, p).Days, sources, nil
+}
+
+// LoadInputs 读取并合并市场原始序列，只做本地读和对齐，供多组参数复用同一份输入。
+func LoadInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p engine.Params) (engine.Inputs, map[market.Role]string, error) {
 	cov, err := st.Coverage(ctx)
 	if err != nil {
-		return strategy.Result{}, nil, err
+		return engine.Inputs{}, nil, err
 	}
 	sources := map[market.Role]string{}
 	raw := map[market.Role][]ds.Point{}
@@ -51,27 +54,40 @@ func Run(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p
 		}
 		pts, src, err := loadMetricSeries(ctx, st, metric, route, cov)
 		if err != nil {
-			return strategy.Result{}, nil, err
+			return engine.Inputs{}, nil, err
 		}
 		if len(pts) == 0 {
 			if role == market.RoleClose {
-				return strategy.Result{}, nil, fmt.Errorf("尚未同步核心指数历史收盘价，请先在「数据同步」页执行同步")
+				return engine.Inputs{}, nil, fmt.Errorf("尚未同步核心指数历史收盘价，请先在「数据同步」页执行同步")
 			}
-			continue // 缺维度由引擎按降级处理
+			continue
 		}
 		raw[role] = pts
 		sources[role] = src
 	}
 	if _, ok := raw[market.RoleBreadth]; !ok {
-		p.Weights[2] = 0 // 完全没有广度数据（未配置个股数据源）：视为不启用，而不是每天都降级
+		p.Weights[2] = 0
 	}
 	inputs := engine.Align(raw, p.MaxFillDays)
 	if mkt.Roles[market.RolePE] == ds.CNHS300PE {
 		fallback, err := readHS300PEFallback(ctx, st, inputs.Dates)
 		if err != nil {
-			return strategy.Result{}, nil, err
+			return engine.Inputs{}, nil, err
 		}
 		applyHS300PE(&inputs, raw[market.RolePE], fallback)
+	}
+	return inputs, sources, nil
+}
+
+// Run 读取该市场各角色的原始数据，用当前策略插件计算得分、状态与事件（只读，不写库）。
+func Run(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p engine.Params) (strategy.Result, map[market.Role]string, error) {
+	strat, err := strategy.Get(strategy.Default)
+	if err != nil {
+		return strategy.Result{}, nil, err
+	}
+	inputs, sources, err := LoadInputs(ctx, st, hub, mkt, p)
+	if err != nil {
+		return strategy.Result{}, nil, err
 	}
 	return strat.Run(inputs, p), sources, nil
 }

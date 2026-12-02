@@ -6,10 +6,12 @@ import (
 
 	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/engine"
+	"market-thermometer/internal/market"
 )
 
 func TestTemperatureLabGridBoundAndPendingParams(t *testing.T) {
 	base := engine.DefaultParams()
+	base.ValuationMode = engine.ValuationNeutral
 	g := normalizeTemperatureGrid(temperatureLabGrid{BaseCheap: []float64{.2, .4}, BaseFair: []float64{.5}, BaseExpensive: []float64{.1}, Step: []float64{.1}, CheapBelow: []float64{20, 30}, ExpensiveAbove: []float64{70}, EMASpan: []int{1}, Smoothing: []string{"ema"}}, base)
 	if got := gridSize(g); got != 4 {
 		t.Fatalf("grid size = %d, want 4", got)
@@ -36,5 +38,20 @@ func TestTemperatureLabBuildsContinuousOutOfSampleCurve(t *testing.T) {
 	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-02", "2024-01-03"}, Benchmark: []float64{1, 0.9}}, backtest.Strategy{Equity: []float64{1, 0.8}})
 	if len(curve.Dates) != 3 || curve.Dates[2] != "2024-01-03" || curve.Equity[2] != 0.96 {
 		t.Fatalf("curve=%+v", curve)
+	}
+}
+
+func TestTemperatureLabComputesCandidateDaysWithCandidateParams(t *testing.T) {
+	base := engine.DefaultParams()
+	base.ValuationMode = engine.ValuationPE
+	base.ValuationWindow, base.ValuationMinW = 2, 1
+	inputs := engine.Inputs{Dates: []string{"2026-01-01", "2026-01-02", "2026-01-03"}, Series: map[market.Role][]float64{
+		market.RoleClose: {100, 100, 100}, market.RolePE: {10, 20, 10}, market.RoleBondY10: {2, 2, 2},
+	}}
+	first := engine.Compute(inputs, base)
+	base.CheapBelow, base.ExpensiveAbove = 10, 40
+	second := engine.Compute(inputs, base)
+	if first[1].Tier == second[1].Tier {
+		t.Fatalf("candidate valuation thresholds must affect computed tier: first=%+v second=%+v", first, second)
 	}
 }

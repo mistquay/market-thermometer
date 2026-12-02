@@ -96,9 +96,14 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	days, _, err := job.LoadDays(ctx, s.store, s.hub, market.CN, active)
+	inputs, _, err := job.LoadInputs(ctx, s.store, s.hub, market.CN, active)
 	if err != nil {
 		writeInternal(w, http.StatusBadRequest, err)
+		return
+	}
+	days := engine.Compute(inputs, active)
+	if len(days) == 0 {
+		writeErr(w, http.StatusBadRequest, "尚未加载到可用行情")
 		return
 	}
 	cfg := backtest.DefaultConfig()
@@ -152,8 +157,9 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		if err := p.Validate(); err != nil {
 			return true
 		}
+		candidateDays := engine.Compute(inputs, p)
 		version := p.Version()
-		_, events := engine.RunSignals(days, p.SignalRules())
+		_, events := engine.RunSignals(candidateDays, p.SignalRules())
 		eventsByVersion[version], paramsByVersion[version] = events, p
 		resultsByVersion[version] = &temperatureLabCandidate{Params: p, Version: version}
 		return true
@@ -162,17 +168,23 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusRequestTimeout, "参数搜索已取消")
 		return
 	}
+	versions := make([]string, 0, len(eventsByVersion))
+	for version := range eventsByVersion {
+		versions = append(versions, version)
+	}
+	sort.Strings(versions)
 	for _, window := range windows {
 		bestVersion, bestTrainScore := "", math.Inf(-1)
 		bestTrain, bestTest := backtest.Strategy{}, backtest.Strategy{}
-		for version, events := range eventsByVersion {
+		for _, version := range versions {
+			events := eventsByVersion[version]
 			p := paramsByVersion[version]
 			trainCfg, testCfg := cfg, cfg
 			trainCfg.From, trainCfg.To, trainCfg.Position = window.trainFrom, window.trainTo, p.Position
 			testCfg.From, testCfg.To, testCfg.Position = window.testFrom, window.testTo, p.Position
 			train := findLayered(backtest.Run(days, events, trainCfg))
 			score := derefFloat(train.Sharpe) - math.Abs(train.MaxDD)
-			if score > bestTrainScore {
+			if score > bestTrainScore || (score == bestTrainScore && (bestVersion == "" || version < bestVersion)) {
 				bestTrainScore, bestVersion, bestTrain = score, version, train
 			}
 		}
