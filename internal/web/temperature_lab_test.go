@@ -99,3 +99,58 @@ func TestTemperatureLabComputesCandidateDaysWithCandidateParams(t *testing.T) {
 		t.Fatalf("candidate valuation thresholds must affect computed tier: first=%+v second=%+v", first, second)
 	}
 }
+
+func TestTemperatureLabDetectsDataInertDimensions(t *testing.T) {
+	base := engine.DefaultParams()
+	rows := []temperatureLabCandidate{
+		{Params: func() engine.Params {
+			p := base
+			p.Position.BaseCheap = .6
+			p.Position.BaseExpensive = .2
+			p.EMASpan = 3
+			return p
+		}(), OutSharpe: 1, OutReturn: .1, OutDrawdown: -.2},
+		{Params: func() engine.Params {
+			p := base
+			p.Position.BaseCheap = .8
+			p.Position.BaseExpensive = .2
+			p.EMASpan = 3
+			return p
+		}(), OutSharpe: 2, OutReturn: .2, OutDrawdown: -.1},
+		{Params: func() engine.Params {
+			p := base
+			p.Position.BaseCheap = .6
+			p.Position.BaseExpensive = .3
+			p.EMASpan = 3
+			return p
+		}(), OutSharpe: 1, OutReturn: .1, OutDrawdown: -.2},
+		{Params: func() engine.Params {
+			p := base
+			p.Position.BaseCheap = .6
+			p.Position.BaseExpensive = .2
+			p.EMASpan = 5
+			return p
+		}(), OutSharpe: 1, OutReturn: .1, OutDrawdown: -.2},
+	}
+	grid := temperatureLabGrid{BaseCheap: []float64{.6, .8}, BaseExpensive: []float64{.2, .3}, EMASpan: []int{3, 5}}
+	inert := detectInertDimensions(rows, grid)
+	if len(inert) != 2 || inert[0] != "昂贵底仓" || inert[1] != "平滑窗口" {
+		t.Fatalf("inert dimensions = %v, want [昂贵底仓 平滑窗口]", inert)
+	}
+}
+
+func TestTemperatureLabMergesEquivalentCandidates(t *testing.T) {
+	base := engine.DefaultParams()
+	rows := []temperatureLabCandidate{
+		{Version: "a", Params: base, OutSharpe: 1, OutReturn: .1, OutDrawdown: -.2, Score: .9},
+		{Version: "b", Params: func() engine.Params { p := base; p.Position.BaseCheap = .7; return p }(), OutSharpe: 1, OutReturn: .1, OutDrawdown: -.2, Score: .8},
+		{Version: "c", Params: func() engine.Params { p := base; p.Position.BaseCheap = .9; return p }(), OutSharpe: 2, OutReturn: .2, OutDrawdown: -.1, Score: .7},
+	}
+	merged := mergeEquivalentCandidates(rows)
+	if len(merged) != 2 {
+		t.Fatalf("merged candidates = %d, want 2", len(merged))
+	}
+	if merged[0].EquivalentCount != 2 || len(merged[0].EquivalentParams) != 2 || len(merged[0].EquivalentVersions) != 2 {
+		t.Fatalf("equivalent metadata = %+v, want two parameter groups", merged[0])
+	}
+}

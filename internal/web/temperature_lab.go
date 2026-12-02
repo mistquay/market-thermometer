@@ -40,16 +40,19 @@ type temperatureLabGrid struct {
 }
 
 type temperatureLabCandidate struct {
-	Params           engine.Params `json:"params"`
-	Version          string        `json:"version"`
-	TrainSharpe      float64       `json:"trainSharpe"`
-	TrainReturn      float64       `json:"trainReturn"`
-	OutSharpe        float64       `json:"outSharpe"`
-	OutReturn        float64       `json:"outReturn"`
-	OutDrawdown      float64       `json:"outDrawdown"`
-	StabilityPenalty float64       `json:"stabilityPenalty"`
-	Score            float64       `json:"score"`
-	Windows          int           `json:"windows"`
+	Params             engine.Params   `json:"params"`
+	Version            string          `json:"version"`
+	TrainSharpe        float64         `json:"trainSharpe"`
+	TrainReturn        float64         `json:"trainReturn"`
+	OutSharpe          float64         `json:"outSharpe"`
+	OutReturn          float64         `json:"outReturn"`
+	OutDrawdown        float64         `json:"outDrawdown"`
+	StabilityPenalty   float64         `json:"stabilityPenalty"`
+	Score              float64         `json:"score"`
+	Windows            int             `json:"windows"`
+	EquivalentCount    int             `json:"equivalentCount,omitempty"`
+	EquivalentParams   []engine.Params `json:"equivalentParams,omitempty"`
+	EquivalentVersions []string        `json:"equivalentVersions,omitempty"`
 }
 
 type temperatureLabHeatPoint struct {
@@ -244,6 +247,8 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		}
 		return results[i].Score > results[j].Score
 	})
+	inertDims := detectInertDimensions(results, grid)
+	results = mergeEquivalentCandidates(results)
 	heatmap := buildTemperatureHeatmap(results)
 	if len(results) > 100 {
 		results = results[:100]
@@ -263,7 +268,122 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		activeReturn /= float64(len(windows))
 		activeDD /= float64(len(windows))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"activeVersion": active.Version(), "activeOutSharpe": activeSharpe, "activeOutReturn": activeReturn, "activeOutDrawdown": activeDD, "count": count, "windows": len(windows), "trainMonths": req.TrainMonths, "testMonths": req.TestMonths, "stepMonths": req.StepMonths, "candidates": results, "heatmap": heatmap, "oosCurve": oosCurve, "cancelable": true})
+	writeJSON(w, http.StatusOK, map[string]any{"activeVersion": active.Version(), "activeOutSharpe": activeSharpe, "activeOutReturn": activeReturn, "activeOutDrawdown": activeDD, "count": count, "windows": len(windows), "trainMonths": req.TrainMonths, "testMonths": req.TestMonths, "stepMonths": req.StepMonths, "candidates": results, "inertDims": inertDims, "heatmap": heatmap, "oosCurve": oosCurve, "cancelable": true})
+}
+
+type temperatureDimension struct {
+	label  string
+	values int
+	value  func(engine.Params) float64
+}
+
+func temperatureDimensions(g temperatureLabGrid) []temperatureDimension {
+	return []temperatureDimension{
+		{label: "便宜底仓", values: len(g.BaseCheap), value: func(p engine.Params) float64 { return p.Position.BaseCheap }},
+		{label: "合理底仓", values: len(g.BaseFair), value: func(p engine.Params) float64 { return p.Position.BaseFair }},
+		{label: "昂贵底仓", values: len(g.BaseExpensive), value: func(p engine.Params) float64 { return p.Position.BaseExpensive }},
+		{label: "加减仓步长", values: len(g.Step), value: func(p engine.Params) float64 { return p.Position.Step }},
+		{label: "便宜阈值", values: len(g.CheapBelow), value: func(p engine.Params) float64 { return p.CheapBelow }},
+		{label: "昂贵阈值", values: len(g.ExpensiveAbove), value: func(p engine.Params) float64 { return p.ExpensiveAbove }},
+		{label: "平滑窗口", values: len(g.EMASpan), value: func(p engine.Params) float64 { return float64(p.EMASpan) }},
+	}
+}
+
+func temperatureParamGroupKey(p engine.Params, label string) string {
+	q := p
+	switch label {
+	case "便宜底仓":
+		q.Position.BaseCheap = 0
+	case "合理底仓":
+		q.Position.BaseFair = 0
+	case "昂贵底仓":
+		q.Position.BaseExpensive = 0
+	case "加减仓步长":
+		q.Position.Step = 0
+	case "便宜阈值":
+		q.CheapBelow = 0
+	case "昂贵阈值":
+		q.ExpensiveAbove = 0
+	case "平滑窗口":
+		q.EMASpan = 0
+	}
+	return q.Version()
+}
+
+type temperatureMetric struct {
+	sharpe   float64
+	ret      float64
+	drawdown float64
+}
+
+func detectInertDimensions(rows []temperatureLabCandidate, grid temperatureLabGrid) []string {
+	var inert []string
+	for _, dimension := range temperatureDimensions(grid) {
+		if dimension.values <= 1 {
+			continue
+		}
+		groups := make(map[string]map[float64]temperatureMetric)
+		for _, row := range rows {
+			groupKey := temperatureParamGroupKey(row.Params, dimension.label)
+			values := groups[groupKey]
+			if values == nil {
+				values = make(map[float64]temperatureMetric)
+				groups[groupKey] = values
+			}
+			values[dimension.value(row.Params)] = temperatureMetric{sharpe: row.OutSharpe, ret: row.OutReturn, drawdown: row.OutDrawdown}
+		}
+		active := false
+		for _, values := range groups {
+			var first temperatureMetric
+			seen := false
+			for _, metric := range values {
+				if !seen {
+					first, seen = metric, true
+					continue
+				}
+				if metric != first {
+					active = true
+					break
+				}
+			}
+			if active {
+				break
+			}
+		}
+		if !active {
+			inert = append(inert, dimension.label)
+		}
+	}
+	return inert
+}
+
+func mergeEquivalentCandidates(rows []temperatureLabCandidate) []temperatureLabCandidate {
+	type metricKey struct {
+		sharpe   float64
+		ret      float64
+		drawdown float64
+	}
+	groups := make(map[metricKey]int, len(rows))
+	merged := make([]temperatureLabCandidate, 0, len(rows))
+	for _, row := range rows {
+		key := metricKey{sharpe: row.OutSharpe, ret: row.OutReturn, drawdown: row.OutDrawdown}
+		if index, ok := groups[key]; ok {
+			merged[index].EquivalentParams = append(merged[index].EquivalentParams, row.Params)
+			merged[index].EquivalentVersions = append(merged[index].EquivalentVersions, row.Version)
+			merged[index].EquivalentCount++
+			continue
+		}
+		groups[key] = len(merged)
+		merged = append(merged, row)
+	}
+	for i := range merged {
+		if merged[i].EquivalentCount > 0 {
+			merged[i].EquivalentParams = append([]engine.Params{merged[i].Params}, merged[i].EquivalentParams...)
+			merged[i].EquivalentVersions = append([]string{merged[i].Version}, merged[i].EquivalentVersions...)
+			merged[i].EquivalentCount++
+		}
+	}
+	return merged
 }
 
 func buildTemperatureHeatmap(results []temperatureLabCandidate) []temperatureLabHeatPoint {
