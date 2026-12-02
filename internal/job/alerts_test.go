@@ -877,6 +877,98 @@ func TestAlertWatchIsolationSurvivesTradingSessionSwitch(t *testing.T) {
 	<-runDone
 }
 
+func TestAlertWatchClearsPausedStatusWhenRuleIsDeleted(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "watch-delete-status.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now()
+	alert, err := st.SavePriceAlert(ctx, store.PriceAlert{
+		Kind: "stock", Code: "600519", Metric: "price", Op: "gte", Threshold: 1, CooldownMin: 1, Enabled: true,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trading atomic.Bool
+	trading.Store(true)
+	hub := NewLiveQuoteHub(nil, nil, trading.Load)
+	defer hub.Close()
+	statusEvents, stopStatus := hub.Subscribe("alerts")
+	defer stopStatus()
+	topic := "quote:stock:600519"
+	_, stopSide := hub.Subscribe(topic)
+	defer stopSide()
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	engine.watchRetryBase = 10 * time.Millisecond
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		engine.Run(ctx)
+	}()
+	deadline := time.After(2 * time.Second)
+	for {
+		hub.mu.Lock()
+		_, subscribed := hub.topics[topic]
+		hub.mu.Unlock()
+		if subscribed {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("watch did not subscribe")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	panicNow := &atomic.Bool{}
+	panics := &atomic.Int32{}
+	panicNow.Store(true)
+	hub.publish(topic, nil, LiveEvent{Type: "stock_quote", Data: repeatedPanicAlertQuote{panicNow: panicNow, panics: panics}}, "")
+	deadline = time.After(5 * time.Second)
+	for {
+		select {
+		case event := <-statusEvents:
+			if event.Type == "alert_watch_paused" {
+				goto paused
+			}
+		case <-deadline:
+			t.Fatalf("watch did not enter isolation, panics=%d", panics.Load())
+		}
+	}
+
+paused:
+	if statuses := engine.WatchStatuses(); len(statuses) != 1 || statuses[0].Topic != topic {
+		t.Fatalf("paused status snapshot = %+v", statuses)
+	}
+	if err := st.DeletePriceAlert(ctx, alert.ID); err != nil {
+		t.Fatal(err)
+	}
+	engine.Reload()
+	deadline = time.After(2 * time.Second)
+	for {
+		if len(engine.WatchStatuses()) == 0 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("deleted rule retained paused status: %+v", engine.WatchStatuses())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	select {
+	case event := <-statusEvents:
+		if event.Type != "alert_watch_resumed" || event.Data.(AlertWatchStatus).Topic != topic {
+			t.Fatalf("unexpected status cleanup event: %+v", event)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing status cleanup event")
+	}
+	cancel()
+	<-runDone
+}
+
 func TestAlertWatchStopsRetryLoopWhenRuleIsDeleted(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
