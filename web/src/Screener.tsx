@@ -379,9 +379,9 @@ export default function Screener() {
       columns.push({ key: 'ret20', label: '前20日', render: (r) => fmtPct(r.ret20), sortValue: (r) => r.ret20, className: 'num mono' })
       if (isBacktest) {
         columns.push(
-          { key: 'ret20Fwd', label: '后20日收益', render: (r) => <span className="font-medium">{fmtPct(r.ret20Fwd)}</span>, sortValue: (r) => r.ret20Fwd, className: 'num mono' },
-          { key: 'ret60Fwd', label: '后60日收益', render: (r) => <span className="font-medium">{fmtPct(r.ret60Fwd)}</span>, sortValue: (r) => r.ret60Fwd, className: 'num mono' },
-          { key: 'ret120Fwd', label: '后120日收益', render: (r) => <span className="font-medium">{fmtPct(r.ret120Fwd)}</span>, sortValue: (r) => r.ret120Fwd, className: 'num mono' },
+          { key: 'ret20Fwd', label: '后20日收益', render: (r) => <span className="font-medium">{fmtPct(r.ret20Fwd)}</span>, sortValue: (r) => r.ret20Fwd, className: 'num mono', sortable: false },
+          { key: 'ret60Fwd', label: '后60日收益', render: (r) => <span className="font-medium">{fmtPct(r.ret60Fwd)}</span>, sortValue: (r) => r.ret60Fwd, className: 'num mono', sortable: false },
+          { key: 'ret120Fwd', label: '后120日收益', render: (r) => <span className="font-medium">{fmtPct(r.ret120Fwd)}</span>, sortValue: (r) => r.ret120Fwd, className: 'num mono', sortable: false },
         )
       } else {
         columns.push(

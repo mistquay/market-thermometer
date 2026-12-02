@@ -21,3 +21,11 @@ test('screener DataTable keeps ranking, valuation, backtest and server sort colu
   assert.match(source, /sortKey=\{isRanked \? 'compositeScore' : f\.sort\}/)
   assert.match(source, /onSortChange=\{toggleSort\}/)
 })
+
+test('forward return columns are display-only because the server cannot sort them', async () => {
+  const source = await readFile(new URL('./Screener.tsx', import.meta.url), 'utf8')
+  for (const key of ['ret20Fwd', 'ret60Fwd', 'ret120Fwd']) {
+    const line = source.split('\n').find((item) => item.includes(`key: '${key}'`))
+    assert.ok(line?.includes('sortable: false'), `${key} should be display-only`)
+  }
+})
