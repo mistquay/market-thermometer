@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/engine"
 )
 
@@ -26,5 +27,14 @@ func TestTemperatureLabGridBoundAndPendingParams(t *testing.T) {
 	}
 	if err := context.Cause(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTemperatureLabBuildsContinuousOutOfSampleCurve(t *testing.T) {
+	var curve temperatureLabCurve
+	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-01", "2024-01-02"}, Benchmark: []float64{1, 1.1}}, backtest.Strategy{Equity: []float64{1, 1.2}})
+	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-02", "2024-01-03"}, Benchmark: []float64{1, 0.9}}, backtest.Strategy{Equity: []float64{1, 0.8}})
+	if len(curve.Dates) != 3 || curve.Dates[2] != "2024-01-03" || curve.Equity[2] != 0.96 {
+		t.Fatalf("curve=%+v", curve)
 	}
 }

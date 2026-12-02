@@ -51,6 +51,19 @@ type temperatureLabCandidate struct {
 	Windows          int           `json:"windows"`
 }
 
+type temperatureLabHeatPoint struct {
+	X       float64 `json:"x"`
+	Y       float64 `json:"y"`
+	Value   float64 `json:"value"`
+	Version string  `json:"version"`
+}
+
+type temperatureLabCurve struct {
+	Dates     []string  `json:"dates"`
+	Equity    []float64 `json:"equity"`
+	Benchmark []float64 `json:"benchmark"`
+}
+
 func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 	var req temperatureLabRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
@@ -131,6 +144,7 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 	resultsByVersion := make(map[string]*temperatureLabCandidate, count)
 	eventsByVersion := make(map[string][]engine.Event, count)
 	paramsByVersion := make(map[string]engine.Params, count)
+	var oosCurve temperatureLabCurve
 	forEachTemperatureParams(grid, active, func(p engine.Params) bool {
 		if ctx.Err() != nil {
 			return false
@@ -168,7 +182,9 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		p := paramsByVersion[bestVersion]
 		testCfg := cfg
 		testCfg.From, testCfg.To, testCfg.Position = window.testFrom, window.testTo, p.Position
-		bestTest = findLayered(backtest.Run(days, eventsByVersion[bestVersion], testCfg))
+		testResult := backtest.Run(days, eventsByVersion[bestVersion], testCfg)
+		bestTest = findLayered(testResult)
+		appendTemperatureCurve(&oosCurve, testResult, bestTest)
 		row := resultsByVersion[bestVersion]
 		row.Windows++
 		row.TrainSharpe += derefFloat(bestTrain.Sharpe)
@@ -196,6 +212,10 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 	if len(results) > 100 {
 		results = results[:100]
 	}
+	heatmap := make([]temperatureLabHeatPoint, 0, len(results))
+	for _, row := range results {
+		heatmap = append(heatmap, temperatureLabHeatPoint{X: row.Params.Position.BaseCheap, Y: row.Params.Position.BaseFair, Value: row.Score, Version: row.Version})
+	}
 	activeEvents := func() []engine.Event { _, ev := engine.RunSignals(days, active.SignalRules()); return ev }()
 	activeSharpe, activeReturn, activeDD := 0.0, 0.0, 0.0
 	for _, window := range windows {
@@ -211,7 +231,34 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		activeReturn /= float64(len(windows))
 		activeDD /= float64(len(windows))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"activeVersion": active.Version(), "activeOutSharpe": activeSharpe, "activeOutReturn": activeReturn, "activeOutDrawdown": activeDD, "count": count, "windows": len(windows), "trainMonths": req.TrainMonths, "testMonths": req.TestMonths, "stepMonths": req.StepMonths, "candidates": results, "cancelable": true})
+	writeJSON(w, http.StatusOK, map[string]any{"activeVersion": active.Version(), "activeOutSharpe": activeSharpe, "activeOutReturn": activeReturn, "activeOutDrawdown": activeDD, "count": count, "windows": len(windows), "trainMonths": req.TrainMonths, "testMonths": req.TestMonths, "stepMonths": req.StepMonths, "candidates": results, "heatmap": heatmap, "oosCurve": oosCurve, "cancelable": true})
+}
+
+func appendTemperatureCurve(curve *temperatureLabCurve, result backtest.Result, strategy backtest.Strategy) {
+	if len(strategy.Equity) == 0 || len(result.Dates) != len(strategy.Equity) {
+		return
+	}
+	// The strategy equity is already aligned to the test window. Rebase each
+	// window to the prior endpoint so the returned series is a continuous OOS path.
+	scale := 1.0
+	if len(curve.Equity) > 0 && strategy.Equity[0] != 0 {
+		scale = curve.Equity[len(curve.Equity)-1] / strategy.Equity[0]
+	}
+	benchmarkScale := 1.0
+	if len(curve.Benchmark) > 0 && len(result.Benchmark) == len(result.Dates) && result.Benchmark[0] != 0 {
+		benchmarkScale = curve.Benchmark[len(curve.Benchmark)-1] / result.Benchmark[0]
+	}
+	for i, value := range strategy.Equity {
+		date := result.Dates[i]
+		if len(curve.Dates) > 0 && i == 0 && curve.Dates[len(curve.Dates)-1] == date {
+			continue
+		}
+		curve.Dates = append(curve.Dates, date)
+		curve.Equity = append(curve.Equity, value*scale)
+		if len(result.Benchmark) == len(result.Dates) {
+			curve.Benchmark = append(curve.Benchmark, result.Benchmark[i]*benchmarkScale)
+		}
+	}
 }
 
 func findLayered(result backtest.Result) backtest.Strategy {
