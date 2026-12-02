@@ -508,6 +508,7 @@ func buildTemperatureHeatmap(results []temperatureLabCandidate) []temperatureLab
 
 func appendTemperatureCurve(curve *temperatureLabCurve, result backtest.Result, strategy backtest.Strategy) {
 	if len(strategy.Equity) == 0 || len(result.Dates) != len(strategy.Equity) {
+		appendTemperatureGap(curve)
 		return
 	}
 	benchmark := normalizedTemperatureBenchmark(result)

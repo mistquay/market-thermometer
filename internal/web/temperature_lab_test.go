@@ -87,6 +87,15 @@ func TestTemperatureLabMarksGapsBetweenOutOfSampleWindows(t *testing.T) {
 	}
 }
 
+func TestTemperatureLabMarksMismatchedWindowAsGap(t *testing.T) {
+	var curve temperatureLabCurve
+	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-01", "2024-01-02"}, Benchmark: []float64{1, 1.1}}, backtest.Strategy{Equity: []float64{1, 1.2}})
+	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-03", "2024-01-04"}, Benchmark: []float64{1, 1.1}}, backtest.Strategy{Equity: []float64{1.1}})
+	if len(curve.Breaks) != 1 || curve.Breaks[0] != len(curve.Dates) {
+		t.Fatalf("mismatched window gap = %+v, want break at %d", curve.Breaks, len(curve.Dates))
+	}
+}
+
 func TestTemperatureLabMarksSkippedWindowAsGap(t *testing.T) {
 	windows := []temperatureLabWindow{
 		{testFrom: "2024-01-01", testTo: "2024-01-02"},
