@@ -41,7 +41,19 @@ export default function TemperatureLab() {
   }, [result])
   const oosChart = useMemo<EChartsOption | null>(() => {
     if (!result?.oosCurve?.dates?.length) return null
-    return { tooltip: { trigger: 'axis' }, legend: { data: ['样本外策略', '沪深300'] }, grid: { top: 36, right: 20, bottom: 36, left: 52 }, xAxis: { type: 'category', data: result.oosCurve.dates }, yAxis: { type: 'value', scale: true }, series: [{ type: 'line', name: '样本外策略', data: result.oosCurve.equity, showSymbol: false }, { type: 'line', name: '沪深300', data: result.oosCurve.benchmark, showSymbol: false }] }
+    const dates: string[] = [], equity: (number | null)[] = [], benchmark: (number | null)[] = []
+    const breaks = new Set(result.oosCurve.breaks ?? [])
+    result.oosCurve.dates.forEach((date, index) => {
+      if (breaks.has(index)) {
+        dates.push('')
+        equity.push(null)
+        benchmark.push(null)
+      }
+      dates.push(date)
+      equity.push(result.oosCurve!.equity[index] ?? null)
+      benchmark.push(result.oosCurve!.benchmark[index] ?? null)
+    })
+    return { tooltip: { trigger: 'axis' }, legend: { data: ['样本外策略', '沪深300'] }, grid: { top: 36, right: 20, bottom: 36, left: 52 }, xAxis: { type: 'category', data: dates }, yAxis: { type: 'value', scale: true }, series: [{ type: 'line', name: '样本外策略', data: equity, showSymbol: false }, { type: 'line', name: '沪深300', data: benchmark, showSymbol: false }] }
   }, [result])
   return <div className="page">
     <div className="page-head"><div><h1>温度计模型研究实验室</h1><p className="sub">训练 3 年、测试 1 年的滚动样本外参数研究。搜索结果只生成待确认参数集。</p></div></div>

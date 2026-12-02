@@ -63,6 +63,7 @@ type temperatureLabCurve struct {
 	Dates     []string  `json:"dates"`
 	Equity    []float64 `json:"equity"`
 	Benchmark []float64 `json:"benchmark"`
+	Breaks    []int     `json:"breaks,omitempty"`
 }
 
 var temperatureLabMu sync.Mutex
@@ -158,6 +159,7 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 	eventsByVersion := make(map[string][]engine.Event, count)
 	paramsByVersion := make(map[string]engine.Params, count)
 	var oosCurve temperatureLabCurve
+	previousTestTo := ""
 	forEachTemperatureParams(grid, active, func(p engine.Params) bool {
 		if ctx.Err() != nil {
 			return false
@@ -216,7 +218,11 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		testCfg := cfg
 		testCfg.From, testCfg.To, testCfg.Position = window.testFrom, window.testTo, paramsByVersion[bestVersion].Position
 		testResult := backtest.Run(days, eventsByVersion[bestVersion], testCfg)
+		if previousTestTo != "" && temperatureLabHasGap(previousTestTo, window.testFrom) {
+			appendTemperatureGap(&oosCurve)
+		}
 		appendTemperatureCurve(&oosCurve, testResult, bestTest)
+		previousTestTo = window.testTo
 	}
 	results := make([]temperatureLabCandidate, 0, len(resultsByVersion))
 	for _, row := range resultsByVersion {
@@ -238,12 +244,9 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		}
 		return results[i].Score > results[j].Score
 	})
+	heatmap := buildTemperatureHeatmap(results)
 	if len(results) > 100 {
 		results = results[:100]
-	}
-	heatmap := make([]temperatureLabHeatPoint, 0, len(results))
-	for _, row := range results {
-		heatmap = append(heatmap, temperatureLabHeatPoint{X: row.Params.Position.BaseCheap, Y: row.Params.Position.BaseFair, Value: row.Score, Version: row.Version})
 	}
 	activeEvents := func() []engine.Event { _, ev := engine.RunSignals(days, active.SignalRules()); return ev }()
 	activeSharpe, activeReturn, activeDD := 0.0, 0.0, 0.0
@@ -263,6 +266,32 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"activeVersion": active.Version(), "activeOutSharpe": activeSharpe, "activeOutReturn": activeReturn, "activeOutDrawdown": activeDD, "count": count, "windows": len(windows), "trainMonths": req.TrainMonths, "testMonths": req.TestMonths, "stepMonths": req.StepMonths, "candidates": results, "heatmap": heatmap, "oosCurve": oosCurve, "cancelable": true})
 }
 
+func buildTemperatureHeatmap(results []temperatureLabCandidate) []temperatureLabHeatPoint {
+	best := make(map[[2]float64]temperatureLabHeatPoint)
+	for _, row := range results {
+		point := temperatureLabHeatPoint{X: row.Params.Position.BaseCheap, Y: row.Params.Position.BaseFair, Value: row.Score, Version: row.Version}
+		key := [2]float64{point.X, point.Y}
+		current, ok := best[key]
+		if !ok || point.Value > current.Value || (point.Value == current.Value && point.Version < current.Version) {
+			best[key] = point
+		}
+	}
+	points := make([]temperatureLabHeatPoint, 0, len(best))
+	for _, point := range best {
+		points = append(points, point)
+	}
+	sort.Slice(points, func(i, j int) bool {
+		if points[i].X == points[j].X {
+			if points[i].Y == points[j].Y {
+				return points[i].Version < points[j].Version
+			}
+			return points[i].Y < points[j].Y
+		}
+		return points[i].X < points[j].X
+	})
+	return points
+}
+
 func appendTemperatureCurve(curve *temperatureLabCurve, result backtest.Result, strategy backtest.Strategy) {
 	if len(strategy.Equity) == 0 || len(result.Dates) != len(strategy.Equity) {
 		return
@@ -279,15 +308,25 @@ func appendTemperatureCurve(curve *temperatureLabCurve, result backtest.Result, 
 	}
 	for i, value := range strategy.Equity {
 		date := result.Dates[i]
-		if len(curve.Dates) > 0 && i == 0 && curve.Dates[len(curve.Dates)-1] == date {
-			continue
-		}
 		curve.Dates = append(curve.Dates, date)
 		curve.Equity = append(curve.Equity, value*scale)
 		if len(result.Benchmark) == len(result.Dates) {
 			curve.Benchmark = append(curve.Benchmark, result.Benchmark[i]*benchmarkScale)
 		}
 	}
+}
+
+func appendTemperatureGap(curve *temperatureLabCurve) {
+	if len(curve.Dates) == 0 || (len(curve.Breaks) > 0 && curve.Breaks[len(curve.Breaks)-1] == len(curve.Dates)) {
+		return
+	}
+	curve.Breaks = append(curve.Breaks, len(curve.Dates))
+}
+
+func temperatureLabHasGap(previousEnd, nextStart string) bool {
+	previous, previousErr := time.Parse(time.DateOnly, previousEnd)
+	next, nextErr := time.Parse(time.DateOnly, nextStart)
+	return previousErr == nil && nextErr == nil && next.Sub(previous) > 7*24*time.Hour
 }
 
 func findLayered(result backtest.Result) backtest.Strategy {

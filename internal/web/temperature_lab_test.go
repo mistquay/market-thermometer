@@ -45,8 +45,43 @@ func TestTemperatureLabBuildsContinuousOutOfSampleCurve(t *testing.T) {
 	var curve temperatureLabCurve
 	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-01", "2024-01-02"}, Benchmark: []float64{1, 1.1}}, backtest.Strategy{Equity: []float64{1, 1.2}})
 	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-02", "2024-01-03"}, Benchmark: []float64{1, 0.9}}, backtest.Strategy{Equity: []float64{1, 0.8}})
-	if len(curve.Dates) != 3 || curve.Dates[2] != "2024-01-03" || curve.Equity[2] != 0.96 {
+	if len(curve.Dates) != 4 || curve.Dates[3] != "2024-01-03" || curve.Equity[3] != 0.96 {
 		t.Fatalf("curve=%+v", curve)
+	}
+}
+
+func TestTemperatureLabKeepsOverlappingWindowFirstPoint(t *testing.T) {
+	var curve temperatureLabCurve
+	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-01", "2024-01-02"}, Benchmark: []float64{1, 1.1}}, backtest.Strategy{Equity: []float64{1, 1.2}})
+	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-02", "2024-01-03"}, Benchmark: []float64{1, 0.9}}, backtest.Strategy{Equity: []float64{1.1, 0.8}})
+	if len(curve.Dates) != 4 || curve.Dates[2] != "2024-01-02" || curve.Equity[2] != 1.2 {
+		t.Fatalf("overlapping first point was dropped: %+v", curve)
+	}
+}
+
+func TestTemperatureLabMarksGapsBetweenOutOfSampleWindows(t *testing.T) {
+	var curve temperatureLabCurve
+	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-01", "2024-01-02"}, Benchmark: []float64{1, 1.1}}, backtest.Strategy{Equity: []float64{1, 1.2}})
+	appendTemperatureGap(&curve)
+	if len(curve.Breaks) != 1 || curve.Breaks[0] != 2 {
+		t.Fatalf("gap marker = %+v, want break before index 2", curve.Breaks)
+	}
+}
+
+func TestTemperatureLabHeatmapKeepsBestCandidatePerCell(t *testing.T) {
+	rows := []temperatureLabCandidate{
+		{Version: "low", Score: 0.2, Params: engine.Params{Position: engine.PositionParams{BaseCheap: 0.2, BaseFair: 0.5}}},
+		{Version: "high", Score: 0.8, Params: engine.Params{Position: engine.PositionParams{BaseCheap: 0.2, BaseFair: 0.5}}},
+		{Version: "other", Score: 0.4, Params: engine.Params{Position: engine.PositionParams{BaseCheap: 0.4, BaseFair: 0.5}}},
+	}
+	points := buildTemperatureHeatmap(rows)
+	if len(points) != 2 {
+		t.Fatalf("heatmap cells = %d, want 2", len(points))
+	}
+	for _, point := range points {
+		if point.X == 0.2 && (point.Value != 0.8 || point.Version != "high") {
+			t.Fatalf("best candidate was not retained: %+v", point)
+		}
 	}
 }
 
