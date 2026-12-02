@@ -639,7 +639,7 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | RM2 | `aa3f0a9` | 复合告警空库列表统一编码为空数组，前端数组响应归一，复合告警面板与告警弹窗增加局部 ErrorBoundary；空库 httptest 和前端回归通过。 |
 | RM3 | `1e4196f` | 所有前端数组 GET endpoint 统一走 `requestList`，避免 null 传播到 `.length` / `.map` 调用；静态回归覆盖新增绕过。 |
 | RM4 | `2119e00` | PMSim 账户详情的订单列移到组件外，消除早返回后的 Hook 变化；引入 eslint 与 eslint-plugin-react-hooks，rules-of-hooks 无 error，exhaustive-deps 保留既有 warning。 |
-| RM5 | `79dd742` | Validate 拒绝收盘指标与加密/指数价格混合；旧规则无日线口径按 false 并显示原因，真实数据未到仍不认领并可重试；补充口径与重试回归。 |
+| RM5 | `79dd742`, `9550f8e` | Validate 拒绝收盘指标与加密/指数价格混合；旧规则无日线口径按 false 并显示原因，真实数据未到仍不认领并可重试；补充口径与重试回归。 |
 | RM6 | `26dbd9c` | Brinson 基准按有收益类别中各类全部 ETF 数量加权，部分 Ret20D 缺失时主动收益恒等式保持成立。 |
 | RM7 | `da8b4da` | 温度计实验室 gap 按上一窗口日历 `testTo` 判断，测试起点仍从上一窗口最后交易日衔接，active OOS 使用相同起点。 |
 | RM8 | `4660622` | 前复权序列先过滤非正收盘行，并将跨越异常行的复权乘数合并到下一有效行；MA20/RSI 窗口不再被异常行占用。 |
@@ -679,3 +679,4 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 - 建议修 RK6–RK9 已完成。Brinson、DataTable、阶段文档状态和前复权零值边界均有回归覆盖。
 - 本轮提交均已本地提交，未 push，未启动浏览器，未写生产库，未结束 `mt-t41.exe`，未运行 StockDB。
 - 阶段状态为「待 Claude 最终审核」。RL1–RL6 已完成，当前遗留为 D3/D5/D7 的真实副本浏览器收口和 Claude 最终审核；factor rank 本地排名与 C7 文件拆分已据代码完成。
+
