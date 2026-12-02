@@ -50,8 +50,8 @@ func TestStyleCompassLocalPairsAndFallback(t *testing.T) {
 	}
 	size := groups[0]
 	near := func(got, want float64) bool { return math.Abs(got-want) < 1e-10 }
-	if size.ID != "size" || size.AsOf != large[61].Date || size.Samples != 62 || len(size.Series) != 62 || size.Leader != "大盘占优" ||
-		!near(size.Percentile, 61.5/62) || size.Momentum20 == nil || !near(*size.Momentum20, 900.0/141-1) || size.Momentum60 == nil || !near(*size.Momentum60, 900.0/101-1) {
+	if size.ID != "size" || size.AsOf != large[60].Date || size.Samples != 61 || len(size.Series) != 61 || size.Leader != "大盘占优" ||
+		!near(size.Percentile, 60.5/61) || size.Momentum20 == nil || !near(*size.Momentum20, 160.0/140-1) || size.Momentum60 == nil || !near(*size.Momentum60, 160.0/100-1) {
 		t.Fatalf("size=%+v", size)
 	}
 	growth := groups[1]
@@ -76,7 +76,7 @@ func TestStyleCompassCombinesLegacyClosesAndFlagsDelayedPairs(t *testing.T) {
 		points = append(points, ds.Point{Date: date, Value: 100})
 		small = append(small, ds.IndexDailyBar{Date: date, Close: 10})
 	}
-	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", points, now); err != nil {
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", points[:2], now); err != nil {
 		t.Fatal(err)
 	}
 	for code, bars := range map[string][]ds.IndexDailyBar{"000852": small, "000688": small[:2]} {
@@ -85,7 +85,7 @@ func TestStyleCompassCombinesLegacyClosesAndFlagsDelayedPairs(t *testing.T) {
 		}
 	}
 	groups, err := LoadStyleCompass(ctx, st, nil, now)
-	if err != nil || len(groups) != 2 || groups[0].AsOf != dates[4] || groups[0].Stale || !groups[1].Stale || groups[1].AsOf != dates[1] || groups[1].Behind != 3 {
+	if err != nil || len(groups) != 2 || groups[0].AsOf != dates[1] || !groups[0].Stale || groups[0].Behind != 3 || !groups[1].Stale || groups[1].AsOf != dates[1] || groups[1].Behind != 3 {
 		t.Fatalf("groups=%+v err=%v", groups, err)
 	}
 }

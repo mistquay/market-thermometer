@@ -58,18 +58,15 @@ var styleGroups = []struct {
 
 func LoadStyleCompass(ctx context.Context, st *store.Store, route []string, now time.Time) ([]StyleGroup, error) {
 	to := ds.LatestFinalDate(now)
-	indexDates, err := st.LatestIndexDates(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if local := indexDates["000300"]; local > to {
-		to = local
-	}
 	end, err := time.Parse(time.DateOnly, to)
 	if err != nil {
 		return nil, err
 	}
 	from := end.AddDate(-5, 0, 0)
+	calendar, err := tradingCalendar(ctx, st, from, end)
+	if err != nil {
+		return nil, err
+	}
 	cache := map[StyleLeg]map[string]float64{}
 	load := func(leg StyleLeg) (map[string]float64, error) {
 		key := StyleLeg{Code: leg.Code, Kind: leg.Kind}
@@ -82,10 +79,6 @@ func LoadStyleCompass(ctx context.Context, st *store.Store, route []string, now 
 		}
 		cache[key] = prices
 		return prices, nil
-	}
-	calendar, err := load(StyleLeg{Code: "000300", Kind: styleIndex})
-	if err != nil {
-		return nil, err
 	}
 	groups := make([]StyleGroup, 0, len(styleGroups))
 	for _, def := range styleGroups {
@@ -101,7 +94,7 @@ func LoadStyleCompass(ctx context.Context, st *store.Store, route []string, now 
 			group, ok := calculateStyle(left, right, end.AddDate(-1, 0, 0).Format(time.DateOnly), pair)
 			if ok {
 				group.ID, group.Title = def.id, def.title
-				for date := range calendar {
+				for _, date := range calendar {
 					if date > group.AsOf {
 						group.Behind++
 					}
@@ -113,6 +106,21 @@ func LoadStyleCompass(ctx context.Context, st *store.Store, route []string, now 
 		}
 	}
 	return groups, nil
+}
+
+func tradingCalendar(ctx context.Context, st *store.Store, from, to time.Time) ([]string, error) {
+	dates := make([]string, 0, int(to.Sub(from).Hours()/24)+1)
+	for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
+		date := day.Format(time.DateOnly)
+		open, err := st.IsTradingDay(ctx, date)
+		if err != nil {
+			return nil, err
+		}
+		if open {
+			dates = append(dates, date)
+		}
+	}
+	return dates, nil
 }
 
 func stylePrices(ctx context.Context, st *store.Store, route []string, leg StyleLeg, from time.Time, to string) (map[string]float64, error) {
