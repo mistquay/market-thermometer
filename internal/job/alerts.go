@@ -3,10 +3,11 @@ package job
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"math"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,17 +20,30 @@ import (
 )
 
 type AlertEngine struct {
-	store    *store.Store
-	hub      *LiveQuoteHub
-	now      func() time.Time
-	reload   chan struct{}
-	dates    chan string
-	delivery chan store.PriceAlertLog
-	send     func(context.Context, notify.Message)
+	store             *store.Store
+	hub               *LiveQuoteHub
+	now               func() time.Time
+	reload            chan struct{}
+	dates             chan string
+	delivery          chan store.PriceAlertLog
+	send              func(context.Context, notify.Message)
+	compositeMu       sync.Mutex
+	compositeRules    map[int64]store.CompositeAlert
+	compositeReadings map[int64]map[int]compositeReading
+}
+
+type compositeReading struct {
+	value float64
+	at    time.Time
+}
+
+type alertWatchRules struct {
+	alerts     []store.PriceAlert
+	composites []store.CompositeAlert
 }
 
 func NewAlertEngine(st *store.Store, hub *LiveQuoteHub, pusher *Pusher, now func() time.Time) *AlertEngine {
-	return &AlertEngine{store: st, hub: hub, now: now, reload: make(chan struct{}, 1), dates: make(chan string, 1),
+	return &AlertEngine{store: st, hub: hub, now: now, reload: make(chan struct{}, 1), dates: make(chan string, 1), compositeRules: map[int64]store.CompositeAlert{}, compositeReadings: map[int64]map[int]compositeReading{},
 		delivery: make(chan store.PriceAlertLog, 64), send: func(ctx context.Context, msg notify.Message) {
 			if pusher == nil {
 				return
@@ -92,36 +106,38 @@ func (e *AlertEngine) Run(ctx context.Context) {
 
 	type subscription struct {
 		cancel context.CancelFunc
-		alerts []store.PriceAlert
+		rules  alertWatchRules
 	}
 	subs := map[string]subscription{}
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		alerts, err := e.store.PriceAlerts(ctx, true)
-		if err == nil {
-			desired := e.alertTopics(alerts)
+		composites, compositeErr := e.store.CompositeAlerts(ctx)
+		if err == nil && compositeErr == nil {
+			e.setCompositeRules(composites)
+			desired := e.alertTopics(alerts, composites)
 			for topic, current := range subs {
-				if len(desired[topic]) == 0 {
+				if rules := desired[topic]; len(rules.alerts) == 0 && len(rules.composites) == 0 {
 					current.cancel()
 					delete(subs, topic)
 				}
 			}
 			for topic, rules := range desired {
 				old := subs[topic]
-				if slices.Equal(old.alerts, rules) {
+				if sameAlertWatchRules(old.rules, rules) {
 					continue
 				}
 				// Register the new listener before releasing the old one to keep the shared poller alive.
 				events, release := e.hub.Subscribe(topic)
 				watchCtx, stop := context.WithCancel(ctx)
-				subs[topic] = subscription{cancel: func() { stop(); release() }, alerts: rules}
+				subs[topic] = subscription{cancel: func() { stop(); release() }, rules: rules}
 				if old.cancel != nil {
 					old.cancel()
 				}
 				wg.Go(func() {
 					defer release()
-					e.watch(watchCtx, rules, events)
+					e.watch(watchCtx, topic, rules, events)
 				})
 			}
 		} else if ctx.Err() == nil {
@@ -135,26 +151,97 @@ func (e *AlertEngine) Run(ctx context.Context) {
 	}
 }
 
-func (e *AlertEngine) alertTopics(alerts []store.PriceAlert) map[string][]store.PriceAlert {
-	topics := map[string][]store.PriceAlert{}
-	cryptoSymbols := e.hub.crypto.Symbols()
-	trading := e.hub.trading()
+func (e *AlertEngine) alertTopics(alerts []store.PriceAlert, composites []store.CompositeAlert) map[string]alertWatchRules {
+	topics := map[string]alertWatchRules{}
+	cryptoSymbols := []string(nil)
+	cryptoConfigured := false
+	if e.hub != nil && e.hub.crypto != nil {
+		cryptoSymbols, cryptoConfigured = e.hub.crypto.Symbols(), e.hub.crypto.Configured()
+	}
+	trading := e.hub != nil && e.hub.trading != nil && e.hub.trading()
 	for _, a := range alerts {
 		if a.Metric != "price" && a.Metric != "change_pct" {
 			continue
 		}
 		a.LastTriggeredAt = 0 // Delivery updates do not change a subscription.
 		if a.Kind == "crypto" {
-			if e.hub.crypto.Configured() && slices.Contains(cryptoSymbols, a.Code) {
+			if cryptoConfigured && slices.Contains(cryptoSymbols, a.Code) {
 				topic := "crypto:" + a.Code
-				topics[topic] = append(topics[topic], a)
+				rules := topics[topic]
+				rules.alerts = append(rules.alerts, a)
+				topics[topic] = rules
 			}
 		} else if trading {
 			topic := "quote:" + a.Kind + ":" + a.Code
-			topics[topic] = append(topics[topic], a)
+			rules := topics[topic]
+			rules.alerts = append(rules.alerts, a)
+			topics[topic] = rules
+		}
+	}
+	for topic, rules := range e.compositeTopics(composites) {
+		current := topics[topic]
+		current.composites = append(current.composites, rules...)
+		topics[topic] = current
+	}
+	return topics
+}
+
+func sameAlertWatchRules(a, b alertWatchRules) bool {
+	return reflect.DeepEqual(a, b)
+}
+
+func (e *AlertEngine) compositeTopics(alerts []store.CompositeAlert) map[string][]store.CompositeAlert {
+	topics := map[string][]store.CompositeAlert{}
+	cryptoSymbols := []string(nil)
+	cryptoConfigured := true
+	checkCrypto := false
+	if e.hub != nil && e.hub.crypto != nil {
+		cryptoSymbols, cryptoConfigured = e.hub.crypto.Symbols(), e.hub.crypto.Configured()
+		checkCrypto = true
+	}
+	for _, alert := range alerts {
+		if !alert.Enabled {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, condition := range alert.Conditions {
+			if (condition.Metric != "price" && condition.Metric != "change_pct") || strings.TrimSpace(condition.Code) == "" {
+				continue
+			}
+			topic := ""
+			if condition.Kind == "crypto" {
+				if checkCrypto && (!cryptoConfigured || !slices.Contains(cryptoSymbols, condition.Code)) {
+					continue
+				}
+				topic = "crypto:" + condition.Code
+			} else if condition.Kind == "stock" || condition.Kind == "fund" || condition.Kind == "index" {
+				topic = "quote:" + condition.Kind + ":" + condition.Code
+			}
+			if topic != "" && !seen[topic] {
+				topics[topic] = append(topics[topic], alert)
+				seen[topic] = true
+			}
 		}
 	}
 	return topics
+}
+
+func (e *AlertEngine) setCompositeRules(alerts []store.CompositeAlert) {
+	e.compositeMu.Lock()
+	defer e.compositeMu.Unlock()
+	next := make(map[int64]store.CompositeAlert, len(alerts))
+	changed := len(e.compositeRules) != len(alerts)
+	for _, alert := range alerts {
+		next[alert.ID] = alert
+		if current, ok := e.compositeRules[alert.ID]; !ok || !reflect.DeepEqual(current, alert) {
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	e.compositeRules = next
+	e.compositeReadings = make(map[int64]map[int]compositeReading, len(alerts))
 }
 
 // The existing CN quote payload exposes its price and percentage without coupling jobs to HTTP types.
@@ -162,7 +249,7 @@ type alertQuote interface {
 	AlertSample() (price, change float64, at time.Time, valid bool)
 }
 
-func (e *AlertEngine) watch(ctx context.Context, rules []store.PriceAlert, events <-chan LiveEvent) {
+func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchRules, events <-chan LiveEvent) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -191,7 +278,7 @@ func (e *AlertEngine) watch(ctx context.Context, rules []store.PriceAlert, event
 			if price <= 0 || at.IsZero() || now.Sub(at) > 2*time.Minute || at.Sub(now) > time.Minute {
 				continue
 			}
-			for _, rule := range rules {
+			for _, rule := range rules.alerts {
 				value := price
 				if rule.Metric == "change_pct" {
 					if change == nil || math.IsNaN(*change) {
@@ -203,51 +290,65 @@ func (e *AlertEngine) watch(ctx context.Context, rules []store.PriceAlert, event
 					log.Printf("盯盘告警 %d: %v", rule.ID, err)
 				}
 			}
-			// 复合告警复用同一行情事件。暂对实时可得的价格与涨跌幅条件即时求值，
-			// 均线、RSI、估值与因子条件由收盘评估补齐，旧单条件告警路径保持兼容。
-			if composites, err := e.store.CompositeAlerts(ctx); err == nil {
-				for _, composite := range composites {
-					satisfied := e.compositeSatisfied(composite, event, price, change)
-					triggered, err := e.store.ObserveComposite(ctx, composite, satisfied, now)
-					if err != nil || !triggered {
-						continue
-					}
-					entry := store.PriceAlertLog{AlertID: -composite.ID, Kind: "composite", Code: composite.Name, Name: composite.Name, Metric: composite.Logic, Value: price, Message: fmt.Sprintf("复合告警：%s", composite.Name), TriggeredAt: now.UnixMilli()}
-					e.hub.publish("alerts", nil, LiveEvent{Type: "alert_triggered", Data: entry}, "")
-					select {
-					case e.delivery <- entry:
-					case <-ctx.Done():
-					}
+			for _, composite := range rules.composites {
+				if !e.compositeSatisfiedForTopic(composite, topic, price, change, at) {
+					continue
+				}
+				triggered, err := e.store.ObserveComposite(ctx, composite, true, now)
+				if err != nil || !triggered {
+					continue
+				}
+				entry, err := e.store.RecordCompositeAlert(ctx, composite, now)
+				if err != nil {
+					log.Printf("复合告警 %d 记录失败: %v", composite.ID, err)
+					continue
+				}
+				e.hub.publish("alerts", nil, LiveEvent{Type: "alert_triggered", Data: entry}, "")
+				select {
+				case e.delivery <- entry:
+				case <-ctx.Done():
 				}
 			}
 		}
 	}
 }
 
-func (e *AlertEngine) compositeSatisfied(alert store.CompositeAlert, event LiveEvent, price float64, change *float64) bool {
-	values := make([]bool, 0, len(alert.Conditions))
-	for _, condition := range alert.Conditions {
-		if condition.Kind != "crypto" && condition.Kind != "stock" && condition.Kind != "fund" {
-			values = append(values, false)
+func (e *AlertEngine) compositeSatisfiedForTopic(alert store.CompositeAlert, topic string, price float64, change *float64, at time.Time) bool {
+	e.compositeMu.Lock()
+	defer e.compositeMu.Unlock()
+	if e.compositeReadings == nil {
+		e.compositeReadings = map[int64]map[int]compositeReading{}
+	}
+	readings := e.compositeReadings[alert.ID]
+	if readings == nil {
+		readings = map[int]compositeReading{}
+		e.compositeReadings[alert.ID] = readings
+	}
+	for index, condition := range alert.Conditions {
+		if compositeTopic(condition) != topic {
 			continue
 		}
-		// LiveEvent does not carry the symbol in a separate field, so only conditions
-		// for the subscribed topic are evaluated by the caller's subscription.
-		var value float64
-		switch condition.Metric {
-		case "price":
-			value = price
-		case "change_pct":
-			if change == nil {
-				values = append(values, false)
+		value := price
+		if condition.Metric == "change_pct" {
+			if change == nil || math.IsNaN(*change) || math.IsInf(*change, 0) {
 				continue
 			}
 			value = *change
-		default:
+		}
+		readings[index] = compositeReading{value: value, at: at}
+	}
+	values := make([]bool, 0, len(alert.Conditions))
+	now := at
+	if e.now != nil {
+		now = e.now()
+	}
+	for index, condition := range alert.Conditions {
+		reading, ok := readings[index]
+		if !ok || now.Sub(reading.at) > 2*time.Minute || reading.at.Sub(now) > time.Minute {
 			values = append(values, false)
 			continue
 		}
-		values = append(values, matchComposite(condition, value))
+		values = append(values, matchComposite(condition, reading.value))
 	}
 	if len(values) == 0 {
 		return false
@@ -265,8 +366,17 @@ func (e *AlertEngine) compositeSatisfied(alert store.CompositeAlert, event LiveE
 			return false
 		}
 	}
-	_ = event
 	return true
+}
+
+func compositeTopic(condition store.AlertCondition) string {
+	if condition.Kind == "crypto" {
+		return "crypto:" + condition.Code
+	}
+	if condition.Kind == "stock" || condition.Kind == "fund" || condition.Kind == "index" {
+		return "quote:" + condition.Kind + ":" + condition.Code
+	}
+	return ""
 }
 
 func (e *AlertEngine) observe(ctx context.Context, rule store.PriceAlert, value float64, at, now time.Time) error {

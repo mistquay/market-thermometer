@@ -176,3 +176,27 @@ func TestDailyCompositeAlertsEvaluateMovingAverageAndRSI(t *testing.T) {
 		t.Fatalf("composite logs=%v err=%v", logs, err)
 	}
 }
+
+func TestCompositeRealtimeRequiresMatchingInstrument(t *testing.T) {
+	alert := store.CompositeAlert{Logic: "and", Conditions: []store.AlertCondition{
+		{Kind: "stock", Code: "600000", Metric: "price", Op: "gte", Threshold: 10},
+		{Kind: "crypto", Code: "BTCUSDT", Metric: "price", Op: "gte", Threshold: 20},
+	}}
+	engine := &AlertEngine{}
+	if engine.compositeSatisfiedForTopic(alert, "crypto:BTCUSDT", 100, nil, time.Now()) {
+		t.Fatal("a single crypto tick must not satisfy an AND rule for a different stock")
+	}
+}
+
+func TestCompositeAlertTopicsAreScopedByCondition(t *testing.T) {
+	engine := &AlertEngine{}
+	got := engine.compositeTopics([]store.CompositeAlert{{
+		ID: 1, Enabled: true, Conditions: []store.AlertCondition{
+			{Kind: "stock", Code: "600000", Metric: "price"},
+			{Kind: "crypto", Code: "BTCUSDT", Metric: "change_pct"},
+		},
+	}})
+	if len(got["quote:stock:600000"]) != 1 || len(got["crypto:BTCUSDT"]) != 1 {
+		t.Fatalf("unexpected scoped topics: %#v", got)
+	}
+}
