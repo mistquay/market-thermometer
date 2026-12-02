@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/engine"
@@ -117,6 +118,23 @@ func TestTemperatureLabKeepsBenchmarkAlignedWhenWindowHasNoData(t *testing.T) {
 	}
 	if string(body) != `{"dates":["2024-01-01","2024-01-02"],"equity":[1,1.2],"benchmark":[null,null],"breaks":[]}` {
 		t.Fatalf("curve JSON = %s, want aligned null benchmark values", body)
+	}
+}
+
+func TestTemperatureLabKeepsWindowEndingOnLastDate(t *testing.T) {
+	first, _ := time.Parse(time.DateOnly, "2024-01-01")
+	last, _ := time.Parse(time.DateOnly, "2026-12-31")
+	windows, incomplete := buildTemperatureLabWindows(first, last, 12, 12, 12)
+	if incomplete {
+		t.Fatal("a window ending on the last available date must not be marked incomplete")
+	}
+	if len(windows) != 2 || windows[1].testTo != "2026-12-31" {
+		t.Fatalf("windows = %+v, want two complete windows ending 2026-12-31", windows)
+	}
+	partialLast, _ := time.Parse(time.DateOnly, "2026-06-30")
+	_, incomplete = buildTemperatureLabWindows(first, partialLast, 12, 12, 12)
+	if !incomplete {
+		t.Fatal("a partially available test window must be marked incomplete")
 	}
 }
 

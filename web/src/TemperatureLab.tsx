@@ -61,8 +61,7 @@ export default function TemperatureLab() {
     })
     return { tooltip: { trigger: 'axis' }, legend: { top: 0, data: ['样本外策略', '沪深300'] }, grid: { top: 52, right: 20, bottom: 36, left: 52 }, xAxis: { type: 'category', data: dates }, yAxis: { type: 'value', scale: true }, series: [{ type: 'line', name: '样本外策略', data: equity, showSymbol: false }, { type: 'line', name: '沪深300', data: benchmark, showSymbol: false }] }
   }, [result])
-  const curveDates = result?.oosCurve?.dates ?? []
-  const lastCompleteTestTo = curveDates.length ? curveDates[curveDates.length - 1] : ''
+  const lastCompleteTestTo = result?.lastCompleteTestTo ?? ''
   return <div className="page">
     <div className="page-head"><div><h1>温度计模型研究实验室</h1><p className="sub">训练 3 年、测试 1 年的滚动样本外参数研究。搜索结果只生成待确认参数集。{lastCompleteTestTo && ` 最后一个完整测试窗截至 ${lastCompleteTestTo}。`}</p></div></div>
     <section className="panel p-4"><div className="grid grid-cols-2 gap-3 md:grid-cols-4">

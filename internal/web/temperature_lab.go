@@ -71,20 +71,21 @@ type temperatureLabCurve struct {
 }
 
 type temperatureLabResponse struct {
-	ActiveVersion     string                    `json:"activeVersion"`
-	ActiveOutSharpe   float64                   `json:"activeOutSharpe"`
-	ActiveOutReturn   float64                   `json:"activeOutReturn"`
-	ActiveOutDrawdown float64                   `json:"activeOutDrawdown"`
-	Count             int                       `json:"count"`
-	Windows           int                       `json:"windows"`
-	TrainMonths       int                       `json:"trainMonths"`
-	TestMonths        int                       `json:"testMonths"`
-	StepMonths        int                       `json:"stepMonths"`
-	Candidates        []temperatureLabCandidate `json:"candidates"`
-	InertDims         []string                  `json:"inertDims"`
-	Heatmap           []temperatureLabHeatPoint `json:"heatmap"`
-	OOSCurve          temperatureLabCurve       `json:"oosCurve"`
-	Cancelable        bool                      `json:"cancelable"`
+	ActiveVersion      string                    `json:"activeVersion"`
+	ActiveOutSharpe    float64                   `json:"activeOutSharpe"`
+	ActiveOutReturn    float64                   `json:"activeOutReturn"`
+	ActiveOutDrawdown  float64                   `json:"activeOutDrawdown"`
+	Count              int                       `json:"count"`
+	Windows            int                       `json:"windows"`
+	TrainMonths        int                       `json:"trainMonths"`
+	TestMonths         int                       `json:"testMonths"`
+	StepMonths         int                       `json:"stepMonths"`
+	Candidates         []temperatureLabCandidate `json:"candidates"`
+	InertDims          []string                  `json:"inertDims"`
+	Heatmap            []temperatureLabHeatPoint `json:"heatmap"`
+	OOSCurve           temperatureLabCurve       `json:"oosCurve"`
+	LastCompleteTestTo string                    `json:"lastCompleteTestTo,omitempty"`
+	Cancelable         bool                      `json:"cancelable"`
 }
 
 type temperatureLabWindow struct {
@@ -96,6 +97,32 @@ type temperatureLabWindowBest struct {
 	trainScore float64
 	testResult backtest.Result
 	test       backtest.Strategy
+}
+
+func buildTemperatureLabWindows(first, last time.Time, trainMonths, testMonths, stepMonths int) ([]temperatureLabWindow, bool) {
+	var windows []temperatureLabWindow
+	incomplete := false
+	for shift := 0; ; shift += stepMonths {
+		trainFrom := first.AddDate(0, shift, 0)
+		trainTo := first.AddDate(0, shift+trainMonths, 0)
+		testTo := first.AddDate(0, shift+trainMonths+testMonths, 0)
+		trainToDate := trainTo.AddDate(0, 0, -1)
+		testToDate := testTo.AddDate(0, 0, -1)
+		if trainTo.After(last) {
+			break
+		}
+		if testToDate.After(last) {
+			incomplete = true
+			break
+		}
+		windows = append(windows, temperatureLabWindow{
+			trainFrom: trainFrom.Format(time.DateOnly),
+			trainTo:   trainToDate.Format(time.DateOnly),
+			testFrom:  trainTo.Format(time.DateOnly),
+			testTo:    testToDate.Format(time.DateOnly),
+		})
+	}
+	return windows, incomplete
 }
 
 var temperatureLabMu sync.Mutex
@@ -170,18 +197,8 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "行情日期无效")
 		return
 	}
-	var windows []temperatureLabWindow
-	for shift := 0; ; shift += req.StepMonths {
-		trainFrom := first.AddDate(0, shift, 0)
-		trainTo := first.AddDate(0, shift+req.TrainMonths, 0)
-		testTo := first.AddDate(0, shift+req.TrainMonths+req.TestMonths, 0)
-		if trainTo.Format(time.DateOnly) > lastDate || testTo.Format(time.DateOnly) > lastDate {
-			break
-		}
-		trainFromS, trainToS := trainFrom.Format(time.DateOnly), trainTo.AddDate(0, 0, -1).Format(time.DateOnly)
-		testFromS, testToS := trainTo.Format(time.DateOnly), testTo.AddDate(0, 0, -1).Format(time.DateOnly)
-		windows = append(windows, temperatureLabWindow{trainFromS, trainToS, testFromS, testToS})
-	}
+	last, _ := time.Parse(time.DateOnly, lastDate)
+	windows, hasIncompleteWindow := buildTemperatureLabWindows(first, last, req.TrainMonths, req.TestMonths, req.StepMonths)
 	if len(windows) == 0 {
 		writeErr(w, http.StatusBadRequest, "历史行情不足以组成训练 3 年与测试 1 年窗口")
 		return
@@ -261,7 +278,11 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		activeReturn /= float64(len(windows))
 		activeDD /= float64(len(windows))
 	}
-	writeJSON(w, http.StatusOK, temperatureLabResponse{ActiveVersion: active.Version(), ActiveOutSharpe: activeSharpe, ActiveOutReturn: activeReturn, ActiveOutDrawdown: activeDD, Count: count, Windows: len(windows), TrainMonths: req.TrainMonths, TestMonths: req.TestMonths, StepMonths: req.StepMonths, Candidates: results, InertDims: inertDims, Heatmap: heatmap, OOSCurve: oosCurve, Cancelable: true})
+	lastCompleteTestTo := ""
+	if hasIncompleteWindow && len(windows) > 0 {
+		lastCompleteTestTo = windows[len(windows)-1].testTo
+	}
+	writeJSON(w, http.StatusOK, temperatureLabResponse{ActiveVersion: active.Version(), ActiveOutSharpe: activeSharpe, ActiveOutReturn: activeReturn, ActiveOutDrawdown: activeDD, Count: count, Windows: len(windows), TrainMonths: req.TrainMonths, TestMonths: req.TestMonths, StepMonths: req.StepMonths, Candidates: results, InertDims: inertDims, Heatmap: heatmap, OOSCurve: oosCurve, LastCompleteTestTo: lastCompleteTestTo, Cancelable: true})
 }
 
 func writeTemperatureLabContextError(w http.ResponseWriter, err error) {
