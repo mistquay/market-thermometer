@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"sort"
@@ -51,8 +52,8 @@ type temperatureLabCandidate struct {
 	Score              float64         `json:"score"`
 	Windows            int             `json:"windows"`
 	EquivalentCount    int             `json:"equivalentCount,omitempty"`
-	EquivalentParams   []engine.Params `json:"equivalentParams,omitempty"`
-	EquivalentVersions []string        `json:"equivalentVersions,omitempty"`
+	EquivalentParams   []engine.Params `json:"equivalentParams"`
+	EquivalentVersions []string        `json:"equivalentVersions"`
 }
 
 type temperatureLabHeatPoint struct {
@@ -66,7 +67,35 @@ type temperatureLabCurve struct {
 	Dates     []string  `json:"dates"`
 	Equity    []float64 `json:"equity"`
 	Benchmark []float64 `json:"benchmark"`
-	Breaks    []int     `json:"breaks,omitempty"`
+	Breaks    []int     `json:"breaks"`
+}
+
+type temperatureLabResponse struct {
+	ActiveVersion     string                    `json:"activeVersion"`
+	ActiveOutSharpe   float64                   `json:"activeOutSharpe"`
+	ActiveOutReturn   float64                   `json:"activeOutReturn"`
+	ActiveOutDrawdown float64                   `json:"activeOutDrawdown"`
+	Count             int                       `json:"count"`
+	Windows           int                       `json:"windows"`
+	TrainMonths       int                       `json:"trainMonths"`
+	TestMonths        int                       `json:"testMonths"`
+	StepMonths        int                       `json:"stepMonths"`
+	Candidates        []temperatureLabCandidate `json:"candidates"`
+	InertDims         []string                  `json:"inertDims"`
+	Heatmap           []temperatureLabHeatPoint `json:"heatmap"`
+	OOSCurve          temperatureLabCurve       `json:"oosCurve"`
+	Cancelable        bool                      `json:"cancelable"`
+}
+
+type temperatureLabWindow struct {
+	trainFrom, trainTo, testFrom, testTo string
+}
+
+type temperatureLabWindowBest struct {
+	version    string
+	trainScore float64
+	testResult backtest.Result
+	test       backtest.Strategy
 }
 
 var temperatureLabMu sync.Mutex
@@ -141,8 +170,7 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "行情日期无效")
 		return
 	}
-	type labWindow struct{ trainFrom, trainTo, testFrom, testTo string }
-	var windows []labWindow
+	var windows []temperatureLabWindow
 	for shift := 0; ; shift += req.StepMonths {
 		trainFrom := first.AddDate(0, shift, 0)
 		trainTo := first.AddDate(0, shift+req.TrainMonths, 0)
@@ -152,15 +180,13 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		}
 		trainFromS, trainToS := trainFrom.Format(time.DateOnly), trainTo.AddDate(0, 0, -1).Format(time.DateOnly)
 		testFromS, testToS := trainTo.Format(time.DateOnly), testTo.AddDate(0, 0, -1).Format(time.DateOnly)
-		windows = append(windows, labWindow{trainFromS, trainToS, testFromS, testToS})
+		windows = append(windows, temperatureLabWindow{trainFromS, trainToS, testFromS, testToS})
 	}
 	if len(windows) == 0 {
 		writeErr(w, http.StatusBadRequest, "历史行情不足以组成训练 3 年与测试 1 年窗口")
 		return
 	}
-	resultsByVersion := make(map[string]*temperatureLabCandidate, count)
 	var candidateParams []engine.Params
-	var oosCurve temperatureLabCurve
 	forEachTemperatureParams(grid, active, func(p engine.Params) bool {
 		if ctx.Err() != nil {
 			return false
@@ -168,78 +194,47 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		if err := p.Validate(); err != nil {
 			return true
 		}
-		version := p.Version()
 		candidateParams = append(candidateParams, p)
-		resultsByVersion[version] = &temperatureLabCandidate{Params: p, Version: version}
 		return true
 	})
 	if err := ctx.Err(); err != nil {
-		writeErr(w, http.StatusRequestTimeout, "参数搜索已取消")
+		writeTemperatureLabContextError(w, err)
 		return
 	}
 	sort.Slice(candidateParams, func(i, j int) bool { return candidateParams[i].Version() < candidateParams[j].Version() })
-	previousTestEnd := ""
-	previousCalendarTestTo := ""
 	testStarts := make([]string, len(windows))
-	for windowIndex, window := range windows {
-		testFrom := temperatureLabTestStart(previousTestEnd, previousCalendarTestTo, window.testFrom)
-		testStarts[windowIndex] = testFrom
-		bestVersion, bestTrainScore := "", math.Inf(-1)
-		bestTest := backtest.Strategy{}
-		bestTestResult := backtest.Result{}
-		for _, p := range candidateParams {
-			if err := ctx.Err(); err != nil {
-				writeErr(w, http.StatusRequestTimeout, "参数搜索已取消")
-				return
-			}
-			version := p.Version()
-			candidateDays := engine.Compute(inputs, p)
-			_, events := engine.RunSignals(candidateDays, p.SignalRules())
-			trainCfg, testCfg := cfg, cfg
-			trainCfg.From, trainCfg.To, trainCfg.Position = window.trainFrom, window.trainTo, p.Position
-			testCfg.From, testCfg.To, testCfg.Position = testFrom, window.testTo, p.Position
-			_, train := runTemperatureCandidateBacktest(candidateDays, events, trainCfg)
-			score := derefFloat(train.Sharpe) - math.Abs(train.MaxDD)
-			testResult, test := runTemperatureCandidateBacktest(candidateDays, events, testCfg)
-			row := resultsByVersion[version]
-			row.Windows++
-			row.TrainSharpe += derefFloat(train.Sharpe)
-			row.TrainReturn += train.TotalRet
-			row.OutSharpe += derefFloat(test.Sharpe)
-			row.OutReturn += test.TotalRet
-			row.OutDrawdown += test.MaxDD
-			row.StabilityPenalty += math.Abs(derefFloat(train.Sharpe)-derefFloat(test.Sharpe)) * 0.1
-			if score > bestTrainScore || (score == bestTrainScore && (bestVersion == "" || version < bestVersion)) {
-				bestTrainScore, bestVersion, bestTest, bestTestResult = score, version, test, testResult
-			}
-		}
-		if bestVersion == "" {
-			previousCalendarTestTo = window.testTo
+	for index, window := range windows {
+		testStarts[index] = window.testFrom
+		if index == 0 || temperatureLabHasGap(windows[index-1].testTo, window.testFrom) {
 			continue
 		}
-		if previousCalendarTestTo != "" && temperatureLabHasGap(previousCalendarTestTo, window.testFrom) {
+		for dayIndex := len(days) - 1; dayIndex >= 0; dayIndex-- {
+			if days[dayIndex].Date < window.testFrom {
+				testStarts[index] = days[dayIndex].Date
+				break
+			}
+		}
+	}
+	results, bestWindows, err := evaluateTemperatureLabCandidates(ctx, cfg, candidateParams, windows, testStarts, func(p engine.Params) ([]engine.Day, []engine.Event) {
+		candidateDays := engine.Compute(inputs, p)
+		_, events := engine.RunSignals(candidateDays, p.SignalRules())
+		return candidateDays, events
+	})
+	if err != nil {
+		writeTemperatureLabContextError(w, err)
+		return
+	}
+	oosCurve := temperatureLabCurve{Dates: []string{}, Equity: []float64{}, Benchmark: []float64{}, Breaks: []int{}}
+	for index, best := range bestWindows {
+		if best.version == "" {
+			continue
+		}
+		if index > 0 && temperatureLabHasGap(windows[index-1].testTo, windows[index].testFrom) {
 			appendTemperatureGap(&oosCurve)
 		}
-		appendTemperatureCurve(&oosCurve, bestTestResult, bestTest)
-		if len(bestTestResult.Dates) > 0 {
-			previousTestEnd = bestTestResult.Dates[len(bestTestResult.Dates)-1]
-		}
-		previousCalendarTestTo = window.testTo
+		appendTemperatureCurve(&oosCurve, best.testResult, best.test)
 	}
-	results := make([]temperatureLabCandidate, 0, len(resultsByVersion))
-	for _, row := range resultsByVersion {
-		if row.Windows == 0 {
-			continue
-		}
-		row.TrainSharpe /= float64(row.Windows)
-		row.TrainReturn /= float64(row.Windows)
-		row.OutSharpe /= float64(row.Windows)
-		row.OutReturn /= float64(row.Windows)
-		row.OutDrawdown /= float64(row.Windows)
-		row.StabilityPenalty /= float64(row.Windows)
-		row.Score = row.OutSharpe - math.Abs(row.OutDrawdown) - row.StabilityPenalty
-		results = append(results, *row)
-	}
+	// Candidate rows are finalized by evaluateTemperatureLabCandidates.
 	sort.Slice(results, func(i, j int) bool {
 		if results[i].Score == results[j].Score {
 			return results[i].Version < results[j].Version
@@ -248,6 +243,15 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 	})
 	inertDims := detectInertDimensions(results, grid)
 	results, heatmap := prepareTemperatureLabResults(results)
+	if inertDims == nil {
+		inertDims = []string{}
+	}
+	if results == nil {
+		results = []temperatureLabCandidate{}
+	}
+	if heatmap == nil {
+		heatmap = []temperatureLabHeatPoint{}
+	}
 	if len(results) > 100 {
 		results = results[:100]
 	}
@@ -266,7 +270,74 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		activeReturn /= float64(len(windows))
 		activeDD /= float64(len(windows))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"activeVersion": active.Version(), "activeOutSharpe": activeSharpe, "activeOutReturn": activeReturn, "activeOutDrawdown": activeDD, "count": count, "windows": len(windows), "trainMonths": req.TrainMonths, "testMonths": req.TestMonths, "stepMonths": req.StepMonths, "candidates": results, "inertDims": inertDims, "heatmap": heatmap, "oosCurve": oosCurve, "cancelable": true})
+	writeJSON(w, http.StatusOK, temperatureLabResponse{ActiveVersion: active.Version(), ActiveOutSharpe: activeSharpe, ActiveOutReturn: activeReturn, ActiveOutDrawdown: activeDD, Count: count, Windows: len(windows), TrainMonths: req.TrainMonths, TestMonths: req.TestMonths, StepMonths: req.StepMonths, Candidates: results, InertDims: inertDims, Heatmap: heatmap, OOSCurve: oosCurve, Cancelable: true})
+}
+
+func writeTemperatureLabContextError(w http.ResponseWriter, err error) {
+	if errors.Is(err, context.DeadlineExceeded) {
+		writeErr(w, http.StatusRequestTimeout, "参数搜索超出 2 分钟时限，请缩小网格")
+		return
+	}
+	writeErr(w, http.StatusRequestTimeout, "参数搜索已取消")
+}
+
+type temperatureLabCandidateCompute func(engine.Params) ([]engine.Day, []engine.Event)
+
+func evaluateTemperatureLabCandidates(ctx context.Context, cfg backtest.Config, candidates []engine.Params, windows []temperatureLabWindow, testStarts []string, compute temperatureLabCandidateCompute) ([]temperatureLabCandidate, []temperatureLabWindowBest, error) {
+	rows := make(map[string]*temperatureLabCandidate, len(candidates))
+	bests := make([]temperatureLabWindowBest, len(windows))
+	for _, p := range candidates {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		version := p.Version()
+		candidateDays, events := compute(p)
+		row := &temperatureLabCandidate{Params: p, Version: version, EquivalentParams: []engine.Params{}, EquivalentVersions: []string{}}
+		rows[version] = row
+		for index, window := range windows {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
+			trainCfg, testCfg := cfg, cfg
+			trainCfg.From, trainCfg.To, trainCfg.Position = window.trainFrom, window.trainTo, p.Position
+			testCfg.From, testCfg.To, testCfg.Position = testStarts[index], window.testTo, p.Position
+			_, train := runTemperatureCandidateBacktest(candidateDays, events, trainCfg)
+			score := derefFloat(train.Sharpe) - math.Abs(train.MaxDD)
+			testResult, test := runTemperatureCandidateBacktest(candidateDays, events, testCfg)
+			row.Windows++
+			row.TrainSharpe += derefFloat(train.Sharpe)
+			row.TrainReturn += train.TotalRet
+			row.OutSharpe += derefFloat(test.Sharpe)
+			row.OutReturn += test.TotalRet
+			row.OutDrawdown += test.MaxDD
+			row.StabilityPenalty += math.Abs(derefFloat(train.Sharpe)-derefFloat(test.Sharpe)) * 0.1
+			best := &bests[index]
+			if best.version == "" || score > best.trainScore || (score == best.trainScore && version < best.version) {
+				best.version, best.trainScore, best.testResult, best.test = version, score, testResult, test
+			}
+		}
+	}
+	result := make([]temperatureLabCandidate, 0, len(rows))
+	for _, row := range rows {
+		if row.Windows == 0 {
+			continue
+		}
+		row.TrainSharpe /= float64(row.Windows)
+		row.TrainReturn /= float64(row.Windows)
+		row.OutSharpe /= float64(row.Windows)
+		row.OutReturn /= float64(row.Windows)
+		row.OutDrawdown /= float64(row.Windows)
+		row.StabilityPenalty /= float64(row.Windows)
+		row.Score = row.OutSharpe - math.Abs(row.OutDrawdown) - row.StabilityPenalty
+		result = append(result, *row)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Score == result[j].Score {
+			return result[i].Version < result[j].Version
+		}
+		return result[i].Score > result[j].Score
+	})
+	return result, bests, nil
 }
 
 type temperatureDimension struct {
@@ -424,6 +495,10 @@ func appendTemperatureCurve(curve *temperatureLabCurve, result backtest.Result, 
 	if len(strategy.Equity) == 0 || len(result.Dates) != len(strategy.Equity) {
 		return
 	}
+	benchmark := result.Benchmark
+	if len(benchmark) != len(result.Dates) && len(result.Close) == len(result.Dates) {
+		benchmark = append([]float64(nil), result.Close...)
+	}
 	// The strategy equity is already aligned to the test window. Rebase each
 	// window to the prior endpoint so the returned series is a continuous OOS path.
 	scale := 1.0
@@ -431,8 +506,8 @@ func appendTemperatureCurve(curve *temperatureLabCurve, result backtest.Result, 
 		scale = curve.Equity[len(curve.Equity)-1] / strategy.Equity[0]
 	}
 	benchmarkScale := 1.0
-	if len(curve.Benchmark) > 0 && len(result.Benchmark) == len(result.Dates) && result.Benchmark[0] != 0 {
-		benchmarkScale = curve.Benchmark[len(curve.Benchmark)-1] / result.Benchmark[0]
+	if len(curve.Benchmark) > 0 && len(benchmark) == len(result.Dates) && benchmark[0] != 0 {
+		benchmarkScale = curve.Benchmark[len(curve.Benchmark)-1] / benchmark[0]
 	}
 	start := 0
 	if len(curve.Dates) > 0 && curve.Dates[len(curve.Dates)-1] == result.Dates[0] {
@@ -443,8 +518,8 @@ func appendTemperatureCurve(curve *temperatureLabCurve, result backtest.Result, 
 		value := strategy.Equity[i]
 		curve.Dates = append(curve.Dates, date)
 		curve.Equity = append(curve.Equity, value*scale)
-		if len(result.Benchmark) == len(result.Dates) {
-			curve.Benchmark = append(curve.Benchmark, result.Benchmark[i]*benchmarkScale)
+		if len(benchmark) == len(result.Dates) {
+			curve.Benchmark = append(curve.Benchmark, benchmark[i]*benchmarkScale)
 		}
 	}
 }

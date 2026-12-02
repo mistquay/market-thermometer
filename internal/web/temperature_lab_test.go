@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"encoding/json"
+	"net/http/httptest"
 	"testing"
 
 	"market-thermometer/internal/backtest"
@@ -43,10 +45,13 @@ func TestTemperatureLabGridBoundAndPendingParams(t *testing.T) {
 
 func TestTemperatureLabBuildsContinuousOutOfSampleCurve(t *testing.T) {
 	var curve temperatureLabCurve
-	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-01", "2024-01-02"}, Benchmark: []float64{1, 1.1}}, backtest.Strategy{Equity: []float64{1, 1.2}})
-	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-02", "2024-01-03"}, Benchmark: []float64{1, 0.9}}, backtest.Strategy{Equity: []float64{1, 0.8}})
+	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-01", "2024-01-02"}, Close: []float64{100, 110}}, backtest.Strategy{Equity: []float64{1, 1.2}})
+	appendTemperatureCurve(&curve, backtest.Result{Dates: []string{"2024-01-02", "2024-01-03"}, Close: []float64{110, 99}}, backtest.Strategy{Equity: []float64{1, 0.8}})
 	if len(curve.Dates) != 3 || curve.Dates[2] != "2024-01-03" || curve.Equity[2] != 0.96 {
 		t.Fatalf("curve=%+v", curve)
+	}
+	if len(curve.Benchmark) != 3 || curve.Benchmark[2] != 99 {
+		t.Fatalf("benchmark curve=%v, want close-based fallback", curve.Benchmark)
 	}
 }
 
@@ -212,5 +217,61 @@ func TestTemperatureLabMergesEquivalentCandidates(t *testing.T) {
 	}
 	if merged[0].EquivalentCount != 2 || len(merged[0].EquivalentParams) != 2 || len(merged[0].EquivalentVersions) != 2 {
 		t.Fatalf("equivalent metadata = %+v, want two parameter groups", merged[0])
+	}
+}
+
+func TestTemperatureLabResponseUsesEmptyArraysForNestedSlices(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	writeJSON(recorder, 200, temperatureLabResponse{
+		Candidates: []temperatureLabCandidate{{EquivalentParams: []engine.Params{}, EquivalentVersions: []string{}}},
+		InertDims:  []string{}, Heatmap: []temperatureLabHeatPoint{},
+		OOSCurve: temperatureLabCurve{Dates: []string{}, Equity: []float64{}, Benchmark: []float64{}, Breaks: []int{}},
+	})
+	var decoded map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"candidates", "inertDims", "heatmap"} {
+		if decoded[key] == nil {
+			t.Fatalf("%s encoded as null: %s", key, recorder.Body.String())
+		}
+	}
+	oos, ok := decoded["oosCurve"].(map[string]any)
+	if !ok {
+		t.Fatalf("oosCurve missing: %s", recorder.Body.String())
+	}
+	for _, key := range []string{"dates", "equity", "benchmark", "breaks"} {
+		if oos[key] == nil {
+			t.Fatalf("oosCurve.%s encoded as null: %s", key, recorder.Body.String())
+		}
+	}
+}
+
+func TestTemperatureLabEvaluatesEachCandidateOnceAcrossWindows(t *testing.T) {
+	base := engine.DefaultParams()
+	base.ValuationMode = engine.ValuationPE
+	base.ValuationWindow, base.ValuationMinW = 2, 1
+	first, second := base, base
+	first.CheapBelow, first.ExpensiveAbove = 60, 80
+	second.CheapBelow, second.ExpensiveAbove = 40, 70
+	inputs := engine.Inputs{Dates: []string{"2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05", "2026-01-06"}, Series: map[market.Role][]float64{
+		market.RoleClose: {100, 110, 100, 120, 100, 130}, market.RolePE: {10, 10, 100, 100, 10, 10}, market.RoleBondY10: {2, 2, 2, 2, 2, 2},
+	}}
+	windows := []temperatureLabWindow{{trainFrom: "2026-01-01", trainTo: "2026-01-03", testFrom: "2026-01-03", testTo: "2026-01-06"}}
+	calls := make(map[string]int)
+	rows, _, err := evaluateTemperatureLabCandidates(context.Background(), backtest.DefaultConfig(), []engine.Params{first, second}, windows, []string{"2026-01-03"}, func(p engine.Params) ([]engine.Day, []engine.Event) {
+		calls[p.Version()]++
+		days := engine.Compute(inputs, p)
+		_, events := engine.RunSignals(days, p.SignalRules())
+		return days, events
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || len(calls) != 2 {
+		t.Fatalf("rows=%d calls=%v, want two candidates computed once", len(rows), calls)
+	}
+	if rows[0].OutReturn == rows[1].OutReturn {
+		t.Fatalf("CheapBelow candidates must produce different OOS returns: %+v", rows)
 	}
 }
