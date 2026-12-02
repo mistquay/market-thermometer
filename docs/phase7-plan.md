@@ -636,6 +636,15 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | RL4 | `83c2aed` | 等价候选合并前先构建热力图，保留每个底仓坐标的最高候选格。 |
 | RL5 | `aa79a06` | 温度计实验室展开等价参数时同时显示便宜线、昂贵线、EMA 平滑窗口和底仓参数。 |
 | RL6 | `3e369fb` | 因子排名保留窗口测试补充旧日期断言，确认超过 30 个日历日的行已清理。 |
+| RM2 | `aa3f0a9` | 复合告警空库列表统一编码为空数组，前端数组响应归一，复合告警面板与告警弹窗增加局部 ErrorBoundary；空库 httptest 和前端回归通过。 |
+| RM3 | `1e4196f` | 所有前端数组 GET endpoint 统一走 `requestList`，避免 null 传播到 `.length` / `.map` 调用；静态回归覆盖新增绕过。 |
+| RM4 | `2119e00` | PMSim 账户详情的订单列移到组件外，消除早返回后的 Hook 变化；引入 eslint 与 eslint-plugin-react-hooks，rules-of-hooks 无 error，exhaustive-deps 保留既有 warning。 |
+| RM5 | `79dd742` | Validate 拒绝收盘指标与加密/指数价格混合；旧规则无日线口径按 false 并显示原因，真实数据未到仍不认领并可重试；补充口径与重试回归。 |
+| RM6 | `26dbd9c` | Brinson 基准按有收益类别中各类全部 ETF 数量加权，部分 Ret20D 缺失时主动收益恒等式保持成立。 |
+| RM7 | `da8b4da` | 温度计实验室 gap 按上一窗口日历 `testTo` 判断，测试起点仍从上一窗口最后交易日衔接，active OOS 使用相同起点。 |
+| RM8 | `4660622` | 前复权序列先过滤非正收盘行，并将跨越异常行的复权乘数合并到下一有效行；MA20/RSI 窗口不再被异常行占用。 |
+| RM9 | `2824074` | 空组合仅展示行业 ETF 基准时不再提示总权重为 0，有持仓但权重为 0 时继续提示。 |
+| RM10 | `66fe6c4` | 复合告警列表和编辑器对 MA20、RSI、估值、温度计档位、因子排名条件显示“收盘评估”。 |
 
 本轮已知遗留项：浏览器真实副本逐页验收仍需由 Claude 完成。当前 `factor_rank_daily` 已由每日股票截面同步落库，综合排名采用股票截面平均秩分位；C7 的 Quote、Predict、CustomStrategy 和 `api.ts` 拆分已在 Round8 完成。阶段七状态保持待 Claude 最终审核，不能因上一轮 `a711fe4` 提前标记完成而提前宣告收口。
 
@@ -662,6 +671,7 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | Round8 | `18841ba`, `3552a4c`, `a00f9b3`, `ed61de8`, `462e661`, `a24e933`, `b063d9f`, `056865b`, `06e55f1`, `fb62cf3`, `2e47a70`, `b20520b`, `01c35ea`, `e13bfc3` | RG1–RG6、D3、D5、D6、D7、C7 独立提交；受影响 Go 测试、web/store/job race、前端构建和 27 项单测通过。ECharts 约 655 kB 分块警告仍存在。 | 8092 登录副本逐页访问 overview、quote、screener、backtest、history、data、crypto、portfolio、predict、temperature-lab、calendar，控制台 errors 均为 0，截图位于 `data/scratch/p7/_verify/round8/`。RG2 普通历史截面后 20/60/120 日列与多因子综合得分及六因子列均可见。 | StockDB 未启动，未做全市场联网拉取。全量收口门禁仍在执行。 | 待审核 |
 | Round9 | `007a411`, `d612012`, `ff7300c`, `028779d`, `5d231c4`, `ec4e509`, `92f4cfd`, `fc944d8`, `26e4d88` | RK1–RK9 逐项失败回归后独立提交；`gofmt -l ./cmd ./internal` 无输出，`go vet ./...`、全量 `CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./internal/job ./internal/web ./internal/store ./internal/backtest ./internal/sim`、`npm run build` 和 30 项 `npm test` 全部通过。 | 本轮按红线未启动浏览器，也未启动或修改真实副本；合成夹具覆盖收盘认领、除权涨跌幅、长假穿越、实时指标隔离、样本外拼接、Brinson、DataTable 和零收盘价。真实副本逐页验收留给 Claude。 | 当时 C7 拆分和本地因子排名尚未完成，已分别由 Round8 与本轮 RL2 补齐；D3/D5/D7 浏览器收口留待后续审核；未运行 StockDB、未做全市场联网拉取。 | 待 Claude 最终审核 |
 | Round10 | `a5acc2e`, `186d56a`, `9d1e5cb`, `83c2aed`, `aa79a06`, `3e369fb`, `7c4d23d` | RL1–RL6 逐项失败回归后独立提交；各提交已分别通过 `gofmt`、`go vet ./...`、受影响包测试，RL5 另通过 `npm run build` 与 `npm test`。最终全量门禁见本轮结束记录。 | 本轮按红线未启动浏览器、未启动真实副本、未运行 StockDB；使用离线合成夹具验证候选回测、排名分位、同步回调、热力图、等价参数展示和排名清理。 | 真实副本逐页验收仍交由 Claude；ECharts 约 655 kB 的既有单分块警告保留。 | 待 Claude 最终审核 |
+| Round12 | `aa3f0a9`, `1e4196f`, `2119e00`, `79dd742`, `26dbd9c`, `da8b4da`, `4660622`, `2824074`, `66fe6c4` | RM2–RM10 逐项补失败回归后独立提交；受影响 Go 测试、`gofmt`、`go vet`、前端 `npm test`、`npm run build`、`npm run lint` 通过。lint 保留 35 条 exhaustive-deps warning，无 rules-of-hooks error。 | 本轮未启动浏览器或真实副本，未运行 StockDB，未写生产库，使用离线夹具覆盖列表空数组、Hook 顺序、收盘告警口径、Brinson partial-nil、实验室 gap、前复权异常行和组合空权重。 | 浏览器真实副本验收仍由 Claude 完成；ECharts 约 655 kB 既有分块警告和 lint warning 保留。 | 待 Claude 最终审核 |
 
 ### 阶段七收口记录（待 Claude 最终审核）
 
