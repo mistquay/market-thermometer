@@ -790,3 +790,136 @@ func TestAlertWatchIsolatesRepeatedPanicAndResumesAfterRuleChange(t *testing.T) 
 	cancel()
 	<-runDone
 }
+
+func TestAlertWatchStopsRetryLoopWhenRuleIsDeleted(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "watch-delete-retry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now()
+	alert, err := st.SaveCompositeAlert(ctx, store.CompositeAlert{
+		Name: "删除后停止重试", Logic: "and", Conditions: []store.AlertCondition{
+			{Kind: "stock", Code: "600519", Metric: "price", Op: "gte", Threshold: 1},
+			{Kind: "stock", Code: "600519", Metric: "price", Op: "lte", Threshold: 200},
+		}, CooldownMin: 1,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return true })
+	defer hub.Close()
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	engine.watchRetryBase = 50 * time.Millisecond
+	var loops atomic.Int32
+	engine.watchLoopHook = func() { loops.Add(1) }
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		engine.Run(ctx)
+	}()
+	topic := "quote:stock:600519"
+	deadline := time.After(2 * time.Second)
+	for {
+		hub.mu.Lock()
+		_, subscribed := hub.topics[topic]
+		hub.mu.Unlock()
+		if subscribed {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("watch did not subscribe")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	quote := panicOnceAlertQuote{panicked: &atomic.Bool{}}
+	hub.publish(topic, nil, LiveEvent{Type: "stock_quote", Data: quote}, "")
+	deadline = time.After(2 * time.Second)
+	for {
+		hub.mu.Lock()
+		_, subscribed := hub.topics[topic]
+		hub.mu.Unlock()
+		if !subscribed {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("watch did not release after panic")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if err := st.DeleteCompositeAlert(ctx, alert.ID); err != nil {
+		t.Fatal(err)
+	}
+	engine.Reload()
+	loops.Store(0)
+	time.Sleep(150 * time.Millisecond)
+	if got := loops.Load(); got > 2 {
+		t.Fatalf("deleted rule left retry loop spinning: %d iterations", got)
+	}
+	cancel()
+	<-runDone
+}
+
+func TestAlertWatchDoesNotSpinWhenRetrySucceedsOutsideTradingHours(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "watch-off-hours-retry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now()
+	if _, err := st.SaveCompositeAlert(ctx, store.CompositeAlert{
+		Name: "非交易时段重试", Logic: "and", Conditions: []store.AlertCondition{
+			{Kind: "stock", Code: "600519", Metric: "price", Op: "gte", Threshold: 1},
+			{Kind: "stock", Code: "600519", Metric: "price", Op: "lte", Threshold: 200},
+		}, CooldownMin: 1,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	var trading atomic.Bool
+	trading.Store(true)
+	hub := NewLiveQuoteHub(nil, nil, trading.Load)
+	defer hub.Close()
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	engine.watchRetryBase = 10 * time.Millisecond
+	var loops atomic.Int32
+	engine.watchLoopHook = func() { loops.Add(1) }
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		engine.Run(ctx)
+	}()
+	topic := "quote:stock:600519"
+	deadline := time.After(2 * time.Second)
+	for {
+		hub.mu.Lock()
+		_, subscribed := hub.topics[topic]
+		hub.mu.Unlock()
+		if subscribed {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("watch did not subscribe")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	quote := panicOnceAlertQuote{panicked: &atomic.Bool{}}
+	hub.publish(topic, nil, LiveEvent{Type: "stock_quote", Data: quote}, "")
+	time.Sleep(20 * time.Millisecond)
+	trading.Store(false)
+	engine.Reload()
+	time.Sleep(80 * time.Millisecond)
+	loops.Store(0)
+	time.Sleep(100 * time.Millisecond)
+	if got := loops.Load(); got > 2 {
+		t.Fatalf("retry outside trading hours left main loop spinning: %d iterations", got)
+	}
+	cancel()
+	<-runDone
+}

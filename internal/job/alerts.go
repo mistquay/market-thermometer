@@ -30,6 +30,7 @@ type AlertEngine struct {
 	dates             chan string
 	delivery          chan store.PriceAlertLog
 	send              func(context.Context, notify.Message)
+	watchLoopHook     func()
 	compositeMu       sync.Mutex
 	compositeRules    map[int64]store.CompositeAlert
 	compositeReadings map[int64]map[int]compositeReading
@@ -143,6 +144,9 @@ func (e *AlertEngine) Run(ctx context.Context) {
 	health := map[string]watchHealth{}
 	var nextGeneration uint64
 	for ctx.Err() == nil {
+		if e.watchLoopHook != nil {
+			e.watchLoopHook()
+		}
 		for {
 			select {
 			case signal := <-e.watchFailures:
@@ -199,10 +203,15 @@ func (e *AlertEngine) Run(ctx context.Context) {
 					delete(health, topic)
 				}
 			}
+			for topic := range health {
+				if _, ok := desired[topic]; !ok {
+					delete(health, topic)
+				}
+			}
 			for topic, rules := range desired {
 				old := subs[topic]
 				state := health[topic]
-				if (state.isolated || !state.retryAt.IsZero()) && !sameAlertWatchRules(state.rules, rules) {
+				if (state.isolated || state.failures > 0) && !sameAlertWatchRules(state.rules, rules) {
 					delete(health, topic)
 					state = watchHealth{}
 					e.publishWatchStatus(topic, "该标的告警已恢复评估", false)
@@ -219,6 +228,8 @@ func (e *AlertEngine) Run(ctx context.Context) {
 				nextGeneration++
 				generation := nextGeneration
 				subs[topic] = subscription{cancel: func() { stop(); release() }, rules: rules, generation: generation}
+				state.retryAt = time.Time{}
+				health[topic] = state
 				if old.cancel != nil {
 					old.cancel()
 				}
@@ -246,10 +257,7 @@ func (e *AlertEngine) Run(ctx context.Context) {
 			if state.retryAt.IsZero() {
 				continue
 			}
-			if delay := time.Until(state.retryAt); delay < wait {
-				if delay < 0 {
-					delay = 0
-				}
+			if delay := time.Until(state.retryAt); delay > 0 && delay < wait {
 				wait = delay
 			}
 		}
