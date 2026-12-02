@@ -556,13 +556,6 @@ func temperatureLabHasGap(previousEnd, nextStart string) bool {
 	return previousErr == nil && nextErr == nil && next.Sub(previous) > 7*24*time.Hour
 }
 
-func temperatureLabTestStart(previousEnd, previousCalendarEnd, nextStart string) string {
-	if previousEnd != "" && !temperatureLabHasGap(previousCalendarEnd, nextStart) {
-		return previousEnd
-	}
-	return nextStart
-}
-
 func findLayered(result backtest.Result) backtest.Strategy {
 	for _, strategy := range result.Strategies {
 		if strategy.Name == "layered" {
