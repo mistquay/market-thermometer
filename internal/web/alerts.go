@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -95,4 +96,53 @@ func (s *Server) listPriceAlertLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) listCompositeAlerts(w http.ResponseWriter, r *http.Request) {
+	items, err := s.store.CompositeAlerts(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) saveCompositeAlert(w http.ResponseWriter, r *http.Request) {
+	var alert store.CompositeAlert
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&alert); err != nil {
+		writeErr(w, http.StatusBadRequest, "复合告警数据无效")
+		return
+	}
+	if r.Method == http.MethodPut {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			writeErr(w, http.StatusBadRequest, "无效的复合告警 ID")
+			return
+		}
+		alert.ID = id
+	}
+	saved, err := s.store.SaveCompositeAlert(r.Context(), alert, s.now())
+	if err != nil {
+		writeInternal(w, http.StatusBadRequest, err)
+		return
+	}
+	s.priceAlerts.Reload()
+	if alert.ID == 0 {
+		s.audit(r.Context(), "composite_alert.create", fmt.Sprint(saved.ID), nil)
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+func (s *Server) deleteCompositeAlert(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "无效的复合告警 ID")
+		return
+	}
+	if err := s.store.DeleteCompositeAlert(r.Context(), id); err != nil {
+		writeInternal(w, http.StatusBadRequest, err)
+		return
+	}
+	s.audit(r.Context(), "composite_alert.delete", strconv.FormatInt(id, 10), nil)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

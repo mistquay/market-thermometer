@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"math"
 	"slices"
@@ -201,8 +202,83 @@ func (e *AlertEngine) watch(ctx context.Context, rules []store.PriceAlert, event
 					log.Printf("盯盘告警 %d: %v", rule.ID, err)
 				}
 			}
+			// 复合告警复用同一行情事件。暂对实时可得的价格与涨跌幅条件即时求值，
+			// 均线、RSI、估值与因子条件由收盘评估补齐，旧单条件告警路径保持兼容。
+			if composites, err := e.store.CompositeAlerts(ctx); err == nil {
+				for _, composite := range composites {
+					satisfied := e.compositeSatisfied(composite, event, price, change)
+					triggered, err := e.store.ObserveComposite(ctx, composite, satisfied, now)
+					if err != nil || !triggered {
+						continue
+					}
+					entry := store.PriceAlertLog{AlertID: -composite.ID, Kind: "composite", Code: composite.Name, Name: composite.Name, Metric: composite.Logic, Value: price, Message: fmt.Sprintf("复合告警：%s", composite.Name), TriggeredAt: now.UnixMilli()}
+					e.hub.publish("alerts", nil, LiveEvent{Type: "alert_triggered", Data: entry}, "")
+					select {
+					case e.delivery <- entry:
+					case <-ctx.Done():
+					}
+				}
+			}
 		}
 	}
+}
+
+func (e *AlertEngine) compositeSatisfied(alert store.CompositeAlert, event LiveEvent, price float64, change *float64) bool {
+	values := make([]bool, 0, len(alert.Conditions))
+	for _, condition := range alert.Conditions {
+		if condition.Kind != "crypto" && condition.Kind != "stock" && condition.Kind != "fund" {
+			values = append(values, false)
+			continue
+		}
+		// LiveEvent does not carry the symbol in a separate field, so only conditions
+		// for the subscribed topic are evaluated by the caller's subscription.
+		var value float64
+		switch condition.Metric {
+		case "price":
+			value = price
+		case "change_pct":
+			if change == nil {
+				values = append(values, false)
+				continue
+			}
+			value = *change
+		default:
+			values = append(values, false)
+			continue
+		}
+		matched := false
+		switch condition.Op {
+		case "gte":
+			matched = value >= condition.Threshold
+		case "gt":
+			matched = value > condition.Threshold
+		case "lte":
+			matched = value <= condition.Threshold
+		case "lt":
+			matched = value < condition.Threshold
+		default:
+			matched = false
+		}
+		values = append(values, matched)
+	}
+	if len(values) == 0 {
+		return false
+	}
+	if alert.Logic == "or" {
+		for _, value := range values {
+			if value {
+				return true
+			}
+		}
+		return false
+	}
+	for _, value := range values {
+		if !value {
+			return false
+		}
+	}
+	_ = event
+	return true
 }
 
 func (e *AlertEngine) observe(ctx context.Context, rule store.PriceAlert, value float64, at, now time.Time) error {

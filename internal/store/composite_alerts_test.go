@@ -1,0 +1,21 @@
+package store
+
+import (
+	"testing"
+	"time"
+)
+
+func TestCompositeAlertValidationAndSilence(t *testing.T) {
+	a := CompositeAlert{Name: "复合条件", Logic: "and", Enabled: true, Conditions: []AlertCondition{{Kind: "stock", Code: "600000", Metric: "price", Op: "gte", Threshold: 10}, {Kind: "stock", Code: "600000", Metric: "rsi14", Op: "lte", Threshold: 30}}, CooldownMin: 10}
+	if err := a.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !a.CanTrigger(time.Now()) {
+		t.Fatal("new alert should trigger")
+	}
+	a.MuteStart, a.MuteEnd = "23:00", "01:00"
+	midnight := time.Date(2026, 12, 2, 0, 30, 0, 0, time.Local)
+	if a.CanTrigger(midnight) {
+		t.Fatal("alert should be muted across midnight")
+	}
+}
