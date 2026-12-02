@@ -620,7 +620,7 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | RI7 | `2fc3288` | 温度计热力图按坐标取最高分并展示全部坐标，拼接曲线保留重叠窗口首点，步长造成的空档通过断点传给 ECharts。 |
 | RI8 | `6694432`, `9c5a3fc` | 复合告警冷却改为受控输入，指数支持温度计档位收盘评估并标注 1/2/3 含义，单条指标错误记录后跳过该规则并继续评估后续规则。 |
 | RI9 | `5188688` | CSV 导入返回实际写入行数，拒绝带市场前缀或类别不匹配的代码，日历范围按上海时区格式化。 |
-| ECharts | `cb47ccf` | 沿用单一 `echarts/core` 分块，注册实际图表、组件和 CanvasRenderer；移除由 LegendComponent 已覆盖的重复 LegendScroll 注册，未启用内部 code splitting。 |
+| ECharts | `cb47ccf`, `95d413d` | 沿用单一 `echarts/core` 分块，注册实际图表、组件和 CanvasRenderer；移除由 Tooltip/Legend 内部已覆盖的重复 AxisPointer、LegendScroll 注册，未启用内部 code splitting。 |
 
 本轮已知遗留项：factor rank 尚无独立本地排名数据源，因此该条件会保持数据不足；浏览器真实副本逐页验收和完整全量收口门禁仍需在本轮末完成。阶段七状态改为待审核，不能因上一轮 `a711fe4` 提前标记完成而提前宣告收口。
 
