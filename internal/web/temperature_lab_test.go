@@ -174,6 +174,22 @@ func TestTemperatureLabDetectsDataInertDimensions(t *testing.T) {
 	}
 }
 
+func TestTemperatureLabDoesNotCallDimensionInertWithoutComparableGroups(t *testing.T) {
+	base := engine.DefaultParams()
+	rows := []temperatureLabCandidate{{
+		Params: func() engine.Params {
+			p := base
+			p.Position.BaseCheap = .6
+			return p
+		}(),
+		OutSharpe: 1,
+	}}
+	grid := temperatureLabGrid{BaseCheap: []float64{.6, .8}}
+	if inert := detectInertDimensions(rows, grid); len(inert) != 0 {
+		t.Fatalf("dimension without comparable candidate values must not be marked inert: %v", inert)
+	}
+}
+
 func TestTemperatureLabMergesEquivalentCandidates(t *testing.T) {
 	base := engine.DefaultParams()
 	rows := []temperatureLabCandidate{

@@ -329,7 +329,12 @@ func detectInertDimensions(rows []temperatureLabCandidate, grid temperatureLabGr
 			values[dimension.value(row.Params)] = temperatureMetric{sharpe: row.OutSharpe, ret: row.OutReturn, drawdown: row.OutDrawdown}
 		}
 		active := false
+		comparable := false
 		for _, values := range groups {
+			if len(values) < 2 {
+				continue
+			}
+			comparable = true
 			var first temperatureMetric
 			seen := false
 			for _, metric := range values {
@@ -346,7 +351,7 @@ func detectInertDimensions(rows []temperatureLabCandidate, grid temperatureLabGr
 				break
 			}
 		}
-		if !active {
+		if comparable && !active {
 			inert = append(inert, dimension.label)
 		}
 	}
