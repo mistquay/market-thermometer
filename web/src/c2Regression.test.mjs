@@ -13,4 +13,5 @@ test('echarts stays in one registered core module to prevent constructor-order r
   assert.match(registry, /from 'echarts\/core'/)
   assert.match(registry, /CanvasRenderer/)
   assert.match(registry, /echarts\.use\(\[/)
+  assert.doesNotMatch(registry, /LegendScrollComponent/)
 })
