@@ -50,6 +50,10 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 			return rows, asOf, err
 		}
 	}
+	dataVersion, err := s.screenerDataVersion(ctx)
+	if err != nil {
+		return nil, "", err
+	}
 	var asOfInt int
 	if asOfOverride != "" {
 		reqD := dateInt(asOfOverride)
@@ -300,7 +304,7 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 		out = append(out, row)
 	}
 	if asOfOverride == "" && len(out) > 0 {
-		_ = s.SaveScreenerSnapshot(ctx, asOf, out)
+		_ = s.saveScreenerSnapshot(ctx, asOf, out, dataVersion)
 	}
 	return out, asOf, nil
 }
@@ -349,6 +353,14 @@ func (s *Store) LoadScreenerSnapshot(ctx context.Context) ([]ScreenerRow, string
 }
 
 func (s *Store) SaveScreenerSnapshot(ctx context.Context, asOf string, rows []ScreenerRow) error {
+	version, err := s.screenerDataVersion(ctx)
+	if err != nil {
+		return err
+	}
+	return s.saveScreenerSnapshot(ctx, asOf, rows, version)
+}
+
+func (s *Store) saveScreenerSnapshot(ctx context.Context, asOf string, rows []ScreenerRow, version string) error {
 	s.duckWriteMu.Lock()
 	defer s.duckWriteMu.Unlock()
 	tx, err := s.duck.BeginTx(ctx, nil)
@@ -374,10 +386,6 @@ func (s *Store) SaveScreenerSnapshot(ctx context.Context, asOf string, rows []Sc
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return err
-	}
-	version, err := s.screenerDataVersion(ctx)
-	if err != nil {
 		return err
 	}
 	return s.SetSettings(ctx, map[string]string{"screener.snapshot_version": version, "screener.snapshot_rows": strconv.Itoa(len(rows))})

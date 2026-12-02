@@ -120,7 +120,15 @@ func (s *Store) InsertMissingBars(ctx context.Context, code, source string, bars
 		k, _ := r.RowsAffected()
 		n += int(k)
 	}
-	return n, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	if n > 0 {
+		if err := s.bumpScreenerDataVersion(ctx); err != nil {
+			return 0, err
+		}
+	}
+	return n, nil
 }
 
 func (s *Store) EnsureStocks(ctx context.Context, codes []string, now time.Time) error {

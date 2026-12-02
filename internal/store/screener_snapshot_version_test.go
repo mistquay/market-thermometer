@@ -2,6 +2,7 @@ package store
 
 import (
 	"testing"
+	"time"
 
 	ds "market-thermometer/internal/datasource"
 )
@@ -24,5 +25,37 @@ func TestScreenerSnapshotInvalidatesAfterStockBarsWrite(t *testing.T) {
 	}
 	if _, _, ok, err := s.LoadScreenerSnapshot(ctx); err != nil || ok {
 		t.Fatalf("stale snapshot loaded after new bars: %v %v", ok, err)
+	}
+}
+
+func TestScreenerSnapshotInvalidatesAfterExtFundamentalAndDividendWrites(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name  string
+		write func(*Store) error
+	}{
+		{name: "ext", write: func(s *Store) error {
+			return s.SaveStockExt(ctx, map[string][]ds.StockExt{"600000": {{Date: "2026-12-01", PETTM: new(10.0)}}})
+		}},
+		{name: "fundamental", write: func(s *Store) error {
+			return s.SaveFundamentals(ctx, []ds.Fundamental{{Code: "600000", ReportDate: "2026-09-30", Published: "2026-10-30", ROE: new(10.0)}}, time.Now())
+		}},
+		{name: "dividend", write: func(s *Store) error {
+			return s.SaveCashDividends(ctx, []ds.CashDividend{{Code: "600000", ExDate: "2026-07-01", ReportDate: "2025-12-31", CashPerShare: 0.2}})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openTemp(t)
+			rows := []ScreenerRow{{Code: "600000", Date: "2026-12-01", Close: 10}}
+			if err := s.SaveScreenerSnapshot(ctx, "2026-12-01", rows); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.write(s); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, ok, err := s.LoadScreenerSnapshot(ctx); err != nil || ok {
+				t.Fatalf("snapshot remained fresh after %s write: %v %v", tc.name, ok, err)
+			}
+		})
 	}
 }
