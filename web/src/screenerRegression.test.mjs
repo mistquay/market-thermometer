@@ -9,3 +9,15 @@ test('screener shows covered fundamental columns and uses buttons for saved pres
   assert.match(source, /aria-pressed=\{on\}/)
   assert.match(source, /JSON\.parse\(cp\.filtersJson\)/)
 })
+
+test('screener DataTable keeps ranking, valuation, backtest and server sort columns', async () => {
+  const source = await readFile(new URL('./Screener.tsx', import.meta.url), 'utf8')
+  assert.match(source, /key: 'compositeScore'/)
+  assert.match(source, /key: 'pePct'/)
+  assert.match(source, /key: 'pbPct'/)
+  assert.match(source, /key: 'ret20Fwd'/)
+  assert.match(source, /key: 'ret60Fwd'/)
+  assert.match(source, /key: 'ret120Fwd'/)
+  assert.match(source, /sortKey=\{isRanked \? 'compositeScore' : f\.sort\}/)
+  assert.match(source, /onSortChange=\{toggleSort\}/)
+})

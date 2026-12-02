@@ -347,18 +347,46 @@ export default function Screener() {
   const isRanked = Boolean(f.factorWeights && data?.factorWeights)
   const screenerColumns = useMemo<DataColumn<ScreenerRow>[]>(() => {
     const columns: DataColumn<ScreenerRow>[] = [
-      { key: 'code', label: '代码 / 名称', render: (r) => <><span className="mono text-[var(--accent)]">{r.code}</span> <span>{r.name || '—'}</span></>, sortValue: (r) => r.code },
-      { key: 'close', label: isBacktest ? '当时收盘' : '收盘价', render: (r) => <span className="mono">{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}</span>, sortValue: (r) => r.close, className: 'num' },
-      { key: 'ret20', label: '前20日', render: (r) => fmtPct(r.ret20), sortValue: (r) => r.ret20, className: 'num mono' },
-      { key: 'ret60', label: '60日涨跌', render: (r) => fmtPct(r.ret60), sortValue: (r) => r.ret60, className: 'num mono' },
-      { key: 'mv', label: '总市值(亿)', render: (r) => r.totalMv == null ? '—' : fmtNumber(r.totalMv, 1), sortValue: (r) => r.totalMv, className: 'num mono' },
-      { key: 'pe', label: 'PE(TTM)', render: (r) => r.peTtm == null ? '—' : fmtNumber(r.peTtm, 1), sortValue: (r) => r.peTtm, className: 'num mono' },
-      { key: 'roe', label: 'ROE', render: (r) => r.roe == null ? '—' : `${fmtNumber(r.roe, 1)}%`, sortValue: (r) => r.roe, className: 'num mono' },
-      { key: 'dividend', label: '股息率', render: (r) => r.divYieldTtm == null ? '—' : `${fmtNumber(r.divYieldTtm, 1)}%`, sortValue: (r) => r.divYieldTtm, className: 'num mono' },
-      { key: 'actions', label: '快捷', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线"><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘"><Wallet className="h-3.5 w-3.5" /></a></div> },
+      { key: 'watch', label: '自选', render: (r) => <button type="button" className="cursor-pointer border-0 bg-transparent p-1 text-[var(--ink-3)] hover:text-[var(--warn)]" title={r.watched ? '取消自选' : '加入自选'} onClick={(e) => toggleWatch(r, e)}><Star className={`h-3.5 w-3.5 ${r.watched ? 'fill-[var(--warn)] text-[var(--warn)]' : ''}`} /></button>, sortable: false },
+      { key: 'code', label: '代码 / 名称', render: (r) => <><span className="mono font-medium text-[var(--accent)]">{r.code}</span> <span className="ml-2 font-medium text-[var(--ink)]">{r.name || '—'}</span></>, sortValue: (r) => r.code, sortable: false },
     ]
+    if (isRanked) {
+      columns.push(
+        { key: 'compositeScore', label: '综合得分', render: (r) => <span className="num mono font-semibold text-[var(--accent)]">{fmtNumber(r.compositeScore, 1) ?? '—'}</span>, sortValue: (r) => r.compositeScore, className: 'num', sortable: false },
+        ...FACTORS.map(({ key, label, detail }) => ({ key: `factor:${key}`, label, render: (r: ScreenerRow) => <ValPctCell value={r.factorScores?.[key] ?? null} factor />, sortValue: (r: ScreenerRow) => r.factorScores?.[key], className: 'num', width: 92, sortable: false, title: detail } as DataColumn<ScreenerRow>)),
+      )
+    } else {
+      columns.push({ key: 'close', label: isBacktest ? '当时收盘' : '收盘价', render: (r) => <span className="mono">{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}</span>, sortValue: (r) => r.close, className: 'num' })
+      if (!isFundOnly) {
+        columns.push(
+          { key: 'mv', label: '总市值(亿)', render: (r) => r.totalMv == null ? '—' : fmtNumber(r.totalMv, 1), sortValue: (r) => r.totalMv, className: 'num mono' },
+          { key: 'pe', label: 'PE(TTM)', render: (r) => r.peTtm == null ? '—' : fmtNumber(r.peTtm, 1), sortValue: (r) => r.peTtm, className: 'num mono' },
+          { key: 'pePct', label: '5年PE分位', render: (r) => <ValPctCell value={r.pePct5Y} />, sortValue: (r) => r.pePct5Y, className: 'num' },
+          { key: 'pb', label: 'PB', render: (r) => r.pb == null ? '—' : fmtNumber(r.pb, 2), sortValue: (r) => r.pb, className: 'num mono' },
+          { key: 'pbPct', label: '5年PB分位', render: (r) => <ValPctCell value={r.pbPct5Y} />, sortValue: (r) => r.pbPct5Y, className: 'num' },
+        )
+        if (showFundamentalColumns) {
+          columns.push(...([['roe', 'ROE'], ['divYieldTtm', '股息率'], ['profitYoY', '净利润同比'], ['debtRatio', '负债率']] as const).map(([key, label]) => ({ key, label, render: (r: ScreenerRow) => r[key] == null ? '—' : `${fmtNumber(r[key], 1)}%`, sortValue: (r: ScreenerRow) => r[key], className: 'num mono' })))
+        }
+      }
+      columns.push({ key: 'ret20', label: '前20日', render: (r) => fmtPct(r.ret20), sortValue: (r) => r.ret20, className: 'num mono' })
+      if (isBacktest) {
+        columns.push(
+          { key: 'ret20Fwd', label: '后20日收益', render: (r) => <span className="font-medium">{fmtPct(r.ret20Fwd)}</span>, sortValue: (r) => r.ret20Fwd, className: 'num mono' },
+          { key: 'ret60Fwd', label: '后60日收益', render: (r) => <span className="font-medium">{fmtPct(r.ret60Fwd)}</span>, sortValue: (r) => r.ret60Fwd, className: 'num mono' },
+          { key: 'ret120Fwd', label: '后120日收益', render: (r) => <span className="font-medium">{fmtPct(r.ret120Fwd)}</span>, sortValue: (r) => r.ret120Fwd, className: 'num mono' },
+        )
+      } else {
+        columns.push(
+          { key: 'ret60', label: '60日涨跌', render: (r) => fmtPct(r.ret60), sortValue: (r) => r.ret60, className: 'num mono' },
+          { key: 'distMa200', label: '相对MA200', render: (r) => r.distMa200 == null ? '—' : <span className={r.distMa200 >= 0 ? 'up font-medium' : 'down font-medium'}>{r.distMa200 >= 0 ? '+' : ''}{fmtNumber(r.distMa200 * 100, 1)}%</span>, sortValue: (r) => r.distMa200, className: 'num mono' },
+          { key: 'amount', label: '成交额(万)', render: (r) => r.amount == null ? '—' : r.amount.toLocaleString('zh-CN', { maximumFractionDigits: 0 }), sortValue: (r) => r.amount, className: 'num mono text-[var(--ink-2)]' },
+        )
+      }
+    }
+    columns.push({ key: 'actions', label: '快捷', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线"><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘"><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
     return columns
-  }, [isBacktest])
+  }, [isBacktest, isFundOnly, isRanked, showFundamentalColumns])
 
   return (
     <div className="page">
@@ -675,7 +703,7 @@ export default function Screener() {
         </div>
       )}
       <section className="panel overflow-hidden">
-        <div className="p-4 pb-0"><DataTable rows={pageItems} columns={screenerColumns} rowKey={(r) => `${r.kind}-${r.code}`} storageKey="screener" empty="没有符合条件的证券" onRowClick={(r) => { location.hash = `#/quote/${r.kind}/${r.code}` }} /></div>
+        <div className="p-4 pb-0"><DataTable rows={pageItems} columns={screenerColumns} rowKey={(r) => `${r.kind}-${r.code}`} storageKey="screener" empty="没有符合条件的证券" onRowClick={(r) => { location.hash = `#/quote/${r.kind}/${r.code}` }} sortKey={isRanked ? 'compositeScore' : f.sort} sortDir={isRanked ? 'desc' : f.desc === '1' ? 'desc' : 'asc'} onSortChange={toggleSort} /></div>
         <div className="hidden table-scroll scroll-y" style={{ maxHeight: 620 }}>
           <table className="table">
             <thead>
