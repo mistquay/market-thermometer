@@ -8,7 +8,7 @@ const metrics: Record<AlertMetric, string> = { price: '价格', change_pct: '涨
 const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对' }
 const formatTime = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'short' })
 const inputClass = 'rounded-md border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-sm text-[var(--ink)]'
-const compositeMetrics: Partial<Record<CompositeMetric, string>> = { price: '价格', change_pct: '涨跌幅 (%)', ma20: 'MA20', rsi14: 'RSI(14)', valuation_pct: '估值分位 (%)', thermo_tier: '温度计档位' }
+const compositeMetrics: Partial<Record<CompositeMetric, string>> = { price: '价格', change_pct: '涨跌幅 (%)', ma20: 'MA20', rsi14: 'RSI(14)', valuation_pct: '估值分位 (%)', thermo_tier: '温度计档位（1便宜 / 2合理 / 3昂贵）' }
 const compositeKinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对', index: '指数' } as const
 
 function CompositeAlertPanel() {
@@ -22,14 +22,15 @@ function CompositeAlertPanel() {
   const [name, setName] = useState('')
   const [logic, setLogic] = useState<'and' | 'or'>('and')
   const [conditions, setConditions] = useState<CompositeCondition[]>([blank(), blank()])
+  const [cooldownMin, setCooldownMin] = useState(60)
   useEffect(() => { api.compositeAlerts().then(setItems, (e: Error) => setError(e.message)) }, [])
   const start = (item?: CompositeAlert) => {
-    setEditing(item ?? null); setFormOpen(true); setName(item?.name ?? ''); setLogic(item?.logic ?? 'and'); setConditions(item?.conditions?.length ? item.conditions : [blank(), blank()]); setError('')
+    setEditing(item ?? null); setFormOpen(true); setName(item?.name ?? ''); setLogic(item?.logic ?? 'and'); setConditions(item?.conditions?.length ? item.conditions : [blank(), blank()]); setCooldownMin(item?.cooldownMin ?? 60); setError('')
   }
   const save = async () => {
     setBusy(true); setError('')
     try {
-      const saved = await api.saveCompositeAlert({ name, logic, conditions, enabled: editing?.enabled ?? true, cooldownMin: editing?.cooldownMin ?? 60, muteStart: editing?.muteStart ?? '', muteEnd: editing?.muteEnd ?? '' }, editing?.id)
+      const saved = await api.saveCompositeAlert({ name, logic, conditions, enabled: editing?.enabled ?? true, cooldownMin, muteStart: editing?.muteStart ?? '', muteEnd: editing?.muteEnd ?? '' }, editing?.id)
       setItems((all) => editing ? all.map((item) => item.id === saved.id ? saved : item) : [saved, ...all]); setEditing(null); setFormOpen(false); toast.success('复合告警已保存')
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
@@ -43,7 +44,7 @@ function CompositeAlertPanel() {
   return <div className="grid gap-3">
     {error && <div className="error" role="alert">{error}</div>}
     {formOpen ? <div className="grid gap-3 rounded-lg border border-[var(--line)] p-3 text-sm">
-      <div className="grid gap-3 sm:grid-cols-3"><label className="grid gap-1">名称<input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} /></label><label className="grid gap-1">逻辑<select className={inputClass} value={logic} onChange={(e) => setLogic(e.target.value as 'and' | 'or')}><option value="and">全部满足（AND）</option><option value="or">任一满足（OR）</option></select></label><label className="grid gap-1">冷却（分钟）<input className={inputClass} type="number" min={1} max={10080} defaultValue={editing?.cooldownMin ?? 60} /></label></div>
+      <div className="grid gap-3 sm:grid-cols-3"><label className="grid gap-1">名称<input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} /></label><label className="grid gap-1">逻辑<select className={inputClass} value={logic} onChange={(e) => setLogic(e.target.value as 'and' | 'or')}><option value="and">全部满足（AND）</option><option value="or">任一满足（OR）</option></select></label><label className="grid gap-1">冷却（分钟）<input className={inputClass} type="number" min={1} max={10080} value={cooldownMin} onChange={(e) => setCooldownMin(Number(e.target.value) || 0)} /></label></div>
       <div className="grid gap-2">{conditions.map((condition, index) => <div key={index} className="grid gap-2 rounded border border-[var(--line)] p-2 sm:grid-cols-[7rem_7rem_8rem_7rem_6rem_auto]"><select className={inputClass} value={condition.kind} onChange={(e) => setConditions((all) => all.map((item, i) => i === index ? { ...item, kind: e.target.value as CompositeCondition['kind'] } : item))}>{Object.entries(compositeKinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><input className={inputClass} placeholder="代码" value={condition.code} onChange={(e) => setConditions((all) => all.map((item, i) => i === index ? { ...item, code: e.target.value } : item))} /><select className={inputClass} value={condition.metric} onChange={(e) => setConditions((all) => all.map((item, i) => i === index ? { ...item, metric: e.target.value as CompositeMetric } : item))}>{Object.entries(compositeMetrics).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><select className={inputClass} value={condition.op} onChange={(e) => setConditions((all) => all.map((item, i) => i === index ? { ...item, op: e.target.value as CompositeCondition['op'] } : item))}><option value="gte">≥</option><option value="lte">≤</option><option value="gt">&gt;</option><option value="lt">&lt;</option><option value="cross_up">上穿</option><option value="cross_down">下穿</option></select><input className={inputClass} type="number" step="any" value={condition.threshold} onChange={(e) => setConditions((all) => all.map((item, i) => i === index ? { ...item, threshold: Number(e.target.value) } : item))} /><button type="button" className="btn btn-ghost" disabled={conditions.length <= 2} onClick={() => setConditions((all) => all.filter((_, i) => i !== index))}>删除</button></div>)}</div>
       <div className="flex flex-wrap justify-between gap-2"><button type="button" className="btn btn-ghost" onClick={() => setConditions((all) => all.length < 8 ? [...all, blank()] : all)}>添加条件</button><div className="flex gap-2"><button type="button" className="btn" onClick={() => { setEditing(null); setFormOpen(false) }}>取消</button><button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>{busy ? '保存中…' : '保存复合告警'}</button></div></div>
     </div> : <button type="button" className="btn btn-primary self-start" onClick={() => start()}>新建复合告警</button>}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"market-thermometer/internal/datasource"
+	"market-thermometer/internal/engine"
 	"market-thermometer/internal/indicator"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/notify"
@@ -436,10 +437,12 @@ func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time
 	if err != nil {
 		return err
 	}
+	var failures []error
 	for _, alert := range alerts {
 		claimed, claimErr := e.store.ClaimCompositeDailyEvaluation(ctx, alert.ID, date.Format(time.DateOnly))
 		if claimErr != nil {
-			return claimErr
+			failures = append(failures, claimErr)
+			continue
 		}
 		if !claimed {
 			continue
@@ -448,7 +451,9 @@ func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time
 		for _, condition := range alert.Conditions {
 			value, valueErr := e.compositeDailyValue(ctx, condition, date)
 			if valueErr != nil {
-				return valueErr
+				failures = append(failures, valueErr)
+				values = append(values, false)
+				continue
 			}
 			if value == nil {
 				values = append(values, false)
@@ -458,7 +463,9 @@ func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time
 			if condition.Op == "cross_up" || condition.Op == "cross_down" {
 				prior, priorErr := e.previousCompositeValue(ctx, condition, date)
 				if priorErr != nil {
-					return priorErr
+					failures = append(failures, priorErr)
+					values = append(values, false)
+					continue
 				}
 				if prior != nil {
 					previous = []float64{*prior}
@@ -473,22 +480,23 @@ func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time
 		triggered, err := e.store.ObserveComposite(ctx, alert, satisfied, e.now())
 		if err != nil || !triggered {
 			if err != nil {
-				return err
+				failures = append(failures, err)
 			}
 			continue
 		}
 		entry, err := e.store.RecordCompositeAlert(ctx, alert, e.now())
 		if err != nil {
-			return err
+			failures = append(failures, err)
+			continue
 		}
 		e.hub.publish("alerts", nil, LiveEvent{Type: "alert_triggered", Data: entry}, "")
 		select {
 		case e.delivery <- entry:
 		case <-ctx.Done():
-			return ctx.Err()
+			failures = append(failures, ctx.Err())
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func (e *AlertEngine) previousCompositeValue(ctx context.Context, condition store.AlertCondition, date time.Time) (*float64, error) {
@@ -505,6 +513,21 @@ func (e *AlertEngine) previousCompositeValue(ctx context.Context, condition stor
 }
 
 func (e *AlertEngine) compositeDailyValue(ctx context.Context, condition store.AlertCondition, date time.Time) (*float64, error) {
+	if condition.Metric == "thermo_tier" && condition.Kind == "index" {
+		params, err := e.store.ActiveParams(ctx, date)
+		if err != nil {
+			return nil, err
+		}
+		days, err := e.store.Scores(ctx, market.CN.ID, params.Version(), date.Format(time.DateOnly), date.Format(time.DateOnly))
+		if err != nil || len(days) == 0 {
+			return nil, err
+		}
+		value := float64(map[string]int{engine.TierCheap: 1, engine.TierFair: 2, engine.TierExpensive: 3}[days[0].Tier])
+		if value == 0 {
+			return nil, nil
+		}
+		return &value, nil
+	}
 	if condition.Kind != "stock" && condition.Kind != "fund" {
 		return nil, nil
 	}
@@ -561,7 +584,7 @@ func (e *AlertEngine) compositeDailyValue(ctx context.Context, condition store.A
 		if err != nil || len(days) == 0 {
 			return nil, err
 		}
-		value := float64(map[string]int{"cheap": 1, "fair": 2, "expensive": 3}[days[0].Tier])
+		value := float64(map[string]int{engine.TierCheap: 1, engine.TierFair: 2, engine.TierExpensive: 3}[days[0].Tier])
 		return &value, nil
 	default:
 		return nil, nil

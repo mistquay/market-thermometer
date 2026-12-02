@@ -9,6 +9,8 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/engine"
+	"market-thermometer/internal/market"
 	"market-thermometer/internal/notify"
 	"market-thermometer/internal/store"
 )
@@ -216,6 +218,30 @@ func TestCompositeCrossRequiresAnActualCrossing(t *testing.T) {
 	}
 	if matchComposite(condition, 9, 8) {
 		t.Fatal("a value below the threshold must not cross up")
+	}
+}
+
+func TestCompositeThermoTierSupportsIndexConditions(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "thermo-index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	date := time.Date(2026, 11, 30, 18, 0, 0, 0, ds.Shanghai)
+	params := engine.DefaultParams()
+	if err := st.SaveParams(ctx, "测试参数", params, true, date); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceScores(ctx, market.CN.ID, params.Version(), []engine.Day{{Date: date.Format(time.DateOnly), Tier: engine.TierExpensive}}); err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer hub.Close()
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return date })
+	value, err := engine.compositeDailyValue(ctx, store.AlertCondition{Kind: "index", Code: "000300", Metric: "thermo_tier"}, date)
+	if err != nil || value == nil || *value != 3 {
+		t.Fatalf("index thermo tier = %v, err=%v, want 3", value, err)
 	}
 }
 
