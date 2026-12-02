@@ -21,4 +21,6 @@ test('temperature lab renders the OOS heatmap and stitched curve', async () => {
 test('composite factor rank explains insufficient data behavior', async () => {
   const source = await readFile(new URL('./PriceAlerts.tsx', import.meta.url), 'utf8')
   assert.match(source, /无当日截面排名时不触发/)
+  assert.match(source, /compositeMetricOptions/)
+  assert.match(source, /综合因子排名条件不适用于此标的/)
 })
