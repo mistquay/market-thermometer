@@ -148,6 +148,12 @@ func (s *Store) ObserveComposite(ctx context.Context, a CompositeAlert, satisfie
 	}
 	return true, tx.Commit()
 }
+
+func (s *Store) RecordCompositeAlert(ctx context.Context, a CompositeAlert, now time.Time) (PriceAlertLog, error) {
+	entry := PriceAlertLog{AlertID: -a.ID, Kind: "composite", Code: a.Name, Name: a.Name, Metric: a.Logic, Value: 1, Message: fmt.Sprintf("复合告警：%s", a.Name), TriggeredAt: now.UnixMilli()}
+	err := s.db.QueryRowContext(ctx, `INSERT INTO price_alert_log(alert_id,kind,code,name,metric,value,message,triggered_at) VALUES(?,?,?,?,?,?,?,?) RETURNING id`, entry.AlertID, entry.Kind, entry.Code, entry.Name, entry.Metric, entry.Value, entry.Message, entry.TriggeredAt).Scan(&entry.ID)
+	return entry, err
+}
 func compositeMuted(a CompositeAlert, now time.Time) bool {
 	if a.MuteStart == "" || a.MuteEnd == "" {
 		return false

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Bell, BellPlus, X } from 'lucide-react'
-import { api, type AlertMetric, type AlertTarget, type PriceAlert, type PriceAlertInput, type PriceAlertLog } from './api'
+import { api, type AlertMetric, type AlertTarget, type CompositeAlert, type CompositeCondition, type CompositeMetric, type PriceAlert, type PriceAlertInput, type PriceAlertLog } from './api'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useToast } from './ui/Feedback'
 
@@ -8,6 +8,48 @@ const metrics: Record<AlertMetric, string> = { price: '价格', change_pct: '涨
 const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对' }
 const formatTime = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'short' })
 const inputClass = 'rounded-md border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-sm text-[var(--ink)]'
+const compositeMetrics: Record<CompositeMetric, string> = { price: '价格', change_pct: '涨跌幅 (%)', ma20: 'MA20', rsi14: 'RSI(14)', valuation_pct: '估值分位 (%)', thermo_tier: '温度计档位', factor_rank: '因子排名 (%)' }
+const compositeKinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对', index: '指数' } as const
+
+function CompositeAlertPanel() {
+  const toast = useToast()
+  const [items, setItems] = useState<CompositeAlert[]>([])
+  const [editing, setEditing] = useState<CompositeAlert | null>(null)
+  const [formOpen, setFormOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const blank = (): CompositeCondition => ({ kind: 'stock', code: '', metric: 'price', op: 'gte', threshold: 0 })
+  const [name, setName] = useState('')
+  const [logic, setLogic] = useState<'and' | 'or'>('and')
+  const [conditions, setConditions] = useState<CompositeCondition[]>([blank(), blank()])
+  useEffect(() => { api.compositeAlerts().then(setItems, (e: Error) => setError(e.message)) }, [])
+  const start = (item?: CompositeAlert) => {
+    setEditing(item ?? null); setFormOpen(true); setName(item?.name ?? ''); setLogic(item?.logic ?? 'and'); setConditions(item?.conditions?.length ? item.conditions : [blank(), blank()]); setError('')
+  }
+  const save = async () => {
+    setBusy(true); setError('')
+    try {
+      const saved = await api.saveCompositeAlert({ name, logic, conditions, enabled: editing?.enabled ?? true, cooldownMin: editing?.cooldownMin ?? 60, muteStart: editing?.muteStart ?? '', muteEnd: editing?.muteEnd ?? '' }, editing?.id)
+      setItems((all) => editing ? all.map((item) => item.id === saved.id ? saved : item) : [saved, ...all]); setEditing(null); setFormOpen(false); toast.success('复合告警已保存')
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
+  const remove = async (id: number) => {
+    setBusy(true)
+    try { await api.deleteCompositeAlert(id); setItems((all) => all.filter((item) => item.id !== id)) }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
+  return <div className="grid gap-3">
+    {error && <div className="error" role="alert">{error}</div>}
+    {formOpen ? <div className="grid gap-3 rounded-lg border border-[var(--line)] p-3 text-sm">
+      <div className="grid gap-3 sm:grid-cols-3"><label className="grid gap-1">名称<input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} /></label><label className="grid gap-1">逻辑<select className={inputClass} value={logic} onChange={(e) => setLogic(e.target.value as 'and' | 'or')}><option value="and">全部满足（AND）</option><option value="or">任一满足（OR）</option></select></label><label className="grid gap-1">冷却（分钟）<input className={inputClass} type="number" min={1} max={10080} defaultValue={editing?.cooldownMin ?? 60} /></label></div>
+      <div className="grid gap-2">{conditions.map((condition, index) => <div key={index} className="grid gap-2 rounded border border-[var(--line)] p-2 sm:grid-cols-[7rem_7rem_8rem_7rem_6rem_auto]"><select className={inputClass} value={condition.kind} onChange={(e) => setConditions((all) => all.map((item, i) => i === index ? { ...item, kind: e.target.value as CompositeCondition['kind'] } : item))}>{Object.entries(compositeKinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><input className={inputClass} placeholder="代码" value={condition.code} onChange={(e) => setConditions((all) => all.map((item, i) => i === index ? { ...item, code: e.target.value } : item))} /><select className={inputClass} value={condition.metric} onChange={(e) => setConditions((all) => all.map((item, i) => i === index ? { ...item, metric: e.target.value as CompositeMetric } : item))}>{Object.entries(compositeMetrics).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><select className={inputClass} value={condition.op} onChange={(e) => setConditions((all) => all.map((item, i) => i === index ? { ...item, op: e.target.value as CompositeCondition['op'] } : item))}><option value="gte">≥</option><option value="lte">≤</option><option value="gt">&gt;</option><option value="lt">&lt;</option><option value="cross_up">上穿</option><option value="cross_down">下穿</option></select><input className={inputClass} type="number" step="any" value={condition.threshold} onChange={(e) => setConditions((all) => all.map((item, i) => i === index ? { ...item, threshold: Number(e.target.value) } : item))} /><button type="button" className="btn btn-ghost" disabled={conditions.length <= 2} onClick={() => setConditions((all) => all.filter((_, i) => i !== index))}>删除</button></div>)}</div>
+      <div className="flex flex-wrap justify-between gap-2"><button type="button" className="btn btn-ghost" onClick={() => setConditions((all) => all.length < 8 ? [...all, blank()] : all)}>添加条件</button><div className="flex gap-2"><button type="button" className="btn" onClick={() => { setEditing(null); setFormOpen(false) }}>取消</button><button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>{busy ? '保存中…' : '保存复合告警'}</button></div></div>
+    </div> : <button type="button" className="btn btn-primary self-start" onClick={() => start()}>新建复合告警</button>}
+    {items.length === 0 ? <p className="muted text-sm">还没有复合告警。</p> : <ul className="m-0 grid list-none divide-y divide-[var(--line)] p-0">{items.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div><strong>{item.name}</strong><div className="muted text-xs">{item.logic.toUpperCase()} · {item.conditions.length} 个条件 · 冷却 {item.cooldownMin} 分钟</div></div><div className="flex gap-2"><button type="button" className="btn btn-ghost" onClick={() => start(item)}>编辑</button><button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void remove(item.id)}>删除</button></div></li>)}</ul>}
+  </div>
+}
 
 function AlertDialog({ target, onClose, recent, startWithForm = false }: { target?: AlertTarget; onClose: () => void; recent?: PriceAlertLog; startWithForm?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -15,7 +57,7 @@ function AlertDialog({ target, onClose, recent, startWithForm = false }: { targe
   const toast = useToast()
   const [items, setItems] = useState<PriceAlert[]>([])
   const [logs, setLogs] = useState<PriceAlertLog[]>([])
-  const [section, setSection] = useState<'rules' | 'logs'>('rules')
+  const [section, setSection] = useState<'rules' | 'logs' | 'composite'>('rules')
   const [editing, setEditing] = useState<PriceAlert | null>(null)
   const [creating, setCreating] = useState(startWithForm)
   const [kind, setKind] = useState<AlertTarget['kind']>(target?.kind ?? 'stock')
@@ -105,6 +147,7 @@ function AlertDialog({ target, onClose, recent, startWithForm = false }: { targe
           <div className="seg" aria-label="告警视图">
             <button type="button" className={section === 'rules' ? 'on' : ''} aria-pressed={section === 'rules'} onClick={() => setSection('rules')}>规则</button>
             <button type="button" className={section === 'logs' ? 'on' : ''} aria-pressed={section === 'logs'} onClick={() => setSection('logs')}>触发记录</button>
+            <button type="button" className={section === 'composite' ? 'on' : ''} aria-pressed={section === 'composite'} onClick={() => setSection('composite')}>复合告警</button>
           </div>
           <button type="button" className="btn" disabled={loading} onClick={() => startEdit(null)}><BellPlus className="h-4 w-4" /> 新建告警</button>
         </div>
@@ -132,7 +175,7 @@ function AlertDialog({ target, onClose, recent, startWithForm = false }: { targe
               </div>
             </li>)}
           </ul>
-        ) : history.length === 0 ? <p className="muted text-sm">暂无触发记录。</p> : <ul className="m-0 grid list-none divide-y divide-[var(--line)] p-0">
+        ) : section === 'composite' ? <CompositeAlertPanel /> : history.length === 0 ? <p className="muted text-sm">暂无触发记录。</p> : <ul className="m-0 grid list-none divide-y divide-[var(--line)] p-0">
           {history.map((item) => <li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span>{item.message}</span><time className="muted text-xs" dateTime={new Date(item.triggeredAt).toISOString()}>{formatTime.format(item.triggeredAt)}</time></li>)}
         </ul>}
       </>}

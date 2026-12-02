@@ -145,3 +145,34 @@ func TestDailyAlertsReadOnlyFinalDatedLocalIndicators(t *testing.T) {
 		t.Fatalf("unexpected daily alert values: %v", logs)
 	}
 }
+
+func TestDailyCompositeAlertsEvaluateMovingAverageAndRSI(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "composite-daily.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 11, 30, 18, 0, 0, 0, ds.Shanghai)
+	alert, err := st.SaveCompositeAlert(ctx, store.CompositeAlert{Name: "收盘复合", Logic: "and", Conditions: []store.AlertCondition{{Kind: "stock", Code: "600519", Metric: "ma20", Op: "gte", Threshold: 100}, {Kind: "stock", Code: "600519", Metric: "rsi14", Op: "gte", Threshold: 50}}, CooldownMin: 60}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prices := make([]ds.StockBar, 0, 30)
+	for i := range 30 {
+		prices = append(prices, ds.StockBar{Date: now.AddDate(0, 0, i-29).Format(time.DateOnly), Close: 100 + float64(i), Mult: 1})
+	}
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600519": prices}); err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer hub.Close()
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	if err := engine.EvaluateDaily(ctx, now.Format(time.DateOnly)); err != nil {
+		t.Fatal(err)
+	}
+	logs, err := st.PriceAlertLogs(ctx, 10)
+	if err != nil || len(logs) != 1 || logs[0].AlertID != -alert.ID {
+		t.Fatalf("composite logs=%v err=%v", logs, err)
+	}
+}

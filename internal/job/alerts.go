@@ -12,6 +12,7 @@ import (
 
 	"market-thermometer/internal/datasource"
 	"market-thermometer/internal/indicator"
+	"market-thermometer/internal/market"
 	"market-thermometer/internal/notify"
 	"market-thermometer/internal/portfolio"
 	"market-thermometer/internal/store"
@@ -246,20 +247,7 @@ func (e *AlertEngine) compositeSatisfied(alert store.CompositeAlert, event LiveE
 			values = append(values, false)
 			continue
 		}
-		matched := false
-		switch condition.Op {
-		case "gte":
-			matched = value >= condition.Threshold
-		case "gt":
-			matched = value > condition.Threshold
-		case "lte":
-			matched = value <= condition.Threshold
-		case "lt":
-			matched = value < condition.Threshold
-		default:
-			matched = false
-		}
-		values = append(values, matched)
+		values = append(values, matchComposite(condition, value))
 	}
 	if len(values) == 0 {
 		return false
@@ -328,7 +316,133 @@ func (e *AlertEngine) EvaluateDaily(ctx context.Context, day string) error {
 			failures = append(failures, e.observe(ctx, a, *data.value, date, e.now()))
 		}
 	}
+	if err := e.evaluateCompositeDaily(ctx, date); err != nil {
+		failures = append(failures, err)
+	}
 	return errors.Join(failures...)
+}
+
+func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time) error {
+	alerts, err := e.store.CompositeAlerts(ctx)
+	if err != nil {
+		return err
+	}
+	for _, alert := range alerts {
+		values := make([]bool, 0, len(alert.Conditions))
+		for _, condition := range alert.Conditions {
+			value, valueErr := e.compositeDailyValue(ctx, condition, date)
+			if valueErr != nil {
+				return valueErr
+			}
+			values = append(values, value != nil && matchComposite(condition, *value))
+		}
+		satisfied := alert.Logic == "or" && slices.Contains(values, true)
+		if alert.Logic != "or" {
+			satisfied = len(values) > 0 && !slices.Contains(values, false)
+		}
+		triggered, err := e.store.ObserveComposite(ctx, alert, satisfied, e.now())
+		if err != nil || !triggered {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		entry, err := e.store.RecordCompositeAlert(ctx, alert, e.now())
+		if err != nil {
+			return err
+		}
+		e.hub.publish("alerts", nil, LiveEvent{Type: "alert_triggered", Data: entry}, "")
+		select {
+		case e.delivery <- entry:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+func (e *AlertEngine) compositeDailyValue(ctx context.Context, condition store.AlertCondition, date time.Time) (*float64, error) {
+	if condition.Kind != "stock" && condition.Kind != "fund" {
+		return nil, nil
+	}
+	bars, err := e.store.StockBars(ctx, condition.Code, date.AddDate(-1, 0, 0).Format(time.DateOnly))
+	if err != nil {
+		return nil, err
+	}
+	var dates []string
+	var closes, mults []float64
+	for _, bar := range bars {
+		if bar.Date > date.Format(time.DateOnly) {
+			break
+		}
+		dates = append(dates, bar.Date)
+		closes = append(closes, bar.Close)
+		mults = append(mults, bar.Mult)
+	}
+	if len(dates) == 0 || dates[len(dates)-1] != date.Format(time.DateOnly) {
+		return nil, nil
+	}
+	adjusted := portfolio.HFQ(dates, closes, mults)
+	series := make([]float64, 0, len(dates))
+	for _, item := range dates {
+		series = append(series, adjusted[item])
+	}
+	last := series[len(series)-1]
+	switch condition.Metric {
+	case "price":
+		return &last, nil
+	case "change_pct":
+		if len(series) < 2 || series[len(series)-2] == 0 {
+			return nil, nil
+		}
+		value := (last/series[len(series)-2] - 1) * 100
+		return &value, nil
+	case "ma20":
+		if len(series) < 20 {
+			return nil, nil
+		}
+		var sum float64
+		for _, value := range series[len(series)-20:] {
+			sum += value
+		}
+		value := sum / 20
+		return &value, nil
+	case "rsi14":
+		value := indicator.RSI(series, 14)[len(series)-1]
+		return &value, nil
+	case "valuation_pct":
+		return e.store.StockPEPercentile(ctx, condition.Code, date)
+	case "factor_rank":
+		return e.store.StockFactorRank(ctx, condition.Code, date)
+	case "thermo_tier":
+		params, err := e.store.ActiveParams(ctx, date)
+		if err != nil {
+			return nil, err
+		}
+		days, err := e.store.Scores(ctx, market.CN.ID, params.Version(), date.Format(time.DateOnly), date.Format(time.DateOnly))
+		if err != nil || len(days) == 0 {
+			return nil, err
+		}
+		value := float64(map[string]int{"cheap": 1, "fair": 2, "expensive": 3}[days[0].Tier])
+		return &value, nil
+	default:
+		return nil, nil
+	}
+}
+
+func matchComposite(condition store.AlertCondition, value float64) bool {
+	switch condition.Op {
+	case "gte", "cross_up":
+		return value >= condition.Threshold
+	case "gt":
+		return value > condition.Threshold
+	case "lte", "cross_down":
+		return value <= condition.Threshold
+	case "lt":
+		return value < condition.Threshold
+	default:
+		return false
+	}
 }
 
 func (e *AlertEngine) dailyRSI(ctx context.Context, a store.PriceAlert, date time.Time) (*float64, error) {
