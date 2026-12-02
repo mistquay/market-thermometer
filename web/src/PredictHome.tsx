@@ -1,0 +1,522 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Activity, FlaskConical, Layers, Radio, RefreshCw, Scale, Search, Star, Wallet, X } from 'lucide-react'
+import { api, type PMAccountView, type PMEvent, type PMState } from './api'
+import { ShadowPanel, SimPanel } from './PMSim'
+import { EvalPanel } from './PMEval'
+import { ArbAndQueuePanel } from './PMArbQueue'
+import { EventRow, usd, when } from './predictShared'
+import { fmtNumber } from './fmt'
+
+type ConfiguredPM = Extract<PMState, { configured: true }>
+type HomeTab = 'markets' | 'shadow' | 'eval' | 'arb' | 'sim'
+export default function Home() {
+  const [state, setState] = useState<PMState | null>(null)
+  const [simSummary, setSimSummary] = useState<{ accounts: PMAccountView[]; globalHalt: boolean } | null>(null)
+  const [sseLive, setSseLive] = useState(false)
+  const [pendingProposals, setPendingProposals] = useState(0)
+  const [arbPositive, setArbPositive] = useState(0)
+  const [tab, setTab] = useState<HomeTab>('markets')
+  const [series, setSeries] = useState('')
+  const [upcoming, setUpcoming] = useState<PMEvent[]>([])
+  const [recent, setRecent] = useState<PMEvent[]>([])
+  const [q, setQ] = useState('')
+  const [hits, setHits] = useState<PMEvent[] | null>(null)
+  const [error, setError] = useState('')
+  const searchRef = useRef<HTMLDivElement>(null)
+  const lastCompletedSync = useRef<string | undefined>(undefined)
+
+  const load = useCallback(() => {
+    api.pm().then(setState, (e: Error) => setError(e.message))
+    api.pmSim().then(setSimSummary, () => {})
+  }, [])
+  useEffect(() => {
+    load()
+  }, [load])
+
+  // SSE 实时流：持续更新影子策略、盘口状态、待批提案与正套利计数，无需手工刷新
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return
+    const es = new EventSource('/api/stream?topics=pm')
+    es.onopen = () => setSseLive(true)
+    es.onerror = () => setSseLive(false)
+    es.addEventListener('tick', (ev: MessageEvent) => {
+      setSseLive(true)
+      try {
+        const d = JSON.parse(ev.data) as {
+          pmShadow?: ConfiguredPM['shadow']
+          pmBook?: Extract<ConfiguredPM['book'], { configured: true }>['status']
+          pmSync?: ConfiguredPM['status']
+          pendingProposals?: number
+          arbPositive?: number
+        }
+        if (typeof d.pendingProposals === 'number') setPendingProposals(d.pendingProposals)
+        if (typeof d.arbPositive === 'number') setArbPositive(d.arbPositive)
+        setState((cur) => {
+          if (!cur || !cur.configured) return cur
+          return {
+            ...cur,
+            status: d.pmSync ?? cur.status,
+            shadow: d.pmShadow ?? cur.shadow,
+            book: cur.book.configured && d.pmBook ? { ...cur.book, status: d.pmBook as typeof cur.book.status } : cur.book,
+          }
+        })
+      } catch {
+        // ignore malformed tick
+      }
+    })
+    return () => es.close()
+  }, [])
+  useEffect(() => {
+    if (state?.configured && !series && state.series.length) setSeries(state.series[0])
+  }, [state, series])
+  const running = state?.configured && state.status.running
+  const lastRun = state?.configured ? state.status.lastRun : undefined
+  useEffect(() => {
+    if (running || !lastRun) return
+    const previous = lastCompletedSync.current
+    lastCompletedSync.current = lastRun
+    if (sseLive && previous && previous !== lastRun) load()
+  }, [lastRun, running, load, sseLive])
+  useEffect(() => {
+    if (!running || sseLive) return
+    const id = window.setInterval(load, 3000)
+    return () => window.clearInterval(id)
+  }, [running, load, sseLive])
+  useEffect(() => {
+    if (!series) return
+    api.pmEvents(series, 'upcoming', 10).then(setUpcoming, (e: Error) => setError(e.message))
+    api.pmEvents(series, 'closed', 40).then(setRecent, (e: Error) => setError(e.message))
+  }, [series, state?.configured && state.status.lastRun])
+
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (searchRef.current && !searchRef.current.contains(e.target as Node)) setHits(null)
+    }
+    document.addEventListener('mousedown', onClick)
+    return () => document.removeEventListener('mousedown', onClick)
+  }, [])
+
+  const search = () => {
+    if (!q.trim()) return setHits(null)
+    api.pmSearch(q.trim()).then(setHits, (e: Error) => setError(e.message))
+  }
+
+  if (state && !state.configured) {
+    return (
+      <div className="page">
+        <div className="page-head">
+          <div>
+            <h1>Polymarket 预测市场</h1>
+            <p className="sub">全球预测事件概率跟踪、盘口深度采集与模拟盘。</p>
+          </div>
+        </div>
+        <div className="panel flex flex-col items-center justify-center gap-4 py-16 text-center">
+          <div className="text-sm font-semibold text-[var(--ink)]">尚未安装或启用 Polymarket 数据源插件</div>
+          <p className="m-0 max-w-md text-xs leading-relaxed text-[var(--ink-2)]">
+            前往「插件与模块」页面点击一键安装「Polymarket」插件后，无需重启服务即可立即开始拉取事件与盘口。
+          </p>
+          <a href="#/plugins" className="btn btn-primary no-underline">
+            前往插件商店一键安装 →
+          </a>
+        </div>
+      </div>
+    )
+  }
+
+  const totalEvents = state?.configured ? state.stats.reduce((a, s) => a + s.events, 0) : 0
+  const totalClosed = state?.configured ? state.stats.reduce((a, s) => a + s.closed, 0) : 0
+  const simEquity = simSummary ? simSummary.accounts.reduce((a, x) => a + x.equity, 0) : 0
+  const simCashInit = simSummary ? simSummary.accounts.reduce((a, x) => a + x.account.cash, 0) : 0
+  const simPnl = simEquity - simCashInit
+  const book = state?.configured ? state.book : null
+  const shadow = state?.configured ? state.shadow : null
+  const activeEvals = (shadow?.evals ?? []).filter((e) => e.ok).length
+
+  return (
+    <div className="page">
+      {/* 顶部标题 + 悬浮搜索 + 同步按钮 */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="m-0">Polymarket 预测市场</h1>
+          <p className="sub mt-1">短期涨跌盘行情、盘口快照采集、公允概率影子策略与二元结果模拟盘。</p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div ref={searchRef} className="relative w-64 sm:w-80">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-3)]" />
+            <input
+              placeholder="搜事件（如 bitcoin、fed）回车…"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') search()
+                if (e.key === 'Escape') setHits(null)
+              }}
+              className="h-8.5 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] pr-8 pl-9 text-sm text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] focus:outline-none"
+            />
+            {q && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQ('')
+                  setHits(null)
+                }}
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[var(--ink-3)] hover:text-[var(--ink)]"
+                aria-label="清空"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {hits && (
+              <ul className="absolute top-full right-0 left-0 z-30 mt-1.5 max-h-96 list-none overflow-y-auto rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-1.5 shadow-[var(--shadow-md)]">
+                {hits.map((e) => (
+                  <li key={e.id}>
+                    <a
+                      href={`#/predict/${e.slug}`}
+                      onClick={() => setHits(null)}
+                      className="flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm text-[var(--ink)] no-underline hover:bg-[var(--panel-2)]"
+                    >
+                      <span className="truncate font-medium">{e.title}</span>
+                      <span className="mono shrink-0 text-xs text-[var(--ink-2)]">
+                        24h {usd(e.volume24h)} · {when(e.end)}
+                      </span>
+                    </a>
+                  </li>
+                ))}
+                {hits.length === 0 && <li className="py-6 text-center text-xs text-[var(--ink-2)]">没有找到进行中的事件</li>}
+              </ul>
+            )}
+          </div>
+
+          {state?.configured && (
+            <button
+              className="btn btn-primary"
+              disabled={state.status.running}
+              onClick={() => api.syncPM().then(load, (e: Error) => setError(e.message))}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${state.status.running ? 'animate-spin' : ''}`} />
+              {state.status.running ? '同步中…' : '立即同步'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {error && (
+        <div className="error" role="alert">
+          {error}
+        </div>
+      )}
+
+      {/* 顶部 4 卡实时遥测条 */}
+      {state?.configured && (
+        <div className="grid grid-cols-2 gap-3.5 xl:grid-cols-4">
+          <div className="panel p-4">
+            <div className="flex items-center justify-between text-xs text-[var(--ink-2)]">
+              <span>盘口采集</span>
+              <span className="relative flex h-2 w-2">
+                {book?.configured && book.status.running && (
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--ok)] opacity-60" />
+                )}
+                <span
+                  className={`relative inline-flex h-2 w-2 rounded-full ${
+                    book?.configured && book.status.running ? 'bg-[var(--ok)]' : 'bg-[var(--ink-3)]'
+                  }`}
+                />
+              </span>
+            </div>
+            <div className="mt-1.5 text-xl font-bold tracking-tight mono">
+              {book?.configured ? `${book.stats.books.toLocaleString()}` : '未启用'}
+              {book?.configured && <span className="ml-1 text-xs font-normal text-[var(--ink-2)]">快照</span>}
+            </div>
+            <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
+              {book?.configured
+                ? `每 ${book.status.every} · ${book.status.targets.length} 目标 · ${book.stats.spots.toLocaleString()} 现货${
+                    book.status.wsEnabled ? (book.status.wsSpotOk && book.status.wsBookOk ? ' · WS在线' : ' · REST回退') : ''
+                  }`
+                : '配置 polymarket.book 启用'}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setTab('shadow')}
+            className="panel p-4 text-left transition-colors hover:border-[var(--line-strong)]"
+          >
+            <div className="flex items-center justify-between text-xs text-[var(--ink-2)]">
+              <span>影子策略</span>
+              <Radio className="h-3.5 w-3.5 text-[var(--accent)]" />
+            </div>
+            <div className="mt-1.5 text-xl font-bold tracking-tight mono">
+              {shadow ? shadow.signals : 0}
+              <span className="ml-1 text-xs font-normal text-[var(--ink-2)]">条信号</span>
+            </div>
+            <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
+              {shadow ? `实时监控 ${activeEvals} 个盘口 · 阈值 ≥${fmtNumber(shadow.minEdge * 100,0)}¢` : '未启用'}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTab('sim')}
+            className="panel p-4 text-left transition-colors hover:border-[var(--line-strong)]"
+          >
+            <div className="flex items-center justify-between text-xs text-[var(--ink-2)]">
+              <span>模拟盘权益</span>
+              {simSummary?.globalHalt ? (
+                <span className="tag tag-bad">熔断中</span>
+              ) : (
+                <Wallet className="h-3.5 w-3.5 text-[var(--ink-3)]" />
+              )}
+            </div>
+            <div className="mt-1.5 flex items-baseline gap-2">
+              <span className="text-xl font-bold tracking-tight mono">${fmtNumber(simEquity,2)}</span>
+              {simSummary && simSummary.accounts.length > 0 && (
+                <span className={`text-xs font-medium mono ${simPnl >= 0 ? 'us-up' : 'us-down'}`}>
+                  {simPnl >= 0 ? '+' : '−'}${fmtNumber(Math.abs(simPnl),2)}
+                </span>
+              )}
+            </div>
+            <div className="mt-1 text-[11.5px] text-[var(--ink-3)]">
+              {simSummary ? `${simSummary.accounts.length} 个模拟账户 · 点击管理` : '加载中…'}
+            </div>
+          </button>
+
+          <div className="panel p-4">
+            <div className="flex items-center justify-between text-xs text-[var(--ink-2)]">
+              <span>系列同步</span>
+              <span className={`tag ${state.status.running ? 'tag-cold' : 'tag-ok'}`}>
+                {state.status.running ? '同步中' : `每 ${state.status.every}`}
+              </span>
+            </div>
+            <div className="mt-1.5 text-xl font-bold tracking-tight mono">
+              {totalEvents.toLocaleString()}
+              <span className="ml-1 text-xs font-normal text-[var(--ink-2)]">事件</span>
+            </div>
+            <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
+              已结算 {totalClosed.toLocaleString()} · {state.stats.length} 个系列
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3 个清晰工作区 Tab */}
+      <div className="tabs-bar" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'markets'}
+          className={`tab-btn ${tab === 'markets' ? 'on' : ''}`}
+          onClick={() => setTab('markets')}
+        >
+          <Layers className="h-4 w-4" />
+          市场与事件
+          {state?.configured && <span className="tag tag-muted">{state.stats.length} 系列</span>}
+        </button>
+        {shadow && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'shadow'}
+            className={`tab-btn ${tab === 'shadow' ? 'on' : ''}`}
+            onClick={() => setTab('shadow')}
+          >
+            <Activity className="h-4 w-4" />
+            影子策略监控
+            <span className="tag tag-cold">{activeEvals} 进行中</span>
+          </button>
+        )}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'eval'}
+          className={`tab-btn ${tab === 'eval' ? 'on' : ''}`}
+          onClick={() => setTab('eval')}
+        >
+          <FlaskConical className="h-4 w-4" />
+          信号评估与回放
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'arb'}
+          className={`tab-btn ${tab === 'arb' ? 'on' : ''}`}
+          onClick={() => setTab('arb')}
+        >
+          <Scale className="h-4 w-4" />
+          套利与人工审批
+          {pendingProposals > 0 && <span className="tag tag-warn">{pendingProposals} 待批</span>}
+          {arbPositive > 0 && <span className="tag tag-ok">{arbPositive} 套利</span>}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'sim'}
+          className={`tab-btn ${tab === 'sim' ? 'on' : ''}`}
+          onClick={() => setTab('sim')}
+        >
+          <Wallet className="h-4 w-4" />
+          模拟盘与风控
+          {simSummary && <span className="tag tag-muted">{simSummary.accounts.length}</span>}
+        </button>
+        {sseLive && (
+          <span className="ml-auto hidden items-center gap-1.5 px-2 text-[11px] font-medium text-[var(--ok)] sm:inline-flex" title="SSE 实时推送已连接（每 2.5s 自动刷新）">
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--ok)]" />
+            SSE 实时
+          </span>
+        )}
+      </div>
+
+      {/* Tab 1: 市场与事件 */}
+      {state?.configured && tab === 'markets' && (
+        <>
+          {state.watched.length > 0 && (
+            <section className="panel overflow-hidden">
+              <div className="panel-head border-b border-[var(--line)]">
+                <Star className="h-4 w-4 text-[var(--warn)]" />
+                <strong>已关注事件</strong>
+                <span className="tag tag-muted">{state.watched.length}</span>
+              </div>
+              <table className="table">
+                <tbody>
+                  {state.watched.map((e) => (
+                    <tr
+                      key={e.slug}
+                      onClick={() => {
+                        location.hash = `#/predict/${e.slug}`
+                      }}
+                    >
+                      <td className="font-medium">{e.title}</td>
+                      <td className="muted nowrap text-xs">{e.closed ? '已结束' : `截止 ${when(e.end)}`}</td>
+                      <td className="num mono text-xs">{e.volume ? usd(e.volume) : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )}
+
+          {/* 涨跌盘系列统计表（点击任意行切换下方进行中/已结算事件列表） */}
+          <section className="panel overflow-hidden">
+            <div className="panel-head border-b border-[var(--line)]">
+              <strong className="text-sm font-semibold">涨跌盘系列</strong>
+              <span className="text-xs text-[var(--ink-2)]">点击任意系列行筛选下方事件列表</span>
+              {state.status.lastRun && (
+                <span className="mono ml-auto text-xs text-[var(--ink-3)]">
+                  上次同步 {new Date(state.status.lastRun).toLocaleString('zh-CN')}
+                </span>
+              )}
+            </div>
+
+            <div className="table-scroll">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th className="nowrap">系列</th>
+                    <th className="num nowrap">事件</th>
+                    <th className="num nowrap">已结算</th>
+                    <th className="num nowrap">Up 胜率</th>
+                    <th className="num nowrap">含价格历史</th>
+                    <th className="nowrap">已结算覆盖</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {state.stats.map((s) => (
+                    <tr key={s.series} className={s.series === series ? 'selected' : ''} onClick={() => setSeries(s.series)}>
+                      <td className="mono nowrap font-medium text-[var(--accent)]">
+                        {s.series.replace('-up-or-down-', ' · ').toUpperCase()}
+                      </td>
+                      <td className="num mono nowrap">{s.events.toLocaleString()}</td>
+                      <td className="num mono nowrap">{s.closed.toLocaleString()}</td>
+                      <td className="num mono nowrap">{s.resolved ? `${fmtNumber((s.firstWins / s.resolved) * 100,1)}%` : '—'}</td>
+                      <td className="num mono nowrap">{s.withHistory.toLocaleString()}</td>
+                      <td className="mono small nowrap text-[var(--ink-2)]">
+                        {when(s.first)} ~ {when(s.last)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {state.status.log.length > 0 && (
+              <div className="border-t border-[var(--line)] p-4">
+                <pre className="log">{state.status.log.join('\n')}</pre>
+              </div>
+            )}
+          </section>
+
+          {series && (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
+              <section className="panel overflow-hidden">
+                <div className="panel-head border-b border-[var(--line)]">
+                  <strong>进行中 / 即将开始</strong>
+                  <span className="tag tag-ok">{upcoming.length}</span>
+                  <span className="tag tag-muted mono ml-auto">{series.replace('-up-or-down-', ' ').toUpperCase()}</span>
+                </div>
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>计价区间</th>
+                      <th>Up 价</th>
+                      <th className="num">成交额</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {upcoming.map((e) => (
+                      <EventRow key={e.id} e={e} />
+                    ))}
+                    {upcoming.length === 0 && (
+                      <tr>
+                        <td colSpan={3} className="muted">
+                          本地暂无，等下一轮同步。
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </section>
+
+              <section className="panel overflow-hidden">
+                <div className="panel-head border-b border-[var(--line)]">
+                  <strong>最近结算</strong>
+                  <span className="tag tag-muted">{recent.length}</span>
+                  <span className="tag tag-muted mono ml-auto">{series.replace('-up-or-down-', ' ').toUpperCase()}</span>
+                </div>
+                <div className="scroll-y">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>计价区间</th>
+                        <th>结果</th>
+                        <th className="num">成交额</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {recent.map((e) => (
+                        <EventRow key={e.id} e={e} />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Tab 2: 影子策略 */}
+      {state?.configured && tab === 'shadow' && shadow && <ShadowPanel s={shadow} />}
+
+      {/* Tab 3: 信号评估与回放 */}
+      {state?.configured && tab === 'eval' && <EvalPanel seriesList={state.series} />}
+
+      {/* Tab 4: 套利与审批 */}
+      {state?.configured && tab === 'arb' && <ArbAndQueuePanel accounts={simSummary?.accounts ?? []} />}
+
+      {/* Tab 5: 模拟盘与风控 */}
+      {state?.configured && tab === 'sim' && <SimPanel />}
+    </div>
+  )
+}
+
+
+
