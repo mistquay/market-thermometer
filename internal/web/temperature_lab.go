@@ -179,11 +179,11 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(candidateParams, func(i, j int) bool { return candidateParams[i].Version() < candidateParams[j].Version() })
 	previousTestEnd := ""
-	for _, window := range windows {
-		testFrom := window.testFrom
-		if previousTestEnd != "" && !temperatureLabHasGap(previousTestEnd, window.testFrom) {
-			testFrom = previousTestEnd
-		}
+	previousCalendarTestTo := ""
+	testStarts := make([]string, len(windows))
+	for windowIndex, window := range windows {
+		testFrom := temperatureLabTestStart(previousTestEnd, previousCalendarTestTo, window.testFrom)
+		testStarts[windowIndex] = testFrom
 		bestVersion, bestTrainScore := "", math.Inf(-1)
 		bestTest := backtest.Strategy{}
 		bestTestResult := backtest.Result{}
@@ -214,15 +214,17 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if bestVersion == "" {
+			previousCalendarTestTo = window.testTo
 			continue
 		}
-		if previousTestEnd != "" && temperatureLabHasGap(previousTestEnd, window.testFrom) {
+		if previousCalendarTestTo != "" && temperatureLabHasGap(previousCalendarTestTo, window.testFrom) {
 			appendTemperatureGap(&oosCurve)
 		}
 		appendTemperatureCurve(&oosCurve, bestTestResult, bestTest)
 		if len(bestTestResult.Dates) > 0 {
 			previousTestEnd = bestTestResult.Dates[len(bestTestResult.Dates)-1]
 		}
+		previousCalendarTestTo = window.testTo
 	}
 	results := make([]temperatureLabCandidate, 0, len(resultsByVersion))
 	for _, row := range resultsByVersion {
@@ -251,9 +253,9 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 	}
 	activeEvents := func() []engine.Event { _, ev := engine.RunSignals(days, active.SignalRules()); return ev }()
 	activeSharpe, activeReturn, activeDD := 0.0, 0.0, 0.0
-	for _, window := range windows {
+	for windowIndex, window := range windows {
 		c := cfg
-		c.From, c.To, c.Position = window.testFrom, window.testTo, active.Position
+		c.From, c.To, c.Position = testStarts[windowIndex], window.testTo, active.Position
 		strategy := findLayered(backtest.Run(days, activeEvents, c))
 		activeSharpe += derefFloat(strategy.Sharpe)
 		activeReturn += strategy.TotalRet
@@ -458,6 +460,13 @@ func temperatureLabHasGap(previousEnd, nextStart string) bool {
 	previous, previousErr := time.Parse(time.DateOnly, previousEnd)
 	next, nextErr := time.Parse(time.DateOnly, nextStart)
 	return previousErr == nil && nextErr == nil && next.Sub(previous) > 7*24*time.Hour
+}
+
+func temperatureLabTestStart(previousEnd, previousCalendarEnd, nextStart string) string {
+	if previousEnd != "" && !temperatureLabHasGap(previousCalendarEnd, nextStart) {
+		return previousEnd
+	}
+	return nextStart
 }
 
 func findLayered(result backtest.Result) backtest.Strategy {

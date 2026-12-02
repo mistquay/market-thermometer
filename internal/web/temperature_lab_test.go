@@ -68,6 +68,15 @@ func TestTemperatureLabMarksGapsBetweenOutOfSampleWindows(t *testing.T) {
 	}
 }
 
+func TestTemperatureLabGapUsesPreviousCalendarWindowEnd(t *testing.T) {
+	if got := temperatureLabTestStart("2024-02-29", "2024-02-29", "2024-03-01"); got != "2024-02-29" {
+		t.Fatalf("adjacent calendar windows start = %s, want previous trading end", got)
+	}
+	if got := temperatureLabTestStart("2024-02-01", "2024-02-29", "2024-04-01"); got != "2024-04-01" {
+		t.Fatalf("gapped calendar windows start = %s, want next window start", got)
+	}
+}
+
 func TestTemperatureLabHeatmapKeepsBestCandidatePerCell(t *testing.T) {
 	rows := []temperatureLabCandidate{
 		{Version: "low", Score: 0.2, Params: engine.Params{Position: engine.PositionParams{BaseCheap: 0.2, BaseFair: 0.5}}},
