@@ -245,8 +245,7 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		return results[i].Score > results[j].Score
 	})
 	inertDims := detectInertDimensions(results, grid)
-	heatmap := buildTemperatureHeatmap(results)
-	results = mergeEquivalentCandidates(results)
+	results, heatmap := prepareTemperatureLabResults(results)
 	if len(results) > 100 {
 		results = results[:100]
 	}
@@ -381,6 +380,11 @@ func mergeEquivalentCandidates(rows []temperatureLabCandidate) []temperatureLabC
 		}
 	}
 	return merged
+}
+
+func prepareTemperatureLabResults(results []temperatureLabCandidate) ([]temperatureLabCandidate, []temperatureLabHeatPoint) {
+	heatmap := buildTemperatureHeatmap(results)
+	return mergeEquivalentCandidates(results), heatmap
 }
 
 func buildTemperatureHeatmap(results []temperatureLabCandidate) []temperatureLabHeatPoint {

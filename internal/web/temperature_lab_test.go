@@ -85,6 +85,18 @@ func TestTemperatureLabHeatmapKeepsBestCandidatePerCell(t *testing.T) {
 	}
 }
 
+func TestTemperatureLabHeatmapKeepsEquivalentCandidateCells(t *testing.T) {
+	base := engine.DefaultParams()
+	rows := []temperatureLabCandidate{
+		{Version: "a", Score: 1, Params: base},
+		{Version: "b", Score: 1, Params: func() engine.Params { p := base; p.Position.BaseCheap = .7; return p }()},
+	}
+	_, points := prepareTemperatureLabResults(rows)
+	if len(points) != 2 {
+		t.Fatalf("heatmap cells after equivalent merge = %d, want 2", len(points))
+	}
+}
+
 func TestTemperatureLabComputesCandidateDaysWithCandidateParams(t *testing.T) {
 	base := engine.DefaultParams()
 	base.ValuationMode = engine.ValuationPE
