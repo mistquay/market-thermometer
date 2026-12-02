@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -83,7 +84,7 @@ func (s *Server) saveParams(w http.ResponseWriter, r *http.Request) {
 	if req.Activate {
 		res, err := job.Score(r.Context(), s.store, s.hub, market.CN, s.now())
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, "已保存，但重算失败："+err.Error())
+			writeInternal(w, http.StatusInternalServerError, fmt.Errorf("已保存，但重算失败：%w", err))
 			return
 		}
 		out["events"], out["days"] = res.Events, res.Days
@@ -284,9 +285,11 @@ func (s *Server) runRobust(w http.ResponseWriter, r *http.Request) {
 		}
 		return d, err
 	}
+	var runErr error
 	run := func(q engine.Params) backtest.Outcome {
 		days, err := load(q)
 		if err != nil {
+			runErr = err
 			return backtest.Outcome{Error: err.Error()}
 		}
 		_, events := engine.RunSignals(days, q.SignalRules())
@@ -296,7 +299,10 @@ func (s *Server) runRobust(w http.ResponseWriter, r *http.Request) {
 	}
 	base := run(p)
 	if base.Error != "" {
-		writeErr(w, http.StatusInternalServerError, base.Error)
+		if runErr == nil {
+			runErr = errors.New(base.Error)
+		}
+		writeInternal(w, http.StatusInternalServerError, runErr)
 		return
 	}
 	var rows []robustRow

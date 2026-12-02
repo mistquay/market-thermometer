@@ -192,6 +192,10 @@ func (s *Server) analyzePortfolio(w http.ResponseWriter, r *http.Request) {
 	began := time.Now()
 	out, err := job.AnalyzePortfolio(r.Context(), s.store, s.hub, market.CN, p, start, rebalance, dca)
 	if err != nil {
+		if errors.Is(err, job.ErrNeedSync) {
+			writeErr(w, http.StatusConflict, err.Error())
+			return
+		}
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -242,6 +246,10 @@ func (s *Server) advancedPortfolio(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := job.AnalyzeAdvancedPortfolio(r.Context(), s.store, s.hub, market.CN, p, cap)
 	if err != nil {
+		if errors.Is(err, job.ErrNeedSync) {
+			writeErr(w, http.StatusConflict, err.Error())
+			return
+		}
 		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}

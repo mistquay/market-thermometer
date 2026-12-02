@@ -110,7 +110,7 @@ func (s *Server) pmArb(w http.ResponseWriter, r *http.Request) {
 		var err error
 		snap, err = mon.Scan(r.Context(), shares, discover)
 		if err != nil {
-			writeErr(w, http.StatusBadGateway, "拉取订单簿失败："+err.Error())
+			writeErr(w, http.StatusBadGateway, "拉取订单簿失败")
 			return
 		}
 		_, hist = mon.Last()
@@ -321,7 +321,7 @@ func (s *Server) pmEvent(w http.ResponseWriter, r *http.Request) {
 		case lerr == nil:
 			e = live
 		case err != nil: // 本地也没有
-			writeErr(w, http.StatusBadGateway, lerr.Error())
+			writeErr(w, http.StatusBadGateway, "拉取事件失败")
 			return
 		}
 	}

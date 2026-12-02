@@ -13,6 +13,10 @@ import (
 func (s *Server) quality(w http.ResponseWriter, r *http.Request) {
 	rep, err := job.Quality(r.Context(), s.store, s.hub, market.CN, s.now())
 	if err != nil {
+		if errors.Is(err, job.ErrNeedSync) {
+			writeErr(w, http.StatusConflict, err.Error())
+			return
+		}
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}

@@ -176,7 +176,7 @@ func (s *Server) securityQuote(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	q, err := s.loadSecurityQuote(ctx, kind, code)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, "实时行情获取失败："+err.Error())
+		writeErr(w, http.StatusBadGateway, "实时行情获取失败")
 		return
 	}
 	writeJSON(w, http.StatusOK, q)
@@ -233,7 +233,7 @@ func (s *Server) securityIntraday(w http.ResponseWriter, r *http.Request) {
 		hasMore = false
 	}
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, "分钟 K 线获取失败："+err.Error())
+		writeErr(w, http.StatusBadGateway, "分钟 K 线获取失败")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

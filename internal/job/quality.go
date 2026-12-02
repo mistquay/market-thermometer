@@ -70,7 +70,7 @@ func Quality(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Marke
 		return nil, err
 	}
 	if len(cal) == 0 {
-		return nil, errors.New("还没有得分数据（交易日历），先同步指标")
+		return nil, fmt.Errorf("%w：还没有得分数据（交易日历），先同步指标", ErrNeedSync)
 	}
 	rep := &QualityReport{CalendarLast: cal[len(cal)-1]}
 	expected := func(lag int) string { return cal[max(0, len(cal)-1-lag)] }
@@ -229,7 +229,7 @@ func (r *Runner) crossCheck(ctx context.Context, codes []string) error {
 		return err
 	}
 	if len(cal) == 0 {
-		return errors.New("还没有交易日历，先同步指标")
+		return fmt.Errorf("%w：还没有交易日历，先同步指标", ErrNeedSync)
 	}
 	if len(codes) == 0 {
 		if codes, err = r.sampleStocks(ctx, now); err != nil {

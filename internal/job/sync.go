@@ -24,6 +24,7 @@ import (
 var ErrBusy = errors.New("已有任务在运行")
 var ErrJobNotRunning = errors.New("该任务已结束或已被其他任务替换")
 var ErrJobCanceled = errors.New("任务已取消")
+var ErrNeedSync = errors.New("请先同步指标")
 
 // incrementalOverlap：增量同步时向前多取的天数，用于覆盖数据源对近期数据的修订。
 const incrementalOverlap = 10

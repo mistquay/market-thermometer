@@ -85,7 +85,7 @@ func loadMetric(ctx context.Context, st *store.Store, hub *ds.Hub, metric ds.Met
 		return nil, err
 	}
 	if len(pts) == 0 {
-		return nil, fmt.Errorf("本地没有 %s 的数据，先同步指标", metric)
+		return nil, fmt.Errorf("%w：本地没有 %s 的数据，先同步指标", ErrNeedSync, metric)
 	}
 	return pts, nil
 }
