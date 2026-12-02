@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import {
   Activity,
   Blocks,
+  CalendarDays,
   CandlestickChart,
   ChevronRight,
   Coins,
@@ -58,6 +59,7 @@ const Sim = lazy(() => import('./Sim'))
 const NotesPage = lazy(() => import('./NotesPage'))
 const Crypto = lazy(() => import('./Crypto'))
 const Predict = lazy(() => import('./Predict'))
+const EventCalendar = lazy(() => import('./EventCalendar'))
 
 type Auth = 'checking' | 'setup' | 'in' | 'out'
 
@@ -89,6 +91,7 @@ const ALL_PAGES: PageDef[] = [
   { path: 'portfolio', label: '组合与定投', group: '进阶投研', icon: PieChart, moduleKey: 'portfolio', keywords: 'portfolio 组合 定投', el: () => <Portfolio /> },
   { path: 'sim', label: '模拟交易', group: '进阶投研', icon: Wallet, wide: true, moduleKey: 'sim', keywords: 'paper trading 模拟盘', el: () => <Sim /> },
   { path: 'notes', label: '研究笔记', group: '进阶投研', icon: NotebookPen, moduleKey: 'notes', keywords: 'notes 笔记 复盘', el: () => <NotesPage /> },
+  { path: 'calendar', label: '事件日历', group: '进阶投研', icon: CalendarDays, moduleKey: 'portfolio', keywords: 'calendar event 财报 分红 解禁', el: () => <EventCalendar /> },
 
   // 全球扩展（默认关闭，安装对应插件或手动启用后才在侧栏显示）
   { path: 'crypto', label: '加密行情', group: '全球扩展', icon: Coins, wide: true, moduleKey: 'crypto', keywords: 'btc eth binance okx 比特币', el: () => <Crypto /> },
@@ -115,6 +118,7 @@ const BREADCRUMB_GROUP: Record<string, string> = {
   overview: '市场', history: '市场', signals: '市场',
   quote: '看盘', funds: '看盘', screener: '选股',
   backtest: '策略工作台', 'temperature-lab': '策略工作台', portfolio: '策略工作台', sim: '策略工作台', notes: '策略工作台',
+  calendar: '策略工作台',
   crypto: '全球市场', predict: '全球市场',
   plugins: '系统', data: '系统', quality: '系统', settings: '系统',
 }

@@ -3,6 +3,7 @@ package store
 import (
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func openTestStore(t *testing.T) *Store {
@@ -44,5 +45,17 @@ func TestTradingDaysBetweenReadsWithoutPersistingMissingDates(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("read populated %d calendar rows", count)
+	}
+}
+
+func TestCorporateEventCSVRoundTrip(t *testing.T) {
+	s := openTestStore(t)
+	events := []CorporateEvent{{Kind: SecStock, Code: "600519", Type: "earnings", Date: "2026-12-15", Title: "年报披露", Source: "csv"}}
+	if err := s.ImportCorporateEvents(t.Context(), events, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.CorporateEvents(t.Context(), map[string]string{"stock:600519": SecStock}, "2026-12-01", "2026-12-31")
+	if err != nil || len(got) != 1 || got[0].Title != "年报披露" {
+		t.Fatalf("events=%+v err=%v", got, err)
 	}
 }

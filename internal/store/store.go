@@ -152,6 +152,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"custom-strategy", st.migrateCustomStrategy},
 		{"price-alerts", st.migrateAlerts},
 		{"composite-alerts", st.migrateCompositeAlerts},
+		{"corporate-events", st.migrateCorporateEvents},
 		{"appconfig", st.migrateAppConfig},
 		{"plugins", st.migratePlugins},
 		{"trade-calendar", st.migrateTradeCalendar},
