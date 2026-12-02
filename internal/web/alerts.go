@@ -133,18 +133,6 @@ func (s *Server) saveCompositeAlert(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		request.ID = id
-		if request.Enabled == nil {
-			existing, err := s.store.CompositeAlert(r.Context(), id)
-			if errors.Is(err, sql.ErrNoRows) {
-				writeErr(w, http.StatusNotFound, "复合告警不存在")
-				return
-			}
-			if err != nil {
-				writeErr(w, http.StatusInternalServerError, "复合告警读取失败")
-				return
-			}
-			request.Enabled = &existing.Enabled
-		}
 	}
 	alert := store.CompositeAlert{ID: request.ID, Name: request.Name, Logic: request.Logic, Conditions: request.Conditions, CooldownMin: request.CooldownMin, MuteStart: request.MuteStart, MuteEnd: request.MuteEnd, LastTriggeredAt: request.LastTriggeredAt, EnabledSet: request.Enabled != nil}
 	if request.Enabled != nil {
@@ -156,6 +144,10 @@ func (s *Server) saveCompositeAlert(w http.ResponseWriter, r *http.Request) {
 		alert.ID = request.ID
 	}
 	saved, err := s.store.SaveCompositeAlert(r.Context(), alert, s.now())
+	if errors.Is(err, sql.ErrNoRows) {
+		writeErr(w, http.StatusNotFound, "复合告警不存在")
+		return
+	}
 	if err != nil {
 		writeInternal(w, http.StatusBadRequest, err)
 		return

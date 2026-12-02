@@ -21,6 +21,31 @@ func TestCompositeAlertValidationAndSilence(t *testing.T) {
 	}
 }
 
+func TestSaveCompositeAlertUpdatePreservesEnabledWhenOmitted(t *testing.T) {
+	st := openTemp(t)
+	ctx := t.Context()
+	now := time.Now()
+	created, err := st.SaveCompositeAlert(ctx, CompositeAlert{
+		Name: "并发更新", Logic: "and", Enabled: true, Conditions: []AlertCondition{
+			{Kind: "stock", Code: "600519", Metric: "price", Op: "gte", Threshold: 1},
+			{Kind: "stock", Code: "600519", Metric: "price", Op: "lte", Threshold: 200000},
+		}, CooldownMin: 5,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created.Name = "并发更新（保留状态）"
+	created.Enabled = false
+	created.EnabledSet = false
+	updated, err := st.SaveCompositeAlert(ctx, created, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !updated.Enabled {
+		t.Fatalf("omitted enabled must preserve true, got %+v", updated)
+	}
+}
+
 func TestCompositeAlertRejectsMalformedMuteTime(t *testing.T) {
 	a := CompositeAlert{Name: "时间", Logic: "and", Conditions: []AlertCondition{{Kind: "stock", Code: "600000", Metric: "price", Op: "gte", Threshold: 10}, {Kind: "stock", Code: "600000", Metric: "price", Op: "gte", Threshold: 10}}, MuteStart: "9:00", MuteEnd: "10:00"}
 	if err := a.Validate(); err == nil {

@@ -145,3 +145,12 @@ func TestCompositeAlertUpdatePreservesEnabledWhenOmitted(t *testing.T) {
 		t.Fatal("omitted enabled must preserve a disabled rule")
 	}
 }
+
+func TestCompositeAlertUpdateMissingRuleReturnsNotFound(t *testing.T) {
+	h := newTestServer(t)
+	cookies := testAdminCookies(t, h)
+	body := `{"name":"不存在的规则","logic":"and","conditions":[{"kind":"stock","code":"600519","metric":"price","op":"gte","threshold":1},{"kind":"stock","code":"600519","metric":"price","op":"lte","threshold":200000}],"cooldownMin":5}`
+	if w := do(h, http.MethodPut, "/api/alerts/composite/999999", body, cookies, ""); w.Code != http.StatusNotFound {
+		t.Fatalf("missing composite alert update: %d %s", w.Code, w.Body)
+	}
+}

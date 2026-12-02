@@ -215,7 +215,11 @@ func (s *Store) SaveCompositeAlert(ctx context.Context, a CompositeAlert, now ti
 	if a.ID == 0 {
 		return scanComposite(s.db.QueryRowContext(ctx, `INSERT INTO composite_alert(name,logic,conditions_json,enabled,cooldown_min,mute_start,mute_end,created_at) VALUES(?,?,?,?,?,?,?,?) RETURNING id,name,logic,conditions_json,enabled,cooldown_min,mute_start,mute_end,last_triggered_at,last_eval_date,created_at`, a.Name, a.Logic, encoded, a.Enabled, a.CooldownMin, a.MuteStart, a.MuteEnd, now.UnixMilli()))
 	}
-	return scanComposite(s.db.QueryRowContext(ctx, `UPDATE composite_alert SET name=?,logic=?,conditions_json=?,enabled=?,cooldown_min=?,mute_start=?,mute_end=?,last_eval_date='' WHERE id=? RETURNING id,name,logic,conditions_json,enabled,cooldown_min,mute_start,mute_end,last_triggered_at,last_eval_date,created_at`, a.Name, a.Logic, encoded, a.Enabled, a.CooldownMin, a.MuteStart, a.MuteEnd, a.ID))
+	var enabled any
+	if a.EnabledSet {
+		enabled = a.Enabled
+	}
+	return scanComposite(s.db.QueryRowContext(ctx, `UPDATE composite_alert SET name=?,logic=?,conditions_json=?,enabled=COALESCE(?,enabled),cooldown_min=?,mute_start=?,mute_end=?,last_eval_date='' WHERE id=? RETURNING id,name,logic,conditions_json,enabled,cooldown_min,mute_start,mute_end,last_triggered_at,last_eval_date,created_at`, a.Name, a.Logic, encoded, enabled, a.CooldownMin, a.MuteStart, a.MuteEnd, a.ID))
 }
 func (s *Store) DeleteCompositeAlert(ctx context.Context, id int64) error {
 	var n int64
