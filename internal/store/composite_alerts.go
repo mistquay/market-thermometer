@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -29,6 +30,8 @@ type AlertCondition struct {
 	Threshold float64 `json:"threshold"`
 	RankN     int     `json:"rankN,omitempty"`
 }
+
+var muteTimePattern = regexp.MustCompile(`^(?:[01][0-9]|2[0-3]):[0-5][0-9]$`)
 
 func (a *CompositeAlert) Validate() error {
 	a.Name = strings.TrimSpace(a.Name)
@@ -68,6 +71,14 @@ func (a *CompositeAlert) Validate() error {
 		}
 		if math.IsNaN(c.Threshold) || math.IsInf(c.Threshold, 0) {
 			return fmt.Errorf("条件阈值须为有限数字")
+		}
+	}
+	for _, mute := range []string{a.MuteStart, a.MuteEnd} {
+		if mute == "" {
+			continue
+		}
+		if !muteTimePattern.MatchString(mute) {
+			return fmt.Errorf("静默时间须为 HH:MM")
 		}
 	}
 	return nil

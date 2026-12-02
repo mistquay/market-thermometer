@@ -19,3 +19,10 @@ func TestCompositeAlertValidationAndSilence(t *testing.T) {
 		t.Fatal("alert should be muted across midnight")
 	}
 }
+
+func TestCompositeAlertRejectsMalformedMuteTime(t *testing.T) {
+	a := CompositeAlert{Name: "时间", Logic: "and", Conditions: []AlertCondition{{Kind: "stock", Code: "600000", Metric: "price", Op: "gte", Threshold: 10}, {Kind: "stock", Code: "600000", Metric: "price", Op: "gte", Threshold: 10}}, MuteStart: "9:00", MuteEnd: "10:00"}
+	if err := a.Validate(); err == nil {
+		t.Fatal("malformed mute time should be rejected")
+	}
+}

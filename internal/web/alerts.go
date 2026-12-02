@@ -127,9 +127,11 @@ func (s *Server) saveCompositeAlert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.priceAlerts.Reload()
-	if alert.ID == 0 {
-		s.audit(r.Context(), "composite_alert.create", fmt.Sprint(saved.ID), nil)
+	action := "composite_alert.create"
+	if alert.ID != 0 {
+		action = "composite_alert.update"
 	}
+	s.audit(r.Context(), action, fmt.Sprint(saved.ID), map[string]any{"logic": saved.Logic, "conditions": len(saved.Conditions)})
 	writeJSON(w, http.StatusOK, saved)
 }
 
