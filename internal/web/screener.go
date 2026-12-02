@@ -326,6 +326,16 @@ marketRows:
 	writeJSON(w, http.StatusOK, response)
 }
 
+func (s *Server) factorResearch(w http.ResponseWriter, r *http.Request) {
+	from, to := strings.TrimSpace(r.URL.Query().Get("from")), strings.TrimSpace(r.URL.Query().Get("to"))
+	result, err := s.store.FactorResearchMonthly(r.Context(), from, to)
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (s *Server) screenerPresetsList(w http.ResponseWriter, r *http.Request) {
 	items, err := s.store.ScreenerPresets(r.Context())
 	if err != nil {

@@ -1,7 +1,7 @@
 import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BookmarkPlus, CandlestickChart, ChevronLeft, ChevronRight, Download, Filter, History, RefreshCw, RotateCcw, Star, Wallet, X } from 'lucide-react'
-import { api, ApiError, type FactorWeights, type ScreenerPreset, type ScreenerResp, type ScreenerRow } from './api'
+import { api, ApiError, type FactorResearchResp, type FactorWeights, type ScreenerPreset, type ScreenerResp, type ScreenerRow } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
 import { SetAlertButton } from './PriceAlerts'
 import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFactors'
@@ -119,6 +119,8 @@ export default function Screener() {
   const reportQuarters = endedReportQuarters(new Date())
   const reportFrom = reportQuarters.includes(fundamentalFrom) ? fundamentalFrom : ''
   const [error, setError] = useState('')
+  const [research, setResearch] = useState<FactorResearchResp | null>(null)
+  const [researchBusy, setResearchBusy] = useState(false)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
   const [topN, setTopN] = useState(20)
@@ -246,6 +248,12 @@ export default function Screener() {
   const resetFilter = () => {
     setActivePreset('')
     setF(INIT)
+  }
+
+  const loadResearch = async () => {
+    setResearchBusy(true)
+    try { setResearch(await api.factorResearch()) } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    finally { setResearchBusy(false) }
   }
 
   const toggleSort = (key: string) => {
@@ -424,6 +432,19 @@ export default function Screener() {
           </button>
         </div>
       </div>
+
+      <div className="tabs-bar" role="tablist" aria-label="选股研究模块">
+        <button type="button" className={!research ? 'on' : ''} role="tab" aria-selected={!research} onClick={() => setResearch(null)}>选股筛选</button>
+        <button type="button" className={research ? 'on' : ''} role="tab" aria-selected={!!research} onClick={loadResearch} disabled={researchBusy}>{researchBusy ? '因子研究计算中…' : '因子研究'}</button>
+      </div>
+      {research && <section className="panel overflow-hidden" aria-label="因子研究">
+        <div className="panel-head"><strong>月度因子研究</strong><span className="muted text-xs">{research.from} 至 {research.to} · 样本 {research.samples.toLocaleString()} 行</span></div>
+        <div className="table-scroll"><table className="table static"><thead><tr><th>因子</th><th className="num">月数</th><th className="num">Rank IC</th><th className="num">IR</th><th className="num">换手</th><th>五分位组合净值（累计）</th><th>1–12 月衰减</th><th className="num">样本数</th></tr></thead><tbody>{research.factors.map((factor) => <tr key={factor.key}><th scope="row">{factor.label}</th><td className="num mono">{factor.months}</td><td className="num mono">{fmtNumber(factor.rankIc, 3)}</td><td className="num mono">{fmtNumber(factor.ir, 2)}</td><td className="num mono">{fmtNumber(factor.turnover, 2)}</td><td className="mono text-xs">{factor.quintiles.map((value, index) => <span key={index} className="mr-2">Q{index + 1} {fmtNumber(value * 100, 1)}%</span>)}</td><td className="mono text-xs">{factor.decay.map((value, index) => <span key={index} className="mr-1">{index + 1}M:{fmtNumber(value * 100, 1)}%</span>)}</td><td className="num mono">{factor.sampleCount.toLocaleString()}</td></tr>)}</tbody></table></div>
+      </section>}
+
+      {research && <button type="button" className="btn btn-ghost self-start" onClick={() => setResearch(null)}>返回选股筛选</button>}
+      {research && <div className="sr-only" aria-live="polite">因子研究结果已加载</div>}
+      {!research && <>
 
       {error && (
         <div className="error" role="alert">
@@ -746,6 +767,7 @@ export default function Screener() {
           </div>
         )}
       </section>
+      </>}
     </div>
   )
 }

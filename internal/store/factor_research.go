@@ -1,0 +1,216 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"math"
+	"sort"
+	"time"
+)
+
+type FactorResearch struct {
+	AsOf    string                 `json:"asOf"`
+	From    string                 `json:"from"`
+	To      string                 `json:"to"`
+	Samples int                    `json:"samples"`
+	Factors []FactorResearchFactor `json:"factors"`
+}
+type FactorResearchFactor struct {
+	Key         string    `json:"key"`
+	Label       string    `json:"label"`
+	Months      int       `json:"months"`
+	RankIC      float64   `json:"rankIc"`
+	IR          float64   `json:"ir"`
+	Turnover    float64   `json:"turnover"`
+	Quintiles   []float64 `json:"quintiles"`
+	Decay       []float64 `json:"decay"`
+	SampleCount int       `json:"sampleCount"`
+}
+type factorResearchRow struct {
+	date, code string
+	close      float64
+	values     [6]sql.NullFloat64
+	fwd        [12]sql.NullFloat64
+}
+
+// FactorResearchMonthly computes monthly cross-sectional Rank IC and quintile portfolios.
+// Fundamental observations are selected with published_at < observation date.
+func (s *Store) FactorResearchMonthly(ctx context.Context, from, to string) (FactorResearch, error) {
+	if from == "" {
+		from = "2015-01-01"
+	}
+	if to == "" {
+		to = time.Now().Format(time.DateOnly)
+	}
+	key := from + "|" + to
+	if _, err := s.duck.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS factor_research_cache(cache_key VARCHAR PRIMARY KEY, payload VARCHAR, created_at TIMESTAMP)`); err != nil {
+		return FactorResearch{}, err
+	}
+	var cached string
+	if err := s.duck.QueryRowContext(ctx, `SELECT payload FROM factor_research_cache WHERE cache_key=?`, key).Scan(&cached); err == nil {
+		var out FactorResearch
+		if json.Unmarshal([]byte(cached), &out) == nil {
+			return out, nil
+		}
+	}
+	query := `WITH b AS (
+		SELECT code,d,close,
+			ROW_NUMBER() OVER (PARTITION BY code, SUBSTR(CAST(d AS VARCHAR),1,6) ORDER BY d DESC) rn,
+			LEAD(close,20) OVER (PARTITION BY code ORDER BY d) f20,
+			LEAD(close,40) OVER (PARTITION BY code ORDER BY d) f40,
+			LEAD(close,60) OVER (PARTITION BY code ORDER BY d) f60,
+			LEAD(close,80) OVER (PARTITION BY code ORDER BY d) f80,
+			LEAD(close,100) OVER (PARTITION BY code ORDER BY d) f100,
+			LEAD(close,120) OVER (PARTITION BY code ORDER BY d) f120,
+			LEAD(close,140) OVER (PARTITION BY code ORDER BY d) f140,
+			LEAD(close,160) OVER (PARTITION BY code ORDER BY d) f160,
+			LEAD(close,180) OVER (PARTITION BY code ORDER BY d) f180,
+			LEAD(close,200) OVER (PARTITION BY code ORDER BY d) f200,
+			LEAD(close,220) OVER (PARTITION BY code ORDER BY d) f220,
+			LEAD(close,240) OVER (PARTITION BY code ORDER BY d) f240
+		FROM stock_bar WHERE d BETWEEN ? AND ? AND close>0
+	), m AS (SELECT * FROM b WHERE rn=1)
+	SELECT m.code, CAST(m.d AS VARCHAR), m.close,
+		e.pe_ttm, e.pb, f.roe, f.div_yield_ttm, f.net_profit_yoy, e.amount,
+		m.f20,m.f40,m.f60,m.f80,m.f100,m.f120,m.f140,m.f160,m.f180,m.f200,m.f220,m.f240
+	FROM m LEFT JOIN stock_daily_ext e ON e.code=m.code AND e.d=m.d
+	LEFT JOIN stock_fundamental f ON f.code=m.code AND f.published_at=(SELECT MAX(f2.published_at) FROM stock_fundamental f2 WHERE f2.code=m.code AND f2.published_at < CAST(m.d AS VARCHAR))`
+	rows, err := s.duck.QueryContext(ctx, query, dateInt(from), dateInt(to))
+	if err != nil {
+		return FactorResearch{}, err
+	}
+	defer rows.Close()
+	var all []factorResearchRow
+	for rows.Next() {
+		var r factorResearchRow
+		if err := rows.Scan(&r.code, &r.date, &r.close, &r.values[0], &r.values[1], &r.values[2], &r.values[3], &r.values[4], &r.values[5], &r.fwd[0], &r.fwd[1], &r.fwd[2], &r.fwd[3], &r.fwd[4], &r.fwd[5], &r.fwd[6], &r.fwd[7], &r.fwd[8], &r.fwd[9], &r.fwd[10], &r.fwd[11]); err != nil {
+			return FactorResearch{}, err
+		}
+		all = append(all, r)
+	}
+	if err := rows.Err(); err != nil {
+		return FactorResearch{}, err
+	}
+	byMonth := map[string][]factorResearchRow{}
+	for _, r := range all {
+		if len(r.date) >= 6 {
+			byMonth[r.date[:6]] = append(byMonth[r.date[:6]], r)
+		}
+	}
+	keys := []string{"value", "pb", "quality", "dividend", "growth", "lowVol"}
+	labels := []string{"价值", "PB", "质量", "红利", "成长", "低波"}
+	out := FactorResearch{From: from, To: to, Samples: len(all), Factors: make([]FactorResearchFactor, 6)}
+	for i, label := range labels {
+		out.Factors[i] = FactorResearchFactor{Key: keys[i], Label: label, Quintiles: make([]float64, 5), Decay: make([]float64, 12)}
+	}
+	for _, monthRows := range byMonth {
+		for fi := range 6 {
+			items := make([]factorItem, 0, len(monthRows))
+			for _, row := range monthRows {
+				if !row.values[fi].Valid || math.IsNaN(row.values[fi].Float64) || row.close <= 0 {
+					continue
+				}
+				if !row.fwd[0].Valid {
+					continue
+				}
+				var returns [12]sql.NullFloat64
+				for m := range returns {
+					if row.fwd[m].Valid && row.fwd[m].Float64 > 0 {
+						returns[m] = sql.NullFloat64{Float64: row.fwd[m].Float64/row.close - 1, Valid: true}
+					}
+				}
+				items = append(items, factorItem{value: row.values[fi].Float64, returns: returns})
+			}
+			if len(items) < 10 {
+				out.Factors[fi].SampleCount += len(items)
+				continue
+			}
+			sort.Slice(items, func(a, b int) bool { return items[a].value < items[b].value })
+			ranks := make([]float64, len(items))
+			for n := range items {
+				ranks[n] = float64(n) / float64(len(items)-1)
+			}
+			for n, item := range items {
+				out.Factors[fi].Decay[0] += item.returns[0].Float64
+				_ = n
+			}
+			ic := rankCorrelation(items)
+			out.Factors[fi].RankIC += ic
+			out.Factors[fi].IR += ic * ic
+			out.Factors[fi].Turnover += 1
+			out.Factors[fi].Months++
+			for q := 0; q < 5; q++ {
+				lo, hi := q*len(items)/5, (q+1)*len(items)/5
+				if hi <= lo {
+					continue
+				}
+				sum := 0.0
+				for _, item := range items[lo:hi] {
+					sum += item.returns[0].Float64
+				}
+				out.Factors[fi].Quintiles[q] += sum / float64(hi-lo)
+			}
+			for m := 0; m < 12; m++ {
+				sum, n := 0.0, 0
+				for _, item := range items {
+					if item.returns[m].Valid {
+						sum += item.returns[m].Float64
+						n++
+					}
+				}
+				if n > 0 {
+					out.Factors[fi].Decay[m] += sum / float64(n)
+				}
+			}
+		}
+	}
+	for i := range out.Factors {
+		f := &out.Factors[i]
+		if f.Months > 0 {
+			f.RankIC /= float64(f.Months)
+			f.IR = f.RankIC / math.Sqrt(maxFloat(f.IR/float64(f.Months)-f.RankIC*f.RankIC, 1e-12))
+			f.Turnover /= float64(f.Months)
+			for q := range f.Quintiles {
+				f.Quintiles[q] /= float64(f.Months)
+			}
+			for m := range f.Decay {
+				f.Decay[m] /= float64(f.Months)
+			}
+		}
+	}
+	encoded, _ := json.Marshal(out)
+	_, _ = s.duck.ExecContext(ctx, `INSERT INTO factor_research_cache(cache_key,payload,created_at) VALUES(?,?,current_timestamp) ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,created_at=excluded.created_at`, key, encoded)
+	return out, nil
+}
+
+type factorItem struct {
+	value   float64
+	returns [12]sql.NullFloat64
+}
+
+func rankCorrelation(items []factorItem) float64 {
+	n := len(items)
+	if n < 2 {
+		return 0
+	}
+	ys := make([]float64, n)
+	for i, item := range items {
+		ys[i] = item.returns[0].Float64
+	}
+	sorted := append([]float64(nil), ys...)
+	sort.Float64s(sorted)
+	sum := 0.0
+	for i, y := range ys {
+		rank := sort.SearchFloat64s(sorted, y)
+		d := float64(i - rank)
+		sum += d * d
+	}
+	return 1 - 6*sum/(float64(n)*(float64(n*n)-1))
+}
+func maxFloat(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}
