@@ -60,8 +60,15 @@ func TestStockFactorRankReadsExactDateAndPrunesOldRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
+	if err := st.SaveFactorRanks(t.Context(), "2026-11-01", map[string]float64{"600000": 40}); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.SaveFactorRanks(t.Context(), "2026-12-02", map[string]float64{"600000": 82.5}); err != nil {
 		t.Fatal(err)
+	}
+	old, err := st.StockFactorRank(t.Context(), "600000", time.Date(2026, 11, 1, 0, 0, 0, 0, time.Local))
+	if err != nil || old != nil {
+		t.Fatalf("factor rank older than retention window must be pruned, value=%v err=%v", old, err)
 	}
 	value, err := st.StockFactorRank(t.Context(), "600000", time.Date(2026, 12, 2, 0, 0, 0, 0, time.Local))
 	if err != nil || value == nil || *value != 82.5 {
