@@ -68,9 +68,14 @@ func (a *CompositeAlert) Validate() error {
 			return fmt.Errorf("条件比较符无效")
 		}
 		switch c.Metric {
-		case "price", "change_pct", "ma20", "rsi14", "valuation_pct", "thermo_tier", "factor_rank":
+		case "price", "change_pct", "ma20", "rsi14", "valuation_pct", "thermo_tier":
+		case "factor_rank":
+			return fmt.Errorf("因子排名暂无真实截面数据")
 		default:
 			return fmt.Errorf("条件指标无效")
+		}
+		if (c.Metric == "price" || c.Metric == "change_pct") && (c.Op == "cross_up" || c.Op == "cross_down") {
+			return fmt.Errorf("价格和涨跌幅的上穿/下穿仅支持收盘评估")
 		}
 		if math.IsNaN(c.Threshold) || math.IsInf(c.Threshold, 0) {
 			return fmt.Errorf("条件阈值须为有限数字")

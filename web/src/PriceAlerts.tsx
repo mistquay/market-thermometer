@@ -8,7 +8,7 @@ const metrics: Record<AlertMetric, string> = { price: '价格', change_pct: '涨
 const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对' }
 const formatTime = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'short' })
 const inputClass = 'rounded-md border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-sm text-[var(--ink)]'
-const compositeMetrics: Record<CompositeMetric, string> = { price: '价格', change_pct: '涨跌幅 (%)', ma20: 'MA20', rsi14: 'RSI(14)', valuation_pct: '估值分位 (%)', thermo_tier: '温度计档位', factor_rank: '因子排名 (%)' }
+const compositeMetrics: Partial<Record<CompositeMetric, string>> = { price: '价格', change_pct: '涨跌幅 (%)', ma20: 'MA20', rsi14: 'RSI(14)', valuation_pct: '估值分位 (%)', thermo_tier: '温度计档位' }
 const compositeKinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对', index: '指数' } as const
 
 function CompositeAlertPanel() {

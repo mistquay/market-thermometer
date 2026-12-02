@@ -206,6 +206,19 @@ func TestCompositeRealtimeRequiresMatchingInstrument(t *testing.T) {
 	}
 }
 
+func TestCompositeCrossRequiresAnActualCrossing(t *testing.T) {
+	condition := store.AlertCondition{Op: "cross_up", Threshold: 10}
+	if !matchComposite(condition, 10, 9) {
+		t.Fatal("a value moving from below to the threshold must cross up")
+	}
+	if matchComposite(condition, 11, 10) {
+		t.Fatal("a value already at the threshold must not cross up again")
+	}
+	if matchComposite(condition, 9, 8) {
+		t.Fatal("a value below the threshold must not cross up")
+	}
+}
+
 func TestCompositeAlertTopicsAreScopedByCondition(t *testing.T) {
 	engine := &AlertEngine{}
 	got := engine.compositeTopics([]store.CompositeAlert{{

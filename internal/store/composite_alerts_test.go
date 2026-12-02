@@ -26,3 +26,23 @@ func TestCompositeAlertRejectsMalformedMuteTime(t *testing.T) {
 		t.Fatal("malformed mute time should be rejected")
 	}
 }
+
+func TestCompositeAlertRejectsFactorRankWithoutCrossSectionData(t *testing.T) {
+	a := CompositeAlert{Name: "因子排名", Logic: "and", Enabled: true, Conditions: []AlertCondition{
+		{Kind: "stock", Code: "600000", Metric: "factor_rank", Op: "gte", Threshold: 80},
+		{Kind: "stock", Code: "600000", Metric: "price", Op: "gte", Threshold: 10},
+	}, CooldownMin: 10}
+	if err := a.Validate(); err == nil {
+		t.Fatal("factor_rank must be rejected while no cross-sectional ranking source exists")
+	}
+}
+
+func TestCompositeAlertRejectsRealtimeCrossing(t *testing.T) {
+	a := CompositeAlert{Name: "实时上穿", Logic: "and", Enabled: true, Conditions: []AlertCondition{
+		{Kind: "stock", Code: "600000", Metric: "price", Op: "cross_up", Threshold: 10},
+		{Kind: "stock", Code: "600000", Metric: "ma20", Op: "gte", Threshold: 10},
+	}, CooldownMin: 10}
+	if err := a.Validate(); err == nil {
+		t.Fatal("realtime price crossing must be rejected")
+	}
+}

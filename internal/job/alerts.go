@@ -450,7 +450,21 @@ func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time
 			if valueErr != nil {
 				return valueErr
 			}
-			values = append(values, value != nil && matchComposite(condition, *value))
+			if value == nil {
+				values = append(values, false)
+				continue
+			}
+			var previous []float64
+			if condition.Op == "cross_up" || condition.Op == "cross_down" {
+				prior, priorErr := e.previousCompositeValue(ctx, condition, date)
+				if priorErr != nil {
+					return priorErr
+				}
+				if prior != nil {
+					previous = []float64{*prior}
+				}
+			}
+			values = append(values, matchComposite(condition, *value, previous...))
 		}
 		satisfied := alert.Logic == "or" && slices.Contains(values, true)
 		if alert.Logic != "or" {
@@ -475,6 +489,19 @@ func (e *AlertEngine) evaluateCompositeDaily(ctx context.Context, date time.Time
 		}
 	}
 	return nil
+}
+
+func (e *AlertEngine) previousCompositeValue(ctx context.Context, condition store.AlertCondition, date time.Time) (*float64, error) {
+	for days := 1; days <= 7; days++ {
+		value, err := e.compositeDailyValue(ctx, condition, date.AddDate(0, 0, -days))
+		if err != nil {
+			return nil, err
+		}
+		if value != nil {
+			return value, nil
+		}
+	}
+	return nil, nil
 }
 
 func (e *AlertEngine) compositeDailyValue(ctx context.Context, condition store.AlertCondition, date time.Time) (*float64, error) {
@@ -541,14 +568,18 @@ func (e *AlertEngine) compositeDailyValue(ctx context.Context, condition store.A
 	}
 }
 
-func matchComposite(condition store.AlertCondition, value float64) bool {
+func matchComposite(condition store.AlertCondition, value float64, previous ...float64) bool {
 	switch condition.Op {
-	case "gte", "cross_up":
+	case "gte":
 		return value >= condition.Threshold
+	case "cross_up":
+		return len(previous) > 0 && previous[0] < condition.Threshold && value >= condition.Threshold
 	case "gt":
 		return value > condition.Threshold
-	case "lte", "cross_down":
+	case "lte":
 		return value <= condition.Threshold
+	case "cross_down":
+		return len(previous) > 0 && previous[0] > condition.Threshold && value <= condition.Threshold
 	case "lt":
 		return value < condition.Threshold
 	default:
