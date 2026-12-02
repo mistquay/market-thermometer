@@ -698,7 +698,7 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 | Round13 | `ab66647`, `2c00d24`, `14ea394`, `0b5862d`, `42fc1ca`, `d1fbfce`, `a189cf2`, `82086d3`, `db09545`, `f137172`, `ce6aac2` | RN1/RN2 温度计实验室响应空切片、价格基准曲线和候选单次计算回归通过；RN3 一次排序计算因子分位；RN4 过滤非股票 `factor_rank`；RN5 CLI 同步注册因子排名回调；RO1 将 35 条 Hook warning 清零。受影响 Go 测试、前端 `npm run build`、`npm test`、`npm run lint` 均通过。结束门禁补跑 `gofmt -l`、`go vet ./...`、`CGO_ENABLED=1 go test -count=1 ./...`、指定五包 `go test -race -count=1`、前端三项命令，全部通过。 | 本轮未启动浏览器或真实副本，未运行 StockDB，未写生产库；RN1 的基准曲线回归使用离线 `backtest.Result.Close`，64 组真实副本数值仍待 Claude 复核。 | RN6 仅补文档，RN1/RN2 因同一实验室重构在 `ab66647` 合并提交；浏览器真实副本验收仍由 Claude 完成；ECharts 约 655 kB 既有分块警告保留。 | 待 Claude 最终审核 |
 | Round15 | `88e5be7`, `cff01cc`, `e18f907`, `8eb86da` | RP1–RP4 逐项失败回归后独立提交；各项均通过 `gofmt -l ./cmd ./internal`、`go vet ./...`、受影响 Go 测试和 `go build ./...`。RP1 另通过 `npm run build`、`npm test`、`npm run lint`；前端回归确认完整测试窗日期文案。 | 本轮未启动浏览器、真实副本或 StockDB，未写生产库；RP1 回归测试覆盖两个测试窗口的基准首点 1 和逐日收益连乘，RP2 使用离线 JSON 结构验证特殊切片与嵌套空数组，RP4 使用本地 SQLite 调度夹具验证公共回调注册。 | 真实副本浏览器验收仍由 Claude 完成；ECharts 约 655 kB 的既有单分块警告保留。 | 待 Claude 最终审核 |
 | Round16 | `a25e889`, `0768e91`, `4744478`, `a9d1ae6`, `36bce76` | RQ1–RQ5 逐项先写失败回归再修复并独立提交；每项均通过 `gofmt -l ./cmd ./internal`、`go vet ./...`、受影响包 `CGO_ENABLED=1 go test -count=1` 和 `go build ./...`。收口门禁通过全量 `CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./internal/job ./internal/web ./internal/store ./internal/backtest ./internal/sim`、`web` 的 `npm run build`、`npm test`、`npm run lint`。`npm run build` 保留既有约 655 kB ECharts 单分块警告。 | 本轮未启动浏览器或真实副本，未运行 StockDB，未写生产库；RQ1–RQ5 使用离线 API、SQLite、行情事件和温度计曲线夹具完成回归。 | 真实副本浏览器验收仍由 Claude 完成；ECharts 既有分块警告保留。 | 待 Claude 最终审核 |
-| Round17 | `681e0e6`, `67a6ecd`, `7d33a75`, `0fde0a6`, `6d38424` 及本提交 | RQ6–RQ11 逐项先写失败回归再修复并独立提交；本轮收口门禁结果在完成后补录。 | 本轮按红线未启动浏览器或真实副本，未运行 StockDB，未写生产库。 | 真实副本浏览器验收仍由 Claude 完成；ECharts 约 655 kB 的既有单分块警告保留。 | 待 Claude 最终审核 |
+| Round17 | `681e0e6`, `67a6ecd`, `7d33a75`, `0fde0a6`, `6d38424`, `22c0769` | RQ6–RQ11 逐项先写失败回归再修复并独立提交；`gofmt -l ./cmd ./internal` 无输出，`go vet ./...`、全量 `CGO_ENABLED=1 go test -count=1 ./...`、指定五包 `go test -race -count=1 ./internal/job ./internal/web ./internal/store ./internal/backtest ./internal/sim`、`web` 的 `npm run build`、`npm test`、`npm run lint` 全部通过。 | 本轮按红线未启动浏览器或真实副本，未运行 StockDB，未写生产库。 | 真实副本浏览器验收仍由 Claude 完成；ECharts 约 655 kB 的既有单分块警告保留。 | 待 Claude 最终审核 |
 
 ### 阶段七收口记录（待 Claude 最终审核）
 
@@ -709,6 +709,6 @@ Batch A（P0/P1 正确性与安全，约 12 项）→ Claude 审核 → Batch B�
 - RQ1–RQ5 已完成。PUT 启用状态继承、收盘说明口径、单条 RSI 无效收盘保护、实时 watcher panic 重订阅和温度计跳过窗口断点均有失败回归覆盖。
 - 本轮提交 `a25e889`、`0768e91`、`4744478`、`a9d1ae6`、`36bce76` 均已本地提交，未 push，未启动浏览器，未写生产库，未结束 `mt-t41.exe`，未运行 StockDB。
 - RQ6–RQ11 已完成。拼接曲线图例和完整窗日期披露位置、热力图色阶精度、基准缺失 null 对齐、完整窗口边界判断及文档措辞均已修正，并分别补充回归测试。
-- 本轮提交 `681e0e6`、`67a6ecd`、`7d33a75`、`0fde0a6`、`6d38424` 及本提交均已本地提交，未 push，未启动浏览器，未写生产库，未结束 `mt-t41.exe`，未运行 StockDB。
+- 本轮提交 `681e0e6`、`67a6ecd`、`7d33a75`、`0fde0a6`、`6d38424`、`22c0769` 及本次门禁记录提交均已本地提交，未 push，未启动浏览器，未写生产库，未结束 `mt-t41.exe`，未运行 StockDB。
 - 阶段状态为「待 Claude 最终审核」。RL1–RL6、RP1–RP4 与 RQ1–RQ11 已完成，当前遗留为 D3/D5/D7 的真实副本浏览器收口和 Claude 最终审核；factor rank 本地排名与 C7 文件拆分已据代码完成。
 
