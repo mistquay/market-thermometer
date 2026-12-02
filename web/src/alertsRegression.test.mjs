@@ -21,3 +21,11 @@ test('alert error fallback can close its owning dialog', async () => {
   assert.match(boundary, /关闭/)
   assert.match(source, /ErrorBoundary[^>]*onClose=\{\(\) => setOpen\(false\)\}/)
 })
+
+test('alert watch snapshot merges without overriding newer SSE events', async () => {
+  const source = await readFile(new URL('./PriceAlerts.tsx', import.meta.url), 'utf8')
+  assert.match(source, /const watchStatusEvents = useRef\(new Set<string>\(\)\)/)
+  assert.match(source, /watchStatusEvents\.current\.has\(item\.topic\)/)
+  assert.match(source, /setWatchStatuses\(\(current\) => \(\{\s*\.\.\.snapshot,\s*\.\.\.current\s*\}\)\)/)
+  assert.match(source, /watchStatusEvents\.current\.add\(status\.topic\)/)
+})

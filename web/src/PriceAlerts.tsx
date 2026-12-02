@@ -207,10 +207,13 @@ export function AlertCenter({ createOpen, onCreateClose }: { createOpen: boolean
   const [unread, setUnread] = useState(false)
   const [recent, setRecent] = useState<PriceAlertLog>()
   const [watchStatuses, setWatchStatuses] = useState<Record<string, AlertWatchStatus>>({})
+  const watchStatusEvents = useRef(new Set<string>())
   useEffect(() => {
     let active = true
     api.alertWatchStatuses().then((items) => {
-      if (active) setWatchStatuses(Object.fromEntries(items.map((item) => [item.topic, item])))
+      if (!active) return
+      const snapshot = Object.fromEntries(items.filter((item) => !watchStatusEvents.current.has(item.topic)).map((item) => [item.topic, item]))
+      setWatchStatuses((current) => ({ ...snapshot, ...current }))
     }).catch(() => { /* SSE remains available when the snapshot cannot be read. */ })
     return () => { active = false }
   }, [])
@@ -221,15 +224,19 @@ export function AlertCenter({ createOpen, onCreateClose }: { createOpen: boolean
       toast.info(entry.message)
     },
     alert_watch_paused: (status) => {
+      watchStatusEvents.current.add(status.topic)
       setWatchStatuses((current) => ({ ...current, [status.topic]: status }))
       setUnread(!open && !createOpen)
       toast.error(status.message)
     },
-    alert_watch_resumed: (status) => setWatchStatuses((current) => {
-      const next = { ...current }
-      delete next[status.topic]
-      return next
-    }),
+    alert_watch_resumed: (status) => {
+      watchStatusEvents.current.add(status.topic)
+      setWatchStatuses((current) => {
+        const next = { ...current }
+        delete next[status.topic]
+        return next
+      })
+    },
   }, async () => ({}))
   return <>
     <button type="button" className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink-2)] hover:text-[var(--ink)]"

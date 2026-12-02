@@ -187,6 +187,46 @@ func TestDailyCompositeAlertsEvaluateMovingAverageAndRSI(t *testing.T) {
 	}
 }
 
+func TestDailyCompositeEvaluationClaimsMixedRealtimeAndCloseRule(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "composite-mixed-daily.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	date := time.Date(2026, 11, 30, 18, 0, 0, 0, ds.Shanghai)
+	alert, err := st.SaveCompositeAlert(ctx, store.CompositeAlert{
+		Name: "实时与收盘混合", Logic: "and", Conditions: []store.AlertCondition{
+			{Kind: "stock", Code: "600519", Metric: "price", Op: "gte", Threshold: 100},
+			{Kind: "stock", Code: "600519", Metric: "ma20", Op: "gte", Threshold: 100},
+		}, CooldownMin: 1,
+	}, date)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bars := make([]ds.StockBar, 0, 30)
+	for i := range 30 {
+		bars = append(bars, ds.StockBar{Date: date.AddDate(0, 0, i-29).Format(time.DateOnly), Close: 100 + float64(i), Mult: 1})
+	}
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600519": bars}); err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer hub.Close()
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return date })
+	if err := engine.EvaluateDaily(ctx, date.Format(time.DateOnly)); err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.CompositeAlerts(ctx)
+	if err != nil || len(items) != 1 || items[0].ID != alert.ID || items[0].LastEvalDate != date.Format(time.DateOnly) {
+		t.Fatalf("mixed realtime/close rule was not claimed by daily evaluation: items=%v err=%v", items, err)
+	}
+	logs, err := st.PriceAlertLogs(ctx, 10)
+	if err != nil || len(logs) != 1 || logs[0].AlertID != -alert.ID {
+		t.Fatalf("mixed realtime/close rule did not trigger: logs=%v err=%v", logs, err)
+	}
+}
+
 func TestDailyCompositeAlertRetriesAfterMissingBars(t *testing.T) {
 	ctx := t.Context()
 	st, err := store.Open(filepath.Join(t.TempDir(), "composite-retry.db"))
@@ -964,6 +1004,82 @@ paused:
 		}
 	case <-time.After(time.Second):
 		t.Fatal("missing status cleanup event")
+	}
+	cancel()
+	<-runDone
+}
+
+func TestAlertWatchRuleChangeDoesNotAnnounceRecoveryBeforeIsolation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "watch-rule-change-retry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now()
+	alert, err := st.SavePriceAlert(ctx, store.PriceAlert{
+		Kind: "stock", Code: "600519", Metric: "price", Op: "gte", Threshold: 1, CooldownMin: 1, Enabled: true,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return true })
+	defer hub.Close()
+	statusEvents, stopStatus := hub.Subscribe("alerts")
+	defer stopStatus()
+	topic := "quote:stock:600519"
+	_, stopSide := hub.Subscribe(topic)
+	defer stopSide()
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	engine.watchRetryBase = time.Second
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		engine.Run(ctx)
+	}()
+	deadline := time.After(2 * time.Second)
+	for {
+		hub.mu.Lock()
+		_, subscribed := hub.topics[topic]
+		hub.mu.Unlock()
+		if subscribed {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("watch did not subscribe")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	panicNow := &atomic.Bool{}
+	panics := &atomic.Int32{}
+	panicNow.Store(true)
+	hub.publish(topic, nil, LiveEvent{Type: "stock_quote", Data: repeatedPanicAlertQuote{panicNow: panicNow, panics: panics}}, "")
+	deadline = time.After(2 * time.Second)
+	for {
+		if panics.Load() > 0 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("watch did not enter retry backoff")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	panicNow.Store(false)
+	alert.Threshold = 2
+	if _, err := st.SavePriceAlert(ctx, alert, now); err != nil {
+		t.Fatal(err)
+	}
+	engine.Reload()
+	select {
+	case event := <-statusEvents:
+		if event.Type == "alert_watch_resumed" {
+			t.Fatal("a retry-only rule change announced recovery before isolation")
+		}
+	case <-time.After(250 * time.Millisecond):
 	}
 	cancel()
 	<-runDone
