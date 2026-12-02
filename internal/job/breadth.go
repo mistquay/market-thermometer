@@ -159,6 +159,17 @@ func (r *Runner) runBreadthJob(ctx context.Context, id int64) *Status {
 	} else {
 		r.score(ctx, &state, &detail)
 	}
+	if state == "done" || state == "partial" {
+		date := dailySyncDate(r.now())
+		if date != "" && r.IsTradingDay(ctx, date) {
+			r.mu.Lock()
+			callbacks := append([]func(string){}, r.onStocksSyncComplete...)
+			r.mu.Unlock()
+			for _, fn := range callbacks {
+				fn(date)
+			}
+		}
+	}
 	return r.finish(id, state, detail)
 }
 

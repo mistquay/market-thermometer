@@ -59,16 +59,17 @@ type Runner struct {
 	globalIndexFallback func(context.Context, ds.GlobalMarketDef, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 	strategyIndexLoads  singleflight.Group
 
-	mu                 sync.Mutex
-	cur                *Status
-	jobContext         context.Context
-	jobCancel          context.CancelFunc
-	phaseStartedAt     time.Time
-	onStocksUpdated    []func()
-	onDailySync        []func(string)
-	onFastSync         []func()
-	strategyWatcher    *StrategyWatcher
-	strategyIndexRetry map[string]time.Time
+	mu                   sync.Mutex
+	cur                  *Status
+	jobContext           context.Context
+	jobCancel            context.CancelFunc
+	phaseStartedAt       time.Time
+	onStocksUpdated      []func()
+	onStocksSyncComplete []func(string)
+	onDailySync          []func(string)
+	onFastSync           []func()
+	strategyWatcher      *StrategyWatcher
+	strategyIndexRetry   map[string]time.Time
 }
 
 // OnDailySync registers a callback that queues work after daily sync and simulated matching finish.
@@ -88,6 +89,13 @@ func (r *Runner) OnStocksUpdated(fn func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onStocksUpdated = append(r.onStocksUpdated, fn)
+}
+
+// OnStocksSyncComplete registers a callback after the full-market stock sync and derived data finish.
+func (r *Runner) OnStocksSyncComplete(fn func(string)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onStocksSyncComplete = append(r.onStocksSyncComplete, fn)
 }
 
 func (r *Runner) OnFastSync(fn func()) {
@@ -295,7 +303,7 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *
 	if breadthUpdated {
 		r.score(ctx, &state, &detail)
 	}
-	return r.finishDailySync(ctx, id, state, detail)
+	return r.finishDailySync(ctx, id, state, detail, !skipStocks)
 }
 
 func (r *Runner) syncCoreMetrics(ctx context.Context, full, concurrent bool) (state, detail string) {
@@ -384,7 +392,7 @@ func (r *Runner) syncCoreMetrics(ctx context.Context, full, concurrent bool) (st
 	return state, detail
 }
 
-func (r *Runner) finishDailySync(ctx context.Context, id int64, state, detail string) *Status {
+func (r *Runner) finishDailySync(ctx context.Context, id int64, state, detail string, fullStocks ...bool) *Status {
 	var date string
 	if ctx.Err() == nil {
 		r.settleSims(ctx) // 新数据到了：撮合模拟账户的待成交委托
@@ -400,12 +408,18 @@ func (r *Runner) finishDailySync(ctx context.Context, id int64, state, detail st
 		r.mu.Lock()
 		watcher := r.strategyWatcher
 		daily := append([]func(string){}, r.onDailySync...)
+		stocksComplete := append([]func(string){}, r.onStocksSyncComplete...)
 		r.mu.Unlock()
 		now := r.now()
 		if watcher != nil {
 			watcher.enqueue(now)
 		}
 		if date != "" {
+			if len(fullStocks) > 0 && fullStocks[0] {
+				for _, fn := range stocksComplete {
+					fn(date)
+				}
+			}
 			for _, fn := range daily {
 				fn(date)
 			}

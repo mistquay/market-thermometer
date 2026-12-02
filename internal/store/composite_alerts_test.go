@@ -27,13 +27,13 @@ func TestCompositeAlertRejectsMalformedMuteTime(t *testing.T) {
 	}
 }
 
-func TestCompositeAlertRejectsFactorRankWithoutCrossSectionData(t *testing.T) {
+func TestCompositeAlertAllowsFactorRankWithoutData(t *testing.T) {
 	a := CompositeAlert{Name: "因子排名", Logic: "and", Enabled: true, Conditions: []AlertCondition{
 		{Kind: "stock", Code: "600000", Metric: "factor_rank", Op: "gte", Threshold: 80},
 		{Kind: "stock", Code: "600000", Metric: "price", Op: "gte", Threshold: 10},
 	}, CooldownMin: 10}
-	if err := a.Validate(); err == nil {
-		t.Fatal("factor_rank must be rejected while no cross-sectional ranking source exists")
+	if err := a.Validate(); err != nil {
+		t.Fatalf("factor_rank condition should be creatable before a daily ranking exists: %v", err)
 	}
 }
 

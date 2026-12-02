@@ -243,9 +243,3 @@ func (s *Store) StockPEPercentile(ctx context.Context, code string, date time.Ti
 	}
 	return &rank.Float64, nil
 }
-
-// StockFactorRank returns the locally persisted factor ranking when available.
-// No valuation percentile fallback is applied because it has different semantics.
-func (s *Store) StockFactorRank(ctx context.Context, code string, date time.Time) (*float64, error) {
-	return nil, nil
-}

@@ -103,6 +103,13 @@ CREATE TABLE IF NOT EXISTS screener_snapshot (
   PRIMARY KEY (as_of, code)
 );
 
+CREATE TABLE IF NOT EXISTS factor_rank_daily (
+  as_of TEXT NOT NULL,
+  code TEXT NOT NULL,
+  rank DOUBLE NOT NULL,
+  PRIMARY KEY (as_of, code)
+);
+
 CREATE TABLE IF NOT EXISTS breadth_state (
   code       TEXT PRIMARY KEY,
   state_json TEXT NOT NULL
