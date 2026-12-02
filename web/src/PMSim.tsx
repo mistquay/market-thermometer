@@ -62,6 +62,19 @@ const STATUS: Record<PMOrder['status'], string> = { filled: '成交', partial: '
 const inputCls =
   'h-8.5 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] focus:outline-none'
 
+const PM_ORDER_COLUMNS: DataColumn<PMOrder>[] = [
+  { key: 'time', label: '时间', render: (o) => <span className="mono small text-[var(--ink-2)]">{hms(o.time)}</span>, sortValue: (o) => o.time },
+  { key: 'market', label: '市场', render: (o) => <a className="link" href={`#/predict/${o.slug}`}>{o.question}</a> },
+  { key: 'side', label: '方向', render: (o) => <span className={o.side === 'buy' ? 'us-up font-medium' : 'us-down font-medium'}>{o.side === 'buy' ? '买' : '卖'} {o.outcomeName}</span> },
+  { key: 'request', label: '请求', render: (o) => o.reqAmount ? money(o.reqAmount) : `${o.reqShares} 股` },
+  { key: 'status', label: '状态', render: (o) => o.status === 'rejected' ? <span className="tag tag-bad" title={o.reason}>拒单：{o.reason}</span> : <span className="tag tag-ok">{STATUS[o.status]}</span> },
+  { key: 'shares', label: '成交股数', render: (o) => o.fill.shares ? fmtNumber(o.fill.shares, 2) : '', sortValue: (o) => o.fill.shares, className: 'num mono' },
+  { key: 'avg', label: '均价', render: (o) => o.fill.shares ? cents(o.fill.gross / o.fill.shares) : '', className: 'num mono' },
+  { key: 'gross', label: '成交额', render: (o) => o.fill.shares ? money(o.fill.gross) : '', sortValue: (o) => o.fill.gross, className: 'num mono' },
+  { key: 'fee', label: '手续费', render: (o) => o.fill.shares ? money(o.fill.fee) : '', className: 'num mono' },
+  { key: 'source', label: '来源', render: (o) => <span className="muted small">{o.source}</span> },
+]
+
 /** 预测页首页的模拟盘面板。 */
 export function SimPanel() {
   const [accts, setAccts] = useState<PMAccountView[] | null>(null)
@@ -254,18 +267,6 @@ export function AccountPage({ id }: { id: number }) {
   const positions = v.state.positions ?? []
   const open = positions.filter((x) => !x.settled)
   const settled = positions.filter((x) => x.settled)
-  const orderColumns = useMemo<DataColumn<PMOrder>[]>(() => [
-    { key: 'time', label: '时间', render: (o) => <span className="mono small text-[var(--ink-2)]">{hms(o.time)}</span>, sortValue: (o) => o.time },
-    { key: 'market', label: '市场', render: (o) => <a className="link" href={`#/predict/${o.slug}`}>{o.question}</a> },
-    { key: 'side', label: '方向', render: (o) => <span className={o.side === 'buy' ? 'us-up font-medium' : 'us-down font-medium'}>{o.side === 'buy' ? '买' : '卖'} {o.outcomeName}</span> },
-    { key: 'request', label: '请求', render: (o) => o.reqAmount ? money(o.reqAmount) : `${o.reqShares} 股` },
-    { key: 'status', label: '状态', render: (o) => o.status === 'rejected' ? <span className="tag tag-bad" title={o.reason}>拒单：{o.reason}</span> : <span className="tag tag-ok">{STATUS[o.status]}</span> },
-    { key: 'shares', label: '成交股数', render: (o) => o.fill.shares ? fmtNumber(o.fill.shares, 2) : '', sortValue: (o) => o.fill.shares, className: 'num mono' },
-    { key: 'avg', label: '均价', render: (o) => o.fill.shares ? cents(o.fill.gross / o.fill.shares) : '', className: 'num mono' },
-    { key: 'gross', label: '成交额', render: (o) => o.fill.shares ? money(o.fill.gross) : '', sortValue: (o) => o.fill.gross, className: 'num mono' },
-    { key: 'fee', label: '手续费', render: (o) => o.fill.shares ? money(o.fill.fee) : '', className: 'num mono' },
-    { key: 'source', label: '来源', render: (o) => <span className="muted small">{o.source}</span> },
-  ], [])
   const num = (k: keyof PMSimParams) => (
     <label className="flex items-center gap-2 text-xs text-[var(--ink-2)]">
       <span>{{ maxOrderUsd: '单笔上限', maxDailyUsd: '单日上限', maxMarketUsd: '单市场上限', maxAssetUsd: '单资产上限', halted: '' }[k]}</span>
@@ -425,7 +426,7 @@ export function AccountPage({ id }: { id: number }) {
           <strong>委托记录</strong>
           <span className="muted small">最近 300 笔</span>
         </div>
-        <div className="px-4 py-3"><DataTable rows={v.orders ?? []} columns={orderColumns} rowKey={(o) => o.id} storageKey="pm-orders" /></div>
+        <div className="px-4 py-3"><DataTable rows={v.orders ?? []} columns={PM_ORDER_COLUMNS} rowKey={(o) => o.id} storageKey="pm-orders" /></div>
       </section>
     </div>
   )

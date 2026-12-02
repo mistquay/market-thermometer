@@ -56,6 +56,7 @@
    - 前端改动（`web/`）：
      - `cd web && npm run build`（含 `tsc -b && vite build`）
      - `cd web && npm test`
+     - `cd web && npm run lint`（React Hooks `rules-of-hooks` 必须无 error，`exhaustive-deps` 为 warning）
    - 若用户需要直接运行最新二进制：先停掉正在运行的 `mt.exe`，再执行 `go build -o mt.exe ./cmd/mt`。
 4. **禁止擅自推送远端**：
    - 除非用户明确要求，**严禁执行 `git push`**、**严禁强推（`--force`）** 或重写已推送历史。
