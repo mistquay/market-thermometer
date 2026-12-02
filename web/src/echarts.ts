@@ -1,7 +1,6 @@
 import * as echarts from 'echarts/core'
 import { BarChart, CandlestickChart, HeatmapChart, LineChart, ScatterChart } from 'echarts/charts'
 import {
-  AxisPointerComponent,
   DataZoomComponent,
   GridComponent,
   LegendComponent,
@@ -27,7 +26,6 @@ echarts.use([
   MarkLineComponent,
   MarkPointComponent,
   MarkAreaComponent,
-  AxisPointerComponent,
   CanvasRenderer,
 ])
 
