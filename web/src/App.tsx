@@ -41,7 +41,7 @@ import JobStatusPill from './JobStatusPill'
 import { rememberPaletteVisit } from './paletteRoutes'
 import { useToast } from './ui/Feedback'
 import { HASH_ALIASES, visibleWorkspaceNavigation } from './navigationModel'
-import { NewsList, NewsProvider, useNews } from './newsStore'
+import { CriticalNewsBanner, NewsList, NewsProvider, useNews } from './newsStore'
 
 const Overview = lazy(() => import('./Overview'))
 const History = lazy(() => import('./History'))
@@ -516,6 +516,7 @@ export default function App() {
         </header>
 
         <main className={`mx-auto w-full flex-1 px-4 py-5 lg:px-6 lg:py-6 ${page.wide ? 'max-w-[1680px]' : 'max-w-[1320px]'}`}>
+          <CriticalNewsBanner />
           <ErrorBoundary resetKey={path}>
             <Suspense
               fallback={
@@ -546,5 +547,10 @@ export default function App() {
 
 function NewsButton() {
   const { unread, markRead } = useNews(); const [open, setOpen] = useState(false)
+  useEffect(() => {
+    const handler = () => { setOpen(true); markRead() }
+    window.addEventListener('mt-open-news', handler)
+    return () => window.removeEventListener('mt-open-news', handler)
+  }, [markRead])
   return <><button type="button" className="btn btn-ghost relative text-xs" onClick={() => { setOpen(value => !value); markRead() }}>快讯{unread > 0 && <span className="ml-1 rounded-full bg-[var(--bad)] px-1.5 text-[10px] text-white">{unread > 99 ? '99+' : unread}</span>}</button>{open && <aside className="fixed right-3 top-16 z-50 w-[min(420px,calc(100vw-1.5rem))] rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl"><div className="mb-3 flex items-center justify-between"><strong>实时快讯</strong><button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={() => setOpen(false)}>关闭</button></div><NewsList limit={50} /></aside>}</>
 }
