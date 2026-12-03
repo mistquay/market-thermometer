@@ -311,7 +311,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | N4 | 新闻 API 与 SSE | [x] | 副本 8093 登录后 `/api/news?limit=2` 返回 200，未登录返回 401；个股新闻接口返回 200；`/api/stream?topics=news` 首包 `: connected`，主题白名单通过。 |
 | N5 | 全局实时新闻栏 | [x] | Claude 浏览器实测（`02de56b` 副本 8094）发现首页卡片显示整段全文、SSE 把公告混入快讯流、「加载更多」无效；本轮 RI2–RI5 与 RJ1 修复：`before` 复合游标加载更多、SSE 客户端筛选与自选/普通公告补拉、ingest 统一未读（id 去重、首屏/切换筛选/加载更多不计、补拉计未读并触发重要度 3 提示）、itemsRef 外置副作用、首页单行省略。副本实测：`-schedule=false` 不带 `-news` 运行 90 秒 `news_item` 325 条与 `max(first_seen)` 不变、日志打印「新闻采集未启用」（RI1）；SSE 推送对照 7 条 id 逐条一致（Claude RG1 实测）。提交 `1f99ea1`、`aa46ebb`、`310660a`、`f0ac387`、`4db8910`、`5931a9d`。 |
 | N6 | 个股新闻与 K 线标记 | [x] | 个股新闻请求合并为一次，切换标的忽略过期响应，Asia/Shanghai 日期聚合并把非交易日对齐下一根 K 线；本轮 effect 依赖拆为 kind/code 避免 hashchange 重复请求，晚于最后一根 K 线的新闻不再标记不存在的日期（返回 null 跳过）。提交 `7d39671`、`5931a9d`。 |
-| N7 | 突发新闻推送 | [ ] | |
+| N7 | 突发新闻推送 | [x] | fake notifier 单元测试覆盖触发各分支、重要度上升只触发一次、同簇一次、重启不重复、每渠道 10 分钟第 6 条起进摘要、静默不推不补、开关关闭不入队不发送、缓冲满不阻塞、Markdown 转义与非法链接拒绝、dry-run 不发送不落库。副本 dry-run（`data/scratch/p8/db`，真实渠道 0 个，仅未注册 kind 的空配置干跑渠道）：`mt news fetch` 一轮 9 源 295 条，triggered=3 pushed=3 queued=0 summarized=0 deduped=0 muted=0 dropped=0，3 条均为华尔街见闻 importance=3，19 条 importance=2 未关联自选不推。提交 `a93bbbb2c6`、`88a1c46ee2`、`c7fefeed0a`。 |
 | N8 | 新闻纳入简报与 LLM 标签 | [ ] | |
 | X1 | 币安镜像与 451 降级（含 X1b `pmws`） | [ ] | |
 | X2 | 永续合约数据源与同步 | [ ] | |
@@ -408,6 +408,13 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | RJ3 | 个股新闻 effect 依赖拆成 newsKind/newsCode 局部变量并保留 active 过期丢弃，同一标的 hashchange 不重复请求；lint 0 warning。 | `5931a9d` |
 | RJ4 | 以 Claude 实测与本轮修复回填 N5/N6 验证说明；副本重要度分布见 RJ5 行。 | 本次文档提交 |
 | RJ5 | 打分三规则：华尔街见闻 score=2 同源同簇 10 分钟内只保留第一条 2 分（reason:wscn_cluster_dedup）；个股类关键词（减持/问询函/监管函/业绩预告/业绩预亏/重大资产重组）未关联自选持仓封顶 2 分；标题含「要闻/早报/晚报/复盘」的汇总稿不给 3 分。副本清空重抓 295 条：全局 ≥2 共 18 条占 6.1%（目标 3%–15%）；按源 ≥2：华尔街见闻 16%（100 条中 2 分 15、3 分 1，上轮 27%）、东财 102 5%（1/20）、同花顺 5%（1/20）、东财 101/新浪/公告/RSS 均 0%；唯一 3 分为「美国11月28日当周首次申请失业救济人数 18.1万人，预期 19.3万人，前值 18.9万人。」（source:wallstreetcn_score_3）；「剑桥科技收到上交所问询函」由 3 降 2（stock_keyword_cap）。 | `ba65f2b` |
+| RK1 | 华尔街见闻同簇去重排除已入库条目自身：prepare 记录近 10 分钟已入库 id，再次抓取的条目不再命中自己的簇被打 `reason:wscn_cluster_dedup`；回归覆盖同一条 score=2 连续抓两次标签与重要度不变。 | `5d1846bd4c` |
+| RK2 | 新闻补拉 refill 开始记录筛选代数，每次 await 后按 `planRefillStep` 判定，切换筛选或组件停止即丢弃旧响应；finally 的待处理补拉同样校验代数；纯函数行为测试覆盖。 | `438e572bac` |
+| RK3 | `scoreNews` 遍历全部关键词：加分与首个命中标签口径不变，仅命中个股类关键词且未关联自选/持仓时才封顶 2 分，混合命中不再依赖词典顺序；回归覆盖两种词典顺序与纯个股命中。 | `4179d6d65f` |
+| RK4 | handoff「阶段八自主决策记录」补充：第五轮起编码代理改为 omp（magpie/qw/qwen4-max），第五轮约 1.5 小时完成 9 项、门禁一次通过。 | `9d9a10e7bc` |
+| N7 | 突发新闻推送：NewsPusher 带缓冲队列（1024）+ 独立 goroutine，缓冲满丢弃计数；触发 importance>=3 或 >=2 且关联自选/持仓；notify_log key=news:<clusterKey> 跨重启去重；每渠道 10 分钟最多即时 5 条，超出合并摘要（另有 N 条 + 最多 5 标题），失败发送转摘要补发；静默时段沿用 HH:MM 口径不推不补；只推标题/来源中文名/时间/http(s) 链接，标题 Markdown 转义；app_config news.push 默认关闭，旧配置缺键不开启；设置页新增开关与阈值；dry-run 只打印不发送不写去重。副本 dry-run 数字见进度表 N7 行。 | `a93bbbb2c6`、`88a1c46ee2` |
+| N7 补 | 副本 dry-run 发现 `mt news fetch` 走 FetchOnce 独立保存路径未接推送（triggered=0 而库内有 3 分条目）；抽出 fanoutChanged 供 saveFetched 与 FetchOnce 共用，回归覆盖一次性抓取路径。 | `c7fefeed0a` |
+| Q-LINK | 两种 K 线渲染器新增可选 onVisibleRange/onCrosshairDate（日线及以上、rAF 节流），估值图默认跟随可见区间（dataZoom startValue/endValue 按日期对齐、超出裁剪、不重叠保持原缩放）与十字光标（showTip/hideTip）；图头「跟随 K 线」开关默认开并持久化，注明分位按近 N 年计算；联动只更新 dataZoom 不重建 option，option 重建后按最近可见区间重新对齐；纯逻辑 valuationLink.mjs 行为测试覆盖。浏览器点验由 Claude 完成。 | `10aea42dcf` |
 
 
 
