@@ -131,21 +131,33 @@ func parseJSON(source string, body []byte) ([]ds.NewsItem, string, error) {
 		}
 	}
 	for _, m := range newsMaps(source, root) {
+		fields := m
+		if source == "jin10" {
+			if nested, ok := m["data"].(map[string]any); ok {
+				fields = make(map[string]any, len(m)+len(nested))
+				for key, value := range m {
+					fields[key] = value
+				}
+				for key, value := range nested {
+					fields[key] = value
+				}
+			}
+		}
 		if source == "eastmoney_101" || source == "eastmoney_102" {
-			if v, ok := m["sortEnd"].(string); ok && v != "" {
+			if v, ok := fields["sortEnd"].(string); ok && v != "" {
 				next = v
 			}
 		}
-		id := stringValue(m, "id", "code", "art_code", "objectID", "seq", "guid")
-		title := stringValue(m, "title", "title_ch", "subject", "rich_text", "content_text")
+		id := stringValue(fields, "id", "code", "art_code", "objectID", "seq", "guid")
+		title := stringValue(fields, "title", "title_ch", "subject", "rich_text", "content_text")
 		if source == "jin10" && title == "" {
-			title = stringValue(m, "vip_title", "content")
+			title = stringValue(fields, "vip_title", "content")
 		}
 		if title == "" {
 			continue
 		}
-		content := stringValue(m, "summary", "digest", "content_text", "content", "rich_text", "short")
-		if source == "jin10" && boolValue(m, "lock") {
+		content := stringValue(fields, "summary", "digest", "content_text", "content", "rich_text", "short")
+		if source == "jin10" && boolValue(fields, "lock") {
 			continue
 		}
 		if id == "" {
@@ -157,8 +169,8 @@ func parseJSON(source string, body []byte) ([]ds.NewsItem, string, error) {
 		}
 		seen[id] = true
 		firstSeen := time.Now().UnixMilli()
-		item := ds.NewsItem{ID: id, Source: source, Title: cleanText(title), Content: cleanText(content), URL: safeURL(stringValue(m, "url", "link", "docurl")), TS: parseTimestamp(stringValue(m, "showTime", "display_time", "create_time", "ctime", "pTime", "businessPTime", "notice_date", "time")), Market: marketForSource(source), FirstSeen: firstSeen}
-		item.Codes = extractCodes(m)
+		item := ds.NewsItem{ID: id, Source: source, Title: cleanText(title), Content: cleanText(content), URL: safeURL(stringValue(fields, "url", "link", "docurl")), TS: parseTimestamp(stringValue(fields, "showTime", "display_time", "create_time", "ctime", "pTime", "businessPTime", "notice_date", "eiTime", "notice_date", "time")), Market: marketForSource(source), FirstSeen: firstSeen}
+		item.Codes = extractCodes(fields)
 		if source == "eastmoney_notice" && item.URL == "" && len(item.Codes) > 0 {
 			if artCode := stringValue(m, "art_code"); artCode != "" {
 				item.URL = "https://data.eastmoney.com/notices/detail/" + item.Codes[0] + "/" + artCode + ".html"
@@ -167,7 +179,7 @@ func parseJSON(source string, body []byte) ([]ds.NewsItem, string, error) {
 		if item.TS == 0 {
 			item.TS = item.FirstSeen
 		}
-		item.Importance, item.Tags = sourceImportance(source, m, item.Tags)
+		item.Importance, item.Tags = sourceImportance(source, fields, item.Tags)
 		if source == "eastmoney_notice" || source == "okx_announce" {
 			item.Tags = unique(append(item.Tags, "announcement"))
 		}
