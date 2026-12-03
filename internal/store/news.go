@@ -429,6 +429,13 @@ func allDigits(value string) bool {
 }
 
 func (s *Store) migrateNewsItemCodes() error {
+	var done string
+	if err := s.db.QueryRow(`SELECT value FROM meta WHERE key='news_item_codes_v2'`).Scan(&done); err == nil && done == "1" {
+		var pending int
+		if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM news_item WHERE codes GLOB '*[A-Za-z]*')`).Scan(&pending); err == nil && pending == 0 {
+			return nil
+		}
+	}
 	rows, err := s.db.Query(`SELECT id,codes FROM news_item`)
 	if err != nil {
 		return err
@@ -442,6 +449,10 @@ func (s *Store) migrateNewsItemCodes() error {
 			return err
 		}
 		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
 	}
 	if err := rows.Close(); err != nil {
 		return err
@@ -458,6 +469,9 @@ func (s *Store) migrateNewsItemCodes() error {
 		if _, err := tx.Exec(`UPDATE news_item SET codes=? WHERE id=?`, string(canonical), item.id); err != nil {
 			return err
 		}
+	}
+	if _, err := tx.Exec(`INSERT INTO meta(key,value) VALUES('news_item_codes_v2','1') ON CONFLICT(key) DO UPDATE SET value=excluded.value`); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

@@ -237,4 +237,11 @@ func TestNewsMigrationNormalizesItemCodesAndDoesNotLeaveInvalidValues(t *testing
 	if raw != `["600000"]` {
 		t.Fatalf("codes=%s", raw)
 	}
+	if err := st.migrateNews(); err != nil {
+		t.Fatal(err)
+	}
+	var marker string
+	if err := st.db.QueryRow(`SELECT value FROM meta WHERE key='news_item_codes_v2'`).Scan(&marker); err != nil || marker != "1" {
+		t.Fatalf("migration marker=%q err=%v", marker, err)
+	}
 }
