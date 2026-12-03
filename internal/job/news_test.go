@@ -119,6 +119,39 @@ func TestNewsImportanceDoesNotTreatEveryCodeAsSecurityInterest(t *testing.T) {
 	}
 }
 
+func TestNewsTitleSimilarityUsesOverlapForDifferentLengths(t *testing.T) {
+	if !titlesCluster("央行宣布降息并扩大", "央行宣布降息", nil, nil) {
+		t.Fatal("short title should cluster when overlap coefficient and length ratio pass")
+	}
+	if titlesCluster("中国平安补充流动资金公告", "中国中铁补充流动资金公告", []string{"601318"}, []string{"601390"}) {
+		t.Fatal("different security codes must not cluster")
+	}
+}
+
+func TestNewsHubBackfillsImportanceToExistingClusterMembers(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "importance-cluster.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.UnixMilli(2_000_000_000_000)
+	if _, err := st.SaveNews(context.Background(), []ds.NewsItem{{ID: "old:1", Source: "a", TS: now.UnixMilli(), FirstSeen: now.UnixMilli(), Title: "央行降息", ClusterID: "cluster-a", Market: "cn"}}); err != nil {
+		t.Fatal(err)
+	}
+	h := NewNewsHub(st, nil)
+	h.now = func() time.Time { return now }
+	prepared := h.prepare(context.Background(), []ds.NewsItem{{ID: "new:1", Source: "b", TS: now.UnixMilli(), FirstSeen: now.UnixMilli(), Title: "央行降息", Importance: 2, ClusterID: "", Market: "cn"}})
+	found := false
+	for _, item := range prepared {
+		if item.ID == "old:1" && item.Importance >= 2 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("existing cluster member was not upgraded: %+v", prepared)
+	}
+}
+
 func TestEastmoneyColumnsShareOneNewsSourceFamily(t *testing.T) {
 	if sourceFamily("eastmoney_101") != sourceFamily("eastmoney_102") {
 		t.Fatal("eastmoney columns must not count as independent sources")

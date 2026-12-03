@@ -471,9 +471,9 @@ func sourceImportance(source string, m map[string]any, tags []string) (int, []st
 	if source == "wallstreetcn" {
 		v := intValue(m, "score", "importance")
 		if v >= 3 {
-			add("wallstreetcn_score_3", 2)
+			add("wallstreetcn_score_3", 3)
 		} else if v == 2 {
-			add("wallstreetcn_score_2", 1)
+			add("wallstreetcn_score_2", 2)
 		}
 	}
 	if source == "ths_724" && (intValue(m, "color") >= 2 || intValue(m, "import") >= 3) {

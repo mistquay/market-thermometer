@@ -261,6 +261,7 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 		id      string
 		title   string
 		ts      int64
+		codes   []string
 		sources map[string]bool
 	}{}
 	for _, item := range recent {
@@ -273,19 +274,29 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 		}
 		if found >= 0 {
 			groups[found].sources[sourceFamily(item.Source)] = true
+			groups[found].codes = uniqueStrings(append(groups[found].codes, item.Codes...))
 			continue
 		}
 		groups = append(groups, struct {
 			id, title string
 			ts        int64
+			codes     []string
 			sources   map[string]bool
-		}{item.ClusterID, item.Title, item.TS, map[string]bool{sourceFamily(item.Source): true}})
+		}{item.ClusterID, item.Title, item.TS, slices.Clone(item.Codes), map[string]bool{sourceFamily(item.Source): true}})
 	}
 	keywords := h.keywords
 	if raw, err := h.store.Setting(ctx, "news.keywords"); err == nil && raw != "" {
 		var custom []string
 		if json.Unmarshal([]byte(raw), &custom) == nil && len(custom) > 0 {
-			keywords = custom
+			replace := false
+			if flag, ferr := h.store.Setting(ctx, "news.keywordsReplace"); ferr == nil {
+				replace = strings.EqualFold(strings.TrimSpace(flag), "true")
+			}
+			if replace {
+				keywords = custom
+			} else {
+				keywords = uniqueStrings(append(slices.Clone(keywords), custom...))
+			}
 		}
 	}
 	out := make([]ds.NewsItem, 0, len(incoming))
@@ -301,7 +312,7 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 		normalized := normalizeNewsTitle(item.Title)
 		groupIndex := -1
 		for i, g := range groups {
-			if abs64(item.TS, g.ts) <= 10*60*1000 && (normalized == normalizeNewsTitle(g.title) || jaccard(normalized, normalizeNewsTitle(g.title)) >= 0.8) {
+			if abs64(item.TS, g.ts) <= 10*60*1000 && titlesCluster(normalized, normalizeNewsTitle(g.title), item.Codes, g.codes) {
 				groupIndex = i
 				break
 			}
@@ -312,10 +323,12 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 			groups = append(groups, struct {
 				id, title string
 				ts        int64
+				codes     []string
 				sources   map[string]bool
-			}{"news:" + hex.EncodeToString(hash[:8]), item.Title, item.TS, map[string]bool{sourceFamily(item.Source): true}})
+			}{"news:" + hex.EncodeToString(hash[:8]), item.Title, item.TS, slices.Clone(item.Codes), map[string]bool{sourceFamily(item.Source): true}})
 		} else {
 			groups[groupIndex].sources[sourceFamily(item.Source)] = true
+			groups[groupIndex].codes = uniqueStrings(append(groups[groupIndex].codes, item.Codes...))
 		}
 		item.ClusterID = groups[groupIndex].id
 		out = append(out, item)
@@ -323,6 +336,27 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 	}
 	for i := range out {
 		out[i].Importance, out[i].Tags = scoreNews(out[i], keywords, len(groups[groupIndexes[i]].sources), hasNewsInterest(out[i], interest))
+	}
+	for groupIndex, group := range groups {
+		maxImportance := 0
+		for i, preparedGroup := range groupIndexes {
+			if preparedGroup == groupIndex && out[i].Importance > maxImportance {
+				maxImportance = out[i].Importance
+			}
+		}
+		if maxImportance == 0 {
+			continue
+		}
+		for _, record := range recent {
+			if record.ClusterID != group.id || record.Importance >= maxImportance {
+				continue
+			}
+			updated := record.NewsItem
+			updated.Importance = maxImportance
+			updated.Codes = uniqueStrings(append(updated.Codes, group.codes...))
+			updated.Tags = uniqueStrings(append(updated.Tags, "reason:cluster_importance"))
+			out = append(out, updated)
+		}
 	}
 	return out
 }
@@ -396,7 +430,7 @@ func hasNewsInterest(item ds.NewsItem, interest map[string]struct{}) bool {
 	return false
 }
 func defaultNewsKeywords() []string {
-	return []string{"央行", "降准", "降息", "加息", "国常会", "证监会", "立案", "停牌", "退市", "战争", "制裁", "关税", "非农", "CPI", "FOMC", "ETF 获批", "交易所被盗"}
+	return []string{"央行", "降准", "降息", "加息", "国常会", "证监会", "立案", "停牌", "退市", "战争", "制裁", "关税", "非农", "CPI", "FOMC", "ETF获批", "交易所被盗", "减持", "重大资产重组", "业绩预亏", "业绩预告", "被立案", "问询函", "监管函", "*ST", "暂停上市", "破产", "熔断", "涨停潮", "跌停潮"}
 }
 func normalizeNewsTitle(s string) string {
 	s = strings.TrimSpace(s)
@@ -440,15 +474,7 @@ func jaccard(a, b string) float64 {
 			return 0
 		}
 	}
-	sa := map[string]bool{}
-	sb := map[string]bool{}
-	ra, rb := []rune(a), []rune(b)
-	for i := 0; i+1 < len(ra); i++ {
-		sa[string(ra[i:i+2])] = true
-	}
-	for i := 0; i+1 < len(rb); i++ {
-		sb[string(rb[i:i+2])] = true
-	}
+	sa, sb := titleBigrams(a), titleBigrams(b)
 	if len(sa) == 0 || len(sb) == 0 {
 		return 0
 	}
@@ -459,6 +485,69 @@ func jaccard(a, b string) float64 {
 		}
 	}
 	return float64(same) / float64(len(sa)+len(sb)-same)
+}
+
+func titlesCluster(a, b string, codesA, codesB []string) bool {
+	if a == "" || b == "" || disjointCodes(codesA, codesB) {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	sa, sb := titleBigrams(a), titleBigrams(b)
+	if len(sa) == 0 || len(sb) == 0 {
+		return false
+	}
+	common := 0
+	for pair := range sa {
+		if sb[pair] {
+			common++
+		}
+	}
+	j := float64(common) / float64(len(sa)+len(sb)-common)
+	runesA, runesB := []rune(a), []rune(b)
+	ratio := float64(minNewsInt(len(runesA), len(runesB))) / float64(maxNewsInt(len(runesA), len(runesB)))
+	overlap := float64(common) / float64(minNewsInt(len(sa), len(sb)))
+	return j >= 0.8 || (overlap >= 0.85 && ratio >= 0.6)
+}
+
+func titleBigrams(value string) map[string]bool {
+	set := map[string]bool{}
+	runes := []rune(value)
+	for i := 0; i+1 < len(runes); i++ {
+		set[string(runes[i:i+2])] = true
+	}
+	return set
+}
+
+func disjointCodes(a, b []string) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	set := make(map[string]struct{}, len(a))
+	for _, code := range a {
+		set[code] = struct{}{}
+	}
+	for _, code := range b {
+		if _, ok := set[code]; ok {
+			return false
+		}
+	}
+	return true
+}
+
+func minNewsInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxNewsInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }
 func abs64(a, b int64) int64 {
 	if a > b {

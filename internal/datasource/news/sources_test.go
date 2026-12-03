@@ -130,6 +130,15 @@ func TestSourceImportanceOnlyCountsEastmoney102(t *testing.T) {
 	}
 }
 
+func TestSourceImportanceRaisesWallstreetScoreDirectly(t *testing.T) {
+	if got, _ := sourceImportance("wallstreetcn", map[string]any{"score": 2}, nil); got != 2 {
+		t.Fatalf("score=2 should add two points: %d", got)
+	}
+	if got, _ := sourceImportance("wallstreetcn", map[string]any{"score": 3}, nil); got != 3 {
+		t.Fatalf("score=3 should add three points: %d", got)
+	}
+}
+
 func TestParseJin10DataFieldsAndLock(t *testing.T) {
 	items, _, err := parseJSON("jin10", []byte(`{"data":[{"id":"1","data":{"content":"金十快讯","lock":false,"important":1}},{"id":"2","data":{"content":"VIP","lock":true}}]}`))
 	if err != nil || len(items) != 1 || items[0].Title != "金十快讯" || items[0].Importance != 1 {
