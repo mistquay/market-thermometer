@@ -141,8 +141,36 @@ func researchBriefMessage(brief store.ResearchBrief, includeModel bool) notify.M
 	for _, section := range brief.Sections {
 		message.Lines = append(message.Lines, "**"+section.Title+"**")
 		for _, line := range section.Lines[:min(3, len(section.Lines))] {
+			if section.Title == keyNewsSectionTitle {
+				line = job.SanitizeNewsMarkdown(line)
+			}
 			message.Lines = append(message.Lines, "• "+truncateRunes(line, 65))
 		}
 	}
 	return message
+}
+
+const keyNewsSectionTitle = "当日关键新闻"
+
+// keyNewsLines 规则版「当日关键新闻」：该交易日北京时间 00:00 至生成时刻 importance>=2 的条目，
+// 同簇只取主条目，关联自选/持仓优先，最多 10 条；历史日期封顶到当日结束，避免混入后续日期的新闻。
+// 无条目时返回空列表，由调用方写「当日无重要新闻」占位，不报错。
+func (s *Server) keyNewsLines(ctx context.Context, date string, now time.Time) ([]string, error) {
+	start, err := time.ParseInLocation(time.DateOnly, date, ds.Shanghai)
+	if err != nil {
+		return nil, err
+	}
+	end := start.AddDate(0, 0, 1)
+	if now.Before(end) {
+		end = now
+	}
+	items, err := s.store.KeyNews(ctx, start.UnixMilli(), end.UnixMilli(), 10)
+	if err != nil {
+		return nil, err
+	}
+	lines := make([]string, 0, len(items))
+	for _, item := range items {
+		lines = append(lines, fmt.Sprintf("%s %s %s", time.UnixMilli(item.TS).In(ds.Shanghai).Format("15:04"), job.NewsSourceLabel(item.Source), item.Title))
+	}
+	return lines, nil
 }

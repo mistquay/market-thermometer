@@ -52,7 +52,7 @@ func TestResearchBriefArchiveOverwritesSameDayAndListsNewestFirst(t *testing.T) 
 		t.Fatalf("replace brief: %d %s", w.Code, w.Body)
 	}
 	latest, err := st.ResearchBriefForDate(t.Context(), first.Date)
-	if err != nil || latest.ModelUsed || latest.Narrative != "" || len(latest.Sections) != 4 {
+	if err != nil || latest.ModelUsed || latest.Narrative != "" || len(latest.Sections) != 5 {
 		t.Fatalf("same-day overwrite: %+v %v", latest, err)
 	}
 	entries, err := st.ResearchBriefs(t.Context(), 100)
@@ -134,7 +134,7 @@ func TestAutomaticResearchBriefFallsBackAndRetriesOnlyFailedChannel(t *testing.T
 		}
 	}
 	entry, err := st.ResearchBriefForDate(ctx, date)
-	if err != nil || entry.ModelUsed || entry.Narrative != "" || len(entry.Sections) != 4 {
+	if err != nil || entry.ModelUsed || entry.Narrative != "" || len(entry.Sections) != 5 {
 		t.Fatalf("rule archive: %+v %v", entry, err)
 	}
 }

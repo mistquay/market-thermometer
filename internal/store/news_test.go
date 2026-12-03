@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -303,5 +304,56 @@ func TestNewsMigrationNormalizesItemCodesAndDoesNotLeaveInvalidValues(t *testing
 	var marker string
 	if err := st.db.QueryRow(`SELECT value FROM meta WHERE key='news_item_codes_v2'`).Scan(&marker); err != nil || marker != "1" {
 		t.Fatalf("migration marker=%q err=%v", marker, err)
+	}
+}
+
+// N8：KeyNews 时间窗、关联优先排序、同簇主条目与条数上限。
+func TestKeyNewsWindowOrderDedupAndLimit(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "keynews.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	now := time.UnixMilli(2_000_000_000_000)
+	if err := st.WatchStock(ctx, SecStock, "600000", now); err != nil {
+		t.Fatal(err)
+	}
+	items := []ds.NewsItem{
+		{ID: "a:1", Source: "sina_724", TS: 1_500_000, Title: "watched", Importance: 2, Codes: []string{"600000"}, Market: "cn"},
+		{ID: "a:2", Source: "wallstreetcn", TS: 1_600_000, Title: "high", Importance: 3, Market: "global"},
+		{ID: "a:3", Source: "sina_724", TS: 1_700_000, Title: "dup-main", Importance: 2, ClusterID: "c1", Market: "cn"},
+		{ID: "a:4", Source: "ths_724", TS: 1_400_000, Title: "dup-old", Importance: 2, ClusterID: "c1", Market: "cn"},
+		{ID: "a:5", Source: "sina_724", TS: 999_999, Title: "before-window", Importance: 3, Market: "cn"},
+		{ID: "a:6", Source: "sina_724", TS: 2_000_001, Title: "after-window", Importance: 3, Market: "cn"},
+		{ID: "a:7", Source: "sina_724", TS: 1_800_000, Title: "minor", Importance: 1, Market: "cn"},
+	}
+	if _, err := st.SaveNews(ctx, items); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.KeyNews(ctx, 1_000_000, 2_000_000, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].ID != "a:1" || got[1].ID != "a:2" || got[2].ID != "a:3" {
+		t.Fatalf("key news order=%+v", got)
+	}
+	if len(got[2].Sources) != 2 {
+		t.Fatalf("cluster sources=%v", got[2].Sources)
+	}
+	empty, err := st.KeyNews(ctx, 3_000_000, 4_000_000, 10)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty window=%+v err=%v", empty, err)
+	}
+	more := make([]ds.NewsItem, 0, 12)
+	for i := range 12 {
+		more = append(more, ds.NewsItem{ID: "b:" + strconv.Itoa(i), Source: "sina_724", TS: 1_900_000 + int64(i), Title: "t", Importance: 2, Market: "cn"})
+	}
+	if _, err := st.SaveNews(ctx, more); err != nil {
+		t.Fatal(err)
+	}
+	capped, err := st.KeyNews(ctx, 1_000_000, 2_000_000, 10)
+	if err != nil || len(capped) != 10 {
+		t.Fatalf("limit len=%d err=%v", len(capped), err)
 	}
 }

@@ -17,7 +17,7 @@ func TestOfflineResearchBriefAndStrategyDraft(t *testing.T) {
 	var brief struct {
 		Sections []briefSection `json:"sections"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &brief); err != nil || w.Code != 200 || len(brief.Sections) != 4 {
+	if err := json.Unmarshal(w.Body.Bytes(), &brief); err != nil || w.Code != 200 || len(brief.Sections) != 5 {
 		t.Fatalf("research brief: %d %s %v", w.Code, w.Body, err)
 	}
 	w = do(h, "POST", "/api/ai/strategy-draft", `{"text":"MA20 上穿 MA60 买入，RSI14 高于 70 卖出，止损 8%"}`, cookies, "http://mt.local")

@@ -326,7 +326,8 @@ var newsSourceLabels = map[string]string{
 	"okx_announce": "OKX 公告", "coindesk_rss": "CoinDesk", "cointelegraph_rss": "Cointelegraph",
 }
 
-func newsSourceLabel(source string) string {
+// NewsSourceLabel 返回新闻来源中文名（未知来源原样返回），供推送与盘后简报共用。
+func NewsSourceLabel(source string) string {
 	if label, ok := newsSourceLabels[source]; ok {
 		return label
 	}
@@ -338,7 +339,7 @@ func newsSourceLabel(source string) string {
 func newsPushMessage(item ds.NewsItem) notify.Message {
 	lines := []string{
 		SanitizeNewsMarkdown(item.Title),
-		"来源：" + newsSourceLabel(item.Source),
+		"来源：" + NewsSourceLabel(item.Source),
 		"时间：" + time.UnixMilli(item.TS).In(shanghaiLocation()).Format("2006-01-02 15:04"),
 	}
 	if u := safeNewsPushURL(item.URL); u != "" {

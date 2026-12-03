@@ -79,7 +79,7 @@ func (s *Server) buildResearchBrief(ctx context.Context, tradeDate string) (stri
 	if err != nil {
 		return "", nil, err
 	}
-	sections := []briefSection{{Title: "大盘温度"}, {Title: "宽基估值"}, {Title: "自选异动"}, {Title: "收盘策略信号"}}
+	sections := []briefSection{{Title: "大盘温度"}, {Title: "宽基估值"}, {Title: "自选异动"}, {Title: "收盘策略信号"}, {Title: keyNewsSectionTitle}}
 	if len(days) > 0 {
 		last := days[len(days)-1]
 		date = last.Date
@@ -140,7 +140,12 @@ func (s *Server) buildResearchBrief(ctx context.Context, tradeDate string) (stri
 			sections[3].Lines = append(sections[3].Lines, item.Name+" · "+item.LastSignalSummary)
 		}
 	}
-	for i, text := range []string{"该日暂无温度记录", "暂无可用本地估值快照", "已有行情的自选标的中暂无涨跌幅达到 2% 的记录", "暂无当日监控策略信号"} {
+	newsLines, err := s.keyNewsLines(ctx, date, now)
+	if err != nil {
+		return "", nil, err
+	}
+	sections[4].Lines = newsLines
+	for i, text := range []string{"该日暂无温度记录", "暂无可用本地估值快照", "已有行情的自选标的中暂无涨跌幅达到 2% 的记录", "暂无当日监控策略信号", "当日无重要新闻"} {
 		if len(sections[i].Lines) == 0 {
 			sections[i].Lines = []string{text}
 		}

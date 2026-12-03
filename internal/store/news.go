@@ -288,6 +288,57 @@ FROM ranked n WHERE n.rn=1` + beforeWhere
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := s.fillNewsSources(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Store) SecurityNews(ctx context.Context, code string, limit int) ([]NewsRecord, error) {
+	return s.News(ctx, NewsQuery{Codes: []string{code}, Limit: limit})
+}
+
+// KeyNews 返回时间窗内 importance>=2 的簇主条目（与 collapse=cluster 同一排名口径），
+// 按「关联自选或持仓优先 → 重要度降序 → 时间降序」排序，供盘后简报「当日关键新闻」。
+func (s *Store) KeyNews(ctx context.Context, fromTS, toTS int64, limit int) ([]NewsRecord, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 10
+	}
+	query := `WITH ranked AS (
+ SELECT n.*, ROW_NUMBER() OVER (PARTITION BY COALESCE(NULLIF(n.cluster_id,''),n.id) ORDER BY n.ts DESC,n.id DESC) AS rn
+ FROM news_item n WHERE n.importance>=2 AND n.ts>=? AND n.ts<=?
+)
+SELECT n.id,n.source,n.ts,n.title,n.content,n.url,n.codes,n.tags,n.importance,n.cluster_id,n.market,n.first_seen
+FROM ranked n WHERE n.rn=1
+ORDER BY (EXISTS (SELECT 1 FROM news_code c JOIN stock_watch w ON w.code=c.code WHERE c.id=n.id) OR EXISTS (SELECT 1 FROM news_code c JOIN portfolio_item p ON p.code=c.code WHERE c.id=n.id)) DESC, n.importance DESC, n.ts DESC, n.id DESC
+LIMIT ?`
+	rows, err := s.db.QueryContext(ctx, query, fromTS, toTS, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []NewsRecord{}
+	for rows.Next() {
+		var item ds.NewsItem
+		var codes, tags string
+		if err := rows.Scan(&item.ID, &item.Source, &item.TS, &item.Title, &item.Content, &item.URL, &codes, &tags, &item.Importance, &item.ClusterID, &item.Market, &item.FirstSeen); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(codes), &item.Codes)
+		_ = json.Unmarshal([]byte(tags), &item.Tags)
+		out = append(out, NewsRecord{NewsItem: item})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.fillNewsSources(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// fillNewsSources 批量补齐簇来源列表（一次查询，避免 N+1）。
+func (s *Store) fillNewsSources(ctx context.Context, out []NewsRecord) error {
 	clusterIDs := []string{}
 	seenClusters := map[string]bool{}
 	for _, item := range out {
@@ -296,35 +347,34 @@ FROM ranked n WHERE n.rn=1` + beforeWhere
 			clusterIDs = append(clusterIDs, item.ClusterID)
 		}
 	}
-	if len(clusterIDs) > 0 {
-		ph := strings.TrimSuffix(strings.Repeat("?,", len(clusterIDs)), ",")
-		clusterArgs := make([]any, len(clusterIDs))
-		for i, id := range clusterIDs {
-			clusterArgs[i] = id
-		}
-		rows2, err := s.db.QueryContext(ctx, `SELECT cluster_id,source FROM news_item WHERE cluster_id IN (`+ph+`) GROUP BY cluster_id,source ORDER BY cluster_id,source`, clusterArgs...)
-		if err != nil {
-			return nil, err
-		}
-		byCluster := map[string][]string{}
-		for rows2.Next() {
-			var cluster, source string
-			if err := rows2.Scan(&cluster, &source); err != nil {
-				rows2.Close()
-				return nil, err
-			}
-			byCluster[cluster] = append(byCluster[cluster], source)
-		}
-		rows2.Close()
-		for i := range out {
-			out[i].Sources = byCluster[out[i].ClusterID]
-		}
+	if len(clusterIDs) == 0 {
+		return nil
 	}
-	return out, nil
-}
-
-func (s *Store) SecurityNews(ctx context.Context, code string, limit int) ([]NewsRecord, error) {
-	return s.News(ctx, NewsQuery{Codes: []string{code}, Limit: limit})
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(clusterIDs)), ",")
+	clusterArgs := make([]any, len(clusterIDs))
+	for i, id := range clusterIDs {
+		clusterArgs[i] = id
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT cluster_id,source FROM news_item WHERE cluster_id IN (`+ph+`) GROUP BY cluster_id,source ORDER BY cluster_id,source`, clusterArgs...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	byCluster := map[string][]string{}
+	for rows.Next() {
+		var cluster, source string
+		if err := rows.Scan(&cluster, &source); err != nil {
+			return err
+		}
+		byCluster[cluster] = append(byCluster[cluster], source)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range out {
+		out[i].Sources = byCluster[out[i].ClusterID]
+	}
+	return nil
 }
 
 func (s *Store) CleanupNews(ctx context.Context, now time.Time, retention NewsRetention, batch int) (int64, error) {
