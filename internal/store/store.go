@@ -50,18 +50,18 @@ CREATE TABLE IF NOT EXISTS web_session (
 `
 
 type Store struct {
-	db             *sql.DB    // SQLite 元数据小库
-	duck           *sql.DB    // DuckDB 投研时序主仓（日线/估值/宏观/基金/加密）
-	tick           *sql.DB    // DuckDB 高频盘口专用库（pm_book / pm_spot）
-	duckWriteMu    sync.Mutex // 串行化投研主库写入事务
-	tickWriteMu    sync.Mutex // 独立串行化高频盘口库写入事务（不阻塞主库）
-	simOrdersMu    sync.Mutex // 模拟盘的风控快照与委托提交必须串行
-	cryptoSourceMu sync.RWMutex
-	cryptoSources  []string
+	db                *sql.DB    // SQLite 元数据小库
+	duck              *sql.DB    // DuckDB 投研时序主仓（日线/估值/宏观/基金/加密）
+	tick              *sql.DB    // DuckDB 高频盘口专用库（pm_book / pm_spot）
+	duckWriteMu       sync.Mutex // 串行化投研主库写入事务
+	tickWriteMu       sync.Mutex // 独立串行化高频盘口库写入事务（不阻塞主库）
+	simOrdersMu       sync.Mutex // 模拟盘的风控快照与委托提交必须串行
+	cryptoSourceMu    sync.RWMutex
+	cryptoSources     []string
 	cryptoPerpSources []string // 永续读取的交易所优先顺序（X2）
-	path           string
-	duckPath       string
-	tickPath       string // 高频盘口库路径
+	path              string
+	duckPath          string
+	tickPath          string // 高频盘口库路径
 }
 
 // DefaultTickPath 由主库路径推导高频盘口库路径（如 data/mt.db → data/tick.duckdb）。
