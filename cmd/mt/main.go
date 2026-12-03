@@ -648,26 +648,36 @@ func cmdServe(args []string) error {
 			_ = srv.Close()
 		}
 	}()
-	if *schedule {
-		if a.news != nil && a.cfg.News.Enabled {
-			go a.news.Run(ctx)
-			go func() {
-				ticker := time.NewTicker(time.Hour)
-				defer ticker.Stop()
-				retention := store.NewsRetention{DefaultDays: a.cfg.News.Retention.DefaultDays, ImportantDays: a.cfg.News.Retention.ImportantDays, AnnouncementDays: a.cfg.News.Retention.AnnouncementDays}
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					case now := <-ticker.C:
-						if _, err := a.store.CleanupNews(ctx, now, retention, 500); err != nil {
-							log.Printf("新闻保留期清理失败：%v", err)
-						}
+	if a.news != nil && a.cfg.News.Enabled {
+		go a.news.Run(ctx)
+		go func() {
+			retention := store.NewsRetention{DefaultDays: a.cfg.News.Retention.DefaultDays, ImportantDays: a.cfg.News.Retention.ImportantDays, AnnouncementDays: a.cfg.News.Retention.AnnouncementDays}
+			timer := time.NewTimer(5 * time.Minute)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-timer.C:
+				if _, err := a.store.CleanupNews(ctx, now, retention, 500); err != nil {
+					log.Printf("新闻保留期清理失败：%v", err)
+				}
+			}
+			ticker := time.NewTicker(time.Hour)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case now := <-ticker.C:
+					if _, err := a.store.CleanupNews(ctx, now, retention, 500); err != nil {
+						log.Printf("新闻保留期清理失败：%v", err)
 					}
 				}
-			}()
-			log.Printf("新闻采集已启用：%v", a.cfg.News.Sources)
-		}
+			}
+		}()
+		log.Printf("新闻采集已启用：%v（schedule=%v）", a.cfg.News.Sources, *schedule)
+	}
+	if *schedule {
 		go job.NewScheduler(a.runner, pusher).Run(ctx)
 		log.Printf("定时任务已启用：交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止")
 		if a.crypto.Configured() {
