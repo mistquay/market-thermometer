@@ -36,10 +36,18 @@ type NewsHub struct {
 	interest   map[string]struct{}
 	runCtx     context.Context
 	runCancel  context.CancelFunc
-	runWG      sync.WaitGroup
+	runWG      *sync.WaitGroup
 	running    bool
 	prepareMu  sync.Mutex
 }
+
+var newsShanghaiLocation = func() *time.Location {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		return time.FixedZone("CST", 8*60*60)
+	}
+	return loc
+}()
 
 func NewNewsHub(st *store.Store, sources []ds.NewsSource) *NewsHub {
 	return &NewsHub{store: st, sources: sources, now: time.Now, keywords: defaultNewsKeywords()}
@@ -53,12 +61,15 @@ func (h *NewsHub) Reconfigure(sources []ds.NewsSource) {
 	running := h.running
 	root := h.runCtx
 	cancel := h.runCancel
+	runWG := h.runWG
 	h.mu.Unlock()
 	if !running {
 		return
 	}
 	cancel()
-	h.runWG.Wait()
+	if runWG != nil {
+		runWG.Wait()
+	}
 	h.mu.Lock()
 	if root.Err() == nil {
 		h.startRunLocked(root)
@@ -91,7 +102,9 @@ func (h *NewsHub) FetchOnce(ctx context.Context) ([]NewsSourceReport, error) {
 	if h.store == nil {
 		return nil, context.Canceled
 	}
+	h.mu.RLock()
 	sources := slices.Clone(h.sources)
+	h.mu.RUnlock()
 	all := []ds.NewsItem{}
 	reports := make([]NewsSourceReport, 0, len(sources))
 	var firstErr error
@@ -152,22 +165,27 @@ func (h *NewsHub) Run(ctx context.Context) {
 	<-ctx.Done()
 	h.mu.Lock()
 	h.running = false
-	if h.runCancel != nil {
-		h.runCancel()
-	}
+	cancel := h.runCancel
+	runWG := h.runWG
 	h.mu.Unlock()
-	h.runWG.Wait()
+	if cancel != nil {
+		cancel()
+	}
+	if runWG != nil {
+		runWG.Wait()
+	}
 }
 
 func (h *NewsHub) startRunLocked(root context.Context) {
 	runCtx, cancel := context.WithCancel(root)
 	h.runCtx, h.runCancel = root, cancel
-	h.runWG = sync.WaitGroup{}
+	runWG := &sync.WaitGroup{}
+	h.runWG = runWG
 	sources := slices.Clone(h.sources)
 	for i, source := range sources {
-		h.runWG.Add(1)
-		go func(index int, source ds.NewsSource) {
-			defer h.runWG.Done()
+		runWG.Add(1)
+		go func(index int, source ds.NewsSource, wg *sync.WaitGroup) {
+			defer wg.Done()
 			stagger := time.Duration(index) * 500 * time.Millisecond
 			timer := time.NewTimer(stagger)
 			select {
@@ -205,7 +223,7 @@ func (h *NewsHub) startRunLocked(root context.Context) {
 				case <-timer.C:
 				}
 			}
-		}(i, source)
+		}(i, source, runWG)
 	}
 }
 
@@ -241,11 +259,7 @@ func isNewsTradingSession(now time.Time) bool {
 }
 
 func shanghaiLocation() *time.Location {
-	loc, err := time.LoadLocation("Asia/Shanghai")
-	if err != nil {
-		return time.FixedZone("CST", 8*60*60)
-	}
-	return loc
+	return newsShanghaiLocation
 }
 
 func (h *NewsHub) saveFetched(ctx context.Context, source string, items []ds.NewsItem) {

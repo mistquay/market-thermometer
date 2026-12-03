@@ -269,3 +269,26 @@ func TestNewsHubStartsAfterReconfigureFromDisabledSources(t *testing.T) {
 		t.Fatal("NewsHub did not stop")
 	}
 }
+
+func TestNewsHubReconfigureGenerationsStopWithinTimeout(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "generation.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	h := NewNewsHub(st, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { h.Run(ctx); close(done) }()
+	for i := 0; i < 5; i++ {
+		source := &countingNewsSource{name: "generation"}
+		h.Reconfigure([]ds.NewsSource{source})
+		h.Reconfigure(nil)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("NewsHub generation did not stop within timeout")
+	}
+}
