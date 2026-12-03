@@ -300,3 +300,6 @@ func (h *LiveQuoteHub) publish(key string, forTopic *liveTopic, event LiveEvent,
 		}
 	}
 }
+
+// Publish 向外部推送主题广播一条事件。主题没有订阅者时丢弃事件，不启动上游轮询。
+func (h *LiveQuoteHub) Publish(topic string, event LiveEvent) { h.publish(topic, nil, event, "") }

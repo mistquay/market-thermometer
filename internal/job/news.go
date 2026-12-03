@@ -1,0 +1,247 @@
+package job
+
+import (
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"encoding/json"
+	"log"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
+)
+
+type NewsSourceReport struct {
+	Source  string `json:"source"`
+	Fetched int    `json:"fetched"`
+	Saved   int    `json:"saved"`
+	Error   string `json:"error,omitempty"`
+}
+
+type NewsHub struct {
+	store    *store.Store
+	sources  []ds.NewsSource
+	now      func() time.Time
+	keywords []string
+	mu       sync.RWMutex
+	reports  []NewsSourceReport
+	publish  func(ds.NewsItem)
+}
+
+func NewNewsHub(st *store.Store, sources []ds.NewsSource) *NewsHub {
+	return &NewsHub{store: st, sources: sources, now: time.Now, keywords: defaultNewsKeywords()}
+}
+func (h *NewsHub) SetPublisher(fn func(ds.NewsItem)) { h.mu.Lock(); h.publish = fn; h.mu.Unlock() }
+func (h *NewsHub) Reports() []NewsSourceReport {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return slices.Clone(h.reports)
+}
+
+func (h *NewsHub) FetchOnce(ctx context.Context) ([]NewsSourceReport, error) {
+	if h.store == nil {
+		return nil, context.Canceled
+	}
+	all := []ds.NewsItem{}
+	reports := make([]NewsSourceReport, 0, len(h.sources))
+	var firstErr error
+	for _, source := range h.sources {
+		items, _, err := source.Fetch(ctx, "")
+		report := NewsSourceReport{Source: source.Name(), Fetched: len(items)}
+		if err != nil {
+			report.Error = err.Error()
+			if firstErr == nil {
+				firstErr = err
+			}
+			reports = append(reports, report)
+			continue
+		}
+		all = append(all, items...)
+		reports = append(reports, report)
+	}
+	prepared := h.prepare(ctx, all)
+	if len(prepared) > 0 {
+		n, err := h.store.SaveNews(ctx, prepared)
+		if err != nil {
+			return reports, err
+		}
+		for i := range reports {
+			for _, item := range prepared {
+				if item.Source == reports[i].Source {
+					reports[i].Saved++
+				}
+			}
+		}
+		h.mu.RLock()
+		publish := h.publish
+		h.mu.RUnlock()
+		if publish != nil {
+			for _, item := range prepared {
+				publish(item)
+			}
+		}
+		_ = n
+	}
+	h.mu.Lock()
+	h.reports = reports
+	h.mu.Unlock()
+	return reports, firstErr
+}
+
+func (h *NewsHub) Run(ctx context.Context) {
+	ticker := time.NewTicker(60 * time.Second)
+	defer ticker.Stop()
+	_, _ = h.FetchOnce(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if _, err := h.FetchOnce(ctx); err != nil {
+				log.Printf("新闻采集部分失败：%v", err)
+			}
+		}
+	}
+}
+
+func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.NewsItem {
+	now := h.now()
+	recent, _ := h.store.News(ctx, store.NewsQuery{Since: now.Add(-10 * time.Minute).UnixMilli(), Limit: 500})
+	groups := []struct {
+		id      string
+		title   string
+		ts      int64
+		sources map[string]bool
+	}{}
+	for _, item := range recent {
+		groups = append(groups, struct {
+			id, title string
+			ts        int64
+			sources   map[string]bool
+		}{item.ClusterID, item.Title, item.TS, map[string]bool{item.Source: true}})
+	}
+	keywords := h.keywords
+	if raw, err := h.store.Setting(ctx, "news.keywords"); err == nil && raw != "" {
+		var custom []string
+		if json.Unmarshal([]byte(raw), &custom) == nil && len(custom) > 0 {
+			keywords = custom
+		}
+	}
+	out := make([]ds.NewsItem, 0, len(incoming))
+	for _, item := range incoming {
+		if item.TS == 0 {
+			item.TS = now.UnixMilli()
+		}
+		if item.FirstSeen == 0 {
+			item.FirstSeen = now.UnixMilli()
+		}
+		normalized := normalizeNewsTitle(item.Title)
+		groupIndex := -1
+		for i, g := range groups {
+			if abs64(item.TS, g.ts) <= 10*60*1000 && (normalized == normalizeNewsTitle(g.title) || jaccard(normalized, normalizeNewsTitle(g.title)) >= 0.8) {
+				groupIndex = i
+				break
+			}
+		}
+		if groupIndex < 0 {
+			hash := sha1.Sum([]byte(normalized + ":" + item.Source + ":" + strconv64(item.TS)))
+			groupIndex = len(groups)
+			groups = append(groups, struct {
+				id, title string
+				ts        int64
+				sources   map[string]bool
+			}{"news:" + hex.EncodeToString(hash[:8]), item.Title, item.TS, map[string]bool{item.Source: true}})
+		} else {
+			groups[groupIndex].sources[item.Source] = true
+		}
+		item.ClusterID = groups[groupIndex].id
+		item.Importance, item.Tags = scoreNews(item, keywords, len(groups[groupIndex].sources))
+		out = append(out, item)
+	}
+	return out
+}
+
+func scoreNews(item ds.NewsItem, keywords []string, sourceCount int) (int, []string) {
+	score := item.Importance
+	tags := slices.Clone(item.Tags)
+	text := strings.ToLower(item.Title + " " + item.Content)
+	for _, kw := range keywords {
+		if strings.Contains(text, strings.ToLower(kw)) {
+			score++
+			tags = append(tags, "reason:keyword:"+kw)
+			break
+		}
+	}
+	if len(item.Codes) > 0 {
+		score++
+		tags = append(tags, "reason:security")
+	}
+	if sourceCount > 1 {
+		score++
+		tags = append(tags, "reason:multi_source")
+	}
+	if score > 3 {
+		score = 3
+	}
+	return score, uniqueStrings(tags)
+}
+func defaultNewsKeywords() []string {
+	return []string{"央行", "降准", "降息", "加息", "国常会", "证监会", "立案", "停牌", "退市", "战争", "制裁", "关税", "非农", "CPI", "FOMC", "ETF 获批", "交易所被盗"}
+}
+func normalizeNewsTitle(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsPunct(r) || unicode.IsSpace(r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	v := b.String()
+	if i := strings.IndexAny(v, ":："); i >= 0 && i < 12 {
+		v = v[i+1:]
+	}
+	return strings.Trim(v, "【】")
+}
+func jaccard(a, b string) float64 {
+	if a == "" || b == "" {
+		return 0
+	}
+	sa := map[rune]bool{}
+	sb := map[rune]bool{}
+	for _, r := range a {
+		sa[r] = true
+	}
+	for _, r := range b {
+		sb[r] = true
+	}
+	same := 0
+	for r := range sa {
+		if sb[r] {
+			same++
+		}
+	}
+	return float64(same) / float64(len(sa)+len(sb)-same)
+}
+func abs64(a, b int64) int64 {
+	if a > b {
+		return a - b
+	}
+	return b - a
+}
+func strconv64(v int64) string { return time.UnixMilli(v).UTC().Format(time.RFC3339Nano) }
+func uniqueStrings(in []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, v := range in {
+		if v != "" && !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}

@@ -45,6 +45,7 @@ type Options struct {
 	PMBook        *job.PMBookCollector        // 盘口采集器；为 nil 时不采集
 	PMShadow      *job.PMShadow               // 策略影子模式；为 nil 时未启用
 	PMArb         *job.PMArbMonitor           // 后台套利扫描器；为 nil 时按需创建
+	News          *job.NewsHub                // 实时新闻采集与 SSE 发布器
 	Config        *config.Config              // 启动时生效的完整配置（只读回退）
 	ConfigSource  string                      // 配置来源：db | default | imported
 }
@@ -107,6 +108,14 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	srv.liveQuotes.SetStockBatch(func(ctx context.Context, requests []job.StockQuoteRequest) (map[string]any, error) {
 		return srv.loadSecurityQuotes(ctx, requests)
 	})
+	if opt.News != nil {
+		opt.News.SetPublisher(func(item ds.NewsItem) {
+			srv.liveQuotes.Publish("news", job.LiveEvent{Type: "news", Data: item})
+			if item.Importance >= 2 {
+				srv.liveQuotes.Publish("news:important", job.LiveEvent{Type: "news", Data: item})
+			}
+		})
+	}
 	srv.priceAlerts = job.NewAlertEngine(st, srv.liveQuotes, pusher, func() time.Time { return srv.now() })
 	if runner != nil {
 		srv.indexWarmup = job.NewIndexWarmup(runner, srv.warmRadar)
@@ -176,6 +185,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerPluginRoutes(api)
 	s.registerStorageRoutes(api)
 	s.registerCryptoRoutes(api)
+	s.registerNewsRoutes(api)
 	s.registerAdminRoutes(api)
 	api.HandleFunc("GET /api/auth/me", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

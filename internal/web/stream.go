@@ -106,15 +106,23 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string) 
 	allCrypto := true
 	for _, topic := range topics {
 		parts := strings.Split(topic, ":")
+		validNews := topic == "news" || topic == "news:important"
 		validCrypto := len(parts) == 2 && parts[0] == "crypto" && cryptoConfigured && slices.Contains(symbols, parts[1])
 		allCrypto = allCrypto && validCrypto
 		validStock := len(parts) == 3 && parts[0] == "quote" && (parts[1] == store.SecStock || parts[1] == store.SecFund) && reFundCode.MatchString(parts[2])
-		if !validCrypto && !validStock && topic != "alerts" {
+		if !validCrypto && !validStock && !validNews && topic != "alerts" {
 			writeErr(w, http.StatusBadRequest, "无效的行情主题")
 			return
 		}
 	}
-	if len(topics) > 16 && !allCrypto {
+	nonMixedNews := true
+	for _, topic := range topics {
+		if topic != "news" && topic != "news:important" {
+			nonMixedNews = false
+			break
+		}
+	}
+	if len(topics) > 16 && !allCrypto && !nonMixedNews {
 		writeErr(w, http.StatusBadRequest, "最多订阅 16 个混合行情主题")
 		return
 	}

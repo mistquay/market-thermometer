@@ -1,0 +1,50 @@
+package job
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
+)
+
+type fakeNewsSource struct {
+	name  string
+	items []ds.NewsItem
+}
+
+func (f fakeNewsSource) Name() string { return f.name }
+func (f fakeNewsSource) Fetch(context.Context, string) ([]ds.NewsItem, string, error) {
+	return f.items, "", nil
+}
+
+func TestNewsHubDedupAndImportance(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.UnixMilli(2_000_000_000_000)
+	a := ds.NewsItem{ID: "a:1", Source: "a", TS: now.UnixMilli(), Title: "【央行】宣布降准", Codes: []string{"sh600000"}, Market: "cn"}
+	b := a
+	b.ID = "b:1"
+	b.Source = "b"
+	b.Title = "央行宣布降准"
+	h := NewNewsHub(st, []ds.NewsSource{fakeNewsSource{"a", []ds.NewsItem{a}}, fakeNewsSource{"b", []ds.NewsItem{b}}})
+	h.now = func() time.Time { return now }
+	if _, err := h.FetchOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.News(context.Background(), store.NewsQuery{Limit: 10})
+	if err != nil || len(items) != 2 {
+		t.Fatalf("items=%d err=%v", len(items), err)
+	}
+	if items[0].ClusterID == "" || items[1].ClusterID != items[0].ClusterID {
+		t.Fatalf("cluster mismatch %+v", items)
+	}
+	if items[0].Importance < 2 {
+		t.Fatalf("importance=%d tags=%v", items[0].Importance, items[0].Tags)
+	}
+}

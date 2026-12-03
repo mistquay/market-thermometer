@@ -80,6 +80,7 @@ func (s *Server) registerMarketRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/securities/{kind}/{code}/series", s.auth(s.securitySeries))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/quote", s.auth(s.securityQuote))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/intraday", s.auth(s.securityIntraday))
+	api.HandleFunc("GET /api/securities/{kind}/{code}/news", s.auth(s.securityNews))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/fills", s.auth(s.securityFills))
 	api.HandleFunc("GET /api/stream", s.auth(s.stream))
 	api.HandleFunc("GET /api/alerts", s.auth(s.listPriceAlerts))
@@ -93,6 +94,10 @@ func (s *Server) registerMarketRoutes(api *http.ServeMux) {
 	api.HandleFunc("PUT /api/alerts/composite/{id}", s.auth(s.saveCompositeAlert))
 	api.HandleFunc("DELETE /api/alerts/composite/{id}", s.auth(s.deleteCompositeAlert))
 	api.HandleFunc("POST /api/jobs/names", s.auth(s.startNames))
+}
+
+func (s *Server) registerNewsRoutes(api *http.ServeMux) {
+	api.HandleFunc("GET /api/news", s.auth(s.news))
 }
 
 func (s *Server) registerPortfolioRoutes(api *http.ServeMux) {

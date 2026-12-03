@@ -33,6 +33,7 @@ import (
 
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
+	newsds "market-thermometer/internal/datasource/news"
 	_ "market-thermometer/internal/derived/ma200"
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/importer"
@@ -77,6 +78,8 @@ func main() {
 		err = cmdPM(os.Args[2:])
 	case "crypto":
 		err = cmdCrypto(os.Args[2:])
+	case "news":
+		err = cmdNews(os.Args[2:])
 	case "pmbook":
 		err = cmdPMBook(os.Args[2:])
 	case "pmeval":
@@ -106,7 +109,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "脉图投研 Market Terminal (mt) — 本地多市场量化投研与模拟交易终端")
-	fmt.Fprintln(os.Stderr, "用法: mt serve|sync|breadth|score|config|plugin|crypto|polymarket|pmbook|pmeval|gapfill|import-bars|ext-backfill|hashpw|healthcheck|version [-db data/mt.db] [-listen 127.0.0.1:8080]")
+	fmt.Fprintln(os.Stderr, "用法: mt serve|sync|breadth|score|config|plugin|crypto|news|polymarket|pmbook|pmeval|gapfill|import-bars|ext-backfill|hashpw|healthcheck|version [-db data/mt.db] [-listen 127.0.0.1:8080]")
 	os.Exit(2)
 }
 
@@ -130,6 +133,7 @@ type app struct {
 	pm        *job.PMSyncer
 	pmBook    *job.PMBookCollector
 	shadow    *job.PMShadow
+	news      *job.NewsHub
 }
 
 func defaultDBPath() string {
@@ -267,6 +271,20 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 		crypto:    job.NewCryptoSyncer(st, nil, nil, nil, 15*time.Minute),
 		pm:        job.NewPMSyncer(st, nil, nil, 30, 10*time.Minute),
 	}
+	newsSources := newsds.NewBuiltin(&http.Client{Timeout: 15 * time.Second})
+	newsByName := make(map[string]ds.NewsSource, len(newsSources))
+	for _, source := range newsSources {
+		newsByName[source.Name()] = source
+	}
+	selectedNews := make([]ds.NewsSource, 0, len(cfg.News.Sources))
+	if cfg.News.Enabled {
+		for _, name := range cfg.News.Sources {
+			if source, ok := newsByName[name]; ok {
+				selectedNews = append(selectedNews, source)
+			}
+		}
+	}
+	a.news = job.NewNewsHub(st, selectedNews)
 
 	dataDir := filepath.Dir(dbPath)
 	a.pmgr = pmarket.NewManager(
@@ -562,6 +580,7 @@ func cmdServe(args []string) error {
 		PMArb:         pmArb,
 		Config:        a.cfg,
 		ConfigSource:  a.cfgSource,
+		News:          a.news,
 	}, a.store, a.hub, a.runner)
 	a.webSrv = webSrv
 	webSrv.ConfigureLiveCrypto(activePluginsOfKind(plugin.KindCrypto, a.cfg.Crypto.Sources), cryptoProxy(a.cfg))
@@ -616,6 +635,10 @@ func cmdServe(args []string) error {
 		}
 	}()
 	if *schedule {
+		if a.news != nil && a.cfg.News.Enabled {
+			go a.news.Run(ctx)
+			log.Printf("新闻采集已启用：%v", a.cfg.News.Sources)
+		}
 		go job.NewScheduler(a.runner, pusher).Run(ctx)
 		log.Printf("定时任务已启用：交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止")
 		if a.crypto.Configured() {
@@ -1040,6 +1063,41 @@ func cmdCrypto(args []string) error {
 	err = a.crypto.SyncOnce(ctx)
 	for _, line := range a.crypto.Status().Log {
 		fmt.Println(line)
+	}
+	return err
+}
+
+func cmdNews(args []string) error {
+	fs := flag.NewFlagSet("news", flag.ContinueOnError)
+	db := fs.String("db", "", "SQLite 主数据库路径")
+	filtered := make([]string, 0, len(args))
+	found := false
+	for _, arg := range args {
+		if arg == "fetch" && !found {
+			found = true
+			continue
+		}
+		filtered = append(filtered, arg)
+	}
+	if !found {
+		return errors.New("用法：mt news fetch -db <path>")
+	}
+	if err := fs.Parse(filtered); err != nil {
+		return err
+	}
+	a, err := setup(flag.NewFlagSet("news-fetch", flag.ContinueOnError), []string{"-db", *db})
+	if err != nil {
+		return err
+	}
+	defer a.store.Close()
+	defer ext.CloseAll()
+	reports, err := a.news.FetchOnce(context.Background())
+	for _, report := range reports {
+		fmt.Printf("%s fetched=%d saved=%d", report.Source, report.Fetched, report.Saved)
+		if report.Error != "" {
+			fmt.Printf(" error=%s", report.Error)
+		}
+		fmt.Println()
 	}
 	return err
 }
