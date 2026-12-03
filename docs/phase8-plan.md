@@ -308,7 +308,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | N1 | 新闻存储与保留期 | [x] | SQLite `news_item`/`news_code`、分批清理、配置默认值和单元测试通过。 |
 | N2 | `KindNews` 与内置新闻源 | [x] | 内置 9 源解析、纯文本/UTC/URL/代码归一、金十默认关闭过滤和脱敏 fixture 测试通过；外部协议增加 `news.fetch`。 |
 | N3 | `NewsHub` 采集、去重、重要度 | [x] | NewsHub 完成跨源 10 分钟去重、Jaccard 规则、重要度与 tags、指数前置调度循环；`mt news fetch` 输出每源抓取/入库/错误。 |
-| N4 | 新闻 API 与 SSE | [ ] | |
+| N4 | 新闻 API 与 SSE | [x] | `/api/news`、证券新闻接口均鉴权，支持 since/before/limit/codes/minImportance/market 分页筛选；SSE `news`/`news:important` 白名单和 16 个混合行情主题计数测试通过。 |
 | N5 | 全局实时新闻栏 | [ ] | |
 | N6 | 个股新闻与 K 线标记 | [ ] | |
 | N7 | 突发新闻推送 | [ ] | |

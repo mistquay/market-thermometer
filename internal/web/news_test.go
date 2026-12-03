@@ -1,0 +1,81 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"golang.org/x/crypto/bcrypt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/store"
+)
+
+func TestNewsAPIAuthPaginationAndStreamWhitelist(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "news-web.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now().UnixMilli()
+	items := []ds.NewsItem{{ID: "a:1", Source: "a", TS: now - 2000, Title: "older", ClusterID: "c1", Market: "cn"}, {ID: "a:2", Source: "a", TS: now - 1000, Title: "newer", ClusterID: "c2", Market: "cn"}}
+	if _, err := st.SaveNews(context.Background(), items); err != nil {
+		t.Fatal(err)
+	}
+	hub, err := ds.NewHub(ds.Env{}, []string{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("correct-horse"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(Options{PasswordHash: string(hash), Crypto: job.NewCryptoSyncer(st, nil, nil, nil, 0)}, st, hub, job.NewRunner(st, hub, market.CN, time.Now()))
+	h := srv.Handler()
+	unauth := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/news", nil)
+	unauthResp := httptest.NewRecorder()
+	h.ServeHTTP(unauthResp, unauth)
+	if unauthResp.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth status=%d", unauthResp.Code)
+	}
+	cookies := testAdminCookies(t, h)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/news?limit=1&before="+strconv.FormatInt(now, 10), nil)
+	req.AddCookie(cookies[0])
+	resp := httptest.NewRecorder()
+	h.ServeHTTP(resp, req)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("news status=%d body=%s", resp.Code, resp.Body.String())
+	}
+	var got []store.NewsRecord
+	if err := json.Unmarshal(resp.Body.Bytes(), &got); err != nil || len(got) != 1 || got[0].Title != "newer" {
+		t.Fatalf("news=%+v err=%v", got, err)
+	}
+	topics := "news"
+	for i := 1; i <= 16; i++ {
+		topics += ",quote:stock:" + fmt.Sprintf("%06d", i)
+	}
+	streamCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	streamReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/stream?topics="+topics, nil).WithContext(streamCtx)
+	streamReq.AddCookie(cookies[0])
+	streamResp := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { h.ServeHTTP(streamResp, streamReq); close(done) }()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("stream did not close")
+	}
+	if streamResp.Code != http.StatusOK {
+		t.Fatalf("news topic whitelist status=%d body=%s", streamResp.Code, streamResp.Body.String())
+	}
+}

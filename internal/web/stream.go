@@ -122,7 +122,13 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string) 
 			break
 		}
 	}
-	if len(topics) > 16 && !allCrypto && !nonMixedNews {
+	mixedCount := 0
+	for _, topic := range topics {
+		if topic != "news" && topic != "news:important" {
+			mixedCount++
+		}
+	}
+	if mixedCount > 16 && !allCrypto && !nonMixedNews {
 		writeErr(w, http.StatusBadRequest, "最多订阅 16 个混合行情主题")
 		return
 	}
