@@ -36,13 +36,16 @@ export function NewsProvider({ children }: { children: ReactNode }) {
   const filterRef = useRef(filter)
   const generationRef = useRef(0)
   const firstSeenRef = useRef(0)
+  const itemsRef = useRef<NewsItem[]>([])
   const seenRef = useRef(new Set<string>())
   const readyRef = useRef(false)
   const ingest = useCallback((incoming: NewsItem[], countUnread: boolean) => {
     if (incoming.length === 0) return
     const { fresh, critical } = planIngest(incoming, seenRef.current, { countUnread })
     for (const item of incoming) seenRef.current.add(item.id)
-    setItems(current => mergeNewsItems(current, incoming).items)
+    const merged = mergeNewsItems(itemsRef.current, incoming).items
+    itemsRef.current = merged
+    setItems(merged)
     if (countUnread && fresh.length > 0) setUnread(value => value + fresh.length)
     if (critical) setCritical(critical)
     firstSeenRef.current = Math.max(firstSeenRef.current, ...incoming.map(item => item.firstSeen || item.ts))
@@ -54,17 +57,20 @@ export function NewsProvider({ children }: { children: ReactNode }) {
       const options = newsRequestOptions(filterRef.current)
       const data = await api.news(before ? { ...options, before: `${before.ts},${encodeURIComponent(before.id)}` } : options)
       if (generation !== generationRef.current) return
-      setItems(current => reset ? mergeNewsItems([], data).items : mergeNewsItems(current, data).items)
+      const merged = reset ? mergeNewsItems([], data).items : mergeNewsItems(itemsRef.current, data).items
+      itemsRef.current = merged
+      setItems(merged)
       for (const item of data) seenRef.current.add(item.id)
       if (reset) readyRef.current = true
       if (data.length) firstSeenRef.current = Math.max(firstSeenRef.current, ...data.map(item => item.firstSeen || item.ts))
       setHasMore(data.length >= 50)
-    } catch { if (reset) setItems([]) } finally { if (generation === generationRef.current) setLoadingMore(false) }
+    } catch { if (reset) { itemsRef.current = []; setItems([]) } } finally { if (generation === generationRef.current) setLoadingMore(false) }
   }, [])
   useEffect(() => {
     filterRef.current = filter
     writeNewsFilter(filter)
     generationRef.current += 1
+    itemsRef.current = []
     setItems([])
     setHasMore(true)
     void loadPage(true)
