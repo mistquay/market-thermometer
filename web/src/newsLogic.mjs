@@ -54,6 +54,18 @@ export function planRefillStep({ stopped, generation, currentGeneration, count }
   return count < 50 ? 'done' : 'continue'
 }
 
+// N7 突发新闻推送设置：旧配置没有 news.push 键时按默认值处理，绝不因此开启推送。
+export const defaultNewsPush = { enabled: false, minImportance: 3, watchedMinImportance: 2, quietStart: '', quietEnd: '' }
+
+export function readNewsPush(cfg) {
+  return { ...defaultNewsPush, ...(cfg?.news?.push ?? {}) }
+}
+
+// withNewsPush 只替换 news.push，保留 news 其余字段与整个配置，避免整包保存时丢失 news 配置。
+export function withNewsPush(cfg, push) {
+  return { ...cfg, news: { ...cfg.news, push: { ...push } } }
+}
+
 export function newsMarkerDate(ts, tradingDates) {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(ts))
   const values = Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, part.value]))

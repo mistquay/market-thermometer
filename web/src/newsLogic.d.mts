@@ -9,4 +9,8 @@ export function needsServerRefill(item: NewsItem, filter: { market: string; impo
 export function planIngest(incoming: NewsItem[], seenIDs: Set<string>, opts?: { countUnread?: boolean }): { fresh: NewsItem[]; critical: NewsItem | null }
 export function summaryRequestCursor(summary: { minFirstSeen: number }): string | undefined
 export function planRefillStep(state: { stopped: boolean; generation: number; currentGeneration: number; count: number }): 'discard' | 'done' | 'continue'
+export type NewsPushSettings = { enabled: boolean; minImportance: number; watchedMinImportance: number; quietStart: string; quietEnd: string; dryRun?: boolean }
+export const defaultNewsPush: NewsPushSettings
+export function readNewsPush(cfg: unknown): NewsPushSettings
+export function withNewsPush<T extends { news?: object }>(cfg: T, push: NewsPushSettings): T
 export function newsMarkerDate(ts: number, tradingDates: string[]): string | null

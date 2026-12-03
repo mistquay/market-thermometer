@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bell, Clock, FileCheck2, Plus, Send, Shield, Trash2 } from 'lucide-react'
-import { api, ApiError, type AuditEntry, type NotifyChannel, type NotifyKind, type NotifyState } from './api'
+import { Bell, Clock, FileCheck2, Plus, Save, Send, Shield, Trash2 } from 'lucide-react'
+import { api, ApiError, type AppConfig, type AuditEntry, type NotifyChannel, type NotifyKind, type NotifyState } from './api'
 import { ConfigPanel } from './ConfigPanel'
+import { defaultNewsPush, readNewsPush, withNewsPush, type NewsPushSettings } from './newsLogic.mjs'
 import { useConfirm, useToast } from './ui/Feedback'
 import WorkspaceTransfer from './WorkspaceTransfer'
 import { setCryptoPalette, useCryptoPalette } from './marketPalette'
@@ -48,6 +49,9 @@ export default function Settings() {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [tests, setTests] = useState<Record<number, { busy: boolean; error?: string; ok?: boolean }>>({})
   const [dailyBusy, setDailyBusy] = useState(false)
+  const [appCfg, setAppCfg] = useState<AppConfig | null>(null)
+  const [newsPush, setNewsPush] = useState<NewsPushSettings>(defaultNewsPush)
+  const [newsPushBusy, setNewsPushBusy] = useState(false)
   const [error, setError] = useState('')
   const confirm = useConfirm()
   const toast = useToast()
@@ -69,6 +73,12 @@ export default function Settings() {
 
   useEffect(load, [load])
   useEffect(loadAudits, [loadAudits])
+  useEffect(() => {
+    api.appConfig().then(
+      (r) => { setAppCfg(r.config); setNewsPush(readNewsPush(r.config)) },
+      () => {},
+    )
+  }, [])
 
   async function run(f: () => Promise<unknown>) {
     setError('')
@@ -161,6 +171,20 @@ export default function Settings() {
       setState(await api.saveNotifySettings({ scheduleStart: schedStart, scheduleDeadline: schedDeadline }))
       toast.success('每日自动同步时间已更新')
       loadAudits()
+    })
+  const saveNewsPush = () =>
+    run(async () => {
+      if (!appCfg) return
+      setNewsPushBusy(true)
+      try {
+        const r = await api.saveAppConfig(withNewsPush(appCfg, newsPush))
+        setAppCfg(r.config)
+        setNewsPush(readNewsPush(r.config))
+        toast.success('新闻推送设置已保存并立即生效')
+        loadAudits()
+      } finally {
+        setNewsPushBusy(false)
+      }
     })
 
   const editingKind = draft ? kindOf(draft.kind) : undefined
@@ -287,6 +311,64 @@ export default function Settings() {
                   onChange={(e) => toggle({ opsAlerts: e.target.checked })}
                 />
               </label>
+            </div>
+          </section>
+
+          <section className="panel overflow-hidden">
+            <div className="panel-head border-b border-[var(--line)]">
+              <Bell className="h-4 w-4 text-[var(--accent)]" />
+              <strong>新闻突发推送</strong>
+              <span className="muted text-xs">默认关闭；只推标题、来源、时间与链接，不推正文</span>
+            </div>
+            <div className="grid gap-4 px-5 py-4">
+              <label className="flex cursor-pointer items-start justify-between gap-4">
+                <div>
+                  <div className="text-sm font-medium text-[var(--ink)]">突发新闻推送到机器人</div>
+                  <div className="mt-0.5 text-xs text-[var(--ink-2)]">
+                    重要度达到全局阈值，或达到自选/持仓阈值且关联自选或持仓时推送；同一簇只推一次，每渠道 10 分钟最多 5 条，超出合并为一条摘要；静默时段内不推也不补推。
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  className="mt-1 h-4 w-4 accent-[var(--accent)]"
+                  checked={newsPush.enabled}
+                  onChange={(e) => setNewsPush({ ...newsPush, enabled: e.target.checked })}
+                />
+              </label>
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-xs text-[var(--ink-2)]">
+                <label className="flex items-center gap-2">
+                  全局重要度阈值
+                  <select className="input h-7" value={newsPush.minImportance} onChange={(e) => setNewsPush({ ...newsPush, minImportance: Number(e.target.value) })}>
+                    <option value={1}>≥ 1</option>
+                    <option value={2}>≥ 2</option>
+                    <option value={3}>≥ 3</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-2">
+                  自选/持仓重要度阈值
+                  <select className="input h-7" value={newsPush.watchedMinImportance} onChange={(e) => setNewsPush({ ...newsPush, watchedMinImportance: Number(e.target.value) })}>
+                    <option value={1}>≥ 1</option>
+                    <option value={2}>≥ 2</option>
+                    <option value={3}>≥ 3</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-2">
+                  静默开始
+                  <input type="time" className="input h-7" value={newsPush.quietStart} onChange={(e) => setNewsPush({ ...newsPush, quietStart: e.target.value })} />
+                </label>
+                <label className="flex items-center gap-2">
+                  静默结束
+                  <input type="time" className="input h-7" value={newsPush.quietEnd} onChange={(e) => setNewsPush({ ...newsPush, quietEnd: e.target.value })} />
+                </label>
+                <span className="muted">静默时间按北京时间，两项都填写才生效，留空表示不设静默时段。</span>
+              </div>
+              <div className="flex items-center gap-3">
+                <button type="button" className="btn h-7.5 px-2.5 text-xs" disabled={newsPushBusy || !appCfg} onClick={saveNewsPush}>
+                  <Save className="h-3 w-3" />
+                  {newsPushBusy ? '保存中…' : '保存新闻推送设置'}
+                </button>
+                <span className="muted text-xs">保存后立即生效，无需重启。</span>
+              </div>
             </div>
           </section>
 

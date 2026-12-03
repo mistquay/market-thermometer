@@ -191,6 +191,8 @@ export type Overview = {
 }
 export type ModelHealth = { status: 'green' | 'yellow' | 'red'; message: string; generatedAt: string; periods: { key: string; label: string; from: string; to: string; thermometer: number; layered: number; valuation: number; hold: number; ma200: number; excessValuation: number; excessHold: number; excessMA200: number; maxDDDiff: number; sharpeDiff: number }[] }
 
+export type NewsPushConfig = { enabled: boolean; minImportance: number; watchedMinImportance: number; quietStart: string; quietEnd: string; dryRun?: boolean }
+
 export type AppConfig = {
   listen: string
   allowedHosts?: string[]
@@ -207,6 +209,12 @@ export type AppConfig = {
     source: string; series: string[] | null; historyDays: number; everyMin: number; proxy: boolean
     book: { everyMs: number; levels: number; keepDays: number; series?: string[] | null; ws: boolean }
     strategy: { shadow: boolean; minEdge: number; df: number }
+  }
+  news: {
+    enabled: boolean; sources: string[] | null
+    retention: { defaultDays: number; importantDays: number; announcementDays: number }
+    proxy: boolean
+    push?: NewsPushConfig
   }
 }
 export type SnapshotInfo = {

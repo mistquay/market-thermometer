@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsMarkerDate, olderCursor, planIngest, planRefillStep, summaryRequestCursor } from './newsLogic.mjs'
+import { defaultNewsPush, matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsMarkerDate, olderCursor, planIngest, planRefillStep, readNewsPush, summaryRequestCursor, withNewsPush } from './newsLogic.mjs'
 
 const item = (id, ts, importance = 0, extra = {}) => ({ id, source: 'sina_724', ts, title: id, content: '', url: '', codes: [], tags: [], importance, clusterId: '', market: 'cn', firstSeen: ts, sources: [], ...extra })
 
@@ -99,4 +99,22 @@ test('planRefillStep discards stale-generation results even for a full page', ()
   assert.equal(planRefillStep({ stopped: false, generation: 1, currentGeneration: 1, count: 49 }), 'done')
   assert.equal(planRefillStep({ stopped: false, generation: 1, currentGeneration: 1, count: 0 }), 'done')
   assert.equal(planRefillStep({ stopped: true, generation: 1, currentGeneration: 1, count: 50 }), 'discard')
+})
+
+test('readNewsPush falls back to disabled defaults when the key is missing', () => {
+  assert.deepEqual(readNewsPush({}), { enabled: false, minImportance: 3, watchedMinImportance: 2, quietStart: '', quietEnd: '' })
+  assert.deepEqual(readNewsPush({ news: { enabled: true } }), defaultNewsPush)
+  assert.deepEqual(readNewsPush({ news: { push: { enabled: true } } }), { ...defaultNewsPush, enabled: true })
+})
+
+test('withNewsPush preserves the rest of the news config and does not mutate input', () => {
+  const cfg = { listen: '127.0.0.1:8080', news: { enabled: false, sources: [], retention: { defaultDays: 7 }, proxy: false } }
+  const next = withNewsPush(cfg, { enabled: true, minImportance: 3, watchedMinImportance: 2, quietStart: '23:00', quietEnd: '07:00' })
+  assert.equal(next.news.enabled, false)
+  assert.deepEqual(next.news.sources, [])
+  assert.deepEqual(next.news.retention, { defaultDays: 7 })
+  assert.equal(next.news.proxy, false)
+  assert.equal(next.listen, '127.0.0.1:8080')
+  assert.equal(next.news.push.enabled, true)
+  assert.equal(cfg.news.push, undefined)
 })
