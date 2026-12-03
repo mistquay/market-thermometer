@@ -89,6 +89,33 @@ func TestLiveQuoteHubSummarizesLargeNewsBurst(t *testing.T) {
 	}
 }
 
+func TestLiveQuoteHubPublishesEveryNewsItemInBurst(t *testing.T) {
+	h := NewLiveQuoteHub(nil, nil, func() bool { return true })
+	t.Cleanup(h.Close)
+	events, stop := h.Subscribe("news")
+	defer stop()
+	for i := 0; i < 20; i++ {
+		h.PublishNews(ds.NewsItem{ID: "batch-" + strconv.Itoa(i), Title: "快讯"})
+	}
+	seen := map[string]bool{}
+	deadline := time.After(time.Second)
+	for len(seen) < 20 {
+		select {
+		case event := <-events:
+			if event.Type != "news" {
+				t.Fatalf("event type=%q", event.Type)
+			}
+			item, ok := event.Data.(NewsEvent)
+			if !ok {
+				t.Fatalf("event data=%T", event.Data)
+			}
+			seen[item.ID] = true
+		case <-deadline:
+			t.Fatalf("received %d/20 news items", len(seen))
+		}
+	}
+}
+
 func TestLiveQuoteHubStockInitialSnapshotOutsideSession(t *testing.T) {
 	var calls atomic.Int64
 	h := NewLiveQuoteHub(nil, func(context.Context, string, string) (any, error) { return calls.Add(1), nil }, func() bool { return false })

@@ -354,7 +354,7 @@ func (h *LiveQuoteHub) flushNewsBurst() {
 		return
 	}
 	for _, item := range items {
-		h.publishNewsItemLocked(item, recipients)
+		h.publishNewsItemLocked(item, map[chan LiveEvent]struct{}{})
 	}
 	h.mu.Unlock()
 }
