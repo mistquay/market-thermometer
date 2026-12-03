@@ -325,8 +325,8 @@ func TestNewsPushMessageEscapesMarkdownAndRejectsUnsafeURL(t *testing.T) {
 	item.URL = "javascript:alert(1)"
 	msg := newsPushMessage(item)
 	body := strings.Join(msg.Lines, "\n")
-	if strings.Contains(body, "[链接](") || !strings.Contains(body, `\[链接\]`) {
-		t.Fatalf("Markdown 未转义：%q", body)
+	if strings.Contains(body, "[链接](") || !strings.Contains(body, "［链接］") || strings.ContainsRune(body, '\\') {
+		t.Fatalf("Markdown 未中和：%q", body)
 	}
 	if strings.Contains(body, "javascript:") {
 		t.Fatalf("非 http/https 链接不得推送：%q", body)
@@ -335,6 +335,29 @@ func TestNewsPushMessageEscapesMarkdownAndRejectsUnsafeURL(t *testing.T) {
 	msg = newsPushMessage(item)
 	if !strings.Contains(strings.Join(msg.Lines, "\n"), "https://example.com/ok") {
 		t.Fatal("合法链接应保留")
+	}
+}
+
+// RL1：钉钉/企微不支持反斜杠转义、Telegram 纯文本，中和后不得出现反斜杠，也不再构成链接/加粗/标题语法。
+func TestSanitizeNewsMarkdownNeutralizesWithoutBackslashes(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"[点我](http://evil)", "［点我］（http://evil）"},
+		{"**加粗**", "＊＊加粗＊＊"},
+		{"# 标题", "标题"},
+		{"  ## 标题", "标题"},
+		{"(界面新闻)", "（界面新闻）"},
+		{"A|B `code` _x_ <b> ~s~", "A｜B 'code' ＿x＿ ＜b＞ ～s～"},
+		{"路径 C:\\temp", "路径 C:＼temp"},
+		{"第一行\n# 第二行", "第一行\n第二行"},
+	}
+	for _, c := range cases {
+		got := SanitizeNewsMarkdown(c.in)
+		if got != c.want {
+			t.Fatalf("SanitizeNewsMarkdown(%q)=%q want %q", c.in, got, c.want)
+		}
+		if strings.ContainsRune(got, '\\') {
+			t.Fatalf("输出不得含反斜杠：%q", got)
+		}
 	}
 }
 

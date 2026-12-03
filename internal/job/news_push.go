@@ -334,10 +334,10 @@ func newsSourceLabel(source string) string {
 }
 
 // newsPushMessage 只推标题、来源中文名、时间和链接，不推正文。
-// 标题是不可信文本：按纯文本处理，Markdown 控制字符转义；链接只允许 http/https。
+// 标题是不可信文本：按纯文本处理，Markdown 控制字符中和为全角；链接只允许 http/https。
 func newsPushMessage(item ds.NewsItem) notify.Message {
 	lines := []string{
-		escapeNewsMarkdown(item.Title),
+		SanitizeNewsMarkdown(item.Title),
 		"来源：" + newsSourceLabel(item.Source),
 		"时间：" + time.UnixMilli(item.TS).In(shanghaiLocation()).Format("2006-01-02 15:04"),
 	}
@@ -353,20 +353,55 @@ func newsPushSummaryMessage(items []ds.NewsItem) notify.Message {
 		if i >= newsPushSummaryMax {
 			break
 		}
-		lines = append(lines, escapeNewsMarkdown(item.Title))
+		lines = append(lines, SanitizeNewsMarkdown(item.Title))
 	}
 	return notify.Message{Title: "突发新闻摘要", Lines: lines}
 }
 
-// escapeNewsMarkdown 转义 Markdown 控制字符，防止新闻标题注入链接或格式。
-func escapeNewsMarkdown(s string) string {
+// SanitizeNewsMarkdown 把会构成 Markdown 语法的字符换成全角或安全字符，防止新闻标题注入链接或格式。
+// 不用反斜杠转义：钉钉/企业微信 Markdown 不支持反斜杠转义，Telegram 是纯文本，反斜杠会原样显示。
+// 行首的 #（含其前导空白）去掉，避免构成标题语法。
+func SanitizeNewsMarkdown(s string) string {
 	var b strings.Builder
+	lineStart := true
 	for _, r := range s {
-		switch r {
-		case '\\', '*', '_', '[', ']', '(', ')', '`', '#', '>', '~', '|', '!':
-			b.WriteByte('\\')
+		if lineStart {
+			if r == '#' || r == ' ' || r == '\t' {
+				continue
+			}
+			lineStart = false
 		}
-		b.WriteRune(r)
+		switch r {
+		case '\n':
+			lineStart = true
+			b.WriteRune(r)
+		case '[':
+			b.WriteRune('［')
+		case ']':
+			b.WriteRune('］')
+		case '(':
+			b.WriteRune('（')
+		case ')':
+			b.WriteRune('）')
+		case '`':
+			b.WriteRune('\'')
+		case '*':
+			b.WriteRune('＊')
+		case '_':
+			b.WriteRune('＿')
+		case '<':
+			b.WriteRune('＜')
+		case '>':
+			b.WriteRune('＞')
+		case '|':
+			b.WriteRune('｜')
+		case '~':
+			b.WriteRune('～')
+		case '\\':
+			b.WriteRune('＼')
+		default:
+			b.WriteRune(r)
+		}
 	}
 	return b.String()
 }
