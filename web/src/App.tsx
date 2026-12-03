@@ -41,6 +41,7 @@ import JobStatusPill from './JobStatusPill'
 import { rememberPaletteVisit } from './paletteRoutes'
 import { useToast } from './ui/Feedback'
 import { HASH_ALIASES, visibleWorkspaceNavigation } from './navigationModel'
+import { NewsList, NewsProvider, useNews } from './newsStore'
 
 const Overview = lazy(() => import('./Overview'))
 const History = lazy(() => import('./History'))
@@ -358,6 +359,7 @@ export default function App() {
   )
 
   return (
+    <NewsProvider>
     <OverviewDataContext.Provider value={{ data: overviewData, setData: setOverviewData }}>
     <div className="flex min-h-screen bg-[var(--bg)] text-[var(--ink)]">
       {/* 桌面端左侧栏 */}
@@ -474,6 +476,7 @@ export default function App() {
 
           <div className="flex items-center gap-2">
             <JobStatusPill />
+            <NewsButton />
             <AlertCenter createOpen={newAlertOpen} onCreateClose={() => setNewAlertOpen(false)} />
             <button
               type="button"
@@ -537,5 +540,11 @@ export default function App() {
       />
     </div>
     </OverviewDataContext.Provider>
+    </NewsProvider>
   )
+}
+
+function NewsButton() {
+  const { unread, markRead } = useNews(); const [open, setOpen] = useState(false)
+  return <><button type="button" className="btn btn-ghost relative text-xs" onClick={() => { setOpen(value => !value); markRead() }}>快讯{unread > 0 && <span className="ml-1 rounded-full bg-[var(--bad)] px-1.5 text-[10px] text-white">{unread > 99 ? '99+' : unread}</span>}</button>{open && <aside className="fixed right-3 top-16 z-50 w-[min(420px,calc(100vw-1.5rem))] rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl"><div className="mb-3 flex items-center justify-between"><strong>实时快讯</strong><button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={() => setOpen(false)}>关闭</button></div><NewsList limit={50} /></aside>}</>
 }

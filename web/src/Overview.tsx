@@ -26,6 +26,7 @@ import { useTheme } from './theme'
 import MarketBreadthPanel from './MarketBreadth'
 import { useLatest } from './hooks/useLatest'
 import { OverviewDataContext } from './overviewContext'
+import { NewsList, useNews } from './newsStore'
 
 type GaugeZone = { from: number; to: number; color: string; label?: string }
 const overviewTabs = [
@@ -270,6 +271,7 @@ export default function Overview() {
   const [modelHealth, setModelHealth] = useState<ModelHealth>()
   const [healthOpen, setHealthOpen] = useState(false)
   const { theme } = useTheme()
+  const news = useNews()
   const overviewRequest = useRef(0)
   const radarRequest = useLatest()
   const syncRequest = useLatest()
@@ -627,6 +629,7 @@ export default function Overview() {
 
   return (
     <div className="page">
+      <section className="panel mb-4 p-4"><div className="panel-head mb-2"><strong>最新快讯</strong><span className="muted text-xs">{news.items.length} 条实时同步</span></div><NewsList limit={30} /></section>
       {/* 顶栏标题 + 一站式子视图切换（不占左侧栏空间） */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>

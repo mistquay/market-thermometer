@@ -106,6 +106,7 @@ import type {
   WatchedFund,
   WorkspaceGroup,
   WorkspaceImportReport
+  ,NewsItem
 } from './types'
 
 export class ApiError extends Error {
@@ -250,6 +251,12 @@ export const api = {
     const qs = q.toString()
     return request<SecuritySeries>('GET', `/api/securities/${kind}/${encodeURIComponent(code)}/series${qs ? `?${qs}` : ''}`)
   },
+  news: (opts: { limit?: number; since?: number; before?: string; market?: string; minImportance?: number; codes?: string[] } = {}) => {
+    const q = new URLSearchParams(); q.set('limit', String(opts.limit ?? 50));
+    if (opts.since) q.set('since', String(opts.since)); if (opts.before) q.set('before', opts.before); if (opts.market) q.set('market', opts.market); if (opts.minImportance) q.set('minImportance', String(opts.minImportance)); if (opts.codes?.length) q.set('codes', opts.codes.slice(0, 50).join(','));
+    return requestList<NewsItem>(`/api/news?${q}`)
+  },
+  securityNews: (kind: string, code: string, limit = 100) => requestList<NewsItem>(`/api/securities/${kind}/${encodeURIComponent(code)}/news?limit=${limit}`),
   securityQuote: (kind: string, code: string) =>
     request<LiveQuote>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/quote`),
   securityIntraday: (kind: string, code: string, interval: string, offset = 0, limit = 320) =>

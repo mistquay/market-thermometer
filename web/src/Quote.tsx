@@ -1,7 +1,7 @@
 import { fmtNumber } from './fmt'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownRight, ArrowUpRight, CandlestickChart, NotebookPen, RefreshCw, Search, Star, Wallet, X } from 'lucide-react'
-import { api, type IntradayBar, type LiveQuote, type SecurityHit, type SecuritySeries } from './api'
+import { api, type IntradayBar, type LiveQuote, type NewsItem, type SecurityHit, type SecuritySeries } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { pct } from './temperature'
 import { useTheme } from './theme'
@@ -95,6 +95,7 @@ export default function Quote() {
   const [intradayLoading, setIntradayLoading] = useState(false)
   const [showOrderbook, setShowOrderbook] = useState(false)
   const [fills, setFills] = useState<FillItem[]>([])
+  const [securityNews, setSecurityNews] = useState<NewsItem[]>([])
   const [mode, setMode] = useState<'qfq' | 'hfq' | 'none'>('qfq')
   const [valTab, setValTab] = useState<ValTab>('pe')
   const [valWin, setValWin] = useState<ValWin>('5y')
@@ -255,6 +256,11 @@ export default function Quote() {
       activeKeyRef.current = ''
     }
   }, [target])
+
+  useEffect(() => {
+    if (!target || (target.kind !== 'stock' && target.kind !== 'fund')) { setSecurityNews([]); return }
+    api.securityNews(target.kind, target.code).then(setSecurityNews).catch(() => setSecurityNews([]))
+  }, [target?.kind, target?.code])
 
   const stockTarget = target && (target.kind === 'stock' || target.kind === 'fund') ? target : null
   const lastMinute = useRef('')
@@ -596,6 +602,9 @@ export default function Quote() {
       markers.push({ date: tradeFocus.from, side: 'buy', text: '策略买入' })
       if (!tradeFocus.open) markers.push({ date: tradeFocus.to, side: 'sell', text: '策略清仓' })
     }
+    const newsByDate = new Map<string, NewsItem[]>()
+    for (const item of securityNews) { if (item.importance < 2) continue; const date = new Date(item.ts).toISOString().slice(0, 10); const list = newsByDate.get(date) ?? []; if (list.length < 5) { list.push(item); newsByDate.set(date, list) } }
+    for (const [date, list] of newsByDate) markers.push({ date, side: 'sell', text: `新闻 ${list.length}`, detail: list.map(item => item.title).join('；') })
     const base = {
       dates,
       close,
@@ -612,7 +621,7 @@ export default function Quote() {
       comparisonFrom && benchmark?.from === comparisonFrom && !benchmarkError ? benchmark.closes : undefined)
   // Theme changes refresh CSS variables used while building this chart option.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, prices, modeText, hasK, fills, theme, interval, intradayBars, target, liveQuote, mode, technical, comparisonFrom, benchmark, benchmarkError, tradeFocus])
+  }, [data, prices, modeText, hasK, fills, securityNews, theme, interval, intradayBars, target, liveQuote, mode, technical, comparisonFrom, benchmark, benchmarkError, tradeFocus])
 
   const [renderer, setRenderer] = useKlineRenderer()
 
