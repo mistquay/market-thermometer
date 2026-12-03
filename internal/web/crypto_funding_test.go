@@ -6,8 +6,11 @@ import (
 	"math"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	ds "market-thermometer/internal/datasource"
 )
 
 type fundingTestTransport func(*http.Request) (*http.Response, error)
@@ -68,5 +71,36 @@ func TestCryptoFundingCachesFallbackAndOutage(t *testing.T) {
 	rate = monitor.rate(ctx, "BTCUSDT", now)
 	if rate == nil || rate.Source != "okx" || rate.Rate != -0.0002 || rate.Hours != 8 || rate.Annual == nil || math.Abs(*rate.Annual+0.219) > 1e-12 {
 		t.Fatalf("OKX rate=%+v", rate)
+	}
+}
+
+// X1：fapi 无公共镜像，451 只短路并记入源健康；短路期内不再请求，到期后重新探测。
+func TestCryptoFundingBinance451ShortCircuitAndRecovery(t *testing.T) {
+	var monitor fundingMonitor
+	monitor.configure([]string{"binance"}, "")
+	var fapiCalls atomic.Int32
+	monitor.client.Transport = fundingTestTransport(func(r *http.Request) (*http.Response, error) {
+		fapiCalls.Add(1)
+		return &http.Response{StatusCode: http.StatusUnavailableForLegalReasons, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})
+	ctx, now := context.Background(), time.Now()
+	if got := monitor.rate(ctx, "BTCUSDT", now); got != nil || fapiCalls.Load() != 1 {
+		t.Fatalf("first 451: %+v calls=%d", got, fapiCalls.Load())
+	}
+	if got := monitor.rate(ctx, "BTCUSDT", now.Add(6*time.Minute)); got != nil || fapiCalls.Load() != 1 {
+		t.Fatalf("blocked fapi must be skipped: %+v calls=%d", got, fapiCalls.Load())
+	}
+	monitor.gate.Block("https://fapi.binance.com", time.Now().Add(-31*time.Minute))
+	if got := monitor.rate(ctx, "BTCUSDT", now.Add(12*time.Minute)); got != nil || fapiCalls.Load() != 2 {
+		t.Fatalf("expired fapi must be probed again: %+v calls=%d", got, fapiCalls.Load())
+	}
+	healthy := false
+	for _, h := range ds.SourceHealthSnapshot() {
+		if h.Host == "fapi.binance.com" && h.LastStatus == http.StatusUnavailableForLegalReasons {
+			healthy = true
+		}
+	}
+	if !healthy {
+		t.Fatal("fapi 451 未记入源健康")
 	}
 }

@@ -129,7 +129,7 @@ func Dial(ctx context.Context, rawURL, proxyURL string) (*Conn, error) {
 	_ = nc.SetDeadline(time.Time{})
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		nc.Close()
-		return nil, fmt.Errorf("ws handshake status: %s", resp.Status)
+		return nil, &HandshakeError{Status: resp.StatusCode, text: resp.Status}
 	}
 	h := sha1.Sum([]byte(key + wsGUID))
 	wantAccept := base64.StdEncoding.EncodeToString(h[:])
@@ -139,6 +139,14 @@ func Dial(ctx context.Context, rawURL, proxyURL string) (*Conn, error) {
 	}
 	return &Conn{netConn: nc, br: br}, nil
 }
+
+// HandshakeError 是非 101 的握手响应；Status 供调用方对 451/403 做短路降级。
+type HandshakeError struct {
+	Status int
+	text   string
+}
+
+func (e *HandshakeError) Error() string { return "ws handshake status: " + e.text }
 
 // WriteText 发送一条文本消息（按 RFC 6455 客户端要求进行掩码）。
 func (c *Conn) WriteText(payload []byte) error { return c.writeFrame(0x1, payload) }

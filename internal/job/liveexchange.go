@@ -3,6 +3,8 @@ package job
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,7 +17,7 @@ import (
 
 type exchangeFeed struct {
 	source string
-	url    string
+	urls   []string
 	args   any
 	decode func([]byte) (string, LiveEvent)
 }
@@ -56,7 +58,7 @@ func cryptoFeeds(venue string, symbols []string) []exchangeFeed {
 			prefix := strings.ToLower(symbol)
 			channels = append(channels, prefix+"@ticker", prefix+"@kline_1m")
 		}
-		return []exchangeFeed{{venue, "wss://stream.binance.com:443/ws", map[string]any{"method": "SUBSCRIBE", "params": channels, "id": 1}, decodeBinanceLive}}
+		return []exchangeFeed{{venue, []string{"wss://stream.binance.com:443/ws", "wss://data-stream.binance.vision:443/ws"}, map[string]any{"method": "SUBSCRIBE", "params": channels, "id": 1}, decodeBinanceLive}}
 	case "okx":
 		byInst := make(map[string]string, len(symbols))
 		for _, symbol := range symbols {
@@ -68,7 +70,7 @@ func cryptoFeeds(venue string, symbols []string) []exchangeFeed {
 			for _, symbol := range symbols {
 				channels = append(channels, map[string]string{"channel": spec.channel, "instId": okx.InstID(symbol)})
 			}
-			feeds = append(feeds, exchangeFeed{venue, "wss://ws.okx.com:8443/ws/v5/" + spec.path, map[string]any{"op": "subscribe", "args": channels}, func(raw []byte) (string, LiveEvent) {
+			feeds = append(feeds, exchangeFeed{venue, []string{"wss://ws.okx.com:8443/ws/v5/" + spec.path}, map[string]any{"op": "subscribe", "args": channels}, func(raw []byte) (string, LiveEvent) {
 				return decodeOKXLive(raw, byInst)
 			}})
 		}
@@ -99,18 +101,52 @@ func reconnectLive(ctx context.Context, base time.Duration, read func() bool) {
 }
 
 func (h *LiveQuoteHub) readExchange(ctx context.Context, feed exchangeFeed, proxy string) bool {
+	for _, url := range feed.urls {
+		if h.venueGate.Blocked(url, time.Now()) {
+			continue
+		}
+		received, blocked := h.dialExchange(ctx, feed, url, proxy)
+		if blocked {
+			continue
+		}
+		return received
+	}
+	// 全部候选短路：等到最早到期时刻再探测，不发请求也不空转重试。
+	if until := h.venueGate.NextAllowed(feed.urls, time.Now()); !until.IsZero() {
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Until(until)):
+		}
+	}
+	return false
+}
+
+// dialExchange 连接单个候选地址；451/403 握手失败时短路该地址并报告 blocked，
+// 由 readExchange 改用下一个候选；其余失败交给重连退避。
+func (h *LiveQuoteHub) dialExchange(ctx context.Context, feed exchangeFeed, url, proxy string) (received bool, blocked bool) {
+	started := time.Now()
 	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	conn, err := ws.Dial(dialCtx, feed.url, proxy)
+	conn, err := ws.Dial(dialCtx, url, proxy)
 	cancel()
 	if err != nil {
-		return false
+		var he *ws.HandshakeError
+		if errors.As(err, &he) {
+			ds.RecordSourceHealth(url, he.Status, time.Since(started), true)
+			if he.Status == http.StatusUnavailableForLegalReasons || he.Status == http.StatusForbidden {
+				h.venueGate.Block(url, time.Now())
+				return false, true
+			}
+		} else {
+			ds.RecordSourceHealth(url, 0, time.Since(started), true)
+		}
+		return false, false
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	args, _ := json.Marshal(feed.args)
 	if err := conn.WriteText(args); err != nil {
-		return false
+		return false, false
 	}
 	if feed.source == "okx" {
 		pingCtx, stopPing := context.WithCancel(ctx)
@@ -131,18 +167,18 @@ func (h *LiveQuoteHub) readExchange(ctx context.Context, feed exchangeFeed, prox
 			}
 		}()
 	}
-	received := false
+	received = false
 	for ctx.Err() == nil {
 		raw, err := conn.ReadMessage(35 * time.Second)
 		if err != nil {
-			return received
+			return received, false
 		}
 		if symbol, event := feed.decode(raw); symbol != "" && ctx.Err() == nil {
 			h.publish("crypto:"+symbol, nil, event, feed.source)
 			received = true
 		}
 	}
-	return received
+	return received, false
 }
 
 func decodeBinanceLive(raw []byte) (string, LiveEvent) {

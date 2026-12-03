@@ -1,12 +1,13 @@
 // Package binance 是币安现货公共行情插件（加密货币 K 线与最新价，无需 API Key）。
 //
 // 接口：/api/v3/klines（每次最多 1000 根）、/api/v3/ticker/price。按 IP 计权重限流（每分钟 6000），
-// 本插件每次请求间隔至少 100ms。大陆网络无法直连，需在海外服务器或经代理运行。
+// 本插件每次请求间隔至少 100ms。主站 451/403 时短路 30 分钟并自动降级到 data-api.binance.vision 公共镜像。
 package binance
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -22,49 +23,70 @@ const Name = "binance"
 
 func init() {
 	plugin.MustRegister(plugin.Manifest{Name: Name, Kind: plugin.KindCrypto, Label: "币安现货",
-		Description:  "币安公共行情：加密货币 K 线（1m–1d）与最新价，无需 API Key；大陆网络需代理或海外服务器",
+		Description:  "币安公共行情：加密货币 K 线（1m–1d）与最新价，无需 API Key；主站 451/403 自动降级公共镜像",
 		Capabilities: []string{"klines", "price"},
-		Config:       []plugin.Field{{Key: "base", Label: "接口地址", Help: "默认 https://api.binance.com"}}})
+		Config:       []plugin.Field{{Key: "base", Label: "接口地址", Help: "留空按候选 api.binance.com → data-api.binance.vision 自动降级；填写则固定地址不切换"}}})
 	ds.RegisterKline(Name, func(env ds.Env) (ds.KlineSource, error) {
-		base := "https://api.binance.com"
+		bases := DefaultBases
 		if v, ok := env.Options["base"].(string); ok && v != "" {
-			base = strings.TrimRight(v, "/")
+			bases = []string{strings.TrimRight(v, "/")}
 		}
-		return &Source{base: base, http: env.HTTP, now: env.Now}, nil
+		return &Source{bases: bases, http: env.HTTP, now: env.Now}, nil
 	})
 }
 
+// DefaultBases 是现货 REST 候选列表：主站优先，公共镜像兜底；451/403 短路当前地址改用下一个。
+var DefaultBases = []string{"https://api.binance.com", "https://data-api.binance.vision"}
+
 type Source struct {
-	base string
-	http *http.Client
-	now  func() time.Time
+	bases []string
+	http  *http.Client
+	now   func() time.Time
 
 	mu   sync.Mutex
 	next time.Time
+	gate ds.VenueGate
 }
 
 func (s *Source) Name() string { return Name }
 
 func (s *Source) get(ctx context.Context, path string, v any) error {
-	s.mu.Lock()
-	wait := time.Until(s.next)
-	s.next = time.Now().Add(max(wait, 0) + 100*time.Millisecond)
-	s.mu.Unlock()
-	if wait > 0 {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(wait):
+	var lastErr error
+	for _, base := range s.bases {
+		if s.gate.Blocked(base, s.now()) {
+			continue
 		}
-	}
-	body, err := ds.GetBody(ctx, s.http, s.base+path, nil)
-	if err != nil {
+		s.mu.Lock()
+		wait := time.Until(s.next)
+		s.next = time.Now().Add(max(wait, 0) + 100*time.Millisecond)
+		s.mu.Unlock()
+		if wait > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(wait):
+			}
+		}
+		body, err := ds.GetBody(ctx, s.http, base+path, nil)
+		if err == nil {
+			if err := json.Unmarshal(body, v); err != nil {
+				return fmt.Errorf("binance: decode %.200s: %w", body, err)
+			}
+			return nil
+		}
+		lastErr = err
+		var he *ds.HTTPError
+		if errors.As(err, &he) && (he.Status == http.StatusUnavailableForLegalReasons || he.Status == http.StatusForbidden) {
+			// 451/403：短路该地址 30 分钟（源健康已由请求层记录），改用下一个候选。
+			s.gate.Block(base, s.now())
+			continue
+		}
 		return fmt.Errorf("binance: %w", err)
 	}
-	if err := json.Unmarshal(body, v); err != nil {
-		return fmt.Errorf("binance: decode %.200s: %w", body, err)
+	if lastErr == nil {
+		return fmt.Errorf("binance: 全部候选地址因 451/403 短路，%s 后重试", ds.VenueBlockCooldown)
 	}
-	return nil
+	return fmt.Errorf("binance: %w", lastErr)
 }
 
 func (s *Source) Klines(ctx context.Context, symbol, interval string, from, to int64) ([]ds.Kline, error) {

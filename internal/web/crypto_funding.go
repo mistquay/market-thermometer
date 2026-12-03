@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/okx"
 )
 
@@ -36,6 +37,7 @@ type fundingMonitor struct {
 	venues  []string
 	client  *http.Client
 	entries map[string]*fundingEntry
+	gate    ds.VenueGate
 }
 
 func (m *fundingMonitor) configure(sources []string, proxy string) {
@@ -90,7 +92,7 @@ func (m *fundingMonitor) rate(ctx context.Context, symbol string, now time.Time)
 	m.entries[symbol] = entry
 	m.mu.Unlock()
 
-	value := fetchCryptoFunding(ctx, client, venues, symbol)
+	value := fetchCryptoFunding(ctx, client, venues, symbol, &m.gate)
 	m.mu.Lock()
 	if m.entries[symbol] == entry {
 		if ctx.Err() != nil {
@@ -104,10 +106,10 @@ func (m *fundingMonitor) rate(ctx context.Context, symbol string, now time.Time)
 	return entry.value
 }
 
-func fetchCryptoFunding(ctx context.Context, client *http.Client, venues []string, symbol string) *cryptoFundingRate {
+func fetchCryptoFunding(ctx context.Context, client *http.Client, venues []string, symbol string, gate *ds.VenueGate) *cryptoFundingRate {
 	for _, venue := range venues {
 		request, cancel := context.WithTimeout(ctx, 3*time.Second)
-		value := fetchVenueFunding(request, client, venue, symbol)
+		value := fetchVenueFunding(request, client, venue, symbol, gate)
 		cancel()
 		if value != nil {
 			return value
@@ -116,7 +118,7 @@ func fetchCryptoFunding(ctx context.Context, client *http.Client, venues []strin
 	return nil
 }
 
-func fetchVenueFunding(ctx context.Context, client *http.Client, source, symbol string) *cryptoFundingRate {
+func fetchVenueFunding(ctx context.Context, client *http.Client, source, symbol string, gate *ds.VenueGate) *cryptoFundingRate {
 	var raw string
 	var hours float64
 	switch source {
@@ -129,7 +131,8 @@ func fetchVenueFunding(ctx context.Context, client *http.Client, source, symbol 
 				To   string `json:"nextFundingTime"`
 			} `json:"data"`
 		}
-		if !fundingJSON(ctx, client, "https://www.okx.com/api/v5/public/funding-rate?instId="+url.QueryEscape(okx.InstID(symbol)+"-SWAP"), &out) || out.Code != "0" || len(out.Data) == 0 {
+		ok, _ := fundingJSON(ctx, client, "https://www.okx.com/api/v5/public/funding-rate?instId="+url.QueryEscape(okx.InstID(symbol)+"-SWAP"), &out)
+		if !ok || out.Code != "0" || len(out.Data) == 0 {
 			return nil
 		}
 		row := out.Data[0]
@@ -140,10 +143,18 @@ func fetchVenueFunding(ctx context.Context, client *http.Client, source, symbol 
 			hours = float64(to-from) / float64(time.Hour.Milliseconds())
 		}
 	case "binance":
+		const fapiBase = "https://fapi.binance.com"
+		if gate.Blocked(fapiBase, time.Now()) {
+			return nil
+		}
 		var out struct {
 			Rate string `json:"lastFundingRate"`
 		}
-		if !fundingJSON(ctx, client, "https://fapi.binance.com/fapi/v1/premiumIndex?symbol="+url.QueryEscape(symbol), &out) {
+		ok, status := fundingJSON(ctx, client, fapiBase+"/fapi/v1/premiumIndex?symbol="+url.QueryEscape(symbol), &out)
+		if !ok {
+			if status == http.StatusUnavailableForLegalReasons || status == http.StatusForbidden {
+				gate.Block(fapiBase, time.Now())
+			}
 			return nil
 		}
 		raw = out.Rate
@@ -151,7 +162,11 @@ func fetchVenueFunding(ctx context.Context, client *http.Client, source, symbol 
 			Symbol string  `json:"symbol"`
 			Hours  float64 `json:"fundingIntervalHours"`
 		}
-		if fundingJSON(ctx, client, "https://fapi.binance.com/fapi/v1/fundingInfo", &overrides) {
+		ok, status = fundingJSON(ctx, client, fapiBase+"/fapi/v1/fundingInfo", &overrides)
+		if !ok && (status == http.StatusUnavailableForLegalReasons || status == http.StatusForbidden) {
+			gate.Block(fapiBase, time.Now())
+		}
+		if ok {
 			hours = 8 // 交易所只在该接口返回调整过的合约。
 			for _, item := range overrides {
 				if item.Symbol == symbol {
@@ -172,17 +187,24 @@ func fetchVenueFunding(ctx context.Context, client *http.Client, source, symbol 
 	return out
 }
 
-func fundingJSON(ctx context.Context, client *http.Client, endpoint string, target any) bool {
+// fundingJSON 请求并解析，返回 HTTP 状态码供调用方对 451/403 短路；源健康在此统一记录。
+func fundingJSON(ctx context.Context, client *http.Client, endpoint string, target any) (bool, int) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return false
+		return false, 0
 	}
+	started := time.Now()
 	res, err := client.Do(req)
 	if err != nil {
-		return false
+		ds.RecordSourceHealth(endpoint, 0, time.Since(started), true)
+		return false, 0
 	}
 	defer res.Body.Close()
-	return res.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(target) == nil
+	ds.RecordSourceHealth(endpoint, res.StatusCode, time.Since(started), res.StatusCode != http.StatusOK)
+	if res.StatusCode != http.StatusOK {
+		return false, res.StatusCode
+	}
+	return json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(target) == nil, res.StatusCode
 }
 
 func (s *Server) cryptoFunding(w http.ResponseWriter, r *http.Request) {

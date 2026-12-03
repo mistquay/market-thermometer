@@ -70,6 +70,7 @@ type LiveQuoteHub struct {
 	symbols      []string
 	proxy        string
 	stopExchange context.CancelFunc
+	venueGate    ds.VenueGate
 	newsBurst    []ds.NewsItem
 	newsTimer    *time.Timer
 }
