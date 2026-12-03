@@ -94,17 +94,78 @@ func (h *NewsHub) FetchOnce(ctx context.Context) ([]NewsSourceReport, error) {
 }
 
 func (h *NewsHub) Run(ctx context.Context) {
-	ticker := time.NewTicker(60 * time.Second)
-	defer ticker.Stop()
-	_, _ = h.FetchOnce(ctx)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if _, err := h.FetchOnce(ctx); err != nil {
-				log.Printf("新闻采集部分失败：%v", err)
+	var wg sync.WaitGroup
+	for i, source := range h.sources {
+		wg.Add(1)
+		go func(index int, source ds.NewsSource) {
+			defer wg.Done()
+			stagger := time.Duration(index) * 500 * time.Millisecond
+			timer := time.NewTimer(stagger)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
 			}
+			backoff := time.Duration(0)
+			for ctx.Err() == nil {
+				items, _, err := source.Fetch(ctx, "")
+				if err == nil {
+					backoff = 0
+					h.saveFetched(ctx, source.Name(), items)
+				} else {
+					if backoff == 0 {
+						backoff = 5 * time.Second
+					} else {
+						backoff *= 2
+						if backoff > 10*time.Minute {
+							backoff = 10 * time.Minute
+						}
+					}
+					log.Printf("新闻源 %s 失败，%s 后重试：%v", source.Name(), backoff, err)
+				}
+				wait := sourceInterval(source.Name())
+				if backoff > wait {
+					wait = backoff
+				}
+				timer := time.NewTimer(wait)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
+		}(i, source)
+	}
+	wg.Wait()
+}
+
+func sourceInterval(name string) time.Duration {
+	if name == "eastmoney_notice" {
+		return 90 * time.Second
+	}
+	if strings.Contains(name, "rss") || name == "okx_announce" {
+		return 60 * time.Second
+	}
+	return 20 * time.Second
+}
+
+func (h *NewsHub) saveFetched(ctx context.Context, source string, items []ds.NewsItem) {
+	prepared := h.prepare(ctx, items)
+	if len(prepared) == 0 {
+		return
+	}
+	if _, err := h.store.SaveNews(ctx, prepared); err != nil {
+		log.Printf("新闻源 %s 写入失败：%v", source, err)
+		return
+	}
+	h.mu.RLock()
+	publish := h.publish
+	h.mu.RUnlock()
+	if publish != nil {
+		for _, item := range prepared {
+			publish(item)
 		}
 	}
 }
