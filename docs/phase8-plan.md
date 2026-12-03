@@ -60,11 +60,11 @@
 ### 0.5 Batch S 实测修订
 
 - **S1**：PowerShell 的 TLS 栈在本机无法建立这些 HTTPS 请求，已改用标准库 `net/http` 采样器完成 30 分钟并发采样。东财 `fastColumn=101/102` 分别返回宏观和个股/板块栏目，不传值返回业务错误，`sortEnd` 作为游标，不能用页码代替。原采样的东财公告 400 是参数错误，修正为 `page_size/page_index/ann_type` 后恢复默认启用；金十 502 是请求头错误，修正为网页内置 `x-app-id`、`x-version` 和 `Referer` 后可取数据，但仍默认关闭并过滤 `lock=true` VIP 条目。重要度字段语义未确认的按 0 处理。财联社签名错误，继续不启用。
-- **S2**：MAC 板块列表、个股归属和资金流在本轮出现 8 秒连接超时，不能作为 T1 的唯一来源。异动、涨跌排行、集合竞价和 F10 可用。`ExKLine` 仅美股 TSLA 稳定返回 20 根，港股和期货抽样返回空列表，因此 T3 暂缓。
+- **S2**：RA4 改用 `NewMAC` 的 MAC 专用地址和 `ExHostAddresses` 重测。行业/概念板块、板块成员、个股归属和资金流均成功；`ExList`/`GoodsList` 动态扫描发现股指期货 `IC2612` 并成功取 20 根日线，未发现港股、商品期货、国债期货真实代码，相关结论为未知。T1 改为可接入 MAC 且保留 CSV 回退，T3 仍不能作为全球备用源。
 - **S3**：`api.binance.com` 现货 REST 和 `stream.binance.com` WS 均返回 451，Vision 镜像 REST/WS 可用。`fstream` 本轮只观察到握手，未在窗口内收到 markPrice、aggTrade 或 forceOrder 消息。OKX 永续 REST 与 `liquidation-orders` WS 可用，后续 X1 应先切 Vision 并保留健康状态。
 - **S4**：副本迁移前后 20 组 `(symbol, interval)` 行数一致，`BTCUSDT 1d` 抽查 50 根逐字段一致，第一次打开耗时约 545ms，第二次幂等打开约 38ms。迁移版本标记为 `crypto_bar_venue_market_v2`，失败时事务回滚并保留旧表。
 
-S2 的 T 组描述已同步收窄为可选能力，S3 的币安镜像结论作为 X1 的前置条件。调用方口径检查覆盖加密页 REST、`crypto_resonance`、告警、Polymarket shadow、数据新鲜度和同步器，旧接口继续默认读取 `crypto.sources` 首个有数据的现货来源，并在加密 K 线 REST 响应中返回实际来源。
+S2 的 T 组描述已按 RA4 重测结果更新，S3 的币安镜像结论作为 X1 的前置条件。调用方口径检查覆盖加密页 REST、`crypto_resonance`、告警、Polymarket shadow、数据新鲜度和同步器，旧接口继续默认读取 `crypto.sources` 首个有数据的现货来源，并在加密 K 线 REST 响应中返回实际来源。
 
 ---
 
@@ -262,8 +262,8 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 ### Batch T：通达信能力深挖（以 S2 结论为准，不可用的项目直接删掉）
 
 #### T1 行业 / 概念板块映射替代 CSV
-- 用 `MACBoardList`、`MACBoardMembers`（以及 `MACSymbolBelongBoard`）作为可选同步源，每天一次，写入本地表并接入源健康与重试。
-- CSV 仍是默认主路径，MAC 成功后才作为增量或覆盖来源，不能在 MAC 超时期间阻塞行业映射。
+- 用 `MACBoardList`、`MACBoardMembers`、`MACSymbolBelongBoard` 和可选的 `MACCapitalFlow` 作为同步源，每天一次，写入本地表并接入源健康与重试。RA4 已确认正确 MAC 主站地址下四项均可返回。
+- CSV 作为回退路径，MAC 成功时可作为增量或覆盖来源，不能在 MAC 超时期间阻塞行业映射。
 - Brinson 归因中“其他”一类的占比要明显下降，验收时给出改造前后的数字。
 - **建议 Commit**：`feat(tdx): sync industry and concept boards from TDX MAC T1`
 
@@ -273,7 +273,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 - **建议 Commit**：`feat(web): show TDX capital flow, unusual moves and top boards T2`
 
 #### T3 扩展行情补充全球市场（可选）
-- 目前仅美股 TSLA 抽样稳定返回，港股和期货样本为空。任务暂缓，后续先从 `ExList` 动态发现有报价品种，再决定是否作为 `global.go` 的备用来源。
+- RA4 从 `ExList`/`GoodsList` 动态发现股指期货 `IC2612` 并成功返回 20 根日线；港股、商品期货、国债期货在 100 页列表扫描中没有真实代码，结论为未知。暂不接入 `global.go` 的默认备用来源，后续发现真实品种后再做小范围验证。
 - **建议 Commit**：`feat(tdx): add extended market daily bars as global index fallback T3`
 
 ### Batch P：可选外部插件（须用户同意后再开工）
@@ -330,3 +330,4 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | RA1 | 已修复兼容加密读取按时间戳合并交易所序列。相同时间戳按 `crypto.sources` 优先级取值，最新一根返回实际来源；副本 `BTCUSDT` 读取结果为 `1d=2026-11-30T00:00:00Z`、`1h=2026-12-02T17:00:00Z`，与审核表中的 OKX 日期一致。 | `6778d3d` |
 | RA2 | 计划修订完成。X3 增加单一 venue 向前分页回填前置项，包含限速、每轮页数上限、可取消和源健康记录，本轮不实现。 | 待提交 |
 | RA3 | 重测确认东财公告修正参数 10/10 次 HTTP 200，金十修正请求头 10/10 次 HTTP 200；金十样本包含 `important` 与 `lock=true`，VIP 锁定条目过滤。离线重算确认新浪和同花顺原始“去重”分别受整页重复影响，单条新闻首次看到延迟因原始样本缺少配对时间，结论为未知；东财 `titleColor`、同花顺 `color`、华尔街见闻 `score`、新浪 `tag` 的稳定重要度语义未知，按 0 处理。东财公告恢复默认启用，金十仍默认关闭。 | 待提交 |
+| RA4 | 使用正确 MAC/Ex 主站重测：行业板块、概念板块、板块成员、个股归属和资金流均成功；动态发现股指期货 `IC2612` 并返回 20 根日线。100 页 `GoodsList` 扫描未发现港股、商品期货、国债期货真实代码，结论为未知，不猜代码。T1 改为 MAC 同步加 CSV 回退，T3 不作为全球备用源。 | 待提交 |
