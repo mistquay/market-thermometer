@@ -29,10 +29,11 @@ type Config struct {
 	Stocks        Stocks  `yaml:"stocks" json:"stocks"`
 	Funds         Funds   `yaml:"funds" json:"funds"`
 	// Plugins 是外部进程插件。可执行文件与参数只能由本机导入或 CLI 配置（Web 只读，防止任意命令执行）。
-	Plugins    []Plugin   `yaml:"plugins" json:"plugins"`
-	Crypto     Crypto     `yaml:"crypto" json:"crypto"`
-	News       News       `yaml:"news" json:"news"`
-	Polymarket Polymarket `yaml:"polymarket" json:"polymarket"`
+	Plugins        []Plugin   `yaml:"plugins" json:"plugins"`
+	Crypto         Crypto     `yaml:"crypto" json:"crypto"`
+	News           News       `yaml:"news" json:"news"`
+	Polymarket     Polymarket `yaml:"polymarket" json:"polymarket"`
+	newsConfigured bool
 }
 
 type News struct {
@@ -41,6 +42,9 @@ type News struct {
 	Retention NewsRetention `yaml:"retention" json:"retention"`
 	Proxy     bool          `yaml:"proxy" json:"proxy"`
 }
+
+// MarkNewsConfigured 保留数据库或显式配置中的 enabled=false。
+func (c *Config) MarkNewsConfigured() { c.newsConfigured = true }
 
 type NewsRetention struct {
 	DefaultDays      int `yaml:"default_days" json:"defaultDays"`
@@ -258,7 +262,7 @@ func (c *Config) Normalize() error {
 	if c.News.Retention.AnnouncementDays <= 0 {
 		c.News.Retention.AnnouncementDays = 365
 	}
-	if c.News.Sources == nil {
+	if c.News.Sources == nil && !c.newsConfigured {
 		c.News.Enabled = true
 		c.News.Sources = append([]string(nil), Default().News.Sources...)
 	}
@@ -308,6 +312,10 @@ func Load(path string) (*Config, error) {
 	c := &Config{}
 	if err := yaml.Unmarshal(b, c); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	var raw map[string]any
+	if err := yaml.Unmarshal(b, &raw); err == nil {
+		_, c.newsConfigured = raw["news"]
 	}
 	if err := c.Normalize(); err != nil {
 		return nil, err

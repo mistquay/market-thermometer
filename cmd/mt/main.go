@@ -271,19 +271,7 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 		crypto:    job.NewCryptoSyncer(st, nil, nil, nil, 15*time.Minute),
 		pm:        job.NewPMSyncer(st, nil, nil, 30, 10*time.Minute),
 	}
-	newsSources := newsds.NewBuiltin(&http.Client{Timeout: 15 * time.Second})
-	newsByName := make(map[string]ds.NewsSource, len(newsSources))
-	for _, source := range newsSources {
-		newsByName[source.Name()] = source
-	}
-	selectedNews := make([]ds.NewsSource, 0, len(cfg.News.Sources))
-	if cfg.News.Enabled {
-		for _, name := range cfg.News.Sources {
-			if source, ok := newsByName[name]; ok {
-				selectedNews = append(selectedNews, source)
-			}
-		}
-	}
+	selectedNews := buildNewsSources(cfg)
 	a.news = job.NewNewsHub(st, selectedNews)
 
 	dataDir := filepath.Dir(dbPath)
@@ -431,6 +419,7 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	}
 	stockSrcs, _ := a.applyRuntimeStock(env, cfg)
 	a.applyRuntimeNotify(cfg)
+	a.news.Reconfigure(buildNewsSources(cfg))
 	cryptoNames := a.applyRuntimeCrypto(cfg)
 	a.applyRuntimePM(cfg)
 
@@ -462,6 +451,31 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	}
 	a.mu.Unlock()
 	return nil
+}
+
+func buildNewsSources(cfg *config.Config) []ds.NewsSource {
+	if cfg == nil || !cfg.News.Enabled {
+		return nil
+	}
+	transport, err := outboundTransport(cfg, cfg.News.Proxy)
+	if err != nil {
+		log.Printf("新闻代理配置无效，改用直连：%v", err)
+		transport = &http.Transport{Proxy: nil}
+	}
+	all := newsds.NewBuiltin(&http.Client{Timeout: 15 * time.Second, Transport: transport})
+	byName := make(map[string]ds.NewsSource, len(all))
+	for _, source := range all {
+		byName[source.Name()] = source
+	}
+	selected := make([]ds.NewsSource, 0, len(cfg.News.Sources))
+	for _, name := range cfg.News.Sources {
+		if source, ok := byName[name]; ok {
+			selected = append(selected, source)
+		} else {
+			log.Printf("未知新闻源 %q，已跳过", name)
+		}
+	}
+	return selected
 }
 
 func cryptoProxy(cfg *config.Config) string {
@@ -637,6 +651,21 @@ func cmdServe(args []string) error {
 	if *schedule {
 		if a.news != nil && a.cfg.News.Enabled {
 			go a.news.Run(ctx)
+			go func() {
+				ticker := time.NewTicker(time.Hour)
+				defer ticker.Stop()
+				retention := store.NewsRetention{DefaultDays: a.cfg.News.Retention.DefaultDays, ImportantDays: a.cfg.News.Retention.ImportantDays, AnnouncementDays: a.cfg.News.Retention.AnnouncementDays}
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case now := <-ticker.C:
+						if _, err := a.store.CleanupNews(ctx, now, retention, 500); err != nil {
+							log.Printf("新闻保留期清理失败：%v", err)
+						}
+					}
+				}
+			}()
 			log.Printf("新闻采集已启用：%v", a.cfg.News.Sources)
 		}
 		go job.NewScheduler(a.runner, pusher).Run(ctx)

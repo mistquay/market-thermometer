@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -300,12 +301,13 @@ func (s *Server) cryptoFreshness(ctx context.Context, now time.Time) (freshnessD
 		return m, nil
 	}
 	symbols, intervals := c.Symbols(), c.Intervals()
+	venues := c.Venues()
 	m.Total, m.Detail = len(symbols)*len(intervals), "按已配置交易对和归档周期统计。"
 	rows, err := s.store.KlineCoverages(ctx)
 	if err != nil {
 		return m, err
 	}
-	seen := map[string]bool{}
+	latest := map[string]int64{}
 	for _, item := range rows {
 		if item.Market != "spot" {
 			continue
@@ -314,13 +316,17 @@ func (s *Server) cryptoFreshness(ctx context.Context, now time.Time) (freshnessD
 			continue
 		}
 		key := item.Symbol + "\x00" + item.Interval
-		if seen[key] {
+		if len(venues) > 0 && !slices.Contains(venues, item.Venue) {
 			continue
 		}
-		seen[key] = true
+		latest[key] = max(latest[key], item.Last)
+	}
+	for key, last := range latest {
+		_ = key
 		m.Covered++
-		duration := ds.KlineIntervals[item.Interval]
-		closed := time.UnixMilli(item.Last).Add(duration)
+		interval := strings.Split(key, "\x00")[1]
+		duration := ds.KlineIntervals[interval]
+		closed := time.UnixMilli(last).Add(duration)
 		m.Latest = max(m.Latest, closed.In(ds.Shanghai).Format("2006-01-02 15:04"))
 		if !closed.After(now) && now.Sub(closed) <= max(duration, 30*time.Minute) {
 			m.Current++

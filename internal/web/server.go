@@ -110,10 +110,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	})
 	if opt.News != nil {
 		opt.News.SetPublisher(func(item ds.NewsItem) {
-			srv.liveQuotes.Publish("news", job.LiveEvent{Type: "news", Data: item})
-			if item.Importance >= 2 {
-				srv.liveQuotes.Publish("news:important", job.LiveEvent{Type: "news", Data: item})
-			}
+			srv.liveQuotes.PublishNews(item)
 		})
 	}
 	srv.priceAlerts = job.NewAlertEngine(st, srv.liveQuotes, pusher, func() time.Time { return srv.now() })
