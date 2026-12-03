@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { filterNewsItems, mergeNewsItems, newsCursor, newsMarkerDate, summaryRequestCursor } from './newsLogic.mjs'
+import { filterNewsItems, mergeNewsItems, newsCursor, newsMarkerDate, olderCursor, summaryRequestCursor } from './newsLogic.mjs'
 
 const item = (id, ts, importance = 0, extra = {}) => ({ id, source: 'sina_724', ts, title: id, content: '', url: '', codes: [], tags: [], importance, clusterId: '', market: 'cn', firstSeen: ts, sources: [], ...extra })
 
@@ -16,6 +16,13 @@ test('mergeNewsItems deduplicates by id, reports upgrades and keeps 300 newest i
 test('newsCursor advances shared firstSeen timestamps with id', () => {
   assert.deepEqual(newsCursor([item('a', 10), item('b', 10)]), { firstSeen: 10, id: 'b' })
   assert.equal(newsCursor([]), null)
+})
+
+test('olderCursor pages backwards from the oldest loaded item', () => {
+  const items = [item('new', 300), item('mid', 200), item('old', 100)]
+  assert.deepEqual(olderCursor(items), { ts: 100, id: 'old' })
+  assert.equal(olderCursor([]), null)
+  assert.deepEqual(olderCursor([item('only', 50)]), { ts: 50, id: 'only' })
 })
 
 test('filterNewsItems applies market, importance and watched filters', () => {

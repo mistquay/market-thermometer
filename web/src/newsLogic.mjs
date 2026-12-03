@@ -17,6 +17,12 @@ export function newsCursor(items) {
   return { firstSeen: last.firstSeen || last.ts, id: last.id }
 }
 
+export function olderCursor(items) {
+  if (items.length === 0) return null
+  const last = items[items.length - 1]
+  return { ts: last.ts, id: last.id }
+}
+
 export function filterNewsItems(items, filter) {
   return items.filter(item => (!filter.market || item.market === filter.market) && (!filter.important || item.importance >= 2) && (!filter.watched || item.watched === true))
 }

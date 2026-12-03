@@ -1,9 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, type NewsItem } from './api'
-import { mergeNewsItems, newsCursor, summaryRequestCursor } from './newsLogic.mjs'
+import { mergeNewsItems, newsCursor, olderCursor, summaryRequestCursor } from './newsLogic.mjs'
 
 export type NewsFilter = { market: string; important: boolean; watched: boolean; kind: 'flash' | 'announcement' }
-export type NewsCursor = { firstSeen: number; id: string }
 export type NewsSummary = { topic: string; count: number; important: boolean; minFirstSeen: number }
 
 const defaultFilter: NewsFilter = { market: '', important: false, watched: false, kind: 'flash' }
@@ -20,8 +19,8 @@ export function readNewsFilter(): NewsFilter {
 
 export function writeNewsFilter(filter: NewsFilter) { try { localStorage.setItem(filterKey, JSON.stringify(filter)) } catch { /* storage may be unavailable */ } }
 
-export function newsRequestOptions(filter: NewsFilter, cursor?: string) {
-  return { limit: 50, after: cursor, market: filter.market || undefined, minImportance: filter.important ? 2 : undefined, watched: filter.watched || undefined, kind: filter.kind, collapse: 'cluster' as const }
+export function newsRequestOptions(filter: NewsFilter) {
+  return { limit: 50, market: filter.market || undefined, minImportance: filter.important ? 2 : undefined, watched: filter.watched || undefined, kind: filter.kind, collapse: 'cluster' as const }
 }
 
 type NewsState = { items: NewsItem[]; unread: number; filter: NewsFilter; critical: NewsItem | null; setFilter: (next: NewsFilter) => void; markRead: () => void; dismissCritical: () => void; loadMore: () => void; hasMore: boolean; loadingMore: boolean; openDrawer: () => void }
@@ -35,29 +34,28 @@ export function NewsProvider({ children }: { children: ReactNode }) {
   const [hasMore, setHasMore] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const filterRef = useRef(filter)
-  const cursorRef = useRef<NewsCursor | null>(null)
   const generationRef = useRef(0)
   const firstSeenRef = useRef(0)
-  const loadPage = async (reset: boolean, cursor?: NewsCursor) => {
+  const loadPage = useCallback(async (reset: boolean, before?: { ts: number; id: string }) => {
     const generation = generationRef.current
     setLoadingMore(!reset)
     try {
-      const data = await api.news(newsRequestOptions(filterRef.current, cursor ? `${cursor.firstSeen},${encodeURIComponent(cursor.id)}` : undefined))
+      const options = newsRequestOptions(filterRef.current)
+      const data = await api.news(before ? { ...options, before: `${before.ts},${encodeURIComponent(before.id)}` } : options)
       if (generation !== generationRef.current) return
       setItems(current => reset ? mergeNewsItems([], data).items : mergeNewsItems(current, data).items)
-      if (data.length) { cursorRef.current = newsCursor(data); firstSeenRef.current = Math.max(firstSeenRef.current, ...data.map(item => item.firstSeen || item.ts)) }
+      if (data.length) firstSeenRef.current = Math.max(firstSeenRef.current, ...data.map(item => item.firstSeen || item.ts))
       setHasMore(data.length >= 50)
     } catch { if (reset) setItems([]) } finally { if (generation === generationRef.current) setLoadingMore(false) }
-  }
+  }, [])
   useEffect(() => {
     filterRef.current = filter
     writeNewsFilter(filter)
     generationRef.current += 1
-    cursorRef.current = null
     setItems([])
     setHasMore(true)
     void loadPage(true)
-  }, [filter])
+  }, [filter, loadPage])
   useEffect(() => {
     let stopped = false
     let stream: EventSource | null = null
@@ -67,7 +65,7 @@ export function NewsProvider({ children }: { children: ReactNode }) {
       let cursor = after
       while (!stopped) {
         try {
-          const data = await api.news({ ...newsRequestOptions(filterRef.current, cursor), since: cursor ? undefined : firstSeenRef.current || undefined })
+          const data = await api.news({ ...newsRequestOptions(filterRef.current), after: cursor, since: cursor ? undefined : firstSeenRef.current || undefined })
           if (stopped) return
           setItems(current => mergeNewsItems(current, data).items)
           if (data.length < 50) return
@@ -99,7 +97,7 @@ export function NewsProvider({ children }: { children: ReactNode }) {
     connect()
     return () => { stopped = true; stream?.close(); window.clearTimeout(reconnectTimer) }
   }, [])
-  const loadMore = useCallback(() => { if (!loadingMore && hasMore && cursorRef.current) void loadPage(false, cursorRef.current) }, [loadingMore, hasMore])
+  const loadMore = useCallback(() => { const cursor = olderCursor(items); if (!loadingMore && hasMore && cursor) void loadPage(false, cursor) }, [loadingMore, hasMore, items, loadPage])
   const value = useMemo<NewsState>(() => ({ items, unread, filter, critical, setFilter: setFilterState, markRead: () => setUnread(0), dismissCritical: () => setCritical(null), loadMore, hasMore, loadingMore, openDrawer: () => window.dispatchEvent(new CustomEvent('mt-open-news')) }), [items, unread, filter, critical, loadMore, hasMore, loadingMore])
   return <NewsContext.Provider value={value}>{children}</NewsContext.Provider>
 }
@@ -124,9 +122,9 @@ function NewsItemView({ item, compact }: { item: NewsItem; compact?: boolean }) 
   return <article className={`border-b border-[var(--line)] pb-2 ${item.importance >= 2 ? 'text-[var(--bad)]' : ''}`} title={item.tags.join('、')}><div className="flex items-start gap-2 text-xs"><time className="mono shrink-0 text-[var(--ink-3)]">{new Date(item.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time>{item.importance === 3 && <span className="tag tag-bad">突发</span>}{item.importance === 2 && <span className="tag tag-warn">重要</span>}<button type="button" className="min-w-0 flex-1 text-left" onClick={() => setExpanded(value => !value)}>{item.title}</button></div>{!compact && expanded && <div className="mt-1 whitespace-pre-wrap text-xs text-[var(--ink-2)]">{item.content || '暂无正文'}</div>}{!compact && <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--ink-3)]"><span>{sources.length > 1 ? `${sources.length} 个来源` : sourceLabel(sources[0])}</span>{sources.length > 1 && expanded && <span>{sources.map(sourceLabel).join('、')}</span>}{item.codes.map(code => <a key={code} href={`#/quote?kind=${codeKind(code)}&code=${code}`} className="mono text-[var(--accent)]">{code}</a>)}{url && <a className="text-[var(--accent)]" href={url} target="_blank" rel="noopener noreferrer">查看来源</a>}</div>}</article>
 }
 
-export function NewsList({ limit = 30, compact = false }: { limit?: number; compact?: boolean }) {
+export function NewsList({ limit, compact = false }: { limit?: number; compact?: boolean }) {
   const { items, loadMore, hasMore, loadingMore, openDrawer } = useNews()
-  const visible = items.slice(0, limit)
+  const visible = limit ? items.slice(0, limit) : items
   return <div className="space-y-2">{!compact && <NewsFilters />}{visible.length === 0 ? <div className="muted py-6 text-center">暂无符合条件的新闻</div> : <div className={compact ? 'max-h-56 overflow-y-auto' : ''}>{visible.map(item => <NewsItemView item={item} compact={compact} key={item.id} />)}</div>}{compact ? <button type="button" className="btn btn-ghost text-xs" onClick={openDrawer}>查看全部</button> : <div className="pt-1">{hasMore && <button type="button" className="btn btn-ghost text-xs" disabled={loadingMore} onClick={loadMore}>{loadingMore ? '加载中…' : '加载更多'}</button>}</div>}</div>
 }
 
