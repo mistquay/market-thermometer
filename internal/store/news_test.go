@@ -128,3 +128,24 @@ func TestNewsCodeMigrationNormalizesLegacyPrefixesAndDropsBoards(t *testing.T) {
 		t.Fatalf("board count=%d err=%v", count, err)
 	}
 }
+
+func TestNewsMigrationNormalizesItemCodesAndDoesNotLeaveInvalidValues(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.db.Exec(`INSERT INTO news_item(id,source,ts,title,content,url,codes,tags,importance,cluster_id,market,first_seen) VALUES('legacy','legacy',1,'t','','','["sh600000","BK0800","abc123"]','[]',0,'','cn',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.migrateNews(); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err := st.db.QueryRow(`SELECT codes FROM news_item WHERE id='legacy'`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if raw != `["600000"]` {
+		t.Fatalf("codes=%s", raw)
+	}
+}

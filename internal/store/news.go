@@ -74,6 +74,9 @@ CREATE INDEX IF NOT EXISTS news_code_ts ON news_code(code,ts);`)
 			return err
 		}
 	}
+	if err := s.migrateNewsItemCodes(); err != nil {
+		return err
+	}
 	legacy := regexp.MustCompile(`^(sh|sz|bj)([0-9]{6})$`)
 	old, err := s.db.Query(`SELECT code,id FROM news_code`)
 	if err != nil {
@@ -403,11 +406,53 @@ func canonicalNewsCodes(codes []string) []string {
 		if len(code) == 8 && (strings.HasPrefix(code, "sh") || strings.HasPrefix(code, "sz") || strings.HasPrefix(code, "bj")) {
 			code = code[2:]
 		}
-		if len(code) == 6 && code != "" {
+		if len(code) == 6 && allDigits(code) {
 			out = append(out, code)
 		}
 	}
 	return uniqueStrings(out)
+}
+func allDigits(value string) bool {
+	for _, r := range value {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return value != ""
+}
+
+func (s *Store) migrateNewsItemCodes() error {
+	rows, err := s.db.Query(`SELECT id,codes FROM news_item`)
+	if err != nil {
+		return err
+	}
+	type itemCodes struct{ id, raw string }
+	var items []itemCodes
+	for rows.Next() {
+		var item itemCodes
+		if err := rows.Scan(&item.id, &item.raw); err != nil {
+			rows.Close()
+			return err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, item := range items {
+		var codes []string
+		_ = json.Unmarshal([]byte(item.raw), &codes)
+		canonical, _ := json.Marshal(canonicalNewsCodes(codes))
+		if _, err := tx.Exec(`UPDATE news_item SET codes=? WHERE id=?`, string(canonical), item.id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 func safeNewsURL(value string) string {
 	if strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://") {
