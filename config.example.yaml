@@ -69,6 +69,16 @@ crypto:
   every_min: 15                    # mt serve 内的同步间隔
   proxy: false
 
+# 实时新闻采集。金十默认关闭，其他内置源按 phase8 文档启用。
+news:
+  enabled: true
+  sources: [eastmoney_724, sina_724, wallstreetcn, ths_724, eastmoney_notice, okx_announce, coindesk_rss, cointelegraph_rss]
+  retention:
+    default_days: 7
+    important_days: 365
+    announcement_days: 365
+  proxy: false
+
 # Polymarket（只读行情）：周期性系列的已结算事件与 1 分钟价格历史（短期涨跌盘策略研究用），以及在预测市场页关注的事件。
 # 下单受地区限制，交易部分部署在海外服务器（见 docs/polymarket.md）；这里只读不受影响。
 polymarket:

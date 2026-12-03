@@ -159,6 +159,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"plugins", st.migratePlugins},
 		{"trade-calendar", st.migrateTradeCalendar},
 		{"source-health", st.migrateSourceHealth},
+		{"news", st.migrateNews},
 		{"duckdb-legacy", st.migrateLegacyToDuckDB},
 		{"crypto-bar-venue-market", st.migrateCryptoBarVenueMarket},
 		{"stock-ext-ohlc", st.sanitizeStockDailyExt},

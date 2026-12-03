@@ -24,6 +24,28 @@ type Source interface {
 	Fetch(ctx context.Context, m MetricID, from, to time.Time) ([]Point, error)
 }
 
+// NewsItem 是外部新闻源统一输出的纯文本条目。时间戳统一为 UTC 毫秒。
+type NewsItem struct {
+	ID         string
+	Source     string
+	TS         int64
+	Title      string
+	Content    string
+	URL        string
+	Codes      []string
+	Tags       []string
+	Importance int
+	ClusterID  string
+	Market     string
+	FirstSeen  int64
+}
+
+// NewsSource 是可插拔新闻源协议。cursor 由源自行解释并返回下一页游标。
+type NewsSource interface {
+	Name() string
+	Fetch(ctx context.Context, cursor string) ([]NewsItem, string, error)
+}
+
 type Env struct {
 	HTTP    *http.Client
 	Now     func() time.Time

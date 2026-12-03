@@ -31,7 +31,21 @@ type Config struct {
 	// Plugins 是外部进程插件。可执行文件与参数只能由本机导入或 CLI 配置（Web 只读，防止任意命令执行）。
 	Plugins    []Plugin   `yaml:"plugins" json:"plugins"`
 	Crypto     Crypto     `yaml:"crypto" json:"crypto"`
+	News       News       `yaml:"news" json:"news"`
 	Polymarket Polymarket `yaml:"polymarket" json:"polymarket"`
+}
+
+type News struct {
+	Enabled   bool          `yaml:"enabled" json:"enabled"`
+	Sources   []string      `yaml:"sources" json:"sources"`
+	Retention NewsRetention `yaml:"retention" json:"retention"`
+	Proxy     bool          `yaml:"proxy" json:"proxy"`
+}
+
+type NewsRetention struct {
+	DefaultDays      int `yaml:"default_days" json:"defaultDays"`
+	ImportantDays    int `yaml:"important_days" json:"importantDays"`
+	AnnouncementDays int `yaml:"announcement_days" json:"announcementDays"`
 }
 
 // Polymarket 是预测市场数据配置。Source 为空时不同步。
@@ -157,6 +171,7 @@ func Default() *Config {
 			EveryMin: 15,
 			Options:  map[string]map[string]any{},
 		},
+		News: News{Enabled: true, Sources: []string{"eastmoney_724", "sina_724", "wallstreetcn", "ths_724", "eastmoney_notice", "okx_announce", "coindesk_rss", "cointelegraph_rss"}, Retention: NewsRetention{DefaultDays: 7, ImportantDays: 365, AnnouncementDays: 365}},
 		Polymarket: Polymarket{
 			Source:      "polymarket",
 			Series:      []string{"btc-up-or-down-5m", "btc-up-or-down-15m", "btc-up-or-down-hourly", "eth-up-or-down-5m", "eth-up-or-down-15m", "eth-up-or-down-hourly"},
@@ -233,6 +248,18 @@ func (c *Config) Normalize() error {
 	}
 	if c.Crypto.Options == nil {
 		c.Crypto.Options = map[string]map[string]any{}
+	}
+	if c.News.Retention.DefaultDays <= 0 {
+		c.News.Retention.DefaultDays = 7
+	}
+	if c.News.Retention.ImportantDays <= 0 {
+		c.News.Retention.ImportantDays = 365
+	}
+	if c.News.Retention.AnnouncementDays <= 0 {
+		c.News.Retention.AnnouncementDays = 365
+	}
+	if c.News.Sources == nil {
+		c.News.Sources = append([]string(nil), Default().News.Sources...)
 	}
 	return nil
 }
