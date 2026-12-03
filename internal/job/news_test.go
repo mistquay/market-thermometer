@@ -152,6 +152,19 @@ func TestNewsHubBackfillsImportanceToExistingClusterMembers(t *testing.T) {
 	}
 }
 
+func TestNewsInterestErrorsDoNotCacheEmptySet(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "interest-error.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewNewsHub(st, nil)
+	_ = st.Close()
+	got := h.interestedCodes(context.Background())
+	if len(got) != 0 || h.interest != nil || !h.interestAt.IsZero() {
+		t.Fatalf("failed lookup cached empty interest: got=%v interest=%v at=%v", got, h.interest, h.interestAt)
+	}
+}
+
 func TestEastmoneyColumnsShareOneNewsSourceFamily(t *testing.T) {
 	if sourceFamily("eastmoney_101") != sourceFamily("eastmoney_102") {
 		t.Fatal("eastmoney columns must not count as independent sources")

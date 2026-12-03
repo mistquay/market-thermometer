@@ -403,10 +403,13 @@ func (h *NewsHub) interestedCodes(ctx context.Context) map[string]struct{} {
 	}
 	h.mu.RUnlock()
 	set := map[string]struct{}{}
+	failed := false
 	if watched, err := h.store.StockWatched(ctx); err == nil {
 		for _, item := range watched {
 			set[item.Code] = struct{}{}
 		}
+	} else {
+		failed = true
 	}
 	if portfolios, err := h.store.Portfolios(ctx); err == nil {
 		for _, portfolio := range portfolios {
@@ -414,6 +417,17 @@ func (h *NewsHub) interestedCodes(ctx context.Context) map[string]struct{} {
 				set[item.Code] = struct{}{}
 			}
 		}
+	} else {
+		failed = true
+	}
+	if failed {
+		h.mu.RLock()
+		cached := h.interest
+		h.mu.RUnlock()
+		if cached != nil {
+			return cached
+		}
+		return set
 	}
 	h.mu.Lock()
 	h.interest, h.interestAt = set, now
