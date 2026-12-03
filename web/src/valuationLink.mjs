@@ -55,3 +55,11 @@ export function planValuationFollow(prevEnabled, enabled) {
   if (enabled) return 'align'
   return 'none'
 }
+
+// RM2：关闭跟随（true→false）时除复位缩放外，还要清掉估值图上残留的提示框与轴指针，
+// 否则复位后提示框仍显示复位前的旧值。返回应执行的 dispatchAction 列表（空数组表示无附加动作）。
+export function valuationFollowPlan(prevEnabled, enabled) {
+  const action = planValuationFollow(prevEnabled, enabled)
+  const actions = action === 'reset' ? [{ type: 'hideTip' }, { type: 'updateAxisPointer', currTrigger: 'leave' }] : []
+  return { action, actions }
+}

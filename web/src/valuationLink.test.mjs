@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isDailyOrHigher, planValuationFollow, valuationCrosshairIndex, valuationZoomRange } from './valuationLink.mjs'
+import { isDailyOrHigher, planValuationFollow, valuationCrosshairIndex, valuationFollowPlan, valuationZoomRange } from './valuationLink.mjs'
 
 const dates = ['2024-01-02', '2024-01-03', '2024-01-04', '2024-01-05', '2024-01-08']
 
@@ -67,4 +67,11 @@ test('planValuationFollow resets only on the enabled-to-disabled transition', ()
   assert.equal(planValuationFollow(false, false), 'none')
   assert.equal(planValuationFollow(false, true), 'align')
   assert.equal(planValuationFollow(true, true), 'align')
+})
+
+test('valuationFollowPlan clears residual tip only when follow turns off', () => {
+  assert.deepEqual(valuationFollowPlan(true, false), { action: 'reset', actions: [{ type: 'hideTip' }, { type: 'updateAxisPointer', currTrigger: 'leave' }] })
+  assert.deepEqual(valuationFollowPlan(false, true), { action: 'align', actions: [] })
+  assert.deepEqual(valuationFollowPlan(true, true), { action: 'align', actions: [] })
+  assert.deepEqual(valuationFollowPlan(false, false), { action: 'none', actions: [] })
 })

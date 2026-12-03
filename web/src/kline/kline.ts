@@ -123,3 +123,18 @@ export function rafThrottle<A>(fn: (arg: A) => void): { push: (arg: A) => void; 
     },
   }
 }
+
+/** RM3：K 线 tooltip 价格格式化——按标的精度（data.digits：A 股 2、基金 3、加密按价格量级 2–6）。
+ * K 线值为数组时逐项格式化并以双空格连接（与 ECharts 默认分隔一致）；缺失/非法值显示 —。 */
+export function klineTooltipPrice(value: unknown, digits: number): string {
+  const one = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(digits) : '—')
+  return Array.isArray(value) ? value.map(one).join('  ') : one(value)
+}
+
+/** RM3：K 线 tooltip 成交量格式化——与 LwcKline fmtVol 同口径：有单位按原值加单位，无单位按万/亿股。
+ * 入参已校验为有限数，toFixed 与 fmtNumber 输出一致。 */
+export function klineTooltipVol(value: unknown, unit?: string): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
+  if (unit) return `${value >= 1e4 ? value.toFixed(0) : value.toPrecision(4)} ${unit}`
+  return value >= 1e8 ? `${(value / 1e8).toFixed(2)} 亿股` : `${(value / 1e4).toFixed(0)} 万股`
+}

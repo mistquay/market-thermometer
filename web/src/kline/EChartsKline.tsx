@@ -5,7 +5,7 @@ import EChart, { cssVar, type EChartsOption } from '../EChart'
 import { echarts } from '../echarts'
 import { useTheme } from '../theme'
 import { marketPalette } from '../marketPalette'
-import { DOWN, klineVisibleRange, rafThrottle, tradeFocusBounds, type KlineProps } from './kline'
+import { DOWN, klineTooltipPrice, klineTooltipVol, klineVisibleRange, rafThrottle, tradeFocusBounds, type KlineProps } from './kline'
 
 const replaceSeries = ['series', 'legend']
 
@@ -121,6 +121,11 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       borderWidth: 1,
       textStyle: { color: inkMain, fontSize: 12 },
     }
+    // RM3：tooltip 价格按标的精度；指标副图（MACD/RSI/KDJ）固定 3 位小数；VOL 成交量走 fmtVol 口径。
+    const digits = data.digits ?? 3
+    const priceTip = (value: unknown) => klineTooltipPrice(value, digits)
+    const indicatorTip = (value: unknown) => klineTooltipPrice(value, 3)
+    const volTip = (value: unknown) => klineTooltipVol(value, data.volUnit)
     const asLine = (l: (typeof data.lines)[number], pane = 0) => ({
       id: `${pane}:${l.name}`, name: l.name, type: 'line', data: l.data, showSymbol: false, xAxisIndex: pane, yAxisIndex: pane,
       lineStyle: { width: 1.1, color: l.color }, itemStyle: { color: l.color },
@@ -170,11 +175,13 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
     }
     const paneSeries = pane?.lines.map((l, i) => ({
       ...asLine(l, 1),
+      tooltip: { valueFormatter: indicatorTip },
       markLine: i === 0 && pane.levels ? { symbol: 'none', silent: true, data: pane.levels.map((level) => ({ yAxis: level })),
         lineStyle: { color: cssVar('--ink-3'), type: 'dashed' }, label: { color: ink, position: 'insideEndTop' } } : undefined,
     })) ?? []
     const bars = pane?.bars
     const paneBars = bars ? [{ id: `bars:${pane.name}`, name: bars.name, type: 'bar', xAxisIndex: 1, yAxisIndex: 1,
+      tooltip: { valueFormatter: pane.name === 'VOL' ? volTip : indicatorTip },
       data: bars.values.map((value, i) => value === null ? null : { value, itemStyle: { color: bars.colors[i] } }) }] : []
     const xAxis = { type: 'category', data: data.dates, boundaryGap: candle || !!pane, axisLine: { lineStyle: { color: line } }, axisLabel: { color: ink, fontSize: 11 } }
     const yAxis = { type: 'value', scale: true, splitLine: { lineStyle: { color: line, type: 'dashed' } }, axisLabel: { color: ink, fontSize: 11 } }
@@ -182,7 +189,7 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
     return {
       animation: false,
       grid: pane ? [{ left: 64, right: 28, top: 46, height: '58%' }, { left: 64, right: 28, top: '72%', bottom: 48 }] : { left: 64, right: 28, top: 36, bottom: 54 },
-      tooltip: { ...tooltipBase, axisPointer: { type: 'cross' } },
+      tooltip: { ...tooltipBase, axisPointer: { type: 'cross' }, valueFormatter: priceTip },
       legend: { top: 0, left: 0, type: 'scroll', textStyle: { color: ink, fontSize: 12 }, itemWidth: 14, itemHeight: 2,
         data: [data.title, ...lines.map((l) => l.name), ...paneSeries.map((l) => l.name), ...paneBars.map((l) => l.name)] },
       axisPointer: { link: [{ xAxisIndex: 'all' }] },

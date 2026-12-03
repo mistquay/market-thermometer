@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { klineVisibleRange, tradeFocusBounds } from './kline.ts'
+import { klineTooltipPrice, klineTooltipVol, klineVisibleRange, tradeFocusBounds } from './kline.ts'
 
 test('tradeFocusBounds returns inclusive dates and handles missing ranges', () => {
   const data = { dates: ['2026-01-01', '2026-01-02', '2026-01-03'], tradeFocus: { from: '2026-01-02', to: '2026-01-03', open: false } }
@@ -24,4 +24,21 @@ test('klineVisibleRange maps zoom values to clamped date bounds', () => {
   assert.deepEqual(klineVisibleRange({ dataZoom: [{ startValue: -5, endValue: 99 }] }, dates), { from: '2026-01-01', to: '2026-01-03' })
   assert.deepEqual(klineVisibleRange({ dataZoom: [{ startValue: 1.2, endValue: 1.8 }] }, dates), { from: '2026-01-02', to: '2026-01-03' })
   assert.equal(klineVisibleRange({ dataZoom: [{ startValue: 2, endValue: 1 }] }, dates), null)
+})
+
+test('klineTooltipPrice formats prices at symbol precision and maps candlestick arrays', () => {
+  assert.equal(klineTooltipPrice(5.301109829789465, 2), '5.30')
+  assert.equal(klineTooltipPrice(59525.812345, 2), '59525.81')
+  assert.equal(klineTooltipPrice(0.000123456789, 6), '0.000123')
+  assert.equal(klineTooltipPrice([5.301109829789465, 5.4, null, 5.2], 2), '5.30  5.40  —  5.20')
+  assert.equal(klineTooltipPrice(null, 2), '—')
+  assert.equal(klineTooltipPrice('-', 2), '—')
+})
+
+test('klineTooltipVol follows the fmtVol convention with and without unit', () => {
+  assert.equal(klineTooltipVol(123456789), '1.23 亿股')
+  assert.equal(klineTooltipVol(53000), '5 万股')
+  assert.equal(klineTooltipVol(12345.678, 'BTC'), '12346 BTC')
+  assert.equal(klineTooltipVol(0.123456789, 'BTC'), '0.1235 BTC')
+  assert.equal(klineTooltipVol(null, 'BTC'), '—')
 })
