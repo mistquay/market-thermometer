@@ -648,7 +648,7 @@ func cmdServe(args []string) error {
 			_ = srv.Close()
 		}
 	}()
-	if a.news != nil && a.cfg.News.Enabled {
+	if a.news != nil {
 		go a.news.Run(ctx)
 		go func() {
 			retention := store.NewsRetention{DefaultDays: a.cfg.News.Retention.DefaultDays, ImportantDays: a.cfg.News.Retention.ImportantDays, AnnouncementDays: a.cfg.News.Retention.AnnouncementDays}

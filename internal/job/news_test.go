@@ -169,3 +169,43 @@ func TestNewsHubReconfigureStopsOldSourceAndStartsNewSource(t *testing.T) {
 		t.Fatal("NewsHub did not stop")
 	}
 }
+
+func TestNewsHubStartsAfterReconfigureFromDisabledSources(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	source := &countingNewsSource{name: "enabled"}
+	h := NewNewsHub(st, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { h.Run(ctx); close(done) }()
+	time.Sleep(30 * time.Millisecond)
+	if got := source.calls.Load(); got != 0 {
+		t.Fatalf("disabled hub fetched %d times", got)
+	}
+	h.Reconfigure([]ds.NewsSource{source})
+	deadline := time.After(2 * time.Second)
+	for source.calls.Load() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("source did not start after reconfigure")
+		default:
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	h.Reconfigure(nil)
+	oldCalls := source.calls.Load()
+	time.Sleep(100 * time.Millisecond)
+	if source.calls.Load() != oldCalls {
+		t.Fatalf("source continued after disabling: %d -> %d", oldCalls, source.calls.Load())
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("NewsHub did not stop")
+	}
+}
