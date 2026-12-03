@@ -4,12 +4,24 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
 )
+
+type countingNewsSource struct {
+	name  string
+	calls atomic.Int32
+}
+
+func (s *countingNewsSource) Name() string { return s.name }
+func (s *countingNewsSource) Fetch(context.Context, string) ([]ds.NewsItem, string, error) {
+	s.calls.Add(1)
+	return []ds.NewsItem{{ID: s.name + ":1", Source: s.name, Title: s.name, TS: time.Now().UnixMilli()}}, "", nil
+}
 
 type fakeNewsSource struct {
 	name  string
@@ -110,5 +122,50 @@ func TestNewsImportanceDoesNotTreatEveryCodeAsSecurityInterest(t *testing.T) {
 func TestEastmoneyColumnsShareOneNewsSourceFamily(t *testing.T) {
 	if sourceFamily("eastmoney_101") != sourceFamily("eastmoney_102") {
 		t.Fatal("eastmoney columns must not count as independent sources")
+	}
+}
+
+func TestNewsHubReconfigureStopsOldSourceAndStartsNewSource(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	oldSource := &countingNewsSource{name: "old"}
+	newSource := &countingNewsSource{name: "new"}
+	h := NewNewsHub(st, []ds.NewsSource{oldSource})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { h.Run(ctx); close(done) }()
+	deadline := time.After(2 * time.Second)
+	for oldSource.calls.Load() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("old source did not start")
+		default:
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	h.Reconfigure([]ds.NewsSource{newSource})
+	deadline = time.After(2 * time.Second)
+	for newSource.calls.Load() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("new source did not start after reconfigure")
+		default:
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	oldCalls := oldSource.calls.Load()
+	time.Sleep(100 * time.Millisecond)
+	if oldSource.calls.Load() != oldCalls {
+		t.Fatalf("old source continued after reconfigure: %d -> %d", oldCalls, oldSource.calls.Load())
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("NewsHub did not stop")
 	}
 }

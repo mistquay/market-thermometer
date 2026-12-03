@@ -75,9 +75,7 @@ func (h *NewsHub) FetchOnce(ctx context.Context) ([]NewsSourceReport, error) {
 	if h.store == nil {
 		return nil, context.Canceled
 	}
-	h.mu.RLock()
 	sources := slices.Clone(h.sources)
-	h.mu.RUnlock()
 	all := []ds.NewsItem{}
 	reports := make([]NewsSourceReport, 0, len(sources))
 	var firstErr error
@@ -149,9 +147,7 @@ func (h *NewsHub) startRunLocked(root context.Context) {
 	runCtx, cancel := context.WithCancel(root)
 	h.runCtx, h.runCancel = root, cancel
 	h.runWG = sync.WaitGroup{}
-	h.mu.RLock()
 	sources := slices.Clone(h.sources)
-	h.mu.RUnlock()
 	for i, source := range sources {
 		h.runWG.Add(1)
 		go func(index int, source ds.NewsSource) {
