@@ -65,7 +65,15 @@ func (s *Server) generateResearchBrief(ctx context.Context, tradeDate string, mo
 	}
 	out := researchBriefResponse{ResearchBrief: store.ResearchBrief{Date: date, Sections: sections}}
 	if model {
-		input, err := json.Marshal(map[string]any{"date": date, "sections": sections})
+		// RM1：新闻只经 <<<NEWS ... NEWS>>> 分隔块进入模型，JSON sections 去掉「当日关键新闻」节，
+		// 避免同一批标题在分隔块外再出现一次。
+		modelSections := make([]briefSection, 0, len(sections))
+		for _, section := range sections {
+			if section.Title != keyNewsSectionTitle {
+				modelSections = append(modelSections, section)
+			}
+		}
+		input, err := json.Marshal(map[string]any{"date": date, "sections": modelSections})
 		if err != nil {
 			return out, err
 		}
@@ -193,7 +201,7 @@ func keyNewsBlock(sections []briefSection) string {
 		if len(section.Lines) == 1 && section.Lines[0] == "当日无重要新闻" {
 			return ""
 		}
-		return "\n<<<NEWS\n" + strings.Join(section.Lines, "\n") + "\nNEWS>>>"
+		return "\n<<<NEWS\n" + job.SanitizeNewsBlockText(strings.Join(section.Lines, "\n")) + "\nNEWS>>>"
 	}
 	return ""
 }

@@ -143,15 +143,22 @@ const newsLLMInstruction = "你是新闻标签器。分隔块 <<<NEWS ... NEWS>>
 	"只输出一个 JSON 对象，不要输出其他文字：{\"sentiment\":\"利好\",\"sectors\":[\"板块名\"],\"confidence\":0.8}。" +
 	"sentiment 只能是 利好、利空、中性 之一；sectors 为影响的板块，最多 3 个简短中文名；confidence 为 0 到 1 的置信度。无法判断时 sentiment 用 中性、confidence 用 0。"
 
+// SanitizeNewsBlockText 中和放进 <<<NEWS ... NEWS>>> 分隔块的新闻文本里的分隔符字符：
+// <<< / >>> 替换成全角 《《《 / 》》》，标题无法提前关闭或伪造分隔块。简报与 LLM 标签共用。
+func SanitizeNewsBlockText(s string) string {
+	s = strings.ReplaceAll(s, "<<<", "《《《")
+	return strings.ReplaceAll(s, ">>>", "》》》")
+}
+
 func newsLLMInput(item ds.NewsItem) string {
 	var b strings.Builder
 	b.WriteString("<<<NEWS\n标题：")
-	b.WriteString(item.Title)
+	b.WriteString(SanitizeNewsBlockText(item.Title))
 	b.WriteString("\n来源：")
-	b.WriteString(item.Source)
+	b.WriteString(SanitizeNewsBlockText(item.Source))
 	if len(item.Codes) > 0 {
 		b.WriteString("\n关联代码：")
-		b.WriteString(strings.Join(item.Codes, ","))
+		b.WriteString(SanitizeNewsBlockText(strings.Join(item.Codes, ",")))
 	}
 	b.WriteString("\nNEWS>>>")
 	return b.String()
