@@ -57,6 +57,15 @@
 - **插件种类**：`plugin.Kind` 里还没有新闻这一类，需要新增 `KindNews = "news_source"`，与现有插件化边界保持一致。
 - **AI 模型接口**：`internal/web/ai.go` 的 `completeResearch` 读取 `MT_RESEARCH_AI_BASE_URL`、`MT_RESEARCH_AI_MODEL`、`MT_RESEARCH_AI_API_KEY`（OpenAI 兼容格式）。新闻分析沿用这套配置，没配置时降级为规则版。
 
+### 0.5 Batch S 实测修订
+
+- **S1**：PowerShell 的 TLS 栈在本机无法建立这些 HTTPS 请求，已改用标准库 `net/http` 采样器完成 30 分钟并发采样。东财 `fastColumn=101/102` 分别返回宏观和个股/板块栏目，不传值返回业务错误，`sortEnd` 作为游标，不能用页码代替。东财公告本轮 400、金十本轮 502，均默认关闭并接入源健康。财联社签名错误，继续不启用。
+- **S2**：MAC 板块列表、个股归属和资金流在本轮出现 8 秒连接超时，不能作为 T1 的唯一来源。异动、涨跌排行、集合竞价和 F10 可用。`ExKLine` 仅美股 TSLA 稳定返回 20 根，港股和期货抽样返回空列表，因此 T3 暂缓。
+- **S3**：`api.binance.com` 现货 REST 和 `stream.binance.com` WS 均返回 451，Vision 镜像 REST/WS 可用。`fstream` 本轮只观察到握手，未在窗口内收到 markPrice、aggTrade 或 forceOrder 消息。OKX 永续 REST 与 `liquidation-orders` WS 可用，后续 X1 应先切 Vision 并保留健康状态。
+- **S4**：副本迁移前后 20 组 `(symbol, interval)` 行数一致，`BTCUSDT 1d` 抽查 50 根逐字段一致，第一次打开耗时约 545ms，第二次幂等打开约 38ms。迁移版本标记为 `crypto_bar_venue_market_v2`，失败时事务回滚并保留旧表。
+
+S2 的 T 组描述已同步收窄为可选能力，S3 的币安镜像结论作为 X1 的前置条件。调用方口径检查覆盖加密页 REST、`crypto_resonance`、告警、Polymarket shadow、数据新鲜度和同步器，旧接口继续默认读取 `crypto.sources` 首个有数据的现货来源，并在加密 K 线 REST 响应中返回实际来源。
+
 ---
 
 ## 1. 本期原则
@@ -151,8 +160,8 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 #### N2 `KindNews` 插件类型与内置新闻源
 - `plugin.KindNews = "news_source"`；`datasource.NewsSource` 接口：`Name()`、`Fetch(ctx, cursor) ([]NewsItem, nextCursor, error)`。
 - 按 `S1` 结论内置以下 Go 源：
-  - 默认启用：`eastmoney_724`、`sina_724`、`wallstreetcn`、`ths_724`、`eastmoney_notice`（公告）、`okx_announce`、`coindesk_rss`、`cointelegraph_rss`；
-  - 默认关闭：`jin10`（请求头可能失效）。
+  - 默认启用：`eastmoney_724`（拆为 101/102 栏目）、`sina_724`、`wallstreetcn`、`ths_724`、`okx_announce`、`coindesk_rss`、`cointelegraph_rss`；
+  - 默认关闭：`eastmoney_notice`（本轮参数返回 400，待重新确认分页参数）、`jin10`（本轮 502 且请求头可能失效）。
   - 财联社不做。
 - 每个源要做到：
   - 自带限速；
@@ -252,18 +261,18 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 ### Batch T：通达信能力深挖（以 S2 结论为准，不可用的项目直接删掉）
 
 #### T1 行业 / 概念板块映射替代 CSV
-- 用 `MACBoardList`、`MACBoardMembers`（以及 `MACSymbolBelongBoard`）同步行业和概念板块，以及个股归属关系，每天一次，写入本地表。
-- 用这份映射替换阶段七遗留第 6 项里靠 CSV 导入的行业映射。仍然保留 CSV 导入，作为覆盖手段。
+- 用 `MACBoardList`、`MACBoardMembers`（以及 `MACSymbolBelongBoard`）作为可选同步源，每天一次，写入本地表并接入源健康与重试。
+- CSV 仍是默认主路径，MAC 成功后才作为增量或覆盖来源，不能在 MAC 超时期间阻塞行业映射。
 - Brinson 归因中“其他”一类的占比要明显下降，验收时给出改造前后的数字。
 - **建议 Commit**：`feat(tdx): sync industry and concept boards from TDX MAC T1`
 
 #### T2 资金流、异动和涨跌排行进入看盘页
-- 个股研究面板显示当日资金流（`MACCapitalFlow`）；首页或看盘页增加「盘中异动」（`StockUnusual`）和「涨跌排行」（`StockTopBoard`）卡片。
+- 个股研究面板可选显示当日资金流（`MACCapitalFlow`）；首页或看盘页增加「盘中异动」（`StockUnusual`）和「涨跌排行」（`StockTopBoard`）卡片。资金流不可用时只显示源状态，不阻塞页面。
 - 异动也可以作为一类“新闻”写入 NewsHub，`source=tdx_unusual`、`importance=1`，这样会出现在快讯流里，用户可以单独屏蔽。
 - **建议 Commit**：`feat(web): show TDX capital flow, unusual moves and top boards T2`
 
 #### T3 扩展行情补充全球市场（可选）
-- 如果 S2 证实 `Ex*` 能取到港股和美股主要指数、商品期货和国债期货的日线，就作为 `global.go` 的备用来源，用来改善阶段七提到的海外和宏观指数覆盖。
+- 目前仅美股 TSLA 抽样稳定返回，港股和期货样本为空。任务暂缓，后续先从 `ExList` 动态发现有报价品种，再决定是否作为 `global.go` 的备用来源。
 - **建议 Commit**：`feat(tdx): add extended market daily bars as global index fallback T3`
 
 ### Batch P：可选外部插件（须用户同意后再开工）
@@ -291,10 +300,10 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 
 | 编号 | 任务 | 状态 | 验证说明 |
 |---|---|---|---|
-| S1 | 新闻源 spike | [ ] | |
-| S2 | gotdx 扩展能力 spike | [ ] | |
-| S3 | 交易所端点 spike | [ ] | |
-| S4 | `crypto_bar` 增加交易所与市场维度 | [ ] | |
+| S1 | 新闻源 spike | [x] | 30 分钟并发采样完成，Go `net/http` 结果写入 `docs/news-sources.md` 与 scratch 统计。 |
+| S2 | gotdx 扩展能力 spike | [x] | 单连接串行 spike 完成，结果写入 `docs/tdx-capabilities.md`，未引入默认运行依赖。 |
+| S3 | 交易所端点 spike | [x] | Binance Vision、主站 451、fstream、OKX REST/WS 结果写入 `docs/crypto-venues.md`。 |
+| S4 | `crypto_bar` 增加交易所与市场维度 | [x] | 副本迁移 20 组行数一致，BTCUSDT 1d 50 根逐字段一致，重复迁移幂等。 |
 | N1 | 新闻存储与保留期 | [ ] | |
 | N2 | `KindNews` 与内置新闻源 | [ ] | |
 | N3 | `NewsHub` 采集、去重、重要度 | [ ] | |
