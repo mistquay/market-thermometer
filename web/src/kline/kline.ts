@@ -53,6 +53,10 @@ export type KlineProps = {
   onReachLeft?: () => void
   /** 正在向左加载更早历史时展示轻量提示 */
   loadingMore?: boolean
+  /** 日线及以上周期：可见日期区间回调（渲染器内 rAF 节流）；分时/分钟线不触发。可选，不传时行为不变。 */
+  onVisibleRange?: (range: { from: string; to: string } | null) => void
+  /** 日线及以上周期：十字光标所在日期，离开图表时为 null。可选，不传时行为不变。 */
+  onCrosshairDate?: (date: string | null) => void
 }
 
 export type KlineRenderer = {
@@ -86,4 +90,24 @@ export function tradeFocusBounds(data: KlineData) {
   const last = data.dates.findLastIndex((date) => date <= focus.to)
   if (first < 0 || last < first) return undefined
   return { first, last }
+}
+
+/** rAF 节流：同一帧内多次 push 只按最后一个参数执行一次；cancel 用于卸载清理。 */
+export function rafThrottle<A>(fn: (arg: A) => void): { push: (arg: A) => void; cancel: () => void } {
+  let frame = 0
+  let pending: A
+  return {
+    push(arg: A) {
+      pending = arg
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        fn(pending)
+      })
+    },
+    cancel() {
+      if (frame) cancelAnimationFrame(frame)
+      frame = 0
+    },
+  }
 }

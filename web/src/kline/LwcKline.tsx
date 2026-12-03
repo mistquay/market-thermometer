@@ -9,7 +9,7 @@ import {
 import { cssVar } from '../EChart'
 import { useTheme } from '../theme'
 import { marketPalette } from '../marketPalette'
-import { DOWN, tradeFocusBounds, type KlineData, type KlineProps, type Num } from './kline'
+import { DOWN, rafThrottle, tradeFocusBounds, type KlineData, type KlineProps, type Num } from './kline'
 import { priceOverlays } from './priceOverlays'
 
 type Legend = { date: string; o?: number; h?: number; l?: number; c?: number; v?: number; lines: { name: string; color: string; v: Num }[]; pane: { name: string; color: string; v: Num }[] }
@@ -36,7 +36,7 @@ const fmtVol = (x: number | undefined, unit?: string) => (x === undefined ? '—
   : unit ? `${x >= 1e4 ? fmtNumber(x,0) : x.toPrecision(4)} ${unit}`
   : x >= 1e8 ? `${fmtNumber(x / 1e8,2)} 亿股` : `${fmtNumber(x / 1e4,0)} 万股`)
 
-export default function LwcKline({ data, height, seriesKey, onReachLeft, loadingMore, palette = 'cn' }: KlineProps) {
+export default function LwcKline({ data, height, seriesKey, onReachLeft, loadingMore, palette = 'cn', onVisibleRange, onCrosshairDate }: KlineProps) {
   const box = useRef<HTMLDivElement>(null)
   const [legend, setLegend] = useState<Legend | null>(null)
   const { theme } = useTheme()
@@ -57,6 +57,10 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
   const reachFrameRef = useRef(0)
 
   onReachLeftRef.current = onReachLeft
+  const onVisibleRangeRef = useRef(onVisibleRange)
+  onVisibleRangeRef.current = onVisibleRange
+  const onCrosshairDateRef = useRef(onCrosshairDate)
+  onCrosshairDateRef.current = onCrosshairDate
 
   const hasCandle = !!(data.open && data.high && data.low)
   const hasPane = !!data.pane
@@ -111,14 +115,26 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
     prevLenRef.current = 0
     lastLegendTime.current = null
 
+    const crosshairThrottle = rafThrottle<string | null>((date) => onCrosshairDateRef.current?.(date))
+    // 日线及以上才对外报告可见区间（分时/分钟线带 times，不联动）。
+    const rangeThrottle = rafThrottle<LogicalRange | null>((range) => {
+      const d = dataRef.current
+      if (!range || d.times || d.dates.length === 0) return
+      const n = d.dates.length
+      const first = Math.max(0, Math.ceil(range.from))
+      const last = Math.min(n - 1, Math.floor(range.to))
+      onVisibleRangeRef.current?.(first > last ? null : { from: d.dates[first], to: d.dates[last] })
+    })
     const onMove = (p: MouseEventParams) => {
       const d = dataRef.current
       if (!d.dates.length) return
       lastLegendTime.current = p.time === undefined ? null : timeKey(p.time)
       const i = lastLegendTime.current === null ? d.dates.length - 1 : indexRef.current.get(lastLegendTime.current)
       if (i !== undefined && i >= 0 && i < d.dates.length) setLegend(legendAt(d, i))
+      if (!d.times) crosshairThrottle.push(p.time === undefined ? null : timeKey(p.time))
     }
     const onRangeChange = (range: LogicalRange | null) => {
+      rangeThrottle.push(range)
       if (suppressReachRef.current || !range) return
       if (range.from < 40) {
         onReachLeftRef.current?.()
@@ -128,6 +144,8 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRangeChange)
 
     return () => {
+      crosshairThrottle.cancel()
+      rangeThrottle.cancel()
       chart.unsubscribeCrosshairMove(onMove)
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeChange)
       cancelAnimationFrame(reachFrameRef.current)

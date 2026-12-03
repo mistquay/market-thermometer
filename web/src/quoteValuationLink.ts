@@ -1,0 +1,69 @@
+// Q-LINK 接线：把 K 线渲染器报告的可见日期区间与十字光标日期联动到估值图。
+// 只更新估值图 dataZoom（不重建 option），rAF 节流；纯日期换算在 valuationLink.mjs。
+import { useCallback, useEffect, useRef } from 'react'
+import { echarts } from './echarts'
+import { valuationCrosshairIndex, valuationZoomRange } from './valuationLink.mjs'
+
+export type KlineVisibleRange = { from: string; to: string } | null
+
+export function useValuationLink({ enabled, dates, option }: { enabled: boolean; dates: string[]; option: unknown }) {
+  const chartRef = useRef<echarts.ECharts | null>(null)
+  const datesRef = useRef(dates)
+  datesRef.current = dates
+  const enabledRef = useRef(enabled)
+  enabledRef.current = enabled
+  const lastRangeRef = useRef<KlineVisibleRange>(null)
+  const frameRef = useRef(0)
+  const appliedKeyRef = useRef('')
+
+  const applyZoom = useCallback((range: KlineVisibleRange) => {
+    const chart = chartRef.current
+    if (!chart || !range) return
+    const zoom = valuationZoomRange(range, datesRef.current)
+    if (!zoom) return
+    const key = `${zoom.startValue}:${zoom.endValue}`
+    if (key === appliedKeyRef.current) return
+    appliedKeyRef.current = key
+    chart.setOption(
+      { dataZoom: [{ startValue: zoom.startValue, endValue: zoom.endValue }, { startValue: zoom.startValue, endValue: zoom.endValue }] },
+      { lazyUpdate: true },
+    )
+  }, [])
+
+  const onChartReady = useCallback((chart: echarts.ECharts) => {
+    chartRef.current = chart
+    return () => { chartRef.current = null }
+  }, [])
+
+  const onVisibleRange = useCallback((range: KlineVisibleRange) => {
+    if (!enabledRef.current) return
+    lastRangeRef.current = range
+    if (frameRef.current) return
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = 0
+      applyZoom(lastRangeRef.current)
+    })
+  }, [applyZoom])
+
+  const onCrosshairDate = useCallback((date: string | null) => {
+    const chart = chartRef.current
+    if (!chart || !enabledRef.current) return
+    const index = valuationCrosshairIndex(date, datesRef.current)
+    if (index === null) {
+      chart.dispatchAction({ type: 'hideTip' })
+      chart.dispatchAction({ type: 'updateAxisPointer', currTrigger: 'leave' })
+    } else {
+      chart.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: index })
+    }
+  }, [])
+
+  // 估值 option 重建（窗口/PE-PB 切换/主题）或重新开启跟随时，按最近可见区间重新对齐。
+  useEffect(() => {
+    appliedKeyRef.current = ''
+    if (enabled && lastRangeRef.current) applyZoom(lastRangeRef.current)
+  }, [enabled, option, applyZoom])
+
+  useEffect(() => () => cancelAnimationFrame(frameRef.current), [])
+
+  return { onChartReady, onVisibleRange, onCrosshairDate }
+}

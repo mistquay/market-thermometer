@@ -5,14 +5,20 @@ import EChart, { cssVar, type EChartsOption } from '../EChart'
 import { echarts } from '../echarts'
 import { useTheme } from '../theme'
 import { marketPalette } from '../marketPalette'
-import { DOWN, tradeFocusBounds, type KlineProps } from './kline'
+import { DOWN, rafThrottle, tradeFocusBounds, type KlineProps } from './kline'
 
 const replaceSeries = ['series', 'legend']
 
-export default function EChartsKline({ data, height, seriesKey, onReachLeft, loadingMore, palette = 'cn' }: KlineProps) {
+export default function EChartsKline({ data, height, seriesKey, onReachLeft, loadingMore, palette = 'cn', onVisibleRange, onCrosshairDate }: KlineProps) {
   const { theme } = useTheme()
   const onReachLeftRef = useRef(onReachLeft)
   onReachLeftRef.current = onReachLeft
+  const dataRef = useRef(data)
+  dataRef.current = data
+  const onVisibleRangeRef = useRef(onVisibleRange)
+  onVisibleRangeRef.current = onVisibleRange
+  const onCrosshairDateRef = useRef(onCrosshairDate)
+  onCrosshairDateRef.current = onCrosshairDate
 
   const zoomRef = useRef<{ startValue: number; endValue: number } | null>(null)
   const prevKeyRef = useRef<string | undefined>(undefined)
@@ -28,6 +34,21 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
   }
 
   const handleReady = useCallback((chart: echarts.ECharts) => {
+    // 日线及以上才对外报告可见区间与十字光标日期（分时/分钟线带 times，不联动）。
+    const emitRange = () => {
+      const d = dataRef.current
+      if (!d || d.times || d.dates.length === 0) return
+      const opt = chart.getOption() as { dataZoom?: { startValue?: number; endValue?: number }[] }
+      const dz = opt.dataZoom?.[0]
+      if (!dz || typeof dz.startValue !== 'number' || typeof dz.endValue !== 'number') return
+      const n = d.dates.length
+      const first = Math.max(0, Math.min(n - 1, Math.round(dz.startValue)))
+      const last = Math.max(0, Math.min(n - 1, Math.round(dz.endValue)))
+      if (first > last) return
+      onVisibleRangeRef.current?.({ from: d.dates[first], to: d.dates[last] })
+    }
+    const rangeThrottle = rafThrottle<undefined>(emitRange)
+    const crosshairThrottle = rafThrottle<string | null>((date) => onCrosshairDateRef.current?.(date))
     const onZoom = () => {
       const opt = chart.getOption() as { dataZoom?: { start?: number; end?: number; startValue?: number; endValue?: number }[] }
       const dz = opt.dataZoom?.[0]
@@ -38,10 +59,27 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       if ((typeof dz.start === 'number' && dz.start <= 5) || (typeof dz.startValue === 'number' && dz.startValue <= 30)) {
         onReachLeftRef.current?.()
       }
+      rangeThrottle.push(undefined)
     }
+    const onAxisPointer = (raw: unknown) => {
+      const event = raw as { axesInfo?: { axisDim: string; value: number }[] }
+      const d = dataRef.current
+      if (!d || d.times) return
+      const info = event.axesInfo?.find((a) => a.axisDim === 'x')
+      const idx = info?.value
+      crosshairThrottle.push(typeof idx === 'number' && idx >= 0 && idx < d.dates.length ? d.dates[idx] : null)
+    }
+    const onOut = () => crosshairThrottle.push(null)
     chart.on('datazoom', onZoom)
+    chart.on('updateAxisPointer', onAxisPointer)
+    chart.getZr().on('globalout', onOut)
+    emitRange()
     return () => {
+      rangeThrottle.cancel()
+      crosshairThrottle.cancel()
       chart.off('datazoom', onZoom)
+      chart.off('updateAxisPointer', onAxisPointer)
+      chart.getZr().off('globalout', onOut)
     }
   }, [])
 

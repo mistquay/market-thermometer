@@ -16,6 +16,7 @@ import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from
 import { isQuoteTarget, quoteHash, readRecentSecurities, rememberSecurity, type RecentSec } from './quoteTargets'
 import { rememberPaletteVisit } from './paletteRoutes'
 import { newsMarkerDate } from './newsLogic.mjs'
+import { useValuationLink } from './quoteValuationLink'
 
 const KIND_TEXT: Record<string, string> = { stock: '股票', fund: '场内基金', ofund: '场外基金', index: '指数' }
 const CORE_ETFS: RecentSec[] = [
@@ -100,6 +101,7 @@ export default function Quote() {
   const [mode, setMode] = useState<'qfq' | 'hfq' | 'none'>('qfq')
   const [valTab, setValTab] = useState<ValTab>('pe')
   const [valWin, setValWin] = useState<ValWin>('5y')
+  const [followKline, setFollowKline] = useState(() => localStorage.getItem('mt-val-follow') !== 'off')
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<SecurityHit[]>([])
   const [openHits, setOpenHits] = useState(false)
@@ -784,10 +786,18 @@ export default function Quote() {
               ],
             }
           })()
-    return { pe, pb, lastMv, option, effectiveTab, from: data.dates[absFrom] }
+    return { pe, pb, lastMv, option, effectiveTab, from: data.dates[absFrom], dates }
   // Theme changes refresh CSS variables used while building this chart option.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, valTab, valWin, theme])
+
+  // Q-LINK：估值图跟随日线 K 线的可见区间与十字光标（开关记在本地，默认开）。
+  const valLink = useValuationLink({ enabled: followKline && interval === '1d' && !!valuation, dates: valuation?.dates ?? [], option: valuation?.option })
+  const toggleFollowKline = () => {
+    const next = !followKline
+    setFollowKline(next)
+    try { localStorage.setItem('mt-val-follow', next ? 'on' : 'off') } catch { /* storage may be unavailable */ }
+  }
 
   const n = prices.length
   const stats =
@@ -1166,6 +1176,8 @@ export default function Quote() {
                   seriesKey={`${data.kind}:${data.code}:${interval}:${tradeFocus ? `${tradeFocus.from}:${tradeFocus.to}` : ''}`}
                   onReachLeft={data.kind === 'stock' || data.kind === 'fund' ? loadOlder : undefined}
                   loadingMore={loadingMore}
+                  onVisibleRange={valLink.onVisibleRange}
+                  onCrosshairDate={valLink.onCrosshairDate}
                 />
               </Suspense>
             ) : (
@@ -1240,6 +1252,11 @@ export default function Quote() {
                 全历史
               </button>
             </div>
+            <span className="muted text-xs">分位按{valWin === '3y' ? '近 3 年' : valWin === '5y' ? '近 5 年' : '全历史'}计算，与可见区间无关</span>
+            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--ink-2)]" title="开启后估值图缩放与十字光标跟随上方日线 K 线；分时/分钟线不联动">
+              <input type="checkbox" className="h-3.5 w-3.5 accent-[var(--accent)]" checked={followKline} onChange={toggleFollowKline} />
+              跟随 K 线
+            </label>
             <div className="seg ml-auto">
               {valuation.pe && (
                 <button className={valuation.effectiveTab === 'pe' ? 'on' : ''} onClick={() => setValTab('pe')}>
@@ -1316,7 +1333,7 @@ export default function Quote() {
           </div>
 
           <div className="p-3">
-            <EChart option={valuation.option} height={330} />
+            <EChart option={valuation.option} height={330} onReady={valLink.onChartReady} />
           </div>
         </section>
       )}
