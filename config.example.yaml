@@ -72,7 +72,7 @@ crypto:
 # 实时新闻采集。金十默认关闭，其他内置源按 phase8 文档启用。
 news:
   enabled: true
-  sources: [eastmoney_724, sina_724, wallstreetcn, ths_724, eastmoney_notice, okx_announce, coindesk_rss, cointelegraph_rss]
+  sources: [eastmoney_101, eastmoney_102, sina_724, wallstreetcn, ths_724, eastmoney_notice, okx_announce, coindesk_rss, cointelegraph_rss]
   retention:
     default_days: 7
     important_days: 365

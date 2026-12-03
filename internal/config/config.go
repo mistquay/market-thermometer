@@ -171,7 +171,7 @@ func Default() *Config {
 			EveryMin: 15,
 			Options:  map[string]map[string]any{},
 		},
-		News: News{Enabled: true, Sources: []string{"eastmoney_724", "sina_724", "wallstreetcn", "ths_724", "eastmoney_notice", "okx_announce", "coindesk_rss", "cointelegraph_rss"}, Retention: NewsRetention{DefaultDays: 7, ImportantDays: 365, AnnouncementDays: 365}},
+		News: News{Enabled: true, Sources: []string{"eastmoney_101", "eastmoney_102", "sina_724", "wallstreetcn", "ths_724", "eastmoney_notice", "okx_announce", "coindesk_rss", "cointelegraph_rss"}, Retention: NewsRetention{DefaultDays: 7, ImportantDays: 365, AnnouncementDays: 365}},
 		Polymarket: Polymarket{
 			Source:      "polymarket",
 			Series:      []string{"btc-up-or-down-5m", "btc-up-or-down-15m", "btc-up-or-down-hourly", "eth-up-or-down-5m", "eth-up-or-down-15m", "eth-up-or-down-hourly"},
