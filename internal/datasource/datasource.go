@@ -38,6 +38,7 @@ type NewsItem struct {
 	ClusterID  string   `json:"clusterId"`
 	Market     string   `json:"market"`
 	FirstSeen  int64    `json:"firstSeen"`
+	Sources    []string `json:"sources"`
 }
 
 // NewsSource 是可插拔新闻源协议。cursor 由源自行解释并返回下一页游标。

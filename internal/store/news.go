@@ -200,6 +200,7 @@ func (s *Store) SaveNewsChanges(ctx context.Context, items []ds.NewsItem) ([]ds.
 			}
 		}
 		if isNew || item.Importance > int(oldImportance) {
+			item.Sources = []string{item.Source}
 			changed = append(changed, item)
 		}
 	}
