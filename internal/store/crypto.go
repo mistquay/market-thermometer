@@ -23,6 +23,19 @@ func (s *Store) cryptoSourceOrder() []string {
 	return append([]string(nil), s.cryptoSources...)
 }
 
+// SetCryptoPerpSourceOrder 保存永续读取的交易所优先顺序（crypto.perp.venues）。
+func (s *Store) SetCryptoPerpSourceOrder(sources []string) {
+	s.cryptoSourceMu.Lock()
+	s.cryptoPerpSources = append([]string(nil), sources...)
+	s.cryptoSourceMu.Unlock()
+}
+
+func (s *Store) cryptoPerpSourceOrder() []string {
+	s.cryptoSourceMu.RLock()
+	defer s.cryptoSourceMu.RUnlock()
+	return append([]string(nil), s.cryptoPerpSources...)
+}
+
 // SaveKlines 保留旧调用签名，写入现货数据并把 source 同时作为 venue。
 func (s *Store) SaveKlines(ctx context.Context, symbol, interval, source string, ks []ds.Kline) error {
 	return s.SaveKlinesMarket(ctx, source, "spot", symbol, interval, ks)
@@ -206,6 +219,11 @@ func (s *Store) Klines(ctx context.Context, symbol, interval string, from, to in
 
 // KlinesBeforeWithSource 是带实际来源的兼容读取接口。
 func (s *Store) KlinesBeforeWithSource(ctx context.Context, symbol, interval string, to int64, limit int) ([]ds.Kline, string, error) {
+	return s.KlinesBeforeMarketWithSource(ctx, "spot", symbol, interval, to, limit)
+}
+
+// KlinesBeforeMarketWithSource 是带市场维度（spot/perp）与实际来源的兼容读取接口。
+func (s *Store) KlinesBeforeMarketWithSource(ctx context.Context, market, symbol, interval string, to int64, limit int) ([]ds.Kline, string, error) {
 	if limit <= 0 {
 		return []ds.Kline{}, "", nil
 	}
@@ -215,9 +233,12 @@ func (s *Store) KlinesBeforeWithSource(ctx context.Context, symbol, interval str
 		return nil, "", errors.New("unsupported interval")
 	}
 	venues := s.cryptoSourceOrder()
+	if market == "perp" {
+		venues = s.cryptoPerpSourceOrder()
+	}
 	if upper == 0 {
 		var maxT sql.NullInt64
-		args := []any{"spot", symbol, interval}
+		args := []any{market, symbol, interval}
 		where := `market=? AND symbol=? AND interval=?`
 		if len(venues) > 0 {
 			ph := strings.TrimSuffix(strings.Repeat("?,", len(venues)), ",")
@@ -247,7 +268,7 @@ func (s *Store) KlinesBeforeWithSource(ctx context.Context, symbol, interval str
 			from = 0
 		}
 		var err error
-		bars, source, _, err = s.queryPreferredKlines(ctx, venues, "spot", symbol, interval, from, queryTo)
+		bars, source, _, err = s.queryPreferredKlines(ctx, venues, market, symbol, interval, from, queryTo)
 		if err != nil {
 			return nil, "", err
 		}
@@ -274,8 +295,16 @@ func (s *Store) KlineLastForVenue(ctx context.Context, venue, market, symbol, in
 }
 
 func (s *Store) KlineLast(ctx context.Context, symbol, interval string) (int64, error) {
+	return s.KlineLastMarket(ctx, "spot", symbol, interval)
+}
+
+// KlineLastMarket 返回指定市场（spot/perp）最新一根 K 线的时间。
+func (s *Store) KlineLastMarket(ctx context.Context, market, symbol, interval string) (int64, error) {
 	venues := s.cryptoSourceOrder()
-	args := []any{"spot", symbol, interval}
+	if market == "perp" {
+		venues = s.cryptoPerpSourceOrder()
+	}
+	args := []any{market, symbol, interval}
 	where := `market=? AND symbol=? AND interval=?`
 	if len(venues) > 0 {
 		ph := strings.TrimSuffix(strings.Repeat("?,", len(venues)), ",")

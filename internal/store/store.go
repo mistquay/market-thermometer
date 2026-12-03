@@ -58,6 +58,7 @@ type Store struct {
 	simOrdersMu    sync.Mutex // 模拟盘的风控快照与委托提交必须串行
 	cryptoSourceMu sync.RWMutex
 	cryptoSources  []string
+	cryptoPerpSources []string // 永续读取的交易所优先顺序（X2）
 	path           string
 	duckPath       string
 	tickPath       string // 高频盘口库路径

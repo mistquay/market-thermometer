@@ -144,6 +144,24 @@ CREATE TABLE IF NOT EXISTS crypto_bar (
   PRIMARY KEY (symbol, interval, t)
 );
 
+CREATE TABLE IF NOT EXISTS crypto_funding (
+  venue  TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  t      BIGINT NOT NULL,
+  rate   DOUBLE NOT NULL,
+  PRIMARY KEY (venue, symbol, t)
+);
+
+CREATE TABLE IF NOT EXISTS crypto_oi (
+  venue  TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  period TEXT NOT NULL,
+  t      BIGINT NOT NULL,
+  oi     DOUBLE NOT NULL,
+  oi_usd DOUBLE NOT NULL,
+  PRIMARY KEY (venue, symbol, period, t)
+);
+
 CREATE TABLE IF NOT EXISTS pm_price (
   token TEXT NOT NULL,
   t     BIGINT NOT NULL,
