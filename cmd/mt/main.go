@@ -118,6 +118,7 @@ type app struct {
 	reloadMu      sync.Mutex
 	serveCtx      context.Context
 	scheduleOn    bool
+	newsMode      string
 	cryptoStarted bool
 	pmStarted     bool
 
@@ -419,7 +420,15 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	}
 	stockSrcs, _ := a.applyRuntimeStock(env, cfg)
 	a.applyRuntimeNotify(cfg)
-	a.news.Reconfigure(buildNewsSources(cfg))
+	newsSources := buildNewsSources(cfg)
+	a.mu.Lock()
+	scheduleOn, newsMode := a.scheduleOn, a.newsMode
+	serveStarted := a.serveCtx != nil
+	a.mu.Unlock()
+	if !newsCollectionEnabled(cfg, scheduleOn, newsMode, serveStarted) {
+		newsSources = nil
+	}
+	a.news.Reconfigure(newsSources)
 	cryptoNames := a.applyRuntimeCrypto(cfg)
 	a.applyRuntimePM(cfg)
 
@@ -451,6 +460,13 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	}
 	a.mu.Unlock()
 	return nil
+}
+
+func newsCollectionEnabled(cfg *config.Config, scheduleOn bool, mode string, serveStarted bool) bool {
+	if cfg == nil || !cfg.News.Enabled || mode == "off" {
+		return false
+	}
+	return mode == "on" || scheduleOn || !serveStarted
 }
 
 func buildNewsSources(cfg *config.Config) []ds.NewsSource {
@@ -521,10 +537,22 @@ func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	trustProxy := fs.Bool("trust-proxy", false, "信任反向代理的 X-Real-IP 头（部署在 Caddy/Nginx 之后时开启）")
 	schedule := fs.Bool("schedule", true, "启用每日定时同步与推送（交易日 17:30 起，22:00 截止）")
+	newsMode := fs.String("news", "auto", "新闻采集模式：auto 跟随 schedule，on 强制开启，off 强制关闭")
 	logFile := fs.String("log", "", "日志文件路径（自动按 20MB 轮转，保留 5 份；为空输出到 stderr）")
 	a, err := setup(fs, args)
 	if err != nil {
 		return err
+	}
+	if *newsMode != "auto" && *newsMode != "on" && *newsMode != "off" {
+		a.store.Close()
+		return fmt.Errorf("-news 必须是 auto、on 或 off")
+	}
+	a.mu.Lock()
+	a.newsMode = *newsMode
+	a.scheduleOn = *schedule
+	a.mu.Unlock()
+	if !newsCollectionEnabled(a.cfg, *schedule, *newsMode, false) {
+		a.news.Reconfigure(nil)
 	}
 	if *logFile != "" {
 		rf, err := openRotatingFile(*logFile, 20<<20, 5)

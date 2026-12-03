@@ -72,7 +72,7 @@
 - **核心与插件边界**：除核心存储/宿主/调度/Web 外壳/审计/风控外，数据源、因子、通知、交易通道优先插件化。
 - **严禁运行闭源 `stockdb`**：绝不替用户启动 `stockdb` 的 exe/pyd；对 `stockdb` 严禁发 `k1=*` 全市场查询。
 - **严禁破坏用户本地库与口令**：
-  - 开发调试/自测请使用独立临时库和端口（例如 `mt-dev.exe serve -schedule=false -db data/scratch/dev.db -listen 127.0.0.1:8091`），不要同时启动两个进程写入 `data/mt.db` / `data/*.duckdb`。需要真实数据验收时，复制 `data/mt.db` 与 `data/market.duckdb` 到 `data/scratch/<任务>/`，并先在副本中禁用 `notify_channel` 与 `price_alert`（见 `docs/phase7-plan.md` §0.3）。
+  - 开发调试/自测请使用独立临时库和端口（例如 `mt-dev.exe serve -schedule=false -news=off -db data/scratch/dev.db -listen 127.0.0.1:8091`），不要同时启动两个进程写入 `data/mt.db` / `data/*.duckdb`。需要验证新闻链路时显式使用 `-news=on`。需要真实数据验收时，复制 `data/mt.db` 与 `data/market.duckdb` 到 `data/scratch/<任务>/`，并先在副本中禁用 `notify_channel` 与 `price_alert`（见 `docs/phase7-plan.md` §0.3）。
   - 严禁结束 `mt-t41.exe` 或改动 `data/scratch/t41-shadow-20261130/`（`T4.1` 正在运行的 342 小时 Polymarket 长期采样）；只结束自己启动的 `mt-dev.exe`。
   - 严禁改动生产库中的管理员口令哈希；不要在日志、API 响应或文档中泄露 webhook / secret / token。
 - **交易安全红线**：所有下单/模拟撮合必须经过核心风控校验（不可被插件绕过）；未经用户明确授权不得开启实盘自动下单。
