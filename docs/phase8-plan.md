@@ -370,6 +370,25 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | RF1–RF7 | 加密历史拉取失败继续保留 `more`，标题聚类保护主体与否定词，清理保护持仓，A 股源按交易时段限速，业务错误计失败，SSE 大批量新闻汇总，金十使用修正应用标识。 | `d419654`、`1812619` |
 | RF9 | 增加 web SSE 收包、小驼峰字段和禁用新闻源不建请求源的 Go 回归测试。 | `f05e0b1` |
 | RF10 | 修正文档中的东财 101/102 重要度口径与新浪时间字段说明。 | `a2434bb` |
+| RG1 | 新闻批次逐条广播，客户端在同一条新闻的 `news`/`news:important` 主题间去重，覆盖 1/2/5/20/21 条批量回归。 | `53ce9e2` |
+| RG2 | 大批量新闻改用独立 `news_summary` 事件，载荷包含 topic、count、important、minFirstSeen，重要主题只统计重要条目。 | `0169a39` |
+| RG3 | REST 增加 `after=firstSeen,id` 复合游标，解决共享毫秒时间戳时的原地循环和跳过问题。 | `363969c` |
+| RG4 | `collapse=cluster` 在 SQL 窗口函数中先选簇主条目再分页，since/after 增量模式保持逐条顺序。 | `d161355` |
+| RG6 | Web 配置保存识别显式 `news` 键，`enabled:false` 与空源列表不再被 Normalize 恢复为默认开启。 | `6bf8c80` |
+| RG5 | NewsHub 始终由服务启动，源列表可在关闭与开启之间热切换，并用超时回归覆盖两种方向。 | `6dd6a4a` |
+| RG7 | 金十解析支持 `data.content/title/vip_title/lock` 嵌套字段，锁定条目过滤，保留默认关闭。 | `4d45b53` |
+| RG8 | 新增 `-news=auto|on|off`，auto 跟随 schedule，副本验收用 on，off 禁止外部新闻请求。 | `772be1c` |
+| RG9 | 华尔街见闻 score=2/3 直接计 2/3 分，补充 A 股事件关键词，自定义词典默认追加，跨源聚类加入重叠系数与代码不相交保护，并回补簇内重要度。 | `bf15ac0` |
+| RH1 | 新闻代码迁移增加完成标记和待迁移检测，补充 rows.Err 检查，重复启动不再全表重写。 | `6b0c5f9` |
+| RH2 | 东财 stockList 拒绝 `1.000001` 等沪市指数伪代码。 | `e60e354` |
+| RH3 | 自选与持仓关联新闻保留 365 天，超过窗口后按批清理。 | `80b3734` |
+| RH4 | 稀疏加密历史窗口最多三次倍增，交易所返回空数据时仍保留 more 游标。 | `ca208c6` |
+| RH5 | 新闻源、代理和采集模式形成运行时键，配置未变化时不重启轮询。 | `bad8f2d` |
+| RH6 | NewsHub 聚类近期条目按 ts 倒序读取，独立于增量 first_seen 排序。 | `a141c8b` |
+| RH7 | 自选或持仓查询失败时复用旧缓存，首次失败不缓存空集合。 | `53aa933` |
+| RH8 | NewsHub Reports 补充配置但未激活的未知源状态，供健康页读取。 | `4d67f7f` |
+| RH9 | 东财公告时间优先 display_time，再取 eiTime 和 notice_date。 | `e1eab6e` |
+| RH10 | 每代 NewsHub 使用独立 WaitGroup，FetchOnce 锁定源快照，上海时区对象包级复用，并增加 Run/Reconfigure 超时测试。 | `30a5f30` |
 
 
 
