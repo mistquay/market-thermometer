@@ -24,13 +24,15 @@ type NewsSourceReport struct {
 }
 
 type NewsHub struct {
-	store    *store.Store
-	sources  []ds.NewsSource
-	now      func() time.Time
-	keywords []string
-	mu       sync.RWMutex
-	reports  []NewsSourceReport
-	publish  func(ds.NewsItem)
+	store      *store.Store
+	sources    []ds.NewsSource
+	now        func() time.Time
+	keywords   []string
+	mu         sync.RWMutex
+	reports    []NewsSourceReport
+	publish    func(ds.NewsItem)
+	interestAt time.Time
+	interest   map[string]struct{}
 }
 
 func NewNewsHub(st *store.Store, sources []ds.NewsSource) *NewsHub {
@@ -208,14 +210,14 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 			}
 		}
 		if found >= 0 {
-			groups[found].sources[item.Source] = true
+			groups[found].sources[sourceFamily(item.Source)] = true
 			continue
 		}
 		groups = append(groups, struct {
 			id, title string
 			ts        int64
 			sources   map[string]bool
-		}{item.ClusterID, item.Title, item.TS, map[string]bool{item.Source: true}})
+		}{item.ClusterID, item.Title, item.TS, map[string]bool{sourceFamily(item.Source): true}})
 	}
 	keywords := h.keywords
 	if raw, err := h.store.Setting(ctx, "news.keywords"); err == nil && raw != "" {
@@ -225,6 +227,7 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 		}
 	}
 	out := make([]ds.NewsItem, 0, len(incoming))
+	interest := h.interestedCodes(ctx)
 	groupIndexes := make([]int, 0, len(incoming))
 	for _, item := range incoming {
 		if item.TS == 0 {
@@ -248,21 +251,21 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 				id, title string
 				ts        int64
 				sources   map[string]bool
-			}{"news:" + hex.EncodeToString(hash[:8]), item.Title, item.TS, map[string]bool{item.Source: true}})
+			}{"news:" + hex.EncodeToString(hash[:8]), item.Title, item.TS, map[string]bool{sourceFamily(item.Source): true}})
 		} else {
-			groups[groupIndex].sources[item.Source] = true
+			groups[groupIndex].sources[sourceFamily(item.Source)] = true
 		}
 		item.ClusterID = groups[groupIndex].id
 		out = append(out, item)
 		groupIndexes = append(groupIndexes, groupIndex)
 	}
 	for i := range out {
-		out[i].Importance, out[i].Tags = scoreNews(out[i], keywords, len(groups[groupIndexes[i]].sources))
+		out[i].Importance, out[i].Tags = scoreNews(out[i], keywords, len(groups[groupIndexes[i]].sources), hasNewsInterest(out[i], interest))
 	}
 	return out
 }
 
-func scoreNews(item ds.NewsItem, keywords []string, sourceCount int) (int, []string) {
+func scoreNews(item ds.NewsItem, keywords []string, sourceCount int, securityInterest bool) (int, []string) {
 	score := item.Importance
 	tags := slices.Clone(item.Tags)
 	text := strings.ToLower(item.Title + " " + item.Content)
@@ -273,7 +276,7 @@ func scoreNews(item ds.NewsItem, keywords []string, sourceCount int) (int, []str
 			break
 		}
 	}
-	if len(item.Codes) > 0 {
+	if securityInterest {
 		score++
 		tags = append(tags, "reason:security")
 	}
@@ -285,6 +288,50 @@ func scoreNews(item ds.NewsItem, keywords []string, sourceCount int) (int, []str
 		score = 3
 	}
 	return score, uniqueStrings(tags)
+}
+
+func sourceFamily(source string) string {
+	if source == "eastmoney_101" || source == "eastmoney_102" {
+		return "eastmoney_724"
+	}
+	return source
+}
+
+func (h *NewsHub) interestedCodes(ctx context.Context) map[string]struct{} {
+	now := h.now()
+	h.mu.RLock()
+	if h.interest != nil && now.Sub(h.interestAt) < 5*time.Minute {
+		cached := h.interest
+		h.mu.RUnlock()
+		return cached
+	}
+	h.mu.RUnlock()
+	set := map[string]struct{}{}
+	if watched, err := h.store.StockWatched(ctx); err == nil {
+		for _, item := range watched {
+			set[item.Code] = struct{}{}
+		}
+	}
+	if portfolios, err := h.store.Portfolios(ctx); err == nil {
+		for _, portfolio := range portfolios {
+			for _, item := range portfolio.Items {
+				set[item.Code] = struct{}{}
+			}
+		}
+	}
+	h.mu.Lock()
+	h.interest, h.interestAt = set, now
+	h.mu.Unlock()
+	return set
+}
+
+func hasNewsInterest(item ds.NewsItem, interest map[string]struct{}) bool {
+	for _, code := range item.Codes {
+		if _, ok := interest[code]; ok {
+			return true
+		}
+	}
+	return false
 }
 func defaultNewsKeywords() []string {
 	return []string{"央行", "降准", "降息", "加息", "国常会", "证监会", "立案", "停牌", "退市", "战争", "制裁", "关税", "非农", "CPI", "FOMC", "ETF 获批", "交易所被盗"}

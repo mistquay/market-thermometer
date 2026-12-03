@@ -19,7 +19,7 @@ func TestParseFixturesNormalizesNews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cursor != "123456" || len(items) != 1 || items[0].Codes[0] != "600000" || items[0].URL != "" || items[0].Content != "摘要 正文" || items[0].Importance != 1 {
+	if cursor != "123456" || len(items) != 1 || items[0].Codes[0] != "600000" || items[0].URL != "" || items[0].Content != "摘要 正文" || items[0].Importance != 0 {
 		t.Fatalf("eastmoney parse=%+v cursor=%q", items, cursor)
 	}
 	body, err = os.ReadFile(filepath.Join(root, "sina.json"))
@@ -118,5 +118,14 @@ func TestNewsCodeExtractionAndRSSDate(t *testing.T) {
 	}
 	if ts := parseRSSDate("Thu, 03 Dec 2026 01:00:00 GMT"); ts != time.Date(2026, 12, 3, 1, 0, 0, 0, time.UTC).UnixMilli() {
 		t.Fatalf("rss ts=%d", ts)
+	}
+}
+
+func TestSourceImportanceOnlyCountsEastmoney102(t *testing.T) {
+	if got, _ := sourceImportance("eastmoney_101", map[string]any{"titleColor": 3}, nil); got != 0 {
+		t.Fatalf("eastmoney 101 titleColor should not add importance: %d", got)
+	}
+	if got, _ := sourceImportance("eastmoney_102", map[string]any{"titleColor": 3}, nil); got != 1 {
+		t.Fatalf("eastmoney 102 titleColor should add one point: %d", got)
 	}
 }

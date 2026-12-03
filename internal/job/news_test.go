@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -86,5 +87,22 @@ func TestNewsTitleSimilarityUsesBigramsAndRejectsOppositeActions(t *testing.T) {
 	}
 	if normalizeNewsTitle("快讯：央行降准") != normalizeNewsTitle("央行降准") {
 		t.Fatalf("prefix was not removed: %q", normalizeNewsTitle("快讯：央行降准"))
+	}
+}
+
+func TestNewsImportanceDoesNotTreatEveryCodeAsSecurityInterest(t *testing.T) {
+	got, tags := scoreNews(ds.NewsItem{Title: "普通消息", Codes: []string{"600000"}}, nil, 1, false)
+	if got != 0 || slices.Contains(tags, "reason:security") {
+		t.Fatalf("ordinary code association should not add security importance: score=%d tags=%v", got, tags)
+	}
+	got, tags = scoreNews(ds.NewsItem{Title: "普通消息", Codes: []string{"600000"}}, nil, 1, true)
+	if got != 1 || !slices.Contains(tags, "reason:security") {
+		t.Fatalf("watched code association should add security importance: score=%d tags=%v", got, tags)
+	}
+}
+
+func TestEastmoneyColumnsShareOneNewsSourceFamily(t *testing.T) {
+	if sourceFamily("eastmoney_101") != sourceFamily("eastmoney_102") {
+		t.Fatal("eastmoney columns must not count as independent sources")
 	}
 }

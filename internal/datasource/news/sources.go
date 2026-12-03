@@ -459,7 +459,7 @@ func sourceImportance(source string, m map[string]any, tags []string) (int, []st
 	if source == "jin10" && intValue(m, "important") > 0 {
 		add("jin10_important", 1)
 	}
-	if (source == "eastmoney_101" || source == "eastmoney_102") && intValue(m, "titleColor") >= 3 {
+	if source == "eastmoney_102" && intValue(m, "titleColor") >= 3 {
 		add("eastmoney_title_color", 1)
 	}
 	return score, unique(tags)
