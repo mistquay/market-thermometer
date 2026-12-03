@@ -119,6 +119,7 @@ type app struct {
 	serveCtx      context.Context
 	scheduleOn    bool
 	newsMode      string
+	newsConfigKey string
 	cryptoStarted bool
 	pmStarted     bool
 
@@ -425,10 +426,20 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	scheduleOn, newsMode := a.scheduleOn, a.newsMode
 	serveStarted := a.serveCtx != nil
 	a.mu.Unlock()
-	if !newsCollectionEnabled(cfg, scheduleOn, newsMode, serveStarted) {
+	newsEnabled := newsCollectionEnabled(cfg, scheduleOn, newsMode, serveStarted)
+	if !newsEnabled {
 		newsSources = nil
 	}
-	a.news.Reconfigure(newsSources)
+	newsKey := newsRuntimeKey(cfg, scheduleOn, newsMode, serveStarted)
+	a.mu.Lock()
+	newsChanged := a.newsConfigKey != newsKey
+	if newsChanged {
+		a.newsConfigKey = newsKey
+	}
+	a.mu.Unlock()
+	if newsChanged {
+		a.news.Reconfigure(newsSources)
+	}
 	cryptoNames := a.applyRuntimeCrypto(cfg)
 	a.applyRuntimePM(cfg)
 
@@ -467,6 +478,19 @@ func newsCollectionEnabled(cfg *config.Config, scheduleOn bool, mode string, ser
 		return false
 	}
 	return mode == "on" || scheduleOn || !serveStarted
+}
+
+func newsRuntimeKey(cfg *config.Config, scheduleOn bool, mode string, _ bool) string {
+	if cfg == nil {
+		return "disabled"
+	}
+	return strings.Join([]string{
+		fmt.Sprintf("%t", cfg.News.Enabled),
+		strings.Join(cfg.News.Sources, ","),
+		fmt.Sprintf("%t", cfg.News.Proxy),
+		cfg.HTTPProxy,
+		fmt.Sprintf("%t", scheduleOn), mode,
+	}, "|")
 }
 
 func buildNewsSources(cfg *config.Config) []ds.NewsSource {
@@ -550,6 +574,7 @@ func cmdServe(args []string) error {
 	a.mu.Lock()
 	a.newsMode = *newsMode
 	a.scheduleOn = *schedule
+	a.newsConfigKey = newsRuntimeKey(a.cfg, *schedule, *newsMode, false)
 	a.mu.Unlock()
 	if !newsCollectionEnabled(a.cfg, *schedule, *newsMode, false) {
 		a.news.Reconfigure(nil)

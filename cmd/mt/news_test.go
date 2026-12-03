@@ -31,3 +31,19 @@ func TestNewsCollectionModeFollowsScheduleByDefault(t *testing.T) {
 		t.Fatal("explicit config disable must override on mode")
 	}
 }
+
+func TestNewsRuntimeKeyIncludesSourceAndProxySettings(t *testing.T) {
+	cfg := config.Default()
+	base := newsRuntimeKey(cfg, true, "auto", true)
+	if base != newsRuntimeKey(cfg, true, "auto", false) {
+		t.Fatal("serve lifecycle should not force a news restart")
+	}
+	cfg.News.Sources = append(cfg.News.Sources, "jin10")
+	if base == newsRuntimeKey(cfg, true, "auto", true) {
+		t.Fatal("source list change was not reflected in runtime key")
+	}
+	cfg.HTTPProxy = "http://127.0.0.1:7890"
+	if base == newsRuntimeKey(cfg, true, "auto", true) {
+		t.Fatal("proxy change was not reflected in runtime key")
+	}
+}
