@@ -35,7 +35,12 @@ func (s *Store) LoadAppConfig(ctx context.Context) (cfg *config.Config, source, 
 	if err := json.Unmarshal([]byte(raw), cfg); err != nil {
 		return nil, "", "", false, err
 	}
-	cfg.MarkNewsConfigured()
+	var rawFields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &rawFields); err == nil {
+		if _, ok := rawFields["news"]; ok {
+			cfg.MarkNewsConfigured()
+		}
+	}
 	if err := cfg.Normalize(); err != nil {
 		return nil, "", "", false, err
 	}

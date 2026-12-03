@@ -301,6 +301,7 @@ func (c *Config) Clone() *Config {
 	out := &Config{}
 	_ = json.Unmarshal(b, out)
 	out.AdminPasswordHash = c.AdminPasswordHash
+	out.newsConfigured = c.newsConfigured
 	return out
 }
 
