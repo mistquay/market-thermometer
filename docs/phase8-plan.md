@@ -42,7 +42,7 @@
 | 币安 `api.binance.com`（现货 REST）、`fapi.binance.com`（合约 REST） | ❌ **451 地区限制** |
 | 币安 `stream.binance.com` WS（也就是 `livehub` 和 `pmws` 现在用的地址） | ❌ 451 |
 | 币安 `data-api.binance.vision`（现货 REST 公共镜像）、`data-stream.binance.vision`（现货 WS 镜像） | ✅ |
-| 币安 `fstream.binance.com` WS（U 本位合约推流） | ✅ 101 |
+| 币安 `fstream.binance.com` WS（U 本位合约推流） | ⚠️ 可握手但 10 秒内无业务数据，判定不可用 |
 
 **推论：**
 - 当前配置是 `crypto.sources: [binance, okx]`，在本机，币安这一路实际**每次都失败**，再回退到 OKX。
@@ -61,7 +61,7 @@
 
 - **S1**：PowerShell 的 TLS 栈在本机无法建立这些 HTTPS 请求，已改用标准库 `net/http` 采样器完成 30 分钟并发采样。东财 `fastColumn=101/102` 分别返回宏观和个股/板块栏目，不传值返回业务错误，`sortEnd` 作为游标，不能用页码代替。原采样的东财公告 400 是参数错误，修正为 `page_size/page_index/ann_type` 后恢复默认启用；金十 502 是请求头错误，修正为网页内置 `x-app-id`、`x-version` 和 `Referer` 后可取数据，但仍默认关闭并过滤 `lock=true` VIP 条目。重要度字段语义未确认的按 0 处理。财联社签名错误，继续不启用。
 - **S2**：RA4 改用 `NewMAC` 的 MAC 专用地址和 `ExHostAddresses` 重测。行业/概念板块、板块成员、个股归属和资金流均成功；`ExList`/`GoodsList` 动态扫描发现股指期货 `IC2612` 并成功取 20 根日线，未发现港股、商品期货、国债期货真实代码，相关结论为未知。T1 改为可接入 MAC 且保留 CSV 回退，T3 仍不能作为全球备用源。
-- **S3**：`api.binance.com` 现货 REST 和 `stream.binance.com` WS 均返回 451，Vision 镜像 REST/WS 可用。`fstream` 本轮只观察到握手，未在窗口内收到 markPrice、aggTrade 或 forceOrder 消息。OKX 永续 REST 与 `liquidation-orders` WS 可用，后续 X1 应先切 Vision 并保留健康状态。
+- **S3**：`api.binance.com` 现货 REST 和 `stream.binance.com` WS 均返回 451，Vision 镜像 REST/WS 可用。RA5 按单流 URL、组合流 URL 和 `SUBSCRIBE` 帧重测，`markPrice@1s`、`aggTrade`、`!forceOrder@arr` 在 10 秒窗口均没有业务数据，只有订阅确认或超时/EOF；币安合约整体标记为不可用。OKX 永续 REST 与 `liquidation-orders` WS 可用，X2 只实现 OKX。
 - **S4**：副本迁移前后 20 组 `(symbol, interval)` 行数一致，`BTCUSDT 1d` 抽查 50 根逐字段一致，第一次打开耗时约 545ms，第二次幂等打开约 38ms。迁移版本标记为 `crypto_bar_venue_market_v2`，失败时事务回滚并保留旧表。
 
 S2 的 T 组描述已按 RA4 重测结果更新，S3 的币安镜像结论作为 X1 的前置条件。调用方口径检查覆盖加密页 REST、`crypto_resonance`、告警、Polymarket shadow、数据新鲜度和同步器，旧接口继续默认读取 `crypto.sources` 首个有数据的现货来源，并在加密 K 线 REST 响应中返回实际来源。
@@ -242,7 +242,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
   - `OpenInterestHistory`；
   - `LongShortRatio`：可选。
 - 首先实现 OKX（`-SWAP`，全部可直连）。
-- 币安 U 本位合约（`fapi`）的 REST 在本机返回 451：如果配置了 `crypto.proxy`，就走代理；没有配置时，这个源在源健康页标为“不可用（地区限制）”，同时只启用 `fstream` 的 WS 实时推流（标记价格和强平）。
+- 币安 U 本位合约（`fapi`）REST 在本机返回 451，RA5 进一步确认 `fstream` 的单流、组合流和 `SUBSCRIBE` 帧均无业务数据，因此本轮将币安合约整体标为“不可用（地区/链路限制）”，不启用其合约推流。后续若配置代理，另行验证后再接入。
 - 同步任务写入 `crypto_bar`，`market = 'perp'`；资金费率和持仓量历史分别新建两张小表 `crypto_funding(venue, symbol, t, rate)` 和 `crypto_oi(venue, symbol, t, oi, oi_usd)`。
 - `config.yaml` 新增：`crypto.perp: {enabled: true, venues: [okx], symbols: [BTCUSDT, ETHUSDT, SOLUSDT], history: {1h: 180, 1d: 1000}}`。
 - **建议 Commit**：`feat(crypto): add OKX perpetual swap klines, funding and OI sync X2`
@@ -288,7 +288,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | 决定 | 默认值 |
 |---|---|
 | 新闻保留期 | 普通快讯 7 天；重要、关联自选持仓的新闻和公告 365 天 |
-| 币安访问方式 | 现货走 vision 公共镜像；合约 REST 只在配置了 `crypto.proxy` 时启用，否则只用 `fstream` WS |
+| 币安访问方式 | 现货走 vision 公共镜像；合约本机不可用，X2 只实现 OKX 永续 |
 | 默认首选交易所 | OKX（本机全部可直连） |
 | 新闻的 LLM 打标签 | 实现，但默认关闭；只在配置了 `MT_RESEARCH_AI_*` 后可以开启，每天最多 200 次 |
 | 突发新闻推送 | 实现，默认关闭，需在设置页手动开启 |
@@ -303,7 +303,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 |---|---|---|---|
 | S1 | 新闻源 spike | [x] | 30 分钟并发采样完成，Go `net/http` 结果写入 `docs/news-sources.md` 与 scratch 统计。 |
 | S2 | gotdx 扩展能力 spike | [x] | 单连接串行 spike 完成，结果写入 `docs/tdx-capabilities.md`，未引入默认运行依赖。 |
-| S3 | 交易所端点 spike | [x] | Binance Vision、主站 451、fstream、OKX REST/WS 结果写入 `docs/crypto-venues.md`。 |
+| S3 | 交易所端点 spike | [x] | Binance Vision、主站 451、fstream、OKX REST/WS 结果写入 `docs/crypto-venues.md`；RA5 已确认 fstream 三种订阅方式均无业务数据。 |
 | S4 | `crypto_bar` 增加交易所与市场维度 | [x] | 副本迁移 20 组行数一致，BTCUSDT 1d 50 根逐字段一致，重复迁移幂等。 |
 | N1 | 新闻存储与保留期 | [ ] | |
 | N2 | `KindNews` 与内置新闻源 | [ ] | |
@@ -331,3 +331,4 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | RA2 | 计划修订完成。X3 增加单一 venue 向前分页回填前置项，包含限速、每轮页数上限、可取消和源健康记录，本轮不实现。 | 待提交 |
 | RA3 | 重测确认东财公告修正参数 10/10 次 HTTP 200，金十修正请求头 10/10 次 HTTP 200；金十样本包含 `important` 与 `lock=true`，VIP 锁定条目过滤。离线重算确认新浪和同花顺原始“去重”分别受整页重复影响，单条新闻首次看到延迟因原始样本缺少配对时间，结论为未知；东财 `titleColor`、同花顺 `color`、华尔街见闻 `score`、新浪 `tag` 的稳定重要度语义未知，按 0 处理。东财公告恢复默认启用，金十仍默认关闭。 | 待提交 |
 | RA4 | 使用正确 MAC/Ex 主站重测：行业板块、概念板块、板块成员、个股归属和资金流均成功；动态发现股指期货 `IC2612` 并返回 20 根日线。100 页 `GoodsList` 扫描未发现港股、商品期货、国债期货真实代码，结论为未知，不猜代码。T1 改为 MAC 同步加 CSV 回退，T3 不作为全球备用源。 | 待提交 |
+| RA5 | 按单流 URL、组合流 URL 和 `SUBSCRIBE` 帧重测 `markPrice@1s`、`aggTrade`、`!forceOrder@arr`。单流分别超时/EOF/无数据，组合流无数据，订阅帧仅返回确认，10 秒内均无业务消息；币安合约整体不可用，X2 只实现 OKX。 | 待提交 |

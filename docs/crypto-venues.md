@@ -11,8 +11,8 @@
 
 ## 币安合约 WS
 
-- `fstream.binance.com` 的 `markPrice@1s`、`aggTrade`、`!forceOrder@arr` 均成功握手，但本轮 20 秒读取窗口没有收到消息，记录为“握手可达、数据未观察到”，不能视为稳定可用。使用时仍需连接健康状态和超时重连。
-- 官方合约 WS 连接 24 小时需重连，服务端消息和客户端控制消息受每秒 5 条限制，单连接订阅数有上限。强平流为事件驱动，不保证每个短窗口都有样本。
+- RA5 按 Binance 文档分别核对了单流 URL `wss://fstream.binance.com/ws/<stream>`、组合流 URL `wss://fstream.binance.com/stream?streams=<stream>` 和连接后 `SUBSCRIBE` 帧。`markPrice@1s` 单流在 10 秒内无数据并超时，`aggTrade` 单流握手后 EOF，`!forceOrder@arr` 组合流在 10 秒内无数据；三条订阅帧均只收到 `{"result":null,"id":1}` 确认，之后 10 秒没有业务消息。
+- 本机结论是“握手或订阅确认可达，但数据流不可用”，不能把 fstream 作为可用的币安合约源。X2 改为只实现 OKX 永续，币安合约整体标记为地区/链路不可用。官方合约 WS 连接 24 小时需重连，服务端消息和客户端控制消息受每秒 5 条限制，强平流为事件驱动。
 
 ## OKX 永续 REST
 
