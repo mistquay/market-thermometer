@@ -27,6 +27,7 @@ type NewsRecord struct {
 
 type NewsQuery struct {
 	Since         int64
+	SinceTS       int64
 	After         int64
 	AfterID       string
 	Before        int64
@@ -201,6 +202,10 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 	if q.Since > 0 {
 		where = append(where, "n.first_seen>=?")
 		args = append(args, q.Since)
+	}
+	if q.SinceTS > 0 {
+		where = append(where, "n.ts>=?")
+		args = append(args, q.SinceTS)
 	}
 	if q.After > 0 {
 		where = append(where, "(n.first_seen>? OR (n.first_seen=? AND n.id>?))")

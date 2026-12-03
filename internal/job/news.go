@@ -256,7 +256,7 @@ func (h *NewsHub) saveFetched(ctx context.Context, source string, items []ds.New
 
 func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.NewsItem {
 	now := h.now()
-	recent, _ := h.store.News(ctx, store.NewsQuery{Since: now.Add(-10 * time.Minute).UnixMilli(), Limit: 500})
+	recent, _ := h.store.News(ctx, store.NewsQuery{SinceTS: now.Add(-10 * time.Minute).UnixMilli(), Limit: 500})
 	groups := []struct {
 		id      string
 		title   string

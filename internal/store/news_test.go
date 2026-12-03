@@ -176,6 +176,24 @@ func TestNewsAfterCursorAdvancesWithinSharedFirstSeen(t *testing.T) {
 	}
 }
 
+func TestNewsSinceTSOrdersRecentRowsByTimestamp(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "news-recent-order.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.SaveNews(context.Background(), []ds.NewsItem{
+		{ID: "old-first", Source: "a", TS: 200, FirstSeen: 100, Title: "old-first"},
+		{ID: "new-first", Source: "a", TS: 300, FirstSeen: 50, Title: "new-first"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.News(context.Background(), NewsQuery{SinceTS: 1, Limit: 2})
+	if err != nil || len(rows) != 2 || rows[0].ID != "new-first" {
+		t.Fatalf("rows=%+v err=%v", rows, err)
+	}
+}
+
 func TestNewsRetentionProtectsPortfolioCodesForOneYear(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
 	if err != nil {
