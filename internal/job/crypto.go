@@ -18,18 +18,20 @@ import (
 // CryptoSyncer 定时把加密货币 K 线同步进本地库（7×24，独立于 A 股的每日调度与任务队列）。
 // 首次按 history 配置回填，之后每次从本地最后一根往回重拉 2 根（覆盖可能的修正）。
 type CryptoSyncer struct {
-	store    *store.Store
-	sources  []ds.KlineSource
-	symbols  []string
-	history  map[string]int // 周期 → 首次回填天数
-	every    time.Duration
-	now      func() time.Time
-	logf     func(string, ...any)
-	mu       sync.Mutex
-	running  bool
-	lastRun  time.Time
-	lastLog  []string
-	lastErrs int
+	store       *store.Store
+	sources     []ds.KlineSource
+	symbols     []string
+	history     map[string]int    // 周期 → 首次回填天数
+	perp        config.CryptoPerp // X2 永续配置（默认关闭）
+	perpSources []ds.KlineSource  // 永续数据源，独立于现货源列表
+	every       time.Duration
+	now         func() time.Time
+	logf        func(string, ...any)
+	mu          sync.Mutex
+	running     bool
+	lastRun     time.Time
+	lastLog     []string
+	lastErrs    int
 }
 
 // DefaultCryptoHistory 是各周期首次回填的天数（1d 约 8 年，1h 2 年，15m 半年）。

@@ -99,6 +99,7 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 			cancel()
 		}
 		ks, source, err := s.store.KlinesBeforeWithSource(r.Context(), sym, iv, 0, limit+1)
+		ks, source, err := klinesBefore(0, limit+1)
 		if err != nil {
 			writeInternal(w, http.StatusInternalServerError, err)
 			return
