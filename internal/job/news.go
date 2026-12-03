@@ -30,6 +30,7 @@ type NewsHub struct {
 	keywords   []string
 	mu         sync.RWMutex
 	reports    []NewsSourceReport
+	configured []string
 	publish    func(ds.NewsItem)
 	interestAt time.Time
 	interest   map[string]struct{}
@@ -65,10 +66,25 @@ func (h *NewsHub) Reconfigure(sources []ds.NewsSource) {
 	h.mu.Unlock()
 }
 func (h *NewsHub) SetPublisher(fn func(ds.NewsItem)) { h.mu.Lock(); h.publish = fn; h.mu.Unlock() }
+func (h *NewsHub) SetConfiguredSources(names []string) {
+	h.mu.Lock()
+	h.configured = slices.Clone(names)
+	h.mu.Unlock()
+}
 func (h *NewsHub) Reports() []NewsSourceReport {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return slices.Clone(h.reports)
+	out := slices.Clone(h.reports)
+	known := make(map[string]struct{}, len(out))
+	for _, report := range out {
+		known[report.Source] = struct{}{}
+	}
+	for _, name := range h.configured {
+		if _, ok := known[name]; !ok {
+			out = append(out, NewsSourceReport{Source: name, Error: "unknown or inactive news source"})
+		}
+	}
+	return out
 }
 
 func (h *NewsHub) FetchOnce(ctx context.Context) ([]NewsSourceReport, error) {

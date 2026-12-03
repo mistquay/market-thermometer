@@ -422,6 +422,7 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	stockSrcs, _ := a.applyRuntimeStock(env, cfg)
 	a.applyRuntimeNotify(cfg)
 	newsSources := buildNewsSources(cfg)
+	a.news.SetConfiguredSources(cfg.News.Sources)
 	a.mu.Lock()
 	scheduleOn, newsMode := a.scheduleOn, a.newsMode
 	serveStarted := a.serveCtx != nil

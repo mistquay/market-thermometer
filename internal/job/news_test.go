@@ -165,6 +165,20 @@ func TestNewsInterestErrorsDoNotCacheEmptySet(t *testing.T) {
 	}
 }
 
+func TestNewsReportsExposeConfiguredUnknownSource(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "reports.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	h := NewNewsHub(st, nil)
+	h.SetConfiguredSources([]string{"missing_source"})
+	reports := h.Reports()
+	if len(reports) != 1 || reports[0].Source != "missing_source" || reports[0].Error == "" {
+		t.Fatalf("reports=%+v", reports)
+	}
+}
+
 func TestEastmoneyColumnsShareOneNewsSourceFamily(t *testing.T) {
 	if sourceFamily("eastmoney_101") != sourceFamily("eastmoney_102") {
 		t.Fatal("eastmoney columns must not count as independent sources")
