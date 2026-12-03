@@ -218,7 +218,7 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 		args = append(args, q.Market)
 	}
 	if q.Kind == "flash" {
-		where = append(where, `(n.tags NOT LIKE '%"announcement"%' OR n.importance>=2 OR EXISTS (SELECT 1 FROM news_code c JOIN stock_watch w ON w.code=c.code WHERE c.id=n.id))`)
+		where = append(where, `(n.tags NOT LIKE '%"announcement"%' OR n.importance>=2 OR EXISTS (SELECT 1 FROM news_code c JOIN stock_watch w ON w.code=c.code WHERE c.id=n.id) OR EXISTS (SELECT 1 FROM news_code c JOIN portfolio_item p ON p.code=c.code WHERE c.id=n.id))`)
 	} else if q.Kind == "announcement" {
 		where = append(where, `n.tags LIKE '%"announcement"%'`)
 	}
