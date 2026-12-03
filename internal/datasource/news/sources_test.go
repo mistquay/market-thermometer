@@ -110,10 +110,10 @@ func TestParseEastmoneyNoticeFields(t *testing.T) {
 }
 
 func TestNewsCodeExtractionAndRSSDate(t *testing.T) {
-	m := map[string]any{"stockList": []any{"90.BK0800", "1.600000", "150.011668", "116.012606"}, "stock": []any{map[string]any{"stockCode": "000001"}}, "content": "涨跌（600519.SH） 830000 920001 0.000123"}
+	m := map[string]any{"stockList": []any{"90.BK0800", "1.600000", "1.000001", "150.011668", "116.012606"}, "content": "涨跌（600519.SH） 830000 920001 0.000123"}
 	got := extractCodes(m)
 	joined := strings.Join(got, ",")
-	if strings.Contains(joined, "BK0800") || strings.Contains(joined, "011668") || strings.Contains(joined, "012606") || strings.Contains(joined, "000123") || !strings.Contains(joined, "600519") || strings.Contains(joined, "830000") || strings.Contains(joined, "920001") {
+	if strings.Contains(joined, "BK0800") || strings.Contains(joined, "011668") || strings.Contains(joined, "012606") || strings.Contains(joined, "000123") || strings.Contains(joined, "000001") || !strings.Contains(joined, "600519") || strings.Contains(joined, "830000") || strings.Contains(joined, "920001") {
 		t.Fatalf("codes=%v", got)
 	}
 	if ts := parseRSSDate("Thu, 03 Dec 2026 01:00:00 GMT"); ts != time.Date(2026, 12, 3, 1, 0, 0, 0, time.UTC).UnixMilli() {

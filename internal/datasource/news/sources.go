@@ -374,6 +374,9 @@ func extractCodes(m map[string]any) []string {
 		for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ';' || r == ' ' }) {
 			pieces := strings.SplitN(strings.TrimSpace(part), ".", 2)
 			if len(pieces) == 2 && (pieces[0] == "0" || pieces[0] == "1") {
+				if pieces[0] == "1" && strings.HasPrefix(pieces[1], "0") {
+					continue
+				}
 				if code := normalizeCode(pieces[1], pieces[0]); code != "" {
 					out = append(out, code)
 				}
