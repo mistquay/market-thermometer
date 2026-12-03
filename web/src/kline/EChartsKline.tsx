@@ -5,7 +5,7 @@ import EChart, { cssVar, type EChartsOption } from '../EChart'
 import { echarts } from '../echarts'
 import { useTheme } from '../theme'
 import { marketPalette } from '../marketPalette'
-import { DOWN, rafThrottle, tradeFocusBounds, type KlineProps } from './kline'
+import { DOWN, klineVisibleRange, rafThrottle, tradeFocusBounds, type KlineProps } from './kline'
 
 const replaceSeries = ['series', 'legend']
 
@@ -38,20 +38,14 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
     const emitRange = () => {
       const d = dataRef.current
       if (!d || d.times || d.dates.length === 0) return
-      const opt = chart.getOption() as { dataZoom?: { startValue?: number; endValue?: number }[] }
-      const dz = opt.dataZoom?.[0]
-      if (!dz || typeof dz.startValue !== 'number' || typeof dz.endValue !== 'number') return
-      const n = d.dates.length
-      const first = Math.max(0, Math.min(n - 1, Math.round(dz.startValue)))
-      const last = Math.max(0, Math.min(n - 1, Math.round(dz.endValue)))
-      if (first > last) return
-      onVisibleRangeRef.current?.({ from: d.dates[first], to: d.dates[last] })
+      const range = klineVisibleRange(chart.getOption(), d.dates)
+      if (range) onVisibleRangeRef.current?.(range)
     }
     const rangeThrottle = rafThrottle<undefined>(emitRange)
     const crosshairThrottle = rafThrottle<string | null>((date) => onCrosshairDateRef.current?.(date))
     const onZoom = () => {
-      const opt = chart.getOption() as { dataZoom?: { start?: number; end?: number; startValue?: number; endValue?: number }[] }
-      const dz = opt.dataZoom?.[0]
+      const opt = chart.getOption() as { dataZoom?: { start?: number; end?: number; startValue?: number; endValue?: number }[] } | undefined
+      const dz = opt?.dataZoom?.[0]
       if (!dz) return
       if (typeof dz.startValue === 'number' && typeof dz.endValue === 'number') {
         zoomRef.current = { startValue: dz.startValue, endValue: dz.endValue }
@@ -59,7 +53,7 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       if ((typeof dz.start === 'number' && dz.start <= 5) || (typeof dz.startValue === 'number' && dz.startValue <= 30)) {
         onReachLeftRef.current?.()
       }
-      rangeThrottle.push(undefined)
+      if (onVisibleRangeRef.current) rangeThrottle.push(undefined)
     }
     const onAxisPointer = (raw: unknown) => {
       const event = raw as { axesInfo?: { axisDim: string; value: number }[] }
@@ -71,15 +65,23 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
     }
     const onOut = () => crosshairThrottle.push(null)
     chart.on('datazoom', onZoom)
-    chart.on('updateAxisPointer', onAxisPointer)
-    chart.getZr().on('globalout', onOut)
-    emitRange()
+    // RL0b：未传联动回调时不注册十字光标监听；首次区间报告推迟到下一帧——
+    // init 时 EChart 尚未 setOption，getOption() 返回 undefined，立即读取会整页崩溃。
+    const wantCrosshair = !!onCrosshairDateRef.current
+    if (wantCrosshair) {
+      chart.on('updateAxisPointer', onAxisPointer)
+      chart.getZr().on('globalout', onOut)
+    }
+    const initialFrame = onVisibleRangeRef.current ? requestAnimationFrame(emitRange) : 0
     return () => {
       rangeThrottle.cancel()
       crosshairThrottle.cancel()
+      if (initialFrame) cancelAnimationFrame(initialFrame)
       chart.off('datazoom', onZoom)
-      chart.off('updateAxisPointer', onAxisPointer)
-      chart.getZr().off('globalout', onOut)
+      if (wantCrosshair) {
+        chart.off('updateAxisPointer', onAxisPointer)
+        chart.getZr().off('globalout', onOut)
+      }
     }
   }, [])
 

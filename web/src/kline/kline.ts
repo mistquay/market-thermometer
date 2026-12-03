@@ -92,6 +92,18 @@ export function tradeFocusBounds(data: KlineData) {
   return { first, last }
 }
 
+/** RL0b：ECharts getOption() 的可见区间取值纯函数；setOption 之前 option 为 undefined，必须判空。 */
+export function klineVisibleRange(option: unknown, dates: string[]): { from: string; to: string } | null {
+  const opt = option as { dataZoom?: { startValue?: number; endValue?: number }[] } | undefined
+  const dz = opt?.dataZoom?.[0]
+  if (!dz || typeof dz.startValue !== 'number' || typeof dz.endValue !== 'number' || dates.length === 0) return null
+  const n = dates.length
+  const first = Math.max(0, Math.min(n - 1, Math.round(dz.startValue)))
+  const last = Math.max(0, Math.min(n - 1, Math.round(dz.endValue)))
+  if (first > last) return null
+  return { from: dates[first], to: dates[last] }
+}
+
 /** rAF 节流：同一帧内多次 push 只按最后一个参数执行一次；cancel 用于卸载清理。 */
 export function rafThrottle<A>(fn: (arg: A) => void): { push: (arg: A) => void; cancel: () => void } {
   let frame = 0
