@@ -3,10 +3,12 @@ package job
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math"
 	"math/rand/v2"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +26,7 @@ type PMWSFeed struct {
 	proxyPM   string
 	logf      func(string, ...any)
 	dial      func(context.Context, string, string) (*ws.Conn, error)
+	spotGate  ds.VenueGate
 
 	mu        sync.RWMutex
 	symbols   []string
@@ -137,6 +140,9 @@ func waitPMReconnect(ctx context.Context, backoff time.Duration) bool {
 	}
 }
 
+// pmSpotBases 是 Polymarket 现货取价候选（保持币安现货口径）：主站优先，公共镜像兜底。
+var pmSpotBases = []string{"wss://stream.binance.com:9443", "wss://data-stream.binance.vision:9443"}
+
 func (f *PMWSFeed) runSpotLoop(ctx context.Context) {
 	backoff := pmWSBackoff
 	for {
@@ -159,18 +165,48 @@ func (f *PMWSFeed) runSpotLoop(ctx context.Context) {
 		for _, s := range syms {
 			streams = append(streams, strings.ToLower(s)+"@bookTicker")
 		}
-		u := "wss://stream.binance.com:9443/stream?streams=" + strings.Join(streams, "/")
-		dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		conn, err := f.dial(dctx, u, f.proxySpot)
-		cancel()
-		if err == nil {
+		path := "/stream?streams=" + strings.Join(streams, "/")
+		connected := false
+		for _, base := range pmSpotBases {
+			if f.spotGate.Blocked(base, time.Now()) {
+				continue
+			}
+			u := base + path
+			started := time.Now()
+			dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			conn, err := f.dial(dctx, u, f.proxySpot)
+			cancel()
+			if err != nil {
+				var he *ws.HandshakeError
+				if errors.As(err, &he) {
+					ds.RecordSourceHealth(u, he.Status, time.Since(started), true)
+					if he.Status == http.StatusUnavailableForLegalReasons || he.Status == http.StatusForbidden {
+						f.spotGate.Block(base, time.Now())
+						continue
+					}
+				}
+				break
+			}
 			f.setSpotOK(true)
 			if f.readSpotConn(ctx, conn) {
 				backoff = pmWSBackoff
 			}
 			conn.Close()
+			connected = true
+			break
 		}
 		f.setSpotOK(false)
+		if !connected {
+			// 全部候选短路：等到最早到期时刻再探测，不发请求也不空转。
+			if until := f.spotGate.NextAllowed(pmSpotBases, time.Now()); !until.IsZero() {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(time.Until(until)):
+				}
+				continue
+			}
+		}
 		if !waitPMReconnect(ctx, backoff) {
 			return
 		}
