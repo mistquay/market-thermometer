@@ -234,14 +234,27 @@ func (s *Store) KlinesBeforeWithSource(ctx context.Context, symbol, interval str
 	if upper == 0 {
 		return []ds.Kline{}, "", nil
 	}
-	from := upper - int64(limit+4)*d.Milliseconds()
 	queryTo := upper
 	if to == 0 {
 		queryTo += d.Milliseconds()
 	}
-	bars, source, _, err := s.queryPreferredKlines(ctx, venues, "spot", symbol, interval, from, queryTo)
-	if err != nil {
-		return nil, "", err
+	windowBars := limit + 4
+	var bars []ds.Kline
+	var source string
+	for attempt := 0; attempt < 3; attempt++ {
+		from := upper - int64(windowBars)*d.Milliseconds()
+		if from < 0 {
+			from = 0
+		}
+		var err error
+		bars, source, _, err = s.queryPreferredKlines(ctx, venues, "spot", symbol, interval, from, queryTo)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(bars) >= limit+1 || from == 0 {
+			break
+		}
+		windowBars *= 2
 	}
 	if len(bars) > limit {
 		bars = bars[len(bars)-limit:]

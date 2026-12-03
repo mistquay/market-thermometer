@@ -113,7 +113,7 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 		chunkBars := int64(min(limit, 500))
 		fetchFrom := max(cryptoMinTsMs, fetchTo-chunkBars*ivMs)
 		fctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
-		n, _, ferr := s.opt.Crypto.FetchRange(fctx, sym, iv, fetchFrom, fetchTo)
+		n, _, _ := s.opt.Crypto.FetchRange(fctx, sym, iv, fetchFrom, fetchTo)
 		cancel()
 		if n > 0 {
 			if refreshed, refreshedSource, rerr := s.store.KlinesBeforeWithSource(r.Context(), sym, iv, to, limit+1); rerr == nil {
@@ -125,8 +125,8 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 			} else if len(ks) > 0 && ks[0].T > cryptoMinTsMs {
 				more = true
 			}
-		} else if ferr != nil {
-			// 上游偶发超时/限流时，保留“可能还有更早数据”，下次请求继续重试。
+		} else if fetchTo > cryptoMinTsMs {
+			// 上游无数据或偶发超时/限流时，保留“可能还有更早数据”，下次请求继续重试。
 			more = fetchTo > cryptoMinTsMs
 		}
 	}
