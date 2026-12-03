@@ -357,3 +357,43 @@ func TestKeyNewsWindowOrderDedupAndLimit(t *testing.T) {
 		t.Fatalf("limit len=%d err=%v", len(capped), err)
 	}
 }
+
+// N8：LLM 标签列只加列迁移，旧库数据保留，重复迁移幂等。
+func TestNewsLLMColumnsMigrationKeepsLegacyRows(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "legacy-llm.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	for _, ddl := range []string{
+		`ALTER TABLE news_item DROP COLUMN llm_sentiment`,
+		`ALTER TABLE news_item DROP COLUMN llm_sectors`,
+		`ALTER TABLE news_item DROP COLUMN llm_confidence`,
+		`DROP TABLE news_llm_usage`,
+	} {
+		if _, err := st.db.Exec(ddl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.db.Exec(`INSERT INTO news_item(id,source,ts,title,content,url,codes,tags,importance,cluster_id,market,first_seen) VALUES('legacy:s','sina_724',100,'旧闻','','','[]','[]',2,'','cn',100)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.migrateNews(); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.migrateNews(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.News(ctx, NewsQuery{Limit: 10})
+	if err != nil || len(got) != 1 || got[0].Title != "旧闻" || got[0].LLMSentiment != "" {
+		t.Fatalf("legacy row=%+v err=%v", got, err)
+	}
+	if err := st.SaveNewsLLMTag(ctx, "legacy:s", "利空", []string{"银行"}, 0.7); err != nil {
+		t.Fatal(err)
+	}
+	got, err = st.News(ctx, NewsQuery{Limit: 10})
+	if err != nil || got[0].LLMSentiment != "利空" || got[0].LLMConfidence != 0.7 || len(got[0].LLMsectors) != 1 || got[0].LLMsectors[0] != "银行" {
+		t.Fatalf("tagged row=%+v err=%v", got, err)
+	}
+}

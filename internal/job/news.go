@@ -33,6 +33,7 @@ type NewsHub struct {
 	configured   []string
 	publish      func(ds.NewsItem)
 	push         *NewsPusher
+	tagger       *NewsTagger
 	interestAt   time.Time
 	interest     map[string]struct{}
 	runCtx       context.Context
@@ -90,6 +91,13 @@ func (h *NewsHub) SetPusher(p *NewsPusher) {
 	if p != nil {
 		p.SetInterest(h.interestedCodes)
 	}
+}
+
+// SetTagger 绑定可选的 LLM 新闻标签器（须在 Run 之前调用）。
+func (h *NewsHub) SetTagger(t *NewsTagger) {
+	h.mu.Lock()
+	h.tagger = t
+	h.mu.Unlock()
 }
 func (h *NewsHub) SetConfiguredSources(names []string) {
 	h.mu.Lock()
@@ -199,6 +207,16 @@ func (h *NewsHub) Run(ctx context.Context) {
 			push.Run(ctx)
 		}
 	}()
+	taggerDone := make(chan struct{})
+	go func() {
+		defer close(taggerDone)
+		h.mu.RLock()
+		tagger := h.tagger
+		h.mu.RUnlock()
+		if tagger != nil {
+			tagger.Run(ctx)
+		}
+	}()
 	<-ctx.Done()
 	h.mu.Lock()
 	h.running = false
@@ -213,6 +231,7 @@ func (h *NewsHub) Run(ctx context.Context) {
 	}
 	<-cleanupDone
 	<-pushDone
+	<-taggerDone
 }
 
 // runCleanup 与轮询共用 Run 生命周期，但挂在根 ctx 上，源热替换不会中断它。
@@ -358,11 +377,12 @@ func (h *NewsHub) saveFetched(ctx context.Context, source string, items []ds.New
 	h.fanoutChanged(changed)
 }
 
-// fanoutChanged 把新增或重要度上升的条目分发给 SSE 发布与突发推送；两条保存路径共用。
+// fanoutChanged 把新增或重要度上升的条目分发给 SSE 发布、突发推送与 LLM 标签；两条保存路径共用。
 func (h *NewsHub) fanoutChanged(changed []ds.NewsItem) {
 	h.mu.RLock()
 	publish := h.publish
 	push := h.push
+	tagger := h.tagger
 	h.mu.RUnlock()
 	if publish != nil {
 		for _, item := range changed {
@@ -372,6 +392,11 @@ func (h *NewsHub) fanoutChanged(changed []ds.NewsItem) {
 	if push != nil {
 		for _, item := range changed {
 			push.Submit(item)
+		}
+	}
+	if tagger != nil {
+		for _, item := range changed {
+			tagger.Submit(item)
 		}
 	}
 }

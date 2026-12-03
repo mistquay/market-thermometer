@@ -39,6 +39,9 @@ type NewsItem struct {
 	Market     string   `json:"market"`
 	FirstSeen  int64    `json:"firstSeen"`
 	Sources    []string `json:"sources"`
+	LLMSentiment  string   `json:"llmSentiment,omitempty"`
+	LLMsectors    []string `json:"llmSectors,omitempty"`
+	LLMConfidence float64  `json:"llmConfidence,omitempty"`
 }
 
 // NewsSource 是可插拔新闻源协议。cursor 由源自行解释并返回下一页游标。

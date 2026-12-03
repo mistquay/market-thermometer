@@ -43,6 +43,7 @@ type News struct {
 	Retention NewsRetention `yaml:"retention" json:"retention"`
 	Proxy     bool          `yaml:"proxy" json:"proxy"`
 	Push      NewsPush      `yaml:"push" json:"push"`
+	LLMTags   bool          `yaml:"llmTags" json:"llmTags"`
 }
 
 // MarkNewsConfigured 保留数据库或显式配置中的 enabled=false。

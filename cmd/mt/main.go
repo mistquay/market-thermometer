@@ -627,6 +627,9 @@ func cmdServe(args []string) error {
 	newsPush := job.NewNewsPusher(a.store, pusher)
 	newsPush.SetConfig(func() config.NewsPush { return a.currentCfg().News.Push })
 	a.news.SetPusher(newsPush)
+	newsTagger := job.NewNewsTagger(a.store, web.CompleteResearch)
+	newsTagger.SetEnabled(func() bool { return a.currentCfg().News.LLMTags && web.ResearchAIConfigured() })
+	a.news.SetTagger(newsTagger)
 	if a.pmBook != nil {
 		a.pmBook.OnAlert(pusher.SendAlert)
 	}
@@ -1193,6 +1196,9 @@ func cmdNews(args []string) error {
 	newsPush := job.NewNewsPusher(a.store, pusher)
 	newsPush.SetConfig(func() config.NewsPush { return a.currentCfg().News.Push })
 	a.news.SetPusher(newsPush)
+	newsTagger := job.NewNewsTagger(a.store, web.CompleteResearch)
+	newsTagger.SetEnabled(func() bool { return a.currentCfg().News.LLMTags && web.ResearchAIConfigured() })
+	a.news.SetTagger(newsTagger)
 	reports, err := a.news.FetchOnce(context.Background())
 	for _, report := range reports {
 		fmt.Printf("%s fetched=%d saved=%d", report.Source, report.Fetched, report.Saved)
@@ -1202,6 +1208,12 @@ func cmdNews(args []string) error {
 		fmt.Println()
 	}
 	newsPush.Drain(context.Background())
+	newsTagger.Drain(context.Background())
+	if a.currentCfg().News.LLMTags {
+		s := newsTagger.Stats()
+		fmt.Printf("news-llm submitted=%d tagged=%d skipped=%d dropped=%d quotaHit=%d invalid=%d failed=%d\n",
+			s.Submitted, s.Tagged, s.Skipped, s.Dropped, s.QuotaHit, s.Invalid, s.Failed)
+	}
 	if a.currentCfg().News.Push.Enabled {
 		s := newsPush.Stats()
 		fmt.Printf("news-push triggered=%d pushed=%d queued=%d summarized=%d deduped=%d muted=%d dropped=%d dryRun=%v\n",

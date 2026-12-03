@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -182,5 +183,25 @@ func TestNewsCursorLegacyDoubleEncoding(t *testing.T) {
 	var older []store.NewsRecord
 	if err := json.Unmarshal(beforeResp.Body.Bytes(), &older); err != nil || len(older) != 2 || older[0].ID != "wallstreetcn:2" || older[1].ID != "wallstreetcn:1" {
 		t.Fatalf("before result=%+v err=%v", older, err)
+	}
+}
+
+// N8：REST 返回 LLM 标签的小驼峰字段。
+func TestNewsAPIReturnsLLMTagCamelCase(t *testing.T) {
+	h, st := newTestServerStore(t)
+	ctx := context.Background()
+	if _, err := st.SaveNews(ctx, []ds.NewsItem{{ID: "s:1", Source: "sina_724", TS: time.Now().UnixMilli(), Title: "t", Importance: 2, Market: "cn"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveNewsLLMTag(ctx, "s:1", "利好", []string{"银行"}, 0.8); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, http.MethodGet, "/api/news?limit=10", "", testAdminCookies(t, h), "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, `"llmSentiment":"利好"`) || !strings.Contains(body, `"llmSectors":["银行"]`) || !strings.Contains(body, `"llmConfidence":0.8`) {
+		t.Fatalf("REST 缺少小驼峰标签字段：%s", body)
 	}
 }

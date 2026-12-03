@@ -57,6 +57,12 @@ CREATE INDEX IF NOT EXISTS news_code_ts ON news_code(code,ts);`)
 	if err != nil {
 		return err
 	}
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS news_llm_usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL DEFAULT 0)`); err != nil {
+		return err
+	}
+	if err := s.migrateNewsLLMColumns(); err != nil {
+		return err
+	}
 	rows, err := s.db.Query(`PRAGMA table_info(news_code)`)
 	if err != nil {
 		return err
@@ -101,6 +107,41 @@ CREATE INDEX IF NOT EXISTS news_code_ts ON news_code(code,ts);`)
 		return err
 	}
 	return tx.Commit()
+}
+
+// migrateNewsLLMColumns 为 news_item 增加 LLM 标签列（只加列，旧库兼容，幂等）。
+func (s *Store) migrateNewsLLMColumns() error {
+	rows, err := s.db.Query(`PRAGMA table_info(news_item)`)
+	if err != nil {
+		return err
+	}
+	has := map[string]bool{}
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var def any
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &def, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		has[name] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, col := range []struct{ name, ddl string }{
+		{"llm_sentiment", `ALTER TABLE news_item ADD COLUMN llm_sentiment TEXT NOT NULL DEFAULT ''`},
+		{"llm_sectors", `ALTER TABLE news_item ADD COLUMN llm_sectors TEXT NOT NULL DEFAULT '[]'`},
+		{"llm_confidence", `ALTER TABLE news_item ADD COLUMN llm_confidence REAL NOT NULL DEFAULT 0`},
+	} {
+		if !has[col.name] {
+			if _, err := s.db.Exec(col.ddl); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Store) SaveNews(ctx context.Context, items []ds.NewsItem) (int, error) {
@@ -254,14 +295,14 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 		order = "n.first_seen ASC,n.id ASC"
 	}
 	collapse := q.Collapse == "cluster" && q.Since == 0 && q.After == 0
-	query := `SELECT n.id,n.source,n.ts,n.title,n.content,n.url,n.codes,n.tags,n.importance,n.cluster_id,n.market,n.first_seen
+	query := `SELECT n.id,n.source,n.ts,n.title,n.content,n.url,n.codes,n.tags,n.importance,n.cluster_id,n.market,n.first_seen,n.llm_sentiment,n.llm_sectors,n.llm_confidence
 FROM news_item n WHERE ` + strings.Join(where, " AND ")
 	if collapse {
 		query = `WITH ranked AS (
  SELECT n.*, ROW_NUMBER() OVER (PARTITION BY COALESCE(NULLIF(n.cluster_id,''),n.id) ORDER BY n.ts DESC,n.id DESC) AS rn
  FROM news_item n WHERE ` + strings.Join(where, " AND ") + `
 )
-SELECT n.id,n.source,n.ts,n.title,n.content,n.url,n.codes,n.tags,n.importance,n.cluster_id,n.market,n.first_seen
+SELECT n.id,n.source,n.ts,n.title,n.content,n.url,n.codes,n.tags,n.importance,n.cluster_id,n.market,n.first_seen,n.llm_sentiment,n.llm_sectors,n.llm_confidence
 FROM ranked n WHERE n.rn=1` + beforeWhere
 		args = append(args[:len(args)-len(beforeArgs)-1], beforeArgs...)
 		args = append(args, q.Limit)
@@ -277,12 +318,13 @@ FROM ranked n WHERE n.rn=1` + beforeWhere
 	out := []NewsRecord{}
 	for rows.Next() {
 		var item ds.NewsItem
-		var codes, tags string
-		if err := rows.Scan(&item.ID, &item.Source, &item.TS, &item.Title, &item.Content, &item.URL, &codes, &tags, &item.Importance, &item.ClusterID, &item.Market, &item.FirstSeen); err != nil {
+		var codes, tags, llmSectors string
+		if err := rows.Scan(&item.ID, &item.Source, &item.TS, &item.Title, &item.Content, &item.URL, &codes, &tags, &item.Importance, &item.ClusterID, &item.Market, &item.FirstSeen, &item.LLMSentiment, &llmSectors, &item.LLMConfidence); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(codes), &item.Codes)
 		_ = json.Unmarshal([]byte(tags), &item.Tags)
+		_ = json.Unmarshal([]byte(llmSectors), &item.LLMsectors)
 		out = append(out, NewsRecord{NewsItem: item})
 	}
 	if err := rows.Err(); err != nil {
@@ -375,6 +417,39 @@ func (s *Store) fillNewsSources(ctx context.Context, out []NewsRecord) error {
 		out[i].Sources = byCluster[out[i].ClusterID]
 	}
 	return nil
+}
+
+// SaveNewsLLMTag 写入 LLM 标签（只更新标签列，不触碰新闻正文与重要度）。
+func (s *Store) SaveNewsLLMTag(ctx context.Context, id, sentiment string, sectors []string, confidence float64) error {
+	raw, err := json.Marshal(sectors)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE news_item SET llm_sentiment=?, llm_sectors=?, llm_confidence=? WHERE id=?`, sentiment, string(raw), confidence, id)
+	return err
+}
+
+// NewsLLMSentiment 返回已有标签的情感（空串为未标注），供跳过重复模型调用。
+func (s *Store) NewsLLMSentiment(ctx context.Context, id string) (string, error) {
+	var sentiment string
+	err := s.db.QueryRowContext(ctx, `SELECT llm_sentiment FROM news_item WHERE id=?`, id).Scan(&sentiment)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return sentiment, err
+}
+
+// TakeNewsLLMQuota 原子领取当日一次调用额度；达到上限返回 false。计数存库，跨进程重启不重置。
+func (s *Store) TakeNewsLLMQuota(ctx context.Context, day string, limit int) (bool, error) {
+	if limit <= 0 {
+		return false, nil
+	}
+	res, err := s.db.ExecContext(ctx, `INSERT INTO news_llm_usage(day,calls) VALUES(?,1) ON CONFLICT(day) DO UPDATE SET calls=calls+1 WHERE calls<?`, day, limit)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 func (s *Store) CleanupNews(ctx context.Context, now time.Time, retention NewsRetention, batch int) (int64, error) {

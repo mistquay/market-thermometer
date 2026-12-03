@@ -95,3 +95,22 @@ func TestNormalizeNewsPushRejectsBadQuiet(t *testing.T) {
 		t.Fatalf("合法跨午夜静默时段不应报错：%v", err)
 	}
 }
+
+// N8：news.llmTags 默认关闭，Normalize 不开启，YAML 显式 true 可解析。
+func TestNewsLLMTagsDefaultsOffAndParsesYaml(t *testing.T) {
+	c := Default()
+	if c.News.LLMTags {
+		t.Fatal("llmTags 默认应为关闭")
+	}
+	if err := c.Normalize(); err != nil || c.News.LLMTags {
+		t.Fatalf("Normalize 不应开启 llmTags：%v %+v", err, c.News)
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("news:\n  llmTags: true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c2, err := Load(path)
+	if err != nil || !c2.News.LLMTags {
+		t.Fatalf("yaml llmTags 未解析：%+v %v", c2.News, err)
+	}
+}
