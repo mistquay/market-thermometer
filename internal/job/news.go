@@ -98,6 +98,17 @@ func (h *NewsHub) Reports() []NewsSourceReport {
 	return out
 }
 
+// ActiveSources 返回当前生效的源名称，供启动日志与测试断言。
+func (h *NewsHub) ActiveSources() []string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	names := make([]string, 0, len(h.sources))
+	for _, source := range h.sources {
+		names = append(names, source.Name())
+	}
+	return names
+}
+
 func (h *NewsHub) FetchOnce(ctx context.Context) ([]NewsSourceReport, error) {
 	if h.store == nil {
 		return nil, context.Canceled

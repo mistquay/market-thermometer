@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"market-thermometer/internal/config"
+	"market-thermometer/internal/job"
 )
 
 func TestBuildNewsSourcesDisabledDoesNotCreateHTTPSources(t *testing.T) {
@@ -17,33 +18,100 @@ func TestBuildNewsSourcesDisabledDoesNotCreateHTTPSources(t *testing.T) {
 
 func TestNewsCollectionModeFollowsScheduleByDefault(t *testing.T) {
 	cfg := config.Default()
-	if newsCollectionEnabled(cfg, false, "auto", true) {
+	if newsCollectionEnabled(cfg, false, "auto") {
 		t.Fatal("auto mode must stay off when schedule is disabled")
 	}
-	if !newsCollectionEnabled(cfg, false, "on", true) {
+	if !newsCollectionEnabled(cfg, false, "on") {
 		t.Fatal("on mode must collect without schedule")
 	}
-	if newsCollectionEnabled(cfg, true, "off", true) {
+	if newsCollectionEnabled(cfg, true, "off") {
 		t.Fatal("off mode must always disable collection")
 	}
+	if !newsCollectionEnabled(cfg, true, "auto") {
+		t.Fatal("auto mode must collect when schedule is enabled")
+	}
 	cfg.News.Enabled = false
-	if newsCollectionEnabled(cfg, true, "on", true) {
+	if newsCollectionEnabled(cfg, true, "on") {
 		t.Fatal("explicit config disable must override on mode")
+	}
+}
+
+// serveNewsTestApp 复现 setup() 的新闻绑定：applyRuntime 先按零值
+// scheduleOn/newsMode 跑一次，随后 cmdServe 才设置启动标志。
+func serveNewsTestApp(cfg *config.Config) *app {
+	a := &app{cfg: cfg, news: job.NewNewsHub(nil, buildNewsSources(cfg))}
+	a.applyRuntimeNews(cfg)
+	return a
+}
+
+func TestServeNewsStartupOrder(t *testing.T) {
+	a := serveNewsTestApp(config.Default())
+	if err := a.startServeNews(false, "auto"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.news.ActiveSources(); len(got) != 0 {
+		t.Fatalf("-schedule=false without -news kept sources %v", got)
+	}
+	if err := a.startServeNews(false, "on"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.news.ActiveSources(); len(got) == 0 {
+		t.Fatal("-news=on must enable sources without schedule")
+	}
+	if err := a.startServeNews(false, "off"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.news.ActiveSources(); len(got) != 0 {
+		t.Fatalf("-news=off kept sources %v", got)
+	}
+	if err := a.startServeNews(true, "auto"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.news.ActiveSources(); len(got) == 0 {
+		t.Fatal("schedule=true with auto must enable sources")
+	}
+	if err := a.startServeNews(false, "bogus"); err == nil {
+		t.Fatal("invalid -news mode must be rejected")
+	}
+
+	disabled := config.Default()
+	disabled.News.Enabled = false
+	b := serveNewsTestApp(disabled)
+	if err := b.startServeNews(true, "on"); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.news.ActiveSources(); len(got) != 0 {
+		t.Fatalf("news.enabled=false kept sources %v", got)
+	}
+}
+
+func TestNewsFetchOneShotEnablesSourcesExplicitly(t *testing.T) {
+	a := serveNewsTestApp(config.Default())
+	if got := a.news.ActiveSources(); len(got) != 0 {
+		t.Fatalf("one-shot setup must not auto-enable sources: %v", got)
+	}
+	a.enableNewsOnce()
+	if got := a.news.ActiveSources(); len(got) == 0 {
+		t.Fatal("mt news fetch must still fetch after explicit enable")
+	}
+	disabled := config.Default()
+	disabled.News.Enabled = false
+	b := serveNewsTestApp(disabled)
+	b.enableNewsOnce()
+	if got := b.news.ActiveSources(); len(got) != 0 {
+		t.Fatalf("disabled config must stay empty: %v", got)
 	}
 }
 
 func TestNewsRuntimeKeyIncludesSourceAndProxySettings(t *testing.T) {
 	cfg := config.Default()
-	base := newsRuntimeKey(cfg, true, "auto", true)
-	if base != newsRuntimeKey(cfg, true, "auto", false) {
-		t.Fatal("serve lifecycle should not force a news restart")
-	}
+	base := newsRuntimeKey(cfg, true, "auto")
 	cfg.News.Sources = append(cfg.News.Sources, "jin10")
-	if base == newsRuntimeKey(cfg, true, "auto", true) {
+	if base == newsRuntimeKey(cfg, true, "auto") {
 		t.Fatal("source list change was not reflected in runtime key")
 	}
 	cfg.HTTPProxy = "http://127.0.0.1:7890"
-	if base == newsRuntimeKey(cfg, true, "auto", true) {
+	if base == newsRuntimeKey(cfg, true, "auto") {
 		t.Fatal("proxy change was not reflected in runtime key")
 	}
 }

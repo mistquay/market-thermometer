@@ -421,26 +421,7 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	}
 	stockSrcs, _ := a.applyRuntimeStock(env, cfg)
 	a.applyRuntimeNotify(cfg)
-	newsSources := buildNewsSources(cfg)
-	a.news.SetConfiguredSources(cfg.News.Sources)
-	a.mu.Lock()
-	scheduleOn, newsMode := a.scheduleOn, a.newsMode
-	serveStarted := a.serveCtx != nil
-	a.mu.Unlock()
-	newsEnabled := newsCollectionEnabled(cfg, scheduleOn, newsMode, serveStarted)
-	if !newsEnabled {
-		newsSources = nil
-	}
-	newsKey := newsRuntimeKey(cfg, scheduleOn, newsMode, serveStarted)
-	a.mu.Lock()
-	newsChanged := a.newsConfigKey != newsKey
-	if newsChanged {
-		a.newsConfigKey = newsKey
-	}
-	a.mu.Unlock()
-	if newsChanged {
-		a.news.Reconfigure(newsSources)
-	}
+	a.applyRuntimeNews(cfg)
 	cryptoNames := a.applyRuntimeCrypto(cfg)
 	a.applyRuntimePM(cfg)
 
@@ -474,14 +455,56 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	return nil
 }
 
-func newsCollectionEnabled(cfg *config.Config, scheduleOn bool, mode string, serveStarted bool) bool {
+// applyRuntimeNews 按当前 scheduleOn/newsMode 绑定新闻源。
+// setup 阶段以零值标志先跑一次，serve 启动标志生效后由 startServeNews 再跑一次。
+func (a *app) applyRuntimeNews(cfg *config.Config) {
+	newsSources := buildNewsSources(cfg)
+	a.news.SetConfiguredSources(cfg.News.Sources)
+	a.mu.Lock()
+	scheduleOn, newsMode := a.scheduleOn, a.newsMode
+	a.mu.Unlock()
+	if !newsCollectionEnabled(cfg, scheduleOn, newsMode) {
+		newsSources = nil
+	}
+	newsKey := newsRuntimeKey(cfg, scheduleOn, newsMode)
+	a.mu.Lock()
+	newsChanged := a.newsConfigKey != newsKey
+	if newsChanged {
+		a.newsConfigKey = newsKey
+	}
+	a.mu.Unlock()
+	if newsChanged {
+		a.news.Reconfigure(newsSources)
+	}
+}
+
+// startServeNews 是 cmdServe 在 setup 之后设置启动标志的可测入口。
+func (a *app) startServeNews(scheduleOn bool, newsMode string) error {
+	if newsMode != "auto" && newsMode != "on" && newsMode != "off" {
+		return fmt.Errorf("-news 必须是 auto、on 或 off")
+	}
+	a.mu.Lock()
+	a.scheduleOn = scheduleOn
+	a.newsMode = newsMode
+	a.mu.Unlock()
+	a.applyRuntimeNews(a.currentCfg())
+	return nil
+}
+
+// enableNewsOnce 供 mt news fetch 等一次性命令显式启用新闻源，
+// 不复用 serve 的 schedule/newsMode 判断。
+func (a *app) enableNewsOnce() {
+	a.news.Reconfigure(buildNewsSources(a.currentCfg()))
+}
+
+func newsCollectionEnabled(cfg *config.Config, scheduleOn bool, mode string) bool {
 	if cfg == nil || !cfg.News.Enabled || mode == "off" {
 		return false
 	}
-	return mode == "on" || scheduleOn || !serveStarted
+	return mode == "on" || scheduleOn
 }
 
-func newsRuntimeKey(cfg *config.Config, scheduleOn bool, mode string, _ bool) string {
+func newsRuntimeKey(cfg *config.Config, scheduleOn bool, mode string) string {
 	if cfg == nil {
 		return "disabled"
 	}
@@ -568,17 +591,9 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *newsMode != "auto" && *newsMode != "on" && *newsMode != "off" {
+	if err := a.startServeNews(*schedule, *newsMode); err != nil {
 		a.store.Close()
-		return fmt.Errorf("-news 必须是 auto、on 或 off")
-	}
-	a.mu.Lock()
-	a.newsMode = *newsMode
-	a.scheduleOn = *schedule
-	a.newsConfigKey = newsRuntimeKey(a.cfg, *schedule, *newsMode, false)
-	a.mu.Unlock()
-	if !newsCollectionEnabled(a.cfg, *schedule, *newsMode, false) {
-		a.news.Reconfigure(nil)
+		return err
 	}
 	if *logFile != "" {
 		rf, err := openRotatingFile(*logFile, 20<<20, 5)
@@ -729,7 +744,11 @@ func cmdServe(args []string) error {
 				}
 			}
 		}()
-		log.Printf("新闻采集已启用：%v（schedule=%v）", a.cfg.News.Sources, *schedule)
+		if newsCollectionEnabled(a.cfg, *schedule, *newsMode) {
+			log.Printf("新闻采集已启用：%v（schedule=%v）", a.cfg.News.Sources, *schedule)
+		} else {
+			log.Printf("新闻采集未启用（schedule=%v，-news=%s）", *schedule, *newsMode)
+		}
 	}
 	if *schedule {
 		go job.NewScheduler(a.runner, pusher).Run(ctx)
@@ -1184,6 +1203,7 @@ func cmdNews(args []string) error {
 	}
 	defer a.store.Close()
 	defer ext.CloseAll()
+	a.enableNewsOnce()
 	reports, err := a.news.FetchOnce(context.Background())
 	for _, report := range reports {
 		fmt.Printf("%s fetched=%d saved=%d", report.Source, report.Fetched, report.Saved)
