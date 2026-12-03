@@ -17,6 +17,7 @@ import { isQuoteTarget, quoteHash, readRecentSecurities, rememberSecurity, type 
 import { rememberPaletteVisit } from './paletteRoutes'
 import { newsMarkerDate } from './newsLogic.mjs'
 import { useValuationLink } from './quoteValuationLink'
+import { isDailyOrHigher } from './valuationLink.mjs'
 
 const KIND_TEXT: Record<string, string> = { stock: '股票', fund: '场内基金', ofund: '场外基金', index: '指数' }
 const CORE_ETFS: RecentSec[] = [
@@ -791,8 +792,8 @@ export default function Quote() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, valTab, valWin, theme])
 
-  // Q-LINK：估值图跟随日线 K 线的可见区间与十字光标（开关记在本地，默认开）。
-  const valLink = useValuationLink({ enabled: followKline && interval === '1d' && !!valuation, dates: valuation?.dates ?? [], option: valuation?.option })
+  // Q-LINK：估值图跟随日线及以上 K 线的可见区间与十字光标（开关记在本地，默认开）。
+  const valLink = useValuationLink({ enabled: followKline && isDailyOrHigher(interval) && !!valuation, dates: valuation?.dates ?? [], option: valuation?.option })
   const toggleFollowKline = () => {
     const next = !followKline
     setFollowKline(next)

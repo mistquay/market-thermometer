@@ -29,16 +29,21 @@ export function valuationZoomRange(visible, dates) {
   return { startValue: start, endValue: end }
 }
 
-// valuationCrosshairIndex 精确匹配日期索引；不存在（含早于/晚于估值图范围）返回 null，调用方隐藏提示。
+// valuationCrosshairIndex 取 <= date 的最后一个交易日（RL2：周/月 K 线日期是周/月末，
+// 可能落在非交易日）；早于首个交易日或入参无效返回 null，调用方隐藏提示。
 export function valuationCrosshairIndex(date, dates) {
-  if (!date || !Array.isArray(dates)) return null
+  if (!date || !Array.isArray(dates) || dates.length === 0) return null
   let lo = 0
-  let hi = dates.length - 1
-  while (lo <= hi) {
+  let hi = dates.length
+  while (lo < hi) {
     const mid = (lo + hi) >> 1
-    if (dates[mid] === date) return mid
-    if (dates[mid] < date) lo = mid + 1
-    else hi = mid - 1
+    if (dates[mid] <= date) lo = mid + 1
+    else hi = mid
   }
-  return null
+  return lo > 0 ? lo - 1 : null
+}
+
+// isDailyOrHigher 判定「日线及以上」：日/周/月线参与估值联动，分时与分钟线不参与。
+export function isDailyOrHigher(interval) {
+  return interval === '1d' || interval === '1w' || interval === '1M'
 }
