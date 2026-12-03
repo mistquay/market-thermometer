@@ -421,3 +421,37 @@ func TestNewsHubWallstreetcnDedupAgainstExistingCluster(t *testing.T) {
 		}
 	}
 }
+
+func TestNewsHubWallstreetcnRefetchDoesNotDedupItself(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "wscn-refetch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.UnixMilli(2_000_000_000_000)
+	saved := ds.NewsItem{ID: "wallstreetcn:1", Source: "wallstreetcn", TS: now.Add(-2 * time.Minute).UnixMilli(), FirstSeen: now.Add(-2 * time.Minute).UnixMilli(), Title: "比特币跌破90000美元", Importance: 2, Tags: []string{"source:wallstreetcn_score_2"}, ClusterID: "news:wscn", Market: "global"}
+	if _, err := st.SaveNews(context.Background(), []ds.NewsItem{saved}); err != nil {
+		t.Fatal(err)
+	}
+	h := NewNewsHub(st, nil)
+	h.now = func() time.Time { return now }
+	refetched := saved
+	refetched.ClusterID = ""
+	prepared := h.prepare(context.Background(), []ds.NewsItem{refetched})
+	found := false
+	for _, item := range prepared {
+		if item.ID != "wallstreetcn:1" {
+			continue
+		}
+		found = true
+		if slices.Contains(item.Tags, "reason:wscn_cluster_dedup") {
+			t.Fatalf("已入库条目再次抓取不应命中自身簇去重：%v", item.Tags)
+		}
+		if item.Importance != 2 {
+			t.Fatalf("再次抓取重要度应保持 2：%d", item.Importance)
+		}
+	}
+	if !found {
+		t.Fatal("prepare 未返回再次抓取的条目")
+	}
+}

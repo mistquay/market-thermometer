@@ -354,6 +354,7 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 	now := h.now()
 	recent, _ := h.store.News(ctx, store.NewsQuery{SinceTS: now.Add(-10 * time.Minute).UnixMilli(), Limit: 500})
 	wscnScored := map[int]bool{}
+	recentIDs := make(map[string]bool, len(recent))
 	groups := []struct {
 		id      string
 		title   string
@@ -362,6 +363,7 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 		sources map[string]bool
 	}{}
 	for _, item := range recent {
+		recentIDs[item.ID] = true
 		found := -1
 		for i := range groups {
 			if groups[i].id == item.ClusterID && item.ClusterID != "" {
@@ -434,7 +436,7 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 			groups[groupIndex].codes = uniqueStrings(append(groups[groupIndex].codes, item.Codes...))
 		}
 		if isWallstreetcnScoreTwo(item) {
-			if wscnScored[groupIndex] {
+			if wscnScored[groupIndex] && !recentIDs[item.ID] {
 				// 同源同簇 10 分钟内已有 2 分条目：后续条目不再给源侧 2 分，只保留第一条。
 				item.Importance = maxNewsInt(0, item.Importance-2)
 				item.Tags = slices.DeleteFunc(slices.Clone(item.Tags), func(tag string) bool { return tag == "source:wallstreetcn_score_2" })
