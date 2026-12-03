@@ -455,3 +455,23 @@ func TestNewsHubWallstreetcnRefetchDoesNotDedupItself(t *testing.T) {
 		t.Fatal("prepare 未返回再次抓取的条目")
 	}
 }
+
+func TestScoreNewsStockKeywordCapRequiresOnlyStockKeywords(t *testing.T) {
+	// 个股关键词排在词典前面：命中「减持」后仍须继续扫描，不能把混合命中当作纯个股类。
+	mixed := ds.NewsItem{Title: "央行宣布降准 某公司股东减持", Importance: 2}
+	got, tags := scoreNews(mixed, []string{"减持", "央行", "降准"}, 1, false)
+	if got != 3 || slices.Contains(tags, "reason:stock_keyword_cap") {
+		t.Fatalf("混合命中不应按个股类封顶：%d %v", got, tags)
+	}
+	// 普通关键词在前：结果不应依赖词典顺序。
+	got, tags = scoreNews(mixed, []string{"央行", "降准", "减持"}, 1, false)
+	if got != 3 || slices.Contains(tags, "reason:stock_keyword_cap") {
+		t.Fatalf("词典顺序不应影响封顶判定：%d %v", got, tags)
+	}
+	// 仅命中个股类关键词时仍封顶 2 分。
+	stockOnly := ds.NewsItem{Title: "某公司股东减持", Importance: 2}
+	got, tags = scoreNews(stockOnly, defaultNewsKeywords(), 1, false)
+	if got != 2 || !slices.Contains(tags, "reason:stock_keyword_cap") {
+		t.Fatalf("纯个股类命中应封顶 2 分：%d %v", got, tags)
+	}
+}

@@ -476,7 +476,7 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 	return out
 }
 
-// stockOnlyNewsKeywords 个股类关键词：未关联自选/持仓时最多把条目抬到 2 分。
+// stockOnlyNewsKeywords 个股类关键词：仅命中这类关键词且未关联自选/持仓时，最多把条目抬到 2 分。
 var stockOnlyNewsKeywords = map[string]bool{"减持": true, "问询函": true, "监管函": true, "业绩预告": true, "业绩预亏": true, "重大资产重组": true}
 
 // newsDigestMarkers 汇总稿标题标记：这类稿件不给 3 分。
@@ -491,12 +491,21 @@ func scoreNews(item ds.NewsItem, keywords []string, sourceCount int, securityInt
 	tags := slices.Clone(item.Tags)
 	text := strings.ToLower(item.Title + " " + item.Content)
 	stockKeyword := false
+	otherKeyword := false
+	keywordHit := false
 	for _, kw := range keywords {
-		if strings.Contains(text, strings.ToLower(kw)) {
+		if !strings.Contains(text, strings.ToLower(kw)) {
+			continue
+		}
+		if !keywordHit {
+			keywordHit = true
 			score++
 			tags = append(tags, "reason:keyword:"+kw)
-			stockKeyword = stockOnlyNewsKeywords[kw]
-			break
+		}
+		if stockOnlyNewsKeywords[kw] {
+			stockKeyword = true
+		} else {
+			otherKeyword = true
 		}
 	}
 	if securityInterest {
@@ -510,7 +519,7 @@ func scoreNews(item ds.NewsItem, keywords []string, sourceCount int, securityInt
 	if score > 3 {
 		score = 3
 	}
-	if stockKeyword && !securityInterest && score > 2 {
+	if stockKeyword && !otherKeyword && !securityInterest && score > 2 {
 		score = 2
 		tags = append(tags, "reason:stock_keyword_cap")
 	}
