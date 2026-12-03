@@ -169,14 +169,7 @@ func (h *NewsHub) FetchOnce(ctx context.Context) ([]NewsSourceReport, error) {
 				}
 			}
 		}
-		h.mu.RLock()
-		publish := h.publish
-		h.mu.RUnlock()
-		if publish != nil {
-			for _, item := range changed {
-				publish(item)
-			}
-		}
+		h.fanoutChanged(changed)
 	}
 	h.mu.Lock()
 	h.reports = reports
@@ -362,6 +355,11 @@ func (h *NewsHub) saveFetched(ctx context.Context, source string, items []ds.New
 		log.Printf("新闻源 %s 写入失败：%v", source, err)
 		return
 	}
+	h.fanoutChanged(changed)
+}
+
+// fanoutChanged 把新增或重要度上升的条目分发给 SSE 发布与突发推送；两条保存路径共用。
+func (h *NewsHub) fanoutChanged(changed []ds.NewsItem) {
 	h.mu.RLock()
 	publish := h.publish
 	push := h.push

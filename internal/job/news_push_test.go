@@ -407,3 +407,27 @@ func TestNewsPushFailedSendRetriedInSummary(t *testing.T) {
 		t.Fatalf("窗口结束应以摘要补发失败条目：%d", len(msgs))
 	}
 }
+
+func TestNewsHubFetchOnceSubmitsToPusher(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "push-fetch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	fake := &fakePushSend{}
+	clock := time.UnixMilli(2_000_000_000_000)
+	p := newTestNewsPusher(t, st, enabledPushConfig(), fake, testPushChannels(), nil, func() time.Time { return clock })
+	item := pushItem("a", 3, nil)
+	item.TS = clock.UnixMilli()
+	item.FirstSeen = clock.UnixMilli()
+	h := NewNewsHub(st, []ds.NewsSource{fakeNewsSource{name: "wallstreetcn", items: []ds.NewsItem{item}}})
+	h.now = func() time.Time { return clock }
+	h.SetPusher(p)
+	if _, err := h.FetchOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	p.Drain(context.Background())
+	if len(fake.messages()) != 1 {
+		t.Fatalf("一次性抓取路径也应触发推送：%d", len(fake.messages()))
+	}
+}
