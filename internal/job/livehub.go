@@ -15,6 +15,11 @@ type LiveEvent struct {
 	Data any
 }
 
+type NewsEvent struct {
+	ds.NewsItem
+	Topic string `json:"topic"`
+}
+
 type CryptoTick struct {
 	Symbol string    `json:"symbol"`
 	Price  float64   `json:"price"`
@@ -290,13 +295,39 @@ func (h *LiveQuoteHub) publish(key string, forTopic *liveTopic, event LiveEvent,
 	if previousPriority >= 0 && (priority < 0 || priority > previousPriority) && now.Sub(last.at) < 10*time.Second {
 		return
 	}
-	if key != "alerts" {
+	if key != "alerts" && key != "news" && key != "news:important" {
 		t.latest[event.Type] = liveSnapshot{event: event, at: now, source: source}
 	}
 	for client := range t.clients {
 		select {
 		case client <- event:
 		default:
+		}
+	}
+}
+
+func (h *LiveQuoteHub) PublishNews(item ds.NewsItem) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	recipients := map[chan LiveEvent]struct{}{}
+	for _, topic := range []string{"news", "news:important"} {
+		if topic == "news:important" && item.Importance < 2 {
+			continue
+		}
+		t := h.topics[topic]
+		if t == nil {
+			continue
+		}
+		event := LiveEvent{Type: "news", Data: NewsEvent{NewsItem: item, Topic: topic}}
+		for client := range t.clients {
+			if _, seen := recipients[client]; seen {
+				continue
+			}
+			recipients[client] = struct{}{}
+			select {
+			case client <- event:
+			default:
+			}
 		}
 	}
 }

@@ -36,6 +36,14 @@ type NewsHub struct {
 func NewNewsHub(st *store.Store, sources []ds.NewsSource) *NewsHub {
 	return &NewsHub{store: st, sources: sources, now: time.Now, keywords: defaultNewsKeywords()}
 }
+func (h *NewsHub) Reconfigure(sources []ds.NewsSource) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.sources = append([]ds.NewsSource(nil), sources...)
+	h.mu.Unlock()
+}
 func (h *NewsHub) SetPublisher(fn func(ds.NewsItem)) { h.mu.Lock(); h.publish = fn; h.mu.Unlock() }
 func (h *NewsHub) Reports() []NewsSourceReport {
 	h.mu.RLock()
@@ -66,12 +74,12 @@ func (h *NewsHub) FetchOnce(ctx context.Context) ([]NewsSourceReport, error) {
 	}
 	prepared := h.prepare(ctx, all)
 	if len(prepared) > 0 {
-		n, err := h.store.SaveNews(ctx, prepared)
+		changed, err := h.store.SaveNewsChanges(ctx, prepared)
 		if err != nil {
 			return reports, err
 		}
 		for i := range reports {
-			for _, item := range prepared {
+			for _, item := range changed {
 				if item.Source == reports[i].Source {
 					reports[i].Saved++
 				}
@@ -81,11 +89,10 @@ func (h *NewsHub) FetchOnce(ctx context.Context) ([]NewsSourceReport, error) {
 		publish := h.publish
 		h.mu.RUnlock()
 		if publish != nil {
-			for _, item := range prepared {
+			for _, item := range changed {
 				publish(item)
 			}
 		}
-		_ = n
 	}
 	h.mu.Lock()
 	h.reports = reports
@@ -124,7 +131,7 @@ func (h *NewsHub) Run(ctx context.Context) {
 					}
 					log.Printf("新闻源 %s 失败，%s 后重试：%v", source.Name(), backoff, err)
 				}
-				wait := sourceInterval(source.Name())
+				wait := h.sourceInterval(ctx, source.Name())
 				if backoff > wait {
 					wait = backoff
 				}
@@ -151,12 +158,25 @@ func sourceInterval(name string) time.Duration {
 	return 20 * time.Second
 }
 
+func (h *NewsHub) sourceInterval(ctx context.Context, name string) time.Duration {
+	base := sourceInterval(name)
+	if name != "eastmoney_101" && name != "eastmoney_102" && name != "sina_724" && name != "ths_724" && name != "eastmoney_notice" {
+		return base
+	}
+	open, err := h.store.IsTradingDay(ctx, h.now().Format("2006-01-02"))
+	if err == nil && !open {
+		return 90 * time.Second
+	}
+	return base
+}
+
 func (h *NewsHub) saveFetched(ctx context.Context, source string, items []ds.NewsItem) {
 	prepared := h.prepare(ctx, items)
 	if len(prepared) == 0 {
 		return
 	}
-	if _, err := h.store.SaveNews(ctx, prepared); err != nil {
+	changed, err := h.store.SaveNewsChanges(ctx, prepared)
+	if err != nil {
 		log.Printf("新闻源 %s 写入失败：%v", source, err)
 		return
 	}
@@ -164,7 +184,7 @@ func (h *NewsHub) saveFetched(ctx context.Context, source string, items []ds.New
 	publish := h.publish
 	h.mu.RUnlock()
 	if publish != nil {
-		for _, item := range prepared {
+		for _, item := range changed {
 			publish(item)
 		}
 	}
@@ -270,30 +290,43 @@ func defaultNewsKeywords() []string {
 	return []string{"央行", "降准", "降息", "加息", "国常会", "证监会", "立案", "停牌", "退市", "战争", "制裁", "关税", "非农", "CPI", "FOMC", "ETF 获批", "交易所被盗"}
 }
 func normalizeNewsTitle(s string) string {
+	s = strings.TrimSpace(s)
+	runes := []rune(s)
+	for i, r := range runes {
+		if (r == ':' || r == '：') && i < 12 {
+			runes = runes[i+1:]
+			break
+		}
+	}
 	var b strings.Builder
-	for _, r := range s {
+	for _, r := range runes {
 		if unicode.IsPunct(r) || unicode.IsSpace(r) {
 			continue
 		}
 		b.WriteRune(r)
 	}
-	v := b.String()
-	if i := strings.IndexAny(v, ":："); i >= 0 && i < 12 {
-		v = v[i+1:]
-	}
-	return strings.Trim(v, "【】")
+	return strings.Trim(b.String(), "【】")
 }
 func jaccard(a, b string) float64 {
 	if a == "" || b == "" {
 		return 0
 	}
-	sa := map[rune]bool{}
-	sb := map[rune]bool{}
-	for _, r := range a {
-		sa[r] = true
+	for _, pair := range [][2]string{{"上调", "下调"}, {"涨", "跌"}, {"增", "减"}, {"买入", "卖出"}} {
+		if strings.Contains(a, pair[0]) != strings.Contains(b, pair[0]) || strings.Contains(a, pair[1]) != strings.Contains(b, pair[1]) {
+			return 0
+		}
 	}
-	for _, r := range b {
-		sb[r] = true
+	sa := map[string]bool{}
+	sb := map[string]bool{}
+	ra, rb := []rune(a), []rune(b)
+	for i := 0; i+1 < len(ra); i++ {
+		sa[string(ra[i:i+2])] = true
+	}
+	for i := 0; i+1 < len(rb); i++ {
+		sb[string(rb[i:i+2])] = true
+	}
+	if len(sa) == 0 || len(sb) == 0 {
+		return 0
 	}
 	same := 0
 	for r := range sa {

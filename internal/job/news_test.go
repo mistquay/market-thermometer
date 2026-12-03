@@ -48,3 +48,43 @@ func TestNewsHubDedupAndImportance(t *testing.T) {
 		t.Fatalf("importance=%d tags=%v", items[0].Importance, items[0].Tags)
 	}
 }
+
+func TestNewsHubPublishesOnlyNewOrUpgradedItems(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.UnixMilli(2_000_000_000_000)
+	item := ds.NewsItem{ID: "source:1", Source: "source", TS: now.UnixMilli(), Title: "普通消息", Market: "cn", FirstSeen: now.UnixMilli()}
+	h := NewNewsHub(st, []ds.NewsSource{fakeNewsSource{name: "source", items: []ds.NewsItem{item}}})
+	h.now = func() time.Time { return now }
+	count := 0
+	h.SetPublisher(func(ds.NewsItem) { count++ })
+	if _, err := h.FetchOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.FetchOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("duplicate publishes=%d", count)
+	}
+	item.Importance = 2
+	h.sources = []ds.NewsSource{fakeNewsSource{name: "source", items: []ds.NewsItem{item}}}
+	if _, err := h.FetchOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("upgrade publishes=%d", count)
+	}
+}
+
+func TestNewsTitleSimilarityUsesBigramsAndRejectsOppositeActions(t *testing.T) {
+	if jaccard(normalizeNewsTitle("宣布下调存准"), normalizeNewsTitle("宣布上调存准")) >= 0.8 {
+		t.Fatal("opposite policy actions must not be clustered")
+	}
+	if normalizeNewsTitle("快讯：央行降准") != normalizeNewsTitle("央行降准") {
+		t.Fatalf("prefix was not removed: %q", normalizeNewsTitle("快讯：央行降准"))
+	}
+}

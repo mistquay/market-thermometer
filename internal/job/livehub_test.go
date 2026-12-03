@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	ds "market-thermometer/internal/datasource"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,6 +40,27 @@ func TestLiveQuoteHubSharesStockSamplingAndStopsOnUnsubscribe(t *testing.T) {
 	h.wg.Wait()
 	if got := calls.Load(); got != 4 {
 		t.Fatalf("upstream called %d times for four shared events", got)
+	}
+}
+
+func TestLiveQuoteHubNewsDoesNotDuplicateMixedSubscription(t *testing.T) {
+	h := NewLiveQuoteHub(nil, nil, func() bool { return true })
+	t.Cleanup(h.Close)
+	events, stop := h.Subscribe("news", "news:important")
+	defer stop()
+	h.PublishNews(ds.NewsItem{ID: "n1", Title: "重要", Importance: 2})
+	select {
+	case event := <-events:
+		if event.Type != "news" {
+			t.Fatalf("event=%+v", event)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing news")
+	}
+	select {
+	case event := <-events:
+		t.Fatalf("duplicate news=%+v", event)
+	case <-time.After(30 * time.Millisecond):
 	}
 }
 
