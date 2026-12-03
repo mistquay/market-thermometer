@@ -33,6 +33,11 @@ type NewsHub struct {
 	publish    func(ds.NewsItem)
 	interestAt time.Time
 	interest   map[string]struct{}
+	runCtx     context.Context
+	runCancel  context.CancelFunc
+	runWG      sync.WaitGroup
+	running    bool
+	prepareMu  sync.Mutex
 }
 
 func NewNewsHub(st *store.Store, sources []ds.NewsSource) *NewsHub {
@@ -44,6 +49,19 @@ func (h *NewsHub) Reconfigure(sources []ds.NewsSource) {
 	}
 	h.mu.Lock()
 	h.sources = append([]ds.NewsSource(nil), sources...)
+	running := h.running
+	root := h.runCtx
+	cancel := h.runCancel
+	h.mu.Unlock()
+	if !running {
+		return
+	}
+	cancel()
+	h.runWG.Wait()
+	h.mu.Lock()
+	if root.Err() == nil {
+		h.startRunLocked(root)
+	}
 	h.mu.Unlock()
 }
 func (h *NewsHub) SetPublisher(fn func(ds.NewsItem)) { h.mu.Lock(); h.publish = fn; h.mu.Unlock() }
@@ -57,10 +75,13 @@ func (h *NewsHub) FetchOnce(ctx context.Context) ([]NewsSourceReport, error) {
 	if h.store == nil {
 		return nil, context.Canceled
 	}
+	h.mu.RLock()
+	sources := slices.Clone(h.sources)
+	h.mu.RUnlock()
 	all := []ds.NewsItem{}
-	reports := make([]NewsSourceReport, 0, len(h.sources))
+	reports := make([]NewsSourceReport, 0, len(sources))
 	var firstErr error
-	for _, source := range h.sources {
+	for _, source := range sources {
 		items, _, err := source.Fetch(ctx, "")
 		report := NewsSourceReport{Source: source.Name(), Fetched: len(items)}
 		if err != nil {
@@ -103,25 +124,50 @@ func (h *NewsHub) FetchOnce(ctx context.Context) ([]NewsSourceReport, error) {
 }
 
 func (h *NewsHub) Run(ctx context.Context) {
-	var wg sync.WaitGroup
-	for i, source := range h.sources {
-		wg.Add(1)
+	h.mu.Lock()
+	if h.running {
+		h.mu.Unlock()
+		return
+	}
+	h.running = true
+	h.runCtx = ctx
+	h.startRunLocked(ctx)
+	h.mu.Unlock()
+	<-ctx.Done()
+	h.mu.Lock()
+	h.running = false
+	if h.runCancel != nil {
+		h.runCancel()
+	}
+	h.mu.Unlock()
+	h.runWG.Wait()
+}
+
+func (h *NewsHub) startRunLocked(root context.Context) {
+	runCtx, cancel := context.WithCancel(root)
+	h.runCtx, h.runCancel = root, cancel
+	h.runWG = sync.WaitGroup{}
+	h.mu.RLock()
+	sources := slices.Clone(h.sources)
+	h.mu.RUnlock()
+	for i, source := range sources {
+		h.runWG.Add(1)
 		go func(index int, source ds.NewsSource) {
-			defer wg.Done()
+			defer h.runWG.Done()
 			stagger := time.Duration(index) * 500 * time.Millisecond
 			timer := time.NewTimer(stagger)
 			select {
-			case <-ctx.Done():
+			case <-runCtx.Done():
 				timer.Stop()
 				return
 			case <-timer.C:
 			}
 			backoff := time.Duration(0)
-			for ctx.Err() == nil {
-				items, _, err := source.Fetch(ctx, "")
+			for runCtx.Err() == nil {
+				items, _, err := source.Fetch(runCtx, "")
 				if err == nil {
 					backoff = 0
-					h.saveFetched(ctx, source.Name(), items)
+					h.saveFetched(runCtx, source.Name(), items)
 				} else {
 					if backoff == 0 {
 						backoff = 5 * time.Second
@@ -133,13 +179,13 @@ func (h *NewsHub) Run(ctx context.Context) {
 					}
 					log.Printf("新闻源 %s 失败，%s 后重试：%v", source.Name(), backoff, err)
 				}
-				wait := h.sourceInterval(ctx, source.Name())
+				wait := h.sourceInterval(runCtx, source.Name())
 				if backoff > wait {
 					wait = backoff
 				}
 				timer := time.NewTimer(wait)
 				select {
-				case <-ctx.Done():
+				case <-runCtx.Done():
 					timer.Stop()
 					return
 				case <-timer.C:
@@ -147,7 +193,6 @@ func (h *NewsHub) Run(ctx context.Context) {
 			}
 		}(i, source)
 	}
-	wg.Wait()
 }
 
 func sourceInterval(name string) time.Duration {
