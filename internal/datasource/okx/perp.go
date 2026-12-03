@@ -12,6 +12,8 @@ import (
 	ds "market-thermometer/internal/datasource"
 )
 
+var _ ds.PerpSource = (*Source)(nil)
+
 // X2 永续合约公共行情（无需 API Key）：成交价 K 线复用 history-candles（instId=...-SWAP），
 // 资金费率历史 /api/v5/public/funding-rate-history，持仓量 /api/v5/rubik/stat/contracts/open-interest-volume。
 // MarkKlines 与 LongShortRatio 本轮不做，见 docs/crypto-venues.md 后续项。

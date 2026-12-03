@@ -46,6 +46,10 @@ type Source struct {
 	mu   sync.Mutex
 	next time.Time
 	gate ds.VenueGate
+
+	perpBase string // 测试覆盖用；为空按 fapi.binance.com（无公共镜像）
+	perpNext time.Time
+	perpGate ds.VenueGate
 }
 
 func (s *Source) Name() string { return Name }

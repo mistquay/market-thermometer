@@ -1,0 +1,161 @@
+package binance
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+)
+
+var _ ds.PerpSource = (*Source)(nil)
+
+// X2 U 本位永续公共行情（无需 API Key）：/fapi/v1/klines、/fapi/v1/fundingRate、/futures/data/openInterestHist。
+// fapi 无公共镜像：451/403 短路该地址 30 分钟并记入源健康（请求层统一记录），短路期内直接报错不重试；
+// 请求用 GetBodyOnce 单次不重试（429 立即失败，对限频主机重试只会延长封禁）。
+// 永续与现货的短路互相独立（不同主机）；现货候选镜像降级逻辑不受影响。
+
+const perpDefaultBase = "https://fapi.binance.com"
+
+func (s *Source) perpBaseURL() string {
+	if s.perpBase != "" {
+		return s.perpBase
+	}
+	return perpDefaultBase
+}
+
+func (s *Source) perpGet(ctx context.Context, path string, v any) error {
+	base := s.perpBaseURL()
+	if s.perpGate.Blocked(base, s.now()) {
+		return fmt.Errorf("binance: fapi 因 451/403 短路，%s 后重试", ds.VenueBlockCooldown)
+	}
+	s.mu.Lock()
+	wait := time.Until(s.perpNext)
+	s.perpNext = time.Now().Add(max(wait, 0) + 200*time.Millisecond)
+	s.mu.Unlock()
+	if wait > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+	body, err := ds.GetBodyOnce(ctx, s.http, base+path, nil)
+	if err != nil {
+		var he *ds.HTTPError
+		if errors.As(err, &he) && (he.Status == http.StatusUnavailableForLegalReasons || he.Status == http.StatusForbidden) {
+			s.perpGate.Block(base, s.now())
+		}
+		return fmt.Errorf("binance: %w", err)
+	}
+	if err := json.Unmarshal(body, v); err != nil {
+		return fmt.Errorf("binance: decode %.200s: %w", body, err)
+	}
+	return nil
+}
+
+// PerpKlines 返回 [from,to) 内已收盘的 U 本位永续 K 线，升序；单次最多 ds.PerpMaxPages 页。
+func (s *Source) PerpKlines(ctx context.Context, symbol, interval string, from, to int64) ([]ds.Kline, error) {
+	d, ok := ds.KlineIntervals[interval]
+	if !ok {
+		return nil, fmt.Errorf("binance: unsupported interval %q", interval)
+	}
+	var out []ds.Kline
+	for page, start := 0, from; start < to && page < ds.PerpMaxPages; page++ {
+		var rows [][]json.RawMessage
+		q := fmt.Sprintf("/fapi/v1/klines?symbol=%s&interval=%s&startTime=%d&endTime=%d&limit=1000", symbol, interval, start, to-1)
+		if err := s.perpGet(ctx, q, &rows); err != nil {
+			return nil, err
+		}
+		pageKs, err := parse(rows)
+		if err != nil {
+			return nil, fmt.Errorf("binance %s: %w", symbol, err)
+		}
+		for _, k := range pageKs {
+			if k.T >= from && k.T < to {
+				out = append(out, k)
+			}
+		}
+		if len(pageKs) < 1000 {
+			break
+		}
+		start = pageKs[len(pageKs)-1].T + d.Milliseconds()
+	}
+	return ds.ClosedKlines(out, interval, s.now()), nil
+}
+
+// FundingHistory 返回 [from,to) 内的资金费率结算记录，升序（币安按 startTime 向前翻页）。
+func (s *Source) FundingHistory(ctx context.Context, symbol string, from, to int64) ([]ds.FundingRate, error) {
+	var out []ds.FundingRate
+	for page, start := 0, from; start < to && page < ds.PerpMaxPages; page++ {
+		var rows []struct {
+			FundingTime int64  `json:"fundingTime"`
+			FundingRate string `json:"fundingRate"`
+		}
+		q := fmt.Sprintf("/fapi/v1/fundingRate?symbol=%s&startTime=%d&endTime=%d&limit=1000", symbol, start, to-1)
+		if err := s.perpGet(ctx, q, &rows); err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			rate, err := strconv.ParseFloat(r.FundingRate, 64)
+			if err != nil {
+				return nil, fmt.Errorf("binance: funding rate %q: %w", r.FundingRate, err)
+			}
+			if r.FundingTime >= from && r.FundingTime < to {
+				out = append(out, ds.FundingRate{T: r.FundingTime, Rate: rate})
+			}
+		}
+		if len(rows) < 1000 {
+			break
+		}
+		start = rows[len(rows)-1].FundingTime + 1
+	}
+	return out, nil
+}
+
+// perpOIPeriods：与 OKX rubik 对齐的统一粒度（币安写法为小写）。
+var perpOIPeriods = map[string]time.Duration{"5m": 5 * time.Minute, "1h": time.Hour, "1d": 24 * time.Hour}
+
+// OpenInterestHistory 返回 [from,to) 内的持仓量快照，升序；period 用统一写法（1H → 币安 1h）。
+func (s *Source) OpenInterestHistory(ctx context.Context, symbol, period string, from, to int64) ([]ds.OpenInterest, error) {
+	p := strings.ToLower(period)
+	d, ok := perpOIPeriods[p]
+	if !ok {
+		return nil, fmt.Errorf("binance: unsupported oi period %q", period)
+	}
+	var out []ds.OpenInterest
+	for page, start := 0, from; start < to && page < ds.PerpMaxPages; page++ {
+		var rows []struct {
+			Timestamp            int64  `json:"timestamp"`
+			SumOpenInterest      string `json:"sumOpenInterest"`
+			SumOpenInterestValue string `json:"sumOpenInterestValue"`
+		}
+		q := fmt.Sprintf("/futures/data/openInterestHist?symbol=%s&period=%s&startTime=%d&endTime=%d&limit=500", symbol, p, start, to-1)
+		if err := s.perpGet(ctx, q, &rows); err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			oi, err := strconv.ParseFloat(r.SumOpenInterest, 64)
+			if err != nil {
+				return nil, fmt.Errorf("binance: oi %q: %w", r.SumOpenInterest, err)
+			}
+			oiUSD, err := strconv.ParseFloat(r.SumOpenInterestValue, 64)
+			if err != nil {
+				return nil, fmt.Errorf("binance: oi usd %q: %w", r.SumOpenInterestValue, err)
+			}
+			if r.Timestamp >= from && r.Timestamp < to {
+				out = append(out, ds.OpenInterest{T: r.Timestamp, OI: oi, OIUSD: oiUSD})
+			}
+		}
+		if len(rows) < 500 {
+			break
+		}
+		start = rows[len(rows)-1].Timestamp + d.Milliseconds()
+	}
+	return out, nil
+}
