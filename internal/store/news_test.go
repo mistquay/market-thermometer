@@ -196,6 +196,26 @@ func TestNewsRetentionProtectsPortfolioCodesForOneYear(t *testing.T) {
 	}
 }
 
+func TestNewsRetentionDeletesProtectedItemsAfterOneYear(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "news-retention-year.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	now := time.Now()
+	old := ds.NewsItem{ID: "portfolio-old", Source: "a", TS: now.Add(-366 * 24 * time.Hour).UnixMilli(), FirstSeen: now.Add(-366 * 24 * time.Hour).UnixMilli(), Title: "old", Codes: []string{"600000"}}
+	if _, err := st.SaveNews(ctx, []ds.NewsItem{old}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SavePortfolio(ctx, Portfolio{Name: "holdings", Items: []PortfolioItem{{Kind: SecStock, Code: "600000", Weight: 1}}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := st.CleanupNews(ctx, now, DefaultNewsRetention(), 10); err != nil || deleted != 1 {
+		t.Fatalf("deleted=%d err=%v", deleted, err)
+	}
+}
+
 func TestNewsCodeMigrationNormalizesLegacyPrefixesAndDropsBoards(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
 	if err != nil {
