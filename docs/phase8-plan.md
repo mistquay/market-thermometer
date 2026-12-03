@@ -26,7 +26,7 @@
 | 新浪 7×24 | `zhibo.sina.com.cn/api/zhibo/feed?zhibo_id=152` | ✅ JSON | `rich_text` 正文、`tag`。 |
 | 华尔街见闻 | `api-one-wscn.awtmt.com/apiv1/content/lives?channel=global-channel` | ✅ JSON | 有纯文本字段 `content_text`，偏宏观和海外。 |
 | 同花顺 | `news.10jqka.com.cn/tapp/news/push/stock/` | ✅ JSON | 有 `color`、`tags`、`digest`。 |
-| 金十 | `flash-api.jin10.com/get_flash_list` | ⚠️ 必须带 `x-app-id` 请求头，否则返回空 | 有 `important` 字段。请求头是网页内置值，**随时可能失效**，列为可选源。 |
+| 金十 | `flash-api.jin10.com/get_flash_list` | ⚠️ 需要网页内置 `x-app-id`、`x-version` 和 `Referer` | 有 `important` 字段，VIP `lock=true` 条目过滤。请求头可能失效，默认关闭。 |
 | 财联社电报 | `cls.cn/v1/roll/get_roll_list` | ❌ `签名错误` | 需要逆向签名，脆弱，本期不做。 |
 | 东财公告 | `np-anotice-stock.eastmoney.com/api/security/ann` | ✅ JSON | 全市场公告流，带代码和栏目。 |
 | OKX 公告 | `okx.com/api/v5/support/announcements` | ✅ 官方 API | 上下架、维护等。 |
@@ -59,7 +59,7 @@
 
 ### 0.5 Batch S 实测修订
 
-- **S1**：PowerShell 的 TLS 栈在本机无法建立这些 HTTPS 请求，已改用标准库 `net/http` 采样器完成 30 分钟并发采样。东财 `fastColumn=101/102` 分别返回宏观和个股/板块栏目，不传值返回业务错误，`sortEnd` 作为游标，不能用页码代替。东财公告本轮 400、金十本轮 502，均默认关闭并接入源健康。财联社签名错误，继续不启用。
+- **S1**：PowerShell 的 TLS 栈在本机无法建立这些 HTTPS 请求，已改用标准库 `net/http` 采样器完成 30 分钟并发采样。东财 `fastColumn=101/102` 分别返回宏观和个股/板块栏目，不传值返回业务错误，`sortEnd` 作为游标，不能用页码代替。原采样的东财公告 400 是参数错误，修正为 `page_size/page_index/ann_type` 后恢复默认启用；金十 502 是请求头错误，修正为网页内置 `x-app-id`、`x-version` 和 `Referer` 后可取数据，但仍默认关闭并过滤 `lock=true` VIP 条目。重要度字段语义未确认的按 0 处理。财联社签名错误，继续不启用。
 - **S2**：MAC 板块列表、个股归属和资金流在本轮出现 8 秒连接超时，不能作为 T1 的唯一来源。异动、涨跌排行、集合竞价和 F10 可用。`ExKLine` 仅美股 TSLA 稳定返回 20 根，港股和期货抽样返回空列表，因此 T3 暂缓。
 - **S3**：`api.binance.com` 现货 REST 和 `stream.binance.com` WS 均返回 451，Vision 镜像 REST/WS 可用。`fstream` 本轮只观察到握手，未在窗口内收到 markPrice、aggTrade 或 forceOrder 消息。OKX 永续 REST 与 `liquidation-orders` WS 可用，后续 X1 应先切 Vision 并保留健康状态。
 - **S4**：副本迁移前后 20 组 `(symbol, interval)` 行数一致，`BTCUSDT 1d` 抽查 50 根逐字段一致，第一次打开耗时约 545ms，第二次幂等打开约 38ms。迁移版本标记为 `crypto_bar_venue_market_v2`，失败时事务回滚并保留旧表。
@@ -160,8 +160,8 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 #### N2 `KindNews` 插件类型与内置新闻源
 - `plugin.KindNews = "news_source"`；`datasource.NewsSource` 接口：`Name()`、`Fetch(ctx, cursor) ([]NewsItem, nextCursor, error)`。
 - 按 `S1` 结论内置以下 Go 源：
-  - 默认启用：`eastmoney_724`（拆为 101/102 栏目）、`sina_724`、`wallstreetcn`、`ths_724`、`okx_announce`、`coindesk_rss`、`cointelegraph_rss`；
-  - 默认关闭：`eastmoney_notice`（本轮参数返回 400，待重新确认分页参数）、`jin10`（本轮 502 且请求头可能失效）。
+  - 默认启用：`eastmoney_724`（拆为 101/102 栏目）、`sina_724`、`wallstreetcn`、`ths_724`、`eastmoney_notice`、`okx_announce`、`coindesk_rss`、`cointelegraph_rss`；
+  - 默认关闭：`jin10`（请求头可能失效，且过滤 VIP 锁定条目）。
   - 财联社不做。
 - 每个源要做到：
   - 自带限速；
@@ -329,3 +329,4 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 |---|---|---|
 | RA1 | 已修复兼容加密读取按时间戳合并交易所序列。相同时间戳按 `crypto.sources` 优先级取值，最新一根返回实际来源；副本 `BTCUSDT` 读取结果为 `1d=2026-11-30T00:00:00Z`、`1h=2026-12-02T17:00:00Z`，与审核表中的 OKX 日期一致。 | `6778d3d` |
 | RA2 | 计划修订完成。X3 增加单一 venue 向前分页回填前置项，包含限速、每轮页数上限、可取消和源健康记录，本轮不实现。 | 待提交 |
+| RA3 | 重测确认东财公告修正参数 10/10 次 HTTP 200，金十修正请求头 10/10 次 HTTP 200；金十样本包含 `important` 与 `lock=true`，VIP 锁定条目过滤。离线重算确认新浪和同花顺原始“去重”分别受整页重复影响，单条新闻首次看到延迟因原始样本缺少配对时间，结论为未知；东财 `titleColor`、同花顺 `color`、华尔街见闻 `score`、新浪 `tag` 的稳定重要度语义未知，按 0 处理。东财公告恢复默认启用，金十仍默认关闭。 | 待提交 |
