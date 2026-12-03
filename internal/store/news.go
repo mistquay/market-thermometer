@@ -206,15 +206,6 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 		where = append(where, "(n.first_seen>? OR (n.first_seen=? AND n.id>?))")
 		args = append(args, q.After, q.After, q.AfterID)
 	}
-	if q.Before > 0 {
-		if q.BeforeID != "" {
-			where = append(where, "(n.ts<? OR (n.ts=? AND n.id<?))")
-			args = append(args, q.Before, q.Before, q.BeforeID)
-		} else {
-			where = append(where, "n.ts<?")
-			args = append(args, q.Before)
-		}
-	}
 	if q.MinImportance > 0 {
 		where = append(where, "n.importance>=?")
 		args = append(args, q.MinImportance)
@@ -236,13 +227,40 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 			args = append(args, code)
 		}
 	}
+	beforeWhere := ""
+	beforeArgs := []any{}
+	if q.Before > 0 {
+		if q.BeforeID != "" {
+			beforeWhere = " AND (ts<? OR (ts=? AND id<?))"
+			beforeArgs = []any{q.Before, q.Before, q.BeforeID}
+		} else {
+			beforeWhere = " AND ts<?"
+			beforeArgs = []any{q.Before}
+		}
+	}
+	args = append(args, beforeArgs...)
 	args = append(args, q.Limit)
 	order := "n.ts DESC,n.id DESC"
 	if q.Since > 0 || q.After > 0 {
 		order = "n.first_seen ASC,n.id ASC"
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT n.id,n.source,n.ts,n.title,n.content,n.url,n.codes,n.tags,n.importance,n.cluster_id,n.market,n.first_seen
-FROM news_item n WHERE `+strings.Join(where, " AND ")+` ORDER BY `+order+` LIMIT ?`, args...)
+	collapse := q.Collapse == "cluster" && q.Since == 0 && q.After == 0
+	query := `SELECT n.id,n.source,n.ts,n.title,n.content,n.url,n.codes,n.tags,n.importance,n.cluster_id,n.market,n.first_seen
+FROM news_item n WHERE ` + strings.Join(where, " AND ")
+	if collapse {
+		query = `WITH ranked AS (
+ SELECT n.*, ROW_NUMBER() OVER (PARTITION BY COALESCE(NULLIF(n.cluster_id,''),n.id) ORDER BY n.ts DESC,n.id DESC) AS rn
+ FROM news_item n WHERE ` + strings.Join(where, " AND ") + `
+)
+SELECT n.id,n.source,n.ts,n.title,n.content,n.url,n.codes,n.tags,n.importance,n.cluster_id,n.market,n.first_seen
+FROM ranked n WHERE n.rn=1` + beforeWhere
+		args = append(args[:len(args)-len(beforeArgs)-1], beforeArgs...)
+		args = append(args, q.Limit)
+	} else {
+		query += beforeWhere
+	}
+	query += ` ORDER BY ` + order + ` LIMIT ?`
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -292,22 +310,6 @@ FROM news_item n WHERE `+strings.Join(where, " AND ")+` ORDER BY `+order+` LIMIT
 		for i := range out {
 			out[i].Sources = byCluster[out[i].ClusterID]
 		}
-	}
-	if q.Collapse == "cluster" {
-		collapsed := make([]NewsRecord, 0, len(out))
-		seen := map[string]bool{}
-		for _, item := range out {
-			key := item.ClusterID
-			if key == "" {
-				key = item.ID
-			}
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			collapsed = append(collapsed, item)
-		}
-		out = collapsed
 	}
 	return out, nil
 }

@@ -115,15 +115,39 @@ func TestNewsSinceOrdersByFirstSeenAndCanCollapseClusters(t *testing.T) {
 	defer st.Close()
 	ctx := context.Background()
 	items := []ds.NewsItem{
-		{ID: "late", Source: "a", TS: 30, FirstSeen: 3, Title: "late", ClusterID: "c", Tags: []string{"announcement"}},
+		{ID: "late", Source: "a", TS: 30, FirstSeen: 3, Title: "late", ClusterID: "c"},
 		{ID: "early", Source: "b", TS: 20, FirstSeen: 2, Title: "early", ClusterID: "c"},
 	}
 	if _, err := st.SaveNews(ctx, items); err != nil {
 		t.Fatal(err)
 	}
 	got, err := st.News(ctx, NewsQuery{Since: 1, Limit: 10, Collapse: "cluster", Kind: "flash"})
-	if err != nil || len(got) != 1 || got[0].ID != "early" {
+	if err != nil || len(got) != 2 || got[0].ID != "early" || got[1].ID != "late" {
 		t.Fatalf("since=%+v err=%v", got, err)
+	}
+}
+
+func TestNewsCollapseBeforeDeduplicatesBeforeApplyingLimit(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "news-collapse.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	if _, err := st.SaveNews(ctx, []ds.NewsItem{
+		{ID: "a-new", Source: "a", TS: 30, Title: "a-new", ClusterID: "cluster-a"},
+		{ID: "a-old", Source: "b", TS: 20, Title: "a-old", ClusterID: "cluster-a"},
+		{ID: "b", Source: "c", TS: 10, Title: "b", ClusterID: "cluster-b"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := st.News(ctx, NewsQuery{Limit: 1, Collapse: "cluster"})
+	if err != nil || len(first) != 1 || first[0].ID != "a-new" {
+		t.Fatalf("first=%+v err=%v", first, err)
+	}
+	next, err := st.News(ctx, NewsQuery{Limit: 1, Collapse: "cluster", Before: first[0].TS, BeforeID: first[0].ID})
+	if err != nil || len(next) != 1 || next[0].ID != "b" {
+		t.Fatalf("next=%+v err=%v", next, err)
 	}
 }
 
