@@ -107,6 +107,26 @@ func TestNewsCompoundCursorAndRetentionDeletesCodes(t *testing.T) {
 	}
 }
 
+func TestNewsSinceOrdersByFirstSeenAndCanCollapseClusters(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	items := []ds.NewsItem{
+		{ID: "late", Source: "a", TS: 30, FirstSeen: 3, Title: "late", ClusterID: "c", Tags: []string{"announcement"}},
+		{ID: "early", Source: "b", TS: 20, FirstSeen: 2, Title: "early", ClusterID: "c"},
+	}
+	if _, err := st.SaveNews(ctx, items); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.News(ctx, NewsQuery{Since: 1, Limit: 10, Collapse: "cluster", Kind: "flash"})
+	if err != nil || len(got) != 1 || got[0].ID != "early" {
+		t.Fatalf("since=%+v err=%v", got, err)
+	}
+}
+
 func TestNewsCodeMigrationNormalizesLegacyPrefixesAndDropsBoards(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
 	if err != nil {

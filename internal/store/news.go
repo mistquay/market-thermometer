@@ -34,6 +34,8 @@ type NewsQuery struct {
 	Codes         []string
 	MinImportance int
 	Market        string
+	Kind          string
+	Collapse      string
 }
 
 func (s *Store) migrateNews() error {
@@ -46,6 +48,7 @@ func (s *Store) migrateNews() error {
 CREATE INDEX IF NOT EXISTS news_item_ts ON news_item(ts);
 CREATE INDEX IF NOT EXISTS news_item_importance ON news_item(importance);
 CREATE INDEX IF NOT EXISTS news_item_cluster ON news_item(cluster_id);
+	CREATE INDEX IF NOT EXISTS news_item_first_seen ON news_item(first_seen);
 	CREATE TABLE IF NOT EXISTS news_code (code TEXT NOT NULL, market TEXT NOT NULL DEFAULT '', id TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY(code,id));
 CREATE INDEX IF NOT EXISTS news_code_ts ON news_code(code,ts);`)
 	if err != nil {
@@ -244,6 +247,11 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 		where = append(where, "n.market=?")
 		args = append(args, q.Market)
 	}
+	if q.Kind == "flash" {
+		where = append(where, `(n.tags NOT LIKE '%"announcement"%' OR n.importance>=2 OR EXISTS (SELECT 1 FROM news_code c JOIN stock_watch w ON w.code=c.code WHERE c.id=n.id))`)
+	} else if q.Kind == "announcement" {
+		where = append(where, `n.tags LIKE '%"announcement"%'`)
+	}
 	if len(q.Codes) > 0 {
 		q.Codes = canonicalNewsCodes(q.Codes)
 		ph := strings.TrimSuffix(strings.Repeat("?,", len(q.Codes)), ",")
@@ -253,8 +261,12 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 		}
 	}
 	args = append(args, q.Limit)
+	order := "n.ts DESC,n.id DESC"
+	if q.Since > 0 {
+		order = "n.first_seen ASC,n.id ASC"
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT n.id,n.source,n.ts,n.title,n.content,n.url,n.codes,n.tags,n.importance,n.cluster_id,n.market,n.first_seen
-FROM news_item n WHERE `+strings.Join(where, " AND ")+` ORDER BY n.ts DESC,n.id DESC LIMIT ?`, args...)
+FROM news_item n WHERE `+strings.Join(where, " AND ")+` ORDER BY `+order+` LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -304,6 +316,22 @@ FROM news_item n WHERE `+strings.Join(where, " AND ")+` ORDER BY n.ts DESC,n.id 
 		for i := range out {
 			out[i].Sources = byCluster[out[i].ClusterID]
 		}
+	}
+	if q.Collapse == "cluster" {
+		collapsed := make([]NewsRecord, 0, len(out))
+		seen := map[string]bool{}
+		for _, item := range out {
+			key := item.ClusterID
+			if key == "" {
+				key = item.ID
+			}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			collapsed = append(collapsed, item)
+		}
+		out = collapsed
 	}
 	return out, nil
 }
