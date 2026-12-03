@@ -95,6 +95,8 @@ func (h *NewsHub) FetchOnce(ctx context.Context) ([]NewsSourceReport, error) {
 		all = append(all, items...)
 		reports = append(reports, report)
 	}
+	h.prepareMu.Lock()
+	defer h.prepareMu.Unlock()
 	prepared := h.prepare(ctx, all)
 	if len(prepared) > 0 {
 		changed, err := h.store.SaveNewsChanges(ctx, prepared)
@@ -218,6 +220,8 @@ func (h *NewsHub) sourceInterval(ctx context.Context, name string) time.Duration
 }
 
 func (h *NewsHub) saveFetched(ctx context.Context, source string, items []ds.NewsItem) {
+	h.prepareMu.Lock()
+	defer h.prepareMu.Unlock()
 	prepared := h.prepare(ctx, items)
 	if len(prepared) == 0 {
 		return
