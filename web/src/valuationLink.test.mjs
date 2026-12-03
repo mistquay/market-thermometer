@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isDailyOrHigher, valuationCrosshairIndex, valuationZoomRange } from './valuationLink.mjs'
+import { isDailyOrHigher, planValuationFollow, valuationCrosshairIndex, valuationZoomRange } from './valuationLink.mjs'
 
 const dates = ['2024-01-02', '2024-01-03', '2024-01-04', '2024-01-05', '2024-01-08']
 
@@ -60,4 +60,11 @@ test('isDailyOrHigher gates linkage to daily, weekly and monthly intervals', () 
   assert.equal(isDailyOrHigher('60m'), false)
   assert.equal(isDailyOrHigher('1h'), false)
   assert.equal(isDailyOrHigher('4h'), false)
+})
+
+test('planValuationFollow resets only on the enabled-to-disabled transition', () => {
+  assert.equal(planValuationFollow(true, false), 'reset')
+  assert.equal(planValuationFollow(false, false), 'none')
+  assert.equal(planValuationFollow(false, true), 'align')
+  assert.equal(planValuationFollow(true, true), 'align')
 })

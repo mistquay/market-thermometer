@@ -47,3 +47,11 @@ export function valuationCrosshairIndex(date, dates) {
 export function isDailyOrHigher(interval) {
   return interval === '1d' || interval === '1w' || interval === '1M'
 }
+
+// planValuationFollow 决定跟随开关/option 重建时估值图的动作：
+// 仅在 true→false 转换时复位全量区间（RL3）；开启时按最近可见区间重新对齐；关闭期间保持用户独立缩放。
+export function planValuationFollow(prevEnabled, enabled) {
+  if (prevEnabled && !enabled) return 'reset'
+  if (enabled) return 'align'
+  return 'none'
+}

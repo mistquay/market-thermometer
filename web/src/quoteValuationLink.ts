@@ -2,7 +2,7 @@
 // 只更新估值图 dataZoom（不重建 option），rAF 节流；纯日期换算在 valuationLink.mjs。
 import { useCallback, useEffect, useRef } from 'react'
 import { echarts } from './echarts'
-import { valuationCrosshairIndex, valuationZoomRange } from './valuationLink.mjs'
+import { planValuationFollow, valuationCrosshairIndex, valuationZoomRange } from './valuationLink.mjs'
 
 export type KlineVisibleRange = { from: string; to: string } | null
 
@@ -15,6 +15,7 @@ export function useValuationLink({ enabled, dates, option }: { enabled: boolean;
   const lastRangeRef = useRef<KlineVisibleRange>(null)
   const frameRef = useRef(0)
   const appliedKeyRef = useRef('')
+  const prevEnabledRef = useRef(enabled)
 
   const applyZoom = useCallback((range: KlineVisibleRange) => {
     const chart = chartRef.current
@@ -57,10 +58,23 @@ export function useValuationLink({ enabled, dates, option }: { enabled: boolean;
     }
   }, [])
 
-  // 估值 option 重建（窗口/PE-PB 切换/主题）或重新开启跟随时，按最近可见区间重新对齐。
+  // RL3：关闭跟随（true→false）时把估值图 dataZoom 复位到 0–100%；
+  // 开启时 option 重建或重新开启按最近可见区间重新对齐；关闭期间 option 重建不动用户独立缩放。
   useEffect(() => {
+    const action = planValuationFollow(prevEnabledRef.current, enabled)
+    prevEnabledRef.current = enabled
     appliedKeyRef.current = ''
-    if (enabled && lastRangeRef.current) applyZoom(lastRangeRef.current)
+    const chart = chartRef.current
+    if (action === 'reset' && chart) {
+      chart.setOption(
+        { dataZoom: [
+          { start: 0, end: 100, startValue: null, endValue: null },
+          { start: 0, end: 100, startValue: null, endValue: null },
+        ] },
+        { lazyUpdate: true },
+      )
+    }
+    if (action === 'align' && lastRangeRef.current) applyZoom(lastRangeRef.current)
   }, [enabled, option, applyZoom])
 
   useEffect(() => () => cancelAnimationFrame(frameRef.current), [])
