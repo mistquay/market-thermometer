@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -41,6 +42,7 @@ type News struct {
 	Sources   []string      `yaml:"sources" json:"sources"`
 	Retention NewsRetention `yaml:"retention" json:"retention"`
 	Proxy     bool          `yaml:"proxy" json:"proxy"`
+	Push      NewsPush      `yaml:"push" json:"push"`
 }
 
 // MarkNewsConfigured 保留数据库或显式配置中的 enabled=false。
@@ -51,6 +53,32 @@ type NewsRetention struct {
 	ImportantDays    int `yaml:"important_days" json:"importantDays"`
 	AnnouncementDays int `yaml:"announcement_days" json:"announcementDays"`
 }
+
+// NewsPush 是突发新闻推送设置。默认关闭；旧配置没有该键时按默认阈值处理，不会因此开启推送。
+// DryRun 只打印不发送，仅供测试与副本验证使用。
+type NewsPush struct {
+	Enabled              bool   `yaml:"enabled" json:"enabled"`
+	MinImportance        int    `yaml:"min_importance" json:"minImportance"`
+	WatchedMinImportance int    `yaml:"watched_min_importance" json:"watchedMinImportance"`
+	QuietStart           string `yaml:"quiet_start" json:"quietStart"`
+	QuietEnd             string `yaml:"quiet_end" json:"quietEnd"`
+	DryRun               bool   `yaml:"dry_run" json:"dryRun,omitempty"`
+}
+
+// Normalized 补全阈值默认值（全局 3 分、关联自选持仓 2 分），不改变开关状态。
+func (p NewsPush) Normalized() NewsPush {
+	if p.MinImportance <= 0 || p.MinImportance > 3 {
+		p.MinImportance = 3
+	}
+	if p.WatchedMinImportance <= 0 || p.WatchedMinImportance > 3 {
+		p.WatchedMinImportance = 2
+	}
+	p.QuietStart = strings.TrimSpace(p.QuietStart)
+	p.QuietEnd = strings.TrimSpace(p.QuietEnd)
+	return p
+}
+
+var newsQuietPattern = regexp.MustCompile(`^(?:[01][0-9]|2[0-3]):[0-5][0-9]$`)
 
 // Polymarket 是预测市场数据配置。Source 为空时不同步。
 type Polymarket struct {
@@ -175,7 +203,7 @@ func Default() *Config {
 			EveryMin: 15,
 			Options:  map[string]map[string]any{},
 		},
-		News: News{Enabled: true, Sources: []string{"eastmoney_101", "eastmoney_102", "sina_724", "wallstreetcn", "ths_724", "eastmoney_notice", "okx_announce", "coindesk_rss", "cointelegraph_rss"}, Retention: NewsRetention{DefaultDays: 7, ImportantDays: 365, AnnouncementDays: 365}},
+		News: News{Enabled: true, Sources: []string{"eastmoney_101", "eastmoney_102", "sina_724", "wallstreetcn", "ths_724", "eastmoney_notice", "okx_announce", "coindesk_rss", "cointelegraph_rss"}, Retention: NewsRetention{DefaultDays: 7, ImportantDays: 365, AnnouncementDays: 365}, Push: NewsPush{MinImportance: 3, WatchedMinImportance: 2}},
 		Polymarket: Polymarket{
 			Source:      "polymarket",
 			Series:      []string{"btc-up-or-down-5m", "btc-up-or-down-15m", "btc-up-or-down-hourly", "eth-up-or-down-5m", "eth-up-or-down-15m", "eth-up-or-down-hourly"},
@@ -261,6 +289,12 @@ func (c *Config) Normalize() error {
 	}
 	if c.News.Retention.AnnouncementDays <= 0 {
 		c.News.Retention.AnnouncementDays = 365
+	}
+	c.News.Push = c.News.Push.Normalized()
+	for _, quiet := range []string{c.News.Push.QuietStart, c.News.Push.QuietEnd} {
+		if quiet != "" && !newsQuietPattern.MatchString(quiet) {
+			return errors.New("news.push 静默时间须为 HH:MM")
+		}
 	}
 	if c.News.Sources == nil && !c.newsConfigured {
 		c.News.Enabled = true

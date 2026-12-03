@@ -624,6 +624,9 @@ func cmdServe(args []string) error {
 		return err
 	}
 	a.pusher = pusher
+	newsPush := job.NewNewsPusher(a.store, pusher)
+	newsPush.SetConfig(func() config.NewsPush { return a.currentCfg().News.Push })
+	a.news.SetPusher(newsPush)
 	if a.pmBook != nil {
 		a.pmBook.OnAlert(pusher.SendAlert)
 	}
@@ -1183,6 +1186,13 @@ func cmdNews(args []string) error {
 	defer a.store.Close()
 	defer ext.CloseAll()
 	a.enableNewsOnce()
+	pusher, err := a.newPusher()
+	if err != nil {
+		return err
+	}
+	newsPush := job.NewNewsPusher(a.store, pusher)
+	newsPush.SetConfig(func() config.NewsPush { return a.currentCfg().News.Push })
+	a.news.SetPusher(newsPush)
 	reports, err := a.news.FetchOnce(context.Background())
 	for _, report := range reports {
 		fmt.Printf("%s fetched=%d saved=%d", report.Source, report.Fetched, report.Saved)
@@ -1190,6 +1200,12 @@ func cmdNews(args []string) error {
 			fmt.Printf(" error=%s", report.Error)
 		}
 		fmt.Println()
+	}
+	newsPush.Drain(context.Background())
+	if a.currentCfg().News.Push.Enabled {
+		s := newsPush.Stats()
+		fmt.Printf("news-push triggered=%d pushed=%d queued=%d summarized=%d deduped=%d muted=%d dropped=%d dryRun=%v\n",
+			s.Triggered, s.Pushed, s.Queued, s.Summarized, s.Deduped, s.Muted, s.Dropped, a.currentCfg().News.Push.DryRun)
 	}
 	return err
 }

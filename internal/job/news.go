@@ -32,6 +32,7 @@ type NewsHub struct {
 	reports      []NewsSourceReport
 	configured   []string
 	publish      func(ds.NewsItem)
+	push         *NewsPusher
 	interestAt   time.Time
 	interest     map[string]struct{}
 	runCtx       context.Context
@@ -80,6 +81,16 @@ func (h *NewsHub) Reconfigure(sources []ds.NewsSource) {
 	h.mu.Unlock()
 }
 func (h *NewsHub) SetPublisher(fn func(ds.NewsItem)) { h.mu.Lock(); h.publish = fn; h.mu.Unlock() }
+
+// SetPusher 绑定突发新闻推送组件（须在 Run 之前调用）；自选/持仓集合复用 NewsHub 的缓存。
+func (h *NewsHub) SetPusher(p *NewsPusher) {
+	h.mu.Lock()
+	h.push = p
+	h.mu.Unlock()
+	if p != nil {
+		p.SetInterest(h.interestedCodes)
+	}
+}
 func (h *NewsHub) SetConfiguredSources(names []string) {
 	h.mu.Lock()
 	h.configured = slices.Clone(names)
@@ -185,6 +196,16 @@ func (h *NewsHub) Run(ctx context.Context) {
 	h.mu.Unlock()
 	cleanupDone := make(chan struct{})
 	go func() { defer close(cleanupDone); h.runCleanup(ctx) }()
+	pushDone := make(chan struct{})
+	go func() {
+		defer close(pushDone)
+		h.mu.RLock()
+		push := h.push
+		h.mu.RUnlock()
+		if push != nil {
+			push.Run(ctx)
+		}
+	}()
 	<-ctx.Done()
 	h.mu.Lock()
 	h.running = false
@@ -198,6 +219,7 @@ func (h *NewsHub) Run(ctx context.Context) {
 		runWG.Wait()
 	}
 	<-cleanupDone
+	<-pushDone
 }
 
 // runCleanup 与轮询共用 Run 生命周期，但挂在根 ctx 上，源热替换不会中断它。
@@ -342,10 +364,16 @@ func (h *NewsHub) saveFetched(ctx context.Context, source string, items []ds.New
 	}
 	h.mu.RLock()
 	publish := h.publish
+	push := h.push
 	h.mu.RUnlock()
 	if publish != nil {
 		for _, item := range changed {
 			publish(item)
+		}
+	}
+	if push != nil {
+		for _, item := range changed {
+			push.Submit(item)
 		}
 	}
 }
