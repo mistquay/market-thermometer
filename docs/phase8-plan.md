@@ -61,7 +61,7 @@
 
 - **S1**：PowerShell 的 TLS 栈在本机无法建立这些 HTTPS 请求，已改用标准库 `net/http` 采样器完成 30 分钟并发采样。东财 `fastColumn=101/102` 分别返回宏观和个股/板块栏目，不传值返回业务错误，`sortEnd` 作为游标，不能用页码代替。原采样的东财公告 400 是参数错误，修正为 `page_size/page_index/ann_type` 后恢复默认启用；金十 502 是请求头错误，修正为网页内置 `x-app-id`、`x-version` 和 `Referer` 后可取数据，但仍默认关闭并过滤 `lock=true` VIP 条目。重要度字段语义未确认的按 0 处理。财联社签名错误，继续不启用。
 - **S2**：RA4 改用 `NewMAC` 的 MAC 专用地址和 `ExHostAddresses` 重测。行业/概念板块、板块成员、个股归属和资金流均成功；`ExList`/`GoodsList` 动态扫描发现股指期货 `IC2612` 并成功取 20 根日线，未发现港股、商品期货、国债期货真实代码，相关结论为未知。T1 改为可接入 MAC 且保留 CSV 回退，T3 仍不能作为全球备用源。
-- **S3**：`api.binance.com` 现货 REST 和 `stream.binance.com` WS 均返回 451，Vision 镜像 REST/WS 可用。RA5 按单流 URL、组合流 URL 和 `SUBSCRIBE` 帧重测，`markPrice@1s`、`aggTrade`、`!forceOrder@arr` 在 10 秒窗口均没有业务数据，只有订阅确认或超时/EOF；币安合约整体标记为不可用。OKX 永续 REST 与 `liquidation-orders` WS 可用，X2 只实现 OKX。
+- **S3**：币安主站、Vision 镜像和 fstream 多路径结果写入 `docs/crypto-venues.md`。端点可达性按运行时健康状态处理，旧路径无数据、新 `/market/` 与 `/public/` 路径可用。OKX 永续 REST 与 `liquidation-orders` WS 可用。
 - **S4**：副本迁移前后 20 组 `(symbol, interval)` 行数一致，`BTCUSDT 1d` 抽查 50 根逐字段一致，第一次打开耗时约 545ms，第二次幂等打开约 38ms。迁移版本标记为 `crypto_bar_venue_market_v2`，失败时事务回滚并保留旧表。
 
 S2 的 T 组描述已按 RA4 重测结果更新，S3 的币安镜像结论作为 X1 的前置条件。调用方口径检查覆盖加密页 REST、`crypto_resonance`、告警、Polymarket shadow、数据新鲜度和同步器，旧接口继续默认读取 `crypto.sources` 首个有数据的现货来源，并在加密 K 线 REST 响应中返回实际来源。
@@ -242,7 +242,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
   - `OpenInterestHistory`；
   - `LongShortRatio`：可选。
 - 首先实现 OKX（`-SWAP`，全部可直连）。
-- 币安 U 本位合约（`fapi`）REST 在本机返回 451，RA5 进一步确认 `fstream` 的单流、组合流和 `SUBSCRIBE` 帧均无业务数据，因此本轮将币安合约整体标为“不可用（地区/链路限制）”，不启用其合约推流。后续若配置代理，另行验证后再接入。
+- 币安 U 本位合约（`fapi`）REST 与 WS 按运行时健康状态处理。WS 使用 `/market/`、`/public/` 新路径，REST/WS 遇到 451/403 时短路并降级，恢复后自动探测切回。OKX 与币安永续均纳入实现范围。
 - 同步任务写入 `crypto_bar`，`market = 'perp'`；资金费率和持仓量历史分别新建两张小表 `crypto_funding(venue, symbol, t, rate)` 和 `crypto_oi(venue, symbol, t, oi, oi_usd)`。
 - `config.yaml` 新增：`crypto.perp: {enabled: true, venues: [okx], symbols: [BTCUSDT, ETHUSDT, SOLUSDT], history: {1h: 180, 1d: 1000}}`。
 - **建议 Commit**：`feat(crypto): add OKX perpetual swap klines, funding and OI sync X2`
@@ -303,7 +303,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 |---|---|---|---|
 | S1 | 新闻源 spike | [x] | 30 分钟并发采样完成，Go `net/http` 结果写入 `docs/news-sources.md` 与 scratch 统计。 |
 | S2 | gotdx 扩展能力 spike | [x] | 单连接串行 spike 完成，结果写入 `docs/tdx-capabilities.md`，未引入默认运行依赖。 |
-| S3 | 交易所端点 spike | [x] | Binance Vision、主站 451、fstream、OKX REST/WS 结果写入 `docs/crypto-venues.md`；RA5 已确认 fstream 三种订阅方式均无业务数据。 |
+| S3 | 交易所端点 spike | [x] | Binance Vision、主站与 fstream 多路径、OKX REST/WS 结果写入 `docs/crypto-venues.md`；端点按运行时健康状态处理。 |
 | S4 | `crypto_bar` 增加交易所与市场维度 | [x] | 副本迁移 20 组行数一致，BTCUSDT 1d 50 根逐字段一致，重复迁移幂等。 |
 | N1 | 新闻存储与保留期 | [x] | SQLite `news_item`/`news_code`、分批清理、配置默认值和单元测试通过。 |
 | N2 | `KindNews` 与内置新闻源 | [x] | 内置 9 源解析、纯文本/UTC/URL/代码归一、金十默认关闭过滤和脱敏 fixture 测试通过；外部协议增加 `news.fetch`。 |
@@ -331,4 +331,28 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | RA2 | 计划修订完成。X3 增加单一 venue 向前分页回填前置项，包含限速、每轮页数上限、可取消和源健康记录，本轮不实现。 | `2336be3` |
 | RA3 | 重测确认东财公告修正参数 10/10 次 HTTP 200，金十修正请求头 10/10 次 HTTP 200；金十样本包含 `important` 与 `lock=true`，VIP 锁定条目过滤。离线重算确认新浪和同花顺原始“去重”分别受整页重复影响，单条新闻首次看到延迟因原始样本缺少配对时间，结论为未知；东财 `titleColor`、同花顺 `color`、华尔街见闻 `score`、新浪 `tag` 的稳定重要度语义未知，按 0 处理。东财公告恢复默认启用，金十仍默认关闭。 | `050ff9c` |
 | RA4 | 使用正确 MAC/Ex 主站重测：行业板块、概念板块、板块成员、个股归属和资金流均成功；动态发现股指期货 `IC2612` 并返回 20 根日线。100 页 `GoodsList` 扫描未发现港股、商品期货、国债期货真实代码，结论为未知，不猜代码。T1 改为 MAC 同步加 CSV 回退，T3 不作为全球备用源。 | `e92ced8` |
-| RA5 | 按单流 URL、组合流 URL 和 `SUBSCRIBE` 帧重测 `markPrice@1s`、`aggTrade`、`!forceOrder@arr`。单流分别超时/EOF/无数据，组合流无数据，订阅帧仅返回确认，10 秒内均无业务消息；币安合约整体不可用，X2 只实现 OKX。 | `097a304` |
+| RA5 | 初测旧 `/ws/` 路径无业务消息，复测确认 `/market/`、`/public/` 路径持续推送 `markPrice@1s`、`aggTrade`、`!forceOrder@arr`。 | `097a304` |
+| RC1 | 无时区时间按 Asia/Shanghai 解析，避免北京时间被当作 UTC。 | `79db0bf` |
+| RC2 | 华尔街见闻读取 `display_time`，无法解析时使用 `first_seen`，冲突更新保留已有发布时间。 | `79db0bf`、`061673c` |
+| RC3 | 各源只读取约定列表路径，忽略嵌套主题对象。 | `79db0bf` |
+| RC4 | `news_code` 统一六位代码并增加 `market` 列，老前缀幂等迁移并删除板块假代码。 | `061673c` |
+| RC5 | 修正代码正则、板块过滤、同花顺股票字段和北交所代码识别。 | `79db0bf` |
+| RC6 | 存储返回新增或重要度上升条目，SSE 不再重复推送整页。 | `061673c`、`6a42bd9` |
+| RC7 | 冲突保存保留原簇、发布时间和最高重要度，标签与代码取并集。 | `061673c` |
+| RC8 | 服务每小时分批清理新闻，并在同一事务删除关联代码。 | `2843749`、`061673c` |
+| RC9 | REST 使用 `first_seen` 增量游标，`before` 支持 `(ts,id)` 复合游标。 | `061673c`、`2843749` |
+| RC10 | 显式 `news.enabled=false` 在 YAML 和数据库配置归一化时保留。 | `2843749` |
+| RC11 | 新闻实体、REST 和 SSE 统一使用小驼峰字段名。 | `2843749` |
+| RB3 | 华尔街见闻、同花顺、金十、东财源字段按表驱动计分，命中原因写入 `tags`。 | `79db0bf` |
+| RD1 | 标题聚类改用字符 bigram，加入相反动作保护并修正前缀剥离。 | `6a42bd9` |
+| RD2 | 簇来源改为一次批量查询，移除 N+1。 | `061673c` |
+| RD3 | 加密兼容读取按周期窗口限制扫描，最新时间使用 `MAX(t)`。 | `654e7fa` |
+| RD4 | 新鲜度按已配置 venue 的 symbol+interval 最大时间计算。 | `2843749` |
+| RD5 | RSS 时间依次支持 RFC1123Z、RFC1123 和 `net/mail.ParseDate`。 | `79db0bf` |
+| RD6 | NewsHub 支持热替换源，未知源记录日志，新闻代理接入配置。 | `2843749` |
+| RD7 | HTTP 200 业务错误按失败处理，不进入解析和缓存。 | `79db0bf` |
+| RD8 | 完成 UTF-8 截断、500 上限、代码参数上限、新闻快照禁用和混合主题去重。 | `061673c`、`6a42bd9`、`2843749` |
+| RD9 | 补齐金十内置源，默认配置关闭并过滤 `lock=true`。 | `79db0bf` |
+| RD10 | A 股源非交易日轮询降为 90 秒，代码与文档口径一致。 | `6a42bd9` |
+| RB1 | 修订币安合约 WS 路径与可用性结论，X2 按 `/market/`、`/public/` 实现。 | 本次文档修订 |
+| RB2 | 修订为运行时健康状态、451/403 短路、镜像降级和恢复切回，不写死不可用。 | 本次文档修订 |

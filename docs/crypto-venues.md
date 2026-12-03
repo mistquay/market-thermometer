@@ -11,8 +11,8 @@
 
 ## 币安合约 WS
 
-- RA5 按 Binance 文档分别核对了单流 URL `wss://fstream.binance.com/ws/<stream>`、组合流 URL `wss://fstream.binance.com/stream?streams=<stream>` 和连接后 `SUBSCRIBE` 帧。`markPrice@1s` 单流在 10 秒内无数据并超时，`aggTrade` 单流握手后 EOF，`!forceOrder@arr` 组合流在 10 秒内无数据；三条订阅帧均只收到 `{"result":null,"id":1}` 确认，之后 10 秒没有业务消息。
-- 本机结论是“握手或订阅确认可达，但数据流不可用”，不能把 fstream 作为可用的币安合约源。X2 改为只实现 OKX 永续，币安合约整体标记为地区/链路不可用。官方合约 WS 连接 24 小时需重连，服务端消息和客户端控制消息受每秒 5 条限制，强平流为事件驱动。
+- RA5 初测使用旧路径，`/ws/` 与 `/stream` 没有业务消息。2026-12-03 复测确认行情已拆分到 `wss://fstream.binance.com/market/ws/<stream>`、`/market/stream?streams=...`，盘口类使用 `/public/ws/<stream>`。`markPrice@1s`、`aggTrade`、`!forceOrder@arr` 均能持续收到业务消息。
+- 币安合约 WS 按运行时健康状态处理，不能根据一次网络结果写死不可用。官方合约 WS 连接 24 小时需重连，服务端消息和客户端控制消息受每秒 5 条限制，强平流为事件驱动。
 
 ## OKX 永续 REST
 
@@ -27,6 +27,5 @@
 
 ## 本机现有地址结论
 
-- `internal/job/pmws.go` 使用 `wss://stream.binance.com:9443/stream`，本机握手返回 451。
-- `internal/job/liveexchange.go` 使用 `wss://stream.binance.com:443/ws`，本机握手同样返回 451。
-- 将两处币安现货地址改为 `data-stream.binance.vision` 是 X1 的必要条件。Polymarket 现货仍需保持“币安现货”语义，不能改为合约或 OKX 价格。
+- 端点可达性随网络和地区策略变化，同一主机在不同时间可能返回 451 或 200。
+- 将币安现货地址配置为主站与 `data-stream.binance.vision` 候选列表，遇到 451/403 时短路并在健康状态恢复后重试。Polymarket 现货仍需保持“币安现货”语义，不能改为合约或 OKX 价格。
