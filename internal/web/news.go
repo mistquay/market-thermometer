@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -15,14 +16,14 @@ func (s *Server) news(w http.ResponseWriter, r *http.Request) {
 		parts := strings.SplitN(after, ",", 2)
 		query.After = parseInt(parts[0])
 		if len(parts) == 2 {
-			query.AfterID = parts[1]
+			query.AfterID = newsCursorID(parts[1])
 		}
 	}
 	if before := strings.TrimSpace(q.Get("before")); before != "" {
 		parts := strings.SplitN(before, ",", 2)
 		query.Before = parseInt(parts[0])
 		if len(parts) == 2 {
-			query.BeforeID = parts[1]
+			query.BeforeID = newsCursorID(parts[1])
 		}
 	}
 	if raw := q.Get("codes"); raw != "" {
@@ -61,4 +62,15 @@ func parseIntDefault(v string, d int) int {
 		return d
 	}
 	return n
+}
+
+// newsCursorID 兼容已发布旧前端的双重编码：URL.Query 已解码一次，
+// id 仍含 % 时再解一次（wallstreetcn%3A… → wallstreetcn:…），避免 SQL 字节比较下游标永不前进。
+func newsCursorID(raw string) string {
+	if strings.Contains(raw, "%") {
+		if decoded, err := url.QueryUnescape(raw); err == nil {
+			return decoded
+		}
+	}
+	return raw
 }

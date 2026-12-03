@@ -116,3 +116,71 @@ func TestNewsAPISinceUsesFirstSeenOrder(t *testing.T) {
 		t.Fatalf("since result=%+v err=%v", got, err)
 	}
 }
+
+// RL0a：旧前端把游标 id 双重编码（%253A 经 URL.Query 解码后仍为 %3A），
+// 后端需再解一次，使 after/before 与明文游标结果一致。
+func TestNewsCursorLegacyDoubleEncoding(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "news-cursor.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now().UnixMilli()
+	items := []ds.NewsItem{
+		{ID: "wallstreetcn:1", Source: "wallstreetcn", TS: now, Title: "one", ClusterID: "c1", Market: "global"},
+		{ID: "wallstreetcn:2", Source: "wallstreetcn", TS: now, Title: "two", ClusterID: "c2", Market: "global"},
+		{ID: "wallstreetcn:3", Source: "wallstreetcn", TS: now, Title: "three", ClusterID: "c3", Market: "global"},
+	}
+	if _, err := st.SaveNews(context.Background(), items); err != nil {
+		t.Fatal(err)
+	}
+	hub, err := ds.NewHub(ds.Env{}, []string{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("correct-horse"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(Options{PasswordHash: string(hash), Crypto: job.NewCryptoSyncer(st, nil, nil, nil, 0)}, st, hub, job.NewRunner(st, hub, market.CN, time.Now()))
+	h := srv.Handler()
+	cookies := testAdminCookies(t, h)
+	fetch := func(after string) []store.NewsRecord {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/news?limit=50&after="+after, nil)
+		req.AddCookie(cookies[0])
+		resp := httptest.NewRecorder()
+		h.ServeHTTP(resp, req)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("after=%s status=%d body=%s", after, resp.Code, resp.Body.String())
+		}
+		var got []store.NewsRecord
+		if err := json.Unmarshal(resp.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	plain := fetch(fmt.Sprintf("%d,wallstreetcn:1", now))
+	legacy := fetch(fmt.Sprintf("%d,wallstreetcn%%253A1", now))
+	if len(plain) != 2 || plain[0].ID != "wallstreetcn:2" || plain[1].ID != "wallstreetcn:3" {
+		t.Fatalf("plain cursor result=%+v", plain)
+	}
+	if len(legacy) != len(plain) {
+		t.Fatalf("legacy cursor result=%+v plain=%+v", legacy, plain)
+	}
+	for i := range plain {
+		if legacy[i].ID != plain[i].ID {
+			t.Fatalf("legacy[%d]=%s plain[%d]=%s", i, legacy[i].ID, i, plain[i].ID)
+		}
+	}
+	beforeReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1/api/news?limit=50&before=%d,wallstreetcn%%253A3", now), nil)
+	beforeReq.AddCookie(cookies[0])
+	beforeResp := httptest.NewRecorder()
+	h.ServeHTTP(beforeResp, beforeReq)
+	if beforeResp.Code != http.StatusOK {
+		t.Fatalf("before status=%d body=%s", beforeResp.Code, beforeResp.Body.String())
+	}
+	var older []store.NewsRecord
+	if err := json.Unmarshal(beforeResp.Body.Bytes(), &older); err != nil || len(older) != 2 || older[0].ID != "wallstreetcn:2" || older[1].ID != "wallstreetcn:1" {
+		t.Fatalf("before result=%+v err=%v", older, err)
+	}
+}
