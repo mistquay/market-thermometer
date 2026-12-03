@@ -343,3 +343,81 @@ func TestNewsHubCleanupUsesCurrentRetention(t *testing.T) {
 		t.Fatal("NewsHub 清理循环未在超时内退出")
 	}
 }
+
+func TestScoreNewsStockKeywordCapsAtTwoWithoutInterest(t *testing.T) {
+	item := ds.NewsItem{Title: "剑桥科技收到上交所问询函", Importance: 2, Tags: []string{"source:wallstreetcn_score_2"}}
+	got, tags := scoreNews(item, defaultNewsKeywords(), 1, false)
+	if got != 2 {
+		t.Fatalf("个股关键词未关联自选持仓不应到 3 分：%d %v", got, tags)
+	}
+	got, _ = scoreNews(item, defaultNewsKeywords(), 1, true)
+	if got != 3 {
+		t.Fatalf("关联自选持仓应允许 3 分：%d", got)
+	}
+}
+
+func TestScoreNewsDigestTitlesNeverReachThree(t *testing.T) {
+	item := ds.NewsItem{Title: "你需要了解的全球要闻", Importance: 3, Tags: []string{"source:wallstreetcn_score_3"}}
+	if got, _ := scoreNews(item, nil, 1, false); got != 2 {
+		t.Fatalf("汇总稿不应给 3 分：%d", got)
+	}
+	digest := ds.NewsItem{Title: "央行降准早报", Importance: 2}
+	if got, _ := scoreNews(digest, defaultNewsKeywords(), 1, true); got != 2 {
+		t.Fatalf("早报类汇总即使关联自选也不应给 3 分：%d", got)
+	}
+}
+
+func TestNewsHubWallstreetcnClusterKeepsOnlyFirstScoreTwo(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "wscn-dedup.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.UnixMilli(2_000_000_000_000)
+	h := NewNewsHub(st, nil)
+	h.now = func() time.Time { return now }
+	first := ds.NewsItem{ID: "wallstreetcn:1", Source: "wallstreetcn", TS: now.UnixMilli(), FirstSeen: now.UnixMilli(), Title: "比特币跌破90000美元", Importance: 2, Tags: []string{"source:wallstreetcn_score_2"}, Market: "global"}
+	second := first
+	second.ID = "wallstreetcn:2"
+	second.TS = now.Add(time.Minute).UnixMilli()
+	second.FirstSeen = second.TS
+	second.Title = "比特币跌破89000美元"
+	prepared := h.prepare(context.Background(), []ds.NewsItem{first, second})
+	scores := map[string]int{}
+	for _, item := range prepared {
+		scores[item.ID] = item.Importance
+	}
+	if scores["wallstreetcn:1"] != 2 {
+		t.Fatalf("簇内第一条应保留 2 分：%v", scores)
+	}
+	if scores["wallstreetcn:2"] != 0 {
+		t.Fatalf("同源同簇后续条目不应再给源侧 2 分：%v", scores)
+	}
+}
+
+func TestNewsHubWallstreetcnDedupAgainstExistingCluster(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "wscn-existing.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.UnixMilli(2_000_000_000_000)
+	saved := ds.NewsItem{ID: "wallstreetcn:1", Source: "wallstreetcn", TS: now.Add(-2 * time.Minute).UnixMilli(), FirstSeen: now.Add(-2 * time.Minute).UnixMilli(), Title: "比特币跌破90000美元", Importance: 2, Tags: []string{"source:wallstreetcn_score_2"}, ClusterID: "news:wscn", Market: "global"}
+	if _, err := st.SaveNews(context.Background(), []ds.NewsItem{saved}); err != nil {
+		t.Fatal(err)
+	}
+	h := NewNewsHub(st, nil)
+	h.now = func() time.Time { return now }
+	incoming := ds.NewsItem{ID: "wallstreetcn:2", Source: "wallstreetcn", TS: now.UnixMilli(), FirstSeen: now.UnixMilli(), Title: "比特币跌破89000美元", Importance: 2, Tags: []string{"source:wallstreetcn_score_2"}, Market: "global"}
+	prepared := h.prepare(context.Background(), []ds.NewsItem{incoming})
+	for _, item := range prepared {
+		if item.ID == "wallstreetcn:2" && item.Importance != 0 {
+			t.Fatalf("已有同源 2 分条目时后续条目应降为 0：%+v", item)
+		}
+	}
+	for _, item := range prepared {
+		if item.ID == "wallstreetcn:1" && item.Importance < 2 {
+			t.Fatalf("簇内第一条的 2 分不应被回补改动：%+v", item)
+		}
+	}
+}

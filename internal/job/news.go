@@ -353,6 +353,7 @@ func (h *NewsHub) saveFetched(ctx context.Context, source string, items []ds.New
 func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.NewsItem {
 	now := h.now()
 	recent, _ := h.store.News(ctx, store.NewsQuery{SinceTS: now.Add(-10 * time.Minute).UnixMilli(), Limit: 500})
+	wscnScored := map[int]bool{}
 	groups := []struct {
 		id      string
 		title   string
@@ -371,6 +372,9 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 		if found >= 0 {
 			groups[found].sources[sourceFamily(item.Source)] = true
 			groups[found].codes = uniqueStrings(append(groups[found].codes, item.Codes...))
+			if isWallstreetcnScoreTwo(item.NewsItem) {
+				wscnScored[found] = true
+			}
 			continue
 		}
 		groups = append(groups, struct {
@@ -379,6 +383,9 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 			codes     []string
 			sources   map[string]bool
 		}{item.ClusterID, item.Title, item.TS, slices.Clone(item.Codes), map[string]bool{sourceFamily(item.Source): true}})
+		if isWallstreetcnScoreTwo(item.NewsItem) {
+			wscnScored[len(groups)-1] = true
+		}
 	}
 	keywords := h.keywords
 	if raw, err := h.store.Setting(ctx, "news.keywords"); err == nil && raw != "" {
@@ -426,6 +433,16 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 			groups[groupIndex].sources[sourceFamily(item.Source)] = true
 			groups[groupIndex].codes = uniqueStrings(append(groups[groupIndex].codes, item.Codes...))
 		}
+		if isWallstreetcnScoreTwo(item) {
+			if wscnScored[groupIndex] {
+				// 同源同簇 10 分钟内已有 2 分条目：后续条目不再给源侧 2 分，只保留第一条。
+				item.Importance = maxNewsInt(0, item.Importance-2)
+				item.Tags = slices.DeleteFunc(slices.Clone(item.Tags), func(tag string) bool { return tag == "source:wallstreetcn_score_2" })
+				item.Tags = append(item.Tags, "reason:wscn_cluster_dedup")
+			} else {
+				wscnScored[groupIndex] = true
+			}
+		}
 		item.ClusterID = groups[groupIndex].id
 		out = append(out, item)
 		groupIndexes = append(groupIndexes, groupIndex)
@@ -457,14 +474,26 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 	return out
 }
 
+// stockOnlyNewsKeywords 个股类关键词：未关联自选/持仓时最多把条目抬到 2 分。
+var stockOnlyNewsKeywords = map[string]bool{"减持": true, "问询函": true, "监管函": true, "业绩预告": true, "业绩预亏": true, "重大资产重组": true}
+
+// newsDigestMarkers 汇总稿标题标记：这类稿件不给 3 分。
+var newsDigestMarkers = []string{"要闻", "早报", "晚报", "复盘"}
+
+func isWallstreetcnScoreTwo(item ds.NewsItem) bool {
+	return item.Source == "wallstreetcn" && slices.Contains(item.Tags, "source:wallstreetcn_score_2")
+}
+
 func scoreNews(item ds.NewsItem, keywords []string, sourceCount int, securityInterest bool) (int, []string) {
 	score := item.Importance
 	tags := slices.Clone(item.Tags)
 	text := strings.ToLower(item.Title + " " + item.Content)
+	stockKeyword := false
 	for _, kw := range keywords {
 		if strings.Contains(text, strings.ToLower(kw)) {
 			score++
 			tags = append(tags, "reason:keyword:"+kw)
+			stockKeyword = stockOnlyNewsKeywords[kw]
 			break
 		}
 	}
@@ -478,6 +507,19 @@ func scoreNews(item ds.NewsItem, keywords []string, sourceCount int, securityInt
 	}
 	if score > 3 {
 		score = 3
+	}
+	if stockKeyword && !securityInterest && score > 2 {
+		score = 2
+		tags = append(tags, "reason:stock_keyword_cap")
+	}
+	if score > 2 {
+		for _, marker := range newsDigestMarkers {
+			if strings.Contains(item.Title, marker) {
+				score = 2
+				tags = append(tags, "reason:digest_cap")
+				break
+			}
+		}
 	}
 	return score, uniqueStrings(tags)
 }
