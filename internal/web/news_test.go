@@ -79,3 +79,40 @@ func TestNewsAPIAuthPaginationAndStreamWhitelist(t *testing.T) {
 		t.Fatalf("news topic whitelist status=%d body=%s", streamResp.Code, streamResp.Body.String())
 	}
 }
+
+func TestNewsAPISinceUsesFirstSeenOrder(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "news-since.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	if _, err := st.SaveNews(ctx, []ds.NewsItem{
+		{ID: "late", Source: "a", TS: 10, FirstSeen: 2, Title: "late"},
+		{ID: "early", Source: "a", TS: 20, FirstSeen: 1, Title: "early"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hub, err := ds.NewHub(ds.Env{}, []string{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("correct-horse"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(Options{PasswordHash: string(hash), Crypto: job.NewCryptoSyncer(st, nil, nil, nil, 0)}, st, hub, job.NewRunner(st, hub, market.CN, time.Now()))
+	h := srv.Handler()
+	cookies := testAdminCookies(t, h)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/news?since=1&limit=2", nil)
+	req.AddCookie(cookies[0])
+	resp := httptest.NewRecorder()
+	h.ServeHTTP(resp, req)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.Code, resp.Body.String())
+	}
+	var got []store.NewsRecord
+	if err := json.Unmarshal(resp.Body.Bytes(), &got); err != nil || len(got) != 2 || got[0].ID != "early" || got[1].ID != "late" {
+		t.Fatalf("since result=%+v err=%v", got, err)
+	}
+}
