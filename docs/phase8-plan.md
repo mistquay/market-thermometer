@@ -184,7 +184,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 - **建议 Commit**：`feat(job): add NewsHub polling, cross-source dedup and importance scoring N3`
 
 #### N4 新闻 API 与 SSE 推送
-- `GET /api/news?since=&before=&limit=&codes=&minImportance=&market=`：按时间倒序分页返回，带簇内来源列表。
+- `GET /api/news?since=&before=&limit=&codes=&minImportance=&market=&kind=flash|announcement&collapse=cluster`：默认按时间倒序分页，带 `since` 时按 `first_seen` 正序补齐，`collapse=cluster` 返回每簇主条目并附来源列表。
 - `GET /api/securities/{kind}/{code}/news`：返回个股新闻与公告。
 - **SSE 主题**：新增 `news`（全部增量）和 `news:important`（`importance >= 2`）。在 `stream.go` 白名单中放行这两个主题，它们**不计入 16 个混合主题的上限**。
 - 所有接口都要走鉴权，与现有 `/api/*` 一致。
@@ -362,12 +362,13 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | RE4 | `titleColor` 仅计入东财 102，东财 101/102 合并为同一来源族，代码关联重要度仅对自选或持仓集合计分，集合按五分钟缓存。 | `f1929f2` |
 | RE7 | REST 支持 `kind=flash|announcement` 与 `collapse=cluster`，默认快讯接口可排除普通公告，重要度或自选/持仓公告保留；公告与快讯分页和簇来源列表复用同一存储查询。 | `29bea66` |
 | RE8 | `since` 查询按 `first_seen ASC` 返回并保留分页能力，`news_item(first_seen)` 建立索引。 | `29bea66` |
-| RE9 | NewsHub 热重载取消旧轮询并等待退出后启动新源集合，关闭到开启可启动，FetchOnce 读取源快照避免竞争。 | `9259880` |
+| RE9 | NewsHub 热重载取消旧轮询并等待退出后启动新源集合，关闭到开启可启动，FetchOnce 读取源快照避免竞争。 | `9259880`、`5a307c8` |
 | RE10 | NewsHub 的 prepare 与保存操作使用互斥锁串行化，避免并发建簇分裂。 | `3cf5ca8` |
 | RE11 | 只有原始配置确实包含 `news` 键时才标记已配置，Clone 保留标记，旧配置继续获得新闻默认值。 | `e9e0d6e` |
-| RE12 | 迁移同时规范化 `news_item.codes` 与 `news_code`，仅保留六位数字并幂等删除板块假代码。 | `493152a` |
+| RE12 | 迁移同时规范化 `news_item.codes` 与 `news_code`，仅保留六位数字并幂等删除板块假代码。 | `493152a`、`022d7e8` |
 | RE15 | `mt serve -schedule=false` 在 `news.enabled=true` 时仍启动 NewsHub，首次清理延迟五分钟。 | `e9dd47c` |
-| RF1–RF7 | 加密历史拉取失败继续保留 `more`，标题聚类保护主体与否定词，清理保护持仓，A 股源按交易时段限速，业务错误计失败，SSE 大批量新闻汇总，金十使用修正应用标识。 | `d419654` |
+| RF1–RF7 | 加密历史拉取失败继续保留 `more`，标题聚类保护主体与否定词，清理保护持仓，A 股源按交易时段限速，业务错误计失败，SSE 大批量新闻汇总，金十使用修正应用标识。 | `d419654`、`1812619` |
 | RF9 | 增加 web SSE 收包、小驼峰字段和禁用新闻源不建请求源的 Go 回归测试。 | `f05e0b1` |
-| RF10 | 修正文档中的东财 101/102 重要度口径与新浪时间字段说明。 | `待提交` |
+| RF10 | 修正文档中的东财 101/102 重要度口径与新浪时间字段说明。 | `a2434bb` |
+
 
