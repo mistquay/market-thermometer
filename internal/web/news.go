@@ -10,7 +10,7 @@ import (
 
 func (s *Server) news(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	query := store.NewsQuery{Limit: parseIntDefault(q.Get("limit"), 50), Since: parseInt(q.Get("since")), MinImportance: parseIntDefault(q.Get("minImportance"), 0), Market: q.Get("market"), Kind: q.Get("kind"), Collapse: q.Get("collapse")}
+	query := store.NewsQuery{Limit: parseIntDefault(q.Get("limit"), 50), Since: parseInt(q.Get("since")), MinImportance: parseIntDefault(q.Get("minImportance"), 0), Market: q.Get("market"), Kind: q.Get("kind"), Collapse: q.Get("collapse"), Watched: q.Get("watched") == "1"}
 	if after := strings.TrimSpace(q.Get("after")); after != "" {
 		parts := strings.SplitN(after, ",", 2)
 		query.After = parseInt(parts[0])

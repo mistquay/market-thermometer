@@ -34,6 +34,7 @@ type NewsQuery struct {
 	BeforeID      string
 	Limit         int
 	Codes         []string
+	Watched       bool
 	MinImportance int
 	Market        string
 	Kind          string
@@ -231,6 +232,9 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 		for _, code := range q.Codes {
 			args = append(args, code)
 		}
+	}
+	if q.Watched {
+		where = append(where, `(EXISTS (SELECT 1 FROM news_code c JOIN stock_watch w ON w.code=c.code WHERE c.id=n.id) OR EXISTS (SELECT 1 FROM news_code c JOIN portfolio_item p ON p.code=c.code WHERE c.id=n.id))`)
 	}
 	beforeWhere := ""
 	beforeArgs := []any{}

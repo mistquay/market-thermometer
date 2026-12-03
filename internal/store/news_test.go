@@ -234,6 +234,28 @@ func TestNewsRetentionDeletesProtectedItemsAfterOneYear(t *testing.T) {
 	}
 }
 
+func TestNewsWatchedFilterMatchesWatchlistAndPortfolio(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "news-watched.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	if _, err := st.SaveNews(ctx, []ds.NewsItem{
+		{ID: "watched", Source: "a", TS: 2, FirstSeen: 2, Title: "watched", Codes: []string{"600000"}},
+		{ID: "other", Source: "a", TS: 1, FirstSeen: 1, Title: "other", Codes: []string{"600001"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WatchStock(ctx, SecStock, "600000", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.News(ctx, NewsQuery{Watched: true, Limit: 10})
+	if err != nil || len(items) != 1 || items[0].ID != "watched" {
+		t.Fatalf("watched=%+v err=%v", items, err)
+	}
+}
+
 func TestNewsCodeMigrationNormalizesLegacyPrefixesAndDropsBoards(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
 	if err != nil {
