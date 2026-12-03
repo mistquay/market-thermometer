@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { filterNewsItems, mergeNewsItems, newsCursor, newsMarkerDate, olderCursor, summaryRequestCursor } from './newsLogic.mjs'
+import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsMarkerDate, olderCursor, summaryRequestCursor } from './newsLogic.mjs'
 
 const item = (id, ts, importance = 0, extra = {}) => ({ id, source: 'sina_724', ts, title: id, content: '', url: '', codes: [], tags: [], importance, clusterId: '', market: 'cn', firstSeen: ts, sources: [], ...extra })
 
@@ -25,9 +25,29 @@ test('olderCursor pages backwards from the oldest loaded item', () => {
   assert.deepEqual(olderCursor([item('only', 50)]), { ts: 50, id: 'only' })
 })
 
-test('filterNewsItems applies market, importance and watched filters', () => {
-  const items = [item('cn', 1, 2, { watched: true }), item('global', 2, 2, { market: 'global' }), item('plain', 3)]
-  assert.deepEqual(filterNewsItems(items, { market: 'cn', important: true, watched: true }).map(value => value.id), ['cn'])
+test('matchesNewsFilter mirrors server market/importance/kind semantics', () => {
+  const flashFilter = { market: '', important: false, watched: false, kind: 'flash' }
+  const announcement = item('ann', 1, 0, { tags: ['announcement'] })
+  const importantAnnouncement = item('ann2', 2, 2, { tags: ['announcement'] })
+  const flash = item('flash', 3)
+  assert.equal(matchesNewsFilter(flash, flashFilter), true)
+  assert.equal(matchesNewsFilter(announcement, flashFilter), false)
+  assert.equal(matchesNewsFilter(importantAnnouncement, flashFilter), true)
+  assert.equal(matchesNewsFilter(announcement, { ...flashFilter, kind: 'announcement' }), true)
+  assert.equal(matchesNewsFilter(flash, { ...flashFilter, kind: 'announcement' }), false)
+  assert.equal(matchesNewsFilter(item('g', 4, 0, { market: 'global' }), { ...flashFilter, market: 'cn' }), false)
+  assert.equal(matchesNewsFilter(flash, { ...flashFilter, important: true }), false)
+  assert.equal(matchesNewsFilter(importantAnnouncement, { ...flashFilter, important: true }), true)
+})
+
+test('needsServerRefill defers watched and ordinary announcement events to REST', () => {
+  const flashFilter = { market: '', important: false, watched: false, kind: 'flash' }
+  const announcement = item('ann', 1, 0, { tags: ['announcement'] })
+  assert.equal(needsServerRefill(announcement, flashFilter), true)
+  assert.equal(needsServerRefill(item('ann2', 2, 2, { tags: ['announcement'] }), flashFilter), false)
+  assert.equal(needsServerRefill(item('flash', 3), flashFilter), false)
+  assert.equal(needsServerRefill(item('flash', 3), { ...flashFilter, watched: true }), true)
+  assert.equal(needsServerRefill(announcement, { ...flashFilter, kind: 'announcement' }), false)
 })
 
 test('summary cursor starts before the reported firstSeen boundary', () => {

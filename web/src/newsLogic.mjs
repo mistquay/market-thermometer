@@ -23,8 +23,17 @@ export function olderCursor(items) {
   return { ts: last.ts, id: last.id }
 }
 
-export function filterNewsItems(items, filter) {
-  return items.filter(item => (!filter.market || item.market === filter.market) && (!filter.important || item.importance >= 2) && (!filter.watched || item.watched === true))
+export function matchesNewsFilter(item, filter) {
+  if (filter.market && item.market !== filter.market) return false
+  if (filter.important && item.importance < 2) return false
+  const announcement = item.tags.includes('announcement')
+  if (filter.kind === 'announcement') return announcement
+  return !announcement || item.importance >= 2
+}
+
+export function needsServerRefill(item, filter) {
+  if (filter.watched) return true
+  return filter.kind === 'flash' && item.tags.includes('announcement') && item.importance < 2
 }
 
 export function summaryRequestCursor(summary) { return summary.minFirstSeen > 0 ? `${summary.minFirstSeen - 1},` : undefined }

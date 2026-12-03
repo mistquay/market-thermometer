@@ -4,6 +4,7 @@ export type NewsMergeResult = { items: NewsItem[]; added: NewsItem[]; upgraded: 
 export function mergeNewsItems(current: NewsItem[], incoming: NewsItem[], limit?: number): NewsMergeResult
 export function newsCursor(items: NewsItem[]): { firstSeen: number; id: string } | null
 export function olderCursor(items: NewsItem[]): { ts: number; id: string } | null
-export function filterNewsItems(items: NewsItem[], filter: { market: string; important: boolean; watched: boolean }): NewsItem[]
+export function matchesNewsFilter(item: NewsItem, filter: { market: string; important: boolean; watched: boolean; kind: 'flash' | 'announcement' }): boolean
+export function needsServerRefill(item: NewsItem, filter: { market: string; important: boolean; watched: boolean; kind: 'flash' | 'announcement' }): boolean
 export function summaryRequestCursor(summary: { minFirstSeen: number }): string | undefined
 export function newsMarkerDate(ts: number, tradingDates: string[]): string

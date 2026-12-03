@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, type NewsItem } from './api'
-import { mergeNewsItems, newsCursor, olderCursor, summaryRequestCursor } from './newsLogic.mjs'
+import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, olderCursor, summaryRequestCursor } from './newsLogic.mjs'
 
 export type NewsFilter = { market: string; important: boolean; watched: boolean; kind: 'flash' | 'announcement' }
 export type NewsSummary = { topic: string; count: number; important: boolean; minFirstSeen: number }
@@ -61,18 +61,27 @@ export function NewsProvider({ children }: { children: ReactNode }) {
     let stream: EventSource | null = null
     let reconnectTimer = 0
     let reconnectDelay = 1000
+    let refilling = false
+    let refillPending = false
     const refill = async (after?: string) => {
-      let cursor = after
-      while (!stopped) {
-        try {
-          const data = await api.news({ ...newsRequestOptions(filterRef.current), after: cursor, since: cursor ? undefined : firstSeenRef.current || undefined })
-          if (stopped) return
-          setItems(current => mergeNewsItems(current, data).items)
-          if (data.length < 50) return
-          const next = newsCursor(data)
-          if (!next) return
-          cursor = `${next.firstSeen},${encodeURIComponent(next.id)}`
-        } catch { return }
+      if (refilling) { refillPending = true; return }
+      refilling = true
+      try {
+        let cursor = after
+        while (!stopped) {
+          try {
+            const data = await api.news({ ...newsRequestOptions(filterRef.current), after: cursor, since: cursor ? undefined : firstSeenRef.current || undefined })
+            if (stopped) return
+            setItems(current => mergeNewsItems(current, data).items)
+            if (data.length < 50) return
+            const next = newsCursor(data)
+            if (!next) return
+            cursor = `${next.firstSeen},${encodeURIComponent(next.id)}`
+          } catch { return }
+        }
+      } finally {
+        refilling = false
+        if (refillPending && !stopped) { refillPending = false; void refill(firstSeenRef.current > 0 ? `${firstSeenRef.current},` : undefined) }
       }
     }
     const connect = () => {
@@ -82,12 +91,14 @@ export function NewsProvider({ children }: { children: ReactNode }) {
       stream.addEventListener('news', event => {
         try {
           const item = JSON.parse((event as MessageEvent).data) as NewsItem
+          firstSeenRef.current = Math.max(firstSeenRef.current, item.firstSeen || item.ts)
+          if (needsServerRefill(item, filterRef.current)) { void refill(summaryRequestCursor({ minFirstSeen: item.firstSeen || item.ts })); return }
+          if (!matchesNewsFilter(item, filterRef.current)) return
           setItems(current => {
             const result = mergeNewsItems(current, [item])
             if (result.added.length > 0) setUnread(value => value + 1)
             return result.items
           })
-          firstSeenRef.current = Math.max(firstSeenRef.current, item.firstSeen || item.ts)
           if (item.importance === 3) setCritical(item)
         } catch { /* malformed events are ignored */ }
       })
