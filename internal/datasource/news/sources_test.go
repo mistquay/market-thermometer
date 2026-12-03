@@ -109,6 +109,17 @@ func TestParseEastmoneyNoticeFields(t *testing.T) {
 	}
 }
 
+func TestEastmoneyNoticeUsesEiTimeBeforeNoticeDate(t *testing.T) {
+	items, _, err := parseJSON("eastmoney_notice", []byte(`{"data":{"list":[{"art_code":"A1","title":"公告","codes":[{"stock_code":"600000"}],"eiTime":"2026-12-03 09:00:00","notice_date":"2026-12-02 09:00:00"}]}}`))
+	if err != nil || len(items) != 1 {
+		t.Fatalf("items=%+v err=%v", items, err)
+	}
+	want := time.Date(2026, 12, 3, 1, 0, 0, 0, time.UTC).UnixMilli()
+	if items[0].TS != want {
+		t.Fatalf("eiTime was not preferred: got=%d want=%d", items[0].TS, want)
+	}
+}
+
 func TestNewsCodeExtractionAndRSSDate(t *testing.T) {
 	m := map[string]any{"stockList": []any{"90.BK0800", "1.600000", "1.000001", "150.011668", "116.012606"}, "content": "涨跌（600519.SH） 830000 920001 0.000123"}
 	got := extractCodes(m)

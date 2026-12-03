@@ -169,7 +169,11 @@ func parseJSON(source string, body []byte) ([]ds.NewsItem, string, error) {
 		}
 		seen[id] = true
 		firstSeen := time.Now().UnixMilli()
-		item := ds.NewsItem{ID: id, Source: source, Title: cleanText(title), Content: cleanText(content), URL: safeURL(stringValue(fields, "url", "link", "docurl")), TS: parseTimestamp(stringValue(fields, "showTime", "display_time", "create_time", "ctime", "pTime", "businessPTime", "notice_date", "eiTime", "notice_date", "time")), Market: marketForSource(source), FirstSeen: firstSeen}
+		timestamp := stringValue(fields, "showTime", "display_time", "create_time", "ctime", "pTime", "businessPTime", "notice_date", "eiTime", "time")
+		if source == "eastmoney_notice" {
+			timestamp = stringValue(fields, "display_time", "eiTime", "notice_date")
+		}
+		item := ds.NewsItem{ID: id, Source: source, Title: cleanText(title), Content: cleanText(content), URL: safeURL(stringValue(fields, "url", "link", "docurl")), TS: parseTimestamp(timestamp), Market: marketForSource(source), FirstSeen: firstSeen}
 		item.Codes = extractCodes(fields)
 		if source == "eastmoney_notice" && item.URL == "" && len(item.Codes) > 0 {
 			if artCode := stringValue(m, "art_code"); artCode != "" {
