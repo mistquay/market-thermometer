@@ -90,3 +90,52 @@ func TestCryptoBarsKeepSourcesAndPreferredFallback(t *testing.T) {
 		t.Fatalf("sources overwritten each other, rows=%d", count)
 	}
 }
+
+func TestCompatibleCryptoReadsMergeVenuesByTimestamp(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	st.SetCryptoSourceOrder([]string{"binance", "okx"})
+	binance := []ds.Kline{
+		{T: 1, Open: 10, High: 11, Low: 9, Close: 10, Volume: 1},
+		{T: 2, Open: 20, High: 21, Low: 19, Close: 20, Volume: 2},
+		{T: 3, Open: 30, High: 31, Low: 29, Close: 30, Volume: 3},
+	}
+	okx := []ds.Kline{
+		{T: 3, Open: 300, High: 301, Low: 299, Close: 300, Volume: 30},
+		{T: 4, Open: 40, High: 41, Low: 39, Close: 40, Volume: 4},
+		{T: 5, Open: 50, High: 51, Low: 49, Close: 50, Volume: 5},
+	}
+	if err := st.SaveKlinesMarket(ctx, "binance", "spot", "BTCUSDT", "1d", binance); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveKlinesMarket(ctx, "okx", "spot", "BTCUSDT", "1d", okx); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := st.Klines(ctx, "BTCUSDT", "1d", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 5 || got[0].T != 1 || got[3].T != 4 || got[4].T != 5 {
+		t.Fatalf("merged timestamps=%v", got)
+	}
+	if got[2].Close != 30 {
+		t.Fatalf("overlap did not use preferred venue: close=%v", got[2].Close)
+	}
+
+	before, source, err := st.KlinesBeforeWithSource(ctx, "BTCUSDT", "1d", 0, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source != "okx" || len(before) != 3 || before[0].T != 3 || before[2].T != 5 {
+		t.Fatalf("latest merged source=%q bars=%v", source, before)
+	}
+	last, err := st.KlineLast(ctx, "BTCUSDT", "1d")
+	if err != nil || last != 5 {
+		t.Fatalf("merged last=%d err=%v", last, err)
+	}
+}

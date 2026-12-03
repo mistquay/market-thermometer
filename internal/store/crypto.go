@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sort"
 	"strings"
 
 	ds "market-thermometer/internal/datasource"
@@ -87,22 +88,8 @@ func (s *Store) CryptoBarsPreferred(ctx context.Context, venues []string, market
 	if len(venues) == 0 {
 		venues = s.cryptoSourceOrder()
 	}
-	if len(venues) == 0 {
-		bars, err := s.queryKlines(ctx, `WHERE market=? AND symbol=? AND interval=? AND t>=? AND t<?`, []any{market, symbol, interval, from, normalizeKlineTo(to)})
-		return bars, "", err
-	}
-	var errs []error
-	for _, venue := range venues {
-		bars, err := s.queryKlines(ctx, `WHERE venue=? AND market=? AND symbol=? AND interval=? AND t>=? AND t<?`, []any{venue, market, symbol, interval, from, normalizeKlineTo(to)})
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if len(bars) > 0 {
-			return bars, venue, nil
-		}
-	}
-	return []ds.Kline{}, "", errors.Join(errs...)
+	bars, source, _, err := s.queryPreferredKlines(ctx, venues, market, symbol, interval, from, to)
+	return bars, source, err
 }
 
 func normalizeKlineTo(to int64) int64 {
@@ -129,6 +116,88 @@ func (s *Store) queryKlines(ctx context.Context, where string, args []any) ([]ds
 	return out, rows.Err()
 }
 
+type cryptoKlineWithVenue struct {
+	venue string
+	bar   ds.Kline
+}
+
+// queryPreferredKlines 合并多个交易所的时间序列。相同时间戳按 venues 的顺序选优，
+// 这样兼容旧接口时仍保持历史拼接语义，同时不会因为首选交易所历史较旧而截断新数据。
+func (s *Store) queryPreferredKlines(ctx context.Context, venues []string, market, symbol, interval string, from, to int64) ([]ds.Kline, string, []string, error) {
+	where := `market=? AND symbol=? AND interval=? AND t>=? AND t<?`
+	args := []any{market, symbol, interval, from, normalizeKlineTo(to)}
+	if len(venues) > 0 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(venues)), ",")
+		where += ` AND venue IN (` + placeholders + `)`
+		for _, venue := range venues {
+			args = append(args, venue)
+		}
+	}
+	rows, err := s.duck.QueryContext(ctx, `SELECT venue, t, open, high, low, close, volume, quote FROM crypto_bar WHERE `+where+` ORDER BY t`, args...)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	defer rows.Close()
+	priority := make(map[string]int, len(venues))
+	for i, venue := range venues {
+		if _, exists := priority[venue]; !exists {
+			priority[venue] = i
+		}
+	}
+	selected := make(map[int64]cryptoKlineWithVenue)
+	for rows.Next() {
+		var item cryptoKlineWithVenue
+		if err := rows.Scan(&item.venue, &item.bar.T, &item.bar.Open, &item.bar.High, &item.bar.Low, &item.bar.Close, &item.bar.Volume, &item.bar.Quote); err != nil {
+			return nil, "", nil, err
+		}
+		old, exists := selected[item.bar.T]
+		if !exists || preferredVenue(item.venue, old.venue, priority) {
+			selected[item.bar.T] = item
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", nil, err
+	}
+	merged := make([]cryptoKlineWithVenue, 0, len(selected))
+	for _, item := range selected {
+		merged = append(merged, item)
+	}
+	sort.Slice(merged, func(i, j int) bool { return merged[i].bar.T < merged[j].bar.T })
+	result := make([]ds.Kline, len(merged))
+	sourcesSet := make(map[string]struct{}, len(merged))
+	for i, item := range merged {
+		result[i] = item.bar
+		sourcesSet[item.venue] = struct{}{}
+	}
+	sources := make([]string, 0, len(sourcesSet))
+	for _, venue := range venues {
+		if _, ok := sourcesSet[venue]; ok {
+			sources = append(sources, venue)
+			delete(sourcesSet, venue)
+		}
+	}
+	for venue := range sourcesSet {
+		sources = append(sources, venue)
+	}
+	latestSource := ""
+	if len(merged) > 0 {
+		latestSource = merged[len(merged)-1].venue
+	}
+	return result, latestSource, sources, nil
+}
+
+func preferredVenue(candidate, current string, priority map[string]int) bool {
+	candidatePriority, candidateKnown := priority[candidate]
+	currentPriority, currentKnown := priority[current]
+	if candidateKnown != currentKnown {
+		return candidateKnown
+	}
+	if candidateKnown {
+		return candidatePriority < currentPriority
+	}
+	return candidate < current
+}
+
 // Klines 保持旧接口，默认按配置顺序选择首个有数据的来源。
 func (s *Store) Klines(ctx context.Context, symbol, interval string, from, to int64) ([]ds.Kline, error) {
 	bars, _, err := s.CryptoBarsPreferred(ctx, nil, "spot", symbol, interval, from, to)
@@ -140,44 +209,14 @@ func (s *Store) KlinesBeforeWithSource(ctx context.Context, symbol, interval str
 	if limit <= 0 {
 		return []ds.Kline{}, "", nil
 	}
-	to = normalizeKlineTo(to)
-	venues := s.cryptoSourceOrder()
-	if len(venues) == 0 {
-		venues = []string{""}
+	bars, source, _, err := s.queryPreferredKlines(ctx, s.cryptoSourceOrder(), "spot", symbol, interval, 0, to)
+	if err != nil {
+		return nil, "", err
 	}
-	for _, venue := range venues {
-		where := `WHERE market='spot' AND symbol=? AND interval=? AND t<?`
-		args := []any{symbol, interval, to}
-		if venue != "" {
-			where = `WHERE venue=? AND market='spot' AND symbol=? AND interval=? AND t<?`
-			args = []any{venue, symbol, interval, to}
-		}
-		rows, err := s.duck.QueryContext(ctx, `SELECT t, open, high, low, close, volume, quote FROM crypto_bar `+where+` ORDER BY t DESC LIMIT ?`, append(args, limit)...)
-		if err != nil {
-			return nil, "", err
-		}
-		out := []ds.Kline{}
-		for rows.Next() {
-			var k ds.Kline
-			if err := rows.Scan(&k.T, &k.Open, &k.High, &k.Low, &k.Close, &k.Volume, &k.Quote); err != nil {
-				rows.Close()
-				return nil, "", err
-			}
-			out = append(out, k)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, "", err
-		}
-		if len(out) == 0 {
-			continue
-		}
-		for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-			out[i], out[j] = out[j], out[i]
-		}
-		return out, venue, nil
+	if len(bars) > limit {
+		bars = bars[len(bars)-limit:]
 	}
-	return []ds.Kline{}, "", nil
+	return bars, source, nil
 }
 
 func (s *Store) KlinesBefore(ctx context.Context, symbol, interval string, to int64, limit int) ([]ds.Kline, error) {
