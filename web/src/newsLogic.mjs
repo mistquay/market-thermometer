@@ -94,3 +94,14 @@ export function newsMarkerDate(ts, tradingDates) {
   const date = `${values.year}-${values.month}-${values.day}`
   return tradingDates.find(item => item >= date) ?? null
 }
+
+// newsLLMLabel 把可选 LLM 标签拼成纯文本小标签（利好/利空 + 最多 3 个板块）；
+// 中性、无标签或字段非法时返回空串，调用方不渲染。
+export function newsLLMLabel(item) {
+  const sentiment = item?.llmSentiment
+  if (sentiment !== '利好' && sentiment !== '利空') return ''
+  const sectors = Array.isArray(item.llmSectors)
+    ? item.llmSectors.filter(s => typeof s === 'string' && s.trim() !== '').slice(0, 3)
+    : []
+  return sectors.length > 0 ? `${sentiment} · ${sectors.join(' / ')}` : sentiment
+}

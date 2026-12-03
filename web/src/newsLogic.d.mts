@@ -16,3 +16,4 @@ export const defaultNewsPush: NewsPushSettings
 export function readNewsPush(cfg: unknown): NewsPushSettings
 export function withNewsPush<T extends { news?: object }>(cfg: T, push: NewsPushSettings): T
 export function newsMarkerDate(ts: number, tradingDates: string[]): string | null
+export function newsLLMLabel(item: { llmSentiment?: string; llmSectors?: string[] } | null | undefined): string

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { defaultNewsPush, matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsMarkerDate, newsQuery, olderCursor, planIngest, planRefillStep, readNewsPush, refillProgress, summaryRequestCursor, withNewsPush } from './newsLogic.mjs'
+import { defaultNewsPush, matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsLLMLabel, newsMarkerDate, newsQuery, olderCursor, planIngest, planRefillStep, readNewsPush, refillProgress, summaryRequestCursor, withNewsPush } from './newsLogic.mjs'
 
 const item = (id, ts, importance = 0, extra = {}) => ({ id, source: 'sina_724', ts, title: id, content: '', url: '', codes: [], tags: [], importance, clusterId: '', market: 'cn', firstSeen: ts, sources: [], ...extra })
 
@@ -239,4 +239,16 @@ test('older paging with before cursor keeps colon ids intact across shared times
   }
   assert.equal(requests, 3)
   assert.equal(new Set(collected).size, 120)
+})
+
+// N8：LLM 标签小标签纯文本拼接，中性/缺失/非法字段不渲染。
+test('newsLLMLabel renders sentiment with up to three sectors as plain text', () => {
+  assert.equal(newsLLMLabel({ llmSentiment: '利好', llmSectors: ['银行', '地产'] }), '利好 · 银行 / 地产')
+  assert.equal(newsLLMLabel({ llmSentiment: '利空', llmSectors: [] }), '利空')
+  assert.equal(newsLLMLabel({ llmSentiment: '利好', llmSectors: ['一', '二', '三', '四'] }), '利好 · 一 / 二 / 三')
+  assert.equal(newsLLMLabel({ llmSentiment: '利好', llmSectors: ['银行', 42, ''] }), '利好 · 银行')
+  assert.equal(newsLLMLabel({ llmSentiment: '中性', llmSectors: ['银行'] }), '')
+  assert.equal(newsLLMLabel({}), '')
+  assert.equal(newsLLMLabel(null), '')
+  assert.equal(newsLLMLabel({ llmSentiment: '<b>利好</b>' }), '')
 })
