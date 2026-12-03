@@ -718,32 +718,11 @@ func cmdServe(args []string) error {
 		}
 	}()
 	if a.news != nil {
+		a.news.SetRetention(func() store.NewsRetention {
+			cfg := a.currentCfg()
+			return store.NewsRetention{DefaultDays: cfg.News.Retention.DefaultDays, ImportantDays: cfg.News.Retention.ImportantDays, AnnouncementDays: cfg.News.Retention.AnnouncementDays}
+		})
 		go a.news.Run(ctx)
-		go func() {
-			retention := store.NewsRetention{DefaultDays: a.cfg.News.Retention.DefaultDays, ImportantDays: a.cfg.News.Retention.ImportantDays, AnnouncementDays: a.cfg.News.Retention.AnnouncementDays}
-			timer := time.NewTimer(5 * time.Minute)
-			defer timer.Stop()
-			select {
-			case <-ctx.Done():
-				return
-			case now := <-timer.C:
-				if _, err := a.store.CleanupNews(ctx, now, retention, 500); err != nil {
-					log.Printf("新闻保留期清理失败：%v", err)
-				}
-			}
-			ticker := time.NewTicker(time.Hour)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case now := <-ticker.C:
-					if _, err := a.store.CleanupNews(ctx, now, retention, 500); err != nil {
-						log.Printf("新闻保留期清理失败：%v", err)
-					}
-				}
-			}
-		}()
 		if newsCollectionEnabled(a.cfg, *schedule, *newsMode) {
 			log.Printf("新闻采集已启用：%v（schedule=%v）", a.cfg.News.Sources, *schedule)
 		} else {

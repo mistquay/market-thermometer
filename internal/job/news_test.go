@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -290,5 +291,55 @@ func TestNewsHubReconfigureGenerationsStopWithinTimeout(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("NewsHub generation did not stop within timeout")
+	}
+}
+
+func TestNewsHubCleanupUsesCurrentRetention(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "cleanup.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.UnixMilli(2_000_000_000_000)
+	old := ds.NewsItem{ID: "sina_724:old", Source: "sina_724", TS: now.Add(-10 * 24 * time.Hour).UnixMilli(), FirstSeen: now.Add(-10 * 24 * time.Hour).UnixMilli(), Title: "旧快讯", Market: "cn"}
+	if _, err := st.SaveNews(context.Background(), []ds.NewsItem{old}); err != nil {
+		t.Fatal(err)
+	}
+	h := NewNewsHub(st, nil)
+	h.now = func() time.Time { return now }
+	h.cleanupDelay = 5 * time.Millisecond
+	h.cleanupEvery = 5 * time.Millisecond
+	var mu sync.Mutex
+	retention := store.NewsRetention{DefaultDays: 30, ImportantDays: 365, AnnouncementDays: 365}
+	h.SetRetention(func() store.NewsRetention { mu.Lock(); defer mu.Unlock(); return retention })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { h.Run(ctx); close(done) }()
+	time.Sleep(40 * time.Millisecond)
+	if items, _ := st.News(context.Background(), store.NewsQuery{Limit: 10}); len(items) != 1 {
+		t.Fatalf("30 天保留期提前删除了条目：%d", len(items))
+	}
+	mu.Lock()
+	retention = store.NewsRetention{DefaultDays: 7, ImportantDays: 365, AnnouncementDays: 365}
+	mu.Unlock()
+	deadline := time.After(2 * time.Second)
+	for {
+		items, _ := st.News(context.Background(), store.NewsQuery{Limit: 10})
+		if len(items) == 0 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("清理没有使用缩短后的保留期")
+		default:
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("NewsHub 清理循环未在超时内退出")
 	}
 }

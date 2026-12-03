@@ -24,21 +24,24 @@ type NewsSourceReport struct {
 }
 
 type NewsHub struct {
-	store      *store.Store
-	sources    []ds.NewsSource
-	now        func() time.Time
-	keywords   []string
-	mu         sync.RWMutex
-	reports    []NewsSourceReport
-	configured []string
-	publish    func(ds.NewsItem)
-	interestAt time.Time
-	interest   map[string]struct{}
-	runCtx     context.Context
-	runCancel  context.CancelFunc
-	runWG      *sync.WaitGroup
-	running    bool
-	prepareMu  sync.Mutex
+	store        *store.Store
+	sources      []ds.NewsSource
+	now          func() time.Time
+	keywords     []string
+	mu           sync.RWMutex
+	reports      []NewsSourceReport
+	configured   []string
+	publish      func(ds.NewsItem)
+	interestAt   time.Time
+	interest     map[string]struct{}
+	runCtx       context.Context
+	runCancel    context.CancelFunc
+	runWG        *sync.WaitGroup
+	running      bool
+	prepareMu    sync.Mutex
+	retentionFn  func() store.NewsRetention
+	cleanupDelay time.Duration
+	cleanupEvery time.Duration
 }
 
 var newsShanghaiLocation = func() *time.Location {
@@ -50,7 +53,7 @@ var newsShanghaiLocation = func() *time.Location {
 }()
 
 func NewNewsHub(st *store.Store, sources []ds.NewsSource) *NewsHub {
-	return &NewsHub{store: st, sources: sources, now: time.Now, keywords: defaultNewsKeywords()}
+	return &NewsHub{store: st, sources: sources, now: time.Now, keywords: defaultNewsKeywords(), cleanupDelay: 5 * time.Minute, cleanupEvery: time.Hour}
 }
 func (h *NewsHub) Reconfigure(sources []ds.NewsSource) {
 	if h == nil {
@@ -80,6 +83,13 @@ func (h *NewsHub) SetPublisher(fn func(ds.NewsItem)) { h.mu.Lock(); h.publish = 
 func (h *NewsHub) SetConfiguredSources(names []string) {
 	h.mu.Lock()
 	h.configured = slices.Clone(names)
+	h.mu.Unlock()
+}
+
+// SetRetention 设置每轮清理读取的保留期回调，返回当前配置而非启动快照。
+func (h *NewsHub) SetRetention(fn func() store.NewsRetention) {
+	h.mu.Lock()
+	h.retentionFn = fn
 	h.mu.Unlock()
 }
 func (h *NewsHub) Reports() []NewsSourceReport {
@@ -173,6 +183,8 @@ func (h *NewsHub) Run(ctx context.Context) {
 	h.runCtx = ctx
 	h.startRunLocked(ctx)
 	h.mu.Unlock()
+	cleanupDone := make(chan struct{})
+	go func() { defer close(cleanupDone); h.runCleanup(ctx) }()
 	<-ctx.Done()
 	h.mu.Lock()
 	h.running = false
@@ -184,6 +196,49 @@ func (h *NewsHub) Run(ctx context.Context) {
 	}
 	if runWG != nil {
 		runWG.Wait()
+	}
+	<-cleanupDone
+}
+
+// runCleanup 与轮询共用 Run 生命周期，但挂在根 ctx 上，源热替换不会中断它。
+// 新闻采集关闭（无源）时清理照常执行：清理是本地操作，不对外请求。
+func (h *NewsHub) runCleanup(ctx context.Context) {
+	if h.store == nil {
+		return
+	}
+	h.mu.RLock()
+	delay, every := h.cleanupDelay, h.cleanupEvery
+	h.mu.RUnlock()
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+	}
+	h.cleanupOnce(ctx)
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			h.cleanupOnce(ctx)
+		}
+	}
+}
+
+func (h *NewsHub) cleanupOnce(ctx context.Context) {
+	h.mu.RLock()
+	fn := h.retentionFn
+	h.mu.RUnlock()
+	retention := store.DefaultNewsRetention()
+	if fn != nil {
+		retention = fn()
+	}
+	if _, err := h.store.CleanupNews(ctx, h.now(), retention, 500); err != nil {
+		log.Printf("新闻保留期清理失败：%v", err)
 	}
 }
 
