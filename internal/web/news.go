@@ -11,6 +11,13 @@ import (
 func (s *Server) news(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	query := store.NewsQuery{Limit: parseIntDefault(q.Get("limit"), 50), Since: parseInt(q.Get("since")), MinImportance: parseIntDefault(q.Get("minImportance"), 0), Market: q.Get("market"), Kind: q.Get("kind"), Collapse: q.Get("collapse")}
+	if after := strings.TrimSpace(q.Get("after")); after != "" {
+		parts := strings.SplitN(after, ",", 2)
+		query.After = parseInt(parts[0])
+		if len(parts) == 2 {
+			query.AfterID = parts[1]
+		}
+	}
 	if before := strings.TrimSpace(q.Get("before")); before != "" {
 		parts := strings.SplitN(before, ",", 2)
 		query.Before = parseInt(parts[0])

@@ -127,6 +127,31 @@ func TestNewsSinceOrdersByFirstSeenAndCanCollapseClusters(t *testing.T) {
 	}
 }
 
+func TestNewsAfterCursorAdvancesWithinSharedFirstSeen(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "news-after.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	items := []ds.NewsItem{
+		{ID: "a", Source: "a", TS: 1, FirstSeen: 100, Title: "a"},
+		{ID: "b", Source: "a", TS: 2, FirstSeen: 100, Title: "b"},
+		{ID: "c", Source: "a", TS: 3, FirstSeen: 100, Title: "c"},
+	}
+	if _, err := st.SaveNews(ctx, items); err != nil {
+		t.Fatal(err)
+	}
+	page, err := st.News(ctx, NewsQuery{Since: 100, Limit: 2})
+	if err != nil || len(page) != 2 || page[0].ID != "a" || page[1].ID != "b" {
+		t.Fatalf("first page=%+v err=%v", page, err)
+	}
+	next, err := st.News(ctx, NewsQuery{After: page[1].FirstSeen, AfterID: page[1].ID, Limit: 2})
+	if err != nil || len(next) != 1 || next[0].ID != "c" {
+		t.Fatalf("next page=%+v err=%v", next, err)
+	}
+}
+
 func TestNewsRetentionProtectsPortfolioCodesForOneYear(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
 	if err != nil {

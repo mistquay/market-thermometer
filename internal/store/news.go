@@ -27,6 +27,8 @@ type NewsRecord struct {
 
 type NewsQuery struct {
 	Since         int64
+	After         int64
+	AfterID       string
 	Before        int64
 	BeforeID      string
 	Limit         int
@@ -200,6 +202,10 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 		where = append(where, "n.first_seen>=?")
 		args = append(args, q.Since)
 	}
+	if q.After > 0 {
+		where = append(where, "(n.first_seen>? OR (n.first_seen=? AND n.id>?))")
+		args = append(args, q.After, q.After, q.AfterID)
+	}
 	if q.Before > 0 {
 		if q.BeforeID != "" {
 			where = append(where, "(n.ts<? OR (n.ts=? AND n.id<?))")
@@ -232,7 +238,7 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 	}
 	args = append(args, q.Limit)
 	order := "n.ts DESC,n.id DESC"
-	if q.Since > 0 {
+	if q.Since > 0 || q.After > 0 {
 		order = "n.first_seen ASC,n.id ASC"
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT n.id,n.source,n.ts,n.title,n.content,n.url,n.codes,n.tags,n.importance,n.cluster_id,n.market,n.first_seen
