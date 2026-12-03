@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"regexp"
 	"strings"
 	"time"
 
@@ -80,26 +79,6 @@ CREATE INDEX IF NOT EXISTS news_code_ts ON news_code(code,ts);`)
 	if err := s.migrateNewsItemCodes(); err != nil {
 		return err
 	}
-	legacy := regexp.MustCompile(`^(sh|sz|bj)([0-9]{6})$`)
-	old, err := s.db.Query(`SELECT code,id FROM news_code`)
-	if err != nil {
-		return err
-	}
-	type legacyCode struct{ code, id string }
-	legacyCodes := []legacyCode{}
-	for old.Next() {
-		var code, id string
-		if err := old.Scan(&code, &id); err != nil {
-			old.Close()
-			return err
-		}
-		legacyCodes = append(legacyCodes, legacyCode{code, id})
-	}
-	if err := old.Err(); err != nil {
-		old.Close()
-		return err
-	}
-	old.Close()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -108,23 +87,14 @@ CREATE INDEX IF NOT EXISTS news_code_ts ON news_code(code,ts);`)
 	if _, err := tx.Exec(`DELETE FROM news_code WHERE code LIKE '%BK%'`); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE news_code SET market=substr(code,1,2), code=substr(code,3) WHERE length(code)=8 AND substr(code,1,2) IN ('sh','sz','bj')`); err != nil {
+	if _, err := tx.Exec(`UPDATE OR IGNORE news_code SET market=substr(code,1,2), code=substr(code,3) WHERE length(code)=8 AND substr(code,1,2) IN ('sh','sz','bj')`); err != nil {
 		return err
 	}
-	for _, item := range legacyCodes {
-		code, id := item.code, item.id
-		m := legacy.FindStringSubmatch(code)
-		if strings.Contains(code, "BK") || (len(m) == 0 && len(code) != 6) {
-			if _, err := tx.Exec(`DELETE FROM news_code WHERE code=? AND id=?`, code, id); err != nil {
-				return err
-			}
-			continue
-		}
-		if len(m) == 2 {
-			if _, err := tx.Exec(`UPDATE news_code SET code=?,market=? WHERE code=? AND id=?`, m[2], m[1], code, id); err != nil {
-				return err
-			}
-		}
+	if _, err := tx.Exec(`UPDATE news_code SET market=CASE WHEN code LIKE '6%' THEN 'sh' WHEN code LIKE '4%' OR code LIKE '8%' OR code LIKE '92%' THEN 'bj' ELSE 'sz' END WHERE length(code)=6 AND code NOT GLOB '*[^0-9]*'`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM news_code WHERE (length(code)=8 AND substr(code,1,2) IN ('sh','sz','bj')) OR length(code)<>6 OR code GLOB '*[^0-9]*'`); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

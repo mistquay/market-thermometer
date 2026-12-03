@@ -133,7 +133,7 @@ func TestNewsCodeMigrationNormalizesLegacyPrefixesAndDropsBoards(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if _, err := st.db.Exec(`DROP TABLE news_code; CREATE TABLE news_code(code TEXT NOT NULL,id TEXT NOT NULL,ts INTEGER NOT NULL,PRIMARY KEY(code,id)); INSERT INTO news_code(code,id,ts) VALUES('sh600000','a',1),('szBK0800','b',1),('000001','c',1)`); err != nil {
+	if _, err := st.db.Exec(`DROP TABLE news_code; CREATE TABLE news_code(code TEXT NOT NULL,id TEXT NOT NULL,ts INTEGER NOT NULL,PRIMARY KEY(code,id)); INSERT INTO news_code(code,id,ts) VALUES('sh600000','a',1),('600000','a',1),('szBK0800','b',1),('000001','c',1)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.migrateNews(); err != nil {
