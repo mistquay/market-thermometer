@@ -47,6 +47,13 @@ export function planIngest(incoming, seenIDs, { countUnread = false } = {}) {
 
 export function summaryRequestCursor(summary) { return summary.minFirstSeen > 0 ? `${summary.minFirstSeen - 1},` : undefined }
 
+// planRefillStep 补拉循环的单步决策：筛选切换（generation 变化）或组件停止后，
+// 进行中的旧筛选响应必须丢弃，不能写进新列表；满页继续翻页，短页结束。
+export function planRefillStep({ stopped, generation, currentGeneration, count }) {
+  if (stopped || generation !== currentGeneration) return 'discard'
+  return count < 50 ? 'done' : 'continue'
+}
+
 export function newsMarkerDate(ts, tradingDates) {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(ts))
   const values = Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, part.value]))

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, type NewsItem } from './api'
-import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, olderCursor, planIngest, summaryRequestCursor } from './newsLogic.mjs'
+import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, olderCursor, planIngest, planRefillStep, summaryRequestCursor } from './newsLogic.mjs'
 
 export type NewsFilter = { market: string; important: boolean; watched: boolean; kind: 'flash' | 'announcement' }
 export type NewsSummary = { topic: string; count: number; important: boolean; minFirstSeen: number }
@@ -85,14 +85,16 @@ export function NewsProvider({ children }: { children: ReactNode }) {
     const refill = async (after?: string) => {
       if (refilling) { refillPending = true; return }
       refilling = true
+      const generation = generationRef.current
       try {
         let cursor = after
         while (!stopped) {
           try {
             const data = await api.news({ ...newsRequestOptions(filterRef.current), after: cursor, since: cursor ? undefined : firstSeenRef.current || undefined })
-            if (stopped) return
+            const step = planRefillStep({ stopped, generation, currentGeneration: generationRef.current, count: data.length })
+            if (step === 'discard') return
             ingest(data, readyRef.current)
-            if (data.length < 50) return
+            if (step === 'done') return
             const next = newsCursor(data)
             if (!next) return
             cursor = `${next.firstSeen},${encodeURIComponent(next.id)}`
@@ -100,7 +102,7 @@ export function NewsProvider({ children }: { children: ReactNode }) {
         }
       } finally {
         refilling = false
-        if (refillPending && !stopped) { refillPending = false; void refill(firstSeenRef.current > 0 ? `${firstSeenRef.current},` : undefined) }
+        if (refillPending && !stopped && generation === generationRef.current) { refillPending = false; void refill(firstSeenRef.current > 0 ? `${firstSeenRef.current},` : undefined) }
       }
     }
     const connect = () => {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsMarkerDate, olderCursor, planIngest, summaryRequestCursor } from './newsLogic.mjs'
+import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsMarkerDate, olderCursor, planIngest, planRefillStep, summaryRequestCursor } from './newsLogic.mjs'
 
 const item = (id, ts, importance = 0, extra = {}) => ({ id, source: 'sina_724', ts, title: id, content: '', url: '', codes: [], tags: [], importance, clusterId: '', market: 'cn', firstSeen: ts, sources: [], ...extra })
 
@@ -91,4 +91,12 @@ test('planIngest does not mutate the seen set; the caller marks ids once', () =>
   for (const value of incoming) seen.add(value.id)
   const second = planIngest(incoming, seen, { countUnread: true })
   assert.equal(second.fresh.length, 0)
+})
+
+test('planRefillStep discards stale-generation results even for a full page', () => {
+  assert.equal(planRefillStep({ stopped: false, generation: 1, currentGeneration: 2, count: 50 }), 'discard')
+  assert.equal(planRefillStep({ stopped: false, generation: 1, currentGeneration: 1, count: 50 }), 'continue')
+  assert.equal(planRefillStep({ stopped: false, generation: 1, currentGeneration: 1, count: 49 }), 'done')
+  assert.equal(planRefillStep({ stopped: false, generation: 1, currentGeneration: 1, count: 0 }), 'done')
+  assert.equal(planRefillStep({ stopped: true, generation: 1, currentGeneration: 1, count: 50 }), 'discard')
 })
