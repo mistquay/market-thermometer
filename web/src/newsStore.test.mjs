@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsMarkerDate, olderCursor, summaryRequestCursor } from './newsLogic.mjs'
+import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsMarkerDate, olderCursor, planIngest, summaryRequestCursor } from './newsLogic.mjs'
 
 const item = (id, ts, importance = 0, extra = {}) => ({ id, source: 'sina_724', ts, title: id, content: '', url: '', codes: [], tags: [], importance, clusterId: '', market: 'cn', firstSeen: ts, sources: [], ...extra })
 
@@ -59,4 +59,35 @@ test('news marker dates use Shanghai time and align holidays to the next trading
   const midnightUTC = Date.UTC(2026, 11, 4, 0, 30)
   assert.equal(newsMarkerDate(midnightUTC, ['2026-12-04', '2026-12-07']), '2026-12-04')
   assert.equal(newsMarkerDate(Date.UTC(2026, 11, 5, 2), ['2026-12-07']), '2026-12-07')
+})
+
+test('planIngest counts only fresh ids and surfaces the newest importance-3 as critical', () => {
+  const seen = new Set(['a'])
+  const plan = planIngest([item('a', 10, 3), item('b', 20, 3), item('c', 30, 1)], seen, { countUnread: true })
+  assert.deepEqual(plan.fresh.map(value => value.id), ['b', 'c'])
+  assert.equal(plan.critical.id, 'b')
+  assert.equal(plan.critical.importance, 3)
+})
+
+test('planIngest without countUnread reports fresh items but never a critical banner', () => {
+  const plan = planIngest([item('x', 1, 3)], new Set(), { countUnread: false })
+  assert.equal(plan.fresh.length, 1)
+  assert.equal(plan.critical, null)
+})
+
+test('planIngest treats an already-seen id as an upgrade, not a fresh unread item', () => {
+  const plan = planIngest([item('dup', 5, 3)], new Set(['dup']), { countUnread: true })
+  assert.equal(plan.fresh.length, 0)
+  assert.equal(plan.critical, null)
+})
+
+test('planIngest does not mutate the seen set; the caller marks ids once', () => {
+  const seen = new Set()
+  const incoming = [item('s', 1, 2)]
+  const first = planIngest(incoming, seen, { countUnread: true })
+  assert.equal(first.fresh.length, 1)
+  assert.equal(seen.size, 0)
+  for (const value of incoming) seen.add(value.id)
+  const second = planIngest(incoming, seen, { countUnread: true })
+  assert.equal(second.fresh.length, 0)
 })

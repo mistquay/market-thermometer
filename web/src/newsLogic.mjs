@@ -36,6 +36,15 @@ export function needsServerRefill(item, filter) {
   return filter.kind === 'flash' && item.tags.includes('announcement') && item.importance < 2
 }
 
+export function planIngest(incoming, seenIDs, { countUnread = false } = {}) {
+  const fresh = incoming.filter(item => !seenIDs.has(item.id))
+  let critical = null
+  if (countUnread) {
+    for (const item of fresh) if (item.importance === 3) critical = item
+  }
+  return { fresh, critical }
+}
+
 export function summaryRequestCursor(summary) { return summary.minFirstSeen > 0 ? `${summary.minFirstSeen - 1},` : undefined }
 
 export function newsMarkerDate(ts, tradingDates) {

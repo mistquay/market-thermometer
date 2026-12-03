@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, type NewsItem } from './api'
-import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, olderCursor, summaryRequestCursor } from './newsLogic.mjs'
+import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, olderCursor, planIngest, summaryRequestCursor } from './newsLogic.mjs'
 
 export type NewsFilter = { market: string; important: boolean; watched: boolean; kind: 'flash' | 'announcement' }
 export type NewsSummary = { topic: string; count: number; important: boolean; minFirstSeen: number }
@@ -36,6 +36,17 @@ export function NewsProvider({ children }: { children: ReactNode }) {
   const filterRef = useRef(filter)
   const generationRef = useRef(0)
   const firstSeenRef = useRef(0)
+  const seenRef = useRef(new Set<string>())
+  const readyRef = useRef(false)
+  const ingest = useCallback((incoming: NewsItem[], countUnread: boolean) => {
+    if (incoming.length === 0) return
+    const { fresh, critical } = planIngest(incoming, seenRef.current, { countUnread })
+    for (const item of incoming) seenRef.current.add(item.id)
+    setItems(current => mergeNewsItems(current, incoming).items)
+    if (countUnread && fresh.length > 0) setUnread(value => value + fresh.length)
+    if (critical) setCritical(critical)
+    firstSeenRef.current = Math.max(firstSeenRef.current, ...incoming.map(item => item.firstSeen || item.ts))
+  }, [])
   const loadPage = useCallback(async (reset: boolean, before?: { ts: number; id: string }) => {
     const generation = generationRef.current
     setLoadingMore(!reset)
@@ -44,6 +55,8 @@ export function NewsProvider({ children }: { children: ReactNode }) {
       const data = await api.news(before ? { ...options, before: `${before.ts},${encodeURIComponent(before.id)}` } : options)
       if (generation !== generationRef.current) return
       setItems(current => reset ? mergeNewsItems([], data).items : mergeNewsItems(current, data).items)
+      for (const item of data) seenRef.current.add(item.id)
+      if (reset) readyRef.current = true
       if (data.length) firstSeenRef.current = Math.max(firstSeenRef.current, ...data.map(item => item.firstSeen || item.ts))
       setHasMore(data.length >= 50)
     } catch { if (reset) setItems([]) } finally { if (generation === generationRef.current) setLoadingMore(false) }
@@ -72,7 +85,7 @@ export function NewsProvider({ children }: { children: ReactNode }) {
           try {
             const data = await api.news({ ...newsRequestOptions(filterRef.current), after: cursor, since: cursor ? undefined : firstSeenRef.current || undefined })
             if (stopped) return
-            setItems(current => mergeNewsItems(current, data).items)
+            ingest(data, readyRef.current)
             if (data.length < 50) return
             const next = newsCursor(data)
             if (!next) return
@@ -94,12 +107,7 @@ export function NewsProvider({ children }: { children: ReactNode }) {
           firstSeenRef.current = Math.max(firstSeenRef.current, item.firstSeen || item.ts)
           if (needsServerRefill(item, filterRef.current)) { void refill(summaryRequestCursor({ minFirstSeen: item.firstSeen || item.ts })); return }
           if (!matchesNewsFilter(item, filterRef.current)) return
-          setItems(current => {
-            const result = mergeNewsItems(current, [item])
-            if (result.added.length > 0) setUnread(value => value + 1)
-            return result.items
-          })
-          if (item.importance === 3) setCritical(item)
+          ingest([item], readyRef.current)
         } catch { /* malformed events are ignored */ }
       })
       stream.addEventListener('news_summary', event => { try { void refill(summaryRequestCursor(JSON.parse((event as MessageEvent).data) as NewsSummary)) } catch { /* ignore malformed summary */ } })
@@ -107,7 +115,7 @@ export function NewsProvider({ children }: { children: ReactNode }) {
     }
     connect()
     return () => { stopped = true; stream?.close(); window.clearTimeout(reconnectTimer) }
-  }, [])
+  }, [ingest])
   const loadMore = useCallback(() => { const cursor = olderCursor(items); if (!loadingMore && hasMore && cursor) void loadPage(false, cursor) }, [loadingMore, hasMore, items, loadPage])
   const value = useMemo<NewsState>(() => ({ items, unread, filter, critical, setFilter: setFilterState, markRead: () => setUnread(0), dismissCritical: () => setCritical(null), loadMore, hasMore, loadingMore, openDrawer: () => window.dispatchEvent(new CustomEvent('mt-open-news')) }), [items, unread, filter, critical, loadMore, hasMore, loadingMore])
   return <NewsContext.Provider value={value}>{children}</NewsContext.Provider>
