@@ -59,6 +59,7 @@ test('news marker dates use Shanghai time and align holidays to the next trading
   const midnightUTC = Date.UTC(2026, 11, 4, 0, 30)
   assert.equal(newsMarkerDate(midnightUTC, ['2026-12-04', '2026-12-07']), '2026-12-04')
   assert.equal(newsMarkerDate(Date.UTC(2026, 11, 5, 2), ['2026-12-07']), '2026-12-07')
+  assert.equal(newsMarkerDate(Date.UTC(2026, 11, 8, 2), ['2026-12-04', '2026-12-07']), null)
 })
 
 test('planIngest counts only fresh ids and surfaces the newest importance-3 as critical', () => {

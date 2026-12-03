@@ -8,4 +8,4 @@ export function matchesNewsFilter(item: NewsItem, filter: { market: string; impo
 export function needsServerRefill(item: NewsItem, filter: { market: string; important: boolean; watched: boolean; kind: 'flash' | 'announcement' }): boolean
 export function planIngest(incoming: NewsItem[], seenIDs: Set<string>, opts?: { countUnread?: boolean }): { fresh: NewsItem[]; critical: NewsItem | null }
 export function summaryRequestCursor(summary: { minFirstSeen: number }): string | undefined
-export function newsMarkerDate(ts: number, tradingDates: string[]): string
+export function newsMarkerDate(ts: number, tradingDates: string[]): string | null

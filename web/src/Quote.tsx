@@ -258,13 +258,15 @@ export default function Quote() {
     }
   }, [target])
 
+  const newsKind = target?.kind
+  const newsCode = target?.code
   useEffect(() => {
-    if (!target || (target.kind !== 'stock' && target.kind !== 'fund')) { setSecurityNews([]); return }
+    if (!newsKind || (newsKind !== 'stock' && newsKind !== 'fund') || !newsCode) { setSecurityNews([]); return }
     let active = true
     setSecurityNews([])
-    api.securityNews(target.kind, target.code).then(news => { if (active) setSecurityNews(news) }).catch(() => { if (active) setSecurityNews([]) })
+    api.securityNews(newsKind, newsCode).then(news => { if (active) setSecurityNews(news) }).catch(() => { if (active) setSecurityNews([]) })
     return () => { active = false }
-  }, [target])
+  }, [newsKind, newsCode])
 
   const stockTarget = target && (target.kind === 'stock' || target.kind === 'fund') ? target : null
   const lastMinute = useRef('')
@@ -607,7 +609,7 @@ export default function Quote() {
       if (!tradeFocus.open) markers.push({ date: tradeFocus.to, side: 'sell', text: '策略清仓' })
     }
     const newsByDate = new Map<string, NewsItem[]>()
-    for (const item of securityNews) { if (item.importance < 2) continue; const date = newsMarkerDate(item.ts, dates); const list = newsByDate.get(date) ?? []; if (list.length < 5) { list.push(item); newsByDate.set(date, list) } }
+    for (const item of securityNews) { if (item.importance < 2) continue; const date = newsMarkerDate(item.ts, dates); if (!date) continue; const list = newsByDate.get(date) ?? []; if (list.length < 5) { list.push(item); newsByDate.set(date, list) } }
     for (const [date, list] of newsByDate) markers.push({ date, side: 'sell', text: `新闻 ${list.length}`, detail: list.map(item => item.title).join('；') })
     const base = {
       dates,

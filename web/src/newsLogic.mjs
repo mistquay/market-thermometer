@@ -51,5 +51,5 @@ export function newsMarkerDate(ts, tradingDates) {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(ts))
   const values = Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, part.value]))
   const date = `${values.year}-${values.month}-${values.day}`
-  return tradingDates.find(item => item >= date) ?? date
+  return tradingDates.find(item => item >= date) ?? null
 }
