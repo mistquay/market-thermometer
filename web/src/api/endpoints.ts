@@ -108,6 +108,7 @@ import type {
   WorkspaceImportReport
   ,NewsItem
 } from './types'
+import { newsQuery } from '../newsLogic.mjs'
 
 export class ApiError extends Error {
   status: number
@@ -251,11 +252,8 @@ export const api = {
     const qs = q.toString()
     return request<SecuritySeries>('GET', `/api/securities/${kind}/${encodeURIComponent(code)}/series${qs ? `?${qs}` : ''}`)
   },
-  news: (opts: { limit?: number; since?: number; after?: string; before?: string; market?: string; minImportance?: number; watched?: boolean; kind?: 'flash' | 'announcement'; collapse?: 'cluster' } = {}) => {
-    const q = new URLSearchParams(); q.set('limit', String(opts.limit ?? 50));
-    if (opts.since) q.set('since', String(opts.since)); if (opts.after) q.set('after', opts.after); if (opts.before) q.set('before', opts.before); if (opts.market) q.set('market', opts.market); if (opts.minImportance) q.set('minImportance', String(opts.minImportance)); if (opts.watched) q.set('watched', '1'); if (opts.kind) q.set('kind', opts.kind); if (opts.collapse) q.set('collapse', opts.collapse);
-    return requestList<NewsItem>(`/api/news?${q}`)
-  },
+  news: (opts: { limit?: number; since?: number; after?: string; before?: string; market?: string; minImportance?: number; watched?: boolean; kind?: 'flash' | 'announcement'; collapse?: 'cluster' } = {}) =>
+    requestList<NewsItem>(`/api/news?${newsQuery(opts)}`),
   securityNews: (kind: string, code: string, limit = 100) => requestList<NewsItem>(`/api/securities/${kind}/${encodeURIComponent(code)}/news?limit=${limit}`),
   securityQuote: (kind: string, code: string) =>
     request<LiveQuote>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/quote`),

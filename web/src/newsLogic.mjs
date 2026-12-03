@@ -54,6 +54,28 @@ export function planRefillStep({ stopped, generation, currentGeneration, count }
   return count < 50 ? 'done' : 'continue'
 }
 
+// RL0a：请求查询串只由 URLSearchParams 编码一次，调用方不得再 encodeURIComponent，
+// 否则后端 URL.Query 解码一次后 id 仍含 %3A，SQL 字节比较使游标永不前进。
+export function newsQuery(opts = {}) {
+  const q = new URLSearchParams()
+  q.set('limit', String(opts.limit ?? 50))
+  if (opts.since) q.set('since', String(opts.since))
+  if (opts.after) q.set('after', opts.after)
+  if (opts.before) q.set('before', opts.before)
+  if (opts.market) q.set('market', opts.market)
+  if (opts.minImportance) q.set('minImportance', String(opts.minImportance))
+  if (opts.watched) q.set('watched', '1')
+  if (opts.kind) q.set('kind', opts.kind)
+  if (opts.collapse) q.set('collapse', opts.collapse)
+  return q.toString()
+}
+
+// RL0a 无进展保护：游标未前进、本页没有任何新 id、或达到单次补拉页数上限时立即结束。
+export function refillProgress({ prevCursor, nextCursor, freshCount, pages, maxPages = 20 }) {
+  if (!nextCursor || nextCursor === prevCursor || freshCount === 0 || pages >= maxPages) return 'stop'
+  return 'continue'
+}
+
 // N7 突发新闻推送设置：旧配置没有 news.push 键时按默认值处理，绝不因此开启推送。
 export const defaultNewsPush = { enabled: false, minImportance: 3, watchedMinImportance: 2, quietStart: '', quietEnd: '' }
 

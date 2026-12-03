@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, type NewsItem } from './api'
-import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, olderCursor, planIngest, planRefillStep, summaryRequestCursor } from './newsLogic.mjs'
+import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, olderCursor, planIngest, planRefillStep, refillProgress, summaryRequestCursor } from './newsLogic.mjs'
 
 export type NewsFilter = { market: string; important: boolean; watched: boolean; kind: 'flash' | 'announcement' }
 export type NewsSummary = { topic: string; count: number; important: boolean; minFirstSeen: number }
@@ -55,7 +55,7 @@ export function NewsProvider({ children }: { children: ReactNode }) {
     setLoadingMore(!reset)
     try {
       const options = newsRequestOptions(filterRef.current)
-      const data = await api.news(before ? { ...options, before: `${before.ts},${encodeURIComponent(before.id)}` } : options)
+      const data = await api.news(before ? { ...options, before: `${before.ts},${before.id}` } : options)
       if (generation !== generationRef.current) return
       const merged = reset ? mergeNewsItems([], data).items : mergeNewsItems(itemsRef.current, data).items
       itemsRef.current = merged
@@ -88,16 +88,20 @@ export function NewsProvider({ children }: { children: ReactNode }) {
       const generation = generationRef.current
       try {
         let cursor = after
+        let pages = 0
         while (!stopped) {
           try {
             const data = await api.news({ ...newsRequestOptions(filterRef.current), after: cursor, since: cursor ? undefined : firstSeenRef.current || undefined })
             const step = planRefillStep({ stopped, generation, currentGeneration: generationRef.current, count: data.length })
             if (step === 'discard') return
+            const freshCount = data.filter(item => !seenRef.current.has(item.id)).length
             ingest(data, readyRef.current)
             if (step === 'done') return
+            pages += 1
             const next = newsCursor(data)
-            if (!next) return
-            cursor = `${next.firstSeen},${encodeURIComponent(next.id)}`
+            const nextCursor = next ? `${next.firstSeen},${next.id}` : ''
+            if (refillProgress({ prevCursor: cursor ?? '', nextCursor, freshCount, pages }) === 'stop') return
+            cursor = nextCursor
           } catch { return }
         }
       } finally {

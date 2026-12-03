@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { defaultNewsPush, matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsMarkerDate, olderCursor, planIngest, planRefillStep, readNewsPush, summaryRequestCursor, withNewsPush } from './newsLogic.mjs'
+import { defaultNewsPush, matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsMarkerDate, newsQuery, olderCursor, planIngest, planRefillStep, readNewsPush, refillProgress, summaryRequestCursor, withNewsPush } from './newsLogic.mjs'
 
 const item = (id, ts, importance = 0, extra = {}) => ({ id, source: 'sina_724', ts, title: id, content: '', url: '', codes: [], tags: [], importance, clusterId: '', market: 'cn', firstSeen: ts, sources: [], ...extra })
 
@@ -117,4 +117,126 @@ test('withNewsPush preserves the rest of the news config and does not mutate inp
   assert.equal(next.listen, '127.0.0.1:8080')
   assert.equal(next.news.push.enabled, true)
   assert.equal(cfg.news.push, undefined)
+})
+
+// RL0a：查询串只编码一次，后端 URL.Query 解码一次即还原复合游标。
+test('newsQuery encodes composite cursors exactly once', () => {
+  const cursor = '1796316403567,wallstreetcn:3210143'
+  const parsed = new URLSearchParams(newsQuery({ limit: 50, after: cursor, kind: 'flash', collapse: 'cluster' }))
+  assert.equal(parsed.get('after'), cursor)
+  assert.equal(parsed.get('limit'), '50')
+  assert.equal(parsed.get('kind'), 'flash')
+  assert.equal(new URLSearchParams(newsQuery({ before: cursor })).get('before'), cursor)
+})
+
+// 假服务端：镜像 store.News after 增量模式的 SQL 语义（(first_seen,id) 升序、字节比较）。
+function fakeAfterServer(items, limit = 50) {
+  const sorted = [...items].sort((a, b) => a.firstSeen - b.firstSeen || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  let requests = 0
+  return {
+    get requests() { return requests },
+    fetch(qs) {
+      requests += 1
+      const after = new URLSearchParams(qs).get('after')
+      let rows = sorted
+      if (after) {
+        const [ts, id = ''] = after.split(',')
+        rows = rows.filter(x => x.firstSeen > Number(ts) || (x.firstSeen === Number(ts) && x.id > id))
+      }
+      return rows.slice(0, limit)
+    },
+  }
+}
+
+test('refill pages 120 same-firstSeen colon ids in 3 pages without duplicates or gaps', () => {
+  const items = Array.from({ length: 120 }, (_, i) => item(`wallstreetcn:${3210100 + i}`, 1796316403567))
+  const server = fakeAfterServer(items)
+  const seen = new Set()
+  const collected = []
+  let cursor = '1796316403560,'
+  let pages = 0
+  for (;;) {
+    const data = server.fetch(newsQuery({ limit: 50, after: cursor, kind: 'flash', collapse: 'cluster' }))
+    const freshCount = data.filter(x => !seen.has(x.id)).length
+    for (const x of data) { seen.add(x.id); collected.push(x.id) }
+    if (data.length < 50) break
+    pages += 1
+    const next = newsCursor(data)
+    const nextCursor = next ? `${next.firstSeen},${next.id}` : ''
+    if (refillProgress({ prevCursor: cursor, nextCursor, freshCount, pages }) === 'stop') break
+    cursor = nextCursor
+  }
+  assert.equal(server.requests, 3)
+  assert.equal(collected.length, 120)
+  assert.equal(new Set(collected).size, 120)
+})
+
+test('refill guard stops the legacy double-encoded cursor after one repeated page', () => {
+  const items = Array.from({ length: 120 }, (_, i) => item(`wallstreetcn:${3210100 + i}`, 1796316403567))
+  const server = fakeAfterServer(items)
+  const seen = new Set()
+  let cursor = '1796316403560,'
+  let pages = 0
+  for (;;) {
+    const data = server.fetch(newsQuery({ limit: 50, after: cursor }))
+    const freshCount = data.filter(x => !seen.has(x.id)).length
+    for (const x of data) seen.add(x.id)
+    if (data.length < 50) break
+    pages += 1
+    const next = newsCursor(data)
+    // 旧前端的双重编码：服务端解码一次后 id 含 %3A，':' > '%' 使同一页反复返回。
+    const nextCursor = next ? `${next.firstSeen},${encodeURIComponent(next.id)}` : ''
+    if (refillProgress({ prevCursor: cursor, nextCursor, freshCount, pages }) === 'stop') break
+    cursor = nextCursor
+  }
+  assert.equal(server.requests, 2)
+})
+
+test('a single refill stops after 20 pages even when every page is full of new items', () => {
+  const seen = new Set()
+  let cursor = '0,'
+  let pages = 0
+  let requests = 0
+  for (;;) {
+    requests += 1
+    const data = Array.from({ length: 50 }, (_, i) => item(`src:${requests}-${i}`, requests * 1000))
+    const freshCount = data.filter(x => !seen.has(x.id)).length
+    for (const x of data) seen.add(x.id)
+    pages += 1
+    const next = newsCursor(data)
+    const nextCursor = `${next.firstSeen},${next.id}`
+    if (refillProgress({ prevCursor: cursor, nextCursor, freshCount, pages }) === 'stop') break
+    cursor = nextCursor
+  }
+  assert.equal(requests, 20)
+})
+
+test('refillProgress stops on unchanged cursor, empty cursor or zero fresh ids', () => {
+  assert.equal(refillProgress({ prevCursor: '1,a', nextCursor: '1,a', freshCount: 50, pages: 1 }), 'stop')
+  assert.equal(refillProgress({ prevCursor: '', nextCursor: '', freshCount: 50, pages: 1 }), 'stop')
+  assert.equal(refillProgress({ prevCursor: '1,a', nextCursor: '2,b', freshCount: 0, pages: 1 }), 'stop')
+  assert.equal(refillProgress({ prevCursor: '1,a', nextCursor: '2,b', freshCount: 50, pages: 19 }), 'continue')
+  assert.equal(refillProgress({ prevCursor: '1,a', nextCursor: '2,b', freshCount: 50, pages: 20 }), 'stop')
+})
+
+test('older paging with before cursor keeps colon ids intact across shared timestamps', () => {
+  const items = Array.from({ length: 120 }, (_, i) => item(`sina_724:${1000 + i}`, 5000))
+  const sorted = [...items].sort((a, b) => b.ts - a.ts || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+  const collected = []
+  let cursor = null
+  let requests = 0
+  for (;;) {
+    requests += 1
+    let rows = sorted
+    if (cursor) {
+      const [ts, id] = new URLSearchParams(newsQuery({ limit: 50, before: `${cursor.ts},${cursor.id}` })).get('before').split(',')
+      rows = rows.filter(x => x.ts < Number(ts) || (x.ts === Number(ts) && x.id < id))
+    }
+    const data = rows.slice(0, 50)
+    collected.push(...data.map(x => x.id))
+    if (data.length < 50) break
+    cursor = olderCursor(data)
+  }
+  assert.equal(requests, 3)
+  assert.equal(new Set(collected).size, 120)
 })
