@@ -174,7 +174,27 @@ func newsMaps(source string, root any) []map[string]any {
 	case "eastmoney_notice":
 		value = nestedValue(root, "data", "list")
 	case "okx_announce":
-		value = nestedValue(root, "data")
+		data, ok := nestedValue(root, "data").([]any)
+		if !ok {
+			break
+		}
+		out := make([]map[string]any, 0)
+		for _, entry := range data {
+			group, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			details, ok := group["details"].([]any)
+			if !ok {
+				continue
+			}
+			for _, detail := range details {
+				if item, ok := detail.(map[string]any); ok {
+					out = append(out, item)
+				}
+			}
+		}
+		return out
 	case "jin10":
 		value = nestedValue(root, "data")
 	}

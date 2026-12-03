@@ -68,6 +68,26 @@ func TestNewsParsingUsesKnownListsAndShanghaiTime(t *testing.T) {
 	}
 }
 
+func TestParseOKXAnnouncementDetailsFixture(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("testdata", "okx_announce.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, _, err := parseJSON("okx_announce", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) == 0 {
+		t.Fatal("expected OKX announcement details to be expanded")
+	}
+	if items[0].TS != 1796198422056 {
+		t.Fatalf("pTime was not parsed, got %d", items[0].TS)
+	}
+	if items[0].URL == "" || items[0].Title == "" {
+		t.Fatalf("incomplete OKX announcement: %+v", items[0])
+	}
+}
+
 func TestNewsCodeExtractionAndRSSDate(t *testing.T) {
 	m := map[string]any{"stockList": []any{"90.BK0800", "1.600000"}, "stock": []any{map[string]any{"stockCode": "000001"}}, "content": "涨跌 600519 830000 920001 0.000123"}
 	got := extractCodes(m)
