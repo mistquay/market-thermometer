@@ -45,13 +45,16 @@ func TestParseFixturesNormalizesNews(t *testing.T) {
 }
 
 func TestNormalizeCodePrefixTable(t *testing.T) {
-	checks := map[string]string{"1.600000": "600000", "0.000001": "000001", "2.830000": "830000"}
+	checks := map[string]string{"1.600000": "600000", "0.000001": "000001"}
 	for input, want := range checks {
 		parts := []rune(input)
 		got := normalizeCode(string(parts[2:]), string(parts[0]))
 		if got != want {
 			t.Fatalf("%s got %s want %s", input, got, want)
 		}
+	}
+	if got := normalizeCode("830000", "2"); got != "" {
+		t.Fatalf("unsupported market prefix was accepted: %q", got)
 	}
 }
 
@@ -107,10 +110,10 @@ func TestParseEastmoneyNoticeFields(t *testing.T) {
 }
 
 func TestNewsCodeExtractionAndRSSDate(t *testing.T) {
-	m := map[string]any{"stockList": []any{"90.BK0800", "1.600000"}, "stock": []any{map[string]any{"stockCode": "000001"}}, "content": "涨跌 600519 830000 920001 0.000123"}
+	m := map[string]any{"stockList": []any{"90.BK0800", "1.600000", "150.011668", "116.012606"}, "stock": []any{map[string]any{"stockCode": "000001"}}, "content": "涨跌（600519.SH） 830000 920001 0.000123"}
 	got := extractCodes(m)
 	joined := strings.Join(got, ",")
-	if strings.Contains(joined, "BK0800") || strings.Contains(joined, "000123") || !strings.Contains(joined, "600519") || !strings.Contains(joined, "830000") || !strings.Contains(joined, "920001") {
+	if strings.Contains(joined, "BK0800") || strings.Contains(joined, "011668") || strings.Contains(joined, "012606") || strings.Contains(joined, "000123") || !strings.Contains(joined, "600519") || strings.Contains(joined, "830000") || strings.Contains(joined, "920001") {
 		t.Fatalf("codes=%v", got)
 	}
 	if ts := parseRSSDate("Thu, 03 Dec 2026 01:00:00 GMT"); ts != time.Date(2026, 12, 3, 1, 0, 0, 0, time.UTC).UnixMilli() {

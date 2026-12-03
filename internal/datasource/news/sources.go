@@ -330,7 +330,7 @@ func marketForSource(source string) string {
 	return "cn"
 }
 
-var codePattern = regexp.MustCompile(`(?i)(?:[0368]\d{5}|4\d{5}|92\d{4})`)
+var codePattern = regexp.MustCompile(`(?i)(?:[\(（]([0-9]{6})(?:\.(?:SH|SZ|BJ))?[\)）]|\b([0-9]{6})\.(?:SH|SZ|BJ)\b)`)
 
 func extractCodes(m map[string]any) []string {
 	out := []string{}
@@ -347,7 +347,29 @@ func extractCodes(m map[string]any) []string {
 			}
 		}
 	}
-	for _, k := range []string{"stockList", "stock_code", "stock", "codes"} {
+	addStockList := func(raw string) {
+		for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ';' || r == ' ' }) {
+			pieces := strings.SplitN(strings.TrimSpace(part), ".", 2)
+			if len(pieces) == 2 && (pieces[0] == "0" || pieces[0] == "1") {
+				if code := normalizeCode(pieces[1], pieces[0]); code != "" {
+					out = append(out, code)
+				}
+			}
+		}
+	}
+	if v, ok := m["stockList"]; ok {
+		switch x := v.(type) {
+		case string:
+			addStockList(x)
+		case []any:
+			for _, z := range x {
+				if text, ok := z.(string); ok {
+					addStockList(text)
+				}
+			}
+		}
+	}
+	for _, k := range []string{"stock_code", "stock", "codes"} {
 		if v, ok := m[k]; ok {
 			switch x := v.(type) {
 			case string:
@@ -356,9 +378,7 @@ func extractCodes(m map[string]any) []string {
 				for _, z := range x {
 					switch z := z.(type) {
 					case string:
-						if !strings.HasPrefix(z, "90.") {
-							add(z)
-						}
+						add(z)
 					case map[string]any:
 						if code := stringValue(z, "stockCode", "stock_code", "code"); code != "" {
 							add(code)
@@ -370,25 +390,23 @@ func extractCodes(m map[string]any) []string {
 	}
 	for _, k := range []string{"content", "summary", "digest", "rich_text", "title"} {
 		if s, ok := m[k].(string); ok {
-			for _, idx := range codePattern.FindAllStringIndex(s, -1) {
-				start, end := idx[0], idx[1]
-				if start > 0 && (s[start-1] == '.' || s[start-1] >= '0' && s[start-1] <= '9') {
-					continue
+			for _, match := range codePattern.FindAllStringSubmatch(s, -1) {
+				for _, code := range match[1:] {
+					if code != "" {
+						add(code)
+						break
+					}
 				}
-				if end < len(s) && s[end] >= '0' && s[end] <= '9' {
-					continue
-				}
-				add(s[start:end])
 			}
 		}
 	}
 	return unique(out)
 }
 func normalizeCode(code, prefix string) string {
-	if len(code) != 6 {
+	if len(code) != 6 || !allDigits(code) {
 		return ""
 	}
-	if prefix == "90" {
+	if prefix != "" && prefix != "0" && prefix != "1" {
 		return ""
 	}
 	return code
