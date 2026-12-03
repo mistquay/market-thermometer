@@ -59,7 +59,7 @@
 
 ### 0.5 Batch S 实测修订
 
-- **S1**：PowerShell 的 TLS 栈在本机无法建立这些 HTTPS 请求，已改用标准库 `net/http` 采样器完成 30 分钟并发采样。东财 `fastColumn=101/102` 分别返回宏观和个股/板块栏目，不传值返回业务错误，`sortEnd` 作为游标，不能用页码代替。原采样的东财公告 400 是参数错误，修正为 `page_size/page_index/ann_type` 后恢复默认启用；金十 502 是请求头错误，修正为网页内置 `x-app-id`、`x-version` 和 `Referer` 后可取数据，但仍默认关闭并过滤 `lock=true` VIP 条目。重要度字段语义未确认的按 0 处理。财联社签名错误，继续不启用。
+- **S1**：PowerShell 的 TLS 栈在本机无法建立这些 HTTPS 请求，已改用标准库 `net/http` 采样器完成 30 分钟并发采样。东财 `fastColumn=101/102` 分别返回宏观和个股/板块栏目，不传值返回业务错误，`sortEnd` 作为游标，不能用页码代替。原采样的东财公告 400 是参数错误，修正为 `page_size/page_index/ann_type` 后恢复默认启用；金十 502 是请求头错误，修正为网页内置 `x-app-id`、`x-version` 和 `Referer` 后可取数据，但仍默认关闭并过滤 `lock=true` VIP 条目。东财 `titleColor` 只在 102 栏目作为源侧加分，101 不再重复计分；其他字段语义未确认的按 0 处理。财联社签名错误，继续不启用。
 - **S2**：RA4 改用 `NewMAC` 的 MAC 专用地址和 `ExHostAddresses` 重测。行业/概念板块、板块成员、个股归属和资金流均成功；`ExList`/`GoodsList` 动态扫描发现股指期货 `IC2612` 并成功取 20 根日线，未发现港股、商品期货、国债期货真实代码，相关结论为未知。T1 改为可接入 MAC 且保留 CSV 回退，T3 仍不能作为全球备用源。
 - **S3**：币安主站、Vision 镜像和 fstream 多路径结果写入 `docs/crypto-venues.md`。端点可达性按运行时健康状态处理，旧路径无数据、新 `/market/` 与 `/public/` 路径可用。OKX 永续 REST 与 `liquidation-orders` WS 可用。
 - **S4**：副本迁移前后 20 组 `(symbol, interval)` 行数一致，`BTCUSDT 1d` 抽查 50 根逐字段一致，第一次打开耗时约 545ms，第二次幂等打开约 38ms。迁移版本标记为 `crypto_bar_venue_market_v2`，失败时事务回滚并保留旧表。
@@ -309,7 +309,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | N2 | `KindNews` 与内置新闻源 | [x] | 内置 9 源解析、纯文本/UTC/URL/代码归一、金十默认关闭过滤和脱敏 fixture 测试通过；外部协议增加 `news.fetch`。 |
 | N3 | `NewsHub` 采集、去重、重要度 | [x] | 副本两轮 `mt news fetch`（间隔约 106 秒）每轮 9 源抓取 308 条；库内累计 317 条、309 个簇，重要度分布 0/1/2 = 286/29/2，抽查了全部 2 条 `importance>=2`，理由分别为“加息+关联证券”和“证监会+关联证券”。实现与错峰/退避修复提交为 `8fcf4b4`、`a86c6ec`、`188f0b7`。 |
 | N4 | 新闻 API 与 SSE | [x] | 副本 8093 登录后 `/api/news?limit=2` 返回 200，未登录返回 401；个股新闻接口返回 200；`/api/stream?topics=news` 首包 `: connected`，主题白名单通过。 |
-| N5 | 全局实时新闻栏 | [x] | 顶栏快讯抽屉与首页 30 条卡片共享单一 NewsProvider，首屏 REST 50 条、SSE 增量、`first_seen` 断线补齐、300 条去重上限和本地市场筛选；前端 build/test/lint 通过。 |
+| N5 | 全局实时新闻栏 | 部分完成 | 已有顶栏抽屉、首页卡片、首屏 REST、SSE 增量、`first_seen` 补齐、300 条上限和市场筛选。只看自选持仓、重要度 3 顶栏提示、重要度上升不计入未读、筛选状态持久化留到 4b。 |
 | N6 | 个股新闻与 K 线标记 | [x] | K 线研究面板增加新闻/公告列表，日线按日聚合重要新闻标记并悬停显示标题；前端 build/test/lint 通过。 |
 | N7 | 突发新闻推送 | [ ] | |
 | N8 | 新闻纳入简报与 LLM 标签 | [ ] | |
@@ -359,4 +359,15 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | RE1 | OKX 公告解析展开 `data[].details[]`，并用脱敏 fixture 回归 `pTime`、标题和链接。 | `2a09132` |
 | RE2 | 东财公告识别 `codes[].stock_code`，支持毫秒冒号时间格式，并按证券代码与 `art_code` 补齐公告正文链接。 | `a6337d1` |
 | RE3 | 东财 `stockList` 仅接受 `0.`/`1.` 前缀，正文代码仅在括号或 `.SH/.SZ/.BJ` 上下文识别，统一要求六位纯数字。 | `bc37471` |
-| RE4 | `titleColor` 仅计入东财 102，东财 101/102 合并为同一来源族，代码关联重要度仅对自选或持仓集合计分，集合按五分钟缓存。 | `待提交` |
+| RE4 | `titleColor` 仅计入东财 102，东财 101/102 合并为同一来源族，代码关联重要度仅对自选或持仓集合计分，集合按五分钟缓存。 | `f1929f2` |
+| RE7 | REST 支持 `kind=flash|announcement` 与 `collapse=cluster`，默认快讯接口可排除普通公告，重要度或自选/持仓公告保留；公告与快讯分页和簇来源列表复用同一存储查询。 | `29bea66` |
+| RE8 | `since` 查询按 `first_seen ASC` 返回并保留分页能力，`news_item(first_seen)` 建立索引。 | `29bea66` |
+| RE9 | NewsHub 热重载取消旧轮询并等待退出后启动新源集合，关闭到开启可启动，FetchOnce 读取源快照避免竞争。 | `9259880` |
+| RE10 | NewsHub 的 prepare 与保存操作使用互斥锁串行化，避免并发建簇分裂。 | `3cf5ca8` |
+| RE11 | 只有原始配置确实包含 `news` 键时才标记已配置，Clone 保留标记，旧配置继续获得新闻默认值。 | `e9e0d6e` |
+| RE12 | 迁移同时规范化 `news_item.codes` 与 `news_code`，仅保留六位数字并幂等删除板块假代码。 | `493152a` |
+| RE15 | `mt serve -schedule=false` 在 `news.enabled=true` 时仍启动 NewsHub，首次清理延迟五分钟。 | `e9dd47c` |
+| RF1–RF7 | 加密历史拉取失败继续保留 `more`，标题聚类保护主体与否定词，清理保护持仓，A 股源按交易时段限速，业务错误计失败，SSE 大批量新闻汇总，金十使用修正应用标识。 | `d419654` |
+| RF9 | 增加 web SSE 收包、小驼峰字段和禁用新闻源不建请求源的 Go 回归测试。 | `f05e0b1` |
+| RF10 | 修正文档中的东财 101/102 重要度口径与新浪时间字段说明。 | `待提交` |
+
