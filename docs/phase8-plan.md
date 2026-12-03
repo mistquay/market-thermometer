@@ -309,8 +309,8 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | N2 | `KindNews` 与内置新闻源 | [x] | 内置 9 源解析、纯文本/UTC/URL/代码归一、金十默认关闭过滤和脱敏 fixture 测试通过；外部协议增加 `news.fetch`。 |
 | N3 | `NewsHub` 采集、去重、重要度 | [x] | 副本两轮 `mt news fetch`（间隔约 106 秒）每轮 9 源抓取 308 条；库内累计 317 条、309 个簇，重要度分布 0/1/2 = 286/29/2，抽查了全部 2 条 `importance>=2`，理由分别为“加息+关联证券”和“证监会+关联证券”。实现与错峰/退避修复提交为 `8fcf4b4`、`a86c6ec`、`188f0b7`。 |
 | N4 | 新闻 API 与 SSE | [x] | 副本 8093 登录后 `/api/news?limit=2` 返回 200，未登录返回 401；个股新闻接口返回 200；`/api/stream?topics=news` 首包 `: connected`，主题白名单通过。 |
-| N5 | 全局实时新闻栏 | [x] | 服务端市场/重要度/自选持仓/快讯公告筛选与 `after` 加载更多，顶栏单 SSE 抽屉、首页概况下最多 10 条卡片、300 条去重、退避重连、汇总补拉、重要度 3 提示和筛选持久化；重要度上升不计未读。提交 `1f99ea1`。 |
-| N6 | 个股新闻与 K 线标记 | [x] | 个股新闻请求合并为一次，切换标的忽略过期响应，Asia/Shanghai 日期聚合并把非交易日对齐下一根 K 线；研究面板继续显示新闻/公告。提交 `7d39671`。 |
+| N5 | 全局实时新闻栏 | [x] | Claude 浏览器实测（`02de56b` 副本 8094）发现首页卡片显示整段全文、SSE 把公告混入快讯流、「加载更多」无效；本轮 RI2–RI5 与 RJ1 修复：`before` 复合游标加载更多、SSE 客户端筛选与自选/普通公告补拉、ingest 统一未读（id 去重、首屏/切换筛选/加载更多不计、补拉计未读并触发重要度 3 提示）、itemsRef 外置副作用、首页单行省略。副本实测：`-schedule=false` 不带 `-news` 运行 90 秒 `news_item` 325 条与 `max(first_seen)` 不变、日志打印「新闻采集未启用」（RI1）；SSE 推送对照 7 条 id 逐条一致（Claude RG1 实测）。提交 `1f99ea1`、`aa46ebb`、`310660a`、`f0ac387`、`4db8910`、`5931a9d`。 |
+| N6 | 个股新闻与 K 线标记 | [x] | 个股新闻请求合并为一次，切换标的忽略过期响应，Asia/Shanghai 日期聚合并把非交易日对齐下一根 K 线；本轮 effect 依赖拆为 kind/code 避免 hashchange 重复请求，晚于最后一根 K 线的新闻不再标记不存在的日期（返回 null 跳过）。提交 `7d39671`、`5931a9d`。 |
 | N7 | 突发新闻推送 | [ ] | |
 | N8 | 新闻纳入简报与 LLM 标签 | [ ] | |
 | X1 | 币安镜像与 451 降级（含 X1b `pmws`） | [ ] | |
@@ -397,6 +397,17 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | RE14 | Quote 与研究面板共用一次个股新闻请求，过期响应丢弃，前端 lint 为 0 warning。 | `7d39671` |
 | RF8 | ETF/LOF 代码按 15、16、50、51、56、58 前缀跳转 fund。 | `1f99ea1` |
 | RF9 | 新闻 store 纯逻辑抽到 `newsLogic.mjs`，行为测试覆盖合并、去重、300 上限、游标、筛选和汇总游标。 | `1f99ea1` |
+| RI1 | 去掉 `newsCollectionEnabled/newsRuntimeKey` 的 serveStarted 隐式分支；serve 启动顺序抽成 `startServeNews`（setup 先按零值标志绑定一次，serve 标志生效后重绑），`-schedule=false` 不带 `-news` 时 NewsHub 源列表为空；`mt news fetch` 走显式 `enableNewsOnce` 不受影响。副本 90 秒实测：`news_item` 325 条、`max(first_seen)=1796306445064` 前后不变，日志 0 次「新闻采集已启用」，打印「新闻采集未启用（schedule=false，-news=auto）」。 | `874742c` |
+| RI2 | 「加载更多」改用 `before=<ts>,<id>` 复合游标，保留 `collapse=cluster` 与全部筛选参数；新增 `olderCursor` 纯函数与行为测试；抽屉显示全部已加载条目（上限 300），不再截断 50 条。 | `aa46ebb` |
+| RI3 | 新增 `matchesNewsFilter/needsServerRefill`：SSE 按服务端语义过滤（市场、重要度、kind 公告例外）；「只看自选持仓」开启或 flash 收到重要度 <2 的公告时触发 `after` 补拉由服务端决定；删除 `filterNewsItems` 的 watched 分支（后端不返回该字段），原测试改写。 | `310660a` |
+| RI4 | 未读数统一规则：SSE 与补拉共用 `ingest+planIngest`，seen id 集合去重同一条只算一次（自选补拉不算两次），重要度上升不计未读；首屏/切换筛选/加载更多不计未读不弹提示；readyRef 之后的断线补拉计未读并把 fresh 重要度 3 设为突发。 | `f0ac387` |
+| RI5 | `itemsRef` 保存当前列表，合并在 setItems 之外计算后分别调用 setItems/setUnread/setCritical，移除全部函数式更新器，StrictMode 双调用不再翻倍未读。 | `4db8910` |
+| RI6 | 清理循环移入 NewsHub.Run（挂根 ctx，源热替换不中断，新闻关闭时照常执行），`SetRetention` 每轮读取当前配置；测试覆盖改保留期后下一轮用新值，带超时、无死锁。 | `06262c6` |
+| RJ1 | 首页紧凑卡片标题单行省略（truncate），悬停 title 显示全文。 | `5931a9d` |
+| RJ2 | `newsMarkerDate` 没有后续交易日时返回 null，Quote 跳过标记，补测试。 | `5931a9d` |
+| RJ3 | 个股新闻 effect 依赖拆成 newsKind/newsCode 局部变量并保留 active 过期丢弃，同一标的 hashchange 不重复请求；lint 0 warning。 | `5931a9d` |
+| RJ4 | 以 Claude 实测与本轮修复回填 N5/N6 验证说明；副本重要度分布见 RJ5 行。 | 本次文档提交 |
+| RJ5 | 打分三规则：华尔街见闻 score=2 同源同簇 10 分钟内只保留第一条 2 分（reason:wscn_cluster_dedup）；个股类关键词（减持/问询函/监管函/业绩预告/业绩预亏/重大资产重组）未关联自选持仓封顶 2 分；标题含「要闻/早报/晚报/复盘」的汇总稿不给 3 分。副本清空重抓 295 条：全局 ≥2 共 18 条占 6.1%（目标 3%–15%）；按源 ≥2：华尔街见闻 16%（100 条中 2 分 15、3 分 1，上轮 27%）、东财 102 5%（1/20）、同花顺 5%（1/20）、东财 101/新浪/公告/RSS 均 0%；唯一 3 分为「美国11月28日当周首次申请失业救济人数 18.1万人，预期 19.3万人，前值 18.9万人。」（source:wallstreetcn_score_3）；「剑桥科技收到上交所问询函」由 3 降 2（stock_keyword_cap）。 | `ba65f2b` |
 
 
 

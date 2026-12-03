@@ -325,3 +325,4 @@ P1 做完后汇报，再进入 **P2 插件化重构**：
 - 阶段八 RC/RD：新闻代码关联统一为六位纯代码，交易所市场写入独立列。旧库迁移先删除板块假代码再转换历史前缀。新闻 SSE 只发布新插入或重要度上升条目，断线补齐使用 `first_seen`，分页使用 `(ts,id)` 复合游标。
 - 阶段八 RB1/RB2：币安合约 WS 采用运行时健康状态，使用 `/market/` 与 `/public/` 路径。REST/WS 的 451、403 只触发临时短路和镜像降级，恢复探测成功后切回首选，不在配置中写死不可用结论。
 - 阶段八 4a：NewsHub 的热重载以取消旧上下文并等待轮询协程退出为边界，`prepare` 与保存串行化。服务增加 `-news=auto|on|off`，默认跟随 `-schedule`，副本验收用 `-schedule=false -news=on`，开发自测可用 `-news=off` 避免外部请求。清理任务首次延迟五分钟。公告默认由 REST 的 `kind=announcement` 单独查看，快讯流通过 `kind=flash` 保留重要度或自选/持仓例外。
+- 阶段八第五轮（RI/RJ）：serve 新闻绑定去掉 serveStarted 隐式分支，一次性命令走显式 `enableNewsOnce`；清理挂 NewsHub.Run 根上下文，`SetRetention` 每轮读 `currentCfg`。未读数按统一规则「首屏后新进入当前列表」计：被筛选排除的条目不计，SSE 与补拉共用 ingest 与 seen id 集合，补拉进行中的新触发合并为一轮 pending。RJ5 个股关键词封顶在源侧 3 分同时命中个股关键词时也生效（保守方向）；簇去重只去掉源侧 2 分，关键词/多源加分仍计；汇总稿判断只看标题。`newsMarkerDate` 无后续交易日返回 null 不打标记。副本验证只用 `data/scratch/p8/db`：RI1 90 秒 325 条不变，RJ5 重抓 295 条全局 ≥2 占 6.1%。
