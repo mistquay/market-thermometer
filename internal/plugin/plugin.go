@@ -24,12 +24,13 @@ const (
 	KindBroker     Kind = "broker"            // 交易通道
 	KindCrypto     Kind = "crypto_source"     // 加密货币行情源
 	KindPrediction Kind = "prediction_source" // 预测市场源
+	KindNews       Kind = "news_source"       // 实时新闻源
 )
 
 var KindLabel = map[Kind]string{
 	KindMetric: "指标数据源", KindStock: "个股与ETF行情", KindFund: "公募基金净值", KindNotifier: "消息通知渠道",
 	KindDerived: "派生指标计算", KindStrategy: "量化策略模型", KindBroker: "实盘交易通道",
-	KindCrypto: "加密货币行情", KindPrediction: "预测市场行情",
+	KindCrypto: "加密货币行情", KindPrediction: "预测市场行情", KindNews: "实时新闻源",
 }
 
 type Field struct {

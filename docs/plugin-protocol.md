@@ -80,6 +80,7 @@
 | `fund_source` | `funds.nav` | `{code, from}` | `{navs: [{date, nav, accNav}]}` |
 | `crypto_source` | `crypto.klines` | `{symbol, interval, fromMs, toMs}` | `{klines: [{t, o, h, l, c, v, q}]}` |
 | `crypto_source` | `crypto.price` | `{symbol}` | `{price}` |
+| `news_source` | `news.fetch` | `{cursor?}` | `{items: [{id, source, ts, title, content, url, codes, tags, importance, market}], nextCursor?}` |
 | `prediction_source` | `pm.events` / `pm.events_after` | `{query, cursor?}` | `{events: [...], nextCursor?}` |
 | `prediction_source` | `pm.search` | `{query, limit}` | `{events: [...]}` |
 | `prediction_source` | `pm.prices` | `{token, from, to, fidelity}` | `{points: [{t, p}]}` |

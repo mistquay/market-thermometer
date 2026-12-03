@@ -306,7 +306,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | S3 | 交易所端点 spike | [x] | Binance Vision、主站 451、fstream、OKX REST/WS 结果写入 `docs/crypto-venues.md`；RA5 已确认 fstream 三种订阅方式均无业务数据。 |
 | S4 | `crypto_bar` 增加交易所与市场维度 | [x] | 副本迁移 20 组行数一致，BTCUSDT 1d 50 根逐字段一致，重复迁移幂等。 |
 | N1 | 新闻存储与保留期 | [x] | SQLite `news_item`/`news_code`、分批清理、配置默认值和单元测试通过。 |
-| N2 | `KindNews` 与内置新闻源 | [ ] | |
+| N2 | `KindNews` 与内置新闻源 | [x] | 内置 9 源解析、纯文本/UTC/URL/代码归一、金十默认关闭过滤和脱敏 fixture 测试通过；外部协议增加 `news.fetch`。 |
 | N3 | `NewsHub` 采集、去重、重要度 | [ ] | |
 | N4 | 新闻 API 与 SSE | [ ] | |
 | N5 | 全局实时新闻栏 | [ ] | |
