@@ -43,3 +43,88 @@ func TestNewsStorageAndRetention(t *testing.T) {
 		t.Fatalf("remaining=%d err=%v", len(left), err)
 	}
 }
+
+func TestNewsSaveIsIdempotentAndPreservesClusterImportance(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	ts := time.Now().UnixMilli()
+	item := ds.NewsItem{ID: "source:1", Source: "source", TS: ts, Title: "标题", Importance: 3, ClusterID: "cluster-a", Codes: []string{"sh600000"}, FirstSeen: ts, Market: "cn"}
+	changed, err := st.SaveNewsChanges(ctx, []ds.NewsItem{item})
+	if err != nil || len(changed) != 1 {
+		t.Fatalf("first changed=%d err=%v", len(changed), err)
+	}
+	item.TS += 999999
+	item.Importance = 0
+	item.ClusterID = "cluster-b"
+	item.Tags = []string{"new"}
+	changed, err = st.SaveNewsChanges(ctx, []ds.NewsItem{item})
+	if err != nil || len(changed) != 0 {
+		t.Fatalf("duplicate changed=%d err=%v", len(changed), err)
+	}
+	got, err := st.News(ctx, NewsQuery{Codes: []string{"600000"}, Limit: 10})
+	if err != nil || len(got) != 1 || got[0].Importance != 3 || got[0].ClusterID != "cluster-a" || got[0].TS != ts {
+		t.Fatalf("preserved=%+v err=%v", got, err)
+	}
+}
+
+func TestNewsCompoundCursorAndRetentionDeletesCodes(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	now := time.Now()
+	items := []ds.NewsItem{
+		{ID: "a", Source: "a", TS: now.Add(-24 * time.Hour).UnixMilli(), FirstSeen: now.UnixMilli(), Title: "a"},
+		{ID: "b", Source: "a", TS: now.Add(-24 * time.Hour).UnixMilli(), FirstSeen: now.UnixMilli() + 1, Title: "b"},
+	}
+	if _, err := st.SaveNews(ctx, items); err != nil {
+		t.Fatal(err)
+	}
+	page, err := st.News(ctx, NewsQuery{Limit: 1})
+	if err != nil || len(page) != 1 {
+		t.Fatalf("page=%+v err=%v", page, err)
+	}
+	next, err := st.News(ctx, NewsQuery{Limit: 10, Before: page[0].TS, BeforeID: page[0].ID})
+	if err != nil || len(next) != 1 || next[0].ID == page[0].ID {
+		t.Fatalf("next=%+v err=%v", next, err)
+	}
+	old := ds.NewsItem{ID: "old", Source: "a", TS: now.Add(-10 * 24 * time.Hour).UnixMilli(), FirstSeen: now.Add(-10 * 24 * time.Hour).UnixMilli(), Title: "old", Codes: []string{"600000"}}
+	if _, err := st.SaveNews(ctx, []ds.NewsItem{old}); err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := st.CleanupNews(ctx, now, DefaultNewsRetention(), 10); err != nil || deleted != 1 {
+		t.Fatalf("deleted=%d err=%v", deleted, err)
+	}
+	left, err := st.News(ctx, NewsQuery{Codes: []string{"600000"}, Limit: 10})
+	if err != nil || len(left) != 0 {
+		t.Fatalf("orphan news=%+v err=%v", left, err)
+	}
+}
+
+func TestNewsCodeMigrationNormalizesLegacyPrefixesAndDropsBoards(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.db.Exec(`DROP TABLE news_code; CREATE TABLE news_code(code TEXT NOT NULL,id TEXT NOT NULL,ts INTEGER NOT NULL,PRIMARY KEY(code,id)); INSERT INTO news_code(code,id,ts) VALUES('sh600000','a',1),('szBK0800','b',1),('000001','c',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.migrateNews(); err != nil {
+		t.Fatal(err)
+	}
+	var code, market string
+	if err := st.db.QueryRow(`SELECT code,market FROM news_code WHERE id='a'`).Scan(&code, &market); err != nil || code != "600000" || market != "sh" {
+		t.Fatalf("legacy stock code=%s market=%s err=%v", code, market, err)
+	}
+	var count int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM news_code WHERE id='b'`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("board count=%d err=%v", count, err)
+	}
+}

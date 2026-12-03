@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"time"
 
@@ -27,6 +29,7 @@ type NewsRecord struct {
 type NewsQuery struct {
 	Since         int64
 	Before        int64
+	BeforeID      string
 	Limit         int
 	Codes         []string
 	MinImportance int
@@ -43,21 +46,99 @@ func (s *Store) migrateNews() error {
 CREATE INDEX IF NOT EXISTS news_item_ts ON news_item(ts);
 CREATE INDEX IF NOT EXISTS news_item_importance ON news_item(importance);
 CREATE INDEX IF NOT EXISTS news_item_cluster ON news_item(cluster_id);
-CREATE TABLE IF NOT EXISTS news_code (code TEXT NOT NULL, id TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY(code,id));
+	CREATE TABLE IF NOT EXISTS news_code (code TEXT NOT NULL, market TEXT NOT NULL DEFAULT '', id TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY(code,id));
 CREATE INDEX IF NOT EXISTS news_code_ts ON news_code(code,ts);`)
-	return err
+	if err != nil {
+		return err
+	}
+	rows, err := s.db.Query(`PRAGMA table_info(news_code)`)
+	if err != nil {
+		return err
+	}
+	hasMarket := false
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var def any
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &def, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == "market" {
+			hasMarket = true
+		}
+	}
+	rows.Close()
+	if !hasMarket {
+		if _, err := s.db.Exec(`ALTER TABLE news_code ADD COLUMN market TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	legacy := regexp.MustCompile(`^(sh|sz|bj)([0-9]{6})$`)
+	old, err := s.db.Query(`SELECT code,id FROM news_code`)
+	if err != nil {
+		return err
+	}
+	type legacyCode struct{ code, id string }
+	legacyCodes := []legacyCode{}
+	for old.Next() {
+		var code, id string
+		if err := old.Scan(&code, &id); err != nil {
+			old.Close()
+			return err
+		}
+		legacyCodes = append(legacyCodes, legacyCode{code, id})
+	}
+	if err := old.Err(); err != nil {
+		old.Close()
+		return err
+	}
+	old.Close()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM news_code WHERE code LIKE '%BK%'`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE news_code SET market=substr(code,1,2), code=substr(code,3) WHERE length(code)=8 AND substr(code,1,2) IN ('sh','sz','bj')`); err != nil {
+		return err
+	}
+	for _, item := range legacyCodes {
+		code, id := item.code, item.id
+		m := legacy.FindStringSubmatch(code)
+		if strings.Contains(code, "BK") || (len(m) == 0 && len(code) != 6) {
+			if _, err := tx.Exec(`DELETE FROM news_code WHERE code=? AND id=?`, code, id); err != nil {
+				return err
+			}
+			continue
+		}
+		if len(m) == 2 {
+			if _, err := tx.Exec(`UPDATE news_code SET code=?,market=? WHERE code=? AND id=?`, m[2], m[1], code, id); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) SaveNews(ctx context.Context, items []ds.NewsItem) (int, error) {
+	changed, err := s.SaveNewsChanges(ctx, items)
+	return len(changed), err
+}
+
+// SaveNewsChanges 返回首次插入或重要度上升的条目，供实时推送使用。
+func (s *Store) SaveNewsChanges(ctx context.Context, items []ds.NewsItem) ([]ds.NewsItem, error) {
 	if len(items) == 0 {
-		return 0, nil
+		return nil, nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer tx.Rollback()
-	n := 0
+	changed := []ds.NewsItem{}
 	for _, item := range items {
 		if item.ID == "" || item.Source == "" || item.TS <= 0 {
 			continue
@@ -71,37 +152,85 @@ func (s *Store) SaveNews(ctx context.Context, items []ds.NewsItem) (int, error) 
 		if item.FirstSeen == 0 {
 			item.FirstSeen = item.TS
 		}
-		codes, _ := json.Marshal(uniqueStrings(item.Codes))
-		tags, _ := json.Marshal(uniqueStrings(item.Tags))
-		_, err = tx.ExecContext(ctx, `INSERT INTO news_item(id,source,ts,title,content,url,codes,tags,importance,cluster_id,market,first_seen)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ts=excluded.ts,title=excluded.title,content=excluded.content,url=excluded.url,codes=excluded.codes,tags=excluded.tags,importance=excluded.importance,cluster_id=excluded.cluster_id,market=excluded.market`,
-			item.ID, item.Source, item.TS, item.Title, item.Content, item.URL, string(codes), string(tags), clampImportance(item.Importance), item.ClusterID, item.Market, item.FirstSeen)
-		if err != nil {
-			return n, err
+		item.Codes = canonicalNewsCodes(item.Codes)
+		item.Tags = uniqueStrings(item.Tags)
+		var oldTS, oldImportance, oldFirstSeen int64
+		var oldTitle, oldContent, oldURL, oldCodes, oldTags, oldCluster, oldMarket string
+		row := tx.QueryRowContext(ctx, `SELECT ts,title,content,url,codes,tags,importance,cluster_id,market,first_seen FROM news_item WHERE id=?`, item.ID)
+		queryErr := row.Scan(&oldTS, &oldTitle, &oldContent, &oldURL, &oldCodes, &oldTags, &oldImportance, &oldCluster, &oldMarket, &oldFirstSeen)
+		isNew := queryErr == sql.ErrNoRows
+		if queryErr != nil && !isNew {
+			return nil, queryErr
 		}
-		for _, code := range uniqueStrings(item.Codes) {
-			if _, err = tx.ExecContext(ctx, `INSERT INTO news_code(code,id,ts) VALUES(?,?,?) ON CONFLICT(code,id) DO UPDATE SET ts=excluded.ts`, code, item.ID, item.TS); err != nil {
-				return n, err
+		if !isNew {
+			var oldCodeList, oldTagList []string
+			_ = json.Unmarshal([]byte(oldCodes), &oldCodeList)
+			_ = json.Unmarshal([]byte(oldTags), &oldTagList)
+			item.Codes = uniqueStrings(append(oldCodeList, item.Codes...))
+			item.Tags = uniqueStrings(append(oldTagList, item.Tags...))
+			item.TS, item.FirstSeen = oldTS, oldFirstSeen
+			item.Importance = maxInt(int(oldImportance), clampImportance(item.Importance))
+			if oldCluster != "" {
+				item.ClusterID = oldCluster
+			}
+			if item.Title == "" {
+				item.Title = oldTitle
+			}
+			if item.Content == "" {
+				item.Content = oldContent
+			}
+			if item.URL == "" {
+				item.URL = oldURL
+			}
+			if item.Market == "" {
+				item.Market = oldMarket
 			}
 		}
-		n++
+		codes, _ := json.Marshal(item.Codes)
+		tags, _ := json.Marshal(item.Tags)
+		_, err = tx.ExecContext(ctx, `INSERT INTO news_item(id,source,ts,title,content,url,codes,tags,importance,cluster_id,market,first_seen)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET source=excluded.source,title=excluded.title,content=excluded.content,url=excluded.url,codes=excluded.codes,tags=excluded.tags,importance=excluded.importance,cluster_id=excluded.cluster_id,market=excluded.market`,
+			item.ID, item.Source, item.TS, item.Title, item.Content, item.URL, string(codes), string(tags), clampImportance(item.Importance), item.ClusterID, item.Market, item.FirstSeen)
+		if err != nil {
+			return nil, err
+		}
+		for _, code := range canonicalNewsCodes(item.Codes) {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO news_code(code,market,id,ts) VALUES(?,?,?,?) ON CONFLICT(code,id) DO UPDATE SET market=excluded.market,ts=excluded.ts`, code, codeMarket(code), item.ID, item.TS); err != nil {
+				return nil, err
+			}
+		}
+		if isNew || item.Importance > int(oldImportance) {
+			changed = append(changed, item)
+		}
 	}
-	return n, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return changed, nil
 }
 
 func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 	if q.Limit <= 0 || q.Limit > 500 {
-		q.Limit = 50
+		if q.Limit <= 0 {
+			q.Limit = 50
+		} else {
+			q.Limit = 500
+		}
 	}
 	where := []string{"1=1"}
 	args := []any{}
 	if q.Since > 0 {
-		where = append(where, "n.ts>=?")
+		where = append(where, "n.first_seen>=?")
 		args = append(args, q.Since)
 	}
 	if q.Before > 0 {
-		where = append(where, "n.ts<?")
-		args = append(args, q.Before)
+		if q.BeforeID != "" {
+			where = append(where, "(n.ts<? OR (n.ts=? AND n.id<?))")
+			args = append(args, q.Before, q.Before, q.BeforeID)
+		} else {
+			where = append(where, "n.ts<?")
+			args = append(args, q.Before)
+		}
 	}
 	if q.MinImportance > 0 {
 		where = append(where, "n.importance>=?")
@@ -112,6 +241,7 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 		args = append(args, q.Market)
 	}
 	if len(q.Codes) > 0 {
+		q.Codes = canonicalNewsCodes(q.Codes)
 		ph := strings.TrimSuffix(strings.Repeat("?,", len(q.Codes)), ",")
 		where = append(where, "EXISTS (SELECT 1 FROM news_code c WHERE c.id=n.id AND c.code IN ("+ph+"))")
 		for _, code := range q.Codes {
@@ -139,21 +269,37 @@ FROM news_item n WHERE `+strings.Join(where, " AND ")+` ORDER BY n.ts DESC,n.id 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// Fill cluster source lists in one pass after the page query.
-	for i := range out {
-		rows2, err := s.db.QueryContext(ctx, `SELECT DISTINCT source FROM news_item WHERE cluster_id=? ORDER BY source`, out[i].ClusterID)
+	clusterIDs := []string{}
+	seenClusters := map[string]bool{}
+	for _, item := range out {
+		if item.ClusterID != "" && !seenClusters[item.ClusterID] {
+			seenClusters[item.ClusterID] = true
+			clusterIDs = append(clusterIDs, item.ClusterID)
+		}
+	}
+	if len(clusterIDs) > 0 {
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(clusterIDs)), ",")
+		clusterArgs := make([]any, len(clusterIDs))
+		for i, id := range clusterIDs {
+			clusterArgs[i] = id
+		}
+		rows2, err := s.db.QueryContext(ctx, `SELECT cluster_id,source FROM news_item WHERE cluster_id IN (`+ph+`) GROUP BY cluster_id,source ORDER BY cluster_id,source`, clusterArgs...)
 		if err != nil {
 			return nil, err
 		}
+		byCluster := map[string][]string{}
 		for rows2.Next() {
-			var source string
-			if err := rows2.Scan(&source); err != nil {
+			var cluster, source string
+			if err := rows2.Scan(&cluster, &source); err != nil {
 				rows2.Close()
 				return nil, err
 			}
-			out[i].Sources = append(out[i].Sources, source)
+			byCluster[cluster] = append(byCluster[cluster], source)
 		}
 		rows2.Close()
+		for i := range out {
+			out[i].Sources = byCluster[out[i].ClusterID]
+		}
 	}
 	return out, nil
 }
@@ -174,17 +320,57 @@ func (s *Store) CleanupNews(ctx context.Context, now time.Time, retention NewsRe
 	announcementCutoff := now.UnixMilli() - int64(maxInt(retention.AnnouncementDays, retention.DefaultDays))*24*60*60*1000
 	var total int64
 	for {
-		res, err := s.db.ExecContext(ctx, `DELETE FROM news_item WHERE id IN (SELECT n.id FROM news_item n
-WHERE (n.source IN ('eastmoney_notice','okx_announce') AND n.ts<?)
-   OR (n.importance>=2 AND n.ts<?)
-   OR (n.importance<2 AND n.source NOT IN ('eastmoney_notice','okx_announce') AND n.ts<?
-       AND NOT EXISTS (SELECT 1 FROM news_code c JOIN stock_watch w ON w.code=c.code WHERE c.id=n.id)) LIMIT ?)`, announcementCutoff, importantCutoff, cutoff, batch)
+		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return total, err
 		}
-		n, _ := res.RowsAffected()
-		total += n
-		if n < int64(batch) {
+		rows, err := tx.QueryContext(ctx, `SELECT n.id FROM news_item n
+WHERE (n.source IN ('eastmoney_notice','okx_announce') AND n.ts<?)
+   OR (n.importance>=2 AND n.ts<?)
+   OR (n.importance<2 AND n.source NOT IN ('eastmoney_notice','okx_announce') AND n.ts<?
+	       AND NOT EXISTS (SELECT 1 FROM news_code c JOIN stock_watch w ON w.code=c.code WHERE c.id=n.id)) LIMIT ?`, announcementCutoff, importantCutoff, cutoff, batch)
+		if err != nil {
+			tx.Rollback()
+			return total, err
+		}
+		ids := []string{}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				tx.Rollback()
+				return total, err
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			tx.Rollback()
+			return total, err
+		}
+		rows.Close()
+		if len(ids) == 0 {
+			tx.Rollback()
+			return total, nil
+		}
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+		deleteArgs := make([]any, len(ids))
+		for i, id := range ids {
+			deleteArgs[i] = id
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM news_code WHERE id IN (`+ph+`)`, deleteArgs...); err != nil {
+			tx.Rollback()
+			return total, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM news_item WHERE id IN (`+ph+`)`, deleteArgs...); err != nil {
+			tx.Rollback()
+			return total, err
+		}
+		if err := tx.Commit(); err != nil {
+			return total, err
+		}
+		total += int64(len(ids))
+		if len(ids) < batch {
 			return total, nil
 		}
 	}
@@ -192,10 +378,35 @@ WHERE (n.source IN ('eastmoney_notice','okx_announce') AND n.ts<?)
 
 func trimNewsText(value string, max int) string {
 	value = strings.TrimSpace(value)
-	if len(value) > max {
-		return value[:max]
+	runes := []rune(value)
+	if len(runes) > max {
+		return string(runes[:max])
 	}
 	return value
+}
+
+func codeMarket(code string) string {
+	if strings.HasPrefix(code, "6") {
+		return "sh"
+	}
+	if strings.HasPrefix(code, "4") || strings.HasPrefix(code, "8") || strings.HasPrefix(code, "92") {
+		return "bj"
+	}
+	return "sz"
+}
+
+func canonicalNewsCodes(codes []string) []string {
+	out := make([]string, 0, len(codes))
+	for _, code := range codes {
+		code = strings.TrimSpace(code)
+		if len(code) == 8 && (strings.HasPrefix(code, "sh") || strings.HasPrefix(code, "sz") || strings.HasPrefix(code, "bj")) {
+			code = code[2:]
+		}
+		if len(code) == 6 && code != "" {
+			out = append(out, code)
+		}
+	}
+	return uniqueStrings(out)
 }
 func safeNewsURL(value string) string {
 	if strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://") {
