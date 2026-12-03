@@ -114,3 +114,77 @@ func TestNewsLLMTagsDefaultsOffAndParsesYaml(t *testing.T) {
 		t.Fatalf("yaml llmTags 未解析：%+v %v", c2.News, err)
 	}
 }
+
+// X2：旧配置缺 crypto.perp 键时按关闭处理，不填默认值、不发请求。
+func TestNormalizePerpMissingKeyStaysDisabled(t *testing.T) {
+	c := &Config{}
+	if err := c.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if c.Crypto.Perp.Enabled || len(c.Crypto.Perp.Venues) != 0 || c.Crypto.Perp.FundingDays != 0 {
+		t.Fatalf("缺键不应启用或填默认：%+v", c.Crypto.Perp)
+	}
+	if err := Default().Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if Default().Crypto.Perp.Enabled {
+		t.Fatal("默认配置 perp 应关闭")
+	}
+}
+
+// X2：enabled=true 时补齐默认 venues/symbols/history/fundingDays/oiPeriod/oiDays。
+func TestNormalizePerpEnabledFillsDefaults(t *testing.T) {
+	c := Default()
+	c.Crypto.Perp = CryptoPerp{Enabled: true}
+	if err := c.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	p := c.Crypto.Perp
+	if len(p.Venues) != 1 || p.Venues[0] != "okx" || len(p.Symbols) != 3 || p.Symbols[0] != "BTCUSDT" {
+		t.Fatalf("venues/symbols 默认值：%+v", p)
+	}
+	if p.History["1h"] != 180 || p.History["1d"] != 1000 || p.FundingDays != 180 || p.OIPeriod != "1H" || p.OIDays != 30 {
+		t.Fatalf("history/funding/oi 默认值：%+v", p)
+	}
+}
+
+// X2：oiPeriod 归一化与 rubik 窗口上限校验；非法 venue 拒绝。
+func TestNormalizePerpValidates(t *testing.T) {
+	c := Default()
+	c.Crypto.Perp = CryptoPerp{Enabled: true, OIPeriod: "1h", OIDays: 30}
+	if err := c.Normalize(); err != nil || c.Crypto.Perp.OIPeriod != "1H" {
+		t.Fatalf("1h 应归一化为 1H：%v %+v", err, c.Crypto.Perp)
+	}
+	c = Default()
+	c.Crypto.Perp = CryptoPerp{Enabled: true, OIPeriod: "1H", OIDays: 31}
+	if err := c.Normalize(); err == nil {
+		t.Fatal("1H 粒度 oiDays>30 应报错")
+	}
+	c = Default()
+	c.Crypto.Perp = CryptoPerp{Enabled: true, OIPeriod: "2h"}
+	if err := c.Normalize(); err == nil {
+		t.Fatal("非法 oiPeriod 应报错")
+	}
+	c = Default()
+	c.Crypto.Perp = CryptoPerp{Enabled: true, Venues: []string{"bybit"}}
+	if err := c.Normalize(); err == nil {
+		t.Fatal("非法 venue 应报错")
+	}
+}
+
+// X2：YAML 小窗口 perp 配置可解析（副本验证用）。
+func TestLoadPerpYaml(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	yaml := "crypto:\n  perp:\n    enabled: true\n    venues: [okx, binance]\n    symbols: [BTCUSDT]\n    history:\n      1h: 7\n    funding_days: 7\n    oi_days: 7\n"
+	if err := os.WriteFile(path, []byte(yaml), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := c.Crypto.Perp
+	if !p.Enabled || len(p.Venues) != 2 || len(p.Symbols) != 1 || p.History["1h"] != 7 || p.FundingDays != 7 || p.OIDays != 7 || p.OIPeriod != "1H" {
+		t.Fatalf("yaml perp 解析：%+v", p)
+	}
+}

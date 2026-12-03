@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
 )
@@ -156,6 +157,7 @@ func (c *CryptoSyncer) SyncOnce(ctx context.Context) error {
 	}
 	c.running = true
 	sources, symbols, history := c.sources, c.symbols, c.history
+	perp, perpSrcs := c.perp, c.perpSources
 	c.mu.Unlock()
 	var lines []string
 	errs := 0
@@ -183,6 +185,9 @@ func (c *CryptoSyncer) SyncOnce(ctx context.Context) error {
 				logf("✓ %s %s：%d 根（%s）", sym, iv, n, src)
 			}
 		}
+	}
+	if perp.Enabled {
+		errs += c.syncPerp(ctx, perpSrcs, perp, logf)
 	}
 	if errs > 0 {
 		return fmt.Errorf("%d 项失败", errs)

@@ -33,6 +33,7 @@ import (
 
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
+	_ "market-thermometer/internal/datasource/binance" // X2：注册内置币安源（现货镜像降级 + 永续），与 okx 一样优先于同名外部插件
 	newsds "market-thermometer/internal/datasource/news"
 	_ "market-thermometer/internal/derived/ma200"
 	"market-thermometer/internal/engine"
@@ -440,7 +441,7 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 
 	a.mu.Lock()
 	if a.scheduleOn && a.serveCtx != nil {
-		if !a.cryptoStarted && a.crypto.Configured() {
+		if !a.cryptoStarted && (a.crypto.Configured() || a.crypto.PerpConfigured()) {
 			a.cryptoStarted = true
 			go a.crypto.Run(a.serveCtx)
 			log.Printf("加密行情后台同步已热启动：%v", a.crypto.Symbols())
@@ -738,7 +739,7 @@ func cmdServe(args []string) error {
 	if *schedule {
 		go job.NewScheduler(a.runner, pusher).Run(ctx)
 		log.Printf("定时任务已启用：交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止")
-		if a.crypto.Configured() {
+		if a.crypto.Configured() || a.crypto.PerpConfigured() {
 			a.mu.Lock()
 			a.cryptoStarted = true
 			a.mu.Unlock()
@@ -1146,18 +1147,29 @@ func pmEvalTimestamp(at time.Time) int64 {
 }
 
 func cmdCrypto(args []string) error {
+	perpOnly := len(args) > 0 && args[0] == "perp-sync"
+	if perpOnly {
+		args = args[1:]
+	}
 	a, err := setup(flag.NewFlagSet("crypto", flag.ExitOnError), args)
 	if err != nil {
 		return err
 	}
 	defer a.store.Close()
 	defer ext.CloseAll()
-	if !a.crypto.Configured() {
-		return errors.New("未安装或未启用加密行情插件，请在 Web「插件与模块」页面一键安装币安或欧易插件")
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	err = a.crypto.SyncOnce(ctx)
+	if perpOnly {
+		if !a.crypto.PerpConfigured() {
+			return errors.New("crypto.perp 未启用或未配置 venues/symbols（用法：mt crypto perp-sync -db <path>）")
+		}
+		err = a.crypto.PerpSyncOnce(ctx)
+	} else {
+		if !a.crypto.Configured() {
+			return errors.New("未安装或未启用加密行情插件，请在 Web「插件与模块」页面一键安装币安或欧易插件")
+		}
+		err = a.crypto.SyncOnce(ctx)
+	}
 	for _, line := range a.crypto.Status().Log {
 		fmt.Println(line)
 	}

@@ -116,6 +116,19 @@ type Crypto struct {
 	EveryMin int                       `yaml:"every_min" json:"everyMin"` // 同步间隔（分钟），默认 15
 	Proxy    bool                      `yaml:"proxy" json:"proxy"`        // 经 http_proxy 访问（大陆网络连不上币安等）
 	Options  map[string]map[string]any `yaml:"options" json:"options"`
+	Perp     CryptoPerp                `yaml:"perp" json:"perp"` // X2 永续合约行情与同步，默认关闭
+}
+
+// CryptoPerp 是 X2 永续合约配置。Enabled 默认 false；旧配置缺该键时按关闭处理，不对外请求。
+// 只读行情：K 线（market='perp'）、资金费率与持仓量历史，不做任何交易接口。
+type CryptoPerp struct {
+	Enabled     bool           `yaml:"enabled" json:"enabled"`
+	Venues      []string       `yaml:"venues" json:"venues"`            // 交易所顺序：okx / binance
+	Symbols     []string       `yaml:"symbols" json:"symbols"`          // 统一写法，如 BTCUSDT
+	History     map[string]int `yaml:"history" json:"history"`          // 周期 → 首次回填天数
+	FundingDays int            `yaml:"funding_days" json:"fundingDays"` // 资金费率回填天数
+	OIPeriod    string         `yaml:"oi_period" json:"oiPeriod"`       // 持仓量粒度：5m / 1H / 1D
+	OIDays      int            `yaml:"oi_days" json:"oiDays"`           // 持仓量回填天数（受 OKX rubik 窗口限制）
 }
 
 // Plugin 是一个外部进程插件：dir 下须有 plugin.json 清单，进程以 dir 为工作目录启动。
@@ -281,6 +294,47 @@ func (c *Config) Normalize() error {
 	}
 	if c.Crypto.Options == nil {
 		c.Crypto.Options = map[string]map[string]any{}
+	}
+	if c.Crypto.Perp.Enabled {
+		p := &c.Crypto.Perp
+		if len(p.Venues) == 0 {
+			p.Venues = []string{"okx"}
+		}
+		for _, v := range p.Venues {
+			if v != "okx" && v != "binance" {
+				return fmt.Errorf("crypto.perp.venues 仅支持 okx/binance：%q", v)
+			}
+		}
+		if len(p.Symbols) == 0 {
+			p.Symbols = []string{"BTCUSDT", "ETHUSDT", "SOLUSDT"}
+		}
+		if len(p.History) == 0 {
+			p.History = map[string]int{"1h": 180, "1d": 1000}
+		}
+		for iv, days := range p.History {
+			if days <= 0 {
+				return fmt.Errorf("crypto.perp.history[%s] 须大于 0", iv)
+			}
+		}
+		if p.FundingDays <= 0 {
+			p.FundingDays = 180
+		}
+		switch strings.ToLower(p.OIPeriod) {
+		case "", "1h":
+			p.OIPeriod = "1H"
+		case "5m":
+			p.OIPeriod = "5m"
+		case "1d":
+			p.OIPeriod = "1D"
+		default:
+			return errors.New("crypto.perp.oi_period 须为 5m/1H/1D")
+		}
+		if p.OIDays <= 0 {
+			p.OIDays = 30
+		}
+		if maxDays := map[string]int{"5m": 2, "1H": 30, "1D": 180}[p.OIPeriod]; p.OIDays > maxDays {
+			return fmt.Errorf("crypto.perp.oi_days %s 粒度最多 %d 天（OKX rubik 窗口限制）", p.OIPeriod, maxDays)
+		}
 	}
 	if c.News.Retention.DefaultDays <= 0 {
 		c.News.Retention.DefaultDays = 7

@@ -1,0 +1,228 @@
+package job
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"market-thermometer/internal/config"
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
+)
+
+// fakePerpSource 记录每次调用的 [from,to) 窗口，供断言增量与回填口径。
+type fakePerpSource struct {
+	name     string
+	mu       sync.Mutex
+	kWindows [][2]int64
+	fWindows [][2]int64
+	oWindows [][2]int64
+	klines   func(from, to int64) ([]ds.Kline, error)
+	funding  func(from, to int64) ([]ds.FundingRate, error)
+	oi       func(from, to int64) ([]ds.OpenInterest, error)
+}
+
+func (f *fakePerpSource) Name() string { return f.name }
+func (f *fakePerpSource) Klines(context.Context, string, string, int64, int64) ([]ds.Kline, error) {
+	return nil, nil
+}
+func (f *fakePerpSource) Price(context.Context, string) (float64, error) {
+	return 0, errors.New("unused")
+}
+func (f *fakePerpSource) PerpKlines(_ context.Context, _, _ string, from, to int64) ([]ds.Kline, error) {
+	f.mu.Lock()
+	f.kWindows = append(f.kWindows, [2]int64{from, to})
+	f.mu.Unlock()
+	if f.klines != nil {
+		return f.klines(from, to)
+	}
+	return nil, nil
+}
+func (f *fakePerpSource) FundingHistory(_ context.Context, _ string, from, to int64) ([]ds.FundingRate, error) {
+	f.mu.Lock()
+	f.fWindows = append(f.fWindows, [2]int64{from, to})
+	f.mu.Unlock()
+	if f.funding != nil {
+		return f.funding(from, to)
+	}
+	return nil, nil
+}
+func (f *fakePerpSource) OpenInterestHistory(_ context.Context, _, _ string, from, to int64) ([]ds.OpenInterest, error) {
+	f.mu.Lock()
+	f.oWindows = append(f.oWindows, [2]int64{from, to})
+	f.mu.Unlock()
+	if f.oi != nil {
+		return f.oi(from, to)
+	}
+	return nil, nil
+}
+
+func newPerpSyncer(t *testing.T, now time.Time, srcs []ds.KlineSource, perp config.CryptoPerp, perpSrcs []ds.KlineSource) (*CryptoSyncer, *store.Store) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "perp-sync.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	c := NewCryptoSyncer(st, srcs, []string{"BTCUSDT"}, map[string]int{"1h": 7}, time.Minute)
+	c.now = func() time.Time { return now }
+	c.logf = func(string, ...any) {}
+	c.ReconfigurePerp(perp, perpSrcs)
+	return c, st
+}
+
+func enabledPerp() config.CryptoPerp {
+	return config.CryptoPerp{Enabled: true, Venues: []string{"okx"}, Symbols: []string{"BTCUSDT"},
+		History: map[string]int{"1h": 7}, FundingDays: 7, OIPeriod: "1H", OIDays: 7}
+}
+
+// X2：perp 未启用时 PerpSyncOnce 报错且不发任何请求；SyncOnce 也不触碰永续。
+func TestPerpSyncDisabledMakesNoCalls(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	src := &fakePerpSource{name: "okx"}
+	c, _ := newPerpSyncer(t, now, []ds.KlineSource{src}, config.CryptoPerp{}, []ds.KlineSource{src})
+	if err := c.PerpSyncOnce(context.Background()); err == nil {
+		t.Fatal("未启用应报错")
+	}
+	if err := c.SyncOnce(context.Background()); err != nil {
+		t.Fatalf("现货同步不应受未启用永续影响：%v", err)
+	}
+	if len(src.kWindows)+len(src.fWindows)+len(src.oWindows) != 0 {
+		t.Fatalf("未启用不应有请求：%+v", src)
+	}
+}
+
+// X2：首次回填按 history 天数取窗口，写入 market='perp'，现货不受影响。
+func TestPerpSyncFirstBackfillWindow(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	src := &fakePerpSource{name: "okx", klines: func(from, to int64) ([]ds.Kline, error) {
+		return []ds.Kline{{T: from, Open: 1, High: 2, Low: 0.5, Close: 1.5, Volume: 10, Quote: 100}}, nil
+	}}
+	c, st := newPerpSyncer(t, now, nil, enabledPerp(), []ds.KlineSource{src})
+	if err := c.PerpSyncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	day := 24 * time.Hour.Milliseconds()
+	wantFrom := now.UnixMilli() - 7*day
+	if len(src.kWindows) != 1 || src.kWindows[0] != [2]int64{wantFrom, now.UnixMilli()} {
+		t.Fatalf("kline 窗口=%+v want [%d,%d]", src.kWindows, wantFrom, now.UnixMilli())
+	}
+	if len(src.fWindows) != 1 || src.fWindows[0] != [2]int64{wantFrom, now.UnixMilli()} {
+		t.Fatalf("funding 窗口=%+v", src.fWindows)
+	}
+	if len(src.oWindows) != 1 || src.oWindows[0] != [2]int64{wantFrom, now.UnixMilli()} {
+		t.Fatalf("oi 窗口=%+v", src.oWindows)
+	}
+	ks, err := st.CryptoBars(context.Background(), "okx", "perp", "BTCUSDT", "1h", 0, 0)
+	if err != nil || len(ks) != 1 {
+		t.Fatalf("perp bars=%+v err=%v", ks, err)
+	}
+	spot, err := st.Klines(context.Background(), "BTCUSDT", "1h", 0, 0)
+	if err != nil || len(spot) != 0 {
+		t.Fatalf("现货不应有数据：%+v err=%v", spot, err)
+	}
+}
+
+// X2：增量从最后一条之后开始——K 线重拉 2 根，资金费率/持仓量 from=last+1。
+func TestPerpSyncIncrementalFromLast(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	hour := time.Hour.Milliseconds()
+	ctx := context.Background()
+	src := &fakePerpSource{name: "okx"}
+	c, st := newPerpSyncer(t, now, nil, enabledPerp(), []ds.KlineSource{src})
+	if err := st.SaveKlinesMarket(ctx, "okx", "perp", "BTCUSDT", "1h", []ds.Kline{{T: now.UnixMilli() - 3*hour, Close: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveFundingRates(ctx, "okx", "BTCUSDT", []ds.FundingRate{{T: now.UnixMilli() - 8*hour, Rate: 0.0001}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveOpenInterest(ctx, "okx", "BTCUSDT", "1H", []ds.OpenInterest{{T: now.UnixMilli() - 2*hour, OIUSD: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PerpSyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if src.kWindows[0][0] != now.UnixMilli()-5*hour || src.kWindows[0][1] != now.UnixMilli() {
+		t.Fatalf("kline 增量窗口=%+v", src.kWindows[0])
+	}
+	if src.fWindows[0][0] != now.UnixMilli()-8*hour+1 {
+		t.Fatalf("funding 增量应从 last+1 开始：%+v", src.fWindows[0])
+	}
+	if src.oWindows[0][0] != now.UnixMilli()-2*hour+1 {
+		t.Fatalf("oi 增量应从 last+1 开始：%+v", src.oWindows[0])
+	}
+}
+
+// X2：最新已同步但历史未回填完时，向更早回填（to=first），窗口不超过 history 起点。
+func TestPerpSyncHistoryBackfillProgressesBackward(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	hour := time.Hour.Milliseconds()
+	ctx := context.Background()
+	src := &fakePerpSource{name: "okx"}
+	perp := enabledPerp()
+	perp.History = map[string]int{"1h": 10}
+	c, st := newPerpSyncer(t, now, nil, perp, []ds.KlineSource{src})
+	if err := st.SaveKlinesMarket(ctx, "okx", "perp", "BTCUSDT", "1h", []ds.Kline{
+		{T: now.UnixMilli() - 100*hour, Close: 1}, {T: now.UnixMilli(), Close: 2},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PerpSyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := [2]int64{now.UnixMilli() - 240*hour, now.UnixMilli() - 100*hour}
+	if src.kWindows[0] != want {
+		t.Fatalf("回填窗口=%+v want %+v", src.kWindows[0], want)
+	}
+}
+
+// X2：停机大缺口按 20 页保守窗口分轮推进，单轮窗口不超过 2000 根 1h。
+func TestPerpSyncLargeGapChunked(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	hour := time.Hour.Milliseconds()
+	ctx := context.Background()
+	src := &fakePerpSource{name: "okx"}
+	c, st := newPerpSyncer(t, now, nil, enabledPerp(), []ds.KlineSource{src})
+	if err := st.SaveKlinesMarket(ctx, "okx", "perp", "BTCUSDT", "1h", []ds.Kline{{T: now.UnixMilli() - 5000*hour, Close: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PerpSyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	w := src.kWindows[0]
+	if w[0] != now.UnixMilli()-5002*hour || w[1]-w[0] != int64(ds.PerpMaxPages)*100*hour {
+		t.Fatalf("大缺口窗口=%+v", w)
+	}
+}
+
+// X2：永续失败计入错误但不影响现货同步落库。
+func TestPerpFailureDoesNotAffectSpot(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	ctx := context.Background()
+	spot := &fakeSpotSource{name: "okx"}
+	perpSrc := &fakePerpSource{name: "okx",
+		klines:  func(int64, int64) ([]ds.Kline, error) { return nil, errors.New("perp down") },
+		funding: func(int64, int64) ([]ds.FundingRate, error) { return nil, errors.New("perp down") },
+		oi:      func(int64, int64) ([]ds.OpenInterest, error) { return nil, errors.New("perp down") },
+	}
+	c, st := newPerpSyncer(t, now, []ds.KlineSource{spot}, enabledPerp(), []ds.KlineSource{perpSrc})
+	err := c.SyncOnce(ctx)
+	if err == nil {
+		t.Fatal("永续失败应计入错误")
+	}
+	ks, kerr := st.CryptoBars(ctx, "okx", "spot", "BTCUSDT", "1h", 0, 0)
+	if kerr != nil || len(ks) != 1 {
+		t.Fatalf("现货应正常落库：%+v err=%v", ks, kerr)
+	}
+}
+
+type fakeSpotSource struct{ name string }
+
+func (f *fakeSpotSource) Name() string { return f.name }
+func (f *fakeSpotSource) Klines(_ context.Context, _, _ string, from, _ int64) ([]ds.Kline, error) {
+	return []ds.Kline{{T: from, Open: 1, High: 2, Low: 0.5, Close: 1.5, Volume: 10, Quote: 100}}, nil
+}
+func (f *fakeSpotSource) Price(context.Context, string) (float64, error) { return 1, nil }

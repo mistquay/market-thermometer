@@ -49,8 +49,29 @@ const cryptoMinTsMs int64 = 1483228800000
 func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	sym, iv := q.Get("symbol"), q.Get("interval")
-	if !s.cryptoSymbol(w, sym) {
+	market := q.Get("market")
+	if market == "" {
+		market = "spot"
+	}
+	if market != "spot" && market != "perp" {
+		writeErr(w, http.StatusBadRequest, "market 须为 spot 或 perp")
 		return
+	}
+	if market == "perp" {
+		if !s.cryptoPerpSymbol(w, sym) {
+			return
+		}
+	} else if !s.cryptoSymbol(w, sym) {
+		return
+	}
+	klinesBefore := func(to int64, limit int) ([]ds.Kline, string, error) {
+		return s.store.KlinesBeforeMarketWithSource(r.Context(), market, sym, iv, to, limit)
+	}
+	fetchRange := func(ctx context.Context, from, to int64) (int, string, error) {
+		if market == "perp" {
+			return s.opt.Crypto.FetchPerpRange(ctx, sym, iv, from, to)
+		}
+		return s.opt.Crypto.FetchRange(ctx, sym, iv, from, to)
 	}
 	ivDur, ok := ds.KlineIntervals[iv]
 	if !ok {
@@ -67,14 +88,14 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 	if to == 0 {
 		// 首次加载或实时尾根同步：只要已过上一根收盘边界超过 2 秒，立即向交易所拉取最新已收盘 K 线并落盘
 		nowMs := s.now().UnixMilli()
-		last, _ := s.store.KlineLast(r.Context(), sym, iv)
+		last, _ := s.store.KlineLastMarket(r.Context(), market, sym, iv)
 		if last == 0 || nowMs-last >= 2*ivMs || (q.Get("live") == "1" && nowMs-last >= ivMs+1500) {
 			fetchFrom := nowMs - int64(min(limit, 500))*ivMs
 			if last > 0 {
 				fetchFrom = last - 2*ivMs
 			}
 			fctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
-			_, _, _ = s.opt.Crypto.FetchRange(fctx, sym, iv, fetchFrom, nowMs)
+			_, _, _ = fetchRange(fctx, fetchFrom, nowMs)
 			cancel()
 		}
 		ks, source, err := s.store.KlinesBeforeWithSource(r.Context(), sym, iv, 0, limit+1)
@@ -93,7 +114,7 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ks, source, err := s.store.KlinesBeforeWithSource(r.Context(), sym, iv, to, limit+1)
+	ks, source, err := klinesBefore(to, limit+1)
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
@@ -113,10 +134,10 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 		chunkBars := int64(min(limit, 500))
 		fetchFrom := max(cryptoMinTsMs, fetchTo-chunkBars*ivMs)
 		fctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
-		n, _, _ := s.opt.Crypto.FetchRange(fctx, sym, iv, fetchFrom, fetchTo)
+		n, _, _ := fetchRange(fctx, fetchFrom, fetchTo)
 		cancel()
 		if n > 0 {
-			if refreshed, refreshedSource, rerr := s.store.KlinesBeforeWithSource(r.Context(), sym, iv, to, limit+1); rerr == nil {
+			if refreshed, refreshedSource, rerr := klinesBefore(to, limit+1); rerr == nil {
 				ks, source = refreshed, refreshedSource
 			}
 			if len(ks) > limit {

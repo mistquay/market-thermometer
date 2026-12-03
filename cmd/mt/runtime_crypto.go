@@ -27,5 +27,19 @@ func (a *app) applyRuntimeCrypto(cfg *config.Config) []string {
 		cryptoSyms = []string{"BTCUSDT", "ETHUSDT"}
 	}
 	a.crypto.Reconfigure(klineSrcs, cryptoSyms, cfg.Crypto.History, time.Duration(cfg.Crypto.EveryMin)*time.Minute)
+	var perpSrcs []ds.KlineSource
+	if cfg.Crypto.Perp.Enabled {
+		if tr, err := outboundTransport(cfg, cfg.Crypto.Proxy); err == nil {
+			for _, name := range activePluginsOfKind(plugin.KindCrypto, cfg.Crypto.Perp.Venues) {
+				if src, buildErr := ds.BuildKline(name, ds.Env{
+					HTTP: &http.Client{Timeout: 30 * time.Second, Transport: tr},
+					Now:  time.Now, Options: cfg.Crypto.Options[name],
+				}); buildErr == nil {
+					perpSrcs = append(perpSrcs, src)
+				}
+			}
+		}
+	}
+	a.crypto.ReconfigurePerp(cfg.Crypto.Perp, perpSrcs)
 	return cryptoNames
 }
