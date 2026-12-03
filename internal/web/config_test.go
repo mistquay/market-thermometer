@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
@@ -106,5 +108,45 @@ func TestZeroConfigSetupAndHotReload(t *testing.T) {
 	}
 	if len(loaded.Plugins) != 1 || loaded.Plugins[0].Dir != "/safe/plugin" {
 		t.Fatalf("plugins should remain immutable from Web, got %+v", loaded.Plugins)
+	}
+}
+
+func TestConfigSavePreservesExplicitNewsDisabled(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "news-config.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	hub, err := ds.NewHub(ds.Env{Now: time.Now}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := config.Default()
+	if err := st.SaveAppConfig(t.Context(), def, "default", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("correct-horse"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(Options{PasswordHash: string(hash), Config: def}, st, hub, job.NewRunner(st, hub, market.CN, time.Now()))
+	h := srv.Handler()
+	cookie := testAdminCookies(t, h)[0]
+	next := def.Clone()
+	next.News.Enabled = false
+	next.News.Sources = nil
+	body, _ := json.Marshal(next)
+	req := httptest.NewRequest(http.MethodPut, "http://localhost/api/config", bytes.NewReader(body))
+	req.Header.Set("Origin", "http://localhost")
+	req.Host = "localhost"
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	loaded, _, _, ok, err := st.LoadAppConfig(t.Context())
+	if err != nil || !ok || loaded.News.Enabled {
+		t.Fatalf("saved news config=%+v ok=%v err=%v", loaded.News, ok, err)
 	}
 }

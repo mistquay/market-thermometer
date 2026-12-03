@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -165,9 +166,20 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 		config.Config
 		ConfirmPublic bool `json:"confirmPublic"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
+	}
+	if err := json.Unmarshal(body, &request); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(body, &raw); err == nil {
+		if _, configured := raw["news"]; configured {
+			request.Config.MarkNewsConfigured()
+		}
 	}
 	next := request.Config
 	if err := next.Normalize(); err != nil {
