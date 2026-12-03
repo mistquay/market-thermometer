@@ -1,7 +1,8 @@
 // Package okx 是 OKX 现货公共行情插件（加密货币 K 线与最新价，无需 API Key），作为币安的备用源。
 //
 // 接口：/api/v5/market/history-candles（每次最多 100 根，按时间倒序，用 after 向前翻页）、/api/v5/market/ticker。
-// 日线用 UTC 对齐的 1Dutc（OKX 的 1D 按北京时间对齐）。公共接口限速每 2 秒 20 次，本插件每次请求间隔 120ms。
+// 日线用 UTC 对齐的 1Dutc（OKX 的 1D 按北京时间对齐）。公共接口限速每 2 秒 20 次，本插件每次请求间隔 200ms；
+// rubik 统计序列限速每 2 秒 5 次，间隔 500ms。
 package okx
 
 import (
@@ -52,17 +53,26 @@ func InstID(symbol string) string {
 	return symbol
 }
 
-func (s *Source) get(ctx context.Context, path string) ([][]string, error) {
+// pace 限制本源请求间隔：相邻请求至少相隔 every（全部接口共用，rubik 用更长间隔）。
+func (s *Source) pace(ctx context.Context, every time.Duration) error {
 	s.mu.Lock()
 	wait := time.Until(s.next)
-	s.next = time.Now().Add(max(wait, 0) + 120*time.Millisecond)
+	s.next = time.Now().Add(max(wait, 0) + every)
 	s.mu.Unlock()
 	if wait > 0 {
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return ctx.Err()
 		case <-time.After(wait):
 		}
+	}
+	return nil
+}
+
+// fetch 请求并校验 OKX 信封（code=0），返回原始 data 行。
+func (s *Source) fetch(ctx context.Context, path string, every time.Duration) ([]json.RawMessage, error) {
+	if err := s.pace(ctx, every); err != nil {
+		return nil, err
 	}
 	body, err := ds.GetBody(ctx, s.http, s.base+path, nil)
 	if err != nil {
@@ -79,8 +89,16 @@ func (s *Source) get(ctx context.Context, path string) ([][]string, error) {
 	if r.Code != "0" {
 		return nil, fmt.Errorf("okx: code %s %s", r.Code, r.Msg)
 	}
-	out := make([][]string, 0, len(r.Data))
-	for _, d := range r.Data {
+	return r.Data, nil
+}
+
+func (s *Source) get(ctx context.Context, path string) ([][]string, error) {
+	data, err := s.fetch(ctx, path, 200*time.Millisecond)
+	if err != nil {
+		return nil, err
+	}
+	out := make([][]string, 0, len(data))
+	for _, d := range data {
 		var row []string
 		if err := json.Unmarshal(d, &row); err != nil {
 			// ticker 返回对象而不是数组
@@ -97,13 +115,21 @@ func (s *Source) get(ctx context.Context, path string) ([][]string, error) {
 }
 
 func (s *Source) Klines(ctx context.Context, symbol, interval string, from, to int64) ([]ds.Kline, error) {
+	return s.klines(ctx, InstID(symbol), interval, from, to, 0)
+}
+
+// klines 按 after 向前翻页取已收盘 K 线；maxPages>0 时限制单次调用页数（永续用 ds.PerpMaxPages，现货不限）。
+func (s *Source) klines(ctx context.Context, instID, interval string, from, to int64, maxPages int) ([]ds.Kline, error) {
 	bar, ok := bars[interval]
 	if !ok {
 		return nil, fmt.Errorf("okx: unsupported interval %q", interval)
 	}
 	var out []ds.Kline
-	for after := to; after > from; {
-		rows, err := s.get(ctx, fmt.Sprintf("/api/v5/market/history-candles?instId=%s&bar=%s&after=%d&limit=100", InstID(symbol), bar, after))
+	for page, after := 0, to; after > from; page++ {
+		if maxPages > 0 && page >= maxPages {
+			break
+		}
+		rows, err := s.get(ctx, fmt.Sprintf("/api/v5/market/history-candles?instId=%s&bar=%s&after=%d&limit=100", instID, bar, after))
 		if err != nil {
 			return nil, err
 		}
@@ -114,7 +140,7 @@ func (s *Source) Klines(ctx context.Context, symbol, interval string, from, to i
 		for _, r := range rows {
 			k, err := parse(r)
 			if err != nil {
-				return nil, fmt.Errorf("okx %s: %w", symbol, err)
+				return nil, fmt.Errorf("okx %s: %w", instID, err)
 			}
 			if k.T >= from && k.T < to {
 				out = append(out, k)

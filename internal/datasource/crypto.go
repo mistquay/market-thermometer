@@ -103,3 +103,30 @@ func ClosedKlines(ks []Kline, interval string, now time.Time) []Kline {
 	}
 	return out
 }
+
+// PerpMaxPages 限制 PerpSource 单次调用的翻页数（单轮每个 venue/symbol 温和限速）；
+// 调用方按返回数据的首尾时间继续翻页。
+const PerpMaxPages = 20
+
+// FundingRate 是永续合约一条已结算资金费率。T 为结算时间（UTC 毫秒）。
+type FundingRate struct {
+	T    int64
+	Rate float64
+}
+
+// OpenInterest 是永续合约一条持仓量快照。T 为 UTC 毫秒；
+// OI 为币本位数量（来源不提供时为 0），OIUSD 为 USD 价值。
+type OpenInterest struct {
+	T     int64
+	OI    float64
+	OIUSD float64
+}
+
+// PerpSource 是可选的永续合约行情接口，调用方对 KlineSource 做类型断言判断是否实现。
+// symbol 用统一写法（如 BTCUSDT）；区间为 [from,to) UTC 毫秒，结果按时间升序。
+// MarkKlines 与 LongShortRatio 留待后续轮次。
+type PerpSource interface {
+	PerpKlines(ctx context.Context, symbol, interval string, from, to int64) ([]Kline, error)
+	FundingHistory(ctx context.Context, symbol string, from, to int64) ([]FundingRate, error)
+	OpenInterestHistory(ctx context.Context, symbol, period string, from, to int64) ([]OpenInterest, error)
+}

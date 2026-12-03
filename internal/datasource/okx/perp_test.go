@@ -1,0 +1,183 @@
+package okx
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+)
+
+func TestPerpInstID(t *testing.T) {
+	for in, want := range map[string]string{"BTCUSDT": "BTC-USDT-SWAP", "ETHUSDC": "ETH-USDC-SWAP", "SOLUSDT": "SOL-USDT-SWAP"} {
+		if got := PerpInstID(in); got != want {
+			t.Errorf("%s → %s, want %s", in, got, want)
+		}
+	}
+}
+
+// X2：永续 K 线 instId 映射为 -SWAP，按 after 向前翻页，不足一页即终止，结果升序且过滤 [from,to)。
+func TestPerpKlinesPaging(t *testing.T) {
+	const hour = int64(3600_000)
+	to := int64(1796328000000)
+	from := to - 102*hour
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		q := r.URL.Query()
+		if r.URL.Path != "/api/v5/market/history-candles" || q.Get("instId") != "BTC-USDT-SWAP" || q.Get("bar") != "1H" {
+			t.Errorf("bad request %s", r.URL)
+		}
+		after, _ := strconv.ParseInt(q.Get("after"), 10, 64)
+		n := 100
+		if after == to-100*hour {
+			n = 2
+		}
+		fmt.Fprint(w, `{"code":"0","msg":"","data":[`)
+		for i := 1; i <= n; i++ {
+			if i > 1 {
+				fmt.Fprint(w, ",")
+			}
+			fmt.Fprintf(w, `["%d","100","120","90","110","5","500","55000","1"]`, after-int64(i)*hour)
+		}
+		fmt.Fprint(w, `]}`)
+	}))
+	defer srv.Close()
+	s := &Source{base: srv.URL, http: srv.Client(), now: func() time.Time { return time.UnixMilli(to + hour) }}
+	ks, err := s.PerpKlines(context.Background(), "BTCUSDT", "1h", from, to)
+	if err != nil || len(ks) != 102 {
+		t.Fatalf("klines=%d err=%v", len(ks), err)
+	}
+	if ks[0].T != from || ks[101].T != to-hour || requests.Load() != 2 {
+		t.Fatalf("range [%d,%d] requests=%d", ks[0].T, ks[101].T, requests.Load())
+	}
+}
+
+// X2：空页立即终止；单次调用最多 ds.PerpMaxPages 页。
+func TestPerpKlinesEmptyPageAndPageCap(t *testing.T) {
+	const hour = int64(3600_000)
+	to := int64(1796328000000)
+	var requests atomic.Int32
+	var emptyDone atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if !emptyDone.Swap(true) {
+			fmt.Fprint(w, `{"code":"0","msg":"","data":[]}`)
+			return
+		}
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		fmt.Fprint(w, `{"code":"0","msg":"","data":[`)
+		for i := 1; i <= 100; i++ {
+			if i > 1 {
+				fmt.Fprint(w, ",")
+			}
+			fmt.Fprintf(w, `["%d","100","120","90","110","5","500","55000","1"]`, after-int64(i)*hour)
+		}
+		fmt.Fprint(w, `]}`)
+	}))
+	defer srv.Close()
+	s := &Source{base: srv.URL, http: srv.Client(), now: func() time.Time { return time.UnixMilli(to + hour) }}
+	ks, err := s.PerpKlines(context.Background(), "BTCUSDT", "1h", to-hour, to)
+	if err != nil || len(ks) != 0 || requests.Load() != 1 {
+		t.Fatalf("empty page: klines=%d requests=%d err=%v", len(ks), requests.Load(), err)
+	}
+	requests.Store(0)
+	ks, err = s.PerpKlines(context.Background(), "BTCUSDT", "1h", 0, to)
+	if err != nil || requests.Load() != int32(ds.PerpMaxPages) || len(ks) != ds.PerpMaxPages*100 {
+		t.Fatalf("page cap: klines=%d requests=%d err=%v", len(ks), requests.Load(), err)
+	}
+}
+
+// X2：资金费率历史为对象行，按 after 翻页，升序输出并过滤窗口外记录。
+func TestFundingHistoryPaging(t *testing.T) {
+	const eightH = int64(8 * 3600_000)
+	to := int64(1796328000000)
+	from := to - 102*eightH
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		q := r.URL.Query()
+		if r.URL.Path != "/api/v5/public/funding-rate-history" || q.Get("instId") != "BTC-USDT-SWAP" {
+			t.Errorf("bad request %s", r.URL)
+		}
+		after, _ := strconv.ParseInt(q.Get("after"), 10, 64)
+		n := 100
+		if after == to-100*eightH {
+			n = 3 // 含一条窗口外记录
+		}
+		fmt.Fprint(w, `{"code":"0","msg":"","data":[`)
+		for i := 1; i <= n; i++ {
+			if i > 1 {
+				fmt.Fprint(w, ",")
+			}
+			fmt.Fprintf(w, `{"instId":"BTC-USDT-SWAP","fundingRate":"0.0001","fundingTime":"%d","method":"current_period"}`, after-int64(i)*eightH)
+		}
+		fmt.Fprint(w, `]}`)
+	}))
+	defer srv.Close()
+	s := &Source{base: srv.URL, http: srv.Client(), now: time.Now}
+	rates, err := s.FundingHistory(context.Background(), "BTCUSDT", from, to)
+	if err != nil || len(rates) != 102 || requests.Load() != 2 {
+		t.Fatalf("rates=%d requests=%d err=%v", len(rates), requests.Load(), err)
+	}
+	if rates[0].T != from || rates[101].T != to-eightH || rates[0].Rate != 0.0001 {
+		t.Fatalf("range [%d,%d] rate=%v", rates[0].T, rates[101].T, rates[0].Rate)
+	}
+}
+
+// X2：持仓量 rubik 序列 [ts, oiUsd, volUsd]，OI 币本位不可得置 0；按 end 向前翻页；非法 period 拒绝。
+func TestOpenInterestHistory(t *testing.T) {
+	const hour = int64(3600_000)
+	to := int64(1796328000000)
+	from := to - 4*hour
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		q := r.URL.Query()
+		if r.URL.Path != "/api/v5/rubik/stat/contracts/open-interest-volume" || q.Get("ccy") != "BTC" || q.Get("period") != "1H" {
+			t.Errorf("bad request %s", r.URL)
+		}
+		end, _ := strconv.ParseInt(q.Get("end"), 10, 64)
+		if q.Get("begin") != strconv.FormatInt(from, 10) {
+			t.Errorf("begin=%s want %d", q.Get("begin"), from)
+		}
+		n := 2
+		fmt.Fprint(w, `{"code":"0","msg":"","data":[`)
+		for i := 1; i <= n; i++ {
+			if i > 1 {
+				fmt.Fprint(w, ",")
+			}
+			fmt.Fprintf(w, `["%d","2933157039.3258","1585395919.25"]`, end-int64(i)*hour)
+		}
+		fmt.Fprint(w, `]}`)
+	}))
+	defer srv.Close()
+	s := &Source{base: srv.URL, http: srv.Client(), now: time.Now}
+	obs, err := s.OpenInterestHistory(context.Background(), "BTCUSDT", "1H", from, to)
+	if err != nil || len(obs) != 4 || requests.Load() != 2 {
+		t.Fatalf("obs=%d requests=%d err=%v", len(obs), requests.Load(), err)
+	}
+	if obs[0].T != from || obs[3].T != to-hour || obs[0].OIUSD != 2933157039.3258 || obs[0].OI != 0 {
+		t.Fatalf("obs[0]=%+v obs[3].T=%d", obs[0], obs[3].T)
+	}
+	if _, err := s.OpenInterestHistory(context.Background(), "BTCUSDT", "2h", from, to); err == nil {
+		t.Fatal("非法 period 应报错")
+	}
+}
+
+// X2：HTTP 200 但业务 code 非 0 按失败处理，不解析数据。
+func TestPerpBusinessError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"code":"50011","msg":"Rate limit reached","data":[]}`)
+	}))
+	defer srv.Close()
+	s := &Source{base: srv.URL, http: srv.Client(), now: time.Now}
+	if _, err := s.FundingHistory(context.Background(), "BTCUSDT", 0, 1); err == nil {
+		t.Fatal("业务错误应返回 error")
+	}
+}

@@ -41,3 +41,24 @@ X1 实现当日温和复测（本机直连、未设代理、顺序请求，每�
 
 - 主站 2026-12-03 返回 451、2026-12-04 返回 200，印证可达性随网络与地区策略变化；X1 因此采用运行时候选列表 + 451/403 短路 30 分钟，不在配置中写死地址。
 - 代码口径：现货 REST 候选 `api.binance.com` → `data-api.binance.vision`；现货 WS 候选 `stream.binance.com` → `data-stream.binance.vision`（`livehub` 与 `pmws` 共用口径）；`fapi`/`fstream` 无公共镜像，只做 451/403 短路与源健康记录。全部候选短路时 REST 报错、WS 等待最早到期时刻再探测；插件配置固定地址时不切换。
+
+## X2 永续接口实测（2026-12-04）
+
+温和顺序采样（本机直连、未设代理、每地址最多 3 次请求、K 线 limit=5）：六个端点全部 200，未触发 403/451/429。原始响应存 `data/scratch/p8/x2/probe-results.txt`（不入 Git）。
+
+| 端点 | 状态 | 字段样例 |
+|---|---|---|
+| OKX `/api/v5/market/history-candles?instId=BTC-USDT-SWAP&bar=1H&limit=5` | 200 | 数组 `[ts,o,h,l,c,vol,volCcy,volCcyQuote,confirm]` 倒序，如 `["1796324400000","51834.1","52067.4","51732.2","51780.7",...,"0"]`（末根 confirm=0 未收盘） |
+| OKX `/api/v5/public/funding-rate-history?instId=BTC-USDT-SWAP&limit=5` | 200 | 对象行 `{fundingRate,fundingTime,instId,instType,method,realizedRate,formulaType}`，按 fundingTime 倒序，8 小时一条 |
+| OKX `/api/v5/rubik/stat/contracts/open-interest-volume?ccy=BTC&period=1H&begin=&end=` | 200 | 数组 `[ts,oi(USD),vol(USD)]` 倒序，如 `["1796324400000","2933157039.3258","1585395919.25"]`；**不提供币本位持仓量**，X2 存 OIUSD=oi、OI=0 |
+| 币安 `fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1h&limit=5` | 200 | 与现货 klines 同构（价格字符串、时间升序） |
+| 币安 `fapi.binance.com/fapi/v1/fundingRate?symbol=BTCUSDT&limit=5` | 200 | `{symbol,fundingTime(数字),fundingRate(字符串),markPrice,rateType}` 升序 |
+| 币安 `fapi.binance.com/futures/data/openInterestHist?symbol=BTCUSDT&period=1h&limit=5` | 200 | `{symbol,sumOpenInterest(字符串,币本位),sumOpenInterestValue(字符串,USD),CMCCirculatingSupply,timestamp}` 升序 |
+
+结论与实现口径：
+
+- fapi 2026-12-03 曾 451、2026-12-04 返回 200，与 X1 一致按运行时健康状态处理：fapi 无公共镜像，451/403 用 `VenueGate` 短路 30 分钟并记入源健康，全部短路直接报错不重试；请求用 `GetBodyOnce` 单次不重试（429 立即失败，避免延长封禁）。
+- OKX rubik 粒度限制：5m 最多查 2 天、1H 最多 30 天、1D 最多 180 天；限速 5 次/2 秒（IP），实现用 500ms 间隔。OKX 其余公共接口请求间隔统一 200ms（原 120ms，满足 X2 页间 ≥200ms）。
+- 符号映射：统一 `BTCUSDT` → OKX `BTC-USDT-SWAP`、币安 U 本位 `BTCUSDT`。
+- 翻页：OKX K 线与资金费率按 `after` 向前翻页（每页 100），rubik 按 `begin/end` 窗口向前翻页；币安按 `startTime/endTime` 向前翻页（klines/fundingRate 每页 1000、openInterestHist 每页 500）。单次调用最多 20 页（`datasource.PerpMaxPages`）。
+- 后续项（本轮不做）：`MarkKlines`（OKX `public/mark-price-candles` 已验证可用）与 `LongShortRatio`（OKX `rubik/stat/contracts/long-short-account-ratio` 已验证可用）；币安永续 WS（`fstream` `/market/`、`/public/` 路径）与前端切换、指标面板属 X3/X4。
