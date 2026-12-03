@@ -8,6 +8,7 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -28,6 +29,8 @@ type Source struct {
 	last     time.Time
 }
 
+var htmlTagPattern = regexp.MustCompile(`<[^>]*>`)
+
 func NewBuiltin(client *http.Client) []ds.NewsSource {
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
@@ -39,6 +42,7 @@ func NewBuiltin(client *http.Client) []ds.NewsSource {
 		&Source{name: "sina_724", endpoint: "https://zhibo.sina.com.cn/api/zhibo/feed?zhibo_id=152", client: client, interval: 20 * time.Second, headers: common},
 		&Source{name: "wallstreetcn", endpoint: "https://api-one-wscn.awtmt.com/apiv1/content/lives?channel=global-channel", client: client, interval: 20 * time.Second, headers: common},
 		&Source{name: "ths_724", endpoint: "https://news.10jqka.com.cn/tapp/news/push/stock/", client: client, interval: 20 * time.Second, headers: common},
+		&Source{name: "jin10", endpoint: "https://flash-api.jin10.com/get_flash_list", client: client, interval: 90 * time.Second, headers: http.Header{"User-Agent": []string{"Mozilla/5.0"}, "Accept": []string{"application/json"}, "Referer": []string{"https://www.jin10.com/"}, "x-app-id": []string{"web"}, "x-version": []string{"1.0.0"}}},
 		&Source{name: "eastmoney_notice", endpoint: "https://np-anotice-stock.eastmoney.com/api/security/ann?sr=-1&page_size=50&page_index=1&ann_type=A&client_source=web&f_node=0&s_node=0", client: client, interval: 90 * time.Second, headers: common},
 		&Source{name: "okx_announce", endpoint: "https://www.okx.com/api/v5/support/announcements?locale=zh-CN&page=1&limit=20", client: client, interval: 60 * time.Second, headers: common},
 		&Source{name: "coindesk_rss", endpoint: "https://www.coindesk.com/arc/outboundfeeds/rss/", client: client, interval: 60 * time.Second, headers: http.Header{"User-Agent": []string{"Mozilla/5.0"}, "Accept": []string{"application/rss+xml,application/xml"}}},
@@ -106,10 +110,18 @@ func parseJSON(source string, body []byte) ([]ds.NewsItem, string, error) {
 	if err := json.Unmarshal(body, &root); err != nil {
 		return nil, "", err
 	}
+	if code := intValueFromAny(root, "code"); code != 0 && code != 1 {
+		return nil, "", fmt.Errorf("news source %s: business code %d", source, code)
+	}
 	items := []ds.NewsItem{}
 	seen := map[string]bool{}
 	var next string
-	walkMaps(root, func(m map[string]any) {
+	if source == "eastmoney_101" || source == "eastmoney_102" {
+		if data, ok := nestedValue(root, "data").(map[string]any); ok {
+			next = stringValue(data, "sortEnd")
+		}
+	}
+	for _, m := range newsMaps(source, root) {
 		if source == "eastmoney_101" || source == "eastmoney_102" {
 			if v, ok := m["sortEnd"].(string); ok && v != "" {
 				next = v
@@ -118,31 +130,78 @@ func parseJSON(source string, body []byte) ([]ds.NewsItem, string, error) {
 		id := stringValue(m, "id", "code", "art_code", "objectID", "seq", "guid")
 		title := stringValue(m, "title", "title_ch", "subject", "rich_text", "content_text")
 		if title == "" {
-			return
+			continue
 		}
 		content := stringValue(m, "summary", "digest", "content_text", "content", "rich_text", "short")
-		if source == "jin10" && boolValue(m, "lock") && content == "" {
-			return
+		if source == "jin10" && boolValue(m, "lock") {
+			continue
 		}
 		if id == "" {
 			id = title
 		}
 		id = source + ":" + id
 		if seen[id] {
-			return
+			continue
 		}
 		seen[id] = true
-		item := ds.NewsItem{ID: id, Source: source, Title: cleanText(title), Content: cleanText(content), URL: safeURL(stringValue(m, "url", "link", "docurl")), TS: parseTimestamp(stringValue(m, "showTime", "create_time", "ctime", "pTime", "businessPTime", "notice_date", "time")), Market: marketForSource(source), FirstSeen: time.Now().UnixMilli()}
+		firstSeen := time.Now().UnixMilli()
+		item := ds.NewsItem{ID: id, Source: source, Title: cleanText(title), Content: cleanText(content), URL: safeURL(stringValue(m, "url", "link", "docurl")), TS: parseTimestamp(stringValue(m, "showTime", "display_time", "create_time", "ctime", "pTime", "businessPTime", "notice_date", "time")), Market: marketForSource(source), FirstSeen: firstSeen}
 		item.Codes = extractCodes(m)
 		if item.TS == 0 {
 			item.TS = item.FirstSeen
 		}
+		item.Importance, item.Tags = sourceImportance(source, m, item.Tags)
 		if source == "eastmoney_notice" || source == "okx_announce" {
-			item.Tags = []string{"announcement"}
+			item.Tags = unique(append(item.Tags, "announcement"))
 		}
 		items = append(items, item)
-	})
+	}
 	return items, next, nil
+}
+
+func newsMaps(source string, root any) []map[string]any {
+	var value any
+	switch source {
+	case "eastmoney_101", "eastmoney_102":
+		value = nestedValue(root, "data", "fastNewsList")
+	case "wallstreetcn":
+		value = nestedValue(root, "data", "items")
+	case "sina_724":
+		value = nestedValue(root, "result", "data", "feed", "list")
+	case "ths_724":
+		value = nestedValue(root, "data", "list")
+	case "eastmoney_notice":
+		value = nestedValue(root, "data", "list")
+	case "okx_announce":
+		value = nestedValue(root, "data")
+	case "jin10":
+		value = nestedValue(root, "data")
+	}
+	if value == nil {
+		return nil
+	}
+	if list, ok := value.([]any); ok {
+		out := make([]map[string]any, 0, len(list))
+		for _, entry := range list {
+			if m, ok := entry.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func nestedValue(root any, path ...string) any {
+	v := root
+	for _, key := range path {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil
+		}
+		v = m[key]
+	}
+	return v
 }
 
 type rssDoc struct {
@@ -166,28 +225,16 @@ func parseRSS(source string, body []byte) ([]ds.NewsItem, string, error) {
 		if id == "" {
 			id = it.Link
 		}
-		ts := time.Now().UnixMilli()
-		if t, e := time.Parse(time.RFC1123Z, it.PubDate); e == nil {
-			ts = t.UnixMilli()
+		firstSeen := time.Now().UnixMilli()
+		ts := parseRSSDate(it.PubDate)
+		if ts == 0 {
+			ts = firstSeen
 		}
-		out = append(out, ds.NewsItem{ID: source + ":" + id, Source: source, TS: ts, Title: cleanText(it.Title), Content: cleanText(it.Description), URL: safeURL(it.Link), Market: "crypto", FirstSeen: time.Now().UnixMilli()})
+		out = append(out, ds.NewsItem{ID: source + ":" + id, Source: source, TS: ts, Title: cleanText(it.Title), Content: cleanText(it.Description), URL: safeURL(it.Link), Market: "crypto", FirstSeen: firstSeen})
 	}
 	return out, "", nil
 }
 
-func walkMaps(v any, fn func(map[string]any)) {
-	switch x := v.(type) {
-	case map[string]any:
-		fn(x)
-		for _, v := range x {
-			walkMaps(v, fn)
-		}
-	case []any:
-		for _, v := range x {
-			walkMaps(v, fn)
-		}
-	}
-}
 func stringValue(m map[string]any, keys ...string) string {
 	for _, k := range keys {
 		if v, ok := m[k]; ok {
@@ -214,10 +261,31 @@ func parseTimestamp(v string) int64 {
 		}
 		return n
 	}
-	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02T15:04:05Z07:00", time.RFC1123Z} {
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02T15:04:05"} {
+		if t, e := time.ParseInLocation(layout, v, loc); e == nil {
+			return t.UnixMilli()
+		}
+	}
+	for _, layout := range []string{"2006-01-02T15:04:05Z07:00", time.RFC1123Z, time.RFC1123} {
 		if t, e := time.Parse(layout, v); e == nil {
 			return t.UnixMilli()
 		}
+	}
+	if t, e := mail.ParseDate(v); e == nil {
+		return t.UnixMilli()
+	}
+	return 0
+}
+
+func parseRSSDate(v string) int64 {
+	for _, layout := range []string{time.RFC1123Z, time.RFC1123} {
+		if t, err := time.Parse(layout, v); err == nil {
+			return t.UnixMilli()
+		}
+	}
+	if t, err := mail.ParseDate(v); err == nil {
+		return t.UnixMilli()
 	}
 	return 0
 }
@@ -231,7 +299,7 @@ func marketForSource(source string) string {
 	return "cn"
 }
 
-var codePattern = regexp.MustCompile(`(?i)(?:^|[^0-9])([0367]\.?[0-9]{6})(?:$|[^0-9])`)
+var codePattern = regexp.MustCompile(`(?i)(?:[0368]\d{5}|4\d{5}|92\d{4})`)
 
 func extractCodes(m map[string]any) []string {
 	out := []string{}
@@ -242,21 +310,28 @@ func extractCodes(m map[string]any) []string {
 				out = append(out, normalizeCode(part, ""))
 			} else if strings.Contains(part, ".") {
 				p := strings.SplitN(part, ".", 2)
-				if len(p) == 2 {
+				if len(p) == 2 && p[0] != "90" {
 					out = append(out, normalizeCode(p[1], p[0]))
 				}
 			}
 		}
 	}
-	for _, k := range []string{"stockList", "stock_code", "codes"} {
+	for _, k := range []string{"stockList", "stock_code", "stock", "codes"} {
 		if v, ok := m[k]; ok {
 			switch x := v.(type) {
 			case string:
 				add(x)
 			case []any:
 				for _, z := range x {
-					if s, ok := z.(string); ok {
-						add(s)
+					switch z := z.(type) {
+					case string:
+						if !strings.HasPrefix(z, "90.") {
+							add(z)
+						}
+					case map[string]any:
+						if code := stringValue(z, "stockCode", "code"); code != "" {
+							add(code)
+						}
 					}
 				}
 			}
@@ -264,8 +339,15 @@ func extractCodes(m map[string]any) []string {
 	}
 	for _, k := range []string{"content", "summary", "digest", "rich_text", "title"} {
 		if s, ok := m[k].(string); ok {
-			for _, match := range codePattern.FindAllStringSubmatch(s, -1) {
-				add(match[1])
+			for _, idx := range codePattern.FindAllStringIndex(s, -1) {
+				start, end := idx[0], idx[1]
+				if start > 0 && (s[start-1] == '.' || s[start-1] >= '0' && s[start-1] <= '9') {
+					continue
+				}
+				if end < len(s) && s[end] >= '0' && s[end] <= '9' {
+					continue
+				}
+				add(s[start:end])
 			}
 		}
 	}
@@ -275,21 +357,10 @@ func normalizeCode(code, prefix string) string {
 	if len(code) != 6 {
 		return ""
 	}
-	switch prefix {
-	case "1":
-		return "sh" + code
-	case "0":
-		return "sz" + code
-	case "2":
-		return "bj" + code
+	if prefix == "90" {
+		return ""
 	}
-	if strings.HasPrefix(code, "6") {
-		return "sh" + code
-	}
-	if strings.HasPrefix(code, "8") {
-		return "bj" + code
-	}
-	return "sz" + code
+	return code
 }
 func allDigits(s string) bool {
 	for _, r := range s {
@@ -318,6 +389,53 @@ func safeURL(s string) string {
 }
 func cleanText(s string) string {
 	s = html.UnescapeString(s)
-	s = regexp.MustCompile(`<[^>]*>`).ReplaceAllString(s, " ")
+	s = htmlTagPattern.ReplaceAllString(s, " ")
 	return strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+}
+
+func sourceImportance(source string, m map[string]any, tags []string) (int, []string) {
+	score := 0
+	add := func(reason string, points int) { score += points; tags = append(tags, "source:"+reason) }
+	if source == "wallstreetcn" {
+		v := intValue(m, "score", "importance")
+		if v >= 3 {
+			add("wallstreetcn_score_3", 2)
+		} else if v == 2 {
+			add("wallstreetcn_score_2", 1)
+		}
+	}
+	if source == "ths_724" && (intValue(m, "color") >= 2 || intValue(m, "import") >= 3) {
+		add("ths_color", 1)
+	}
+	if source == "jin10" && intValue(m, "important") > 0 {
+		add("jin10_important", 1)
+	}
+	if (source == "eastmoney_101" || source == "eastmoney_102") && intValue(m, "titleColor") >= 3 {
+		add("eastmoney_title_color", 1)
+	}
+	return score, unique(tags)
+}
+
+func intValueFromAny(root any, key string) int {
+	if m, ok := root.(map[string]any); ok {
+		return intValue(m, key)
+	}
+	return 0
+}
+
+func intValue(m map[string]any, keys ...string) int {
+	for _, key := range keys {
+		switch v := m[key].(type) {
+		case float64:
+			return int(v)
+		case int:
+			return v
+		case string:
+			n, _ := strconv.Atoi(v)
+			if n != 0 {
+				return n
+			}
+		}
+	}
+	return 0
 }

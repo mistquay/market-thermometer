@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseFixturesNormalizesNews(t *testing.T) {
@@ -17,7 +19,7 @@ func TestParseFixturesNormalizesNews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cursor != "123456" || len(items) != 1 || items[0].Codes[0] != "sh600000" || items[0].URL != "" || items[0].Content != "摘要 正文" {
+	if cursor != "123456" || len(items) != 1 || items[0].Codes[0] != "600000" || items[0].URL != "" || items[0].Content != "摘要 正文" || items[0].Importance != 1 {
 		t.Fatalf("eastmoney parse=%+v cursor=%q", items, cursor)
 	}
 	body, err = os.ReadFile(filepath.Join(root, "sina.json"))
@@ -43,12 +45,37 @@ func TestParseFixturesNormalizesNews(t *testing.T) {
 }
 
 func TestNormalizeCodePrefixTable(t *testing.T) {
-	checks := map[string]string{"1.600000": "sh600000", "0.000001": "sz000001", "2.830000": "bj830000"}
+	checks := map[string]string{"1.600000": "600000", "0.000001": "000001", "2.830000": "830000"}
 	for input, want := range checks {
 		parts := []rune(input)
 		got := normalizeCode(string(parts[2:]), string(parts[0]))
 		if got != want {
 			t.Fatalf("%s got %s want %s", input, got, want)
 		}
+	}
+}
+
+func TestNewsParsingUsesKnownListsAndShanghaiTime(t *testing.T) {
+	items, _, err := parseJSON("wallstreetcn", []byte(`{"data":{"items":[{"id":"1","title":"央行","display_time":1733187600}],"related_themes":[{"id":"fake","title":"不要入库"}]}}`))
+	if err != nil || len(items) != 1 {
+		t.Fatalf("items=%+v err=%v", items, err)
+	}
+	if got := time.UnixMilli(items[0].TS).UTC().Format(time.RFC3339); got != "2024-12-03T01:00:00Z" {
+		t.Fatalf("display_time parsed as %s", got)
+	}
+	if got := parseTimestamp("2026-12-03 09:00:00"); got != time.Date(2026, 12, 3, 1, 0, 0, 0, time.UTC).UnixMilli() {
+		t.Fatalf("Shanghai timestamp=%d", got)
+	}
+}
+
+func TestNewsCodeExtractionAndRSSDate(t *testing.T) {
+	m := map[string]any{"stockList": []any{"90.BK0800", "1.600000"}, "stock": []any{map[string]any{"stockCode": "000001"}}, "content": "涨跌 600519 830000 920001 0.000123"}
+	got := extractCodes(m)
+	joined := strings.Join(got, ",")
+	if strings.Contains(joined, "BK0800") || strings.Contains(joined, "000123") || !strings.Contains(joined, "600519") || !strings.Contains(joined, "830000") || !strings.Contains(joined, "920001") {
+		t.Fatalf("codes=%v", got)
+	}
+	if ts := parseRSSDate("Thu, 03 Dec 2026 01:00:00 GMT"); ts != time.Date(2026, 12, 3, 1, 0, 0, 0, time.UTC).UnixMilli() {
+		t.Fatalf("rss ts=%d", ts)
 	}
 }
