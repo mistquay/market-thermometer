@@ -307,8 +307,8 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | S4 | `crypto_bar` 增加交易所与市场维度 | [x] | 副本迁移 20 组行数一致，BTCUSDT 1d 50 根逐字段一致，重复迁移幂等。 |
 | N1 | 新闻存储与保留期 | [x] | SQLite `news_item`/`news_code`、分批清理、配置默认值和单元测试通过。 |
 | N2 | `KindNews` 与内置新闻源 | [x] | 内置 9 源解析、纯文本/UTC/URL/代码归一、金十默认关闭过滤和脱敏 fixture 测试通过；外部协议增加 `news.fetch`。 |
-| N3 | `NewsHub` 采集、去重、重要度 | [x] | NewsHub 完成跨源 10 分钟去重、Jaccard 规则、重要度与 tags、指数前置调度循环；`mt news fetch` 输出每源抓取/入库/错误。 |
-| N4 | 新闻 API 与 SSE | [x] | `/api/news`、证券新闻接口均鉴权，支持 since/before/limit/codes/minImportance/market 分页筛选；SSE `news`/`news:important` 白名单和 16 个混合行情主题计数测试通过。 |
+| N3 | `NewsHub` 采集、去重、重要度 | [x] | 副本两轮 `mt news fetch`（间隔约 106 秒）每轮 9 源抓取 308 条；库内累计 317 条、309 个簇，重要度分布 0/1/2 = 286/29/2，抽查了全部 2 条 `importance>=2`，理由分别为“加息+关联证券”和“证监会+关联证券”。 |
+| N4 | 新闻 API 与 SSE | [x] | 副本 8093 登录后 `/api/news?limit=2` 返回 200，未登录返回 401；个股新闻接口返回 200；`/api/stream?topics=news` 首包 `: connected`，主题白名单通过。 |
 | N5 | 全局实时新闻栏 | [ ] | |
 | N6 | 个股新闻与 K 线标记 | [ ] | |
 | N7 | 突发新闻推送 | [ ] | |
