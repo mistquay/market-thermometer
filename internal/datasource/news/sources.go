@@ -110,7 +110,8 @@ func parseJSON(source string, body []byte) ([]ds.NewsItem, string, error) {
 	if err := json.Unmarshal(body, &root); err != nil {
 		return nil, "", err
 	}
-	if code := intValueFromAny(root, "code"); code != 0 && code != 1 {
+	code := intValueFromAny(root, "code")
+	if (source == "eastmoney_101" || source == "eastmoney_102") && code != 0 && code != 1 {
 		return nil, "", fmt.Errorf("news source %s: business code %d", source, code)
 	}
 	items := []ds.NewsItem{}
