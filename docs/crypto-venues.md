@@ -29,3 +29,15 @@
 
 - 端点可达性随网络和地区策略变化，同一主机在不同时间可能返回 451 或 200。
 - 将币安现货地址配置为主站与 `data-stream.binance.vision` 候选列表，遇到 451/403 时短路并在健康状态恢复后重试。Polymarket 现货仍需保持“币安现货”语义，不能改为合约或 OKX 价格。
+
+## X1 复测（2026-12-04）
+
+X1 实现当日温和复测（本机直连、未设代理、顺序请求，每地址一次 `/api/v3/time` 与一次 BTCUSDT 1d K 线 `limit=5`）：
+
+| 地址 | /api/v3/time | klines limit=5 |
+|---|---|---|
+| `api.binance.com` | 200 | 200 |
+| `data-api.binance.vision` | 200 | 200（响应体确认为真实 K 线数组，另做一次确认请求） |
+
+- 主站 2026-12-03 返回 451、2026-12-04 返回 200，印证可达性随网络与地区策略变化；X1 因此采用运行时候选列表 + 451/403 短路 30 分钟，不在配置中写死地址。
+- 代码口径：现货 REST 候选 `api.binance.com` → `data-api.binance.vision`；现货 WS 候选 `stream.binance.com` → `data-stream.binance.vision`（`livehub` 与 `pmws` 共用口径）；`fapi`/`fstream` 无公共镜像，只做 451/403 短路与源健康记录。全部候选短路时 REST 报错、WS 等待最早到期时刻再探测；插件配置固定地址时不切换。
