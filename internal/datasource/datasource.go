@@ -26,19 +26,19 @@ type Source interface {
 
 // NewsItem 是外部新闻源统一输出的纯文本条目。时间戳统一为 UTC 毫秒。
 type NewsItem struct {
-	ID         string   `json:"id"`
-	Source     string   `json:"source"`
-	TS         int64    `json:"ts"`
-	Title      string   `json:"title"`
-	Content    string   `json:"content"`
-	URL        string   `json:"url"`
-	Codes      []string `json:"codes"`
-	Tags       []string `json:"tags"`
-	Importance int      `json:"importance"`
-	ClusterID  string   `json:"clusterId"`
-	Market     string   `json:"market"`
-	FirstSeen  int64    `json:"firstSeen"`
-	Sources    []string `json:"sources"`
+	ID            string   `json:"id"`
+	Source        string   `json:"source"`
+	TS            int64    `json:"ts"`
+	Title         string   `json:"title"`
+	Content       string   `json:"content"`
+	URL           string   `json:"url"`
+	Codes         []string `json:"codes"`
+	Tags          []string `json:"tags"`
+	Importance    int      `json:"importance"`
+	ClusterID     string   `json:"clusterId"`
+	Market        string   `json:"market"`
+	FirstSeen     int64    `json:"firstSeen"`
+	Sources       []string `json:"sources"`
 	LLMSentiment  string   `json:"llmSentiment,omitempty"`
 	LLMsectors    []string `json:"llmSectors,omitempty"`
 	LLMConfidence float64  `json:"llmConfidence,omitempty"`
