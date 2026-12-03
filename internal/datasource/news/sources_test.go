@@ -88,6 +88,24 @@ func TestParseOKXAnnouncementDetailsFixture(t *testing.T) {
 	}
 }
 
+func TestParseEastmoneyNoticeFields(t *testing.T) {
+	body := []byte(`{"data":{"list":[{"art_code":"AN202612031832341901","title":"交控科技公告","display_time":"2026-12-03 16:40:03:691","codes":[{"stock_code":"688015","market_code":"1"}]}]}}`)
+	items, _, err := parseJSON("eastmoney_notice", body)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("items=%+v err=%v", items, err)
+	}
+	item := items[0]
+	if len(item.Codes) != 1 || item.Codes[0] != "688015" {
+		t.Fatalf("codes=%v", item.Codes)
+	}
+	if item.TS != time.Date(2026, 12, 3, 8, 40, 3, 691000000, time.UTC).UnixMilli() {
+		t.Fatalf("timestamp=%d", item.TS)
+	}
+	if item.URL != "https://data.eastmoney.com/notices/detail/688015/AN202612031832341901.html" {
+		t.Fatalf("url=%q", item.URL)
+	}
+}
+
 func TestNewsCodeExtractionAndRSSDate(t *testing.T) {
 	m := map[string]any{"stockList": []any{"90.BK0800", "1.600000"}, "stock": []any{map[string]any{"stockCode": "000001"}}, "content": "涨跌 600519 830000 920001 0.000123"}
 	got := extractCodes(m)

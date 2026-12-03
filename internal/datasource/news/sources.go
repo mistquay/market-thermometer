@@ -148,6 +148,11 @@ func parseJSON(source string, body []byte) ([]ds.NewsItem, string, error) {
 		firstSeen := time.Now().UnixMilli()
 		item := ds.NewsItem{ID: id, Source: source, Title: cleanText(title), Content: cleanText(content), URL: safeURL(stringValue(m, "url", "link", "docurl")), TS: parseTimestamp(stringValue(m, "showTime", "display_time", "create_time", "ctime", "pTime", "businessPTime", "notice_date", "time")), Market: marketForSource(source), FirstSeen: firstSeen}
 		item.Codes = extractCodes(m)
+		if source == "eastmoney_notice" && item.URL == "" && len(item.Codes) > 0 {
+			if artCode := stringValue(m, "art_code"); artCode != "" {
+				item.URL = "https://data.eastmoney.com/notices/detail/" + item.Codes[0] + "/" + artCode + ".html"
+			}
+		}
 		if item.TS == 0 {
 			item.TS = item.FirstSeen
 		}
@@ -276,6 +281,11 @@ func parseTimestamp(v string) int64 {
 	if v == "" {
 		return 0
 	}
+	if len(v) >= len("2006-01-02 15:04:05:000") && strings.Count(v, ":") == 3 {
+		if i := strings.LastIndexByte(v, ':'); i > 0 {
+			v = v[:i] + "." + v[i+1:]
+		}
+	}
 	if n, e := strconv.ParseInt(v, 10, 64); e == nil {
 		if n < 1e12 {
 			return n * 1000
@@ -283,7 +293,7 @@ func parseTimestamp(v string) int64 {
 		return n
 	}
 	loc, _ := time.LoadLocation("Asia/Shanghai")
-	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02T15:04:05"} {
+	for _, layout := range []string{"2006-01-02 15:04:05.000", "2006-01-02 15:04:05", "2006-01-02T15:04:05"} {
 		if t, e := time.ParseInLocation(layout, v, loc); e == nil {
 			return t.UnixMilli()
 		}
@@ -350,7 +360,7 @@ func extractCodes(m map[string]any) []string {
 							add(z)
 						}
 					case map[string]any:
-						if code := stringValue(z, "stockCode", "code"); code != "" {
+						if code := stringValue(z, "stockCode", "stock_code", "code"); code != "" {
 							add(code)
 						}
 					}
