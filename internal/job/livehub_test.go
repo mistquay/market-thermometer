@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	ds "market-thermometer/internal/datasource"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -61,6 +62,30 @@ func TestLiveQuoteHubNewsDoesNotDuplicateMixedSubscription(t *testing.T) {
 	case event := <-events:
 		t.Fatalf("duplicate news=%+v", event)
 	case <-time.After(30 * time.Millisecond):
+	}
+}
+
+func TestLiveQuoteHubSummarizesLargeNewsBurst(t *testing.T) {
+	h := NewLiveQuoteHub(nil, nil, func() bool { return true })
+	t.Cleanup(h.Close)
+	events, stop := h.Subscribe("news")
+	defer stop()
+	for i := 0; i < 21; i++ {
+		h.PublishNews(ds.NewsItem{ID: "n" + strconv.Itoa(i), Title: "快讯"})
+	}
+	select {
+	case event := <-events:
+		data, ok := event.Data.(map[string]any)
+		if !ok || data["summary"] != true || data["count"] != 21 {
+			t.Fatalf("event=%+v", event)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing burst summary")
+	}
+	select {
+	case event := <-events:
+		t.Fatalf("unexpected individual burst event=%+v", event)
+	case <-time.After(100 * time.Millisecond):
 	}
 }
 

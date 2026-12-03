@@ -201,22 +201,39 @@ func sourceInterval(name string) time.Duration {
 	if name == "eastmoney_notice" {
 		return 90 * time.Second
 	}
-	if strings.Contains(name, "rss") || name == "okx_announce" {
+	if strings.Contains(name, "rss") {
 		return 60 * time.Second
+	}
+	if name == "okx_announce" {
+		return 90 * time.Second
 	}
 	return 20 * time.Second
 }
 
 func (h *NewsHub) sourceInterval(ctx context.Context, name string) time.Duration {
 	base := sourceInterval(name)
-	if name != "eastmoney_101" && name != "eastmoney_102" && name != "sina_724" && name != "ths_724" && name != "eastmoney_notice" {
+	if name != "eastmoney_101" && name != "eastmoney_102" && name != "sina_724" && name != "ths_724" {
 		return base
 	}
-	open, err := h.store.IsTradingDay(ctx, h.now().Format("2006-01-02"))
-	if err == nil && !open {
+	open, err := h.store.IsTradingDay(ctx, h.now().In(shanghaiLocation()).Format("2006-01-02"))
+	if err != nil || !open || !isNewsTradingSession(h.now()) {
 		return 90 * time.Second
 	}
 	return base
+}
+
+func isNewsTradingSession(now time.Time) bool {
+	local := now.In(shanghaiLocation())
+	minutes := local.Hour()*60 + local.Minute()
+	return minutes >= 9*60+15 && minutes <= 15*60+30
+}
+
+func shanghaiLocation() *time.Location {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		return time.FixedZone("CST", 8*60*60)
+	}
+	return loc
 }
 
 func (h *NewsHub) saveFetched(ctx context.Context, source string, items []ds.NewsItem) {
@@ -389,7 +406,8 @@ func normalizeNewsTitle(s string) string {
 	s = strings.TrimSpace(s)
 	runes := []rune(s)
 	for i, r := range runes {
-		if (r == ':' || r == '：') && i < 12 {
+		prefix := string(runes[:i])
+		if (r == ':' || r == '：') && i > 0 && i <= 4 && newsTitlePrefix(prefix) {
 			runes = runes[i+1:]
 			break
 		}
@@ -403,12 +421,26 @@ func normalizeNewsTitle(s string) string {
 	}
 	return strings.Trim(b.String(), "【】")
 }
+
+func newsTitlePrefix(prefix string) bool {
+	switch prefix {
+	case "快讯", "突发", "消息", "简讯", "直播", "市场":
+		return true
+	default:
+		return false
+	}
+}
 func jaccard(a, b string) float64 {
 	if a == "" || b == "" {
 		return 0
 	}
 	for _, pair := range [][2]string{{"上调", "下调"}, {"涨", "跌"}, {"增", "减"}, {"买入", "卖出"}} {
 		if strings.Contains(a, pair[0]) != strings.Contains(b, pair[0]) || strings.Contains(a, pair[1]) != strings.Contains(b, pair[1]) {
+			return 0
+		}
+	}
+	for _, word := range []string{"不", "未", "否认", "暂停", "终止"} {
+		if strings.Contains(a, word) != strings.Contains(b, word) {
 			return 0
 		}
 	}

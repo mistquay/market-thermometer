@@ -42,9 +42,9 @@ func NewBuiltin(client *http.Client) []ds.NewsSource {
 		&Source{name: "sina_724", endpoint: "https://zhibo.sina.com.cn/api/zhibo/feed?zhibo_id=152", client: client, interval: 20 * time.Second, headers: common},
 		&Source{name: "wallstreetcn", endpoint: "https://api-one-wscn.awtmt.com/apiv1/content/lives?channel=global-channel", client: client, interval: 20 * time.Second, headers: common},
 		&Source{name: "ths_724", endpoint: "https://news.10jqka.com.cn/tapp/news/push/stock/", client: client, interval: 20 * time.Second, headers: common},
-		&Source{name: "jin10", endpoint: "https://flash-api.jin10.com/get_flash_list", client: client, interval: 90 * time.Second, headers: http.Header{"User-Agent": []string{"Mozilla/5.0"}, "Accept": []string{"application/json"}, "Referer": []string{"https://www.jin10.com/"}, "x-app-id": []string{"web"}, "x-version": []string{"1.0.0"}}},
+		&Source{name: "jin10", endpoint: "https://flash-api.jin10.com/get_flash_list", client: client, interval: 90 * time.Second, headers: http.Header{"User-Agent": []string{"Mozilla/5.0"}, "Accept": []string{"application/json"}, "Referer": []string{"https://www.jin10.com/"}, "x-app-id": []string{"bVBF4FyRTn5NJF5n"}, "x-version": []string{"1.0.0"}}},
 		&Source{name: "eastmoney_notice", endpoint: "https://np-anotice-stock.eastmoney.com/api/security/ann?sr=-1&page_size=50&page_index=1&ann_type=A&client_source=web&f_node=0&s_node=0", client: client, interval: 90 * time.Second, headers: common},
-		&Source{name: "okx_announce", endpoint: "https://www.okx.com/api/v5/support/announcements?locale=zh-CN&page=1&limit=20", client: client, interval: 60 * time.Second, headers: common},
+		&Source{name: "okx_announce", endpoint: "https://www.okx.com/api/v5/support/announcements?locale=zh-CN&page=1&limit=20", client: client, interval: 90 * time.Second, headers: common},
 		&Source{name: "coindesk_rss", endpoint: "https://www.coindesk.com/arc/outboundfeeds/rss/", client: client, interval: 60 * time.Second, headers: http.Header{"User-Agent": []string{"Mozilla/5.0"}, "Accept": []string{"application/rss+xml,application/xml"}}},
 		&Source{name: "cointelegraph_rss", endpoint: "https://cointelegraph.com/rss", client: client, interval: 60 * time.Second, headers: http.Header{"User-Agent": []string{"Mozilla/5.0"}, "Accept": []string{"application/rss+xml,application/xml"}}},
 	}
@@ -114,6 +114,14 @@ func parseJSON(source string, body []byte) ([]ds.NewsItem, string, error) {
 	if (source == "eastmoney_101" || source == "eastmoney_102") && code != 0 && code != 1 {
 		return nil, "", fmt.Errorf("news source %s: business code %d", source, code)
 	}
+	if m, ok := root.(map[string]any); ok {
+		if data, exists := m["data"]; exists && data == nil {
+			return nil, "", fmt.Errorf("news source %s: empty data", source)
+		}
+		if success, exists := m["success"].(bool); exists && !success {
+			return nil, "", fmt.Errorf("news source %s: business failure", source)
+		}
+	}
 	items := []ds.NewsItem{}
 	seen := map[string]bool{}
 	var next string
@@ -130,6 +138,9 @@ func parseJSON(source string, body []byte) ([]ds.NewsItem, string, error) {
 		}
 		id := stringValue(m, "id", "code", "art_code", "objectID", "seq", "guid")
 		title := stringValue(m, "title", "title_ch", "subject", "rich_text", "content_text")
+		if source == "jin10" && title == "" {
+			title = stringValue(m, "vip_title", "content")
+		}
 		if title == "" {
 			continue
 		}

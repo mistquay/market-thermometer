@@ -70,6 +70,8 @@ type LiveQuoteHub struct {
 	symbols      []string
 	proxy        string
 	stopExchange context.CancelFunc
+	newsBurst    []ds.NewsItem
+	newsTimer    *time.Timer
 }
 
 func (h *LiveQuoteHub) SetStockBatch(batch func(context.Context, []StockQuoteRequest) (map[string]any, error)) {
@@ -308,8 +310,56 @@ func (h *LiveQuoteHub) publish(key string, forTopic *liveTopic, event LiveEvent,
 
 func (h *LiveQuoteHub) PublishNews(item ds.NewsItem) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.newsBurst = append(h.newsBurst, item)
+	if h.newsTimer == nil {
+		h.newsTimer = time.AfterFunc(50*time.Millisecond, h.flushNewsBurst)
+	}
+	h.mu.Unlock()
+}
+
+func (h *LiveQuoteHub) flushNewsBurst() {
+	h.mu.Lock()
+	items := slices.Clone(h.newsBurst)
+	h.newsBurst = nil
+	h.newsTimer = nil
 	recipients := map[chan LiveEvent]struct{}{}
+	if len(items) > 20 {
+		important := 0
+		for _, item := range items {
+			if item.Importance >= 2 {
+				important++
+			}
+		}
+		for _, topic := range []string{"news", "news:important"} {
+			if topic == "news:important" && important == 0 {
+				continue
+			}
+			t := h.topics[topic]
+			if t == nil {
+				continue
+			}
+			event := LiveEvent{Type: "news", Data: map[string]any{"topic": topic, "summary": true, "count": len(items)}}
+			for client := range t.clients {
+				if _, seen := recipients[client]; seen {
+					continue
+				}
+				recipients[client] = struct{}{}
+				select {
+				case client <- event:
+				default:
+				}
+			}
+		}
+		h.mu.Unlock()
+		return
+	}
+	for _, item := range items {
+		h.publishNewsItemLocked(item, recipients)
+	}
+	h.mu.Unlock()
+}
+
+func (h *LiveQuoteHub) publishNewsItemLocked(item ds.NewsItem, recipients map[chan LiveEvent]struct{}) {
 	for _, topic := range []string{"news", "news:important"} {
 		if topic == "news:important" && item.Importance < 2 {
 			continue

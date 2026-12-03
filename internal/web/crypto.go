@@ -126,8 +126,8 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 				more = true
 			}
 		} else if ferr != nil {
-			// 上游偶发超时/限流时，不把本次已有本地结果丢弃，也不永久锁死
-			more = false
+			// 上游偶发超时/限流时，保留“可能还有更早数据”，下次请求继续重试。
+			more = fetchTo > cryptoMinTsMs
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"klines": ks, "more": more, "source": source})

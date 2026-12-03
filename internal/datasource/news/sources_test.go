@@ -129,3 +129,10 @@ func TestSourceImportanceOnlyCountsEastmoney102(t *testing.T) {
 		t.Fatalf("eastmoney 102 titleColor should add one point: %d", got)
 	}
 }
+
+func TestParseJin10DataFieldsAndLock(t *testing.T) {
+	items, _, err := parseJSON("jin10", []byte(`{"data":[{"id":"1","content":"金十快讯","lock":false,"important":1},{"id":"2","content":"VIP","lock":true}]}`))
+	if err != nil || len(items) != 1 || items[0].Title != "金十快讯" || items[0].Importance != 1 {
+		t.Fatalf("items=%+v err=%v", items, err)
+	}
+}

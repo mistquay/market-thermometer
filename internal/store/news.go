@@ -360,7 +360,8 @@ func (s *Store) CleanupNews(ctx context.Context, now time.Time, retention NewsRe
 WHERE (n.source IN ('eastmoney_notice','okx_announce') AND n.ts<?)
    OR (n.importance>=2 AND n.ts<?)
    OR (n.importance<2 AND n.source NOT IN ('eastmoney_notice','okx_announce') AND n.ts<?
-	       AND NOT EXISTS (SELECT 1 FROM news_code c JOIN stock_watch w ON w.code=c.code WHERE c.id=n.id)) LIMIT ?`, announcementCutoff, importantCutoff, cutoff, batch)
+   AND NOT EXISTS (SELECT 1 FROM news_code c JOIN stock_watch w ON w.code=c.code WHERE c.id=n.id)
+   AND NOT EXISTS (SELECT 1 FROM news_code c JOIN portfolio_item p ON p.code=c.code WHERE c.id=n.id)) LIMIT ?`, announcementCutoff, importantCutoff, cutoff, batch)
 		if err != nil {
 			tx.Rollback()
 			return total, err

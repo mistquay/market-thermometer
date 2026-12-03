@@ -88,6 +88,12 @@ func TestNewsTitleSimilarityUsesBigramsAndRejectsOppositeActions(t *testing.T) {
 	if normalizeNewsTitle("快讯：央行降准") != normalizeNewsTitle("央行降准") {
 		t.Fatalf("prefix was not removed: %q", normalizeNewsTitle("快讯：央行降准"))
 	}
+	if normalizeNewsTitle("A公司：回购进展公告") == normalizeNewsTitle("B公司：回购进展公告") {
+		t.Fatal("different company prefixes must remain distinct")
+	}
+	if jaccard(normalizeNewsTitle("公司暂停回购"), normalizeNewsTitle("公司继续回购")) >= 0.8 {
+		t.Fatal("negated actions must not be clustered")
+	}
 }
 
 func TestNewsImportanceDoesNotTreatEveryCodeAsSecurityInterest(t *testing.T) {
