@@ -180,6 +180,17 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 		sources map[string]bool
 	}{}
 	for _, item := range recent {
+		found := -1
+		for i := range groups {
+			if groups[i].id == item.ClusterID && item.ClusterID != "" {
+				found = i
+				break
+			}
+		}
+		if found >= 0 {
+			groups[found].sources[item.Source] = true
+			continue
+		}
 		groups = append(groups, struct {
 			id, title string
 			ts        int64
@@ -194,6 +205,7 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 		}
 	}
 	out := make([]ds.NewsItem, 0, len(incoming))
+	groupIndexes := make([]int, 0, len(incoming))
 	for _, item := range incoming {
 		if item.TS == 0 {
 			item.TS = now.UnixMilli()
@@ -221,8 +233,11 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 			groups[groupIndex].sources[item.Source] = true
 		}
 		item.ClusterID = groups[groupIndex].id
-		item.Importance, item.Tags = scoreNews(item, keywords, len(groups[groupIndex].sources))
 		out = append(out, item)
+		groupIndexes = append(groupIndexes, groupIndex)
+	}
+	for i := range out {
+		out[i].Importance, out[i].Tags = scoreNews(out[i], keywords, len(groups[groupIndexes[i]].sources))
 	}
 	return out
 }
