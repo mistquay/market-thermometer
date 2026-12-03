@@ -34,8 +34,8 @@ func NewBuiltin(client *http.Client) []ds.NewsSource {
 	}
 	common := http.Header{"User-Agent": []string{"Mozilla/5.0"}, "Accept": []string{"application/json"}}
 	return []ds.NewsSource{
-		&Source{name: "eastmoney_101", endpoint: "https://np-weblist.eastmoney.com/comm/web/getFastNewsList?biz=web_724&client=web&fastColumn=101&sortEnd=0&pageSize=20", client: client, interval: 20 * time.Second, headers: common},
-		&Source{name: "eastmoney_102", endpoint: "https://np-weblist.eastmoney.com/comm/web/getFastNewsList?biz=web_724&client=web&fastColumn=102&sortEnd=0&pageSize=20", client: client, interval: 20 * time.Second, headers: common},
+		&Source{name: "eastmoney_101", endpoint: "https://np-weblist.eastmoney.com/comm/web/getFastNewsList?biz=web_724&client=web&fastColumn=101&sortEnd=0&pageSize=20&req_trace=00000000000000000000000000000001", client: client, interval: 20 * time.Second, headers: common},
+		&Source{name: "eastmoney_102", endpoint: "https://np-weblist.eastmoney.com/comm/web/getFastNewsList?biz=web_724&client=web&fastColumn=102&sortEnd=0&pageSize=20&req_trace=00000000000000000000000000000001", client: client, interval: 20 * time.Second, headers: common},
 		&Source{name: "sina_724", endpoint: "https://zhibo.sina.com.cn/api/zhibo/feed?zhibo_id=152", client: client, interval: 20 * time.Second, headers: common},
 		&Source{name: "wallstreetcn", endpoint: "https://api-one-wscn.awtmt.com/apiv1/content/lives?channel=global-channel", client: client, interval: 20 * time.Second, headers: common},
 		&Source{name: "ths_724", endpoint: "https://news.10jqka.com.cn/tapp/news/push/stock/", client: client, interval: 20 * time.Second, headers: common},
