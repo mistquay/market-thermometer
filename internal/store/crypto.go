@@ -209,7 +209,37 @@ func (s *Store) KlinesBeforeWithSource(ctx context.Context, symbol, interval str
 	if limit <= 0 {
 		return []ds.Kline{}, "", nil
 	}
-	bars, source, _, err := s.queryPreferredKlines(ctx, s.cryptoSourceOrder(), "spot", symbol, interval, 0, to)
+	upper := to
+	d, ok := ds.KlineIntervals[interval]
+	if !ok {
+		return nil, "", errors.New("unsupported interval")
+	}
+	venues := s.cryptoSourceOrder()
+	if upper == 0 {
+		var maxT sql.NullInt64
+		args := []any{"spot", symbol, interval}
+		where := `market=? AND symbol=? AND interval=?`
+		if len(venues) > 0 {
+			ph := strings.TrimSuffix(strings.Repeat("?,", len(venues)), ",")
+			where += ` AND venue IN (` + ph + `)`
+			for _, venue := range venues {
+				args = append(args, venue)
+			}
+		}
+		if err := s.duck.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_bar WHERE `+where, args...).Scan(&maxT); err != nil {
+			return nil, "", err
+		}
+		upper = maxT.Int64
+	}
+	if upper == 0 {
+		return []ds.Kline{}, "", nil
+	}
+	from := upper - int64(limit+4)*d.Milliseconds()
+	queryTo := upper
+	if to == 0 {
+		queryTo += d.Milliseconds()
+	}
+	bars, source, _, err := s.queryPreferredKlines(ctx, venues, "spot", symbol, interval, from, queryTo)
 	if err != nil {
 		return nil, "", err
 	}
@@ -231,11 +261,21 @@ func (s *Store) KlineLastForVenue(ctx context.Context, venue, market, symbol, in
 }
 
 func (s *Store) KlineLast(ctx context.Context, symbol, interval string) (int64, error) {
-	bars, _, err := s.KlinesBeforeWithSource(ctx, symbol, interval, 0, 1)
-	if err != nil || len(bars) == 0 {
+	venues := s.cryptoSourceOrder()
+	args := []any{"spot", symbol, interval}
+	where := `market=? AND symbol=? AND interval=?`
+	if len(venues) > 0 {
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(venues)), ",")
+		where += ` AND venue IN (` + ph + `)`
+		for _, venue := range venues {
+			args = append(args, venue)
+		}
+	}
+	var maxT sql.NullInt64
+	if err := s.duck.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_bar WHERE `+where, args...).Scan(&maxT); err != nil {
 		return 0, err
 	}
-	return bars[len(bars)-1].T, nil
+	return maxT.Int64, nil
 }
 
 type KlineCoverage struct {

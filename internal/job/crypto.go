@@ -77,6 +77,15 @@ func (c *CryptoSyncer) Symbols() []string {
 	return append([]string(nil), c.symbols...)
 }
 
+func (c *CryptoSyncer) Venues() []string {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return klineSourceNames(c.sources)
+}
+
 // Reconfigure 热更新加密行情数据源、品种与周期配置（无需重启进程）。
 func (c *CryptoSyncer) Reconfigure(sources []ds.KlineSource, symbols []string, history map[string]int, every time.Duration) {
 	if c == nil {
