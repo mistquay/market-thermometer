@@ -15,6 +15,7 @@ import { SetAlertButton } from './PriceAlerts'
 import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from './kline/TechnicalControls'
 import { isQuoteTarget, quoteHash, readRecentSecurities, rememberSecurity, type RecentSec } from './quoteTargets'
 import { rememberPaletteVisit } from './paletteRoutes'
+import { newsMarkerDate } from './newsLogic.mjs'
 
 const KIND_TEXT: Record<string, string> = { stock: '股票', fund: '场内基金', ofund: '场外基金', index: '指数' }
 const CORE_ETFS: RecentSec[] = [
@@ -259,8 +260,11 @@ export default function Quote() {
 
   useEffect(() => {
     if (!target || (target.kind !== 'stock' && target.kind !== 'fund')) { setSecurityNews([]); return }
-    api.securityNews(target.kind, target.code).then(setSecurityNews).catch(() => setSecurityNews([]))
-  }, [target?.kind, target?.code])
+    let active = true
+    setSecurityNews([])
+    api.securityNews(target.kind, target.code).then(news => { if (active) setSecurityNews(news) }).catch(() => { if (active) setSecurityNews([]) })
+    return () => { active = false }
+  }, [target])
 
   const stockTarget = target && (target.kind === 'stock' || target.kind === 'fund') ? target : null
   const lastMinute = useRef('')
@@ -603,7 +607,7 @@ export default function Quote() {
       if (!tradeFocus.open) markers.push({ date: tradeFocus.to, side: 'sell', text: '策略清仓' })
     }
     const newsByDate = new Map<string, NewsItem[]>()
-    for (const item of securityNews) { if (item.importance < 2) continue; const date = new Date(item.ts).toISOString().slice(0, 10); const list = newsByDate.get(date) ?? []; if (list.length < 5) { list.push(item); newsByDate.set(date, list) } }
+    for (const item of securityNews) { if (item.importance < 2) continue; const date = newsMarkerDate(item.ts, dates); const list = newsByDate.get(date) ?? []; if (list.length < 5) { list.push(item); newsByDate.set(date, list) } }
     for (const [date, list] of newsByDate) markers.push({ date, side: 'sell', text: `新闻 ${list.length}`, detail: list.map(item => item.title).join('；') })
     const base = {
       dates,
@@ -909,7 +913,7 @@ export default function Quote() {
           <span className="muted text-xs">Alt + ↑ / ↓ 切换</span>
         </section>}
         <div className="quote-resizer quote-resizer-right" role="separator" aria-orientation="vertical" aria-label="调整右栏宽度" onPointerDown={(event) => beginResize('right', event)} />
-        <QuoteResearchPane data={data} liveQuote={liveQuote} recentAlertLogs={recentAlertLogs} rightSections={rightSections} setRightSections={setRightSections} mobilePane={mobilePane} setMobilePane={setMobilePane} />
+        <QuoteResearchPane data={data} liveQuote={liveQuote} news={securityNews} recentAlertLogs={recentAlertLogs} rightSections={rightSections} setRightSections={setRightSections} mobilePane={mobilePane} setMobilePane={setMobilePane} />
         </div>
         <div className="quote-mobile-actions" aria-label="移动端工作区抽屉">
           <button type="button" className="btn btn-ghost text-xs" onClick={() => setMobilePane('left')}>自选 / 最近</button>

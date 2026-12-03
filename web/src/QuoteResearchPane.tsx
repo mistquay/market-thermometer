@@ -1,11 +1,9 @@
 import { fmtNumber } from './fmt'
-import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
-import { api, type LiveQuote, type NewsItem, type SecuritySeries } from './api'
+import { type Dispatch, type SetStateAction } from 'react'
+import { type LiveQuote, type NewsItem, type SecuritySeries } from './api'
 import { NotesBox } from './NotesBox'
 
-export default function QuoteResearchPane({ data, liveQuote, recentAlertLogs, rightSections, setRightSections, mobilePane, setMobilePane }: { data: SecuritySeries | null; liveQuote: LiveQuote | null; recentAlertLogs: { id: number; triggeredAt: number; message: string }[]; rightSections: { orderbook: boolean; alerts: boolean; notes: boolean }; setRightSections: Dispatch<SetStateAction<{ orderbook: boolean; alerts: boolean; notes: boolean }>>; mobilePane: 'left' | 'right' | null; setMobilePane: (next: 'left' | 'right' | null) => void }) {
-  const [news, setNews] = useState<NewsItem[]>([])
-  useEffect(() => { if (!data || (data.kind !== 'stock' && data.kind !== 'fund')) { setNews([]); return }; api.securityNews(data.kind, data.code).then(setNews).catch(() => setNews([])) }, [data?.kind, data?.code])
+export default function QuoteResearchPane({ data, liveQuote, news, recentAlertLogs, rightSections, setRightSections, mobilePane, setMobilePane }: { data: SecuritySeries | null; liveQuote: LiveQuote | null; news: NewsItem[]; recentAlertLogs: { id: number; triggeredAt: number; message: string }[]; rightSections: { orderbook: boolean; alerts: boolean; notes: boolean }; setRightSections: Dispatch<SetStateAction<{ orderbook: boolean; alerts: boolean; notes: boolean }>>; mobilePane: 'left' | 'right' | null; setMobilePane: (next: 'left' | 'right' | null) => void }) {
   return (
         <aside className={`quote-workspace-pane quote-workspace-actions ${mobilePane === 'right' ? 'mobile-open' : ''}`} aria-label="盘口与研究工具">
           <div className="quote-workspace-title">盘口与研究</div>
