@@ -152,6 +152,82 @@ CREATE TABLE IF NOT EXISTS pm_price (
 );
 `
 
+const cryptoBarVenueMarketMigration = "crypto_bar_venue_market_v2"
+
+// migrateCryptoBarVenueMarket 将旧版 crypto_bar 原子迁移到带交易所与市场维度的主键。
+// DuckDB 的主键不能原地修改，因此整段 DDL 与数据复制都在同一个事务中完成。
+func (s *Store) migrateCryptoBarVenueMarket() error {
+	ctx := context.Background()
+	s.duckWriteMu.Lock()
+	defer s.duckWriteMu.Unlock()
+
+	var done bool
+	if err := s.duck.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM analytical_migration WHERE name=?)`, cryptoBarVenueMarketMigration).Scan(&done); err != nil {
+		return err
+	}
+	if done {
+		return nil
+	}
+
+	tx, err := s.duck.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `PRAGMA table_info('crypto_bar')`)
+	if err != nil {
+		return err
+	}
+	columns := map[string]bool{}
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, pk any
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &defaultValue, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		columns[strings.ToLower(name)] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if !columns["venue"] || !columns["market"] {
+		if _, err := tx.ExecContext(ctx, `CREATE TABLE crypto_bar_v2 (
+  venue    TEXT NOT NULL,
+  market   TEXT NOT NULL,
+  symbol   TEXT NOT NULL,
+  interval TEXT NOT NULL,
+  t        BIGINT NOT NULL,
+  open     DOUBLE NOT NULL,
+  high     DOUBLE NOT NULL,
+  low      DOUBLE NOT NULL,
+  close    DOUBLE NOT NULL,
+  volume   DOUBLE NOT NULL,
+  quote    DOUBLE NOT NULL,
+  source   TEXT NOT NULL,
+  PRIMARY KEY (venue, market, symbol, interval, t)
+)`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO crypto_bar_v2(venue,market,symbol,interval,t,open,high,low,close,volume,quote,source)
+SELECT source, 'spot', symbol, interval, t, open, high, low, close, volume, quote, source FROM crypto_bar`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DROP TABLE crypto_bar`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE crypto_bar_v2 RENAME TO crypto_bar`); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO analytical_migration(name) VALUES (?) ON CONFLICT DO NOTHING`, cryptoBarVenueMarketMigration); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 const tickSchema = `
 CREATE TABLE IF NOT EXISTS pm_book_token (
   id    INTEGER PRIMARY KEY,
@@ -402,7 +478,12 @@ func (s *Store) migrateLegacyToDuckDB() error {
 			if !sqliteHasTable(ctx, s.db, sp.table) {
 				continue
 			}
-			n, err := copyTableStream(ctx, s.db, sp.dst, sp.dstLabel, sp.table, sp.cols, sp.ins, sp.ncols, sp.batch)
+			var n int
+			if sp.table == "crypto_bar" && cryptoBarHasVenue(ctx, sp.dst) {
+				n, err = copyLegacyCryptoBar(ctx, s.db, sp.dst)
+			} else {
+				n, err = copyTableStream(ctx, s.db, sp.dst, sp.dstLabel, sp.table, sp.cols, sp.ins, sp.ncols, sp.batch)
+			}
 			if err != nil {
 				return err
 			}
@@ -434,6 +515,54 @@ func (s *Store) migrateLegacyToDuckDB() error {
 		settings["duckdb.tick_split_v1"] = "1"
 	}
 	return s.SetSettings(ctx, settings)
+}
+
+func cryptoBarHasVenue(ctx context.Context, db *sql.DB) bool {
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info('crypto_bar')`)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, defaultValue, pk any
+		if rows.Scan(&cid, &name, &typ, &notNull, &defaultValue, &pk) == nil && strings.EqualFold(name, "venue") {
+			return true
+		}
+	}
+	return false
+}
+
+func copyLegacyCryptoBar(ctx context.Context, src, dst *sql.DB) (int, error) {
+	rows, err := src.QueryContext(ctx, `SELECT symbol, interval, t, open, high, low, close, volume, quote, source FROM crypto_bar`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	tx, err := dst.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	count := 0
+	for rows.Next() {
+		var symbol, interval, source string
+		var t int64
+		var open, high, low, closePrice, volume, quote float64
+		if err := rows.Scan(&symbol, &interval, &t, &open, &high, &low, &closePrice, &volume, &quote, &source); err != nil {
+			return count, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO crypto_bar(venue,market,symbol,interval,t,open,high,low,close,volume,quote,source)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, source, "spot", symbol, interval, t, open, high, low, closePrice, volume, quote, source); err != nil {
+			return count, err
+		}
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		return count, err
+	}
+	return count, tx.Commit()
 }
 
 func (s *Store) migrateLegacyTick(ctx context.Context, legacyTick string) (int, error) {

@@ -3,12 +3,32 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 
 	ds "market-thermometer/internal/datasource"
 )
 
+// SetCryptoSourceOrder 保存 crypto.sources 的优先顺序，供兼容读取接口选择首个有数据的来源。
+func (s *Store) SetCryptoSourceOrder(sources []string) {
+	s.cryptoSourceMu.Lock()
+	s.cryptoSources = append([]string(nil), sources...)
+	s.cryptoSourceMu.Unlock()
+}
+
+func (s *Store) cryptoSourceOrder() []string {
+	s.cryptoSourceMu.RLock()
+	defer s.cryptoSourceMu.RUnlock()
+	return append([]string(nil), s.cryptoSources...)
+}
+
+// SaveKlines 保留旧调用签名，写入现货数据并把 source 同时作为 venue。
 func (s *Store) SaveKlines(ctx context.Context, symbol, interval, source string, ks []ds.Kline) error {
+	return s.SaveKlinesMarket(ctx, source, "spot", symbol, interval, ks)
+}
+
+// SaveKlinesMarket 将一批 K 线写入指定交易所与市场，来源之间不会互相覆盖。
+func (s *Store) SaveKlinesMarket(ctx context.Context, venue, market, symbol, interval string, ks []ds.Kline) error {
 	if len(ks) == 0 {
 		return nil
 	}
@@ -22,30 +42,27 @@ func (s *Store) SaveKlines(ctx context.Context, symbol, interval, source string,
 			dedup = append(dedup, k)
 		}
 	}
-
 	s.duckWriteMu.Lock()
 	defer s.duckWriteMu.Unlock()
-
 	tx, err := s.duck.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-
 	const chunk = 400
 	for i := 0; i < len(dedup); i += chunk {
 		part := dedup[i:min(i+chunk, len(dedup))]
 		var sb strings.Builder
-		sb.WriteString(`INSERT INTO crypto_bar(symbol,interval,t,open,high,low,close,volume,quote,source) VALUES `)
-		args := make([]any, 0, len(part)*10)
+		sb.WriteString(`INSERT INTO crypto_bar(venue,market,symbol,interval,t,open,high,low,close,volume,quote,source) VALUES `)
+		args := make([]any, 0, len(part)*12)
 		for j, k := range part {
 			if j > 0 {
 				sb.WriteByte(',')
 			}
-			sb.WriteString(`(?,?,?,?,?,?,?,?,?,?)`)
-			args = append(args, symbol, interval, k.T, k.Open, k.High, k.Low, k.Close, k.Volume, k.Quote, source)
+			sb.WriteString(`(?,?,?,?,?,?,?,?,?,?,?,?)`)
+			args = append(args, venue, market, symbol, interval, k.T, k.Open, k.High, k.Low, k.Close, k.Volume, k.Quote, venue)
 		}
-		sb.WriteString(` ON CONFLICT(symbol,interval,t) DO UPDATE SET open=excluded.open, high=excluded.high, low=excluded.low, close=excluded.close,
+		sb.WriteString(` ON CONFLICT(venue,market,symbol,interval,t) DO UPDATE SET open=excluded.open, high=excluded.high, low=excluded.low, close=excluded.close,
 			volume=excluded.volume, quote=excluded.quote, source=excluded.source`)
 		if _, err := tx.ExecContext(ctx, sb.String(), args...); err != nil {
 			return err
@@ -54,12 +71,49 @@ func (s *Store) SaveKlines(ctx context.Context, symbol, interval, source string,
 	return tx.Commit()
 }
 
-func (s *Store) Klines(ctx context.Context, symbol, interval string, from, to int64) ([]ds.Kline, error) {
-	if to == 0 {
-		to = 1 << 62
+// CryptoBars 按交易所和市场读取 K 线。
+func (s *Store) CryptoBars(ctx context.Context, venue, market, symbol, interval string, from, to int64) ([]ds.Kline, error) {
+	if venue == "" || market == "" {
+		return nil, errors.New("venue and market are required")
 	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT t, open, high, low, close, volume, quote FROM crypto_bar
-		WHERE symbol=? AND interval=? AND t>=? AND t<? ORDER BY t`, symbol, interval, from, to)
+	return s.queryKlines(ctx, `WHERE venue=? AND market=? AND symbol=? AND interval=? AND t>=? AND t<?`, []any{venue, market, symbol, interval, from, normalizeKlineTo(to)})
+}
+
+// CryptoBarsPreferred 按优先顺序选择首个有数据的来源，并返回实际交易所。
+func (s *Store) CryptoBarsPreferred(ctx context.Context, venues []string, market, symbol, interval string, from, to int64) ([]ds.Kline, string, error) {
+	if market == "" {
+		market = "spot"
+	}
+	if len(venues) == 0 {
+		venues = s.cryptoSourceOrder()
+	}
+	if len(venues) == 0 {
+		bars, err := s.queryKlines(ctx, `WHERE market=? AND symbol=? AND interval=? AND t>=? AND t<?`, []any{market, symbol, interval, from, normalizeKlineTo(to)})
+		return bars, "", err
+	}
+	var errs []error
+	for _, venue := range venues {
+		bars, err := s.queryKlines(ctx, `WHERE venue=? AND market=? AND symbol=? AND interval=? AND t>=? AND t<?`, []any{venue, market, symbol, interval, from, normalizeKlineTo(to)})
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if len(bars) > 0 {
+			return bars, venue, nil
+		}
+	}
+	return []ds.Kline{}, "", errors.Join(errs...)
+}
+
+func normalizeKlineTo(to int64) int64 {
+	if to == 0 {
+		return 1 << 62
+	}
+	return to
+}
+
+func (s *Store) queryKlines(ctx context.Context, where string, args []any) ([]ds.Kline, error) {
+	rows, err := s.duck.QueryContext(ctx, `SELECT t, open, high, low, close, volume, quote FROM crypto_bar `+where+` ORDER BY t`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -73,39 +127,81 @@ func (s *Store) Klines(ctx context.Context, symbol, interval string, from, to in
 		out = append(out, k)
 	}
 	return out, rows.Err()
+}
+
+// Klines 保持旧接口，默认按配置顺序选择首个有数据的来源。
+func (s *Store) Klines(ctx context.Context, symbol, interval string, from, to int64) ([]ds.Kline, error) {
+	bars, _, err := s.CryptoBarsPreferred(ctx, nil, "spot", symbol, interval, from, to)
+	return bars, err
+}
+
+// KlinesBeforeWithSource 是带实际来源的兼容读取接口。
+func (s *Store) KlinesBeforeWithSource(ctx context.Context, symbol, interval string, to int64, limit int) ([]ds.Kline, string, error) {
+	if limit <= 0 {
+		return []ds.Kline{}, "", nil
+	}
+	to = normalizeKlineTo(to)
+	venues := s.cryptoSourceOrder()
+	if len(venues) == 0 {
+		venues = []string{""}
+	}
+	for _, venue := range venues {
+		where := `WHERE market='spot' AND symbol=? AND interval=? AND t<?`
+		args := []any{symbol, interval, to}
+		if venue != "" {
+			where = `WHERE venue=? AND market='spot' AND symbol=? AND interval=? AND t<?`
+			args = []any{venue, symbol, interval, to}
+		}
+		rows, err := s.duck.QueryContext(ctx, `SELECT t, open, high, low, close, volume, quote FROM crypto_bar `+where+` ORDER BY t DESC LIMIT ?`, append(args, limit)...)
+		if err != nil {
+			return nil, "", err
+		}
+		out := []ds.Kline{}
+		for rows.Next() {
+			var k ds.Kline
+			if err := rows.Scan(&k.T, &k.Open, &k.High, &k.Low, &k.Close, &k.Volume, &k.Quote); err != nil {
+				rows.Close()
+				return nil, "", err
+			}
+			out = append(out, k)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, "", err
+		}
+		if len(out) == 0 {
+			continue
+		}
+		for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+			out[i], out[j] = out[j], out[i]
+		}
+		return out, venue, nil
+	}
+	return []ds.Kline{}, "", nil
 }
 
 func (s *Store) KlinesBefore(ctx context.Context, symbol, interval string, to int64, limit int) ([]ds.Kline, error) {
-	if to == 0 {
-		to = 1 << 62
-	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT t, open, high, low, close, volume, quote FROM crypto_bar
-		WHERE symbol=? AND interval=? AND t<? ORDER BY t DESC LIMIT ?`, symbol, interval, to, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []ds.Kline{}
-	for rows.Next() {
-		var k ds.Kline
-		if err := rows.Scan(&k.T, &k.Open, &k.High, &k.Low, &k.Close, &k.Volume, &k.Quote); err != nil {
-			return nil, err
-		}
-		out = append(out, k)
-	}
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
-	return out, rows.Err()
+	bars, _, err := s.KlinesBeforeWithSource(ctx, symbol, interval, to, limit)
+	return bars, err
 }
 
-func (s *Store) KlineLast(ctx context.Context, symbol, interval string) (int64, error) {
+func (s *Store) KlineLastForVenue(ctx context.Context, venue, market, symbol, interval string) (int64, error) {
 	var t sql.NullInt64
-	err := s.duck.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_bar WHERE symbol=? AND interval=?`, symbol, interval).Scan(&t)
+	err := s.duck.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_bar WHERE venue=? AND market=? AND symbol=? AND interval=?`, venue, market, symbol, interval).Scan(&t)
 	return t.Int64, err
 }
 
+func (s *Store) KlineLast(ctx context.Context, symbol, interval string) (int64, error) {
+	bars, _, err := s.KlinesBeforeWithSource(ctx, symbol, interval, 0, 1)
+	if err != nil || len(bars) == 0 {
+		return 0, err
+	}
+	return bars[len(bars)-1].T, nil
+}
+
 type KlineCoverage struct {
+	Venue    string `json:"venue"`
+	Market   string `json:"market"`
 	Symbol   string `json:"symbol"`
 	Interval string `json:"interval"`
 	First    int64  `json:"first"`
@@ -115,7 +211,8 @@ type KlineCoverage struct {
 }
 
 func (s *Store) KlineCoverages(ctx context.Context) ([]KlineCoverage, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT symbol, interval, MIN(t), MAX(t), COUNT(*), MAX(source) FROM crypto_bar GROUP BY symbol, interval ORDER BY symbol, interval`)
+	rows, err := s.duck.QueryContext(ctx, `SELECT venue, market, symbol, interval, MIN(t), MAX(t), COUNT(*), MAX(source)
+		FROM crypto_bar GROUP BY venue, market, symbol, interval ORDER BY venue, market, symbol, interval`)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +220,7 @@ func (s *Store) KlineCoverages(ctx context.Context) ([]KlineCoverage, error) {
 	out := []KlineCoverage{}
 	for rows.Next() {
 		var c KlineCoverage
-		if err := rows.Scan(&c.Symbol, &c.Interval, &c.First, &c.Last, &c.Count, &c.Source); err != nil {
+		if err := rows.Scan(&c.Venue, &c.Market, &c.Symbol, &c.Interval, &c.First, &c.Last, &c.Count, &c.Source); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

@@ -604,7 +604,7 @@ export type SimAttribution = {
 
 export type Kline = { t: number; o: number; h: number; l: number; c: number; v: number; q: number } // t 为 UTC 毫秒
 export type SyncStatus = { running: boolean; lastRun?: string; errors: number; log: string[]; every: string }
-export type KlineCoverage = { symbol: string; interval: string; first: number; last: number; count: number; source: string }
+export type KlineCoverage = { venue?: string; market?: string; symbol: string; interval: string; first: number; last: number; count: number; source: string }
 export type CryptoState =
   | { configured: false }
   | { configured: true; symbols: string[]; intervals: string[]; status: SyncStatus; coverage: KlineCoverage[] }

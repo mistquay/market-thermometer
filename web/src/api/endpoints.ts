@@ -362,7 +362,7 @@ export const api = {
   testChannel: (id: number) => request<{ id: number; name: string; error?: string }>('POST', `/api/notify/channels/${id}/test`),
   crypto: (signal?: AbortSignal) => request<CryptoState>('GET', '/api/crypto', undefined, signal),
   cryptoKlines: (symbol: string, interval: string, to = 0, limit = 1500, live = false) =>
-    request<{ klines: Kline[]; more: boolean }>(
+    request<{ klines: Kline[]; more: boolean; source?: string }>(
       'GET',
       `/api/crypto/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&to=${to}&limit=${limit}${live ? '&live=1' : ''}`,
     ),

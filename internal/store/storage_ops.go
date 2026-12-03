@@ -140,7 +140,7 @@ var parquetTables = []struct {
 	{"stock_daily_ext", "code, d"},
 	{"breadth_count", "trade_date"},
 	{"fund_nav", "code, d"},
-	{"crypto_bar", "symbol, interval, t"},
+	{"crypto_bar", "venue, market, symbol, interval, t"},
 }
 
 // ListSnapshots 列出本地 data/snapshots/ 下已导出的全部 Parquet 投研数据包。

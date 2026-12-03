@@ -77,7 +77,7 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 			_, _, _ = s.opt.Crypto.FetchRange(fctx, sym, iv, fetchFrom, nowMs)
 			cancel()
 		}
-		ks, err := s.store.KlinesBefore(r.Context(), sym, iv, 0, limit+1)
+		ks, source, err := s.store.KlinesBeforeWithSource(r.Context(), sym, iv, 0, limit+1)
 		if err != nil {
 			writeInternal(w, http.StatusInternalServerError, err)
 			return
@@ -89,17 +89,17 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 			// 即使本地库存不足 limit 根，交易所仍可能有更早历史，允许前端继续左拖按需拉取
 			more = true
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"klines": ks, "more": more})
+		writeJSON(w, http.StatusOK, map[string]any{"klines": ks, "more": more, "source": source})
 		return
 	}
 
-	ks, err := s.store.KlinesBefore(r.Context(), sym, iv, to, limit+1)
+	ks, source, err := s.store.KlinesBeforeWithSource(r.Context(), sym, iv, to, limit+1)
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	if len(ks) > limit {
-		writeJSON(w, http.StatusOK, map[string]any{"klines": ks[1:], "more": true})
+		writeJSON(w, http.StatusOK, map[string]any{"klines": ks[1:], "more": true, "source": source})
 		return
 	}
 
@@ -116,8 +116,8 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 		n, _, ferr := s.opt.Crypto.FetchRange(fctx, sym, iv, fetchFrom, fetchTo)
 		cancel()
 		if n > 0 {
-			if refreshed, rerr := s.store.KlinesBefore(r.Context(), sym, iv, to, limit+1); rerr == nil {
-				ks = refreshed
+			if refreshed, refreshedSource, rerr := s.store.KlinesBeforeWithSource(r.Context(), sym, iv, to, limit+1); rerr == nil {
+				ks, source = refreshed, refreshedSource
 			}
 			if len(ks) > limit {
 				ks = ks[1:]
@@ -130,7 +130,7 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 			more = false
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"klines": ks, "more": more})
+	writeJSON(w, http.StatusOK, map[string]any{"klines": ks, "more": more, "source": source})
 }
 
 func (s *Server) cryptoPrice(w http.ResponseWriter, r *http.Request) {

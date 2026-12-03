@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,7 +41,20 @@ func NewCryptoSyncer(st *store.Store, sources []ds.KlineSource, symbols []string
 	if every <= 0 {
 		every = 15 * time.Minute
 	}
+	if st != nil {
+		st.SetCryptoSourceOrder(klineSourceNames(sources))
+	}
 	return &CryptoSyncer{store: st, sources: sources, symbols: symbols, history: history, every: every, now: time.Now, logf: log.Printf}
+}
+
+func klineSourceNames(sources []ds.KlineSource) []string {
+	names := make([]string, 0, len(sources))
+	for _, source := range sources {
+		if source != nil {
+			names = append(names, source.Name())
+		}
+	}
+	return names
 }
 
 // Configured 表示是否配置了数据源与品种。
@@ -80,6 +94,9 @@ func (c *CryptoSyncer) Reconfigure(sources []ds.KlineSource, symbols []string, h
 	c.history = history
 	c.every = every
 	c.mu.Unlock()
+	if c.store != nil {
+		c.store.SetCryptoSourceOrder(klineSourceNames(sources))
+	}
 }
 
 // Intervals 返回同步的周期（按时长升序）。
@@ -167,23 +184,35 @@ func (c *CryptoSyncer) SyncOnce(ctx context.Context) error {
 func (c *CryptoSyncer) syncOne(ctx context.Context, sym, iv string, historyDays int, sources []ds.KlineSource) (int, string, error) {
 	d := ds.KlineIntervals[iv]
 	now := c.now().UnixMilli()
-	last, err := c.store.KlineLast(ctx, sym, iv)
-	if err != nil {
-		return 0, "", err
-	}
-	from := now - int64(historyDays)*24*time.Hour.Milliseconds()
-	if last > 0 {
-		from = last - 2*d.Milliseconds()
-	}
-	from -= from % d.Milliseconds() // 对齐到周期边界
 	var errs []error
+	total := 0
+	names := make([]string, 0, len(sources))
 	for _, s := range sources {
+		if s == nil {
+			continue
+		}
+		last, err := c.store.KlineLastForVenue(ctx, s.Name(), "spot", sym, iv)
+		if err != nil {
+			return 0, "", err
+		}
+		from := now - int64(historyDays)*24*time.Hour.Milliseconds()
+		if last > 0 {
+			from = last - 2*d.Milliseconds()
+		}
+		from -= from % d.Milliseconds() // 对齐到周期边界
 		ks, err := s.Klines(ctx, sym, iv, from, now)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", s.Name(), err))
 			continue
 		}
-		return len(ks), s.Name(), c.store.SaveKlines(context.WithoutCancel(ctx), sym, iv, s.Name(), ks)
+		if err := c.store.SaveKlinesMarket(context.WithoutCancel(ctx), s.Name(), "spot", sym, iv, ks); err != nil {
+			return total, strings.Join(names, ","), err
+		}
+		total += len(ks)
+		names = append(names, s.Name())
+	}
+	if len(names) > 0 {
+		return total, strings.Join(names, ","), nil
 	}
 	return 0, "", errors.Join(errs...)
 }

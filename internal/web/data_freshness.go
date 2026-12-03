@@ -305,10 +305,19 @@ func (s *Server) cryptoFreshness(ctx context.Context, now time.Time) (freshnessD
 	if err != nil {
 		return m, err
 	}
+	seen := map[string]bool{}
 	for _, item := range rows {
+		if item.Market != "spot" {
+			continue
+		}
 		if !slices.Contains(symbols, item.Symbol) || !slices.Contains(intervals, item.Interval) {
 			continue
 		}
+		key := item.Symbol + "\x00" + item.Interval
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		m.Covered++
 		duration := ds.KlineIntervals[item.Interval]
 		closed := time.UnixMilli(item.Last).Add(duration)
