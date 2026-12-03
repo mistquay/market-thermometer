@@ -259,6 +259,7 @@ func (c *Config) Normalize() error {
 		c.News.Retention.AnnouncementDays = 365
 	}
 	if c.News.Sources == nil {
+		c.News.Enabled = true
 		c.News.Sources = append([]string(nil), Default().News.Sources...)
 	}
 	return nil
