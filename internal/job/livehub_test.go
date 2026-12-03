@@ -75,8 +75,11 @@ func TestLiveQuoteHubSummarizesLargeNewsBurst(t *testing.T) {
 	}
 	select {
 	case event := <-events:
+		if event.Type != "news_summary" {
+			t.Fatalf("event type=%q", event.Type)
+		}
 		data, ok := event.Data.(map[string]any)
-		if !ok || data["summary"] != true || data["count"] != 21 {
+		if !ok || data["topic"] != "news" || data["count"] != 21 || data["important"] != false {
 			t.Fatalf("event=%+v", event)
 		}
 	case <-time.After(time.Second):
@@ -86,6 +89,39 @@ func TestLiveQuoteHubSummarizesLargeNewsBurst(t *testing.T) {
 	case event := <-events:
 		t.Fatalf("unexpected individual burst event=%+v", event)
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestLiveQuoteHubNewsSummaryCountsImportantTopic(t *testing.T) {
+	h := NewLiveQuoteHub(nil, nil, func() bool { return true })
+	t.Cleanup(h.Close)
+	allEvents, stopAll := h.Subscribe("news")
+	importantEvents, stopImportant := h.Subscribe("news:important")
+	defer stopAll()
+	defer stopImportant()
+	for i := 0; i < 21; i++ {
+		importance := 0
+		if i%4 == 0 {
+			importance = 2
+		}
+		h.PublishNews(ds.NewsItem{ID: "summary-" + strconv.Itoa(i), Title: "快讯", Importance: importance, FirstSeen: int64(i + 1)})
+	}
+	for _, events := range []<-chan LiveEvent{allEvents, importantEvents} {
+		select {
+		case event := <-events:
+			if event.Type != "news_summary" {
+				t.Fatalf("event type=%q", event.Type)
+			}
+			data := event.Data.(map[string]any)
+			if data["topic"] == "news" && (data["count"] != 21 || data["important"] != false || data["minFirstSeen"] != int64(1)) {
+				t.Fatalf("news summary=%+v", data)
+			}
+			if data["topic"] == "news:important" && (data["count"] != 6 || data["important"] != true || data["minFirstSeen"] != int64(1)) {
+				t.Fatalf("important summary=%+v", data)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("missing summary")
+		}
 	}
 }
 

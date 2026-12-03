@@ -324,21 +324,28 @@ func (h *LiveQuoteHub) flushNewsBurst() {
 	h.newsTimer = nil
 	recipients := map[chan LiveEvent]struct{}{}
 	if len(items) > 20 {
-		important := 0
-		for _, item := range items {
-			if item.Importance >= 2 {
-				important++
-			}
-		}
 		for _, topic := range []string{"news", "news:important"} {
-			if topic == "news:important" && important == 0 {
+			count := 0
+			var minFirstSeen int64
+			for _, item := range items {
+				if topic == "news:important" && item.Importance < 2 {
+					continue
+				}
+				count++
+				if item.FirstSeen > 0 && (minFirstSeen == 0 || item.FirstSeen < minFirstSeen) {
+					minFirstSeen = item.FirstSeen
+				}
+			}
+			if count == 0 {
 				continue
 			}
 			t := h.topics[topic]
 			if t == nil {
 				continue
 			}
-			event := LiveEvent{Type: "news", Data: map[string]any{"topic": topic, "summary": true, "count": len(items)}}
+			event := LiveEvent{Type: "news_summary", Data: map[string]any{
+				"topic": topic, "count": count, "important": topic == "news:important", "minFirstSeen": minFirstSeen,
+			}}
 			for client := range t.clients {
 				if _, seen := recipients[client]; seen {
 					continue
