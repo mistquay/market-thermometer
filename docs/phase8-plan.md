@@ -431,6 +431,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | RN2 | `crypto_oi.oi` 放开为可空：新库建表即可空，旧库 Open 时经 PRAGMA 检查幂等 `ALTER COLUMN oi DROP NOT NULL`（duckdb-go v2.5.6 支持）；`ds.OpenInterest.OI` 与 `store.OpenInterestPoint.OI` 改 `*float64`，OKX rubik 无币本位口径写 NULL、REST 返回 `"oi": null`，币安为数值。测试断言更新：原 `OI==0`/`OI==100` 等零值与数值断言改为 nil/解引用指针（口径变化，意图不变）；新增旧库迁移幂等与 REST null/数值回归。 | 本次提交 |
 | RN4 | 币安 fundingTime 归整到整秒（`t - t%1000`，翻页游标仍用原始值），新增毫秒抖动夹具回归。新增显式一次性命令 `mt crypto perp-reset -db <path> [-yes]`：不带 -yes 只预览行数，带 -yes 单事务清空 `crypto_bar market='perp'`、`crypto_funding`、`crypto_oi`，不做启动迁移、不触碰现货；存储测试断言现货行原样保留。副本（data/scratch/p8/db）实测：操作前现货 367933 行；预览/删除永续 K 线 338、资金费率 42、持仓量 338 行；perp-sync 重灌 okx/binance BTCUSDT 1h 各 168 根、资金费率各 21 条、持仓量各 168 条；OKX 永续 1h 成交量均值 6957.78 BTC（旧张数口径 643504.56，约 100 倍），与 avg(quote/close)=6974.28 一致；两家资金费率 21/21 对齐整点且区间一致（1795766400000–1796342400000，修复前币安仅 14/21）；OKX 持仓量 168/168 为 NULL、币安 0 NULL；操作后现货仍 367933 行。 | 本次提交 |
 | RN3 | 确认「订阅立即出首帧」为有意设计（pollQuotes first 迭代与 TestLiveQuoteHubStockInitialSnapshotOutsideSession 均依赖），不改实现。测试重写：批量回调只在互斥锁下记录请求快照、不再调 t.Fatalf；断言放回测试 goroutine——首个合并批量出现后，首个至末个合并批量之间每批必须同时含两个主题，且「两通道事件总数（含观察期已消费）== 各批请求数之和」证明每周期只发一次批量请求。批量断言保留。`go test -race -count=10 -run TestLiveQuoteHubBatchesStockTopics ./internal/job/` 全部通过。 | 本次提交 |
+| RN5 | 插件市场 Init 挂载已安装插件前先查内置目录：同名且为内置源时打印「内置源优先，跳过外部插件 <id>」说明性日志并跳过，不再报「挂载失败: 重名」；外部插件之间的真实冲突仍按原错误路径处理（installInternal 拒绝、InstallOrReplace 覆盖语义不变）。新增日志断言回归。 | 本次提交 |
 
 
 

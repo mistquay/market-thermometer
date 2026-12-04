@@ -149,6 +149,12 @@ func (m *Manager) Init(ctx context.Context) error {
 		return err
 	}
 	for _, rec := range installed {
+		// RN5：同名插件是内置源时按「内置优先」跳过，打印说明性日志而非挂载失败。
+		kind, name, _ := strings.Cut(rec.ID, "/")
+		if mf, ok := plugin.Get(plugin.Kind(kind), name); ok && mf.Builtin {
+			log.Printf("pmarket: 内置源优先，跳过外部插件 %s", rec.ID)
+			continue
+		}
 		if err := m.mountInstalled(rec); err != nil {
 			log.Printf("pmarket: 挂载已安装插件 %s 失败: %v", rec.ID, err)
 		}

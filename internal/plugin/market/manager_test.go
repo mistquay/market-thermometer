@@ -3,12 +3,14 @@ package pmarket
 import (
 	"archive/zip"
 	"bytes"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"market-thermometer/internal/plugin"
 	"market-thermometer/internal/plugin/ext"
@@ -123,5 +125,37 @@ func TestMarketLifecycleWithLocalSource(t *testing.T) {
 	}
 	if _, ok := plugin.Get(plugin.KindStrategy, "demo_local"); ok {
 		t.Fatal("plugin still registered")
+	}
+}
+
+// RN5：外部插件与内置源同名时，Init 跳过并打印说明性日志，不按挂载失败处理。
+func TestMarketInitSkipsBuiltinShadowedPlugin(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	plugin.MustRegister(plugin.Manifest{Name: "rn5_builtin", Kind: plugin.KindCrypto, Label: "RN5 测试内置源",
+		Description: "测试用内置源", Capabilities: []string{"klines"}})
+	t.Cleanup(func() { plugin.Unregister("crypto_source/rn5_builtin") })
+	rec := store.InstalledPluginRecord{ID: "crypto_source/rn5_builtin", Version: "1", InstallDir: filepath.Join(dir, "missing"),
+		Runtime: "process", Command: []string{"plugin.exe"}, Enabled: true}
+	if err := st.SaveInstalledPlugin(t.Context(), rec, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	mgr := NewManager(st, dir, func() *http.Client { return http.DefaultClient }, nil)
+	if err := mgr.Init(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "内置源优先，跳过外部插件 crypto_source/rn5_builtin") {
+		t.Fatalf("应打印说明性日志：%s", out)
+	}
+	if strings.Contains(out, "挂载已安装插件 crypto_source/rn5_builtin 失败") {
+		t.Fatalf("内置同名不应按挂载失败处理：%s", out)
 	}
 }
