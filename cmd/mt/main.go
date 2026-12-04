@@ -126,20 +126,21 @@ type app struct {
 	cryptoStarted bool
 	pmStarted     bool
 
-	cfg       *config.Config
-	cfgSource string
-	store     *store.Store
-	pmgr      *pmarket.Manager
-	hub       *ds.Hub
-	runner    *job.Runner
-	pusher    *job.Pusher
-	webSrv    *web.Server
-	crypto    *job.CryptoSyncer
-	pm        *job.PMSyncer
-	pmBook    *job.PMBookCollector
-	shadow    *job.PMShadow
-	news      *job.NewsHub
-	tdxBoards *job.TDXBoardSyncer
+	cfg        *config.Config
+	cfgSource  string
+	store      *store.Store
+	pmgr       *pmarket.Manager
+	hub        *ds.Hub
+	runner     *job.Runner
+	pusher     *job.Pusher
+	webSrv     *web.Server
+	crypto     *job.CryptoSyncer
+	pm         *job.PMSyncer
+	pmBook     *job.PMBookCollector
+	shadow     *job.PMShadow
+	news       *job.NewsHub
+	tdxBoards  *job.TDXBoardSyncer
+	tdxMonitor *job.TDXMonitor
 }
 
 func defaultDBPath() string {
@@ -271,12 +272,13 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 	}
 
 	a := &app{
-		cfg:       cfg,
-		cfgSource: cfgSource,
-		store:     st,
-		crypto:    job.NewCryptoSyncer(st, nil, nil, nil, 15*time.Minute),
-		pm:        job.NewPMSyncer(st, nil, nil, 30, 10*time.Minute),
-		tdxBoards: job.NewTDXBoardSyncer(st),
+		cfg:        cfg,
+		cfgSource:  cfgSource,
+		store:      st,
+		crypto:     job.NewCryptoSyncer(st, nil, nil, nil, 15*time.Minute),
+		pm:         job.NewPMSyncer(st, nil, nil, 30, 10*time.Minute),
+		tdxBoards:  job.NewTDXBoardSyncer(st),
+		tdxMonitor: job.NewTDXMonitor(st),
 	}
 	selectedNews := buildNewsSources(cfg)
 	a.news = job.NewNewsHub(st, selectedNews)
@@ -675,6 +677,7 @@ func cmdServe(args []string) error {
 		Config:        a.cfg,
 		ConfigSource:  a.cfgSource,
 		News:          a.news,
+		TDXMonitor:    a.tdxMonitor,
 	}, a.store, a.hub, a.runner)
 	a.webSrv = webSrv
 	webSrv.ConfigureLiveCrypto(activePluginsOfKind(plugin.KindCrypto, a.cfg.Crypto.Sources), cryptoProxy(a.cfg))

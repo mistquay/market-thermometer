@@ -100,6 +100,12 @@ func (s *Server) registerNewsRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/news", s.auth(s.news))
 }
 
+func (s *Server) registerTDXRoutes(api *http.ServeMux) {
+	api.HandleFunc("GET /api/tdx/capital-flow", s.auth(s.tdxCapitalFlow))
+	api.HandleFunc("GET /api/tdx/unusual", s.auth(s.tdxUnusual))
+	api.HandleFunc("GET /api/tdx/top-board", s.auth(s.tdxTopBoard))
+}
+
 func (s *Server) registerPortfolioRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/portfolios", s.auth(s.portfolios))
 	api.HandleFunc("POST /api/portfolios", s.auth(s.savePortfolio))

@@ -47,6 +47,7 @@ type Options struct {
 	PMShadow      *job.PMShadow               // 策略影子模式；为 nil 时未启用
 	PMArb         *job.PMArbMonitor           // 后台套利扫描器；为 nil 时按需创建
 	News          *job.NewsHub                // 实时新闻采集与 SSE 发布器
+	TDXMonitor    *job.TDXMonitor             // T2 资金流/异动/涨跌排行按需监控；为 nil 时接口返回 available:false
 	Config        *config.Config              // 启动时生效的完整配置（只读回退）
 	ConfigSource  string                      // 配置来源：db | default | imported
 }
@@ -74,6 +75,7 @@ type Server struct {
 	priceAlerts           *job.AlertEngine
 	indexWarmup           *job.IndexWarmup
 	intraday              *tdxIntradayPool
+	tdxMonitor            *job.TDXMonitor
 	indexHistoryMu        sync.Mutex
 	indexRetryAt          map[string]time.Time
 	modelHealthMu         sync.Mutex
@@ -104,6 +106,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	srv.pmProposalQuery = st.PMProposals
 	srv.allowedHosts = allowedHosts(opt.Config)
 	srv.intraday = newTDXIntradayPool()
+	srv.tdxMonitor = opt.TDXMonitor
 	srv.liveQuotes = job.NewLiveQuoteHub(opt.Crypto, func(ctx context.Context, kind, code string) (any, error) {
 		return srv.loadSecurityQuote(ctx, kind, code)
 	}, func() bool { return isCNTradingSession(srv.now()) })
@@ -160,6 +163,9 @@ func (s *Server) Close() {
 	s.liveQuotes.Close()
 	s.funding.configure(nil, "")
 	s.intraday.close()
+	if s.tdxMonitor != nil {
+		s.tdxMonitor.Close()
+	}
 }
 
 func (s *Server) getHub() *ds.Hub {
@@ -185,6 +191,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerStorageRoutes(api)
 	s.registerCryptoRoutes(api)
 	s.registerNewsRoutes(api)
+	s.registerTDXRoutes(api)
 	s.registerAdminRoutes(api)
 	api.HandleFunc("GET /api/auth/me", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
