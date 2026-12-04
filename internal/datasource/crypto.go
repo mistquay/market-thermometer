@@ -115,10 +115,10 @@ type FundingRate struct {
 }
 
 // OpenInterest 是永续合约一条持仓量快照。T 为 UTC 毫秒；
-// OI 为币本位数量（来源不提供时为 0），OIUSD 为 USD 价值。
+// OI 为币本位数量（来源不提供时为 nil，如 OKX rubik 仅 USD 口径），OIUSD 为 USD 价值。
 type OpenInterest struct {
 	T     int64
-	OI    float64
+	OI    *float64
 	OIUSD float64
 }
 

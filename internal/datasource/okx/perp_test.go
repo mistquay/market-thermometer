@@ -130,7 +130,7 @@ func TestFundingHistoryPaging(t *testing.T) {
 	}
 }
 
-// X2：持仓量 rubik 序列 [ts, oiUsd, volUsd]，OI 币本位不可得置 0；按 end 向前翻页；非法 period 拒绝。
+// X2：持仓量 rubik 序列 [ts, oiUsd, volUsd]，币本位 OI 不可得置 nil；按 end 向前翻页；非法 period 拒绝。
 func TestOpenInterestHistory(t *testing.T) {
 	const hour = int64(3600_000)
 	to := int64(1796328000000)
@@ -162,7 +162,7 @@ func TestOpenInterestHistory(t *testing.T) {
 	if err != nil || len(obs) != 4 || requests.Load() != 2 {
 		t.Fatalf("obs=%d requests=%d err=%v", len(obs), requests.Load(), err)
 	}
-	if obs[0].T != from || obs[3].T != to-hour || obs[0].OIUSD != 2933157039.3258 || obs[0].OI != 0 {
+	if obs[0].T != from || obs[3].T != to-hour || obs[0].OIUSD != 2933157039.3258 || obs[0].OI != nil {
 		t.Fatalf("obs[0]=%+v obs[3].T=%d", obs[0], obs[3].T)
 	}
 	if _, err := s.OpenInterestHistory(context.Background(), "BTCUSDT", "2h", from, to); err == nil {

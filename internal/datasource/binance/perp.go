@@ -149,7 +149,7 @@ func (s *Source) OpenInterestHistory(ctx context.Context, symbol, period string,
 				return nil, fmt.Errorf("binance: oi usd %q: %w", r.SumOpenInterestValue, err)
 			}
 			if r.Timestamp >= from && r.Timestamp < to {
-				out = append(out, ds.OpenInterest{T: r.Timestamp, OI: oi, OIUSD: oiUSD})
+				out = append(out, ds.OpenInterest{T: r.Timestamp, OI: &oi, OIUSD: oiUSD})
 			}
 		}
 		if len(rows) < 500 {

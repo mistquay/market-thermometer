@@ -37,6 +37,10 @@ func TestCryptoPerpREST(t *testing.T) {
 	if err := st.SaveOpenInterest(ctx, "okx", "BTCUSDT", "1H", []ds.OpenInterest{{T: now.UnixMilli() - hour, OIUSD: 2900}}); err != nil {
 		t.Fatal(err)
 	}
+	binanceOI := 120914.773
+	if err := st.SaveOpenInterest(ctx, "binance", "BTCUSDT", "1H", []ds.OpenInterest{{T: now.UnixMilli() - hour, OI: &binanceOI, OIUSD: 6384940367.756}}); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.SaveKlinesMarket(ctx, "okx", "perp", "BTCUSDT", "1h", []ds.Kline{{T: now.UnixMilli() - 2*hour, Open: 1, High: 2, Low: 0.5, Close: 1.5, Volume: 10, Quote: 100}}); err != nil {
 		t.Fatal(err)
 	}
@@ -89,10 +93,28 @@ func TestCryptoPerpREST(t *testing.T) {
 		t.Fatalf("oi status=%d body=%s", resp.Code, resp.Body.String())
 	}
 	var oi struct {
-		OI []store.OpenInterestPoint `json:"oi"`
+		OI []struct {
+			Venue  string   `json:"venue"`
+			Period string   `json:"period"`
+			OI     *float64 `json:"oi"`
+			OIUSD  float64  `json:"oiUsd"`
+		} `json:"oi"`
 	}
-	if err := json.Unmarshal(resp.Body.Bytes(), &oi); err != nil || len(oi.OI) != 1 || oi.OI[0].OIUSD != 2900 || oi.OI[0].Period != "1H" {
+	if err := json.Unmarshal(resp.Body.Bytes(), &oi); err != nil || len(oi.OI) != 2 {
 		t.Fatalf("oi=%+v err=%v", oi, err)
+	}
+	// RN2：OKX rubik 无币本位持仓量，oi 必须为 null；币安提供数值。
+	for _, p := range oi.OI {
+		switch p.Venue {
+		case "okx":
+			if p.OI != nil || p.OIUSD != 2900 || p.Period != "1H" {
+				t.Fatalf("okx oi=%+v, want oi=null", p)
+			}
+		case "binance":
+			if p.OI == nil || *p.OI != 120914.773 || p.OIUSD != 6384940367.756 {
+				t.Fatalf("binance oi=%+v", p)
+			}
+		}
 	}
 
 	resp = get("/api/crypto/klines?symbol=BTCUSDT&interval=1h&market=perp")

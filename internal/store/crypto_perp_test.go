@@ -43,7 +43,7 @@ func TestCryptoPerpTablesIdempotent(t *testing.T) {
 		t.Fatalf("rates=%+v err=%v", rates, err)
 	}
 	obs, err := st.OpenInterests(ctx, "okx", "BTCUSDT", "1H", 0, 0)
-	if err != nil || len(obs) != 1 || obs[0].OIUSD != 5000 {
+	if err != nil || len(obs) != 1 || obs[0].OIUSD != 5000 || obs[0].OI != nil {
 		t.Fatalf("obs=%+v err=%v", obs, err)
 	}
 }
@@ -127,7 +127,8 @@ func TestFundingRateStorage(t *testing.T) {
 func TestOpenInterestStorage(t *testing.T) {
 	ctx := context.Background()
 	st := openPerpStore(t)
-	obs := []ds.OpenInterest{{T: 1000, OI: 100, OIUSD: 5000}, {T: 2000, OI: 110, OIUSD: 5500}}
+	oi100, oi110, oi105 := 100.0, 110.0, 105.0
+	obs := []ds.OpenInterest{{T: 1000, OI: &oi100, OIUSD: 5000}, {T: 2000, OI: &oi110, OIUSD: 5500}}
 	if err := st.SaveOpenInterest(ctx, "binance", "BTCUSDT", "1H", obs); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +140,7 @@ func TestOpenInterestStorage(t *testing.T) {
 		t.Fatalf("pts=%+v err=%v", pts, err)
 	}
 	pts, err = st.OpenInterests(ctx, "binance", "BTCUSDT", "1H", 0, 0)
-	if err != nil || len(pts) != 2 || pts[0].OI != 100 || pts[0].OIUSD != 5000 || pts[0].Period != "1H" {
+	if err != nil || len(pts) != 2 || pts[0].OI == nil || *pts[0].OI != 100 || pts[0].OIUSD != 5000 || pts[0].Period != "1H" {
 		t.Fatalf("pts=%+v err=%v", pts, err)
 	}
 	pts, err = st.OpenInterests(ctx, "", "BTCUSDT", "1D", 0, 0)
@@ -149,11 +150,49 @@ func TestOpenInterestStorage(t *testing.T) {
 	if last, err := st.LastOpenInterestT(ctx, "binance", "BTCUSDT", "1H"); err != nil || last != 2000 {
 		t.Fatalf("LastOpenInterestT=%d err=%v", last, err)
 	}
-	if err := st.SaveOpenInterest(ctx, "binance", "BTCUSDT", "1H", []ds.OpenInterest{{T: 1000, OI: 105, OIUSD: 5200}}); err != nil {
+	if err := st.SaveOpenInterest(ctx, "binance", "BTCUSDT", "1H", []ds.OpenInterest{{T: 1000, OI: &oi105, OIUSD: 5200}}); err != nil {
 		t.Fatal(err)
 	}
 	pts, err = st.OpenInterests(ctx, "binance", "BTCUSDT", "1H", 0, 1500)
-	if err != nil || len(pts) != 1 || pts[0].OI != 105 || pts[0].OIUSD != 5200 {
+	if err != nil || len(pts) != 1 || pts[0].OI == nil || *pts[0].OI != 105 || pts[0].OIUSD != 5200 {
 		t.Fatalf("覆盖更新 pts=%+v err=%v", pts, err)
 	}
+}
+
+// RN2：旧库 crypto_oi.oi NOT NULL 幂等迁移为可空；NULL OI 可写入，旧行保留。
+func TestCryptoOINullableMigration(t *testing.T) {
+	ctx := context.Background()
+	metaPath := filepath.Join(t.TempDir(), "mt.db")
+	st, err := Open(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 模拟旧库：重建 NOT NULL 约束并写入一条 oi=0 的历史数据。
+	for _, q := range []string{
+		`DROP TABLE crypto_oi`,
+		`CREATE TABLE crypto_oi (venue TEXT NOT NULL, symbol TEXT NOT NULL, period TEXT NOT NULL, t BIGINT NOT NULL, oi DOUBLE NOT NULL, oi_usd DOUBLE NOT NULL, PRIMARY KEY (venue, symbol, period, t))`,
+		`INSERT INTO crypto_oi VALUES ('okx','BTCUSDT','1H',1000,0,5000)`,
+	} {
+		if _, err := st.duck.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	st, err = Open(metaPath)
+	if err != nil {
+		t.Fatalf("迁移后 Open 应成功：%v", err)
+	}
+	if err := st.SaveOpenInterest(ctx, "okx", "BTCUSDT", "1H", []ds.OpenInterest{{T: 2000, OIUSD: 6000}}); err != nil {
+		t.Fatalf("迁移后应可写入 NULL OI：%v", err)
+	}
+	pts, err := st.OpenInterests(ctx, "okx", "BTCUSDT", "1H", 0, 0)
+	if err != nil || len(pts) != 2 || pts[0].OIUSD != 5000 || pts[1].OI != nil || pts[1].OIUSD != 6000 {
+		t.Fatalf("pts=%+v err=%v", pts, err)
+	}
+	st.Close()
+	st, err = Open(metaPath)
+	if err != nil {
+		t.Fatalf("重复迁移应幂等：%v", err)
+	}
+	st.Close()
 }

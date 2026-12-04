@@ -76,7 +76,7 @@ func (s *Source) FundingHistory(ctx context.Context, symbol string, from, to int
 var oiPeriods = map[string]bool{"5m": true, "1H": true, "1D": true}
 
 // OpenInterestHistory 返回 [from,to) 内的 rubik 持仓量序列，升序；按 end 向前翻页。
-// rubik 只提供 USD 口径持仓量（oi）与交易量（vol）：OIUSD 取 oi，币本位 OI 不可得置 0。
+// rubik 只提供 USD 口径持仓量（oi）与交易量（vol）：OIUSD 取 oi，币本位 OI 不可得置 nil（入库 NULL）。
 func (s *Source) OpenInterestHistory(ctx context.Context, symbol, period string, from, to int64) ([]ds.OpenInterest, error) {
 	if !oiPeriods[period] {
 		return nil, fmt.Errorf("okx: unsupported oi period %q", period)

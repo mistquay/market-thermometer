@@ -157,7 +157,7 @@ CREATE TABLE IF NOT EXISTS crypto_oi (
   symbol TEXT NOT NULL,
   period TEXT NOT NULL,
   t      BIGINT NOT NULL,
-  oi     DOUBLE NOT NULL,
+  oi     DOUBLE,
   oi_usd DOUBLE NOT NULL,
   PRIMARY KEY (venue, symbol, period, t)
 );
@@ -244,6 +244,45 @@ SELECT source, 'spot', symbol, interval, t, open, high, low, close, volume, quot
 		return err
 	}
 	return tx.Commit()
+}
+
+// migrateCryptoOINullable 把 crypto_oi.oi 放开为可空（RN2：OKX rubik 无币本位持仓量，0 不能冒充真实值）。
+// 新库建表即可空；旧库经 PRAGMA 检查后 DROP NOT NULL，幂等可重复执行。
+func (s *Store) migrateCryptoOINullable() error {
+	ctx := context.Background()
+	s.duckWriteMu.Lock()
+	defer s.duckWriteMu.Unlock()
+	rows, err := s.duck.QueryContext(ctx, `PRAGMA table_info('crypto_oi')`)
+	if err != nil {
+		return err
+	}
+	found, notNull := false, false
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var nn, defaultValue, pk any
+		if err := rows.Scan(&cid, &name, &typ, &nn, &defaultValue, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		if strings.EqualFold(name, "oi") {
+			found = true
+			switch v := nn.(type) {
+			case bool:
+				notNull = v
+			case int64:
+				notNull = v != 0
+			}
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if !found || !notNull {
+		return nil
+	}
+	_, err = s.duck.ExecContext(ctx, `ALTER TABLE crypto_oi ALTER COLUMN oi DROP NOT NULL`)
+	return err
 }
 
 const tickSchema = `

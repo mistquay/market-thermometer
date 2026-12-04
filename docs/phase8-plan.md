@@ -428,6 +428,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | RM3 | EChartsKline tooltip 增加 valueFormatter：价格按 data.digits（A 股 2、基金 3、加密按价格量级 2–6），K 线数组逐项格式化；VOL 成交量走 LwcKline fmtVol 同口径（万/亿股或原值+单位），MACD/RSI/KDJ 副图固定 3 位小数；纯函数 klineTooltipPrice/klineTooltipVol 行为测试。npm test 70/70、lint 0 warning。 | `1e823245e3` |
 | X2 | 见进度表 X2 行。补充：cmd/mt 空白导入内置 binance 包完成注册——此前内置 Go 币安源从未进入二进制，生产/副本实际使用 2026-11-30 的外部 plugin.exe（无 X1 镜像、无 PerpSource）；注册后同名外部插件按 okx 先例让位，现货币安同时获得 X1 镜像降级。OKX 请求间隔 120→200ms（rubik 500ms）。oiDays 按 rubik 窗口校验（5m≤2 天、1H≤30 天、1D≤180 天）。 | `9e46e5c7aa`、`016b774efe`、`2ec81982ed`、`7dc5598a0c` 与本次提交 |
 | RN1 | OKX 永续 K 线成交量改取 volCcy（币数，r[6]），现货仍取 vol（r[5]），Quote 恒取 r[7]；klines/parse 增加 volCcy 参数区分。回归夹具：SWAP vol=100、volCcy=1 时 Volume=1，现货夹具行为不变。已写入的张数口径错误数据由 RN4 perp-reset 清理。 | 本次提交 |
+| RN2 | `crypto_oi.oi` 放开为可空：新库建表即可空，旧库 Open 时经 PRAGMA 检查幂等 `ALTER COLUMN oi DROP NOT NULL`（duckdb-go v2.5.6 支持）；`ds.OpenInterest.OI` 与 `store.OpenInterestPoint.OI` 改 `*float64`，OKX rubik 无币本位口径写 NULL、REST 返回 `"oi": null`，币安为数值。测试断言更新：原 `OI==0`/`OI==100` 等零值与数值断言改为 nil/解引用指针（口径变化，意图不变）；新增旧库迁移幂等与 REST null/数值回归。 | 本次提交 |
 
 
 

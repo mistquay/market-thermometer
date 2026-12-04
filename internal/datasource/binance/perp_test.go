@@ -128,7 +128,7 @@ func TestPerpOpenInterestHistory(t *testing.T) {
 	if err != nil || len(obs) != 502 || requests.Load() != 2 {
 		t.Fatalf("obs=%d requests=%d err=%v", len(obs), requests.Load(), err)
 	}
-	if obs[0].T != from || obs[501].T != to-hour || obs[0].OI != 120914.773 || obs[0].OIUSD != 6384940367.756 {
+	if obs[0].T != from || obs[501].T != to-hour || obs[0].OI == nil || *obs[0].OI != 120914.773 || obs[0].OIUSD != 6384940367.756 {
 		t.Fatalf("obs[0]=%+v", obs[0])
 	}
 	if _, err := s.OpenInterestHistory(context.Background(), "BTCUSDT", "2h", from, to); err == nil {

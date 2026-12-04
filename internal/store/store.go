@@ -163,6 +163,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"news", st.migrateNews},
 		{"duckdb-legacy", st.migrateLegacyToDuckDB},
 		{"crypto-bar-venue-market", st.migrateCryptoBarVenueMarket},
+		{"crypto-oi-nullable", st.migrateCryptoOINullable},
 		{"stock-ext-ohlc", st.sanitizeStockDailyExt},
 		{"duckdb-tick-split", st.migrateTickSplitV1},
 		{"sqlite-post-migrate-vacuum", st.vacuumMetaAfterMigrationV1},

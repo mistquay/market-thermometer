@@ -19,13 +19,13 @@ type FundingRatePoint struct {
 }
 
 // OpenInterestPoint 是带交易所与粒度的持仓量记录。
-// OI 为币本位数量（来源不提供时为 0，如 OKX rubik），OIUSD 为 USD 价值。
+// OI 为币本位数量（来源不提供时为 null，如 OKX rubik），OIUSD 为 USD 价值。
 type OpenInterestPoint struct {
-	Venue  string  `json:"venue"`
-	Period string  `json:"period"`
-	T      int64   `json:"t"`
-	OI     float64 `json:"oi"`
-	OIUSD  float64 `json:"oiUsd"`
+	Venue  string   `json:"venue"`
+	Period string   `json:"period"`
+	T      int64    `json:"t"`
+	OI     *float64 `json:"oi"`
+	OIUSD  float64  `json:"oiUsd"`
 }
 
 // SaveFundingRates 批量覆盖写入资金费率（同 venue/symbol/t 更新 rate）。
