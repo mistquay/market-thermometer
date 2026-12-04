@@ -57,7 +57,7 @@ func (h *LiveQuoteHub) ConfigureCrypto(venues, symbols []string, proxy string, p
 	if perp.Enabled {
 		h.wg.Go(func() { h.flushLiqSummaries(ctx) }) // X4：强平汇总定时滚窗，消息停止后不丢计数
 		if slices.Contains(perp.Venues, "okx") {
-			h.wg.Go(func() { h.fetchOKXCtVal(ctx, perp.Symbols) }) // RQ1：每品种温和取一次 ctVal
+			h.wg.Go(func() { h.fetchOKXCtVal(ctx, perp.Symbols) }) // RQ1/RS4：每品种取 ctVal，失败按 10 分钟重试
 		}
 	}
 	for _, feed := range buildCryptoFeeds(venues, symbols, perp, h.okxCtValOf) {

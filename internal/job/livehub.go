@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"errors"
 	"log"
 	"slices"
 	"strings"
@@ -88,6 +89,8 @@ type LiveQuoteHub struct {
 	newsTimer    *time.Timer
 	liqStates    map[string]*liqState // X4 强平流每主题限流汇总状态（crypto:liq:VENUE:SYM）
 	okxCtVal     map[string]float64   // RQ1：OKX instId → ctVal（每张币数），fetchOKXCtVal 写入、解码读取
+	// ctValRetryEvery：RS4 失败品种的重试间隔，零值按 10 分钟；测试可注入短间隔。
+	ctValRetryEvery time.Duration
 }
 
 func (h *LiveQuoteHub) SetStockBatch(batch func(context.Context, []StockQuoteRequest) (map[string]any, error)) {
@@ -548,8 +551,16 @@ func (h *LiveQuoteHub) okxCtValOf(instID string) (float64, bool) {
 	return v, ok
 }
 
-// fetchOKXCtVal 建立 OKX 永续强平订阅时对每个已配置品种温和取一次 ctVal 并缓存（RQ1）。
-// 取不到（含 403/451/429）只记日志、不缓存，解码侧数量按未知处理；不推送错误数值。
+// okxCtValRetryEvery 是 ctVal 获取失败后的默认重试间隔（RS4）。
+const okxCtValRetryEvery = 10 * time.Minute
+
+// okxCtValGateKey 是 OKX REST ctVal 请求的 VenueGate 短路键（RS4：403/451 短路期内不额外重试）。
+const okxCtValGateKey = "okx-rest-instruments"
+
+// fetchOKXCtVal 建立 OKX 永续强平订阅时对每个已配置品种温和取 ctVal 并缓存（RQ1）。
+// 失败的品种按 ctValRetryEvery（默认 10 分钟）重试直到成功（RS4）；已成功的品种不再请求。
+// 403/451 沿用 VenueGate 短路（30 分钟），短路期内不额外重试；取不到只记日志、不缓存，
+// 解码侧数量按未知处理，不推送错误数值。
 func (h *LiveQuoteHub) fetchOKXCtVal(ctx context.Context, symbols []string) {
 	if h.crypto == nil {
 		return
@@ -558,18 +569,50 @@ func (h *LiveQuoteHub) fetchOKXCtVal(ctx context.Context, symbols []string) {
 	if !ok {
 		return
 	}
-	for _, sym := range symbols {
+	pending := slices.Clone(symbols)
+	for len(pending) > 0 {
 		if ctx.Err() != nil {
 			return
 		}
-		v, err := cv.ContractValue(ctx, sym)
-		if err != nil {
-			log.Printf("live: okx %s ctVal 获取失败，强平数量按未知处理：%v", sym, err)
-			continue
+		var failed []string
+		blocked := false
+		for _, sym := range pending {
+			if ctx.Err() != nil {
+				return
+			}
+			v, err := cv.ContractValue(ctx, sym)
+			if err != nil {
+				log.Printf("live: okx %s ctVal 获取失败，强平数量按未知处理（将重试）：%v", sym, err)
+				var he *ds.HTTPError
+				if errors.As(err, &he) && (he.Status == 403 || he.Status == 451) {
+					h.venueGate.Block(okxCtValGateKey, time.Now())
+					blocked = true
+				}
+				failed = append(failed, sym)
+				continue
+			}
+			h.mu.Lock()
+			h.okxCtVal[okx.PerpInstID(sym)] = v
+			h.mu.Unlock()
 		}
-		h.mu.Lock()
-		h.okxCtVal[okx.PerpInstID(sym)] = v
-		h.mu.Unlock()
+		pending = failed
+		if len(pending) == 0 {
+			return
+		}
+		wait := h.ctValRetryEvery
+		if wait <= 0 {
+			wait = okxCtValRetryEvery
+		}
+		if blocked {
+			if until := h.venueGate.NextAllowed([]string{okxCtValGateKey}, time.Now()); !until.IsZero() && time.Until(until) > wait {
+				wait = time.Until(until)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
 	}
 }
 

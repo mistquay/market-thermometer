@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -9,10 +10,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"market-thermometer/internal/config"
+	ds "market-thermometer/internal/datasource"
 )
 
 // X4/RQ1：OKX liquidation-orders 真实夹具解析——side 取 posSide，instId 在 data 内，未配置品种跳过。
@@ -305,5 +308,108 @@ func TestPerpDisabledNoLiquidationFeeds(t *testing.T) {
 		if f.liq || f.market == "perp" {
 			t.Fatalf("永续未启用不应有强平/永续 feed：%+v", f)
 		}
+	}
+}
+
+// fakeCtValSource 是带 ContractValue 能力的假 OKX 永续源（RS4 测试用，不连网络）。
+type fakeCtValSource struct {
+	mu    sync.Mutex
+	calls map[string]int
+	fn    func(symbol string, call int) (float64, error)
+}
+
+func (f *fakeCtValSource) Name() string { return "okx" }
+func (f *fakeCtValSource) Klines(context.Context, string, string, int64, int64) ([]ds.Kline, error) {
+	return nil, nil
+}
+func (f *fakeCtValSource) Price(context.Context, string) (float64, error) {
+	return 0, errors.New("unused")
+}
+func (f *fakeCtValSource) ContractValue(_ context.Context, symbol string) (float64, error) {
+	f.mu.Lock()
+	if f.calls == nil {
+		f.calls = map[string]int{}
+	}
+	f.calls[symbol]++
+	call := f.calls[symbol]
+	f.mu.Unlock()
+	return f.fn(symbol, call)
+}
+func (f *fakeCtValSource) callCount(symbol string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls[symbol]
+}
+
+func newCtValHub(t *testing.T, src ds.KlineSource, retryEvery time.Duration) *LiveQuoteHub {
+	t.Helper()
+	c := NewCryptoSyncer(nil, nil, nil, nil, time.Minute)
+	c.ReconfigurePerp(config.CryptoPerp{Enabled: true, Venues: []string{"okx"}, Symbols: []string{"BTCUSDT", "ETHUSDT"}}, []ds.KlineSource{src})
+	h := NewLiveQuoteHub(c, nil, nil)
+	h.ctValRetryEvery = retryEvery
+	t.Cleanup(h.cancel)
+	return h
+}
+
+// RS4：首次失败的品种按间隔重试直到成功；已成功的品种不再请求。
+func TestFetchOKXCtValRetriesFailedUntilSuccess(t *testing.T) {
+	f := &fakeCtValSource{fn: func(symbol string, call int) (float64, error) {
+		if symbol == "BTCUSDT" && call == 1 {
+			return 0, errors.New("偶发网络失败")
+		}
+		if symbol == "BTCUSDT" {
+			return 0.01, nil
+		}
+		return 0.1, nil
+	}}
+	h := newCtValHub(t, f, 5*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { h.fetchOKXCtVal(ctx, []string{"BTCUSDT", "ETHUSDT"}); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("ctVal 重试应最终成功并退出")
+	}
+	if v, ok := h.okxCtValOf("BTC-USDT-SWAP"); !ok || v != 0.01 {
+		t.Fatalf("BTC ctVal=%v ok=%v，want 0.01", v, ok)
+	}
+	if v, ok := h.okxCtValOf("ETH-USDT-SWAP"); !ok || v != 0.1 {
+		t.Fatalf("ETH ctVal=%v ok=%v，want 0.1", v, ok)
+	}
+	if got := f.callCount("BTCUSDT"); got != 2 {
+		t.Fatalf("BTC 调用次数=%d，want 2（首次失败+重试成功）", got)
+	}
+	if got := f.callCount("ETHUSDT"); got != 1 {
+		t.Fatalf("ETH 调用次数=%d，want 1（成功不重取）", got)
+	}
+}
+
+// RS4：403/451 沿用 VenueGate 短路，短路期内不额外重试。
+func TestFetchOKXCtValBlockedStopsRetry(t *testing.T) {
+	f := &fakeCtValSource{fn: func(string, int) (float64, error) {
+		return 0, fmt.Errorf("okx instruments: %w", &ds.HTTPError{Status: 403})
+	}}
+	h := newCtValHub(t, f, 5*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { h.fetchOKXCtVal(ctx, []string{"BTCUSDT"}); close(done) }()
+	time.Sleep(80 * time.Millisecond)
+	if got := f.callCount("BTCUSDT"); got != 1 {
+		t.Fatalf("403 短路期内调用次数=%d，want 1（不额外重试）", got)
+	}
+	if !h.venueGate.Blocked(okxCtValGateKey, time.Now()) {
+		t.Fatal("403 应记入 VenueGate 短路")
+	}
+	if _, ok := h.okxCtValOf("BTC-USDT-SWAP"); ok {
+		t.Fatal("取不到 ctVal 不应缓存")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("ctx 取消后重试循环应退出")
 	}
 }
