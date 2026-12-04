@@ -115,11 +115,12 @@ func (s *Source) get(ctx context.Context, path string) ([][]string, error) {
 }
 
 func (s *Source) Klines(ctx context.Context, symbol, interval string, from, to int64) ([]ds.Kline, error) {
-	return s.klines(ctx, InstID(symbol), interval, from, to, 0)
+	return s.klines(ctx, InstID(symbol), interval, from, to, 0, false)
 }
 
 // klines 按 after 向前翻页取已收盘 K 线；maxPages>0 时限制单次调用页数（永续用 ds.PerpMaxPages，现货不限）。
-func (s *Source) klines(ctx context.Context, instID, interval string, from, to int64, maxPages int) ([]ds.Kline, error) {
+// volCcy=true 时成交量取 r[6]（币数）：永续 -SWAP 的 r[5] 是张数，现货的 r[5] 才是币数。
+func (s *Source) klines(ctx context.Context, instID, interval string, from, to int64, maxPages int, volCcy bool) ([]ds.Kline, error) {
 	bar, ok := bars[interval]
 	if !ok {
 		return nil, fmt.Errorf("okx: unsupported interval %q", interval)
@@ -138,7 +139,7 @@ func (s *Source) klines(ctx context.Context, instID, interval string, from, to i
 		}
 		oldest := after
 		for _, r := range rows {
-			k, err := parse(r)
+			k, err := parse(r, volCcy)
 			if err != nil {
 				return nil, fmt.Errorf("okx %s: %w", instID, err)
 			}
@@ -156,7 +157,8 @@ func (s *Source) klines(ctx context.Context, instID, interval string, from, to i
 }
 
 // parse 解析 [ts, o, h, l, c, vol, volCcy, volCcyQuote, confirm]。
-func parse(r []string) (ds.Kline, error) {
+// 现货成交量取 vol（币数）；永续取 volCcy（币数），vol 为张数不可用。Quote 恒取 volCcyQuote。
+func parse(r []string, volCcy bool) (ds.Kline, error) {
 	var k ds.Kline
 	if len(r) < 8 {
 		return k, fmt.Errorf("bad kline %v", r)
@@ -166,10 +168,17 @@ func parse(r []string) (ds.Kline, error) {
 		return k, err
 	}
 	k.T = t
-	for i, dst := range []*float64{&k.Open, &k.High, &k.Low, &k.Close, &k.Volume} {
+	for i, dst := range []*float64{&k.Open, &k.High, &k.Low, &k.Close} {
 		if *dst, err = strconv.ParseFloat(r[i+1], 64); err != nil {
 			return k, err
 		}
+	}
+	volIdx := 5
+	if volCcy {
+		volIdx = 6
+	}
+	if k.Volume, err = strconv.ParseFloat(r[volIdx], 64); err != nil {
+		return k, err
 	}
 	k.Quote, err = strconv.ParseFloat(r[7], 64)
 	return k, err

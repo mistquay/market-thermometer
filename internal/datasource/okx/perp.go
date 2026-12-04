@@ -25,8 +25,9 @@ const rubikPace = 500 * time.Millisecond
 func PerpInstID(symbol string) string { return InstID(symbol) + "-SWAP" }
 
 // PerpKlines 返回 [from,to) 内已收盘的永续成交价 K 线，升序；单次最多 ds.PerpMaxPages 页。
+// 成交量取 volCcy（币数）：-SWAP 的 vol 是张数（1 张 = 0.01 BTC 等），不能当币数用。
 func (s *Source) PerpKlines(ctx context.Context, symbol, interval string, from, to int64) ([]ds.Kline, error) {
-	return s.klines(ctx, PerpInstID(symbol), interval, from, to, ds.PerpMaxPages)
+	return s.klines(ctx, PerpInstID(symbol), interval, from, to, ds.PerpMaxPages, true)
 }
 
 // FundingHistory 按 after 向前翻页，返回 [from,to) 内的资金费率，升序。

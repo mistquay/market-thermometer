@@ -181,3 +181,26 @@ func TestPerpBusinessError(t *testing.T) {
 		t.Fatal("业务错误应返回 error")
 	}
 }
+
+// RN1：永续 K 线成交量取 volCcy（币数，r[6]），现货仍取 vol（r[5]）；Quote 恒取 r[7]。
+func TestPerpKlinesVolumeUsesVolCcy(t *testing.T) {
+	const hour = int64(3600_000)
+	to := int64(1796328000000)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		fmt.Fprintf(w, `{"code":"0","msg":"","data":[["%d","100","120","90","110","100","1","11000","1"]]}`, after-hour)
+	}))
+	defer srv.Close()
+	s := &Source{base: srv.URL, http: srv.Client(), now: func() time.Time { return time.UnixMilli(to + hour) }}
+	ks, err := s.PerpKlines(context.Background(), "BTCUSDT", "1h", to-hour, to)
+	if err != nil || len(ks) != 1 {
+		t.Fatalf("klines=%d err=%v", len(ks), err)
+	}
+	if ks[0].Volume != 1 || ks[0].Quote != 11000 {
+		t.Fatalf("perp volume=%v quote=%v, want volCcy=1 quote=11000", ks[0].Volume, ks[0].Quote)
+	}
+	ks, err = s.Klines(context.Background(), "BTCUSDT", "1h", to-hour, to)
+	if err != nil || len(ks) != 1 || ks[0].Volume != 100 || ks[0].Quote != 11000 {
+		t.Fatalf("spot klines=%+v err=%v", ks, err)
+	}
+}
