@@ -30,7 +30,11 @@ type fakeTDXClient struct {
 
 func (f *fakeTDXClient) CapitalFlow(code string) (tdx.CapitalFlow, error) { return f.flow, f.flowErr }
 func (f *fakeTDXClient) Unusual(market uint8, start, count uint32) ([]tdx.Unusual, error) {
-	return f.unusual, nil
+	if int(start) >= len(f.unusual) {
+		return nil, nil
+	}
+	end := min(int(start)+int(count), len(f.unusual))
+	return f.unusual[start:end], nil
 }
 func (f *fakeTDXClient) TopBoard(size uint8) (tdx.TopBoard, error) { return f.top, f.topErr }
 func (f *fakeTDXClient) Close() error                              { return nil }
