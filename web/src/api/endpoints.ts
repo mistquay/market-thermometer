@@ -106,6 +106,8 @@ import type {
   StyleGroup,
   TemperatureLabResp,
   TdxCapitalFlow,
+  TdxTopBoardResp,
+  TdxUnusualResp,
   WatchedFund,
   WorkspaceGroup,
   WorkspaceImportReport
@@ -427,4 +429,6 @@ export const api = {
   pmHalt: (on: boolean) => request<{ on: boolean }>('POST', '/api/pm/halt', { on }),
   // ---- 通达信监控（T2）----
   tdxCapitalFlow: (code: string, signal?: AbortSignal) => request<TdxCapitalFlow>('GET', `/api/tdx/capital-flow?code=${encodeURIComponent(code)}`, undefined, signal),
+  tdxUnusual: (limit = 20, signal?: AbortSignal) => request<TdxUnusualResp>('GET', `/api/tdx/unusual?limit=${limit}`, undefined, signal),
+  tdxTopBoard: (type: string, limit = 10, signal?: AbortSignal) => request<TdxTopBoardResp>('GET', `/api/tdx/top-board?type=${encodeURIComponent(type)}&limit=${limit}`, undefined, signal),
 }

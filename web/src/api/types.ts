@@ -783,3 +783,9 @@ export type TdxCapitalFlow = {
   cached: boolean
 }
 
+// T2：通达信盘中异动 / 涨跌排行（desc/value 纯文本；金额价格单位元）。
+export type TdxUnusualItem = { code: string; name: string; time: string; desc: string; value: string; type: number }
+export type TdxUnusualResp = { available: boolean; reason?: string; items: TdxUnusualItem[]; source: string; asOf: number; cached: boolean }
+export type TdxTopBoardItem = { code: string; name: string; market: string; price: number; value: number }
+export type TdxTopBoardResp = { available: boolean; reason?: string; type: string; items: TdxTopBoardItem[]; source: string; asOf: number; cached: boolean }
+

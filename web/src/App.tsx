@@ -157,6 +157,8 @@ export default function App() {
     notes: true,
     crypto: false,
     predict: false,
+    tdxUnusual: true,
+    tdxTopBoard: true,
   })
   const [modulesLoaded, setModulesLoaded] = useState(false)
   const { theme, toggleTheme } = useTheme()
@@ -164,7 +166,7 @@ export default function App() {
 
   const loadModules = useCallback(() => {
     api.uiModules().then(
-      (next) => { setModules(next); setModulesLoaded(true) },
+      (next) => { setModules({ tdxUnusual: true, tdxTopBoard: true, ...next }); setModulesLoaded(true) },
       () => setModulesLoaded(true),
     )
   }, [])
@@ -189,7 +191,7 @@ export default function App() {
     }
     const onMods = (ev: Event) => {
       const detail = (ev as CustomEvent<Record<string, boolean>>).detail
-      if (detail) { setModules(detail); setModulesLoaded(true) }
+      if (detail) { setModules({ tdxUnusual: true, tdxTopBoard: true, ...detail }); setModulesLoaded(true) }
       else loadModules()
     }
     window.addEventListener('hashchange', onHash)

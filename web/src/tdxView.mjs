@@ -21,3 +21,25 @@ export function beijingTimeLabel(ms) {
   if (ms == null || !Number.isFinite(ms) || ms <= 0) return '—'
   return new Date(ms + 8 * 3600 * 1000).toISOString().slice(11, 19)
 }
+
+// A 股交易时段（北京时间工作日 09:30–11:30、13:00–15:00，含起点不含终点）。
+// 前端无交易日历，节假日按工作日保守判断；后端非交易时段缓存 30 分钟，轮询只命中缓存。
+export function inCnTradingSession(nowMs) {
+  if (nowMs == null || !Number.isFinite(nowMs)) return false
+  const d = new Date(nowMs + 8 * 3600 * 1000)
+  const day = d.getUTCDay()
+  if (day === 0 || day === 6) return false
+  const minutes = d.getUTCHours() * 60 + d.getUTCMinutes()
+  return (minutes >= 570 && minutes < 690) || (minutes >= 780 && minutes < 900)
+}
+
+// 只在交易时段且页面可见时自动刷新。
+export function shouldAutoRefresh(nowMs, hidden) {
+  return !hidden && inCnTradingSession(nowMs)
+}
+
+// 涨跌排行数值：量比为比值（2 位小数），其余榜单为百分比（2 位小数 + %）。
+export function topBoardValueText(type, value) {
+  if (value == null || !Number.isFinite(value)) return '—'
+  return type === 'volumeRatio' ? value.toFixed(2) : `${value.toFixed(2)}%`
+}

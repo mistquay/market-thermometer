@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { flowAmount, flowSignClass, beijingTimeLabel } from './tdxView.mjs'
+import { flowAmount, flowSignClass, beijingTimeLabel, inCnTradingSession, shouldAutoRefresh, topBoardValueText } from './tdxView.mjs'
 
 test('flowAmount 万/亿缩写与符号', () => {
   assert.equal(flowAmount(624425984), '6.2 亿')
@@ -31,4 +31,35 @@ test('beijingTimeLabel 按 Asia/Shanghai 显示', () => {
   assert.equal(beijingTimeLabel(Date.UTC(2026, 11, 4, 16, 0, 0)), '00:00:00')
   assert.equal(beijingTimeLabel(0), '—')
   assert.equal(beijingTimeLabel(null), '—')
+})
+
+test('inCnTradingSession 北京时间工作日盘中时段', () => {
+  // 2026-12-04 为周五；UTC 01:30 = 北京 09:30。
+  const at = (h, m) => Date.UTC(2026, 11, 4, h, m)
+  assert.equal(inCnTradingSession(at(1, 29)), false) // 09:29
+  assert.equal(inCnTradingSession(at(1, 30)), true) // 09:30
+  assert.equal(inCnTradingSession(at(3, 29)), true) // 11:29
+  assert.equal(inCnTradingSession(at(3, 30)), false) // 11:30 午休
+  assert.equal(inCnTradingSession(at(4, 59)), false) // 12:59
+  assert.equal(inCnTradingSession(at(5, 0)), true) // 13:00
+  assert.equal(inCnTradingSession(at(6, 59)), true) // 14:59
+  assert.equal(inCnTradingSession(at(7, 0)), false) // 15:00 收盘
+  assert.equal(inCnTradingSession(Date.UTC(2026, 11, 5, 1, 30)), false) // 周六
+  assert.equal(inCnTradingSession(Date.UTC(2026, 11, 6, 1, 30)), false) // 周日
+  assert.equal(inCnTradingSession(null), false)
+})
+
+test('shouldAutoRefresh 页面隐藏或非交易时段不刷新', () => {
+  const session = Date.UTC(2026, 11, 4, 2, 0) // 北京 10:00
+  assert.equal(shouldAutoRefresh(session, false), true)
+  assert.equal(shouldAutoRefresh(session, true), false)
+  assert.equal(shouldAutoRefresh(Date.UTC(2026, 11, 4, 8, 0), false), false) // 北京 16:00
+})
+
+test('topBoardValueText 量比比值其余百分比', () => {
+  assert.equal(topBoardValueText('rise', 20.019), '20.02%')
+  assert.equal(topBoardValueText('fall', -18.41), '-18.41%')
+  assert.equal(topBoardValueText('turnover', 12.345), '12.35%')
+  assert.equal(topBoardValueText('volumeRatio', 3.14159), '3.14')
+  assert.equal(topBoardValueText('rise', null), '—')
 })

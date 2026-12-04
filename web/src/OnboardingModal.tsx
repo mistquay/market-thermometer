@@ -9,6 +9,8 @@ const MODULE_CHOICES = [
   { key: 'notes', label: '投研复盘笔记', desc: '随手记录每次操作理由与复盘心得' },
   { key: 'crypto', label: '7×24 加密行情', desc: '比特币 / 以太坊实时价格与本地多周期 K 线（需安装币安/欧易插件）' },
   { key: 'predict', label: 'Polymarket 预测市场', desc: '二元事件概率、盘口深度与套利监控（需安装 Polymarket 插件）' },
+  { key: 'tdxUnusual', label: '首页盘中异动卡片', desc: '今日市场显示通达信盘中异动最近 20 条（交易时段每分钟刷新）' },
+  { key: 'tdxTopBoard', label: '首页涨跌排行卡片', desc: '今日市场显示通达信涨幅/跌幅/振幅/换手/量比排行（各 10 条）' },
 ]
 
 export function OnboardingModal({

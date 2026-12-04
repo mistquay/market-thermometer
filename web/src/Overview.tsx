@@ -27,6 +27,7 @@ import MarketBreadthPanel from './MarketBreadth'
 import { useLatest } from './hooks/useLatest'
 import { OverviewDataContext } from './overviewContext'
 import { NewsList } from './newsStore'
+import TdxMonitorSection from './TdxMonitorCards'
 
 type GaugeZone = { from: number; to: number; color: string; label?: string }
 const overviewTabs = [
@@ -678,6 +679,8 @@ export default function Overview() {
       </section>
 
       <section className="panel mt-4 p-4" aria-label="最新快讯"><div className="panel-head mb-2"><strong>最新快讯</strong><span className="muted text-xs">最多显示 10 条</span></div><NewsList limit={10} compact /></section>
+
+      <TdxMonitorSection />
 
       {healthOpen && modelHealth && <section className="panel" aria-label="模型体检">
         <div className="panel-head flex-wrap"><strong>模型体检</strong><span className="muted text-xs">{modelHealth.message} · {modelHealth.generatedAt.slice(0, 10)}</span><a className="btn btn-ghost ml-auto no-underline" href="#/backtest">去回测页调参</a></div>
