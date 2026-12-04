@@ -150,3 +150,46 @@ func TestConfigSavePreservesExplicitNewsDisabled(t *testing.T) {
 		t.Fatalf("saved news config=%+v ok=%v err=%v", loaded.News, ok, err)
 	}
 }
+
+// RV2：新闻配置保存后实际会热生效（cmd/mt 的 a.news.Reconfigure），hotReloadKeys 应包含 news。
+func TestConfigHotReloadKeysIncludeNews(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "hot-reload-keys.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	hub, err := ds.NewHub(ds.Env{Now: time.Now}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := config.Default()
+	if err := st.SaveAppConfig(t.Context(), def, "default", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("correct-horse"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(Options{PasswordHash: string(hash), Config: def}, st, hub, job.NewRunner(st, hub, market.CN, time.Now()))
+	h := srv.Handler()
+	cookie := testAdminCookies(t, h)[0]
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/api/config", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("config status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		HotReloadKeys []string `json:"hotReloadKeys"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range resp.HotReloadKeys {
+		if k == "news" {
+			return
+		}
+	}
+	t.Fatalf("hotReloadKeys 应包含 news（新闻配置保存后热生效）：%v", resp.HotReloadKeys)
+}

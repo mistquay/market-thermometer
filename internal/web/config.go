@@ -154,7 +154,7 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 		"dbPath":          mainPath,
 		"tickDbPath":      tickPath,
 		"engineStats":     s.store.EngineStats(),
-		"hotReloadKeys":   []string{"httpProxy", "backfillStart", "sources", "stocks", "funds", "crypto", "polymarket"},
+		"hotReloadKeys":   []string{"httpProxy", "backfillStart", "sources", "stocks", "funds", "crypto", "polymarket", "news"},
 		"restartKeys":     []string{"listen", "allowedHosts"},
 		"pluginsReadOnly": false,
 	})
