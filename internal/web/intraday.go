@@ -145,15 +145,7 @@ func tdxMarket(code string) uint8 {
 	return types.MarketSZ.Uint8()
 }
 
-func isCNTradingSession(now time.Time) bool {
-	t := now.In(ds.Shanghai)
-	wd := t.Weekday()
-	if wd == time.Saturday || wd == time.Sunday {
-		return false
-	}
-	hm := t.Hour()*100 + t.Minute()
-	return (hm >= 915 && hm <= 1132) || (hm >= 1258 && hm <= 1505)
-}
+func isCNTradingSession(now time.Time) bool { return ds.InCNTradingSession(now) }
 
 var intradayCategories = map[string]struct {
 	tdxCat uint16

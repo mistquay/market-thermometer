@@ -1,0 +1,279 @@
+package tdx
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bensema/gotdx"
+	"github.com/bensema/gotdx/proto"
+	"github.com/bensema/gotdx/types"
+
+	ds "market-thermometer/internal/datasource"
+)
+
+// T2：通达信资金流（MAC 专用主站）、盘中异动与涨跌排行（普通行情主站）的按需客户端。
+// 单连接串行；接口间隔（≥350ms）、缓存与 singleflight 由 job.TDXMonitor 控制。
+// 资金流用 MAC 主站（NewMAC/ConnectMAC，与 T1 同源），异动/排行用普通主站（New/Connect，S2 实测可用）。
+// 失败写入源健康：资金流 host=tdx-mac，异动/排行 host=tdx-quote。
+
+// 市场编号（gotdx types.Market*）：深 0、沪 1、北 2。
+var (
+	MarketSZ = types.MarketSZ.Uint8()
+	MarketSH = types.MarketSH.Uint8()
+	MarketBJ = types.MarketBJ.Uint8()
+)
+
+// CapitalFlow 是单只标的当日与五日资金流向（单位：元，gotdx MACCapitalFlow 口径）。
+// 当日列序为主力流入/流出、散户流入/流出；五日列序为主力买入/卖出、超大/大/中/小单净额。
+// 净额由流入减流出（或买入减卖出）推算。
+type CapitalFlow struct {
+	TodayMainIn      float64 // 当日主力流入（元）
+	TodayMainOut     float64 // 当日主力流出（元）
+	TodayMainNetIn   float64 // 当日主力净流入（元）
+	TodayRetailIn    float64 // 当日散户流入（元）
+	TodayRetailOut   float64 // 当日散户流出（元）
+	TodayRetailNetIn float64 // 当日散户净流入（元）
+	FiveDayMainBuy   float64 // 五日主力买入（元）
+	FiveDayMainSell  float64 // 五日主力卖出（元）
+	FiveDayMainNetIn float64 // 五日主力净流入（元）
+	FiveDaySuperNet  float64 // 五日超大单净额（元）
+	FiveDayLargeNet  float64 // 五日大单净额（元）
+	FiveDayMediumNet float64 // 五日中单净额（元）
+	FiveDaySmallNet  float64 // 五日小单净额（元）
+}
+
+// Unusual 是一条盘中异动（主力监控）。Desc/Value 为协议返回的中文纯文本，按纯文本处理。
+type Unusual struct {
+	Code   string // 六位纯代码
+	Market uint8  // 市场编号
+	Time   string // 时:分:秒
+	Desc   string // 异动描述（纯文本）
+	Value  string // 展示数值（纯文本）
+	Type   uint8  // 异动类型原始编码
+}
+
+// TopBoardItem 是排行榜中的一只证券。Value 口径随榜单变化（涨幅/跌幅/振幅/涨速为百分比，
+// 量比为比值，委比/换手为百分比），服务端原样返回。
+type TopBoardItem struct {
+	Market uint8   // 市场编号
+	Code   string  // 六位纯代码
+	Price  float64 // 当前价（元）
+	Value  float64 // 上榜指标值
+}
+
+// TopBoard 是九组榜单（gotdx GetTopBoardReply）。一次调用返回全部榜单。
+type TopBoard struct {
+	Increase           []TopBoardItem // 涨幅榜
+	Decrease           []TopBoardItem // 跌幅榜
+	Amplitude          []TopBoardItem // 振幅榜
+	RiseSpeed          []TopBoardItem // 涨速榜
+	FallSpeed          []TopBoardItem // 跌速榜
+	VolRatio           []TopBoardItem // 量比榜
+	PosCommissionRatio []TopBoardItem // 正委比榜
+	NegCommissionRatio []TopBoardItem // 负委比榜
+	Turnover           []TopBoardItem // 换手率榜
+}
+
+// MonitorClient 抽象 T2 底层接口，供 job.TDXMonitor 用假实现测试（不真连网络）。
+type MonitorClient interface {
+	CapitalFlow(code string) (CapitalFlow, error)
+	Unusual(market uint8, start, count uint32) ([]Unusual, error)
+	TopBoard(size uint8) (TopBoard, error)
+	Close() error
+}
+
+// monitorClient 是真实客户端：MAC 与行情两条单连接，各自懒连接、出错断开下次重连。
+type monitorClient struct {
+	mu    sync.Mutex
+	mac   *gotdx.Client
+	quote *gotdx.Client
+}
+
+// NewMonitorClient 构造 T2 客户端（不立即联网，首次调用各接口时懒连接对应主站）。
+func NewMonitorClient() (MonitorClient, error) {
+	return &monitorClient{}, nil
+}
+
+// ensureMAC 懒连接 MAC 专用主站：逐台探测（拨号成功不代表协议可用），与 T1 NewMACBoardClient 同法。
+func (m *monitorClient) ensureMAC() (*gotdx.Client, error) {
+	if m.mac != nil {
+		return m.mac, nil
+	}
+	addrs := gotdx.MACHostAddresses()
+	if len(addrs) == 0 {
+		return nil, fmt.Errorf("tdx: 没有 MAC 主站地址")
+	}
+	var lastErr error
+	for i, addr := range addrs {
+		pool := append([]string(nil), addrs[:i]...)
+		pool = append(pool, addrs[i+1:]...)
+		c := gotdx.NewMAC(
+			gotdx.WithMacTCPAddress(addr),
+			gotdx.WithMacTCPAddressPool(pool...),
+			gotdx.WithSingleConnectionMode(),
+			gotdx.WithTimeoutSec(8),
+		)
+		if err := c.ConnectMAC(); err != nil {
+			lastErr = err
+			_ = c.Disconnect()
+			continue
+		}
+		t0 := time.Now()
+		if _, err := c.GetMACBoardList(BoardTypeIndustry, 0, 1); err != nil {
+			ds.RecordSourceHealth("tdx-mac", 0, time.Since(t0), true)
+			lastErr = err
+			_ = c.Disconnect()
+			continue
+		}
+		ds.RecordSourceHealth("tdx-mac", 200, time.Since(t0), false)
+		m.mac = c
+		return c, nil
+	}
+	return nil, fmt.Errorf("tdx MAC 连接：%w", lastErr)
+}
+
+// ensureQuote 懒连接普通行情主站（S2 实测异动/排行可用）。
+func (m *monitorClient) ensureQuote() (*gotdx.Client, error) {
+	if m.quote != nil {
+		return m.quote, nil
+	}
+	addrs := gotdx.MainHostAddresses()
+	if len(addrs) == 0 {
+		return nil, fmt.Errorf("tdx: 没有行情主站地址")
+	}
+	c := gotdx.New(
+		gotdx.WithTCPAddress(addrs[0]),
+		gotdx.WithTCPAddressPool(addrs[1:]...),
+		gotdx.WithSingleConnectionMode(),
+		gotdx.WithTimeoutSec(8),
+	)
+	if _, err := c.Connect(); err != nil {
+		_ = c.Disconnect()
+		return nil, fmt.Errorf("tdx 行情连接：%w", err)
+	}
+	m.quote = c
+	return c, nil
+}
+
+func (m *monitorClient) CapitalFlow(code string) (CapitalFlow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, err := m.ensureMAC()
+	if err != nil {
+		return CapitalFlow{}, err
+	}
+	t0 := time.Now()
+	reply, err := c.MACCapitalFlow(market(code), code)
+	if err != nil {
+		ds.RecordSourceHealth("tdx-mac", 0, time.Since(t0), true)
+		_ = c.Disconnect()
+		m.mac = nil
+		return CapitalFlow{}, err
+	}
+	ds.RecordSourceHealth("tdx-mac", 200, time.Since(t0), false)
+	return CapitalFlow{
+		TodayMainIn:      reply.TodayMainIn,
+		TodayMainOut:     reply.TodayMainOut,
+		TodayMainNetIn:   reply.TodayMainNetIn,
+		TodayRetailIn:    reply.TodayRetailIn,
+		TodayRetailOut:   reply.TodayRetailOut,
+		TodayRetailNetIn: reply.TodayRetailNetIn,
+		FiveDayMainBuy:   reply.FiveDayMainBuy,
+		FiveDayMainSell:  reply.FiveDayMainSell,
+		FiveDayMainNetIn: reply.FiveDayMainNetIn,
+		FiveDaySuperNet:  reply.FiveDaySuperNet,
+		FiveDayLargeNet:  reply.FiveDayLargeNet,
+		FiveDayMediumNet: reply.FiveDayMediumNet,
+		FiveDaySmallNet:  reply.FiveDaySmallNet,
+	}, nil
+}
+
+func (m *monitorClient) Unusual(market uint8, start, count uint32) ([]Unusual, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, err := m.ensureQuote()
+	if err != nil {
+		return nil, err
+	}
+	t0 := time.Now()
+	list, err := c.StockUnusual(market, start, count)
+	if err != nil {
+		ds.RecordSourceHealth("tdx-quote", 0, time.Since(t0), true)
+		_ = c.Disconnect()
+		m.quote = nil
+		return nil, err
+	}
+	ds.RecordSourceHealth("tdx-quote", 200, time.Since(t0), false)
+	out := make([]Unusual, 0, len(list))
+	for _, item := range list {
+		code := normalizeMemberCode(item.Code)
+		if code == "" {
+			continue
+		}
+		out = append(out, Unusual{
+			Code:   code,
+			Market: uint8(item.Market),
+			Time:   strings.TrimSpace(item.Time),
+			Desc:   strings.TrimSpace(item.Desc),
+			Value:  strings.TrimSpace(item.Value),
+			Type:   item.UnusualType,
+		})
+	}
+	return out, nil
+}
+
+func (m *monitorClient) TopBoard(size uint8) (TopBoard, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, err := m.ensureQuote()
+	if err != nil {
+		return TopBoard{}, err
+	}
+	t0 := time.Now()
+	reply, err := c.StockTopBoard(types.CategoryA, size)
+	if err != nil {
+		ds.RecordSourceHealth("tdx-quote", 0, time.Since(t0), true)
+		_ = c.Disconnect()
+		m.quote = nil
+		return TopBoard{}, err
+	}
+	ds.RecordSourceHealth("tdx-quote", 200, time.Since(t0), false)
+	conv := func(items []proto.TopBoardItem) []TopBoardItem {
+		out := make([]TopBoardItem, 0, len(items))
+		for _, it := range items {
+			code := normalizeMemberCode(it.Code)
+			if code == "" {
+				continue
+			}
+			out = append(out, TopBoardItem{Market: it.Market, Code: code, Price: it.Price, Value: it.Value})
+		}
+		return out
+	}
+	return TopBoard{
+		Increase:           conv(reply.Increase),
+		Decrease:           conv(reply.Decrease),
+		Amplitude:          conv(reply.Amplitude),
+		RiseSpeed:          conv(reply.RiseSpeed),
+		FallSpeed:          conv(reply.FallSpeed),
+		VolRatio:           conv(reply.VolRatio),
+		PosCommissionRatio: conv(reply.PosCommissionRatio),
+		NegCommissionRatio: conv(reply.NegCommissionRatio),
+		Turnover:           conv(reply.Turnover),
+	}, nil
+}
+
+func (m *monitorClient) Close() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.mac != nil {
+		_ = m.mac.Disconnect()
+		m.mac = nil
+	}
+	if m.quote != nil {
+		_ = m.quote.Disconnect()
+		m.quote = nil
+	}
+	return nil
+}

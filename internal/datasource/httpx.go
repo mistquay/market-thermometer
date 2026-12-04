@@ -96,6 +96,19 @@ var Shanghai = func() *time.Location {
 	return loc
 }()
 
+// InCNTradingSession 判断 A 股交易时段（工作日，含集合竞价与收盘缓冲：
+// 09:15–11:32、12:58–15:05，Asia/Shanghai）。与 web 盘中行情口径一致，
+// 供 TDX 监控缓存时长与异动新闻采集判断是否处于交易时段。
+func InCNTradingSession(now time.Time) bool {
+	t := now.In(Shanghai)
+	wd := t.Weekday()
+	if wd == time.Saturday || wd == time.Sunday {
+		return false
+	}
+	hm := t.Hour()*100 + t.Minute()
+	return (hm >= 915 && hm <= 1132) || (hm >= 1258 && hm <= 1505)
+}
+
 // LatestFinalDate 返回 A股当前"已定稿"的最后一个日期：15:30 之前只到昨天。
 // 插件用它过滤盘中未完成的数据。
 func LatestFinalDate(now time.Time) string {

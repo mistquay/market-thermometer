@@ -1,0 +1,296 @@
+package job
+
+import (
+	"context"
+	"log"
+	"sort"
+	"sync"
+	"time"
+
+	"golang.org/x/sync/singleflight"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/datasource/tdx"
+	"market-thermometer/internal/store"
+)
+
+// T2：通达信资金流 / 盘中异动 / 涨跌排行的按需拉取 + 短缓存层。
+// 只有有人请求接口时才向 TDX 发请求；同一参数组合在缓存有效期内只请求一次（singleflight 防并发重复）。
+// 缓存有效期：交易时段内 60 秒，非交易时段 30 分钟；失败结果缓存不超过 60 秒。
+// 单连接串行、接口间隔 ≥350ms（call 统一闸门）。失败返回 available:false（HTTP 200），不阻塞页面。
+
+const (
+	tdxMonitorGap          = 350 * time.Millisecond // 接口间隔下限
+	tdxMonitorSessionTTL   = 60 * time.Second       // 交易时段缓存
+	tdxMonitorOffTTL       = 30 * time.Minute       // 非交易时段缓存
+	tdxMonitorFailTTL      = 60 * time.Second       // 失败结果缓存上限
+	tdxMonitorUnusualCount = 200                    // 异动每市场单次拉取条数
+	tdxMonitorTopSize      = 100                    // 排行榜单榜条数
+)
+
+// monitorEntry 是一条缓存（成功带 data，失败带 reason）。
+type monitorEntry struct {
+	at     time.Time
+	ok     bool
+	reason string
+	data   any
+}
+
+// TDXCapitalFlowResult / TDXUnusualResult / TDXTopBoardResult 是三个接口的结果。
+// Available=false 时 Reason 说明原因；AsOf 为拉取时刻（Unix 毫秒）；Cached 表示是否来自缓存。
+type TDXCapitalFlowResult struct {
+	Available bool
+	Reason    string
+	AsOf      int64
+	Cached    bool
+	Code      string
+	Flow      tdx.CapitalFlow
+}
+
+type TDXUnusualResult struct {
+	Available bool
+	Reason    string
+	AsOf      int64
+	Cached    bool
+	Items     []tdx.Unusual
+}
+
+type TDXTopBoardResult struct {
+	Available bool
+	Reason    string
+	AsOf      int64
+	Cached    bool
+	Type      string
+	Items     []tdx.TopBoardItem
+}
+
+// TDXMonitor 按需拉取并缓存 TDX 监控数据。
+type TDXMonitor struct {
+	store     *store.Store
+	newClient func() (tdx.MonitorClient, error)
+	now       func() time.Time
+	gap       time.Duration
+	logf      func(string, ...any)
+	session   func(context.Context) bool // 交易时段（含交易日判断），测试可注入
+
+	fetchMu   sync.Mutex // 串行化所有协议调用并保证间隔
+	clientVal tdx.MonitorClient
+	lastCall  time.Time
+
+	mu     sync.Mutex // 保护 cache
+	cache  map[string]monitorEntry
+	flight singleflight.Group
+}
+
+func NewTDXMonitor(st *store.Store) *TDXMonitor {
+	m := &TDXMonitor{
+		store: st, newClient: tdx.NewMonitorClient,
+		now: time.Now, gap: tdxMonitorGap, logf: log.Printf,
+		cache: map[string]monitorEntry{},
+	}
+	m.session = m.defaultSession
+	return m
+}
+
+// SetNewClient 替换客户端工厂（仅测试用，生产不调用；参照 TDXBoardSyncer.SetNewClient 先例）。
+func (m *TDXMonitor) SetNewClient(fn func() (tdx.MonitorClient, error)) { m.newClient = fn }
+
+// defaultSession 交易时段 = 交易日（trade_calendar）且处于 A 股盘中时段。
+// 日历查询失败时退回工作日盘中时段判断（保守）。
+func (m *TDXMonitor) defaultSession(ctx context.Context) bool {
+	now := m.now()
+	if !ds.InCNTradingSession(now) {
+		return false
+	}
+	open, err := m.store.IsTradingDay(ctx, now.In(ds.Shanghai).Format("2006-01-02"))
+	if err != nil {
+		return true
+	}
+	return open
+}
+
+func (m *TDXMonitor) ttl(ok, session bool) time.Duration {
+	if !ok {
+		return tdxMonitorFailTTL
+	}
+	if session {
+		return tdxMonitorSessionTTL
+	}
+	return tdxMonitorOffTTL
+}
+
+// load 读缓存，未命中或过期时经 singleflight 拉取一次并写缓存。返回条目与是否缓存命中。
+func (m *TDXMonitor) load(ctx context.Context, key string, fetch func(context.Context) (any, error)) (monitorEntry, bool) {
+	session := m.session(ctx)
+	m.mu.Lock()
+	e, ok := m.cache[key]
+	if ok && m.now().Sub(e.at) < m.ttl(e.ok, session) {
+		m.mu.Unlock()
+		return e, true
+	}
+	m.mu.Unlock()
+	v, _, _ := m.flight.Do(key, func() (any, error) {
+		// 并发请求可能已由其他协程刷新，进 flight 后再查一次缓存。
+		m.mu.Lock()
+		e, ok := m.cache[key]
+		if ok && m.now().Sub(e.at) < m.ttl(e.ok, session) {
+			m.mu.Unlock()
+			return e, nil
+		}
+		m.mu.Unlock()
+		data, err := fetch(ctx)
+		ent := monitorEntry{at: m.now()}
+		if err != nil {
+			ent.ok = false
+			ent.reason = err.Error()
+		} else {
+			ent.ok = true
+			ent.data = data
+		}
+		m.mu.Lock()
+		m.cache[key] = ent
+		m.mu.Unlock()
+		return ent, nil
+	})
+	return v.(monitorEntry), false
+}
+
+// call 串行化一次协议调用：懒建客户端、保证距上次调用 ≥gap，再执行 fn。
+func (m *TDXMonitor) call(ctx context.Context, fn func(tdx.MonitorClient) error) error {
+	m.fetchMu.Lock()
+	defer m.fetchMu.Unlock()
+	if m.clientVal == nil {
+		c, err := m.newClient()
+		if err != nil {
+			return err
+		}
+		m.clientVal = c
+	}
+	if m.gap > 0 && !m.lastCall.IsZero() {
+		wait := m.gap - m.now().Sub(m.lastCall)
+		if wait > 0 {
+			timer := time.NewTimer(wait)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+	m.lastCall = m.now()
+	return fn(m.clientVal)
+}
+
+// CapitalFlow 个股当日资金流（MAC 主站）。
+func (m *TDXMonitor) CapitalFlow(ctx context.Context, code string) TDXCapitalFlowResult {
+	ent, cached := m.load(ctx, "flow:"+code, func(ctx context.Context) (any, error) {
+		var flow tdx.CapitalFlow
+		err := m.call(ctx, func(c tdx.MonitorClient) error {
+			var e error
+			flow, e = c.CapitalFlow(code)
+			return e
+		})
+		return flow, err
+	})
+	res := TDXCapitalFlowResult{Available: ent.ok, Reason: ent.reason, AsOf: ent.at.UnixMilli(), Cached: cached, Code: code}
+	if ent.ok {
+		res.Flow = ent.data.(tdx.CapitalFlow)
+	}
+	return res
+}
+
+// Unusual 盘中异动：沪深两市场各拉一次，合并后按时间倒序，截取 limit。
+// 任一市场失败则整体失败（available:false），不把半个市场当作完整结果。
+func (m *TDXMonitor) Unusual(ctx context.Context, limit int) TDXUnusualResult {
+	ent, cached := m.load(ctx, "unusual", func(ctx context.Context) (any, error) {
+		var items []tdx.Unusual
+		for _, market := range []uint8{tdx.MarketSZ, tdx.MarketSH} {
+			var page []tdx.Unusual
+			err := m.call(ctx, func(c tdx.MonitorClient) error {
+				var e error
+				page, e = c.Unusual(market, 0, tdxMonitorUnusualCount)
+				return e
+			})
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, page...)
+		}
+		sort.SliceStable(items, func(i, j int) bool { return items[i].Time > items[j].Time })
+		return items, nil
+	})
+	res := TDXUnusualResult{Available: ent.ok, Reason: ent.reason, AsOf: ent.at.UnixMilli(), Cached: cached}
+	if ent.ok {
+		items := ent.data.([]tdx.Unusual)
+		if limit > 0 && limit < len(items) {
+			items = items[:limit]
+		}
+		res.Items = items
+	}
+	return res
+}
+
+// TopBoard 涨跌排行：一次调用取回全部榜单（缓存共享），按 type 取对应榜单并截取 limit。
+func (m *TDXMonitor) TopBoard(ctx context.Context, typ string, limit int) TDXTopBoardResult {
+	ent, cached := m.load(ctx, "top", func(ctx context.Context) (any, error) {
+		var board tdx.TopBoard
+		err := m.call(ctx, func(c tdx.MonitorClient) error {
+			var e error
+			board, e = c.TopBoard(tdxMonitorTopSize)
+			return e
+		})
+		return board, err
+	})
+	res := TDXTopBoardResult{Available: ent.ok, Reason: ent.reason, AsOf: ent.at.UnixMilli(), Cached: cached, Type: typ}
+	if ent.ok {
+		items := topBoardItems(ent.data.(tdx.TopBoard), typ)
+		if limit > 0 && limit < len(items) {
+			items = items[:limit]
+		}
+		res.Items = items
+	}
+	return res
+}
+
+// ValidTopBoardType 报告 REST type 是否受支持（只接受实测有数据的榜单）。
+func ValidTopBoardType(typ string) bool {
+	switch typ {
+	case "rise", "fall", "amplitude", "speed", "volumeRatio", "commissionRatio", "turnover":
+		return true
+	}
+	return false
+}
+
+// topBoardItems 把 REST type 映射到榜单字段（接口名 ↔ type 映射）：
+// rise→涨幅 Increase、fall→跌幅 Decrease、amplitude→振幅 Amplitude、speed→涨速 RiseSpeed、
+// volumeRatio→量比 VolRatio、commissionRatio→正委比 PosCommissionRatio、turnover→换手 Turnover。
+func topBoardItems(b tdx.TopBoard, typ string) []tdx.TopBoardItem {
+	switch typ {
+	case "rise":
+		return b.Increase
+	case "fall":
+		return b.Decrease
+	case "amplitude":
+		return b.Amplitude
+	case "speed":
+		return b.RiseSpeed
+	case "volumeRatio":
+		return b.VolRatio
+	case "commissionRatio":
+		return b.PosCommissionRatio
+	case "turnover":
+		return b.Turnover
+	}
+	return nil
+}
+
+// Close 关闭底层连接（服务退出时调用）。
+func (m *TDXMonitor) Close() {
+	m.fetchMu.Lock()
+	defer m.fetchMu.Unlock()
+	if m.clientVal != nil {
+		_ = m.clientVal.Close()
+		m.clientVal = nil
+	}
+}
