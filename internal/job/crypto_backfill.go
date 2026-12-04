@@ -218,6 +218,10 @@ func (c *CryptoSyncer) backfillPages(ctx context.Context, req BackfillRequest) (
 			return rows, pages, err
 		}
 		rows += len(ks)
+		// RO3：每写完一页即在锁内更新进度，运行中查询可见 rows/pages。
+		c.backfillMu.Lock()
+		c.backfillState.Rows, c.backfillState.Pages = rows, pages
+		c.backfillMu.Unlock()
 		to = ks[0].T
 		if to <= target {
 			break

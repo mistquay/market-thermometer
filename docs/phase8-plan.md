@@ -436,6 +436,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | RO0 | pmws bookTicker 显式声明 u/B/A/e/E/T 冲突键，修复大小写不敏感匹配把挂单量覆盖进买一卖一价：真实夹具 `internal/job/testdata/binance_book_ticker.json`（2026-12-04 抓取，b=52867.36/B=0.00101、a=52867.37/A=8.48719），旧结构体解码 b=0.00101、a=8.48719、mid=4.2441，修复后 mid=52867.365。新增 `SetRESTSpot`：采集器 REST 取价成功后记录参考价，WS 中间价与最近 REST 价偏差超 20% 丢弃并记日志（每品种 30 秒限频），无参考价保守放行。pm_spot 的 symbol 大写与币安现货中间价语义不变（测试断言），不清理库内已有 pm_spot 数据。正在运行的 mt-t41.exe 为旧二进制且配置 ws:false 走 REST，不受影响。 | 本次提交 |
 | RO1 | decodeBinanceLive 显式声明冲突键（顶层 p/C、kline T/L/V/Q），修复币安现货/永续实时 WS 从来解析失败：真实夹具打印旧结构体错误 `cannot unmarshal number into Go struct field .c of type string`（C 数字撞 c 字符串），hub 端到端测试修复前事件为 0、修复后 5 秒内收到带 pct24h 的 crypto_tick 与开盘时间正确的 crypto_bar。只修解析，不改订阅地址与候选列表。行为变化：venues=[binance,okx] 时旧主题与 auto 主题实时价从 OKX 切到币安，新增币安 crypto_bar 事件（见 handoff）。全仓排查其余币安 JSON 解析点无冲突（REST 数组/多字符键；markPriceUpdate 无解析代码，X4 注意 p/P）。实测三地址均 101，夹具与冲突键清单写入 docs/crypto-venues.md。 | 本次提交 |
 | RO2 | dialExchange 增加解析 watchdog（默认 30 秒，测试可注入）：连接建立后窗口内无任何消息解析成功（订阅回执不算）时推送一次 `crypto_unavailable`（reason=已连接但无可解析行情），记入源健康（HTTP 200 但失败），日志每连接只打一次；不断开连接，继续等待可解析消息。httptest WS 只发订阅回执的测试覆盖事件内容、源健康与 10 秒节流。 | 本次提交 |
+| RO3 | backfillPages 每写完一页即在 backfillMu 锁内更新 backfillState.Rows/Pages，运行中 GET 状态可见进度（修复前一直 0/0）。测试：第二页阻塞期间查询状态断言 pages>=1、rows>=100，释放后任务正常完成。 | 本次提交 |
 
 
 

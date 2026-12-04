@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -248,5 +249,52 @@ func TestBackfillPerp(t *testing.T) {
 	}
 	if spot, err := st.CryptoBars(context.Background(), "okx", "spot", "BTCUSDT", "1h", 0, 0); err != nil || len(spot) != 0 {
 		t.Fatalf("现货不应受影响：%d err=%v", len(spot), err)
+	}
+}
+
+// RO3：运行中每写完一页即更新 rows/pages，前端可显示进度（修复前运行中一直 0/0）。
+func TestBackfillProgressWhileRunning(t *testing.T) {
+	fastBackfillGap(t)
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	const hour = int64(3600_000)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	src := &backfillSpotSource{name: "okx", klines: func(ctx context.Context, from, to int64) ([]ds.Kline, error) {
+		if calls.Add(1) == 2 {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		var out []ds.Kline
+		for ts := from; ts < to; ts += hour {
+			out = append(out, ds.Kline{T: ts, Close: 1})
+		}
+		return out, nil
+	}}
+	c, _ := newPerpSyncer(t, now, []ds.KlineSource{src}, config.CryptoPerp{}, nil)
+	c.AttachLifecycle(t.Context())
+	if err := c.StartBackfill(BackfillRequest{Venue: "okx", Market: "spot", Symbol: "BTCUSDT", Interval: "1h", Days: 30}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		st := c.BackfillState()
+		if st.State == "running" && st.Pages >= 1 && st.Rows >= backfillPageBars {
+			break
+		}
+		if st.State != "running" {
+			t.Fatalf("第二页阻塞期间任务不应结束：%+v", st)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("运行中进度一直为 0：%+v", st)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	close(release)
+	state := waitBackfill(t, c, "done")
+	if state.Pages < 2 || state.Rows < 2*backfillPageBars {
+		t.Fatalf("state=%+v", state)
 	}
 }
