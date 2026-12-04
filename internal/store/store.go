@@ -70,6 +70,13 @@ func DefaultTickPath(path string) string {
 	return DefaultTickDuckPath(path)
 }
 
+// HoldDuckWriteLock 占用投研主库写锁并返回释放函数，供测试模拟启动预热等写入占锁、
+// 验证读路径不被写锁阻塞（RP1）。生产代码不应调用。
+func (s *Store) HoldDuckWriteLock() func() {
+	s.duckWriteMu.Lock()
+	return s.duckWriteMu.Unlock
+}
+
 // Open 打开（必要时创建）SQLite 元数据库、DuckDB 投研主库与 DuckDB 高频盘口库。
 func Open(path string) (*Store, error) {
 	return OpenWithTick(path, "")

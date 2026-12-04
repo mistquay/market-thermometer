@@ -58,6 +58,9 @@ func (s *Server) cryptoSymbol(w http.ResponseWriter, sym string) bool {
 // cryptoMinTsMs 是加密货币按需回溯的最早下限（2017-01-01 UTC），防止无限向过去空翻。
 const cryptoMinTsMs int64 = 1483228800000
 
+// cryptoFirstScreenBudget 是首屏（to=0）等待后台补拉的最长时间；超出即返回本地已有数据（RP1）。
+const cryptoFirstScreenBudget = 5 * time.Second
+
 // cryptoKlines 返回 to（UTC 毫秒，不含；0 为最新）之前最多 limit 根，more 表示更早还有。
 // venue=auto（默认）按配置顺序合并读取；venue=okx/binance 只读该交易所，
 // 仅当该交易所在该 market/symbol/interval 下一行数据都没有时才回退 auto 结果并置 fallback=true。
@@ -149,7 +152,10 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if to == 0 {
-		// 首次加载或实时尾根同步：只要已过上一根收盘边界超过 2 秒，立即向交易所拉取最新已收盘 K 线并落盘
+		// 首次加载或实时尾根同步：只要已过上一根收盘边界超过 2 秒，向交易所补拉最新已收盘 K 线。
+		// RP1：先读本地数据，补拉经 singleflight 按 venue/market/symbol/interval 去重后在后台执行；
+		// 响应最多等待 cryptoFirstScreenBudget，超预算直接返回本地已有数据（补拉继续后台落盘），
+		// 避免数据源不遵守 ctx 或 DuckDB 写锁被占用（如启动预热）阻塞首屏。
 		nowMs := s.now().UnixMilli()
 		var last int64
 		if venue != "auto" {
@@ -157,19 +163,32 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 		} else {
 			last, _ = s.store.KlineLastMarket(r.Context(), market, sym, iv)
 		}
+		ks, source, err := klinesBefore(0, limit+1)
+		if err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
 		if last == 0 || nowMs-last >= 2*ivMs || (q.Get("live") == "1" && nowMs-last >= ivMs+1500) {
 			fetchFrom := nowMs - int64(min(limit, 500))*ivMs
 			if last > 0 {
 				fetchFrom = last - 2*ivMs
 			}
-			fctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
-			_, _, _ = fetchRange(fctx, fetchFrom, nowMs)
-			cancel()
-		}
-		ks, source, err := klinesBefore(0, limit+1)
-		if err != nil {
-			writeInternal(w, http.StatusInternalServerError, err)
-			return
+			key := venue + ":" + market + ":" + sym + ":" + iv
+			done := s.cryptoFetchGroup.DoChan(key, func() (any, error) {
+				bctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				_, _, _ = fetchRange(bctx, fetchFrom, nowMs)
+				return nil, nil
+			})
+			select {
+			case <-done:
+				if refreshed, refreshedSource, rerr := klinesBefore(0, limit+1); rerr == nil {
+					ks, source = refreshed, refreshedSource
+				}
+			case <-time.After(cryptoFirstScreenBudget):
+			case <-r.Context().Done():
+				return
+			}
 		}
 		more := len(ks) > limit
 		if more {

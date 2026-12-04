@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/sync/singleflight"
 
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
@@ -69,6 +70,7 @@ type Server struct {
 	radarState            radarState
 	liveQuotes            *job.LiveQuoteHub
 	funding               fundingMonitor
+	cryptoFetchGroup      singleflight.Group // RP1：首屏补拉按 venue/market/symbol/interval 去重，后台完成不阻塞响应
 	priceAlerts           *job.AlertEngine
 	indexWarmup           *job.IndexWarmup
 	intraday              *tdxIntradayPool

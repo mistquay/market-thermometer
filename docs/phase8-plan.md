@@ -440,6 +440,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | RO4 | 页间间隔由包级变量 backfillPageGap 改为 CryptoSyncer.backfillGap 字段（测试注入，零值按 200ms），消除 t.Cleanup 改包级变量与回填 goroutine 读之间的数据竞争；waitBackfill 等待放宽到 30 秒（race 模式 50 页够用）；新增 stopBackfillCleanup：每个启动任务的测试在 Cleanup 里取消并等待 goroutine 退出，Fatal 后不留后台 goroutine。验证：`go test -race -count=5 -run 'Backfill' ./internal/job/` 全部通过（79.9s）。 | 本次提交 |
 | RO5 | 文档说明：回填只从该交易所最早一根 K 线向前延伸，中间缺口不在本轮处理（X3 任务描述已注明）；前端按钮文案统一「回填更早历史」。无代码改动。 | 本次提交 |
 | X3 前端 | 加密页交易所/市场分段按钮（URL+localStorage 持久化、URL 优先、切换品种保留、URL 永续不支持退回现货并提示）；角标实际来源+lastT；fallback 明确提示与「回填更早历史」（默认天数 1m=3/5m=14/15m=30/1h=90/1d=365，4h 隐藏；POST 实际 venue；2 秒轮询 rows/pages、取消、完成重载、409/400 文案）；实时价订阅 crypto:VENUE:MARKET:SYM，unavailable/bar/tick 按实际来源 venue+market+symbol 过滤（RO6）；顶部行情条沿用旧主题；两种渲染器经 seriesKey 支持切换，未改生命周期代码（RL0b 判空保持）；设置页系统 tab「加密默认交易所」下拉框沿用整份配置保存。纯函数 cryptoVenue.mjs + 12 项行为测试；build/test 82/82/lint 0 warning。浏览器点验由 Claude 完成。 | 本次提交 |
+| RP1 | 首屏（to=0&live=1）最长 18.4 秒根治：耗时出在写库段——FetchRange/FetchRangeVenue/FetchPerpRange 写库用 context.WithoutCancel，6 秒超时只取消拉取、SaveKlines 仍阻塞等 DuckDB 写锁（启动市场广度预热占锁，日志「市场广度预热失败：context deadline exceeded」）。改为先读本地数据，补拉经 singleflight 按 venue/market/symbol/interval 去重后台执行，响应最多等 cryptoFirstScreenBudget=5 秒，超预算直接返回本地已有数据（more 规则不变），补拉继续后台落盘、同品种/周期不重复跑。修复后首屏上限约 5 秒+本地读。测试：阻塞超过 ctx 的假源、被持有的写锁（store.HoldDuckWriteLock 测试缝）分别断言 handler 7 秒内返回本地 2 根；修复前两条均挂起超预算。 | 本次提交 |
 
 
 
