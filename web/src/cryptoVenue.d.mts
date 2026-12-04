@@ -18,6 +18,12 @@ export function resolveVenueMarket(opts: {
   perpEnabled?: boolean
   perpSymbols?: string[] | null
 }): { venue: string; market: string; notice: string }
+export function hashVenueMarketChange(current: { venue: string; market: string }, opts: {
+  hash?: string | null
+  symbol?: string
+  perpEnabled?: boolean
+  perpSymbols?: string[] | null
+}): { venue: string; market: string; notice: string; changed: boolean }
 export function cryptoTopic(venue: string, market: string, symbol: string): string
 export function effectiveVenue(meta: CryptoKlineMeta | null | undefined): string
 export function fallbackNotice(requestedVenue: string, meta: CryptoKlineMeta | null | undefined): string

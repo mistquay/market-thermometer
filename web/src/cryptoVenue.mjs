@@ -73,6 +73,21 @@ export function resolveVenueMarket({ hash, stored, symbol, perpEnabled, perpSymb
   return { venue, market, notice }
 }
 
+// hashVenueMarketChange：URL 跳转（hashchange）解析 venue/market（RQ3）。
+// URL 指定的 venue/market 优先，缺失字段保留当前选择；复用 resolveVenueMarket 的永续退回规则。
+// 不写回本地设置（RP3 口径）。changed 表示与当前选择是否有差异，供「不同才更新状态」。
+export function hashVenueMarketChange(current, { hash, symbol, perpEnabled, perpSymbols }) {
+  const url = parseVenueParams(hash)
+  const venue = url.venue ?? current.venue
+  let market = url.market ?? current.market
+  let notice = ''
+  if (market === 'perp' && !perpSupported(symbol, perpEnabled, perpSymbols)) {
+    if (url.market === 'perp') notice = '未启用永续或该品种未配置（设置 → 加密），已退回现货'
+    market = 'spot'
+  }
+  return { venue, market, notice, changed: venue !== current.venue || market !== current.market }
+}
+
 // cryptoTopic：SSE 主题 crypto:VENUE:MARKET:SYM（venue=auto 即 crypto:auto:MARKET:SYM）。
 export function cryptoTopic(venue, market, symbol) {
   return `crypto:${venue}:${market}:${symbol}`

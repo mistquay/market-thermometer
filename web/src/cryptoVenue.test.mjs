@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   applyVenueMarket, BACKFILL_DAYS, backfillDays, backfillVenue, cryptoTopic, effectiveVenue, fallbackNotice,
-  matchesChartSource, parseVenueParams, perpSupported, readStoredVenueMarket, resolveVenueMarket,
+  hashVenueMarketChange, matchesChartSource, parseVenueParams, perpSupported, readStoredVenueMarket, resolveVenueMarket,
   venueOptions, writeStoredVenueMarket,
 } from './cryptoVenue.mjs'
 
@@ -143,4 +143,36 @@ test('applyVenueMarket：同一事件循环连续两次变更都生效（RP2）'
   assert.deepEqual(applyVenueMarket(base, {}), { venue: 'okx', market: 'perp' })
   assert.deepEqual(applyVenueMarket(base, { venue: 'auto' }), { venue: 'auto', market: 'perp' })
   assert.deepEqual(base, { venue: 'okx', market: 'perp' })
+})
+
+test('hashVenueMarketChange：同品种 URL 只改 venue / 只改 market / 两者都改（RQ3）', () => {
+  const cfg = { symbol: 'BTCUSDT', perpEnabled: true, perpSymbols: ['BTCUSDT'] }
+  const cur = { venue: 'okx', market: 'spot' }
+  // 只改 venue
+  let r = hashVenueMarketChange(cur, { ...cfg, hash: '#/crypto?symbol=BTCUSDT&venue=binance&market=spot' })
+  assert.equal(r.venue, 'binance'); assert.equal(r.market, 'spot'); assert.equal(r.changed, true)
+  // 只改 market
+  r = hashVenueMarketChange(cur, { ...cfg, hash: '#/crypto?symbol=BTCUSDT&venue=okx&market=perp' })
+  assert.equal(r.venue, 'okx'); assert.equal(r.market, 'perp'); assert.equal(r.changed, true)
+  // 两者都改
+  r = hashVenueMarketChange(cur, { ...cfg, hash: '#/crypto?symbol=BTCUSDT&venue=binance&market=perp' })
+  assert.equal(r.venue, 'binance'); assert.equal(r.market, 'perp'); assert.equal(r.changed, true)
+  // 与当前相同：changed=false
+  r = hashVenueMarketChange(cur, { ...cfg, hash: '#/crypto?symbol=BTCUSDT&venue=okx&market=spot' })
+  assert.equal(r.changed, false)
+  // URL 缺 venue/market：保留当前选择
+  r = hashVenueMarketChange({ venue: 'binance', market: 'perp' }, { ...cfg, hash: '#/crypto?symbol=BTCUSDT' })
+  assert.equal(r.venue, 'binance'); assert.equal(r.market, 'perp'); assert.equal(r.changed, false)
+})
+
+test('hashVenueMarketChange：URL 永续不支持退回现货并提示；切到不支持品种静默退回（RQ3）', () => {
+  // URL 指定 perp 但品种未配置 → 退回现货并提示；当前已是现货时选择不变（changed=false）但仍有提示
+  let r = hashVenueMarketChange({ venue: 'okx', market: 'spot' }, { hash: '#/crypto?symbol=ETHUSDT&venue=okx&market=perp', symbol: 'ETHUSDT', perpEnabled: true, perpSymbols: ['BTCUSDT'] })
+  assert.equal(r.market, 'spot'); assert.equal(r.changed, false); assert.ok(r.notice.includes('已退回现货'))
+  // 当前 perp，URL 只改 symbol 到不支持品种（未显式 perp）→ 静默退回
+  r = hashVenueMarketChange({ venue: 'okx', market: 'perp' }, { hash: '#/crypto?symbol=ETHUSDT', symbol: 'ETHUSDT', perpEnabled: true, perpSymbols: ['BTCUSDT'] })
+  assert.equal(r.market, 'spot'); assert.equal(r.changed, true); assert.equal(r.notice, '')
+  // 永续未启用
+  r = hashVenueMarketChange({ venue: 'okx', market: 'spot' }, { hash: '#/crypto?symbol=BTCUSDT&market=perp', symbol: 'BTCUSDT', perpEnabled: false, perpSymbols: [] })
+  assert.equal(r.market, 'spot'); assert.ok(r.notice.includes('已退回现货'))
 })

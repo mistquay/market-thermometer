@@ -457,6 +457,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | RQ5 | 币安 forceOrder 夹具换真实消息：新增 `testdata/binance_force_order_real.json`（2026-12-04 抓自 `!forceOrder@arr`，ETHUSDT S=BUY、ap=1590.50、q=1.735，比文档版多 ps/st），文档版夹具保留。新增 TestDecodeBinanceForceOrderRealFixture 断言 side=short、price=ap=1590.50、qty=1.735、qtyUsd=q×ap。crypto-venues.md 把「字段来自文档，未抓到真实消息」改为实测结论；订阅方式不变（仍单品种流）。仅测试夹具与文档。 | 本次提交 |
 | RQ6 | 永续同步顺带补齐该交易所自身现货 1h 基差窗口：新增 `perpSyncSpotBasis`，对 `perp.venues×perp.symbols` 读本地现货 1h 最近 oiDays 天，只补缺失的已收盘整点槽位（数据完整时不发请求、现货源未安装跳过），缺失跨度过大取最近 PerpMaxPages×100 根保守窗口，页间间隔由源限速 ≥200ms；永续关闭不请求。httptest 计数覆盖「已有数据不重复拉取」「缺失补齐后窗口完整」「源未安装跳过」。副本 `mt crypto perp-sync -db data/scratch/p8/db/mt.db` 实测：币安现货 1h BTCUSDT 最近 7 天 37→167 根（与 OKX 167 对齐），`market='spot'` 总行数 368060→368191（只增不减，未删任何现货行）。既有 TestPerpFailureDoesNotAffectSpot 断言由「现货恰 1 根」改「≥1 根」（RQ6 基差补齐会另补根，行为新增）。 | 本次提交 |
 | RQ7 | 启动预热占锁测量（仅记录、不改代码）：副本实测①持有 duckWriteMu 时读查询 6.6ms 完成（读不在写锁内）；②MarketBreadthDetail 纯读约 300ms 非占锁源；③BuildScreenerSnapshot 冷构建约 2 分 31 秒（7440 行），写锁由 saveScreenerSnapshot 逐行 INSERT 循环持有（实测约 9ms/行，7440 行约 67 秒），即加密 SaveKlines 预热期等写锁的根因。非「读查询被放在写锁内」的简单情况，按规格不改代码；潜在优化（批量 INSERT/快照保存移出关键路径）超出本轮授权，记录于 handoff。临时测量代码已删除未提交。 | 本次提交 |
+| RQ3 | 同品种 URL 跳转 venue/market 不生效根治：`onHash` 使用新增纯函数 `hashVenueMarketChange`（URL 优先、缺失保留当前选择、复用永续退回规则），与 selectionRef 不同才更新 venue/market 状态，不写回 localStorage（RP3）；退回提示即使选择未变也显示。一次跳转只发一组 K 线请求。纯函数测试覆盖同品种只改 venue/只改 market/两者都改/相同不变/缺参保留，及永续不支持退回（显式提示、切品种静默）。npm build/test 85/85/lint 0 error 0 warning。浏览器点验由 Claude 完成。 | 本次提交 |
 
 
 

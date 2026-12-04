@@ -12,7 +12,7 @@ import { CryptoSignals, CryptoTickerStrip } from './CryptoDashboard'
 import { cryptoHash, rememberPaletteVisit } from './paletteRoutes'
 import { marketPalette, useCryptoPalette } from './marketPalette'
 import {
-  applyVenueMarket, backfillDays, backfillVenue, cryptoTopic, fallbackNotice, matchesChartSource,
+  applyVenueMarket, backfillDays, backfillVenue, cryptoTopic, fallbackNotice, hashVenueMarketChange, matchesChartSource,
   perpSupported, readStoredVenueMarket, resolveVenueMarket, venueLabel, venueOptions, writeStoredVenueMarket,
   type StoredVenueMarket,
 } from './cryptoVenue.mjs'
@@ -116,11 +116,15 @@ export default function Crypto() {
       const requested = hashSymbol()
       if (state.symbols.includes(requested)) {
         setSymbol(requested)
-        // 切到不支持永续的品种时同步退回现货，避免先发一次无效永续请求。
-        if (selectionRef.current.market === 'perp' && !perpSupported(requested, !!state.perpEnabled, state.perpSymbols ?? [])) {
-          selectionRef.current = { ...selectionRef.current, market: 'spot' }
-          setMarket('spot')
+        // RQ3：同品种 URL 改 venue/market 也生效（复用永续退回规则）；与 selectionRef 不同才更新状态，
+        // 不写回本地设置（RP3）。一次跳转只发一组 K 线请求。
+        const r = hashVenueMarketChange(selectionRef.current, { hash: location.hash, symbol: requested, perpEnabled: !!state.perpEnabled, perpSymbols: state.perpSymbols ?? [] })
+        if (r.changed) {
+          selectionRef.current = { venue: r.venue, market: r.market }
+          setVenue(r.venue)
+          setMarket(r.market)
         }
+        if (r.changed || r.notice) setVenueNotice(r.notice)
       }
     }
     onHash()
