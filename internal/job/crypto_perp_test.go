@@ -3,8 +3,11 @@ package job
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -198,7 +201,7 @@ func TestPerpSyncLargeGapChunked(t *testing.T) {
 	}
 }
 
-// X2：永续失败计入错误但不影响现货同步落库。
+// X2/RQ6：永续失败计入错误但不影响现货同步落库（现货同步的根仍在；RQ6 基差补齐可能另补根）。
 func TestPerpFailureDoesNotAffectSpot(t *testing.T) {
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	ctx := context.Background()
@@ -214,7 +217,7 @@ func TestPerpFailureDoesNotAffectSpot(t *testing.T) {
 		t.Fatal("永续失败应计入错误")
 	}
 	ks, kerr := st.CryptoBars(ctx, "okx", "spot", "BTCUSDT", "1h", 0, 0)
-	if kerr != nil || len(ks) != 1 {
+	if kerr != nil || len(ks) < 1 {
 		t.Fatalf("现货应正常落库：%+v err=%v", ks, kerr)
 	}
 }
@@ -283,5 +286,95 @@ func TestPerpSyncLSRIncremental(t *testing.T) {
 	}
 	if len(src.lWindows) != 2 || src.lWindows[1][0] != pts[0].T+1 {
 		t.Fatalf("增量应从 last+1：%+v", src.lWindows)
+	}
+}
+
+// httpSpotSource 经 httptest 服务器发真实 HTTP 请求（计数），模拟现货拉取。
+type httpSpotSource struct {
+	name   string
+	url    string
+	client *http.Client
+	bars   func(from, to int64) []ds.Kline
+}
+
+func (s *httpSpotSource) Name() string { return s.name }
+func (s *httpSpotSource) Klines(ctx context.Context, _, _ string, from, to int64) ([]ds.Kline, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body.Close()
+	if s.bars != nil {
+		return s.bars(from, to), nil
+	}
+	return nil, nil
+}
+func (s *httpSpotSource) Price(context.Context, string) (float64, error) { return 1, nil }
+
+func hourlyBars(from, to, hour int64) []ds.Kline {
+	var ks []ds.Kline
+	for t := from; t < to; t += hour {
+		ks = append(ks, ds.Kline{T: t, Open: 1, High: 2, Low: 0.5, Close: 1.5, Volume: 10, Quote: 100})
+	}
+	return ks
+}
+
+// RQ6：现货 1h 已完整覆盖基差窗口时不发任何请求（httptest 计数为 0）。
+func TestPerpSyncSpotBasisSkipsWhenComplete(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	hour := time.Hour.Milliseconds()
+	ctx := context.Background()
+	end := now.UnixMilli()
+	start := end - 7*24*hour
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+	}))
+	defer srv.Close()
+	spot := &httpSpotSource{name: "okx", url: srv.URL, client: srv.Client(), bars: func(from, to int64) []ds.Kline { return hourlyBars(from, to, hour) }}
+	c, st := newPerpSyncer(t, now, []ds.KlineSource{spot}, enabledPerp(), []ds.KlineSource{&fakePerpSource{name: "okx"}})
+	if err := st.SaveKlinesMarket(ctx, "okx", "spot", "BTCUSDT", "1h", hourlyBars(start, end, hour)); err != nil {
+		t.Fatal(err)
+	}
+	n, err := c.perpSyncSpotBasis(ctx, "okx", "BTCUSDT", 7)
+	if err != nil || n != 0 || requests.Load() != 0 {
+		t.Fatalf("已有完整数据不应重复拉取 n=%d requests=%d err=%v", n, requests.Load(), err)
+	}
+}
+
+// RQ6：现货 1h 有缺失时发请求补齐缺失段，补齐后窗口完整；现货源未安装时跳过不报错。
+func TestPerpSyncSpotBasisFillsMissing(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	hour := time.Hour.Milliseconds()
+	ctx := context.Background()
+	end := now.UnixMilli()
+	start := end - 7*24*hour
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+	}))
+	defer srv.Close()
+	spot := &httpSpotSource{name: "okx", url: srv.URL, client: srv.Client(), bars: func(from, to int64) []ds.Kline { return hourlyBars(from, to, hour) }}
+	c, st := newPerpSyncer(t, now, []ds.KlineSource{spot}, enabledPerp(), []ds.KlineSource{&fakePerpSource{name: "okx"}})
+	// 只预写前 2 根，其余缺失。
+	if err := st.SaveKlinesMarket(ctx, "okx", "spot", "BTCUSDT", "1h", hourlyBars(start, start+2*hour, hour)); err != nil {
+		t.Fatal(err)
+	}
+	n, err := c.perpSyncSpotBasis(ctx, "okx", "BTCUSDT", 7)
+	if err != nil || n == 0 || requests.Load() == 0 {
+		t.Fatalf("缺失应触发补齐 n=%d requests=%d err=%v", n, requests.Load(), err)
+	}
+	ks, err := st.CryptoBars(ctx, "okx", "spot", "BTCUSDT", "1h", start, end)
+	if err != nil || int64(len(ks)) != (end-start)/hour {
+		t.Fatalf("补齐后窗口应完整 len=%d want %d err=%v", len(ks), (end-start)/hour, err)
+	}
+	// 现货源未安装：跳过，不报错、不发请求。
+	c2, _ := newPerpSyncer(t, now, nil, enabledPerp(), []ds.KlineSource{&fakePerpSource{name: "okx"}})
+	if n, err := c2.perpSyncSpotBasis(ctx, "okx", "BTCUSDT", 7); err != nil || n != 0 {
+		t.Fatalf("现货源未安装应跳过 n=%d err=%v", n, err)
 	}
 }

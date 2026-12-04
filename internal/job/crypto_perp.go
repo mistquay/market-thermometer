@@ -153,6 +153,13 @@ func (c *CryptoSyncer) syncPerp(ctx context.Context, sources []ds.KlineSource, p
 			} else if n > 0 {
 				logf("✓ 永续 %s %s 多空比：%d 条", venue, sym, n)
 			}
+			n, err = c.perpSyncSpotBasis(ctx, venue, sym, perp.OIDays)
+			if err != nil {
+				errs++
+				logf("✗ 永续 %s %s 现货基差补齐：%v", venue, sym, err)
+			} else if n > 0 {
+				logf("✓ 永续 %s %s 现货基差补齐：%d 根", venue, sym, n)
+			}
 		}
 	}
 	return errs
@@ -163,6 +170,62 @@ func perpSourceOf(sources []ds.KlineSource, venue string) ds.PerpSource {
 		if s != nil && s.Name() == venue {
 			ps, _ := s.(ds.PerpSource)
 			return ps
+		}
+	}
+	return nil
+}
+
+// perpSyncSpotBasis 顺带补齐该交易所自身现货 1h 最近 oiDays 天（RQ6，供同交易所基差对齐）。
+// 只补缺失的已收盘整点槽位；数据已完整时不发任何请求；现货源未安装时跳过（不报错）。
+// 单轮页数上限沿用永续同步（PerpMaxPages×100 根保守估计），页间间隔由源限速保证 ≥200ms。
+// 永续关闭时 syncPerp 不被调用，故不会发请求。
+func (c *CryptoSyncer) perpSyncSpotBasis(ctx context.Context, venue, sym string, days int) (int, error) {
+	if c.spotSourceByName(venue) == nil {
+		return 0, nil
+	}
+	const iv = "1h"
+	d := ds.KlineIntervals[iv]
+	now := c.now().UnixMilli()
+	end := now - now%d.Milliseconds() // 当前整点；t<end 的根均已收盘
+	start := end - int64(days)*24*time.Hour.Milliseconds()
+	start -= start % d.Milliseconds()
+	if end <= start {
+		return 0, nil
+	}
+	local, err := c.store.CryptoBars(ctx, venue, "spot", sym, iv, start, end)
+	if err != nil {
+		return 0, err
+	}
+	present := make(map[int64]bool, len(local))
+	for _, b := range local {
+		present[b.T] = true
+	}
+	firstMissing, lastMissing := int64(-1), int64(-1)
+	for t := start; t < end; t += d.Milliseconds() {
+		if !present[t] {
+			if firstMissing < 0 {
+				firstMissing = t
+			}
+			lastMissing = t
+		}
+	}
+	if firstMissing < 0 {
+		return 0, nil // 已有完整数据：不重复拉取
+	}
+	// 缺失跨度过大时只取最近一段保守窗口（单轮页数上限沿用永续同步）。
+	if span := int64(ds.PerpMaxPages) * 100 * d.Milliseconds(); lastMissing+d.Milliseconds()-firstMissing > span {
+		firstMissing = lastMissing + d.Milliseconds() - span
+	}
+	return c.FetchRangeVenue(ctx, venue, sym, iv, firstMissing, lastMissing+d.Milliseconds())
+}
+
+// spotSourceByName 返回指定交易所的现货 KlineSource（未安装返回 nil）。
+func (c *CryptoSyncer) spotSourceByName(venue string) ds.KlineSource {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, s := range c.sources {
+		if s != nil && s.Name() == venue {
+			return s
 		}
 	}
 	return nil
