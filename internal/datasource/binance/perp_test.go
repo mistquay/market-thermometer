@@ -96,6 +96,22 @@ func TestPerpFundingHistoryPaging(t *testing.T) {
 	}
 }
 
+// RN4：币安 fundingTime 带毫秒抖动，归整到整秒（t - t%1000），与 OKX 整点结算对齐。
+func TestPerpFundingTimeTruncatedToSecond(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `[{"symbol":"BTCUSDT","fundingTime":1795766400001,"fundingRate":"0.0001"},{"symbol":"BTCUSDT","fundingTime":1795795200003,"fundingRate":"0.0002"}]`)
+	}))
+	defer srv.Close()
+	s := &Source{bases: []string{srv.URL}, http: srv.Client(), now: time.Now, perpBase: srv.URL}
+	rates, err := s.FundingHistory(context.Background(), "BTCUSDT", 1795766400000, 1795800000000)
+	if err != nil || len(rates) != 2 {
+		t.Fatalf("rates=%d err=%v", len(rates), err)
+	}
+	if rates[0].T != 1795766400000 || rates[1].T != 1795795200000 {
+		t.Fatalf("fundingTime 应归整到整秒：[%d,%d]", rates[0].T, rates[1].T)
+	}
+}
+
 // X2：持仓量 period 统一写法 1H 映射为币安 1h，币本位 OI 与 USD 价值分别解析，满页翻页。
 func TestPerpOpenInterestHistory(t *testing.T) {
 	const hour = int64(3600_000)

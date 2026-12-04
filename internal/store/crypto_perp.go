@@ -186,3 +186,63 @@ func (s *Store) KlineFirstForVenue(ctx context.Context, venue, market, symbol, i
 	err := s.duck.QueryRowContext(ctx, `SELECT MIN(t) FROM crypto_bar WHERE venue=? AND market=? AND symbol=? AND interval=?`, venue, market, symbol, interval).Scan(&t)
 	return t.Int64, err
 }
+
+// PerpResetCounts 是永续数据行数（perp-reset 预览与删除结果，RN4）。
+type PerpResetCounts struct {
+	Bars    int64 `json:"bars"`
+	Funding int64 `json:"funding"`
+	OI      int64 `json:"oi"`
+}
+
+// PerpCounts 返回永续 K 线、资金费率与持仓量行数，只读不删除，不含现货。
+func (s *Store) PerpCounts(ctx context.Context) (PerpResetCounts, error) {
+	var c PerpResetCounts
+	for _, q := range []struct {
+		dst *int64
+		sql string
+	}{
+		{&c.Bars, `SELECT COUNT(*) FROM crypto_bar WHERE market='perp'`},
+		{&c.Funding, `SELECT COUNT(*) FROM crypto_funding`},
+		{&c.OI, `SELECT COUNT(*) FROM crypto_oi`},
+	} {
+		if err := s.duck.QueryRowContext(ctx, q.sql).Scan(q.dst); err != nil {
+			return c, err
+		}
+	}
+	return c, nil
+}
+
+// ResetPerp 单事务清空永续数据（crypto_bar market='perp'、crypto_funding、crypto_oi），返回删除行数。
+// 仅供显式一次性命令 mt crypto perp-reset -yes 使用，绝不触碰 market='spot' 的行。
+func (s *Store) ResetPerp(ctx context.Context) (PerpResetCounts, error) {
+	s.duckWriteMu.Lock()
+	defer s.duckWriteMu.Unlock()
+	tx, err := s.duck.BeginTx(ctx, nil)
+	if err != nil {
+		return PerpResetCounts{}, err
+	}
+	defer tx.Rollback()
+	var c PerpResetCounts
+	for _, q := range []struct {
+		dst *int64
+		sql string
+	}{
+		{&c.Bars, `DELETE FROM crypto_bar WHERE market='perp'`},
+		{&c.Funding, `DELETE FROM crypto_funding`},
+		{&c.OI, `DELETE FROM crypto_oi`},
+	} {
+		res, err := tx.ExecContext(ctx, q.sql)
+		if err != nil {
+			return PerpResetCounts{}, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return PerpResetCounts{}, err
+		}
+		*q.dst = n
+	}
+	if err := tx.Commit(); err != nil {
+		return PerpResetCounts{}, err
+	}
+	return c, nil
+}

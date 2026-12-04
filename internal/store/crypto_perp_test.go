@@ -196,3 +196,43 @@ func TestCryptoOINullableMigration(t *testing.T) {
 	}
 	st.Close()
 }
+
+// RN4：perp-reset 只清永续数据，现货行不受影响；预览只读不删除。
+func TestResetPerpKeepsSpot(t *testing.T) {
+	ctx := context.Background()
+	st := openPerpStore(t)
+	bar := []ds.Kline{{T: 1000, Open: 1, High: 2, Low: 0.5, Close: 1.5, Volume: 10, Quote: 100}}
+	if err := st.SaveKlines(ctx, "BTCUSDT", "1h", "okx", bar); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveKlinesMarket(ctx, "okx", "perp", "BTCUSDT", "1h", bar); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveKlinesMarket(ctx, "binance", "perp", "BTCUSDT", "1h", bar); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveFundingRates(ctx, "okx", "BTCUSDT", []ds.FundingRate{{T: 1000, Rate: 0.0001}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveOpenInterest(ctx, "okx", "BTCUSDT", "1H", []ds.OpenInterest{{T: 1000, OIUSD: 5000}}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := st.PerpCounts(ctx)
+	if err != nil || c.Bars != 2 || c.Funding != 1 || c.OI != 1 {
+		t.Fatalf("预览 counts=%+v err=%v", c, err)
+	}
+	if again, err := st.PerpCounts(ctx); err != nil || again != c {
+		t.Fatalf("预览应只读不删除：%+v err=%v", again, err)
+	}
+	got, err := st.ResetPerp(ctx)
+	if err != nil || got != c {
+		t.Fatalf("删除 counts=%+v err=%v", got, err)
+	}
+	ks, err := st.Klines(ctx, "BTCUSDT", "1h", 0, 0)
+	if err != nil || len(ks) != 1 || ks[0].Close != 1.5 {
+		t.Fatalf("现货行必须原样保留：ks=%+v err=%v", ks, err)
+	}
+	if c, err := st.PerpCounts(ctx); err != nil || c != (PerpResetCounts{}) {
+		t.Fatalf("永续应已清空：%+v err=%v", c, err)
+	}
+}

@@ -90,6 +90,7 @@ func (s *Source) PerpKlines(ctx context.Context, symbol, interval string, from, 
 }
 
 // FundingHistory 返回 [from,to) 内的资金费率结算记录，升序（币安按 startTime 向前翻页）。
+// fundingTime 带毫秒抖动（如 1795766400001），归整到整秒与 OKX 整点结算对齐（RN4）。
 func (s *Source) FundingHistory(ctx context.Context, symbol string, from, to int64) ([]ds.FundingRate, error) {
 	var out []ds.FundingRate
 	for page, start := 0, from; start < to && page < ds.PerpMaxPages; page++ {
@@ -107,7 +108,7 @@ func (s *Source) FundingHistory(ctx context.Context, symbol string, from, to int
 				return nil, fmt.Errorf("binance: funding rate %q: %w", r.FundingRate, err)
 			}
 			if r.FundingTime >= from && r.FundingTime < to {
-				out = append(out, ds.FundingRate{T: r.FundingTime, Rate: rate})
+				out = append(out, ds.FundingRate{T: r.FundingTime - r.FundingTime%1000, Rate: rate})
 			}
 		}
 		if len(rows) < 1000 {
