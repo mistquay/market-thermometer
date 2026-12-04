@@ -3,9 +3,12 @@ package tdx
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/bensema/gotdx"
 	"github.com/bensema/gotdx/types"
+
+	ds "market-thermometer/internal/datasource"
 )
 
 // T1：通达信 MAC 行业/概念板块接口。必须用 MAC 专用主站（MACHostAddresses + NewMAC），
@@ -18,7 +21,7 @@ const (
 	BoardTypeConcept  = types.BoardTypeGN
 )
 
-// MACBoard 是一个板块条目（代码为通达信板块代码，如 880301）。
+// MACBoard 是一个板块条目（代码为通达信板块代码，行业如 881116、概念如 885xxx）。
 type MACBoard struct {
 	Code string
 	Name string
@@ -43,23 +46,40 @@ type macBoardClient struct {
 	c *gotdx.Client
 }
 
-// NewMACBoardClient 构造 MAC 专用主站客户端并连接。
+// NewMACBoardClient 构造 MAC 专用主站客户端并连接。逐台尝试内置 MAC 主站：
+// 拨号成功不代表协议可用（部分主站接受 TCP 但立即断连），用一页轻量板块列表探测，
+// 失败换下一台；全部失败返回错误。探测失败记入源健康（host=tdx-mac）。
 func NewMACBoardClient() (MACBoardClient, error) {
 	addrs := gotdx.MACHostAddresses()
 	if len(addrs) == 0 {
 		return nil, fmt.Errorf("tdx: 没有 MAC 主站地址")
 	}
-	c := gotdx.NewMAC(
-		gotdx.WithMacTCPAddress(addrs[0]),
-		gotdx.WithMacTCPAddressPool(addrs[1:]...),
-		gotdx.WithSingleConnectionMode(),
-		gotdx.WithTimeoutSec(8),
-	)
-	if err := c.ConnectMAC(); err != nil {
-		_ = c.Disconnect()
-		return nil, fmt.Errorf("tdx MAC 连接：%w", err)
+	var lastErr error
+	for i, addr := range addrs {
+		pool := append([]string(nil), addrs[:i]...)
+		pool = append(pool, addrs[i+1:]...)
+		c := gotdx.NewMAC(
+			gotdx.WithMacTCPAddress(addr),
+			gotdx.WithMacTCPAddressPool(pool...),
+			gotdx.WithSingleConnectionMode(),
+			gotdx.WithTimeoutSec(8),
+		)
+		if err := c.ConnectMAC(); err != nil {
+			lastErr = err
+			_ = c.Disconnect()
+			continue
+		}
+		t0 := time.Now()
+		if _, err := c.GetMACBoardList(BoardTypeIndustry, 0, 1); err != nil {
+			ds.RecordSourceHealth("tdx-mac", 0, time.Since(t0), true)
+			lastErr = err
+			_ = c.Disconnect()
+			continue
+		}
+		ds.RecordSourceHealth("tdx-mac", 200, time.Since(t0), false)
+		return &macBoardClient{c: c}, nil
 	}
-	return &macBoardClient{c: c}, nil
+	return nil, fmt.Errorf("tdx MAC 连接：%w", lastErr)
 }
 
 func (m *macBoardClient) BoardListPage(boardType uint16, start, pageSize uint16) ([]MACBoard, error) {

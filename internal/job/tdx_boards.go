@@ -20,12 +20,13 @@ import (
 // 不清空已有数据，行业映射回退到现有来源（web.industryAttribution）。失败写入源健康（host=tdx-mac）。
 
 const (
-	tdxBoardGap        = 350 * time.Millisecond // 接口间隔下限
-	tdxBoardMaxCalls   = 3000                   // 单轮调用上限
-	tdxBoardListPage   = 150                    // 板块列表单页（gotdx DefaultMACBoardPageSize）
-	tdxBoardMemberPage = 80                     // 成分股单页（gotdx DefaultMACBoardStockPage）
-	tdxBoardHealthHost = "tdx-mac"              // 源健康 host（TCP 协议，无 HTTP URL）
-	tdxBoardEvery      = 24 * time.Hour         // 同步周期：每天一次
+	tdxBoardGap                 = 350 * time.Millisecond // 接口间隔下限
+	tdxBoardMaxCalls            = 3000                   // 单轮调用上限
+	tdxBoardListPage            = 150                    // 板块列表单页（gotdx DefaultMACBoardPageSize）
+	tdxBoardMemberPage          = 80                     // 成分股单页（gotdx DefaultMACBoardStockPage）
+	tdxBoardHealthHost          = "tdx-mac"              // 源健康 host（TCP 协议，无 HTTP URL）
+	tdxBoardEvery               = 24 * time.Hour         // 同步周期：每天一次
+	tdxBoardMaxConsecutiveFails = 10                     // 成分连续失败达到该数视为连接中断，中止本轮
 	// SettingTDXBoardsSync 记录最近一次成功落库的 Unix 毫秒，重启后不重复同步。
 	SettingTDXBoardsSync = "tdx_boards.last_sync"
 )
@@ -134,7 +135,7 @@ func (s *TDXBoardSyncer) SyncOnce(ctx context.Context) (TDXBoardStats, error) {
 		ds.RecordSourceHealth(tdxBoardHealthHost, 0, 0, true)
 		return stats, fmt.Errorf("TDX MAC 连接失败：%w", err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	calls := 0
 	truncated := false
@@ -165,14 +166,29 @@ func (s *TDXBoardSyncer) SyncOnce(ctx context.Context) (TDXBoardStats, error) {
 	kinds := []kindSpec{{store.BoardIndustry, tdx.BoardTypeIndustry}, {store.BoardConcept, tdx.BoardTypeConcept}}
 	boardsByKind := map[string][]tdx.MACBoard{}
 	completeKinds := []string{}
-	for _, spec := range kinds {
-		list, err := s.fetchBoardList(ctx, client, spec.typ, pace)
-		if err != nil {
-			s.logf("TDX %s 板块列表获取失败（该类保留旧数据）：%v", spec.kind, err)
-			continue
+	fetchLists := func() {
+		for _, spec := range kinds {
+			if _, done := boardsByKind[spec.kind]; done {
+				continue
+			}
+			list, err := s.fetchBoardList(ctx, client, spec.typ, pace)
+			if err != nil {
+				s.logf("TDX %s 板块列表获取失败（该类保留旧数据）：%v", spec.kind, err)
+				continue
+			}
+			boardsByKind[spec.kind] = list
+			completeKinds = append(completeKinds, spec.kind)
 		}
-		boardsByKind[spec.kind] = list
-		completeKinds = append(completeKinds, spec.kind)
+	}
+	fetchLists()
+	// 两类列表都失败且未截断：重建连接重试一次（主站可能刚断连，拨号成功不代表协议可用）。
+	if len(completeKinds) == 0 && !truncated && ctx.Err() == nil {
+		s.logf("TDX 板块列表首轮全部失败，重建连接重试一次")
+		_ = client.Close()
+		if c2, err2 := s.newClient(); err2 == nil {
+			client = c2
+			fetchLists()
+		}
 	}
 	stats.Calls = calls
 	stats.Truncated = truncated
@@ -192,17 +208,26 @@ func (s *TDXBoardSyncer) SyncOnce(ctx context.Context) (TDXBoardStats, error) {
 			allBoards = append(allBoards, store.Board{Code: b.Code, Name: b.Name, Kind: spec.kind})
 		}
 	}
+	consecutiveFails := 0
+	aborted := false
 	for _, spec := range kinds {
 		for _, b := range boardsByKind[spec.kind] {
-			if truncated || ctx.Err() != nil {
+			if truncated || aborted || ctx.Err() != nil {
 				break
 			}
 			codes, err := s.fetchBoardMembers(ctx, client, b.Code, pace)
 			if err != nil {
 				stats.FailedBoards++
+				consecutiveFails++
 				s.logf("TDX 板块 %s（%s）成分获取失败，跳过并保留旧成员：%v", b.Code, b.Name, err)
+				if consecutiveFails >= tdxBoardMaxConsecutiveFails {
+					aborted = true
+					s.logf("TDX 板块成分连续 %d 次失败，疑似连接中断，中止本轮（保留旧数据）", consecutiveFails)
+					break
+				}
 				continue
 			}
+			consecutiveFails = 0
 			members[b.Code] = codes
 			synced = append(synced, b.Code)
 			stats.MemberRows += len(codes)
@@ -213,13 +238,18 @@ func (s *TDXBoardSyncer) SyncOnce(ctx context.Context) (TDXBoardStats, error) {
 	stats.IndustryBoards = len(boardsByKind[store.BoardIndustry])
 	stats.ConceptBoards = len(boardsByKind[store.BoardConcept])
 
-	// 截断或 ctx 结束：本轮不完整，不落库，旧数据完整保留，下轮继续。
-	if truncated || ctx.Err() != nil {
+	// 截断、连续失败中止或 ctx 结束：本轮不完整，不落库，旧数据完整保留，下轮继续。
+	if truncated || aborted || ctx.Err() != nil {
 		stats.DurationMS = s.now().Sub(started).Milliseconds()
 		s.mu.Lock()
 		s.last = stats
 		s.mu.Unlock()
-		s.logf("TDX 板块同步本轮截断（调用 %d 次，上限 %d），保留旧数据，下轮继续", calls, s.maxCalls)
+		if truncated {
+			s.logf("TDX 板块同步本轮截断（调用 %d 次，上限 %d），保留旧数据，下轮继续", calls, s.maxCalls)
+		}
+		if aborted {
+			return stats, errors.New("板块成分连续失败过多，本轮中止")
+		}
 		return stats, nil
 	}
 

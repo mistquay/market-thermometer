@@ -293,3 +293,69 @@ func TestTDXBoardSyncConnectFailureAndDailyGate(t *testing.T) {
 		t.Fatal("ctx 取消后 Run 不应请求")
 	}
 }
+
+// T1：两类列表首轮都失败时重建连接重试一次（主站拨号成功不代表协议可用）。
+func TestTDXBoardSyncReconnectsOnceOnListFailure(t *testing.T) {
+	bad := &fakeMAC{listErr: map[uint16]error{tdx.BoardTypeIndustry: errors.New("EOF"), tdx.BoardTypeConcept: errors.New("EOF")}}
+	good := &fakeMAC{
+		lists: map[uint16][]tdx.MACBoard{
+			tdx.BoardTypeIndustry: {{Code: "880001", Name: "银行"}},
+			tdx.BoardTypeConcept:  {{Code: "885001", Name: "概念"}},
+		},
+		members: map[string][]tdx.MACMember{"880001": macMembers("600000"), "885001": macMembers("600000")},
+	}
+	s, st := newBoardSyncer(t, bad, 3000)
+	builds := 0
+	s.newClient = func() (tdx.MACBoardClient, error) {
+		builds++
+		if builds == 1 {
+			return bad, nil
+		}
+		return good, nil
+	}
+	stats, err := s.SyncOnce(context.Background())
+	if err != nil || !stats.Persisted {
+		t.Fatalf("重建连接后应落库：stats=%+v err=%v", stats, err)
+	}
+	if builds != 2 {
+		t.Fatalf("客户端构造次数=%d，want 2（失败重建一次）", builds)
+	}
+	if got := membersOf(t, st, "880001"); !slices.Equal(got, []string{"600000"}) {
+		t.Fatalf("成员=%v", got)
+	}
+}
+
+// T1：成分连续失败达到上限视为连接中断，中止本轮不落库，旧数据保留。
+func TestTDXBoardSyncAbortsOnConsecutiveFailures(t *testing.T) {
+	industry := make([]tdx.MACBoard, 0, 12)
+	for i := range 12 {
+		industry = append(industry, tdx.MACBoard{Code: "88" + strconv.Itoa(3000+i), Name: "行业"})
+	}
+	f := &fakeMAC{
+		lists:   map[uint16][]tdx.MACBoard{tdx.BoardTypeIndustry: industry, tdx.BoardTypeConcept: {{Code: "885001", Name: "概念"}}},
+		members: map[string][]tdx.MACMember{"885001": macMembers("600000")},
+	}
+	for _, b := range industry {
+		f.members[b.Code] = macMembers("600001")
+	}
+	s, st := newBoardSyncer(t, f, 3000)
+	if _, err := s.SyncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	old := membersOf(t, st, industry[0].Code)
+	// 全部行业板块失败。
+	f.failBoards = map[string]bool{}
+	for _, b := range industry {
+		f.failBoards[b.Code] = true
+	}
+	stats, err := s.SyncOnce(context.Background())
+	if err == nil {
+		t.Fatal("连续失败中止应返回错误")
+	}
+	if stats.Persisted || stats.FailedBoards != tdxBoardMaxConsecutiveFails {
+		t.Fatalf("stats=%+v，want 不落库且失败 %d 个后中止", stats, tdxBoardMaxConsecutiveFails)
+	}
+	if got := membersOf(t, st, industry[0].Code); !slices.Equal(got, old) {
+		t.Fatalf("中止轮旧数据应保留：%v → %v", old, got)
+	}
+}
