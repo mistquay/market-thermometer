@@ -109,6 +109,9 @@ func (m *TDXMonitor) defaultSession(ctx context.Context) bool {
 	return open
 }
 
+// InSession 报告当前是否处于 A 股交易时段（含交易日判断），供异动新闻源决定是否采集。
+func (m *TDXMonitor) InSession(ctx context.Context) bool { return m.session(ctx) }
+
 func (m *TDXMonitor) ttl(ok, session bool) time.Duration {
 	if !ok {
 		return tdxMonitorFailTTL

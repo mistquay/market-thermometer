@@ -11,7 +11,8 @@ func TestBuildNewsSourcesDisabledDoesNotCreateHTTPSources(t *testing.T) {
 	cfg := config.Default()
 	cfg.News.Enabled = false
 	cfg.News.Sources = []string{"eastmoney_101"}
-	if sources := buildNewsSources(cfg); len(sources) != 0 {
+	a := &app{cfg: cfg}
+	if sources := a.buildNewsSources(cfg); len(sources) != 0 {
 		t.Fatalf("disabled news created %d sources", len(sources))
 	}
 }
@@ -39,7 +40,8 @@ func TestNewsCollectionModeFollowsScheduleByDefault(t *testing.T) {
 // serveNewsTestApp 复现 setup() 的新闻绑定：applyRuntime 先按零值
 // scheduleOn/newsMode 跑一次，随后 cmdServe 才设置启动标志。
 func serveNewsTestApp(cfg *config.Config) *app {
-	a := &app{cfg: cfg, news: job.NewNewsHub(nil, buildNewsSources(cfg))}
+	a := &app{cfg: cfg}
+	a.news = job.NewNewsHub(nil, a.buildNewsSources(cfg))
 	a.applyRuntimeNews(cfg)
 	return a
 }

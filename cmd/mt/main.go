@@ -280,7 +280,7 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 		tdxBoards:  job.NewTDXBoardSyncer(st),
 		tdxMonitor: job.NewTDXMonitor(st),
 	}
-	selectedNews := buildNewsSources(cfg)
+	selectedNews := a.buildNewsSources(cfg)
 	a.news = job.NewNewsHub(st, selectedNews)
 
 	dataDir := filepath.Dir(dbPath)
@@ -465,7 +465,7 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 // applyRuntimeNews 按当前 scheduleOn/newsMode 绑定新闻源。
 // setup 阶段以零值标志先跑一次，serve 启动标志生效后由 startServeNews 再跑一次。
 func (a *app) applyRuntimeNews(cfg *config.Config) {
-	newsSources := buildNewsSources(cfg)
+	newsSources := a.buildNewsSources(cfg)
 	a.news.SetConfiguredSources(cfg.News.Sources)
 	a.mu.Lock()
 	scheduleOn, newsMode := a.scheduleOn, a.newsMode
@@ -501,7 +501,7 @@ func (a *app) startServeNews(scheduleOn bool, newsMode string) error {
 // enableNewsOnce 供 mt news fetch 等一次性命令显式启用新闻源，
 // 不复用 serve 的 schedule/newsMode 判断。
 func (a *app) enableNewsOnce() {
-	a.news.Reconfigure(buildNewsSources(a.currentCfg()))
+	a.news.Reconfigure(a.buildNewsSources(a.currentCfg()))
 }
 
 func newsCollectionEnabled(cfg *config.Config, scheduleOn bool, mode string) bool {
@@ -524,7 +524,7 @@ func newsRuntimeKey(cfg *config.Config, scheduleOn bool, mode string) string {
 	}, "|")
 }
 
-func buildNewsSources(cfg *config.Config) []ds.NewsSource {
+func (a *app) buildNewsSources(cfg *config.Config) []ds.NewsSource {
 	if cfg == nil || !cfg.News.Enabled {
 		return nil
 	}
@@ -537,6 +537,9 @@ func buildNewsSources(cfg *config.Config) []ds.NewsSource {
 	byName := make(map[string]ds.NewsSource, len(all))
 	for _, source := range all {
 		byName[source.Name()] = source
+	}
+	if a.tdxMonitor != nil {
+		byName["tdx_unusual"] = job.NewTDXUnusualNewsSource(a.store, a.tdxMonitor)
 	}
 	selected := make([]ds.NewsSource, 0, len(cfg.News.Sources))
 	for _, name := range cfg.News.Sources {

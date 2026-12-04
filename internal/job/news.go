@@ -328,6 +328,9 @@ func (h *NewsHub) startRunLocked(root context.Context) {
 }
 
 func sourceInterval(name string) time.Duration {
+	if name == "tdx_unusual" {
+		return 60 * time.Second // T2：交易时段每 60 秒采集一次（非交易时段源内不发请求）
+	}
 	if name == "eastmoney_notice" {
 		return 90 * time.Second
 	}
@@ -414,6 +417,9 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 		sources map[string]bool
 	}{}
 	for _, item := range recent {
+		if item.Source == "tdx_unusual" {
+			continue // T2：异动新闻不参与跨源聚类与重要度回补
+		}
 		recentIDs[item.ID] = true
 		found := -1
 		for i := range groups {
@@ -465,6 +471,15 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 		if item.FirstSeen == 0 {
 			item.FirstSeen = now.UnixMilli()
 		}
+		if item.Source == "tdx_unusual" {
+			// T2：异动新闻 importance 固定 1、以稳定 ID 独立成簇，不计分加成、不跨源聚类，
+			// 保证达不到突发推送阈值（全局 3 / 关联自选持仓 2）。
+			item.Importance = 1
+			item.ClusterID = item.ID
+			out = append(out, item)
+			groupIndexes = append(groupIndexes, -1)
+			continue
+		}
 		normalized := normalizeNewsTitle(item.Title)
 		groupIndex := -1
 		for i, g := range groups {
@@ -501,6 +516,9 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 		groupIndexes = append(groupIndexes, groupIndex)
 	}
 	for i := range out {
+		if out[i].Source == "tdx_unusual" {
+			continue // importance 已固定 1
+		}
 		out[i].Importance, out[i].Tags = scoreNews(out[i], keywords, len(groups[groupIndexes[i]].sources), hasNewsInterest(out[i], interest))
 	}
 	for groupIndex, group := range groups {
@@ -514,6 +532,9 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 			continue
 		}
 		for _, record := range recent {
+			if record.Source == "tdx_unusual" {
+				continue
+			}
 			if record.ClusterID != group.id || record.Importance >= maxImportance {
 				continue
 			}
