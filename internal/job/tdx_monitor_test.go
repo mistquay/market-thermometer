@@ -51,7 +51,12 @@ func (f *fakeMonitor) Unusual(market uint8, start, count uint32) ([]tdx.Unusual,
 	if f.unusualErr != nil {
 		return nil, f.unusualErr
 	}
-	return f.unusual[market], nil
+	list := f.unusual[market]
+	if int(start) >= len(list) {
+		return nil, nil
+	}
+	end := min(int(start)+int(count), len(list))
+	return list[start:end], nil
 }
 
 func (f *fakeMonitor) TopBoard(size uint8) (tdx.TopBoard, error) {
@@ -232,16 +237,39 @@ func TestTDXMonitorUnusualMergeSortLimit(t *testing.T) {
 	if r.Items[0].Time != "10:30:00" || r.Items[1].Time != "10:00:00" || r.Items[2].Time != "09:45:00" {
 		t.Fatalf("应按时间倒序：%+v", r.Items)
 	}
-	if _, unusual, _ := f.counts(); unusual != 2 {
-		t.Fatalf("沪深各拉一次：unusualCalls=%d", unusual)
+	if _, unusual, _ := f.counts(); unusual != 4 {
+		t.Fatalf("沪深尾部定位共 4 次探测：unusualCalls=%d", unusual)
 	}
 	// 缓存命中（共享同一 unusual 缓存），limit 不同不再请求。
 	r2 := m.Unusual(ctx, 2)
 	if !r2.Cached || len(r2.Items) != 2 {
 		t.Fatalf("limit 不同应共享缓存：%+v", r2)
 	}
-	if _, unusual, _ := f.counts(); unusual != 2 {
+	if _, unusual, _ := f.counts(); unusual != 4 {
 		t.Fatalf("缓存命中不应再请求：unusualCalls=%d", unusual)
+	}
+}
+
+// 协议正序、最新在尾部：大列表应取尾部最新若干条，而非开盘批次。
+func TestTDXMonitorUnusualFetchesLatestTail(t *testing.T) {
+	items := make([]tdx.Unusual, 5000)
+	base := time.Date(2026, 12, 4, 9, 15, 0, 0, time.UTC)
+	for i := range items {
+		items[i] = tdx.Unusual{Code: "000001", Time: base.Add(time.Duration(i) * time.Second).Format("15:04:05"), Desc: "异动", Type: 20}
+	}
+	f := &fakeMonitor{unusual: map[uint8][]tdx.Unusual{tdx.MarketSZ: items}}
+	now := time.Unix(1700000000, 0)
+	m := newTestMonitor(t, f, true, &now)
+	r := m.Unusual(context.Background(), 5)
+	if !r.Available || len(r.Items) != 5 {
+		t.Fatalf("应取最新 5 条：%+v", r)
+	}
+	wantLast := base.Add(4999 * time.Second).Format("15:04:05")
+	if r.Items[0].Time != wantLast {
+		t.Fatalf("应取尾部最新 %s，实得 %s", wantLast, r.Items[0].Time)
+	}
+	if r.Items[0].Time < r.Items[4].Time {
+		t.Fatalf("应时间倒序：%+v", r.Items)
 	}
 }
 

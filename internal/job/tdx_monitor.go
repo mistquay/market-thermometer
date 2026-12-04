@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"errors"
 	"log"
 	"sort"
 	"sync"
@@ -15,7 +16,7 @@ import (
 )
 
 // T2：通达信资金流 / 盘中异动 / 涨跌排行的按需拉取 + 短缓存层。
-// 只有有人请求接口时才向 TDX 发请求；同一参数组合在缓存有效期内只请求一次（singleflight 防并发重复）。
+// 只有有人请求接口时才向 TDX 发请求；同一参数组合在缓存有效期内只跑一次拉取（singleflight 防并发重复）。
 // 缓存有效期：交易时段内 60 秒，非交易时段 30 分钟；失败结果缓存不超过 60 秒。
 // 单连接串行、接口间隔 ≥350ms（call 统一闸门）。失败返回 available:false（HTTP 200），不阻塞页面。
 
@@ -203,18 +204,13 @@ func (m *TDXMonitor) CapitalFlow(ctx context.Context, code string) TDXCapitalFlo
 	return res
 }
 
-// Unusual 盘中异动：沪深两市场各拉一次，合并后按时间倒序，截取 limit。
-// 任一市场失败则整体失败（available:false），不把半个市场当作完整结果。
+// Unusual 盘中异动：沪深两市场各取最新一批（协议正序、最新在尾部，见 latestUnusual），
+// 合并后按时间倒序，截取 limit。任一市场失败则整体失败（available:false），不把半个市场当作完整结果。
 func (m *TDXMonitor) Unusual(ctx context.Context, limit int) TDXUnusualResult {
 	ent, cached := m.load(ctx, "unusual", func(ctx context.Context) (any, error) {
 		var items []tdx.Unusual
 		for _, market := range []uint8{tdx.MarketSZ, tdx.MarketSH} {
-			var page []tdx.Unusual
-			err := m.call(ctx, func(c tdx.MonitorClient) error {
-				var e error
-				page, e = c.Unusual(market, 0, tdxMonitorUnusualCount)
-				return e
-			})
+			page, err := m.latestUnusual(ctx, market, tdxMonitorUnusualCount)
 			if err != nil {
 				return nil, err
 			}
@@ -232,6 +228,79 @@ func (m *TDXMonitor) Unusual(ctx context.Context, limit int) TDXUnusualResult {
 		res.Items = items
 	}
 	return res
+}
+
+// 异动协议按时间正序返回（index 0=开盘集合竞价），单次最多 600 条，最新异动在列表尾部。
+const (
+	unusualPageMax  = 600 // 服务端单次返回上限
+	unusualProbeCap = 24  // 尾部定位探测次数上限（指数+二分+取尾，正常 ≤17）
+)
+
+var errUnusualProbeCap = errors.New("异动尾部定位探测超出上限")
+
+// latestUnusual 取某市场最新 want 条异动：指数探测+二分收窄定位列表尾部，再取尾部一页。
+// 协议正序且单次上限 600，无法一次取全天，故用有上限的探测定位尾部（缓存有效期内只跑一次，
+// singleflight 合并并发）。任一探测失败返回错误（整体 available:false）。
+func (m *TDXMonitor) latestUnusual(ctx context.Context, market uint8, want int) ([]tdx.Unusual, error) {
+	probes := 0
+	page := func(start, count uint32) ([]tdx.Unusual, error) {
+		probes++
+		if probes > unusualProbeCap {
+			return nil, errUnusualProbeCap
+		}
+		var out []tdx.Unusual
+		err := m.call(ctx, func(c tdx.MonitorClient) error {
+			var e error
+			out, e = c.Unusual(market, start, count)
+			return e
+		})
+		return out, err
+	}
+	// 指数探测：找第一个空偏移 hi（lo 非空）。
+	lo, hi := uint32(0), uint32(512)
+	for {
+		p, err := page(hi, 1)
+		if err != nil {
+			return nil, err
+		}
+		if len(p) == 0 {
+			break
+		}
+		lo = hi
+		hi *= 2
+	}
+	// 二分收窄到 hi-lo <= unusualPageMax，使 start=lo 的一页覆盖到列表末尾。
+	for hi-lo > unusualPageMax && lo+1 < hi {
+		mid := (lo + hi) / 2
+		p, err := page(mid, 1)
+		if err != nil {
+			return nil, err
+		}
+		if len(p) == 0 {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	// 取尾部（lo 到末尾），保留最新 want 条。
+	var tail []tdx.Unusual
+	for start := lo; ; start += unusualPageMax {
+		p, err := page(start, unusualPageMax)
+		if err != nil {
+			return nil, err
+		}
+		if len(p) == 0 {
+			break
+		}
+		tail = append(tail, p...)
+		if len(p) < unusualPageMax {
+			break
+		}
+	}
+	if want > 0 && len(tail) > want {
+		tail = tail[len(tail)-want:]
+	}
+	return tail, nil
 }
 
 // TopBoard 涨跌排行：一次调用取回全部榜单（缓存共享），按 type 取对应榜单并截取 limit。
