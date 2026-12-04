@@ -282,3 +282,36 @@ func (c *CryptoSyncer) FetchPerpRange(ctx context.Context, sym, iv string, from,
 	}
 	return 0, "", errors.Join(errs...)
 }
+
+// FetchPerpRangeVenue 只从指定交易所的永续源拉取 [from,to) 并写入 market='perp'（X3 单一交易所按需拉取）。
+// 不回退其他交易所；永续源未安装或未实现 PerpSource 时报错。
+func (c *CryptoSyncer) FetchPerpRangeVenue(ctx context.Context, venue, sym, iv string, from, to int64) (int, error) {
+	d, ok := ds.KlineIntervals[iv]
+	if !ok {
+		return 0, fmt.Errorf("不支持的周期 %s", iv)
+	}
+	if from < 0 {
+		from = 0
+	}
+	from -= from % d.Milliseconds()
+	if to <= from {
+		return 0, nil
+	}
+	c.mu.Lock()
+	srcs := append([]ds.KlineSource(nil), c.perpSources...)
+	c.mu.Unlock()
+	ps := perpSourceOf(srcs, venue)
+	if ps == nil {
+		return 0, fmt.Errorf("交易所 %s 永续源未安装或未实现 PerpSource", venue)
+	}
+	ks, err := ps.PerpKlines(ctx, sym, iv, from, to)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", venue, err)
+	}
+	if len(ks) > 0 {
+		if err := c.store.SaveKlinesMarket(context.WithoutCancel(ctx), venue, "perp", sym, iv, ks); err != nil {
+			return 0, err
+		}
+	}
+	return len(ks), nil
+}

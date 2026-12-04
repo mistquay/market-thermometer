@@ -332,3 +332,38 @@ func (c *CryptoSyncer) Status() CryptoStatus {
 	defer c.mu.Unlock()
 	return CryptoStatus{Running: c.running, LastRun: c.lastRun, Errors: c.lastErrs, Log: append([]string{}, c.lastLog...), Every: c.every.String()}
 }
+
+// FetchRangeVenue 只从指定交易所的现货源拉取 [from,to) 并写入 market='spot'（X3 单一交易所按需拉取）。
+// 不回退其他交易所；源未安装时报错。
+func (c *CryptoSyncer) FetchRangeVenue(ctx context.Context, venue, sym, iv string, from, to int64) (int, error) {
+	d, ok := ds.KlineIntervals[iv]
+	if !ok {
+		return 0, fmt.Errorf("不支持的周期 %s", iv)
+	}
+	if from < 0 {
+		from = 0
+	}
+	from -= from % d.Milliseconds()
+	if to <= from {
+		return 0, nil
+	}
+	c.mu.Lock()
+	srcs := append([]ds.KlineSource(nil), c.sources...)
+	c.mu.Unlock()
+	for _, s := range srcs {
+		if s == nil || s.Name() != venue {
+			continue
+		}
+		ks, err := s.Klines(ctx, sym, iv, from, to)
+		if err != nil {
+			return 0, fmt.Errorf("%s: %w", venue, err)
+		}
+		if len(ks) > 0 {
+			if err := c.store.SaveKlinesMarket(context.WithoutCancel(ctx), venue, "spot", sym, iv, ks); err != nil {
+				return 0, err
+			}
+		}
+		return len(ks), nil
+	}
+	return 0, fmt.Errorf("交易所 %s 现货源未安装", venue)
+}
