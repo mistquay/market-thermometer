@@ -135,8 +135,14 @@ func (s *Server) industryAttribution(w http.ResponseWriter, r *http.Request) {
 	if portfolio != nil {
 		holdings = portfolio.Items
 	}
-	tdxIndustry := s.tdxIndustryMap(r.Context(), holdings)
-	rows, benchmark := computeBrinson(items, holdings, tdxIndustry)
+	tdxBoards := s.tdxIndustryMap(r.Context(), holdings)
+	tdxIndustry := make(map[string]string, len(tdxBoards))
+	for code, b := range tdxBoards {
+		tdxIndustry[code] = b.Name
+	}
+	stockRet20 := s.stockReturns20D(r.Context(), holdings)
+	boardRet20 := s.boardReturns20D(r.Context(), tdxBoards)
+	rows, benchmark := computeBrinson(items, holdings, tdxIndustry, stockRet20, boardRet20)
 	byCode := make(map[string]store.SectorETFRow, len(items))
 	for _, item := range items {
 		byCode[item.Code] = item
@@ -144,15 +150,16 @@ func (s *Server) industryAttribution(w http.ResponseWriter, r *http.Request) {
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, map[string]any{
-			"category":           row.Category,
-			"portfolioWeight":    row.PortfolioWeight,
-			"benchmarkWeight":    row.BenchmarkWeight,
-			"portfolioReturn":    row.PortfolioReturn,
-			"benchmarkReturn":    row.BenchmarkReturn,
-			"allocationEffect":   row.AllocationEffect,
-			"selectionEffect":    row.SelectionEffect,
-			"interactionEffect":  row.InteractionEffect,
-			"activeContribution": row.ActiveContribution,
+			"category":              row.Category,
+			"portfolioWeight":       row.PortfolioWeight,
+			"benchmarkWeight":       row.BenchmarkWeight,
+			"portfolioReturn":       row.PortfolioReturn,
+			"benchmarkReturn":       row.BenchmarkReturn,
+			"benchmarkReturnSource": row.BenchmarkReturnSource,
+			"allocationEffect":      row.AllocationEffect,
+			"selectionEffect":       row.SelectionEffect,
+			"interactionEffect":     row.InteractionEffect,
+			"activeContribution":    row.ActiveContribution,
 		})
 	}
 	warnings := []string{}
@@ -169,9 +176,34 @@ func (s *Server) industryAttribution(w http.ResponseWriter, r *http.Request) {
 		for _, holding := range holdings {
 			if holding.Kind == store.SecStock && holding.Weight > 0 {
 				if _, source, _ := resolveHoldingIndustry(holding, tdxIndustry, byCode); source == "none" {
-					warnings = append(warnings, "个股未映射行业，已计入其他且按基准收益计算")
+					warnings = append(warnings, "个股未映射行业，已计入其他")
 					break
 				}
+			}
+		}
+		missing := []string{}
+		for _, holding := range holdings {
+			if holding.Kind == store.SecStock && holding.Weight > 0 {
+				if _, ok := stockRet20[holding.Code]; !ok {
+					missing = append(missing, holding.Code)
+				}
+			}
+		}
+		if len(missing) > 0 {
+			warnings = append(warnings, "个股 "+strings.Join(missing, "、")+" 缺少本地 20 日收益，已按所属类别基准收益计算")
+		}
+		seenIndustry := map[string]bool{}
+		for _, holding := range holdings {
+			if holding.Kind != store.SecStock || holding.Weight <= 0 {
+				continue
+			}
+			b, ok := tdxBoards[holding.Code]
+			if !ok || seenIndustry[b.Name] {
+				continue
+			}
+			seenIndustry[b.Name] = true
+			if _, ok := boardRet20[b.Name]; !ok {
+				warnings = append(warnings, "行业「"+b.Name+"」无有效成分收益，基准按整体基准收益计算")
 			}
 		}
 	}
@@ -199,8 +231,8 @@ func portfolioWeightWarning(total float64, holdings []store.PortfolioItem) strin
 
 // tdxIndustryMap 取持仓个股的 T1 主行业（TDX MAC board/board_member）；
 // 查询失败降级为空 map，归因回退现有来源，不阻塞接口。
-func (s *Server) tdxIndustryMap(ctx context.Context, holdings []store.PortfolioItem) map[string]string {
-	out := map[string]string{}
+func (s *Server) tdxIndustryMap(ctx context.Context, holdings []store.PortfolioItem) map[string]store.Board {
+	out := map[string]store.Board{}
 	codes := make([]string, 0, len(holdings))
 	for _, h := range holdings {
 		if h.Kind == store.SecStock && h.Weight > 0 {
@@ -216,14 +248,58 @@ func (s *Server) tdxIndustryMap(ctx context.Context, holdings []store.PortfolioI
 		return out
 	}
 	for code, b := range m {
-		out[code] = b.Name
+		out[code] = b
+	}
+	return out
+}
+
+// stockReturns20D 取持仓个股自身近 20 交易日复权收益（RT1，本地日线）；
+// 查询失败降级为空 map，个股收益退回所属类别基准收益并在 warnings 说明，不阻塞接口。
+func (s *Server) stockReturns20D(ctx context.Context, holdings []store.PortfolioItem) map[string]float64 {
+	codes := make([]string, 0, len(holdings))
+	for _, h := range holdings {
+		if h.Kind == store.SecStock && h.Weight > 0 {
+			codes = append(codes, h.Code)
+		}
+	}
+	if len(codes) == 0 {
+		return map[string]float64{}
+	}
+	m, err := s.store.StockReturns20D(ctx, codes)
+	if err != nil {
+		log.Printf("industry: 个股 20 日收益查询失败，回退类别基准收益：%v", err)
+		return map[string]float64{}
+	}
+	return m
+}
+
+// boardReturns20D 取持仓涉及的 TDX 行业板块成分等权 20 日收益（RT1）。
+// 只读持仓涉及的板块；单板块查询失败或有效成分不足 5 只时该行业缺席，
+// 归因基准退回整体基准收益，不阻塞接口。
+func (s *Server) boardReturns20D(ctx context.Context, tdxBoards map[string]store.Board) map[string]float64 {
+	out := map[string]float64{}
+	seen := map[string]bool{}
+	for _, b := range tdxBoards {
+		if seen[b.Code] {
+			continue
+		}
+		seen[b.Code] = true
+		ret, _, ok, err := s.store.BoardEqualWeightReturn20D(ctx, b.Code)
+		if err != nil {
+			log.Printf("industry: 板块 %s 成分收益查询失败，基准回退整体基准：%v", b.Code, err)
+			continue
+		}
+		if ok {
+			out[b.Name] = ret
+		}
 	}
 	return out
 }
 
 // resolveHoldingIndustry 三级回退（T1）：个股优先 TDX MAC 主行业（tdx），
 // 其次行业 ETF 雷达代码匹配（etf，原有来源），最后归入「其他」（none）。
-// TDX 行业没有对应 ETF 收益序列，ret 返回 nil，调用方按基准收益计算。
+// TDX 行业没有对应 ETF 收益序列，ret 返回 nil，调用方优先用个股自身 20 日收益，
+// 缺数据时按类别基准收益计算。
 func resolveHoldingIndustry(holding store.PortfolioItem, tdxIndustry map[string]string, byCode map[string]store.SectorETFRow) (category, source string, ret *float64) {
 	if holding.Kind == store.SecStock {
 		if name, ok := tdxIndustry[holding.Code]; ok && name != "" {
@@ -237,18 +313,19 @@ func resolveHoldingIndustry(holding store.PortfolioItem, tdxIndustry map[string]
 }
 
 type brinsonRow struct {
-	Category           string
-	PortfolioWeight    float64
-	BenchmarkWeight    float64
-	PortfolioReturn    float64
-	BenchmarkReturn    float64
-	AllocationEffect   float64
-	SelectionEffect    float64
-	InteractionEffect  float64
-	ActiveContribution float64
+	Category              string
+	PortfolioWeight       float64
+	BenchmarkWeight       float64
+	PortfolioReturn       float64
+	BenchmarkReturn       float64
+	BenchmarkReturnSource string // etf | tdx_members | benchmark（RT1：基准收益来源）
+	AllocationEffect      float64
+	SelectionEffect       float64
+	InteractionEffect     float64
+	ActiveContribution    float64
 }
 
-func computeBrinson(items []store.SectorETFRow, holdings []store.PortfolioItem, tdxIndustry map[string]string) ([]brinsonRow, float64) {
+func computeBrinson(items []store.SectorETFRow, holdings []store.PortfolioItem, tdxIndustry map[string]string, stockRet20, boardRet20 map[string]float64) ([]brinsonRow, float64) {
 	byCode := make(map[string]store.SectorETFRow, len(items))
 	benchmarkWeight := map[string]float64{}
 	benchmarkReturnSum := map[string]float64{}
@@ -285,11 +362,14 @@ func computeBrinson(items []store.SectorETFRow, holdings []store.PortfolioItem, 
 		}
 	}
 	benchmarkReturnByCategory := map[string]float64{}
+	benchmarkReturnSource := map[string]string{}
 	for category := range categoryCount {
 		if count := benchmarkCount[category]; count > 0 {
 			benchmarkReturnByCategory[category] = benchmarkReturnSum[category] / float64(count)
+			benchmarkReturnSource[category] = "etf"
 		} else {
 			benchmarkReturnByCategory[category] = benchmarkReturn
+			benchmarkReturnSource[category] = "benchmark"
 		}
 	}
 
@@ -318,6 +398,17 @@ func computeBrinson(items []store.SectorETFRow, holdings []store.PortfolioItem, 
 				if retPtr != nil {
 					ret = *retPtr
 				}
+				if holding.Kind == store.SecStock {
+					// RT1：个股持仓收益用自身近 20 交易日复权收益；缺数据时退回所属类别
+					// 基准收益（TDX 行业为成分等权收益，无效或缺席时为整体基准收益）。
+					if r, ok := stockRet20[holding.Code]; ok {
+						ret = r
+					} else if r, ok := boardRet20[category]; ok {
+						ret = r
+					} else {
+						ret = benchmarkReturn
+					}
+				}
 				portfolioWeight[category] += weight
 				portfolioReturnSum[category] += weight * ret
 			}
@@ -325,8 +416,19 @@ func computeBrinson(items []store.SectorETFRow, holdings []store.PortfolioItem, 
 			return nil, benchmarkReturn
 		}
 	}
-	if portfolioWeight["其他"] > 0 {
-		benchmarkReturnByCategory["其他"] = benchmarkReturn
+	// RT1：基准权重为 0 的类别（TDX 行业、其他）不允许 br=0 默认值：
+	// 有有效成分等权收益时用之（tdx_members），否则一律用整体基准收益（benchmark）。
+	for category := range portfolioWeight {
+		if _, ok := benchmarkReturnByCategory[category]; ok {
+			continue
+		}
+		if r, ok := boardRet20[category]; ok {
+			benchmarkReturnByCategory[category] = r
+			benchmarkReturnSource[category] = "tdx_members"
+		} else {
+			benchmarkReturnByCategory[category] = benchmarkReturn
+			benchmarkReturnSource[category] = "benchmark"
+		}
 	}
 	categories := make(map[string]bool, len(benchmarkWeight)+len(portfolioWeight))
 	for category := range benchmarkWeight {
@@ -348,13 +450,14 @@ func computeBrinson(items []store.SectorETFRow, holdings []store.PortfolioItem, 
 			pr = portfolioReturnSum[category] / pw
 		}
 		br := benchmarkReturnByCategory[category]
+		brSource := benchmarkReturnSource[category]
 		allocation := (pw - bw) * (br - benchmarkReturn)
 		selection, interaction := 0.0, 0.0
 		if pw > 0 {
 			selection = bw * (pr - br)
 			interaction = (pw - bw) * (pr - br)
 		}
-		out = append(out, brinsonRow{Category: category, PortfolioWeight: pw, BenchmarkWeight: bw, PortfolioReturn: pr, BenchmarkReturn: br, AllocationEffect: allocation, SelectionEffect: selection, InteractionEffect: interaction, ActiveContribution: allocation + selection + interaction})
+		out = append(out, brinsonRow{Category: category, PortfolioWeight: pw, BenchmarkWeight: bw, PortfolioReturn: pr, BenchmarkReturn: br, BenchmarkReturnSource: brSource, AllocationEffect: allocation, SelectionEffect: selection, InteractionEffect: interaction, ActiveContribution: allocation + selection + interaction})
 	}
 	return out, benchmarkReturn
 }
