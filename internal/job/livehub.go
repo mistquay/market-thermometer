@@ -26,11 +26,15 @@ type CryptoTick struct {
 	Pct24h *float64  `json:"pct24h,omitempty"`
 	Time   time.Time `json:"time"`
 	Source string    `json:"source"`
+	Venue  string    `json:"venue"`
+	Market string    `json:"market"`
 }
 
 type CryptoBar struct {
 	Symbol string   `json:"symbol"`
 	Source string   `json:"source"`
+	Venue  string   `json:"venue"`
+	Market string   `json:"market"`
 	Closed bool     `json:"closed"`
 	Bar    ds.Kline `json:"bar"`
 }
@@ -67,6 +71,10 @@ type LiveQuoteHub struct {
 	quoteCancel context.CancelFunc
 
 	venues       []string
+	perpVenues   []string
+	perpEnabled  bool
+	perpSymbols  []string
+	primary      string
 	symbols      []string
 	proxy        string
 	stopExchange context.CancelFunc
@@ -180,8 +188,8 @@ func (h *LiveQuoteHub) Close() {
 }
 
 func (h *LiveQuoteHub) pollTopic(ctx context.Context, key string, topic *liveTopic) {
-	if symbol, ok := strings.CutPrefix(key, "crypto:"); ok {
-		h.pollCrypto(ctx, key, topic, symbol)
+	if venue, market, symbol, ok := parseCryptoTopic(key); ok {
+		h.pollCrypto(ctx, topic, venue, market, symbol)
 		return
 	}
 	if !isQuoteTopic(key) {
@@ -258,9 +266,26 @@ func (h *LiveQuoteHub) pollQuotes(ctx context.Context) {
 	}
 }
 
-func (h *LiveQuoteHub) pollCrypto(ctx context.Context, key string, topic *liveTopic, symbol string) {
-	if h.crypto == nil {
-		return
+// parseCryptoTopic 解析加密主题：旧 crypto:SYM 等价 auto/spot；新 crypto:VENUE:MARKET:SYM。
+func parseCryptoTopic(topic string) (venue, market, symbol string, ok bool) {
+	parts := strings.Split(topic, ":")
+	switch len(parts) {
+	case 2:
+		if parts[0] == "crypto" && parts[1] != "" {
+			return "auto", "spot", parts[1], true
+		}
+	case 4:
+		if parts[0] == "crypto" && (parts[1] == "auto" || parts[1] == "okx" || parts[1] == "binance") &&
+			(parts[2] == "spot" || parts[2] == "perp") && parts[3] != "" {
+			return parts[1], parts[2], parts[3], true
+		}
+	}
+	return "", "", "", false
+}
+
+func (h *LiveQuoteHub) pollCrypto(ctx context.Context, topic *liveTopic, venue, market, symbol string) {
+	if h.crypto == nil || market == "perp" {
+		return // 永续实时只走交易所 WS，不做 REST 轮询
 	}
 	timer := time.NewTicker(10 * time.Second)
 	defer timer.Stop()
@@ -270,10 +295,18 @@ func (h *LiveQuoteHub) pollCrypto(ctx context.Context, key string, topic *liveTo
 		h.mu.Unlock()
 		if time.Since(last.at) > 10*time.Second {
 			request, cancel := context.WithTimeout(ctx, 6*time.Second)
-			price, source, err := h.crypto.Price(request, symbol)
+			var price float64
+			var source string
+			var err error
+			if venue != "auto" {
+				price, err = h.crypto.PriceVenue(request, venue, symbol)
+				source = venue
+			} else {
+				price, source, err = h.crypto.Price(request, symbol)
+			}
 			cancel()
 			if err == nil && price > 0 {
-				h.publish(key, topic, LiveEvent{"crypto_tick", CryptoTick{Symbol: symbol, Price: price, Time: time.Now(), Source: source}}, "")
+				h.publishCrypto(source, market, symbol, LiveEvent{"crypto_tick", CryptoTick{Symbol: symbol, Price: price, Time: time.Now(), Source: source, Venue: source, Market: market}})
 			}
 		}
 		select {
@@ -287,14 +320,18 @@ func (h *LiveQuoteHub) pollCrypto(ctx context.Context, key string, topic *liveTo
 func (h *LiveQuoteHub) publish(key string, forTopic *liveTopic, event LiveEvent, source string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.publishLocked(key, forTopic, event, source, h.venues)
+}
+
+func (h *LiveQuoteHub) publishLocked(key string, forTopic *liveTopic, event LiveEvent, source string, venues []string) {
 	t := h.topics[key]
 	if t == nil || (forTopic != nil && t != forTopic) {
 		return
 	}
 	now := time.Now()
 	last := t.latest[event.Type]
-	previousPriority := slices.Index(h.venues, last.source)
-	priority := slices.Index(h.venues, source)
+	previousPriority := slices.Index(venues, last.source)
+	priority := slices.Index(venues, source)
 	if previousPriority >= 0 && (priority < 0 || priority > previousPriority) && now.Sub(last.at) < 10*time.Second {
 		return
 	}
@@ -305,6 +342,59 @@ func (h *LiveQuoteHub) publish(key string, forTopic *liveTopic, event LiveEvent,
 		select {
 		case client <- event:
 		default:
+		}
+	}
+}
+
+// publishCrypto 把交易所事件扇出到规范主题 crypto:VENUE:MARKET:SYM、auto 别名与旧主题（仅现货且 primary 匹配）。
+// 事件统一在此标注 venue/market。
+func (h *LiveQuoteHub) publishCrypto(venue, market, symbol string, event LiveEvent) {
+	event = annotateCryptoVenue(event, venue, market)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	venues := h.venues
+	if market == "perp" {
+		venues = h.perpVenues
+	}
+	for _, key := range h.cryptoTopicKeysLocked(venue, market, symbol) {
+		h.publishLocked(key, nil, event, venue, venues)
+	}
+}
+
+func (h *LiveQuoteHub) cryptoTopicKeysLocked(venue, market, symbol string) []string {
+	keys := []string{"crypto:" + venue + ":" + market + ":" + symbol, "crypto:auto:" + market + ":" + symbol}
+	if market == "spot" && (h.primary == "" || h.primary == "auto" || h.primary == venue) {
+		keys = append(keys, "crypto:"+symbol)
+	}
+	return keys
+}
+
+// CryptoUnavailable 标明该交易所/市场实时不可用（连接失败或 451/403 短路），不悄悄替换其他交易所价格。
+type CryptoUnavailable struct {
+	Venue  string `json:"venue"`
+	Market string `json:"market"`
+	Symbol string `json:"symbol"`
+	Reason string `json:"reason"`
+}
+
+func (h *LiveQuoteHub) publishUnavailable(venue, market string, symbols []string, reason string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := time.Now()
+	for _, symbol := range symbols {
+		event := LiveEvent{"crypto_unavailable", CryptoUnavailable{Venue: venue, Market: market, Symbol: symbol, Reason: reason}}
+		for _, key := range h.cryptoTopicKeysLocked(venue, market, symbol) {
+			t := h.topics[key]
+			if t == nil || now.Sub(t.latest["crypto_unavailable"].at) < 10*time.Second {
+				continue
+			}
+			t.latest["crypto_unavailable"] = liveSnapshot{event: event, at: now, source: venue}
+			for client := range t.clients {
+				select {
+				case client <- event:
+				default:
+				}
+			}
 		}
 	}
 }

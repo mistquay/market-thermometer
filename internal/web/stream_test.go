@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"market-thermometer/internal/config"
 	"market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
@@ -123,5 +124,61 @@ func TestStreamLiveClosesAfterSessionDeletion(t *testing.T) {
 	case <-closed:
 	case <-time.After(500 * time.Millisecond):
 		t.Fatal("live stream remained open after session deletion")
+	}
+}
+
+// X3：SSE 新主题白名单——crypto:VENUE:MARKET:SYM 合法，非法 venue/market/品种 400，旧主题仍兼容。
+func TestStreamCryptoVenueTopics(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "venue-stream.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	hub, err := datasource.NewHub(datasource.Env{}, []string{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, _ := bcrypt.GenerateFromPassword([]byte("correct-horse"), bcrypt.MinCost)
+	syncer := job.NewCryptoSyncer(st, []datasource.KlineSource{perpTestSpotSource{}}, []string{"BTCUSDT"}, nil, 0)
+	syncer.ReconfigurePerp(config.CryptoPerp{Enabled: true, Venues: []string{"okx"}, Symbols: []string{"BTCUSDT"}}, nil)
+	srv := New(Options{PasswordHash: string(hash), Crypto: syncer}, st, hub, job.NewRunner(st, hub, market.CN, time.Now()))
+	h := srv.Handler()
+	cookies := testAdminCookies(t, h)
+	for _, topic := range []string{"crypto:bybit:spot:BTCUSDT", "crypto:okx:swap:BTCUSDT", "crypto:okx:spot:ETHUSDT", "crypto:okx:perp:ETHUSDT"} {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/stream?topics="+topic, nil)
+		req.AddCookie(cookies[0])
+		resp := httptest.NewRecorder()
+		h.ServeHTTP(resp, req)
+		if resp.Code != http.StatusBadRequest {
+			t.Fatalf("非法主题 %s status=%d", topic, resp.Code)
+		}
+	}
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+	for _, topic := range []string{"crypto:okx:perp:BTCUSDT", "crypto:binance:spot:BTCUSDT", "crypto:BTCUSDT"} {
+		ctx, cancel := context.WithCancel(context.Background())
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/stream?topics="+topic, nil)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		req.AddCookie(cookies[0])
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			cancel()
+			t.Fatalf("主题 %s status=%d", topic, resp.StatusCode)
+		}
+		connected := make([]byte, len(": connected\n\n"))
+		_, err = io.ReadFull(resp.Body, connected)
+		resp.Body.Close()
+		cancel()
+		if err != nil || string(connected) != ": connected\n\n" {
+			t.Fatalf("主题 %s 首包=%q err=%v", topic, connected, err)
+		}
 	}
 }

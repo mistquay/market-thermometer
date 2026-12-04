@@ -10,29 +10,35 @@ import (
 	"strings"
 	"time"
 
+	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/okx"
 	"market-thermometer/internal/ws"
 )
 
 type exchangeFeed struct {
-	source string
-	urls   []string
-	args   any
-	decode func([]byte) (string, LiveEvent)
+	source  string
+	market  string // spot / perp
+	symbols []string
+	urls    []string
+	args    any
+	decode  func([]byte) (string, LiveEvent)
 }
 
-// ConfigureCrypto 在交易对、已启用来源或代理变化时重订交易所公共行情。
-func (h *LiveQuoteHub) ConfigureCrypto(venues, symbols []string, proxy string) {
+// ConfigureCrypto 在交易对、已启用来源、永续配置、primary 或代理变化时重订交易所公共行情。
+// 永续未启用时不建立任何永续连接。
+func (h *LiveQuoteHub) ConfigureCrypto(venues, symbols []string, proxy string, perp config.CryptoPerp, primary string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.ctx.Err() != nil || (slices.Equal(venues, h.venues) && slices.Equal(symbols, h.symbols) && proxy == h.proxy) {
+	if h.ctx.Err() != nil || (slices.Equal(venues, h.venues) && slices.Equal(symbols, h.symbols) && proxy == h.proxy &&
+		perp.Enabled == h.perpEnabled && slices.Equal(perp.Venues, h.perpVenues) && slices.Equal(perp.Symbols, h.perpSymbols) && primary == h.primary) {
 		return
 	}
 	if h.stopExchange != nil {
 		h.stopExchange()
 	}
 	h.venues, h.symbols, h.proxy = slices.Clone(venues), slices.Clone(symbols), proxy
+	h.perpEnabled, h.perpVenues, h.perpSymbols, h.primary = perp.Enabled, slices.Clone(perp.Venues), slices.Clone(perp.Symbols), primary
 	for key, topic := range h.topics {
 		if strings.HasPrefix(key, "crypto:") {
 			clear(topic.latest)
@@ -40,14 +46,26 @@ func (h *LiveQuoteHub) ConfigureCrypto(venues, symbols []string, proxy string) {
 	}
 	ctx, cancel := context.WithCancel(h.ctx)
 	h.stopExchange = cancel
-	if len(symbols) == 0 {
+	if len(symbols) == 0 && !perp.Enabled {
 		return
 	}
+	for _, feed := range buildCryptoFeeds(venues, symbols, perp) {
+		h.wg.Go(func() { h.runExchange(ctx, feed, proxy) })
+	}
+}
+
+// buildCryptoFeeds 汇总现货与永续订阅源；永续仅在启用时构建。
+func buildCryptoFeeds(venues, symbols []string, perp config.CryptoPerp) []exchangeFeed {
+	var feeds []exchangeFeed
 	for _, venue := range venues {
-		for _, feed := range cryptoFeeds(venue, symbols) {
-			h.wg.Go(func() { h.runExchange(ctx, feed, proxy) })
+		feeds = append(feeds, cryptoFeeds(venue, symbols)...)
+	}
+	if perp.Enabled {
+		for _, venue := range perp.Venues {
+			feeds = append(feeds, cryptoPerpFeeds(venue, perp.Symbols)...)
 		}
 	}
+	return feeds
 }
 
 func cryptoFeeds(venue string, symbols []string) []exchangeFeed {
@@ -58,7 +76,7 @@ func cryptoFeeds(venue string, symbols []string) []exchangeFeed {
 			prefix := strings.ToLower(symbol)
 			channels = append(channels, prefix+"@ticker", prefix+"@kline_1m")
 		}
-		return []exchangeFeed{{venue, []string{"wss://stream.binance.com:443/ws", "wss://data-stream.binance.vision:443/ws"}, map[string]any{"method": "SUBSCRIBE", "params": channels, "id": 1}, decodeBinanceLive}}
+		return []exchangeFeed{{source: venue, market: "spot", symbols: symbols, urls: []string{"wss://stream.binance.com:443/ws", "wss://data-stream.binance.vision:443/ws"}, args: map[string]any{"method": "SUBSCRIBE", "params": channels, "id": 1}, decode: decodeBinanceLive}}
 	case "okx":
 		byInst := make(map[string]string, len(symbols))
 		for _, symbol := range symbols {
@@ -70,11 +88,45 @@ func cryptoFeeds(venue string, symbols []string) []exchangeFeed {
 			for _, symbol := range symbols {
 				channels = append(channels, map[string]string{"channel": spec.channel, "instId": okx.InstID(symbol)})
 			}
-			feeds = append(feeds, exchangeFeed{venue, []string{"wss://ws.okx.com:8443/ws/v5/" + spec.path}, map[string]any{"op": "subscribe", "args": channels}, func(raw []byte) (string, LiveEvent) {
+			feeds = append(feeds, exchangeFeed{source: venue, market: "spot", symbols: symbols, urls: []string{"wss://ws.okx.com:8443/ws/v5/" + spec.path}, args: map[string]any{"op": "subscribe", "args": channels}, decode: func(raw []byte) (string, LiveEvent) {
 				return decodeOKXLive(raw, byInst)
 			}})
 		}
 		return feeds
+	}
+	return nil
+}
+
+// cryptoPerpFeeds 永续实时订阅：OKX 用现有 WS 的 -SWAP tickers；币安用 fstream /market/ws/<sym>@ticker。
+// fstream 无公共镜像，451/403 由 venueGate 短路并推送不可用事件，不换其他交易所价格。
+func cryptoPerpFeeds(venue string, symbols []string) []exchangeFeed {
+	if len(symbols) == 0 {
+		return nil
+	}
+	switch venue {
+	case "binance":
+		var feeds []exchangeFeed
+		for _, symbol := range symbols {
+			stream := strings.ToLower(symbol) + "@ticker"
+			feeds = append(feeds, exchangeFeed{source: venue, market: "perp", symbols: []string{symbol},
+				urls:   []string{"wss://fstream.binance.com/market/ws/" + stream},
+				args:   map[string]any{"method": "SUBSCRIBE", "params": []string{stream}, "id": 1},
+				decode: decodeBinanceLive})
+		}
+		return feeds
+	case "okx":
+		byInst := make(map[string]string, len(symbols))
+		var channels []map[string]string
+		for _, symbol := range symbols {
+			byInst[okx.PerpInstID(symbol)] = symbol
+			channels = append(channels, map[string]string{"channel": "tickers", "instId": okx.PerpInstID(symbol)})
+		}
+		return []exchangeFeed{{source: venue, market: "perp", symbols: symbols,
+			urls: []string{"wss://ws.okx.com:8443/ws/v5/public"},
+			args: map[string]any{"op": "subscribe", "args": channels},
+			decode: func(raw []byte) (string, LiveEvent) {
+				return decodeOKXLive(raw, byInst)
+			}}}
 	}
 	return nil
 }
@@ -109,10 +161,14 @@ func (h *LiveQuoteHub) readExchange(ctx context.Context, feed exchangeFeed, prox
 		if blocked {
 			continue
 		}
+		if !received {
+			h.publishUnavailable(feed.source, feed.market, feed.symbols, "连接失败或无数据")
+		}
 		return received
 	}
 	// 全部候选短路：等到最早到期时刻再探测，不发请求也不空转重试。
 	if until := h.venueGate.NextAllowed(feed.urls, time.Now()); !until.IsZero() {
+		h.publishUnavailable(feed.source, feed.market, feed.symbols, "451/403 短路")
 		select {
 		case <-ctx.Done():
 		case <-time.After(time.Until(until)):
@@ -174,7 +230,7 @@ func (h *LiveQuoteHub) dialExchange(ctx context.Context, feed exchangeFeed, url,
 			return received, false
 		}
 		if symbol, event := feed.decode(raw); symbol != "" && ctx.Err() == nil {
-			h.publish("crypto:"+symbol, nil, event, feed.source)
+			h.publishCrypto(feed.source, feed.market, symbol, event)
 			received = true
 		}
 	}
@@ -264,4 +320,17 @@ func decodeOKXLive(raw []byte, byInst map[string]string) (string, LiveEvent) {
 func liveFloat(s string) float64 {
 	v, _ := strconv.ParseFloat(s, 64)
 	return v
+}
+
+// annotateCryptoVenue 给实时事件标注交易所与市场（X3：事件必须带 venue/market）。
+func annotateCryptoVenue(event LiveEvent, venue, market string) LiveEvent {
+	switch data := event.Data.(type) {
+	case CryptoTick:
+		data.Venue, data.Market = venue, market
+		event.Data = data
+	case CryptoBar:
+		data.Venue, data.Market = venue, market
+		event.Data = data
+	}
+	return event
 }

@@ -108,6 +108,15 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string) 
 		parts := strings.Split(topic, ":")
 		validNews := topic == "news" || topic == "news:important"
 		validCrypto := len(parts) == 2 && parts[0] == "crypto" && cryptoConfigured && slices.Contains(symbols, parts[1])
+		// X3 新主题 crypto:VENUE:MARKET:SYM；旧 crypto:SYM 仍兼容（首选交易所现货）。
+		if len(parts) == 4 && parts[0] == "crypto" && (parts[1] == "auto" || parts[1] == "okx" || parts[1] == "binance") {
+			switch parts[2] {
+			case "spot":
+				validCrypto = cryptoConfigured && slices.Contains(symbols, parts[3])
+			case "perp":
+				validCrypto = slices.Contains(s.opt.Crypto.PerpSymbols(), parts[3]) || (cryptoConfigured && slices.Contains(symbols, parts[3]))
+			}
+		}
 		allCrypto = allCrypto && validCrypto
 		validStock := len(parts) == 3 && parts[0] == "quote" && (parts[1] == store.SecStock || parts[1] == store.SecFund) && reFundCode.MatchString(parts[2])
 		if !validCrypto && !validStock && !validNews && topic != "alerts" {

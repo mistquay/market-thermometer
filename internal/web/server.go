@@ -149,7 +149,7 @@ func (s *Server) RunIndexWarmup(ctx context.Context) {
 }
 
 func (s *Server) ConfigureLiveCrypto(sources []string, proxy string) {
-	s.liveQuotes.ConfigureCrypto(sources, s.opt.Crypto.Symbols(), proxy)
+	s.liveQuotes.ConfigureCrypto(sources, s.opt.Crypto.Symbols(), proxy, s.opt.Crypto.PerpConfig(), s.opt.Crypto.Primary())
 	s.funding.configure(sources, proxy)
 }
 

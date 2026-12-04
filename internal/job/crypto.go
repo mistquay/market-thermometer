@@ -372,3 +372,17 @@ func (c *CryptoSyncer) FetchRangeVenue(ctx context.Context, venue, sym, iv strin
 	}
 	return 0, fmt.Errorf("交易所 %s 现货源未安装", venue)
 }
+
+// PriceVenue 只从指定交易所的现货源取最新价（X3 单一交易所实时）；源未安装时报错。
+func (c *CryptoSyncer) PriceVenue(ctx context.Context, venue, sym string) (float64, error) {
+	c.mu.Lock()
+	sources := append([]ds.KlineSource(nil), c.sources...)
+	c.mu.Unlock()
+	for _, s := range sources {
+		if s == nil || s.Name() != venue {
+			continue
+		}
+		return s.Price(ctx, sym)
+	}
+	return 0, fmt.Errorf("交易所 %s 现货源未安装", venue)
+}
