@@ -314,6 +314,9 @@ func (c *PMBookCollector) Tick(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("现货价 %s：%w", s, err)
 			}
+			if c.wsFeed != nil {
+				c.wsFeed.SetRESTSpot(s, p)
+			}
 			spots = append(spots, store.PMSpot{Symbol: s, T: now.UnixMilli(), P: p})
 		}
 	}

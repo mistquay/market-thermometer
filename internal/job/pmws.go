@@ -35,6 +35,8 @@ type PMWSFeed struct {
 	bookOK    bool
 	spots     map[string]wsSpot
 	books     map[string]ds.Book
+	restSpots map[string]float64 // RO0：最近一次 REST 现货价，WS 中间价偏差防护参考
+	guardLog  map[string]time.Time
 	resubSpot chan struct{}
 	resubBook chan struct{}
 }
@@ -48,6 +50,7 @@ func NewPMWSFeed(proxySpot, proxyPM string) *PMWSFeed {
 	return &PMWSFeed{
 		proxySpot: proxySpot, proxyPM: proxyPM, logf: log.Printf, dial: ws.Dial,
 		spots: map[string]wsSpot{}, books: map[string]ds.Book{},
+		restSpots: map[string]float64{}, guardLog: map[string]time.Time{},
 		resubSpot: make(chan struct{}, 1), resubBook: make(chan struct{}, 1),
 	}
 }
@@ -101,6 +104,17 @@ func (f *PMWSFeed) FreshSpot(symbol string, now time.Time, maxAge time.Duration)
 		return 0, false
 	}
 	return s.p, true
+}
+
+// SetRESTSpot 记录最近一次 REST 现货价（RO0）：供 WS 中间价偏差防护使用。
+// 由采集器在 REST 取价成功后调用；没有参考价时防护不生效（保守放行）。
+func (f *PMWSFeed) SetRESTSpot(symbol string, price float64) {
+	if symbol == "" || price <= 0 || math.IsInf(price, 0) || math.IsNaN(price) {
+		return
+	}
+	f.mu.Lock()
+	f.restSpots[symbol] = price
+	f.mu.Unlock()
 }
 
 // FreshBook 返回不超过 maxAge 的实时盘口快照。
@@ -232,11 +246,19 @@ func (f *PMWSFeed) readSpotConn(ctx context.Context, conn *ws.Conn) bool {
 		if err != nil {
 			return received
 		}
+		// RO0：显式声明大小写冲突键（B/A 是挂单量，期货 bookTicker 还有 e/E/T），
+		// 避免 encoding/json 大小写不敏感匹配把挂单量覆盖进买一卖一价。
 		var env struct {
 			Data struct {
-				S string `json:"s"`
-				B string `json:"b"`
-				A string `json:"a"`
+				U    int64  `json:"u"`
+				S    string `json:"s"`
+				B    string `json:"b"`
+				BQty string `json:"B"`
+				A    string `json:"a"`
+				AQty string `json:"A"`
+				Ev   string `json:"e"`
+				ET   int64  `json:"E"`
+				T    int64  `json:"T"`
 			} `json:"data"`
 		}
 		if json.Unmarshal(raw, &env) != nil || env.Data.S == "" {
@@ -249,8 +271,22 @@ func (f *PMWSFeed) readSpotConn(ctx context.Context, conn *ws.Conn) bool {
 		}
 		mid := (b + a) / 2
 		f.mu.Lock()
-		f.spots[env.Data.S] = wsSpot{p: mid, at: time.Now()}
+		ref := f.restSpots[env.Data.S]
+		deviant := ref > 0 && math.Abs(mid-ref)/ref > 0.2
+		logNow := deviant && time.Since(f.guardLog[env.Data.S]) > 30*time.Second
+		if logNow {
+			f.guardLog[env.Data.S] = time.Now()
+		}
+		if !deviant {
+			f.spots[env.Data.S] = wsSpot{p: mid, at: time.Now()}
+		}
 		f.mu.Unlock()
+		if logNow {
+			f.logf("pmws: %s WS 中间价 %.6g 与 REST 价 %.6g 偏差超过 20%%，丢弃该消息", env.Data.S, mid, ref)
+		}
+		if deviant {
+			continue
+		}
 		received = true
 	}
 }
