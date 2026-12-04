@@ -33,6 +33,11 @@ type CryptoSyncer struct {
 	lastRun     time.Time
 	lastLog     []string
 	lastErrs    int
+
+	lifeCtx        context.Context // 服务生命周期 ctx（回填任务随服务退出停止）
+	backfillMu     sync.Mutex
+	backfillCancel context.CancelFunc
+	backfillState  BackfillStatus
 }
 
 // DefaultCryptoHistory 是各周期首次回填的天数（1d 约 8 年，1h 2 年，15m 半年）。

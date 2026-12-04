@@ -713,6 +713,7 @@ func cmdServe(args []string) error {
 	a.serveCtx = ctx
 	a.scheduleOn = *schedule
 	a.mu.Unlock()
+	a.crypto.AttachLifecycle(ctx)
 
 	shutdownDone := make(chan struct{})
 	go func() {
