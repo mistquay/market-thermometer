@@ -107,3 +107,23 @@ func TestTDXUnusualNewsNoPushEvenWatched(t *testing.T) {
 		t.Fatalf("异动不应触发推送：%d", got)
 	}
 }
+
+// RV1：新闻源与 REST 共用 monitor 过滤，板块/指数代码不进入快讯流。
+func TestTDXUnusualNewsFiltersBoardCodes(t *testing.T) {
+	f := &fakeMonitor{unusual: map[uint8][]tdx.Unusual{tdx.MarketSZ: {
+		{Code: "880099", Time: "10:00:00", Desc: "板块异动", Type: 20},
+		{Code: "000001", Time: "10:01:00", Desc: "封涨停板", Type: 20},
+		{Code: "399001", Time: "10:02:00", Desc: "指数异动", Type: 20},
+	}}}
+	now := time.Unix(1700000000, 0)
+	m := newTestMonitor(t, f, true, &now)
+	src := NewTDXUnusualNewsSource(nil, m)
+	src.now = func() time.Time { return now }
+	items, _, err := src.Fetch(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Codes[0] != "000001" || items[0].ID != "tdx_unusual:000001:20:10:01" {
+		t.Fatalf("板块/指数条目应被过滤，只留个股：%+v", items)
+	}
+}

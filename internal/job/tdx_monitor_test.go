@@ -417,3 +417,81 @@ func TestTDXMonitorUnusualTailHintInvalidOffsetFallsBack(t *testing.T) {
 		t.Fatalf("应取重置后列表最新 %s，实得 %s", wantLast, r.Items[0].Time)
 	}
 }
+
+// RV1：异动协议混入板块/指数代码，只保留 A 股个股代码（沪 60/68、深 00/30、北 4/8/92，剔除 880/881/399）。
+func TestUnusualStockCodeFilter(t *testing.T) {
+	keep := []string{"600519", "000001", "300750", "688709", "920001", "430047", "830799", "873169", "601398", "002594"}
+	for _, code := range keep {
+		if !unusualStockCode(code) {
+			t.Fatalf("个股代码应保留：%s", code)
+		}
+	}
+	drop := []string{"880099", "881130", "399001", "399006", "900901", "200002", "510300", "159915", "60051", "6005190", "60O519", ""}
+	for _, code := range drop {
+		if unusualStockCode(code) {
+			t.Fatalf("板块/指数/非个股代码应过滤：%s", code)
+		}
+	}
+}
+
+// RV1：取尾之后、截取之前过滤板块/指数代码（REST 与新闻源共用同一过滤）。
+func TestTDXMonitorUnusualFiltersBoardCodes(t *testing.T) {
+	f := &fakeMonitor{unusual: map[uint8][]tdx.Unusual{
+		tdx.MarketSZ: {
+			{Code: "000001", Time: "09:30:00", Desc: "封涨停板", Type: 20},
+			{Code: "880099", Time: "10:00:00", Desc: "板块异动", Type: 20},
+			{Code: "399001", Time: "10:01:00", Desc: "指数异动", Type: 20},
+			{Code: "000002", Time: "10:02:00", Desc: "逼近涨停", Type: 20},
+			{Code: "881130", Time: "10:03:00", Desc: "板块异动", Type: 20},
+		},
+		tdx.MarketSH: {
+			{Code: "600519", Time: "09:45:00", Desc: "大单买入", Type: 20},
+			{Code: "688709", Time: "10:04:00", Desc: "封涨停板", Type: 20},
+		},
+	}}
+	now := time.Unix(1700000000, 0)
+	m := newTestMonitor(t, f, true, &now)
+	r := m.Unusual(context.Background(), 10)
+	if !r.Available || len(r.Items) != 4 {
+		t.Fatalf("过滤后应剩 4 条个股：%+v", r)
+	}
+	wantCodes := []string{"688709", "000002", "600519", "000001"} // 时间倒序
+	for i, it := range r.Items {
+		if it.Code != wantCodes[i] {
+			t.Fatalf("第 %d 条应为 %s，实得 %s", i, wantCodes[i], it.Code)
+		}
+	}
+}
+
+// RV1：尾部整页都是板块代码导致个股不足 want 条时，向前多取一页补齐（仍受探测上限约束）。
+func TestTDXMonitorUnusualBackfillPageWhenTailFiltered(t *testing.T) {
+	items := make([]tdx.Unusual, 1200)
+	base := time.Date(2026, 12, 4, 9, 15, 0, 0, time.UTC)
+	for i := range items {
+		code := "000001"
+		if i >= 600 {
+			code = "880099" // 后 600 条全是板块指数
+		}
+		items[i] = tdx.Unusual{Code: code, Time: base.Add(time.Duration(i) * time.Second).Format("15:04:05"), Desc: "异动", Type: 20}
+	}
+	f := &fakeMonitor{unusual: map[uint8][]tdx.Unusual{tdx.MarketSZ: items}}
+	now := time.Unix(1700000000, 0)
+	m := newTestMonitor(t, f, true, &now)
+	r := m.Unusual(context.Background(), 50)
+	if !r.Available || len(r.Items) != 50 {
+		t.Fatalf("向前补页后应取满 50 条个股：%+v", r)
+	}
+	wantLast := base.Add(599 * time.Second).Format("15:04:05") // 最后一条个股（index 599）
+	if r.Items[0].Time != wantLast {
+		t.Fatalf("最新个股应为 %s，实得 %s", wantLast, r.Items[0].Time)
+	}
+	for _, it := range r.Items {
+		if it.Code != "000001" {
+			t.Fatalf("不应混入板块代码：%+v", it)
+		}
+	}
+	// 深市 3 次指数探测 + 1 次二分 + 1 次取尾 + 1 次向前补页 = 6；沪市空列表 2 次。
+	if _, unusual, _ := f.counts(); unusual != 8 {
+		t.Fatalf("应含一次向前补页探测：unusualCalls=%d", unusual)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -248,7 +249,7 @@ type unusualTailHint struct {
 	offset uint32
 }
 
-// latestUnusual 取某市场最新 want 条异动。首次（或跨日/偏移失效）用指数探测+二分收窄
+// latestUnusual 取某市场最新 want 条个股异动（RV1：过滤板块/指数代码）。首次（或跨日/偏移失效）用指数探测+二分收窄
 // 定位列表尾部；同一交易日再次拉取从记忆的尾部偏移直接向后取页（通常 1 页）。
 // 协议正序且单次上限 600，无法一次取全天（缓存有效期内只跑一次，singleflight 合并并发）。
 // 任一探测失败返回错误（整体 available:false）。
@@ -291,6 +292,26 @@ func (m *TDXMonitor) latestUnusual(ctx context.Context, market uint8, want int) 
 		m.unusualTail[market] = unusualTailHint{day: day, offset: lo}
 		m.mu.Unlock()
 	}
+	// RV1：取尾之后先过滤板块/指数代码，再截取 want 条；尾部个股不足时向前多取一页补齐
+	//（仍受 unusualProbeCap 约束）。REST 与新闻源 tdx_unusual 共用这一过滤。
+	finish := func(lo uint32, tail []tdx.Unusual) ([]tdx.Unusual, error) {
+		stocks := filterUnusualStocks(tail)
+		if want > 0 && len(stocks) < want && lo > 0 {
+			start := uint32(0)
+			if lo > unusualPageMax {
+				start = lo - unusualPageMax
+			}
+			p, err := page(start, lo-start)
+			if err != nil {
+				return nil, err
+			}
+			stocks = filterUnusualStocks(append(p, stocks...))
+		}
+		if want > 0 && len(stocks) > want {
+			stocks = stocks[len(stocks)-want:]
+		}
+		return stocks, nil
+	}
 	// RU2：同一交易日从上次记忆的尾部偏移继续取尾，避免每次重新指数探测。
 	m.mu.Lock()
 	hint, hasHint := m.unusualTail[market]
@@ -308,10 +329,7 @@ func (m *TDXMonitor) latestUnusual(ctx context.Context, market uint8, want int) 
 		}
 		if len(tail) > 0 {
 			remember(hint.offset)
-			if want > 0 && len(tail) > want {
-				tail = tail[len(tail)-want:]
-			}
-			return tail, nil
+			return finish(hint.offset, tail)
 		}
 		// 偏移失效（列表重置变短）：回退完整探测。
 	}
@@ -346,10 +364,44 @@ func (m *TDXMonitor) latestUnusual(ctx context.Context, market uint8, want int) 
 		return nil, err
 	}
 	remember(lo)
-	if want > 0 && len(tail) > want {
-		tail = tail[len(tail)-want:]
+	return finish(lo, tail)
+}
+
+// unusualStockCode 报告 code 是否为 A 股个股代码（RV1）。
+// 异动协议会混入通达信板块/指数代码（如 880099、881130、399001）：它们没有证券名称，
+// 前端会链接到无效个股页。个股范围依据：沪市主板 60、科创板 68；深市主板 00、创业板 30；
+// 北交所 4/8/92 开头（43/83/87/88/920），其中 880/881 为通达信板块指数、399 为深市指数系列，剔除。
+// B 股（900/200）、ETF/LOF（5x/15x/16x）等不是个股，同样不保留。
+func unusualStockCode(code string) bool {
+	if len(code) != 6 {
+		return false
 	}
-	return tail, nil
+	for _, r := range code {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	if strings.HasPrefix(code, "880") || strings.HasPrefix(code, "881") || strings.HasPrefix(code, "399") {
+		return false
+	}
+	switch {
+	case strings.HasPrefix(code, "60"), strings.HasPrefix(code, "68"),
+		strings.HasPrefix(code, "00"), strings.HasPrefix(code, "30"),
+		strings.HasPrefix(code, "4"), strings.HasPrefix(code, "8"), strings.HasPrefix(code, "92"):
+		return true
+	}
+	return false
+}
+
+// filterUnusualStocks 原地过滤非个股条目（tail 为本轮新取切片，不对外共享，可复用底层数组）。
+func filterUnusualStocks(items []tdx.Unusual) []tdx.Unusual {
+	out := items[:0]
+	for _, it := range items {
+		if unusualStockCode(it.Code) {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 // TopBoard 涨跌排行：一次调用取回全部榜单（缓存共享），按 type 取对应榜单并截取 limit。

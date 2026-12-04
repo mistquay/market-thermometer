@@ -48,3 +48,9 @@
 **异动取最新的取舍**：协议正序且单次上限 600，无法一次取全天（收盘时深市总量约 1.7 万）。`job.TDXMonitor.latestUnusual` 首次用指数探测找第一个空偏移 + 二分收窄到一页覆盖末尾 + 取尾页（探测次数上限 24）；成功后按「市场 + 交易日（Asia/Shanghai）」在内存记住尾部起始偏移，盘中列表只增不减，缓存过期后再次拉取从记忆偏移直接向后取页（通常 1 页，RU2）；跨日或偏移失效（空页）回退完整探测，页数超上限丢弃记忆。结果按交易时段 60s / 非交易时段 30min 缓存、singleflight 合并并发。假客户端计数（深 17000/沪 12000 条、350ms 间隔）：完整定位 24 次探测≈8.0s，同日第二次仅 2 次探测≈0.3s。REST `/api/tdx/unusual` 与新闻源 `tdx_unusual` 共享该缓存与尾部记忆。
 
 **REST type ↔ 榜单映射**（`internal/job/tdx_monitor.go` `topBoardItems`）：rise→Increase、fall→Decrease、amplitude→Amplitude、speed→RiseSpeed、volumeRatio→VolRatio、commissionRatio→PosCommissionRatio、turnover→Turnover。九榜均有数据，REST 只暴露上述七组（跌速/负委比暂不暴露）。
+
+## RV1 实测（2026-12-04 17:13，Asia/Shanghai；非交易时段，已收盘）
+
+修复后经 `job.TDXMonitor.Unusual` 温和实测一次（深/沪各一次尾部定位，单连接串行、接口间隔 ≥350ms，总耗时 7.4 秒）：返回 50 条，**不含 `880`/`881`/`399` 开头的板块/指数代码**。样例：300010「尾盘打压」15:00:03（-0.51%/8909.00）、300014「大单压盘」、300047/300121/300311「尾盘拉升」。原始结果 `data/scratch/p8/rv1/rv1-unusual-probe.json`；spike 代码跑完即删，不入 Git。
+
+**过滤口径（RV1）**：`latestUnusual` 取尾之后、截取之前按纯函数 `unusualStockCode` 过滤，只保留 A 股个股代码——沪 60/68、深 00/30、北交所 4/8/92 开头（43/83/87/88/920），剔除通达信板块指数 880/881 与深市指数系列 399；B 股（900/200）、ETF/LOF 等同样不保留。尾部个股不足请求条数时向前多取一页补齐（仍受探测上限 24 约束）。REST `/api/tdx/unusual` 与新闻源 `tdx_unusual` 共用同一过滤。
