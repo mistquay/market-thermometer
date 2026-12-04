@@ -63,9 +63,17 @@ type DerivativesLSR struct {
 	ShortPct *float64 `json:"shortPct"`
 }
 
+// 信号状态（RQ4）：只有 triggered 算信号；insufficient 仅说明缺什么数据，不能显示成过热/冰点。
+const (
+	signalTriggered    = "triggered"
+	signalInsufficient = "insufficient"
+)
+
 // DerivativesSignal 是一条共振信号；reasons 为中文纯文本（触发条件值或缺少的数据）。
+// Status 为 triggered（真正触发）或 insufficient（数据不足，仅说明）。
 type DerivativesSignal struct {
 	Kind    string   `json:"kind"` // overheat / freeze
+	Status  string   `json:"status"`
 	Venue   string   `json:"venue"`
 	Reasons []string `json:"reasons"`
 	AsOf    int64    `json:"asOf"`
@@ -296,6 +304,7 @@ func evalOverheat(funding []DerivativesFunding, oi []DerivativesOI, basis []Deri
 	}
 	sig.AsOf = max(fundingT, oiT, basisT)
 	if fundingMet && oiMet && basisMet {
+		sig.Status = signalTriggered
 		sig.Reasons = []string{
 			fmt.Sprintf("资金费率年化 %.0f%%", *fa*100),
 			fmt.Sprintf("持仓量 24 小时增长 %.1f%%", oiGrowth*100),
@@ -315,6 +324,7 @@ func evalOverheat(funding []DerivativesFunding, oi []DerivativesOI, basis []Deri
 		reasons = append(reasons, "缺少 24 小时前基差数据")
 	}
 	sig.Reasons = reasons
+	sig.Status = signalInsufficient
 	return sig, true
 }
 
@@ -323,6 +333,7 @@ func evalFreeze(funding []DerivativesFunding, venue string) (DerivativesSignal, 
 	sig := DerivativesSignal{Kind: "freeze", Venue: venue}
 	if len(funding) == 0 {
 		sig.Reasons = []string{"缺少资金费率数据，无法判断冰点"}
+		sig.Status = signalInsufficient
 		return sig, true
 	}
 	last := funding[len(funding)-1]
@@ -338,10 +349,12 @@ func evalFreeze(funding []DerivativesFunding, venue string) (DerivativesSignal, 
 			reasons = append(reasons, fmt.Sprintf("资金费率年化 %.0f%%", *last.Annualized*100))
 		}
 		sig.Reasons = reasons
+		sig.Status = signalTriggered
 		return sig, true
 	}
 	if last.Annualized == nil {
 		sig.Reasons = []string{"缺少资金费率年化数据，无法完全判断冰点"}
+		sig.Status = signalInsufficient
 		return sig, true
 	}
 	return sig, false

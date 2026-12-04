@@ -73,7 +73,7 @@ func TestEvalOverheat(t *testing.T) {
 	oi := []DerivativesOI{{T: 0, OIUSD: 100}, {T: day, OIUSD: 120}}
 	basis := []DerivativesBasis{{T: 0, BasisPct: 0.0005}, {T: day, BasisPct: 0.01}}
 	sig, ok := evalOverheat(funding, oi, basis, "okx", hour)
-	if !ok || sig.Kind != "overheat" || len(sig.Reasons) != 3 || sig.AsOf != day {
+	if !ok || sig.Kind != "overheat" || sig.Status != "triggered" || len(sig.Reasons) != 3 || sig.AsOf != day {
 		t.Fatalf("应触发过热 sig=%+v ok=%v", sig, ok)
 	}
 	// 年化不足：明确不触发，无条目。
@@ -83,8 +83,12 @@ func TestEvalOverheat(t *testing.T) {
 		t.Fatal("年化 5% 不应触发过热")
 	}
 	// OI 24h 前缺失：产出缺数据条目。
-	if sig, ok := evalOverheat(funding, []DerivativesOI{{T: day, OIUSD: 120}}, basis, "okx", hour); !ok || len(sig.Reasons) == 0 {
+	if sig, ok := evalOverheat(funding, []DerivativesOI{{T: day, OIUSD: 120}}, basis, "okx", hour); !ok || sig.Status != "insufficient" || len(sig.Reasons) == 0 {
 		t.Fatalf("缺 24h 前 OI 应产出说明条目 sig=%+v ok=%v", sig, ok)
+	}
+	// 基差 24h 前缺失：产出缺数据条目（insufficient，不是触发）。
+	if sig, ok := evalOverheat(funding, oi, []DerivativesBasis{{T: day, BasisPct: 0.01}}, "okx", hour); !ok || sig.Status != "insufficient" || len(sig.Reasons) == 0 {
+		t.Fatalf("缺 24h 前基差应产出说明条目 sig=%+v ok=%v", sig, ok)
 	}
 	// 基差率不足：明确不触发。
 	b2 := []DerivativesBasis{{T: 0, BasisPct: 0.0005}, {T: day, BasisPct: 0.0005}}
@@ -97,13 +101,13 @@ func TestEvalOverheat(t *testing.T) {
 func TestEvalFreeze(t *testing.T) {
 	// 单期费率触发（不论年化）。
 	rate := []DerivativesFunding{{T: 1000, Rate: -0.0004}}
-	if sig, ok := evalFreeze(rate, "okx"); !ok || sig.Kind != "freeze" || len(sig.Reasons) != 1 {
+	if sig, ok := evalFreeze(rate, "okx"); !ok || sig.Kind != "freeze" || sig.Status != "triggered" || len(sig.Reasons) != 1 {
 		t.Fatalf("单期 -0.04%% 应触发冰点 sig=%+v ok=%v", sig, ok)
 	}
 	// 年化触发（单期未达）。
 	annual := -0.35
 	ann := []DerivativesFunding{{T: 1000, Rate: -0.0001, Annualized: &annual}}
-	if sig, ok := evalFreeze(ann, "okx"); !ok || len(sig.Reasons) != 1 {
+	if sig, ok := evalFreeze(ann, "okx"); !ok || sig.Status != "triggered" || len(sig.Reasons) != 1 {
 		t.Fatalf("年化 -35%% 应触发冰点 sig=%+v ok=%v", sig, ok)
 	}
 	// 正值且年化已知：不触发。
@@ -113,11 +117,11 @@ func TestEvalFreeze(t *testing.T) {
 		t.Fatal("正费率不应触发冰点")
 	}
 	// 缺资金费率：产出说明条目。
-	if sig, ok := evalFreeze(nil, "okx"); !ok || len(sig.Reasons) == 0 {
+	if sig, ok := evalFreeze(nil, "okx"); !ok || sig.Status != "insufficient" || len(sig.Reasons) == 0 {
 		t.Fatalf("缺数据应产出说明 sig=%+v ok=%v", sig, ok)
 	}
 	// 单期未达且年化未知：产出缺数据说明。
-	if sig, ok := evalFreeze([]DerivativesFunding{{T: 1000, Rate: 0.0001}}, "okx"); !ok || len(sig.Reasons) == 0 {
+	if sig, ok := evalFreeze([]DerivativesFunding{{T: 1000, Rate: 0.0001}}, "okx"); !ok || sig.Status != "insufficient" || len(sig.Reasons) == 0 {
 		t.Fatalf("年化未知应产出说明 sig=%+v ok=%v", sig, ok)
 	}
 }
@@ -164,12 +168,38 @@ func TestLoadCryptoDerivatives(t *testing.T) {
 	if d.AsOf.Funding != n || d.AsOf.OI != n || d.AsOf.Basis != n || d.AsOf.LSR != n {
 		t.Fatalf("asOf=%+v", d.AsOf)
 	}
-	if len(d.Signals) != 1 || d.Signals[0].Kind != "overheat" {
+	if len(d.Signals) != 1 || d.Signals[0].Kind != "overheat" || d.Signals[0].Status != "triggered" {
 		t.Fatalf("应触发过热 signals=%+v", d.Signals)
 	}
 	// 无数据：空数组不报错。
 	empty, err := LoadCryptoDerivatives(ctx, st, "binance", "ETHUSDT", "1H", 7, now)
 	if err != nil || len(empty.Funding) != 0 || len(empty.OI) != 0 || len(empty.Basis) != 0 || len(empty.LSR) != 0 {
 		t.Fatalf("无数据应空数组 empty=%+v err=%v", empty, err)
+	}
+}
+
+// RQ4：资金费率只有一个点（年化为 null）且缺 OI/基差时，信号均为 insufficient，不能当作触发。
+func TestDerivativesSignalsInsufficientSingleFundingPoint(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "deriv-single.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	if err := st.SaveFundingRates(ctx, "okx", "BTCUSDT", []ds.FundingRate{{T: now.UnixMilli(), Rate: 0.0001}}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := LoadCryptoDerivatives(ctx, st, "okx", "BTCUSDT", "1H", 7, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Signals) == 0 {
+		t.Fatal("缺数据应产出说明条目")
+	}
+	for _, sig := range d.Signals {
+		if sig.Status != "insufficient" {
+			t.Fatalf("单点资金费率/缺 OI/基差应为 insufficient：%+v", sig)
+		}
 	}
 }

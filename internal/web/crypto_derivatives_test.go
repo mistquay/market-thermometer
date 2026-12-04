@@ -123,6 +123,7 @@ func TestCryptoPerpDerivativesREST(t *testing.T) {
 		} `json:"lsr"`
 		Signals []struct {
 			Kind    string   `json:"kind"`
+			Status  string   `json:"status"`
 			Venue   string   `json:"venue"`
 			Reasons []string `json:"reasons"`
 			AsOf    int64    `json:"asOf"`
@@ -146,7 +147,7 @@ func TestCryptoPerpDerivativesREST(t *testing.T) {
 	if d.Basis[1].BasisPct != 0.01 || d.AsOf.Funding != n || d.AsOf.LSR != n {
 		t.Fatalf("basis/asOf=%+v %+v", d.Basis, d.AsOf)
 	}
-	if len(d.Signals) != 1 || d.Signals[0].Kind != "overheat" || d.Signals[0].Venue != "okx" || len(d.Signals[0].Reasons) != 3 {
+	if len(d.Signals) != 1 || d.Signals[0].Kind != "overheat" || d.Signals[0].Status != "triggered" || d.Signals[0].Venue != "okx" || len(d.Signals[0].Reasons) != 3 {
 		t.Fatalf("signals=%+v", d.Signals)
 	}
 	// 永续未启用 → 400。
@@ -185,7 +186,10 @@ func TestCryptoResonanceDerivatives(t *testing.T) {
 		Down        int               `json:"down"`
 		Ready       int               `json:"ready"`
 		Derivatives *struct {
-			Signals []json.RawMessage `json:"signals"`
+			Signals []struct {
+				Kind   string `json:"kind"`
+				Status string `json:"status"`
+			} `json:"signals"`
 		} `json:"derivatives"`
 	}
 	getResonance := func(h http.Handler) resonanceBody {
@@ -212,6 +216,12 @@ func TestCryptoResonanceDerivatives(t *testing.T) {
 	enabled := getResonance(derivativesServer(t, st, enabledPerpCfg(), now))
 	if enabled.Derivatives == nil {
 		t.Fatal("永续启用 derivatives 应非 null")
+	}
+	// RQ4：resonance 的 signals 同样带 status；本例无资金费率/持仓量数据，应均为 insufficient。
+	for _, sig := range enabled.Derivatives.Signals {
+		if sig.Status != "insufficient" && sig.Status != "triggered" {
+			t.Fatalf("resonance signal 缺少合法 status：%+v", sig)
+		}
 	}
 	if enabled.Up != disabled.Up || enabled.Down != disabled.Down || enabled.Ready != disabled.Ready || len(enabled.Periods) != len(disabled.Periods) {
 		t.Fatalf("旧字段被改变 disabled=%+v enabled=%+v", disabled, enabled)
