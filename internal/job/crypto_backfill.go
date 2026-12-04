@@ -20,9 +20,6 @@ const (
 	backfillPageBars = 100
 )
 
-// backfillPageGap 是页间间隔（测试可临时调小）。
-var backfillPageGap = 200 * time.Millisecond
-
 // backfillMaxDays 是各周期单次回填天数上限。
 var backfillMaxDays = map[string]int{"1m": 7, "5m": 30, "15m": 90, "1h": 365, "1d": 2000}
 
@@ -196,6 +193,10 @@ func (c *CryptoSyncer) backfillPages(ctx context.Context, req BackfillRequest) (
 		to = first // 已有数据：从最早一根继续向前回填
 	}
 	rows, pages := 0, 0
+	gap := c.backfillGap
+	if gap <= 0 {
+		gap = 200 * time.Millisecond
+	}
 	for pages < backfillMaxPages && to > target {
 		if err := ctx.Err(); err != nil {
 			return rows, pages, err
@@ -229,7 +230,7 @@ func (c *CryptoSyncer) backfillPages(ctx context.Context, req BackfillRequest) (
 		select {
 		case <-ctx.Done():
 			return rows, pages, ctx.Err()
-		case <-time.After(backfillPageGap):
+		case <-time.After(gap):
 		}
 	}
 	return rows, pages, nil

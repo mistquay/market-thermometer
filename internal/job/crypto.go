@@ -37,6 +37,7 @@ type CryptoSyncer struct {
 	lifeCtx        context.Context // 服务生命周期 ctx（回填任务随服务退出停止）
 	backfillMu     sync.Mutex
 	backfillCancel context.CancelFunc
+	backfillGap    time.Duration // 页间间隔（RO4：测试注入，零值按 200ms，不再用包级变量）
 	backfillState  BackfillStatus
 }
 

@@ -34,16 +34,24 @@ func (f *backfillSpotSource) Price(context.Context, string) (float64, error) {
 	return 0, errors.New("unused")
 }
 
-func fastBackfillGap(t *testing.T) {
+// fastBackfillGap 调小页间间隔（RO4：实例字段注入，不改包级变量，避免与回填 goroutine 数据竞争）。
+func fastBackfillGap(c *CryptoSyncer) { c.backfillGap = time.Millisecond }
+
+// stopBackfillCleanup 测试结束前取消任务并等待回填 goroutine 退出（RO4：Fatal 后不留后台 goroutine）。
+func stopBackfillCleanup(t *testing.T, c *CryptoSyncer) {
 	t.Helper()
-	old := backfillPageGap
-	backfillPageGap = time.Millisecond
-	t.Cleanup(func() { backfillPageGap = old })
+	t.Cleanup(func() {
+		c.CancelBackfill()
+		deadline := time.Now().Add(15 * time.Second)
+		for c.BackfillState().State == "running" && time.Now().Before(deadline) {
+			time.Sleep(2 * time.Millisecond)
+		}
+	})
 }
 
 func waitBackfill(t *testing.T, c *CryptoSyncer, want string) BackfillStatus {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(30 * time.Second) // RO4：race 模式下 50 页也要够用
 	for {
 		st := c.BackfillState()
 		if st.State == want {
@@ -95,7 +103,6 @@ func TestBackfillValidation(t *testing.T) {
 
 // X3：回填到 days 目标即停；写入带指定 venue。
 func TestBackfillSpotPagesToTarget(t *testing.T) {
-	fastBackfillGap(t)
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	const hour = int64(3600_000)
 	src := &backfillSpotSource{name: "okx", klines: func(_ context.Context, from, to int64) ([]ds.Kline, error) {
@@ -106,6 +113,8 @@ func TestBackfillSpotPagesToTarget(t *testing.T) {
 		return out, nil
 	}}
 	c, st := newPerpSyncer(t, now, []ds.KlineSource{src}, config.CryptoPerp{}, nil)
+	fastBackfillGap(c)
+	stopBackfillCleanup(t, c)
 	c.AttachLifecycle(t.Context())
 	if err := c.StartBackfill(BackfillRequest{Venue: "okx", Market: "spot", Symbol: "BTCUSDT", Interval: "1h", Days: 1}); err != nil {
 		t.Fatal(err)
@@ -122,7 +131,6 @@ func TestBackfillSpotPagesToTarget(t *testing.T) {
 
 // X3：单次任务最多 50 页。
 func TestBackfillPageCap(t *testing.T) {
-	fastBackfillGap(t)
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	const hour = int64(3600_000)
 	src := &backfillSpotSource{name: "okx", klines: func(_ context.Context, from, to int64) ([]ds.Kline, error) {
@@ -133,6 +141,8 @@ func TestBackfillPageCap(t *testing.T) {
 		return out, nil
 	}}
 	c, _ := newPerpSyncer(t, now, []ds.KlineSource{src}, config.CryptoPerp{}, nil)
+	fastBackfillGap(c)
+	stopBackfillCleanup(t, c)
 	c.AttachLifecycle(t.Context())
 	if err := c.StartBackfill(BackfillRequest{Venue: "okx", Market: "spot", Symbol: "BTCUSDT", Interval: "1h", Days: 365}); err != nil {
 		t.Fatal(err)
@@ -145,13 +155,14 @@ func TestBackfillPageCap(t *testing.T) {
 
 // X3：已有数据时从最早一根继续向前回填。
 func TestBackfillContinuesFromFirst(t *testing.T) {
-	fastBackfillGap(t)
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	const hour = int64(3600_000)
 	src := &backfillSpotSource{name: "okx", klines: func(_ context.Context, from, _ int64) ([]ds.Kline, error) {
 		return []ds.Kline{{T: from, Close: 1}}, nil
 	}}
 	c, st := newPerpSyncer(t, now, []ds.KlineSource{src}, config.CryptoPerp{}, nil)
+	fastBackfillGap(c)
+	stopBackfillCleanup(t, c)
 	if err := st.SaveKlinesMarket(context.Background(), "okx", "spot", "BTCUSDT", "1h", []ds.Kline{{T: now.UnixMilli() - 10*hour, Close: 2}}); err != nil {
 		t.Fatal(err)
 	}
@@ -169,12 +180,13 @@ func TestBackfillContinuesFromFirst(t *testing.T) {
 
 // X3：451 立即结束任务，不重试。
 func TestBackfill451StopsImmediately(t *testing.T) {
-	fastBackfillGap(t)
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	src := &backfillSpotSource{name: "okx", klines: func(context.Context, int64, int64) ([]ds.Kline, error) {
 		return nil, &ds.HTTPError{Status: 451}
 	}}
 	c, _ := newPerpSyncer(t, now, []ds.KlineSource{src}, config.CryptoPerp{}, nil)
+	fastBackfillGap(c)
+	stopBackfillCleanup(t, c)
 	c.AttachLifecycle(t.Context())
 	if err := c.StartBackfill(BackfillRequest{Venue: "okx", Market: "spot", Symbol: "BTCUSDT", Interval: "1h", Days: 30}); err != nil {
 		t.Fatal(err)
@@ -198,6 +210,7 @@ func TestBackfillBusyCancelAndLifecycle(t *testing.T) {
 		return nil, ctx.Err()
 	}}
 	c, _ := newPerpSyncer(t, now, []ds.KlineSource{src}, config.CryptoPerp{}, nil)
+	stopBackfillCleanup(t, c)
 	life, cancelLife := context.WithCancel(context.Background())
 	defer cancelLife()
 	c.AttachLifecycle(life)
@@ -229,12 +242,13 @@ func TestBackfillBusyCancelAndLifecycle(t *testing.T) {
 
 // X3：永续回填写入 market='perp'，现货不受影响；永续未启用拒绝。
 func TestBackfillPerp(t *testing.T) {
-	fastBackfillGap(t)
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	psrc := &fakePerpSource{name: "okx", klines: func(from, _ int64) ([]ds.Kline, error) {
 		return []ds.Kline{{T: from, Close: 1}}, nil
 	}}
 	c, st := newPerpSyncer(t, now, nil, enabledPerp(), []ds.KlineSource{psrc})
+	fastBackfillGap(c)
+	stopBackfillCleanup(t, c)
 	c.AttachLifecycle(t.Context())
 	if err := c.StartBackfill(BackfillRequest{Venue: "okx", Market: "perp", Symbol: "BTCUSDT", Interval: "1h", Days: 1}); err != nil {
 		t.Fatal(err)
@@ -254,7 +268,6 @@ func TestBackfillPerp(t *testing.T) {
 
 // RO3：运行中每写完一页即更新 rows/pages，前端可显示进度（修复前运行中一直 0/0）。
 func TestBackfillProgressWhileRunning(t *testing.T) {
-	fastBackfillGap(t)
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	const hour = int64(3600_000)
 	release := make(chan struct{})
@@ -274,11 +287,13 @@ func TestBackfillProgressWhileRunning(t *testing.T) {
 		return out, nil
 	}}
 	c, _ := newPerpSyncer(t, now, []ds.KlineSource{src}, config.CryptoPerp{}, nil)
+	fastBackfillGap(c)
+	stopBackfillCleanup(t, c)
 	c.AttachLifecycle(t.Context())
 	if err := c.StartBackfill(BackfillRequest{Venue: "okx", Market: "spot", Symbol: "BTCUSDT", Interval: "1h", Days: 30}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		st := c.BackfillState()
 		if st.State == "running" && st.Pages >= 1 && st.Rows >= backfillPageBars {
