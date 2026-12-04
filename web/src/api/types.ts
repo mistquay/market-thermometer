@@ -614,7 +614,7 @@ export type SimAttribution = {
 export type Kline = { t: number; o: number; h: number; l: number; c: number; v: number; q: number } // t 为 UTC 毫秒
 export type SyncStatus = { running: boolean; lastRun?: string; errors: number; log: string[]; every: string }
 export type KlineCoverage = { venue?: string; market?: string; symbol: string; interval: string; first: number; last: number; count: number; source: string }
-export type CryptoVenueMeta = { venues?: string[]; perpEnabled?: boolean; perpSymbols?: string[]; primary?: string }
+export type CryptoVenueMeta = { venues?: string[]; perpEnabled?: boolean; perpSymbols?: string[]; perpVenues?: string[]; primary?: string }
 export type CryptoState =
   | ({ configured: false } & CryptoVenueMeta)
   | ({ configured: true; symbols: string[]; intervals: string[]; status: SyncStatus; coverage: KlineCoverage[] } & CryptoVenueMeta)
@@ -629,8 +629,20 @@ export type CryptoBackfillStatus = {
 export type CryptoUnavailable = { venue: string; market: string; symbol: string; reason: string }
 export type CryptoTickerSnapshot = { symbol: string; points: { t: number; price: number }[]; tick: CryptoTick | null }
 export type CryptoDirection = 'up' | 'down' | 'flat' | 'unavailable'
-export type CryptoResonance = { periods: { interval: string; trend: CryptoDirection; rsi: Num; macd: CryptoDirection; asOf: number }[]; up: number; down: number; ready: number }
+export type DerivativesSignal = { kind: 'overheat' | 'freeze'; status: 'triggered' | 'insufficient'; venue: string; reasons: string[]; asOf: number }
+export type CryptoResonance = { periods: { interval: string; trend: CryptoDirection; rsi: Num; macd: CryptoDirection; asOf: number }[]; up: number; down: number; ready: number; derivatives?: { signals: DerivativesSignal[] } | null }
 export type CryptoFunding = { source: string; rate: number; annual: Num; hours: number }
+export type DerivativesFundingPoint = { t: number; rate: number; annualized: Num }
+export type DerivativesOIPoint = { t: number; oi: Num; oiUsd: number; price: Num }
+export type DerivativesBasisPoint = { t: number; perp: number; spot: number; basis: number; basisPct: number }
+export type DerivativesLSRPoint = { t: number; ratio: number; longPct: Num; shortPct: Num }
+export type CryptoDerivatives = {
+  symbol: string; venue: string; days: number
+  funding: DerivativesFundingPoint[]; oi: DerivativesOIPoint[]; basis: DerivativesBasisPoint[]; lsr: DerivativesLSRPoint[]
+  signals: DerivativesSignal[]; asOf: { funding: number; oi: number; basis: number; lsr: number }
+}
+export type CryptoLiquidation = { venue: string; symbol: string; side: 'long' | 'short'; price: number; qty: Num; qtyUsd: Num; time: number }
+export type CryptoLiqSummary = { venue: string; symbol: string; count: number; qtyUsd: number; qtyUsdMissing: number; from: number; to: number }
 
 export type PMMarket = {
   conditionId: string; slug: string; question: string; groupTitle?: string

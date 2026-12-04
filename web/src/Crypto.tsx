@@ -9,6 +9,7 @@ import { useLiveStream } from './hooks/useLiveStream'
 import { SetAlertButton } from './PriceAlerts'
 import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from './kline/TechnicalControls'
 import { CryptoSignals, CryptoTickerStrip } from './CryptoDashboard'
+import { CryptoPerpPanel } from './CryptoPerpPanel'
 import { cryptoHash, rememberPaletteVisit } from './paletteRoutes'
 import { marketPalette, useCryptoPalette } from './marketPalette'
 import {
@@ -661,6 +662,17 @@ export default function Crypto() {
             )}
           </div>
         </section>
+      )}
+
+      {state?.configured && symbol && (
+        <CryptoPerpPanel
+          symbol={symbol}
+          perpEnabled={!!state.perpEnabled}
+          perpSymbols={state.perpSymbols ?? []}
+          perpVenues={state.perpVenues ?? []}
+          pageVenue={venue}
+          market={palette}
+        />
       )}
 
       {state?.configured && (

@@ -5,6 +5,7 @@ import EChart, { cssVar } from './EChart'
 import { pct } from './temperature'
 import { useTheme } from './theme'
 import { marketPalette, type Market } from './marketPalette'
+import { DerivativesBadges } from './CryptoPerpPanel'
 
 export function CryptoTickerStrip({ symbols, symbol, ticks, onSelect, market }: { symbols: string[]; symbol: string; ticks: Record<string, CryptoTick>; onSelect: (value: string) => void; market: Market }) {
   const [snapshots, setSnapshots] = useState<Record<string, CryptoTickerSnapshot>>({})
@@ -73,7 +74,7 @@ export function CryptoSignals({ symbol, intervals, syncing, market }: { symbol: 
   const alignment = !signals?.ready ? '本地日线数据不足' : signals.up === signals.down ? '方向分化' : `${signals.up > signals.down ? '偏多' : '偏空'} ${Math.max(signals.up, signals.down)}/${signals.ready}`
 
   return <section className="panel flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2" aria-label="加密周期信号">
-    <div><strong className="text-sm">周期共振</strong><div className="muted small">{signals ? alignment : '读取本地指标…'}</div></div>
+    <div className="flex items-center gap-2"><strong className="text-sm">周期共振</strong><DerivativesBadges signals={signals?.derivatives?.signals} /><div className="muted small">{signals ? alignment : '读取本地指标…'}</div></div>
     <div className="flex flex-wrap gap-3">
       {signals?.periods.map(period => <div key={period.interval} className="border-l border-[var(--line)] pl-2 text-xs" title={period.asOf ? `截至 ${new Date(period.asOf).toLocaleString('zh-CN')}` : undefined}>
         <div><strong>{intervals[period.interval] ?? period.interval}</strong> <span className={dirClass(period.trend)}>{dirLabel[period.trend]}</span></div>

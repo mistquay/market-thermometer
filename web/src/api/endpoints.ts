@@ -14,6 +14,7 @@ import type {
   ComboRun,
   CompositeAlert,
   CryptoBackfillStatus,
+  CryptoDerivatives,
   CryptoFunding,
   CryptoKlinesResponse,
   CryptoResonance,
@@ -380,6 +381,8 @@ export const api = {
   cryptoTickers: () => request<{ items: CryptoTickerSnapshot[] }>('GET', '/api/crypto/tickers'),
   cryptoResonance: (symbol: string) => request<CryptoResonance>('GET', `/api/crypto/resonance?symbol=${encodeURIComponent(symbol)}`),
   cryptoFunding: (symbol: string) => request<{ funding: CryptoFunding | null }>('GET', `/api/crypto/funding?symbol=${encodeURIComponent(symbol)}`),
+  cryptoPerpDerivatives: (symbol: string, venue: string, days: number, signal?: AbortSignal) =>
+    request<CryptoDerivatives>('GET', `/api/crypto/perp/${encodeURIComponent(symbol)}/derivatives?venue=${encodeURIComponent(venue)}&days=${days}`, undefined, signal),
   syncCrypto: () => request<{ ok: boolean }>('POST', '/api/crypto/sync'),
   pm: () => request<PMState>('GET', '/api/pm'),
   pmEvents: (series: string, state: 'upcoming' | 'closed', limit = 50, before = 0) =>
