@@ -58,17 +58,20 @@ type liveTopic struct {
 
 // LiveQuoteHub 在同标的 SSE 客户端间共享一个上游采样任务。
 type LiveQuoteHub struct {
-	ctx         context.Context
-	cancel      context.CancelFunc
-	wg          sync.WaitGroup
-	mu          sync.Mutex
-	topics      map[string]*liveTopic
-	crypto      *CryptoSyncer
-	stock       func(context.Context, string, string) (any, error)
-	stockBatch  func(context.Context, []StockQuoteRequest) (map[string]any, error)
-	trading     func() bool
-	stockEvery  time.Duration
-	quoteCancel context.CancelFunc
+	ctx        context.Context
+	cancel     context.CancelFunc
+	wg         sync.WaitGroup
+	mu         sync.Mutex
+	topics     map[string]*liveTopic
+	crypto     *CryptoSyncer
+	stock      func(context.Context, string, string) (any, error)
+	stockBatch func(context.Context, []StockQuoteRequest) (map[string]any, error)
+	trading    func() bool
+	stockEvery time.Duration
+	// parseWatchdog：连接建立后超过该窗口仍无任何可解析行情（订阅回执不算）时
+	// 推送一次 crypto_unavailable（RO2）；零值按 30 秒。
+	parseWatchdog time.Duration
+	quoteCancel   context.CancelFunc
 
 	venues       []string
 	perpVenues   []string

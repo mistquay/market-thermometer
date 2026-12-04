@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	ds "market-thermometer/internal/datasource"
 )
 
 // hijackHandshake 完成 101 握手，返回裸连接供测试读写帧。
@@ -261,5 +263,63 @@ func TestLiveExchangeBinanceRealFixturesPublish(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// RO2：连接正常但消息全部不可解析（只有订阅回执）时，watchdog 超时推送一次
+// crypto_unavailable（reason=已连接但无可解析行情）并记入源健康；不断开连接。
+func TestLiveExchangeWatchdogPublishesUnavailable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rw, closeConn := hijackHandshake(t, w, r)
+		defer closeConn()
+		if rw == nil || readClientFrame(rw) != nil {
+			return
+		}
+		ack := []byte(`{"result":null,"id":1}`)
+		for range 300 {
+			writeWSText(rw, ack)
+			time.Sleep(5 * time.Millisecond)
+		}
+		io.Copy(io.Discard, rw)
+	}))
+	defer srv.Close()
+	h := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer h.Close()
+	h.parseWatchdog = 100 * time.Millisecond
+	ch, stop := h.Subscribe("crypto:binance:spot:BTCUSDT")
+	defer stop()
+	feed := exchangeFeed{source: "binance", market: "spot", symbols: []string{"BTCUSDT"},
+		urls: []string{"ws" + strings.TrimPrefix(srv.URL, "http")}, args: map[string]any{}, decode: decodeBinanceLive}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	go h.runExchange(ctx, feed, "")
+	select {
+	case ev := <-ch:
+		u, ok := ev.Data.(CryptoUnavailable)
+		if ev.Type != "crypto_unavailable" || !ok {
+			t.Fatalf("首个事件应为 crypto_unavailable：%+v", ev)
+		}
+		if u.Reason != "已连接但无可解析行情" || u.Venue != "binance" || u.Market != "spot" || u.Symbol != "BTCUSDT" {
+			t.Fatalf("unavailable=%+v", u)
+		}
+	case <-ctx.Done():
+		t.Fatal("watchdog 未推送不可用事件")
+	}
+	// 源健康：该地址记录一次失败（HTTP 200 但无可解析行情）。
+	host := strings.TrimPrefix(srv.URL, "http://")
+	found := false
+	for _, item := range ds.SourceHealthSnapshot() {
+		if item.Host == host && item.Failures > 0 && item.LastStatus == http.StatusOK {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("源健康未记录 watchdog 失败：%+v", ds.SourceHealthSnapshot())
+	}
+	// 10 秒节流内不再重复推送。
+	select {
+	case ev := <-ch:
+		t.Fatalf("节流窗口内重复推送：%+v", ev)
+	case <-time.After(300 * time.Millisecond):
 	}
 }

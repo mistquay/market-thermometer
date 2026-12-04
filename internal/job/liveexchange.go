@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"slices"
 	"strconv"
@@ -224,6 +225,14 @@ func (h *LiveQuoteHub) dialExchange(ctx context.Context, feed exchangeFeed, url,
 		}()
 	}
 	received = false
+	// RO2：连接正常但 watchdog 窗口内没有任何一条消息解析成功（订阅回执不算）时，
+	// 推送一次 crypto_unavailable 并记入源健康，日志只打一次；不断开，继续等可解析消息。
+	watchdog := h.parseWatchdog
+	if watchdog <= 0 {
+		watchdog = 30 * time.Second
+	}
+	connected := time.Now()
+	warned := false
 	for ctx.Err() == nil {
 		raw, err := conn.ReadMessage(35 * time.Second)
 		if err != nil {
@@ -232,6 +241,12 @@ func (h *LiveQuoteHub) dialExchange(ctx context.Context, feed exchangeFeed, url,
 		if symbol, event := feed.decode(raw); symbol != "" && ctx.Err() == nil {
 			h.publishCrypto(feed.source, feed.market, symbol, event)
 			received = true
+		}
+		if !received && !warned && time.Since(connected) > watchdog {
+			warned = true
+			h.publishUnavailable(feed.source, feed.market, feed.symbols, "已连接但无可解析行情")
+			ds.RecordSourceHealth(url, http.StatusOK, time.Since(connected), true)
+			log.Printf("live: %s %s 已连接但 %s 内无可解析行情", feed.source, url, watchdog)
 		}
 	}
 	return received, false
