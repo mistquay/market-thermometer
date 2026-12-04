@@ -244,7 +244,11 @@ func decodeBinanceLive(raw []byte) (string, LiveEvent) {
 		Price  string `json:"c"`
 		Pct    string `json:"P"`
 		Time   int64  `json:"E"`
-		Kline  struct {
+		// RO1：显式声明仅大小写不同的冲突键，避免 encoding/json 大小写不敏感匹配
+		// 造成类型错误（C 数字撞 c 字符串）或覆盖（p 涨跌额撞 P 涨跌幅）。
+		Change    string `json:"p"`
+		CloseTime int64  `json:"C"`
+		Kline     struct {
 			T int64  `json:"t"`
 			O string `json:"o"`
 			H string `json:"h"`
@@ -253,6 +257,11 @@ func decodeBinanceLive(raw []byte) (string, LiveEvent) {
 			V string `json:"v"`
 			Q string `json:"q"`
 			X bool   `json:"x"`
+			// RO1：T 收盘时间、L 最后成交 id（数字，撞 l）、V/Q 主动买入量（撞 v/q）。
+			CloseT int64  `json:"T"`
+			LastID int64  `json:"L"`
+			TakerV string `json:"V"`
+			TakerQ string `json:"Q"`
 		} `json:"k"`
 	}
 	if json.Unmarshal(raw, &msg) != nil {

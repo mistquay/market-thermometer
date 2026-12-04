@@ -62,3 +62,23 @@ X1 实现当日温和复测（本机直连、未设代理、顺序请求，每�
 - 符号映射：统一 `BTCUSDT` → OKX `BTC-USDT-SWAP`、币安 U 本位 `BTCUSDT`。
 - 翻页：OKX K 线与资金费率按 `after` 向前翻页（每页 100），rubik 按 `begin/end` 窗口向前翻页；币安按 `startTime/endTime` 向前翻页（klines/fundingRate 每页 1000、openInterestHist 每页 500）。单次调用最多 20 页（`datasource.PerpMaxPages`）。
 - 后续项（本轮不做）：`MarkKlines`（OKX `public/mark-price-candles` 已验证可用）与 `LongShortRatio`（OKX `rubik/stat/contracts/long-short-account-ratio` 已验证可用）；币安永续 WS（`fstream` `/market/`、`/public/` 路径）与前端切换、指标面板属 X3/X4。
+
+## RO0/RO1 实时 WS 夹具实测（2026-12-04）
+
+温和抓取（公共行情、无密钥、每地址只连一次、每次 5 秒、未设代理）：
+
+| 地址 | 握手 | 5 秒消息数 | 夹具 |
+|---|---|---|---|
+| `wss://stream.binance.com:9443/stream?streams=btcusdt@bookTicker` | 101 | 3224 | `internal/job/testdata/binance_book_ticker.json` |
+| `wss://stream.binance.com:443/ws`（订阅 `btcusdt@ticker`、`btcusdt@kline_1m`） | 101 | 8 | `internal/job/testdata/binance_spot_ticker.json`、`binance_spot_kline.json` |
+| `wss://fstream.binance.com/market/ws/btcusdt@ticker` | 101 | 3 | `internal/job/testdata/binance_perp_ticker.json` |
+
+未触发 451/403/429，未连接镜像候选。夹具为完整原始消息，未删减字段。
+
+**大小写冲突坑（RO0/RO1 根因）**：Go `encoding/json` 匹配字段名不区分大小写，币安消息里大量仅大小写不同的键会互相覆盖或造成类型错误：
+
+- `bookTicker`：`b`/`a` 是买一/卖一价，`B`/`A` 是挂单量。只声明 `b`/`a` 时后出现的 `B`/`A` 覆盖价格，`pm_spot` 中间价被记成挂单量均值（实测 BTC mid=4.2441 而非 52867.365）。
+- `24hrTicker`：`C`（收盘时间，数字）撞字符串字段 `c`（收盘价），整条消息 `json.Unmarshal` 报 `cannot unmarshal number into Go struct field .c of type string`，币安现货/永续实时事件从来为 0；`p`（涨跌额）与 `P`（涨跌幅）也仅大小写不同。
+- `kline`：`L`（最后成交 id，数字）撞字符串 `l`（最低价）同样整条失败；`T`（收盘时间）覆盖 `t`（开盘时间）、`V`/`Q`（主动买入量）覆盖 `v`/`q`（成交量/成交额）。
+
+修法：解码结构体显式声明全部冲突键（精确匹配优先于大小写不敏感匹配）。仓库内其余币安 JSON 解析点已排查：现货/永续 REST K 线为数组按下标取值，`ticker/price`、`fundingRate`、`openInterestHist`、`premiumIndex`、`fundingInfo` 均为多字符键且响应无仅大小写不同的冲突键；`pmws` 的 Polymarket CLOB 盘口与 OKX 解码同样无冲突。币安 `markPriceUpdate`（`p`/`P` 冲突）当前无订阅与解析代码，X4 接入强平/标记价流时必须按同一口径显式声明。

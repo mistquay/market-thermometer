@@ -5,10 +5,13 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -112,5 +115,151 @@ func TestLiveExchangeAllBlockedWaitsWithoutRequests(t *testing.T) {
 	}
 	if time.Since(start) < 100*time.Millisecond {
 		t.Fatal("应等待到期/ctx 取消，而不是立即返回空转")
+	}
+}
+
+// RO1：真实币安 WS 夹具。24hrTicker 的 C（收盘时间，数字）与 c（收盘价，字符串）大小写冲突
+// 导致整条消息解码失败；kline 的 L（数字）与 l（字符串）同样冲突，T/V/Q 会覆盖 t/v/q。
+// 断言价格取 c、24h 涨跌幅取 P 而不是 p、K 线开盘时间取 t 而不是 T、成交量取 v 而不是 V。
+func TestDecodeBinanceLiveRealFixtures(t *testing.T) {
+	// 旧结构体（只声明 e/s/c/P/E 与 k.t/o/h/l/c/v/q/x），用于打印解码错误确认原因。
+	type oldMsg struct {
+		Event  string `json:"e"`
+		Symbol string `json:"s"`
+		Price  string `json:"c"`
+		Pct    string `json:"P"`
+		Time   int64  `json:"E"`
+		Kline  struct {
+			T int64  `json:"t"`
+			O string `json:"o"`
+			H string `json:"h"`
+			L string `json:"l"`
+			C string `json:"c"`
+			V string `json:"v"`
+			Q string `json:"q"`
+			X bool   `json:"x"`
+		} `json:"k"`
+	}
+	for _, tc := range []struct {
+		file string
+		typ  string
+	}{
+		{"binance_spot_ticker.json", "crypto_tick"},
+		{"binance_perp_ticker.json", "crypto_tick"},
+		{"binance_spot_kline.json", "crypto_bar"},
+	} {
+		raw, err := os.ReadFile("testdata/" + tc.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var old oldMsg
+		t.Logf("%s 旧结构体解码错误：%v", tc.file, json.Unmarshal(raw, &old))
+		sym, ev := decodeBinanceLive(raw)
+		if sym != "BTCUSDT" || ev.Type != tc.typ {
+			t.Fatalf("%s：sym=%q type=%q，want BTCUSDT/%s", tc.file, sym, ev.Type, tc.typ)
+		}
+		switch data := ev.Data.(type) {
+		case CryptoTick:
+			wantPrice, wantPct := 52847.13, -11.120
+			if tc.file == "binance_perp_ticker.json" {
+				wantPrice, wantPct = 52836.90, -11.067
+			}
+			if math.Abs(data.Price-wantPrice) > 1e-9 {
+				t.Fatalf("%s：price=%v want %v（取 c）", tc.file, data.Price, wantPrice)
+			}
+			if data.Pct24h == nil || math.Abs(*data.Pct24h-wantPct) > 1e-9 {
+				t.Fatalf("%s：pct24h=%v want %v（取 P 而不是 p）", tc.file, data.Pct24h, wantPct)
+			}
+		case CryptoBar:
+			k := data.Bar
+			if k.T != 1796348400000 {
+				t.Fatalf("%s：T=%d want 1796348400000（开盘时间 t 而不是收盘时间 T）", tc.file, k.T)
+			}
+			if math.Abs(k.Close-52836.69) > 1e-9 || math.Abs(k.Open-52754.22) > 1e-9 ||
+				math.Abs(k.High-52878.01) > 1e-9 || math.Abs(k.Low-52742.23) > 1e-9 {
+				t.Fatalf("%s：OHLC=%+v", tc.file, k)
+			}
+			if math.Abs(k.Volume-35.27555) > 1e-9 || math.Abs(k.Quote-1862608.58063210) > 1e-6 {
+				t.Fatalf("%s：Volume=%v Quote=%v（取 v/q 而不是主动买入 V/Q）", tc.file, k.Volume, k.Quote)
+			}
+			if data.Closed {
+				t.Fatalf("%s：x=false 不应为已收盘", tc.file)
+			}
+		default:
+			t.Fatalf("%s：未知事件数据 %T", tc.file, ev.Data)
+		}
+	}
+}
+
+// RO1：hub 端到端——订阅 crypto:binance:spot/perp:BTCUSDT 后，真实夹具经 WS 推送
+// 必须产生带 pct24h 的 crypto_tick 与开盘时间正确的 crypto_bar（修复前事件为 0）。
+func TestLiveExchangeBinanceRealFixturesPublish(t *testing.T) {
+	spotTicker, err := os.ReadFile("testdata/binance_spot_ticker.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spotKline, err := os.ReadFile("testdata/binance_spot_kline.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	perpTicker, err := os.ReadFile("testdata/binance_perp_ticker.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		market  string
+		payload [][]byte
+		wantBar bool
+	}{
+		{"spot", [][]byte{spotTicker, spotKline}, true},
+		{"perp", [][]byte{perpTicker}, false},
+	} {
+		t.Run(tc.market, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				rw, closeConn := hijackHandshake(t, w, r)
+				defer closeConn()
+				if rw == nil || readClientFrame(rw) != nil {
+					return
+				}
+				for _, p := range tc.payload {
+					writeWSText(rw, p)
+				}
+				io.Copy(io.Discard, rw)
+			}))
+			defer srv.Close()
+			h := NewLiveQuoteHub(nil, nil, func() bool { return false })
+			defer h.Close()
+			topic := "crypto:binance:" + tc.market + ":BTCUSDT"
+			ch, stop := h.Subscribe(topic)
+			defer stop()
+			feed := exchangeFeed{source: "binance", market: tc.market, symbols: []string{"BTCUSDT"},
+				urls: []string{"ws" + strings.TrimPrefix(srv.URL, "http")}, args: map[string]any{}, decode: decodeBinanceLive}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			go h.runExchange(ctx, feed, "")
+			var gotTick, gotBar bool
+			for !gotTick || (tc.wantBar && !gotBar) {
+				select {
+				case ev := <-ch:
+					switch data := ev.Data.(type) {
+					case CryptoTick:
+						if data.Pct24h == nil {
+							t.Fatalf("币安实时报价缺少 pct24h：%+v", data)
+						}
+						if data.Venue != "binance" || data.Market != tc.market {
+							t.Fatalf("venue/market=%s/%s", data.Venue, data.Market)
+						}
+						gotTick = true
+					case CryptoBar:
+						if data.Bar.T != 1796348400000 {
+							t.Fatalf("bar.T=%d want 开盘时间", data.Bar.T)
+						}
+						gotBar = true
+					}
+				case <-ctx.Done():
+					t.Fatalf("10 秒内未收齐事件：tick=%v bar=%v", gotTick, gotBar)
+				}
+			}
+		})
 	}
 }
