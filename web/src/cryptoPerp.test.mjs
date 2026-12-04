@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  BASIS_MIN_POINTS, LIQ_WINDOW_MS, basisIncomplete, cryptoPriceDigits, fmtAnnualPct, fmtLiqPrice, fmtLiqQty,
-  fmtRatePct, fmtUsdAbbr, insufficientSignals, liqSideLabel, liqSummaryText, liqTotals, panelVenue,
+  LIQ_WINDOW_MS, basisIncomplete, chartTimeLabel, cryptoPriceDigits, fmtAnnualPct, fmtLiqPrice, fmtLiqQty,
+  fmtRatePct, fmtUsdAbbr, insufficientSignals, liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, panelVenue,
   signalBadgeLabel, triggeredSignals,
 } from './cryptoPerp.mjs'
 
@@ -38,10 +38,13 @@ test('信号按 status 过滤：只有 triggered 算信号，insufficient 仅说
   assert.equal(signalBadgeLabel('other'), '')
 })
 
-test('强平行方向文案与 null 显示', () => {
-  assert.equal(liqSideLabel('long'), '多头爆仓')
-  assert.equal(liqSideLabel('short'), '空头爆仓')
+test('强平行方向短标签（RS3：窄列不挤成竖排）与 null 显示', () => {
+  assert.equal(liqSideLabel('long'), '多爆')
+  assert.equal(liqSideLabel('short'), '空爆')
   assert.equal(liqSideLabel('x'), '—')
+  assert.equal(liqSideTitle('long'), '多头爆仓')
+  assert.equal(liqSideTitle('short'), '空头爆仓')
+  assert.equal(liqSideTitle('x'), '')
   assert.equal(fmtLiqQty(null), '—')
   assert.equal(fmtLiqQty(0.0017), '0.0017')
   assert.equal(fmtLiqQty(1.735), '1.735')
@@ -75,11 +78,25 @@ test('liqSummaryText：汇总行文案含 qtyUsdMissing', () => {
   assert.equal(liqSummaryText(null), '')
 })
 
-test('basisIncomplete：点数少于 24 提示现货数据不足', () => {
-  assert.equal(basisIncomplete([]), true)
-  assert.equal(basisIncomplete(new Array(BASIS_MIN_POINTS - 1)), true)
-  assert.equal(basisIncomplete(new Array(BASIS_MIN_POINTS)), false)
-  assert.equal(basisIncomplete(null), true)
+test('basisIncomplete：阈值按天数计算（RS2：1 天 23 点不提示，7 天 37 点提示）', () => {
+  assert.equal(basisIncomplete(new Array(23), 1), false)
+  assert.equal(basisIncomplete(new Array(20), 1), false)
+  assert.equal(basisIncomplete(new Array(19), 1), true)
+  assert.equal(basisIncomplete(new Array(37), 7), true)
+  assert.equal(basisIncomplete(new Array(135), 7), false)
+  assert.equal(basisIncomplete([], 1), true)
+  assert.equal(basisIncomplete(null, 7), true)
+  assert.equal(basisIncomplete(new Array(23), undefined), true) // 缺省按 7 天
+})
+
+test('时间标签按 Asia/Shanghai 显示（RS1：UTC 05:14:43 → 北京 13:14:43）', () => {
+  const ms = Date.UTC(2026, 11, 4, 5, 14, 43)
+  assert.equal(liqTimeLabel(ms), '13:14:43')
+  assert.equal(chartTimeLabel(ms), '12-04 13:14')
+  // 跨日边界：UTC 16:00 已是北京次日
+  const ms2 = Date.UTC(2026, 11, 4, 16, 0, 0)
+  assert.equal(liqTimeLabel(ms2), '00:00:00')
+  assert.equal(chartTimeLabel(ms2), '12-05 00:00')
 })
 
 test('数值格式化：费率 4 位百分比、年化 1 位百分比、金额万/亿', () => {

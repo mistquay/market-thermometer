@@ -5,11 +5,10 @@ import { useLiveStream } from './hooks/useLiveStream'
 import { marketPalette, type Market } from './marketPalette'
 import { fmtNumber } from './fmt'
 import {
-  basisIncomplete, fmtAnnualPct, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, insufficientSignals,
-  liqSideLabel, liqSummaryText, liqTotals, panelVenue, signalBadgeLabel, triggeredSignals, type LiqRow,
+  basisIncomplete, chartTimeLabel, fmtAnnualPct, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, insufficientSignals,
+  liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, panelVenue, signalBadgeLabel, triggeredSignals, type LiqRow,
 } from './cryptoPerp.mjs'
 
-const tLabel = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ')
 const DAYS_OPTIONS = [1, 7, 30]
 const axisTime = { type: 'time' as const, axisLabel: { fontSize: 10 } }
 const grid = { left: 48, right: 48, top: 18, bottom: 24 }
@@ -124,7 +123,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
       const t = arr[0]?.value?.[0]
       const p = funding.find(x => x.t === t)
       if (!p) return ''
-      return `${tLabel(p.t)}<br/>单期费率 ${fmtRatePct(p.rate)}<br/>年化 ${fmtAnnualPct(p.annualized)}`
+      return `${chartTimeLabel(p.t)}<br/>单期费率 ${fmtRatePct(p.rate)}<br/>年化 ${fmtAnnualPct(p.annualized)}`
     } },
     series: [
       { type: 'bar', name: '单期费率', data: funding.map(p => ({ value: [p.t, p.rate * 100], itemStyle: { color: p.rate >= 0 ? colors.up : colors.down } })) },
@@ -144,7 +143,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
       const t = arr[0]?.value?.[0]
       const p = oi.find(x => x.t === t)
       if (!p) return ''
-      return `${tLabel(p.t)}<br/>持仓量 $${fmtUsdAbbr(p.oiUsd)}<br/>永续价格 ${p.price == null ? '—' : fmtLiqPrice(p.price)}`
+      return `${chartTimeLabel(p.t)}<br/>持仓量 $${fmtUsdAbbr(p.oiUsd)}<br/>永续价格 ${p.price == null ? '—' : fmtLiqPrice(p.price)}`
     } },
     series: [
       { type: 'line', name: '持仓量 USD', symbol: 'none', data: oi.map(p => [p.t, p.oiUsd]) },
@@ -161,7 +160,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
       const t = arr[0]?.value?.[0]
       const p = basis.find(x => x.t === t)
       if (!p) return ''
-      return `${tLabel(p.t)}<br/>基差率 ${fmtNumber(p.basisPct * 100, 4)}%<br/>永续 ${fmtLiqPrice(p.perp)} · 现货 ${fmtLiqPrice(p.spot)}`
+      return `${chartTimeLabel(p.t)}<br/>基差率 ${fmtNumber(p.basisPct * 100, 4)}%<br/>永续 ${fmtLiqPrice(p.perp)} · 现货 ${fmtLiqPrice(p.spot)}`
     } },
     series: [{
       type: 'line', name: '基差率', symbol: 'none', data: basis.map(p => [p.t, p.basisPct * 100]),
@@ -178,7 +177,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
       const t = arr[0]?.value?.[0]
       const p = lsr.find(x => x.t === t)
       if (!p) return ''
-      let s = `${tLabel(p.t)}<br/>多空比 ${fmtNumber(p.ratio, 4)}`
+      let s = `${chartTimeLabel(p.t)}<br/>多空比 ${fmtNumber(p.ratio, 4)}`
       if (p.longPct != null && p.shortPct != null) s += `<br/>多头占比 ${fmtNumber(p.longPct * 100, 1)}% · 空头占比 ${fmtNumber(p.shortPct * 100, 1)}%`
       return s
     } },
@@ -227,7 +226,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
           <EChart option={oiOption} height={200} />
         </ChartCard>
         <ChartCard title="基差" note="永续 − 现货，同一交易所，不年化" empty={basis.length === 0}
-          footer={basisIncomplete(basis) ? <div className="px-1 text-[10px] text-[var(--ink-3)]">该交易所现货数据不足，基差序列不完整</div> : undefined}>
+          footer={basisIncomplete(basis, days) ? <div className="px-1 text-[10px] text-[var(--ink-3)]">该交易所现货数据不足，基差序列不完整</div> : undefined}>
           <EChart option={basisOption} height={200} />
         </ChartCard>
         <ChartCard title="多空账户比" note="多头账户 / 空头账户" empty={lsr.length === 0}>
@@ -250,11 +249,11 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
             {[...liqRows].reverse().map((row, i) => row.kind === 'summary'
               ? <div key={`s${i}`} className="rounded bg-[var(--panel)] px-2 py-1 text-[11px] text-[var(--ink-2)]">{liqSummaryText(row)}</div>
               : <div key={`l${i}`} className="flex items-center justify-between gap-2 rounded bg-[var(--panel)] px-2 py-1 text-[11px]">
-                <span className="mono text-[var(--ink-3)]">{new Date(row.time).toISOString().slice(11, 19)}</span>
-                <span className={row.side === 'long' ? colors.downClass : colors.upClass}>{liqSideLabel(row.side)}</span>
-                <span className="mono">{fmtLiqPrice(row.price)}</span>
-                <span className="mono text-[var(--ink-2)]">{fmtLiqQty(row.qty)}</span>
-                <span className="mono font-semibold">{row.qtyUsd == null ? '—' : `$${fmtUsdAbbr(row.qtyUsd)}`}</span>
+                <span className="mono shrink-0 whitespace-nowrap text-[var(--ink-3)]">{liqTimeLabel(row.time)}</span>
+                <span className={`shrink-0 whitespace-nowrap ${row.side === 'long' ? colors.downClass : colors.upClass}`} title={liqSideTitle(row.side)}>{liqSideLabel(row.side)}</span>
+                <span className="mono whitespace-nowrap">{fmtLiqPrice(row.price)}</span>
+                <span className="mono whitespace-nowrap text-[var(--ink-2)]">{fmtLiqQty(row.qty)}</span>
+                <span className="mono whitespace-nowrap font-semibold">{row.qtyUsd == null ? '—' : `$${fmtUsdAbbr(row.qtyUsd)}`}</span>
               </div>)}
           </div>
         </div>

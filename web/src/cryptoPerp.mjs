@@ -21,9 +21,25 @@ export function signalBadgeLabel(kind) {
   return kind === 'overheat' ? '杠杆过热' : kind === 'freeze' ? '冰点' : ''
 }
 
-// liqSideLabel：强平行方向文案（side 统一 long=多头被强平 / short=空头被强平）。
+// liqSideLabel：强平行方向短标签（RS3：lg:w-80 窄列下一行显示完整，全称放 title）。
 export function liqSideLabel(side) {
-  return side === 'long' ? '多头爆仓' : side === 'short' ? '空头爆仓' : '—'
+  return side === 'long' ? '多爆' : side === 'short' ? '空爆' : '—'
+}
+export function liqSideTitle(side) {
+  return side === 'long' ? '多头爆仓' : side === 'short' ? '空头爆仓' : ''
+}
+
+// RS1：合约面板时间统一按 Asia/Shanghai 显示（全站口径），不用 toISOString（UTC）。
+const shClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
+const shStamp = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+// liqTimeLabel：强平行时间 HH:mm:ss。
+export function liqTimeLabel(ms) {
+  return shClock.format(new Date(ms))
+}
+// chartTimeLabel：图表 tooltip 时间 MM-DD HH:mm。
+export function chartTimeLabel(ms) {
+  const p = Object.fromEntries(shStamp.formatToParts(new Date(ms)).map(x => [x.type, x.value]))
+  return `${p.month}-${p.day} ${p.hour}:${p.minute}`
 }
 
 // 数值格式化：费率 4 位小数百分比、年化 1 位百分比、金额按万/亿缩写、价格按加密精度。
@@ -76,8 +92,10 @@ export function liqSummaryText(s) {
   return text
 }
 
-// basisIncomplete：基差点数少于 24 时提示「该交易所现货数据不足，基差序列不完整」。
-export const BASIS_MIN_POINTS = 24
-export function basisIncomplete(basis) {
-  return (Array.isArray(basis) ? basis.length : 0) < BASIS_MIN_POINTS
+// basisIncomplete：已收盘点数少于 days × 24 × 0.8 时提示「该交易所现货数据不足，基差序列不完整」（RS2）。
+// 1 天窗口最多 24 个已收盘 1h 点，固定阈值 24 会必然误报；days 缺省按 7。
+export const BASIS_POINT_RATIO = 0.8
+export function basisIncomplete(basis, days) {
+  const d = Number.isFinite(days) && days > 0 ? days : 7
+  return (Array.isArray(basis) ? basis.length : 0) < d * 24 * BASIS_POINT_RATIO
 }

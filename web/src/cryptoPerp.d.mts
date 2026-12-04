@@ -5,6 +5,9 @@ export function triggeredSignals(signals: DerivativesSignal[] | undefined | null
 export function insufficientSignals(signals: DerivativesSignal[] | undefined | null): DerivativesSignal[]
 export function signalBadgeLabel(kind: string): string
 export function liqSideLabel(side: string): string
+export function liqSideTitle(side: string): string
+export function liqTimeLabel(ms: number): string
+export function chartTimeLabel(ms: number): string
 export function fmtRatePct(rate: number | null | undefined): string
 export function fmtAnnualPct(annual: number | null | undefined): string
 export function fmtUsdAbbr(value: number | null | undefined): string
@@ -17,5 +20,5 @@ export type LiqRow =
   | { kind: 'summary'; count: number; qtyUsd: number; qtyUsdMissing: number; from: number; to: number }
 export function liqTotals(rows: LiqRow[] | undefined | null, nowMs: number): { long: number; short: number }
 export function liqSummaryText(s: { count: number; qtyUsd: number; qtyUsdMissing: number; from: number; to: number } | null | undefined): string
-export const BASIS_MIN_POINTS: number
-export function basisIncomplete(basis: unknown[] | undefined | null): boolean
+export const BASIS_POINT_RATIO: number
+export function basisIncomplete(basis: unknown[] | undefined | null, days?: number): boolean
