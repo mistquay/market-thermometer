@@ -9,6 +9,7 @@ export function parseVenueParams(hash: string | undefined | null): { venue: stri
 export type StoredVenueMarket = { venue: string | null; market: string | null }
 export function readStoredVenueMarket(storage: Pick<Storage, 'getItem'>): StoredVenueMarket
 export function writeStoredVenueMarket(storage: Pick<Storage, 'setItem'>, venue: string, market: string): void
+export function applyVenueMarket(current: { venue: string; market: string }, change: { venue?: string; market?: string }): { venue: string; market: string }
 export function perpSupported(symbol: string, perpEnabled: boolean, perpSymbols: string[] | undefined | null): boolean
 export function resolveVenueMarket(opts: {
   hash?: string | null

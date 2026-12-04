@@ -38,8 +38,18 @@ export function readStoredVenueMarket(storage) {
   } catch { return { venue: null, market: null } }
 }
 
+// writeStoredVenueMarket 只在用户于页面点选时调用；URL 跳转不写回本地设置（RP3 设计意图，见 docs/handoff.md）。
 export function writeStoredVenueMarket(storage, venue, market) {
   try { storage.setItem(STORE_KEY, JSON.stringify({ venue, market })) } catch { /* 无 localStorage 也可用 */ }
+}
+
+// applyVenueMarket：在当前选择上应用一次 venue/market 变更（纯函数，RP2）。
+// 同一事件循环里连续两次点选各自基于最新结果应用，第一次选择不会丢失。
+export function applyVenueMarket(current, change) {
+  return {
+    venue: change.venue !== undefined ? change.venue : current.venue,
+    market: change.market !== undefined ? change.market : current.market,
+  }
 }
 
 // perpSupported：永续已启用且品种在配置列表里。

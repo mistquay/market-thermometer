@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  BACKFILL_DAYS, backfillDays, backfillVenue, cryptoTopic, effectiveVenue, fallbackNotice,
+  applyVenueMarket, BACKFILL_DAYS, backfillDays, backfillVenue, cryptoTopic, effectiveVenue, fallbackNotice,
   matchesChartSource, parseVenueParams, perpSupported, readStoredVenueMarket, resolveVenueMarket,
   venueOptions, writeStoredVenueMarket,
 } from './cryptoVenue.mjs'
@@ -125,4 +125,22 @@ test('backfillVenue：auto 时取实际 venue，空则隐藏入口，绝不返�
   assert.equal(backfillVenue({ venue: 'binance', source: 'binance' }), 'binance')
   assert.equal(backfillVenue({ venue: 'auto', source: '' }), '')
   assert.equal(backfillVenue(null), '')
+})
+
+test('applyVenueMarket：同一事件循环连续两次变更都生效（RP2）', () => {
+  // 先点「币安」再点「永续」：两次修改都保留，第一次选择不丢失。
+  let sel = { venue: 'auto', market: 'spot' }
+  sel = applyVenueMarket(sel, { venue: 'binance' })
+  sel = applyVenueMarket(sel, { market: 'perp' })
+  assert.deepEqual(sel, { venue: 'binance', market: 'perp' })
+  // 反序同样保留两次修改。
+  let s2 = { venue: 'auto', market: 'spot' }
+  s2 = applyVenueMarket(s2, { market: 'perp' })
+  s2 = applyVenueMarket(s2, { venue: 'okx' })
+  assert.deepEqual(s2, { venue: 'okx', market: 'perp' })
+  // 未提供的字段保持当前值；纯函数不改输入。
+  const base = { venue: 'okx', market: 'perp' }
+  assert.deepEqual(applyVenueMarket(base, {}), { venue: 'okx', market: 'perp' })
+  assert.deepEqual(applyVenueMarket(base, { venue: 'auto' }), { venue: 'auto', market: 'perp' })
+  assert.deepEqual(base, { venue: 'okx', market: 'perp' })
 })

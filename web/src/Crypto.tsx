@@ -12,7 +12,7 @@ import { CryptoSignals, CryptoTickerStrip } from './CryptoDashboard'
 import { cryptoHash, rememberPaletteVisit } from './paletteRoutes'
 import { marketPalette, useCryptoPalette } from './marketPalette'
 import {
-  backfillDays, backfillVenue, cryptoTopic, fallbackNotice, matchesChartSource,
+  applyVenueMarket, backfillDays, backfillVenue, cryptoTopic, fallbackNotice, matchesChartSource,
   perpSupported, readStoredVenueMarket, resolveVenueMarket, venueLabel, venueOptions, writeStoredVenueMarket,
   type StoredVenueMarket,
 } from './cryptoVenue.mjs'
@@ -78,6 +78,8 @@ export default function Crypto() {
   const activeKeyRef = useRef('')
   const formedRef = useRef({ key: '', bucket: 0, exactMinute: 0 })
   const backfillPollRef = useRef<number | undefined>(undefined)
+  // RP2：selectionRef 保存最新 venue/market；同一事件循环连续点选基于它拼 URL，避免闭包旧值丢失第一次选择。
+  const selectionRef = useRef({ venue: 'auto', market: 'spot' })
 
   const loadState = useCallback(() => api.crypto().then(setState, (e: Error) => setError(e.message)), [])
   useEffect(() => {
@@ -101,6 +103,7 @@ export default function Crypto() {
     const r = resolveVenueMarket({ hash: location.hash, stored, symbol, perpEnabled: !!state.perpEnabled, perpSymbols: state.perpSymbols ?? [] })
     setVenue(r.venue)
     setMarket(r.market)
+    selectionRef.current = { venue: r.venue, market: r.market }
     setVenueNotice(r.notice)
     setVenueReady(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -114,42 +117,55 @@ export default function Crypto() {
       if (state.symbols.includes(requested)) {
         setSymbol(requested)
         // 切到不支持永续的品种时同步退回现货，避免先发一次无效永续请求。
-        if (market === 'perp' && !perpSupported(requested, !!state.perpEnabled, state.perpSymbols ?? [])) setMarket('spot')
+        if (selectionRef.current.market === 'perp' && !perpSupported(requested, !!state.perpEnabled, state.perpSymbols ?? [])) {
+          selectionRef.current = { ...selectionRef.current, market: 'spot' }
+          setMarket('spot')
+        }
       }
     }
     onHash()
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
-  }, [state, market])
+  }, [state])
 
   useEffect(() => {
     if (symbol) rememberPaletteVisit({ href: cryptoHash(symbol), title: symbol, detail: '加密交易对' })
   }, [symbol])
 
   const selectSymbol = useCallback((code: string) => {
-    const m = market === 'perp' && !perpSupported(code, !!state?.perpEnabled, state?.perpSymbols ?? []) ? 'spot' : market
+    const cur = selectionRef.current
+    const m = cur.market === 'perp' && !perpSupported(code, !!state?.perpEnabled, state?.perpSymbols ?? []) ? 'spot' : cur.market
     setSymbol(code)
-    if (m !== market) setMarket(m)
-    location.hash = cryptoHashWith(code, venue, m)
-  }, [market, venue, state])
+    if (m !== cur.market) {
+      selectionRef.current = { venue: cur.venue, market: m }
+      setMarket(m)
+    }
+    location.hash = cryptoHashWith(code, cur.venue, m)
+  }, [state])
 
   const selectVenue = useCallback((v: string) => {
-    if (v === venue) return
-    setVenue(v)
-    setStored({ venue: v, market })
-    writeStoredVenueMarket(localStorage, v, market)
+    if (v === selectionRef.current.venue) return
+    const next = applyVenueMarket(selectionRef.current, { venue: v })
+    selectionRef.current = next
+    setVenue(next.venue)
+    setMarket(next.market)
+    setStored(next)
+    writeStoredVenueMarket(localStorage, next.venue, next.market)
     setVenueNotice('')
-    if (symbol) location.hash = cryptoHashWith(symbol, v, market)
-  }, [venue, market, symbol])
+    if (symbol) location.hash = cryptoHashWith(symbol, next.venue, next.market)
+  }, [symbol])
 
   const selectMarket = useCallback((m: string) => {
-    if (m === market) return
-    setMarket(m)
-    setStored({ venue, market: m })
-    writeStoredVenueMarket(localStorage, venue, m)
+    if (m === selectionRef.current.market) return
+    const next = applyVenueMarket(selectionRef.current, { market: m })
+    selectionRef.current = next
+    setVenue(next.venue)
+    setMarket(next.market)
+    setStored(next)
+    writeStoredVenueMarket(localStorage, next.venue, next.market)
     setVenueNotice('')
-    if (symbol) location.hash = cryptoHashWith(symbol, venue, m)
-  }, [venue, market, symbol])
+    if (symbol) location.hash = cryptoHashWith(symbol, next.venue, next.market)
+  }, [symbol])
 
   const running = state?.configured && state.status.running
   useEffect(() => {
