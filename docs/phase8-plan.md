@@ -249,7 +249,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 
 #### X3 加密页：交易所切换与现货 / 永续切换
 - 加密页顶部加两组切换：交易所（OKX / 币安 / 自动），市场（现货 / 永续）。选择记入 URL 参数和本地设置；图表角标显示**实际数据来源**和最后更新时间。如果选中的交易所缺数据，页面要明确提示“已回退至 OKX”，不能悄悄替换。
-- 交易所切换前置项：按选定 venue 向前分页回填历史，单轮限制页数并遵守源限速，支持取消，失败写入源健康；不能用合并读取掩盖单一 venue 的历史缺口。
+- 交易所切换前置项：按选定 venue 向前分页回填历史，单轮限制页数并遵守源限速，支持取消，失败写入源健康；不能用合并读取掩盖单一 venue 的历史缺口。**已知限制（RO5）**：回填从该交易所已有最早一根 K 线继续向前补（无数据则从当前时刻向前），中间时段的缺口补不上；前端入口文案统一为「回填更早历史」。
 - `crypto.primary` 配置项决定默认交易所。设置页可以改这一项，改完热生效。
 - SSE 主题扩展为 `crypto:VENUE:MARKET:SYM`，旧的 `crypto:SYM` 仍然兼容，等同于“首选交易所现货”。
 - **建议 Commit**：`feat(web): add venue and spot/perp switch to crypto page X3`
@@ -438,6 +438,7 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | RO2 | dialExchange 增加解析 watchdog（默认 30 秒，测试可注入）：连接建立后窗口内无任何消息解析成功（订阅回执不算）时推送一次 `crypto_unavailable`（reason=已连接但无可解析行情），记入源健康（HTTP 200 但失败），日志每连接只打一次；不断开连接，继续等待可解析消息。httptest WS 只发订阅回执的测试覆盖事件内容、源健康与 10 秒节流。 | 本次提交 |
 | RO3 | backfillPages 每写完一页即在 backfillMu 锁内更新 backfillState.Rows/Pages，运行中 GET 状态可见进度（修复前一直 0/0）。测试：第二页阻塞期间查询状态断言 pages>=1、rows>=100，释放后任务正常完成。 | 本次提交 |
 | RO4 | 页间间隔由包级变量 backfillPageGap 改为 CryptoSyncer.backfillGap 字段（测试注入，零值按 200ms），消除 t.Cleanup 改包级变量与回填 goroutine 读之间的数据竞争；waitBackfill 等待放宽到 30 秒（race 模式 50 页够用）；新增 stopBackfillCleanup：每个启动任务的测试在 Cleanup 里取消并等待 goroutine 退出，Fatal 后不留后台 goroutine。验证：`go test -race -count=5 -run 'Backfill' ./internal/job/` 全部通过（79.9s）。 | 本次提交 |
+| RO5 | 文档说明：回填只从该交易所最早一根 K 线向前延伸，中间缺口不在本轮处理（X3 任务描述已注明）；前端按钮文案统一「回填更早历史」。无代码改动。 | 本次提交 |
 
 
 
