@@ -154,7 +154,7 @@ func TestLiveExchangeDropsStaleLiquidation(t *testing.T) {
 }
 
 // X4：币安 forceOrder 解析——s/S 等大小写冲突键显式声明（symbol 不被 side 覆盖）；SELL→long、BUY→short。
-// 夹具字段来自币安文档（2026-12-04 订阅 8 秒未抓到真实强平消息，见 docs/crypto-venues.md）。
+// 文档版夹具（字段来自币安文档）；真实消息夹具见 TestDecodeBinanceForceOrderRealFixture。
 func TestDecodeBinanceForceOrder(t *testing.T) {
 	raw, err := os.ReadFile("testdata/binance_force_order.json")
 	if err != nil {
@@ -175,6 +175,26 @@ func TestDecodeBinanceForceOrder(t *testing.T) {
 	_, ev2 := decodeBinanceForceOrder([]byte(buy))
 	if liq2, ok := ev2.Data.(CryptoLiquidation); !ok || liq2.Side != "short" {
 		t.Fatalf("BUY 应映射 short：%+v", ev2.Data)
+	}
+}
+
+// RQ5：币安 forceOrder 真实消息夹具（2026-12-04 抓自 wss://fstream.binance.com/market/ws/!forceOrder@arr，
+// 比文档版多 ps/st 字段）。S=BUY→short、价取均价 ap=1590.50、量取原始 q=1.735。
+func TestDecodeBinanceForceOrderRealFixture(t *testing.T) {
+	raw, err := os.ReadFile("testdata/binance_force_order_real.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sym, ev := decodeBinanceForceOrder(raw)
+	if sym != "ETHUSDT" || ev.Type != "crypto_liquidation" {
+		t.Fatalf("sym=%s ev=%+v", sym, ev)
+	}
+	liq, ok := ev.Data.(CryptoLiquidation)
+	if !ok || liq.Side != "short" || liq.Price != 1590.50 || liq.Qty == nil || *liq.Qty != 1.735 || liq.Time != 1796357192097 {
+		t.Fatalf("liq=%+v", ev.Data)
+	}
+	if liq.QtyUSD == nil || math.Abs(*liq.QtyUSD-1.735*1590.50) > 1e-9 {
+		t.Fatalf("qtyUsd=%v", liq.QtyUSD)
 	}
 }
 

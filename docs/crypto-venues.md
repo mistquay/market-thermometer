@@ -106,12 +106,13 @@ X1 实现当日温和复测（本机直连、未设代理、顺序请求，每�
 | 地址 | 握手 | 结果 | 夹具 |
 |---|---|---|---|
 | `wss://ws.okx.com:8443/ws/v5/public`（订阅 `liquidation-orders` instType=SWAP） | 101 | 25 秒内抓到真实强平消息 | `internal/job/testdata/okx_liquidation.json`（真实消息） |
-| `wss://fstream.binance.com/market/ws/btcusdt@forceOrder` | 101 | 8 秒内未抓到强平消息（事件驱动、单品种稀疏） | `internal/job/testdata/binance_force_order.json`（**字段来自币安文档，未抓到真实消息**） |
+| `wss://fstream.binance.com/market/ws/btcusdt@forceOrder` | 101 | 订阅窗口内无强平消息（事件驱动、单品种稀疏，链路正常） | `internal/job/testdata/binance_force_order.json`（文档版夹具，保留） |
+| `wss://fstream.binance.com/market/ws/!forceOrder@arr` | 101 | 2026-12-04 抓到真实强平消息（RQ5） | `internal/job/testdata/binance_force_order_real.json`（**真实消息**，ETHUSDT S=BUY、ap=1590.50、q=1.735，比文档版多 `ps`/`st` 字段） |
 
 消息口径与大小写冲突键：
 
 - OKX `liquidation-orders`：`arg` 只有 `{channel,instType}`，`instId` 在 `data[]` 内；`data[].details[]` 含 `bkPx`（破产价）、`posSide`（long/short，被强平持仓方向；单向持仓为 `net`）、`side`（buy/sell，平仓方向）、`sz`（**张数/合约**）、`ts`。side 取 `posSide`，`net` 时按 `side` 映射（sell→long、buy→short）。**OKX sz 为张数，RQ1 起用 `public/instruments` 的 `ctVal` 换算币数：`qty=sz×ctVal`、`qtyUsd=qty×price`；取不到 ctVal 时 `qty`/`qtyUsd` 置 null，不推送错误数值**。真实样本：ETH-USDT-SWAP posSide=short、bkPx=1501.12、sz=6.82。
-- 币安 `forceOrder`：顶层 `e`/`E`（事件类型字符串/事件时间数字）冲突；`o` 对象 `s`/`S`（品种/方向）冲突，只声明 `s` 会被 `S` 覆盖成方向。解码结构体显式声明 `e/E/s/S/o/f/q/p/ap/X/l/z/T` 全部键。side 映射：`S=SELL`→long（卖出平多，多头被强平）、`S=BUY`→short（买入平空，空头被强平）；价格取均价 `ap`（缺失退回 `p`），数量取原始量 `q`（币本位），qtyUsd=q×ap。
+- 币安 `forceOrder`：顶层 `e`/`E`（事件类型字符串/事件时间数字）冲突；`o` 对象 `s`/`S`（品种/方向）冲突，只声明 `s` 会被 `S` 覆盖成方向。解码结构体显式声明 `e/E/s/S/o/f/q/p/ap/X/l/z/T` 全部键。side 映射：`S=SELL`→long（卖出平多，多头被强平）、`S=BUY`→short（买入平空，空头被强平）；价格取均价 `ap`（缺失退回 `p`），数量取原始量 `q`（币本位），qtyUsd=q×ap。真实消息（RQ5）另含 `ps`（positionSide）/`st` 等字段，均为多字符键无大小写冲突，解码忽略。订阅仍用单品种流 `<sym>@forceOrder`（不改订阅方式）。
 - 推送：SSE 主题 `crypto:liq:VENUE:SYM`，事件 `crypto_liquidation {venue,symbol,side,price,qty,qtyUsd,time}`（`qty`/`qtyUsd` 可空，OKX 取不到 ctVal 时为 null）；每主题每秒最多 20 条逐条，超出合并为一条 `crypto_liquidation_summary {venue,symbol,count,qtyUsd,qtyUsdMissing,from,to}`（计数守恒，`qtyUsd` 只累加非空金额，`qtyUsdMissing` 为被跳过的条数，定时滚窗保证消息停止后不丢）。只推送不入库。事件时间早于当前 60 秒以上的旧强平直接丢弃（RQ2），不推送、不计入汇总，每连接只记一次日志。
 - 连接：OKX 在现有永续公共连接上加订 `liquidation-orders`（decode 按已配置品种过滤）；币安每品种一条 `@forceOrder` 连接（`liq` feed 订阅成功即视为可用，无强平属正常，不触发 RO2 解析 watchdog）。连接失败/451/403 短路推送 `crypto_unavailable`（永续不可用同时通知 liq 主题），不换其他交易所。永续未启用不建立任何强平连接。
 
