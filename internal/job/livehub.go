@@ -84,6 +84,7 @@ type LiveQuoteHub struct {
 	venueGate    ds.VenueGate
 	newsBurst    []ds.NewsItem
 	newsTimer    *time.Timer
+	liqStates    map[string]*liqState // X4 强平流每主题限流汇总状态（crypto:liq:VENUE:SYM）
 }
 
 func (h *LiveQuoteHub) SetStockBatch(batch func(context.Context, []StockQuoteRequest) (map[string]any, error)) {
@@ -94,7 +95,7 @@ func (h *LiveQuoteHub) SetStockBatch(batch func(context.Context, []StockQuoteReq
 
 func NewLiveQuoteHub(crypto *CryptoSyncer, stock func(context.Context, string, string) (any, error), trading func() bool) *LiveQuoteHub {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &LiveQuoteHub{ctx: ctx, cancel: cancel, topics: map[string]*liveTopic{}, crypto: crypto, stock: stock, trading: trading, stockEvery: 3 * time.Second}
+	return &LiveQuoteHub{ctx: ctx, cancel: cancel, topics: map[string]*liveTopic{}, liqStates: map[string]*liqState{}, crypto: crypto, stock: stock, trading: trading, stockEvery: 3 * time.Second}
 }
 
 // Subscribe 返回独立的事件通道和对应的退订函数。
@@ -386,7 +387,11 @@ func (h *LiveQuoteHub) publishUnavailable(venue, market string, symbols []string
 	now := time.Now()
 	for _, symbol := range symbols {
 		event := LiveEvent{"crypto_unavailable", CryptoUnavailable{Venue: venue, Market: market, Symbol: symbol, Reason: reason}}
-		for _, key := range h.cryptoTopicKeysLocked(venue, market, symbol) {
+		keys := h.cryptoTopicKeysLocked(venue, market, symbol)
+		if market == "perp" {
+			keys = append(keys, "crypto:liq:"+venue+":"+symbol) // X4：永续不可用同时通知强平流订阅者
+		}
+		for _, key := range keys {
 			t := h.topics[key]
 			if t == nil || now.Sub(t.latest["crypto_unavailable"].at) < 10*time.Second {
 				continue
@@ -398,6 +403,129 @@ func (h *LiveQuoteHub) publishUnavailable(venue, market string, symbols []string
 				default:
 				}
 			}
+		}
+	}
+}
+
+// liqRateLimit 是每个强平主题每秒最多推送的逐条事件数，超出合并为一条汇总（X4）。
+const liqRateLimit = 20
+
+// CryptoLiquidation 是一条强平事件（只推送不入库）。Side 统一 long（多头被强平）/short（空头被强平）。
+type CryptoLiquidation struct {
+	Venue  string  `json:"venue"`
+	Symbol string  `json:"symbol"`
+	Side   string  `json:"side"`
+	Price  float64 `json:"price"`
+	Qty    float64 `json:"qty"`
+	QtyUSD float64 `json:"qtyUsd"`
+	Time   int64   `json:"time"`
+}
+
+// CryptoLiqSummary 是一秒窗口内超出逐条上限的强平汇总（计数守恒，不丢条）。
+type CryptoLiqSummary struct {
+	Venue  string  `json:"venue"`
+	Symbol string  `json:"symbol"`
+	Count  int     `json:"count"`
+	QtyUSD float64 `json:"qtyUsd"`
+	From   int64   `json:"from"`
+	To     int64   `json:"to"`
+}
+
+// liqState 是单个强平主题的限流窗口状态。
+type liqState struct {
+	windowStart  time.Time
+	emitted      int
+	pendingCount int
+	pendingUSD   float64
+	pendingFrom  int64
+	pendingTo    int64
+	venue        string
+	symbol       string
+}
+
+// publishLiquidation 把强平事件推到 crypto:liq:VENUE:SYM；每秒最多 liqRateLimit 条逐条，超出累计待汇总。
+func (h *LiveQuoteHub) publishLiquidation(venue, symbol string, event LiveEvent) {
+	key := "crypto:liq:" + venue + ":" + symbol
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t := h.topics[key]
+	if t == nil {
+		return
+	}
+	now := time.Now()
+	st := h.liqStates[key]
+	if st == nil {
+		st = &liqState{windowStart: now, venue: venue, symbol: symbol}
+		h.liqStates[key] = st
+	}
+	h.rollLiqWindowLocked(key, st, now)
+	liq, ok := event.Data.(CryptoLiquidation)
+	if !ok {
+		return
+	}
+	liq.Venue = venue
+	if st.emitted < liqRateLimit {
+		st.emitted++
+		event.Data = liq
+		for client := range t.clients {
+			select {
+			case client <- event:
+			default:
+			}
+		}
+		return
+	}
+	st.pendingCount++
+	st.pendingUSD += liq.QtyUSD
+	if st.pendingFrom == 0 || liq.Time < st.pendingFrom {
+		st.pendingFrom = liq.Time
+	}
+	if liq.Time > st.pendingTo {
+		st.pendingTo = liq.Time
+	}
+}
+
+// rollLiqWindowLocked 窗口满一秒时把累计超出部分汇总成一条 crypto_liquidation_summary 并重置（计数守恒）。
+func (h *LiveQuoteHub) rollLiqWindowLocked(key string, st *liqState, now time.Time) {
+	if now.Sub(st.windowStart) < time.Second {
+		return
+	}
+	if st.pendingCount > 0 {
+		if t := h.topics[key]; t != nil {
+			event := LiveEvent{"crypto_liquidation_summary", CryptoLiqSummary{
+				Venue: st.venue, Symbol: st.symbol, Count: st.pendingCount, QtyUSD: st.pendingUSD, From: st.pendingFrom, To: st.pendingTo,
+			}}
+			for client := range t.clients {
+				select {
+				case client <- event:
+				default:
+				}
+			}
+		}
+	}
+	st.windowStart = now
+	st.emitted = 0
+	st.pendingCount = 0
+	st.pendingUSD = 0
+	st.pendingFrom = 0
+	st.pendingTo = 0
+}
+
+// flushLiqSummaries 定期滚动各强平主题窗口，保证消息停止后最后一窗的汇总不丢（挂交易所 ctx）。
+func (h *LiveQuoteHub) flushLiqSummaries(ctx context.Context) {
+	t := time.NewTicker(250 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			h.mu.Lock()
+			now := time.Now()
+			for key, st := range h.liqStates {
+				h.rollLiqWindowLocked(key, st, now)
+			}
+			h.mu.Unlock()
 		}
 	}
 }

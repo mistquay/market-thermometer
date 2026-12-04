@@ -47,14 +47,28 @@ func TestBuildCryptoFeedsPerp(t *testing.T) {
 			if !strings.Contains(string(args), "BTC-USDT-SWAP") || !strings.Contains(f.urls[0], "/ws/v5/public") {
 				t.Fatalf("OKX 永续订阅：%+v", f)
 			}
+			// X4：现有永续连接同时订阅全 SWAP 强平。
+			if !strings.Contains(string(args), "liquidation-orders") {
+				t.Fatalf("OKX 永续应订阅 liquidation-orders：%+v", f)
+			}
 		case "binance":
 			binPerp++
-			if f.urls[0] != "wss://fstream.binance.com/market/ws/btcusdt@ticker" {
+			// X4：币安永续新增 @forceOrder 强平 feed（liq=true），与 @ticker 各一条连接。
+			switch f.urls[0] {
+			case "wss://fstream.binance.com/market/ws/btcusdt@ticker":
+				if f.liq {
+					t.Fatalf("ticker feed 不应标记 liq：%+v", f)
+				}
+			case "wss://fstream.binance.com/market/ws/btcusdt@forceOrder":
+				if !f.liq {
+					t.Fatalf("forceOrder feed 应标记 liq：%+v", f)
+				}
+			default:
 				t.Fatalf("币安永续地址：%+v", f.urls)
 			}
 		}
 	}
-	if okxPerp != 1 || binPerp != 1 {
+	if okxPerp != 1 || binPerp != 2 {
 		t.Fatalf("永续订阅数 okx=%d binance=%d", okxPerp, binPerp)
 	}
 }

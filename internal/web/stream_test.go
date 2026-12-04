@@ -182,3 +182,60 @@ func TestStreamCryptoVenueTopics(t *testing.T) {
 		}
 	}
 }
+
+// X4：强平主题 crypto:liq:VENUE:SYM 白名单——永续启用且品种已配置才放行，否则 400。
+func TestStreamLiquidationTopics(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "liq-stream.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	hub, err := datasource.NewHub(datasource.Env{}, []string{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, _ := bcrypt.GenerateFromPassword([]byte("correct-horse"), bcrypt.MinCost)
+	syncer := job.NewCryptoSyncer(st, []datasource.KlineSource{perpTestSpotSource{}}, []string{"BTCUSDT"}, nil, 0)
+	syncer.ReconfigurePerp(config.CryptoPerp{Enabled: true, Venues: []string{"okx"}, Symbols: []string{"BTCUSDT"}}, nil)
+	srv := New(Options{PasswordHash: string(hash), Crypto: syncer}, st, hub, job.NewRunner(st, hub, market.CN, time.Now()))
+	h := srv.Handler()
+	cookies := testAdminCookies(t, h)
+	status := func(topic string) int {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/stream?topics="+topic, nil)
+		req.AddCookie(cookies[0])
+		resp := httptest.NewRecorder()
+		h.ServeHTTP(resp, req)
+		return resp.Code
+	}
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/stream?topics=crypto:liq:okx:BTCUSDT", nil)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	req.AddCookie(cookies[0])
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	connected := make([]byte, len(": connected\n\n"))
+	_, err = io.ReadFull(resp.Body, connected)
+	resp.Body.Close()
+	cancel()
+	if resp.StatusCode != http.StatusOK || err != nil || string(connected) != ": connected\n\n" {
+		t.Fatalf("合法强平主题 status=%d 首包=%q err=%v", resp.StatusCode, connected, err)
+	}
+	for _, topic := range []string{"crypto:liq:okx:ETHUSDT", "crypto:liq:bybit:BTCUSDT", "crypto:liq:okx:BTCUSDT:extra"} {
+		if code := status(topic); code != http.StatusBadRequest {
+			t.Fatalf("非法强平主题 %s status=%d", topic, code)
+		}
+	}
+	// 永续未启用：强平主题 400。
+	syncer.ReconfigurePerp(config.CryptoPerp{}, nil)
+	if code := status("crypto:liq:okx:BTCUSDT"); code != http.StatusBadRequest {
+		t.Fatalf("永续未启用强平主题应 400 status=%d", code)
+	}
+}

@@ -117,6 +117,10 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string) 
 				validCrypto = slices.Contains(s.opt.Crypto.PerpSymbols(), parts[3]) || (cryptoConfigured && slices.Contains(symbols, parts[3]))
 			}
 		}
+		// X4 强平主题 crypto:liq:VENUE:SYM（永续启用且品种已配置）。
+		if len(parts) == 4 && parts[0] == "crypto" && parts[1] == "liq" && (parts[2] == "okx" || parts[2] == "binance") {
+			validCrypto = s.opt.Crypto.PerpConfig().Enabled && slices.Contains(s.opt.Crypto.PerpSymbols(), parts[3])
+		}
 		allCrypto = allCrypto && validCrypto
 		validStock := len(parts) == 3 && parts[0] == "quote" && (parts[1] == store.SecStock || parts[1] == store.SecFund) && reFundCode.MatchString(parts[2])
 		if !validCrypto && !validStock && !validNews && topic != "alerts" {

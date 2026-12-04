@@ -98,3 +98,19 @@ X1 实现当日温和复测（本机直连、未设代理、顺序请求，每�
 - OKX 沿用 rubik 500ms 间隔与粒度窗口（5m≤2 天、1H≤30 天、1D≤180 天），按 `begin/end` 向前翻页；币安沿用 fapi 451/403 `VenueGate` 短路 30 分钟、429 单次不重试，按 `startTime/endTime` 翻页（每页 500）。
 - 两接口响应键均为多字符且无仅大小写不同的冲突键，仍全部显式声明。
 - 存储 `crypto_lsr(venue,symbol,period,t,ratio,long_pct,short_pct)`，`long_pct/short_pct` 可空，随 duckSchema 幂等建表；同步并入永续同步，粒度/天数复用 `oiPeriod/oiDays`，永续关闭不发请求；`mt crypto perp-reset` 一并清空。
+
+## X4 强平流实测（2026-12-04）
+
+温和抓取（公共行情、无密钥、每地址只连一次、未设代理）：
+
+| 地址 | 握手 | 结果 | 夹具 |
+|---|---|---|---|
+| `wss://ws.okx.com:8443/ws/v5/public`（订阅 `liquidation-orders` instType=SWAP） | 101 | 25 秒内抓到真实强平消息 | `internal/job/testdata/okx_liquidation.json`（真实消息） |
+| `wss://fstream.binance.com/market/ws/btcusdt@forceOrder` | 101 | 8 秒内未抓到强平消息（事件驱动、单品种稀疏） | `internal/job/testdata/binance_force_order.json`（**字段来自币安文档，未抓到真实消息**） |
+
+消息口径与大小写冲突键：
+
+- OKX `liquidation-orders`：`arg` 只有 `{channel,instType}`，`instId` 在 `data[]` 内；`data[].details[]` 含 `bkPx`（破产价）、`posSide`（long/short，被强平持仓方向）、`side`（buy/sell，平仓方向）、`sz`（**张数/合约**）、`ts`。side 统一取 `posSide`。**OKX sz 为张数，qtyUsd=qty×price 为合约名义价值，币本位换算需 ctVal（本轮未取，前端按张数展示）**。真实样本：ETH-USDT-SWAP posSide=short、bkPx=1501.12、sz=6.82。
+- 币安 `forceOrder`：顶层 `e`/`E`（事件类型字符串/事件时间数字）冲突；`o` 对象 `s`/`S`（品种/方向）冲突，只声明 `s` 会被 `S` 覆盖成方向。解码结构体显式声明 `e/E/s/S/o/f/q/p/ap/X/l/z/T` 全部键。side 映射：`S=SELL`→long（卖出平多，多头被强平）、`S=BUY`→short（买入平空，空头被强平）；价格取均价 `ap`（缺失退回 `p`），数量取原始量 `q`（币本位），qtyUsd=q×ap。
+- 推送：SSE 主题 `crypto:liq:VENUE:SYM`，事件 `crypto_liquidation {venue,symbol,side,price,qty,qtyUsd,time}`；每主题每秒最多 20 条逐条，超出合并为一条 `crypto_liquidation_summary {venue,symbol,count,qtyUsd,from,to}`（计数守恒，定时滚窗保证消息停止后不丢）。只推送不入库。
+- 连接：OKX 在现有永续公共连接上加订 `liquidation-orders`（decode 按已配置品种过滤）；币安每品种一条 `@forceOrder` 连接（`liq` feed 订阅成功即视为可用，无强平属正常，不触发 RO2 解析 watchdog）。连接失败/451/403 短路推送 `crypto_unavailable`（永续不可用同时通知 liq 主题），不换其他交易所。永续未启用不建立任何强平连接。

@@ -24,6 +24,7 @@ type exchangeFeed struct {
 	urls    []string
 	args    any
 	decode  func([]byte) (string, LiveEvent)
+	liq     bool // X4 强平流（如币安 forceOrder）：订阅成功即视为可用，无强平消息属正常，不触发解析 watchdog
 }
 
 // ConfigureCrypto 在交易对、已启用来源、永续配置、primary 或代理变化时重订交易所公共行情。
@@ -49,6 +50,9 @@ func (h *LiveQuoteHub) ConfigureCrypto(venues, symbols []string, proxy string, p
 	h.stopExchange = cancel
 	if len(symbols) == 0 && !perp.Enabled {
 		return
+	}
+	if perp.Enabled {
+		h.wg.Go(func() { h.flushLiqSummaries(ctx) }) // X4：强平汇总定时滚窗，消息停止后不丢计数
 	}
 	for _, feed := range buildCryptoFeeds(venues, symbols, perp) {
 		h.wg.Go(func() { h.runExchange(ctx, feed, proxy) })
@@ -113,6 +117,12 @@ func cryptoPerpFeeds(venue string, symbols []string) []exchangeFeed {
 				urls:   []string{"wss://fstream.binance.com/market/ws/" + stream},
 				args:   map[string]any{"method": "SUBSCRIBE", "params": []string{stream}, "id": 1},
 				decode: decodeBinanceLive})
+			// X4 强平流：forceOrder（o 对象大小写冲突键全部显式声明）；liq=true 订阅成功即视为可用。
+			liqStream := strings.ToLower(symbol) + "@forceOrder"
+			feeds = append(feeds, exchangeFeed{source: venue, market: "perp", symbols: []string{symbol},
+				urls:   []string{"wss://fstream.binance.com/market/ws/" + liqStream},
+				args:   map[string]any{"method": "SUBSCRIBE", "params": []string{liqStream}, "id": 1},
+				decode: decodeBinanceForceOrder, liq: true})
 		}
 		return feeds
 	case "okx":
@@ -122,6 +132,8 @@ func cryptoPerpFeeds(venue string, symbols []string) []exchangeFeed {
 			byInst[okx.PerpInstID(symbol)] = symbol
 			channels = append(channels, map[string]string{"channel": "tickers", "instId": okx.PerpInstID(symbol)})
 		}
+		// X4：在现有永续公共连接上订阅全 SWAP 强平，decode 按 byInst 只保留已配置品种。
+		channels = append(channels, map[string]string{"channel": "liquidation-orders", "instType": "SWAP"})
 		return []exchangeFeed{{source: venue, market: "perp", symbols: symbols,
 			urls: []string{"wss://ws.okx.com:8443/ws/v5/public"},
 			args: map[string]any{"op": "subscribe", "args": channels},
@@ -224,7 +236,7 @@ func (h *LiveQuoteHub) dialExchange(ctx context.Context, feed exchangeFeed, url,
 			}
 		}()
 	}
-	received = false
+	received = feed.liq // X4：强平 feed 订阅成功即视为可用（无强平消息属正常，不触发 watchdog/误报不可用）
 	// RO2：连接正常但 watchdog 窗口内没有任何一条消息解析成功（订阅回执不算）时，
 	// 推送一次 crypto_unavailable 并记入源健康，日志只打一次；不断开，继续等可解析消息。
 	watchdog := h.parseWatchdog
@@ -239,7 +251,11 @@ func (h *LiveQuoteHub) dialExchange(ctx context.Context, feed exchangeFeed, url,
 			return received, false
 		}
 		if symbol, event := feed.decode(raw); symbol != "" && ctx.Err() == nil {
-			h.publishCrypto(feed.source, feed.market, symbol, event)
+			if event.Type == "crypto_liquidation" {
+				h.publishLiquidation(feed.source, symbol, event)
+			} else {
+				h.publishCrypto(feed.source, feed.market, symbol, event)
+			}
 			received = true
 		}
 		if !received && !warned && time.Since(connected) > watchdog {
@@ -310,7 +326,13 @@ func decodeOKXLive(raw []byte, byInst map[string]string) (string, LiveEvent) {
 		} `json:"arg"`
 		Data []json.RawMessage `json:"data"`
 	}
-	if json.Unmarshal(raw, &msg) != nil || len(msg.Data) == 0 || byInst[msg.Arg.InstID] == "" {
+	if json.Unmarshal(raw, &msg) != nil || len(msg.Data) == 0 {
+		return "", LiveEvent{}
+	}
+	if msg.Arg.Channel == "liquidation-orders" {
+		return decodeOKXLiquidation(msg.Data, byInst) // X4：instId 在 data 内，arg 只有 instType
+	}
+	if byInst[msg.Arg.InstID] == "" {
 		return "", LiveEvent{}
 	}
 	sym := byInst[msg.Arg.InstID]
@@ -339,6 +361,98 @@ func decodeOKXLive(raw []byte, byInst map[string]string) (string, LiveEvent) {
 		}
 	}
 	return "", LiveEvent{}
+}
+
+// decodeOKXLiquidation 解析 liquidation-orders 强平（只保留 byInst 里已配置品种）。
+// side 取 details[].posSide（被强平的持仓方向 long/short）；订单 side（buy/sell）是平仓方向（buy 平空、sell 平多）。
+// 注意：OKX sz 为张数（合约），bkPx 为破产价；qtyUsd=qty×price 为合约名义价值，币本位换算需 ctVal（本轮未取，前端按张数展示）。
+func decodeOKXLiquidation(data []json.RawMessage, byInst map[string]string) (string, LiveEvent) {
+	var item struct {
+		InstID  string `json:"instId"`
+		Details []struct {
+			BkPx    string `json:"bkPx"`
+			PosSide string `json:"posSide"`
+			Side    string `json:"side"`
+			Sz      string `json:"sz"`
+			Ts      string `json:"ts"`
+		} `json:"details"`
+	}
+	if json.Unmarshal(data[0], &item) != nil {
+		return "", LiveEvent{}
+	}
+	sym := byInst[item.InstID]
+	if sym == "" || len(item.Details) == 0 {
+		return "", LiveEvent{}
+	}
+	var qty, price float64
+	var ts int64
+	side := ""
+	for _, d := range item.Details {
+		qty += liveFloat(d.Sz)
+		if price == 0 {
+			price = liveFloat(d.BkPx)
+		}
+		if side == "" {
+			side = d.PosSide
+		}
+		if t, _ := strconv.ParseInt(d.Ts, 10, 64); t > ts {
+			ts = t
+		}
+	}
+	if side != "long" && side != "short" {
+		return "", LiveEvent{}
+	}
+	return sym, LiveEvent{"crypto_liquidation", CryptoLiquidation{Symbol: sym, Side: side, Price: price, Qty: qty, QtyUSD: qty * price, Time: ts}}
+}
+
+// decodeBinanceForceOrder 解析 forceOrder 强平事件。o 对象与顶层的大小写冲突键全部显式声明
+// （s/S 品种/方向、e/E 事件类型/时间，及 q/p/ap/l/z/T/X/o/f），避免 encoding/json 大小写不敏感匹配互相覆盖。
+// side 映射：S=SELL → 多头被强平（long，卖出平多）；S=BUY → 空头被强平（short，买入平空）。
+// 价格取均价 ap（缺失退回 p），数量取原始量 q（币本位），qtyUsd=q×ap。
+func decodeBinanceForceOrder(raw []byte) (string, LiveEvent) {
+	var msg struct {
+		Event string `json:"e"`
+		Time  int64  `json:"E"`
+		Order struct {
+			Symbol      string `json:"s"`
+			Side        string `json:"S"`
+			OrderType   string `json:"o"`
+			TimeInForce string `json:"f"`
+			Qty         string `json:"q"`
+			Price       string `json:"p"`
+			AvgPrice    string `json:"ap"`
+			Status      string `json:"X"`
+			LastQty     string `json:"l"`
+			FilledQty   string `json:"z"`
+			TradeTime   int64  `json:"T"`
+		} `json:"o"`
+	}
+	if json.Unmarshal(raw, &msg) != nil || msg.Event != "forceOrder" {
+		return "", LiveEvent{}
+	}
+	o := msg.Order
+	price := liveFloat(o.AvgPrice)
+	if price == 0 {
+		price = liveFloat(o.Price)
+	}
+	qty := liveFloat(o.Qty)
+	if qty <= 0 || price <= 0 || o.Symbol == "" {
+		return "", LiveEvent{}
+	}
+	var side string
+	switch o.Side {
+	case "SELL":
+		side = "long"
+	case "BUY":
+		side = "short"
+	default:
+		return "", LiveEvent{}
+	}
+	ts := o.TradeTime
+	if ts == 0 {
+		ts = msg.Time
+	}
+	return o.Symbol, LiveEvent{"crypto_liquidation", CryptoLiquidation{Symbol: o.Symbol, Side: side, Price: price, Qty: qty, QtyUSD: qty * price, Time: ts}}
 }
 
 func liveFloat(s string) float64 {
