@@ -13,7 +13,9 @@ import type {
   ComboResult,
   ComboRun,
   CompositeAlert,
+  CryptoBackfillStatus,
   CryptoFunding,
+  CryptoKlinesResponse,
   CryptoResonance,
   CryptoState,
   CryptoTick,
@@ -35,7 +37,6 @@ import type {
   IntradayResp,
   JobRun,
   JobStatus,
-  Kline,
   LiveQuote,
   MarketBreadth,
   Metric,
@@ -366,12 +367,16 @@ export const api = {
   deleteChannel: (id: number) => request<{ ok: boolean }>('DELETE', `/api/notify/channels/${id}`),
   testChannel: (id: number) => request<{ id: number; name: string; error?: string }>('POST', `/api/notify/channels/${id}/test`),
   crypto: (signal?: AbortSignal) => request<CryptoState>('GET', '/api/crypto', undefined, signal),
-  cryptoKlines: (symbol: string, interval: string, to = 0, limit = 1500, live = false) =>
-    request<{ klines: Kline[]; more: boolean; source?: string }>(
+  cryptoKlines: (symbol: string, interval: string, to = 0, limit = 1500, live = false, venue = 'auto', market = 'spot') =>
+    request<CryptoKlinesResponse>(
       'GET',
-      `/api/crypto/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&to=${to}&limit=${limit}${live ? '&live=1' : ''}`,
+      `/api/crypto/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&to=${to}&limit=${limit}${live ? '&live=1' : ''}&venue=${encodeURIComponent(venue)}&market=${encodeURIComponent(market)}`,
     ),
   cryptoPrice: (symbol: string) => request<CryptoTick>('GET', `/api/crypto/price?symbol=${encodeURIComponent(symbol)}`),
+  cryptoBackfillStart: (body: { venue: string; market: string; symbol: string; interval: string; days: number }) =>
+    request<CryptoBackfillStatus>('POST', '/api/crypto/backfill', body),
+  cryptoBackfillState: () => request<CryptoBackfillStatus>('GET', '/api/crypto/backfill'),
+  cryptoBackfillCancel: () => request<{ ok: boolean }>('DELETE', '/api/crypto/backfill'),
   cryptoTickers: () => request<{ items: CryptoTickerSnapshot[] }>('GET', '/api/crypto/tickers'),
   cryptoResonance: (symbol: string) => request<CryptoResonance>('GET', `/api/crypto/resonance?symbol=${encodeURIComponent(symbol)}`),
   cryptoFunding: (symbol: string) => request<{ funding: CryptoFunding | null }>('GET', `/api/crypto/funding?symbol=${encodeURIComponent(symbol)}`),

@@ -52,6 +52,8 @@ export default function Settings() {
   const [appCfg, setAppCfg] = useState<AppConfig | null>(null)
   const [newsPush, setNewsPush] = useState<NewsPushSettings>(defaultNewsPush)
   const [newsPushBusy, setNewsPushBusy] = useState(false)
+  const [cryptoPrimary, setCryptoPrimary] = useState('auto')
+  const [cryptoPrimaryBusy, setCryptoPrimaryBusy] = useState(false)
   const [error, setError] = useState('')
   const confirm = useConfirm()
   const toast = useToast()
@@ -75,7 +77,7 @@ export default function Settings() {
   useEffect(loadAudits, [loadAudits])
   useEffect(() => {
     api.appConfig().then(
-      (r) => { setAppCfg(r.config); setNewsPush(readNewsPush(r.config)) },
+      (r) => { setAppCfg(r.config); setNewsPush(readNewsPush(r.config)); setCryptoPrimary(r.config.crypto.primary ?? 'auto') },
       () => {},
     )
   }, [])
@@ -184,6 +186,22 @@ export default function Settings() {
         loadAudits()
       } finally {
         setNewsPushBusy(false)
+      }
+    })
+
+  // X3：加密默认交易所（crypto.primary），沿用整份配置保存流程，其余配置项原样保留。
+  const saveCryptoPrimary = () =>
+    run(async () => {
+      if (!appCfg) return
+      setCryptoPrimaryBusy(true)
+      try {
+        const r = await api.saveAppConfig({ ...appCfg, crypto: { ...appCfg.crypto, primary: cryptoPrimary } })
+        setAppCfg(r.config)
+        setCryptoPrimary(r.config.crypto.primary ?? 'auto')
+        toast.success('加密默认交易所已保存并立即生效')
+        loadAudits()
+      } finally {
+        setCryptoPrimaryBusy(false)
       }
     })
 
@@ -537,6 +555,22 @@ export default function Settings() {
             <input type="checkbox" checked={cryptoPalette === 'cn'} onChange={(e) => setCryptoPalette(e.target.checked ? 'cn' : 'us')} />
             加密货币也使用红涨绿跌
           </label>
+        </section>
+        <section className="panel px-4 py-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="field">
+              <span>加密默认交易所</span>
+              <select value={cryptoPrimary} onChange={(e) => setCryptoPrimary(e.target.value)}>
+                <option value="auto">自动（按配置顺序）</option>
+                <option value="okx">OKX</option>
+                <option value="binance">币安</option>
+              </select>
+            </label>
+            <button type="button" className="btn btn-primary" disabled={cryptoPrimaryBusy || !appCfg} onClick={saveCryptoPrimary}>
+              {cryptoPrimaryBusy ? '保存中…' : '保存'}
+            </button>
+          </div>
+          <p className="muted mt-2 mb-0 text-xs">决定「自动」模式与旧版实时主题的首选取价交易所；保存后热生效，无需重启。</p>
         </section>
         <WorkspaceTransfer onRestored={loadAudits} />
         <ConfigPanel onSaved={loadAudits} />

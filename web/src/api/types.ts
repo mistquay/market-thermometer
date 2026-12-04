@@ -204,7 +204,7 @@ export type AppConfig = {
   stocks: { sources: string[] | null; fundSources: string[] | null; skipFunds: boolean; concurrency: number; options: Record<string, Record<string, unknown>> }
   funds: { sources: string[] | null }
   plugins?: { dir: string; command: string[]; timeoutS: number; config?: Record<string, string>; disabled?: boolean }[] | null
-  crypto: { sources: string[] | null; symbols: string[] | null; history: Record<string, number>; everyMin: number; proxy: boolean; options: Record<string, Record<string, unknown>> }
+  crypto: { sources: string[] | null; symbols: string[] | null; history: Record<string, number>; everyMin: number; proxy: boolean; options: Record<string, Record<string, unknown>>; primary?: string }
   polymarket: {
     source: string; series: string[] | null; historyDays: number; everyMin: number; proxy: boolean
     book: { everyMs: number; levels: number; keepDays: number; series?: string[] | null; ws: boolean }
@@ -614,10 +614,19 @@ export type SimAttribution = {
 export type Kline = { t: number; o: number; h: number; l: number; c: number; v: number; q: number } // t 为 UTC 毫秒
 export type SyncStatus = { running: boolean; lastRun?: string; errors: number; log: string[]; every: string }
 export type KlineCoverage = { venue?: string; market?: string; symbol: string; interval: string; first: number; last: number; count: number; source: string }
+export type CryptoVenueMeta = { venues?: string[]; perpEnabled?: boolean; perpSymbols?: string[]; primary?: string }
 export type CryptoState =
-  | { configured: false }
-  | { configured: true; symbols: string[]; intervals: string[]; status: SyncStatus; coverage: KlineCoverage[] }
-export type CryptoTick = { symbol: string; price: number; source: string; time: string; pct24h?: number }
+  | ({ configured: false } & CryptoVenueMeta)
+  | ({ configured: true; symbols: string[]; intervals: string[]; status: SyncStatus; coverage: KlineCoverage[] } & CryptoVenueMeta)
+export type CryptoTick = { symbol: string; price: number; source: string; time: string; pct24h?: number; venue?: string; market?: string }
+export type CryptoKlineMeta = { venue?: string; source?: string; requestedVenue?: string; fallback?: boolean; lastT?: number }
+export type CryptoKlinesResponse = { klines: Kline[]; more: boolean } & CryptoKlineMeta
+export type CryptoBackfillStatus = {
+  state: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'
+  venue?: string; market?: string; symbol?: string; interval?: string; days?: number
+  rows: number; pages: number; error?: string; startedAt?: number; finishedAt?: number
+}
+export type CryptoUnavailable = { venue: string; market: string; symbol: string; reason: string }
 export type CryptoTickerSnapshot = { symbol: string; points: { t: number; price: number }[]; tick: CryptoTick | null }
 export type CryptoDirection = 'up' | 'down' | 'flat' | 'unavailable'
 export type CryptoResonance = { periods: { interval: string; trend: CryptoDirection; rsi: Num; macd: CryptoDirection; asOf: number }[]; up: number; down: number; ready: number }

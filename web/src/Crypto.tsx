@@ -1,7 +1,7 @@
 import { fmtNumber } from './fmt'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownRight, ArrowUpRight, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
-import { api, type CryptoState, type CryptoTick, type Kline } from './api'
+import { api, ApiError, type CryptoBackfillStatus, type CryptoKlineMeta, type CryptoState, type CryptoTick, type CryptoUnavailable, type Kline } from './api'
 import { useTheme } from './theme'
 import { RENDERERS, useKlineRenderer, type KlineData } from './kline/kline'
 import { useToast } from './ui/Feedback'
@@ -11,6 +11,11 @@ import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from
 import { CryptoSignals, CryptoTickerStrip } from './CryptoDashboard'
 import { cryptoHash, rememberPaletteVisit } from './paletteRoutes'
 import { marketPalette, useCryptoPalette } from './marketPalette'
+import {
+  backfillDays, backfillVenue, cryptoTopic, fallbackNotice, matchesChartSource,
+  perpSupported, readStoredVenueMarket, resolveVenueMarket, venueLabel, venueOptions, writeStoredVenueMarket,
+  type StoredVenueMarket,
+} from './cryptoVenue.mjs'
 
 const IV_TEXT: Record<string, string> = { '1m': '1 分', '5m': '5 分', '15m': '15 分', '1h': '1 小时', '4h': '4 小时', '1d': '日线' }
 const IV_MS: Record<string, number> = {
@@ -21,7 +26,7 @@ const IV_MS: Record<string, number> = {
   '4h': 14_400_000,
   '1d': 86_400_000,
 }
-type CryptoBar = { symbol: string; source: string; bar: Kline; closed: boolean }
+type CryptoBar = { symbol: string; source: string; bar: Kline; closed: boolean; venue?: string; market?: string }
 
 function label(ms: number, daily: boolean) {
   return new Date(ms).toISOString().slice(0, daily ? 10 : 16).replace('T', ' ')
@@ -29,6 +34,8 @@ function label(ms: number, daily: boolean) {
 const digitsFor = (p: number) => (p >= 100 ? 2 : p >= 1 ? 4 : 6)
 const baseOf = (sym: string) => sym.replace(/(USDT|USDC|FDUSD|USD)$/, '')
 const hashSymbol = () => new URLSearchParams(location.hash.split('?')[1]).get('symbol') ?? ''
+// X3：URL 同时携带 venue/market，切换品种时保留选择。
+const cryptoHashWith = (sym: string, v: string, m: string) => `#/crypto?${new URLSearchParams({ symbol: sym, venue: v, market: m })}`
 
 export default function Crypto() {
   const [state, setState] = useState<CryptoState | null>(null)
@@ -52,11 +59,25 @@ export default function Crypto() {
   const colors = marketPalette(palette)
   const toast = useToast()
 
+  // X3：交易所 / 市场选择（URL 优先于本地设置）、实际来源元数据与实时不可用提示。
+  const [venue, setVenue] = useState('auto')
+  const [market, setMarket] = useState('spot')
+  const [venueReady, setVenueReady] = useState(false)
+  const [venueNotice, setVenueNotice] = useState('')
+  const [stored, setStored] = useState<StoredVenueMarket>(() => readStoredVenueMarket(localStorage))
+  const [meta, setMeta] = useState<CryptoKlineMeta | null>(null)
+  const [liveTick, setLiveTick] = useState<CryptoTick | null>(null)
+  const [unavailable, setUnavailable] = useState<CryptoUnavailable | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [backfill, setBackfill] = useState<CryptoBackfillStatus | null>(null)
+  const [backfillBusy, setBackfillBusy] = useState(false)
+
   const moreRef = useRef(false)
   const loadingMoreRef = useRef(false)
   const earliestRef = useRef(0)
   const activeKeyRef = useRef('')
   const formedRef = useRef({ key: '', bucket: 0, exactMinute: 0 })
+  const backfillPollRef = useRef<number | undefined>(undefined)
 
   const loadState = useCallback(() => api.crypto().then(setState, (e: Error) => setError(e.message)), [])
   useEffect(() => {
@@ -72,26 +93,63 @@ export default function Crypto() {
     }
   }, [state, symbol, interval])
 
+  // X3：解析 venue/market（URL > 本地设置 > auto/spot）；URL 永续不支持时退回现货并提示。
+  // 依赖全部为原始值或稳定状态，perpSymbols 用 join 键避免每次轮询新数组触发重解析。
+  const perpSymbolsKey = (state?.perpSymbols ?? []).join(',')
+  useEffect(() => {
+    if (!state?.configured || !symbol) return
+    const r = resolveVenueMarket({ hash: location.hash, stored, symbol, perpEnabled: !!state.perpEnabled, perpSymbols: state.perpSymbols ?? [] })
+    setVenue(r.venue)
+    setMarket(r.market)
+    setVenueNotice(r.notice)
+    setVenueReady(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [symbol, state?.configured, state?.perpEnabled, perpSymbolsKey, stored])
+
   useEffect(() => {
     if (!state?.configured) return
     const onHash = () => {
       if (!/^#\/crypto(?:\?|$)/.test(location.hash)) return
       const requested = hashSymbol()
-      if (state.symbols.includes(requested)) setSymbol(requested)
+      if (state.symbols.includes(requested)) {
+        setSymbol(requested)
+        // 切到不支持永续的品种时同步退回现货，避免先发一次无效永续请求。
+        if (market === 'perp' && !perpSupported(requested, !!state.perpEnabled, state.perpSymbols ?? [])) setMarket('spot')
+      }
     }
     onHash()
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
-  }, [state])
+  }, [state, market])
 
   useEffect(() => {
     if (symbol) rememberPaletteVisit({ href: cryptoHash(symbol), title: symbol, detail: '加密交易对' })
   }, [symbol])
 
   const selectSymbol = useCallback((code: string) => {
+    const m = market === 'perp' && !perpSupported(code, !!state?.perpEnabled, state?.perpSymbols ?? []) ? 'spot' : market
     setSymbol(code)
-    location.hash = cryptoHash(code)
-  }, [])
+    if (m !== market) setMarket(m)
+    location.hash = cryptoHashWith(code, venue, m)
+  }, [market, venue, state])
+
+  const selectVenue = useCallback((v: string) => {
+    if (v === venue) return
+    setVenue(v)
+    setStored({ venue: v, market })
+    writeStoredVenueMarket(localStorage, v, market)
+    setVenueNotice('')
+    if (symbol) location.hash = cryptoHashWith(symbol, v, market)
+  }, [venue, market, symbol])
+
+  const selectMarket = useCallback((m: string) => {
+    if (m === market) return
+    setMarket(m)
+    setStored({ venue, market: m })
+    writeStoredVenueMarket(localStorage, venue, m)
+    setVenueNotice('')
+    if (symbol) location.hash = cryptoHashWith(symbol, venue, m)
+  }, [venue, market, symbol])
 
   const running = state?.configured && state.status.running
   useEffect(() => {
@@ -102,10 +160,11 @@ export default function Crypto() {
 
   // 拉取并合并最新尾部已收盘 K 线（不丢失用户向左拖出的历史数据）
   const syncTail = useCallback(
-    (sym: string, iv: string, reqKey: string) => {
-      api.cryptoKlines(sym, iv, 0, 20, true).then(
+    (sym: string, iv: string, v: string, m: string, reqKey: string) => {
+      api.cryptoKlines(sym, iv, 0, 20, true, v, m).then(
         (r) => {
           if (activeKeyRef.current !== reqKey || r.klines.length === 0) return
+          setMeta({ venue: r.venue, source: r.source, requestedVenue: r.requestedVenue, fallback: r.fallback, lastT: r.lastT })
           setBars((prev) => {
             if (prev.length === 0) {
               earliestRef.current = r.klines[0].t
@@ -127,9 +186,9 @@ export default function Crypto() {
   )
 
   useEffect(() => {
-    if (!symbol) return
+    if (!symbol || !venueReady) return
     let valid = true
-    const reqKey = `${symbol}:${interval}`
+    const reqKey = `${symbol}:${interval}:${venue}:${market}`
     activeKeyRef.current = reqKey
     moreRef.current = false
     loadingMoreRef.current = false
@@ -137,12 +196,16 @@ export default function Crypto() {
     setLoadingMore(false)
     setBars([])
     setError('')
-    api.cryptoKlines(symbol, interval, 0, 600, true).then(
+    setMeta(null)
+    setLiveTick(null)
+    setUnavailable(null)
+    api.cryptoKlines(symbol, interval, 0, 600, true, venue, market).then(
       (r) => {
         if (!valid || activeKeyRef.current !== reqKey) return
         setBars(r.klines)
         moreRef.current = r.more
         earliestRef.current = r.klines[0]?.t ?? 0
+        setMeta({ venue: r.venue, source: r.source, requestedVenue: r.requestedVenue, fallback: r.fallback, lastT: r.lastT })
       },
       (e: Error) => {
         if (!valid || activeKeyRef.current !== reqKey) return
@@ -150,24 +213,34 @@ export default function Crypto() {
       },
     )
     return () => { valid = false }
-  }, [symbol, interval])
+  }, [symbol, interval, venue, market, venueReady, reloadKey])
 
-  const applyTick = (tick: CryptoTick) => {
+  // 顶部行情条：沿用旧主题（首选交易所现货），只更新价格条，不参与图表合并。
+  const applyStripTick = (tick: CryptoTick) => {
     const time = Date.parse(tick.time)
     if (!Number.isFinite(time) || !Number.isFinite(tick.price) || tick.price <= 0) return
     setTicks(prev => prev[tick.symbol] && Date.parse(prev[tick.symbol].time) > time ? prev : { ...prev, [tick.symbol]: tick })
-    const key = `${symbol}:${interval}`
-    if (tick.symbol !== symbol || activeKeyRef.current !== key) return
+  }
+
+  // 图表实时价：只接收与当前实际来源（venue/market/symbol）一致的事件。
+  const applyChartTick = (tick: CryptoTick) => {
+    const time = Date.parse(tick.time)
+    if (!Number.isFinite(time) || !Number.isFinite(tick.price) || tick.price <= 0) return
+    if (!matchesChartSource(tick, meta, market, symbol)) return
+    setUnavailable(null)
+    setLiveTick(tick)
+    const key = `${symbol}:${interval}:${venue}:${market}`
+    if (activeKeyRef.current !== key) return
     const duration = IV_MS[interval] ?? 60_000
     const bucket = Math.floor(time / duration) * duration
     if (formedRef.current.key !== key) formedRef.current = { key, bucket: 0, exactMinute: 0 }
-    const state = formedRef.current
-    if (bucket < state.bucket) return
-    if (state.bucket && bucket > state.bucket && (interval !== '1m' || state.exactMinute !== state.bucket)) {
-      syncTail(symbol, interval, key)
+    const formed = formedRef.current
+    if (bucket < formed.bucket) return
+    if (formed.bucket && bucket > formed.bucket && (interval !== '1m' || formed.exactMinute !== formed.bucket)) {
+      syncTail(symbol, interval, venue, market, key)
     }
-    state.bucket = bucket
-    if (interval === '1m' && state.exactMinute >= bucket) return
+    formed.bucket = bucket
+    if (interval === '1m' && formed.exactMinute >= bucket) return
     setBars((prev) => {
       const last = prev.at(-1)
       if (!last || bucket < last.t) return prev
@@ -179,8 +252,10 @@ export default function Crypto() {
     })
   }
   const applyMinute = (event: CryptoBar) => {
-    const key = `${symbol}:${interval}`
-    if (interval !== '1m' || symbol !== event.symbol || activeKeyRef.current !== key) return
+    const key = `${symbol}:${interval}:${venue}:${market}`
+    if (interval !== '1m' || activeKeyRef.current !== key) return
+    if (!matchesChartSource(event, meta, market, symbol)) return
+    setUnavailable(null)
     const { bar } = event
     if (formedRef.current.key !== key) formedRef.current = { key, bucket: 0, exactMinute: 0 }
     formedRef.current.exactMinute = Math.max(formedRef.current.exactMinute, bar.t)
@@ -192,12 +267,88 @@ export default function Crypto() {
       return [...prev.slice(0, -2), bar, last]
     })
   }
-  const topics = state?.configured ? [...new Set(state.symbols)].sort().map(code => `crypto:${code}`).join(',') : ''
-  useLiveStream<{ crypto_tick: CryptoTick; crypto_bar: CryptoBar }>(
-    topics && liveOn ? topics : null,
-    { crypto_tick: applyTick, crypto_bar: applyMinute },
+  // RO6：只在事件 venue 等于当前显示的数据来源时提示「实时不可用」。
+  const applyUnavailable = (u: CryptoUnavailable) => {
+    if (matchesChartSource(u, meta, market, symbol)) setUnavailable(u)
+  }
+
+  const stripTopics = state?.configured ? [...new Set(state.symbols)].sort().map(code => `crypto:${code}`).join(',') : ''
+  useLiveStream<{ crypto_tick: CryptoTick }>(
+    stripTopics && liveOn ? stripTopics : null,
+    { crypto_tick: applyStripTick },
     async () => symbol ? { crypto_tick: await api.cryptoPrice(symbol) } : {},
   )
+  const chartTopic = state?.configured && symbol ? cryptoTopic(venue, market, symbol) : ''
+  useLiveStream<{ crypto_tick: CryptoTick; crypto_bar: CryptoBar; crypto_unavailable: CryptoUnavailable }>(
+    chartTopic && liveOn ? chartTopic : null,
+    { crypto_tick: applyChartTick, crypto_bar: applyMinute, crypto_unavailable: applyUnavailable },
+    async () => {
+      // REST 兜底只有「自动 + 现货」语义与首选现货价一致；其余组合宁缺毋滥。
+      if (!symbol || venue !== 'auto' || market !== 'spot') return {}
+      const t = await api.cryptoPrice(symbol)
+      return { crypto_tick: { ...t, venue: t.source, market: 'spot' } }
+    },
+  )
+
+  // X3：回填更早历史（单一 venue，POST 不传 auto）。运行中每 2 秒轮询进度，可取消。
+  const stopBackfillPoll = useCallback(() => {
+    if (backfillPollRef.current !== undefined) {
+      window.clearInterval(backfillPollRef.current)
+      backfillPollRef.current = undefined
+    }
+  }, [])
+  useEffect(() => stopBackfillPoll, [stopBackfillPoll])
+
+  const beginBackfillPoll = useCallback(() => {
+    stopBackfillPoll()
+    backfillPollRef.current = window.setInterval(() => {
+      api.cryptoBackfillState().then(
+        (st) => {
+          setBackfill(st)
+          if (st.state !== 'running') {
+            stopBackfillPoll()
+            if (st.state === 'done') {
+              toast.success(`回填完成：${st.rows} 根 / ${st.pages} 页`)
+              setReloadKey(k => k + 1)
+            } else if (st.state === 'failed') {
+              toast.error(st.error || '回填失败')
+            }
+          }
+        },
+        () => {},
+      )
+    }, 2000)
+  }, [stopBackfillPoll, toast])
+
+  const bfVenue = backfillVenue(meta)
+  const bfDays = backfillDays(interval)
+  const bfRunning = backfill?.state === 'running'
+
+  const startBackfill = async () => {
+    if (!bfVenue || !bfDays || !symbol || backfillBusy) return
+    setBackfillBusy(true)
+    try {
+      const st = await api.cryptoBackfillStart({ venue: bfVenue, market, symbol, interval, days: bfDays })
+      setBackfill(st)
+      beginBackfillPoll()
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        toast.error('已有回填任务在运行')
+        beginBackfillPoll()
+      } else {
+        toast.error(e instanceof Error ? e.message : String(e))
+      }
+    } finally {
+      setBackfillBusy(false)
+    }
+  }
+  const cancelBackfill = async () => {
+    try {
+      await api.cryptoBackfillCancel()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e))
+    }
+  }
 
   const openModuleCfg = async () => {
     try {
@@ -234,13 +385,13 @@ export default function Crypto() {
   }
 
   const loadOlder = useCallback(() => {
-    const reqKey = `${symbol}:${interval}`
+    const reqKey = `${symbol}:${interval}:${venue}:${market}`
     if (!symbol || !moreRef.current || loadingMoreRef.current || earliestRef.current <= 0) return
     loadingMoreRef.current = true
     setLoadingMore(true)
     const beforeT = earliestRef.current
     api
-      .cryptoKlines(symbol, interval, beforeT, 500)
+      .cryptoKlines(symbol, interval, beforeT, 500, false, venue, market)
       .then(
         (r) => {
           if (activeKeyRef.current !== reqKey) return
@@ -272,7 +423,7 @@ export default function Crypto() {
           setLoadingMore(false)
         }
       })
-  }, [symbol, interval])
+  }, [symbol, interval, venue, market])
 
   const kline = useMemo<KlineData | null>(() => {
     if (bars.length === 0) return null
@@ -287,13 +438,13 @@ export default function Crypto() {
       high: bars.map((b) => b.h),
       low: bars.map((b) => b.l),
       volume: bars.map((b) => b.v),
-      title: `${symbol} ${IV_TEXT[interval] ?? interval}`,
+      title: `${symbol} ${IV_TEXT[interval] ?? interval}${market === 'perp' ? ' · 永续' : ''}`,
       digits: digitsFor(close[close.length - 1]),
       volUnit: baseOf(symbol),
     }, technical, undefined, palette)
   // Theme changes refresh CSS variables used while building this chart option.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bars, interval, symbol, theme, technical, palette])
+  }, [bars, interval, symbol, market, theme, technical, palette])
 
   const sync = () => {
     setBusy(true)
@@ -328,7 +479,8 @@ export default function Crypto() {
   const last = bars[bars.length - 1]
   const chg = last && last.o > 0 ? last.c / last.o - 1 : null
   const cov = state?.configured ? state.coverage.filter((c) => c.symbol === symbol) : []
-  const price = ticks[symbol]
+  const price = liveTick
+  const perpOk = perpSupported(symbol, !!state?.perpEnabled, state?.perpSymbols ?? [])
 
   return (
     <div className="page">
@@ -351,6 +503,11 @@ export default function Crypto() {
           {error}
         </div>
       )}
+      {venueNotice && (
+        <div className="rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--ink-2)]" role="status">
+          {venueNotice}
+        </div>
+      )}
 
       {state?.configured && <CryptoTickerStrip symbols={state.symbols} symbol={symbol} ticks={ticks} onSelect={selectSymbol} market={palette} />}
       {state?.configured && symbol && <CryptoSignals key={symbol} symbol={symbol} intervals={IV_TEXT} syncing={!!running} market={palette} />}
@@ -359,6 +516,24 @@ export default function Crypto() {
         <section className="panel overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-3">
             <div className="flex flex-wrap items-center gap-3">
+              <div className="seg" role="group" aria-label="交易所">
+                {venueOptions(state.venues).map((v) => (
+                  <button key={v} className={v === venue ? 'on' : ''} onClick={() => selectVenue(v)}>
+                    {venueLabel(v)}
+                  </button>
+                ))}
+              </div>
+              <div className="seg" role="group" aria-label="市场">
+                <button className={market === 'spot' ? 'on' : ''} onClick={() => selectMarket('spot')}>现货</button>
+                <button
+                  className={market === 'perp' ? 'on' : ''}
+                  disabled={!perpOk}
+                  title={perpOk ? undefined : '未启用永续或该品种未配置（设置 → 加密）'}
+                  onClick={() => selectMarket('perp')}
+                >
+                  永续
+                </button>
+              </div>
               <div className="seg">
                 {state.intervals.map((iv) => (
                   <button key={iv} className={iv === interval ? 'on' : ''} onClick={() => setInterval_(iv)}>
@@ -396,6 +571,7 @@ export default function Crypto() {
                   )}
                   {price.pct24h !== undefined && <span className={price.pct24h >= 0 ? colors.upClass : colors.downClass}>{fmtNumber(price.pct24h,2)}% / 24h</span>}
                   <span className="text-[11px] text-[var(--ink-3)] uppercase">{price.source}</span>
+                  {unavailable && <span className="tag tag-bad" title={unavailable.reason}>实时不可用</span>}
                 </div>
               )}
             </div>
@@ -414,6 +590,38 @@ export default function Crypto() {
           <div className="border-b border-[var(--line)] px-4 py-2">
             <TechnicalControls settings={technical} onChange={setTechnical} />
           </div>
+
+          {meta?.fallback && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2 text-xs text-[var(--ink-2)]" role="status">
+              <span>{fallbackNotice(meta.requestedVenue ?? venue, meta)}</span>
+              {bfVenue && bfDays && !bfRunning && (
+                <button type="button" className="btn h-7 px-2.5 text-xs" disabled={backfillBusy} onClick={startBackfill}>
+                  {backfillBusy ? '提交中…' : '回填更早历史'}
+                </button>
+              )}
+            </div>
+          )}
+          {bfRunning && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] px-4 py-2 text-xs text-[var(--ink-2)]" role="status">
+              <span className="mono">回填中：{backfill?.rows ?? 0} 根 / {backfill?.pages ?? 0} 页</span>
+              <button type="button" className="btn h-7 px-2.5 text-xs" onClick={cancelBackfill}>取消</button>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] px-4 py-1.5 text-[11px] text-[var(--ink-2)]">
+            {meta && <span className="tag tag-muted">来源 {meta.venue && meta.venue !== 'auto' ? venueLabel(meta.venue) : (meta.source ? `自动 · ${venueLabel(meta.source)}` : '自动')}</span>}
+            {meta?.lastT ? <span className="mono">最新 {label(meta.lastT, interval === '1d')}</span> : null}
+            {!meta?.fallback && bfVenue && bfDays && !bfRunning && (
+              <button
+                type="button"
+                className="text-[11px] text-[var(--ink-3)] underline-offset-2 hover:text-[var(--accent)] hover:underline disabled:opacity-50"
+                disabled={backfillBusy}
+                onClick={startBackfill}
+                title={`向前回填约 ${bfDays} 天更早历史（只补最早数据之前，中间缺口不补）`}
+              >
+                {backfillBusy ? '提交中…' : '回填更早历史'}
+              </button>
+            )}
+          </div>
           <div className="p-2">
             {kline ? (
               <Suspense fallback={<div className="empty" style={{ height: 550 }}>加载图表…</div>}>
@@ -421,7 +629,7 @@ export default function Crypto() {
                   palette={palette}
                   data={kline}
                   height={550}
-                  seriesKey={`${symbol}:${interval}`}
+                  seriesKey={`${symbol}:${interval}:${venue}:${market}`}
                   onReachLeft={loadOlder}
                   loadingMore={loadingMore}
                 />
@@ -470,9 +678,9 @@ export default function Crypto() {
               </thead>
               <tbody>
                 {cov.map((c) => (
-                  <tr key={c.interval}>
+                  <tr key={`${c.venue ?? ''}:${c.market ?? 'spot'}:${c.interval}`}>
                     <td className="font-medium">{c.symbol}</td>
-                    <td>{IV_TEXT[c.interval] ?? c.interval}</td>
+                    <td>{IV_TEXT[c.interval] ?? c.interval}{c.market === 'perp' ? ' · 永续' : ''}</td>
                     <td className="num mono">{c.count.toLocaleString()}</td>
                     <td className="mono text-xs text-[var(--ink-2)]">{label(c.first, false)}</td>
                     <td className="mono text-xs text-[var(--ink-2)]">{label(c.last, false)}</td>

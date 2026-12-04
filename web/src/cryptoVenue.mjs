@@ -1,0 +1,101 @@
+// X3：加密页交易所/市场切换纯逻辑——URL 与本地设置优先级、永续退回、主题拼接、
+// 实时事件按 venue/market 过滤、回退提示文案与回填参数。UI 组件只消费这些结果。
+
+export const VENUE_LABEL = { auto: '自动', okx: 'OKX', binance: '币安' }
+export const MARKET_LABEL = { spot: '现货', perp: '永续' }
+
+const VENUES = ['auto', 'okx', 'binance']
+const MARKETS = ['spot', 'perp']
+const STORE_KEY = 'mt.cryptoVenueMarket'
+
+export function venueLabel(v) { return VENUE_LABEL[v] ?? v }
+
+// 交易所分段按钮选项：自动 + 元数据 venues 里实际存在的交易所。
+export function venueOptions(venues) {
+  const list = Array.isArray(venues) ? venues.filter(v => v === 'okx' || v === 'binance') : []
+  return ['auto', ...list]
+}
+
+// parseVenueParams 从 hash 查询串解析 venue/market；非法或缺失返回 null。
+export function parseVenueParams(hash) {
+  const q = new URLSearchParams(String(hash ?? '').split('?')[1] ?? '')
+  const venue = q.get('venue')
+  const market = q.get('market')
+  return {
+    venue: VENUES.includes(venue) ? venue : null,
+    market: MARKETS.includes(market) ? market : null,
+  }
+}
+
+export function readStoredVenueMarket(storage) {
+  try {
+    const raw = JSON.parse(storage.getItem(STORE_KEY) ?? 'null')
+    if (!raw || typeof raw !== 'object') return { venue: null, market: null }
+    return {
+      venue: VENUES.includes(raw.venue) ? raw.venue : null,
+      market: MARKETS.includes(raw.market) ? raw.market : null,
+    }
+  } catch { return { venue: null, market: null } }
+}
+
+export function writeStoredVenueMarket(storage, venue, market) {
+  try { storage.setItem(STORE_KEY, JSON.stringify({ venue, market })) } catch { /* 无 localStorage 也可用 */ }
+}
+
+// perpSupported：永续已启用且品种在配置列表里。
+export function perpSupported(symbol, perpEnabled, perpSymbols) {
+  return !!perpEnabled && !!symbol && Array.isArray(perpSymbols) && perpSymbols.includes(symbol)
+}
+
+// resolveVenueMarket：URL 优先于本地设置，缺省 auto/spot。
+// URL 指定永续但品种不支持时退回现货并给出一行提示；本地设置的永续不支持时静默退回。
+export function resolveVenueMarket({ hash, stored, symbol, perpEnabled, perpSymbols }) {
+  const url = parseVenueParams(hash)
+  const venue = url.venue ?? stored?.venue ?? 'auto'
+  let market = url.market ?? stored?.market ?? 'spot'
+  let notice = ''
+  if (market === 'perp' && !perpSupported(symbol, perpEnabled, perpSymbols)) {
+    if (url.market === 'perp') {
+      notice = '未启用永续或该品种未配置（设置 → 加密），已退回现货'
+    }
+    market = 'spot'
+  }
+  return { venue, market, notice }
+}
+
+// cryptoTopic：SSE 主题 crypto:VENUE:MARKET:SYM（venue=auto 即 crypto:auto:MARKET:SYM）。
+export function cryptoTopic(venue, market, symbol) {
+  return `crypto:${venue}:${market}:${symbol}`
+}
+
+// effectiveVenue：图表实际数据来源。venue=auto（含回退）时取返回里的 source；无数据为空。
+export function effectiveVenue(meta) {
+  if (!meta) return ''
+  if (meta.venue && meta.venue !== 'auto') return meta.venue
+  return meta.source ?? ''
+}
+
+// fallbackNotice：fallback=true 时的明确提示，不悄悄替换来源。
+export function fallbackNotice(requestedVenue, meta) {
+  const actual = meta?.venue && meta.venue !== 'auto'
+    ? venueLabel(meta.venue)
+    : (meta?.source ? venueLabel(meta.source) : '自动（多源合并）')
+  return `所选交易所（${venueLabel(requestedVenue)}）暂无该周期数据，已回退至 ${actual}`
+}
+
+// matchesChartSource：实时 bar/tick 与 crypto_unavailable 共用——
+// 事件的 venue 必须等于图表当前实际数据来源，market/symbol 也须一致，避免混入两家交易所。
+export function matchesChartSource(event, meta, market, symbol) {
+  const eff = effectiveVenue(meta)
+  return !!eff && !!event && event.venue === eff && event.market === market && event.symbol === symbol
+}
+
+// BACKFILL_DAYS：各周期「回填更早历史」默认天数；不支持的周期（如 4h）返回 null，隐藏入口。
+export const BACKFILL_DAYS = { '1m': 3, '5m': 14, '15m': 30, '1h': 90, '1d': 365 }
+export function backfillDays(interval) { return BACKFILL_DAYS[interval] ?? null }
+
+// backfillVenue：POST 必须用实际 venue（不能传 auto）；为空时隐藏回填入口。
+export function backfillVenue(meta) {
+  const eff = effectiveVenue(meta)
+  return eff === 'okx' || eff === 'binance' ? eff : ''
+}

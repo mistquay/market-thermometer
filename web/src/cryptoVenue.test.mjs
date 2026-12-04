@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  BACKFILL_DAYS, backfillDays, backfillVenue, cryptoTopic, effectiveVenue, fallbackNotice,
+  matchesChartSource, parseVenueParams, perpSupported, readStoredVenueMarket, resolveVenueMarket,
+  venueOptions, writeStoredVenueMarket,
+} from './cryptoVenue.mjs'
+
+const memStorage = () => {
+  const m = new Map()
+  return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) }
+}
+
+test('parseVenueParams 只接受合法 venue/market，非法与缺失返回 null', () => {
+  assert.deepEqual(parseVenueParams('#/crypto?symbol=BTCUSDT&venue=binance&market=perp'), { venue: 'binance', market: 'perp' })
+  assert.deepEqual(parseVenueParams('#/crypto?venue=bybit&market=swap'), { venue: null, market: null })
+  assert.deepEqual(parseVenueParams('#/crypto?symbol=BTCUSDT'), { venue: null, market: null })
+  assert.deepEqual(parseVenueParams(''), { venue: null, market: null })
+  assert.deepEqual(parseVenueParams(null), { venue: null, market: null })
+})
+
+test('本地设置读写与非法值防御', () => {
+  const s = memStorage()
+  assert.deepEqual(readStoredVenueMarket(s), { venue: null, market: null })
+  writeStoredVenueMarket(s, 'okx', 'perp')
+  assert.deepEqual(readStoredVenueMarket(s), { venue: 'okx', market: 'perp' })
+  s.setItem('mt.cryptoVenueMarket', '{bad json')
+  assert.deepEqual(readStoredVenueMarket(s), { venue: null, market: null })
+  s.setItem('mt.cryptoVenueMarket', JSON.stringify({ venue: 'bybit', market: 'swap' }))
+  assert.deepEqual(readStoredVenueMarket(s), { venue: null, market: null })
+})
+
+test('resolveVenueMarket：URL 优先于本地设置，缺省 auto/spot', () => {
+  const stored = { venue: 'okx', market: 'spot' }
+  assert.deepEqual(resolveVenueMarket({ hash: '#/crypto?venue=binance&market=spot', stored }), { venue: 'binance', market: 'spot', notice: '' })
+  assert.deepEqual(resolveVenueMarket({ hash: '#/crypto?symbol=BTCUSDT', stored }), { venue: 'okx', market: 'spot', notice: '' })
+  assert.deepEqual(resolveVenueMarket({ hash: '', stored: null }), { venue: 'auto', market: 'spot', notice: '' })
+  // URL 只给 venue 时 market 仍取本地设置。
+  assert.deepEqual(resolveVenueMarket({ hash: '#/crypto?venue=binance', stored: { venue: null, market: 'perp' }, symbol: 'BTCUSDT', perpEnabled: true, perpSymbols: ['BTCUSDT'] }), { venue: 'binance', market: 'perp', notice: '' })
+})
+
+test('resolveVenueMarket：URL 永续不支持时退回现货并提示；本地设置永续不支持静默退回', () => {
+  const urlPerp = resolveVenueMarket({ hash: '#/crypto?market=perp', symbol: 'ETHUSDT', perpEnabled: true, perpSymbols: ['BTCUSDT'] })
+  assert.equal(urlPerp.market, 'spot')
+  assert.ok(urlPerp.notice.includes('设置 → 加密'))
+  const disabled = resolveVenueMarket({ hash: '#/crypto?market=perp', symbol: 'BTCUSDT', perpEnabled: false, perpSymbols: ['BTCUSDT'] })
+  assert.equal(disabled.market, 'spot')
+  assert.ok(disabled.notice.length > 0)
+  const storedPerp = resolveVenueMarket({ hash: '', stored: { venue: null, market: 'perp' }, symbol: 'ETHUSDT', perpEnabled: true, perpSymbols: ['BTCUSDT'] })
+  assert.equal(storedPerp.market, 'spot')
+  assert.equal(storedPerp.notice, '')
+  const ok = resolveVenueMarket({ hash: '#/crypto?market=perp', symbol: 'BTCUSDT', perpEnabled: true, perpSymbols: ['BTCUSDT'] })
+  assert.equal(ok.market, 'perp')
+  assert.equal(ok.notice, '')
+})
+
+test('perpSupported 与 venueOptions', () => {
+  assert.equal(perpSupported('BTCUSDT', true, ['BTCUSDT']), true)
+  assert.equal(perpSupported('ETHUSDT', true, ['BTCUSDT']), false)
+  assert.equal(perpSupported('BTCUSDT', false, ['BTCUSDT']), false)
+  assert.equal(perpSupported('', true, ['BTCUSDT']), false)
+  assert.deepEqual(venueOptions(['okx', 'binance']), ['auto', 'okx', 'binance'])
+  assert.deepEqual(venueOptions(['binance']), ['auto', 'binance'])
+  assert.deepEqual(venueOptions(null), ['auto'])
+})
+
+test('cryptoTopic 拼接（含 auto）', () => {
+  assert.equal(cryptoTopic('binance', 'perp', 'BTCUSDT'), 'crypto:binance:perp:BTCUSDT')
+  assert.equal(cryptoTopic('auto', 'spot', 'ETHUSDT'), 'crypto:auto:spot:ETHUSDT')
+})
+
+test('effectiveVenue：auto 取实际 source，单一 venue 取 venue', () => {
+  assert.equal(effectiveVenue({ venue: 'binance', source: 'binance' }), 'binance')
+  assert.equal(effectiveVenue({ venue: 'auto', source: 'okx' }), 'okx')
+  assert.equal(effectiveVenue({ venue: 'auto', source: '' }), '')
+  assert.equal(effectiveVenue(null), '')
+})
+
+test('fallbackNotice 文案', () => {
+  assert.equal(fallbackNotice('binance', { venue: 'okx' }), '所选交易所（币安）暂无该周期数据，已回退至 OKX')
+  assert.equal(fallbackNotice('binance', { venue: 'auto', source: 'okx' }), '所选交易所（币安）暂无该周期数据，已回退至 OKX')
+  assert.equal(fallbackNotice('okx', { venue: 'auto', source: '' }), '所选交易所（OKX）暂无该周期数据，已回退至 自动（多源合并）')
+})
+
+test('matchesChartSource：crypto_unavailable 只在 venue 等于当前显示来源时提示', () => {
+  const meta = { venue: 'okx', source: 'okx' }
+  assert.equal(matchesChartSource({ venue: 'binance', market: 'spot', symbol: 'BTCUSDT' }, meta, 'spot', 'BTCUSDT'), false)
+  assert.equal(matchesChartSource({ venue: 'okx', market: 'spot', symbol: 'BTCUSDT' }, meta, 'spot', 'BTCUSDT'), true)
+  assert.equal(matchesChartSource({ venue: 'okx', market: 'perp', symbol: 'BTCUSDT' }, meta, 'spot', 'BTCUSDT'), false)
+  assert.equal(matchesChartSource({ venue: 'okx', market: 'spot', symbol: 'ETHUSDT' }, meta, 'spot', 'BTCUSDT'), false)
+  // 回退后显示来源是 auto 里的实际 source（okx），binance 的不可用事件不提示（RO6）。
+  const fallbackMeta = { venue: 'auto', source: 'okx', fallback: true }
+  assert.equal(matchesChartSource({ venue: 'binance', market: 'spot', symbol: 'BTCUSDT' }, fallbackMeta, 'spot', 'BTCUSDT'), false)
+  assert.equal(matchesChartSource({ venue: 'okx', market: 'spot', symbol: 'BTCUSDT' }, fallbackMeta, 'spot', 'BTCUSDT'), true)
+  assert.equal(matchesChartSource(null, meta, 'spot', 'BTCUSDT'), false)
+  assert.equal(matchesChartSource({ venue: 'okx', market: 'spot', symbol: 'BTCUSDT' }, null, 'spot', 'BTCUSDT'), false)
+})
+
+test('matchesChartSource：实时 bar/tick 按 venue、market 过滤，不混两家交易所', () => {
+  const meta = { venue: 'binance', source: 'binance' }
+  const bar = { venue: 'binance', market: 'spot', symbol: 'BTCUSDT' }
+  const tick = { venue: 'binance', market: 'spot', symbol: 'BTCUSDT' }
+  assert.equal(matchesChartSource(bar, meta, 'spot', 'BTCUSDT'), true)
+  assert.equal(matchesChartSource(tick, meta, 'spot', 'BTCUSDT'), true)
+  assert.equal(matchesChartSource({ ...bar, venue: 'okx' }, meta, 'spot', 'BTCUSDT'), false)
+  assert.equal(matchesChartSource({ ...bar, market: 'perp' }, meta, 'spot', 'BTCUSDT'), false)
+  // venue=auto 时按实际 source 过滤。
+  const autoMeta = { venue: 'auto', source: 'okx' }
+  assert.equal(matchesChartSource({ ...bar, venue: 'okx' }, autoMeta, 'spot', 'BTCUSDT'), true)
+  assert.equal(matchesChartSource(bar, autoMeta, 'spot', 'BTCUSDT'), false)
+})
+
+test('backfillDays 默认天数与不支持周期', () => {
+  assert.deepEqual(BACKFILL_DAYS, { '1m': 3, '5m': 14, '15m': 30, '1h': 90, '1d': 365 })
+  assert.equal(backfillDays('1m'), 3)
+  assert.equal(backfillDays('5m'), 14)
+  assert.equal(backfillDays('15m'), 30)
+  assert.equal(backfillDays('1h'), 90)
+  assert.equal(backfillDays('1d'), 365)
+  assert.equal(backfillDays('4h'), null)
+})
+
+test('backfillVenue：auto 时取实际 venue，空则隐藏入口，绝不返回 auto', () => {
+  assert.equal(backfillVenue({ venue: 'auto', source: 'okx' }), 'okx')
+  assert.equal(backfillVenue({ venue: 'binance', source: 'binance' }), 'binance')
+  assert.equal(backfillVenue({ venue: 'auto', source: '' }), '')
+  assert.equal(backfillVenue(null), '')
+})
