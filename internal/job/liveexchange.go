@@ -251,6 +251,7 @@ func (h *LiveQuoteHub) dialExchange(ctx context.Context, feed exchangeFeed, url,
 	}
 	connected := time.Now()
 	warned := false
+	staleWarned := false
 	for ctx.Err() == nil {
 		raw, err := conn.ReadMessage(35 * time.Second)
 		if err != nil {
@@ -258,7 +259,15 @@ func (h *LiveQuoteHub) dialExchange(ctx context.Context, feed exchangeFeed, url,
 		}
 		if symbol, event := feed.decode(raw); symbol != "" && ctx.Err() == nil {
 			if event.Type == "crypto_liquidation" {
-				h.publishLiquidation(feed.source, symbol, event)
+				// RQ2：事件时间早于当前 60 秒以上的旧强平直接丢弃，不推送、不计入汇总；每连接只记一次日志。
+				if liq, ok := event.Data.(CryptoLiquidation); ok && isStaleLiquidation(liq.Time, time.Now()) {
+					if !staleWarned {
+						staleWarned = true
+						log.Printf("live: %s %s 丢弃过期强平事件（早于当前 60 秒以上）", feed.source, url)
+					}
+				} else {
+					h.publishLiquidation(feed.source, symbol, event)
+				}
 			} else {
 				h.publishCrypto(feed.source, feed.market, symbol, event)
 			}
@@ -436,6 +445,11 @@ func okxLiqSide(posSide, side string) string {
 		}
 	}
 	return ""
+}
+
+// isStaleLiquidation 判断强平事件是否过期（早于当前时间 60 秒以上，RQ2）。
+func isStaleLiquidation(eventMS int64, now time.Time) bool {
+	return now.UnixMilli()-eventMS > 60_000
 }
 
 // decodeBinanceForceOrder 解析 forceOrder 强平事件。o 对象与顶层的大小写冲突键全部显式声明

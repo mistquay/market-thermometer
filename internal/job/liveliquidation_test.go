@@ -1,7 +1,12 @@
 package job
 
 import (
+	"context"
+	"fmt"
+	"io"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -83,6 +88,68 @@ func TestOKXLiqSideNetMode(t *testing.T) {
 	_, ev := decodeOKXLive(raw, map[string]string{"BTC-USDT-SWAP": "BTCUSDT"}, nil)
 	if liq, ok := ev.Data.(CryptoLiquidation); !ok || liq.Side != "long" {
 		t.Fatalf("net+sell 应映射 long：%+v", ev.Data)
+	}
+}
+
+// RQ2：事件时间早于当前 60 秒以上判为过期；60 秒以内（含边界）不过期。
+func TestIsStaleLiquidation(t *testing.T) {
+	now := time.UnixMilli(1796357055900)
+	if !isStaleLiquidation(now.UnixMilli()-60_001, now) {
+		t.Fatal("早于 60 秒以上应判过期")
+	}
+	if isStaleLiquidation(now.UnixMilli()-60_000, now) {
+		t.Fatal("恰好 60 秒不应判过期")
+	}
+	if isStaleLiquidation(now.UnixMilli()-1_000, now) {
+		t.Fatal("1 秒前不应判过期")
+	}
+	if isStaleLiquidation(now.UnixMilli()+5_000, now) {
+		t.Fatal("未来时间不应判过期")
+	}
+}
+
+// RQ2：端到端——早于当前 60 秒以上的旧强平经 WS 不推送，60 秒内的新强平正常推送。
+func TestLiveExchangeDropsStaleLiquidation(t *testing.T) {
+	now := time.Now().UnixMilli()
+	msg := func(ts int64) []byte {
+		return []byte(fmt.Sprintf(`{"e":"forceOrder","E":%d,"o":{"s":"BTCUSDT","S":"SELL","o":"LIMIT","f":"IOC","q":"0.014","p":"9910","ap":"9910","X":"FILLED","l":"0.014","z":"0.014","T":%d}}`, ts, ts))
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rw, closeConn := hijackHandshake(t, w, r)
+		defer closeConn()
+		if rw == nil || readClientFrame(rw) != nil {
+			return
+		}
+		writeWSText(rw, msg(now-120_000)) // 旧强平（约 2 分钟前）
+		writeWSText(rw, msg(now))         // 新强平
+		io.Copy(io.Discard, rw)
+	}))
+	defer srv.Close()
+	h := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer h.Close()
+	ch, stop := h.Subscribe("crypto:liq:binance:BTCUSDT")
+	defer stop()
+	feed := exchangeFeed{source: "binance", market: "perp", symbols: []string{"BTCUSDT"},
+		urls: []string{"ws" + strings.TrimPrefix(srv.URL, "http")}, args: map[string]any{}, decode: decodeBinanceForceOrder, liq: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	go h.runExchange(ctx, feed, "")
+	select {
+	case ev := <-ch:
+		liq, ok := ev.Data.(CryptoLiquidation)
+		if ev.Type != "crypto_liquidation" || !ok {
+			t.Fatalf("首个事件应为新强平：%+v", ev)
+		}
+		if liq.Time != now {
+			t.Fatalf("旧强平应被丢弃，收到 Time=%d want %d", liq.Time, now)
+		}
+	case <-ctx.Done():
+		t.Fatal("未收到新强平")
+	}
+	select {
+	case ev := <-ch:
+		t.Fatalf("旧强平不应推送：%+v", ev)
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 
