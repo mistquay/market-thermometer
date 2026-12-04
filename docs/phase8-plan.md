@@ -8,6 +8,65 @@
 
 ---
 
+## 阶段八完成记录（2026-12-04 收口）
+
+> 本节为阶段八收口小结。任务细节、实测数据与逐轮审核修复见 §5 进度表与 §6 审核修复记录；生产升级验证事项与备份步骤见 `docs/handoff.md`「阶段八生产验证清单」。第十六轮收尾提交：RV1 `90f9febc4b`、RV2 `c28701e4d0`。
+
+### 做了什么
+
+- **S1–S3（实测 spike）**：候选新闻源 30 分钟并发采样与字段/重要度结论（`docs/news-sources.md`）；gotdx 扩展能力按可用/不稳定/不可用分级（`docs/tdx-capabilities.md`）；币安主站/Vision 镜像/fstream 与 OKX 永续 REST/WS 多路径可达性（`docs/crypto-venues.md`），可达性按运行时健康状态处理、不写死。
+- **S4**：`crypto_bar` 增加 `venue`/`market` 维度，主键改 `(venue,market,symbol,interval,t)`，幂等迁移标记 `crypto_bar_venue_market_v2`；副本迁移前后 20 组行数一致、BTCUSDT 1d 抽查 50 根逐字段一致。
+- **N1**：`mt.db` `news_item`/`news_code` 存储与分级保留（普通快讯 7 天；重要度 ≥2 或关联自选/持仓、公告 365 天，`news.retention` 可配），每小时分批清理。
+- **N2**：`plugin.KindNews` 与 9 个内置 Go 新闻源（东财 101/102、新浪、华尔街见闻、同花顺、东财公告、OKX 公告、CoinDesk/Cointelegraph RSS），纯文本/UTC/代码归一/限速退避/脱敏 fixture；金十实现但默认关闭；外部子进程协议补 `news.fetch`。
+- **N3**：`NewsHub` 错峰轮询（A 股交易时段 20s/非交易 90s、加密 60s），跨源字符 bigram 聚类去重与规则版重要度 0–3（命中原因写 `tags`，关键词词典可编辑）。
+- **N4**：`/api/news`（since/after/before 复合游标、kind/collapse 筛选）与个股新闻 REST；SSE 主题 `news`/`news:important`（不计入 16 个混合主题上限），大批量走 `news_summary`。
+- **N5**：全站快讯抽屉 + 首页紧凑卡片，REST 首屏 + SSE 增量 + 断线补拉，重要度 ≥2 标红「突发」、3 分顶栏滚动，市场/重要度/只看自选持仓筛选。
+- **N6**：个股新闻/公告标签页（与 Quote 共用一次请求）与 K 线重要新闻标记（Asia/Shanghai 日期聚合、非交易日顺延、无后续交易日不打标记）。
+- **N7**：突发新闻推送（importance=3 或 ≥2 且关联自选/持仓），同簇跨重启去重、每渠道 10 分钟最多 5 条即时超出合并摘要、静默时段沿用告警口径；**默认关闭**。
+- **N8**：盘后简报「当日关键新闻」节（规则版前 10 条；模型版 `<<<NEWS ... NEWS>>>` 不可信分隔块 + 输出标注）；可选 LLM 利好/利空标签（**默认关闭**，需 `MT_RESEARCH_AI_*`，每日 200 次上限存库跨重启）。
+- **X1/X1b**：币安现货 REST/WS 候选主站→Vision 公共镜像，451/403 短路 30 分钟记源健康、到期重新探测、固定地址不切换；`pmws` 换镜像仍保持币安现货 bookTicker 中间价语义（运行中的 mt-t41.exe 旧二进制不受影响）。
+- **X2**：OKX `-SWAP` 与币安 U 本位永续 K 线/资金费率/持仓量同步（`crypto_funding`/`crypto_oi` 新表），`crypto.perp` **默认关闭**；币安 fapi 无公共镜像只短路；`mt crypto perp-sync`/`perp-reset` 一次性命令。
+- **X3**：加密页交易所（自动/OKX/币安）与现货/永续切换（URL+本地设置、URL 优先），实际来源角标与回退明确提示，单一 venue 向前分页回填（页数上限/限速/可取消/进度可见），`crypto.primary` 热生效；SSE `crypto:VENUE:MARKET:SYM`（旧主题兼容为首选交易所现货）。
+- **X4**：合约指标面板（资金费率年化按实测间隔中位数、持仓量叠加永续价、基差**不年化**、多空账户比、实时强平流只推送不入库）与「杠杆过热/冰点」共振信号（status 区分 triggered/insufficient）；强平流每主题每秒 ≤20 条、超出汇总计数守恒，OKX 数量按 ctVal 换算币数。
+- **T1**：TDX MAC 行业/概念板块每日同步（`board`/`board_member`，按范围整体替换、失败退避 1h→24h），Brinson 归因三级回退 tdx→etf→none 并带行业/基准收益来源列；个股板块标签与板块只读接口。副本两轮实测成员 52038/52582 行，自选 4 股组合「其他」权重 100%→0%。
+- **T2**：资金流/盘中异动/涨跌排行按需拉取 + 短缓存（交易 60s/非交易 30min/失败 ≤60s）进看盘页与首页卡片；异动可作新闻源 `tdx_unusual`（**默认关闭**、importance 1 不推送）；RU1 去 float32 噪声、RU2 尾部偏移记忆、RV1 过滤板块/指数代码。
+- **T3 不做**：100 页 ExList/GoodsList（约 30000 条）扫描未发现港股/商品期货/国债期货真实代码（结论未知、不猜代码）；股指期货 IC2612 可取日线但全球市场页暂无该需求。重启条件见 §5 T3 行。
+- **P1/P2 未开工**：akshare/TdxQuant 外部插件属重量级依赖或依赖本机闭源终端，须用户同意后再做。
+
+### 默认关闭、需要用户自己打开的功能
+
+| 功能 | 配置键（默认值） | 打开方法 |
+|---|---|---|
+| 永续同步、合约指标面板与强平流 | `crypto.perp.enabled=false`（旧配置缺键按关闭） | 设置 → 系统配置整份编辑 `crypto.perp`：`enabled=true`；`venues` 缺省 `[okx]`、`symbols` 缺省 `[BTCUSDT,ETHUSDT,SOLUSDT]`，保存热生效；也可 `mt crypto perp-sync -db <路径>` 一次性同步。设置页无单独开关（只有「加密默认交易所」下拉框）。 |
+| 突发新闻推送 | `news.push.enabled=false`（缺键不会因此开启） | 设置 → 通知「新闻突发推送」开关与阈值（默认全局 3 分、关联自选/持仓 2 分），保存热生效；复用现有通知渠道与静默时段。 |
+| LLM 新闻标签 | `news.llmTags=false` | 先配置 `MT_RESEARCH_AI_BASE_URL`/`MT_RESEARCH_AI_MODEL`/`MT_RESEARCH_AI_API_KEY`（OpenAI 兼容），再在系统配置置 `news.llmTags=true`；未配置自动关闭，每日 200 次上限。 |
+| 通达信盘中异动新闻源 | `news.sources` 默认不含 `tdx_unusual` | 设置 → 通知「新闻采集源」勾选「通达信盘中异动」保存（交易时段 60s 采集、重要度 1、不参与推送）。 |
+| 金十快讯 | `news.sources` 默认不含 `jin10` | 同一新闻源列表勾选；请求头可能失效，VIP `lock=true` 条目过滤。 |
+
+说明：新闻采集本身**默认开启**（`news.enabled=true`，上述 9 源），`mt serve` 下 `-news=auto` 跟随 `-schedule`；`-schedule=false` 且不带 `-news` 时不采集，`-news=off` 禁止外部新闻请求。N5 原稿的「声音提醒（默认关闭、可选开启）」未实现（前端未见声音播放代码）。
+
+### 已知限制与遗留风险
+
+| 事项 | 影响 | 规避 / 现状 |
+|---|---|---|
+| 启动预热占用 DuckDB 写锁约 67 秒（RQ7：`saveScreenerSnapshot` 逐行 INSERT 约 9ms/行 × 7440 行；冷构建总耗时约 2 分 31 秒） | 启动预热期间加密 `SaveKlines` 等写库排队 | 加密首屏已改「先读本地 + singleflight 后台补拉 + 最多等 5 秒」（RP1）；批量 INSERT 优化未做（超出本轮授权，记录于 handoff）。 |
+| 回填不补中间缺口（RO5） | 单一 venue 历史只从最早一根向前延伸，中间时段缺口仍在 | 入口文案统一「回填更早历史」；中间缺口可用 auto 多源合并读取，缺口补齐留待后续。 |
+| OKX 强平 ctVal 获取失败（RQ1/RS4） | `qty`/`qtyUsd` 为 null，汇总计 `qtyUsdMissing`，金额合计只算非空 | 失败品种按 10 分钟重试直到成功；403/451 记 `okx-rest-instruments` 短路 30 分钟。 |
+| 币安 forceOrder 单品种流、无公共镜像（X4/RQ5） | 每品种一条连接；fstream 451/403 时该 venue 强平流不可用 | 推 `crypto_unavailable` 提示；可达性按运行时健康状态处理，恢复后自动切回。 |
+| `pm_spot` 历史错值未清理（RO0） | 修复前 bookTicker 大小写冲突写入错误中间价（夹具旧解码 mid=4.2441），历史行保留 | 新数据有「与 REST 参考价偏差超 20% 丢弃」保护；历史行是否清理由用户决定。 |
+| 当日首次异动请求约 7.5 秒（RU2；本轮实测 7.4 秒） | 指数+二分尾部定位（探测上限 24），当日第一次请求慢 | 同日后续从记忆偏移取尾约 0.3 秒；交易 60s/非交易 30min 缓存 + singleflight 合并并发。 |
+| OKX 持仓量仅 USD 口径（RN2） | `crypto_oi.oi` 为 NULL、REST `oi:null` | 面板用 `oiUsd`；币安为数值。 |
+| `board_member` 六位代码撞码假设（RT3） | 当前假设北交所与沪深个股无撞码；将来纳入指数/B 股会撞码 | 纳入时需加市场列并改主键 `(board_code,market,stock_code)`，读取侧按市场过滤（升级路径见 handoff）。 |
+| 新闻源部分字段语义未验证（S1/RA3） | 东财 `titleColor` 仅 102 计分；新浪 `tag`、同花顺 `color` 等稳定重要度语义未知 | 未知字段按 0 处理；金十默认关闭；财联社签名脆弱不做。 |
+| 真实 LLM 接口与真实推送渠道未在生产验证 | N8 模型版/标签全部 httptest 假模型；N7 仅副本 dry-run | 开启 `news.llmTags`/`news.push` 后由用户在生产小流量自行确认。 |
+| N7 推送窗口内容只在内存 | 进程退出丢失未推送的窗口内容，不补推 | 规格允许（第六轮决策）；发送失败条目转本渠道窗口摘要补发。 |
+| 强平金额合计只统计逐条事件 | 限流汇总无多/空拆分，无法归属方向 | 汇总行显示 `qtyUsdMissing`；近 5 分钟多/空合计只算非空逐条金额。 |
+| TDX MAC 节点健康（S2/RA4） | 拨号成功不代表协议可用（实测有节点接受 TCP 后立即断连） | 逐台一页轻量探测选站；板块同步失败退避 1h→24h（RT2），单板块失败跳过保留旧数据。 |
+
+### 进度表终态
+
+除 P1/P2（未开工，待用户确认）与 T3（不做，原因与重启条件见 §5）外，S1–S4、N1–N8、X1–X4、T1–T2 全部完成并经 Claude 逐轮审核；第十六轮 RV1/RV2 修复见 §6。
+
 ## 0. 调研结论
 
 ### 0.1 用户给的三个数据源
@@ -326,10 +385,10 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | X3 | 加密页交易所与现货 / 永续切换 | [x] | 后端第九轮完成（接口清单见审核修复记录 X3 行）。本轮前端完成：交易所（自动/OKX/币安，只显示 venues 里有的）与市场（现货/永续，未启用或品种未配置置灰带 title）分段按钮；选择写 URL（venue/market）与 localStorage，URL 优先，切换品种保留；URL 永续不支持自动退回现货并一行提示。图表角标显示实际来源（venue，auto 附 source）与 lastT；fallback=true 显示「所选交易所（X）暂无该周期数据，已回退至 Y」+「回填更早历史」按钮，fallback=false 角标旁不显眼入口；POST 用实际 venue（auto 取 source，空则隐藏），days 默认 1m=3/5m=14/15m=30/1h=90/1d=365，4h 隐藏；2 秒轮询进度（行数/页数）、可取消、完成重载 K 线、409 提示「已有回填任务在运行」、400 直显后端文案。实时价改订阅 crypto:VENUE:MARKET:SYM（auto 即 crypto:auto:MARKET:SYM），crypto_unavailable 与 bar/tick 均按 venue=实际来源+market+symbol 过滤；顶部行情条沿用旧主题不受影响。两种渲染器经 seriesKey（含 venue/market）支持切换，未改生命周期代码。设置页系统 tab 新增「加密默认交易所」下拉框，整份配置保存热生效。纯函数 cryptoVenue.mjs 12 项行为测试；npm build/test（82/82）/lint 0 error 0 warning。浏览器点验由 Claude 完成。提交见审核修复记录 X3 前端行。 |
 | X4 | 合约指标面板 | [x] | 后端第十一轮完成（多空比数据源 + crypto_lsr 存储同步 + perp-reset；derivatives REST funding 年化按实测间隔 / oi 叠加价 / basis 不年化 / lsr / signals / asOf；resonance derivatives 字段；强平流 crypto:liq:VENUE:SYM 每秒 ≤20 条 + 汇总计数守恒，只推送不入库）。本轮第十二轮 RQ1–RQ7 修复（ctVal 换算可空数量、过期强平丢弃、信号 status、真实 forceOrder 夹具、现货基差补齐、预热占锁测量）+ 前端面板完成：K 线下方「合约指标」面板（仅 perpEnabled 且品种已配置显示，否则一行说明）；交易所切换只列 perp.venues（元数据新增 perpVenues），默认跟随页面 venue，面板内切换不改页面 venue/URL；天数 1/7/30 默认 7；资金费率柱状+年化副轴折线、持仓量 oiUsd+副轴永续价（null 断开）、基差 basisPct+0 轴参考线（<24 点提示现货不足）、多空比（tooltip 占比可空）；空序列「暂无数据」；triggered 信号徽标（杠杆过热红/冰点蓝）上面板与周期共振条、insufficient 灰字说明；右侧实时强平最近 50 条（方向/价/量/金额，null→—，汇总行含 qtyUsdMissing，近 5 分钟多/空合计只算非空，crypto_unavailable 提示），切换交易所/品种清空并唯一订阅。纯函数 cryptoPerp.mjs 7 组行为测试；npm build/test 92/92/lint 0 error 0 warning，echarts 单分块不切分。浏览器点验由 Claude 完成。提交见审核修复记录 X4/RQ 行。 |
 | T1 | TDX 行业和概念板块映射 | [x] | 后端与前端展示完成。board/board_member 幂等建表与按范围整体替换；MAC 专用主站单连接串行（≥350ms、单轮 ≤3000 次调用、逐台轻量探测选站）；每日同步跟随 -schedule（false 不对外请求），`mt tdx boards-sync` 一次性命令；归因三级回退 tdx→etf→none，响应新增 holdings[].industrySource。副本（data/scratch/p8/db）两轮实测：第一轮行业 128、概念 269、成员 52038 行、调用 872 次、失败板块 2（跳过保留旧数据）、耗时 413.6s；第二轮补齐上轮失败板块，成员 52582 行、调用 876 次、失败 1（880697 旧成员保留）、耗时 381.2s。抽查 600519→酿酒、000001→全国性银行、300750→电池 与常识一致；自选 4 股临时组合「其他」权重 100%→0%。第十五轮前端：只读接口 `GET /api/stocks/{code}/boards`（需登录、非 6 位数字 400、无数据 industry=null/concepts=[]/updatedAt=0）+ 看盘页个股标题旁主行业/概念标签（概念最多 5 个、超出 +N 悬停列全部、纯文本不可点击）+ 组合归因表「行业来源/基准收益来源」列。提交 `85610f9`、`e7d8b87`、`5ef5eb7`、`840abdb`、`7a3f96045c`、`8823c7ed6d`。 |
-| T2 | 资金流、异动、涨跌排行 | [x] | 后端与前端完成。按需拉取+短缓存（交易时段 60s/非交易 30min/失败 ≤60s）+singleflight；REST `/api/tdx/capital-flow\|unusual\|top-board`（需登录、小驼峰、source/asOf/cached、失败 200+available:false）；异动进 NewsHub 源 tdx_unusual（默认关闭、交易时段 60s 采集、稳定 ID 去重、importance 固定 1 不推送）。2026-12-04 15:03 温和实测四接口均成功（字段样例见 docs/tdx-capabilities.md）。第十五轮 RU1：排行价格按 2 位、指标值按 4 位舍入去 float32 噪声；RU2：异动尾部偏移按市场+交易日记忆，缓存过期后再次请求由约 24 次探测≈8.0s 降为 2 次探测≈0.3s（假客户端计数估算）。前端：看盘页个股资金流折叠面板（默认折叠展开才请求、仅 A 股个股、万/亿缩写+涨跌配色、不可用灰字）；首页「今日市场」盘中异动（20 条）与涨跌排行（5 类各 10 条）卡片（进入视口才请求、交易时段 60s 自动刷新、页面隐藏暂停、功能定制 tdxUnusual/tdxTopBoard 可隐藏默认显示）；设置页新闻源列表含 tdx_unusual（默认不勾选）。纯函数 tdxView.mjs 8 组行为测试；npm build/test 101/101/lint 0 error 0 warning。浏览器点验由 Claude 完成。提交 `235b2d24b1`、`898d266f57`、`7463a51b36`、`57937e7c2d`、`907771fb07`、`1d406938f8`、`e1d14bea43`、`37ccbd6e0c`、`85b0206ee4`、`8823c7ed6d`。 |
+| T2 | 资金流、异动、涨跌排行 | [x] | 后端与前端完成。按需拉取+短缓存（交易时段 60s/非交易 30min/失败 ≤60s）+singleflight；REST `/api/tdx/capital-flow\|unusual\|top-board`（需登录、小驼峰、source/asOf/cached、失败 200+available:false）；异动进 NewsHub 源 tdx_unusual（默认关闭、交易时段 60s 采集、稳定 ID 去重、importance 固定 1 不推送）。2026-12-04 15:03 温和实测四接口均成功（字段样例见 docs/tdx-capabilities.md）。第十五轮 RU1：排行价格按 2 位、指标值按 4 位舍入去 float32 噪声；RU2：异动尾部偏移按市场+交易日记忆，缓存过期后再次请求由约 24 次探测≈8.0s 降为 2 次探测≈0.3s（假客户端计数估算）。前端：看盘页个股资金流折叠面板（默认折叠展开才请求、仅 A 股个股、万/亿缩写+涨跌配色、不可用灰字）；首页「今日市场」盘中异动（20 条）与涨跌排行（5 类各 10 条）卡片（进入视口才请求、交易时段 60s 自动刷新、页面隐藏暂停、功能定制 tdxUnusual/tdxTopBoard 可隐藏默认显示）；设置页新闻源列表含 tdx_unusual（默认不勾选）。纯函数 tdxView.mjs 8 组行为测试；npm build/test 101/101/lint 0 error 0 warning。浏览器点验由 Claude 完成。第十六轮 RV1：异动过滤板块/指数代码（REST 与新闻源共用，见 §6 RV1 行与 docs/tdx-capabilities.md），提交 `90f9febc4b`。提交 `235b2d24b1`、`898d266f57`、`7463a51b36`、`57937e7c2d`、`907771fb07`、`1d406938f8`、`e1d14bea43`、`37ccbd6e0c`、`85b0206ee4`、`8823c7ed6d`。 |
 | T3 | 扩展行情作为全球指数备用源 | 不做（原因：扩展行情无港股/商品期货/国债期货真实代码；股指期货可取但全球市场页暂不需要） | RA4/S2 以 100 页 ExList/GoodsList（约 30000 条）扫描未发现港股、商品期货、国债期货真实代码，结论未知、不猜代码；股指期货 IC2612 可返回 20 根日线，但全球市场页暂无该需求，本轮不接入、无代码改动。重启条件：服务端列表实际返回上述类别真实品种后，先做小范围验证（日线拉取+与已知价格交叉核对），再接为 global.go 备用来源；股指期货如将来有需求另行评估。 |
-| P1 | akshare 外部插件（待确认） | [ ] | |
-| P2 | TdxQuant 插件（待确认） | [ ] | |
+| P1 | akshare 外部插件（待确认） | 未开工 | 须用户同意后再做（Python + akshare 属重量级依赖）；阶段八未纳入，外部协议已预留 `news.fetch` 等扩展点。 |
+| P2 | TdxQuant 插件（待确认） | 未开工 | 须用户同意后再做（依赖本机已启动并登录的通达信终端，是否收费未确认）；阶段八未纳入。 |
 
 ## 6. 审核修复记录
 
@@ -474,6 +533,8 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 | T1 展示 | 板块展示只读接口与前端：`GET /api/stocks/{code}/boards` → {code, industry:{code,name}\|null, concepts:[{code,name}], updatedAt}（需登录；非 6 位数字 400；无数据 industry=null/concepts=[]/updatedAt=0）；主行业复用 StockPrimaryIndustry（成分最少、并列取代码最小，与归因一致），概念复用 StockConcepts 升序，updatedAt 取返回板块最大同步时间。看盘页个股标题旁标签（主行业 1 + 概念最多 5，超出 +N 悬停 title 列全部，纯文本不可点击，切换个股一次请求取消上一个，失败静默）；组合归因表新增「行业来源」列（holdings[].industrySource：tdx→通达信/etf→行业 ETF/none→未映射，同类别取首个持仓，无持仓类别显示 —）与「基准收益来源」列（etf→行业 ETF/tdx_members→成分等权/benchmark→整体基准）。测试：401/400/空数据/主行业选择与概念排序；纯函数 splitBoardTags/industrySourceLabel/benchmarkSourceLabel 行为测试。 | `7a3f96045c`、`8823c7ed6d` |
 | T2 前端 | 资金流面板与首页卡片、新闻源开关：① 看盘页研究面板「资金流（通达信）」折叠面板仅 kind=stock，默认折叠展开才请求，effect 依赖仅 code/open，useLatest 取消上一个未完成请求；今日主力流入/流出/净额、散户净额、五日主力净额与超大/大/中/小单，万/亿缩写（flowAmount）、正负 up/down 配色（flowSignClass）、来源通达信+asOf 北京时间；available=false 一行灰字不阻塞。② 首页「今日市场」新增「盘中异动」（最近 20 条：时间/名称/描述/数值）与「涨跌排行」（涨幅/跌幅/振幅/换手/量比切换各 10 条）卡片：IntersectionObserver 进入视口才请求，交易时段（北京时间工作日 09:30–11:30/13:00–15:00）60s 自动刷新、document.hidden 暂停，名称点击跳看盘页；功能定制新增 tdxUnusual/tdxTopBoard 开关（沿用 ui/modules 整份保存与跨标签事件，默认显示）；available=false 灰字；全部纯文本。③ 设置页 notify tab 新增「新闻采集源」面板（此前无新闻源列表 UI）：列出全部内置源，tdx_unusual「通达信盘中异动」默认不勾选，说明「交易时段每分钟采集一次，重要度 1，不参与推送」；保存沿用整份 saveAppConfig 只改 news.sources，sources=null 按后端默认启用集合显示。纯函数 tdxView.mjs（flowAmount/flowSignClass/beijingTimeLabel/inCnTradingSession/shouldAutoRefresh/topBoardValueText）6 组行为测试；各提交 npm build/test/lint 0 error 0 warning（96/99/101 递增）。浏览器点验由 Claude 完成。 | `37ccbd6e0c`、`85b0206ee4`、`8823c7ed6d` |
 | T3 | 不做：RA4/S2 100 页 ExList/GoodsList 扫描未发现港股、商品期货、国债期货真实代码（结论未知、不猜代码）；股指期货 IC2612 可取日线但全球市场页暂不需要。重启条件：服务端列表实际返回上述类别真实品种后，先小范围验证（日线拉取+价格交叉核对）再接为 global.go 备用来源。本轮无代码改动，详见进度表 T3 行。 | 本次文档提交 |
+| RV1 | 盘中异动混入板块/指数代码（880099 等，名称为空、链接无效个股页）根治：`latestUnusual` 取尾之后、截取之前按纯函数 `unusualStockCode` 过滤——沪 60/68、深 00/30、北交所 4/8/92（43/83/87/88/920），剔除 880/881 板块指数与 399 指数系列，B 股/ETF 不保留；尾部个股不足请求条数时向前多取一页补齐（仍受探测上限 24 约束）。REST `/api/tdx/unusual` 与新闻源 `tdx_unusual` 共用同一过滤，前端无需改动。测试：代码分类表驱动（880099/399001/881130 过滤，600519/000001/300750/688709/920001 等保留）、混合夹具过滤、整页板块向前补页（探测计数 8）、新闻源过滤；既有断言未改。2026-12-04 17:13 温和实测一次（非交易时段，7.4 秒）：50 条无 880/881/399 代码，见 docs/tdx-capabilities.md。 | `90f9febc4b` |
+| RV2 | `/api/config` 的 `hotReloadKeys` 补 `news`：新闻配置保存后实际经 `a.news.Reconfigure` 热生效（cmd/mt/main.go），原列表漏报；新增 GET /api/config 断言测试。前端只消费接口返回数组，无需改动；既有断言未改。 | `c28701e4d0` |
 
 
 

@@ -348,3 +348,26 @@ P1 做完后汇报，再进入 **P2 插件化重构**：
 - 阶段八第十四轮（RT1/RT2）：RT1 归因个股收益改用自身近 20 交易日复权收益（`StockReturns20D`，本地 `stock_bar` close×mult 链式前复权，与 SectorETFRadar/选股器同口径，不用后复权），TDX 行业基准改用成分等权 20 日收益（`BoardEqualWeightReturn20D`，≥5 只有效、>500 只按代码升序取有数据的前 500 只控制读取量），无效退回整体基准；基准权重 0 的类别不再出现 br=0；响应新增 `benchmarkReturnSource`（etf/tdx_members/benchmark）。个股缺自身收益退回类别基准并 warning。`computeBrinson` 增 stockRet20/boardRet20 参数，nil 时退回基准（既有测试补 nil,nil 意图不变）。RT2 板块同步失败按 1h→24h 指数退避（仅内存、重启清零），成功清零恢复每天一次；Run 每轮检查抽为 `runOnce` 便于假时钟确定性测试。
 - 阶段八第十四轮（T2）：TDX 资金流/异动/涨跌排行后端自主决策。① 按需拉取+短缓存（交易时段 60s、非交易 30min、失败 ≤60s）+singleflight，`call` 统一串行+≥350ms；资金流走 MAC 专用主站、异动/排行走普通行情主站（S2 实测可用），失败记源健康 tdx-mac/tdx-quote、出错断开下次重连。② **异动协议实测为正序**（index 0=开盘集合竞价 09:15）、单次上限 600 条、最新在列表尾部（收盘时深市总量约 1.7 万，start=20000 返回空）；原 start=0 取到的是开盘批次而非盘中最新。`latestUnusual` 用指数探测找第一个空偏移+二分收窄到一页覆盖末尾+取尾页定位尾部，探测次数上限 24（正常 ≤17），缓存有效期内只跑一次、singleflight 合并并发——「同一参数组合只请求一次」理解为一次拉取操作（含若干 paced 协议包），而非单个协议包。③ 异动 REST 与新闻源共享同一 unusual 缓存；沪深各取最新一批合并倒序，任一市场失败整体 available:false（不把半个市场当完整结果）。④ 排行一次调用取回九榜共享缓存，REST 只暴露 rise/fall/amplitude/speed/volumeRatio/commissionRatio/turnover 七组（跌速/负委比暂不暴露），非法 type 400。⑤ 资金流仅接受 6 位股票代码（ETF 400），flow 单位元。⑥ 异动新闻源 tdx_unusual 默认关闭（旧配置缺键视为关闭），只在交易时段 60s 采集（非交易时段 Fetch 不发请求），ID=代码:类型:分钟 稳定去重；`prepare` 对其固定 importance=1、以 ID 独立成簇、不计分加成不跨源聚类不参与重要度回补，保证达不到推送阈值（即使关联自选+关键词标题）。⑦ 交易时段判断统一到 `datasource.InCNTradingSession`（web.isCNTradingSession 委托复用），TDXMonitor 再叠加 trade_calendar 交易日判断。⑧ 前端新闻源开关列表本轮未做（T2 前端下一轮），用户暂可通过 app_config 的 news.sources 加入 tdx_unusual 启用。⑨ 副本验证只用 data/scratch/p8/db，未改鉴权数据、未启用通知渠道、未调用真实模型；实测温和（四接口各一次+异动尾部语义探查），原始样例在 data/scratch/p8/t2/。
 - 阶段八第十五轮（RU1/RU2/T1 展示/T2 前端/T3）：① RU1 舍入放在数据源转换层（float32→float64 噪声根源，`convertTopBoardItems`），价格 2 位/指标值 4 位，job/web 假客户端测试不受影响。② RU2 尾部偏移记忆按「市场+上海日历日」键控；盘中列表只增不减故从记忆偏移直接取页；跨日、空页失效、页数超上限（丢弃记忆）回退完整探测；假客户端计数 24 次探测≈8.0s→同日第二次 2 次≈0.3s。③ T1 板块接口复用 StockPrimaryIndustry/StockConcepts（与归因口径一致），updatedAt 取返回板块最大同步时间；6 位数字校验复用 reFundCode 模式。④ 前端自主决策：首页卡片开关沿用 ui/modules 机制，新键 tdxUnusual/tdxTopBoard 默认 true（App 初始/加载/事件三处合并缺省，后端 DefaultUIModules 不改，缺键=显示）；前端无交易日历，自动刷新按北京时间工作日时段保守判断（09:30–11:30/13:00–15:00 含起点不含终点），节假日误轮询由后端非交易 30min 缓存兜底；资金流面板用本地折叠状态（不进 rightSections 持久化），展开才请求；新闻源列表 UI 此前不存在，本轮在设置页 notify tab 新增「新闻采集源」面板，sources=null 按后端默认启用集合显示、保存写显式列表（整份 saveAppConfig 只改 news.sources）；归因「行业来源」同类别取首个持仓的 industrySource，无持仓类别显示 —；异动/排行名称跳转固定 kind=stock（两接口只覆盖 A 股个股）；卡片懒加载用 IntersectionObserver（项目首例，命中即断开），无 IO 环境降级直接加载。⑤ T3 不做：扩展行情无港股/商品期货/国债期货真实代码，股指期货可取但全球市场页暂不需要；重启条件见 phase8-plan 进度表 T3 行。⑥ 本轮未起副本服务、未改鉴权数据、未启用通知渠道、未调用真实模型接口；浏览器点验由 Claude 完成。
+- 阶段八第十六轮（RV1/RV2 与收口）：RV1 过滤放在 `job.TDXMonitor.latestUnusual`（取尾之后、截取之前），REST `/api/tdx/unusual` 与新闻源 `tdx_unusual` 共用，前端无需改动。纯函数 `unusualStockCode` 按审核口径：沪 60/68、深 00/30、北交所 4/8/92（43/83/87/88/920），剔除 880/881 板块指数与 399 指数系列；B 股（900/200）、ETF/LOF 同样不保留（保守方向，两接口只覆盖 A 股个股）。尾部个股不足请求条数时向前多取一页补齐，仍受探测上限 24 约束；过滤原地压缩复用本轮新取切片。2026-12-04 17:13 温和实测一次（非交易时段，7.4 秒，50 条无 880/881/399 代码，结果 `data/scratch/p8/rv1/rv1-unusual-probe.json`），spike 代码跑完即删未提交。RV2 `hotReloadKeys` 只补 `news`（新闻配置保存后实际经 `a.news.Reconfigure` 热生效），`restartKeys` 不变；前端只消费接口返回数组，无需改动。收口文档只写有出处的事实；真实 LLM 接口与真实推送渠道未在生产验证。本轮未启动浏览器或副本服务（浏览器验收由 Claude 完成），未运行 StockDB，未写生产库，未结束 `mt-t41.exe`。
+
+### 阶段八生产验证清单（用户在生产环境自行确认）
+
+**建议的升级前备份步骤**：
+
+1. 按 deploy.md 停止常驻 `mt.exe`（只停自己的服务；**不要动 `mt-t41.exe` 及其采样库**）。
+2. 复制三库 `data/mt.db`、`data/market.duckdb`、`data/tick.duckdb` 到 `data/backup/mt-before-p8-<日期>/`（配置 `app_config` 与管理员口令哈希在 `mt.db` 内，备份该库即备份配置）。
+3. `CGO_ENABLED=1 go build -o mt.exe ./cmd/mt` 重新构建后启动，观察首次启动的迁移日志；异常时用备份副本恢复。
+
+**升级后第一次启动需要确认的事项**：
+
+1. `crypto_bar` venue/market 迁移（标记 `crypto_bar_venue_market_v2`）：建新表→复制→改名单事务，幂等、失败回滚保留旧表。确认迁移前后行数一致（副本实测 20 组 `(symbol,interval)` 行数一致、BTCUSDT 1d 抽查 50 根逐字段一致；第一次打开约 545ms、幂等重开约 38ms）。
+2. `crypto_oi.oi` 可空迁移：旧库 Open 时经 PRAGMA 检查幂等 `ALTER COLUMN oi DROP NOT NULL`（RN2）。OKX 持仓量币本位口径为 NULL、REST `oi:null` 属正常，面板用 `oiUsd`。
+3. 新表幂等建表：`news_item`/`news_code`/`news_llm_usage`、`board`/`board_member`、`crypto_funding`/`crypto_oi`/`crypto_lsr`。
+4. `news_code` 历史代码规范化迁移带完成标记，重复启动不再全表重写（RH1）。
+5. 币安现货改由内置 Go 源负责：同名外部 plugin.exe 让位，日志「内置源优先，跳过外部插件 <id>」属正常说明，不是挂载失败（RN5/X2）。
+6. 实时价来源变化：`venues=[binance,okx]` 时旧主题 `crypto:SYM` 与 auto 的实时价从 OKX 切到币安，并新出现币安 `crypto_bar` 事件（RO1 行为变化，币安 WS 解析修复后按 venues 优先级节流）。
+7. 新闻采集默认开启（`news.enabled=true`、9 源对外轮询，`-news=auto` 跟随 `-schedule`）；不需要时设置页关闭或 `-news=off`。突发推送、LLM 标签、金十、`tdx_unusual` 默认关闭，打开方法见 phase8-plan 收口记录。
+8. 若升级前曾运行阶段八开发版二进制并开启过永续、写入过旧口径数据（OKX 永续成交量张数口径、币安资金费率毫秒抖动）：`mt crypto perp-reset -db <路径>` 先预览行数、加 `-yes` 清空永续三表后 `mt crypto perp-sync` 重灌（RN1/RN4，不触碰现货）。从阶段七直接升级且未开过永续则无此数据、无需操作。
+9. `pm_spot` 历史错值未清理（RO0 修复前 bookTicker 大小写冲突写入错误中间价）：新数据有与 REST 参考价偏差超 20% 丢弃保护；历史行是否清理由用户决定。
+10. 首次启动预热占用 DuckDB 写锁约 67 秒（RQ7），加密首屏有 5 秒预算返回本地数据兜底（RP1）；TDX 板块首轮同步约 6–7 分钟（副本实测 413.6s/381.2s），跟随 `-schedule` 每日一次，也可手动 `mt tdx boards-sync -db <路径>`。
+11. 真实推送渠道与真实 LLM 接口未在生产验证（N7 仅副本 dry-run、N8 全部 httptest 假模型）：开启 `news.push`/`news.llmTags` 后请小流量自行确认；浏览器逐项验收由 Claude 在副本完成。
