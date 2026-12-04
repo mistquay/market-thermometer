@@ -1,9 +1,11 @@
 package web
 
 import (
+	"context"
 	"encoding/csv"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"slices"
 	"strconv"
@@ -133,7 +135,12 @@ func (s *Server) industryAttribution(w http.ResponseWriter, r *http.Request) {
 	if portfolio != nil {
 		holdings = portfolio.Items
 	}
-	rows, benchmark := computeBrinson(items, holdings)
+	tdxIndustry := s.tdxIndustryMap(r.Context(), holdings)
+	rows, benchmark := computeBrinson(items, holdings, tdxIndustry)
+	byCode := make(map[string]store.SectorETFRow, len(items))
+	for _, item := range items {
+		byCode[item.Code] = item
+	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, map[string]any{
@@ -159,18 +166,24 @@ func (s *Server) industryAttribution(w http.ResponseWriter, r *http.Request) {
 		if warning := portfolioWeightWarning(total, holdings); warning != "" {
 			warnings = append(warnings, warning)
 		}
-		knownCodes := make(map[string]bool, len(items))
-		for _, item := range items {
-			knownCodes[item.Code] = true
-		}
 		for _, holding := range holdings {
-			if holding.Kind == store.SecStock && holding.Weight > 0 && !knownCodes[holding.Code] {
-				warnings = append(warnings, "个股未映射行业，已计入其他且按基准收益计算")
-				break
+			if holding.Kind == store.SecStock && holding.Weight > 0 {
+				if _, source, _ := resolveHoldingIndustry(holding, tdxIndustry, byCode); source == "none" {
+					warnings = append(warnings, "个股未映射行业，已计入其他且按基准收益计算")
+					break
+				}
 			}
 		}
 	}
-	payload := map[string]any{"asOf": asOf, "benchmark": benchmark, "benchmarkLabel": "行业 ETF 等权基准", "portfolio": portfolioID, "items": out}
+	holdingOut := make([]map[string]any, 0, len(holdings))
+	for _, holding := range holdings {
+		if holding.Weight <= 0 {
+			continue
+		}
+		category, source, _ := resolveHoldingIndustry(holding, tdxIndustry, byCode)
+		holdingOut = append(holdingOut, map[string]any{"code": holding.Code, "kind": holding.Kind, "weight": holding.Weight, "industry": category, "industrySource": source})
+	}
+	payload := map[string]any{"asOf": asOf, "benchmark": benchmark, "benchmarkLabel": "行业 ETF 等权基准", "portfolio": portfolioID, "items": out, "holdings": holdingOut}
 	if len(warnings) > 0 {
 		payload["warning"] = strings.Join(warnings, "；")
 	}
@@ -182,6 +195,45 @@ func portfolioWeightWarning(total float64, holdings []store.PortfolioItem) strin
 		return "组合总权重为 0，暂无可计算的归因"
 	}
 	return ""
+}
+
+// tdxIndustryMap 取持仓个股的 T1 主行业（TDX MAC board/board_member）；
+// 查询失败降级为空 map，归因回退现有来源，不阻塞接口。
+func (s *Server) tdxIndustryMap(ctx context.Context, holdings []store.PortfolioItem) map[string]string {
+	out := map[string]string{}
+	codes := make([]string, 0, len(holdings))
+	for _, h := range holdings {
+		if h.Kind == store.SecStock && h.Weight > 0 {
+			codes = append(codes, h.Code)
+		}
+	}
+	if len(codes) == 0 {
+		return out
+	}
+	m, err := s.store.StockPrimaryIndustries(ctx, codes)
+	if err != nil {
+		log.Printf("industry: TDX 主行业查询失败，回退现有来源：%v", err)
+		return out
+	}
+	for code, b := range m {
+		out[code] = b.Name
+	}
+	return out
+}
+
+// resolveHoldingIndustry 三级回退（T1）：个股优先 TDX MAC 主行业（tdx），
+// 其次行业 ETF 雷达代码匹配（etf，原有来源），最后归入「其他」（none）。
+// TDX 行业没有对应 ETF 收益序列，ret 返回 nil，调用方按基准收益计算。
+func resolveHoldingIndustry(holding store.PortfolioItem, tdxIndustry map[string]string, byCode map[string]store.SectorETFRow) (category, source string, ret *float64) {
+	if holding.Kind == store.SecStock {
+		if name, ok := tdxIndustry[holding.Code]; ok && name != "" {
+			return name, "tdx", nil
+		}
+	}
+	if sector, ok := byCode[holding.Code]; ok {
+		return sector.Category, "etf", sector.Ret20D
+	}
+	return "其他", "none", nil
 }
 
 type brinsonRow struct {
@@ -196,7 +248,7 @@ type brinsonRow struct {
 	ActiveContribution float64
 }
 
-func computeBrinson(items []store.SectorETFRow, holdings []store.PortfolioItem) ([]brinsonRow, float64) {
+func computeBrinson(items []store.SectorETFRow, holdings []store.PortfolioItem, tdxIndustry map[string]string) ([]brinsonRow, float64) {
 	byCode := make(map[string]store.SectorETFRow, len(items))
 	benchmarkWeight := map[string]float64{}
 	benchmarkReturnSum := map[string]float64{}
@@ -261,12 +313,10 @@ func computeBrinson(items []store.SectorETFRow, holdings []store.PortfolioItem) 
 					continue
 				}
 				weight := holding.Weight / total
-				category, ret := "其他", benchmarkReturn
-				if sector, ok := byCode[holding.Code]; ok {
-					category = sector.Category
-					if sector.Ret20D != nil {
-						ret = *sector.Ret20D
-					}
+				category, _, retPtr := resolveHoldingIndustry(holding, tdxIndustry, byCode)
+				ret := benchmarkReturn
+				if retPtr != nil {
+					ret = *retPtr
 				}
 				portfolioWeight[category] += weight
 				portfolioReturnSum[category] += weight * ret
