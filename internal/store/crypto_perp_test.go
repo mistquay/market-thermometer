@@ -217,8 +217,11 @@ func TestResetPerpKeepsSpot(t *testing.T) {
 	if err := st.SaveOpenInterest(ctx, "okx", "BTCUSDT", "1H", []ds.OpenInterest{{T: 1000, OIUSD: 5000}}); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SaveLongShort(ctx, "okx", "BTCUSDT", "1H", []ds.LongShort{{T: 1000, Ratio: 3.9}}); err != nil {
+		t.Fatal(err)
+	}
 	c, err := st.PerpCounts(ctx)
-	if err != nil || c.Bars != 2 || c.Funding != 1 || c.OI != 1 {
+	if err != nil || c.Bars != 2 || c.Funding != 1 || c.OI != 1 || c.LSR != 1 {
 		t.Fatalf("预览 counts=%+v err=%v", c, err)
 	}
 	if again, err := st.PerpCounts(ctx); err != nil || again != c {

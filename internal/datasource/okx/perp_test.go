@@ -2,9 +2,11 @@ package okx
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -202,5 +204,64 @@ func TestPerpKlinesVolumeUsesVolCcy(t *testing.T) {
 	ks, err = s.Klines(context.Background(), "BTCUSDT", "1h", to-hour, to)
 	if err != nil || len(ks) != 1 || ks[0].Volume != 100 || ks[0].Quote != 11000 {
 		t.Fatalf("spot klines=%+v err=%v", ks, err)
+	}
+}
+
+// X4：多空账户比 rubik 序列 [ts, ratio]（真实夹具），占比不可得置 nil；按 end 向前翻页；非法 period 拒绝。
+func TestLongShortRatio(t *testing.T) {
+	raw, err := os.ReadFile("testdata/long_short_account_ratio.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Data [][]string `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		q := r.URL.Query()
+		if r.URL.Path != "/api/v5/rubik/stat/contracts/long-short-account-ratio" || q.Get("ccy") != "BTC" || q.Get("period") != "1H" {
+			t.Errorf("bad request %s", r.URL)
+		}
+		begin, _ := strconv.ParseInt(q.Get("begin"), 10, 64)
+		end, _ := strconv.ParseInt(q.Get("end"), 10, 64)
+		fmt.Fprint(w, `{"code":"0","msg":"","data":[`)
+		first := true
+		for _, row := range fixture.Data {
+			ts, _ := strconv.ParseInt(row[0], 10, 64)
+			if ts < begin || ts >= end {
+				continue
+			}
+			if !first {
+				fmt.Fprint(w, ",")
+			}
+			first = false
+			fmt.Fprintf(w, `[%q,%q]`, row[0], row[1])
+		}
+		fmt.Fprint(w, `]}`)
+	}))
+	defer srv.Close()
+	s := &Source{base: srv.URL, http: srv.Client(), now: time.Now}
+	from, to := int64(1796331600000), int64(1796353200000)
+	pts, err := s.LongShortRatio(context.Background(), "BTCUSDT", "1H", from, to)
+	if err != nil || len(pts) != 5 || requests.Load() != 2 {
+		t.Fatalf("pts=%d requests=%d err=%v", len(pts), requests.Load(), err)
+	}
+	if pts[0].T != 1796335200000 || pts[4].T != 1796349600000 {
+		t.Fatalf("range [%d,%d]", pts[0].T, pts[4].T)
+	}
+	if pts[0].Ratio != 3.9 || pts[4].Ratio != 3.78 {
+		t.Fatalf("ratio %v %v", pts[0].Ratio, pts[4].Ratio)
+	}
+	for _, p := range pts {
+		if p.LongPct != nil || p.ShortPct != nil {
+			t.Fatalf("OKX 占比应为 nil：%+v", p)
+		}
+	}
+	if _, err := s.LongShortRatio(context.Background(), "BTCUSDT", "2h", from, to); err == nil {
+		t.Fatal("非法 period 应报错")
 	}
 }

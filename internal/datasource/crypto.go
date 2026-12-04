@@ -124,9 +124,25 @@ type OpenInterest struct {
 
 // PerpSource 是可选的永续合约行情接口，调用方对 KlineSource 做类型断言判断是否实现。
 // symbol 用统一写法（如 BTCUSDT）；区间为 [from,to) UTC 毫秒，结果按时间升序。
-// MarkKlines 与 LongShortRatio 留待后续轮次。
+// MarkKlines 留待后续轮次；LongShortRatio 为可选能力（LongShortRatioSource，X4）。
 type PerpSource interface {
 	PerpKlines(ctx context.Context, symbol, interval string, from, to int64) ([]Kline, error)
 	FundingHistory(ctx context.Context, symbol string, from, to int64) ([]FundingRate, error)
 	OpenInterestHistory(ctx context.Context, symbol, period string, from, to int64) ([]OpenInterest, error)
+}
+
+// LongShort 是永续合约一条多空账户比快照。T 为 UTC 毫秒；
+// Ratio 为多头账户数/空头账户数比值；LongPct/ShortPct 为多/空账户占比（0–1，来源不提供时为 nil，
+// 如 OKX rubik 仅比值），不能用 0 冒充缺失（同 RN2）。
+type LongShort struct {
+	T        int64
+	Ratio    float64
+	LongPct  *float64
+	ShortPct *float64
+}
+
+// LongShortRatioSource 是可选的多空账户比接口，调用方对 PerpSource 做类型断言判断是否实现。
+// period 用统一粒度（5m/1H/1D）；区间 [from,to) UTC 毫秒，结果按时间升序。
+type LongShortRatioSource interface {
+	LongShortRatio(ctx context.Context, symbol, period string, from, to int64) ([]LongShort, error)
 }

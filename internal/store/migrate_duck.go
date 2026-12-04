@@ -162,6 +162,17 @@ CREATE TABLE IF NOT EXISTS crypto_oi (
   PRIMARY KEY (venue, symbol, period, t)
 );
 
+CREATE TABLE IF NOT EXISTS crypto_lsr (
+  venue     TEXT NOT NULL,
+  symbol    TEXT NOT NULL,
+  period    TEXT NOT NULL,
+  t         BIGINT NOT NULL,
+  ratio     DOUBLE NOT NULL,
+  long_pct  DOUBLE,
+  short_pct DOUBLE,
+  PRIMARY KEY (venue, symbol, period, t)
+);
+
 CREATE TABLE IF NOT EXISTS pm_price (
   token TEXT NOT NULL,
   t     BIGINT NOT NULL,

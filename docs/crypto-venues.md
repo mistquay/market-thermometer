@@ -82,3 +82,19 @@ X1 实现当日温和复测（本机直连、未设代理、顺序请求，每�
 - `kline`：`L`（最后成交 id，数字）撞字符串 `l`（最低价）同样整条失败；`T`（收盘时间）覆盖 `t`（开盘时间）、`V`/`Q`（主动买入量）覆盖 `v`/`q`（成交量/成交额）。
 
 修法：解码结构体显式声明全部冲突键（精确匹配优先于大小写不敏感匹配）。仓库内其余币安 JSON 解析点已排查：现货/永续 REST K 线为数组按下标取值，`ticker/price`、`fundingRate`、`openInterestHist`、`premiumIndex`、`fundingInfo` 均为多字符键且响应无仅大小写不同的冲突键；`pmws` 的 Polymarket CLOB 盘口与 OKX 解码同样无冲突。币安 `markPriceUpdate`（`p`/`P` 冲突）当前无订阅与解析代码，X4 接入强平/标记价流时必须按同一口径显式声明。
+
+## X4 多空账户比实测（2026-12-04）
+
+温和顺序采样（本机直连、未设代理、每地址一次请求，未触发 403/451/429）。原始响应存 `data/scratch/p8/x4/`（不入 Git），脱敏夹具入 Git。
+
+| 端点 | 状态 | 字段样例 | 夹具 |
+|---|---|---|---|
+| OKX `/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=1H` | 200 | 数组 `[ts, ratio]` 倒序，如 `["1796349600000","3.78"]`；ratio=多头账户数/空头账户数，**不提供多/空占比** | `internal/datasource/okx/testdata/long_short_account_ratio.json` |
+| 币安 `fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=BTCUSDT&period=1h&limit=3` | 200 | `{symbol,longAccount(0–1 占比),shortAccount(0–1 占比),longShortRatio(比值),timestamp}` 升序，如 `longAccount=0.8078,shortAccount=0.1922,longShortRatio=4.2029` | `internal/datasource/binance/testdata/global_long_short_account_ratio.json` |
+
+实现口径：
+
+- `LongShortRatio` 为 `PerpSource` 之上的**可选能力**（`LongShortRatioSource` 类型断言），结构 `{T, Ratio, LongPct, ShortPct *float64}`；OKX 仅比值，`LongPct/ShortPct` 置 nil（入库 NULL，不用 0 冒充，同 RN2）；币安占比按原始 0–1 小数存储。
+- OKX 沿用 rubik 500ms 间隔与粒度窗口（5m≤2 天、1H≤30 天、1D≤180 天），按 `begin/end` 向前翻页；币安沿用 fapi 451/403 `VenueGate` 短路 30 分钟、429 单次不重试，按 `startTime/endTime` 翻页（每页 500）。
+- 两接口响应键均为多字符且无仅大小写不同的冲突键，仍全部显式声明。
+- 存储 `crypto_lsr(venue,symbol,period,t,ratio,long_pct,short_pct)`，`long_pct/short_pct` 可空，随 duckSchema 幂等建表；同步并入永续同步，粒度/天数复用 `oiPeriod/oiDays`，永续关闭不发请求；`mt crypto perp-reset` 一并清空。

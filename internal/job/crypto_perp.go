@@ -131,6 +131,13 @@ func (c *CryptoSyncer) syncPerp(ctx context.Context, sources []ds.KlineSource, p
 			} else if n > 0 {
 				logf("✓ 永续 %s %s 持仓量：%d 条", venue, sym, n)
 			}
+			n, err = c.perpSyncLSR(ctx, src, venue, sym, perp.OIPeriod, perp.OIDays)
+			if err != nil {
+				errs++
+				logf("✗ 永续 %s %s 多空比：%v", venue, sym, err)
+			} else if n > 0 {
+				logf("✓ 永续 %s %s 多空比：%d 条", venue, sym, n)
+			}
 		}
 	}
 	return errs
@@ -239,6 +246,38 @@ func (c *CryptoSyncer) perpSyncOI(ctx context.Context, src ds.PerpSource, venue,
 		return 0, err
 	}
 	return len(obs), nil
+}
+
+// perpSyncLSR 增量从最后一条多空比之后开始；粒度与天数复用 oiPeriod/oiDays（受 rubik 窗口校验）。
+// LongShortRatio 为可选能力：源未实现时跳过（不计错误、不发请求）；永续关闭时 syncPerp 不被调用。
+func (c *CryptoSyncer) perpSyncLSR(ctx context.Context, src ds.PerpSource, venue, sym, period string, days int) (int, error) {
+	ls, ok := src.(ds.LongShortRatioSource)
+	if !ok {
+		return 0, nil
+	}
+	now := c.now().UnixMilli()
+	last, err := c.store.LastLongShortT(ctx, venue, sym, period)
+	if err != nil {
+		return 0, err
+	}
+	from := now - int64(days)*24*time.Hour.Milliseconds()
+	if last > 0 {
+		from = last + 1
+	}
+	to := now
+	if periodMS := perpOIPeriodMS[period]; periodMS > 0 {
+		if window := int64(ds.PerpMaxPages) * 100 * periodMS; to-from > window {
+			to = from + window
+		}
+	}
+	pts, err := ls.LongShortRatio(ctx, sym, period, from, to)
+	if err != nil {
+		return 0, err
+	}
+	if err := c.store.SaveLongShort(context.WithoutCancel(ctx), venue, sym, period, pts); err != nil {
+		return 0, err
+	}
+	return len(pts), nil
 }
 
 // FetchPerpRange 按需从永续数据源拉取 [from,to) 并写入 market='perp'（REST 左拖翻页与实时补最新用）。

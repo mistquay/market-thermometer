@@ -226,3 +226,62 @@ func (f *fakeSpotSource) Klines(_ context.Context, _, _ string, from, _ int64) (
 	return []ds.Kline{{T: from, Open: 1, High: 2, Low: 0.5, Close: 1.5, Volume: 10, Quote: 100}}, nil
 }
 func (f *fakeSpotSource) Price(context.Context, string) (float64, error) { return 1, nil }
+
+// fakeLSRSource 在 fakePerpSource 之上实现可选的 LongShortRatioSource，记录多空比请求窗口。
+type fakeLSRSource struct {
+	fakePerpSource
+	lMu      sync.Mutex
+	lWindows [][2]int64
+	lsr      func(from, to int64) ([]ds.LongShort, error)
+}
+
+func (f *fakeLSRSource) LongShortRatio(_ context.Context, _, _ string, from, to int64) ([]ds.LongShort, error) {
+	f.lMu.Lock()
+	f.lWindows = append(f.lWindows, [2]int64{from, to})
+	f.lMu.Unlock()
+	if f.lsr != nil {
+		return f.lsr(from, to)
+	}
+	return nil, nil
+}
+
+// X4：LongShortRatio 为可选能力——源未实现时跳过（不报错、不写库）。
+func TestPerpSyncLSROptionalSkip(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	src := &fakePerpSource{name: "okx"} // 未实现 LongShortRatioSource
+	c, st := newPerpSyncer(t, now, nil, enabledPerp(), []ds.KlineSource{src})
+	if err := c.PerpSyncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	pts, err := st.LongShorts(context.Background(), "okx", "BTCUSDT", "1H", 0, 0)
+	if err != nil || len(pts) != 0 {
+		t.Fatalf("未实现应跳过 pts=%+v err=%v", pts, err)
+	}
+}
+
+// X4：多空比同步复用 oiPeriod/oiDays，首轮按天数取窗口，增量从 last+1，写入 crypto_lsr。
+func TestPerpSyncLSRIncremental(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	src := &fakeLSRSource{fakePerpSource: fakePerpSource{name: "okx"}, lsr: func(from, to int64) ([]ds.LongShort, error) {
+		return []ds.LongShort{{T: from, Ratio: 3.9}}, nil
+	}}
+	c, st := newPerpSyncer(t, now, nil, enabledPerp(), []ds.KlineSource{src})
+	if err := c.PerpSyncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	day := 24 * time.Hour.Milliseconds()
+	wantFrom := now.UnixMilli() - 7*day
+	if len(src.lWindows) != 1 || src.lWindows[0] != [2]int64{wantFrom, now.UnixMilli()} {
+		t.Fatalf("lsr 窗口=%+v want [%d,%d]", src.lWindows, wantFrom, now.UnixMilli())
+	}
+	pts, err := st.LongShorts(context.Background(), "okx", "BTCUSDT", "1H", 0, 0)
+	if err != nil || len(pts) != 1 || pts[0].Ratio != 3.9 {
+		t.Fatalf("pts=%+v err=%v", pts, err)
+	}
+	if err := c.PerpSyncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(src.lWindows) != 2 || src.lWindows[1][0] != pts[0].T+1 {
+		t.Fatalf("增量应从 last+1：%+v", src.lWindows)
+	}
+}

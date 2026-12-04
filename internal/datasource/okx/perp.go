@@ -13,10 +13,11 @@ import (
 )
 
 var _ ds.PerpSource = (*Source)(nil)
+var _ ds.LongShortRatioSource = (*Source)(nil)
 
 // X2 永续合约公共行情（无需 API Key）：成交价 K 线复用 history-candles（instId=...-SWAP），
 // 资金费率历史 /api/v5/public/funding-rate-history，持仓量 /api/v5/rubik/stat/contracts/open-interest-volume。
-// MarkKlines 与 LongShortRatio 本轮不做，见 docs/crypto-venues.md 后续项。
+// 多空账户比 /api/v5/rubik/stat/contracts/long-short-account-ratio（X4）；MarkKlines 留待后续。
 
 // rubikPace：rubik 统计序列限速 5 次/2 秒（按 IP），用更保守的 500ms 间隔。
 const rubikPace = 500 * time.Millisecond
@@ -110,6 +111,53 @@ func (s *Source) OpenInterestHistory(ctx context.Context, symbol, period string,
 			}
 			if t >= from && t < to && t < end {
 				out = append(out, ds.OpenInterest{T: t, OIUSD: oiUSD})
+			}
+			oldest = min(oldest, t)
+		}
+		if oldest <= from || oldest >= end {
+			break
+		}
+		end = oldest
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].T < out[j].T })
+	return out, nil
+}
+
+// LongShortRatio 返回 [from,to) 内的 rubik 多空账户比序列，升序；按 end 向前翻页，沿用 rubik 500ms 限速与粒度窗口。
+// rubik 只提供比值 [ts, ratio]（多头账户数/空头账户数），多/空占比不可得置 nil（入库 NULL，不用 0 冒充）。
+func (s *Source) LongShortRatio(ctx context.Context, symbol, period string, from, to int64) ([]ds.LongShort, error) {
+	if !oiPeriods[period] {
+		return nil, fmt.Errorf("okx: unsupported lsr period %q", period)
+	}
+	ccy := strings.SplitN(InstID(symbol), "-", 2)[0]
+	var out []ds.LongShort
+	for page, end := 0, to; end > from && page < ds.PerpMaxPages; page++ {
+		data, err := s.fetch(ctx, fmt.Sprintf("/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=%s&period=%s&begin=%d&end=%d", ccy, period, from, end), rubikPace)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) == 0 {
+			break
+		}
+		oldest := end
+		for _, d := range data {
+			var row []string
+			if err := json.Unmarshal(d, &row); err != nil {
+				return nil, fmt.Errorf("okx: lsr decode %s: %w", d, err)
+			}
+			if len(row) < 2 {
+				return nil, fmt.Errorf("okx: lsr row %s", d)
+			}
+			t, err := strconv.ParseInt(row[0], 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("okx: lsr time %q: %w", row[0], err)
+			}
+			ratio, err := strconv.ParseFloat(row[1], 64)
+			if err != nil {
+				return nil, fmt.Errorf("okx: lsr ratio %q: %w", row[1], err)
+			}
+			if t >= from && t < to && t < end {
+				out = append(out, ds.LongShort{T: t, Ratio: ratio})
 			}
 			oldest = min(oldest, t)
 		}

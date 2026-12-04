@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -199,5 +200,58 @@ func TestPerp429NoRetry(t *testing.T) {
 	}
 	if requests.Load() != 1 {
 		t.Fatalf("429 不应重试：requests=%d", requests.Load())
+	}
+}
+
+// X4：多空账户比（真实夹具）：longAccount/shortAccount 占比（0–1）+ longShortRatio 比值；非法 period 拒绝。
+func TestLongShortRatio(t *testing.T) {
+	raw, err := os.ReadFile("testdata/global_long_short_account_ratio.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		q := r.URL.Query()
+		if r.URL.Path != "/futures/data/globalLongShortAccountRatio" || q.Get("symbol") != "BTCUSDT" || q.Get("period") != "1h" {
+			t.Errorf("bad request %s", r.URL)
+		}
+		_, _ = w.Write(raw)
+	}))
+	defer srv.Close()
+	s := &Source{bases: []string{srv.URL}, http: srv.Client(), now: time.Now, perpBase: srv.URL}
+	from, to := int64(1796346000000), int64(1796356800000)
+	pts, err := s.LongShortRatio(context.Background(), "BTCUSDT", "1H", from, to)
+	if err != nil || len(pts) != 3 || requests.Load() != 1 {
+		t.Fatalf("pts=%d requests=%d err=%v", len(pts), requests.Load(), err)
+	}
+	if pts[0].T != 1796346000000 || pts[2].T != 1796353200000 {
+		t.Fatalf("range [%d,%d]", pts[0].T, pts[2].T)
+	}
+	if pts[0].Ratio != 4.2029 || pts[0].LongPct == nil || *pts[0].LongPct != 0.8078 || pts[0].ShortPct == nil || *pts[0].ShortPct != 0.1922 {
+		t.Fatalf("pts[0]=%+v", pts[0])
+	}
+	if _, err := s.LongShortRatio(context.Background(), "BTCUSDT", "2h", from, to); err == nil {
+		t.Fatal("非法 period 应报错")
+	}
+}
+
+// X4：LSR 沿用 fapi 451 短路（VenueGate），短路期内不再发请求。
+func TestLongShortRatio451Gate(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusUnavailableForLegalReasons)
+	}))
+	defer srv.Close()
+	s := &Source{bases: []string{srv.URL}, http: srv.Client(), now: time.Now, perpBase: srv.URL}
+	if _, err := s.LongShortRatio(context.Background(), "BTCUSDT", "1H", 1796346000000, 1796356800000); err == nil {
+		t.Fatal("451 应报错")
+	}
+	if _, err := s.LongShortRatio(context.Background(), "BTCUSDT", "1H", 1796346000000, 1796356800000); err == nil {
+		t.Fatal("短路期内应直接报错")
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("451 短路不应二次请求：requests=%d", requests.Load())
 	}
 }

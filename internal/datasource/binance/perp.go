@@ -14,8 +14,10 @@ import (
 )
 
 var _ ds.PerpSource = (*Source)(nil)
+var _ ds.LongShortRatioSource = (*Source)(nil)
 
-// X2 U 本位永续公共行情（无需 API Key）：/fapi/v1/klines、/fapi/v1/fundingRate、/futures/data/openInterestHist。
+// X2 U 本位永续公共行情（无需 API Key）：/fapi/v1/klines、/fapi/v1/fundingRate、/futures/data/openInterestHist；
+// X4 多空账户比 /futures/data/globalLongShortAccountRatio。
 // fapi 无公共镜像：451/403 短路该地址 30 分钟并记入源健康（请求层统一记录），短路期内直接报错不重试；
 // 请求用 GetBodyOnce 单次不重试（429 立即失败，对限频主机重试只会延长封禁）。
 // 永续与现货的短路互相独立（不同主机）；现货候选镜像降级逻辑不受影响。
@@ -151,6 +153,52 @@ func (s *Source) OpenInterestHistory(ctx context.Context, symbol, period string,
 			}
 			if r.Timestamp >= from && r.Timestamp < to {
 				out = append(out, ds.OpenInterest{T: r.Timestamp, OI: &oi, OIUSD: oiUSD})
+			}
+		}
+		if len(rows) < 500 {
+			break
+		}
+		start = rows[len(rows)-1].Timestamp + d.Milliseconds()
+	}
+	return out, nil
+}
+
+// LongShortRatio 返回 [from,to) 内的多空账户比快照，升序；period 统一写法（1H → 币安 1h），按 startTime 向前翻页。
+// 币安提供 longAccount/shortAccount 占比（0–1）与 longShortRatio 比值；沿用 fapi 451/403 短路与 429 单次不重试。
+// 响应键 longAccount/shortAccount/longShortRatio/timestamp 均为多字符且无仅大小写不同的冲突键，仍全部显式声明。
+func (s *Source) LongShortRatio(ctx context.Context, symbol, period string, from, to int64) ([]ds.LongShort, error) {
+	p := strings.ToLower(period)
+	d, ok := perpOIPeriods[p]
+	if !ok {
+		return nil, fmt.Errorf("binance: unsupported lsr period %q", period)
+	}
+	var out []ds.LongShort
+	for page, start := 0, from; start < to && page < ds.PerpMaxPages; page++ {
+		var rows []struct {
+			Timestamp      int64  `json:"timestamp"`
+			LongAccount    string `json:"longAccount"`
+			ShortAccount   string `json:"shortAccount"`
+			LongShortRatio string `json:"longShortRatio"`
+		}
+		q := fmt.Sprintf("/futures/data/globalLongShortAccountRatio?symbol=%s&period=%s&startTime=%d&endTime=%d&limit=500", symbol, p, start, to-1)
+		if err := s.perpGet(ctx, q, &rows); err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			ratio, err := strconv.ParseFloat(r.LongShortRatio, 64)
+			if err != nil {
+				return nil, fmt.Errorf("binance: lsr ratio %q: %w", r.LongShortRatio, err)
+			}
+			longPct, err := strconv.ParseFloat(r.LongAccount, 64)
+			if err != nil {
+				return nil, fmt.Errorf("binance: lsr long %q: %w", r.LongAccount, err)
+			}
+			shortPct, err := strconv.ParseFloat(r.ShortAccount, 64)
+			if err != nil {
+				return nil, fmt.Errorf("binance: lsr short %q: %w", r.ShortAccount, err)
+			}
+			if r.Timestamp >= from && r.Timestamp < to {
+				out = append(out, ds.LongShort{T: r.Timestamp, Ratio: ratio, LongPct: &longPct, ShortPct: &shortPct})
 			}
 		}
 		if len(rows) < 500 {
