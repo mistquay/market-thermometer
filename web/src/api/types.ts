@@ -354,7 +354,7 @@ export type CompositeMetric = 'price' | 'change_pct' | 'ma20' | 'rsi14' | 'valua
 export type CompositeCondition = { kind: 'stock' | 'fund' | 'crypto' | 'index'; code: string; metric: CompositeMetric; op: 'gte' | 'lte' | 'gt' | 'lt' | 'cross_up' | 'cross_down'; threshold: number; rankN?: number }
 export type CompositeAlert = { id: number; name: string; logic: 'and' | 'or'; conditions: CompositeCondition[]; enabled: boolean; cooldownMin: number; muteStart?: string; muteEnd?: string; lastTriggeredAt: number; createdAt: number; dailyNote?: string }
 export type CalendarEvent = { id: string | number; kind?: string; code?: string; type?: string; title: string; series?: string; date?: string; start?: string; end?: string; source?: string; closed?: boolean }
-export type IndustryAttribution = { asOf: string; benchmark: number; benchmarkLabel?: string; portfolio?: number; warning?: string; items: { category: string; portfolioWeight: number; benchmarkWeight: number; portfolioReturn: number; benchmarkReturn: number; allocationEffect: number; selectionEffect: number; interactionEffect: number; activeContribution: number }[] }
+export type IndustryAttribution = { asOf: string; benchmark: number; benchmarkLabel?: string; portfolio?: number; warning?: string; items: { category: string; portfolioWeight: number; benchmarkWeight: number; portfolioReturn: number; benchmarkReturn: number; benchmarkReturnSource?: string; allocationEffect: number; selectionEffect: number; interactionEffect: number; activeContribution: number }[]; holdings?: { code: string; kind: string; weight: number; industry: string; industrySource: string }[] }
 export type PortfolioItem = { kind: string; code: string; weight: number; name?: string }
 export type PortfolioData = { id: number; name: string; note: string; start: string; items: PortfolioItem[]; updatedAt: string }
 export type PfStats = { totalRet: number; cagr: number; vol: number; maxDD: number; sharpe: number | null }
@@ -788,4 +788,7 @@ export type TdxUnusualItem = { code: string; name: string; time: string; desc: s
 export type TdxUnusualResp = { available: boolean; reason?: string; items: TdxUnusualItem[]; source: string; asOf: number; cached: boolean }
 export type TdxTopBoardItem = { code: string; name: string; market: string; price: number; value: number }
 export type TdxTopBoardResp = { available: boolean; reason?: string; type: string; items: TdxTopBoardItem[]; source: string; asOf: number; cached: boolean }
+
+// T1：个股板块归属（主行业 + 概念；无数据 industry=null、concepts=[]）。
+export type StockBoards = { code: string; industry: { code: string; name: string } | null; concepts: { code: string; name: string }[]; updatedAt: number }
 

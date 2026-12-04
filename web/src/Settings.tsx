@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bell, Clock, FileCheck2, Plus, Save, Send, Shield, Trash2 } from 'lucide-react'
+import { Bell, Clock, FileCheck2, Newspaper, Plus, Save, Send, Shield, Trash2 } from 'lucide-react'
 import { api, ApiError, type AppConfig, type AuditEntry, type NotifyChannel, type NotifyKind, type NotifyState } from './api'
 import { ConfigPanel } from './ConfigPanel'
 import { defaultNewsPush, readNewsPush, withNewsPush, type NewsPushSettings } from './newsLogic.mjs'
@@ -39,6 +39,24 @@ const ACTION_LABEL: Record<string, string> = {
   'workspace.import': '合并恢复投研工作区',
 }
 
+// T2：新闻采集源列表（与后端内置源一致）。sources=null 时按后端默认启用集合显示；
+// 金十与通达信盘中异动默认不勾选。保存写入显式列表，沿用整份配置保存流程。
+const NEWS_SOURCE_CHOICES: { key: string; label: string; defaultOn: boolean; desc?: string }[] = [
+  { key: 'eastmoney_101', label: '东方财富 7×24（宏观）', defaultOn: true },
+  { key: 'eastmoney_102', label: '东方财富 7×24（个股/板块）', defaultOn: true },
+  { key: 'sina_724', label: '新浪 7×24', defaultOn: true },
+  { key: 'wallstreetcn', label: '华尔街见闻', defaultOn: true },
+  { key: 'ths_724', label: '同花顺', defaultOn: true },
+  { key: 'eastmoney_notice', label: '东方财富公告', defaultOn: true },
+  { key: 'okx_announce', label: 'OKX 公告', defaultOn: true },
+  { key: 'coindesk_rss', label: 'CoinDesk', defaultOn: true },
+  { key: 'cointelegraph_rss', label: 'Cointelegraph', defaultOn: true },
+  { key: 'jin10', label: '金十', defaultOn: false, desc: '请求头可能失效，默认关闭；过滤 VIP 锁定条目' },
+  { key: 'tdx_unusual', label: '通达信盘中异动', defaultOn: false, desc: '交易时段每分钟采集一次，重要度 1，不参与推送' },
+]
+const newsSourceFlags = (sources: string[] | null | undefined): Record<string, boolean> =>
+  Object.fromEntries(NEWS_SOURCE_CHOICES.map((s) => [s.key, sources ? sources.includes(s.key) : s.defaultOn]))
+
 export default function Settings() {
   const [tab, setTab] = useState<SettingsTab>('notify')
   const [state, setState] = useState<NotifyState | null>(null)
@@ -52,6 +70,8 @@ export default function Settings() {
   const [appCfg, setAppCfg] = useState<AppConfig | null>(null)
   const [newsPush, setNewsPush] = useState<NewsPushSettings>(defaultNewsPush)
   const [newsPushBusy, setNewsPushBusy] = useState(false)
+  const [newsSources, setNewsSources] = useState<Record<string, boolean>>({})
+  const [newsSourcesBusy, setNewsSourcesBusy] = useState(false)
   const [cryptoPrimary, setCryptoPrimary] = useState('auto')
   const [cryptoPrimaryBusy, setCryptoPrimaryBusy] = useState(false)
   const [error, setError] = useState('')
@@ -77,7 +97,7 @@ export default function Settings() {
   useEffect(loadAudits, [loadAudits])
   useEffect(() => {
     api.appConfig().then(
-      (r) => { setAppCfg(r.config); setNewsPush(readNewsPush(r.config)); setCryptoPrimary(r.config.crypto.primary ?? 'auto') },
+      (r) => { setAppCfg(r.config); setNewsPush(readNewsPush(r.config)); setNewsSources(newsSourceFlags(r.config.news.sources)); setCryptoPrimary(r.config.crypto.primary ?? 'auto') },
       () => {},
     )
   }, [])
@@ -186,6 +206,23 @@ export default function Settings() {
         loadAudits()
       } finally {
         setNewsPushBusy(false)
+      }
+    })
+
+  // T2：新闻源开关（news.sources），沿用整份配置保存流程，其他配置项原样保留。
+  const saveNewsSources = () =>
+    run(async () => {
+      if (!appCfg) return
+      setNewsSourcesBusy(true)
+      try {
+        const sources = NEWS_SOURCE_CHOICES.filter((s) => newsSources[s.key]).map((s) => s.key)
+        const r = await api.saveAppConfig({ ...appCfg, news: { ...appCfg.news, sources } })
+        setAppCfg(r.config)
+        setNewsSources(newsSourceFlags(r.config.news.sources))
+        toast.success('新闻源设置已保存并立即生效')
+        loadAudits()
+      } finally {
+        setNewsSourcesBusy(false)
       }
     })
 
@@ -384,6 +421,32 @@ export default function Settings() {
                 <button type="button" className="btn h-7.5 px-2.5 text-xs" disabled={newsPushBusy || !appCfg} onClick={saveNewsPush}>
                   <Save className="h-3 w-3" />
                   {newsPushBusy ? '保存中…' : '保存新闻推送设置'}
+                </button>
+                <span className="muted text-xs">保存后立即生效，无需重启。</span>
+              </div>
+            </div>
+          </section>
+
+          <section className="panel overflow-hidden">
+            <div className="panel-head border-b border-[var(--line)]">
+              <Newspaper className="h-4 w-4 text-[var(--accent)]" />
+              <strong>新闻采集源</strong>
+              <span className="muted text-xs">勾选的源参与快讯采集；保存沿用整份配置流程，其他配置项不变</span>
+            </div>
+            <div className="grid gap-3 px-5 py-4">
+              {NEWS_SOURCE_CHOICES.map((s) => (
+                <label key={s.key} className="flex cursor-pointer items-start justify-between gap-4">
+                  <div>
+                    <div className="text-sm font-medium text-[var(--ink)]">{s.label}</div>
+                    {s.desc && <div className="mt-0.5 text-xs text-[var(--ink-2)]">{s.desc}</div>}
+                  </div>
+                  <input type="checkbox" className="mt-1 h-4 w-4 accent-[var(--accent)]" checked={!!newsSources[s.key]} onChange={(e) => setNewsSources({ ...newsSources, [s.key]: e.target.checked })} />
+                </label>
+              ))}
+              <div className="flex items-center gap-3">
+                <button type="button" className="btn h-7.5 px-2.5 text-xs" disabled={newsSourcesBusy || !appCfg} onClick={saveNewsSources}>
+                  <Save className="h-3 w-3" />
+                  {newsSourcesBusy ? '保存中…' : '保存新闻源设置'}
                 </button>
                 <span className="muted text-xs">保存后立即生效，无需重启。</span>
               </div>

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { flowAmount, flowSignClass, beijingTimeLabel, inCnTradingSession, shouldAutoRefresh, topBoardValueText } from './tdxView.mjs'
+import { flowAmount, flowSignClass, beijingTimeLabel, inCnTradingSession, shouldAutoRefresh, topBoardValueText, splitBoardTags, industrySourceLabel, benchmarkSourceLabel } from './tdxView.mjs'
 
 test('flowAmount 万/亿缩写与符号', () => {
   assert.equal(flowAmount(624425984), '6.2 亿')
@@ -62,4 +62,30 @@ test('topBoardValueText 量比比值其余百分比', () => {
   assert.equal(topBoardValueText('turnover', 12.345), '12.35%')
   assert.equal(topBoardValueText('volumeRatio', 3.14159), '3.14')
   assert.equal(topBoardValueText('rise', null), '—')
+})
+
+test('splitBoardTags 最多 5 个超出 +N', () => {
+  const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+  const r = splitBoardTags(names)
+  assert.deepEqual(r.visible, ['a', 'b', 'c', 'd', 'e'])
+  assert.equal(r.extraCount, 2)
+  assert.equal(r.extraLabel, '+2')
+  assert.equal(r.extraTitle, 'f、g')
+  const few = splitBoardTags(['a', 'b'])
+  assert.deepEqual(few.visible, ['a', 'b'])
+  assert.equal(few.extraLabel, '')
+  assert.equal(few.extraTitle, '')
+  assert.deepEqual(splitBoardTags([]).visible, [])
+  assert.equal(splitBoardTags(names, 3).extraLabel, '+4')
+})
+
+test('行业来源与基准来源中文映射', () => {
+  assert.equal(industrySourceLabel('tdx'), '通达信')
+  assert.equal(industrySourceLabel('etf'), '行业 ETF')
+  assert.equal(industrySourceLabel('none'), '未映射')
+  assert.equal(industrySourceLabel(undefined), '—')
+  assert.equal(benchmarkSourceLabel('etf'), '行业 ETF')
+  assert.equal(benchmarkSourceLabel('tdx_members'), '成分等权')
+  assert.equal(benchmarkSourceLabel('benchmark'), '整体基准')
+  assert.equal(benchmarkSourceLabel(undefined), '—')
 })

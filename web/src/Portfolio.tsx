@@ -1,6 +1,6 @@
 import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, ApiError, type JobStatus, type PortfolioAnalysis, type PortfolioData, type PortfolioItem, type SecurityHit } from './api'
+import { api, ApiError, type IndustryAttribution, type JobStatus, type PortfolioAnalysis, type PortfolioData, type PortfolioItem, type SecurityHit } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { pct } from './temperature'
 import { useTheme } from './theme'
@@ -9,6 +9,7 @@ import { useConfirm, useToast } from './ui/Feedback'
 import PortfolioAdvanced, { METHOD_NAMES } from './PortfolioAdvanced'
 import ResearchReportActions from './ResearchReport'
 import { portfolioReport } from './researchReports'
+import { benchmarkSourceLabel, industrySourceLabel } from './tdxView.mjs'
 
 const KIND_TEXT: Record<string, string> = { stock: '股票', fund: '场内基金', ofund: '场外基金' }
 
@@ -168,12 +169,42 @@ export default function Portfolio() {
 }
 
 function IndustryAttributionPanel({ id }: { id: number }) {
-  const [data, setData] = useState<Awaited<ReturnType<typeof api.industryAttribution>>>()
+  const [data, setData] = useState<IndustryAttribution>()
   const [error, setError] = useState('')
   useEffect(() => { api.industryAttribution(id).then(setData, (e: Error) => setError(e.message)) }, [id])
   if (error) return <section className="panel p-4"><p className="error m-0">{error}</p></section>
   if (!data) return <section className="panel p-4"><p className="muted m-0 text-xs">正在计算行业归因…</p></section>
-  return <section className="panel overflow-hidden"><div className="panel-head"><strong>行业 Brinson 归因</strong><span className="muted text-xs">{data.benchmarkLabel ?? '行业 ETF 等权基准'} · 近 20 日 · 配置 + 选股 + 交互</span></div>{data.warning && <p className="m-0 border-b border-[var(--line)] px-4 py-3 text-xs text-[var(--ink-2)]" role="status">{data.warning}</p>}<div className="table-scroll"><table className="table static"><thead><tr><th>行业</th><th className="num">组合权重</th><th className="num">基准权重</th><th className="num">配置效应</th><th className="num">选股效应</th><th className="num">交互效应</th><th className="num">主动贡献</th></tr></thead><tbody>{data.items.map((item) => <tr key={item.category}><th>{item.category}</th><td className="num mono">{fmtNumber(item.portfolioWeight * 100, 1)}%</td><td className="num mono">{fmtNumber(item.benchmarkWeight * 100, 1)}%</td><td className="num mono">{fmtNumber(item.allocationEffect * 100, 2)}%</td><td className="num mono">{fmtNumber(item.selectionEffect * 100, 2)}%</td><td className="num mono">{fmtNumber(item.interactionEffect * 100, 2)}%</td><td className={`num mono ${dir(item.activeContribution)}`}>{fmtNumber(item.activeContribution * 100, 2)}%</td></tr>)}</tbody></table></div></section>
+  // T1：行业来源按 holdings[].industrySource（同类别取首个持仓）；基准收益来源按 items[].benchmarkReturnSource。
+  const sourceByCategory: Record<string, string> = {}
+  for (const h of data.holdings ?? []) {
+    if (h.industry && !(h.industry in sourceByCategory)) sourceByCategory[h.industry] = h.industrySource
+  }
+  return (
+    <section className="panel overflow-hidden">
+      <div className="panel-head"><strong>行业 Brinson 归因</strong><span className="muted text-xs">{data.benchmarkLabel ?? '行业 ETF 等权基准'} · 近 20 日 · 配置 + 选股 + 交互</span></div>
+      {data.warning && <p className="m-0 border-b border-[var(--line)] px-4 py-3 text-xs text-[var(--ink-2)]" role="status">{data.warning}</p>}
+      <div className="table-scroll">
+        <table className="table static">
+          <thead><tr><th>行业</th><th>行业来源</th><th className="num">组合权重</th><th className="num">基准权重</th><th>基准收益来源</th><th className="num">配置效应</th><th className="num">选股效应</th><th className="num">交互效应</th><th className="num">主动贡献</th></tr></thead>
+          <tbody>
+            {data.items.map((item) => (
+              <tr key={item.category}>
+                <th>{item.category}</th>
+                <td className="whitespace-nowrap">{industrySourceLabel(sourceByCategory[item.category])}</td>
+                <td className="num mono">{fmtNumber(item.portfolioWeight * 100, 1)}%</td>
+                <td className="num mono">{fmtNumber(item.benchmarkWeight * 100, 1)}%</td>
+                <td className="whitespace-nowrap">{benchmarkSourceLabel(item.benchmarkReturnSource)}</td>
+                <td className="num mono">{fmtNumber(item.allocationEffect * 100, 2)}%</td>
+                <td className="num mono">{fmtNumber(item.selectionEffect * 100, 2)}%</td>
+                <td className="num mono">{fmtNumber(item.interactionEffect * 100, 2)}%</td>
+                <td className={`num mono ${dir(item.activeContribution)}`}>{fmtNumber(item.activeContribution * 100, 2)}%</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
 }
 
 function Editor({ draft, setDraft, onSave, onCancel }: { draft: PortfolioData; setDraft: (p: PortfolioData) => void; onSave: () => void; onCancel: () => void }) {

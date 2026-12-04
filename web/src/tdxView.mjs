@@ -43,3 +43,23 @@ export function topBoardValueText(type, value) {
   if (value == null || !Number.isFinite(value)) return '—'
   return type === 'volumeRatio' ? value.toFixed(2) : `${value.toFixed(2)}%`
 }
+
+// 概念标签「+N」截断：最多显示 max 个，超出部分汇总为 +N（悬停列出全部）。
+export function splitBoardTags(names, max = 5) {
+  const list = Array.isArray(names) ? names : []
+  const visible = list.slice(0, max)
+  const extra = list.slice(max)
+  return { visible, extraCount: extra.length, extraLabel: extra.length > 0 ? `+${extra.length}` : '', extraTitle: extra.join('、') }
+}
+
+// 行业来源中文映射（holdings[].industrySource）。
+export function industrySourceLabel(source) {
+  const labels = { tdx: '通达信', etf: '行业 ETF', none: '未映射' }
+  return labels[source] ?? '—'
+}
+
+// 基准收益来源中文映射（items[].benchmarkReturnSource）。
+export function benchmarkSourceLabel(source) {
+  const labels = { etf: '行业 ETF', tdx_members: '成分等权', benchmark: '整体基准' }
+  return labels[source] ?? '—'
+}

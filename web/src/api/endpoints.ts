@@ -104,6 +104,7 @@ import type {
   StrategyDraft,
   StrategyIndex,
   StyleGroup,
+  StockBoards,
   TemperatureLabResp,
   TdxCapitalFlow,
   TdxTopBoardResp,
@@ -431,4 +432,5 @@ export const api = {
   tdxCapitalFlow: (code: string, signal?: AbortSignal) => request<TdxCapitalFlow>('GET', `/api/tdx/capital-flow?code=${encodeURIComponent(code)}`, undefined, signal),
   tdxUnusual: (limit = 20, signal?: AbortSignal) => request<TdxUnusualResp>('GET', `/api/tdx/unusual?limit=${limit}`, undefined, signal),
   tdxTopBoard: (type: string, limit = 10, signal?: AbortSignal) => request<TdxTopBoardResp>('GET', `/api/tdx/top-board?type=${encodeURIComponent(type)}&limit=${limit}`, undefined, signal),
+  stockBoards: (code: string, signal?: AbortSignal) => request<StockBoards>('GET', `/api/stocks/${encodeURIComponent(code)}/boards`, undefined, signal),
 }

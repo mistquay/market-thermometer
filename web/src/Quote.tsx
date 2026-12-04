@@ -16,6 +16,7 @@ import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from
 import { isQuoteTarget, quoteHash, readRecentSecurities, rememberSecurity, type RecentSec } from './quoteTargets'
 import { rememberPaletteVisit } from './paletteRoutes'
 import { newsMarkerDate } from './newsLogic.mjs'
+import { StockBoardTags } from './StockBoardTags'
 import { useValuationLink } from './quoteValuationLink'
 import { isDailyOrHigher } from './valuationLink.mjs'
 
@@ -951,6 +952,7 @@ export default function Quote() {
                     {data.code}
                   </span>
                   <span className="tag tag-muted">{KIND_TEXT[data.kind]}</span>
+                  {data.kind === 'stock' && <StockBoardTags code={data.code} />}
                   {fills.length > 0 && <span className="tag tag-cold">含 {fills.length} 笔模拟成交标注</span>}
                   {liveQuote && (
                     <span className={`tag ${liveQuote.trading ? 'tag-ok' : 'tag-muted'} inline-flex items-center gap-1`}>
