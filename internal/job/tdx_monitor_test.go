@@ -1,0 +1,284 @@
+package job
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"market-thermometer/internal/datasource/tdx"
+)
+
+// fakeMonitor 是脚本化的 TDX 监控客户端（不真连网络），记录调用次数并可注入失败/阻塞。
+type fakeMonitor struct {
+	mu           sync.Mutex
+	flow         tdx.CapitalFlow
+	flowErr      error
+	unusual      map[uint8][]tdx.Unusual
+	unusualErr   error
+	top          tdx.TopBoard
+	topErr       error
+	flowCalls    int
+	unusualCalls int
+	topCalls     int
+	block        chan struct{}
+}
+
+func (f *fakeMonitor) CapitalFlow(code string) (tdx.CapitalFlow, error) {
+	f.mu.Lock()
+	f.flowCalls++
+	block := f.block
+	f.mu.Unlock()
+	if block != nil {
+		<-block
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.flow, f.flowErr
+}
+
+func (f *fakeMonitor) Unusual(market uint8, start, count uint32) ([]tdx.Unusual, error) {
+	f.mu.Lock()
+	f.unusualCalls++
+	block := f.block
+	f.mu.Unlock()
+	if block != nil {
+		<-block
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.unusualErr != nil {
+		return nil, f.unusualErr
+	}
+	return f.unusual[market], nil
+}
+
+func (f *fakeMonitor) TopBoard(size uint8) (tdx.TopBoard, error) {
+	f.mu.Lock()
+	f.topCalls++
+	block := f.block
+	f.mu.Unlock()
+	if block != nil {
+		<-block
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.top, f.topErr
+}
+
+func (f *fakeMonitor) Close() error { return nil }
+
+func (f *fakeMonitor) counts() (flow, unusual, top int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.flowCalls, f.unusualCalls, f.topCalls
+}
+
+// newTestMonitor 构造注入假客户端、假时钟、固定交易时段、零间隔的监控器（store 为 nil，session 已注入）。
+func newTestMonitor(t *testing.T, f *fakeMonitor, session bool, now *time.Time) *TDXMonitor {
+	t.Helper()
+	m := NewTDXMonitor(nil)
+	m.newClient = func() (tdx.MonitorClient, error) { return f, nil }
+	m.gap = 0
+	m.now = func() time.Time { return *now }
+	m.session = func(context.Context) bool { return session }
+	m.logf = func(string, ...any) {}
+	return m
+}
+
+func TestTDXMonitorCapitalFlowCacheHit(t *testing.T) {
+	f := &fakeMonitor{flow: tdx.CapitalFlow{TodayMainNetIn: 123}}
+	now := time.Unix(1700000000, 0)
+	m := newTestMonitor(t, f, true, &now)
+	ctx := context.Background()
+	r1 := m.CapitalFlow(ctx, "600519")
+	if !r1.Available || r1.Cached || r1.Flow.TodayMainNetIn != 123 {
+		t.Fatalf("首次应拉取成功：%+v", r1)
+	}
+	r2 := m.CapitalFlow(ctx, "600519")
+	if !r2.Available || !r2.Cached {
+		t.Fatalf("第二次应缓存命中：%+v", r2)
+	}
+	if flow, _, _ := f.counts(); flow != 1 {
+		t.Fatalf("缓存命中不应再请求：flowCalls=%d", flow)
+	}
+}
+
+func TestTDXMonitorCacheTTLSessionVsOff(t *testing.T) {
+	ctx := context.Background()
+	// 交易时段：60 秒缓存。
+	f := &fakeMonitor{flow: tdx.CapitalFlow{TodayMainNetIn: 1}}
+	now := time.Unix(1700000000, 0)
+	m := newTestMonitor(t, f, true, &now)
+	m.CapitalFlow(ctx, "600519")
+	now = now.Add(30 * time.Second)
+	if r := m.CapitalFlow(ctx, "600519"); !r.Cached {
+		t.Fatal("交易时段 30 秒内应缓存命中")
+	}
+	now = now.Add(31 * time.Second) // 累计 61 秒
+	if r := m.CapitalFlow(ctx, "600519"); r.Cached {
+		t.Fatal("交易时段超过 60 秒应重新拉取")
+	}
+	if flow, _, _ := f.counts(); flow != 2 {
+		t.Fatalf("交易时段应请求 2 次：flowCalls=%d", flow)
+	}
+	// 非交易时段：30 分钟缓存。
+	f2 := &fakeMonitor{flow: tdx.CapitalFlow{TodayMainNetIn: 1}}
+	now2 := time.Unix(1700000000, 0)
+	m2 := newTestMonitor(t, f2, false, &now2)
+	m2.CapitalFlow(ctx, "600519")
+	now2 = now2.Add(10 * time.Minute)
+	if r := m2.CapitalFlow(ctx, "600519"); !r.Cached {
+		t.Fatal("非交易时段 10 分钟内应缓存命中")
+	}
+	now2 = now2.Add(21 * time.Minute) // 累计 31 分钟
+	if r := m2.CapitalFlow(ctx, "600519"); r.Cached {
+		t.Fatal("非交易时段超过 30 分钟应重新拉取")
+	}
+	if flow, _, _ := f2.counts(); flow != 2 {
+		t.Fatalf("非交易时段应请求 2 次：flowCalls=%d", flow)
+	}
+}
+
+func TestTDXMonitorConcurrentSingleFlight(t *testing.T) {
+	f := &fakeMonitor{flow: tdx.CapitalFlow{TodayMainNetIn: 7}, block: make(chan struct{})}
+	now := time.Unix(1700000000, 0)
+	m := newTestMonitor(t, f, true, &now)
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	results := make([]TDXCapitalFlowResult, 10)
+	for i := range results {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i] = m.CapitalFlow(ctx, "600519")
+		}(i)
+	}
+	// 让全部 goroutine 进入 flight 后再放行底层调用。
+	time.Sleep(50 * time.Millisecond)
+	close(f.block)
+	wg.Wait()
+	if flow, _, _ := f.counts(); flow != 1 {
+		t.Fatalf("并发同参只应请求一次：flowCalls=%d", flow)
+	}
+	for _, r := range results {
+		if !r.Available || r.Flow.TodayMainNetIn != 7 {
+			t.Fatalf("并发结果应一致成功：%+v", r)
+		}
+	}
+}
+
+func TestTDXMonitorFailureRetryAfter60s(t *testing.T) {
+	f := &fakeMonitor{flowErr: errors.New("连接被拒")}
+	now := time.Unix(1700000000, 0)
+	m := newTestMonitor(t, f, true, &now)
+	ctx := context.Background()
+	r1 := m.CapitalFlow(ctx, "600519")
+	if r1.Available || r1.Reason == "" {
+		t.Fatalf("失败应 available:false 带 reason：%+v", r1)
+	}
+	// 60 秒内失败结果缓存命中，不再请求。
+	now = now.Add(30 * time.Second)
+	r2 := m.CapitalFlow(ctx, "600519")
+	if r2.Available || !r2.Cached {
+		t.Fatalf("失败 60 秒内应缓存命中：%+v", r2)
+	}
+	if flow, _, _ := f.counts(); flow != 1 {
+		t.Fatalf("失败缓存期内不应再请求：flowCalls=%d", flow)
+	}
+	// 超过 60 秒重试，此时恢复成功。
+	f.mu.Lock()
+	f.flowErr = nil
+	f.flow = tdx.CapitalFlow{TodayMainNetIn: 9}
+	f.mu.Unlock()
+	now = now.Add(31 * time.Second) // 累计 61 秒
+	r3 := m.CapitalFlow(ctx, "600519")
+	if !r3.Available || r3.Cached || r3.Flow.TodayMainNetIn != 9 {
+		t.Fatalf("60 秒后应重试成功：%+v", r3)
+	}
+	if flow, _, _ := f.counts(); flow != 2 {
+		t.Fatalf("应请求 2 次（首次失败 + 60 秒后重试）：flowCalls=%d", flow)
+	}
+}
+
+func TestTDXMonitorFailureTTLOffSession(t *testing.T) {
+	// 非交易时段失败也只缓存 60 秒（不超过 60 秒）。
+	f := &fakeMonitor{flowErr: errors.New("超时")}
+	now := time.Unix(1700000000, 0)
+	m := newTestMonitor(t, f, false, &now)
+	ctx := context.Background()
+	m.CapitalFlow(ctx, "600519")
+	now = now.Add(61 * time.Second)
+	m.CapitalFlow(ctx, "600519")
+	if flow, _, _ := f.counts(); flow != 2 {
+		t.Fatalf("非交易时段失败 60 秒后应重试：flowCalls=%d", flow)
+	}
+}
+
+func TestTDXMonitorUnusualMergeSortLimit(t *testing.T) {
+	f := &fakeMonitor{unusual: map[uint8][]tdx.Unusual{
+		tdx.MarketSZ: {{Code: "000001", Time: "09:30:00", Desc: "封涨停板"}, {Code: "000002", Time: "10:00:00", Desc: "逼近涨停"}},
+		tdx.MarketSH: {{Code: "600519", Time: "09:45:00", Desc: "大单买入"}, {Code: "600000", Time: "10:30:00", Desc: "封涨停板"}},
+	}}
+	now := time.Unix(1700000000, 0)
+	m := newTestMonitor(t, f, true, &now)
+	ctx := context.Background()
+	r := m.Unusual(ctx, 3)
+	if !r.Available || len(r.Items) != 3 {
+		t.Fatalf("应合并截取 3 条：%+v", r)
+	}
+	// 时间倒序：10:30、10:00、09:45。
+	if r.Items[0].Time != "10:30:00" || r.Items[1].Time != "10:00:00" || r.Items[2].Time != "09:45:00" {
+		t.Fatalf("应按时间倒序：%+v", r.Items)
+	}
+	if _, unusual, _ := f.counts(); unusual != 2 {
+		t.Fatalf("沪深各拉一次：unusualCalls=%d", unusual)
+	}
+	// 缓存命中（共享同一 unusual 缓存），limit 不同不再请求。
+	r2 := m.Unusual(ctx, 2)
+	if !r2.Cached || len(r2.Items) != 2 {
+		t.Fatalf("limit 不同应共享缓存：%+v", r2)
+	}
+	if _, unusual, _ := f.counts(); unusual != 2 {
+		t.Fatalf("缓存命中不应再请求：unusualCalls=%d", unusual)
+	}
+}
+
+func TestTDXMonitorUnusualMarketFailureFailsWhole(t *testing.T) {
+	f := &fakeMonitor{unusualErr: errors.New("深市断连")}
+	now := time.Unix(1700000000, 0)
+	m := newTestMonitor(t, f, true, &now)
+	r := m.Unusual(context.Background(), 50)
+	if r.Available || r.Reason == "" {
+		t.Fatalf("任一市场失败应整体 available:false：%+v", r)
+	}
+}
+
+func TestTDXMonitorTopBoardTypeMappingAndSharedCache(t *testing.T) {
+	f := &fakeMonitor{top: tdx.TopBoard{
+		Increase:           []tdx.TopBoardItem{{Code: "600519", Value: 10}},
+		Decrease:           []tdx.TopBoardItem{{Code: "000001", Value: -10}},
+		Amplitude:          []tdx.TopBoardItem{{Code: "300750", Value: 15}},
+		RiseSpeed:          []tdx.TopBoardItem{{Code: "600000", Value: 5}},
+		VolRatio:           []tdx.TopBoardItem{{Code: "000002", Value: 3}},
+		PosCommissionRatio: []tdx.TopBoardItem{{Code: "600036", Value: 80}},
+		Turnover:           []tdx.TopBoardItem{{Code: "300059", Value: 20}},
+	}}
+	now := time.Unix(1700000000, 0)
+	m := newTestMonitor(t, f, true, &now)
+	ctx := context.Background()
+	cases := map[string]string{"rise": "600519", "fall": "000001", "amplitude": "300750", "speed": "600000", "volumeRatio": "000002", "commissionRatio": "600036", "turnover": "300059"}
+	for typ, wantCode := range cases {
+		r := m.TopBoard(ctx, typ, 20)
+		if !r.Available || len(r.Items) != 1 || r.Items[0].Code != wantCode {
+			t.Fatalf("type=%s 映射错误：%+v", typ, r)
+		}
+	}
+	if _, _, top := f.counts(); top != 1 {
+		t.Fatalf("各 type 共享一次榜单拉取：topCalls=%d", top)
+	}
+	if !ValidTopBoardType("rise") || ValidTopBoardType("bogus") {
+		t.Fatal("type 校验错误")
+	}
+}
