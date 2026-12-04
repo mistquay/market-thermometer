@@ -29,12 +29,12 @@ func TestParseCryptoTopic(t *testing.T) {
 // X3：永续未启用不构建任何永续订阅；启用时 OKX 用 -SWAP tickers、币安用 fstream /market/ws/<sym>@ticker。
 func TestBuildCryptoFeedsPerp(t *testing.T) {
 	syms := []string{"BTCUSDT"}
-	for _, f := range buildCryptoFeeds([]string{"okx", "binance"}, syms, config.CryptoPerp{}) {
+	for _, f := range buildCryptoFeeds([]string{"okx", "binance"}, syms, config.CryptoPerp{}, nil) {
 		if f.market == "perp" {
 			t.Fatalf("永续未启用不应有永续订阅：%+v", f)
 		}
 	}
-	feeds := buildCryptoFeeds(nil, nil, config.CryptoPerp{Enabled: true, Venues: []string{"okx", "binance"}, Symbols: syms})
+	feeds := buildCryptoFeeds(nil, nil, config.CryptoPerp{Enabled: true, Venues: []string{"okx", "binance"}, Symbols: syms}, nil)
 	var okxPerp, binPerp int
 	for _, f := range feeds {
 		if f.market != "perp" {
@@ -160,7 +160,7 @@ func TestAnnotateCryptoVenue(t *testing.T) {
 	if !ok || tick.Venue != "binance" || tick.Market != "perp" {
 		t.Fatalf("annotate：%+v", ev)
 	}
-	_, ev = decodeOKXLive([]byte(`{"arg":{"channel":"candle1m","instId":"BTC-USDT"},"data":[["1796043000000","10","12","8","11","4","4","40","1"]]}`), map[string]string{"BTC-USDT": "BTCUSDT"})
+	_, ev = decodeOKXLive([]byte(`{"arg":{"channel":"candle1m","instId":"BTC-USDT"},"data":[["1796043000000","10","12","8","11","4","4","40","1"]]}`), map[string]string{"BTC-USDT": "BTCUSDT"}, nil)
 	ev = annotateCryptoVenue(ev, "okx", "spot")
 	bar, ok := ev.Data.(CryptoBar)
 	if !ok || bar.Venue != "okx" || bar.Market != "spot" {

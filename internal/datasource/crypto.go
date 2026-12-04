@@ -146,3 +146,10 @@ type LongShort struct {
 type LongShortRatioSource interface {
 	LongShortRatio(ctx context.Context, symbol, period string, from, to int64) ([]LongShort, error)
 }
+
+// ContractValueSource 是可选的永续合约面值接口，调用方对 KlineSource 做类型断言判断是否实现。
+// OKX liquidation-orders 的 sz 为张数，需 ctVal（每张合约对应的币数）换算成币数；
+// 取不到时调用方把数量按未知（null）处理，不能推送错误数值。
+type ContractValueSource interface {
+	ContractValue(ctx context.Context, symbol string) (float64, error)
+}

@@ -280,7 +280,7 @@ func TestDecodeLiveExchangeMessages(t *testing.T) {
 	if !ok || symbol != "BTCUSDT" || tick.Price != 96250.1 || tick.Pct24h == nil || *tick.Pct24h != 1.5 {
 		t.Fatalf("Binance ticker: %+v", message)
 	}
-	symbol, message = decodeOKXLive([]byte(`{"arg":{"channel":"candle1m","instId":"BTC-USDT"},"data":[["1796043000000","10","12","8","11","4","4","40","1"]]}`), map[string]string{"BTC-USDT": "BTCUSDT"})
+	symbol, message = decodeOKXLive([]byte(`{"arg":{"channel":"candle1m","instId":"BTC-USDT"},"data":[["1796043000000","10","12","8","11","4","4","40","1"]]}`), map[string]string{"BTC-USDT": "BTCUSDT"}, nil)
 	bar, ok := message.Data.(CryptoBar)
 	if !ok || symbol != "BTCUSDT" || !bar.Closed || bar.Bar.Close != 11 || bar.Bar.Quote != 40 {
 		t.Fatalf("OKX candle: %+v", message)

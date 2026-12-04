@@ -53,6 +53,21 @@ func (c *CryptoSyncer) PerpSymbols() []string {
 	return append([]string(nil), c.perp.Symbols...)
 }
 
+// PerpKlineSource 返回指定交易所的永续 KlineSource（未安装返回 nil）；供实时侧做可选能力断言（RQ1 ctVal）。
+func (c *CryptoSyncer) PerpKlineSource(venue string) ds.KlineSource {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, s := range c.perpSources {
+		if s != nil && s.Name() == venue {
+			return s
+		}
+	}
+	return nil
+}
+
 // PerpConfigured 表示永续同步已启用且配置了交易所与品种。
 func (c *CryptoSyncer) PerpConfigured() bool {
 	p := c.PerpConfig()

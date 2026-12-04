@@ -265,3 +265,46 @@ func TestLongShortRatio(t *testing.T) {
 		t.Fatal("非法 period 应报错")
 	}
 }
+
+// RQ1：public/instruments 取 ctVal，每品种只请求一次并缓存；403/451/429 立即失败不重试、不缓存。
+func TestContractValue(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		q := r.URL.Query()
+		if r.URL.Path != "/api/v5/public/instruments" || q.Get("instType") != "SWAP" || q.Get("instId") != "BTC-USDT-SWAP" {
+			t.Errorf("bad request %s", r.URL)
+		}
+		fmt.Fprint(w, `{"code":"0","msg":"","data":[{"instId":"BTC-USDT-SWAP","ctVal":"0.01","ctValCcy":"BTC","lotSz":"0.01"}]}`)
+	}))
+	defer srv.Close()
+	s := &Source{base: srv.URL, http: srv.Client(), now: time.Now}
+	v, err := s.ContractValue(context.Background(), "BTCUSDT")
+	if err != nil || v != 0.01 {
+		t.Fatalf("ctVal=%v err=%v", v, err)
+	}
+	// 第二次命中缓存，不再请求。
+	v2, err := s.ContractValue(context.Background(), "BTCUSDT")
+	if err != nil || v2 != 0.01 || requests.Load() != 1 {
+		t.Fatalf("缓存后应只请求一次 v=%v requests=%d", v2, requests.Load())
+	}
+}
+
+// RQ1：403/451/429 立即返回错误（单次不重试），不缓存，调用方按取不到 ctVal 处理。
+func TestContractValueBlockedStops(t *testing.T) {
+	for _, status := range []int{403, 451, 429} {
+		var requests atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requests.Add(1)
+			w.WriteHeader(status)
+		}))
+		s := &Source{base: srv.URL, http: srv.Client(), now: time.Now}
+		if _, err := s.ContractValue(context.Background(), "BTCUSDT"); err == nil {
+			t.Fatalf("status %d 应报错", status)
+		}
+		if requests.Load() != 1 {
+			t.Fatalf("status %d 应单次不重试，requests=%d", status, requests.Load())
+		}
+		srv.Close()
+	}
+}

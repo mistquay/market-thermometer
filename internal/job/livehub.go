@@ -2,12 +2,14 @@ package job
 
 import (
 	"context"
+	"log"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/datasource/okx"
 )
 
 type LiveEvent struct {
@@ -85,6 +87,7 @@ type LiveQuoteHub struct {
 	newsBurst    []ds.NewsItem
 	newsTimer    *time.Timer
 	liqStates    map[string]*liqState // X4 强平流每主题限流汇总状态（crypto:liq:VENUE:SYM）
+	okxCtVal     map[string]float64   // RQ1：OKX instId → ctVal（每张币数），fetchOKXCtVal 写入、解码读取
 }
 
 func (h *LiveQuoteHub) SetStockBatch(batch func(context.Context, []StockQuoteRequest) (map[string]any, error)) {
@@ -95,7 +98,7 @@ func (h *LiveQuoteHub) SetStockBatch(batch func(context.Context, []StockQuoteReq
 
 func NewLiveQuoteHub(crypto *CryptoSyncer, stock func(context.Context, string, string) (any, error), trading func() bool) *LiveQuoteHub {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &LiveQuoteHub{ctx: ctx, cancel: cancel, topics: map[string]*liveTopic{}, liqStates: map[string]*liqState{}, crypto: crypto, stock: stock, trading: trading, stockEvery: 3 * time.Second}
+	return &LiveQuoteHub{ctx: ctx, cancel: cancel, topics: map[string]*liveTopic{}, liqStates: map[string]*liqState{}, okxCtVal: map[string]float64{}, crypto: crypto, stock: stock, trading: trading, stockEvery: 3 * time.Second}
 }
 
 // Subscribe 返回独立的事件通道和对应的退订函数。
@@ -412,35 +415,37 @@ const liqRateLimit = 20
 
 // CryptoLiquidation 是一条强平事件（只推送不入库）。Side 统一 long（多头被强平）/short（空头被强平）。
 type CryptoLiquidation struct {
-	Venue  string  `json:"venue"`
-	Symbol string  `json:"symbol"`
-	Side   string  `json:"side"`
-	Price  float64 `json:"price"`
-	Qty    float64 `json:"qty"`
-	QtyUSD float64 `json:"qtyUsd"`
-	Time   int64   `json:"time"`
+	Venue  string   `json:"venue"`
+	Symbol string   `json:"symbol"`
+	Side   string   `json:"side"`
+	Price  float64  `json:"price"`
+	Qty    *float64 `json:"qty"`
+	QtyUSD *float64 `json:"qtyUsd"`
+	Time   int64    `json:"time"`
 }
 
 // CryptoLiqSummary 是一秒窗口内超出逐条上限的强平汇总（计数守恒，不丢条）。
 type CryptoLiqSummary struct {
-	Venue  string  `json:"venue"`
-	Symbol string  `json:"symbol"`
-	Count  int     `json:"count"`
-	QtyUSD float64 `json:"qtyUsd"`
-	From   int64   `json:"from"`
-	To     int64   `json:"to"`
+	Venue         string  `json:"venue"`
+	Symbol        string  `json:"symbol"`
+	Count         int     `json:"count"`
+	QtyUSD        float64 `json:"qtyUsd"`
+	QtyUSDMissing int     `json:"qtyUsdMissing"`
+	From          int64   `json:"from"`
+	To            int64   `json:"to"`
 }
 
 // liqState 是单个强平主题的限流窗口状态。
 type liqState struct {
-	windowStart  time.Time
-	emitted      int
-	pendingCount int
-	pendingUSD   float64
-	pendingFrom  int64
-	pendingTo    int64
-	venue        string
-	symbol       string
+	windowStart    time.Time
+	emitted        int
+	pendingCount   int
+	pendingUSD     float64
+	pendingMissing int
+	pendingFrom    int64
+	pendingTo      int64
+	venue          string
+	symbol         string
 }
 
 // publishLiquidation 把强平事件推到 crypto:liq:VENUE:SYM；每秒最多 liqRateLimit 条逐条，超出累计待汇总。
@@ -476,7 +481,11 @@ func (h *LiveQuoteHub) publishLiquidation(venue, symbol string, event LiveEvent)
 		return
 	}
 	st.pendingCount++
-	st.pendingUSD += liq.QtyUSD
+	if liq.QtyUSD != nil {
+		st.pendingUSD += *liq.QtyUSD
+	} else {
+		st.pendingMissing++
+	}
 	if st.pendingFrom == 0 || liq.Time < st.pendingFrom {
 		st.pendingFrom = liq.Time
 	}
@@ -493,7 +502,7 @@ func (h *LiveQuoteHub) rollLiqWindowLocked(key string, st *liqState, now time.Ti
 	if st.pendingCount > 0 {
 		if t := h.topics[key]; t != nil {
 			event := LiveEvent{"crypto_liquidation_summary", CryptoLiqSummary{
-				Venue: st.venue, Symbol: st.symbol, Count: st.pendingCount, QtyUSD: st.pendingUSD, From: st.pendingFrom, To: st.pendingTo,
+				Venue: st.venue, Symbol: st.symbol, Count: st.pendingCount, QtyUSD: st.pendingUSD, QtyUSDMissing: st.pendingMissing, From: st.pendingFrom, To: st.pendingTo,
 			}}
 			for client := range t.clients {
 				select {
@@ -507,6 +516,7 @@ func (h *LiveQuoteHub) rollLiqWindowLocked(key string, st *liqState, now time.Ti
 	st.emitted = 0
 	st.pendingCount = 0
 	st.pendingUSD = 0
+	st.pendingMissing = 0
 	st.pendingFrom = 0
 	st.pendingTo = 0
 }
@@ -527,6 +537,39 @@ func (h *LiveQuoteHub) flushLiqSummaries(ctx context.Context) {
 			}
 			h.mu.Unlock()
 		}
+	}
+}
+
+// okxCtValOf 返回已缓存的 OKX 合约面值（RQ1）；未取到返回 false，解码侧把数量按未知处理。
+func (h *LiveQuoteHub) okxCtValOf(instID string) (float64, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	v, ok := h.okxCtVal[instID]
+	return v, ok
+}
+
+// fetchOKXCtVal 建立 OKX 永续强平订阅时对每个已配置品种温和取一次 ctVal 并缓存（RQ1）。
+// 取不到（含 403/451/429）只记日志、不缓存，解码侧数量按未知处理；不推送错误数值。
+func (h *LiveQuoteHub) fetchOKXCtVal(ctx context.Context, symbols []string) {
+	if h.crypto == nil {
+		return
+	}
+	cv, ok := h.crypto.PerpKlineSource("okx").(ds.ContractValueSource)
+	if !ok {
+		return
+	}
+	for _, sym := range symbols {
+		if ctx.Err() != nil {
+			return
+		}
+		v, err := cv.ContractValue(ctx, sym)
+		if err != nil {
+			log.Printf("live: okx %s ctVal 获取失败，强平数量按未知处理：%v", sym, err)
+			continue
+		}
+		h.mu.Lock()
+		h.okxCtVal[okx.PerpInstID(sym)] = v
+		h.mu.Unlock()
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 
 var _ ds.PerpSource = (*Source)(nil)
 var _ ds.LongShortRatioSource = (*Source)(nil)
+var _ ds.ContractValueSource = (*Source)(nil)
 
 // X2 永续合约公共行情（无需 API Key）：成交价 K 线复用 history-candles（instId=...-SWAP），
 // 资金费率历史 /api/v5/public/funding-rate-history，持仓量 /api/v5/rubik/stat/contracts/open-interest-volume。
@@ -168,4 +169,47 @@ func (s *Source) LongShortRatio(ctx context.Context, symbol, period string, from
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].T < out[j].T })
 	return out, nil
+}
+
+// ContractValue 返回永续合约每张对应的币数 ctVal（RQ1）。public/instruments 每品种只请求一次并缓存；
+// 用 GetBodyOnce 单次不重试，遇到 403/451/429 等任何失败立即返回错误，调用方按「取不到 ctVal」处理。
+func (s *Source) ContractValue(ctx context.Context, symbol string) (float64, error) {
+	instID := PerpInstID(symbol)
+	s.ctValMu.Lock()
+	if v, ok := s.ctVal[instID]; ok {
+		s.ctValMu.Unlock()
+		return v, nil
+	}
+	s.ctValMu.Unlock()
+	if err := s.pace(ctx, 200*time.Millisecond); err != nil {
+		return 0, err
+	}
+	body, err := ds.GetBodyOnce(ctx, s.http, s.base+"/api/v5/public/instruments?instType=SWAP&instId="+instID, nil)
+	if err != nil {
+		return 0, fmt.Errorf("okx instruments %s: %w", instID, err)
+	}
+	var r struct {
+		Code string `json:"code"`
+		Msg  string `json:"msg"`
+		Data []struct {
+			CtVal string `json:"ctVal"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &r); err != nil {
+		return 0, fmt.Errorf("okx instruments decode %.200s: %w", body, err)
+	}
+	if r.Code != "0" || len(r.Data) == 0 {
+		return 0, fmt.Errorf("okx instruments %s: code %s %s", instID, r.Code, r.Msg)
+	}
+	v, err := strconv.ParseFloat(r.Data[0].CtVal, 64)
+	if err != nil || v <= 0 {
+		return 0, fmt.Errorf("okx instruments %s: bad ctVal %q", instID, r.Data[0].CtVal)
+	}
+	s.ctValMu.Lock()
+	if s.ctVal == nil {
+		s.ctVal = map[string]float64{}
+	}
+	s.ctVal[instID] = v
+	s.ctValMu.Unlock()
+	return v, nil
 }

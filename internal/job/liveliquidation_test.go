@@ -1,6 +1,7 @@
 package job
 
 import (
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -9,25 +10,79 @@ import (
 	"market-thermometer/internal/config"
 )
 
-// X4：OKX liquidation-orders 真实夹具解析——side 取 posSide，instId 在 data 内，未配置品种跳过。
+// X4/RQ1：OKX liquidation-orders 真实夹具解析——side 取 posSide，instId 在 data 内，未配置品种跳过。
+// sz 为张数，qty=sz×ctVal（ETH 每张 0.1 ETH）；取不到 ctVal 时 qty/qtyUsd 为 nil。
 func TestDecodeOKXLiquidation(t *testing.T) {
 	raw, err := os.ReadFile("testdata/okx_liquidation.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	sym, ev := decodeOKXLive(raw, map[string]string{"ETH-USDT-SWAP": "ETHUSDT"})
+	ethCtVal := func(instID string) (float64, bool) {
+		if instID == "ETH-USDT-SWAP" {
+			return 0.1, true
+		}
+		return 0, false
+	}
+	sym, ev := decodeOKXLive(raw, map[string]string{"ETH-USDT-SWAP": "ETHUSDT"}, ethCtVal)
 	if sym != "ETHUSDT" || ev.Type != "crypto_liquidation" {
 		t.Fatalf("sym=%s ev=%+v", sym, ev)
 	}
 	liq, ok := ev.Data.(CryptoLiquidation)
-	if !ok || liq.Side != "short" || liq.Price != 1501.12 || liq.Qty != 6.82 || liq.Time != 1796299893201 {
+	if !ok || liq.Side != "short" || liq.Price != 1501.12 || liq.Time != 1796299893201 {
 		t.Fatalf("liq=%+v", ev.Data)
 	}
-	if liq.QtyUSD != 6.82*1501.12 {
+	if liq.Qty == nil || *liq.Qty != 6.82*0.1 {
+		t.Fatalf("qty=%v want 0.682（张数×ctVal）", liq.Qty)
+	}
+	if liq.QtyUSD == nil || *liq.QtyUSD != 6.82*0.1*1501.12 {
 		t.Fatalf("qtyUsd=%v", liq.QtyUSD)
 	}
-	if sym, _ := decodeOKXLive(raw, map[string]string{"BTC-USDT-SWAP": "BTCUSDT"}); sym != "" {
+	// 取不到 ctVal：qty/qtyUsd 为 nil，不推送错误数值。
+	_, evNull := decodeOKXLive(raw, map[string]string{"ETH-USDT-SWAP": "ETHUSDT"}, nil)
+	if liqNull, ok := evNull.Data.(CryptoLiquidation); !ok || liqNull.Qty != nil || liqNull.QtyUSD != nil {
+		t.Fatalf("缺 ctVal 应为 nil：%+v", evNull.Data)
+	}
+	if sym, _ := decodeOKXLive(raw, map[string]string{"BTC-USDT-SWAP": "BTCUSDT"}, ethCtVal); sym != "" {
 		t.Fatalf("未配置品种应跳过 sym=%s", sym)
+	}
+}
+
+// RQ1：BTC 每张 0.01 BTC——sz=0.17、ctVal=0.01、bkPx=51913.4 → qty=0.0017、qtyUsd≈88.25。
+func TestDecodeOKXLiquidationCtValBTC(t *testing.T) {
+	raw := []byte(`{"arg":{"channel":"liquidation-orders","instType":"SWAP"},"data":[{"instId":"BTC-USDT-SWAP","details":[{"bkPx":"51913.4","posSide":"long","side":"sell","sz":"0.17","ts":"1796357055900"}]}]}`)
+	ctVal := func(string) (float64, bool) { return 0.01, true }
+	sym, ev := decodeOKXLive(raw, map[string]string{"BTC-USDT-SWAP": "BTCUSDT"}, ctVal)
+	liq, ok := ev.Data.(CryptoLiquidation)
+	if sym != "BTCUSDT" || !ok || liq.Qty == nil || liq.QtyUSD == nil {
+		t.Fatalf("sym=%s liq=%+v", sym, ev.Data)
+	}
+	if math.Abs(*liq.Qty-0.0017) > 1e-12 {
+		t.Fatalf("qty=%v want 0.0017", *liq.Qty)
+	}
+	if math.Abs(*liq.QtyUSD-0.0017*51913.4) > 1e-6 {
+		t.Fatalf("qtyUsd=%v want ≈88.25", *liq.QtyUSD)
+	}
+}
+
+// RQ1：单向持仓 posSide=net 按订单 side 映射——sell→long、buy→short；long/short 直接用。
+func TestOKXLiqSideNetMode(t *testing.T) {
+	for _, tc := range []struct{ posSide, side, want string }{
+		{"long", "sell", "long"},
+		{"short", "buy", "short"},
+		{"net", "sell", "long"},
+		{"net", "buy", "short"},
+		{"net", "", ""},
+		{"", "sell", ""},
+	} {
+		if got := okxLiqSide(tc.posSide, tc.side); got != tc.want {
+			t.Fatalf("okxLiqSide(%q,%q)=%q want %q", tc.posSide, tc.side, got, tc.want)
+		}
+	}
+	// net+sell 经解码后 side=long。
+	raw := []byte(`{"arg":{"channel":"liquidation-orders","instType":"SWAP"},"data":[{"instId":"BTC-USDT-SWAP","details":[{"bkPx":"100","posSide":"net","side":"sell","sz":"1","ts":"1796357055900"}]}]}`)
+	_, ev := decodeOKXLive(raw, map[string]string{"BTC-USDT-SWAP": "BTCUSDT"}, nil)
+	if liq, ok := ev.Data.(CryptoLiquidation); !ok || liq.Side != "long" {
+		t.Fatalf("net+sell 应映射 long：%+v", ev.Data)
 	}
 }
 
@@ -43,10 +98,10 @@ func TestDecodeBinanceForceOrder(t *testing.T) {
 		t.Fatalf("s/S 冲突键应正确解析 sym=%s ev=%+v", sym, ev)
 	}
 	liq, ok := ev.Data.(CryptoLiquidation)
-	if !ok || liq.Side != "long" || liq.Price != 9910 || liq.Qty != 0.014 || liq.Time != 1568014460893 {
+	if !ok || liq.Side != "long" || liq.Price != 9910 || liq.Qty == nil || *liq.Qty != 0.014 || liq.Time != 1568014460893 {
 		t.Fatalf("liq=%+v", ev.Data)
 	}
-	if liq.QtyUSD != 0.014*9910 {
+	if liq.QtyUSD == nil || *liq.QtyUSD != 0.014*9910 {
 		t.Fatalf("qtyUsd=%v", liq.QtyUSD)
 	}
 	buy := strings.Replace(string(raw), `"S":"SELL"`, `"S":"BUY"`, 1)
@@ -65,7 +120,7 @@ func TestLiquidationRateLimitSummary(t *testing.T) {
 	defer stop()
 	const total = 25
 	for i := range total {
-		h.publishLiquidation("okx", "BTCUSDT", LiveEvent{"crypto_liquidation", CryptoLiquidation{Symbol: "BTCUSDT", Side: "long", Price: 100, Qty: 1, QtyUSD: 100, Time: int64(1000 + i)}})
+		h.publishLiquidation("okx", "BTCUSDT", LiveEvent{"crypto_liquidation", CryptoLiquidation{Symbol: "BTCUSDT", Side: "long", Price: 100, Qty: new(1.0), QtyUSD: new(100.0), Time: int64(1000 + i)}})
 	}
 	individual := 0
 	var summary *CryptoLiqSummary
@@ -95,6 +150,40 @@ func TestLiquidationRateLimitSummary(t *testing.T) {
 	}
 }
 
+// RQ1：汇总只累加非空金额，null 金额计入 qtyUsdMissing，count 照常计数（计数守恒）。
+func TestLiquidationSummarySkipsNullQtyUSD(t *testing.T) {
+	h := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	t.Cleanup(h.Close)
+	h.wg.Go(func() { h.flushLiqSummaries(h.ctx) })
+	ch, stop := h.Subscribe("crypto:liq:okx:BTCUSDT")
+	defer stop()
+	const total = 25
+	for i := range total {
+		liq := CryptoLiquidation{Symbol: "BTCUSDT", Side: "long", Price: 100, Time: int64(1000 + i)}
+		if i%2 == 0 { // 偶数条有金额，奇数条金额未知（nil）
+			liq.Qty = new(1.0)
+			liq.QtyUSD = new(100.0)
+		}
+		h.publishLiquidation("okx", "BTCUSDT", LiveEvent{"crypto_liquidation", liq})
+	}
+	var summary *CryptoLiqSummary
+	deadline := time.After(3 * time.Second)
+	for summary == nil {
+		select {
+		case ev := <-ch:
+			if d, ok := ev.Data.(CryptoLiqSummary); ok {
+				summary = &d
+			}
+		case <-deadline:
+			t.Fatal("等待汇总超时")
+		}
+	}
+	// 超出逐条上限的 5 条（i=20..24）：20、22、24 有金额（3×100），21、23 未知（2 条）。
+	if summary.Count != 5 || summary.QtyUSD != 300 || summary.QtyUSDMissing != 2 {
+		t.Fatalf("汇总应跳过 null 金额并计数 summary=%+v", summary)
+	}
+}
+
 // X4：强平事件只进 crypto:liq:VENUE:SYM，不泄漏到永续规范主题或旧主题。
 func TestLiquidationDoesNotLeakToOldTopics(t *testing.T) {
 	h := NewLiveQuoteHub(nil, nil, func() bool { return false })
@@ -105,7 +194,7 @@ func TestLiquidationDoesNotLeakToOldTopics(t *testing.T) {
 	defer stopLegacy()
 	liqCh, stopLiq := h.Subscribe("crypto:liq:okx:BTCUSDT")
 	defer stopLiq()
-	h.publishLiquidation("okx", "BTCUSDT", LiveEvent{"crypto_liquidation", CryptoLiquidation{Symbol: "BTCUSDT", Side: "long", Price: 100, Qty: 1, QtyUSD: 100, Time: 1}})
+	h.publishLiquidation("okx", "BTCUSDT", LiveEvent{"crypto_liquidation", CryptoLiquidation{Symbol: "BTCUSDT", Side: "long", Price: 100, Qty: new(1.0), QtyUSD: new(100.0), Time: 1}})
 	select {
 	case ev := <-liqCh:
 		if ev.Type != "crypto_liquidation" {
@@ -125,7 +214,7 @@ func TestLiquidationDoesNotLeakToOldTopics(t *testing.T) {
 
 // X4：永续未启用时不构建任何强平/永续 feed（不连接）。
 func TestPerpDisabledNoLiquidationFeeds(t *testing.T) {
-	for _, f := range buildCryptoFeeds([]string{"okx", "binance"}, []string{"BTCUSDT"}, config.CryptoPerp{}) {
+	for _, f := range buildCryptoFeeds([]string{"okx", "binance"}, []string{"BTCUSDT"}, config.CryptoPerp{}, nil) {
 		if f.liq || f.market == "perp" {
 			t.Fatalf("永续未启用不应有强平/永续 feed：%+v", f)
 		}

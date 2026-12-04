@@ -39,6 +39,9 @@ type Source struct {
 
 	mu   sync.Mutex
 	next time.Time
+
+	ctValMu sync.Mutex
+	ctVal   map[string]float64 // instId → 每张合约币数（RQ1，缓存后不重取）
 }
 
 func (s *Source) Name() string { return Name }

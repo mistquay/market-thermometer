@@ -27,6 +27,9 @@ type exchangeFeed struct {
 	liq     bool // X4 强平流（如币安 forceOrder）：订阅成功即视为可用，无强平消息属正常，不触发解析 watchdog
 }
 
+// ctValLookup 返回 OKX instId 对应的每张合约币数（RQ1）；未取到返回 false。
+type ctValLookup func(instID string) (float64, bool)
+
 // ConfigureCrypto 在交易对、已启用来源、永续配置、primary 或代理变化时重订交易所公共行情。
 // 永续未启用时不建立任何永续连接。
 func (h *LiveQuoteHub) ConfigureCrypto(venues, symbols []string, proxy string, perp config.CryptoPerp, primary string) {
@@ -53,21 +56,24 @@ func (h *LiveQuoteHub) ConfigureCrypto(venues, symbols []string, proxy string, p
 	}
 	if perp.Enabled {
 		h.wg.Go(func() { h.flushLiqSummaries(ctx) }) // X4：强平汇总定时滚窗，消息停止后不丢计数
+		if slices.Contains(perp.Venues, "okx") {
+			h.wg.Go(func() { h.fetchOKXCtVal(ctx, perp.Symbols) }) // RQ1：每品种温和取一次 ctVal
+		}
 	}
-	for _, feed := range buildCryptoFeeds(venues, symbols, perp) {
+	for _, feed := range buildCryptoFeeds(venues, symbols, perp, h.okxCtValOf) {
 		h.wg.Go(func() { h.runExchange(ctx, feed, proxy) })
 	}
 }
 
 // buildCryptoFeeds 汇总现货与永续订阅源；永续仅在启用时构建。
-func buildCryptoFeeds(venues, symbols []string, perp config.CryptoPerp) []exchangeFeed {
+func buildCryptoFeeds(venues, symbols []string, perp config.CryptoPerp, ctVal ctValLookup) []exchangeFeed {
 	var feeds []exchangeFeed
 	for _, venue := range venues {
 		feeds = append(feeds, cryptoFeeds(venue, symbols)...)
 	}
 	if perp.Enabled {
 		for _, venue := range perp.Venues {
-			feeds = append(feeds, cryptoPerpFeeds(venue, perp.Symbols)...)
+			feeds = append(feeds, cryptoPerpFeeds(venue, perp.Symbols, ctVal)...)
 		}
 	}
 	return feeds
@@ -94,7 +100,7 @@ func cryptoFeeds(venue string, symbols []string) []exchangeFeed {
 				channels = append(channels, map[string]string{"channel": spec.channel, "instId": okx.InstID(symbol)})
 			}
 			feeds = append(feeds, exchangeFeed{source: venue, market: "spot", symbols: symbols, urls: []string{"wss://ws.okx.com:8443/ws/v5/" + spec.path}, args: map[string]any{"op": "subscribe", "args": channels}, decode: func(raw []byte) (string, LiveEvent) {
-				return decodeOKXLive(raw, byInst)
+				return decodeOKXLive(raw, byInst, nil)
 			}})
 		}
 		return feeds
@@ -104,7 +110,7 @@ func cryptoFeeds(venue string, symbols []string) []exchangeFeed {
 
 // cryptoPerpFeeds 永续实时订阅：OKX 用现有 WS 的 -SWAP tickers；币安用 fstream /market/ws/<sym>@ticker。
 // fstream 无公共镜像，451/403 由 venueGate 短路并推送不可用事件，不换其他交易所价格。
-func cryptoPerpFeeds(venue string, symbols []string) []exchangeFeed {
+func cryptoPerpFeeds(venue string, symbols []string, ctVal ctValLookup) []exchangeFeed {
 	if len(symbols) == 0 {
 		return nil
 	}
@@ -138,7 +144,7 @@ func cryptoPerpFeeds(venue string, symbols []string) []exchangeFeed {
 			urls: []string{"wss://ws.okx.com:8443/ws/v5/public"},
 			args: map[string]any{"op": "subscribe", "args": channels},
 			decode: func(raw []byte) (string, LiveEvent) {
-				return decodeOKXLive(raw, byInst)
+				return decodeOKXLive(raw, byInst, ctVal)
 			}}}
 	}
 	return nil
@@ -318,7 +324,7 @@ func decodeBinanceLive(raw []byte) (string, LiveEvent) {
 	return "", LiveEvent{}
 }
 
-func decodeOKXLive(raw []byte, byInst map[string]string) (string, LiveEvent) {
+func decodeOKXLive(raw []byte, byInst map[string]string, ctVal ctValLookup) (string, LiveEvent) {
 	var msg struct {
 		Arg struct {
 			Channel string `json:"channel"`
@@ -330,7 +336,7 @@ func decodeOKXLive(raw []byte, byInst map[string]string) (string, LiveEvent) {
 		return "", LiveEvent{}
 	}
 	if msg.Arg.Channel == "liquidation-orders" {
-		return decodeOKXLiquidation(msg.Data, byInst) // X4：instId 在 data 内，arg 只有 instType
+		return decodeOKXLiquidation(msg.Data, byInst, ctVal) // X4：instId 在 data 内，arg 只有 instType
 	}
 	if byInst[msg.Arg.InstID] == "" {
 		return "", LiveEvent{}
@@ -364,9 +370,11 @@ func decodeOKXLive(raw []byte, byInst map[string]string) (string, LiveEvent) {
 }
 
 // decodeOKXLiquidation 解析 liquidation-orders 强平（只保留 byInst 里已配置品种）。
-// side 取 details[].posSide（被强平的持仓方向 long/short）；订单 side（buy/sell）是平仓方向（buy 平空、sell 平多）。
-// 注意：OKX sz 为张数（合约），bkPx 为破产价；qtyUsd=qty×price 为合约名义价值，币本位换算需 ctVal（本轮未取，前端按张数展示）。
-func decodeOKXLiquidation(data []json.RawMessage, byInst map[string]string) (string, LiveEvent) {
+// side 取 details[].posSide（被强平的持仓方向 long/short）；单向持仓（net）模式按订单 side 映射
+// （sell 平多 → 多头被强平 long，buy 平空 → 空头被强平 short）。订单 side（buy/sell）是平仓方向。
+// OKX sz 为张数（合约），bkPx 为破产价；qty=sz×ctVal（币数）、qtyUsd=qty×price；
+// 取不到 ctVal 时 qty/qtyUsd 置 nil（RQ1），不推送错误数值。
+func decodeOKXLiquidation(data []json.RawMessage, byInst map[string]string, ctVal ctValLookup) (string, LiveEvent) {
 	var item struct {
 		InstID  string `json:"instId"`
 		Details []struct {
@@ -384,16 +392,16 @@ func decodeOKXLiquidation(data []json.RawMessage, byInst map[string]string) (str
 	if sym == "" || len(item.Details) == 0 {
 		return "", LiveEvent{}
 	}
-	var qty, price float64
+	var sz, price float64
 	var ts int64
 	side := ""
 	for _, d := range item.Details {
-		qty += liveFloat(d.Sz)
+		sz += liveFloat(d.Sz)
 		if price == 0 {
 			price = liveFloat(d.BkPx)
 		}
 		if side == "" {
-			side = d.PosSide
+			side = okxLiqSide(d.PosSide, d.Side)
 		}
 		if t, _ := strconv.ParseInt(d.Ts, 10, 64); t > ts {
 			ts = t
@@ -402,7 +410,32 @@ func decodeOKXLiquidation(data []json.RawMessage, byInst map[string]string) (str
 	if side != "long" && side != "short" {
 		return "", LiveEvent{}
 	}
-	return sym, LiveEvent{"crypto_liquidation", CryptoLiquidation{Symbol: sym, Side: side, Price: price, Qty: qty, QtyUSD: qty * price, Time: ts}}
+	liq := CryptoLiquidation{Symbol: sym, Side: side, Price: price, Time: ts}
+	if ctVal != nil && sz > 0 {
+		if cv, ok := ctVal(item.InstID); ok && cv > 0 {
+			qty := sz * cv
+			liq.Qty = new(qty)
+			liq.QtyUSD = new(qty * price)
+		}
+	}
+	return sym, LiveEvent{"crypto_liquidation", liq}
+}
+
+// okxLiqSide 映射被强平持仓方向：long/short 直接用；单向持仓 net 按平仓方向 side 映射
+// （sell 平多 → long，buy 平空 → short）；其余返回空（丢弃）。
+func okxLiqSide(posSide, side string) string {
+	switch posSide {
+	case "long", "short":
+		return posSide
+	case "net":
+		switch side {
+		case "sell":
+			return "long"
+		case "buy":
+			return "short"
+		}
+	}
+	return ""
 }
 
 // decodeBinanceForceOrder 解析 forceOrder 强平事件。o 对象与顶层的大小写冲突键全部显式声明
@@ -452,7 +485,7 @@ func decodeBinanceForceOrder(raw []byte) (string, LiveEvent) {
 	if ts == 0 {
 		ts = msg.Time
 	}
-	return o.Symbol, LiveEvent{"crypto_liquidation", CryptoLiquidation{Symbol: o.Symbol, Side: side, Price: price, Qty: qty, QtyUSD: qty * price, Time: ts}}
+	return o.Symbol, LiveEvent{"crypto_liquidation", CryptoLiquidation{Symbol: o.Symbol, Side: side, Price: price, Qty: new(qty), QtyUSD: new(qty * price), Time: ts}}
 }
 
 func liveFloat(s string) float64 {
