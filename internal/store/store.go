@@ -59,6 +59,7 @@ type Store struct {
 	cryptoSourceMu    sync.RWMutex
 	cryptoSources     []string
 	cryptoPerpSources []string // 永续读取的交易所优先顺序（X2）
+	cryptoPrimary     string   // X3 默认交易所（auto/okx/binance），空按 auto
 	path              string
 	duckPath          string
 	tickPath          string // 高频盘口库路径
