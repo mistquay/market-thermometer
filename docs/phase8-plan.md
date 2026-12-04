@@ -255,9 +255,16 @@ Batch S（实测 spike + 表结构迁移，产出结论文档）→ Claude 审�
 - **建议 Commit**：`feat(web): add venue and spot/perp switch to crypto page X3`
 
 #### X4 合约指标面板
-- 指标包括：资金费率历史曲线及年化值、持仓量与价格叠加、基差（永续合约价减现货价，按年化计算）、多空账户比，以及强平流（来自 OKX `liquidation-orders` 或币安 `forceOrder` WS，只在页面上实时显示，不入库）。
+- 指标包括：资金费率历史曲线及年化值、持仓量与价格叠加、基差（永续合约价减现货价，**不年化**）、多空账户比，以及强平流（来自 OKX `liquidation-orders` 或币安 `forceOrder` WS，只在页面上实时显示，不入库）。
 - 这些指标同时纳入现有的「加密共振 / 情绪」模块。资金费率过热、持仓量急增并伴随基差走阔时，给出“杠杆过热”提示；出现极端负费率时，给出“冰点”提示。
 - **建议 Commit**：`feat(crypto): add derivatives dashboard with funding, OI, basis and liquidations X4`
+
+**X4 后端口径（第十一轮，前端待做）**：
+- **基差取舍**：永续合约没有到期日，基差（永续收盘价−现货收盘价）**不做年化**；年化只用于资金费率。原稿「基差按年化计算」据此修订。基差按同一 venue、1h 周期永续与现货收盘价时间对齐，`basisPct=basis/spot`，任一边缺数据跳过，不用其他交易所价格补。
+- **资金费率年化**：`rate × (365×24 / 结算间隔小时数)`，间隔取序列相邻时间差的中位数（不写死 8 小时）；不足两点时间隔未知，年化为 null。
+- **REST**：`GET /api/crypto/perp/{symbol}/derivatives?venue=okx|binance&days=7`（days 1–30，默认 7）。返回小驼峰 `funding[{t,rate,annualized}]`、`oi[{t,oi,oiUsd,price}]`（price 为同一时刻永续收盘价，无对应 K 线 null）、`basis[{t,perp,spot,basis,basisPct}]`、`lsr[{t,ratio,longPct,shortPct}]`（占比 0–1 小数，OKX 为 null）、`signals`、`asOf{funding,oi,basis,lsr}`。永续未启用/品种或 venue 未配置 400；无数据空数组不报错。
+- **共振信号阈值**（常量集中在 `internal/job/crypto_derivatives.go`）：杠杆过热 `overheat`＝最新资金费率年化 ≥ 30%（`overheatFundingAnnual=0.30`）且持仓量 oiUsd 24h 增幅 ≥ 10%（`overheatOIGrowth24h=0.10`）且最新 basisPct ≥ 0.1%（`overheatBasisPct=0.001`）且高于 24h 前；冰点 `freeze`＝最新单期费率 ≤ −0.03%（`freezeFundingRate=-0.0003`，不论结算间隔）或年化 ≤ −30%（`freezeFundingAnnual=-0.30`）。每条 `{kind,venue,reasons[],asOf}`，reasons 中文纯文本；任一可评估条件不达阈值即不触发（无条目），条件所需数据缺失时产出条目并在 reasons 说明缺什么。
+- **resonance 集成**：`GET /api/crypto/resonance` 新增 `derivatives` 字段（聚合各永续 venue 的 signals），仅永续启用且品种已配置时计算，否则 null；旧字段 periods/up/down/ready 值与含义不变。
 
 ### Batch T：通达信能力深挖（以 S2 结论为准，不可用的项目直接删掉）
 

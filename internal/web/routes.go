@@ -165,6 +165,7 @@ func (s *Server) registerCryptoRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/crypto/funding", s.auth(s.cryptoFunding))
 	api.HandleFunc("GET /api/crypto/perp/{symbol}/funding", s.auth(s.cryptoPerpFunding))
 	api.HandleFunc("GET /api/crypto/perp/{symbol}/oi", s.auth(s.cryptoPerpOI))
+	api.HandleFunc("GET /api/crypto/perp/{symbol}/derivatives", s.auth(s.cryptoPerpDerivatives))
 	api.HandleFunc("POST /api/crypto/sync", s.auth(s.startCryptoSync))
 	api.HandleFunc("POST /api/crypto/backfill", s.auth(s.cryptoBackfillStart))
 	api.HandleFunc("GET /api/crypto/backfill", s.auth(s.cryptoBackfillStatus))

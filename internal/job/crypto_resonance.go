@@ -25,6 +25,8 @@ type CryptoResonance struct {
 	Up      int           `json:"up"`
 	Down    int           `json:"down"`
 	Ready   int           `json:"ready"`
+	// Derivatives 为 X4 合约共振信号（永续启用且品种已配置时由 Web 层填充，否则 null）；不影响旧字段。
+	Derivatives *CryptoDerivativesSummary `json:"derivatives"`
 }
 
 func LoadCryptoResonance(ctx context.Context, st *store.Store, symbol string, now time.Time) (CryptoResonance, error) {

@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"slices"
 	"time"
 
 	"market-thermometer/internal/job"
@@ -60,6 +61,15 @@ func (s *Server) cryptoResonance(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "本地周期指标计算失败")
 		return
+	}
+	// X4：永续启用且该品种已配置时附合约共振信号（derivatives），否则为 null；不改动旧字段。
+	if c := s.opt.Crypto; c != nil {
+		p := c.PerpConfig()
+		if p.Enabled && slices.Contains(p.Symbols, symbol) {
+			if signals, serr := job.LoadCryptoDerivativesSignals(r.Context(), s.store, p.Venues, symbol, p.OIPeriod, 7, s.now()); serr == nil {
+				resonance.Derivatives = &job.CryptoDerivativesSummary{Signals: signals}
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, resonance)
 }
