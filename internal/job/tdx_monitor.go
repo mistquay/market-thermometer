@@ -78,16 +78,18 @@ type TDXMonitor struct {
 	clientVal tdx.MonitorClient
 	lastCall  time.Time
 
-	mu     sync.Mutex // 保护 cache
-	cache  map[string]monitorEntry
-	flight singleflight.Group
+	mu          sync.Mutex // 保护 cache 与 unusualTail
+	cache       map[string]monitorEntry
+	unusualTail map[uint8]unusualTailHint // RU2：市场+交易日 → 上次尾部偏移
+	flight      singleflight.Group
 }
 
 func NewTDXMonitor(st *store.Store) *TDXMonitor {
 	m := &TDXMonitor{
 		store: st, newClient: tdx.NewMonitorClient,
 		now: time.Now, gap: tdxMonitorGap, logf: log.Printf,
-		cache: map[string]monitorEntry{},
+		cache:       map[string]monitorEntry{},
+		unusualTail: map[uint8]unusualTailHint{},
 	}
 	m.session = m.defaultSession
 	return m
@@ -238,9 +240,18 @@ const (
 
 var errUnusualProbeCap = errors.New("异动尾部定位探测超出上限")
 
-// latestUnusual 取某市场最新 want 条异动：指数探测+二分收窄定位列表尾部，再取尾部一页。
-// 协议正序且单次上限 600，无法一次取全天，故用有上限的探测定位尾部（缓存有效期内只跑一次，
-// singleflight 合并并发）。任一探测失败返回错误（整体 available:false）。
+// unusualTailHint 记忆某市场最近一次成功定位的尾部起始偏移（RU2）。
+// 按「市场 + 交易日（Asia/Shanghai）」保存：盘中列表只增不减，下次从该偏移直接取尾；
+// 跨日或偏移失效（取到空页）时回退完整指数+二分探测。
+type unusualTailHint struct {
+	day    string
+	offset uint32
+}
+
+// latestUnusual 取某市场最新 want 条异动。首次（或跨日/偏移失效）用指数探测+二分收窄
+// 定位列表尾部；同一交易日再次拉取从记忆的尾部偏移直接向后取页（通常 1 页）。
+// 协议正序且单次上限 600，无法一次取全天（缓存有效期内只跑一次，singleflight 合并并发）。
+// 任一探测失败返回错误（整体 available:false）。
 func (m *TDXMonitor) latestUnusual(ctx context.Context, market uint8, want int) ([]tdx.Unusual, error) {
 	probes := 0
 	page := func(start, count uint32) ([]tdx.Unusual, error) {
@@ -255,6 +266,54 @@ func (m *TDXMonitor) latestUnusual(ctx context.Context, market uint8, want int) 
 			return e
 		})
 		return out, err
+	}
+	// 从 lo 向后逐页取到列表末尾（空页或不足一页即止）。
+	fetchTail := func(lo uint32) ([]tdx.Unusual, error) {
+		var tail []tdx.Unusual
+		for start := lo; ; start += unusualPageMax {
+			p, err := page(start, unusualPageMax)
+			if err != nil {
+				return nil, err
+			}
+			if len(p) == 0 {
+				break
+			}
+			tail = append(tail, p...)
+			if len(p) < unusualPageMax {
+				break
+			}
+		}
+		return tail, nil
+	}
+	day := m.now().In(ds.Shanghai).Format("2006-01-02")
+	remember := func(lo uint32) {
+		m.mu.Lock()
+		m.unusualTail[market] = unusualTailHint{day: day, offset: lo}
+		m.mu.Unlock()
+	}
+	// RU2：同一交易日从上次记忆的尾部偏移继续取尾，避免每次重新指数探测。
+	m.mu.Lock()
+	hint, hasHint := m.unusualTail[market]
+	m.mu.Unlock()
+	if hasHint && hint.day == day {
+		tail, err := fetchTail(hint.offset)
+		if err != nil {
+			if errors.Is(err, errUnusualProbeCap) {
+				// 偏移过旧导致页数超上限：丢弃记忆，下次重试走完整探测。
+				m.mu.Lock()
+				delete(m.unusualTail, market)
+				m.mu.Unlock()
+			}
+			return nil, err
+		}
+		if len(tail) > 0 {
+			remember(hint.offset)
+			if want > 0 && len(tail) > want {
+				tail = tail[len(tail)-want:]
+			}
+			return tail, nil
+		}
+		// 偏移失效（列表重置变短）：回退完整探测。
 	}
 	// 指数探测：找第一个空偏移 hi（lo 非空）。
 	lo, hi := uint32(0), uint32(512)
@@ -282,21 +341,11 @@ func (m *TDXMonitor) latestUnusual(ctx context.Context, market uint8, want int) 
 			lo = mid
 		}
 	}
-	// 取尾部（lo 到末尾），保留最新 want 条。
-	var tail []tdx.Unusual
-	for start := lo; ; start += unusualPageMax {
-		p, err := page(start, unusualPageMax)
-		if err != nil {
-			return nil, err
-		}
-		if len(p) == 0 {
-			break
-		}
-		tail = append(tail, p...)
-		if len(p) < unusualPageMax {
-			break
-		}
+	tail, err := fetchTail(lo)
+	if err != nil {
+		return nil, err
 	}
+	remember(lo)
 	if want > 0 && len(tail) > want {
 		tail = tail[len(tail)-want:]
 	}

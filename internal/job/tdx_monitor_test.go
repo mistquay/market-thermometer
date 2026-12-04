@@ -310,3 +310,110 @@ func TestTDXMonitorTopBoardTypeMappingAndSharedCache(t *testing.T) {
 		t.Fatal("type 校验错误")
 	}
 }
+
+// RU2：同一交易日缓存过期后的再次请求应从记忆的尾部偏移继续取尾，只探测少量偏移。
+func TestTDXMonitorUnusualTailHintSameDay(t *testing.T) {
+	items := make([]tdx.Unusual, 5000)
+	base := time.Date(2026, 12, 4, 9, 15, 0, 0, time.UTC)
+	for i := range items {
+		items[i] = tdx.Unusual{Code: "000001", Time: base.Add(time.Duration(i) * time.Second).Format("15:04:05"), Desc: "异动", Type: 20}
+	}
+	f := &fakeMonitor{unusual: map[uint8][]tdx.Unusual{tdx.MarketSZ: items}}
+	now := time.Unix(1700000000, 0)
+	m := newTestMonitor(t, f, true, &now)
+	ctx := context.Background()
+	if r := m.Unusual(ctx, 5); !r.Available {
+		t.Fatalf("首次应成功：%+v", r)
+	}
+	_, first, _ := f.counts()
+	if first < 8 {
+		t.Fatalf("首次应完整指数+二分探测（≥8 次）：%d", first)
+	}
+	// 同一交易日盘中追加 100 条，缓存过期（61 秒）后再次请求。
+	f.mu.Lock()
+	for i := range 100 {
+		items = append(items, tdx.Unusual{Code: "000002", Time: base.Add(time.Duration(5000+i) * time.Second).Format("15:04:05"), Desc: "异动", Type: 20})
+	}
+	f.unusual[tdx.MarketSZ] = items
+	f.mu.Unlock()
+	now = now.Add(61 * time.Second)
+	r2 := m.Unusual(ctx, 5)
+	if !r2.Available || r2.Cached {
+		t.Fatalf("缓存过期应重新拉取成功：%+v", r2)
+	}
+	wantLast := base.Add(5099 * time.Second).Format("15:04:05")
+	if r2.Items[0].Time != wantLast {
+		t.Fatalf("应取追加后的最新 %s，实得 %s", wantLast, r2.Items[0].Time)
+	}
+	_, second, _ := f.counts()
+	if delta := second - first; delta > 4 {
+		t.Fatalf("同一天第二次只应少量探测（≤4 次），实得 %d", delta)
+	}
+}
+
+// RU2：跨日必须重置尾部偏移记忆，重新完整探测（即使旧偏移在新列表里仍非空）。
+func TestTDXMonitorUnusualTailHintCrossDayReset(t *testing.T) {
+	base := time.Date(2026, 12, 4, 9, 15, 0, 0, time.UTC)
+	mk := func(n int, b time.Time) []tdx.Unusual {
+		out := make([]tdx.Unusual, n)
+		for i := range out {
+			out[i] = tdx.Unusual{Code: "000001", Time: b.Add(time.Duration(i) * time.Second).Format("15:04:05"), Desc: "异动", Type: 20}
+		}
+		return out
+	}
+	f := &fakeMonitor{unusual: map[uint8][]tdx.Unusual{tdx.MarketSZ: mk(5000, base)}}
+	now := time.Unix(1700000000, 0)
+	m := newTestMonitor(t, f, true, &now)
+	ctx := context.Background()
+	m.Unusual(ctx, 5)
+	now = now.Add(61 * time.Second)
+	m.Unusual(ctx, 5)
+	_, second, _ := f.counts()
+	// 跨日：新一天列表更长（旧偏移仍非空），必须按「市场+交易日」重置后完整探测。
+	base2 := base.Add(24 * time.Hour)
+	f.mu.Lock()
+	f.unusual[tdx.MarketSZ] = mk(6000, base2)
+	f.mu.Unlock()
+	now = now.Add(24 * time.Hour)
+	r3 := m.Unusual(ctx, 5)
+	if !r3.Available {
+		t.Fatalf("跨日应成功：%+v", r3)
+	}
+	wantLast := base2.Add(5999 * time.Second).Format("15:04:05")
+	if r3.Items[0].Time != wantLast {
+		t.Fatalf("跨日应取新列表最新 %s，实得 %s", wantLast, r3.Items[0].Time)
+	}
+	_, third, _ := f.counts()
+	if delta := third - second; delta < 8 {
+		t.Fatalf("跨日应重新完整探测（≥8 次），实得 %d", delta)
+	}
+}
+
+// RU2：同日偏移失效（服务端列表重置变短）时回退完整探测，仍取到最新尾部。
+func TestTDXMonitorUnusualTailHintInvalidOffsetFallsBack(t *testing.T) {
+	base := time.Date(2026, 12, 4, 9, 15, 0, 0, time.UTC)
+	mk := func(n int) []tdx.Unusual {
+		out := make([]tdx.Unusual, n)
+		for i := range out {
+			out[i] = tdx.Unusual{Code: "000001", Time: base.Add(time.Duration(i) * time.Second).Format("15:04:05"), Desc: "异动", Type: 20}
+		}
+		return out
+	}
+	f := &fakeMonitor{unusual: map[uint8][]tdx.Unusual{tdx.MarketSZ: mk(5000)}}
+	now := time.Unix(1700000000, 0)
+	m := newTestMonitor(t, f, true, &now)
+	ctx := context.Background()
+	m.Unusual(ctx, 5)
+	f.mu.Lock()
+	f.unusual[tdx.MarketSZ] = mk(100)
+	f.mu.Unlock()
+	now = now.Add(61 * time.Second)
+	r := m.Unusual(ctx, 5)
+	if !r.Available {
+		t.Fatalf("偏移失效应回退完整探测成功：%+v", r)
+	}
+	wantLast := base.Add(99 * time.Second).Format("15:04:05")
+	if r.Items[0].Time != wantLast {
+		t.Fatalf("应取重置后列表最新 %s，实得 %s", wantLast, r.Items[0].Time)
+	}
+}
