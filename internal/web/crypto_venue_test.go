@@ -162,10 +162,11 @@ func TestCryptoKlinesVenueSelection(t *testing.T) {
 		Venues      []string `json:"venues"`
 		PerpEnabled bool     `json:"perpEnabled"`
 		PerpSymbols []string `json:"perpSymbols"`
+		PerpVenues  []string `json:"perpVenues"`
 		Primary     string   `json:"primary"`
 	}
 	resp := get("/api/crypto")
-	if err := json.Unmarshal(resp.Body.Bytes(), &meta); err != nil || !meta.Configured || len(meta.Venues) != 2 || meta.PerpEnabled || meta.Primary != "auto" {
+	if err := json.Unmarshal(resp.Body.Bytes(), &meta); err != nil || !meta.Configured || len(meta.Venues) != 2 || meta.PerpEnabled || len(meta.PerpVenues) != 0 || meta.Primary != "auto" {
 		t.Fatalf("meta=%+v err=%v", meta, err)
 	}
 	syncer.SetPrimary("okx")

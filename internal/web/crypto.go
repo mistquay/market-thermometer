@@ -23,7 +23,7 @@ func (s *Server) cryptoState(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	meta := map[string]any{"venues": venues, "perpEnabled": perp.Enabled, "perpSymbols": perp.Symbols, "primary": c.Primary()}
+	meta := map[string]any{"venues": venues, "perpEnabled": perp.Enabled, "perpSymbols": perp.Symbols, "perpVenues": perp.Venues, "primary": c.Primary()}
 	if !c.Configured() {
 		meta["configured"] = false
 		writeJSON(w, http.StatusOK, meta)

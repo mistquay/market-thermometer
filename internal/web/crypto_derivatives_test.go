@@ -78,6 +78,13 @@ func TestCryptoPerpDerivativesREST(t *testing.T) {
 		h.ServeHTTP(resp, req)
 		return resp
 	}
+	// X4：元数据暴露 perpVenues（合约指标面板交易所切换只列 perp.venues）。
+	var meta struct {
+		PerpVenues []string `json:"perpVenues"`
+	}
+	if resp := get("/api/crypto"); json.Unmarshal(resp.Body.Bytes(), &meta) != nil || len(meta.PerpVenues) != 1 || meta.PerpVenues[0] != "okx" {
+		t.Fatalf("perpVenues=%+v", meta)
+	}
 	for _, path := range []string{
 		"/api/crypto/perp/BTCUSDT/derivatives",                    // 缺 venue
 		"/api/crypto/perp/BTCUSDT/derivatives?venue=binance",      // venue 未配置
