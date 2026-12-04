@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 
@@ -34,6 +35,36 @@ func (s *Store) cryptoPerpSourceOrder() []string {
 	s.cryptoSourceMu.RLock()
 	defer s.cryptoSourceMu.RUnlock()
 	return append([]string(nil), s.cryptoPerpSources...)
+}
+
+// SetCryptoPrimary 保存 X3 默认交易所（auto/okx/binance）；空值按 auto。
+func (s *Store) SetCryptoPrimary(primary string) {
+	if primary == "" {
+		primary = "auto"
+	}
+	s.cryptoSourceMu.Lock()
+	s.cryptoPrimary = primary
+	s.cryptoSourceMu.Unlock()
+}
+
+func (s *Store) cryptoPrimaryVenue() string {
+	s.cryptoSourceMu.RLock()
+	defer s.cryptoSourceMu.RUnlock()
+	return s.cryptoPrimary
+}
+
+// cryptoReadOrder 返回指定市场的读取优先顺序：primary 非 auto 且在列表中时移到首位。
+func (s *Store) cryptoReadOrder(market string) []string {
+	venues := s.cryptoSourceOrder()
+	if market == "perp" {
+		venues = s.cryptoPerpSourceOrder()
+	}
+	if p := s.cryptoPrimaryVenue(); p != "" && p != "auto" {
+		if i := slices.Index(venues, p); i > 0 {
+			venues = slices.Insert(slices.Delete(venues, i, i+1), 0, p)
+		}
+	}
+	return venues
 }
 
 // SaveKlines 保留旧调用签名，写入现货数据并把 source 同时作为 venue。
@@ -99,7 +130,7 @@ func (s *Store) CryptoBarsPreferred(ctx context.Context, venues []string, market
 		market = "spot"
 	}
 	if len(venues) == 0 {
-		venues = s.cryptoSourceOrder()
+		venues = s.cryptoReadOrder(market)
 	}
 	bars, source, _, err := s.queryPreferredKlines(ctx, venues, market, symbol, interval, from, to)
 	return bars, source, err
@@ -224,6 +255,17 @@ func (s *Store) KlinesBeforeWithSource(ctx context.Context, symbol, interval str
 
 // KlinesBeforeMarketWithSource 是带市场维度（spot/perp）与实际来源的兼容读取接口。
 func (s *Store) KlinesBeforeMarketWithSource(ctx context.Context, market, symbol, interval string, to int64, limit int) ([]ds.Kline, string, error) {
+	return s.klinesBefore(ctx, s.cryptoReadOrder(market), market, symbol, interval, to, limit)
+}
+
+// KlinesBeforeVenue 只读指定交易所的 K 线（X3 单一交易所读取）：venues 只传一个元素，
+// 不回退其他交易所，也不用其他交易所的数据补缺口。
+func (s *Store) KlinesBeforeVenue(ctx context.Context, venue, market, symbol, interval string, to int64, limit int) ([]ds.Kline, error) {
+	bars, _, err := s.klinesBefore(ctx, []string{venue}, market, symbol, interval, to, limit)
+	return bars, err
+}
+
+func (s *Store) klinesBefore(ctx context.Context, venues []string, market, symbol, interval string, to int64, limit int) ([]ds.Kline, string, error) {
 	if limit <= 0 {
 		return []ds.Kline{}, "", nil
 	}
@@ -231,10 +273,6 @@ func (s *Store) KlinesBeforeMarketWithSource(ctx context.Context, market, symbol
 	d, ok := ds.KlineIntervals[interval]
 	if !ok {
 		return nil, "", errors.New("unsupported interval")
-	}
-	venues := s.cryptoSourceOrder()
-	if market == "perp" {
-		venues = s.cryptoPerpSourceOrder()
 	}
 	if upper == 0 {
 		var maxT sql.NullInt64
@@ -300,10 +338,7 @@ func (s *Store) KlineLast(ctx context.Context, symbol, interval string) (int64, 
 
 // KlineLastMarket 返回指定市场（spot/perp）最新一根 K 线的时间。
 func (s *Store) KlineLastMarket(ctx context.Context, market, symbol, interval string) (int64, error) {
-	venues := s.cryptoSourceOrder()
-	if market == "perp" {
-		venues = s.cryptoPerpSourceOrder()
-	}
+	venues := s.cryptoReadOrder(market)
 	args := []any{market, symbol, interval}
 	where := `market=? AND symbol=? AND interval=?`
 	if len(venues) > 0 {

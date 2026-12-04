@@ -188,3 +188,23 @@ func TestLoadPerpYaml(t *testing.T) {
 		t.Fatalf("yaml perp 解析：%+v", p)
 	}
 }
+
+// X3：crypto.primary 默认 auto，仅允许 auto/okx/binance；旧配置缺键按 auto。
+func TestCryptoPrimaryNormalize(t *testing.T) {
+	c := Default()
+	if err := c.Normalize(); err != nil || c.Crypto.Primary != "auto" {
+		t.Fatalf("默认 primary=%q err=%v", c.Crypto.Primary, err)
+	}
+	for in, want := range map[string]string{"okx": "okx", "binance": "binance", "OKX": "okx", " auto ": "auto", "": "auto"} {
+		c := Default()
+		c.Crypto.Primary = in
+		if err := c.Normalize(); err != nil || c.Crypto.Primary != want {
+			t.Fatalf("%q → %q err=%v, want %q", in, c.Crypto.Primary, err, want)
+		}
+	}
+	c = Default()
+	c.Crypto.Primary = "bybit"
+	if err := c.Normalize(); err == nil {
+		t.Fatal("非法 primary 应报错")
+	}
+}

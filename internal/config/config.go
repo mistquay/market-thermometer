@@ -111,6 +111,7 @@ type PMBook struct {
 // Crypto 是加密货币行情配置。Sources 按顺序回退；为空时不同步。
 type Crypto struct {
 	Sources  []string                  `yaml:"sources" json:"sources"`
+	Primary  string                    `yaml:"primary" json:"primary"`
 	Symbols  []string                  `yaml:"symbols" json:"symbols"`    // 统一写法，如 BTCUSDT
 	History  map[string]int            `yaml:"history" json:"history"`    // 周期 → 首次回填的天数，如 {1d: 3000, 1h: 730}
 	EveryMin int                       `yaml:"every_min" json:"everyMin"` // 同步间隔（分钟），默认 15
@@ -294,6 +295,14 @@ func (c *Config) Normalize() error {
 	}
 	if c.Crypto.Options == nil {
 		c.Crypto.Options = map[string]map[string]any{}
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Crypto.Primary)) {
+	case "", "auto":
+		c.Crypto.Primary = "auto"
+	case "okx", "binance":
+		c.Crypto.Primary = strings.ToLower(strings.TrimSpace(c.Crypto.Primary))
+	default:
+		return fmt.Errorf("crypto.primary 仅支持 auto/okx/binance：%q", c.Crypto.Primary)
 	}
 	if c.Crypto.Perp.Enabled {
 		p := &c.Crypto.Perp

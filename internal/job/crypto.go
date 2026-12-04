@@ -24,6 +24,7 @@ type CryptoSyncer struct {
 	history     map[string]int    // 周期 → 首次回填天数
 	perp        config.CryptoPerp // X2 永续配置（默认关闭）
 	perpSources []ds.KlineSource  // 永续数据源，独立于现货源列表
+	primary     string            // X3 默认交易所（auto/okx/binance）
 	every       time.Duration
 	now         func() time.Time
 	logf        func(string, ...any)
@@ -109,6 +110,32 @@ func (c *CryptoSyncer) Reconfigure(sources []ds.KlineSource, symbols []string, h
 	if c.store != nil {
 		c.store.SetCryptoSourceOrder(klineSourceNames(sources))
 	}
+}
+
+// SetPrimary 热更新 X3 默认交易所（auto/okx/binance）；空值按 auto。
+func (c *CryptoSyncer) SetPrimary(primary string) {
+	if c == nil {
+		return
+	}
+	if primary == "" {
+		primary = "auto"
+	}
+	c.mu.Lock()
+	c.primary = primary
+	c.mu.Unlock()
+}
+
+// Primary 返回当前默认交易所；未设置按 auto。
+func (c *CryptoSyncer) Primary() string {
+	if c == nil {
+		return "auto"
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.primary == "" {
+		return "auto"
+	}
+	return c.primary
 }
 
 // Intervals 返回同步的周期（按时长升序）。

@@ -139,3 +139,47 @@ func TestCompatibleCryptoReadsMergeVenuesByTimestamp(t *testing.T) {
 		t.Fatalf("merged last=%d err=%v", last, err)
 	}
 }
+
+// X3：单一交易所读取不回退、不补缺口；primary 把默认交易所移到读取首位。
+func TestKlinesBeforeVenueAndPrimary(t *testing.T) {
+	ctx := context.Background()
+	st := openPerpStore(t)
+	st.SetCryptoSourceOrder([]string{"binance", "okx"})
+	const hour = int64(3600_000)
+	const base = int64(1796328000000)
+	okx := []ds.Kline{{T: base - 4*hour, Close: 1}, {T: base - 2*hour, Close: 3}}
+	bin := []ds.Kline{{T: base - 3*hour, Close: 2}, {T: base - hour, Close: 4}}
+	if err := st.SaveKlinesMarket(ctx, "okx", "spot", "BTCUSDT", "1h", okx); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveKlinesMarket(ctx, "binance", "spot", "BTCUSDT", "1h", bin); err != nil {
+		t.Fatal(err)
+	}
+	// 单一 venue：只返回 okx 的 2 根，中间缺口不用 binance 补。
+	ks, err := st.KlinesBeforeVenue(ctx, "okx", "spot", "BTCUSDT", "1h", 0, 10)
+	if err != nil || len(ks) != 2 || ks[0].Close != 1 || ks[1].Close != 3 {
+		t.Fatalf("单 venue ks=%+v err=%v", ks, err)
+	}
+	// 单一 venue 无数据：返回空，不回退其他交易所。
+	if ks, err := st.KlinesBeforeVenue(ctx, "okx", "spot", "ETHUSDT", "1h", 0, 10); err != nil || len(ks) != 0 {
+		t.Fatalf("无数据应返回空 ks=%+v err=%v", ks, err)
+	}
+	// 兼容读取按时间戳合并：4 根，最新一根来自 binance。
+	ks, src, err := st.KlinesBeforeMarketWithSource(ctx, "spot", "BTCUSDT", "1h", 0, 10)
+	if err != nil || len(ks) != 4 || src != "binance" {
+		t.Fatalf("合并 ks=%d src=%s err=%v", len(ks), src, err)
+	}
+	// primary=okx：相同时间戳优先 okx。
+	if err := st.SaveKlinesMarket(ctx, "okx", "spot", "BTCUSDT", "1h", []ds.Kline{{T: base - hour, Close: 9}}); err != nil {
+		t.Fatal(err)
+	}
+	st.SetCryptoPrimary("okx")
+	ks, src, err = st.KlinesBeforeMarketWithSource(ctx, "spot", "BTCUSDT", "1h", 0, 10)
+	if err != nil || src != "okx" || ks[len(ks)-1].Close != 9 {
+		t.Fatalf("primary=okx src=%s last=%+v err=%v", src, ks[len(ks)-1], err)
+	}
+	// primary 不影响单一 venue 读取。
+	if ks, err := st.KlinesBeforeVenue(ctx, "binance", "spot", "BTCUSDT", "1h", 0, 10); err != nil || len(ks) != 2 || ks[1].Close != 4 {
+		t.Fatalf("单 venue binance ks=%+v err=%v", ks, err)
+	}
+}
