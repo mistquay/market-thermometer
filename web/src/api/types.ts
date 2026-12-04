@@ -767,3 +767,19 @@ export type PMOrderReq = {
   shares?: number; amount?: number; limit?: number; dryRun?: boolean
 }
 
+// T2：通达信资金流（金额单位元；available=false 时只有 reason）。
+export type TdxCapitalFlow = {
+  available: boolean
+  reason?: string
+  code: string
+  flow?: {
+    todayMainIn: number; todayMainOut: number; todayMainNetIn: number
+    todayRetailIn: number; todayRetailOut: number; todayRetailNetIn: number
+    fiveDayMainBuy: number; fiveDayMainSell: number; fiveDayMainNetIn: number
+    fiveDaySuperNet: number; fiveDayLargeNet: number; fiveDayMediumNet: number; fiveDaySmallNet: number
+  }
+  source: string
+  asOf: number
+  cached: boolean
+}
+

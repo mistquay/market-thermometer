@@ -105,6 +105,7 @@ import type {
   StrategyIndex,
   StyleGroup,
   TemperatureLabResp,
+  TdxCapitalFlow,
   WatchedFund,
   WorkspaceGroup,
   WorkspaceImportReport
@@ -424,4 +425,6 @@ export const api = {
   pmSimDelete: (id: number) => request<{ ok: boolean }>('DELETE', `/api/pm/sim/accounts/${id}`),
   pmSimOrder: (o: PMOrderReq) => request<PMOrder>('POST', '/api/pm/sim/orders', o),
   pmHalt: (on: boolean) => request<{ on: boolean }>('POST', '/api/pm/halt', { on }),
+  // ---- 通达信监控（T2）----
+  tdxCapitalFlow: (code: string, signal?: AbortSignal) => request<TdxCapitalFlow>('GET', `/api/tdx/capital-flow?code=${encodeURIComponent(code)}`, undefined, signal),
 }
