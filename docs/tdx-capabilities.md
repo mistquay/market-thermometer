@@ -34,3 +34,17 @@
 - T1 可接入 MAC 行业/概念、个股归属和资金流同步，使用 MAC 专用主站并保留重试、源健康和 CSV 回退，不能在 MAC 故障时阻塞主同步。
 - T2 保留异动、涨跌排行和集合竞价卡片。资金流改为可选数据，源不可用时显示明确状态。
 - T3 仅确认股指期货 `IC2612` 可取日线；港股、商品期货、国债期货当前没有真实列表品种，全球备用源仍不能上线，等待动态发现后再测。
+
+## T2 实测（2026-12-04 15:03，Asia/Shanghai；交易时段缓冲内、已收盘）
+
+温和实测：单连接串行、接口间隔 ≥350ms，`MACCapitalFlow`(600519)、`StockUnusual`(深/沪各 limit 20)、`StockTopBoard`(CategoryA，一次返回九榜含涨幅/跌幅) 各成功一次。原始样例见 `data/scratch/p8/t2/t2-monitor-spike.json`，spike 代码 `internal/datasource/tdx/monitor_spike_test.go`（`-tags spike`）。
+
+| 接口 | 主站 | 结果 | 字段样例与口径 |
+|---|---|---|---|
+| `MACCapitalFlow` | MAC 专用（NewMAC） | 成功 211ms | 600519 当日主力流入 5270043648、流出 4645617664、净流入 624425984；散户流入 3387761664、流出 4012014336、净流入 -624252672；五日主力买入 17286649856、卖出 14356515840、超大单净额 1092474624、大单 64386048、中单 -1154901248、小单 -2245178.25。**单位：元**。当日列序主力流入/流出、散户流入/流出；五日列序主力买入/卖出、超大/大/中/小单净额；净额由流入减流出推算。 |
+| `StockUnusual` | 普通行情（New） | 深/沪各成功（185/61ms），各 20 条 | 每条 `{Code, Market, Time(时:分:秒), Desc(中文纯文本), Value(展示文本), UnusualType}`。样例：000158「逼近涨停」24.50/14314.00、600120「封涨停板」4.60/20.00，Type=20。**协议按时间正序返回（index 0=开盘集合竞价 09:15），单次上限 600 条，最新异动在列表尾部**；start=20000 返回空（当日深市总量 <20000）。取盘中最新需定位尾部（见下）。 |
+| `StockTopBoard` | 普通行情（New） | 成功 65ms，九榜各 20 条 | 一次调用返回涨幅/跌幅/振幅/涨速/跌速/量比/正委比/负委比/换手九榜。每条 `{Market, Code, Price(元), Value}`。涨幅样例 688709 价 25.24 值 20.02、688489 价 49.61 值 20.00；跌幅 300044 价 1.64 值 -18.41。Value 口径随榜单变化（涨幅/跌幅/振幅/涨速/委比/换手为百分比，量比为比值），服务端原样返回。 |
+
+**异动取最新的取舍**：协议正序且单次上限 600，无法一次取全天（收盘时深市总量约 1.7 万）。`job.TDXMonitor.latestUnusual` 用指数探测找第一个空偏移 + 二分收窄到一页覆盖末尾 + 取尾页，探测次数上限 24（正常 ≤17），结果按交易时段 60s / 非交易时段 30min 缓存、singleflight 合并并发，故缓存有效期内只跑一次尾部定位。REST `/api/tdx/unusual` 与新闻源 `tdx_unusual` 共享该缓存。
+
+**REST type ↔ 榜单映射**（`internal/job/tdx_monitor.go` `topBoardItems`）：rise→Increase、fall→Decrease、amplitude→Amplitude、speed→RiseSpeed、volumeRatio→VolRatio、commissionRatio→PosCommissionRatio、turnover→Turnover。九榜均有数据，REST 只暴露上述七组（跌速/负委比暂不暴露）。
