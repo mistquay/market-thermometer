@@ -359,3 +359,90 @@ func TestTDXBoardSyncAbortsOnConsecutiveFailures(t *testing.T) {
 		t.Fatalf("中止轮旧数据应保留：%v → %v", old, got)
 	}
 }
+
+// RT2：失败退避时长按 1h、2h、4h、8h、16h、24h、24h…封顶。
+func TestTDXBoardBackoffDelayProgression(t *testing.T) {
+	s := &TDXBoardSyncer{}
+	want := []time.Duration{time.Hour, 2 * time.Hour, 4 * time.Hour, 8 * time.Hour, 16 * time.Hour, 24 * time.Hour, 24 * time.Hour}
+	for i, w := range want {
+		s.failStreak = i + 1
+		if got := s.backoffDelay(); got != w {
+			t.Fatalf("failStreak=%d 退避 = %v, want %v", i+1, got, w)
+		}
+	}
+}
+
+// RT2：Run 每轮检查（runOnce）失败后按退避时刻闸门重试，成功落库后清零恢复每天一次。
+// 用假时钟确定性驱动，不依赖真实 ticker。
+func TestTDXBoardSyncRunOnceBackoffAndReset(t *testing.T) {
+	f := &fakeMAC{
+		lists: map[uint16][]tdx.MACBoard{
+			tdx.BoardTypeIndustry: {{Code: "880001", Name: "银行"}},
+			tdx.BoardTypeConcept:  {{Code: "885001", Name: "概念"}},
+		},
+		members: map[string][]tdx.MACMember{"880001": macMembers("600000"), "885001": macMembers("600000")},
+	}
+	s, _ := newBoardSyncer(t, f, 3000)
+	nowVal := time.Unix(1700000000, 0)
+	s.now = func() time.Time { return nowVal }
+	attempts := 0
+	fail := true
+	s.newClient = func() (tdx.MACBoardClient, error) {
+		attempts++
+		if fail {
+			return nil, errors.New("连接被拒")
+		}
+		return f, nil
+	}
+	ctx := context.Background()
+	// 第 1 轮：从未同步 → due、无退避 → 尝试失败 → 1h 退避。
+	s.runOnce(ctx)
+	if attempts != 1 || s.failStreak != 1 {
+		t.Fatalf("首轮应尝试并失败：attempts=%d streak=%d", attempts, s.failStreak)
+	}
+	if got := s.nextRetry.Sub(nowVal); got != time.Hour {
+		t.Fatalf("首次退避 = %v, want 1h", got)
+	}
+	// 退避期内（30m）不重试。
+	nowVal = nowVal.Add(30 * time.Minute)
+	s.runOnce(ctx)
+	if attempts != 1 {
+		t.Fatalf("退避期内不应重试：attempts=%d", attempts)
+	}
+	// 超过 1h → 第 2 次尝试失败 → 2h 退避。
+	nowVal = nowVal.Add(31 * time.Minute)
+	s.runOnce(ctx)
+	if attempts != 2 || s.failStreak != 2 {
+		t.Fatalf("第二轮：attempts=%d streak=%d", attempts, s.failStreak)
+	}
+	if got := s.nextRetry.Sub(nowVal); got != 2*time.Hour {
+		t.Fatalf("第二次退避 = %v, want 2h", got)
+	}
+	// 2h 退避期内不重试；超过 → 第 3 次失败 → 4h。
+	nowVal = nowVal.Add(time.Hour)
+	s.runOnce(ctx)
+	if attempts != 2 {
+		t.Fatalf("2h 退避期内不应重试：attempts=%d", attempts)
+	}
+	nowVal = nowVal.Add(61 * time.Minute)
+	s.runOnce(ctx)
+	if attempts != 3 || s.failStreak != 3 {
+		t.Fatalf("第三轮：attempts=%d streak=%d", attempts, s.failStreak)
+	}
+	if got := s.nextRetry.Sub(nowVal); got != 4*time.Hour {
+		t.Fatalf("第三次退避 = %v, want 4h", got)
+	}
+	// 成功 → 清零，恢复每天一次。
+	fail = false
+	nowVal = nowVal.Add(4*time.Hour + time.Minute)
+	s.runOnce(ctx)
+	if attempts != 4 {
+		t.Fatalf("成功轮应尝试：attempts=%d", attempts)
+	}
+	if s.failStreak != 0 || !s.nextRetry.IsZero() {
+		t.Fatalf("成功后应清零：streak=%d next=%v", s.failStreak, s.nextRetry)
+	}
+	if s.due(ctx) {
+		t.Fatal("刚成功落库 24h 内不应 due")
+	}
+}

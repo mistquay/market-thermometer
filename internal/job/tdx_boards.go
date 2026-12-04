@@ -27,6 +27,9 @@ const (
 	tdxBoardHealthHost          = "tdx-mac"              // 源健康 host（TCP 协议，无 HTTP URL）
 	tdxBoardEvery               = 24 * time.Hour         // 同步周期：每天一次
 	tdxBoardMaxConsecutiveFails = 10                     // 成分连续失败达到该数视为连接中断，中止本轮
+	tdxBoardCheckEvery          = time.Hour              // Run 检查周期（测试可注入更短值）
+	tdxBoardBackoffBase         = time.Hour              // 失败退避起点：1h、2h、4h…
+	tdxBoardBackoffMax          = 24 * time.Hour         // 失败退避上限
 	// SettingTDXBoardsSync 记录最近一次成功落库的 Unix 毫秒，重启后不重复同步。
 	SettingTDXBoardsSync = "tdx_boards.last_sync"
 )
@@ -45,23 +48,26 @@ type TDXBoardStats struct {
 
 // TDXBoardSyncer 同步 MAC 行业/概念板块到 mt.db 的 board/board_member。
 type TDXBoardSyncer struct {
-	store     *store.Store
-	newClient func() (tdx.MACBoardClient, error)
-	gap       time.Duration
-	maxCalls  int
-	every     time.Duration
-	now       func() time.Time
-	logf      func(string, ...any)
+	store      *store.Store
+	newClient  func() (tdx.MACBoardClient, error)
+	gap        time.Duration
+	maxCalls   int
+	every      time.Duration
+	checkEvery time.Duration
+	now        func() time.Time
+	logf       func(string, ...any)
 
-	mu      sync.Mutex
-	running bool
-	last    TDXBoardStats
+	mu         sync.Mutex
+	running    bool
+	last       TDXBoardStats
+	failStreak int       // 连续失败轮数（仅内存，重启清零）
+	nextRetry  time.Time // 失败退避的最早重试时刻；零值表示无退避
 }
 
 func NewTDXBoardSyncer(st *store.Store) *TDXBoardSyncer {
 	return &TDXBoardSyncer{
 		store: st, newClient: tdx.NewMACBoardClient,
-		gap: tdxBoardGap, maxCalls: tdxBoardMaxCalls, every: tdxBoardEvery,
+		gap: tdxBoardGap, maxCalls: tdxBoardMaxCalls, every: tdxBoardEvery, checkEvery: tdxBoardCheckEvery,
 		now: time.Now, logf: log.Printf,
 	}
 }
@@ -80,24 +86,61 @@ func (s *TDXBoardSyncer) SetNewClient(fn func() (tdx.MACBoardClient, error)) {
 
 // Run 每天同步一次（挂服务生命周期 ctx，-schedule=false 时不会被启动）。
 // 启动时距上次成功落库不足 24 小时则跳过，避免重启重复请求。
+// RT2：同步失败（连接失败或未落库）后按 1h、2h、4h…最长 24h 指数退避，
+// 退避状态仅放内存（重启后重新计）；成功落库后清零，恢复每天一次。
 func (s *TDXBoardSyncer) Run(ctx context.Context) {
-	t := time.NewTicker(time.Hour)
+	t := time.NewTicker(s.checkEvery)
 	defer t.Stop()
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-		if s.due(ctx) {
-			if _, err := s.SyncOnce(ctx); err != nil {
-				s.logf("TDX 板块同步失败（保留旧数据，行业映射回退现有来源）：%v", err)
-			}
-		}
+		s.runOnce(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
 	}
+}
+
+// runOnce 执行一次检查：due 且已到退避时刻才同步一轮，并按结果更新退避状态（RT2）。
+// 抽成独立方法便于用假时钟确定性测试退避 progression 与成功清零。
+func (s *TDXBoardSyncer) runOnce(ctx context.Context) {
+	if !s.due(ctx) {
+		return
+	}
+	s.mu.Lock()
+	next := s.nextRetry
+	s.mu.Unlock()
+	if s.now().Before(next) {
+		return
+	}
+	stats, err := s.SyncOnce(ctx)
+	s.mu.Lock()
+	if err != nil || !stats.Persisted {
+		s.failStreak++
+		delay := s.backoffDelay()
+		s.nextRetry = s.now().Add(delay)
+		s.mu.Unlock()
+		s.logf("TDX 板块同步失败（保留旧数据，行业映射回退现有来源），%s 后重试：%v", delay, err)
+	} else {
+		s.failStreak = 0
+		s.nextRetry = time.Time{}
+		s.mu.Unlock()
+	}
+}
+
+// backoffDelay 按连续失败轮数计算退避时长：1h、2h、4h…封顶 24h（调用方持有 s.mu）。
+func (s *TDXBoardSyncer) backoffDelay() time.Duration {
+	delay := tdxBoardBackoffBase
+	for i := 1; i < s.failStreak && delay < tdxBoardBackoffMax; i++ {
+		delay *= 2
+	}
+	if delay > tdxBoardBackoffMax {
+		delay = tdxBoardBackoffMax
+	}
+	return delay
 }
 
 func (s *TDXBoardSyncer) due(ctx context.Context) bool {
