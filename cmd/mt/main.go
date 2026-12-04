@@ -81,6 +81,8 @@ func main() {
 		err = cmdCrypto(os.Args[2:])
 	case "news":
 		err = cmdNews(os.Args[2:])
+	case "tdx":
+		err = cmdTDX(os.Args[2:])
 	case "pmbook":
 		err = cmdPMBook(os.Args[2:])
 	case "pmeval":
@@ -110,7 +112,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "脉图投研 Market Terminal (mt) — 本地多市场量化投研与模拟交易终端")
-	fmt.Fprintln(os.Stderr, "用法: mt serve|sync|breadth|score|config|plugin|crypto|news|polymarket|pmbook|pmeval|gapfill|import-bars|ext-backfill|hashpw|healthcheck|version [-db data/mt.db] [-listen 127.0.0.1:8080]")
+	fmt.Fprintln(os.Stderr, "用法: mt serve|sync|breadth|score|config|plugin|crypto|news|tdx|polymarket|pmbook|pmeval|gapfill|import-bars|ext-backfill|hashpw|healthcheck|version [-db data/mt.db] [-listen 127.0.0.1:8080]")
 	os.Exit(2)
 }
 
@@ -137,6 +139,7 @@ type app struct {
 	pmBook    *job.PMBookCollector
 	shadow    *job.PMShadow
 	news      *job.NewsHub
+	tdxBoards *job.TDXBoardSyncer
 }
 
 func defaultDBPath() string {
@@ -273,6 +276,7 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 		store:     st,
 		crypto:    job.NewCryptoSyncer(st, nil, nil, nil, 15*time.Minute),
 		pm:        job.NewPMSyncer(st, nil, nil, 30, 10*time.Minute),
+		tdxBoards: job.NewTDXBoardSyncer(st),
 	}
 	selectedNews := buildNewsSources(cfg)
 	a.news = job.NewNewsHub(st, selectedNews)
@@ -763,6 +767,7 @@ func cmdServe(args []string) error {
 			log.Printf("Polymarket 后台套利扫描已启用：每 90s")
 		}
 	}
+	a.startServeTDXBoards(ctx, *schedule)
 	log.Printf("mt %s (%s) listening on http://%s  允许的 Host: %v  已启用指标源: %v  分析引擎: %s", version, commit, a.cfg.Listen, a.cfg.AllowedHosts, a.hub.Sources(), store.AnalyticalEngine)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -1202,6 +1207,35 @@ func cmdCryptoPerpReset(a *app, yes bool) error {
 	}
 	fmt.Printf("perp-reset 已删除：永续 K 线 %d 行、资金费率 %d 行、持仓量 %d 行、多空比 %d 行（现货不受影响）\n", got.Bars, got.Funding, got.OI, got.LSR)
 	return nil
+}
+
+// startServeTDXBoards 只在 -schedule=true 时启动 TDX 板块每日同步（T1：schedule=false 不对外请求）。
+func (a *app) startServeTDXBoards(ctx context.Context, scheduleOn bool) {
+	if !scheduleOn || a.tdxBoards == nil {
+		return
+	}
+	go a.tdxBoards.Run(ctx)
+	log.Printf("TDX 板块同步已启用：每天一次（MAC 行业/概念，单轮 ≤3000 次调用）")
+}
+
+// cmdTDX 通达信一次性命令（T1）：mt tdx boards-sync -db <path> 手动同步行业/概念板块（副本验证用）。
+func cmdTDX(args []string) error {
+	if len(args) == 0 || args[0] != "boards-sync" {
+		return errors.New("用法：mt tdx boards-sync -db <path>")
+	}
+	fs := flag.NewFlagSet("tdx", flag.ExitOnError)
+	a, err := setup(fs, args[1:])
+	if err != nil {
+		return err
+	}
+	defer a.store.Close()
+	defer ext.CloseAll()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	stats, err := a.tdxBoards.SyncOnce(ctx)
+	fmt.Printf("TDX 板块同步：行业板块 %d、概念板块 %d、成员 %d 行、调用 %d 次、失败板块 %d、耗时 %dms、截断=%v、落库=%v\n",
+		stats.IndustryBoards, stats.ConceptBoards, stats.MemberRows, stats.Calls, stats.FailedBoards, stats.DurationMS, stats.Truncated, stats.Persisted)
+	return err
 }
 
 func cmdNews(args []string) error {
