@@ -2,6 +2,7 @@ package tdx
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -240,28 +241,37 @@ func (m *monitorClient) TopBoard(size uint8) (TopBoard, error) {
 		return TopBoard{}, err
 	}
 	ds.RecordSourceHealth("tdx-quote", 200, time.Since(t0), false)
-	conv := func(items []proto.TopBoardItem) []TopBoardItem {
-		out := make([]TopBoardItem, 0, len(items))
-		for _, it := range items {
-			code := normalizeMemberCode(it.Code)
-			if code == "" {
-				continue
-			}
-			out = append(out, TopBoardItem{Market: it.Market, Code: code, Price: it.Price, Value: it.Value})
-		}
-		return out
-	}
 	return TopBoard{
-		Increase:           conv(reply.Increase),
-		Decrease:           conv(reply.Decrease),
-		Amplitude:          conv(reply.Amplitude),
-		RiseSpeed:          conv(reply.RiseSpeed),
-		FallSpeed:          conv(reply.FallSpeed),
-		VolRatio:           conv(reply.VolRatio),
-		PosCommissionRatio: conv(reply.PosCommissionRatio),
-		NegCommissionRatio: conv(reply.NegCommissionRatio),
-		Turnover:           conv(reply.Turnover),
+		Increase:           convertTopBoardItems(reply.Increase),
+		Decrease:           convertTopBoardItems(reply.Decrease),
+		Amplitude:          convertTopBoardItems(reply.Amplitude),
+		RiseSpeed:          convertTopBoardItems(reply.RiseSpeed),
+		FallSpeed:          convertTopBoardItems(reply.FallSpeed),
+		VolRatio:           convertTopBoardItems(reply.VolRatio),
+		PosCommissionRatio: convertTopBoardItems(reply.PosCommissionRatio),
+		NegCommissionRatio: convertTopBoardItems(reply.NegCommissionRatio),
+		Turnover:           convertTopBoardItems(reply.Turnover),
 	}, nil
+}
+
+// convertTopBoardItems 把协议榜单条目转为输出条目。协议价格/指标值为 float32，
+// 转 float64 后带噪声（25.24→25.239999771118164）；输出时价格按 2 位、指标值按 4 位
+// 四舍五入（北交所、科创板同样 2 位）。非法代码跳过。
+func convertTopBoardItems(items []proto.TopBoardItem) []TopBoardItem {
+	out := make([]TopBoardItem, 0, len(items))
+	for _, it := range items {
+		code := normalizeMemberCode(it.Code)
+		if code == "" {
+			continue
+		}
+		out = append(out, TopBoardItem{
+			Market: it.Market,
+			Code:   code,
+			Price:  math.Round(it.Price*100) / 100,
+			Value:  math.Round(it.Value*10000) / 10000,
+		})
+	}
+	return out
 }
 
 func (m *monitorClient) Close() error {
