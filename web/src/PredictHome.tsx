@@ -6,13 +6,22 @@ import { EvalPanel } from './PMEval'
 import { ArbAndQueuePanel } from './PMArbQueue'
 import { EventRow, usd, when } from './predictShared'
 import { fmtNumber } from './fmt'
+import { useLiveStream } from './hooks/useLiveStream'
+import { useStreamStatus } from './hooks/streamHub'
 
 type ConfiguredPM = Extract<PMState, { configured: true }>
+type PMTick = {
+  pmShadow?: ConfiguredPM['shadow']
+  pmBook?: Extract<ConfiguredPM['book'], { configured: true }>['status']
+  pmSync?: ConfiguredPM['status']
+  pendingProposals?: number
+  arbPositive?: number
+}
 type HomeTab = 'markets' | 'shadow' | 'eval' | 'arb' | 'sim'
 export default function Home() {
   const [state, setState] = useState<PMState | null>(null)
   const [simSummary, setSimSummary] = useState<{ accounts: PMAccountView[]; globalHalt: boolean } | null>(null)
-  const [sseLive, setSseLive] = useState(false)
+  const sseLive = useStreamStatus() === 'connected'
   const [pendingProposals, setPendingProposals] = useState(0)
   const [arbPositive, setArbPositive] = useState(0)
   const [tab, setTab] = useState<HomeTab>('markets')
@@ -33,39 +42,23 @@ export default function Home() {
     load()
   }, [load])
 
-  // SSE 实时流：持续更新影子策略、盘口状态、待批提案与正套利计数，无需手工刷新
-  useEffect(() => {
-    if (typeof EventSource === 'undefined') return
-    const es = new EventSource('/api/stream?topics=pm')
-    es.onopen = () => setSseLive(true)
-    es.onerror = () => setSseLive(false)
-    es.addEventListener('tick', (ev: MessageEvent) => {
-      setSseLive(true)
-      try {
-        const d = JSON.parse(ev.data) as {
-          pmShadow?: ConfiguredPM['shadow']
-          pmBook?: Extract<ConfiguredPM['book'], { configured: true }>['status']
-          pmSync?: ConfiguredPM['status']
-          pendingProposals?: number
-          arbPositive?: number
+  // SSE 实时流（P9-B1：挂在全局 StreamHub 单连接的 pm 主题上）：持续更新影子策略、盘口状态、待批提案与正套利计数，无需手工刷新
+  useLiveStream<{ tick: PMTick }>('pm', {
+    tick: (d) => {
+      if (!d || typeof d !== 'object') return
+      if (typeof d.pendingProposals === 'number') setPendingProposals(d.pendingProposals)
+      if (typeof d.arbPositive === 'number') setArbPositive(d.arbPositive)
+      setState((cur) => {
+        if (!cur || !cur.configured) return cur
+        return {
+          ...cur,
+          status: d.pmSync ?? cur.status,
+          shadow: d.pmShadow ?? cur.shadow,
+          book: cur.book.configured && d.pmBook ? { ...cur.book, status: d.pmBook as typeof cur.book.status } : cur.book,
         }
-        if (typeof d.pendingProposals === 'number') setPendingProposals(d.pendingProposals)
-        if (typeof d.arbPositive === 'number') setArbPositive(d.arbPositive)
-        setState((cur) => {
-          if (!cur || !cur.configured) return cur
-          return {
-            ...cur,
-            status: d.pmSync ?? cur.status,
-            shadow: d.pmShadow ?? cur.shadow,
-            book: cur.book.configured && d.pmBook ? { ...cur.book, status: d.pmBook as typeof cur.book.status } : cur.book,
-          }
-        })
-      } catch {
-        // ignore malformed tick
-      }
-    })
-    return () => es.close()
-  }, [])
+      })
+    },
+  }, async () => ({}))
   useEffect(() => {
     if (state?.configured && !series && state.series.length) setSeries(state.series[0])
   }, [state, series])

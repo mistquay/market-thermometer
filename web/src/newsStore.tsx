@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, type NewsItem } from './api'
+import { streamHub } from './hooks/streamHub'
 import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsLLMLabel, olderCursor, planIngest, planRefillStep, refillProgress, summaryRequestCursor } from './newsLogic.mjs'
 
 export type NewsFilter = { market: string; important: boolean; watched: boolean; kind: 'flash' | 'announcement' }
@@ -77,9 +78,6 @@ export function NewsProvider({ children }: { children: ReactNode }) {
   }, [filter, loadPage])
   useEffect(() => {
     let stopped = false
-    let stream: EventSource | null = null
-    let reconnectTimer = 0
-    let reconnectDelay = 1000
     let refilling = false
     let refillPending = false
     const refill = async (after?: string) => {
@@ -109,24 +107,25 @@ export function NewsProvider({ children }: { children: ReactNode }) {
         if (refillPending && !stopped && generation === generationRef.current) { refillPending = false; void refill(firstSeenRef.current > 0 ? `${firstSeenRef.current},` : undefined) }
       }
     }
-    const connect = () => {
-      if (stopped) return
-      stream = new EventSource('/api/stream?topics=news')
-      stream.onopen = () => { reconnectDelay = 1000; void refill(firstSeenRef.current > 0 ? `${firstSeenRef.current},` : undefined) }
-      stream.addEventListener('news', event => {
-        try {
-          const item = JSON.parse((event as MessageEvent).data) as NewsItem
+    const refillSinceLatest = () => { void refill(firstSeenRef.current > 0 ? `${firstSeenRef.current},` : undefined) }
+    // P9-B1：新闻流挂在全局 StreamHub 的单连接上；每次（重新）连接与切回前台时按游标增量补拉。
+    const unsubscribe = streamHub.subscribe({
+      topics: 'news',
+      handlers: {
+        news: data => {
+          const item = data as NewsItem
+          if (!item || typeof item !== 'object') return
           firstSeenRef.current = Math.max(firstSeenRef.current, item.firstSeen || item.ts)
           if (needsServerRefill(item, filterRef.current)) { void refill(summaryRequestCursor({ minFirstSeen: item.firstSeen || item.ts })); return }
           if (!matchesNewsFilter(item, filterRef.current)) return
           ingest([item], readyRef.current)
-        } catch { /* malformed events are ignored */ }
-      })
-      stream.addEventListener('news_summary', event => { try { void refill(summaryRequestCursor(JSON.parse((event as MessageEvent).data) as NewsSummary)) } catch { /* ignore malformed summary */ } })
-      stream.onerror = () => { stream?.close(); stream = null; if (stopped) return; reconnectTimer = window.setTimeout(connect, reconnectDelay); reconnectDelay = Math.min(reconnectDelay * 2, 30000) }
-    }
-    connect()
-    return () => { stopped = true; stream?.close(); window.clearTimeout(reconnectTimer) }
+        },
+        news_summary: data => { try { void refill(summaryRequestCursor(data as NewsSummary)) } catch { /* ignore malformed summary */ } },
+      },
+      onReconnect: refillSinceLatest,
+      onResume: ({ connected }) => { if (connected) refillSinceLatest() },
+    })
+    return () => { stopped = true; unsubscribe() }
   }, [ingest])
   const loadMore = useCallback(() => { const cursor = olderCursor(items); if (!loadingMore && hasMore && cursor) void loadPage(false, cursor) }, [loadingMore, hasMore, items, loadPage])
   const value = useMemo<NewsState>(() => ({ items, unread, filter, critical, setFilter: setFilterState, markRead: () => setUnread(0), dismissCritical: () => setCritical(null), loadMore, hasMore, loadingMore, openDrawer: () => window.dispatchEvent(new CustomEvent('mt-open-news')) }), [items, unread, filter, critical, loadMore, hasMore, loadingMore])

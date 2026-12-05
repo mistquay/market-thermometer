@@ -1,66 +1,76 @@
 import { useEffect, useRef } from 'react'
+import { normalizeTopics } from './streamHubCore.mjs'
+import { streamHub } from './streamHub'
 
-type Handlers<T> = { [K in keyof T]?: (data: T[K]) => void }
+type Handlers<T> = { [K in keyof T]?: (data: T[K], topic: string) => void }
 type Fallback<T> = () => Promise<Partial<T>>
+type Options = {
+  /** 每次推流连接（重新）建立后回调，用于增量补拉断线期间遗漏的数据。 */
+  onReconnect?: (info: { first: boolean }) => void
+}
 
-export function useLiveStream<T extends object>(topic: string | null, handlers: Handlers<T>, fallback: Fallback<T>) {
-  const current = useRef({ handlers, fallback })
-  current.current = { handlers, fallback }
+const FALLBACK_MS = 12_000
+
+/**
+ * 订阅一个或多个推流主题（可逗号分隔）。所有调用共享 StreamHub 的唯一 SSE 连接；
+ * 未连接且标签页在前台时每 12s 调用 fallback 兜底，切回前台时立即兜底一次。
+ */
+export function useLiveStream<T extends object>(topic: string | null, handlers: Handlers<T>, fallback: Fallback<T>, options?: Options) {
+  const current = useRef({ handlers, fallback, options })
+  current.current = { handlers, fallback, options }
+  const topicKey = normalizeTopics(topic ?? '').join(',')
+  const eventsKey = Object.keys(handlers).sort().join(',')
 
   useEffect(() => {
-    if (!topic) return
+    if (!topicKey) return
     let stopped = false
-    let connected = false
     let timer: number | undefined
-    const stream = typeof EventSource === 'undefined'
-      ? null
-      : new EventSource(`/api/stream?topics=${encodeURIComponent(topic)}`)
-
-    const dispatch = <K extends keyof T>(event: K, value: T[K]) => current.current.handlers[event]?.(value)
-    const scheduleFallback = () => {
-      if (stopped || connected || timer !== undefined) return
-      timer = window.setTimeout(async () => {
-        try {
-          if (!connected && document.visibilityState !== 'hidden') {
-            const updates = await current.current.fallback()
-            if (!stopped && !connected) {
-              for (const event of Object.keys(updates) as (keyof T)[]) {
-                const value = updates[event]
-                if (value !== undefined) dispatch(event, value)
-              }
-            }
-          }
-        } catch {
-          // 连接恢复前继续低频重试。
-        } finally {
-          timer = undefined
-          scheduleFallback()
+    let running = false
+    const dispatch = (event: keyof T, value: unknown, source: string) => {
+      const handler = current.current.handlers[event] as ((data: unknown, topic: string) => void) | undefined
+      handler?.(value, source)
+    }
+    const runFallback = async () => {
+      if (running || stopped || streamHub.getStatus() === 'connected' || document.visibilityState === 'hidden') return
+      running = true
+      try {
+        const updates = await current.current.fallback()
+        if (stopped || streamHub.getStatus() === 'connected') return
+        for (const event of Object.keys(updates) as (keyof T)[]) {
+          const value = updates[event]
+          if (value !== undefined) dispatch(event, value, '')
         }
-      }, 12_000)
-    }
-
-    if (stream) {
-      stream.onopen = () => { connected = true }
-      stream.onerror = () => {
-        connected = false
-        scheduleFallback()
-      }
-      for (const event of Object.keys(current.current.handlers) as (keyof T)[]) {
-        stream.addEventListener(String(event), (message: MessageEvent<string>) => {
-          if (stopped) return
-          try {
-            dispatch(event, JSON.parse(message.data) as T[typeof event])
-          } catch {
-            // 下次行情会继续更新。
-          }
-        })
+      } catch {
+        // 连接恢复前继续低频重试。
+      } finally {
+        running = false
       }
     }
-    scheduleFallback()
+    const schedule = () => {
+      if (stopped || timer !== undefined || streamHub.getStatus() === 'connected') return
+      timer = window.setTimeout(async () => {
+        timer = undefined
+        await runFallback()
+        schedule()
+      }, FALLBACK_MS)
+    }
+    const routed: Record<string, (data: unknown, source: string) => void> = {}
+    for (const event of eventsKey.split(',').filter(Boolean)) {
+      routed[event] = (data, source) => { if (!stopped) dispatch(event as keyof T, data, source) }
+    }
+    const unsubscribeStatus = streamHub.subscribeStatus(() => schedule())
+    const unsubscribe = streamHub.subscribe({
+      topics: topicKey,
+      handlers: routed,
+      onReconnect: (info) => current.current.options?.onReconnect?.(info),
+      onResume: ({ connected }) => { if (!connected) void runFallback() },
+    })
+    schedule()
     return () => {
       stopped = true
-      stream?.close()
       window.clearTimeout(timer)
+      unsubscribe()
+      unsubscribeStatus()
     }
-  }, [topic])
+  }, [topicKey, eventsKey])
 }

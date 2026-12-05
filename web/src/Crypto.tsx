@@ -6,6 +6,7 @@ import { useTheme } from './theme'
 import { RENDERERS, useKlineRenderer, type KlineData } from './kline/kline'
 import { useToast } from './ui/Feedback'
 import { useLiveStream } from './hooks/useLiveStream'
+import { STREAM_STATUS_TEXT, useStreamStatus } from './hooks/streamHub'
 import { SetAlertButton } from './PriceAlerts'
 import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from './kline/TechnicalControls'
 import { CryptoSignals, CryptoTickerStrip } from './CryptoDashboard'
@@ -46,6 +47,7 @@ export default function Crypto() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [ticks, setTicks] = useState<Record<string, CryptoTick>>({})
   const [liveOn, setLiveOn] = useState(true)
+  const streamStatus = useStreamStatus()
   const [cfgModal, setCfgModal] = useState(false)
   const [symbolsText, setSymbolsText] = useState('BTCUSDT, ETHUSDT')
   const [everyMin, setEveryMin] = useState(15)
@@ -568,14 +570,14 @@ export default function Crypto() {
                   <button
                     type="button"
                     onClick={() => setLiveOn((v) => !v)}
-                    title={liveOn ? '图表与现价每 2 秒实时刷新（点击暂停）' : '实时刷新已暂停（点击恢复）'}
+                    title={liveOn ? `${STREAM_STATUS_TEXT[streamStatus]}：${streamStatus === 'connected' ? '图表与现价由 SSE 推流实时刷新' : '推流未连接，每 12 秒 REST 兜底刷新'}（点击暂停）` : '实时刷新已暂停（点击恢复）'}
                     className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-2)] hover:border-[var(--accent)]"
                   >
                     <span className="relative flex h-2 w-2">
-                      {liveOn && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--ok)] opacity-60" />}
-                      <span className={`relative inline-flex h-2 w-2 rounded-full ${liveOn ? 'bg-[var(--ok)]' : 'bg-[var(--ink-3)]'}`} />
+                      {liveOn && streamStatus === 'connected' && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--ok)] opacity-60" />}
+                      <span className={`relative inline-flex h-2 w-2 rounded-full ${!liveOn ? 'bg-[var(--ink-3)]' : streamStatus === 'connected' ? 'bg-[var(--ok)]' : streamStatus === 'offline' ? 'bg-[var(--bad)]' : 'bg-[var(--warn)]'}`} />
                     </span>
-                    {liveOn ? '实时 · 2s' : '已暂停'}
+                    {liveOn ? STREAM_STATUS_TEXT[streamStatus] : '已暂停'}
                   </button>
                   <span className="text-lg font-bold tracking-tight mono text-[var(--ink)]">
                     ${fmtNumber(price.price,digitsFor(price.price))}

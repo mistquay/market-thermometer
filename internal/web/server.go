@@ -85,6 +85,7 @@ type Server struct {
 	modelHealthGeneration uint64
 	modelHealthComputing  bool
 	sessionCheckInterval  time.Duration
+	streamSlots           streamLimiter // P9-B1：并发 SSE 连接数保护（单会话 / 全局）
 	pmProposalMu          sync.Mutex
 	pmProposalCache       []store.PMProposal
 	pmProposalCacheAt     time.Time

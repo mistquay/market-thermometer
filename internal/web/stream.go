@@ -7,16 +7,93 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"market-thermometer/internal/job"
 	"market-thermometer/internal/store"
 )
 
-// stream 提供认证后的 SSE 实时事件流（每 2.5s 推送任务状态、PM 盘口/影子信号与 HITL/套利计数），替代前端轮询。
+// P9-B1：SSE 连接与主题配额。前端 StreamHub 把全站订阅合并为单条连接，
+// 固定全局主题（news / news:important / alerts / pm）不计入动态行情配额。
+const (
+	maxStreamsPerSession = 8  // 单会话并发 SSE 上限（容纳切页重建时旧连接尚未被服务端感知断开的短暂重叠）
+	maxStreamsTotal      = 64 // 全局并发 SSE 上限，防止重连风暴拖垮鉴权与上游
+	maxQuoteTopics       = 16 // A 股/场内基金行情主题上限（任意代码，每个都会触发上游轮询）
+	maxDynamicTopics     = 64 // 行情 + 加密动态主题总上限（加密主题已受配置白名单约束）
+	pmTickInterval       = 2500 * time.Millisecond
+)
+
+// streamLimiter 记录各会话与全局的并发 SSE 连接数；只做内存计数，不访问数据库。
+type streamLimiter struct {
+	mu           sync.Mutex
+	perSession   map[string]int
+	total        int
+	sessionLimit int // 0 表示使用默认值（测试可覆盖）
+	totalLimit   int
+}
+
+func (l *streamLimiter) acquire(key string) (func(), bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	sessionLimit, totalLimit := l.sessionLimit, l.totalLimit
+	if sessionLimit <= 0 {
+		sessionLimit = maxStreamsPerSession
+	}
+	if totalLimit <= 0 {
+		totalLimit = maxStreamsTotal
+	}
+	if l.perSession == nil {
+		l.perSession = map[string]int{}
+	}
+	if l.total >= totalLimit || l.perSession[key] >= sessionLimit {
+		return nil, false
+	}
+	l.total++
+	l.perSession[key]++
+	return sync.OnceFunc(func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.total--
+		if l.perSession[key]--; l.perSession[key] <= 0 {
+			delete(l.perSession, key)
+		}
+	}), true
+}
+
+func (l *streamLimiter) counts(key string) (session, total int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.perSession[key], l.total
+}
+
+// isFixedStreamTopic 判断全局固定主题（不计入动态行情配额，也不按标的白名单校验）。
+func isFixedStreamTopic(topic string) bool {
+	return topic == "news" || topic == "news:important" || topic == "alerts" || topic == "pm"
+}
+
+// stream 提供认证后的 SSE 实时事件流。
+//   - 无 topics：每 2.5s 推送任务状态与 PM 汇总（旧版兼容）；
+//   - topics=pm（无 mux）：旧版 PM tick 流；
+//   - 其他（含 mux=1 多路复用）：streamLive，可在单连接内混合 news/alerts/pm 与行情主题。
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
-	topics := r.URL.Query().Get("topics")
-	if topics != "" && topics != "pm" {
-		s.streamLive(w, r, topics)
+	session, _ := r.Cookie(sessionCookie)
+	slotKey := ""
+	if session != nil {
+		slotKey = session.Value
+	}
+	release, ok := s.streamSlots.acquire(slotKey)
+	if !ok {
+		w.Header().Set("Retry-After", "5")
+		writeErr(w, http.StatusTooManyRequests, "实时推送连接数已达上限，请关闭多余标签页后重试")
+		return
+	}
+	defer release()
+	query := r.URL.Query()
+	topics := query.Get("topics")
+	mux := query.Get("mux") == "1"
+	if topics != "" && (topics != "pm" || mux) {
+		s.streamLive(w, r, topics, mux)
 		return
 	}
 	flusher, ok := w.(http.Flusher)
@@ -29,40 +106,12 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
+	controller := http.NewResponseController(w)
 	send := func() bool {
-		payload := map[string]any{"at": s.now().UTC().Format(time.RFC3339)}
-		if topics == "" && s.runner != nil {
-			payload["job"] = s.runner.Current()
-		}
-		if s.opt.PM.Configured() {
-			payload["pmSync"] = s.opt.PM.Status()
-		}
-		if s.opt.PMShadow != nil {
-			payload["pmShadow"] = s.opt.PMShadow.Status()
-		}
-		if s.opt.PMBook != nil {
-			payload["pmBook"] = s.opt.PMBook.Status()
-		}
-		if s.opt.PMArb != nil {
-			if snap, hist := s.opt.PMArb.Last(); snap != nil {
-				payload["arbPositive"] = snap.PositiveCount
-				payload["arbHistory"] = len(hist)
-			}
-		}
-		if props, err := s.currentPMProposals(r.Context(), s.now()); err == nil {
-			pending := 0
-			for _, pr := range props {
-				if pr.Status == "pending" {
-					pending++
-				}
-			}
-			payload["pendingProposals"] = pending
-		}
-		b, err := json.Marshal(normalizeListJSON(payload))
+		b, err := json.Marshal(normalizeListJSON(s.pmTickPayload(r.Context(), topics == "")))
 		if err != nil {
 			return false
 		}
-		controller := http.NewResponseController(w)
 		if err := controller.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
 			return false
 		}
@@ -76,11 +125,10 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	if !send() {
 		return
 	}
-	t := time.NewTicker(2500 * time.Millisecond)
+	t := time.NewTicker(pmTickInterval)
 	defer t.Stop()
 	sessionCheck := time.NewTicker(s.sessionCheckInterval)
 	defer sessionCheck.Stop()
-	session, _ := r.Cookie(sessionCookie)
 	for {
 		select {
 		case <-r.Context().Done():
@@ -97,52 +145,115 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string) {
-	topics := strings.Split(raw, ",")
-	symbols := s.opt.Crypto.Symbols()
-	slices.Sort(topics)
-	topics = slices.Compact(topics)
-	cryptoConfigured := s.opt.Crypto.Configured()
-	allCrypto := true
-	for _, topic := range topics {
-		parts := strings.Split(topic, ":")
-		validNews := topic == "news" || topic == "news:important"
-		validCrypto := len(parts) == 2 && parts[0] == "crypto" && cryptoConfigured && slices.Contains(symbols, parts[1])
-		// X3 新主题 crypto:VENUE:MARKET:SYM；旧 crypto:SYM 仍兼容（首选交易所现货）。
-		if len(parts) == 4 && parts[0] == "crypto" && (parts[1] == "auto" || parts[1] == "okx" || parts[1] == "binance") {
-			switch parts[2] {
-			case "spot":
-				validCrypto = cryptoConfigured && slices.Contains(symbols, parts[3])
-			case "perp":
-				validCrypto = slices.Contains(s.opt.Crypto.PerpSymbols(), parts[3]) || (cryptoConfigured && slices.Contains(symbols, parts[3]))
+// pmTickPayload 构造 PM 汇总 tick（影子信号、盘口、同步状态、待批提案与正套利计数）。
+func (s *Server) pmTickPayload(ctx context.Context, includeJob bool) map[string]any {
+	payload := map[string]any{"at": s.now().UTC().Format(time.RFC3339)}
+	if includeJob && s.runner != nil {
+		payload["job"] = s.runner.Current()
+	}
+	if s.opt.PM.Configured() {
+		payload["pmSync"] = s.opt.PM.Status()
+	}
+	if s.opt.PMShadow != nil {
+		payload["pmShadow"] = s.opt.PMShadow.Status()
+	}
+	if s.opt.PMBook != nil {
+		payload["pmBook"] = s.opt.PMBook.Status()
+	}
+	if s.opt.PMArb != nil {
+		if snap, hist := s.opt.PMArb.Last(); snap != nil {
+			payload["arbPositive"] = snap.PositiveCount
+			payload["arbHistory"] = len(hist)
+		}
+	}
+	if props, err := s.currentPMProposals(ctx, s.now()); err == nil {
+		pending := 0
+		for _, pr := range props {
+			if pr.Status == "pending" {
+				pending++
 			}
 		}
-		// X4 强平主题 crypto:liq:VENUE:SYM（永续启用且品种已配置）。
-		if len(parts) == 4 && parts[0] == "crypto" && parts[1] == "liq" && (parts[2] == "okx" || parts[2] == "binance") {
-			validCrypto = s.opt.Crypto.PerpConfig().Enabled && slices.Contains(s.opt.Crypto.PerpSymbols(), parts[3])
+		payload["pendingProposals"] = pending
+	}
+	return payload
+}
+
+// streamEnvelope 是 mux=1 模式下的事件包装：携带来源主题，前端据此把同名事件
+// （如多个交易所 / 别名主题共用的 crypto_tick）精确路由给对应订阅者。
+type streamEnvelope struct {
+	Topic string `json:"topic"`
+	Data  any    `json:"data"`
+}
+
+type taggedLiveEvent struct {
+	topic string
+	event job.LiveEvent
+}
+
+// validStreamTopic 校验单个动态主题；固定主题由调用方先行放行。
+func (s *Server) validStreamTopic(topic string, cryptoConfigured bool, symbols []string) (quote bool, ok bool) {
+	parts := strings.Split(topic, ":")
+	if len(parts) == 2 && parts[0] == "crypto" {
+		return false, cryptoConfigured && slices.Contains(symbols, parts[1])
+	}
+	// X3 新主题 crypto:VENUE:MARKET:SYM；旧 crypto:SYM 仍兼容（首选交易所现货）。
+	if len(parts) == 4 && parts[0] == "crypto" && (parts[1] == "auto" || parts[1] == "okx" || parts[1] == "binance") {
+		switch parts[2] {
+		case "spot":
+			return false, cryptoConfigured && slices.Contains(symbols, parts[3])
+		case "perp":
+			return false, slices.Contains(s.opt.Crypto.PerpSymbols(), parts[3]) || (cryptoConfigured && slices.Contains(symbols, parts[3]))
 		}
-		allCrypto = allCrypto && validCrypto
-		validStock := len(parts) == 3 && parts[0] == "quote" && (parts[1] == store.SecStock || parts[1] == store.SecFund) && reFundCode.MatchString(parts[2])
-		if !validCrypto && !validStock && !validNews && topic != "alerts" {
+		return false, false
+	}
+	// X4 强平主题 crypto:liq:VENUE:SYM（永续启用且品种已配置）。
+	if len(parts) == 4 && parts[0] == "crypto" && parts[1] == "liq" && (parts[2] == "okx" || parts[2] == "binance") {
+		return false, s.opt.Crypto.PerpConfig().Enabled && slices.Contains(s.opt.Crypto.PerpSymbols(), parts[3])
+	}
+	if len(parts) == 3 && parts[0] == "quote" && (parts[1] == store.SecStock || parts[1] == store.SecFund) && reFundCode.MatchString(parts[2]) {
+		return true, true
+	}
+	return false, false
+}
+
+func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, mux bool) {
+	topics := slices.DeleteFunc(strings.Split(raw, ","), func(topic string) bool { return topic == "" })
+	slices.Sort(topics)
+	topics = slices.Compact(topics)
+	if len(topics) == 0 {
+		writeErr(w, http.StatusBadRequest, "无效的行情主题")
+		return
+	}
+	symbols := s.opt.Crypto.Symbols()
+	cryptoConfigured := s.opt.Crypto.Configured()
+	quoteCount, dynamicCount, withPM := 0, 0, false
+	hubTopics := make([]string, 0, len(topics))
+	for _, topic := range topics {
+		if isFixedStreamTopic(topic) {
+			if topic == "pm" {
+				withPM = true
+			} else {
+				hubTopics = append(hubTopics, topic)
+			}
+			continue
+		}
+		quote, ok := s.validStreamTopic(topic, cryptoConfigured, symbols)
+		if !ok {
 			writeErr(w, http.StatusBadRequest, "无效的行情主题")
 			return
 		}
-	}
-	nonMixedNews := true
-	for _, topic := range topics {
-		if topic != "news" && topic != "news:important" {
-			nonMixedNews = false
-			break
+		dynamicCount++
+		if quote {
+			quoteCount++
 		}
+		hubTopics = append(hubTopics, topic)
 	}
-	mixedCount := 0
-	for _, topic := range topics {
-		if topic != "news" && topic != "news:important" {
-			mixedCount++
-		}
+	if quoteCount > maxQuoteTopics {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("最多订阅 %d 个 A 股行情主题", maxQuoteTopics))
+		return
 	}
-	if mixedCount > 16 && !allCrypto && !nonMixedNews {
-		writeErr(w, http.StatusBadRequest, "最多订阅 16 个混合行情主题")
+	if dynamicCount > maxDynamicTopics {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("最多订阅 %d 个动态行情主题", maxDynamicTopics))
 		return
 	}
 	flusher, ok := w.(http.Flusher)
@@ -153,8 +264,60 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string) 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
-	events, unsubscribe := s.liveQuotes.Subscribe(topics...)
-	defer unsubscribe()
+
+	// 多路复用模式按主题分别订阅后汇入一个通道并保留来源主题；旧模式保持单次订阅语义（同一事件只推一次）。
+	ctx, cancel := context.WithCancel(r.Context())
+	var (
+		wg       sync.WaitGroup
+		unsubs   []func()
+		closed   = make(chan struct{})
+		closeOne = sync.OnceFunc(func() { close(closed) })
+		merged   = make(chan taggedLiveEvent, 64)
+	)
+	defer func() {
+		cancel()
+		for _, unsubscribe := range unsubs {
+			unsubscribe()
+		}
+		wg.Wait()
+	}()
+	forward := func(topic string, events <-chan job.LiveEvent) {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case event, open := <-events:
+				if !open {
+					closeOne()
+					return
+				}
+				select {
+				case merged <- taggedLiveEvent{topic: topic, event: event}:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}
+	if len(hubTopics) > 0 {
+		groups := [][]string{hubTopics}
+		if mux {
+			groups = groups[:0]
+			for _, topic := range hubTopics {
+				groups = append(groups, []string{topic})
+			}
+		}
+		for _, group := range groups {
+			events, unsubscribe := s.liveQuotes.Subscribe(group...)
+			unsubs = append(unsubs, unsubscribe)
+			tag := ""
+			if mux {
+				tag = group[0]
+			}
+			wg.Go(func() { forward(tag, events) })
+		}
+	}
+
 	controller := http.NewResponseController(w)
 	send := func(event string) bool {
 		_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
@@ -164,8 +327,28 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string) 
 		flusher.Flush()
 		return true
 	}
+	sendEvent := func(topic, eventType string, data any) bool {
+		var payload any = normalizeListJSON(data)
+		if mux {
+			payload = streamEnvelope{Topic: topic, Data: payload}
+		}
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return true // 单条事件编码失败不断开连接
+		}
+		return send(fmt.Sprintf("event: %s\ndata: %s\n\n", eventType, b))
+	}
 	if !send(": connected\n\n") {
 		return
+	}
+	var pmTick <-chan time.Time
+	if withPM {
+		if !sendEvent("pm", "tick", s.pmTickPayload(r.Context(), false)) {
+			return
+		}
+		ticker := time.NewTicker(pmTickInterval)
+		defer ticker.Stop()
+		pmTick = ticker.C
 	}
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
@@ -176,6 +359,8 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string) 
 		select {
 		case <-r.Context().Done():
 			return
+		case <-closed:
+			return
 		case <-sessionCheck.C:
 			if !s.streamSessionValid(r.Context(), session) {
 				return
@@ -184,14 +369,13 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string) 
 			if !send(": heartbeat\n\n") {
 				return
 			}
-		case event, open := <-events:
-			if !open {
+		case <-pmTick:
+			if !sendEvent("pm", "tick", s.pmTickPayload(r.Context(), false)) {
 				return
 			}
-			if data, err := json.Marshal(normalizeListJSON(event.Data)); err == nil {
-				if !send(fmt.Sprintf("event: %s\ndata: %s\n\n", event.Type, data)) {
-					return
-				}
+		case tagged := <-merged:
+			if !sendEvent(tagged.topic, tagged.event.Type, tagged.event.Data) {
+				return
 			}
 		}
 	}
