@@ -12,6 +12,7 @@ import (
 
 	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
 	"market-thermometer/internal/plugin"
 	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/store"
@@ -245,6 +246,19 @@ func (s *Server) setCustomStrategyWatch(w http.ResponseWriter, r *http.Request) 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Enabled == nil {
 		writeErr(w, http.StatusBadRequest, "请指定监控状态")
 		return
+	}
+	if *req.Enabled {
+		items, err := s.store.ListCustomStrategies(r.Context())
+		if err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
+		for _, item := range items {
+			if item.ID == id && item.Spec.Rotation == nil && item.Spec.Target.IsCrypto() {
+				writeInternal(w, http.StatusBadRequest, job.ErrCryptoNoWatch)
+				return
+			}
+		}
 	}
 	if err := s.store.SetCustomStrategyWatch(r.Context(), id, *req.Enabled); errors.Is(err, sql.ErrNoRows) {
 		writeErr(w, http.StatusNotFound, "策略不存在")

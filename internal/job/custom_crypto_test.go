@@ -124,3 +124,16 @@ func TestCryptoCustomBacktestRejectsAShareRulesAndSimFollow(t *testing.T) {
 		t.Fatalf("plan from strategy: %v", err)
 	}
 }
+
+func TestCryptoStrategiesAreKeptOutOfComboAndWatch(t *testing.T) {
+	r, _ := cryptoBacktestFixture(t)
+	ctx := t.Context()
+	id, err := r.store.SaveCustomStrategy(ctx, store.CustomStrategyItem{Name: "BTC 均线", Spec: cryptoSpec("", "")}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.RunComboBacktest(ctx, []ComboSelection{{StrategyID: id}, {Thermo: "hold"}}, nil, "fixed_monthly", backtest.ComboPeriod{})
+	if !errors.Is(err, ErrCryptoNoCombo) {
+		t.Fatalf("combo with a crypto strategy: %v", err)
+	}
+}

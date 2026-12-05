@@ -48,6 +48,9 @@ func (r *Runner) RunComboBacktest(ctx context.Context, selections []ComboSelecti
 			if !ok {
 				return backtest.ComboResult{}, fmt.Errorf("已保存策略 #%d 不存在", selection.StrategyID)
 			}
+			if item.Spec.Rotation == nil && item.Spec.Target.IsCrypto() {
+				return backtest.ComboResult{}, fmt.Errorf("%s：%w", item.Name, ErrCryptoNoCombo)
+			}
 			member, err := r.savedComboMember(ctx, item)
 			if err != nil {
 				return backtest.ComboResult{}, fmt.Errorf("%s：%w", item.Name, err)

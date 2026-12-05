@@ -79,8 +79,8 @@ func (w *StrategyWatcher) Evaluate(ctx context.Context, date string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !item.WatchEnabled {
-			continue
+		if !item.WatchEnabled || (item.Spec.Rotation == nil && item.Spec.Target.IsCrypto()) {
+			continue // 加密策略不参与收盘巡检（开启时已拒绝，这里防御旧数据）
 		}
 		side, summary, err := w.signal(ctx, item, date)
 		if err != nil {

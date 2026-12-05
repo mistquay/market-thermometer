@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/store"
@@ -52,5 +55,21 @@ func TestMultiFactorStrategyCRUDAndValidation(t *testing.T) {
 	}
 	if w := do(h, http.MethodDelete, "/api/multifactor/strategies/1", "", cookies, "http://mt.local"); w.Code != http.StatusOK {
 		t.Fatalf("delete %d", w.Code)
+	}
+}
+
+func TestCryptoStrategyWatchIsRejected(t *testing.T) {
+	h, st := newTestServerStore(t)
+	id, err := st.SaveCustomStrategy(t.Context(), store.CustomStrategyItem{Name: "BTC", Spec: backtest.CustomSpec{Target: backtest.CustomTarget{Kind: "crypto", Code: "BTCUSDT"}}}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookies := do(h, http.MethodPost, "/api/auth/login", `{"password":"correct-horse"}`, nil, "").Result().Cookies()
+	w := do(h, http.MethodPatch, "/api/custom-strategies/"+strconv.FormatInt(id, 10)+"/watch", `{"enabled":true}`, cookies, "http://mt.local")
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "收盘巡检") {
+		t.Fatalf("crypto watch: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, http.MethodPatch, "/api/custom-strategies/"+strconv.FormatInt(id, 10)+"/watch", `{"enabled":false}`, cookies, "http://mt.local"); w.Code != http.StatusOK {
+		t.Fatalf("disable watch: %d", w.Code)
 	}
 }

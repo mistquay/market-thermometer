@@ -19,6 +19,12 @@ var strategyIndexETFs = map[string]string{"000300": "510300"}
 // ErrCryptoNotTradable：加密策略只做历史回测与指标告警，不生成模拟盘委托（交易安全红线）。
 var ErrCryptoNotTradable = errors.New("加密标的策略只支持历史回测与指标告警，不能生成模拟盘委托或跟单")
 
+// ErrCryptoNoWatch：收盘巡检按 A 股交易日运行，加密 1d K 线按 UTC 日界收盘，日期对不上，暂不支持。
+var ErrCryptoNoWatch = errors.New("加密标的策略暂不支持收盘巡检（巡检按 A 股交易日运行），请改用永续指标或价格告警")
+
+// ErrCryptoNoCombo：加密策略 7×24 交易、按 365 天年化，与 A 股策略交易日历不同，暂不支持放入母组合。
+var ErrCryptoNoCombo = errors.New("加密标的策略与 A 股策略的交易日历和年化口径不同，暂不支持放入母组合")
+
 func (r *Runner) ConfirmStrategyRebalance(ctx context.Context, id int64, spec backtest.CustomSpec, token string, now time.Time) ([]int64, string, error) {
 	unlock := r.store.LockSimOrders()
 	defer unlock()
