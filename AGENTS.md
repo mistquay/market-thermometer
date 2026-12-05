@@ -1,6 +1,6 @@
 # AGENTS.md — Market Thermometer（脉图投研）工程与协作规范
 
-> 本文件面向所有接手本仓库的编码 Agent（Codex、Claude Code、Antigravity 等）。动手改代码前请先通读本文件以及 `docs/phase7-plan.md`。
+> 本文件面向所有接手本仓库的编码 Agent（Codex、Claude Code、Antigravity 等）。动手改代码前请先通读本文件以及 `docs/phase9-plan.md`。
 
 ---
 
@@ -10,15 +10,16 @@
 
 ### 必读文档（按顺序）
 
-1. `docs/phase8-plan.md`：**当前主任务清单（2026-12-03）**——数据源扩展：实时新闻采集与分析（`N1`–`N8`）、加密多交易所与永续合约（`S4`、`X1`–`X4`）、通达信能力深挖（`T1`–`T3`），先做 `S1`–`S3` 实测 spike。
-2. `docs/phase7-plan.md`：阶段七完成记录（2026-12-03 收口）——审查修复（安全、量化口径、竞态）、真实数据闭环、工程与交互地基、投研进阶（`A1`–`A12`、`Q1`–`Q21`、`B1`–`B9`、`C1`–`C8`、`D1`–`D8`），含「真实数据副本验证规范」与分批审核节奏。
-3. `docs/phase6-plan.md`：阶段六完成记录（2026-12-01）——包含 P0 核心缺陷根治（多源序列合并、首页 5 秒极速优先同步、ERP 独立曲线与估值解耦、K 线看盘开屏即用、回测排版与图例重叠修复）、UI 重塑与高级投研功能长周期规划（`T6.1`–`T6.18`）。
-4. `docs/phase5-plan.md`：阶段五（`R1`–`R6`、`T5.1`–`T5.9`）完成记录与 `T5.10`（延续 `T4.1`）门禁说明。
-5. `docs/next-phase-plan.md`：阶段一～四完成记录与 `T4.1` Polymarket 14 天采样窗口验收明细。
-6. `docs/roadmap.md`：平台整体演进历史、核心与插件边界、交易安全红线。
-7. `docs/design.md`：温度计打分模型、数据源实测结论、回测基线结论。
-8. `docs/plugin-protocol.md`：外部子进程插件 JSON-RPC 2.0 协议规范。
-9. `docs/handoff.md`：历史踩坑记录、实盘/本地验证清单。
+1. `docs/phase9-plan.md`：**阶段九完成记录（2026-12-06 收口）**——定盘加固、交互收敛与投研闭环（`P9-A1`–`P9-D2`）：量化口径修复、DuckDB 批量写入、SSE 单连接总线、A 股模拟盘风控、通达信板块选股、多因子截面回测、安全与插件池加固；生产升级与 T4.1 重启手册见 `docs/handoff.md` 末节。
+2. `docs/phase8-plan.md`：阶段八完成记录（2026-12-04 收口）——数据源扩展：实时新闻采集与分析（`N1`–`N8`）、加密多交易所与永续合约（`S4`、`X1`–`X4`）、通达信能力深挖（`T1`–`T3`），含「阶段八生产验证清单」。
+3. `docs/phase7-plan.md`：阶段七完成记录（2026-12-03 收口）——审查修复（安全、量化口径、竞态）、真实数据闭环、工程与交互地基、投研进阶（`A1`–`A12`、`Q1`–`Q21`、`B1`–`B9`、`C1`–`C8`、`D1`–`D8`），含「真实数据副本验证规范」与分批审核节奏。
+4. `docs/phase6-plan.md`：阶段六完成记录（2026-12-01）——包含 P0 核心缺陷根治（多源序列合并、首页 5 秒极速优先同步、ERP 独立曲线与估值解耦、K 线看盘开屏即用、回测排版与图例重叠修复）、UI 重塑与高级投研功能长周期规划（`T6.1`–`T6.18`）。
+5. `docs/phase5-plan.md`：阶段五（`R1`–`R6`、`T5.1`–`T5.9`）完成记录与 `T5.10`（延续 `T4.1`）门禁说明。
+6. `docs/next-phase-plan.md`：阶段一～四完成记录与 `T4.1` Polymarket 14 天采样窗口验收明细。
+7. `docs/roadmap.md`：平台整体演进历史、核心与插件边界、交易安全红线。
+8. `docs/design.md`：温度计打分模型、数据源实测结论、回测基线结论。
+9. `docs/plugin-protocol.md`：外部子进程插件 JSON-RPC 2.0 协议规范。
+10. `docs/handoff.md`：历史踩坑记录、实盘/本地验证清单。
 
 ### 当前架构基线（2026-12-01）
 
@@ -73,7 +74,7 @@
 - **严禁运行闭源 `stockdb`**：绝不替用户启动 `stockdb` 的 exe/pyd；对 `stockdb` 严禁发 `k1=*` 全市场查询。
 - **严禁破坏用户本地库与口令**：
   - 开发调试/自测请使用独立临时库和端口（例如 `mt-dev.exe serve -schedule=false -news=off -db data/scratch/dev.db -listen 127.0.0.1:8091`），不要同时启动两个进程写入 `data/mt.db` / `data/*.duckdb`。需要验证新闻链路时显式使用 `-news=on`。需要真实数据验收时，复制 `data/mt.db` 与 `data/market.duckdb` 到 `data/scratch/<任务>/`，并先在副本中禁用 `notify_channel` 与 `price_alert`（见 `docs/phase7-plan.md` §0.3）。
-  - 严禁结束 `mt-t41.exe` 或改动 `data/scratch/t41-shadow-20261130/`（`T4.1` 正在运行的 342 小时 Polymarket 长期采样）；只结束自己启动的 `mt-dev.exe`。
+  - 严禁结束 `mt-t41.exe` 或改动 `data/scratch/t41-shadow-*/`（`T4.1` Polymarket 长期采样；`t41-shadow-20261130` 已于 12-04 21:36 停止、留档勿改，用户按 `docs/handoff.md` 重启的新目录同样不得改动）；只结束自己启动的 `mt-dev.exe`。
   - 严禁改动生产库中的管理员口令哈希；不要在日志、API 响应或文档中泄露 webhook / secret / token。
 - **交易安全红线**：所有下单/模拟撮合必须经过核心风控校验（不可被插件绕过）；未经用户明确授权不得开启实盘自动下单。
 

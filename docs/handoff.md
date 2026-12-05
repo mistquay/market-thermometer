@@ -378,3 +378,81 @@ P1 做完后汇报，再进入 **P2 插件化重构**：
 9. `pm_spot` 历史错值未清理（RO0 修复前 bookTicker 大小写冲突写入错误中间价）：新数据有与 REST 参考价偏差超 20% 丢弃保护；历史行是否清理由用户决定。
 10. 首次启动预热占用 DuckDB 写锁约 67 秒（RQ7），加密首屏有 5 秒预算返回本地数据兜底（RP1）；TDX 板块首轮同步约 6–7 分钟（副本实测 413.6s/381.2s），跟随 `-schedule` 每日一次，也可手动 `mt tdx boards-sync -db <路径>`。
 11. 真实推送渠道与真实 LLM 接口未在生产验证（N7 仅副本 dry-run、N8 全部 httptest 假模型）：开启 `news.push`/`news.llmTags` 后请小流量自行确认；浏览器逐项验收由 Claude 在副本完成。
+
+### 阶段九生产升级与 T4.1 重启操作手册（2026-12-06）
+
+> 适用于把生产实例从 12-01 的二进制直接升级到阶段九收口版本（中间跨过阶段八）。以下命令在仓库根目录的 PowerShell 7 中执行。
+
+**一、升级前备份三库**
+
+1. 停止常驻 `mt.exe`（按 deploy.md；只停自己的服务）。确认没有进程占用数据库：`Get-Process mt -ErrorAction SilentlyContinue` 应无输出。
+2. 备份（`app_config` 与管理员口令哈希都在 `mt.db` 内，备份该库即备份配置）：
+
+   ```powershell
+   $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
+   $bk = "data/backup/mt-before-p9-$stamp"
+   New-Item -ItemType Directory -Force $bk | Out-Null
+   Copy-Item data/mt.db, data/market.duckdb, data/tick.duckdb $bk
+   Get-ChildItem data -Filter 'mt.db-*' | Copy-Item -Destination $bk   # 若存在 -wal/-shm 一并复制
+   Get-ChildItem $bk | Select-Object Name, Length
+   ```
+
+**二、构建并升级 `mt.exe`**
+
+```powershell
+Push-Location web; pnpm install --frozen-lockfile; npm run build; Pop-Location   # 依赖锁定在 pnpm-lock.yaml；前端产物写入 internal/webui/dist（未纳入 git，必须先构建）
+$env:CGO_ENABLED = '1'; go build -o mt.exe ./cmd/mt
+.\mt.exe version
+```
+
+之后按 deploy.md 原方式启动（默认 `-schedule=true`）。部署在 Caddy/Nginx 之后并由代理终止 HTTPS 时，启动参数需加 `-trust-proxy`：P9-D1 起只有开启它才会采信 `X-Forwarded-Proto`（给会话 Cookie 加 `Secure`）和 `X-Real-IP`（登录限流按真实来源计数）。
+
+**三、升级后核对清单**
+
+副本演练（`data/scratch/p9/`，12-01 生产库原样复制，`-schedule=false -news=off`）的实测值附在括号内，供对照：
+
+1. 启动日志无迁移错误，`/healthz` 返回 200（副本 5.5 秒开始监听，日志只有「内置源优先，跳过外部插件 …」说明行，属正常）。
+2. 首次选股快照冷构建并落盘（7,442 行冷构建含落盘 8.1 秒；对同一批行重写一次持 DuckDB 写锁 287 毫秒；阶段八冷构建 2 分 31 秒，逐行 INSERT 持锁约 67 秒）。之后热加载约 44 毫秒。
+3. 「因子研究」首次计算约 26 秒，之后命中缓存（副本 25.7 秒 → 9 毫秒）。**生产库没有财报与分红数据**（`stock_fundamental`、`stock_cash_dividend` 均为 0 行），质量 / 红利 / 成长三个因子样本为 0、多因子回测中这三项按中性处理。需要时在选股页点「同步财报与分红」。
+4. **生产库没有通达信板块数据**。默认 `-schedule=true` 启动后后台自动首轮同步（阶段八副本实测约 6–7 分钟）；若以 `-schedule=false` 运行，可在服务停止时执行 `.\mt.exe tdx boards-sync -db data/mt.db`。同步完成后选股页的行业 / 概念筛选与 `GET /api/boards` 才有数据。
+5. 多因子回测（`POST /api/multifactor/backtest`）：副本 2023-01→2026-12 月频 48 期 27.4 秒、2025-01→2026-12 周频 100 期 57.5 秒，均在 170 秒超时内。
+6. 模拟盘风控（`GET/PUT /api/sim/risk`、`POST /api/sim/halt`）默认零值不限制；副本验证黑名单、单日买入上限、全局熔断拦截买入并写 `sim.risk.reject` 审计，解除后恢复下单。
+7. `/api/data/source-health`：开启新闻采集后数分钟内可看到各新闻源主机（副本 `-news=on` 约 90 秒内出现 8 个新闻主机，其中 CoinDesk 返回 429 计为失败）；币安 `stream.binance.com` 在本机常见 451。
+8. 前端全站只保留 1 条 `/api/stream?mux=1&...` 连接（首包为 `: connected` 注释）。
+9. 阶段八清单（上一节）中的迁移、默认开启的新闻采集、`pm_spot` 历史错值等事项同样适用（推断：生产库最后修改于 12-01 且没有板块数据，此前未运行阶段八版本）。
+
+**四、T4.1 Polymarket 采样：核查事实（只读核查 `data/scratch/t41-shadow-20261130/` 日志，未改动该目录）**
+
+- 采集进程为 12-01 09:55 恢复启动的 `mt-t41.exe`（11-30 构建的旧二进制，未包含阶段八 / 九的修复），日志 `capture-resumed-20261201.stderr.log`。
+- **12-03 10:02:17** 起断采：该时刻 OKX 现货插件 `crypto.price` 调用超时（12 秒）被结束；从 10:02:45 起连续 2,135 次进度报告都是同一计数「成功 68,742 轮，盘口 210,086 条，现货 137,484 条」，**再未增长**；12-04 10:15 起采集目标数降为 0（市场同步持续失败）。
+- **12-04 21:36:42** 为日志最后一行，进程随后停止；12-06 核查时本机无 `mt-t41` 进程。根因未定位（插件超时与随后的市场同步失败同时出现，未能复现）。
+- 结论：预定窗口 `[2026-12-01 10:30, 2026-12-15 10:30)` 只有约 1.98 天有效样本，**不满足 14 天连续样本门禁**，需要用新二进制重启一个干净窗口。旧目录保持原样留档，不要在其中重启。
+
+**五、用新二进制重启干净的 14 天窗口**
+
+```powershell
+$stamp = Get-Date -Format 'yyyyMMdd'
+$root  = "data/scratch/t41-shadow-$stamp"            # 新目录，不复用旧目录
+New-Item -ItemType Directory -Force $root | Out-Null
+$env:CGO_ENABLED = '1'; go build -o "$root/mt-t41.exe" ./cmd/mt
+
+# 采集配置沿用旧配置（BTC/ETH 15 分钟系列、Student-t df=6、Edge 0.03、盘口 2.5 秒、保留 21 天），只把库路径换到新目录
+$cfg = (Get-Content data/scratch/t41-shadow-20261130/capture.yaml -Raw) -replace 't41-shadow-20261130', "t41-shadow-$stamp"
+[IO.File]::WriteAllText((Resolve-Path $root).Path + '\capture.yaml', $cfg)
+
+$p = Start-Process -FilePath "$root/mt-t41.exe" -ArgumentList @('pmbook', '-c', "$root/capture.yaml", '-sync', '-d', '345h') `
+  -RedirectStandardError "$root/capture.stderr.log" -RedirectStandardOutput "$root/capture.stdout.log" -WindowStyle Hidden -PassThru
+$p.Id | Set-Content "$root/capture.pid"
+```
+
+- 启动后 1–2 分钟查看 `capture.stderr.log`，应出现「盘口采集进度：目标 4，成功 N 轮 …」且 N 递增。日志中「插件 crypto_source/okx 与已有插件重名（已跳过）」是内置 OKX 源优先的正常说明。
+- 该命令已用当前 HEAD 二进制在 `data/scratch/p9/t41-dryrun/` 以 `-d 3m` 空跑验证：目标 4（BTC/ETH 各两个盘期），3 分钟 60 轮，盘口 200 条、现货 120 条，到时自动退出。
+- **窗口预先固定**：取启动后第一个整点或半点再加 30 分钟（留给 30 分钟实现波动率预热）为起点，起点加 14 天为终点，写进记录后不再修改。`-d 345h` 覆盖 14 天窗口加预热余量。
+- **断采巡检**（上轮断采约 2 天未被发现）：每天至少一次执行
+
+  ```powershell
+  Select-String -Path "$root/capture.stderr.log" -Pattern '盘口采集进度' | Select-Object -Last 3
+  ```
+
+  若「成功 N 轮」10 分钟以上不增长或「目标 0」持续，记录断采时刻、结束 `$root/capture.pid` 中的进程后用同一命令重启，并在 next-phase-plan 的 T4.1 记录中注明缺口。
+- 窗口结束、进程退出释放库锁后，按 next-phase-plan T4.1 的命令把 `$sampleRoot` 换成新目录、`-from/-to` 换成新窗口，先跑 `-coverage` 覆盖核验，再分别回放 Maker 与 Taker。
