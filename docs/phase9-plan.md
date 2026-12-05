@@ -1,0 +1,206 @@
+# Market Thermometer 阶段九实施方案（定盘加固、交互收敛与投研闭环）
+
+> **编制日期**：2026-12-05  
+> **基线 Commit**：`46fa769`（阶段八收口）  
+> **协作模式**：Antigravity（总控架构与审核）+ Claude Code（分批开发与单测）无人值守闭环  
+> **纪律**：严格遵守根目录 [AGENTS.md](../AGENTS.md)。每个编号任务单独提交（Conventional Commits，带任务编号后缀如 `P9-A1`），提交前必须通过全套门禁（`gofmt -l ./cmd ./internal` 为空、`go vet ./...`、受影响包 `CGO_ENABLED=1 go test -count=1`、并发修改包 `-race`；涉及前端时在 `web/` 下跑 `npm run build`、`npm test`、`npm run lint`）。**严禁 `git push`；严禁运行闭源 `stockdb`；严禁修改生产库 `data/mt.db` / `data/market.duckdb` / `data/tick.duckdb`；严禁改动 `data/scratch/t41-shadow-20261130/`；严禁引入付费接口或重量级外部依赖。**
+
+---
+
+## 0. 阶段目标与原则
+
+经过阶段一～阶段八的快速扩张，项目已有 7.7 万行生产代码与 2.3 万行 Go 测试，但全仓审计暴露出四类亟待收口的结构性问题：
+1. **量化口径硬伤**：因子研究未复权/混入 ETF/反向因子未翻转/绕过写锁、选股器跨年整数相减误杀停牌股、后验回测幸存者偏差、滚动股息率未做送转折算。
+2. **后端并发、配置与性能热点**：JSON 反序列化致 `Stocks.Options` 数值配置静默失效、`LiveQuoteHub.Subscribe` 持锁阻塞发送风险、`PMSyncer` 数据竞争、DuckDB 选股快照/因子排名逐行 `INSERT` 占全局写锁 ~67s、SQLite 单连接长事务阻塞全站鉴权、`hotReloadKeys` 声明与实际热更新不一致。
+3. **前端架构与交互债**：多路独立 `EventSource` 在 HTTP/1.1 下极易打满 6 连接上限致全站假死、18 路由压入 7 侧栏后出现 6 处导航孤岛、设置页双份 `AppConfig` 静默覆盖、`crypto.perp` 缺失前端配置 UI、新闻抽屉溢出不可滚动、10 处后台标签页空转轮询。
+4. **投研业务闭环断层**：阶段八新增的 9 源实时新闻、TDX 5.2 万行板块/资金流、加密永续指标停留在“看板层”，未串联到选股、复合告警、回测与复盘；A 股模拟盘核心风控明显落后于 Polymarket；选股器与周期调仓回测/模拟盘跟单断层。
+
+**核心原则**：
+- 每次修复先写可复现原缺陷的失败回归测试，再修复并通过；
+- 不破坏现有 REST API 向下兼容，新增字段一律可选或带安全默认值；
+- 真实数据验收一律复制副本到 `data/scratch/p9/` 并先禁用 `notify_channel` 与 `price_alert`，用 `mt-dev.exe -schedule=false -news=off -listen 127.0.0.1:8091`。
+
+---
+
+## 1. 执行顺序
+
+```text
+Batch A（量化口径止血 + 后端并发/配置/批量写 P0）→ 审核
+→ Batch B（前端 SSE 单连接总线 + 导航统一 + 设置页修复与轮询/包体优化）→ 审核
+→ Batch C（A 股风控与归因 + TDX/新闻/永续业务闭环 + 多因子截面回测）→ 审核
+→ Batch D（安全/健壮性解耦收口 + 副本真实数据验收 + 文档与升级手册）→ 终审收口
+```
+
+---
+
+## 2. 详细任务清单
+
+### Batch A：量化口径止血 & 后端并发/性能 P0
+
+#### `P9-A1` 修复月度因子研究五连 Bug
+- **范围**：`internal/store/factor_research.go` 及新增单元测试 `internal/store/factor_research_test.go`
+- **要求**：
+  1. 改用基于 `stock_bar.mult` 的链式后复权价格计算 `mom20`/`mom60`、`low_vol` 波动率及 `f20..f240` 未来收益（严禁用不复权 `close` 直接相除）；
+  2. 关联 `stock_list` 仅保留 `kind = 'stock'`，剔除场内 ETF；
+  3. 为每个因子定义明确的多头方向（`pe_ttm`/`pb`/`low_vol` 越小越优，其余越大越优），统一 Rank IC 符号与五分位组序号（Q5 恒为多头组，`Turnover` 统计多头组换手）；
+  4. 财报关联解决同日多份公告重复行（优先 `report_date DESC` 且单标的单月末仅一行）；红利因子在 `stock_fundamental.div_yield_ttm` 缺失时回退关联 `stock_cash_dividend` 近 365 天分红并做送转复权折算；
+  5. `factor_research_cache` 的建表与写入统一纳入 `s.duckWriteMu` 保护，缓存键升版并纳入数据最新日期/版本标记（如 `v4|<max_bar_d>|<max_fund_pub>|<from>|<to>`），确保新数据同步后自动失效。
+- **验收**：单测覆盖除权送转复权、ETF 过滤、反向因子方向、同日双报去重、分红回退与并发安全（`-race`）。
+
+#### `P9-A2` 修复选股器跨年停牌误杀、后验回测偏差与滚动股息率送转折算
+- **范围**：`internal/store/screener.go`、`internal/store/screener_ext.go`、`internal/store/fundamental.go`、`internal/web/custom_strategy.go` 及测试
+- **要求**：
+  1. `screener.go:239` 停牌过滤改用真实日历天数差（解析 `asOfInt` 与 `buf[n-1].d`，超过 45 天才跳过），彻底修复跨年 `20250102 - 20241231 = 8871 > 100` 误杀；
+  2. `FillScreenerForwardReturns` 使用市场统一交易日历（如基准或全市场日期序列）确定截面后第 20/60/120 个交易日 `targetDate`；对在目标日前退市或彻底无后续日线的股票，按其截止 `targetDate` 的最后可用复权价计算收益并计入样本，消除幸存者偏差与停牌日期错位；
+  3. 滚动 12 个月股息率计算（`screener.go`、`custom_strategy.go` 等共用辅助函数）按除权日之后至目标日的累积 `mult` 比例将历史 `cash_per_share` 折算至当前股本口径再除以当日不复权 `close`（避免 10 送 10 后股息率翻倍）。
+- **验收**：单测覆盖跨年 1 天停牌不被误杀、中途退市股计入后验收益、10 送 10 除权后股息率保持准确。
+
+#### `P9-A3` 修复后端配置失效、锁死锁、数据竞争与无界内存缓存
+- **范围**：`internal/datasource/tdx/tdx.go`、`internal/datasource/tencent/tencent.go`、`internal/job/livehub.go`、`internal/job/polymarket.go`、`internal/job/crypto.go`、`internal/job/pmws.go`、`internal/job/tdx_monitor.go` 及测试
+- **要求**：
+  1. 新增/复用 `optInt(v any)` 兼容 `int`/`int64`/`float64`/`json.Number`，修复 `tdx.go:56`（`connections`）与 `tencent.go:36`（`interval_ms`）经 SQLite JSON 反序列化后静默失效问题，并补 `app_config` JSON 往返回归测试；
+  2. 修复 `LiveQuoteHub.Subscribe` 持 `h.mu.Lock()` 期间阻塞发送 `client <- last.event` 的死锁风险（先按需估算缓冲或在锁内只拷贝快照切片、锁外非阻塞/安全发送）；`unsubscribe` 清理对应 `liqStates` 防止只增不删；`Close()` 停止 `newsTimer`；
+  3. `PMSyncer.run` 与 `CryptoSyncer.Run` 支持在 `Reconfigure` 修改 `every` 时通过信号通道安全重置 `Ticker`，消除 `polymarket.go:105` 对 `p.every` 的无锁读数据竞争；
+  4. `PMWSFeed.SetTargets` 清理已移出目标集合的旧 `f.books[assetID]`，防止 14 天长跑内存无限增长；
+  5. `TDXMonitor` 淘汰过期缓存条目（设上限/惰性清理），且 `singleflight.Do` 内部使用带独立合理超时的上下文（如 `context.WithoutCancel` + 15s timeout），避免首个请求被浏览器取消时把 `context.Canceled` 缓存 60s 污染其他并发请求。
+- **验收**：`go test -race -count=1 ./internal/job ./internal/datasource/... ./internal/store` 全绿。
+
+#### `P9-A4` DuckDB 批量写入加速、SQLite 读写防阻塞与选股缓存 `singleflight`
+- **范围**：`internal/store/screener.go`、`internal/store/factor_rank.go`、`internal/store/fundamental.go`、`internal/store/boards.go`、`internal/store/store.go`、`internal/web/screener.go`、`internal/web/market_breadth.go`、`internal/web/http_helpers.go`
+- **要求**：
+  1. `saveScreenerSnapshot`、`SaveFactorRanks`、`SaveFundamentals`、`SaveCashDividends` 改用分批 multi-row `VALUES` / `bulkUpsert`（如每批 400 行），大幅缩短 `duckWriteMu` 持锁时间（目标 7,000+ 行从 ~67s 降至 <2s）；
+  2. `ReplaceBoardSync` 在事务内改用批量 `VALUES` / Prepared 语句，显著缩短 SQLite 写锁持有时间；
+  3. 评估并引入 SQLite 只读连接池（`readDB`，WAL 模式下允许并发读，仅写操作走单连接 `db`），让高频 `ValidSession` 和只读查询不再被长写事务阻塞（兼容 `:memory:` 降级为共享单连接）；
+  4. `web.loadScreener` 与 `web.loadMarketBreadth` 改用 `singleflight` 取代“持有互斥锁扫描 DuckDB”，避免预热与用户请求相互死等且支持请求侧 `ctx.Done()` 提前返回；
+  5. 优化 `normalizeListJSON` 热路径避免对已确保非 nil 切片的超大列表做无谓深拷贝（保持顶层及嵌套 nil 切片输出 `[]` 的既有契约不变）。
+- **验收**：新增批量写入耗时/正确性单测、WAL 并发读写单测、`singleflight` 取消回归测试，全量 `-race` 通过。
+
+---
+
+### Batch B：前端 SSE 总线、导航收敛与设置大修
+
+#### `P9-B1` 全局 SSE 单连接多路复用总线（根治 HTTP/1.1 连接池耗尽）
+- **范围**：`web/src/hooks/streamHub.ts`（新建）、`web/src/hooks/useLiveStream.ts`、`web/src/newsStore.tsx`、`web/src/PriceAlerts.tsx`、`web/src/Crypto.tsx`、`web/src/CryptoPerpPanel.tsx`、`web/src/Quote.tsx`、`web/src/PredictHome.tsx`、`internal/web/stream.go`
+- **要求**：
+  1. 实现前端全局单例 `StreamHub`：维护引用计数的 `topic -> listeners`，将所有订阅者的 topics 去重合并后只开 **1 条 `EventSource(/api/stream?topics=...)`**；订阅集合变动时短防抖（如 80ms）重建连接，避免切页瞬间反复抖动；
+  2. 统一处理：断线指数退避重连、重连成功后触发订阅者 `onReconnect` 增量补拉、`visibilitychange` 后台标签页降级/切回前台立刻触发补拉校验；
+  3. 向调用方暴露实时连接状态（`connected | reconnecting | offline`），修复 `Crypto.tsx` 硬编码绿点「实时 · 2s」；
+  4. 迁移全站 7 处独立 `EventSource`（`news`、`alerts`、`crypto` strip/chart/liq、`quote` 主/侧栏、`pm`）至统一总线，保证单标签页并发 SSE 恒为 **≤ 1 条**；
+  5. 后端 `internal/web/stream.go` 放宽或明确记录单连接混合 topic 上限（保证单页复用全部主题不被 16 上限误伤，如 `news`/`alerts`/`pm` 不计入动态标的配额），并增加每用户/全局并发 SSE 连接数合理上限（如单会话 8、全局 64）防止重连风暴打垮鉴权。
+- **验收**：补充 `streamHub` 纯逻辑单测（引用计数、topic 合并/退订、重连通知、状态机）及后端 SSE 限流单测；前端 `build`/`test`/`lint` 全绿。
+
+#### `P9-B2` 消灭导航孤岛与统一工作区二级子导航
+- **范围**：`web/src/App.tsx`、`web/src/navigationModel.mjs`、`web/src/ui/WorkspaceSubnav.tsx`（新建）、`web/src/Plugins.tsx`、`web/src/OnboardingModal.tsx` 及各一级页面页头
+- **要求**：
+  1. 抽取统一导航元数据模型，确保 `WORKSPACE_NAV`、`BREADCRUMB_GROUP`、`activeNavPath`、`parentPath` 单一事实来源（彻底修正 `portfolio`/`sim`/`calendar`/`temperature-lab` 归属与高亮冲突）；
+  2. 提供共用 `<WorkspaceSubnav>` 组件，为所有多子页工作区提供一致的顶部二级导航，按模块开关自动过滤隐藏项：
+     - **市场**：今日市场 (`overview`) / 历史走势 (`history`) / 择时信号 (`signals`)
+     - **看盘**：K 线看盘 (`quote`) / 场外基金 (`funds`)
+     - **策略工作台**：策略回测 (`backtest`) / 温度计实验室 (`temperature-lab`) / 研究笔记 (`notes`)
+     - **组合与模拟盘**：组合与定投 (`portfolio`) / 模拟交易 (`sim`) / 事件日历 (`calendar`)
+     - **全球市场**：加密行情 (`crypto`) / Polymarket (`predict`)
+     - **系统**：数据同步 (`data`) / 健康诊断 (`quality`) / 插件与模块 (`plugins`) / 系统设置 (`settings`)
+  3. 统一 `Plugins.tsx` 与 `OnboardingModal.tsx` 的模块定义清单（共享常量，补齐 `tdxUnusual`/`tdxTopBoard`，极简模式不抹除未知新模块键）。
+- **验收**：18 个页面均可从 7 个一级侧栏经 ≤2 次点击直达；更新导航/面包屑回归单测全绿。
+
+#### `P9-B3` 修复设置页配置覆盖、补齐加密永续 UI、新闻抽屉与热更新对齐
+- **范围**：`web/src/Settings.tsx`、`web/src/ConfigPanel.tsx`、`web/src/api/types.ts`、`web/src/newsStore.tsx`、`web/src/App.tsx`、`web/src/styles.css`、`web/src/Screener.tsx`、`web/src/EventCalendar.tsx`、`internal/web/config.go`、`cmd/mt/runtime_stock.go`
+- **要求**：
+  1. `Settings` 与 `ConfigPanel` 共享单一 `AppConfig` 状态（由 `Settings` 托管并下发 `cfg` + `onConfigUpdated`，或每次保存以最新快照合并），彻底根除跨 Tab 保存静默覆盖；加载 `appConfig` 失败时显式展示错误与重试按钮；
+  2. `api/types.ts` 补全 `crypto.perp` 与 `news.llmTags` 类型；在设置页新增清晰的「加密永续合约」配置区（启用开关、交易所多选 `okx`/`binance`、品种输入、保存热生效），让 `Crypto.tsx` / `CryptoPerpPanel.tsx` 的「前往设置开启永续」指引闭环；
+  3. 修复新闻抽屉：加上 `max-h-[calc(100vh-5.5rem)] flex flex-col` 与列表 `overflow-y-auto`；支持 `Escape` 键与点击外部关闭；抽屉打开期间新消息不再递增未读红点；请求失败展示明确错误与重试按钮而非假装空列表；
+  4. `styles.css` 补全 `.input` 通用控件样式（适配暗色主题），`Screener.tsx` Tab 补齐 `.tab-btn`，修复 `EventCalendar.tsx:22` 渲染期原地 `items.sort` 改为 `[...items].sort`；
+  5. 对齐后端 `internal/web/config.go`：`pluginsReadOnly` 改为 `true`；`OnReload` 失败记录日志并返回非静默状态（或清晰 warning）；修正 `hotReloadKeys`/`restartKeys` 使声明与真实行为一致（`polymarket.book/shadow` 如无法安全热重建则移入 `restartKeys`，或补齐热重建）；修正 `runtime_stock.go` 不强行把用户主动移除的内置源加回。
+- **验收**：前后端单测覆盖配置合并防覆盖、永续配置读写与 `hotReloadKeys` 一致性。
+
+#### `P9-B4` 前端后台轮询收敛、主题 Hook、错误处理与懒加载减重
+- **范围**：`web/src/hooks/useVisibilityPoll.ts`（新建）、`web/src/hooks/useChartTheme.ts`（新建）、`web/src/api/endpoints.ts`、`web/src/Quote.tsx`、`web/src/Predict.tsx`、`web/src/App.tsx` 及相关轮询/图表页
+- **要求**：
+  1. 封装 `useVisibilityPoll`（自动处理 `document.hidden` 暂停、防重入 `inFlight` 锁、切回前台立即刷新），替换 10 处无保护的后台 `setInterval` 轮询；清理零引用的 `useAsync.ts` / `useJobPoll.ts` 及重复 `pct()` / `dir()` / `KIND_TEXT`；
+  2. 封装 `useChartTheme()` 返回响应式色板对象，替换主要图表页面里为绕过 `cssVar` 而写的 `eslint-disable react-hooks/exhaustive-deps` 抑制，并清理 `CryptoPerpPanel` / `PredictEventDetail` 硬编码颜色；
+  3. 对 `Predict` 下 5 个重量级子面板以及 `App.tsx` 中的 `CommandPalette`、`OnboardingModal` 实施 `React.lazy` 懒加载；
+  4. `api/endpoints.ts` 增加默认请求超时（如普通请求 30s，长回测/同步放宽或可配）；`Quote.tsx` 向左拖拽加载更早 K 线失败时提示重试，不再永久锁死 `hasMoreRef = false`。
+- **验收**：`npm run build` 主包与 `Predict` 分块明显瘦身，`npm test` 与 `npm run lint`（0 error 0 warning）全绿。
+
+---
+
+### Batch C：投研闭环串联与核心风控补全
+
+#### `P9-C1` A 股模拟盘完整核心风控 + 组合再平衡成本与精确归因
+- **范围**：`internal/sim/risk.go`、`internal/store/sim.go`、`internal/web/sim.go`、`internal/portfolio/portfolio.go`、`internal/backtest/combo.go`、`internal/job/combo.go`、`web/src/Sim.tsx`、`web/src/Portfolio.tsx`
+- **要求**：
+  1. 补齐 A 股模拟盘核心风控（强制在 `sim.Checkers` 执行，不可绕过）：
+     - 全局一键熔断开关（持久化在 `app_config` / `sim` 配置，开启后拒绝所有新开仓/自动跟单并记录审计日志）；
+     - 单日累计买入/成交金额上限、单标的持仓市值占比上限、单日最大委托笔数上限、标的黑白名单（支持 ST 禁止买入选项）；
+     - 在模拟盘 Web 页面提供风控规则展示与熔断开关；
+  2. 组合分析 `portfolio.go` 与母组合 `combo.go` 补齐可配置再平衡双边成本（`costBps`，默认兼容 0 或合理默认并显式展示），修正启用再平衡后的单资产收益贡献为逐期加权累加（确保各资产贡献之和与组合总收益守恒），修复 `job/combo.go` 温度计子策略硬编码 `CostBps=0`；
+  3. `portfolio.go` 对区间内提前退市/停牌截断的标的发出明确 warning，避免静默平推掩盖退市风险。
+- **验收**：风控每条规则均有通过/拦截单测；再平衡归因守恒单测精度 `< 1e-6`。
+
+#### `P9-C2` 通达信板块融入选股器 + 新闻/公告排雷进复合告警与模拟复盘
+- **范围**：`internal/store/screener.go`、`internal/web/screener.go`、`internal/store/composite_alerts.go`、`internal/job/alerts.go`、`internal/web/sim.go`、`web/src/Screener.tsx`、`web/src/CompositeAlerts.tsx`、`web/src/Sim.tsx`
+- **要求**：
+  1. 选股器快照与查询接入 `board` / `board_member`：返回个股主行业（`industry`）与概念标签（按需），支持按行业/概念板块筛选，计算并可选展示「行业内 PE/PB 分位」；
+  2. 复合告警新增 `news_important` 条件（支持配置“近 N 小时出现重要度 ≥ X 的关联新闻/公告”），在收盘/周期评估路径安全求值并支持去重推送；
+  3. 模拟盘持仓与组合页增加「持仓关键新闻」轻量关联查询（复用 `/api/news?codes=...&minImportance=1`），持仓异动时一眼看到相关公告与突发新闻。
+- **验收**：单测覆盖板块筛选、新闻复合告警触发与去重；前后端门禁全绿。
+
+#### `P9-C3` 加密永续合约指标接入告警引擎 + 加密标的策略回测支持
+- **范围**：`internal/store/composite_alerts.go`、`internal/job/alerts.go`、`internal/job/crypto_derivatives.go`、`internal/backtest/custom.go`、`internal/web/custom_strategy.go`、`web/src/CompositeAlerts.tsx`、`web/src/CustomStrategy.tsx`、`web/src/CryptoPerpPanel.tsx`
+- **要求**：
+  1. 扩展复合告警支持加密永续衍生品指标条件：`funding_annual`（资金费率年化）、`oi_growth_24h`（24h 持仓增幅）、`basis_pct`（期现基差%）、`perp_signal`（杠杆过热 `overheat` / 冰点 `freeze` 共振触发），复用到期冷却与多渠道推送；
+  2. 扩展自定义策略回测支持 `kind = "crypto"`（支持指定 `symbol`、`venue`、`market = spot|perp`、`interval = 1d`），从 `crypto_bar` 加载 OHLCV 序列并复用现有 20 因子规则、止盈止损、参数扫描与样本内外评估引擎；前端自定义策略页允许选择加密标的回测。
+- **验收**：单测覆盖永续指标告警求值与 `crypto` 现货/永续自定义策略回测全流程。
+
+#### `P9-C4` 多股多因子截面组合回测引擎（选股器 → 周期调仓回测 → 模拟盘跟单）
+- **范围**：`internal/backtest/multifactor.go`（新建）、`internal/web/multifactor.go`（新建）、`internal/job/sim_follow.go`、`web/src/Backtest.tsx` / `web/src/MultiFactorBacktest.tsx`（新建）、`web/src/Screener.tsx`
+- **要求**：
+  1. 基于本地 DuckDB 全市场复权日线 + 六因子排名/估值基本面 + TDX 主行业映射，构建纯本地多股多因子截面回测引擎：
+     - 支持六因子权重配置、基础过滤（排除 ST、停牌、最低日均成交额、单行业最大持仓数/权重上限）；
+     - 支持调仓频率（`monthly` / `biweekly` / `weekly`）、持仓只数 `TopN`（如 5–30）、等权/逆波动加权、双边交易成本与滑点（含卖出印花税）；
+     - 严格遵守点时纪律（仅使用调仓日前一日已知数据，次日收盘成交，无未来函数；中途退市按最后交易日清算）；
+     - 输出净值曲线（对照沪深 300 基准）、年化收益/波动/最大回撤/夏普/信息比率/换手率、分年度统计与逐期调仓明细；
+  2. 支持从选股器一键带入参数试跑，支持将验证通过的多因子方案保存并接入模拟盘调仓提案生成（`sim_follow` 预览→确认下单，不绕过核心风控）。
+- **验收**：使用离线多股合成夹具验证无未来函数、退市清算、成本扣除、行业上限约束及与模拟盘提案衔接。
+
+---
+
+### Batch D：安全/健壮性收口、副本验收与文档收尾
+
+#### `P9-D1` 后端安全细节、插件池加固与核心包解耦/补测
+- **范围**：`internal/web/auth.go`、`internal/web/config.go`、`internal/datasource/news/sources.go`、`internal/plugin/ext/process.go`、`internal/ai/`（新建）、`internal/web/ai.go`、`internal/web/temperature_lab.go`、`internal/web/radar.go`、`internal/derived/ma200/`、`internal/datasource/index_fallback_test.go`
+- **要求**：
+  1. 安全加固：`isHTTPS` 校验 `s.opt.TrustProxy`；`authChangePassword` 接入登录失败限流；`configTestProxy` 校验 `http/https` scheme 并关闭临时 `Transport` 空闲连接；
+  2. 新闻源 HTTP 请求接入统一 `ds.RecordSourceHealth`，让 `/api/data/source-health` 可观测 9 个新闻源的健康状态；
+  3. 修复 `ext/process.go`：`ctx.Done()` 不误扣无关的历史启动崩溃计数；`stop()` 等待管道退出加超时上限防 Windows 句柄继承卡死；
+  4. 解耦清理：抽离 `internal/ai` 解除 `job`→`web` 反向依赖；将包级 `temperatureLabMu` 挪入 `web.Server` 实例字段；统一 `radar` 与 `csindex` 的 `PerfCache`；
+  5. 为零测试核心模块补齐单测：`internal/derived/ma200`、`internal/datasource/index_fallback.go`。
+- **验收**：全量 `go test -count=1 ./...` 与核心并发包 `-race` 全部通过。
+
+#### `P9-D2` 真实数据副本全量验收、全套门禁与文档收口
+- **范围**：`docs/phase9-plan.md`、`docs/roadmap.md`、`docs/handoff.md`、`AGENTS.md`（更新必读文档顺序）
+- **要求**：
+  1. 复制生产三库至 `data/scratch/p9/`，先在副本中禁用 `notify_channel` 与 `price_alert`，构建 `mt-dev.exe` 启动在 `127.0.0.1:8091`（`-schedule=false -news=off`）实测：冷启动选股预热耗时、因子研究接口、板块选股、多因子回测、永续配置读写、SSE 单连接推流、模拟盘风控熔断；测完关闭 `mt-dev.exe`；
+  2. 执行完整收口门禁：`gofmt -l ./cmd ./internal`、`go vet ./...`、`CGO_ENABLED=1 go test -count=1 ./...`、并发包 `go test -race -count=1`、前端 `npm run build` / `npm test` / `npm run lint`；
+  3. 同步更新 `docs/phase9-plan.md` 进度表与实测数据、`docs/roadmap.md`、`docs/handoff.md`（补充给用户的**生产一键升级步骤 + T4.1 采样窗口重启手册**）。
+
+---
+
+## 3. 进度表
+
+| 编号 | 任务 | 状态 | 验证说明 |
+|---|---|---|---|
+| P9-A1 | 修复月度因子研究五连 Bug | [ ] | |
+| P9-A2 | 修复选股器跨年停牌误杀、后验偏差与股息率折算 | [ ] | |
+| P9-A3 | 修复配置失效、LiveQuoteHub 死锁、竞态与缓存泄漏 | [ ] | |
+| P9-A4 | DuckDB 批量写入加速、SQLite 读写与 singleflight | [ ] | |
+| P9-B1 | 前端全局 SSE 单连接多路复用总线 | [ ] | |
+| P9-B2 | 消灭导航孤岛与统一工作区二级子导航 | [ ] | |
+| P9-B3 | 设置页配置防覆盖、加密永续 UI、新闻抽屉与热更新对齐 | [ ] | |
+| P9-B4 | 前端后台轮询收敛、主题 Hook、超时重试与懒加载 | [ ] | |
+| P9-C1 | A 股模拟盘核心风控 + 组合再平衡成本与精确归因 | [ ] | |
+| P9-C2 | 通达信板块入选股器 + 新闻排雷进复合告警与复盘 | [ ] | |
+| P9-C3 | 加密永续指标入告警引擎 + 加密标的策略回测 | [ ] | |
+| P9-C4 | 多股多因子截面组合回测引擎与模拟盘跟单衔接 | [ ] | |
+| P9-D1 | 后端安全/插件池加固、核心包解耦与零测补齐 | [ ] | |
+| P9-D2 | 真实数据副本验收、全量门禁与文档收口 | [ ] | |
