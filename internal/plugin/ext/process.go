@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -78,10 +79,19 @@ type processWorker struct {
 	exited      chan struct{}
 	nextID      int64
 
+	// launched 是本次调用拉起进程时记入 starts 的时间戳（进程已在运行则为零值）。
+	// 只由借出该 worker 的调用方读写。
+	launched time.Time
+
 	// 由 Process.infoMu 保护，同时用于状态查询与重启熔断。
 	pid    int
 	starts []time.Time
 }
+
+// stopWaitTimeout 是结束进程后等待管道读完、进程回收的上限。
+// Windows 下插件派生的孙子进程会继承 stdout/stderr 句柄，杀掉插件后管道仍不会 EOF，
+// 无上限等待会让持有 worker 的调用（以及 SetConfig/Close）永久卡住。
+var stopWaitTimeout = 3 * time.Second
 
 // Load 读取并校验插件目录下的 plugin.json（不启动进程）。
 func Load(spec Spec) (*Process, error) {
@@ -235,6 +245,8 @@ func (p *processWorker) call(ctx context.Context, method string, params, result 
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	p.launched = time.Time{}
+	defer func() { p.launched = time.Time{} }()
 	if p.cmd == nil {
 		if err := p.start(ctx); err != nil {
 			return err
@@ -344,11 +356,12 @@ func (p *processWorker) start(ctx context.Context) error {
 		}
 	}()
 	exited := make(chan struct{})
-	p.setPID(cmd.Process.Pid)
+	pid := cmd.Process.Pid
+	p.setPID(pid)
 	go func() {
 		readers.Wait()
 		_ = cmd.Wait()
-		p.setPID(0)
+		p.clearPID(pid)
 		close(exited)
 	}()
 	p.cmd, p.stdin = cmd, stdin
@@ -380,13 +393,37 @@ func (p *processWorker) recordStart() error {
 		return fmt.Errorf("插件 %s 在 %v 内已启动 %d 次，暂停调用（检查插件日志）", p.manifest.Name, restartWindow, restartLimit)
 	}
 	p.starts = append(recent, now)
+	p.launched = now
 	return nil
+}
+
+// refundLaunch 撤销本次调用拉起进程时记下的启动次数：调用方主动取消（如浏览器切换页面）
+// 导致的结束不是插件崩溃。只撤销本次调用自己记下的那一条，不动历史上的崩溃重启记录。
+func (p *processWorker) refundLaunch() {
+	if p.launched.IsZero() {
+		return
+	}
+	p.infoMu.Lock()
+	defer p.infoMu.Unlock()
+	if i := slices.Index(p.starts, p.launched); i >= 0 {
+		p.starts = slices.Delete(p.starts, i, i+1)
+	}
+	p.launched = time.Time{}
 }
 
 func (p *processWorker) setPID(pid int) {
 	p.infoMu.Lock()
 	defer p.infoMu.Unlock()
 	p.pid = pid
+}
+
+// clearPID 只清除仍是该进程的 PID：超时放弃等待后 worker 可能已拉起替代进程。
+func (p *processWorker) clearPID(pid int) {
+	p.infoMu.Lock()
+	defer p.infoMu.Unlock()
+	if p.pid == pid {
+		p.pid = 0
+	}
 }
 
 func orEmpty(m map[string]string) map[string]string {
@@ -422,13 +459,9 @@ func (p *processWorker) roundTrip(ctx context.Context, method string, params, re
 			}
 			written = nil
 		case <-ctx.Done():
-			// 调用方主动取消（如浏览器切换页面）不计入重启熔断。
+			// 调用方主动取消不计入重启熔断，但仅限本次调用刚拉起的进程。
 			if procCtx.Err() == nil {
-				p.infoMu.Lock()
-				if len(p.starts) > 0 {
-					p.starts = p.starts[:len(p.starts)-1]
-				}
-				p.infoMu.Unlock()
+				p.refundLaunch()
 			}
 			p.stop()
 			return ctx.Err()
@@ -474,7 +507,16 @@ func (p *processWorker) stop() {
 	_ = p.cmd.Process.Kill()
 	p.closeOutput()
 	_ = p.stdin.Close()
-	<-p.exited // 确认回收进程后才允许启动替代进程或替换可执行文件。
+	// 确认回收进程后才允许启动替代进程或替换可执行文件；但设上限，避免被孙子进程持有的管道句柄卡死。
+	timer := time.NewTimer(stopWaitTimeout)
+	select {
+	case <-p.exited:
+		timer.Stop()
+	case <-timer.C:
+		pid := p.cmd.Process.Pid
+		p.clearPID(pid)
+		p.logStderr(fmt.Sprintf("[宿主] 插件进程 %d 已结束，但 %v 内输出管道未关闭（可能被其派生的子进程继承），不再等待", pid, stopWaitTimeout))
+	}
 	p.cmd, p.stdin, p.closeOutput = nil, nil, nil
 	p.lines, p.done, p.exited = nil, nil, nil
 }

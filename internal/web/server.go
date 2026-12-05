@@ -297,7 +297,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	setSessionCookie(w, r, token)
+	s.setSessionCookie(w, r, token)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -306,7 +306,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		_ = s.store.DeleteSession(r.Context(), c.Value)
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, Secure: isHTTPS(r), SameSite: http.SameSiteLaxMode})
+		HttpOnly: true, Secure: isHTTPS(r, s.opt.TrustProxy), SameSite: http.SameSiteLaxMode})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -86,7 +87,7 @@ func (s *Server) authSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r.Context(), "auth.setup", "admin", map[string]any{"zeroConfig": true})
-	setSessionCookie(w, r, token)
+	s.setSessionCookie(w, r, token)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -100,6 +101,13 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
+	// 会话被盗用时，旧口令校验同样可被暴力尝试，与登录共用失败限流。
+	ip, now := clientIP(r, s.opt.TrustProxy), s.now()
+	if blocked, left := s.limiter.Blocked(ip, now); blocked {
+		w.Header().Set("Retry-After", strconv.Itoa(int(left.Seconds())+1))
+		writeErr(w, http.StatusTooManyRequests, "口令尝试次数过多，请稍后再试")
+		return
+	}
 	s.authMu.Lock()
 	defer s.authMu.Unlock()
 	cur, err := s.passwordHash(r.Context())
@@ -108,9 +116,11 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cur == "" || bcrypt.CompareHashAndPassword([]byte(cur), []byte(req.OldPassword)) != nil {
+		s.limiter.Fail(ip, now)
 		writeErr(w, http.StatusForbidden, "当前口令不正确")
 		return
 	}
+	s.limiter.Reset(ip)
 	np := strings.TrimSpace(req.NewPassword)
 	if len(np) < 8 {
 		writeErr(w, http.StatusBadRequest, "新口令长度至少 8 位")
@@ -127,7 +137,7 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r.Context(), "auth.password", "admin", map[string]any{"changed": true})
-	setSessionCookie(w, r, token)
+	s.setSessionCookie(w, r, token)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -359,10 +369,13 @@ func (s *Server) configTestProxy(w http.ResponseWriter, r *http.Request) {
 	if target == "" {
 		target = "https://api.telegram.org"
 	}
-	client := &http.Client{
-		Timeout:   10 * time.Second,
-		Transport: &http.Transport{Proxy: http.ProxyURL(u)},
+	if tu, err := url.Parse(target); err != nil || (tu.Scheme != "http" && tu.Scheme != "https") || tu.Host == "" {
+		writeErr(w, http.StatusBadRequest, "检测目标地址只支持 http/https")
+		return
 	}
+	transport := &http.Transport{Proxy: http.ProxyURL(u)}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Timeout: 10 * time.Second, Transport: transport}
 	began := time.Now()
 	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodHead, target, nil)
 	if err != nil {

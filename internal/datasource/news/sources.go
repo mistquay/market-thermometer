@@ -83,26 +83,44 @@ func (s *Source) Fetch(ctx context.Context, cursor string) ([]ds.NewsItem, strin
 			req.Header.Add(k, v)
 		}
 	}
+	started := time.Now()
 	resp, err := s.client.Do(req)
 	s.mu.Lock()
 	s.last = time.Now()
 	s.mu.Unlock()
 	if err != nil {
+		s.recordHealth(ctx, req.URL.String(), 0, started, true)
 		return nil, cursor, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		s.recordHealth(ctx, req.URL.String(), resp.StatusCode, started, true)
 		return nil, cursor, fmt.Errorf("news source %s: HTTP %d", s.name, resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
+		s.recordHealth(ctx, req.URL.String(), resp.StatusCode, started, true)
 		return nil, cursor, err
 	}
+	var items []ds.NewsItem
+	next := cursor
 	if strings.HasSuffix(s.name, "_rss") {
-		return parseRSS(s.name, body)
+		items, next, err = parseRSS(s.name, body)
+	} else {
+		items, next, err = parseJSON(s.name, body)
 	}
-	items, next, err := parseJSON(s.name, body)
+	// 200 但解析失败通常意味着接口改版，同样计为失败。
+	s.recordHealth(ctx, req.URL.String(), resp.StatusCode, started, err != nil)
 	return items, next, err
+}
+
+// recordHealth 把新闻源请求计入 /api/data/source-health（按主机聚合）。
+// 调用方取消（停机、关闭新闻采集）不代表源异常，不计入。
+func (s *Source) recordHealth(ctx context.Context, rawURL string, status int, started time.Time, failed bool) {
+	if failed && ctx.Err() != nil {
+		return
+	}
+	ds.RecordSourceHealth(rawURL, status, time.Since(started), failed)
 }
 
 func parseJSON(source string, body []byte) ([]ds.NewsItem, string, error) {

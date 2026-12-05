@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -77,6 +78,16 @@ func TestHelperProcess(t *testing.T) {
 			fmt.Fprintln(os.Stderr, "probe started", delay)
 			time.Sleep(delay)
 			reply(map[string]any{"pid": os.Getpid(), "mode": cfg["mode"]}, "")
+		case "spawn":
+			// 派生一个继承 stdout/stderr 的孙子进程，模拟插件拉起的后台子进程。
+			gc := exec.Command(os.Args[0], "-test.run=^TestHelperGrandchild$")
+			gc.Env = append(os.Environ(), "GO_EXT_GRANDCHILD=1")
+			gc.Stdout, gc.Stderr = os.Stdout, os.Stderr
+			if err := gc.Start(); err != nil {
+				reply(nil, err.Error())
+				continue
+			}
+			reply(map[string]any{"pid": gc.Process.Pid}, "")
 		case "env.test":
 			_, inherited := os.LookupEnv("PLUGIN_TEST_UNLISTED")
 			reply(map[string]any{"inherited": inherited}, "")
@@ -98,6 +109,15 @@ func TestHelperProcess(t *testing.T) {
 			reply(nil, "method not found")
 		}
 	}
+	os.Exit(0)
+}
+
+// TestHelperGrandchild 不是真正的测试：由 helper 插件进程派生，持有继承的管道句柄后长时间不退出。
+func TestHelperGrandchild(t *testing.T) {
+	if os.Getenv("GO_EXT_GRANDCHILD") != "1" {
+		t.Skip("helper grandchild")
+	}
+	time.Sleep(30 * time.Second)
 	os.Exit(0)
 }
 
