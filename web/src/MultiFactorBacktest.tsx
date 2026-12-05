@@ -1,0 +1,204 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Play, Save, Trash2 } from 'lucide-react'
+import { api, ApiError, type MultiFactorResult, type MultiFactorSpec, type MultiFactorStrategy } from './api'
+import EChart, { type EChartsOption } from './EChart'
+import { useChartTheme } from './hooks/useChartTheme'
+import { useConfirm, useToast } from './ui/Feedback'
+import { pct } from './temperature'
+import { MF_FACTORS, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight } from './multiFactor.mjs'
+
+// P9-C4 多股多因子截面回测工作台：本地全市场复权日线 + 估值 / 财报 / 分红 + 通达信主行业，
+// 决策日 T 选股、T+1 收盘调仓，严格无未来函数；方案可保存并在模拟盘生成当期调仓提案。
+export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<MultiFactorSpec> }) {
+  const [spec, setSpec] = useState<MultiFactorSpec>(() => ({ ...defaultMultiFactorSpec(), ...prefill }))
+  const [result, setResult] = useState<MultiFactorResult | null>(null)
+  const [elapsed, setElapsed] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState<MultiFactorStrategy[]>([])
+  const [name, setName] = useState('')
+  const [currentId, setCurrentId] = useState<number | undefined>()
+  const [openRebalance, setOpenRebalance] = useState<string>('')
+  const abort = useRef<AbortController | null>(null)
+  const confirm = useConfirm()
+  const toast = useToast()
+
+  const loadSaved = useCallback(() => api.multiFactorStrategies().then((r) => setSaved(r.items), () => setSaved([])), [])
+  useEffect(() => { void loadSaved() }, [loadSaved])
+  useEffect(() => () => abort.current?.abort(), [])
+
+  const patch = (p: Partial<MultiFactorSpec>) => setSpec((s) => ({ ...s, ...p }))
+  const setWeight = (key: string, value: number) => setSpec((s) => ({ ...s, weights: { ...s.weights, [key]: Math.min(100, Math.max(0, value || 0)) } }))
+
+  const run = async () => {
+    const weights = cleanWeights(spec.weights)
+    if (totalWeight(weights) <= 0) { setError('至少一个因子权重须大于 0'); return }
+    abort.current?.abort()
+    const ctrl = new AbortController()
+    abort.current = ctrl
+    setBusy(true)
+    setError('')
+    try {
+      const r = await api.multiFactorBacktest({ ...spec, weights }, ctrl.signal)
+      setResult(r.result)
+      setElapsed(r.elapsedMs)
+    } catch (e) {
+      if (!ctrl.signal.aborted) setError(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      if (abort.current === ctrl) setBusy(false)
+    }
+  }
+
+  const save = async () => {
+    const nm = name.trim()
+    if (!nm) { setError('请填写方案名称'); return }
+    try {
+      const item = await api.saveMultiFactorStrategy({ id: currentId, name: nm, spec: { ...spec, weights: cleanWeights(spec.weights) } })
+      setCurrentId(item.id)
+      toast.success(`已保存多因子方案「${item.name}」，可在模拟盘生成调仓提案`)
+      await loadSaved()
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e))
+    }
+  }
+
+  const remove = async (item: MultiFactorStrategy) => {
+    const ok = await confirm({ title: '删除多因子方案', message: `删除方案「${item.name}」？`, confirmText: '删除', danger: true })
+    if (!ok) return
+    try {
+      await api.deleteMultiFactorStrategy(item.id)
+      if (currentId === item.id) setCurrentId(undefined)
+      await loadSaved()
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e))
+    }
+  }
+
+  const chart = useChartTheme()
+  const navOption = useMemo<EChartsOption | null>(() => {
+    if (!result || result.dates.length === 0) return null
+    return {
+      animation: false,
+      tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => Number(v).toFixed(4) },
+      legend: { top: 0, textStyle: { color: chart.ink2 } },
+      grid: [{ left: 52, right: 18, top: 30, height: '58%' }, { left: 52, right: 18, top: '76%', bottom: 24 }],
+      xAxis: [
+        { type: 'category', data: result.dates, boundaryGap: false, axisLabel: { show: false }, axisLine: { lineStyle: { color: chart.line } } },
+        { type: 'category', data: result.dates, boundaryGap: false, gridIndex: 1, axisLabel: { color: chart.ink3 }, axisLine: { lineStyle: { color: chart.line } } },
+      ],
+      yAxis: [
+        { type: 'value', scale: true, splitLine: { lineStyle: { color: chart.grid } }, axisLabel: { color: chart.ink3 } },
+        { type: 'value', gridIndex: 1, max: 0, splitLine: { lineStyle: { color: chart.grid } }, axisLabel: { color: chart.ink3, formatter: (v: number) => `${Math.round(v * 100)}%` } },
+      ],
+      series: [
+        { type: 'line', name: '多因子组合', data: result.equity, showSymbol: false, lineStyle: { width: 2, color: chart.accent }, itemStyle: { color: chart.accent } },
+        { type: 'line', name: '沪深300', data: result.bench, showSymbol: false, lineStyle: { width: 1.2, color: chart.ink3 }, itemStyle: { color: chart.ink3 } },
+        { type: 'line', name: '回撤', data: result.drawdown, xAxisIndex: 1, yAxisIndex: 1, showSymbol: false, lineStyle: { width: 1, color: chart.bad }, itemStyle: { color: chart.bad }, areaStyle: { opacity: 0.15, color: chart.bad } },
+      ],
+    }
+  }, [result, chart])
+
+  const weightSum = totalWeight(cleanWeights(spec.weights))
+  return (
+    <div className="space-y-4">
+      <section className="panel space-y-3 p-3 text-xs" aria-label="多因子方案参数">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="field"><span>起始日</span><input type="date" value={spec.from} onChange={(e) => patch({ from: e.target.value })} /></label>
+          <label className="field"><span>结束日（可选）</span><input type="date" value={spec.to} onChange={(e) => patch({ to: e.target.value })} /></label>
+          <label className="field"><span>调仓频率</span>
+            <select value={spec.rebalance} onChange={(e) => patch({ rebalance: e.target.value as MultiFactorSpec['rebalance'] })}>
+              <option value="monthly">每月</option><option value="biweekly">每两周</option><option value="weekly">每周</option>
+            </select>
+          </label>
+          <label className="field"><span>持股数量</span><input type="number" min={3} max={50} value={spec.topN} onChange={(e) => patch({ topN: Math.trunc(e.target.valueAsNumber || 10) })} /></label>
+          <label className="field"><span>加权方式</span>
+            <select value={spec.weighting} onChange={(e) => patch({ weighting: e.target.value === 'inv_vol' ? 'inv_vol' : 'equal' })}>
+              <option value="equal">等权</option><option value="inv_vol">逆波动率</option>
+            </select>
+          </label>
+          <label className="field"><span>日均成交额 ≥（万元）</span><input type="number" min={0} step={500} value={spec.minAvgAmount} onChange={(e) => patch({ minAvgAmount: Math.max(0, e.target.valueAsNumber || 0) })} /></label>
+          <label className="field"><span>单行业最多（只，0 不限）</span><input type="number" min={0} max={50} value={spec.maxPerIndustry} onChange={(e) => patch({ maxPerIndustry: Math.max(0, Math.trunc(e.target.valueAsNumber || 0)) })} /></label>
+          <label className="field"><span>佣金+滑点（bp，单边）</span><input type="number" min={0} max={200} value={spec.costBps} onChange={(e) => patch({ costBps: Math.max(0, e.target.valueAsNumber || 0) })} /></label>
+          <label className="field"><span>印花税（bp，卖出）</span><input type="number" min={0} max={100} value={spec.stampDutyBps} onChange={(e) => patch({ stampDutyBps: Math.max(0, e.target.valueAsNumber || 0) })} /></label>
+          <label className="field-check"><input type="checkbox" checked={spec.excludeST} onChange={(e) => patch({ excludeST: e.target.checked })} />剔除 ST / 退市整理</label>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-semibold text-[var(--ink-2)]">因子权重（合计 {weightSum}）：</span>
+          {MF_FACTORS.map(([key, label]) => (
+            <label key={key} className="inline-flex items-center gap-1.5">
+              <span>{label}</span>
+              <input aria-label={`${label}权重`} type="number" min={0} max={100} step={5} className="input h-7 w-16 mono" value={spec.weights[key] ?? 0} onChange={(e) => setWeight(key, e.target.valueAsNumber)} />
+            </label>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run()}><Play size={14} />{busy ? '回测中…（逐期截面计算，约 0.3 秒 / 期）' : '运行回测'}</button>
+          <input className="input h-8 w-44" placeholder="方案名称" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
+          <button type="button" className="btn" onClick={() => void save()}><Save size={14} />{currentId ? '更新方案' : '保存方案'}</button>
+          <span className="muted">决策日 T 只用 T 收盘及以前数据（财报须早于 T 发布），T+1 收盘按复权价调仓；股票池含已退市股票。</span>
+        </div>
+        {saved.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="muted">已保存：</span>
+            {saved.map((item) => (
+              <span key={item.id} className={`tag ${item.id === currentId ? 'tag-ok' : 'tag-muted'} inline-flex items-center gap-1`}>
+                <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-inherit" onClick={() => { setSpec({ ...defaultMultiFactorSpec(), ...item.spec, weights: Object.fromEntries(Object.entries(item.spec.weights).map(([k, v]) => [k, Math.round(v * 100)])) }); setName(item.name); setCurrentId(item.id) }}>{item.name}</button>
+                <button type="button" aria-label={`删除${item.name}`} className="cursor-pointer border-0 bg-transparent p-0 text-inherit" onClick={() => void remove(item)}><Trash2 size={12} /></button>
+              </span>
+            ))}
+          </div>
+        )}
+        {error && <div className="error" role="alert">{error}</div>}
+      </section>
+
+      {result && (
+        <>
+          <section className="panel space-y-2 p-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <strong>净值对比沪深300</strong>
+              <span className="muted small mono">{result.dates[0]} – {result.dates.at(-1)} · 调仓 {result.rebalances.length} 次 · 耗时 {(elapsed / 1000).toFixed(1)}s</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              {summaryTiles(result.summary).map(([label, value]) => (
+                <div key={label} className="rounded-lg border border-[var(--line)] p-2"><div className="muted text-[11px]">{label}</div><div className="mono text-sm font-semibold">{value}</div></div>
+              ))}
+            </div>
+            {navOption && <EChart option={navOption} height={380} />}
+            {result.warnings.length > 0 && <ul className="m-0 list-disc pl-5 text-xs text-[var(--ink-3)]">{result.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
+          </section>
+          <section className="panel space-y-2 p-3">
+            <strong>分年度收益</strong>
+            <div className="table-scroll"><table className="table static"><thead><tr><th>年份</th><th className="num">组合</th><th className="num">沪深300</th><th className="num">超额</th><th className="num">最大回撤</th></tr></thead><tbody>
+              {result.yearly.map((y) => <tr key={y.year}><td>{y.year}</td><td className="num mono">{pct(y.return)}</td><td className="num mono">{pct(y.benchmark)}</td><td className="num mono">{pct(y.excess)}</td><td className="num mono">{pct(y.maxDD)}</td></tr>)}
+            </tbody></table></div>
+          </section>
+          <section className="panel space-y-2 p-3">
+            <strong>逐期调仓明细</strong>
+            <div className="table-scroll"><table className="table static"><thead><tr><th>决策日</th><th>成交日</th><th className="num">候选</th><th className="num">单边换手</th><th className="num">成本</th><th>停牌</th><th>入选（得分 · 行业 · 权重）</th></tr></thead><tbody>
+              {[...result.rebalances].reverse().map((r) => (
+                <tr key={r.decision}>
+                  <td className="mono nowrap">{r.decision}</td>
+                  <td className="mono nowrap">{r.exec}</td>
+                  <td className="num mono">{r.universe}</td>
+                  <td className="num mono">{pct(r.turnover)}</td>
+                  <td className="num mono">{pct(r.cost)}</td>
+                  <td className="text-xs">{r.blockedBuys.length + r.blockedSells.length > 0 ? `买不进 ${r.blockedBuys.join('、') || '—'}；卖不出 ${r.blockedSells.join('、') || '—'}` : '—'}</td>
+                  <td className="text-xs">
+                    <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-left text-[var(--accent)]" onClick={() => setOpenRebalance((k) => k === r.decision ? '' : r.decision)}>
+                      {r.picks.length} 只{r.neutral?.length ? `（无数据因子：${r.neutral.join('、')}）` : ''}
+                    </button>
+                    {openRebalance === r.decision && (
+                      <ul className="m-0 mt-1 list-none p-0">
+                        {r.picks.map((p) => <li key={p.code}><a className="mono" href={`#/quote/stock/${p.code}`}>{p.code}</a> {p.name} · {p.score.toFixed(1)} · {p.industry || '未分类'} · {pct(p.weight)}</li>)}
+                      </ul>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody></table></div>
+          </section>
+        </>
+      )}
+    </div>
+  )
+}

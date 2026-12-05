@@ -817,3 +817,23 @@ export type TdxTopBoardResp = { available: boolean; reason?: string; type: strin
 // T1：个股板块归属（主行业 + 概念；无数据 industry=null、concepts=[]）。
 export type StockBoards = { code: string; industry: { code: string; name: string } | null; concepts: { code: string; name: string }[]; updatedAt: number }
 
+
+export type MultiFactorSpec = {
+  from: string; to: string; weights: Record<string, number>
+  rebalance: 'monthly' | 'biweekly' | 'weekly'; topN: number; weighting: 'equal' | 'inv_vol'
+  excludeST: boolean; minAvgAmount: number; maxPerIndustry: number; costBps: number; stampDutyBps: number
+}
+export type MultiFactorPick = { code: string; name: string; industry: string; score: number; weight: number; factors: Record<string, number> }
+export type MultiFactorRebalance = { decision: string; exec: string; universe: number; neutral?: string[]; picks: MultiFactorPick[]; turnover: number; cost: number; blockedBuys: string[]; blockedSells: string[] }
+export type MultiFactorSummary = {
+  totalRet: number; cagr: number; vol: number; maxDD: number; sharpe: number | null; infoRatio: number | null
+  annualTurnover: number; totalCost: number; benchRet: number; benchCAGR: number; excessCAGR: number
+  blockedBuys: number; blockedSells: number; liquidations: number
+}
+export type MultiFactorResult = {
+  spec: MultiFactorSpec; dates: string[]; equity: number[]; bench: number[]; drawdown: number[]
+  summary: MultiFactorSummary; yearly: YearlyStat[]; rebalances: MultiFactorRebalance[]
+  liquidations: { code: string; lastDate: string; date: string; value: number }[]; warnings: string[]
+}
+export type MultiFactorStrategy = { id: number; name: string; spec: MultiFactorSpec; createdAt: string; updatedAt: string }
+export type MultiFactorProposal = { plan: SimPlan['plan']; date: string; picks: MultiFactorPick[]; universe: number; confirm: string; names: Record<string, string> }

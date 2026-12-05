@@ -6,6 +6,7 @@ export const LONG_TIMEOUT_MS = 180_000
 
 export const LONG_REQUEST_PREFIXES = [
   '/api/backtest', // 含 temperature-lab / custom / scan / rotation / combo / robust / ablation
+  '/api/multifactor/', // P9-C4 多因子截面回测（逐期截面在 DuckDB 中聚合）
   '/api/screener', // 选股冷启动预热与 factor-research
   '/api/jobs/', // 同步 / 回填任务
   '/api/crypto/sync',

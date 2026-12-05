@@ -5,6 +5,7 @@ import { api, ApiError, type FactorResearchResp, type FactorWeights, type Screen
 import { useConfirm, useToast } from './ui/Feedback'
 import { SetAlertButton } from './PriceAlerts'
 import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFactors'
+import { multiFactorHref, prefillFromScreener } from './multiFactor.mjs'
 import DataTable, { type DataColumn } from './ui/DataTable'
 
 type FilterState = {
@@ -436,6 +437,7 @@ export default function Screener() {
         <div className="actions flex-wrap">
           <SetAlertButton />
           <button type="button" className="btn" aria-pressed={Boolean(f.factorWeights)} onClick={() => patchFilter({ factorWeights: f.factorWeights ? undefined : DEFAULT_FACTOR_WEIGHTS })}>综合打分模式</button>
+          <a className="btn" href={multiFactorHref(prefillFromScreener(f.factorWeights, f.amtMin))} title="用当前综合打分权重与成交额下限，回测按月调仓的多因子组合">带入多因子回测</a>
           <button className="btn" disabled={!data?.items?.length} onClick={exportCSV}>
             <Download className="h-3.5 w-3.5" />
             导出 CSV

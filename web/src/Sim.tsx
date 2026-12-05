@@ -12,6 +12,7 @@ import { SimJournalPanel, SimReview } from './SimJournal'
 import DataTable, { type DataColumn } from './ui/DataTable'
 import SimRiskPanel from './SimRiskPanel'
 import HoldingsNews from './HoldingsNews'
+import SimMultiFactorPanel from './SimMultiFactorPanel'
 
 const STATUS: Record<string, [string, string]> = {
   pending: ['待成交', 'tag-warn'],
@@ -323,6 +324,7 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
       <SimAttributionPanel view={view} />
       <SimJournalPanel key={a.id} accountId={a.id} orders={view.orders} />
       <SimFollowPanel key={a.id} view={view} reload={reload} />
+      <SimMultiFactorPanel key={`mf-${a.id}`} accountId={a.id} onPlaced={reload} />
       <OrderForm accountId={a.id} onPlaced={reload} onError={onError} />
       <RebalanceForm accountId={a.id} onPlaced={reload} />
       <Orders key={a.id} orders={view.orders ?? []} name={name} accountId={a.id} onChanged={reload} onError={onError} />
