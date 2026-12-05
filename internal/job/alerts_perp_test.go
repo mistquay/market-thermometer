@@ -132,6 +132,19 @@ func TestEvaluatePerpTriggersOnLocalDataAndDegradesSafely(t *testing.T) {
 	if err != nil || stale.FundingAnnual != nil || stale.Signal != nil || stale.BasisPct != nil {
 		t.Fatalf("stale metrics should be nil: %+v %v", stale, err)
 	}
+	// 资金费率新鲜但持仓 / 基差停更：过热信号不认（避免用过期的持仓与基差触发）
+	freshFunding := append([]ds.FundingRate(nil), rates...)
+	for h := int64(1); h <= 5; h++ {
+		freshFunding = append(freshFunding, ds.FundingRate{T: base + h*8*hour, Rate: 0.0004})
+	}
+	if err := st.SaveFundingRates(ctx, "okx", "BTCUSDT", freshFunding); err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(40 * time.Hour)
+	staleBars, err := ComputePerpMetrics(ctx, st, "okx", "BTCUSDT", "1H", later)
+	if err != nil || staleBars.FundingAnnual == nil || staleBars.OIGrowth24h != nil || staleBars.BasisPct != nil || staleBars.Signal == nil || *staleBars.Signal != 0 {
+		t.Fatalf("overheat must not fire on stale OI/basis: funding=%v oi=%v basis=%v signal=%v", deref(staleBars.FundingAnnual), deref(staleBars.OIGrowth24h), deref(staleBars.BasisPct), deref(staleBars.Signal))
+	}
 	// 收盘评估路径不认领永续规则
 	if err := engine.EvaluateDaily(ctx, "2026-12-01"); err != nil {
 		t.Fatal(err)

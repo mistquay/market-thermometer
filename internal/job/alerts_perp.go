@@ -118,7 +118,11 @@ func ComputePerpMetrics(ctx context.Context, st *store.Store, venue, symbol, oiP
 			}
 			switch s.Kind {
 			case "overheat":
-				signal = 1
+				// 共振信号内部取回看窗口内「最新」的持仓与基差，不检查是否过期；
+				// 过热要求这两项本身也新鲜（上面已按新鲜度计算），否则不认。冰点只依赖资金费率。
+				if out.OIGrowth24h != nil && out.BasisPct != nil {
+					signal = 1
+				}
 			case "freeze":
 				signal = -1
 			}
