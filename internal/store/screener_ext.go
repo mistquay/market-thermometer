@@ -88,56 +88,86 @@ type ScreenerBacktestSummary struct {
 }
 
 // FillScreenerForwardReturns 为历史截面选中的股票批量计算后验 20 / 60 / 120 个交易日真实复权收益率及沪深300超额收益。
+// 目标日按全市场统一交易日历（stock_bar 出现过的交易日）确定为截面后第 N 个交易日；
+// 基准价取截面日（含）之前最后一根日线，目标价取目标日（含）之前最后一根日线，
+// 因此中途退市/长期停牌的标的按其最后可用复权价计入样本，消除幸存者偏差与停牌日期错位。
 func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, rows []ScreenerRow) (*ScreenerBacktestSummary, error) {
 	if asOf == "" || len(rows) == 0 {
 		return &ScreenerBacktestSummary{AsOf: asOf}, nil
 	}
 	asOfInt := dateInt(asOf)
-	codes := make([]string, len(rows))
+	horizons := []int{20, 60, 120}
+	calendar := make([]int, 0, 120)
+	calRows, err := s.duck.QueryContext(ctx, `SELECT DISTINCT d FROM stock_bar WHERE d > ? ORDER BY d LIMIT 120`, asOfInt)
+	if err != nil {
+		return nil, err
+	}
+	for calRows.Next() {
+		var d int
+		if err := calRows.Scan(&d); err != nil {
+			calRows.Close()
+			return nil, err
+		}
+		calendar = append(calendar, d)
+	}
+	calRows.Close()
+	if err := calRows.Err(); err != nil {
+		return nil, err
+	}
+	targets := make([]int, len(horizons)) // 0 表示该期限尚未走完
+	maxTarget := asOfInt
+	for i, h := range horizons {
+		if len(calendar) >= h {
+			targets[i] = calendar[h-1]
+			maxTarget = max(maxTarget, targets[i])
+		}
+	}
+
 	idxMap := make(map[string]int, len(rows))
 	placeholders := make([]string, len(rows))
-	args := make([]any, 0, len(rows)+1)
-	args = append(args, asOfInt)
+	args := make([]any, 0, len(rows)+3)
+	args = append(args, asOfInt, maxTarget)
 	for i, r := range rows {
-		codes[i] = r.Code
 		idxMap[r.Code] = i
 		placeholders[i] = "?"
 		args = append(args, r.Code)
 	}
-
+	// 每只股票：截面日前（含）最后一根 + 截面日后至最远目标日的全部日线
 	q := fmt.Sprintf(`
 		SELECT code, d, close, mult FROM (
-			SELECT code, d, close, mult, ROW_NUMBER() OVER (PARTITION BY code ORDER BY d ASC) AS rn
+			SELECT code, d, close, mult,
+				ROW_NUMBER() OVER (PARTITION BY code, d <= ? ORDER BY d DESC) AS rn
 			FROM stock_bar
-			WHERE d >= ? AND code IN (%s)
-		) t WHERE rn <= 125 ORDER BY code, d ASC`, strings.Join(placeholders, ","))
-
+			WHERE d <= ? AND code IN (%s) AND close > 0
+		) t WHERE d > %d OR rn = 1 ORDER BY code, d ASC`, strings.Join(placeholders, ","), asOfInt)
 	bRows, err := s.duck.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
-	type barPt struct{ c, m float64 }
+	type barPt struct {
+		d    int
+		c, m float64
+	}
 	byCode := make(map[string][]barPt, len(rows))
 	for bRows.Next() {
 		var code string
-		var d int
 		var bp barPt
-		if err := bRows.Scan(&code, &d, &bp.c, &bp.m); err != nil {
+		if err := bRows.Scan(&code, &bp.d, &bp.c, &bp.m); err != nil {
 			bRows.Close()
 			return nil, err
 		}
 		byCode[code] = append(byCode[code], bp)
 	}
 	bRows.Close()
+	if err := bRows.Err(); err != nil {
+		return nil, err
+	}
 
-	rets20 := make([]float64, 0, len(rows))
-	rets60 := make([]float64, 0, len(rows))
-	rets120 := make([]float64, 0, len(rows))
-
+	rets := make([][]float64, len(horizons))
 	for code, buf := range byCode {
 		idx, ok := idxMap[code]
-		if !ok || len(buf) < 2 {
-			continue
+		if !ok || len(buf) == 0 || buf[0].d > asOfInt {
+			continue // 截面日前无任何日线（尚未上市），不计入样本
 		}
 		hfq := make([]float64, len(buf))
 		hfq[0] = buf[0].c
@@ -152,36 +182,66 @@ func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, row
 		if base <= 0 {
 			continue
 		}
-		if len(hfq) > 20 {
-			v := round4(hfq[20]/base - 1)
-			rows[idx].Ret20Fwd = &v
-			rets20 = append(rets20, v)
-		}
-		if len(hfq) > 60 {
-			v := round4(hfq[60]/base - 1)
-			rows[idx].Ret60Fwd = &v
-			rets60 = append(rets60, v)
-		}
-		if len(hfq) > 120 {
-			v := round4(hfq[120]/base - 1)
-			rows[idx].Ret120Fwd = &v
-			rets120 = append(rets120, v)
+		for hi, target := range targets {
+			if target == 0 {
+				continue
+			}
+			last := 0
+			for i := range buf {
+				if buf[i].d > target {
+					break
+				}
+				last = i
+			}
+			v := round4(hfq[last]/base - 1)
+			switch hi {
+			case 0:
+				rows[idx].Ret20Fwd = &v
+			case 1:
+				rows[idx].Ret60Fwd = &v
+			case 2:
+				rows[idx].Ret120Fwd = &v
+			}
+			rets[hi] = append(rets[hi], v)
 		}
 	}
 
-	// 计算同期沪深300基准收益
+	// 计算同期沪深300基准收益：基准价取截面日（含）前最后一点，目标价取目标日（含）前最后一点
 	var benchPts []ds.Point
+	benchFrom := asOf
+	if at, err := time.Parse(time.DateOnly, asOf); err == nil {
+		benchFrom = at.AddDate(0, 0, -15).Format(time.DateOnly)
+	}
 	for _, src := range []string{"csindex", "eastmoney"} {
-		if pts, err := s.Series(ctx, ds.CNHS300Close, src, asOf, "9999-12-31"); err == nil && len(pts) > len(benchPts) {
+		if pts, err := s.Series(ctx, ds.CNHS300Close, src, benchFrom, "9999-12-31"); err == nil && len(pts) > len(benchPts) {
 			benchPts = pts
 		}
 	}
-	benchAt := func(step int) *float64 {
-		if len(benchPts) <= step || benchPts[0].Value <= 0 {
+	benchValueAt := func(d int) (float64, bool) {
+		date := intDate(d)
+		v, ok := 0.0, false
+		for _, p := range benchPts {
+			if p.Date > date {
+				break
+			}
+			v, ok = p.Value, true
+		}
+		return v, ok
+	}
+	benchAt := func(hi int) *float64 {
+		if targets[hi] == 0 {
 			return nil
 		}
-		v := round4(benchPts[step].Value/benchPts[0].Value - 1)
-		return &v
+		baseV, ok := benchValueAt(asOfInt)
+		if !ok || baseV <= 0 {
+			return nil
+		}
+		v, ok := benchValueAt(targets[hi])
+		if !ok {
+			return nil
+		}
+		r := round4(v/baseV - 1)
+		return &r
 	}
 
 	summarize := func(days int, xs []float64, bench *float64) ScreenerHorizonStat {
@@ -219,9 +279,9 @@ func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, row
 	return &ScreenerBacktestSummary{
 		AsOf: asOf,
 		Horizons: []ScreenerHorizonStat{
-			summarize(20, rets20, benchAt(20)),
-			summarize(60, rets60, benchAt(60)),
-			summarize(120, rets120, benchAt(120)),
+			summarize(20, rets[0], benchAt(0)),
+			summarize(60, rets[1], benchAt(1)),
+			summarize(120, rets[2], benchAt(2)),
 		},
 	}, nil
 }

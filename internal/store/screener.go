@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"math"
 	"strconv"
+	"time"
 )
 
 // ScreenerRow 是本地 A 股 / 场内基金选股器的一只证券最新快照指标（基于 DuckDB 向量化全市场扫描计算）。
@@ -210,10 +211,11 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 	if err != nil {
 		return nil, "", err
 	}
-	dividends, err := s.dividendsTTMAt(ctx, asOf)
+	actions, err := s.loadCorpActions(ctx, dateInt(oneYearBefore(asOf)), asOfInt)
 	if err != nil {
 		return nil, "", err
 	}
+	asOfTime, _ := time.Parse(time.DateOnly, asOf)
 	out := make([]ScreenerRow, 0, len(metas))
 	for _, m := range metas {
 		buf := barsByCode[m.code]
@@ -235,15 +237,16 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 				}
 			}
 		}
-		// 跳过在截面日之前已长期停牌/退市（离截面日超过 30 天无日线）的标的
-		if asOfInt-buf[n-1].d > 100 {
+		// 跳过在截面日之前已长期停牌/退市（离截面日超过 45 个自然日无日线）的标的；
+		// 按真实日历天数计算，避免 20250102-20241231 这类跨年整数相减误杀。
+		if staleDays(asOfTime, buf[n-1].d) > screenerMaxStaleDays {
 			continue
 		}
 		row := ScreenerRow{Code: m.code, Kind: m.kind, Name: m.name, Date: intDate(buf[n-1].d), Close: buf[n-1].c}
 		if f, ok := fundamentals[m.code]; ok {
 			row.ROE, row.ProfitYoY, row.DebtRatio, row.DivYieldTTM = f.ROE, f.ProfitYoY, f.DebtRatio, f.DivYieldTTM
 		}
-		if cash, ok := dividends[m.code]; ok && row.Close > 0 {
+		if cash := actions.CashTTM(m.code, asOf); cash > 0 && row.Close > 0 {
 			row.DivYieldTTM = new(round4(100 * cash / row.Close))
 		}
 		lastH := hfq[n-1]
@@ -399,3 +402,23 @@ func (s *Store) ClearScreenerSnapshot(ctx context.Context) error {
 }
 
 func round4(x float64) float64 { return math.Round(x*1e4) / 1e4 }
+
+// screenerMaxStaleDays 为截面日与最后一根日线之间允许的最大自然日间隔。
+const screenerMaxStaleDays = 45
+
+// staleDays 返回 asOf 与 YYYYMMDD 日期之间的自然日差；无法解析时返回极大值。
+func staleDays(asOf time.Time, d int) int {
+	last, err := time.Parse(time.DateOnly, intDate(d))
+	if err != nil || asOf.IsZero() {
+		return math.MaxInt32
+	}
+	return int(asOf.Sub(last).Hours() / 24)
+}
+
+func oneYearBefore(date string) string {
+	at, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return date
+	}
+	return at.AddDate(-1, 0, 0).Format(time.DateOnly)
+}

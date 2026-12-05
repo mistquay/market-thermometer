@@ -18,9 +18,12 @@ func TestConfirmedDividendReplacesUndatedReportWithoutDoubleCounting(t *testing.
 			t.Fatal(err)
 		}
 	}
-	values, err := s.dividendsTTMAt(ctx, "2026-12-01")
-	if err != nil || values["600519"] != 4 {
-		t.Fatalf("dividends: %v, %v", values, err)
+	actions, err := s.loadCorpActions(ctx, dateInt("2025-12-01"), dateInt("2026-12-01"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := actions.CashTTM("600519", "2026-12-01"); got != 4 {
+		t.Fatalf("dividends: %v", got)
 	}
 }
 

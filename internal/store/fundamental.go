@@ -145,25 +145,3 @@ func (s *Store) CashDividendsForStock(ctx context.Context, code string) ([]ds.Ca
 	}
 	return items, rows.Err()
 }
-
-func (s *Store) dividendsTTMAt(ctx context.Context, date string) (map[string]float64, error) {
-	at, err := time.Parse(time.DateOnly, date)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT code,SUM(cash_per_share) FROM stock_cash_dividend WHERE ex_date>? AND ex_date<=? GROUP BY code`, at.AddDate(-1, 0, 0).Format(time.DateOnly), date)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]float64{}
-	for rows.Next() {
-		var code string
-		var total float64
-		if err := rows.Scan(&code, &total); err != nil {
-			return nil, err
-		}
-		out[code] = total
-	}
-	return out, rows.Err()
-}

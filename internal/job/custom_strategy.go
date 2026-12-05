@@ -218,6 +218,15 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 		if err != nil {
 			return nil, spec, err
 		}
+		actions := store.NewCorpActions()
+		for i, b := range bars {
+			if i > 0 {
+				actions.AddBar(code, b.Date, b.Mult, bars[i-1].Close)
+			}
+		}
+		for _, d := range dividends {
+			actions.AddDividend(code, d.ExDate, d.CashPerShare)
+		}
 		var report datasource.Fundamental
 		reportIndex := 0
 		end := datasource.LatestFinalDate(r.now())
@@ -233,15 +242,8 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 			}
 			yield := report.DivYieldTTM
 			if b.Close > 0 && len(dividends) > 0 {
-				day, _ := time.Parse(time.DateOnly, b.Date)
-				start := day.AddDate(-1, 0, 0).Format(time.DateOnly)
-				cash := 0.0
-				for _, d := range dividends {
-					if d.ExDate > start && d.ExDate <= b.Date {
-						cash += d.CashPerShare
-					}
-				}
-				if cash > 0 {
+				// 历史现金分红按除权日后的送转股本折算到当日股本口径（P9-A2）
+				if cash := actions.CashTTM(code, b.Date); cash > 0 {
 					yield = new(cash / b.Close * 100)
 				}
 			}

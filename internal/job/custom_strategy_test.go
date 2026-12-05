@@ -96,3 +96,58 @@ func TestPlanFromStrategyRejectsUnmappedIndex(t *testing.T) {
 		t.Fatalf("expected actionable unmapped index error, got %v", err)
 	}
 }
+
+// P9-A2：个股自定义策略的滚动股息率需按送转折算到当前股本口径。
+func TestCustomBacktestDividendYieldAdjustsBonusShares(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "strategy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600012", Kind: ds.KindStock}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	var bars []ds.StockBar
+	for i := 0; i < 366; i++ {
+		date := start.AddDate(0, 0, i).Format(time.DateOnly)
+		bar := ds.StockBar{Date: date, Close: 11, Mult: 1}
+		switch {
+		case date >= "2024-07-01":
+			bar.Close = 5
+		case date >= "2024-06-03":
+			bar.Close = 10
+		}
+		if date == "2024-06-03" {
+			bar.Mult = 1.1 // 每股派 1 元
+		}
+		if date == "2024-07-01" {
+			bar.Mult = 2 // 10 送 10
+		}
+		bars = append(bars, bar)
+	}
+	if err := st.SaveStockBars(ctx, "mock", map[string][]ds.StockBar{"600012": bars}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveCashDividends(ctx, []ds.CashDividend{{Code: "600012", ExDate: "2024-06-03", ReportDate: "2023-12-31", CashPerShare: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(st, &ds.Hub{}, market.CN, time.Date(2025, 1, 10, 18, 0, 0, 0, ds.Shanghai))
+	pts, _, err := r.customBacktestPoints(ctx, backtest.CustomSpec{Target: backtest.CustomTarget{Kind: "stock", Code: "600012"}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]float64{}
+	for _, p := range pts {
+		if p.DivYieldTTM != nil {
+			got[p.Date] = *p.DivYieldTTM
+		}
+	}
+	if v := got["2024-06-30"]; v != 10 {
+		t.Fatalf("送转前股息率应为 10%%（1/10），实际 %v", v)
+	}
+	if v := got["2024-12-31"]; v != 10 {
+		t.Fatalf("10 送 10 后股息率应为 10%%（0.5/5），实际 %v", v)
+	}
+}
