@@ -9,7 +9,7 @@ export default function CompositeConditionRow({ condition, onChange, onRemove, c
   const meta = metricMeta(condition.metric)
   const set = (patch: Partial<CompositeCondition>) => onChange(normalizeCondition({ ...condition, ...patch }))
   return (
-    <div className="grid gap-2 rounded border border-[var(--line)] p-2 sm:grid-cols-[7rem_7rem_8rem_7rem_6rem_auto]">
+    <div className="grid min-w-0 gap-2 rounded border border-[var(--line)] p-2 sm:grid-cols-[minmax(0,7fr)_minmax(0,7fr)_minmax(0,9fr)_minmax(0,5fr)_minmax(0,6fr)_auto] [&_input]:min-w-0 [&_select]:min-w-0">
       <select className={inputClass} aria-label="标的类别" value={condition.kind} onChange={(e) => set({ kind: e.target.value as CompositeCondition['kind'] })}>
         {Object.entries(compositeKinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>

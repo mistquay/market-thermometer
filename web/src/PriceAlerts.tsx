@@ -44,9 +44,9 @@ function CompositeAlertPanel({ preset }: { preset?: CompositePreset }) {
     catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
   }
-  return <div className="grid gap-3">
+  return <div className="grid min-w-0 gap-3">
     {error && <div className="error" role="alert">{error}</div>}
-    {formOpen ? <div className="grid gap-3 rounded-lg border border-[var(--line)] p-3 text-sm">
+    {formOpen ? <div className="grid min-w-0 gap-3 rounded-lg border border-[var(--line)] p-3 text-sm [&_input]:min-w-0 [&_select]:min-w-0">
       <div className="grid gap-3 sm:grid-cols-3"><label className="grid gap-1">名称<input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} /></label><label className="grid gap-1">逻辑<select className={inputClass} value={logic} onChange={(e) => setLogic(e.target.value as 'and' | 'or')}><option value="and">全部满足（AND）</option><option value="or">任一满足（OR）</option></select></label><label className="grid gap-1">冷却（分钟）<input className={inputClass} type="number" min={1} max={10080} value={cooldownMin} onChange={(e) => setCooldownMin(Number(e.target.value) || 0)} /></label></div>
       <div className="grid gap-2">{conditions.map((condition, index) => <CompositeConditionRow key={index} condition={condition} canRemove={conditions.length > 2} onChange={(next) => setConditions((all) => all.map((item, i) => i === index ? next : item))} onRemove={() => setConditions((all) => all.filter((_, i) => i !== index))} />)}</div>
       {conditions.some((condition) => closeCompositeMetrics.has(condition.metric)) && <p className="muted m-0 text-xs">收盘评估：均线、RSI、估值、温度计档位、因子排名和新闻排雷在交易日收盘同步后计算。</p>}
