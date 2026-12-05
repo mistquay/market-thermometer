@@ -1,9 +1,16 @@
 package store
 
 import (
+	"context"
 	"database/sql"
+	"fmt"
+	"math"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
 )
 
 func TestFactorResearchQueryRunsOnEmptyDuckDB(t *testing.T) {
@@ -36,5 +43,292 @@ func TestFactorResearchTurnoverChangesTopQuintile(t *testing.T) {
 	current := map[string]bool{"B": true, "C": true}
 	if got := turnoverRate(previous, current); got != 0.5 {
 		t.Fatalf("turnover = %v, want 0.5", got)
+	}
+}
+
+// ---- P9-A1 回归测试 ----
+
+func openFactorStore(t *testing.T) *Store {
+	t.Helper()
+	st, err := Open(filepath.Join(t.TempDir(), "factor.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+// factorDay 返回 2024-01-01 起第 i 个自然日（YYYYMMDD）。
+func factorDay(i int) int {
+	return dateInt(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, i).Format(time.DateOnly))
+}
+
+type factorBar struct {
+	close, mult float64
+}
+
+func insertFactorBars(t *testing.T, st *Store, code string, bars []factorBar, offset int) {
+	t.Helper()
+	rows := make([][]any, len(bars))
+	for i, b := range bars {
+		rows[i] = []any{code, factorDay(offset + i), b.close, b.mult, "test"}
+	}
+	tx, err := st.duck.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bulkUpsert(context.Background(), tx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `, ` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close, mult=excluded.mult`, 5, rows, 400); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func upsertKinds(t *testing.T, st *Store, kinds map[string]string) {
+	t.Helper()
+	list := make([]ds.Stock, 0, len(kinds))
+	for code, kind := range kinds {
+		list = append(list, ds.Stock{Code: code, Kind: kind})
+	}
+	if err := st.UpsertStockList(context.Background(), list, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func rowsFor(rows []factorResearchRow, code string) map[string][]factorResearchRow {
+	out := map[string][]factorResearchRow{}
+	for _, r := range rows {
+		if r.code == code {
+			out[r.date] = append(out[r.date], r)
+		}
+	}
+	return out
+}
+
+func TestFactorResearchRowsUseAdjustedPricesAndExcludeETF(t *testing.T) {
+	st := openFactorStore(t)
+	ctx := context.Background()
+	upsertKinds(t, st, map[string]string{"600001": "stock", "510300": "fund"})
+	// 600001：不复权 10 元，第 150 天 10 送 10 → 5 元、mult=2；复权价恒定，所有复权收益应为 0。
+	split := make([]factorBar, 300)
+	etf := make([]factorBar, 300)
+	for i := range split {
+		split[i] = factorBar{close: 10, mult: 1}
+		if i >= 150 {
+			split[i].close = 5
+		}
+		etf[i] = factorBar{close: 1 + float64(i)*0.01, mult: 1}
+	}
+	split[150].mult = 2
+	insertFactorBars(t, st, "600001", split, 0)
+	insertFactorBars(t, st, "510300", etf, 0)
+
+	rows, err := st.loadFactorResearchRows(ctx, "2024-01-01", "2024-12-31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stockRows := 0
+	for _, r := range rows {
+		if r.code == "510300" {
+			t.Fatalf("ETF 510300 不应进入因子研究样本: %+v", r)
+		}
+		if r.code != "600001" {
+			continue
+		}
+		stockRows++
+		for h, ret := range r.returns {
+			if ret.Valid && math.Abs(ret.Float64) > 1e-9 {
+				t.Fatalf("%s f%d 复权收益=%v，应为 0（送转被当成下跌）", r.date, (h+1)*20, ret.Float64)
+			}
+		}
+		if v := r.values[6]; v.Valid && math.Abs(v.Float64) > 1e-9 {
+			t.Fatalf("%s 动量=%v，应为 0", r.date, v.Float64)
+		}
+		if v := r.values[5]; v.Valid && math.Abs(v.Float64) > 1e-9 {
+			t.Fatalf("%s 低波=%v，应为 0", r.date, v.Float64)
+		}
+	}
+	if stockRows < 8 {
+		t.Fatalf("600001 月末样本 = %d，太少", stockRows)
+	}
+}
+
+func TestFactorResearchRowsDedupReportsAndDividendFallback(t *testing.T) {
+	st := openFactorStore(t)
+	ctx := context.Background()
+	upsertKinds(t, st, map[string]string{"600002": "stock", "600003": "stock"})
+	// 600002：2024-03-01 除息 1 元（20→19），2024-04-01 10 送 10（19→9.5）。
+	bars := make([]factorBar, 182)
+	for i := range bars {
+		d := factorDay(i)
+		switch {
+		case d < 20240301:
+			bars[i] = factorBar{close: 20, mult: 1}
+		case d < 20240401:
+			bars[i] = factorBar{close: 19, mult: 1}
+		default:
+			bars[i] = factorBar{close: 9.5, mult: 1}
+		}
+		if d == 20240301 {
+			bars[i].mult = 20.0 / 19.0
+		}
+		if d == 20240401 {
+			bars[i].mult = 2
+		}
+	}
+	insertFactorBars(t, st, "600002", bars, 0)
+	flat := make([]factorBar, 182)
+	for i := range flat {
+		flat[i] = factorBar{close: 10, mult: 1}
+	}
+	insertFactorBars(t, st, "600003", flat, 0)
+	two := 2.5
+	roeAnnual, roeQ1, roe3 := 10.0, 3.0, 8.0
+	if err := st.SaveFundamentals(ctx, []ds.Fundamental{
+		{Code: "600002", ReportDate: "2023-12-31", Published: "2024-04-20", ROE: &roeAnnual},
+		{Code: "600002", ReportDate: "2024-03-31", Published: "2024-04-20", ROE: &roeQ1},
+		{Code: "600003", ReportDate: "2023-09-30", Published: "2024-01-10", ROE: &roe3, DivYieldTTM: &two},
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveCashDividends(ctx, []ds.CashDividend{
+		{Code: "600002", ExDate: "2024-03-01", ReportDate: "2023-12-31", CashPerShare: 1},
+		{Code: "600003", ExDate: "2024-02-01", ReportDate: "2023-12-31", CashPerShare: 5},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.loadFactorResearchRows(ctx, "2024-01-01", "2024-06-30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byDate := rowsFor(rows, "600002")
+	apr := byDate["20240430"]
+	if len(apr) != 1 {
+		t.Fatalf("600002 在 2024-04-30 应只有 1 行，实际 %d 行（同日双报未去重）", len(apr))
+	}
+	if v := apr[0].values[2]; !v.Valid || v.Float64 != 3 {
+		t.Fatalf("同日双报应取最新报告期 ROE=3，实际 %+v", v)
+	}
+	wantApr := 100 * 0.5 / 9.5
+	if v := apr[0].values[3]; !v.Valid || math.Abs(v.Float64-wantApr) > 1e-9 {
+		t.Fatalf("送转后股息率应为 %.6f，实际 %+v", wantApr, v)
+	}
+	mar := byDate["20240331"]
+	if len(mar) != 1 {
+		t.Fatalf("600002 在 2024-03-31 行数 = %d", len(mar))
+	}
+	if v := mar[0].values[2]; v.Valid {
+		t.Fatalf("2024-04-20 发布的财报不能出现在 3 月末: %+v", v)
+	}
+	if v := mar[0].values[3]; !v.Valid || math.Abs(v.Float64-100.0/19.0) > 1e-9 {
+		t.Fatalf("3 月末股息率应为 %.6f，实际 %+v", 100.0/19.0, v)
+	}
+	other := rowsFor(rows, "600003")["20240430"]
+	if len(other) != 1 || !other[0].values[3].Valid || other[0].values[3].Float64 != 2.5 {
+		t.Fatalf("已有 div_yield_ttm 不应被分红回退覆盖: %+v", other)
+	}
+}
+
+func TestFactorResearchDirectionLongQuintile(t *testing.T) {
+	var rows []factorResearchRow
+	for _, month := range []string{"20240131", "20240229"} {
+		for i := 0; i < 10; i++ {
+			r := factorResearchRow{code: fmt.Sprintf("6000%02d", i), date: month, close: 10}
+			r.values[0] = sql.NullFloat64{Float64: float64(i + 1), Valid: true} // PE 越小越优
+			r.values[1] = sql.NullFloat64{Float64: float64(i + 1), Valid: true} // PB 越小越优
+			r.values[2] = sql.NullFloat64{Float64: float64(10 - i), Valid: true}
+			r.values[5] = sql.NullFloat64{Float64: float64(i + 1), Valid: true} // 波动越小越优
+			r.values[6] = sql.NullFloat64{Float64: float64(i), Valid: true}     // 动量越大越优（此处与收益反向）
+			r.returns[0] = sql.NullFloat64{Float64: 0.1 * float64(10-i), Valid: true}
+			rows = append(rows, r)
+		}
+	}
+	out := aggregateFactorResearch("2024-01-01", "2024-03-31", rows)
+	byKey := map[string]FactorResearchFactor{}
+	for _, f := range out.Factors {
+		byKey[f.Key] = f
+	}
+	for _, key := range []string{"value", "pb", "quality", "lowVol"} {
+		f := byKey[key]
+		if f.Months != 2 || math.Abs(f.RankIC-1) > 1e-9 {
+			t.Fatalf("%s 应为正向 RankIC=1，实际 months=%d ic=%v", key, f.Months, f.RankIC)
+		}
+		if !(f.Quintiles[4] > f.Quintiles[0]) {
+			t.Fatalf("%s Q5 应为多头组：%v", key, f.Quintiles)
+		}
+		if f.Turnover != 0 {
+			t.Fatalf("%s 多头组不变时换手应为 0，实际 %v", key, f.Turnover)
+		}
+	}
+	if f := byKey["momentum"]; math.Abs(f.RankIC+1) > 1e-9 || !(f.Quintiles[4] < f.Quintiles[0]) {
+		t.Fatalf("动量与收益反向时 RankIC 应为 -1：%+v", f)
+	}
+}
+
+func TestFactorResearchCacheConcurrentAndInvalidates(t *testing.T) {
+	st := openFactorStore(t)
+	ctx := context.Background()
+	kinds := map[string]string{}
+	for i := 0; i < 12; i++ {
+		code := fmt.Sprintf("6001%02d", i)
+		kinds[code] = "stock"
+		bars := make([]factorBar, 200)
+		for j := range bars {
+			bars[j] = factorBar{close: 10 + float64(i)*0.1 + float64(j)*0.01*float64(i+1), mult: 1}
+		}
+		insertFactorBars(t, st, code, bars, 0)
+	}
+	upsertKinds(t, st, kinds)
+	var wg sync.WaitGroup
+	errs := make(chan error, 16)
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := st.FactorResearchMonthly(ctx, "2024-01-01", "2024-12-31"); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		roe := 5.0
+		if err := st.SaveFundamentals(ctx, []ds.Fundamental{{Code: "600100", ReportDate: "2023-12-31", Published: "2024-03-01", ROE: &roe}}, time.Now()); err != nil {
+			errs <- err
+		}
+	}()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("并发因子研究失败: %v", err)
+	}
+	first, err := st.FactorResearchMonthly(ctx, "2024-01-01", "2024-12-31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 新同步一批日线后缓存必须失效。
+	for i := 0; i < 12; i++ {
+		bars := make([]factorBar, 60)
+		for j := range bars {
+			bars[j] = factorBar{close: 12 + float64(j)*0.01*float64(i+1), mult: 1}
+		}
+		insertFactorBars(t, st, fmt.Sprintf("6001%02d", i), bars, 200)
+	}
+	second, err := st.FactorResearchMonthly(ctx, "2024-01-01", "2024-12-31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Samples <= first.Samples {
+		t.Fatalf("新日线同步后缓存未失效：samples %d → %d", first.Samples, second.Samples)
+	}
+	var n int
+	if err := st.duck.QueryRow(`SELECT COUNT(*) FROM factor_research_cache`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("旧版本缓存应被清理，剩余 %d 条", n)
 	}
 }

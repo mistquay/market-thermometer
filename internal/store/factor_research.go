@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -27,15 +29,36 @@ type FactorResearchFactor struct {
 	Decay       []float64 `json:"decay"`
 	SampleCount int       `json:"sampleCount"`
 }
+
+// factorResearchRow 是单只股票在某个月末的因子取值与复权未来收益（returns[m] 为第 (m+1)*20 个交易日的收益率）。
 type factorResearchRow struct {
 	date, code string
 	close      float64
 	values     [7]sql.NullFloat64
-	fwd        [12]sql.NullFloat64
+	returns    [12]sql.NullFloat64
 }
 
+// factorResearchSpecs 定义各因子的多头方向：lowerBetter 为 true 时值越小越优（排序前取负），
+// 保证 Rank IC 为正即代表因子按预期方向有效、Q5 恒为多头组。
+var factorResearchSpecs = []struct {
+	key, label  string
+	lowerBetter bool
+	positive    bool // 只保留正值（PE/PB 亏损或无效值剔除）
+}{
+	{"value", "价值", true, true},
+	{"pb", "PB", true, true},
+	{"quality", "质量", false, false},
+	{"dividend", "红利", false, false},
+	{"growth", "成长", false, false},
+	{"lowVol", "低波", true, false},
+	{"momentum", "动量", false, false},
+}
+
+const factorResearchCacheVersion = "v4"
+
 // FactorResearchMonthly computes monthly cross-sectional Rank IC and quintile portfolios.
-// Fundamental observations are selected with published_at < observation date.
+// 价格类因子与未来收益均使用 stock_bar.mult 链式复权价；样本仅含 stock_list.kind='stock' 的个股；
+// 财报按 published_at < 观察日 选择最新报告期（点时纪律）。
 func (s *Store) FactorResearchMonthly(ctx context.Context, from, to string) (FactorResearch, error) {
 	if from == "" {
 		from = "2015-01-01"
@@ -43,8 +66,12 @@ func (s *Store) FactorResearchMonthly(ctx context.Context, from, to string) (Fac
 	if to == "" {
 		to = time.Now().Format(time.DateOnly)
 	}
-	key := "v3|" + from + "|" + to
-	if _, err := s.duck.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS factor_research_cache(cache_key VARCHAR PRIMARY KEY, payload VARCHAR, created_at TIMESTAMP)`); err != nil {
+	version, err := s.factorResearchDataVersion(ctx)
+	if err != nil {
+		return FactorResearch{}, err
+	}
+	key := version + "|" + from + "|" + to
+	if err := s.ensureFactorResearchCache(ctx); err != nil {
 		return FactorResearch{}, err
 	}
 	var cached string
@@ -54,27 +81,116 @@ func (s *Store) FactorResearchMonthly(ctx context.Context, from, to string) (Fac
 			return out, nil
 		}
 	}
-	query := `WITH daily0 AS (
-		SELECT code,d,close,
-			LAG(close,20) OVER (PARTITION BY code ORDER BY d) mom20,
-			LAG(close,60) OVER (PARTITION BY code ORDER BY d) mom60,
-			LAG(close) OVER (PARTITION BY code ORDER BY d) previous_close,
-			LEAD(close,20) OVER (PARTITION BY code ORDER BY d) f20,
-			LEAD(close,40) OVER (PARTITION BY code ORDER BY d) f40,
-			LEAD(close,60) OVER (PARTITION BY code ORDER BY d) f60,
-			LEAD(close,80) OVER (PARTITION BY code ORDER BY d) f80,
-			LEAD(close,100) OVER (PARTITION BY code ORDER BY d) f100,
-			LEAD(close,120) OVER (PARTITION BY code ORDER BY d) f120,
-			LEAD(close,140) OVER (PARTITION BY code ORDER BY d) f140,
-			LEAD(close,160) OVER (PARTITION BY code ORDER BY d) f160,
-			LEAD(close,180) OVER (PARTITION BY code ORDER BY d) f180,
-			LEAD(close,200) OVER (PARTITION BY code ORDER BY d) f200,
-			LEAD(close,220) OVER (PARTITION BY code ORDER BY d) f220,
-			LEAD(close,240) OVER (PARTITION BY code ORDER BY d) f240
-		FROM stock_bar WHERE d BETWEEN ? AND ? AND close>0
+	rows, err := s.loadFactorResearchRows(ctx, from, to)
+	if err != nil {
+		return FactorResearch{}, err
+	}
+	out := aggregateFactorResearch(from, to, rows)
+	if encoded, err := json.Marshal(out); err == nil {
+		s.saveFactorResearchCache(ctx, version, key, string(encoded))
+	}
+	return out, nil
+}
+
+// factorResearchDataVersion 由日线、财报、分红的最新日期组成缓存版本，新数据同步后自动失效。
+func (s *Store) factorResearchDataVersion(ctx context.Context) (string, error) {
+	var maxBar sql.NullInt64
+	var maxFund, maxDiv sql.NullString
+	var bars int64
+	if err := s.duck.QueryRowContext(ctx, `SELECT (SELECT MAX(d) FROM stock_bar), (SELECT COUNT(*) FROM stock_bar),
+		(SELECT MAX(published_at) FROM stock_fundamental), (SELECT MAX(ex_date) FROM stock_cash_dividend)`).Scan(&maxBar, &bars, &maxFund, &maxDiv); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s|%d.%d|%s|%s", factorResearchCacheVersion, maxBar.Int64, bars, maxFund.String, maxDiv.String), nil
+}
+
+func (s *Store) ensureFactorResearchCache(ctx context.Context) error {
+	s.duckWriteMu.Lock()
+	defer s.duckWriteMu.Unlock()
+	_, err := s.duck.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS factor_research_cache(cache_key VARCHAR PRIMARY KEY, payload VARCHAR, created_at TIMESTAMP)`)
+	return err
+}
+
+// saveFactorResearchCache 写入当前版本结果并清理旧数据版本的缓存（写锁内执行）。
+func (s *Store) saveFactorResearchCache(ctx context.Context, version, key, payload string) {
+	s.duckWriteMu.Lock()
+	defer s.duckWriteMu.Unlock()
+	prefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(version+"|") + "%"
+	_, _ = s.duck.ExecContext(ctx, `DELETE FROM factor_research_cache WHERE cache_key NOT LIKE ? ESCAPE '\'`, prefix)
+	_, _ = s.duck.ExecContext(ctx, `INSERT INTO factor_research_cache(cache_key,payload,created_at) VALUES(?,?,current_timestamp) ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,created_at=excluded.created_at`, key, payload)
+}
+
+// stockCodesOfKind 读取 stock_list 中指定类型的代码集合（SQLite 元数据库）。
+func (s *Store) stockCodesOfKind(ctx context.Context, kind string) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT code FROM stock_list WHERE kind=?`, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return nil, err
+		}
+		out[code] = true
+	}
+	return out, rows.Err()
+}
+
+type factorFundamental struct {
+	reportDate, published string
+	roe, div, yoy         sql.NullFloat64
+}
+
+// loadFactorFundamentals 读取全部财报，按 report_date DESC 排列，便于按观察日挑选最新已发布报告期。
+func (s *Store) loadFactorFundamentals(ctx context.Context) (map[string][]factorFundamental, error) {
+	rows, err := s.duck.QueryContext(ctx, `SELECT code, report_date, published_at, roe, div_yield_ttm, net_profit_yoy
+		FROM stock_fundamental ORDER BY code, report_date DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]factorFundamental{}
+	for rows.Next() {
+		var code string
+		var f factorFundamental
+		if err := rows.Scan(&code, &f.reportDate, &f.published, &f.roe, &f.div, &f.yoy); err != nil {
+			return nil, err
+		}
+		if len(f.published) > 10 {
+			f.published = f.published[:10]
+		}
+		out[code] = append(out[code], f)
+	}
+	return out, rows.Err()
+}
+
+// loadFactorResearchRows 计算 [from, to] 内每个月末的个股因子截面与复权未来收益。
+func (s *Store) loadFactorResearchRows(ctx context.Context, from, to string) ([]factorResearchRow, error) {
+	stocks, err := s.stockCodesOfKind(ctx, "stock")
+	if err != nil {
+		return nil, err
+	}
+	fromD, toD := dateInt(from)-10000, dateInt(to)
+	query := `WITH base AS (
+		SELECT code, d, close,
+			close * EXP(SUM(CASE WHEN mult>0 AND isfinite(mult) THEN LN(mult) ELSE 0 END)
+				OVER (PARTITION BY code ORDER BY d ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) adj
+		FROM stock_bar WHERE d BETWEEN ? AND ? AND close>0 AND isfinite(close)
+	), daily0 AS (
+		SELECT code,d,close,adj,
+			LAG(adj,20) OVER w mom20,
+			LAG(adj,60) OVER w mom60,
+			LAG(adj) OVER w prev_adj,
+			LEAD(adj,20) OVER w f20, LEAD(adj,40) OVER w f40, LEAD(adj,60) OVER w f60,
+			LEAD(adj,80) OVER w f80, LEAD(adj,100) OVER w f100, LEAD(adj,120) OVER w f120,
+			LEAD(adj,140) OVER w f140, LEAD(adj,160) OVER w f160, LEAD(adj,180) OVER w f180,
+			LEAD(adj,200) OVER w f200, LEAD(adj,220) OVER w f220, LEAD(adj,240) OVER w f240
+		FROM base WINDOW w AS (PARTITION BY code ORDER BY d)
 	), daily AS (
-		SELECT *, CASE WHEN previous_close>0 THEN close/previous_close-1 ELSE NULL END daily_return,
-			STDDEV_SAMP(CASE WHEN previous_close>0 THEN close/previous_close-1 ELSE NULL END)
+		SELECT *,
+			STDDEV_SAMP(CASE WHEN prev_adj>0 THEN adj/prev_adj-1 ELSE NULL END)
 				OVER (PARTITION BY code ORDER BY d ROWS BETWEEN 19 PRECEDING AND CURRENT ROW) * SQRT(252) low_vol
 		FROM daily0
 	), month_end AS (
@@ -82,92 +198,121 @@ func (s *Store) FactorResearchMonthly(ctx context.Context, from, to string) (Fac
 	), m AS (
 		SELECT daily.* FROM daily JOIN month_end ON month_end.d=daily.d
 	)
-	SELECT m.code, CAST(m.d AS VARCHAR), m.close,
-		e.pe_ttm, e.pb, f.roe, f.div_yield_ttm, f.net_profit_yoy, m.low_vol,
-		m.mom20, m.mom60,
+	SELECT m.code, CAST(m.d AS VARCHAR), m.close, m.adj, e.pe_ttm, e.pb, m.low_vol, m.mom20, m.mom60,
 		m.f20,m.f40,m.f60,m.f80,m.f100,m.f120,m.f140,m.f160,m.f180,m.f200,m.f220,m.f240
-	FROM m LEFT JOIN stock_daily_ext e ON e.code=m.code AND e.d=m.d
-	LEFT JOIN stock_fundamental f ON f.code=m.code AND f.published_at=(SELECT MAX(f2.published_at) FROM stock_fundamental f2 WHERE f2.code=m.code AND SUBSTR(f2.published_at,1,10) < STRFTIME(STRPTIME(CAST(m.d AS VARCHAR), '%Y%m%d'), '%Y-%m-%d'))`
-	rows, err := s.duck.QueryContext(ctx, query, dateInt(from)-10000, dateInt(to))
+	FROM m LEFT JOIN stock_daily_ext e ON e.code=m.code AND e.d=m.d`
+	rows, err := s.duck.QueryContext(ctx, query, fromD, toD)
 	if err != nil {
-		return FactorResearch{}, err
+		return nil, err
 	}
 	defer rows.Close()
 	var all []factorResearchRow
 	for rows.Next() {
 		var r factorResearchRow
+		var adj float64
 		var mom20, mom60 sql.NullFloat64
-		if err := rows.Scan(&r.code, &r.date, &r.close, &r.values[0], &r.values[1], &r.values[2], &r.values[3], &r.values[4], &r.values[5], &mom20, &mom60, &r.fwd[0], &r.fwd[1], &r.fwd[2], &r.fwd[3], &r.fwd[4], &r.fwd[5], &r.fwd[6], &r.fwd[7], &r.fwd[8], &r.fwd[9], &r.fwd[10], &r.fwd[11]); err != nil {
-			return FactorResearch{}, err
+		var fwd [12]sql.NullFloat64
+		if err := rows.Scan(&r.code, &r.date, &r.close, &adj, &r.values[0], &r.values[1], &r.values[5], &mom20, &mom60,
+			&fwd[0], &fwd[1], &fwd[2], &fwd[3], &fwd[4], &fwd[5], &fwd[6], &fwd[7], &fwd[8], &fwd[9], &fwd[10], &fwd[11]); err != nil {
+			return nil, err
 		}
-		if mom20.Valid && mom60.Valid {
-			if mom20.Float64 > 0 && mom60.Float64 > 0 {
-				r.values[6] = sql.NullFloat64{Float64: ((r.close/mom20.Float64 - 1) + (r.close/mom60.Float64 - 1)) / 2, Valid: true}
+		if !stocks[r.code] || !(adj > 0) {
+			continue
+		}
+		if mom20.Valid && mom60.Valid && mom20.Float64 > 0 && mom60.Float64 > 0 {
+			r.values[6] = sql.NullFloat64{Float64: ((adj/mom20.Float64 - 1) + (adj/mom60.Float64 - 1)) / 2, Valid: true}
+		}
+		for m := range fwd {
+			if fwd[m].Valid && fwd[m].Float64 > 0 {
+				r.returns[m] = sql.NullFloat64{Float64: fwd[m].Float64/adj - 1, Valid: true}
 			}
 		}
 		all = append(all, r)
 	}
 	if err := rows.Err(); err != nil {
-		return FactorResearch{}, err
+		return nil, err
 	}
+	rows.Close()
+
+	funds, err := s.loadFactorFundamentals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	actions, err := s.loadCorpActions(ctx, fromD-10000, toD)
+	if err != nil {
+		return nil, err
+	}
+	for i := range all {
+		r := &all[i]
+		day := intDate(dateInt(r.date))
+		// 同日多份公告（如年报与一季报同日发布）只取已发布的最新报告期，保证单标的单月末仅一行。
+		for _, f := range funds[r.code] {
+			if f.published < day {
+				r.values[2], r.values[3], r.values[4] = f.roe, f.div, f.yoy
+				break
+			}
+		}
+		if !r.values[3].Valid && r.close > 0 {
+			if cash := actions.CashTTM(r.code, day); cash > 0 {
+				r.values[3] = sql.NullFloat64{Float64: 100 * cash / r.close, Valid: true}
+			}
+		}
+	}
+	return all, nil
+}
+
+// aggregateFactorResearch 按月做横截面 Rank IC、五分位组合（Q5 恒为多头组）与多头组换手统计。
+func aggregateFactorResearch(from, to string, all []factorResearchRow) FactorResearch {
 	byMonth := map[string][]factorResearchRow{}
 	for _, r := range all {
 		if len(r.date) >= 6 {
 			byMonth[r.date[:6]] = append(byMonth[r.date[:6]], r)
 		}
 	}
-	keys := []string{"value", "pb", "quality", "dividend", "growth", "lowVol", "momentum"}
-	labels := []string{"价值", "PB", "质量", "红利", "成长", "低波", "动量"}
-	out := FactorResearch{From: from, To: to, Samples: len(all), Factors: make([]FactorResearchFactor, len(keys))}
-	for i, label := range labels {
-		out.Factors[i] = FactorResearchFactor{Key: keys[i], Label: label, Quintiles: make([]float64, 5), Decay: make([]float64, 12)}
+	out := FactorResearch{From: from, To: to, Samples: len(all), Factors: make([]FactorResearchFactor, len(factorResearchSpecs))}
+	for i, spec := range factorResearchSpecs {
+		out.Factors[i] = FactorResearchFactor{Key: spec.key, Label: spec.label, Quintiles: make([]float64, 5), Decay: make([]float64, 12)}
 	}
 	months := make([]string, 0, len(byMonth))
 	for month := range byMonth {
 		months = append(months, month)
 	}
 	sort.Strings(months)
-	previousTop := make([]map[string]bool, len(keys))
-	turnoverPeriods := make([]int, len(keys))
-	decayMonths := make([][12]int, len(keys))
+	previousTop := make([]map[string]bool, len(factorResearchSpecs))
+	turnoverPeriods := make([]int, len(factorResearchSpecs))
+	decayMonths := make([][12]int, len(factorResearchSpecs))
 	for _, month := range months {
 		monthRows := byMonth[month]
-		for fi := range keys {
+		for fi, spec := range factorResearchSpecs {
 			items := make([]factorItem, 0, len(monthRows))
 			for _, row := range monthRows {
-				if !row.values[fi].Valid || math.IsNaN(row.values[fi].Float64) || row.close <= 0 {
+				v := row.values[fi]
+				if !v.Valid || math.IsNaN(v.Float64) || math.IsInf(v.Float64, 0) {
 					continue
 				}
-				if (fi == 0 || fi == 1) && row.values[fi].Float64 <= 0 {
+				if spec.positive && v.Float64 <= 0 {
 					continue
 				}
-				if !row.fwd[0].Valid {
+				if !row.returns[0].Valid {
 					continue
 				}
-				var returns [12]sql.NullFloat64
-				for m := range returns {
-					if row.fwd[m].Valid && row.fwd[m].Float64 > 0 {
-						returns[m] = sql.NullFloat64{Float64: row.fwd[m].Float64/row.close - 1, Valid: true}
-					}
+				score := v.Float64
+				if spec.lowerBetter {
+					score = -score
 				}
-				items = append(items, factorItem{code: row.code, value: row.values[fi].Float64, returns: returns})
+				items = append(items, factorItem{code: row.code, value: score, returns: row.returns})
 			}
 			out.Factors[fi].SampleCount += len(items)
 			if len(items) < 10 {
 				continue
 			}
-			sort.Slice(items, func(a, b int) bool { return items[a].value < items[b].value })
-			ranks := make([]float64, len(items))
-			for n := range items {
-				ranks[n] = float64(n) / float64(len(items)-1)
-			}
+			sort.SliceStable(items, func(a, b int) bool { return items[a].value < items[b].value })
 			ic := rankCorrelation(items)
 			out.Factors[fi].RankIC += ic
 			out.Factors[fi].IR += ic * ic
 			out.Factors[fi].Months++
 			top := make(map[string]bool)
-			loTop := 4 * len(items) / 5
-			for _, item := range items[loTop:] {
+			for _, item := range items[4*len(items)/5:] {
 				top[item.code] = true
 			}
 			if previousTop[fi] != nil {
@@ -212,9 +357,7 @@ func (s *Store) FactorResearchMonthly(ctx context.Context, from, to string) (Fac
 			}
 		}
 	}
-	encoded, _ := json.Marshal(out)
-	_, _ = s.duck.ExecContext(ctx, `INSERT INTO factor_research_cache(cache_key,payload,created_at) VALUES(?,?,current_timestamp) ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,created_at=excluded.created_at`, key, encoded)
-	return out, nil
+	return out
 }
 
 type factorItem struct {
