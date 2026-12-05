@@ -19,7 +19,7 @@ export const COMPOSITE_METRICS = {
   funding_annual: { label: '永续资金费率年化 (%)', kinds: ['crypto'], ops: LEVEL_OPS, mode: 'perp', venue: true },
   oi_growth_24h: { label: '永续持仓量 24h 增幅 (%)', kinds: ['crypto'], ops: LEVEL_OPS, mode: 'perp', venue: true },
   basis_pct: { label: '永续期现基差 (%)', kinds: ['crypto'], ops: LEVEL_OPS, mode: 'perp', venue: true },
-  perp_signal: { label: '杠杆共振信号', kinds: ['crypto'], ops: ['gte', 'lte'], mode: 'perp', venue: true, thresholds: [[1, '过热（≥1）'], [-1, '冰点（≤-1）']] },
+  perp_signal: { label: '杠杆共振信号', kinds: ['crypto'], ops: ['gte', 'lte'], mode: 'perp', venue: true, thresholds: [[1, '过热'], [-1, '冰点']] },
   news_important: { label: '关联新闻/公告最高重要度', kinds: ['stock', 'fund'], ops: ['gte'], mode: 'close', thresholds: [[1, '一般及以上'], [2, '重要及以上'], [3, '突发']], window: true },
 }
 

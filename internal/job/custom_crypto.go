@@ -56,7 +56,7 @@ func (r *Runner) cryptoBacktestPoints(ctx context.Context, spec backtest.CustomS
 			if t.Market == "perp" {
 				market = "永续"
 			}
-			spec.Target.Name = fmt.Sprintf("%s %s%s", t.Code, venue, market)
+			spec.Target.Name = fmt.Sprintf("%s %s %s", t.Code, map[string]string{"okx": "OKX", "binance": "币安"}[venue], market)
 		}
 		return pts, spec, nil
 	}

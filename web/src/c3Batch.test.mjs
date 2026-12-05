@@ -39,7 +39,7 @@ test('加密回测标的：交易对规整、市场默认现货、A 股专属规
   assert.deepEqual(cryptoTarget('eth/usdt', 'okx', 'perp'), { kind: 'crypto', code: 'ETHUSDT', name: 'ETHUSDT OKX 永续', venue: 'okx', market: 'perp' })
   assert.equal(cryptoTarget('BTCUSDT', 'ftx', 'x').market, 'spot')
   assert.equal(cryptoTarget('BTCUSDT', 'ftx').venue, undefined)
-  assert.deepEqual(cryptoRuleIssues({ target: { kind: 'crypto', code: 'BTCUSDT', name: '' }, buyRules: [{ type: 'rsi' }, { type: 'pe' }], sellRules: [{ type: 'thermo' }] }), ['pe', 'thermo'])
+  assert.deepEqual(cryptoRuleIssues({ target: { kind: 'crypto', code: 'BTCUSDT', name: '' }, buyRules: [{ type: 'rsi' }, { type: 'pe' }, { type: 'thermo' }], sellRules: [{ type: 'thermo' }] }), ['PE', '大盘温度'])
   assert.deepEqual(cryptoRuleIssues({ target: { kind: 'stock', code: '600000', name: '' }, buyRules: [{ type: 'pe' }], sellRules: [] }), [])
 })
 

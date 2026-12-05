@@ -16,11 +16,14 @@ export function cryptoTarget(symbol, venue = '', market = 'spot') {
 }
 
 // 加密标的不可用的 A 股专属规则类型（与后端 backtest.cryptoOnlyAShareRules 一致）。
-export const CRYPTO_UNSUPPORTED_RULES = ['thermo', 'valuation', 'pe', 'pb', 'roe', 'div_yield', 'profit_yoy', 'debt_ratio']
+const UNSUPPORTED_LABELS = { thermo: '大盘温度', valuation: '大盘估值分位', pe: 'PE', pb: 'PB', roe: '净资产收益率', div_yield: '滚动股息率', profit_yoy: '净利润同比', debt_ratio: '资产负债率' }
+export const CRYPTO_UNSUPPORTED_RULES = Object.keys(UNSUPPORTED_LABELS)
 
+// 返回不适用于加密标的的条件名称（去重，中文）。
 export function cryptoRuleIssues(spec) {
   if (spec?.target?.kind !== 'crypto') return []
-  return [...(spec.buyRules ?? []), ...(spec.sellRules ?? [])].filter((r) => CRYPTO_UNSUPPORTED_RULES.includes(r.type)).map((r) => r.type)
+  const types = [...(spec.buyRules ?? []), ...(spec.sellRules ?? [])].map((r) => r.type).filter((t) => t in UNSUPPORTED_LABELS)
+  return [...new Set(types)].map((t) => UNSUPPORTED_LABELS[t])
 }
 
 export const CRYPTO_BACKTEST_NOTE = '加密回测：本地 1d K 线（UTC 日界，剔除未收盘当日），按 365 天年化、小数份额成交；不支持大盘温度、估值、PE/PB 与财报条件；永续不含资金费率收支。只做历史回测与指标告警，不能生成模拟盘委托。'
