@@ -104,7 +104,7 @@ export default function SimRiskPanel() {
           <label className="field"><span>单日委托笔数上限（0 不限）</span><input className="input mono" inputMode="numeric" value={draft.maxDailyOrders} onChange={(e) => setDraft({ ...draft, maxDailyOrders: e.target.value })} /></label>
           <label className="field"><span>白名单（非空时只能买入名单内证券）</span><textarea className="input mono" rows={2} value={draft.whitelist} onChange={(e) => setDraft({ ...draft, whitelist: e.target.value })} placeholder="如 510300, 600519" /></label>
           <label className="field"><span>黑名单（禁止买入，卖出不受限）</span><textarea className="input mono" rows={2} value={draft.blacklist} onChange={(e) => setDraft({ ...draft, blacklist: e.target.value })} /></label>
-          <label className="field flex-row items-center gap-2"><input type="checkbox" checked={draft.rejectST} onChange={(e) => setDraft({ ...draft, rejectST: e.target.checked })} /><span>禁止买入 ST / *ST / 退市整理股</span></label>
+          <label className="field-check"><input type="checkbox" checked={draft.rejectST} onChange={(e) => setDraft({ ...draft, rejectST: e.target.checked })} /><span>禁止买入 ST / *ST / 退市整理股</span></label>
         </div>
         <div className="flex gap-2">
           <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>保存规则</button>
