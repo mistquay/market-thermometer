@@ -644,3 +644,15 @@ func maxInt(a, b int) int {
 	}
 	return b
 }
+
+// MaxNewsImportance 返回时间窗 [fromMS, toMS] 内关联该证券的新闻 / 公告最高重要度；没有新闻时为 0。只读本地库。
+func (s *Store) MaxNewsImportance(ctx context.Context, code string, fromMS, toMS int64) (int, error) {
+	codes := canonicalNewsCodes([]string{code})
+	if len(codes) == 0 {
+		return 0, nil
+	}
+	var v int
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(n.importance),0) FROM news_code c JOIN news_item n ON n.id=c.id
+		WHERE c.code=? AND c.ts>=? AND c.ts<=?`, codes[0], fromMS, toMS).Scan(&v)
+	return v, err
+}

@@ -11,6 +11,7 @@ import PortfolioAdvanced, { METHOD_NAMES } from './PortfolioAdvanced'
 import ResearchReportActions from './ResearchReport'
 import { portfolioReport } from './researchReports'
 import { contributionNote } from './portfolioView.mjs'
+import HoldingsNews from './HoldingsNews'
 import { benchmarkSourceLabel, industrySourceLabel } from './tdxView.mjs'
 
 const KIND_TEXT = SECURITY_KIND_TEXT
@@ -172,6 +173,7 @@ export default function Portfolio() {
               {analysis && <Analysis a={analysis} trialName={trial?.id === current.id ? trial.label : undefined} />}
               <PortfolioAdvanced key={current.id} id={current.id} onTrial={solution => setTrial({ id: current.id, label: METHOD_NAMES[solution.method], weights: solution.weights })} />
               <IndustryAttributionPanel id={current.id} />
+              <HoldingsNews codes={current.items.filter((it) => it.kind !== 'ofund').map((it) => it.code)} names={Object.fromEntries(current.items.map((it) => [it.code, it.name ?? '']))} />
               <NotesBox target={`portfolio:${current.id}`} label={current.name} />
             </>
           ) : null}

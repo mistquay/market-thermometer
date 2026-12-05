@@ -1,7 +1,7 @@
 import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BookmarkPlus, CandlestickChart, ChevronLeft, ChevronRight, Download, Filter, History, RefreshCw, RotateCcw, Star, Wallet, X } from 'lucide-react'
-import { api, ApiError, type FactorResearchResp, type FactorWeights, type ScreenerPreset, type ScreenerResp, type ScreenerRow } from './api'
+import { api, ApiError, type FactorResearchResp, type FactorWeights, type ScreenerPreset, type ScreenerResp, type ScreenerRow, type BoardWithCount } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
 import { SetAlertButton } from './PriceAlerts'
 import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFactors'
@@ -29,6 +29,9 @@ type FilterState = {
   watched: boolean
   ret20Min: string
   ret20Max: string
+  industry: string
+  board: string
+  industryPePctMax: string
   sort: string
   desc: '1' | '0'
   limit: number
@@ -53,6 +56,9 @@ const INIT: FilterState = {
   watched: false,
   ret20Min: '',
   ret20Max: '',
+  industry: '',
+  board: '',
+  industryPePctMax: '',
   sort: 'mv',
   desc: '1',
   limit: 200,
@@ -125,6 +131,17 @@ export default function Screener() {
   const [pageSize, setPageSize] = useState(25)
   const [topN, setTopN] = useState(20)
   const [applyingTop, setApplyingTop] = useState(false)
+  const [boards, setBoards] = useState<BoardWithCount[]>([])
+  useEffect(() => {
+    api.boards().then((r) => setBoards(r.items), () => setBoards([]))
+  }, [])
+  const industries = useMemo(() => boards.filter((b) => b.kind === 'industry'), [boards])
+  const concepts = useMemo(() => boards.filter((b) => b.kind === 'concept'), [boards])
+  const applyIndustry = useCallback((code: string) => {
+    if (!code) return
+    setActivePreset('')
+    setF((cur) => ({ ...cur, kind: 'stock', industry: code }))
+  }, [])
   const mounted = useRef(false)
   const requestNumber = useRef(0)
   const appliedFilters = useRef('')
@@ -171,6 +188,9 @@ export default function Screener() {
     if (st.watched) params.watched = '1'
     if (st.ret20Min) params.ret20Min = st.ret20Min
     if (st.ret20Max) params.ret20Max = st.ret20Max
+    if (st.industry) params.industry = st.industry
+    if (st.board) params.board = st.board
+    if (st.industryPePctMax) params.industryPePctMax = st.industryPePctMax
     if (refresh) params.refresh = '1'
     api
       .screener(params)
@@ -371,6 +391,8 @@ export default function Screener() {
           { key: 'pePct', label: '5年PE分位', render: (r) => <ValPctCell value={r.pePct5Y} />, sortValue: (r) => r.pePct5Y, className: 'num' },
           { key: 'pb', label: 'PB', render: (r) => r.pb == null ? '—' : fmtNumber(r.pb, 2), sortValue: (r) => r.pb, className: 'num mono' },
           { key: 'pbPct', label: '5年PB分位', render: (r) => <ValPctCell value={r.pbPct5Y} />, sortValue: (r) => r.pbPct5Y, className: 'num' },
+          { key: 'industry', label: '行业', render: (r) => r.industry ? <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-left text-[var(--ink-2)] hover:text-[var(--accent)]" title="只看该行业" onClick={(e) => { e.stopPropagation(); applyIndustry(r.industryCode ?? '') }}>{r.industry}</button> : '—', sortValue: (r) => r.industry, sortable: false },
+          { key: 'industryPePct', label: '行内PE分位', render: (r) => <ValPctCell value={r.industryPePct ?? null} />, sortValue: (r) => r.industryPePct, className: 'num', title: '同一通达信主行业内 PE(TTM) 的分位，越低越便宜；行业有效样本少于 5 只时为空' },
         )
         if (showFundamentalColumns) {
           columns.push(...([['roe', 'ROE'], ['divYieldTtm', '股息率'], ['profitYoY', '净利润同比'], ['debtRatio', '负债率']] as const).map(([key, label]) => ({ key, label, render: (r: ScreenerRow) => r[key] == null ? '—' : `${fmtNumber(r[key], 1)}%`, sortValue: (r: ScreenerRow) => r[key], className: 'num mono' })))
@@ -393,7 +415,7 @@ export default function Screener() {
     }
     columns.push({ key: 'actions', label: '快捷', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线"><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘"><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
     return columns
-  }, [isBacktest, isFundOnly, isRanked, showFundamentalColumns, toggleWatch])
+  }, [applyIndustry, isBacktest, isFundOnly, isRanked, showFundamentalColumns, toggleWatch])
 
   return (
     <div className="page">
@@ -408,6 +430,7 @@ export default function Screener() {
                 截面 {data.asOf || '—'} · 样本池 {data.universe.toLocaleString()} 只 · 命中 {data.total.toLocaleString()} 只（{data.elapsedMs}ms）
               </span>
             )}
+            {data?.boardNote && <span className="block text-xs text-[var(--warn)]">{data.boardNote}</span>}
           </p>
         </div>
         <div className="actions flex-wrap">
@@ -648,6 +671,23 @@ export default function Screener() {
               <input className={inputCls} placeholder="最小涨幅%" value={f.ret20Min} onChange={(e) => patchFilter({ ret20Min: e.target.value })} />
               <input className={inputCls} placeholder="最大涨幅%" value={f.ret20Max} onChange={(e) => patchFilter({ ret20Max: e.target.value })} />
             </div>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
+            <span>通达信行业 / 概念板块{boards.length === 0 ? '（未同步）' : ''}</span>
+            <div className="grid grid-cols-2 gap-2">
+              <select className={inputCls} aria-label="行业" value={f.industry} disabled={industries.length === 0} onChange={(e) => patchFilter({ industry: e.target.value, kind: e.target.value ? 'stock' : f.kind })}>
+                <option value="">全部行业</option>
+                {industries.map((b) => <option key={b.code} value={b.code}>{b.name}（{b.members}）</option>)}
+              </select>
+              <select className={inputCls} aria-label="概念板块" value={f.board} disabled={concepts.length === 0} onChange={(e) => patchFilter({ board: e.target.value, kind: e.target.value ? 'stock' : f.kind })}>
+                <option value="">全部概念</option>
+                {concepts.map((b) => <option key={b.code} value={b.code}>{b.name}（{b.members}）</option>)}
+              </select>
+            </div>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
+            <span>行业内 PE 分位上限 (%)</span>
+            <input className={inputCls} placeholder="如 30（行业样本 <5 只的不计）" value={f.industryPePctMax} onChange={(e) => patchFilter({ industryPePctMax: e.target.value })} />
           </label>
         </div>
       </section>

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, type NewsItem } from './api'
 import { streamHub } from './hooks/streamHub'
-import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsLLMLabel, olderCursor, planIngest, planRefillStep, refillProgress, summaryRequestCursor } from './newsLogic.mjs'
+import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsLLMLabel, olderCursor, planIngest, planRefillStep, refillProgress, summaryRequestCursor, safeExternalURL, newsCodeKind } from './newsLogic.mjs'
 
 export type NewsFilter = { market: string; important: boolean; watched: boolean; kind: 'flash' | 'announcement' }
 export type NewsSummary = { topic: string; count: number; important: boolean; minFirstSeen: number }
@@ -151,8 +151,7 @@ export function useNews() { const value = useContext(NewsContext); if (!value) t
 
 const sourceNames: Record<string, string> = { eastmoney_101: '东方财富', eastmoney_102: '东方财富', eastmoney_notice: '东方财富公告', sina_724: '新浪', wallstreetcn: '华尔街见闻', ths_724: '同花顺', jin10: '金十', okx_announce: 'OKX 公告', coindesk_rss: 'CoinDesk', cointelegraph_rss: 'Cointelegraph' }
 function sourceLabel(source: string) { return sourceNames[source] ?? source }
-function safeExternalURL(value: string) { return /^https?:\/\//i.test(value) ? value : '' }
-function codeKind(code: string) { return /^(15|16|50|51|56|58)/.test(code) ? 'fund' : 'stock' }
+const codeKind = newsCodeKind
 
 function NewsFilters() {
   const { filter, setFilter } = useNews()

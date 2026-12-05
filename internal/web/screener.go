@@ -142,12 +142,67 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	}
 	aboveMA := q.Get("aboveMa200") // "" | "1" | "0"
 	onlyWatched := q.Get("watched") == "1"
+	// 通达信主行业与行业内估值分位：先在全市场计算再筛选；板块成分只有当前快照，历史截面时在响应中披露。
+	primary, boardErr := s.primaryIndustries(ctx)
+	industryStats := screenerIndustryStats(rows, primary)
+	industryKey := strings.TrimSpace(q.Get("industry"))
+	boardKey := strings.TrimSpace(q.Get("board"))
+	var industryFilter, boardFilter *store.Board
+	var boardMembers map[string]bool
+	if industryKey != "" || boardKey != "" {
+		if boardErr != nil {
+			writeInternal(w, http.StatusInternalServerError, boardErr)
+			return
+		}
+		for _, f := range []struct {
+			key, kind string
+			dst       **store.Board
+		}{{industryKey, store.BoardIndustry, &industryFilter}, {boardKey, "", &boardFilter}} {
+			if f.key == "" {
+				continue
+			}
+			b, ok, err := s.store.FindBoard(ctx, f.key, f.kind)
+			if err != nil {
+				writeInternal(w, http.StatusInternalServerError, err)
+				return
+			}
+			if !ok {
+				writeErr(w, http.StatusBadRequest, "未找到板块："+f.key+"（先在数据页同步通达信板块）")
+				return
+			}
+			*f.dst = &b
+		}
+		if boardFilter != nil {
+			members, err := s.store.BoardMembers(ctx, boardFilter.Code)
+			if err != nil {
+				writeInternal(w, http.StatusInternalServerError, err)
+				return
+			}
+			boardMembers = make(map[string]bool, len(members))
+			for _, c := range members {
+				boardMembers[c] = true
+			}
+		}
+	}
+	industryPctMax, hasIndustryPctMax := parseOptFloat(q.Get("industryPePctMax"))
 
 	matched := make([]store.ScreenerRow, 0, 256)
 marketRows:
 	for _, row := range rows {
 		row.Watched = wSet[row.Kind+":"+row.Code]
 		if onlyWatched && !row.Watched {
+			continue
+		}
+		if st, ok := industryStats[row.Code]; ok && row.Kind == "stock" {
+			row.Industry, row.IndustryCode, row.IndustryPEPct, row.IndustryPBPct = st.board.Name, st.board.Code, st.pePct, st.pbPct
+		}
+		if industryFilter != nil && (row.Kind != "stock" || row.IndustryCode != industryFilter.Code) {
+			continue
+		}
+		if boardMembers != nil && (row.Kind != "stock" || !boardMembers[row.Code]) {
+			continue
+		}
+		if hasIndustryPctMax && (row.IndustryPEPct == nil || *row.IndustryPEPct > industryPctMax) {
 			continue
 		}
 		if kind != "all" && row.Kind != kind {
@@ -272,6 +327,14 @@ marketRows:
 			if r.Amount != nil {
 				return *r.Amount, true
 			}
+		case "industryPePct":
+			if r.IndustryPEPct != nil {
+				return *r.IndustryPEPct, true
+			}
+		case "industryPbPct":
+			if r.IndustryPBPct != nil {
+				return *r.IndustryPBPct, true
+			}
 		case "close":
 			return r.Close, true
 		default: // mv
@@ -339,6 +402,16 @@ marketRows:
 	if weights != nil {
 		response["factorWeights"] = weights
 		response["neutralFactors"] = neutralFactors
+	}
+	response["industryCoverage"] = len(industryStats)
+	if industryFilter != nil {
+		response["industry"] = industryFilter
+	}
+	if boardFilter != nil {
+		response["board"] = boardFilter
+	}
+	if asOfReq != "" && len(industryStats) > 0 {
+		response["boardNote"] = "行业与板块成分为当前通达信快照，历史截面按当前成分归类（含后视信息）"
 	}
 	writeJSON(w, http.StatusOK, response)
 }

@@ -364,8 +364,8 @@ export type PriceAlertInput = AlertTarget & {
 export type PriceAlert = PriceAlertInput & { id: number; createdAt: number; lastTriggeredAt: number }
 export type PriceAlertLog = AlertTarget & { id: number; alertId: number; metric: AlertMetric; value: number; message: string; triggeredAt: number }
 export type AlertWatchStatus = { topic: string; message: string }
-export type CompositeMetric = 'price' | 'change_pct' | 'ma20' | 'rsi14' | 'valuation_pct' | 'thermo_tier' | 'factor_rank'
-export type CompositeCondition = { kind: 'stock' | 'fund' | 'crypto' | 'index'; code: string; metric: CompositeMetric; op: 'gte' | 'lte' | 'gt' | 'lt' | 'cross_up' | 'cross_down'; threshold: number; rankN?: number }
+export type CompositeMetric = 'price' | 'change_pct' | 'ma20' | 'rsi14' | 'valuation_pct' | 'thermo_tier' | 'factor_rank' | 'news_important'
+export type CompositeCondition = { kind: 'stock' | 'fund' | 'crypto' | 'index'; code: string; metric: CompositeMetric; op: 'gte' | 'lte' | 'gt' | 'lt' | 'cross_up' | 'cross_down'; threshold: number; rankN?: number; windowHours?: number }
 export type CompositeAlert = { id: number; name: string; logic: 'and' | 'or'; conditions: CompositeCondition[]; enabled: boolean; cooldownMin: number; muteStart?: string; muteEnd?: string; lastTriggeredAt: number; createdAt: number; dailyNote?: string }
 export type CalendarEvent = { id: string | number; kind?: string; code?: string; type?: string; title: string; series?: string; date?: string; start?: string; end?: string; source?: string; closed?: boolean }
 export type IndustryAttribution = { asOf: string; benchmark: number; benchmarkLabel?: string; portfolio?: number; warning?: string; items: { category: string; portfolioWeight: number; benchmarkWeight: number; portfolioReturn: number; benchmarkReturn: number; benchmarkReturnSource?: string; allocationEffect: number; selectionEffect: number; interactionEffect: number; activeContribution: number }[]; holdings?: { code: string; kind: string; weight: number; industry: string; industrySource: string }[] }
@@ -405,6 +405,7 @@ export type ScreenerRow = {
   totalMv: number | null; amount: number | null; watched?: boolean
   ret20Fwd?: number | null; ret60Fwd?: number | null; ret120Fwd?: number | null
   roe: Num; divYieldTtm: Num; profitYoY: Num; debtRatio: Num; vol20: Num
+  industry?: string; industryCode?: string; industryPePct?: number | null; industryPbPct?: number | null
   compositeScore?: number; factorScores?: FactorWeights
 }
 export type ScreenerHorizonStat = {
@@ -451,7 +452,11 @@ export type ScreenerResp = {
   factorWeights?: FactorWeights
   neutralFactors?: (keyof FactorWeights)[]
   fundamentalCoverage: { covered: number; total: number }
+  industryCoverage?: number; boardNote?: string
+  industry?: BoardInfo; board?: BoardInfo
 }
+export type BoardInfo = { code: string; name: string; kind: 'industry' | 'concept'; updatedAt: number }
+export type BoardWithCount = BoardInfo & { members: number }
 export type ResearchNote = { id: number; target: string; title: string; content: string; tags: string; createdAt: string; updatedAt: string }
 
 export type CustomTarget = { kind: 'index' | 'stock' | 'fund'; code: string; name: string }

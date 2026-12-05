@@ -218,3 +218,92 @@ func (s *Store) StockPrimaryIndustries(ctx context.Context, codes []string) (map
 	}
 	return out, rows.Err()
 }
+
+// BoardStamp 返回板块表的版本戳（最新更新时间与板块数），用于判断内存索引是否需要重建。
+func (s *Store) BoardStamp(ctx context.Context) (string, error) {
+	var updated sql.NullInt64
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT max(updated_at), count(*) FROM board`).Scan(&updated, &n); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d/%d", updated.Int64, n), nil
+}
+
+// AllPrimaryIndustries 一次性返回全部个股的主行业（规则同 StockPrimaryIndustry），供选股器全市场富集。
+func (s *Store) AllPrimaryIndustries(ctx context.Context) (map[string]Board, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT m.stock_code, b.code, b.name, b.updated_at, c.cnt
+		FROM board_member m JOIN board b ON b.code=m.board_code AND b.kind=?
+		JOIN (SELECT board_code, COUNT(*) AS cnt FROM board_member GROUP BY board_code) c ON c.board_code=b.code`, BoardIndustry)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]Board{}
+	bestCnt := map[string]int{}
+	for rows.Next() {
+		var stock string
+		var b Board
+		var cnt int
+		if err := rows.Scan(&stock, &b.Code, &b.Name, &b.UpdatedAt, &cnt); err != nil {
+			return nil, err
+		}
+		b.Kind = BoardIndustry
+		cur, ok := out[stock]
+		if !ok || cnt < bestCnt[stock] || (cnt == bestCnt[stock] && b.Code < cur.Code) {
+			out[stock] = b
+			bestCnt[stock] = cnt
+		}
+	}
+	return out, rows.Err()
+}
+
+// BoardWithCount 是带成分股数量的板块。
+type BoardWithCount struct {
+	Board
+	Members int `json:"members"`
+}
+
+// BoardsWithCounts 返回板块列表及成分股数量（kind 为空取全部），按类别、名称排序。
+func (s *Store) BoardsWithCounts(ctx context.Context, kind string) ([]BoardWithCount, error) {
+	q := `SELECT b.code, b.name, b.kind, b.updated_at, (SELECT COUNT(*) FROM board_member m WHERE m.board_code=b.code) FROM board b`
+	var args []any
+	if kind != "" {
+		q += ` WHERE b.kind=?`
+		args = append(args, kind)
+	}
+	q += ` ORDER BY b.kind, b.name, b.code`
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []BoardWithCount{}
+	for rows.Next() {
+		var b BoardWithCount
+		if err := rows.Scan(&b.Code, &b.Name, &b.Kind, &b.UpdatedAt, &b.Members); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// FindBoard 按代码或名称（精确匹配）查找板块；kind 为空不限类别。找不到返回 false。
+func (s *Store) FindBoard(ctx context.Context, key, kind string) (Board, bool, error) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return Board{}, false, nil
+	}
+	q := `SELECT code, name, kind, updated_at FROM board WHERE (code=? OR name=?)`
+	args := []any{key, key}
+	if kind != "" {
+		q += ` AND kind=?`
+		args = append(args, kind)
+	}
+	var b Board
+	err := s.db.QueryRowContext(ctx, q+` ORDER BY (code=?) DESC, code LIMIT 1`, append(args, key)...).Scan(&b.Code, &b.Name, &b.Kind, &b.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Board{}, false, nil
+	}
+	return b, err == nil, err
+}

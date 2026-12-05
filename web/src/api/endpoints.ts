@@ -95,6 +95,7 @@ import type {
   SimOrderInput,
   SimParams,
   SimRiskRules,
+  BoardWithCount,
   SimPlan,
   SimProposal,
   SimStrategyInput,
@@ -274,8 +275,8 @@ export const api = {
     const qs = q.toString()
     return request<SecuritySeries>('GET', `/api/securities/${kind}/${encodeURIComponent(code)}/series${qs ? `?${qs}` : ''}`)
   },
-  news: (opts: { limit?: number; since?: number; after?: string; before?: string; market?: string; minImportance?: number; watched?: boolean; kind?: 'flash' | 'announcement'; collapse?: 'cluster' } = {}) =>
-    requestList<NewsItem>(`/api/news?${newsQuery(opts)}`),
+  news: (opts: { limit?: number; since?: number; after?: string; before?: string; market?: string; minImportance?: number; watched?: boolean; kind?: 'flash' | 'announcement'; collapse?: 'cluster'; codes?: string[] } = {}, signal?: AbortSignal) =>
+    requestList<NewsItem>(`/api/news?${newsQuery(opts)}`, signal),
   securityNews: (kind: string, code: string, limit = 100) => requestList<NewsItem>(`/api/securities/${kind}/${encodeURIComponent(code)}/news?limit=${limit}`),
   securityQuote: (kind: string, code: string) =>
     request<LiveQuote>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/quote`),
@@ -296,6 +297,7 @@ export const api = {
   syncFundamentals: (from = '') => request<JobStatus>('POST', '/api/screener/sync-fundamentals', { from }),
   screener: (params: Record<string, string>) =>
     request<ScreenerResp>('GET', `/api/screener?${new URLSearchParams(params).toString()}`),
+  boards: (kind: 'industry' | 'concept' | '' = '') => request<{ items: BoardWithCount[] }>('GET', `/api/boards${kind ? `?kind=${kind}` : ''}`),
   screenerPresets: () => request<{ items: ScreenerPreset[] }>('GET', '/api/screener/presets'),
   saveScreenerPreset: (name: string, filtersJson: string) =>
     request<ScreenerPreset>('POST', '/api/screener/presets', { name, filtersJson }),

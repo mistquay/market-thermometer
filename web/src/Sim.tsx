@@ -11,6 +11,7 @@ import { SimAttributionPanel, SimFollowPanel } from './SimFollow'
 import { SimJournalPanel, SimReview } from './SimJournal'
 import DataTable, { type DataColumn } from './ui/DataTable'
 import SimRiskPanel from './SimRiskPanel'
+import HoldingsNews from './HoldingsNews'
 
 const STATUS: Record<string, [string, string]> = {
   pending: ['待成交', 'tag-warn'],
@@ -318,6 +319,7 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
           </table></div>
         ) : <div className="empty">空仓。</div>}
       </section>
+      <HoldingsNews codes={(view.state.positions ?? []).map((p) => p.code)} names={view.names} />
       <SimAttributionPanel view={view} />
       <SimJournalPanel key={a.id} accountId={a.id} orders={view.orders} />
       <SimFollowPanel key={a.id} view={view} reload={reload} />

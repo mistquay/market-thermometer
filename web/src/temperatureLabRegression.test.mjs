@@ -27,6 +27,10 @@ test('temperature lab renders the OOS heatmap and stitched curve', async () => {
 test('composite factor rank explains insufficient data behavior', async () => {
   const source = await readFile(new URL('./PriceAlerts.tsx', import.meta.url), 'utf8')
   assert.match(source, /无当日截面排名时不触发/)
-  assert.match(source, /compositeMetricOptions/)
+  // 指标选项改由 compositeConditions.mjs 的 metricOptions 按标的类别过滤，并标注不适用的旧指标
+  const row = await readFile(new URL('./CompositeConditionRow.tsx', import.meta.url), 'utf8')
+  assert.match(row, /metricOptions\(condition\)/)
+  const meta = await readFile(new URL('./compositeConditions.mjs', import.meta.url), 'utf8')
+  assert.match(meta, /不适用于此标的/)
   assert.match(source, /综合因子排名条件不适用于此标的/)
 })

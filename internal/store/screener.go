@@ -37,6 +37,11 @@ type ScreenerRow struct {
 	Ret120Fwd      *float64           `json:"ret120Fwd,omitempty"` // 历史截面回测：后验 120 交易日涨跌幅
 	CompositeScore *float64           `json:"compositeScore,omitempty"`
 	FactorScores   map[string]float64 `json:"factorScores,omitempty"`
+	// 以下由 Web 层按通达信主行业在请求时富集（不写入快照）：行业内 PE/PB 分位，有效样本 <5 时为 null。
+	Industry      string   `json:"industry,omitempty"`
+	IndustryCode  string   `json:"industryCode,omitempty"`
+	IndustryPEPct *float64 `json:"industryPePct,omitempty"`
+	IndustryPBPct *float64 `json:"industryPbPct,omitempty"`
 }
 
 // BuildScreenerSnapshot 利用 DuckDB 窗口函数一次性扫描全市场最新 205 根日线及 5 年估值分位。

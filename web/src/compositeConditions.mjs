@@ -1,0 +1,64 @@
+// 复合告警条件元数据（纯函数，node --test 见 compositeConditions.test.mjs）。
+// 与后端 store.CompositeAlert.Validate 保持一致：标的类别、比较符、阈值选项与评估方式。
+
+const ALL_KINDS = ['stock', 'fund', 'crypto', 'index']
+const ALL_OPS = ['gte', 'lte', 'gt', 'lt', 'cross_up', 'cross_down']
+const LEVEL_OPS = ['gte', 'lte', 'gt', 'lt']
+
+export const OP_LABELS = { gte: '≥', lte: '≤', gt: '>', lt: '<', cross_up: '上穿', cross_down: '下穿' }
+
+// mode：realtime 盘中实时；close 交易日收盘后评估。
+export const COMPOSITE_METRICS = {
+  price: { label: '价格', kinds: ALL_KINDS, ops: LEVEL_OPS, mode: 'realtime' },
+  change_pct: { label: '涨跌幅 (%)', kinds: ALL_KINDS, ops: LEVEL_OPS, mode: 'realtime' },
+  ma20: { label: 'MA20', kinds: ['stock', 'fund'], ops: ALL_OPS, mode: 'close' },
+  rsi14: { label: 'RSI(14)', kinds: ['stock', 'fund'], ops: ALL_OPS, mode: 'close' },
+  valuation_pct: { label: '估值分位 (%)', kinds: ['stock', 'fund'], ops: ALL_OPS, mode: 'close' },
+  factor_rank: { label: '综合因子排名 (%)', kinds: ['stock'], ops: ALL_OPS, mode: 'close' },
+  thermo_tier: { label: '温度计档位（1便宜 / 2合理 / 3昂贵）', kinds: ['stock', 'fund', 'index'], ops: ALL_OPS, mode: 'close' },
+  news_important: { label: '关联新闻/公告最高重要度', kinds: ['stock', 'fund'], ops: ['gte'], mode: 'close', thresholds: [[1, '一般及以上'], [2, '重要及以上'], [3, '突发']], window: true },
+}
+
+export const DEFAULT_NEWS_WINDOW_HOURS = 24
+
+export function metricMeta(metric) {
+  return COMPOSITE_METRICS[metric] ?? { label: metric, kinds: ALL_KINDS, ops: ALL_OPS, mode: 'close' }
+}
+
+// 可选指标：适用于该标的类别的指标；当前已选但不适用的指标仍保留并标注，避免编辑旧规则时被静默改写。
+export function metricOptions(condition) {
+  return Object.entries(COMPOSITE_METRICS)
+    .filter(([value, meta]) => meta.kinds.includes(condition.kind) || value === condition.metric)
+    .map(([value, meta]) => [value, meta.kinds.includes(condition.kind) ? meta.label : `${meta.label}（不适用于此标的）`])
+}
+
+export function opsFor(metric) {
+  return metricMeta(metric).ops
+}
+
+// 切换类别 / 指标后把比较符、阈值与窗口规整到合法取值。
+export function normalizeCondition(condition) {
+  let next = { ...condition }
+  if (!metricMeta(next.metric).kinds.includes(next.kind)) {
+    const first = Object.entries(COMPOSITE_METRICS).find(([, meta]) => meta.kinds.includes(next.kind))
+    next.metric = first ? first[0] : 'price'
+  }
+  const meta = metricMeta(next.metric)
+  if (!meta.ops.includes(next.op)) next.op = meta.ops[0]
+  if (meta.thresholds && !meta.thresholds.some(([v]) => v === next.threshold)) next.threshold = meta.thresholds[0][0]
+  if (meta.window) next.windowHours = next.windowHours || DEFAULT_NEWS_WINDOW_HOURS
+  else delete next.windowHours
+  return next
+}
+
+export function isCloseMetric(metric) {
+  return metricMeta(metric).mode === 'close'
+}
+
+// 条件的中文描述，用于规则列表。
+export function describeCondition(condition) {
+  const meta = metricMeta(condition.metric)
+  const threshold = meta.thresholds?.find(([v]) => v === condition.threshold)?.[1] ?? condition.threshold
+  const window = meta.window ? `近 ${condition.windowHours || DEFAULT_NEWS_WINDOW_HOURS} 小时` : ''
+  return `${condition.code} ${window}${meta.label} ${OP_LABELS[condition.op] ?? condition.op} ${threshold}`
+}

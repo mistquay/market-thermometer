@@ -105,6 +105,7 @@ func (s *Server) registerTDXRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/tdx/unusual", s.auth(s.tdxUnusual))
 	api.HandleFunc("GET /api/tdx/top-board", s.auth(s.tdxTopBoard))
 	api.HandleFunc("GET /api/stocks/{code}/boards", s.auth(s.stockBoards))
+	api.HandleFunc("GET /api/boards", s.auth(s.boardsList))
 }
 
 func (s *Server) registerPortfolioRoutes(api *http.ServeMux) {

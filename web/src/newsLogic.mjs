@@ -67,7 +67,19 @@ export function newsQuery(opts = {}) {
   if (opts.watched) q.set('watched', '1')
   if (opts.kind) q.set('kind', opts.kind)
   if (opts.collapse) q.set('collapse', opts.collapse)
+  const codes = [...new Set((opts.codes ?? []).filter((code) => /^\d{6}$/.test(code)))].slice(0, 50)
+  if (codes.length) q.set('codes', codes.join(','))
   return q.toString()
+}
+
+// 新闻来源链接只允许 http / https（新闻是不可信文本，禁止 javascript: 等伪协议）。
+export function safeExternalURL(value) {
+  return typeof value === 'string' && /^https?:\/\//i.test(value.trim()) ? value.trim() : ''
+}
+
+// 证券代码 → 看盘类别（场内基金前缀）。
+export function newsCodeKind(code) {
+  return /^(15|16|50|51|56|58)/.test(code) ? 'fund' : 'stock'
 }
 
 // RL0a 无进展保护：游标未前进、本页没有任何新 id、或达到单次补拉页数上限时立即结束。

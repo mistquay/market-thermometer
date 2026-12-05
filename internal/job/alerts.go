@@ -858,6 +858,9 @@ func (e *AlertEngine) compositeDailyValue(ctx context.Context, condition store.A
 		}
 		return &value, nil
 	}
+	if condition.Metric == "news_important" && (condition.Kind == "stock" || condition.Kind == "fund") {
+		return e.newsImportanceValue(ctx, condition, date)
+	}
 	if condition.Kind != "stock" && condition.Kind != "fund" {
 		return nil, errCompositeNoDailyValue
 	}
@@ -896,6 +899,26 @@ func (e *AlertEngine) compositeDailyValue(ctx context.Context, condition store.A
 	default:
 		return nil, nil
 	}
+}
+
+// newsImportanceValue 返回评估日窗口内关联新闻 / 公告的最高重要度（无新闻为 0，不阻塞整条规则）。
+// 窗口终点为评估日 24:00（北京时间）与当前时刻的较早者，只查本地 news_item / news_code，不发网络请求。
+func (e *AlertEngine) newsImportanceValue(ctx context.Context, condition store.AlertCondition, date time.Time) (*float64, error) {
+	hours := condition.WindowHours
+	if hours <= 0 {
+		hours = store.DefaultNewsWindowHours
+	}
+	y, m, d := date.In(datasource.Shanghai).Date()
+	end := time.Date(y, m, d, 0, 0, 0, 0, datasource.Shanghai).AddDate(0, 0, 1)
+	if now := e.now(); now.Before(end) {
+		end = now
+	}
+	value, err := e.store.MaxNewsImportance(ctx, condition.Code, end.Add(-time.Duration(hours)*time.Hour).UnixMilli(), end.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	out := float64(value)
+	return &out, nil
 }
 
 func compositeStockDailyValue(condition store.AlertCondition, bars []datasource.StockBar) (*float64, error) {

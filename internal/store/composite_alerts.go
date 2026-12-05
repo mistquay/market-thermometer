@@ -34,7 +34,12 @@ type AlertCondition struct {
 	Op        string  `json:"op"`
 	Threshold float64 `json:"threshold"`
 	RankN     int     `json:"rankN,omitempty"`
+	// WindowHours 是 news_important 的回看窗口（小时，默认 24，1–168）。
+	WindowHours int `json:"windowHours,omitempty"`
 }
+
+// DefaultNewsWindowHours 是新闻排雷条件的默认回看窗口。
+const DefaultNewsWindowHours = 24
 
 var muteTimePattern = regexp.MustCompile(`^(?:[01][0-9]|2[0-3]):[0-5][0-9]$`)
 
@@ -61,7 +66,8 @@ func (a *CompositeAlert) Validate() error {
 	}
 	hasCloseMetric := false
 	hasRealtimeOnlyPrice := false
-	for _, c := range a.Conditions {
+	for i := range a.Conditions {
+		c := &a.Conditions[i]
 		if c.Kind != "stock" && c.Kind != "fund" && c.Kind != "crypto" && c.Kind != "index" {
 			return fmt.Errorf("条件标的类别无效")
 		}
@@ -79,6 +85,23 @@ func (a *CompositeAlert) Validate() error {
 			hasCloseMetric = true
 			if c.Kind != "stock" {
 				return fmt.Errorf("因子排名仅适用于股票")
+			}
+		case "news_important":
+			hasCloseMetric = true
+			if c.Kind != "stock" && c.Kind != "fund" {
+				return fmt.Errorf("新闻排雷条件仅适用于 A 股股票或场内基金")
+			}
+			if c.Op != "gte" {
+				return fmt.Errorf("新闻排雷条件只支持「≥」比较")
+			}
+			if c.Threshold != 1 && c.Threshold != 2 && c.Threshold != 3 {
+				return fmt.Errorf("新闻重要度阈值须为 1、2 或 3")
+			}
+			if c.WindowHours == 0 {
+				c.WindowHours = DefaultNewsWindowHours
+			}
+			if c.WindowHours < 1 || c.WindowHours > 168 {
+				return fmt.Errorf("新闻回看窗口须为 1–168 小时")
 			}
 		default:
 			return fmt.Errorf("条件指标无效")
@@ -115,7 +138,7 @@ func (a *CompositeAlert) Validate() error {
 
 func hasCloseMetricForCondition(metric string) bool {
 	switch metric {
-	case "ma20", "rsi14", "valuation_pct", "factor_rank", "thermo_tier":
+	case "ma20", "rsi14", "valuation_pct", "factor_rank", "thermo_tier", "news_important":
 		return true
 	default:
 		return false

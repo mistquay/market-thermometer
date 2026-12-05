@@ -67,6 +67,7 @@ type Server struct {
 	pmSim                 *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
 	stockSource           string       // 个股数据源名称，仅用于展示
 	screenerCache         screenerCache
+	boardIndex            boardIndex
 	marketBreadth         marketBreadthCache
 	radarState            radarState
 	liveQuotes            *job.LiveQuoteHub
