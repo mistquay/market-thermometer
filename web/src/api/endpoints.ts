@@ -2,6 +2,7 @@ import type {
   AblationResp,
   AlertWatchStatus,
   AppConfig,
+  AppConfigSaveResp,
   AppConfigResp,
   AuditEntry,
   BacktestResp,
@@ -160,8 +161,8 @@ export const api = {
     request<{ ok: boolean }>('POST', '/api/auth/password', { oldPassword, newPassword }),
   appConfig: () => request<AppConfigResp>('GET', '/api/config'),
   saveAppConfig: (cfg: AppConfig, confirmPublic = false) =>
-    request<{ ok: boolean; config: AppConfig; hotApplied?: string[]; restartRequired?: boolean }>('PUT', '/api/config', { ...cfg, confirmPublic }),
-  resetAppConfig: () => request<{ ok: boolean; config: AppConfig; restartRequired?: boolean }>('POST', '/api/config/reset'),
+    request<AppConfigSaveResp>('PUT', '/api/config', { ...cfg, confirmPublic }),
+  resetAppConfig: () => request<AppConfigSaveResp>('POST', '/api/config/reset'),
   testProxy: (httpProxy: string, targetUrl = '') =>
     request<{ ok: boolean; elapsedMs: number; status?: number; error?: string; target: string }>('POST', '/api/config/test-proxy', { httpProxy, targetUrl }),
   me: () => request<{ ok: boolean }>('GET', '/api/auth/me'),

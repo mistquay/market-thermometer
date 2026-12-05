@@ -526,11 +526,38 @@ export default function App() {
 }
 
 function NewsButton() {
-  const { unread, markRead } = useNews(); const [open, setOpen] = useState(false)
+  const { unread, setDrawerOpen } = useNews()
+  const [open, setOpen] = useState(false)
+  const drawerRef = useRef<HTMLElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    const handler = () => { setOpen(true); markRead() }
+    const handler = () => setOpen(true)
     window.addEventListener('mt-open-news', handler)
     return () => window.removeEventListener('mt-open-news', handler)
-  }, [markRead])
-  return <><button type="button" className="btn btn-ghost relative text-xs" onClick={() => { setOpen(value => !value); markRead() }}>快讯{unread > 0 && <span className="ml-1 rounded-full bg-[var(--bad)] px-1.5 text-[10px] text-white">{unread > 99 ? '99+' : unread}</span>}</button>{open && <aside className="fixed right-3 top-16 z-50 w-[min(420px,calc(100vw-1.5rem))] rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl"><div className="mb-3 flex items-center justify-between"><strong>实时快讯</strong><button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={() => setOpen(false)}>关闭</button></div><NewsList /></aside>}</>
+  }, [])
+  // P9-B3：抽屉打开期间不累计未读；Escape 与点击抽屉外部关闭。
+  useEffect(() => {
+    setDrawerOpen(open)
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (!target || drawerRef.current?.contains(target) || buttonRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    document.addEventListener('pointerdown', onPointer)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.removeEventListener('pointerdown', onPointer)
+    }
+  }, [open, setDrawerOpen])
+  useEffect(() => () => setDrawerOpen(false), [setDrawerOpen])
+  return <>
+    <button ref={buttonRef} type="button" className="btn btn-ghost relative text-xs" aria-expanded={open} onClick={() => setOpen(value => !value)}>快讯{unread > 0 && <span className="ml-1 rounded-full bg-[var(--bad)] px-1.5 text-[10px] text-white">{unread > 99 ? '99+' : unread}</span>}</button>
+    {open && <aside ref={drawerRef} aria-label="实时快讯" className="fixed right-3 top-16 z-50 flex max-h-[calc(100vh-5.5rem)] w-[min(420px,calc(100vw-1.5rem))] flex-col rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl">
+      <div className="mb-3 flex shrink-0 items-center justify-between"><strong>实时快讯</strong><button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={() => setOpen(false)}>关闭</button></div>
+      <NewsList scroll />
+    </aside>}
+  </>
 }

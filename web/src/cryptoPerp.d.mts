@@ -22,3 +22,4 @@ export function liqTotals(rows: LiqRow[] | undefined | null, nowMs: number): { l
 export function liqSummaryText(s: { count: number; qtyUsd: number; qtyUsdMissing: number; from: number; to: number } | null | undefined): string
 export const BASIS_POINT_RATIO: number
 export function basisIncomplete(basis: unknown[] | undefined | null, days?: number): boolean
+export const PERP_SETTINGS_HREF: string

@@ -434,8 +434,8 @@ export default function Screener() {
       </div>
 
       <div className="tabs-bar" role="tablist" aria-label="选股研究模块">
-        <button type="button" className={!research ? 'on' : ''} role="tab" aria-selected={!research} onClick={() => setResearch(null)}>选股筛选</button>
-        <button type="button" className={research ? 'on' : ''} role="tab" aria-selected={!!research} onClick={loadResearch} disabled={researchBusy}>{researchBusy ? '因子研究计算中…' : '因子研究'}</button>
+        <button type="button" className={`tab-btn ${!research ? 'on' : ''}`} role="tab" aria-selected={!research} onClick={() => setResearch(null)}>选股筛选</button>
+        <button type="button" className={`tab-btn ${research ? 'on' : ''}`} role="tab" aria-selected={!!research} onClick={loadResearch} disabled={researchBusy}>{researchBusy ? '因子研究计算中…' : '因子研究'}</button>
       </div>
       {research && <section className="panel overflow-hidden" aria-label="因子研究">
         <div className="panel-head"><strong>月度因子研究</strong><span className="muted text-xs">{research.from} 至 {research.to} · 样本 {research.samples.toLocaleString()} 行</span></div>

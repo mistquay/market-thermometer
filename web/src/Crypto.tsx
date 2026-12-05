@@ -551,7 +551,7 @@ export default function Crypto() {
                 <button
                   className={market === 'perp' ? 'on' : ''}
                   disabled={!perpOk}
-                  title={perpOk ? undefined : '未启用永续或该品种未配置（设置 → 加密）'}
+                  title={perpOk ? undefined : '未启用永续或该品种未配置：前往「系统设置 → 加密永续合约」开启'}
                   onClick={() => selectMarket('perp')}
                 >
                   永续

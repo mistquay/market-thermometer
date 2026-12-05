@@ -195,9 +195,7 @@ func (s *Server) savePlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	p.SetConfig(cfg)
 	p.SetEnabled(req.Enabled)
-	if s.opt.OnReload != nil {
-		_ = s.opt.OnReload(r.Context())
-	}
+	_ = s.reloadRuntime(r.Context(), "plugin.config") // 失败已记录日志
 	s.audit(r.Context(), "plugin.config", m.ID(), map[string]any{"enabled": req.Enabled})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

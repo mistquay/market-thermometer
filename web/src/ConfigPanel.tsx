@@ -1,7 +1,8 @@
 import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useState } from 'react'
 import { Archive, CheckCircle2, Database, Download, Globe, HardDriveDownload, KeyRound, PackagePlus, Save, Sparkles, Trash2, Wifi } from 'lucide-react'
-import { api, ApiError, type AppConfig, type AppConfigResp, type EngineStats } from './api'
+import { api, ApiError, type AppConfig, type AppConfigResp, type AppConfigSaveResp, type EngineStats } from './api'
+import { saveResultMessage, withNetworkDraft, type NetworkDraft } from './settingsConfig.mjs'
 import { useConfirm, useToast } from './ui/Feedback'
 
 const inputCls =
@@ -14,11 +15,17 @@ function formatBytes(n?: number) {
   return `${fmtNumber(n / 1024,0)} KB`
 }
 
-export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
-  const [resp, setResp] = useState<AppConfigResp | null>(null)
-  const [cfg, setCfg] = useState<AppConfig | null>(null)
-  const [allowedHosts, setAllowedHosts] = useState('')
-  const [eng, setEng] = useState<EngineStats | null>(null)
+function networkDraft(cfg: AppConfig): NetworkDraft {
+  return { httpProxy: cfg.httpProxy ?? '', listen: cfg.listen ?? '', backfillStart: cfg.backfillStart ?? '', allowedHosts: cfg.allowedHosts?.join(', ') ?? '' }
+}
+
+/**
+ * P9-B3：系统配置面板。AppConfig 由 Settings 统一托管并下发（resp），本面板只编辑网络与基础字段的草稿，
+ * 保存时以最新共享快照合并草稿，保存结果经 onConfigSaved 回写父级，避免跨卡片整份 PUT 互相覆盖。
+ */
+export function ConfigPanel({ resp, onConfigSaved, onSaved }: { resp: AppConfigResp; onConfigSaved: (r: AppConfigSaveResp) => void; onSaved?: () => void }) {
+  const [draft, setDraft] = useState<NetworkDraft>(() => networkDraft(resp.config))
+  const [eng, setEng] = useState<EngineStats | null>(resp.engineStats ?? null)
   const [tickBooks, setTickBooks] = useState(0)
   const [migrationBackups, setMigrationBackups] = useState<{ name: string; bytes: number }[]>([])
   const [busy, setBusy] = useState(false)
@@ -37,15 +44,6 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
   const [pwBusy, setPwBusy] = useState(false)
 
   const load = useCallback(() => {
-    api.appConfig().then(
-      (r) => {
-        setResp(r)
-        setCfg(structuredClone(r.config))
-        setAllowedHosts(r.config.allowedHosts?.join(', ') ?? '')
-        if (r.engineStats) setEng(r.engineStats)
-      },
-      (e: Error) => setError(e.message),
-    )
     api.storageState().then(
       (st) => {
         setEng(st.engineStats)
@@ -61,11 +59,10 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
   }, [load])
 
   const saveNetwork = async () => {
-    if (!cfg) return
-    const listen = cfg.listen.trim()
+    const listen = draft.listen.trim()
     const host = listen.slice(0, listen.lastIndexOf(':')).toLowerCase()
     const loopback = host === 'localhost' || host === 'localhost.' || host === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(host)
-    const confirmPublic = listen !== (resp?.config.listen ?? resp?.defaults.listen) && listen.includes(':') && !loopback
+    const confirmPublic = listen !== (resp.config.listen ?? resp.defaults.listen) && listen.includes(':') && !loopback
     if (confirmPublic && !(await confirm({
       title: '确认开放网络访问',
       message: `监听地址 ${listen} 将在重启后允许其他设备访问。请仅在受信任的网络中使用。`,
@@ -75,10 +72,11 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
     setBusy(true)
     setError('')
     try {
-      const r = await api.saveAppConfig({ ...cfg, allowedHosts: allowedHosts.split(/[,，\s]+/).filter(Boolean) }, confirmPublic)
-      setCfg(structuredClone(r.config))
-      toast.success(r.restartRequired ? '配置已保存，访问设置将在重启后生效' : '网络与基础设置已保存并立即生效')
-      load()
+      const r = await api.saveAppConfig(withNetworkDraft(resp.config, draft), confirmPublic)
+      setDraft(networkDraft(r.config))
+      onConfigSaved(r)
+      const message = saveResultMessage(r, '网络与基础设置已保存')
+      toast[message.level](message.text)
       onSaved?.()
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e))
@@ -88,11 +86,10 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
   }
 
   const testProxy = async () => {
-    if (!cfg) return
     setTestingProxy(true)
     setProxyResult(null)
     try {
-      const r = await api.testProxy(cfg.httpProxy)
+      const r = await api.testProxy(draft.httpProxy)
       if (r.ok) {
         setProxyResult({ ok: true, text: `连通正常（HTTP ${r.status} · ${r.elapsedMs}ms）` })
       } else {
@@ -244,10 +241,6 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
     }
   }
 
-  if (!resp || !cfg) {
-    return <div className="panel empty">{error ? <span className="bad-text">{error}</span> : '加载设置中…'}</div>
-  }
-
   const snapshots = eng?.snapshots ?? []
 
   return (
@@ -272,13 +265,13 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
               <input
                 className={`${inputCls} flex-1`}
                 placeholder="例如 http://127.0.0.1:7890"
-                value={cfg.httpProxy}
-                onChange={(e) => setCfg({ ...cfg, httpProxy: e.target.value })}
+                value={draft.httpProxy}
+                onChange={(e) => setDraft({ ...draft, httpProxy: e.target.value })}
               />
               <button
                 type="button"
                 className="btn shrink-0 text-xs"
-                disabled={testingProxy || !cfg.httpProxy.trim()}
+                disabled={testingProxy || !draft.httpProxy.trim()}
                 onClick={testProxy}
               >
                 <Wifi className="h-3.5 w-3.5" />
@@ -296,15 +289,15 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
             <span className="font-medium text-[var(--ink)]">Web 访问地址与端口</span>
             <input
               className={inputCls}
-              value={cfg.listen}
-              onChange={(e) => setCfg({ ...cfg, listen: e.target.value })}
+              value={draft.listen}
+              onChange={(e) => setDraft({ ...draft, listen: e.target.value })}
             />
             <small className="text-[11px] text-[var(--ink-3)]">默认 127.0.0.1:8080（仅本机可访问）</small>
           </label>
 
           <label className="flex flex-col gap-1.5 text-xs text-[var(--ink-2)]">
             <span className="font-medium text-[var(--ink)]">额外允许的主机名</span>
-            <input className={inputCls} value={allowedHosts} onChange={(e) => setAllowedHosts(e.target.value)} />
+            <input className={inputCls} value={draft.allowedHosts} onChange={(e) => setDraft({ ...draft, allowedHosts: e.target.value })} />
             <small className="text-[11px] text-[var(--ink-3)]">填写反向代理使用的域名或 IP，多个地址用逗号分隔。</small>
           </label>
 
@@ -313,8 +306,8 @@ export function ConfigPanel({ onSaved }: { onSaved?: () => void }) {
             <input
               type="date"
               className={inputCls}
-              value={cfg.backfillStart}
-              onChange={(e) => setCfg({ ...cfg, backfillStart: e.target.value })}
+              value={draft.backfillStart}
+              onChange={(e) => setDraft({ ...draft, backfillStart: e.target.value })}
             />
             <small className="text-[11px] text-[var(--ink-3)]">全量回填时拉取该日期以来的历史数据</small>
           </label>

@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -129,6 +131,60 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// configHotReloadKeys / configRestartKeys 声明配置分区的生效方式，必须与 cmd/mt 的 applyRuntime 实际行为一致：
+//   - polymarket 的 source/series/historyDays/everyMin/proxy 经 applyRuntimePM 热重建，strategy.minEdge/df 经 UpdateParams 热更新；
+//   - polymarket.book（盘口采集器）与 polymarket.strategy.shadow（影子策略）只在启动时构建，修改后需重启。
+var (
+	configHotReloadKeys = []string{"httpProxy", "backfillStart", "sources", "stocks", "funds", "crypto", "polymarket", "news"}
+	configRestartKeys   = []string{"listen", "allowedHosts", "polymarket.book", "polymarket.strategy.shadow"}
+)
+
+// restartKeysChanged 返回本次保存中变更了的「需重启生效」配置项。
+func restartKeysChanged(prev, next *config.Config) []string {
+	var changed []string
+	prevListen := config.Default().Listen
+	var prevHosts []string
+	var prevBook config.PMBook
+	prevShadow := false
+	if prev != nil {
+		prevListen, prevHosts, prevBook, prevShadow = prev.Listen, prev.AllowedHosts, prev.Polymarket.Book, prev.Polymarket.Strategy.Shadow
+	}
+	if prevListen != next.Listen {
+		changed = append(changed, "listen")
+	}
+	if !slices.Equal(prevHosts, next.AllowedHosts) {
+		changed = append(changed, "allowedHosts")
+	}
+	if prev != nil && !reflect.DeepEqual(normalizedBook(prevBook), normalizedBook(next.Polymarket.Book)) {
+		changed = append(changed, "polymarket.book")
+	}
+	if prev != nil && prevShadow != next.Polymarket.Strategy.Shadow {
+		changed = append(changed, "polymarket.strategy.shadow")
+	}
+	return changed
+}
+
+func normalizedBook(book config.PMBook) config.PMBook {
+	if len(book.Series) == 0 {
+		book.Series = nil
+	}
+	return book
+}
+
+// reloadRuntime 触发运行时热重载；失败时记录日志并返回给调用方用于提示（不再静默吞掉）。
+func (s *Server) reloadRuntime(ctx context.Context, reason string) error {
+	if s.opt.OnReload == nil {
+		return nil
+	}
+	if err := s.opt.OnReload(ctx); err != nil {
+		log.Printf("运行时热重载失败（%s）: %v", reason, err)
+		return err
+	}
+	return nil
+}
+
+const reloadFailedWarning = "配置已保存，但运行时热重载失败，部分配置需重启后生效（详见服务日志）"
+
 // configGet 返回数据库化的全部系统配置、存储引擎状态与热重载信息。
 func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 	cfg, source, updatedAt, ok, err := s.store.LoadAppConfig(r.Context())
@@ -154,9 +210,10 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 		"dbPath":          mainPath,
 		"tickDbPath":      tickPath,
 		"engineStats":     s.store.EngineStats(),
-		"hotReloadKeys":   []string{"httpProxy", "backfillStart", "sources", "stocks", "funds", "crypto", "polymarket", "news"},
-		"restartKeys":     []string{"listen", "allowedHosts"},
-		"pluginsReadOnly": false,
+		"hotReloadKeys":   configHotReloadKeys,
+		"restartKeys":     configRestartKeys,
+		"pluginsReadOnly": true, // configSave 始终保留旧 Plugins，Web 端不可写
+
 	})
 }
 
@@ -221,25 +278,33 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 		s.opt.PMShadow.UpdateParams(next.Polymarket.Strategy.MinEdge, next.Polymarket.Strategy.DF)
 		hotApplied = append(hotApplied, "polymarket.strategy.minEdge", "polymarket.strategy.df")
 	}
+	var warnings []string
 	if s.opt.OnReload != nil {
-		if rerr := s.opt.OnReload(r.Context()); rerr == nil {
+		if rerr := s.reloadRuntime(r.Context(), "config.save"); rerr == nil {
 			hotApplied = append(hotApplied, "runtime")
+		} else {
+			warnings = append(warnings, reloadFailedWarning)
 		}
 	}
 
-	restartRequired := prevListen != next.Listen || (prev == nil && len(next.AllowedHosts) > 0) || (prev != nil && !slices.Equal(prev.AllowedHosts, next.AllowedHosts))
+	restartChanged := restartKeysChanged(prev, &next)
+	restartRequired := len(restartChanged) > 0
 
 	s.audit(r.Context(), "config.save", "app_config", map[string]any{
 		"listen":          next.Listen,
 		"httpProxy":       next.HTTPProxy,
 		"hotApplied":      hotApplied,
 		"restartRequired": restartRequired,
+		"restartKeys":     restartChanged,
+		"reloadFailed":    len(warnings) > 0,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":              true,
 		"config":          next,
 		"hotApplied":      hotApplied,
 		"restartRequired": restartRequired,
+		"restartKeys":     restartChanged,
+		"warnings":        warnings,
 	})
 }
 
@@ -260,11 +325,12 @@ func (s *Server) configReset(w http.ResponseWriter, r *http.Request) {
 	if s.opt.PMShadow != nil {
 		s.opt.PMShadow.UpdateParams(def.Polymarket.Strategy.MinEdge, def.Polymarket.Strategy.DF)
 	}
-	if s.opt.OnReload != nil {
-		_ = s.opt.OnReload(r.Context())
+	var warnings []string
+	if err := s.reloadRuntime(r.Context(), "config.reset"); err != nil {
+		warnings = append(warnings, reloadFailedWarning)
 	}
-	s.audit(r.Context(), "config.reset", "app_config", map[string]any{"resetTo": "default"})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": def, "restartRequired": restartRequired})
+	s.audit(r.Context(), "config.reset", "app_config", map[string]any{"resetTo": "default", "reloadFailed": len(warnings) > 0})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": def, "restartRequired": restartRequired, "warnings": warnings})
 }
 
 // configTestProxy 一键检测出站代理连通性。

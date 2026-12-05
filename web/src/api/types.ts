@@ -204,7 +204,7 @@ export type AppConfig = {
   stocks: { sources: string[] | null; fundSources: string[] | null; skipFunds: boolean; concurrency: number; options: Record<string, Record<string, unknown>> }
   funds: { sources: string[] | null }
   plugins?: { dir: string; command: string[]; timeoutS: number; config?: Record<string, string>; disabled?: boolean }[] | null
-  crypto: { sources: string[] | null; symbols: string[] | null; history: Record<string, number>; everyMin: number; proxy: boolean; options: Record<string, Record<string, unknown>>; primary?: string }
+  crypto: { sources: string[] | null; symbols: string[] | null; history: Record<string, number>; everyMin: number; proxy: boolean; options: Record<string, Record<string, unknown>>; primary?: string; perp?: CryptoPerpConfig }
   polymarket: {
     source: string; series: string[] | null; historyDays: number; everyMin: number; proxy: boolean
     book: { everyMs: number; levels: number; keepDays: number; series?: string[] | null; ws: boolean }
@@ -215,7 +215,19 @@ export type AppConfig = {
     retention: { defaultDays: number; importantDays: number; announcementDays: number }
     proxy: boolean
     push?: NewsPushConfig
+    llmTags?: boolean // 新闻 LLM 打标签（默认关闭）
   }
+}
+
+// X2 永续合约行情与同步配置（crypto.perp），默认关闭。
+export type CryptoPerpConfig = {
+  enabled: boolean
+  venues: string[] | null // okx / binance
+  symbols: string[] | null // 统一写法，如 BTCUSDT
+  history?: Record<string, number> | null
+  fundingDays?: number
+  oiPeriod?: string
+  oiDays?: number
 }
 export type SnapshotInfo = {
   name: string
@@ -249,6 +261,8 @@ export type AppConfigResp = {
   restartKeys: string[]
   pluginsReadOnly: boolean
 }
+
+export type AppConfigSaveResp = { ok: boolean; config: AppConfig; hotApplied?: string[]; restartRequired?: boolean; restartKeys?: string[]; warnings?: string[] | null }
 
 export type ScoreSeries = {
   paramsVersion: string

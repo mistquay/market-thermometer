@@ -5,7 +5,7 @@ import { useLiveStream } from './hooks/useLiveStream'
 import { marketPalette, type Market } from './marketPalette'
 import { fmtNumber } from './fmt'
 import {
-  basisIncomplete, chartTimeLabel, fmtAnnualPct, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, insufficientSignals,
+  PERP_SETTINGS_HREF, basisIncomplete, chartTimeLabel, fmtAnnualPct, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, insufficientSignals,
   liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, panelVenue, signalBadgeLabel, triggeredSignals, type LiqRow,
 } from './cryptoPerp.mjs'
 
@@ -186,7 +186,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
 
   if (!perpOk) {
     return <section className="panel px-4 py-3 text-xs text-[var(--ink-2)]" aria-label="合约指标">
-      未启用永续或该品种未配置（设置 → 加密）
+      未启用永续或该品种未配置。<a className="text-[var(--accent)]" href={PERP_SETTINGS_HREF}>前往「系统设置 → 加密永续合约」开启</a>
     </section>
   }
 

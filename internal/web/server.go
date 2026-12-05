@@ -495,7 +495,7 @@ func (s *Server) saveMetricRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.opt.OnReload != nil {
-		_ = s.opt.OnReload(r.Context())
+		_ = s.reloadRuntime(r.Context(), "metric.route") // 失败已记录日志
 	} else {
 		_ = s.hub.Reload(ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second}, Now: s.now}, cfg.Sources.Enabled, cfg.Sources.Routes, cfg.Sources.Options)
 	}

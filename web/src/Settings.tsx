@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bell, Clock, FileCheck2, Newspaper, Plus, Save, Send, Shield, Trash2 } from 'lucide-react'
-import { api, ApiError, type AppConfig, type AuditEntry, type NotifyChannel, type NotifyKind, type NotifyState } from './api'
+import { Bell, Clock, Coins, FileCheck2, Newspaper, Plus, RefreshCw, Save, Send, Shield, Trash2 } from 'lucide-react'
+import { api, ApiError, type AppConfig, type AppConfigResp, type AppConfigSaveResp, type AuditEntry, type NotifyChannel, type NotifyKind, type NotifyState } from './api'
+import { PERP_VENUES, mergeConfigSection, readPerpForm, saveResultMessage, validatePerpForm, withCryptoPerp, type PerpForm } from './settingsConfig.mjs'
 import { ConfigPanel } from './ConfigPanel'
 import { defaultNewsPush, readNewsPush, withNewsPush, type NewsPushSettings } from './newsLogic.mjs'
 import { useConfirm, useToast } from './ui/Feedback'
@@ -57,8 +58,13 @@ const NEWS_SOURCE_CHOICES: { key: string; label: string; defaultOn: boolean; des
 const newsSourceFlags = (sources: string[] | null | undefined): Record<string, boolean> =>
   Object.fromEntries(NEWS_SOURCE_CHOICES.map((s) => [s.key, sources ? sources.includes(s.key) : s.defaultOn]))
 
+function initialSettingsTab(): SettingsTab {
+  const tab = new URLSearchParams(location.hash.split('?')[1] ?? '').get('tab')
+  return tab === 'system' || tab === 'audit' ? tab : 'notify'
+}
+
 export default function Settings() {
-  const [tab, setTab] = useState<SettingsTab>('notify')
+  const [tab, setTab] = useState<SettingsTab>(initialSettingsTab)
   const [state, setState] = useState<NotifyState | null>(null)
   const [audits, setAudits] = useState<AuditEntry[]>([])
   const [auditFilter, setAuditFilter] = useState('')
@@ -67,7 +73,13 @@ export default function Settings() {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [tests, setTests] = useState<Record<number, { busy: boolean; error?: string; ok?: boolean }>>({})
   const [dailyBusy, setDailyBusy] = useState(false)
-  const [appCfg, setAppCfg] = useState<AppConfig | null>(null)
+  // P9-B3：AppConfig 单一状态源，ConfigPanel 与本页各卡片共享；每次保存都基于最新快照合并。
+  const [cfgResp, setCfgResp] = useState<AppConfigResp | null>(null)
+  const [cfgError, setCfgError] = useState('')
+  const [cfgLoading, setCfgLoading] = useState(true)
+  const appCfg: AppConfig | null = cfgResp?.config ?? null
+  const [perpForm, setPerpForm] = useState<PerpForm>(() => readPerpForm(null))
+  const [perpBusy, setPerpBusy] = useState(false)
   const [newsPush, setNewsPush] = useState<NewsPushSettings>(defaultNewsPush)
   const [newsPushBusy, setNewsPushBusy] = useState(false)
   const [newsSources, setNewsSources] = useState<Record<string, boolean>>({})
@@ -95,12 +107,31 @@ export default function Settings() {
 
   useEffect(load, [load])
   useEffect(loadAudits, [loadAudits])
-  useEffect(() => {
-    api.appConfig().then(
-      (r) => { setAppCfg(r.config); setNewsPush(readNewsPush(r.config)); setNewsSources(newsSourceFlags(r.config.news.sources)); setCryptoPrimary(r.config.crypto.primary ?? 'auto') },
-      () => {},
-    )
+  const syncDrafts = useCallback((cfg: AppConfig) => {
+    setNewsPush(readNewsPush(cfg))
+    setNewsSources(newsSourceFlags(cfg.news.sources))
+    setCryptoPrimary(cfg.crypto.primary ?? 'auto')
+    setPerpForm(readPerpForm(cfg))
   }, [])
+  const loadConfig = useCallback(() => {
+    setCfgLoading(true)
+    setCfgError('')
+    api.appConfig().then(
+      (r) => { setCfgResp(r); syncDrafts(r.config) },
+      (e: Error) => setCfgError(e.message || '系统配置加载失败'),
+    ).finally(() => setCfgLoading(false))
+  }, [syncDrafts])
+  useEffect(loadConfig, [loadConfig])
+  // 保存成功后把服务端规范化后的配置写回共享状态（只更新 config，其余元数据保留）。
+  const applySaved = useCallback((r: AppConfigSaveResp) => {
+    setCfgResp((current) => (current ? { ...current, config: r.config } : current))
+  }, [])
+  const notifySaved = (r: AppConfigSaveResp, okText: string) => {
+    applySaved(r)
+    const message = saveResultMessage(r, okText)
+    toast[message.level](message.text)
+    loadAudits()
+  }
 
   async function run(f: () => Promise<unknown>) {
     setError('')
@@ -200,10 +231,8 @@ export default function Settings() {
       setNewsPushBusy(true)
       try {
         const r = await api.saveAppConfig(withNewsPush(appCfg, newsPush))
-        setAppCfg(r.config)
         setNewsPush(readNewsPush(r.config))
-        toast.success('新闻推送设置已保存并立即生效')
-        loadAudits()
+        notifySaved(r, '新闻推送设置已保存并立即生效')
       } finally {
         setNewsPushBusy(false)
       }
@@ -216,11 +245,9 @@ export default function Settings() {
       setNewsSourcesBusy(true)
       try {
         const sources = NEWS_SOURCE_CHOICES.filter((s) => newsSources[s.key]).map((s) => s.key)
-        const r = await api.saveAppConfig({ ...appCfg, news: { ...appCfg.news, sources } })
-        setAppCfg(r.config)
+        const r = await api.saveAppConfig(mergeConfigSection(appCfg, { news: { ...appCfg.news, sources } }))
         setNewsSources(newsSourceFlags(r.config.news.sources))
-        toast.success('新闻源设置已保存并立即生效')
-        loadAudits()
+        notifySaved(r, '新闻源设置已保存并立即生效')
       } finally {
         setNewsSourcesBusy(false)
       }
@@ -232,13 +259,26 @@ export default function Settings() {
       if (!appCfg) return
       setCryptoPrimaryBusy(true)
       try {
-        const r = await api.saveAppConfig({ ...appCfg, crypto: { ...appCfg.crypto, primary: cryptoPrimary } })
-        setAppCfg(r.config)
+        const r = await api.saveAppConfig(mergeConfigSection(appCfg, { crypto: { ...appCfg.crypto, primary: cryptoPrimary } }))
         setCryptoPrimary(r.config.crypto.primary ?? 'auto')
-        toast.success('加密默认交易所已保存并立即生效')
-        loadAudits()
+        notifySaved(r, '加密默认交易所已保存并立即生效')
       } finally {
         setCryptoPrimaryBusy(false)
+      }
+    })
+
+  // P9-B3：加密永续合约（crypto.perp）可视化配置，保存后由后端 ReconfigurePerp 热生效。
+  const perpError = validatePerpForm(perpForm)
+  const savePerp = () =>
+    run(async () => {
+      if (!appCfg || perpError) return
+      setPerpBusy(true)
+      try {
+        const r = await api.saveAppConfig(withCryptoPerp(appCfg, perpForm))
+        setPerpForm(readPerpForm(r.config))
+        notifySaved(r, perpForm.enabled ? '永续合约已启用并立即生效' : '永续合约已关闭')
+      } finally {
+        setPerpBusy(false)
       }
     })
 
@@ -254,6 +294,15 @@ export default function Settings() {
       </div>
 
       {error && <div className="error" role="alert">{error}</div>}
+      {cfgError && (
+        <div className="error flex flex-wrap items-center gap-2" role="alert">
+          <span>系统配置加载失败：{cfgError}。依赖配置的保存按钮已暂停，以免用不完整的配置覆盖服务端。</span>
+          <button type="button" className="btn btn-ghost h-7 px-2.5 text-xs" disabled={cfgLoading} onClick={loadConfig}>
+            <RefreshCw className={`h-3.5 w-3.5 ${cfgLoading ? 'animate-spin' : ''}`} />
+            重试
+          </button>
+        </div>
+      )}
 
       <div className="tabs-bar" role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'notify'} className={`tab-btn ${tab === 'notify' ? 'on' : ''}`} onClick={() => setTab('notify')}>
@@ -635,8 +684,45 @@ export default function Settings() {
           </div>
           <p className="muted mt-2 mb-0 text-xs">决定「自动」模式与旧版实时主题的首选取价交易所；保存后热生效，无需重启。</p>
         </section>
+        <section className="panel overflow-hidden" id="crypto-perp">
+          <div className="panel-head border-b border-[var(--line)]">
+            <Coins className="h-4 w-4 text-[var(--accent)]" />
+            <strong>加密永续合约</strong>
+            <span className="muted text-xs">资金费率、持仓量、基差与强平推流（只做行情分析，不下单）；保存后热生效</span>
+          </div>
+          <div className="flex flex-col gap-3 p-4 text-sm">
+            <label className="inline-flex items-center gap-2">
+              <input type="checkbox" checked={perpForm.enabled} onChange={(e) => setPerpForm({ ...perpForm, enabled: e.target.checked })} />
+              启用永续合约行情与同步
+            </label>
+            <fieldset className="flex flex-wrap items-center gap-3 border-0 p-0" disabled={!perpForm.enabled}>
+              <legend className="mb-1 text-xs text-[var(--ink-2)]">交易所（按顺序回退）</legend>
+              {PERP_VENUES.map((venue) => (
+                <label key={venue} className="inline-flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={perpForm.venues.includes(venue)}
+                    onChange={(e) => setPerpForm({ ...perpForm, venues: e.target.checked ? [...perpForm.venues, venue] : perpForm.venues.filter((v) => v !== venue) })}
+                  />
+                  {venue === 'okx' ? 'OKX' : '币安（合约 REST 需配置加密代理）'}
+                </label>
+              ))}
+            </fieldset>
+            <label className="field">
+              <span>监控品种（逗号分隔，统一写法如 BTCUSDT）</span>
+              <input className="input" value={perpForm.symbolsText} disabled={!perpForm.enabled} onChange={(e) => setPerpForm({ ...perpForm, symbolsText: e.target.value })} />
+            </label>
+            {perpForm.enabled && perpError && <p className="bad-text m-0 text-xs" role="alert">{perpError}</p>}
+            <div className="flex items-center gap-2">
+              <button type="button" className="btn btn-primary" disabled={perpBusy || !appCfg || !!perpError} onClick={savePerp}>
+                {perpBusy ? '保存中…' : '保存永续设置'}
+              </button>
+              {perpForm.enabled && <a className="btn btn-ghost text-xs no-underline" href="#/crypto">去加密行情查看永续指标</a>}
+            </div>
+          </div>
+        </section>
         <WorkspaceTransfer onRestored={loadAudits} />
-        <ConfigPanel onSaved={loadAudits} />
+        {cfgResp ? <ConfigPanel resp={cfgResp} onConfigSaved={applySaved} onSaved={loadAudits} /> : !cfgError && <div className="panel empty">加载设置中…</div>}
       </>}
 
       {tab === 'audit' && (

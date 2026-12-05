@@ -37,16 +37,7 @@ func (a *app) applyRuntimeStock(env ds.Env, cfg *config.Config) ([]ds.StockSourc
 		return out
 	}
 
-	stockPref := cfg.Stocks.SourceList()
-	if len(stockPref) == 0 {
-		stockPref = activePluginsOfKind(plugin.KindStock, nil)
-	} else {
-		for _, extra := range activePluginsOfKind(plugin.KindStock, nil) {
-			if !slices.Contains(stockPref, extra) && extra != "stockdb" {
-				stockPref = append(stockPref, extra)
-			}
-		}
-	}
+	stockPref := stockSourcePreference(cfg.Stocks.SourceList(), activePluginsOfKind(plugin.KindStock, nil))
 	stockSrcs := buildStockList(stockPref)
 	fundStockSrcs := buildStockList(cfg.Stocks.FundSources)
 
@@ -59,6 +50,15 @@ func (a *app) applyRuntimeStock(env ds.Env, cfg *config.Config) ([]ds.StockSourc
 	}
 	a.runner.ConfigureRuntime(a.hub, cfg.BackfillStartTime(), stockSrcs, fundStockSrcs, cfg.Stocks.Concurrency, cfg.Stocks.SkipFunds, fundNAVSrcs)
 	return stockSrcs, fundStockSrcs
+}
+
+// stockSourcePreference 决定个股数据源回退顺序：用户显式配置了非空列表时严格按其顺序（不再把用户主动
+// 移除的内置源强行加回）；未配置时使用全部已启用的个股插件。
+func stockSourcePreference(configured, active []string) []string {
+	if len(configured) > 0 {
+		return slices.Clone(configured)
+	}
+	return slices.Clone(active)
 }
 
 func (a *app) applyRuntimeNotify(cfg *config.Config) {
