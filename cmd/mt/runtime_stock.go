@@ -37,7 +37,7 @@ func (a *app) applyRuntimeStock(env ds.Env, cfg *config.Config) ([]ds.StockSourc
 		return out
 	}
 
-	stockPref := stockSourcePreference(cfg.Stocks.SourceList(), activePluginsOfKind(plugin.KindStock, nil))
+	stockPref := stockSourcePreference(cfg.Stocks.SourceList(), config.Default().Stocks.SourceList(), activePluginsOfKind(plugin.KindStock, nil))
 	stockSrcs := buildStockList(stockPref)
 	fundStockSrcs := buildStockList(cfg.Stocks.FundSources)
 
@@ -52,13 +52,24 @@ func (a *app) applyRuntimeStock(env ds.Env, cfg *config.Config) ([]ds.StockSourc
 	return stockSrcs, fundStockSrcs
 }
 
-// stockSourcePreference 决定个股数据源回退顺序：用户显式配置了非空列表时严格按其顺序（不再把用户主动
-// 移除的内置源强行加回）；未配置时使用全部已启用的个股插件。
-func stockSourcePreference(configured, active []string) []string {
-	if len(configured) > 0 {
-		return slices.Clone(configured)
+// stockSourcePreference 决定个股数据源回退顺序。extras 为已启用的外部（非编译内置）个股插件。
+//   - 未配置：使用 extras；
+//   - 仍是出厂默认列表（用户未自定义）：沿用默认顺序，并自动追加新启用的外部插件（stockdb 除外）；
+//   - 用户自定义过列表：严格按其顺序，不再把用户主动移除的源加回。
+func stockSourcePreference(configured, defaults, extras []string) []string {
+	if len(configured) == 0 {
+		return slices.Clone(extras)
 	}
-	return slices.Clone(active)
+	out := slices.Clone(configured)
+	if !slices.Equal(configured, defaults) {
+		return out
+	}
+	for _, extra := range extras {
+		if !slices.Contains(out, extra) && extra != "stockdb" {
+			out = append(out, extra)
+		}
+	}
+	return out
 }
 
 func (a *app) applyRuntimeNotify(cfg *config.Config) {
