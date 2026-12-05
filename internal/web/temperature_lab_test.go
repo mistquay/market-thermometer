@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,11 +22,20 @@ func (normalizeTextSlice) MarshalText() ([]byte, error) {
 }
 
 func TestTemperatureLabRejectsConcurrentRuns(t *testing.T) {
-	temperatureLabMu.Lock()
-	defer temperatureLabMu.Unlock()
-	if temperatureLabMu.TryLock() {
-		temperatureLabMu.Unlock()
-		t.Fatal("a second temperature lab run must be rejected")
+	busy, idle := &Server{}, &Server{}
+	busy.temperatureLabMu.Lock()
+	defer busy.temperatureLabMu.Unlock()
+	post := func(s *Server) int {
+		w := httptest.NewRecorder()
+		s.temperatureLab(w, httptest.NewRequest(http.MethodPost, "/api/backtest/temperature-lab", strings.NewReader("not json")))
+		return w.Code
+	}
+	if code := post(busy); code != http.StatusConflict {
+		t.Fatalf("second run on the same server: %d, want 409", code)
+	}
+	// 锁属于 Server 实例：另一个实例（如并行测试）不受影响，照常校验参数。
+	if code := post(idle); code != http.StatusBadRequest {
+		t.Fatalf("run on another server: %d, want 400", code)
 	}
 }
 

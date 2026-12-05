@@ -203,11 +203,18 @@ func indexKlinePrice(raw json.RawMessage) float64 {
 	return value
 }
 
-// FetchIndexDailyFallback 依次尝试通达信 TCP 与腾讯行情拉取指数日线，用于中证/东财 403 时的无缝兜底。
+// 备用源入口，单测替换为离线桩以验证回退顺序。
+var (
+	fetchIndexTDX     = FetchIndexDailyTDX
+	fetchIndexTencent = FetchIndexDailyTencent
+)
+
+// FetchIndexDailyFallback 依次尝试腾讯行情与通达信 TCP 拉取指数日线（需要成交额时只用通达信），
+// 用于中证/东财 403 时的无缝兜底。
 func FetchIndexDailyFallback(ctx context.Context, code string, needAmount bool, from, to, now time.Time) (string, []IndexDailyBar, error) {
 	var errs []error
 	if needAmount {
-		bars, err := FetchIndexDailyTDX(ctx, code, from, to, now)
+		bars, err := fetchIndexTDX(ctx, code, from, to, now)
 		if err == nil && len(bars) > 0 {
 			return "tdx", bars, nil
 		}
@@ -216,14 +223,14 @@ func FetchIndexDailyFallback(ctx context.Context, code string, needAmount bool, 
 		}
 		return "", nil, fmt.Errorf("无可用成交额备用源: %v", errs)
 	}
-	bars, err := FetchIndexDailyTencent(ctx, code, from, to, now)
+	bars, err := fetchIndexTencent(ctx, code, from, to, now)
 	if err == nil && len(bars) > 0 {
 		return "tencent", bars, nil
 	}
 	if err != nil {
 		errs = append(errs, err)
 	}
-	bars, err = FetchIndexDailyTDX(ctx, code, from, to, now)
+	bars, err = fetchIndexTDX(ctx, code, from, to, now)
 	if err == nil && len(bars) > 0 {
 		return "tdx", bars, nil
 	}

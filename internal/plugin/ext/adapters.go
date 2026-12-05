@@ -165,9 +165,8 @@ func orDefault(s, d string) string {
 // ---- 1. 指标数据源 (metric_source) ----
 
 type metricSource struct {
-	p    *Process
-	now  func() time.Time
-	perf csindex.PerfCache
+	p   *Process
+	now func() time.Time
 }
 
 func (s *metricSource) Name() string { return s.p.manifest.Name }
@@ -186,7 +185,7 @@ func (s *metricSource) Fetch(ctx context.Context, m ds.MetricID, from, to time.T
 	if s.Name() == "csindex" {
 		code, field := csindex.MetricField(m)
 		if code != "" {
-			rows, err := s.perf.Fetch(ctx, code, from, to, func(ctx context.Context) ([]csindex.Row, error) {
+			rows, err := csindex.SharedPerfCache().Fetch(ctx, code, from, to, func(ctx context.Context) ([]csindex.Row, error) {
 				return FetchCSIndexPerf(ctx, s.p, code, from, to)
 			})
 			if err == nil {

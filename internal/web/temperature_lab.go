@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"market-thermometer/internal/backtest"
@@ -125,14 +124,12 @@ func buildTemperatureLabWindows(first, last time.Time, trainMonths, testMonths, 
 	return windows, incomplete
 }
 
-var temperatureLabMu sync.Mutex
-
 func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
-	if !temperatureLabMu.TryLock() {
+	if !s.temperatureLabMu.TryLock() {
 		writeErr(w, http.StatusConflict, "温度计实验室已有任务运行中")
 		return
 	}
-	defer temperatureLabMu.Unlock()
+	defer s.temperatureLabMu.Unlock()
 	var req temperatureLabRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "温度计实验室参数无效")

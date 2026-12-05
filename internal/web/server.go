@@ -78,6 +78,7 @@ type Server struct {
 	intraday              *tdxIntradayPool
 	tdxMonitor            *job.TDXMonitor
 	indexHistoryMu        sync.Mutex
+	temperatureLabMu      sync.Mutex // 温度计实验室同一时间只跑一个任务（按实例隔离，测试互不干扰）
 	indexRetryAt          map[string]time.Time
 	modelHealthMu         sync.Mutex
 	modelHealthCache      modelHealthResponse

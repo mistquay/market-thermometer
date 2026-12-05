@@ -31,6 +31,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"market-thermometer/internal/ai"
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
 	_ "market-thermometer/internal/datasource/binance" // X2：注册内置币安源（现货镜像降级 + 永续），与 okx 一样优先于同名外部插件
@@ -637,8 +638,8 @@ func cmdServe(args []string) error {
 	newsPush := job.NewNewsPusher(a.store, pusher)
 	newsPush.SetConfig(func() config.NewsPush { return a.currentCfg().News.Push })
 	a.news.SetPusher(newsPush)
-	newsTagger := job.NewNewsTagger(a.store, web.CompleteResearch)
-	newsTagger.SetEnabled(func() bool { return a.currentCfg().News.LLMTags && web.ResearchAIConfigured() })
+	newsTagger := job.NewNewsTagger(a.store, ai.Complete)
+	newsTagger.SetEnabled(func() bool { return a.currentCfg().News.LLMTags && ai.Configured() })
 	a.news.SetTagger(newsTagger)
 	if a.pmBook != nil {
 		a.pmBook.OnAlert(pusher.SendAlert)
@@ -1276,8 +1277,8 @@ func cmdNews(args []string) error {
 	newsPush := job.NewNewsPusher(a.store, pusher)
 	newsPush.SetConfig(func() config.NewsPush { return a.currentCfg().News.Push })
 	a.news.SetPusher(newsPush)
-	newsTagger := job.NewNewsTagger(a.store, web.CompleteResearch)
-	newsTagger.SetEnabled(func() bool { return a.currentCfg().News.LLMTags && web.ResearchAIConfigured() })
+	newsTagger := job.NewNewsTagger(a.store, ai.Complete)
+	newsTagger.SetEnabled(func() bool { return a.currentCfg().News.LLMTags && ai.Configured() })
 	a.news.SetTagger(newsTagger)
 	reports, err := a.news.FetchOnce(context.Background())
 	for _, report := range reports {

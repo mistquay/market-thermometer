@@ -201,3 +201,32 @@ func TestStockPrimaryIndustryAndConcepts(t *testing.T) {
 		t.Fatalf("空代码列表应返回空 map：%v err=%v", empty, err)
 	}
 }
+
+// 两轮同步时间戳相同（同一毫秒）或时钟回拨时，第二轮仍须替换成员、清理下市板块。
+func TestReplaceBoardSyncNonIncreasingStamp(t *testing.T) {
+	for _, second := range []int64{100, 50} {
+		st := openBoardsStore(t)
+		ctx := context.Background()
+		round := func(stamp int64, boards []Board, members map[string][]string) {
+			t.Helper()
+			synced := make([]string, 0, len(boards))
+			for _, b := range boards {
+				synced = append(synced, b.Code)
+			}
+			if err := st.ReplaceBoardSync(ctx, BoardSyncResult{Boards: boards, Members: members, SyncedBoards: synced,
+				CompleteKinds: []string{BoardIndustry}, UpdatedAt: stamp}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		round(100, []Board{{Code: "880001", Name: "银行", Kind: BoardIndustry}, {Code: "880002", Name: "证券", Kind: BoardIndustry}},
+			map[string][]string{"880001": {"600000"}, "880002": {"600030"}})
+		round(second, []Board{{Code: "880001", Name: "银行", Kind: BoardIndustry}}, map[string][]string{"880001": {"600009"}})
+		if got, err := st.BoardMembers(ctx, "880001"); err != nil || !slices.Equal(got, []string{"600009"}) {
+			t.Fatalf("second stamp %d: members %v err=%v", second, got, err)
+		}
+		boards, err := st.Boards(ctx, BoardIndustry)
+		if err != nil || len(boards) != 1 || boards[0].Code != "880001" || boards[0].UpdatedAt <= 100 {
+			t.Fatalf("second stamp %d: boards %+v err=%v", second, boards, err)
+		}
+	}
+}

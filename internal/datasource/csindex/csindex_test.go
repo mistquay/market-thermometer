@@ -93,3 +93,27 @@ func TestPerfCacheDoesNotKeep403(t *testing.T) {
 		t.Fatalf("retry: %v %v", rows, err)
 	}
 }
+
+// 估值雷达与外部插件通过 SharedPerfCache 预热的结果，内置指标源直接复用，不再请求官网。
+func TestSourceUsesSharedPerfCache(t *testing.T) {
+	if SharedPerfCache() != SharedPerfCache() {
+		t.Fatal("shared cache is not a single instance")
+	}
+	from := time.Date(2025, 3, 3, 0, 0, 0, 0, time.UTC)
+	to := from.AddDate(0, 0, 4)
+	if _, err := SharedPerfCache().Fetch(t.Context(), "000300", from, to, func(context.Context) ([]Row, error) {
+		return []Row{{Date: "2025-03-05", Close: new(5800.0), PE: new(25.0)}}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return nil, fmt.Errorf("unexpected upstream request")
+	})}
+	s := &Source{http: client, now: func() time.Time { return to.AddDate(0, 0, 1) }}
+	pts, err := s.Fetch(t.Context(), ds.CNHS300PE, from, to)
+	if err != nil || len(pts) != 1 || pts[0].Value != 25 || calls.Load() != 0 {
+		t.Fatalf("shared cache miss: %v %v calls=%d", pts, err, calls.Load())
+	}
+}

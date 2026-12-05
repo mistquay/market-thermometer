@@ -26,7 +26,6 @@ func init() {
 type Source struct {
 	http *http.Client
 	now  func() time.Time
-	perf PerfCache
 }
 
 func (s *Source) Name() string { return Name }
@@ -86,7 +85,7 @@ func (s *Source) Fetch(ctx context.Context, m ds.MetricID, from, to time.Time) (
 	if code == "" {
 		return nil, fmt.Errorf("csindex: unsupported metric %s", m)
 	}
-	rows, err := s.perf.Fetch(ctx, code, from, to, func(ctx context.Context) ([]Row, error) {
+	rows, err := SharedPerfCache().Fetch(ctx, code, from, to, func(ctx context.Context) ([]Row, error) {
 		return FetchPerf(ctx, s.http, code, from, to)
 	})
 	if err != nil {

@@ -37,7 +37,7 @@ type radarPriceFetcher func(context.Context, string, time.Time, time.Time) (stri
 func (s *Server) fetchRadarPerf(ctx context.Context, client *http.Client, code string, from, to time.Time) ([]csindex.Row, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	return s.radarState.perf.Fetch(ctx, code, from, to, func(ctx context.Context) ([]csindex.Row, error) {
+	return csindex.SharedPerfCache().Fetch(ctx, code, from, to, func(ctx context.Context) ([]csindex.Row, error) {
 		if p := ext.Get("metric_source/csindex"); p != nil && !p.Status().Disabled {
 			return ext.FetchCSIndexPerf(ctx, p, code, from, to)
 		}
@@ -82,7 +82,6 @@ type radarState struct {
 	expires  time.Time
 	cooldown time.Time
 	refresh  *radarRefresh
-	perf     csindex.PerfCache
 }
 
 type radarRefresh struct {

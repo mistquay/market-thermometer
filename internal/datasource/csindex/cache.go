@@ -10,6 +10,13 @@ import (
 	ds "market-thermometer/internal/datasource"
 )
 
+// sharedPerf 是进程内唯一的 index-perf 缓存：内置 csindex 指标源、外部 csindex 插件与估值雷达共用，
+// 同一指数同一区间 5 分钟内只向中证官网请求一次（官网高频请求易触发 403）。
+var sharedPerf PerfCache
+
+// SharedPerfCache 返回进程内共用的 index-perf 缓存。
+func SharedPerfCache() *PerfCache { return &sharedPerf }
+
 // PerfCache 合并同区间的请求，只缓存有数据的成功响应。
 type PerfCache struct {
 	mu    sync.Mutex

@@ -58,12 +58,20 @@ type BoardSyncResult struct {
 
 // ReplaceBoardSync 单事务写入本轮结果：先 upsert 新板块与成员，再删除本轮未出现的旧成员
 // （updated_at 早于本轮）与完整类别中已下市的板块。任何一步失败整体回滚，旧数据完整保留。
+// 清理依赖本轮时间戳严格大于库中已有时间戳：两轮落在同一毫秒或系统时钟回拨时顺延到「已有最大值 + 1」。
 func (s *Store) ReplaceBoardSync(ctx context.Context, res BoardSyncResult) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	var prev sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT MAX(m) FROM (SELECT MAX(updated_at) AS m FROM board UNION ALL SELECT MAX(updated_at) FROM board_member)`).Scan(&prev); err != nil {
+		return fmt.Errorf("board 时间戳: %w", err)
+	}
+	if prev.Valid && prev.Int64 >= res.UpdatedAt {
+		res.UpdatedAt = prev.Int64 + 1
+	}
 	// 多行 VALUES 分批写入（每批 sqliteBulkChunk 行），显著缩短 SQLite 写锁持有时间。
 	boardRows := make([][]any, len(res.Boards))
 	for i, b := range res.Boards {
