@@ -23,7 +23,7 @@ func TestMultiFactorScoresMatchScreenerComposite(t *testing.T) {
 	}
 	weights := map[string]float64{"value": .4, "quality": .3, "momentum": .2, "lowVol": .1}
 	scoreScreenerRows(rows, weights)
-	scores, _ := backtest.ScoreMultiFactor(stocks, weights)
+	scores, _, _ := backtest.ScoreMultiFactor(stocks, weights)
 	for i := range rows {
 		if math.Abs(*rows[i].CompositeScore-scores[i]) > 1e-3 {
 			t.Fatalf("row %d: screener %.4f vs multifactor %.4f", i, *rows[i].CompositeScore, scores[i])

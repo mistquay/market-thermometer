@@ -153,9 +153,10 @@ type MFPick struct {
 
 // MFRebalance 是一次调仓的明细。
 type MFRebalance struct {
-	Decision     string   `json:"decision"` // 决策日 T（用 T 收盘及以前数据）
-	Exec         string   `json:"exec"`     // 成交日 T+1（收盘价）
-	Universe     int      `json:"universe"` // 通过过滤的候选数
+	Decision     string   `json:"decision"`          // 决策日 T（用 T 收盘及以前数据）
+	Exec         string   `json:"exec"`              // 成交日 T+1（收盘价）
+	Universe     int      `json:"universe"`          // 通过过滤的候选数
+	Neutral      []string `json:"neutral,omitempty"` // 本期没有可排序数据、全部记 50 分的因子
 	Picks        []MFPick `json:"picks"`
 	Turnover     float64  `json:"turnover"` // 单边换手（成交额 / 2 / 调仓前净值）
 	Cost         float64  `json:"cost"`     // 本次交易成本（占初始净值）
@@ -232,8 +233,9 @@ func (in mfFactorInput) value(s MFStock) (float64, bool) {
 	return *p, true
 }
 
-// ScoreMultiFactor 对候选股票按权重计算综合得分（0–100），返回每只的因子分。
-func ScoreMultiFactor(stocks []MFStock, weights map[string]float64) ([]float64, []map[string]float64) {
+// ScoreMultiFactor 对候选股票按权重计算综合得分（0–100），返回每只的因子分与没有可排序数据（全部记 50 分）的因子。
+func ScoreMultiFactor(stocks []MFStock, weights map[string]float64) ([]float64, []map[string]float64, []string) {
+	var neutral []string
 	scores := make([]float64, len(stocks))
 	factors := make([]map[string]float64, len(stocks))
 	for i := range factors {
@@ -245,6 +247,7 @@ func ScoreMultiFactor(stocks []MFStock, weights map[string]float64) ([]float64, 
 			continue
 		}
 		sums := make([]float64, len(stocks))
+		ranked := false
 		for _, input := range f.inputs {
 			values := make([]float64, 0, len(stocks))
 			for _, s := range stocks {
@@ -253,6 +256,7 @@ func ScoreMultiFactor(stocks []MFStock, weights map[string]float64) ([]float64, 
 				}
 			}
 			sort.Float64s(values)
+			ranked = ranked || len(values) > 1
 			for i, s := range stocks {
 				score := 50.0
 				if v, ok := input.value(s); ok && len(values) > 1 {
@@ -266,17 +270,20 @@ func ScoreMultiFactor(stocks []MFStock, weights map[string]float64) ([]float64, 
 				sums[i] += score
 			}
 		}
+		if !ranked {
+			neutral = append(neutral, f.key)
+		}
 		for i := range stocks {
 			fs := sums[i] / float64(len(f.inputs))
 			factors[i][f.key] = math.Round(fs*100) / 100
 			scores[i] += w * fs
 		}
 	}
-	return scores, factors
+	return scores, factors, neutral
 }
 
-// SelectMultiFactor 按过滤条件、综合得分与行业上限选出持仓并计算目标权重；返回入选与候选数。
-func SelectMultiFactor(stocks []MFStock, spec MultiFactorSpec) ([]MFPick, int) {
+// SelectMultiFactor 按过滤条件、综合得分与行业上限选出持仓并计算目标权重；返回入选、候选数与无数据（中性）因子。
+func SelectMultiFactor(stocks []MFStock, spec MultiFactorSpec) ([]MFPick, int, []string) {
 	var pool []MFStock
 	for _, s := range stocks {
 		if !s.Traded || !(s.Close > 0) {
@@ -290,7 +297,7 @@ func SelectMultiFactor(stocks []MFStock, spec MultiFactorSpec) ([]MFPick, int) {
 		}
 		pool = append(pool, s)
 	}
-	scores, factors := ScoreMultiFactor(pool, spec.Weights)
+	scores, factors, neutral := ScoreMultiFactor(pool, spec.Weights)
 	order := make([]int, len(pool))
 	for i := range order {
 		order[i] = i
@@ -323,7 +330,7 @@ func SelectMultiFactor(stocks []MFStock, spec MultiFactorSpec) ([]MFPick, int) {
 		vols = append(vols, vol)
 	}
 	if len(picks) == 0 {
-		return picks, len(pool)
+		return picks, len(pool), neutral
 	}
 	weights := make([]float64, len(picks))
 	if spec.Weighting == "inv_vol" {
@@ -357,7 +364,7 @@ func SelectMultiFactor(stocks []MFStock, spec MultiFactorSpec) ([]MFPick, int) {
 	for i := range picks {
 		picks[i].Weight = weights[i]
 	}
-	return picks, len(pool)
+	return picks, len(pool), neutral
 }
 
 // multiFactorDecisions 返回决策日下标：首日建仓，此后按频率取周期最后一个交易日；须留有下一交易日成交。
@@ -569,9 +576,9 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 			if err != nil {
 				return MultiFactorResult{}, fmt.Errorf("读取 %s 截面：%w", d, err)
 			}
-			picks, universe := SelectMultiFactor(cross, spec)
+			picks, universe, neutral := SelectMultiFactor(cross, spec)
 			pending, pendingRebalance = picks, k
-			res.Rebalances = append(res.Rebalances, MFRebalance{Decision: d, Exec: days[i+1], Universe: universe, Picks: picks, BlockedBuys: []string{}, BlockedSells: []string{}})
+			res.Rebalances = append(res.Rebalances, MFRebalance{Decision: d, Exec: days[i+1], Universe: universe, Picks: picks, Neutral: neutral, BlockedBuys: []string{}, BlockedSells: []string{}})
 			need := map[string]bool{}
 			for code := range holdings {
 				need[code] = true
@@ -641,6 +648,17 @@ func summarizeMultiFactor(res *MultiFactorResult, turnover []float64) {
 		"成交按调仓次日收盘价与复权价格计算，未模拟整手、涨跌停与成交量约束")
 	if s.BlockedBuys+s.BlockedSells > 0 {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("调仓日停牌：%d 次买不进（资金留作现金）、%d 次卖不出（顺延持有）", s.BlockedBuys, s.BlockedSells))
+	}
+	neutralCount := map[string]int{}
+	for _, r := range res.Rebalances {
+		for _, k := range r.Neutral {
+			neutralCount[k]++
+		}
+	}
+	for _, k := range MultiFactorKeys {
+		if c := neutralCount[k]; c > 0 {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("因子 %s 在 %d/%d 期截面没有可用数据，按中性 50 分处理（请先同步财报 / 行情扩展数据）", k, c, len(res.Rebalances)))
+		}
 	}
 	if s.Liquidations > 0 {
 		codes := make([]string, 0, len(res.Liquidations))

@@ -110,7 +110,7 @@ func (r *Runner) planMultiFactor(ctx context.Context, accountID int64, spec back
 	if err != nil {
 		return nil, err
 	}
-	picks, universe := backtest.SelectMultiFactor(cross, spec)
+	picks, universe, _ := backtest.SelectMultiFactor(cross, spec)
 	if len(picks) == 0 {
 		return nil, fmt.Errorf("%s 没有符合条件的股票，请放宽过滤条件或先同步行情", date)
 	}

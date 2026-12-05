@@ -193,7 +193,7 @@ func TestMultiFactorIndustryCapSuspensionAndFilters(t *testing.T) {
 	if err := spec.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	picks, universe := SelectMultiFactor(cross, spec)
+	picks, universe, _ := SelectMultiFactor(cross, spec)
 	codes := []string{}
 	for _, p := range picks {
 		codes = append(codes, p.Code)
@@ -218,7 +218,7 @@ func TestMultiFactorIndustryCapSuspensionAndFilters(t *testing.T) {
 	lo, hi := stock("L", .5), stock("H2", .4)
 	lo.Vol20, hi.Vol20 = new(10.0), new(40.0)
 	spec.Weighting, spec.TopN, spec.MinAvgAmount = "inv_vol", 3, 0
-	picks, _ = SelectMultiFactor([]MFStock{lo, hi, stock("M", .1)}, spec)
+	picks, _, _ = SelectMultiFactor([]MFStock{lo, hi, stock("M", .1)}, spec)
 	if !(picks[0].Weight > picks[1].Weight) || math.Abs(picks[0].Weight+picks[1].Weight+picks[2].Weight-1) > 1e-12 {
 		t.Fatalf("inv vol weights %+v", picks)
 	}
@@ -245,5 +245,16 @@ func TestMultiFactorSpecValidationAndDecisions(t *testing.T) {
 	monthly, weekly, biweekly := multiFactorDecisions(days, "monthly"), multiFactorDecisions(days, "weekly"), multiFactorDecisions(days, "biweekly")
 	if len(monthly) != 4 || days[monthly[1]] != "2025-01-31" || len(weekly) != 15 || len(biweekly) != 8 {
 		t.Fatalf("decisions monthly=%v weekly=%d biweekly=%d", monthly, len(weekly), len(biweekly))
+	}
+}
+
+func TestMultiFactorReportsNeutralFactors(t *testing.T) {
+	spec := MultiFactorSpec{From: "2025-01-01", Weights: map[string]float64{"quality": 50, "momentum": 50}, TopN: 3}
+	if err := spec.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	_, _, neutral := SelectMultiFactor([]MFStock{stock("A", .1), stock("B", .2), stock("C", .3)}, spec)
+	if !slices.Equal(neutral, []string{"quality"}) {
+		t.Fatalf("neutral factors %v", neutral)
 	}
 }

@@ -77,6 +77,21 @@ func TestMultiFactorCrossSectionIsPointInTime(t *testing.T) {
 	}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	// 600007 的扩展数据止于决策日前一天（常见于扩展数据晚一天入库）：PE 取前一交易日；决策日之后的 PE 不可用
+	prev, future := 21.0, 999.0
+	var lateBars []ds.StockBar
+	for _, d := range days {
+		lateBars = append(lateBars, ds.StockBar{Date: d, Close: 10, Mult: 1})
+	}
+	if err := r.store.UpsertStockList(ctx, []ds.Stock{{Code: "600007", Kind: ds.KindStock}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600007": lateBars}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.SaveStockExt(ctx, map[string][]ds.StockExt{"600007": {{Date: days[69], Amount: 5e7, PETTM: &prev}, {Date: days[71], Amount: 5e7, PETTM: &future}}}); err != nil {
+		t.Fatal(err)
+	}
 	cross, err := r.store.MultiFactorSource(days[0], decision).CrossSection(ctx, decision)
 	if err != nil {
 		t.Fatal(err)
@@ -96,6 +111,11 @@ func TestMultiFactorCrossSectionIsPointInTime(t *testing.T) {
 	}
 	if math.Abs(a.Close-10*math.Pow(1.004, 70)) > 1e-9 || a.AvgAmount != 5e7 || a.PE == nil {
 		t.Fatalf("close/amount/pe: %+v", a)
+	}
+	for _, c := range cross {
+		if c.Code == "600007" && (c.PE == nil || *c.PE != prev) {
+			t.Fatalf("PE should fall back to the previous day, never the future: %v", deref(c.PE))
+		}
 	}
 	delisted, err := r.store.MultiFactorSource(days[0], decision).Delistings(ctx)
 	if err != nil || delisted["600009"] != days[59] {

@@ -93,7 +93,8 @@ func (m *MultiFactorSource) CrossSection(ctx context.Context, date string) ([]ba
 	}
 	d := dateInt(date)
 	winStart := dateInt(at.AddDate(0, 0, -130).Format(time.DateOnly)) // 约 85 个交易日，覆盖 60 日动量
-	amtStart := dateInt(at.AddDate(0, 0, -30).Format(time.DateOnly))  // 约 20 个交易日
+	// 估值取决策日及以前 30 个自然日内最新一条（扩展数据常比日线晚一天入库），成交额取同一窗口（约 20 个交易日）均值
+	amtStart := dateInt(at.AddDate(0, 0, -30).Format(time.DateOnly))
 	rows, err := m.s.duck.QueryContext(ctx, `
 		WITH w AS (
 			SELECT code, d, close,
@@ -114,13 +115,13 @@ func (m *MultiFactorSource) CrossSection(ctx context.Context, date string) ([]ba
 			FROM r GROUP BY code
 		), ext AS (
 			SELECT code,
-			       MAX(pe_ttm) FILTER (WHERE d = ?) AS pe,
-			       MAX(pb) FILTER (WHERE d = ?) AS pb,
-			       AVG(amount) FILTER (WHERE amount > 0 AND d > ?) AS avg_amount
+			       ARG_MAX(pe_ttm, d) FILTER (WHERE pe_ttm IS NOT NULL) AS pe,
+			       ARG_MAX(pb, d) FILTER (WHERE pb IS NOT NULL) AS pb,
+			       AVG(amount) FILTER (WHERE amount > 0) AS avg_amount
 			FROM stock_daily_ext WHERE d > ? AND d <= ? GROUP BY code
 		)
 		SELECT px.code, px.last_d, px.close, px.p0, px.p20, px.p60, px.var20, px.n20, ext.pe, ext.pb, ext.avg_amount
-		FROM px LEFT JOIN ext ON ext.code = px.code`, winStart, d, d, d, amtStart, amtStart, d)
+		FROM px LEFT JOIN ext ON ext.code = px.code`, winStart, d, amtStart, d)
 	if err != nil {
 		return nil, err
 	}
