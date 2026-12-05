@@ -105,15 +105,20 @@ func NewLiveQuoteHub(crypto *CryptoSyncer, stock func(context.Context, string, s
 }
 
 // Subscribe 返回独立的事件通道和对应的退订函数。
+// 持锁期间绝不阻塞发送：先收集各主题的最新快照，再按「基础缓冲 + 快照数」分配通道，
+// 快照写入必然有空位（新通道此前没有任何发送者，且其他发布者同样需要 h.mu）。
 func (h *LiveQuoteHub) Subscribe(topics ...string) (<-chan LiveEvent, func()) {
+	topics = uniqueTopics(topics)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	client := make(chan LiveEvent, 32+2*len(topics))
 	if h.ctx.Err() != nil {
+		client := make(chan LiveEvent)
 		close(client)
 		return client, func() {}
 	}
-	for _, topic := range topics {
+	subscribed := make([]*liveTopic, len(topics))
+	var snapshots []LiveEvent
+	for i, topic := range topics {
 		t := h.topics[topic]
 		if t == nil {
 			ctx, cancel := context.WithCancel(h.ctx)
@@ -125,12 +130,35 @@ func (h *LiveQuoteHub) Subscribe(topics ...string) (<-chan LiveEvent, func()) {
 				h.ensureQuotePollerLocked()
 			}
 		}
-		t.clients[client] = struct{}{}
+		subscribed[i] = t
 		for _, last := range t.latest {
-			client <- last.event
+			snapshots = append(snapshots, last.event)
+		}
+	}
+	client := make(chan LiveEvent, 32+2*len(topics)+len(snapshots))
+	for _, t := range subscribed {
+		t.clients[client] = struct{}{}
+	}
+	for _, event := range snapshots {
+		select {
+		case client <- event:
+		default:
 		}
 	}
 	return client, sync.OnceFunc(func() { h.unsubscribe(topics, client) })
+}
+
+// uniqueTopics 去重主题（保持顺序），避免同一主题重复计入与重复推送快照。
+func uniqueTopics(topics []string) []string {
+	seen := make(map[string]bool, len(topics))
+	out := make([]string, 0, len(topics))
+	for _, topic := range topics {
+		if !seen[topic] {
+			seen[topic] = true
+			out = append(out, topic)
+		}
+	}
+	return out
 }
 
 func (h *LiveQuoteHub) unsubscribe(topics []string, client chan LiveEvent) {
@@ -148,6 +176,8 @@ func (h *LiveQuoteHub) unsubscribe(topics []string, client chan LiveEvent) {
 		if len(t.clients) == 0 {
 			t.cancel()
 			delete(h.topics, topic)
+			delete(h.liqStates, topic) // X4 强平限流状态随主题一起释放
+
 			if isQuoteTopic(topic) && h.noQuoteTopicsLocked() && h.quoteCancel != nil {
 				h.quoteCancel()
 				h.quoteCancel = nil
@@ -183,6 +213,11 @@ func (h *LiveQuoteHub) ensureQuotePollerLocked() {
 func (h *LiveQuoteHub) Close() {
 	h.mu.Lock()
 	h.cancel()
+	if h.newsTimer != nil {
+		h.newsTimer.Stop()
+		h.newsTimer = nil
+	}
+	h.newsBurst = nil
 	clients := map[chan LiveEvent]bool{}
 	for topic, t := range h.topics {
 		for client := range t.clients {
@@ -618,6 +653,10 @@ func (h *LiveQuoteHub) fetchOKXCtVal(ctx context.Context, symbols []string) {
 
 func (h *LiveQuoteHub) PublishNews(item ds.NewsItem) {
 	h.mu.Lock()
+	if h.ctx.Err() != nil { // 已关闭：不再启动合并定时器
+		h.mu.Unlock()
+		return
+	}
 	h.newsBurst = append(h.newsBurst, item)
 	if h.newsTimer == nil {
 		h.newsTimer = time.AfterFunc(50*time.Millisecond, h.flushNewsBurst)

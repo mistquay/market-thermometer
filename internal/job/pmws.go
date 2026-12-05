@@ -67,6 +67,12 @@ func (f *PMWSFeed) SetTargets(symbols, tokens []string) {
 	}
 	if bookChanged {
 		f.tokens = append([]string(nil), tokens...)
+		// 清理已移出目标集合的旧盘口，防止长跑（14 天采样窗口）内存只增不减
+		for assetID := range f.books {
+			if !sortedContains(f.tokens, assetID) {
+				delete(f.books, assetID)
+			}
+		}
 	}
 	f.mu.Unlock()
 	if spotChanged {
@@ -81,6 +87,12 @@ func (f *PMWSFeed) SetTargets(symbols, tokens []string) {
 		default:
 		}
 	}
+}
+
+// sortedContains 判断已排序切片是否包含 v。
+func sortedContains(sorted []string, v string) bool {
+	i := sort.SearchStrings(sorted, v)
+	return i < len(sorted) && sorted[i] == v
 }
 
 func slicesEqual(a, b []string) bool {
@@ -412,7 +424,9 @@ func (f *PMWSFeed) readBookConn(ctx context.Context, conn *ws.Conn) bool {
 				b.Hash = fmt.Sprintf("ws-%d-%d", len(b.Bids), len(b.Asks))
 			}
 			f.mu.Lock()
-			f.books[ev.AssetID] = b
+			if sortedContains(f.tokens, ev.AssetID) { // 迟到的已退订代币消息不再写入
+				f.books[ev.AssetID] = b
+			}
 			f.mu.Unlock()
 			received = true
 		}

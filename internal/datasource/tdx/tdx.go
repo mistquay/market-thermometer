@@ -53,7 +53,7 @@ func init() {
 				}
 			}
 		}
-		if n, ok := env.Options["connections"].(int); ok && n > 0 && n <= 16 {
+		if n, ok := ds.OptInt(env.Options["connections"]); ok && n > 0 && n <= 16 {
 			s.conns = n
 		}
 		if len(s.hosts) == 0 {

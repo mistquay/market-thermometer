@@ -27,6 +27,7 @@ type PMSyncer struct {
 	logf        func(string, ...any)
 
 	mu       sync.Mutex
+	everyChg chan struct{} // Reconfigure 修改 every 时关闭并重建，广播给所有运行中的循环重置 Ticker
 	running  bool
 	lastRun  time.Time
 	lastLog  []string
@@ -88,8 +89,24 @@ func (p *PMSyncer) Reconfigure(src ds.PredictionSource, series []string, history
 	p.src = src
 	p.series = append([]string(nil), series...)
 	p.historyDays = historyDays
-	p.every = every
+	if p.every != every {
+		p.every = every
+		if p.everyChg != nil {
+			close(p.everyChg)
+			p.everyChg = nil
+		}
+	}
 	p.mu.Unlock()
+}
+
+// loopState 在锁内返回当前同步周期与周期变更信号（懒创建）。
+func (p *PMSyncer) loopState() (time.Duration, <-chan struct{}) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.everyChg == nil {
+		p.everyChg = make(chan struct{})
+	}
+	return p.every, p.everyChg
 }
 
 func (p *PMSyncer) Run(ctx context.Context) {
@@ -102,18 +119,33 @@ func (p *PMSyncer) RunMetadata(ctx context.Context) {
 }
 
 func (p *PMSyncer) run(ctx context.Context, historyBudget int) {
-	t := time.NewTicker(p.every)
+	every, changed := p.loopState()
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		if err := p.syncOnce(ctx, historyBudget); err != nil && !errors.Is(err, errBusySync) {
 			p.logf("Polymarket 同步：%v", err)
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
+	wait:
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				break wait
+			case <-changed:
+				every, changed = p.loopState()
+				t.Reset(every) // Reconfigure 修改周期后立即生效
+			}
 		}
 	}
+}
+
+// pmSyncRun 是一轮同步开始时在锁内拍下的配置快照，避免与 Reconfigure 竞态。
+type pmSyncRun struct {
+	src         ds.PredictionSource
+	series      []string
+	historyDays int
 }
 
 func (p *PMSyncer) SyncOnce(ctx context.Context) error {
@@ -127,6 +159,7 @@ func (p *PMSyncer) syncOnce(ctx context.Context, historyBudget int) error {
 		return errBusySync
 	}
 	p.running = true
+	run := pmSyncRun{src: p.src, series: append([]string(nil), p.series...), historyDays: p.historyDays}
 	p.mu.Unlock()
 	var lines []string
 	errs := 0
@@ -136,13 +169,16 @@ func (p *PMSyncer) syncOnce(ctx context.Context, historyBudget int) error {
 		p.running, p.lastRun, p.lastLog, p.lastErrs = false, p.now(), lines, errs
 		p.mu.Unlock()
 	}()
+	if run.src == nil {
+		return nil
+	}
 	budget := historyBudget
-	for i, s := range p.series {
+	for i, s := range run.series {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		quota := budget / (len(p.series) - i) // 各系列平分，前面没用完的留给后面
-		n, h, err := p.syncSeries(ctx, s, quota)
+		quota := budget / (len(run.series) - i) // 各系列平分，前面没用完的留给后面
+		n, h, err := p.syncSeries(ctx, run, s, quota)
 		budget -= h
 		if err != nil {
 			errs++
@@ -165,7 +201,7 @@ func (p *PMSyncer) syncOnce(ctx context.Context, historyBudget int) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := p.syncWatched(ctx, slug); err != nil {
+		if err := p.syncWatched(ctx, run, slug); err != nil {
 			errs++
 			logf("✗ 关注 %s：%v", slug, err)
 		}
@@ -180,12 +216,12 @@ func (p *PMSyncer) syncOnce(ctx context.Context, historyBudget int) error {
 }
 
 // syncSeries 拉取系列中新结算的事件与未结算事件，并为缺价格历史的已结算市场补历史。
-func (p *PMSyncer) syncSeries(ctx context.Context, series string, budget int) (events, hist int, err error) {
+func (p *PMSyncer) syncSeries(ctx context.Context, run pmSyncRun, series string, budget int) (events, hist int, err error) {
 	since, through, err := p.store.PMSeriesSync(ctx, series)
 	if err != nil {
 		return 0, 0, err
 	}
-	horizon := p.now().Add(-time.Duration(p.historyDays) * 24 * time.Hour).Unix()
+	horizon := p.now().Add(-time.Duration(run.historyDays) * 24 * time.Hour).Unix()
 	// 已连续覆盖到回溯起点（留 1 天余量，日级系列一天才一个事件）就只拉 through 之后的；否则一直翻到回溯起点
 	// 每轮往回多翻 2 小时：结束后晚一些才标记关闭的事件、以及刚关闭时成交额还没定稿的事件都能被覆盖到
 	stop := horizon
@@ -197,7 +233,7 @@ func (p *PMSyncer) syncSeries(ctx context.Context, series string, budget int) (e
 	newest, complete := through, false
 	closed := true
 	for cursor, pages := "", 0; pages < 1000; pages++ {
-		evs, next, err := p.src.EventsAfter(ctx, ds.PMEventQuery{Series: series, Closed: &closed, Order: "endDate", Asc: false, Limit: 100}, cursor)
+		evs, next, err := run.src.EventsAfter(ctx, ds.PMEventQuery{Series: series, Closed: &closed, Order: "endDate", Asc: false, Limit: 100}, cursor)
 		if err != nil {
 			return events, hist, err
 		}
@@ -230,7 +266,7 @@ func (p *PMSyncer) syncSeries(ctx context.Context, series string, budget int) (e
 		return events, hist, err
 	}
 	for i := 0; i < len(pending); i += 20 {
-		evs, err := p.src.Events(ctx, ds.PMEventQuery{Slugs: pending[i:min(i+20, len(pending))], Limit: 20})
+		evs, err := run.src.Events(ctx, ds.PMEventQuery{Slugs: pending[i:min(i+20, len(pending))], Limit: 20})
 		if err != nil {
 			return events, hist, err
 		}
@@ -244,7 +280,7 @@ func (p *PMSyncer) syncSeries(ctx context.Context, series string, budget int) (e
 		}
 	}
 	open := false
-	evs, err := p.src.Events(ctx, ds.PMEventQuery{Series: series, Closed: &open, EndMin: p.now(), Order: "endDate", Asc: true, Limit: 100})
+	evs, err := run.src.Events(ctx, ds.PMEventQuery{Series: series, Closed: &open, EndMin: p.now(), Order: "endDate", Asc: true, Limit: 100})
 	if err != nil {
 		return events, hist, err
 	}
@@ -279,13 +315,13 @@ func (p *PMSyncer) syncSeries(ctx context.Context, series string, budget int) (e
 			}
 		}
 	}
-	hist, err = p.fetchHistories(ctx, todo)
+	hist, err = p.fetchHistories(ctx, run, todo)
 	return events, hist, err
 }
 
 // fetchHistories 并发（4 路）拉取已结算市场第一个结果代币的 1 分钟价格历史并保存。
 // 单个市场失败只计数（下一轮会重试），累计 10 个失败才中止本系列。
-func (p *PMSyncer) fetchHistories(ctx context.Context, todo []ds.PMMarket) (int, error) {
+func (p *PMSyncer) fetchHistories(ctx context.Context, run pmSyncRun, todo []ds.PMMarket) (int, error) {
 	jobs := make(chan ds.PMMarket)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -297,7 +333,7 @@ func (p *PMSyncer) fetchHistories(ctx context.Context, todo []ds.PMMarket) (int,
 			defer wg.Done()
 			for m := range jobs {
 				span := m.End.Sub(m.Start)
-				pts, err := p.src.PriceHistory(ctx, m.Tokens[0], m.Start.Add(-span).Unix(), m.End.Unix(), 1)
+				pts, err := run.src.PriceHistory(ctx, m.Tokens[0], m.Start.Add(-span).Unix(), m.End.Unix(), 1)
 				if err == nil && len(pts) == 0 { // 没有成交：记一个占位点，避免每轮重复请求
 					pts = []ds.PricePoint{{T: m.End.Unix(), P: m.Prices[0]}}
 				}
@@ -338,8 +374,8 @@ func (p *PMSyncer) fetchHistories(ctx context.Context, todo []ds.PMMarket) (int,
 }
 
 // syncWatched 刷新关注事件的元数据与各市场第一个结果代币的小时价格。
-func (p *PMSyncer) syncWatched(ctx context.Context, slug string) error {
-	evs, err := p.src.Events(ctx, ds.PMEventQuery{Slug: slug, Limit: 1})
+func (p *PMSyncer) syncWatched(ctx context.Context, run pmSyncRun, slug string) error {
+	evs, err := run.src.Events(ctx, ds.PMEventQuery{Slug: slug, Limit: 1})
 	if err != nil {
 		return err
 	}
@@ -358,7 +394,7 @@ func (p *PMSyncer) syncWatched(ctx context.Context, slug string) error {
 		if err != nil {
 			return err
 		}
-		from := now - int64(p.historyDays)*86400
+		from := now - int64(run.historyDays)*86400
 		if n := len(old); n > 0 {
 			from = old[n-1].T
 		}
@@ -369,7 +405,7 @@ func (p *PMSyncer) syncWatched(ctx context.Context, slug string) error {
 		if from >= to {
 			continue
 		}
-		pts, err := p.src.PriceHistory(ctx, m.Tokens[0], from, to, 60)
+		pts, err := run.src.PriceHistory(ctx, m.Tokens[0], from, to, 60)
 		if err != nil {
 			return err
 		}

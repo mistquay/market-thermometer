@@ -33,7 +33,7 @@ func init() {
 		Config:       []plugin.Field{{Key: "interval_ms", Label: "请求间隔（毫秒）", Type: "number", Help: "被拦截后自动暂停 30 分钟"}}})
 	ds.RegisterStock(Name, func(env ds.Env) (ds.StockSource, error) {
 		interval := 400 * time.Millisecond
-		if v, ok := env.Options["interval_ms"].(int); ok && v >= 0 {
+		if v, ok := ds.OptInt(env.Options["interval_ms"]); ok && v >= 0 {
 			interval = time.Duration(v) * time.Millisecond
 		}
 		return &Source{http: env.HTTP, now: env.Now, interval: interval}, nil

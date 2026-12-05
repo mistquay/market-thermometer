@@ -1,11 +1,14 @@
 package tdx
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 	"time"
 
 	"github.com/bensema/gotdx/proto"
+
+	ds "market-thermometer/internal/datasource"
 )
 
 func bar(d string, close, vol float64) proto.SecurityBar {
@@ -63,5 +66,20 @@ func TestBuild(t *testing.T) {
 func TestOptString(t *testing.T) {
 	if got := optString([]any{"1.1.1.1:7709", "2.2.2.2:7709"}); got != "1.1.1.1:7709,2.2.2.2:7709" {
 		t.Fatal(got)
+	}
+}
+
+// P9-A3：app_config 经 JSON 往返后数字变成 float64，connections 仍须生效。
+func TestConnectionsOptionSurvivesJSON(t *testing.T) {
+	var opts map[string]any
+	if err := json.Unmarshal([]byte(`{"connections":8}`), &opts); err != nil {
+		t.Fatal(err)
+	}
+	src, err := ds.BuildStock(Name, ds.Env{Now: time.Now, Options: opts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := src.(*Source).conns; got != 8 {
+		t.Fatalf("conns = %d, want 8", got)
 	}
 }

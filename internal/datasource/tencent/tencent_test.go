@@ -2,12 +2,15 @@ package tencent
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
+
+	ds "market-thermometer/internal/datasource"
 )
 
 func TestExRightsMult(t *testing.T) {
@@ -80,3 +83,18 @@ func TestBlockedCircuitBreaker(t *testing.T) {
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// P9-A3：app_config 经 JSON 往返后数字变成 float64，interval_ms 仍须生效。
+func TestIntervalOptionSurvivesJSON(t *testing.T) {
+	var opts map[string]any
+	if err := json.Unmarshal([]byte(`{"interval_ms":1500}`), &opts); err != nil {
+		t.Fatal(err)
+	}
+	src, err := ds.BuildStock(Name, ds.Env{HTTP: http.DefaultClient, Now: time.Now, Options: opts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := src.(*Source).interval; got != 1500*time.Millisecond {
+		t.Fatalf("interval = %v, want 1.5s", got)
+	}
+}

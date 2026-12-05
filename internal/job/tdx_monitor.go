@@ -28,6 +28,8 @@ const (
 	tdxMonitorFailTTL      = 60 * time.Second       // 失败结果缓存上限
 	tdxMonitorUnusualCount = 200                    // 异动每市场单次拉取条数
 	tdxMonitorTopSize      = 100                    // 排行榜单榜条数
+	tdxMonitorFetchTimeout = 15 * time.Second       // 单次拉取独立超时（不随首个请求方取消）
+	tdxMonitorCacheMax     = 256                    // 缓存条目上限（资金流按个股分键，需防无界增长）
 )
 
 // monitorEntry 是一条缓存（成功带 data，失败带 reason）。
@@ -127,6 +129,8 @@ func (m *TDXMonitor) ttl(ok, session bool) time.Duration {
 }
 
 // load 读缓存，未命中或过期时经 singleflight 拉取一次并写缓存。返回条目与是否缓存命中。
+// 拉取使用与调用方解耦的独立超时上下文（WithoutCancel + 15s），避免首个请求被浏览器取消时
+// 把 context.Canceled 写进缓存污染其他并发请求；调用方自身取消时立即返回不可用（不写缓存）。
 func (m *TDXMonitor) load(ctx context.Context, key string, fetch func(context.Context) (any, error)) (monitorEntry, bool) {
 	session := m.session(ctx)
 	m.mu.Lock()
@@ -136,7 +140,7 @@ func (m *TDXMonitor) load(ctx context.Context, key string, fetch func(context.Co
 		return e, true
 	}
 	m.mu.Unlock()
-	v, _, _ := m.flight.Do(key, func() (any, error) {
+	ch := m.flight.DoChan(key, func() (any, error) {
 		// 并发请求可能已由其他协程刷新，进 flight 后再查一次缓存。
 		m.mu.Lock()
 		e, ok := m.cache[key]
@@ -145,7 +149,9 @@ func (m *TDXMonitor) load(ctx context.Context, key string, fetch func(context.Co
 			return e, nil
 		}
 		m.mu.Unlock()
-		data, err := fetch(ctx)
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tdxMonitorFetchTimeout)
+		data, err := fetch(fetchCtx)
+		cancel()
 		ent := monitorEntry{at: m.now()}
 		if err != nil {
 			ent.ok = false
@@ -155,11 +161,39 @@ func (m *TDXMonitor) load(ctx context.Context, key string, fetch func(context.Co
 			ent.data = data
 		}
 		m.mu.Lock()
-		m.cache[key] = ent
+		if err == nil || !errors.Is(err, context.Canceled) {
+			m.cache[key] = ent
+			m.pruneCacheLocked(ent.at)
+		}
 		m.mu.Unlock()
 		return ent, nil
 	})
-	return v.(monitorEntry), false
+	select {
+	case res := <-ch:
+		return res.Val.(monitorEntry), false
+	case <-ctx.Done():
+		return monitorEntry{at: m.now(), reason: ctx.Err().Error()}, false
+	}
+}
+
+// pruneCacheLocked 淘汰超过最长有效期的条目，并在超出上限时按时间从旧到新淘汰（调用方持有 m.mu）。
+func (m *TDXMonitor) pruneCacheLocked(now time.Time) {
+	for key, e := range m.cache {
+		if now.Sub(e.at) >= tdxMonitorOffTTL {
+			delete(m.cache, key)
+		}
+	}
+	if len(m.cache) <= tdxMonitorCacheMax {
+		return
+	}
+	keys := make([]string, 0, len(m.cache))
+	for key := range m.cache {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool { return m.cache[keys[i]].at.Before(m.cache[keys[j]].at) })
+	for _, key := range keys[:len(keys)-tdxMonitorCacheMax] {
+		delete(m.cache, key)
+	}
 }
 
 // call 串行化一次协议调用：懒建客户端、保证距上次调用 ≥gap，再执行 fn。

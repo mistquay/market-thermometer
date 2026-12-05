@@ -29,6 +29,7 @@ type CryptoSyncer struct {
 	now         func() time.Time
 	logf        func(string, ...any)
 	mu          sync.Mutex
+	everyChg    chan struct{} // Reconfigure 修改 every 时关闭并重建，通知 Run 重置 Ticker
 	running     bool
 	lastRun     time.Time
 	lastLog     []string
@@ -111,7 +112,13 @@ func (c *CryptoSyncer) Reconfigure(sources []ds.KlineSource, symbols []string, h
 	c.sources = sources
 	c.symbols = append([]string(nil), symbols...)
 	c.history = history
-	c.every = every
+	if c.every != every {
+		c.every = every
+		if c.everyChg != nil {
+			close(c.everyChg)
+			c.everyChg = nil
+		}
+	}
 	c.mu.Unlock()
 	if c.store != nil {
 		c.store.SetCryptoSourceOrder(klineSourceNames(sources))
@@ -164,21 +171,36 @@ func cryptoIntervals(history map[string]int) []string {
 
 // Run 立即同步一次，之后按间隔循环，直到 ctx 结束。
 func (c *CryptoSyncer) Run(ctx context.Context) {
-	c.mu.Lock()
-	every := c.every
-	c.mu.Unlock()
+	every, changed := c.loopState()
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		if err := c.SyncOnce(ctx); err != nil && !errors.Is(err, errBusySync) {
 			c.logf("加密行情同步：%v", err)
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
+	wait:
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				break wait
+			case <-changed:
+				every, changed = c.loopState()
+				t.Reset(every) // Reconfigure 修改周期后立即生效
+			}
 		}
 	}
+}
+
+// loopState 在锁内返回当前同步周期与周期变更信号（懒创建）。
+func (c *CryptoSyncer) loopState() (time.Duration, <-chan struct{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.everyChg == nil {
+		c.everyChg = make(chan struct{})
+	}
+	return c.every, c.everyChg
 }
 
 var errBusySync = errors.New("加密行情同步正在进行")
