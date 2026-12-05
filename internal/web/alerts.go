@@ -108,8 +108,12 @@ func (s *Server) listCompositeAlerts(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	perpReady := s.opt.Crypto != nil && s.opt.Crypto.PerpConfigured()
 	for i := range items {
 		items[i].DailyNote = items[i].DailyEvaluationNote()
+		if items[i].HasPerpMetric() && !perpReady {
+			items[i].DailyNote = "永续合约同步未启用：该规则不会触发（在系统设置 → 加密永续合约中开启）"
+		}
 	}
 	writeJSON(w, http.StatusOK, items)
 }

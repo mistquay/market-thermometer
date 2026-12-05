@@ -13,9 +13,11 @@ import (
 
 // CustomTarget 是自定义策略的回测标的。
 type CustomTarget struct {
-	Kind string `json:"kind"` // index | stock | fund
-	Code string `json:"code"` // 宽基指数、global: 指标或 6 位股票/ETF 代码
-	Name string `json:"name"`
+	Kind   string `json:"kind"` // index | stock | fund | crypto
+	Code   string `json:"code"` // 宽基指数、global: 指标、6 位股票/ETF 代码或加密交易对（BTC-USDT）
+	Name   string `json:"name"`
+	Venue  string `json:"venue,omitempty"`  // 加密：okx | binance，空为按本地读取顺序选首个有数据的交易所
+	Market string `json:"market,omitempty"` // 加密：spot（默认）| perp
 }
 
 // CustomRule 是一条可视化买卖条件积木。
@@ -158,6 +160,11 @@ func ValidateCustomSpec(s *CustomSpec) error {
 	}
 	if s.Rotation != nil {
 		return ValidateRotationSpec(s.Rotation)
+	}
+	if s.Target.IsCrypto() {
+		if err := validateCryptoTarget(s); err != nil {
+			return err
+		}
 	}
 	if s.Target.Kind == "" || s.Target.Kind == "index" {
 		code := strings.TrimSpace(s.Target.Code)
@@ -801,7 +808,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 	res.Equity = make([]float64, n)
 	res.BenchEquity = make([]float64, n)
 	res.Position = make([]float64, n)
-	risk := perf.Config{BondYields: spec.BondYields, Turnover: make([]float64, n)}
+	risk := perf.Config{BondYields: spec.BondYields, Turnover: make([]float64, n), Periods: spec.periods()}
 
 	buyStep := spec.BuyStepPct
 	if buyStep <= 0 || buyStep > spec.PositionPct {

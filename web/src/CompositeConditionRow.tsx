@@ -17,11 +17,11 @@ export default function CompositeConditionRow({ condition, onChange, onRemove, c
       <select className={inputClass} aria-label="指标" value={condition.metric} onChange={(e) => set({ metric: e.target.value as CompositeMetric })}>
         {metricOptions(condition).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
-      <select className={inputClass} aria-label="比较符" value={condition.op} onChange={(e) => onChange({ ...condition, op: e.target.value as CompositeCondition['op'] })}>
+      <select className={inputClass} aria-label="比较符" value={condition.op} onChange={(e) => set({ op: e.target.value as CompositeCondition['op'] })}>
         {meta.ops.map((op) => <option key={op} value={op}>{OP_LABELS[op]}</option>)}
       </select>
       {meta.thresholds ? (
-        <select className={inputClass} aria-label="阈值" value={condition.threshold} onChange={(e) => onChange({ ...condition, threshold: Number(e.target.value) })}>
+        <select className={inputClass} aria-label="阈值" value={condition.threshold} onChange={(e) => set({ threshold: Number(e.target.value) })}>
           {meta.thresholds.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       ) : (
@@ -34,6 +34,17 @@ export default function CompositeConditionRow({ condition, onChange, onRemove, c
           <input className={`${inputClass} w-20`} type="number" min={1} max={168} value={condition.windowHours ?? 24}
             onChange={(e) => onChange({ ...condition, windowHours: Math.min(168, Math.max(1, Math.trunc(e.target.valueAsNumber || 24))) })} />
           小时 · 只查本地新闻库，收盘同步后评估；无关联新闻按重要度 0 处理
+        </label>
+      )}
+      {meta.venue && (
+        <label className="flex items-center gap-2 text-xs text-[var(--ink-2)] sm:col-span-6">
+          永续交易所
+          <select className={inputClass} aria-label="永续交易所" value={condition.venue ?? ''} onChange={(e) => onChange({ ...condition, venue: e.target.value || undefined })}>
+            <option value="">默认（永续配置中的第一个）</option>
+            <option value="okx">OKX</option>
+            <option value="binance">币安</option>
+          </select>
+          代码用统一写法（如 BTCUSDT）
         </label>
       )}
       {meta.note && <p className="muted m-0 text-xs sm:col-span-6">{meta.note}</p>}

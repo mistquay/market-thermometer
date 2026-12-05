@@ -9,7 +9,7 @@ test('alert list responses are normalized and isolated by error boundaries', asy
   assert.match(endpoints, /priceAlerts: \(\) => requestList<PriceAlert>\('/)
   assert.match(endpoints, /priceAlertLogs: \(limit = 50\) => requestList<PriceAlertLog>\(/)
   assert.match(endpoints, /compositeAlerts: \(\) => requestList<CompositeAlert>\(/)
-  assert.match(source, /<ErrorBoundary resetKey="composite-alerts"[^>]*>\s*<CompositeAlertPanel \/>/s)
+  assert.match(source, /<ErrorBoundary resetKey="composite-alerts"[^>]*>\s*<CompositeAlertPanel( preset=\{composite\})? \/>/s)
   assert.match(source, /<ErrorBoundary resetKey="alert-dialog"[^>]*>[\s\S]*<AlertDialog/s)
 })
 

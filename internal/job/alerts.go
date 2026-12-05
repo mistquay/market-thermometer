@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"market-thermometer/internal/config"
 	"market-thermometer/internal/datasource"
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/indicator"
@@ -36,6 +37,9 @@ type AlertEngine struct {
 	compositeMu       sync.Mutex
 	compositeRules    map[int64]store.CompositeAlert
 	compositeReadings map[int64]map[int]compositeReading
+	perpMu            sync.Mutex
+	perpConfig        func() config.CryptoPerp
+	perpEvery         time.Duration
 }
 
 type watchSignal struct {
@@ -110,6 +114,7 @@ func (e *AlertEngine) Run(ctx context.Context) {
 			}
 		}
 	})
+	wg.Go(func() { e.runPerpLoop(ctx) })
 	wg.Go(func() {
 		for ctx.Err() == nil {
 			select {
@@ -709,6 +714,9 @@ func (e *AlertEngine) evaluateCompositeDailyWithValueMode(ctx context.Context, d
 	var failures []error
 	for _, alert := range alerts {
 		if skipRealtime && isRealtimeOnlyComposite(alert) {
+			continue
+		}
+		if alert.HasPerpMetric() { // 永续指标规则走周期评估（EvaluatePerp），不占用收盘评估
 			continue
 		}
 		values := make([]bool, 0, len(alert.Conditions))

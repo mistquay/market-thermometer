@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,6 +15,9 @@ import (
 )
 
 var strategyIndexETFs = map[string]string{"000300": "510300"}
+
+// ErrCryptoNotTradable：加密策略只做历史回测与指标告警，不生成模拟盘委托（交易安全红线）。
+var ErrCryptoNotTradable = errors.New("加密标的策略只支持历史回测与指标告警，不能生成模拟盘委托或跟单")
 
 func (r *Runner) ConfirmStrategyRebalance(ctx context.Context, id int64, spec backtest.CustomSpec, token string, now time.Time) ([]int64, string, error) {
 	unlock := r.store.LockSimOrders()
@@ -44,6 +48,9 @@ func (r *Runner) PlanFromStrategy(ctx context.Context, id int64, spec backtest.C
 }
 
 func (r *Runner) planFromStrategy(ctx context.Context, id int64, spec backtest.CustomSpec, now time.Time) (*RebalancePlan, string, error) {
+	if spec.Rotation == nil && spec.Target.IsCrypto() {
+		return nil, "", ErrCryptoNotTradable
+	}
 	var date string
 	var targets []sim.Target
 	if spec.Rotation != nil {

@@ -5,24 +5,26 @@ import { useLiveStream } from './hooks/useLiveStream'
 import { useToast } from './ui/Feedback'
 import { ErrorBoundary } from './ui/ErrorBoundary'
 import CompositeConditionRow from './CompositeConditionRow'
-import { describeCondition, isCloseMetric } from './compositeConditions.mjs'
+import { describeCondition, isCloseMetric, isPerpMetric, PERP_NOTE } from './compositeConditions.mjs'
 
 const metrics: Record<AlertMetric, string> = { price: '价格', change_pct: '涨跌幅 (%)', pe_pct: '近 5 年 PE 分位 (%)', rsi14: 'RSI(14)' }
 const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对' }
 const formatTime = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'short' })
 const inputClass = 'rounded-md border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-sm text-[var(--ink)]'
 const closeCompositeMetrics = { has: (metric: CompositeMetric) => isCloseMetric(metric) }
-function CompositeAlertPanel() {
+type CompositePreset = { name: string; conditions: CompositeCondition[] }
+
+function CompositeAlertPanel({ preset }: { preset?: CompositePreset }) {
   const toast = useToast()
   const [items, setItems] = useState<CompositeAlert[]>([])
   const [editing, setEditing] = useState<CompositeAlert | null>(null)
-  const [formOpen, setFormOpen] = useState(false)
+  const [formOpen, setFormOpen] = useState(Boolean(preset))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const blank = (): CompositeCondition => ({ kind: 'stock', code: '', metric: 'price', op: 'gte', threshold: 0 })
-  const [name, setName] = useState('')
+  const [name, setName] = useState(preset?.name ?? '')
   const [logic, setLogic] = useState<'and' | 'or'>('and')
-  const [conditions, setConditions] = useState<CompositeCondition[]>([blank(), blank()])
+  const [conditions, setConditions] = useState<CompositeCondition[]>(() => preset?.conditions.map((c) => ({ ...c })) ?? [blank(), blank()])
   const [cooldownMin, setCooldownMin] = useState(60)
   useEffect(() => { api.compositeAlerts().then(setItems, (e: Error) => setError(e.message)) }, [])
   const start = (item?: CompositeAlert) => {
@@ -48,19 +50,20 @@ function CompositeAlertPanel() {
       <div className="grid gap-3 sm:grid-cols-3"><label className="grid gap-1">名称<input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} /></label><label className="grid gap-1">逻辑<select className={inputClass} value={logic} onChange={(e) => setLogic(e.target.value as 'and' | 'or')}><option value="and">全部满足（AND）</option><option value="or">任一满足（OR）</option></select></label><label className="grid gap-1">冷却（分钟）<input className={inputClass} type="number" min={1} max={10080} value={cooldownMin} onChange={(e) => setCooldownMin(Number(e.target.value) || 0)} /></label></div>
       <div className="grid gap-2">{conditions.map((condition, index) => <CompositeConditionRow key={index} condition={condition} canRemove={conditions.length > 2} onChange={(next) => setConditions((all) => all.map((item, i) => i === index ? next : item))} onRemove={() => setConditions((all) => all.filter((_, i) => i !== index))} />)}</div>
       {conditions.some((condition) => closeCompositeMetrics.has(condition.metric)) && <p className="muted m-0 text-xs">收盘评估：均线、RSI、估值、温度计档位、因子排名和新闻排雷在交易日收盘同步后计算。</p>}
+      {conditions.some((condition) => isPerpMetric(condition.metric)) && <p className="muted m-0 text-xs">{PERP_NOTE}</p>}
       <div className="flex flex-wrap justify-between gap-2"><button type="button" className="btn btn-ghost" onClick={() => setConditions((all) => all.length < 8 ? [...all, blank()] : all)}>添加条件</button><div className="flex gap-2"><button type="button" className="btn" onClick={() => { setEditing(null); setFormOpen(false) }}>取消</button><button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>{busy ? '保存中…' : '保存复合告警'}</button></div></div>
     </div> : <button type="button" className="btn btn-primary self-start" onClick={() => start()}>新建复合告警</button>}
     {items.length === 0 ? <p className="muted text-sm">还没有复合告警。</p> : <ul className="m-0 grid list-none divide-y divide-[var(--line)] p-0">{items.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div><strong>{item.name}</strong><div className="muted text-xs">{item.logic.toUpperCase()} · {item.conditions.length} 个条件 · 冷却 {item.cooldownMin} 分钟</div><div className="muted text-xs">{item.conditions.map(describeCondition).join('；')}</div>{item.conditions.some((condition) => closeCompositeMetrics.has(condition.metric)) && <span className="tag tag-muted mt-1">收盘评估</span>}{item.dailyNote && <div className="muted text-xs">{item.dailyNote}</div>}{item.conditions.some((condition) => condition.metric === 'factor_rank') && <div className="muted text-xs">无当日截面排名时不触发</div>}{item.conditions.filter((condition) => condition.metric === 'factor_rank' && condition.kind !== 'stock').map((condition, conditionIndex) => <div className="muted text-xs" key={`${condition.code}-${conditionIndex}`}>综合因子排名条件不适用于此标的</div>)}</div><div className="flex gap-2"><button type="button" className="btn btn-ghost" onClick={() => start(item)}>编辑</button><button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void remove(item.id)}>删除</button></div></li>)}</ul>}
   </div>
 }
 
-function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithForm = false }: { target?: AlertTarget; onClose: () => void; recent?: PriceAlertLog; watchStatuses?: AlertWatchStatus[]; startWithForm?: boolean }) {
+function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithForm = false, composite }: { target?: AlertTarget; onClose: () => void; recent?: PriceAlertLog; watchStatuses?: AlertWatchStatus[]; startWithForm?: boolean; composite?: CompositePreset }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const title = useId()
   const toast = useToast()
   const [items, setItems] = useState<PriceAlert[]>([])
   const [logs, setLogs] = useState<PriceAlertLog[]>([])
-  const [section, setSection] = useState<'rules' | 'logs' | 'composite'>('rules')
+  const [section, setSection] = useState<'rules' | 'logs' | 'composite'>(composite ? 'composite' : 'rules')
   const [editing, setEditing] = useState<PriceAlert | null>(null)
   const [creating, setCreating] = useState(startWithForm)
   const [kind, setKind] = useState<AlertTarget['kind']>(target?.kind ?? 'stock')
@@ -179,7 +182,7 @@ function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithFor
               </div>
             </li>)}
           </ul>
-        ) : section === 'composite' ? <ErrorBoundary resetKey="composite-alerts" onClose={onClose}><CompositeAlertPanel /></ErrorBoundary> : history.length === 0 ? <p className="muted text-sm">暂无触发记录。</p> : <ul className="m-0 grid list-none divide-y divide-[var(--line)] p-0">
+        ) : section === 'composite' ? <ErrorBoundary resetKey="composite-alerts" onClose={onClose}><CompositeAlertPanel preset={composite} /></ErrorBoundary> : history.length === 0 ? <p className="muted text-sm">暂无触发记录。</p> : <ul className="m-0 grid list-none divide-y divide-[var(--line)] p-0">
           {history.map((item) => <li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span>{item.message}</span><time className="muted text-xs" dateTime={new Date(item.triggeredAt).toISOString()}>{formatTime.format(item.triggeredAt)}</time></li>)}
         </ul>}
       </>}
@@ -192,6 +195,15 @@ export function SetAlertButton({ target }: { target?: AlertTarget }) {
   return <>
     <button type="button" className="btn" onClick={() => setOpen(true)}><BellPlus className="h-3.5 w-3.5" />设告警</button>
     {open && <ErrorBoundary resetKey="alert-dialog" onClose={() => setOpen(false)}><AlertDialog target={target} startWithForm onClose={() => setOpen(false)} /></ErrorBoundary>}
+  </>
+}
+
+// 预填复合告警规则并打开编辑器（如永续面板「设为告警」）；保存前仍由后端完整校验。
+export function SetCompositeAlertButton({ preset, label = '设为告警' }: { preset: CompositePreset; label?: string }) {
+  const [open, setOpen] = useState(false)
+  return <>
+    <button type="button" className="btn h-7 px-2 text-xs" onClick={() => setOpen(true)}><BellPlus className="h-3.5 w-3.5" />{label}</button>
+    {open && <ErrorBoundary resetKey="alert-dialog" onClose={() => setOpen(false)}><AlertDialog composite={preset} onClose={() => setOpen(false)} /></ErrorBoundary>}
   </>
 }
 

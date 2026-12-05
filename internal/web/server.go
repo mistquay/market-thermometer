@@ -121,6 +121,9 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		})
 	}
 	srv.priceAlerts = job.NewAlertEngine(st, srv.liveQuotes, pusher, func() time.Time { return srv.now() })
+	if opt.Crypto != nil {
+		srv.priceAlerts.SetPerpConfig(opt.Crypto.PerpConfig)
+	}
 	if runner != nil {
 		srv.indexWarmup = job.NewIndexWarmup(runner, srv.warmRadar)
 		runner.OnStocksUpdated(srv.invalidateScreenerCache)

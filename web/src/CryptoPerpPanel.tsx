@@ -9,6 +9,8 @@ import {
   PERP_SETTINGS_HREF, basisIncomplete, chartTimeLabel, fmtAnnualPct, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, insufficientSignals,
   liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, panelVenue, signalBadgeLabel, triggeredSignals, type LiqRow,
 } from './cryptoPerp.mjs'
+import { SetCompositeAlertButton } from './PriceAlerts'
+import { perpAlertPreset } from './compositeConditions.mjs'
 
 const DAYS_OPTIONS = [1, 7, 30]
 const axisTime = { type: 'time' as const, axisLabel: { fontSize: 10 } }
@@ -197,6 +199,10 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
         <strong className="text-sm font-semibold">合约指标</strong>
         <DerivativesBadges signals={data?.signals} />
         {latestFunding && <span className="text-xs text-[var(--ink-2)] mono">最新 {fmtRatePct(latestFunding.rate)}（年化 {fmtAnnualPct(latestFunding.annualized)}）</span>}
+        {perpOk && venue && <>
+          <SetCompositeAlertButton label="过热设为告警" preset={perpAlertPreset(symbol, venue, 'overheat')} />
+          <SetCompositeAlertButton label="冰点设为告警" preset={perpAlertPreset(symbol, venue, 'freeze')} />
+        </>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <div className="seg" role="group" aria-label="合约交易所">

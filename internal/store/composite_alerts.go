@@ -36,7 +36,33 @@ type AlertCondition struct {
 	RankN     int     `json:"rankN,omitempty"`
 	// WindowHours 是 news_important 的回看窗口（小时，默认 24，1–168）。
 	WindowHours int `json:"windowHours,omitempty"`
+	// Venue 是永续指标条件的交易所（okx / binance），空为永续配置中的第一个交易所。
+	Venue string `json:"venue,omitempty"`
 }
+
+// IsPerpMetric 判断是否为加密永续衍生品指标（只读本地永续数据、周期评估）。
+// funding_annual 资金费率年化 %；oi_growth_24h 持仓量 24 小时增幅 %；basis_pct 期现基差 %；
+// perp_signal 杠杆共振状态：1 = 过热（用 ≥1）、-1 = 冰点（用 ≤-1）、0 = 无信号。
+func IsPerpMetric(metric string) bool {
+	switch metric {
+	case "funding_annual", "oi_growth_24h", "basis_pct", "perp_signal":
+		return true
+	}
+	return false
+}
+
+// HasPerpMetric 判断规则是否为永续指标规则（校验保证永续规则只含永续条件）。
+func (a CompositeAlert) HasPerpMetric() bool {
+	for _, c := range a.Conditions {
+		if IsPerpMetric(c.Metric) {
+			return true
+		}
+	}
+	return false
+}
+
+// PerpEvaluationNote 说明永续指标规则的评估方式与降级行为。
+const PerpEvaluationNote = "永续指标每 5 分钟用本地永续数据评估；永续未启用、交易对未配置或数据过期时按不满足处理"
 
 // DefaultNewsWindowHours 是新闻排雷条件的默认回看窗口。
 const DefaultNewsWindowHours = 24
@@ -66,6 +92,7 @@ func (a *CompositeAlert) Validate() error {
 	}
 	hasCloseMetric := false
 	hasRealtimeOnlyPrice := false
+	perpCount := 0
 	for i := range a.Conditions {
 		c := &a.Conditions[i]
 		if c.Kind != "stock" && c.Kind != "fund" && c.Kind != "crypto" && c.Kind != "index" {
@@ -85,6 +112,22 @@ func (a *CompositeAlert) Validate() error {
 			hasCloseMetric = true
 			if c.Kind != "stock" {
 				return fmt.Errorf("因子排名仅适用于股票")
+			}
+		case "funding_annual", "oi_growth_24h", "basis_pct", "perp_signal":
+			perpCount++
+			if c.Kind != "crypto" {
+				return fmt.Errorf("永续指标条件仅适用于加密交易对")
+			}
+			if c.Op == "cross_up" || c.Op == "cross_down" {
+				return fmt.Errorf("永续指标条件不支持上穿/下穿")
+			}
+			c.Code = strings.NewReplacer("-", "", "/", "").Replace(strings.ToUpper(strings.TrimSpace(c.Code)))
+			c.Venue = strings.ToLower(strings.TrimSpace(c.Venue))
+			if c.Venue != "" && c.Venue != "okx" && c.Venue != "binance" {
+				return fmt.Errorf("永续交易所须为 okx 或 binance")
+			}
+			if c.Metric == "perp_signal" && !((c.Threshold == 1 && c.Op == "gte") || (c.Threshold == -1 && c.Op == "lte")) {
+				return fmt.Errorf("杠杆共振条件须为「≥ 1 过热」或「≤ -1 冰点」")
 			}
 		case "news_important":
 			hasCloseMetric = true
@@ -125,6 +168,9 @@ func (a *CompositeAlert) Validate() error {
 	if hasCloseMetric && hasRealtimeOnlyPrice {
 		return fmt.Errorf("收盘指标不能与加密或指数价格条件混用")
 	}
+	if perpCount > 0 && perpCount != len(a.Conditions) {
+		return fmt.Errorf("永续指标条件只能与其他永续指标条件组合（周期评估，不与价格或收盘指标混用）")
+	}
 	for _, mute := range []string{a.MuteStart, a.MuteEnd} {
 		if mute == "" {
 			continue
@@ -148,6 +194,9 @@ func hasCloseMetricForCondition(metric string) bool {
 // DailyEvaluationNote explains legacy rules that contain a condition without
 // a local daily-series definition.
 func (a CompositeAlert) DailyEvaluationNote() string {
+	if a.HasPerpMetric() {
+		return PerpEvaluationNote
+	}
 	hasCloseMetric := false
 	for _, c := range a.Conditions {
 		if hasCloseMetricForCondition(c.Metric) {

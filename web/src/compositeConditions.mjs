@@ -16,6 +16,10 @@ export const COMPOSITE_METRICS = {
   valuation_pct: { label: '估值分位 (%)', kinds: ['stock', 'fund'], ops: ALL_OPS, mode: 'close' },
   factor_rank: { label: '综合因子排名 (%)', kinds: ['stock'], ops: ALL_OPS, mode: 'close' },
   thermo_tier: { label: '温度计档位（1便宜 / 2合理 / 3昂贵）', kinds: ['stock', 'fund', 'index'], ops: ALL_OPS, mode: 'close' },
+  funding_annual: { label: '永续资金费率年化 (%)', kinds: ['crypto'], ops: LEVEL_OPS, mode: 'perp', venue: true },
+  oi_growth_24h: { label: '永续持仓量 24h 增幅 (%)', kinds: ['crypto'], ops: LEVEL_OPS, mode: 'perp', venue: true },
+  basis_pct: { label: '永续期现基差 (%)', kinds: ['crypto'], ops: LEVEL_OPS, mode: 'perp', venue: true },
+  perp_signal: { label: '杠杆共振信号', kinds: ['crypto'], ops: ['gte', 'lte'], mode: 'perp', venue: true, thresholds: [[1, '过热（≥1）'], [-1, '冰点（≤-1）']] },
   news_important: { label: '关联新闻/公告最高重要度', kinds: ['stock', 'fund'], ops: ['gte'], mode: 'close', thresholds: [[1, '一般及以上'], [2, '重要及以上'], [3, '突发']], window: true },
 }
 
@@ -46,6 +50,8 @@ export function normalizeCondition(condition) {
   const meta = metricMeta(next.metric)
   if (!meta.ops.includes(next.op)) next.op = meta.ops[0]
   if (meta.thresholds && !meta.thresholds.some(([v]) => v === next.threshold)) next.threshold = meta.thresholds[0][0]
+  if (next.metric === 'perp_signal') next.op = next.threshold < 0 ? 'lte' : 'gte'
+  if (!meta.venue) delete next.venue
   if (meta.window) next.windowHours = next.windowHours || DEFAULT_NEWS_WINDOW_HOURS
   else delete next.windowHours
   return next
@@ -55,10 +61,26 @@ export function isCloseMetric(metric) {
   return metricMeta(metric).mode === 'close'
 }
 
+export function isPerpMetric(metric) {
+  return metricMeta(metric).mode === 'perp'
+}
+
+export const PERP_NOTE = '永续指标每 5 分钟用本地永续数据评估，只能与其他永续指标组合；永续未启用或数据过期时不触发'
+
+// 永续面板「设为告警」的预填规则：杠杆过热 = 共振信号过热 + 资金费率年化 ≥ 30%；冰点 = 共振冰点 + 年化 ≤ -30%。
+export function perpAlertPreset(symbol, venue, kind = 'overheat') {
+  const base = { kind: 'crypto', code: symbol, venue }
+  if (kind === 'freeze') {
+    return { name: `${symbol} 杠杆冰点`, conditions: [{ ...base, metric: 'perp_signal', op: 'lte', threshold: -1 }, { ...base, metric: 'funding_annual', op: 'lte', threshold: -30 }] }
+  }
+  return { name: `${symbol} 杠杆过热`, conditions: [{ ...base, metric: 'perp_signal', op: 'gte', threshold: 1 }, { ...base, metric: 'funding_annual', op: 'gte', threshold: 30 }] }
+}
+
 // 条件的中文描述，用于规则列表。
 export function describeCondition(condition) {
   const meta = metricMeta(condition.metric)
   const threshold = meta.thresholds?.find(([v]) => v === condition.threshold)?.[1] ?? condition.threshold
   const window = meta.window ? `近 ${condition.windowHours || DEFAULT_NEWS_WINDOW_HOURS} 小时` : ''
-  return `${condition.code} ${window}${meta.label} ${OP_LABELS[condition.op] ?? condition.op} ${threshold}`
+  const venue = meta.venue && condition.venue ? `${condition.venue === 'okx' ? 'OKX' : '币安'} ` : ''
+  return `${condition.code} ${venue}${window}${meta.label} ${OP_LABELS[condition.op] ?? condition.op} ${threshold}`
 }

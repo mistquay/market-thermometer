@@ -54,6 +54,9 @@ func (s *Store) cryptoPrimaryVenue() string {
 }
 
 // cryptoReadOrder 返回指定市场的读取优先顺序：primary 非 auto 且在列表中时移到首位。
+// CryptoReadOrder 返回本地读取加密 K 线时的交易所优先顺序（spot / perp）。
+func (s *Store) CryptoReadOrder(market string) []string { return s.cryptoReadOrder(market) }
+
 func (s *Store) cryptoReadOrder(market string) []string {
 	venues := s.cryptoSourceOrder()
 	if market == "perp" {

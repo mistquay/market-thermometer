@@ -26,6 +26,8 @@ import StrategyDraft from './StrategyDraft'
 import TradeDetails from './TradeDetails'
 
 import { copySpec, DEFAULT_SPEC, describeRules, IndexOptions, RULE_DEFS, RuleRow } from './CustomStrategyRules'
+import CryptoTargetPicker from './CryptoTargetPicker'
+import { CRYPTO_BACKTEST_NOTE, cryptoRuleIssues } from './cryptoTarget.mjs'
 export default function CustomStrategy({ initialStrategyId }: { initialStrategyId?: number }) {
   const [spec, setSpec] = useState<CustomSpec>(DEFAULT_SPEC)
   const [editingId, setEditingId] = useState<number | undefined>(undefined)
@@ -427,15 +429,17 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
                 </ul>
               )}
             </div>
+            <CryptoTargetPicker current={spec.target} onPick={(target) => setSpec((s) => ({ ...s, target, benchmark: undefined, plugin: undefined }))} />
             <span className="tag tag-cold mono">
               当前：{spec.target.name || spec.target.code} ({spec.target.code})
             </span>
           </div>
+          {spec.target.kind === 'crypto' && <p className="m-0 w-full text-[11px] text-[var(--ink-3)]">{CRYPTO_BACKTEST_NOTE}{cryptoRuleIssues(spec).length > 0 && <span className="text-[var(--bad)]"> 当前含不适用的条件：{cryptoRuleIssues(spec).join('、')}，请删除后再回测。</span>}</p>}
 
           <div className="ml-auto flex flex-wrap items-center gap-3">
             <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]">
               <span>基准</span>
-              <select value={spec.benchmark ?? ''} onChange={(e) => setSpec((s) => ({ ...s, benchmark: e.target.value || undefined }))}>
+              <select value={spec.benchmark ?? ''} disabled={spec.target.kind === 'crypto'} onChange={(e) => setSpec((s) => ({ ...s, benchmark: e.target.value || undefined }))}>
                 <option value="">标的买入持有</option>
                 <IndexOptions indices={indices} />
               </select>

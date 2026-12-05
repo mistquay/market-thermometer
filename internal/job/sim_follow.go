@@ -36,6 +36,9 @@ func (r *Runner) SetSimFollow(ctx context.Context, accountID, strategyID int64, 
 }
 
 func validateFollowTarget(spec backtest.CustomSpec) error {
+	if spec.Rotation == nil && spec.Target.IsCrypto() {
+		return ErrCryptoNotTradable
+	}
 	if spec.Rotation != nil {
 		for _, code := range append(slices.Clone(spec.Rotation.Universe), spec.Rotation.SafeAsset) {
 			if code != "" && ds.KindOf(code) != ds.KindFund {

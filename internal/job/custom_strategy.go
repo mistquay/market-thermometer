@@ -284,6 +284,8 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 				DivYieldTTM: yield,
 			})
 		}
+	} else if kind == "crypto" {
+		return r.cryptoBacktestPoints(ctx, spec)
 	} else {
 		return nil, spec, fmt.Errorf("不支持的标的类型：%s", kind)
 	}
