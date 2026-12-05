@@ -64,3 +64,46 @@ func TestStrategyComboInverseVolUsesOnlyObservedReturns(t *testing.T) {
 		t.Fatalf("later result: %+v err=%v", later, err)
 	}
 }
+
+func TestStrategyComboContributionsConserveReturnAfterCosts(t *testing.T) {
+	var dates []string
+	a, b, c := []float64{1}, []float64{1}, []float64{1}
+	day := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)
+	for i := range 300 {
+		dates = append(dates, day.AddDate(0, 0, i).Format(time.DateOnly))
+		if i > 0 {
+			a = append(a, a[i-1]*(1+0.012*math.Sin(float64(i)/6)))
+			b = append(b, b[i-1]*(1-0.009*math.Cos(float64(i)/4)))
+			c = append(c, c[i-1]*1.0004)
+		}
+	}
+	members := []ComboMember{{Name: "A", Dates: dates, Equity: a}, {Name: "B", Dates: dates, Equity: b}, {Name: "C", Dates: dates, Equity: c}}
+	var free ComboResult
+	for _, mode := range []string{"fixed_monthly", "fixed_quarterly", "inverse_vol_monthly"} {
+		for _, cost := range []float64{0, 10, 40} {
+			res, err := RunStrategyComboPeriod(members, []float64{2, 1, 1}, mode, ComboPeriod{CostBps: cost})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := 0.0
+			for _, x := range res.Contributions {
+				sum += x
+			}
+			if diff := math.Abs(sum - res.TotalCost - res.Summary.TotalRet); diff >= 1e-9 {
+				t.Errorf("%s cost=%v: sum %.12f − cost %.12f ≠ total %.12f", mode, cost, sum, res.TotalCost, res.Summary.TotalRet)
+			}
+			if cost == 0 && mode == "fixed_monthly" {
+				free = res
+			}
+			if cost > 0 && !(res.TotalCost > 0) {
+				t.Errorf("%s cost=%v: no cost charged", mode, cost)
+			}
+			if cost > 0 && mode == "fixed_monthly" && !(res.Summary.TotalRet < free.Summary.TotalRet) {
+				t.Errorf("cost did not lower return")
+			}
+		}
+	}
+	if _, err := RunStrategyComboPeriod(members, nil, "fixed", ComboPeriod{CostBps: 300}); err == nil {
+		t.Fatal("cost above 200bps accepted")
+	}
+}

@@ -207,6 +207,11 @@ func PlaceSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 
 func placeSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time, proposalID int64, strategyVersion string) ([]int64, error) {
 	if err := validateSimOrders(ctx, st, hub, mkt, id, orders, source, now); err != nil {
+		if errors.Is(err, ErrSimRiskRejected) {
+			// 风控拦截一律留痕（含熔断期间被拒的跟单与买入），写失败不影响拒绝结果。
+			_ = st.AddAudit(context.WithoutCancel(ctx), "risk", "sim.risk.reject", strconv.FormatInt(id, 10),
+				map[string]any{"source": source, "count": len(orders), "proposalId": proposalID, "reason": truncateText(err.Error(), 500)}, now)
+		}
 		return nil, err
 	}
 	if proposalID > 0 {
@@ -243,10 +248,20 @@ func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt ma
 			pending = append(pending, o)
 		}
 	}
+	rules, err := st.SimRiskRules(ctx)
+	if err != nil {
+		return err
+	}
+	names, err := simRiskNames(ctx, st, orders, rules)
+	if err != nil {
+		return err
+	}
+	today := now.In(ds.Shanghai).Format("2006-01-02")
 	var errs []error
 	var accepted []sim.Order
 	for i, o := range orders {
 		in := sim.NewCheckInput(o, v.State, pending, accepted, prices, v.Account.Params)
+		in.Risk = sim.NewRiskContext(rules, o, v.State, v.Orders, accepted, today, prices, names)
 		if err := sim.CheckAll(in, v.Account.Params); err != nil {
 			errs = append(errs, fmt.Errorf("第 %d 笔（%s %s %.0f）：%w", i+1, sideText(o.Side), o.Code, o.Qty, err))
 			continue
@@ -257,6 +272,38 @@ func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt ma
 		return fmt.Errorf("%w：%w", ErrSimRiskRejected, errors.Join(errs...))
 	}
 	return nil
+}
+
+// simRiskNames 在开启 ST 限制时读取买入证券的本地简称。
+func simRiskNames(ctx context.Context, st *store.Store, orders []sim.Order, rules sim.RiskRules) (map[string]string, error) {
+	out := map[string]string{}
+	if !rules.RejectST {
+		return out, nil
+	}
+	var items []store.Security
+	for _, o := range orders {
+		if o.Side == sim.Buy && o.Kind == ds.KindStock {
+			items = append(items, store.Security{Kind: store.SecStock, Code: o.Code})
+		}
+	}
+	if len(items) == 0 {
+		return out, nil
+	}
+	names, err := st.SecurityNames(ctx, items)
+	if err != nil {
+		return nil, err
+	}
+	for _, it := range items {
+		out[it.Code] = names[it.Kind+":"+it.Code]
+	}
+	return out, nil
+}
+
+func truncateText(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }
 
 func sideText(s string) string {

@@ -189,8 +189,17 @@ func (s *Server) analyzePortfolio(w http.ResponseWriter, r *http.Request) {
 	if dca < 0 || dca > 1e8 {
 		dca = 0
 	}
+	costBps := 0.0
+	if raw := r.URL.Query().Get("costBps"); raw != "" {
+		v, err := strconv.ParseFloat(raw, 64)
+		if err != nil || v < 0 || v > 200 {
+			writeErr(w, http.StatusBadRequest, "再平衡交易成本须在 0–200 基点之间")
+			return
+		}
+		costBps = v
+	}
 	began := time.Now()
-	out, err := job.AnalyzePortfolio(r.Context(), s.store, s.hub, market.CN, p, start, rebalance, dca)
+	out, err := job.AnalyzePortfolio(r.Context(), s.store, s.hub, market.CN, p, start, rebalance, dca, costBps)
 	if err != nil {
 		if errors.Is(err, job.ErrNeedSync) {
 			writeErr(w, http.StatusConflict, err.Error())

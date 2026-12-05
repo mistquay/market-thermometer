@@ -94,6 +94,7 @@ import type {
   SimJournalStats,
   SimOrderInput,
   SimParams,
+  SimRiskRules,
   SimPlan,
   SimProposal,
   SimStrategyInput,
@@ -287,10 +288,10 @@ export const api = {
   portfolios: () => requestList<PortfolioData>('/api/portfolios'),
   savePortfolio: (p: PortfolioData) => (p.id ? request<PortfolioData>('PUT', `/api/portfolios/${p.id}`, p) : request<PortfolioData>('POST', '/api/portfolios', p)),
   deletePortfolio: (id: number) => request<{ ok: boolean }>('DELETE', `/api/portfolios/${id}`),
-  analyzePortfolio: (id: number, rebalance = 'none', dca = 0) =>
-    request<PortfolioAnalysis>('GET', `/api/portfolios/${id}/analysis?rebalance=${encodeURIComponent(rebalance)}&dca=${dca}`),
-  tryPortfolioWeights: (id: number, weights: Record<string, number>, rebalance = 'none', dca = 0) =>
-    request<PortfolioAnalysis>('POST', `/api/portfolios/${id}/analysis?rebalance=${encodeURIComponent(rebalance)}&dca=${dca}`, { weights }),
+  analyzePortfolio: (id: number, rebalance = 'none', dca = 0, costBps = 0) =>
+    request<PortfolioAnalysis>('GET', `/api/portfolios/${id}/analysis?rebalance=${encodeURIComponent(rebalance)}&dca=${dca}&costBps=${costBps}`),
+  tryPortfolioWeights: (id: number, weights: Record<string, number>, rebalance = 'none', dca = 0, costBps = 0) =>
+    request<PortfolioAnalysis>('POST', `/api/portfolios/${id}/analysis?rebalance=${encodeURIComponent(rebalance)}&dca=${dca}&costBps=${costBps}`, { weights }),
   advancedPortfolio: (id: number, maxWeight: number) => request<PortfolioAdvanced>('GET', `/api/portfolios/${id}/advanced?maxWeight=${maxWeight}`),
   syncFundamentals: (from = '') => request<JobStatus>('POST', '/api/screener/sync-fundamentals', { from }),
   screener: (params: Record<string, string>) =>
@@ -326,6 +327,9 @@ export const api = {
   saveNote: (n: { id?: number; target: string; title: string; content: string; tags: string }) =>
     n.id ? request<ResearchNote>('PUT', `/api/notes/${n.id}`, n) : request<ResearchNote>('POST', '/api/notes', n),
   deleteNote: (id: number) => request<{ ok: boolean }>('DELETE', `/api/notes/${id}`),
+  simRisk: () => request<SimRiskRules>('GET', '/api/sim/risk'),
+  saveSimRisk: (rules: SimRiskRules) => request<SimRiskRules>('PUT', '/api/sim/risk', rules),
+  simHalt: (halted: boolean, reason = '') => request<SimRiskRules>('POST', '/api/sim/halt', { halted, reason }),
   simAccounts: () => request<{ accounts: SimAccount[]; defaults: SimParams }>('GET', '/api/sim/accounts'),
   createSimAccount: (a: { name: string; cash: number; start: string; params: SimParams }) => request<{ id: number }>('POST', '/api/sim/accounts', a),
   simAccount: (id: number, signal?: AbortSignal) => request<SimView>('GET', `/api/sim/accounts/${id}`, undefined, signal),

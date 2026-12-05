@@ -382,7 +382,7 @@ export type PortfolioAnalysis = {
     corrKeys: string[]; corr: (number | null)[][]
     years: { year: string; ret: number; bench: number; excess: number }[]
     missing: string[]; note?: string
-    rebalance?: string; rebalances?: number
+    rebalance?: string; rebalances?: number; costBps?: number; totalCost?: number; warnings?: string[]
     dca?: { monthly: number; months: number; invested: number; finalValue: number; totalRet: number; benchValue: number; benchRet: number } | null
   }
 }
@@ -516,13 +516,14 @@ export type ComboMetrics = { totalRet: number; cagr: Num; sharpe: Num; maxDD: nu
 export type ComboRun = {
   members: ({ strategyId: number } | { thermo: string })[]; weights: number[]
   rebalance: 'fixed_monthly' | 'fixed_quarterly' | 'inverse_vol_monthly' | 'inverse_vol_quarterly'
-  period: { split: string; from: string; to: string }
+  period: { split: string; from: string; to: string; costBps?: number }
 }
 export type ComboResult = {
   dates: string[]; equity: number[]; drawdown: number[]; members: { name: string; equity: number[] }[]
   initialWeights: number[]; finalWeights: number[]; rebalances: number; correlation: Num[][]; split: string
   summary: ComboMetrics; inSample?: ComboMetrics; outSample?: ComboMetrics; yearly: YearlyStat[]
   comparison: { sharpeMember: string; sharpeDelta: Num; drawdownMember: string; drawdownDelta: number; benchmarkMember: string }
+  costBps?: number; totalCost?: number; contributions?: number[]
 }
 export type CustomStrategyItem = { id: number; name: string; description: string; spec: CustomSpec & { rotation?: RotationSpec }; createdAt: string; updatedAt: string; watchEnabled: boolean; lastSignalDate?: string; lastSignalSide?: 'buy' | 'sell' | 'rebalance'; lastSignalSummary?: string }
 export type CustomStrategyTemplate = { id: string; name: string; description: string; spec: CustomSpec }
@@ -582,6 +583,11 @@ export type IntradayResp = {
   bars: IntradayBar[]
 }
 
+export type SimRiskRules = {
+  halted: boolean; haltReason?: string; haltedAt?: string
+  maxDailyBuy: number; maxPositionPct: number; maxDailyOrders: number
+  whitelist: string[]; blacklist: string[]; rejectST: boolean
+}
 export type SimParams = {
   commissionRate: number; minCommission: number; stampDuty: number; slippageBps: number; lotSize: number
   expireDays: number; maxOrderAmount: number; checkPriceLimit?: boolean

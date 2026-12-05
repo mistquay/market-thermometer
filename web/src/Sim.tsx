@@ -10,6 +10,7 @@ import { useLatest } from './hooks/useLatest'
 import { SimAttributionPanel, SimFollowPanel } from './SimFollow'
 import { SimJournalPanel, SimReview } from './SimJournal'
 import DataTable, { type DataColumn } from './ui/DataTable'
+import SimRiskPanel from './SimRiskPanel'
 
 const STATUS: Record<string, [string, string]> = {
   pending: ['待成交', 'tag-warn'],
@@ -106,6 +107,7 @@ export default function Sim() {
         </div>
       </div>
       {error && <div className="error" role="alert" onClick={() => setError('')}>{error}</div>}
+      {accounts.length > 0 && <SimRiskPanel />}
 
       {accounts.length === 0 && defaults ? <section className="panel flex min-h-[320px] flex-col items-center justify-center gap-4 p-8 text-center">
         <Wallet className="h-10 w-10 text-[var(--accent)]" />

@@ -21,7 +21,7 @@ const metricNumber = (value: number | null) => value == null ? '—' : fmtNumber
 export default function ComboWorkbench() {
   const [saved, setSaved] = useState<CustomStrategyItem[]>([])
   const [rows, setRows] = useState([{ key: 'temp:layered', weight: 50 }, { key: 'temp:ma200', weight: 50 }])
-  const [period, setPeriod] = useState<ComboRun['period']>({ from: '', to: '', split: '2021-01-01' })
+  const [period, setPeriod] = useState<ComboRun['period']>({ from: '', to: '', split: '2021-01-01', costBps: 0 })
   const [rebalance, setRebalance] = useState<ComboRun['rebalance']>('fixed_monthly')
   const [result, setResult] = useState<ComboResult>()
   const [busy, setBusy] = useState(false)
@@ -64,6 +64,7 @@ export default function ComboWorkbench() {
           <label className="field"><span>起始日（可选）</span><input type="date" value={period.from} onChange={e => setPeriod({ ...period, from: e.target.value })} /></label>
           <label className="field"><span>结束日（可选）</span><input type="date" value={period.to} onChange={e => setPeriod({ ...period, to: e.target.value })} /></label>
           <label className="field"><span>样本外起始日</span><input type="date" value={period.split} onChange={e => setPeriod({ ...period, split: e.target.value })} /></label>
+          <label className="field" title="母组合再平衡按双边成交额收取；同时作为温度计子策略自身的交易成本"><span>交易成本（bp）</span><input type="number" min={0} max={200} step={1} value={period.costBps ?? 0} onChange={e => setPeriod({ ...period, costBps: Math.min(200, Math.max(0, e.target.valueAsNumber || 0)) })} /></label>
         </div>
       </fieldset>
       <p className="muted small">初始权重按比例归一化。逆波动率使用最近 60 个共同交易日收益，至少积累 20 个收益样本后生效。母组合再平衡不另扣费用。</p>
@@ -82,7 +83,7 @@ function ComboReport({ result }: { result: ComboResult }) {
   return <>
     <ResearchReportActions report={comboReport(result)} />
     <section className="panel space-y-2 p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2"><strong>净值与回撤</strong><span className="muted small mono">{dates[0]} – {dates.at(-1)} · {dates.length} 个共同交易日 · 再平衡 {result.rebalances} 次</span></div>
+      <div className="flex flex-wrap items-baseline justify-between gap-2"><strong>净值与回撤</strong><span className="muted small mono">{dates[0]} – {dates.at(-1)} · {dates.length} 个共同交易日 · 再平衡 {result.rebalances} 次{result.costBps ? ` · 累计交易成本 ${pct(-(result.totalCost ?? 0))}（${result.costBps}bp）` : ''}</span></div>
       <EChart height={284} option={{ tooltip: { trigger: 'axis' }, legend: { type: 'scroll', top: 2 }, grid: { left: 48, right: 18, top: 34, bottom: 24 },
         xAxis: { type: 'category', data: dates, boundaryGap: false }, yAxis: { type: 'value', scale: true }, series: equity }} />
       <EChart height={132} option={{ tooltip: { trigger: 'axis', valueFormatter: (value: unknown) => pct(Number(value)) }, grid: { left: 48, right: 18, top: 6, bottom: 22 },
@@ -103,9 +104,9 @@ function ComboReport({ result }: { result: ComboResult }) {
     </section>
     <section className="panel space-y-2 p-3">
       <div className="flex flex-wrap justify-between gap-2"><strong>子策略日收益相关性</strong><span className="small muted">Pearson · 共同交易日</span></div>
-      <div className="table-scroll"><table className="table static corr"><thead><tr><th>子策略</th>{labels.map(label => <th key={label}>{label}</th>)}<th>初始权重</th><th>期末权重</th></tr></thead>
+      <div className="table-scroll"><table className="table static corr"><thead><tr><th>子策略</th>{labels.map(label => <th key={label}>{label}</th>)}<th>初始权重</th><th>期末权重</th><th title="逐日（上一日权重 × 当日收益）累计，合计减去交易成本等于母组合累计收益">收益贡献</th></tr></thead>
         <tbody>{labels.map((label, i) => <tr key={label}><th scope="row">{label}</th>{result.correlation[i].map((value, j) => <td key={labels[j]} className="num mono">{metricNumber(value)}</td>)}
-          <td className="num mono">{pct(result.initialWeights[i])}</td><td className="num mono">{pct(result.finalWeights[i])}</td></tr>)}</tbody>
+          <td className="num mono">{pct(result.initialWeights[i])}</td><td className="num mono">{pct(result.finalWeights[i])}</td><td className="num mono">{pct(result.contributions?.[i])}</td></tr>)}</tbody>
       </table></div>
     </section>
     <section className="panel space-y-2 p-3">

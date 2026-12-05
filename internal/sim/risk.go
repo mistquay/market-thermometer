@@ -15,6 +15,7 @@ type CheckInput struct {
 	PendingBuy    float64            // 待成交买单按最新收盘价估算的金额合计
 	PendingSell   map[string]float64 // 各证券待成交卖出数量
 	BatchProceeds float64            // 同批次排在当前委托之前的预计卖出净额
+	Risk          RiskContext        // 全局风控规则与当日上下文（零值不限制）
 }
 
 // NewCheckInput 由待成交委托与最新收盘价组装检查输入。
@@ -51,8 +52,8 @@ type Checker interface {
 	Check(in CheckInput, p Params) error
 }
 
-// Checkers 是生效的风控检查（默认只有基础检查）。
-var Checkers = []Checker{BasicChecker{}}
+// Checkers 是生效的风控检查：基础检查 + 全局核心风控规则（规则零值时不限制）。
+var Checkers = []Checker{BasicChecker{}, RiskChecker{}}
 
 // CheckAll 依次执行全部风控检查。
 func CheckAll(in CheckInput, p Params) error {

@@ -10,6 +10,7 @@ import { useConfirm, useToast } from './ui/Feedback'
 import PortfolioAdvanced, { METHOD_NAMES } from './PortfolioAdvanced'
 import ResearchReportActions from './ResearchReport'
 import { portfolioReport } from './researchReports'
+import { contributionNote } from './portfolioView.mjs'
 import { benchmarkSourceLabel, industrySourceLabel } from './tdxView.mjs'
 
 const KIND_TEXT = SECURITY_KIND_TEXT
@@ -25,6 +26,7 @@ export default function Portfolio() {
   const analysisRequest = useRef(0)
   const [rebalance, setRebalance] = useState<'none' | 'monthly' | 'quarterly' | 'yearly' | 'threshold'>('none')
   const [dca, setDca] = useState(0)
+  const [costBps, setCostBps] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const confirm = useConfirm()
@@ -36,19 +38,19 @@ export default function Portfolio() {
   }, (e) => setError(e.message)), [])
   useEffect(() => { load() }, [load])
 
-  const analyze = useCallback((id: number, rb = rebalance, monthly = dca) => {
+  const analyze = useCallback((id: number, rb = rebalance, monthly = dca, cost = costBps) => {
     const request = ++analysisRequest.current
     if (!id) return
     setBusy(true)
     setError('')
-    const pending = trial?.id === id ? api.tryPortfolioWeights(id, trial.weights, rb, monthly) : api.analyzePortfolio(id, rb, monthly)
+    const pending = trial?.id === id ? api.tryPortfolioWeights(id, trial.weights, rb, monthly, cost) : api.analyzePortfolio(id, rb, monthly, cost)
     pending.then((value) => {
       if (request === analysisRequest.current) setAnalysis(value)
     }, (e: Error) => {
       if (request === analysisRequest.current) { setAnalysis(null); setError(e.message) }
     }).finally(() => { if (request === analysisRequest.current) setBusy(false) })
-  }, [rebalance, dca, trial])
-  useEffect(() => { setAnalysis(null); analyze(selected, rebalance, dca) }, [selected, rebalance, dca, analyze])
+  }, [rebalance, dca, costBps, trial])
+  useEffect(() => { setAnalysis(null); analyze(selected, rebalance, dca, costBps) }, [selected, rebalance, dca, costBps, analyze])
 
   const current = list.find((p) => p.id === selected)
 
@@ -131,6 +133,21 @@ export default function Portfolio() {
                       <option value="yearly">按年再平衡</option>
                       <option value="threshold">阈值再平衡（偏离≥5%）</option>
                     </select>
+                  </label>
+                  <label className="flex items-center gap-1.5 text-xs text-[var(--ink-2)]" title="再平衡时按买卖双边成交额收取的佣金与滑点，买入持有不收取">
+                    <span>交易成本</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={200}
+                      step={1}
+                      placeholder="0"
+                      aria-label="再平衡交易成本（基点）"
+                      className="mono h-8 w-16 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 text-xs text-[var(--ink)]"
+                      value={costBps || ''}
+                      onChange={(e) => setCostBps(Math.min(200, Math.max(0, e.target.valueAsNumber || 0)))}
+                    />
+                    <span>bp</span>
                   </label>
                   <label className="flex items-center gap-1.5 text-xs text-[var(--ink-2)]">
                     <span>月定投</span>
@@ -370,6 +387,10 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
         </div>
       )}
       {r.missing.length > 0 && <div className="notice">以下持仓本地没有数据，未计入（其余持仓按权重重新归一化）：{r.missing.map((k) => k.split(':')[1]).join('、')}</div>}
+      {(r.warnings ?? []).length > 0 && <div className="notice" role="alert">
+        <strong>数据截断提示</strong>
+        <ul className="mt-1 list-disc pl-5">{(r.warnings ?? []).map((w) => <li key={w}>{w}</li>)}</ul>
+      </div>}
       <div className="pf-tiles">
         {tiles.map(([k, v, sub]) => (
           <div key={k} className="panel pf-tile"><span className="muted small">{k}</span><strong className="mono">{v}</strong><span className="muted small">{sub}</span></div>
@@ -396,13 +417,14 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
           <span className="muted">
             {r.from} ~ {r.to}，{r.dates.length} 个交易日
             {r.rebalances ? `，再平衡 ${r.rebalances} 次` : ''}
+            {r.rebalances && r.costBps ? `，累计交易成本 ${pct(-(r.totalCost ?? 0))}（${r.costBps}bp）` : ''}
             ，耗时 {a.elapsedMs} ms
           </span>
         </div>
         {navOption && <EChart option={navOption} height={420} />}
       </section>
       <section className="panel">
-        <div className="panel-head"><strong>持仓</strong><span className="muted">买入持有：贡献 = 初始权重 × 区间收益，合计等于组合总收益；期末权重因涨跌漂移</span></div>
+        <div className="panel-head"><strong>持仓</strong><span className="muted">{contributionNote(r)}</span></div>
         <div className="table-scroll"><table className="table static">
           <thead><tr><th>证券</th><th className="num">初始权重</th><th className="num">期末权重</th><th className="num">区间收益</th><th className="num">贡献</th><th className="num">年化波动</th><th className="num">最大回撤</th><th>本地数据</th></tr></thead>
           <tbody>

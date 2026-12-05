@@ -237,3 +237,17 @@ func (s *Store) CancelSimOrder(ctx context.Context, accountID, orderID int64, no
 	}
 	return nil
 }
+
+const simRiskKey = "sim:risk"
+
+// SimRiskRules 读取模拟盘全局风控规则；没有保存过时返回零值（不限制）。
+func (s *Store) SimRiskRules(ctx context.Context) (sim.RiskRules, error) {
+	var r sim.RiskRules
+	_, err := s.LoadJSON(ctx, simRiskKey, &r)
+	return r.Normalize(), err
+}
+
+// SaveSimRiskRules 保存模拟盘全局风控规则（含熔断状态）。
+func (s *Store) SaveSimRiskRules(ctx context.Context, r sim.RiskRules) error {
+	return s.SaveJSON(ctx, simRiskKey, r.Normalize())
+}

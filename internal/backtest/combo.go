@@ -17,9 +17,10 @@ type ComboMember struct {
 }
 
 type ComboPeriod struct {
-	From  string `json:"from"`
-	To    string `json:"to"`
-	Split string `json:"split"`
+	From    string  `json:"from"`
+	To      string  `json:"to"`
+	Split   string  `json:"split"`
+	CostBps float64 `json:"costBps"` // 再平衡交易成本（基点，按双边成交额收取）；同时透传给温度计子策略，0 为不计
 }
 
 func (p *ComboPeriod) Validate() error {
@@ -32,6 +33,9 @@ func (p *ComboPeriod) Validate() error {
 	}
 	if p.To != "" && p.From > p.To {
 		return fmt.Errorf("起始日不得晚于结束日")
+	}
+	if math.IsNaN(p.CostBps) || p.CostBps < 0 || p.CostBps > 200 {
+		return fmt.Errorf("母组合交易成本须在 0–200 基点之间")
 	}
 	if p.Split == "" {
 		p.Split = DefaultConfig().Split
@@ -72,6 +76,9 @@ type ComboResult struct {
 	Split          string          `json:"split"`
 	Yearly         []YearlyStat    `json:"yearly"`
 	Comparison     ComboComparison `json:"comparison"`
+	CostBps        float64         `json:"costBps"`
+	TotalCost      float64         `json:"totalCost"`     // 再平衡累计交易成本（占初始净值）
+	Contributions  []float64       `json:"contributions"` // 各子策略逐期加权收益贡献（占初始净值，不含成本）；合计 − TotalCost = 总收益
 }
 
 func RunStrategyCombo(members []ComboMember, weights []float64, rebalance string) (ComboResult, error) {
@@ -119,23 +126,25 @@ func RunStrategyComboPeriod(members []ComboMember, weights []float64, rebalance 
 		}
 	}
 	out := ComboResult{Dates: dates, Members: aligned, InitialWeights: target, Split: period.Split,
-		Equity: make([]float64, days), Drawdown: make([]float64, days)}
+		Equity: make([]float64, days), Drawdown: make([]float64, days), CostBps: period.CostBps, Contributions: make([]float64, len(aligned))}
 	out.Equity[0] = 1
 	current := slices.Clone(target)
 	turnover := make([]float64, days)
+	costRate := period.CostBps / 10000
 	peak := 1.0
 	for i := 1; i < days; i++ {
 		var growth float64
 		for k := range current {
-			current[k] *= aligned[k].Equity[i] / aligned[k].Equity[i-1]
+			ratio := aligned[k].Equity[i] / aligned[k].Equity[i-1]
+			// 精确归因：上一日收盘的金额权重 × 当日收益，逐日累加（初始净值为 1）
+			out.Contributions[k] += out.Equity[i-1] * current[k] * (ratio - 1)
+			current[k] *= ratio
 			growth += current[k]
 		}
 		out.Equity[i] = out.Equity[i-1] * growth
 		if !comboPositive(out.Equity[i]) {
 			return ComboResult{}, fmt.Errorf("母组合净值超出有效范围")
 		}
-		peak = max(peak, out.Equity[i])
-		out.Drawdown[i] = out.Equity[i]/peak - 1
 		for k := range current {
 			current[k] /= growth
 		}
@@ -149,7 +158,14 @@ func RunStrategyComboPeriod(members []ComboMember, weights []float64, rebalance 
 			for k := range current {
 				turnover[i] += math.Abs(current[k] - previous[k])
 			}
+			// 成本按扣费前市值 × 双边换手比例收取，按比例从各子策略中扣除，权重不变。
+			if cost := out.Equity[i] * costRate * turnover[i]; cost > 0 {
+				out.Equity[i] -= cost
+				out.TotalCost += cost
+			}
 		}
+		peak = max(peak, out.Equity[i])
+		out.Drawdown[i] = out.Equity[i]/peak - 1
 	}
 	out.FinalWeights = current
 	out.Summary = comboMetrics(dates, out.Equity, nil, turnover)

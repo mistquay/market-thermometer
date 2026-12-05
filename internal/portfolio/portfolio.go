@@ -1,10 +1,11 @@
-// Package portfolio 是组合分析的纯函数：起始日按目标权重买入后持有（不再平衡），
-// 输出净值、回撤、收益风险指标、各持仓贡献、相关矩阵与分年度收益。只读调用方传入的本地数据。
+// Package portfolio 是组合分析的纯函数：起始日按目标权重买入后持有或按频率再平衡（可扣除双边交易成本），
+// 输出净值、回撤、收益风险指标、各持仓逐期精确贡献、相关矩阵与分年度收益。只读调用方传入的本地数据。
 package portfolio
 
 import (
 	"math"
 	"sort"
+	"strconv"
 
 	"market-thermometer/internal/perf"
 )
@@ -25,6 +26,7 @@ type Input struct {
 	Start     string  // 可选：起始日，空为所有持仓都有数据的最早日
 	Rebalance string  // 再平衡频率："" / "none" 不再平衡 | "monthly" | "quarterly" | "yearly" | "threshold"（偏离 ≥5% 触发）
 	DCA       float64 // 每月定投金额（>0 时额外计算定投模拟汇总）
+	CostBps   float64 // 再平衡交易成本（基点，按买卖双边成交额收取），0 为不计成本
 }
 
 // DCASummary 是按月定投的汇总结果。
@@ -52,12 +54,12 @@ type Stats struct {
 type AssetStat struct {
 	Key          string  `json:"key"`
 	Label        string  `json:"label"`
-	Weight       float64 `json:"weight"`    // 归一化后的初始权重
-	EndWeight    float64 `json:"endWeight"` // 期末权重（持有不动导致漂移）
-	First        string  `json:"first"`     // 本地最早数据日
-	Last         string  `json:"last"`      // 本地最新数据日
-	Stale        bool    `json:"stale"`     // 本地数据早于区间末日结束（退市、停更或未同步）：之后按最后价格填充
-	Contribution float64 `json:"contribution"`
+	Weight       float64 `json:"weight"`       // 归一化后的初始权重
+	EndWeight    float64 `json:"endWeight"`    // 期末权重（持有不动导致漂移）
+	First        string  `json:"first"`        // 本地最早数据日
+	Last         string  `json:"last"`         // 本地最新数据日
+	Stale        bool    `json:"stale"`        // 本地数据早于区间末日结束（退市、停更或未同步）：之后按最后价格填充
+	Contribution float64 `json:"contribution"` // 逐期持仓 × 当期涨跌累计（占初始净值），不含交易成本
 	Stats
 }
 
@@ -89,12 +91,15 @@ type Output struct {
 	Note       string       `json:"note,omitempty"`
 	Rebalance  string       `json:"rebalance"`
 	Rebalances int          `json:"rebalances"`
+	CostBps    float64      `json:"costBps"`
+	TotalCost  float64      `json:"totalCost"` // 再平衡累计交易成本（占初始净值）；各持仓贡献之和 − TotalCost = 组合总收益
+	Warnings   []string     `json:"warnings"`
 	DCA        *DCASummary  `json:"dca,omitempty"`
 }
 
 // Analyze 计算组合表现。没有数据的持仓列入 Missing，其余持仓权重重新归一化。
 func Analyze(in Input) Output {
-	out := Output{Missing: []string{}, Assets: []AssetStat{}, Years: []Year{}}
+	out := Output{Missing: []string{}, Assets: []AssetStat{}, Years: []Year{}, Warnings: []string{}, CostBps: max(0, in.CostBps)}
 	var assets []Asset
 	firsts, lasts := map[string]string{}, map[string]string{}
 	for _, a := range in.Assets {
@@ -174,22 +179,32 @@ func Analyze(in Input) Output {
 	out.Rebalance = rebal
 	out.NAV = make([]float64, n)
 	turnover := make([]float64, n)
+	contrib := make([]float64, len(assets))
+	costRate := out.CostBps / 10000
 	for i := range cal {
 		val := 0.0
 		for k := range assets {
 			val += units[k] * px[k][i]
+			if i > 0 {
+				// 精确归因：上一交易日收盘持有的份额 × 当日价格变动，逐日累加（初始净值为 1）
+				contrib[k] += units[k] * (px[k][i] - px[k][i-1])
+			}
 		}
 		out.NAV[i] = val
 		if i > 0 && val > 0 && shouldRebalance(rebal, cal[i-1], cal[i], units, px, weights, i, val) {
+			post, cost := rebalanceValue(val, units, px, weights, i, costRate)
 			for k := range assets {
 				if px[k][i] > 0 {
-					turnover[i] += perf.TradeFraction(weights[k]*val-units[k]*px[k][i], val)
-					units[k] = weights[k] * val / px[k][i]
+					turnover[i] += perf.TradeFraction(weights[k]*post-units[k]*px[k][i], val)
+					units[k] = weights[k] * post / px[k][i]
 				}
 			}
+			out.NAV[i] = post
+			out.TotalCost += cost
 			out.Rebalances++
 		}
 	}
+	out.Warnings = assetWarnings(assets, lasts, cal)
 	bench := series(in.Bench)
 	out.BenchNAV = make([]float64, n)
 	for i := range cal {
@@ -216,7 +231,7 @@ func Analyze(in Input) Output {
 		rets[k] = returns(nav)
 		st := AssetStat{Key: a.Key, Label: a.Label, Weight: a.Weight / totalW, First: firsts[a.Key], Last: lasts[a.Key], Stats: stats(nav, out.BenchNAV, nil)}
 		st.Stale = st.Last < cal[n-1]
-		st.Contribution = st.Weight * st.TotalRet // 买入持有：贡献 = 初始权重 × 区间收益，合计等于组合收益
+		st.Contribution = contrib[k] / out.NAV[0] // 买入持有时等于初始权重 × 区间收益；再平衡时为逐期加权累计
 		st.EndWeight = units[k] * px[k][n-1] / out.NAV[n-1]
 		out.Assets = append(out.Assets, st)
 		out.CorrKeys = append(out.CorrKeys, a.Key)
@@ -229,6 +244,57 @@ func Analyze(in Input) Output {
 		}
 	}
 	out.Years = years(cal, out.NAV, out.BenchNAV)
+	return out
+}
+
+// rebalanceValue 求再平衡后的组合市值：成本 = 费率 × 双边成交额，成交额又依赖扣费后的市值，迭代到收敛。
+func rebalanceValue(val float64, units []float64, px [][]float64, weights []float64, i int, costRate float64) (post, cost float64) {
+	post = val
+	if costRate <= 0 {
+		return val, 0
+	}
+	for range 50 {
+		traded := 0.0
+		for k := range units {
+			if px[k][i] > 0 {
+				traded += math.Abs(weights[k]*post - units[k]*px[k][i])
+			}
+		}
+		next := val - costRate*traded
+		if math.Abs(next-post) < 1e-15*val {
+			post = next
+			break
+		}
+		post = next
+	}
+	return post, val - post
+}
+
+// assetWarnings 提示区间内提前截断（退市、停更或未同步）与长时间停牌的持仓：之后按最后价格平推，收益为 0。
+func assetWarnings(assets []Asset, lasts map[string]string, cal []string) []string {
+	out := []string{}
+	end := cal[len(cal)-1]
+	for _, a := range assets {
+		if last := lasts[a.Key]; last < end {
+			out = append(out, a.Label+"（"+a.Key+"）本地数据止于 "+last+"，早于区间末日 "+end+
+				"：可能已退市、长期停牌或未同步，之后按最后价格平推，组合收益可能高估退市风险")
+			continue
+		}
+		run, longest, longestEnd := 0, 0, ""
+		for _, d := range cal {
+			if _, ok := a.Prices[d]; ok {
+				run = 0
+				continue
+			}
+			run++
+			if run > longest {
+				longest, longestEnd = run, d
+			}
+		}
+		if longest >= 20 {
+			out = append(out, a.Label+"（"+a.Key+"）区间内最长连续 "+strconv.Itoa(longest)+" 个交易日无数据（截至 "+longestEnd+"），期间按停牌前价格平推")
+		}
+	}
 	return out
 }
 

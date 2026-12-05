@@ -245,3 +245,76 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"plan": plan, "strategy": pos, "names": names})
 }
+
+// simRisk 返回模拟盘全局风控规则（含熔断状态）。
+func (s *Server) simRisk(w http.ResponseWriter, r *http.Request) {
+	rules, err := s.store.SimRiskRules(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rules)
+}
+
+// saveSimRisk 保存风控限额与名单；熔断状态只能经 /api/sim/halt 切换，这里保留原值。
+func (s *Server) saveSimRisk(w http.ResponseWriter, r *http.Request) {
+	var req sim.RiskRules
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "风控规则格式无效")
+		return
+	}
+	req = req.Normalize()
+	if err := req.Validate(); err != nil {
+		writeInternal(w, http.StatusBadRequest, err)
+		return
+	}
+	unlock := s.store.LockSimOrders()
+	defer unlock()
+	cur, err := s.store.SimRiskRules(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	req.Halted, req.HaltReason, req.HaltedAt = cur.Halted, cur.HaltReason, cur.HaltedAt
+	if err := s.store.SaveSimRiskRules(r.Context(), req); err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.audit(r.Context(), "sim.risk.update", "sim", map[string]any{"maxDailyBuy": req.MaxDailyBuy, "maxPositionPct": req.MaxPositionPct,
+		"maxDailyOrders": req.MaxDailyOrders, "whitelist": len(req.Whitelist), "blacklist": len(req.Blacklist), "rejectST": req.RejectST})
+	writeJSON(w, http.StatusOK, req.Normalize())
+}
+
+// simHalt 开启或解除模拟盘全局熔断：开启后拒绝一切买入与自动跟单，人工卖出仍可降仓。
+func (s *Server) simHalt(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Halted bool   `json:"halted"`
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	unlock := s.store.LockSimOrders()
+	defer unlock()
+	rules, err := s.store.SimRiskRules(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	rules.Halted, rules.HaltReason, rules.HaltedAt = req.Halted, "", ""
+	if req.Halted {
+		rules.HaltReason = truncateRunes(strings.TrimSpace(req.Reason), 100)
+		rules.HaltedAt = s.now().In(ds.Shanghai).Format(time.DateTime)
+	}
+	if err := s.store.SaveSimRiskRules(r.Context(), rules); err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	action := "sim.halt.off"
+	if req.Halted {
+		action = "sim.halt.on"
+	}
+	s.audit(r.Context(), action, "sim", map[string]any{"reason": rules.HaltReason})
+	writeJSON(w, http.StatusOK, rules)
+}
