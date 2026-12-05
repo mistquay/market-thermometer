@@ -3,10 +3,10 @@ import test from 'node:test'
 import { DEFAULT_TIMEOUT_MS, LONG_TIMEOUT_MS, requestTimeoutMs, withTimeout } from './timeouts.mjs'
 
 test('long-running endpoints get a relaxed timeout, everything else 30s', () => {
-  for (const path of ['/api/backtest', '/api/backtest/temperature-lab', '/api/backtest/custom/scan', '/api/jobs/sync', '/api/screener?refresh=1', '/api/screener/factor-research?from=2020', '/api/ai/research-brief', '/api/storage/compact']) {
+  for (const path of ['/api/backtest', '/api/backtest/temperature-lab', '/api/backtest/custom/scan', '/api/jobs/sync', '/api/screener?refresh=1', '/api/screener/factor-research?from=2020', '/api/ai/research-brief', '/api/storage/compact', '/api/securities/stock/600519/series', '/api/portfolios/3/analysis', '/api/indices/history?code=000300', '/api/crypto/klines?symbol=BTCUSDT', '/api/plugins/stock/tdx/test', '/api/sim/accounts/1/rebalance']) {
     assert.equal(requestTimeoutMs(path), LONG_TIMEOUT_MS, path)
   }
-  for (const path of ['/api/overview', '/api/jobs', '/api/news?limit=50', '/api/config', '/api/backtesting-not-a-thing'.replace('backtesting-not-a-thing', 'auth/me')]) {
+  for (const path of ['/api/overview', '/api/jobs', '/api/news?limit=50', '/api/config', '/api/auth/me', '/api/portfolios', '/api/sim/accounts', '/api/plugins']) {
     assert.equal(requestTimeoutMs(path), DEFAULT_TIMEOUT_MS, path)
   }
   assert.equal(DEFAULT_TIMEOUT_MS, 30_000)

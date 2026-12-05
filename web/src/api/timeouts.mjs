@@ -21,6 +21,23 @@ export const LONG_REQUEST_PREFIXES = [
   '/api/quality',
   '/api/radar',
   '/api/notify/daily-test',
+  // 可能按需在线拉取上游或做重计算的接口（对照 internal/web/routes.go 逐条核对）
+  '/api/erp/history',
+  '/api/indices/history',
+  '/api/markets/history',
+  '/api/market/', // breadth-detail / style-compass 冷启动扫描
+  '/api/data/freshness/', // 一键补齐同步
+  '/api/calendar/import',
+  '/api/securities/', // series / intraday 首次在线拉取
+  '/api/tdx/',
+  '/api/portfolios/', // 组合分析、优化与进阶归因
+  '/api/sim/accounts/', // 按策略建仓、再平衡、归因
+  '/api/crypto/klines',
+  '/api/crypto/perp/',
+  '/api/pm/arb',
+  '/api/pm/whales',
+  '/api/plugins/', // 插件连通性测试、插件源刷新
+  '/api/notify/channels/', // 推送渠道测试（可能经代理）
 ]
 
 /** 按路径（忽略查询串）决定超时。 */
