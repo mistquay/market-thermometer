@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
+import { startVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowLeft, ExternalLink, Star } from 'lucide-react'
 import { api, type Book, type BookSnap, type PMEvent, type PMMarket, type PMSignal, type PricePoint } from './api'
 import { fmtNumber } from './fmt'
-import EChart, { cssVar, type EChartsOption } from './EChart'
-import { useTheme } from './theme'
+import EChart, { type EChartsOption } from './EChart'
+import { useChartTheme } from './hooks/useChartTheme'
 import { OrderTicket } from './PMSim'
 import { NotesBox } from './NotesBox'
 import { useToast } from './ui/Feedback'
@@ -21,7 +22,7 @@ export default function EventDetail({ slug }: { slug: string }) {
   const [evOrders, setEvOrders] = useState<{ id: number; accountName: string; time: string; outcome: number; outcomeName: string; side: string; shares: number; gross: number; avgPrice: number }[]>([])
   const [presetLimit, setPresetLimit] = useState<{ cents: string; side?: 'buy' | 'sell'; seq: number } | null>(null)
   const [error, setError] = useState('')
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
   const toast = useToast()
   const eventRequest = useLatest()
   const pricesRequest = useLatest()
@@ -82,19 +83,17 @@ export default function EventDetail({ slug }: { slug: string }) {
   useEffect(() => {
     if (!m || !token || m.closed) return
     const task = bookRequest.start()
-    let timer: number | undefined
     const get = async () => {
       try {
         const book = await api.pmBook(token, task.signal)
         if (task.current()) setBookData({ token, book })
       } catch {
         if (task.current()) setBookData(null)
-      } finally {
-        if (task.current()) timer = window.setTimeout(get, 5000)
       }
     }
-    void get()
-    return () => { bookRequest.cancel(); window.clearTimeout(timer) }
+    // P9-B4：盘口 5s 轮询在后台标签页暂停，切回前台立即刷新。
+    const poller = startVisibilityPoll(get, 5000, { immediate: true })
+    return () => { bookRequest.cancel(); poller.stop() }
   }, [m, token, bookRequest])
 
   useEffect(() => {
@@ -104,27 +103,28 @@ export default function EventDetail({ slug }: { slug: string }) {
     const span = end - start
     if (!(span > 0 && span <= 86400 && start > 0)) return
     const task = snapsRequest.start()
-    let timer: number | undefined
     const get = async () => {
       try {
         const snaps = await api.pmBooks(firstToken, (start - span) * 1000, end * 1000, task.signal)
         if (task.current()) setSnapData({ token: firstToken, snaps })
       } catch {
         if (task.current()) setSnapData(null)
-      } finally {
-        if (task.current() && !m.closed) timer = window.setTimeout(get, 10000)
       }
     }
-    void get()
-    return () => { snapsRequest.cancel(); window.clearTimeout(timer) }
+    if (m.closed) {
+      void get()
+      return () => snapsRequest.cancel()
+    }
+    const poller = startVisibilityPoll(get, 10000, { immediate: true })
+    return () => { snapsRequest.cancel(); poller.stop() }
   }, [m, firstToken, snapsRequest])
 
   const option = useMemo<EChartsOption | null>(() => {
     if (points.length === 0 && snaps.length === 0) return null
-    const ink = cssVar('--ink-2')
-    const inkMain = cssVar('--ink')
-    const line = cssVar('--chart-grid') || cssVar('--line')
-    const accent = cssVar('--accent')
+    const ink = chartTheme.css('--ink-2')
+    const inkMain = chartTheme.css('--ink')
+    const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
+    const accent = chartTheme.css('--accent')
     const side = (x: BookSnap, bid: boolean) => {
       const l = oi === 0 ? (bid ? x.bids[0] : x.asks[0]) : bid ? x.asks[0] : x.bids[0]
       return l ? (oi === 0 ? l.price : 1 - l.price) : null
@@ -143,8 +143,8 @@ export default function EventDetail({ slug }: { slug: string }) {
         ? []
         : (
             [
-              ['买一', true, cssVar('--us-up') || '#10b981'],
-              ['卖一', false, cssVar('--us-down') || '#ef4444'],
+              ['买一', true, chartTheme.css('--us-up') || chartTheme.ok],
+              ['卖一', false, chartTheme.css('--us-down') || chartTheme.bad],
             ] as const
           ).map(([name, bid, color]) => ({
             name,
@@ -169,7 +169,7 @@ export default function EventDetail({ slug }: { slug: string }) {
           coord: [s.t, y],
           symbol: 'triangle',
           symbolSize: 10,
-          itemStyle: { color: same ? '#2563eb' : '#94a3b8' },
+          itemStyle: { color: same ? chartTheme.accent : chartTheme.ink3 },
           label: { show: false },
           name: `策略信号 ${s.outcome === 0 ? 'Up' : 'Down'} · P ${fmtNumber(s.p * 100,1)}% / 卖一 ${fmtNumber(s.ask * 100,1)}¢ / Edge +${fmtNumber(s.edge * 100,1)}¢`,
         }
@@ -180,7 +180,7 @@ export default function EventDetail({ slug }: { slug: string }) {
         coord: [new Date(o.time).getTime(), y],
         symbol: 'diamond',
         symbolSize: 11,
-        itemStyle: { color: o.side === 'buy' ? '#f59e0b' : '#ef4444' },
+        itemStyle: { color: o.side === 'buy' ? chartTheme.warn : chartTheme.bad },
         label: { show: false },
         name: `模拟成交 [${o.accountName}] ${o.side === 'buy' ? '买入' : '卖出'} ${o.outcomeName} ${fmtNumber(o.shares,1)}份 @ ${fmtNumber(o.avgPrice * 100,1)}¢`,
       }
@@ -191,8 +191,8 @@ export default function EventDetail({ slug }: { slug: string }) {
       grid: { left: 54, right: 24, top: 32, bottom: 56 },
       tooltip: {
         trigger: 'axis',
-        backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-        borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
         valueFormatter: (v: unknown) => (typeof v === 'number' ? cents(v) : '—'),
@@ -212,7 +212,7 @@ export default function EventDetail({ slug }: { slug: string }) {
       },
       dataZoom: [
         { type: 'inside' },
-        { type: 'slider', height: 18, bottom: 8, borderColor: cssVar('--line'), textStyle: { color: ink } },
+        { type: 'slider', height: 18, bottom: 8, borderColor: chartTheme.css('--line'), textStyle: { color: ink } },
       ],
       series: [
         {
@@ -237,9 +237,7 @@ export default function EventDetail({ slug }: { slug: string }) {
       ],
       legend: bookSeries.length ? { top: 0, left: 54, textStyle: { color: ink, fontSize: 12 }, itemWidth: 14, itemHeight: 3 } : undefined,
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [points, snaps, evSignals, evOrders, m, oi, theme])
+  }, [points, snaps, evSignals, evOrders, m, oi, chartTheme])
 
   const toggleWatch = () => {
     const p = watched ? api.pmUnwatch(slug) : api.pmWatch(slug)
@@ -267,11 +265,11 @@ export default function EventDetail({ slug }: { slug: string }) {
   // 实时盘口累计深度图（买盘绿色累计阶梯 vs 卖盘红色累计阶梯）
   const depthOption = useMemo<EChartsOption | null>(() => {
     if (!book || (book.bids.length === 0 && book.asks.length === 0)) return null
-    const ink = cssVar('--ink-2')
-    const inkMain = cssVar('--ink')
-    const line = cssVar('--chart-grid') || cssVar('--line')
-    const bidColor = cssVar('--us-up') || '#10b981'
-    const askColor = cssVar('--us-down') || '#ef4444'
+    const ink = chartTheme.css('--ink-2')
+    const inkMain = chartTheme.css('--ink')
+    const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
+    const bidColor = chartTheme.css('--us-up') || chartTheme.ok
+    const askColor = chartTheme.css('--us-down') || chartTheme.bad
 
     // bids 按价格降序，累计后反转为升序方便在左半边递增→向中间汇合
     const bidsSorted = [...book.bids].slice(0, 15).sort((a, b) => b.price - a.price)
@@ -300,8 +298,8 @@ export default function EventDetail({ slug }: { slug: string }) {
       grid: { left: 46, right: 14, top: 14, bottom: 26 },
       tooltip: {
         trigger: 'axis',
-        backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-        borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 11.5 },
         formatter: (params: unknown) => {
@@ -348,9 +346,7 @@ export default function EventDetail({ slug }: { slug: string }) {
         },
       ],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [book, theme])
+  }, [book, chartTheme])
 
   const pickLevel = (price: number, side: 'buy' | 'sell') => {
     const c = fmtNumber(price * 100,1)

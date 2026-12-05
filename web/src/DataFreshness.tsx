@@ -1,5 +1,6 @@
 import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useState } from 'react'
+import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { RefreshCw } from 'lucide-react'
 import { api, type FreshnessKey, type FreshnessReport, type FreshnessSettings, type JobStatus } from './api'
 import { useToast } from './ui/Feedback'
@@ -32,18 +33,11 @@ export default function DataFreshness({ revision, running, onJob, onCore, onStoc
     finally { setLoading(false) }
   }, [onDomains])
   useEffect(() => { void refresh() }, [revision, refresh])
-  useEffect(() => {
-    if (!watchCrypto) return
-    let stopped = false
-    const timer = window.setInterval(() => {
-      api.crypto().then((status) => {
-        if (stopped || (status.configured && status.status.running)) return
-        setWatchCrypto(false)
-        void refresh()
-      }, () => { if (!stopped) setWatchCrypto(false) })
-    }, 2500)
-    return () => { stopped = true; window.clearInterval(timer) }
-  }, [watchCrypto, refresh])
+  useVisibilityPoll(({ active }) => api.crypto().then((status) => {
+    if (!active() || (status.configured && status.status.running)) return
+    setWatchCrypto(false)
+    void refresh()
+  }, () => { if (active()) setWatchCrypto(false) }), watchCrypto ? 2500 : null)
 
   const repair = async (key: FreshnessKey) => {
     setError('')

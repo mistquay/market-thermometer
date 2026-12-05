@@ -21,3 +21,12 @@ export function EventRow({ e }: { e: PMEvent }) {
   const m = e.markets[0]
   return <tr onClick={() => { location.hash = `#/predict/${e.slug}` }}><td className="mono nowrap text-xs">{m ? `${when(m.start)} → ${when(m.end).slice(6)}` : when(e.end)}</td><td>{m ? <Outcome m={m} /> : '—'}</td><td className="num mono text-xs text-[var(--ink-2)]">{usd(e.volume)}</td></tr>
 }
+
+/** 懒加载面板的占位（Predict 子页 / Tab 面板共用）。 */
+export function PanelFallback() {
+  return (
+    <div className="flex min-h-[200px] items-center justify-center">
+      <div className="h-5 w-5 animate-spin rounded-full border-2 border-[var(--line-strong)] border-t-[var(--accent)]" />
+    </div>
+  )
+}

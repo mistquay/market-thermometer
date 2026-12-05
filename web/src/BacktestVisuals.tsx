@@ -1,9 +1,9 @@
 import { fmtNumber } from './fmt'
 import { useMemo, useState, type ReactNode } from 'react'
-import EChart, { cssVar, type EChartsOption } from './EChart'
+import EChart, { type EChartsOption } from './EChart'
 import { drawdownSeries, monthlyReturns, relativeEquity, rollingReturns, tradeDistribution, type TradeObservation } from './backtestVisualData'
 import { pct } from './temperature'
-import { useTheme } from './theme'
+import { useChartTheme } from './hooks/useChartTheme'
 
 type Mode = 'equity' | 'log' | 'alpha'
 type ChartColor = { ink: string; line: string; accent: string; up: string; down: string; panel: string }
@@ -61,12 +61,9 @@ function linkedOption(dates: readonly string[], equity: readonly number[], bench
 
 export default function BacktestVisuals({ dates, equity, benchEquity, position, trades, label = '策略净值', toolbar }: Props) {
   const [mode, setMode] = useState<Mode>('equity')
-  const { theme } = useTheme()
-  const color = useMemo<ChartColor>(() => ({ ink: cssVar('--ink-2'), line: cssVar('--chart-grid'), accent: cssVar('--accent'),
-    up: cssVar('--cn-up'), down: cssVar('--cn-down'), panel: cssVar('--panel') }),
-    // Theme changes refresh CSS variables used while building this chart option.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [theme])
+  const chartTheme = useChartTheme()
+  const color = useMemo<ChartColor>(() => ({ ink: chartTheme.ink2, line: chartTheme.css('--chart-grid'), accent: chartTheme.accent,
+    up: chartTheme.css('--cn-up'), down: chartTheme.css('--cn-down'), panel: chartTheme.panel }), [chartTheme])
   const linked = useMemo(() => linkedOption(dates, equity, benchEquity, position, label, mode, color), [dates, equity, benchEquity, position, label, mode, color])
   const months = useMemo(() => monthlyReturns(dates, equity), [dates, equity])
   const rolling = useMemo<EChartsOption | null>(() => {

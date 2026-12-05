@@ -1,9 +1,10 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, dir, SECURITY_KIND_TEXT } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { api, ApiError, type IndustryAttribution, type JobStatus, type PortfolioAnalysis, type PortfolioData, type PortfolioItem, type SecurityHit } from './api'
-import EChart, { cssVar, type EChartsOption } from './EChart'
+import EChart, { type EChartsOption } from './EChart'
 import { pct } from './temperature'
-import { useTheme } from './theme'
+import { useChartTheme } from './hooks/useChartTheme'
 import { NotesBox } from './NotesBox'
 import { useConfirm, useToast } from './ui/Feedback'
 import PortfolioAdvanced, { METHOD_NAMES } from './PortfolioAdvanced'
@@ -11,12 +12,7 @@ import ResearchReportActions from './ResearchReport'
 import { portfolioReport } from './researchReports'
 import { benchmarkSourceLabel, industrySourceLabel } from './tdxView.mjs'
 
-const KIND_TEXT: Record<string, string> = { stock: '股票', fund: '场内基金', ofund: '场外基金' }
-
-function dir(x: number | null | undefined) {
-  if (x === null || x === undefined || Math.abs(x) < 0.0005) return ''
-  return x > 0 ? 'up' : 'down'
-}
+const KIND_TEXT = SECURITY_KIND_TEXT
 
 const blank = (): PortfolioData => ({ id: 0, name: '', note: '', start: '', items: [], updatedAt: '' })
 
@@ -219,14 +215,11 @@ function Editor({ draft, setDraft, onSave, onCancel }: { draft: PortfolioData; s
     return () => clearTimeout(t)
   }, [q])
   useEffect(() => { api.searchSecurities('0').then((r) => setNames(r.names), () => {}) }, [])
-  useEffect(() => {
-    if (job?.state !== 'running') return
-    const t = setInterval(() => api.currentJob().then((j) => {
-      setJob(j)
-      if (j?.state !== 'running') api.searchSecurities('0').then((r) => setNames(r.names), () => {})
-    }, () => {}), 1500)
-    return () => clearInterval(t)
-  }, [job])
+  useVisibilityPoll(({ active }) => api.currentJob().then((j) => {
+    if (!active()) return
+    setJob(j)
+    if (j?.state !== 'running') api.searchSecurities('0').then((r) => setNames(r.names), () => {})
+  }, () => {}), job?.state === 'running' ? 1500 : null)
 
   const total = draft.items.reduce((s, it) => s + (it.weight || 0), 0)
   const add = (h: SecurityHit) => {
@@ -299,17 +292,17 @@ function Editor({ draft, setDraft, onSave, onCancel }: { draft: PortfolioData; s
 
 function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }) {
   const r = a.result
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
   const labels = useMemo(() => Object.fromEntries(r.assets.map((x) => [x.key, x.label])), [r.assets])
   const navOption = useMemo<EChartsOption | null>(() => {
     if (r.dates.length === 0) return null
-    const ink = cssVar('--ink-2'), inkMain = cssVar('--ink'), line = cssVar('--chart-grid') || cssVar('--line'), accent = cssVar('--accent'), bad = cssVar('--bad')
+    const ink = chartTheme.css('--ink-2'), inkMain = chartTheme.css('--ink'), line = chartTheme.css('--chart-grid') || chartTheme.css('--line'), accent = chartTheme.css('--accent'), bad = chartTheme.css('--bad')
     return {
       animation: false,
       tooltip: {
         trigger: 'axis',
-        backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-        borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
         valueFormatter: (v: unknown) => (typeof v === 'number' ? fmtNumber(v,4) : String(v)),
@@ -325,27 +318,25 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
         { type: 'value', scale: true, splitLine: { lineStyle: { color: line, type: 'dashed' } }, axisLabel: { color: ink, fontSize: 11 } },
         { type: 'value', gridIndex: 1, max: 0, splitLine: { lineStyle: { color: line, type: 'dashed' } }, axisLabel: { color: ink, fontSize: 11, formatter: (v: number) => `${Math.round(v * 100)}%` } },
       ],
-      dataZoom: [{ type: 'inside', xAxisIndex: [0, 1] }, { type: 'slider', xAxisIndex: [0, 1], height: 18, bottom: 8, borderColor: cssVar('--line'), textStyle: { color: ink } }],
+      dataZoom: [{ type: 'inside', xAxisIndex: [0, 1] }, { type: 'slider', xAxisIndex: [0, 1], height: 18, bottom: 8, borderColor: chartTheme.css('--line'), textStyle: { color: ink } }],
       series: [
         { name: '组合净值', type: 'line', data: r.nav, showSymbol: false, lineStyle: { width: 2, color: accent }, itemStyle: { color: accent } },
         { name: '沪深300', type: 'line', data: r.benchNav, showSymbol: false, lineStyle: { width: 1.3, color: ink }, itemStyle: { color: ink } },
         { name: '回撤', type: 'line', xAxisIndex: 1, yAxisIndex: 1, data: r.drawdown, showSymbol: false, lineStyle: { width: 1.2, color: bad }, itemStyle: { color: bad }, areaStyle: { color: bad, opacity: 0.16 } },
       ],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [r, theme])
+  }, [r, chartTheme])
   const corrOption = useMemo<EChartsOption | null>(() => {
     if (r.corrKeys.length < 2) return null
-    const ink = cssVar('--ink-2'), inkMain = cssVar('--ink')
+    const ink = chartTheme.css('--ink-2'), inkMain = chartTheme.css('--ink')
     const names = r.corrKeys.map((k) => labels[k] || k)
     const data: [number, number, number | null][] = []
     r.corr.forEach((row, i) => row.forEach((v, j) => data.push([j, i, v === null ? null : Math.round(v * 100) / 100])))
     return {
       animation: false,
       tooltip: {
-        backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-        borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
         formatter: (p: unknown) => { const d = (p as { data: [number, number, number] }).data; return `${names[d[1]]} × ${names[d[0]]}：${d[2]}` },
@@ -354,12 +345,10 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
       xAxis: { type: 'category', data: names, axisLabel: { color: ink, fontSize: 11, rotate: 30 } },
       yAxis: { type: 'category', data: names, axisLabel: { color: ink, fontSize: 11 } },
       visualMap: { min: -1, max: 1, calculable: false, orient: 'horizontal', left: 'center', bottom: 0, itemHeight: 120, textStyle: { color: ink },
-        inRange: { color: [cssVar('--t-cold-2'), cssVar('--panel'), cssVar('--t-hot-2')] } },
+        inRange: { color: [chartTheme.css('--t-cold-2'), chartTheme.css('--panel'), chartTheme.css('--t-hot-2')] } },
       series: [{ type: 'heatmap', data, label: { show: names.length <= 10, color: inkMain } }],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [r, labels, theme])
+  }, [r, labels, chartTheme])
 
   if (r.note) return <div className="panel empty">{r.note}{r.missing.length > 0 && `（缺数据：${r.missing.join('、')}）`}</div>
   const s = r.stats, b = r.bench

@@ -1,5 +1,6 @@
 import { fmtNumber } from './fmt'
-import { memo, useEffect, useState } from 'react'
+import { memo, useState } from 'react'
+import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { api, type CryptoDirection, type CryptoFunding, type CryptoResonance, type CryptoTick, type CryptoTickerSnapshot } from './api'
 import EChart, { cssVar } from './EChart'
 import { pct } from './temperature'
@@ -10,15 +11,9 @@ import { DerivativesBadges } from './CryptoPerpPanel'
 export function CryptoTickerStrip({ symbols, symbol, ticks, onSelect, market }: { symbols: string[]; symbol: string; ticks: Record<string, CryptoTick>; onSelect: (value: string) => void; market: Market }) {
   const [snapshots, setSnapshots] = useState<Record<string, CryptoTickerSnapshot>>({})
   const symbolsKey = [...new Set(symbols)].sort().join(',')
-  useEffect(() => {
-    let active = true
-    const load = () => api.cryptoTickers().then(({ items }) => {
-      if (active) setSnapshots(Object.fromEntries(items.map(item => [item.symbol, item])))
-    }, () => {})
-    void load()
-    const timer = window.setInterval(load, 5 * 60_000)
-    return () => { active = false; window.clearInterval(timer) }
-  }, [symbolsKey])
+  useVisibilityPoll(({ active }) => api.cryptoTickers().then(({ items }) => {
+    if (active()) setSnapshots(Object.fromEntries(items.map(item => [item.symbol, item])))
+  }, () => {}), 5 * 60_000, { immediate: true, key: symbolsKey })
 
   return <div className="flex gap-2 overflow-x-auto pb-1" aria-label="加密交易对">
     {[...new Set(symbols)].map(code => <TickerCard key={code} symbol={code} active={code === symbol} live={ticks[code]} snapshot={snapshots[code]} onSelect={onSelect} market={market} />)}
@@ -57,20 +52,8 @@ export function CryptoSignals({ symbol, intervals, syncing, market }: { symbol: 
   const [funding, setFunding] = useState<CryptoFunding | null>(null)
   const colors = marketPalette(market)
   const dirClass = (direction: CryptoDirection) => direction === 'up' ? colors.upClass : direction === 'down' ? colors.downClass : 'muted'
-  useEffect(() => {
-    let active = true
-    const load = () => api.cryptoResonance(symbol).then(result => { if (active) setSignals(result) }, () => {})
-    void load()
-    const timer = window.setInterval(load, 60_000)
-    return () => { active = false; window.clearInterval(timer) }
-  }, [symbol, syncing])
-  useEffect(() => {
-    let active = true
-    const load = () => api.cryptoFunding(symbol).then(result => { if (active) setFunding(result.funding) }, () => { if (active) setFunding(null) })
-    void load()
-    const timer = window.setInterval(load, 5 * 60_000)
-    return () => { active = false; window.clearInterval(timer) }
-  }, [symbol])
+  useVisibilityPoll(({ active }) => api.cryptoResonance(symbol).then(result => { if (active()) setSignals(result) }, () => {}), 60_000, { immediate: true, key: `${symbol}|${syncing}` })
+  useVisibilityPoll(({ active }) => api.cryptoFunding(symbol).then(result => { if (active()) setFunding(result.funding) }, () => { if (active()) setFunding(null) }), 5 * 60_000, { immediate: true, key: symbol })
   const alignment = !signals?.ready ? '本地日线数据不足' : signals.up === signals.down ? '方向分化' : `${signals.up > signals.down ? '偏多' : '偏空'} ${Math.max(signals.up, signals.down)}/${signals.ready}`
 
   return <section className="panel flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2" aria-label="加密周期信号">

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { api, type CryptoDerivatives, type CryptoLiqSummary, type CryptoLiquidation, type CryptoUnavailable, type DerivativesSignal } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { useLiveStream } from './hooks/useLiveStream'
@@ -20,7 +21,7 @@ export function DerivativesBadges({ signals }: { signals: DerivativesSignal[] | 
   return <>
     {triggered.map((s, i) => {
       const overheat = s.kind === 'overheat'
-      const c = overheat ? '#f43f5e' : '#3b82f6'
+      const c = overheat ? 'var(--bad)' : 'var(--t-cold-1)' // 杠杆过热红 / 冰点蓝，随主题变量
       return <span key={`${s.kind}:${s.venue}:${i}`} className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold"
         style={{ color: c, backgroundColor: `color-mix(in srgb, ${c} 14%, transparent)` }}
         title={s.reasons.join('；')}>
@@ -86,10 +87,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
   }, [venue, symbol])
 
   // 5 分钟合计随时间衰减，低频刷新。
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
-    return () => window.clearInterval(timer)
-  }, [])
+  useVisibilityPoll(() => setNow(Date.now()), 30_000)
 
   const liqTopic = perpOk && venue && symbol ? `crypto:liq:${venue}:${symbol}` : null
   useLiveStream<LiqEvents>(liqTopic, {

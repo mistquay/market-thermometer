@@ -1,9 +1,9 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, pct } from './fmt'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { FlaskConical, Play } from 'lucide-react'
 import { api, type PMBucketStat, type PMEvalConfig, type PMEvalReport } from './api'
-import EChart, { cssVar, type EChartsOption } from './EChart'
-import { useTheme } from './theme'
+import EChart, { type EChartsOption } from './EChart'
+import { useChartTheme } from './hooks/useChartTheme'
 
 const DEFAULT_CFG: PMEvalConfig = {
   days: 14,
@@ -26,7 +26,6 @@ const DEFAULT_CFG: PMEvalConfig = {
   useFairLimit: true,
 }
 
-const pct = (x: number) => `${fmtNumber(x * 100,1)}%`
 const money = (x: number) => `${x < 0 ? '−' : ''}$${fmtNumber(Math.abs(x),2)}`
 const signedMoney = (x: number) => (
   <span className={x > 0 ? 'us-up' : x < 0 ? 'us-down' : ''}>
@@ -51,7 +50,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
   const [attrDim, setAttrDim] = useState<'edge' | 'ask' | 'tau' | 'series'>('edge')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
 
   const run = useCallback(
     (c: PMEvalConfig) => {
@@ -79,16 +78,16 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
     if (!rep) return null
     const pts = rep.calibration.filter((b) => b.n > 0)
     if (pts.length === 0) return null
-    const ink = cssVar('--ink-2')
-    const inkMain = cssVar('--ink')
-    const line = cssVar('--chart-grid') || cssVar('--line')
-    const accent = cssVar('--accent')
+    const ink = chartTheme.css('--ink-2')
+    const inkMain = chartTheme.css('--ink')
+    const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
+    const accent = chartTheme.css('--accent')
     return {
       animation: false,
       tooltip: {
         trigger: 'item',
-        backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-        borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
       },
@@ -136,17 +135,15 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
         },
       ],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rep, theme])
+  }, [rep, chartTheme])
 
   const curveOption = useMemo<EChartsOption | null>(() => {
     if (!rep || rep.replay.curve.length === 0) return null
-    const ink = cssVar('--ink-2')
-    const inkMain = cssVar('--ink')
-    const line = cssVar('--chart-grid') || cssVar('--line')
-    const ok = cssVar('--ok')
-    const bad = cssVar('--bad')
+    const ink = chartTheme.css('--ink-2')
+    const inkMain = chartTheme.css('--ink')
+    const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
+    const ok = chartTheme.css('--ok')
+    const bad = chartTheme.css('--bad')
     const color = rep.replay.netPnl >= 0 ? ok : bad
     const pad = (n: number) => String(n).padStart(2, '0')
     const fmt = (ms: number) => {
@@ -157,8 +154,8 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
       animation: false,
       tooltip: {
         trigger: 'axis',
-        backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-        borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
       },
@@ -186,9 +183,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
         },
       ],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rep, theme])
+  }, [rep, chartTheme])
 
   // 分桶归因柱状图（理论 1 股累计盈亏柱 + 实际胜率 vs 模型均价双折线）
   const attrOption = useMemo<EChartsOption | null>(() => {
@@ -202,13 +197,13 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
             ? (rep.byTau ?? [])
             : (rep.bySeries ?? [])
     if (raw.length === 0) return null
-    const ink = cssVar('--ink-2')
-    const inkMain = cssVar('--ink')
-    const line = cssVar('--chart-grid') || cssVar('--line')
-    const ok = cssVar('--us-up') || cssVar('--ok')
-    const bad = cssVar('--us-down') || cssVar('--bad')
-    const accent = cssVar('--accent')
-    const warn = cssVar('--warn')
+    const ink = chartTheme.css('--ink-2')
+    const inkMain = chartTheme.css('--ink')
+    const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
+    const ok = chartTheme.css('--us-up') || chartTheme.css('--ok')
+    const bad = chartTheme.css('--us-down') || chartTheme.css('--bad')
+    const accent = chartTheme.css('--accent')
+    const warn = chartTheme.css('--warn')
     const labels = raw.map((b) => (attrDim === 'series' ? b.key.replace('-up-or-down-', ' ').toUpperCase() : b.key))
     return {
       animation: false,
@@ -216,8 +211,8 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'shadow' },
-        backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-        borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
       },
@@ -279,9 +274,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
         },
       ],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rep, attrDim, theme])
+  }, [rep, attrDim, chartTheme])
 
   const inputCls =
     'h-8 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 text-xs mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none'

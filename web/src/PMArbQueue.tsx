@@ -1,5 +1,6 @@
 import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useState } from 'react'
+import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { Check, Fish, Plus, RefreshCw, Scale, ShieldCheck, Trash2, X } from 'lucide-react'
 import { api, type PMAccountView, type PMArbResp, type PMExecConfig, type PMProposal, type PMTrade, type PMWhale } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
@@ -59,9 +60,8 @@ export function ArbAndQueuePanel({ accounts }: { accounts: PMAccountView[] }) {
     loadExec()
     loadWhales()
     api.pmArb(50, true, true).then(setArb, () => {})
-    const t = window.setInterval(() => api.pmProposals().then(setProposals, () => {}), 5000)
-    return () => window.clearInterval(t)
   }, [loadExec, loadWhales])
+  useVisibilityPoll(({ active }) => api.pmProposals().then((items) => { if (active()) setProposals(items) }, () => {}), 5000)
 
   const scanArb = () => {
     setArbBusy(true)

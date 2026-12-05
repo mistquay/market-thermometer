@@ -2,9 +2,9 @@ import { fmtNumber } from './fmt'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckSquare, ChevronDown, ChevronRight, Eye, EyeOff, FlaskConical, Layers, PanelLeftClose, PanelLeftOpen, Play, Plus, RotateCcw, Save, ShieldCheck, SlidersHorizontal, Square, Trash2, TrendingUp, X } from 'lucide-react'
 import { api, type AblationResp, type BacktestResp, type FullParams, type ParamsResp, type RiskFreeMode, type ValuationMode } from './api'
-import EChart, { cssVar, type EChartsOption } from './EChart'
+import EChart, { type EChartsOption } from './EChart'
 import { pct, TIER_SHORT, VALUATION_ANCHORS } from './temperature'
-import { useTheme } from './theme'
+import { useChartTheme } from './hooks/useChartTheme'
 import BacktestSignals from './BacktestSignals'
 import BacktestVisuals from './BacktestVisuals'
 const CustomStrategy = lazy(() => import('./CustomStrategy'))
@@ -209,7 +209,7 @@ export default function Backtest() {
   const [comparisonPreference, setComparisonPreference] = useState<boolean | null>(null)
   const comparisonOpen = comparisonPreference ?? !shortViewport
   const equityHeight = shortViewport ? 288 : 390
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
   const confirm = useConfirm()
   const toast = useToast()
 
@@ -332,9 +332,9 @@ export default function Backtest() {
   // 净值 + 联动回撤双联图：支持任意勾选多条或全部策略清晰同屏对比；未单选检视时所有勾选策略均清晰展示！
   const equityOption = useMemo<EChartsOption | null>(() => {
     if (!r || r.dates.length === 0) return null
-    const ink = cssVar('--ink-2')
-    const inkMain = cssVar('--ink')
-    const line = cssVar('--chart-grid') || cssVar('--line')
+    const ink = chartTheme.css('--ink-2')
+    const inkMain = chartTheme.css('--ink')
+    const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
     const splitDate = r.dates.find((d) => d >= split)
     const shownStrategies = r.strategies.filter((s) => visibleStrats.includes(s.name))
     const hasInspect = !!activeStratObj
@@ -357,8 +357,8 @@ export default function Backtest() {
       ],
       tooltip: {
         trigger: 'axis',
-        backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-        borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
         valueFormatter: (v: unknown) => (typeof v === 'number' ? fmtNumber(v,2) : String(v)),
@@ -406,11 +406,11 @@ export default function Backtest() {
       ],
       dataZoom: [
         { type: 'inside', xAxisIndex: [0, 1] },
-        { type: 'slider', xAxisIndex: [0, 1], height: 13, bottom: 6, borderColor: cssVar('--line'), textStyle: { color: ink } },
+        { type: 'slider', xAxisIndex: [0, 1], height: 13, bottom: 6, borderColor: chartTheme.css('--line'), textStyle: { color: ink } },
       ],
       series: [
         ...shownStrategies.map((s, idx) => {
-          const c = cssVar(STRAT_META[s.name]?.colorVar ?? '--ink-2')
+          const c = chartTheme.css(STRAT_META[s.name]?.colorVar ?? '--ink-2')
           const isSel = hasInspect ? s.name === activeStratObj!.name : true
           return {
             id: `${s.name}-equity`,
@@ -433,11 +433,11 @@ export default function Backtest() {
                 ? {
                     symbol: 'none',
                     silent: true,
-                    lineStyle: { color: cssVar('--warn'), type: 'dashed', width: 1.2, opacity: 0.8 },
+                    lineStyle: { color: chartTheme.css('--warn'), type: 'dashed', width: 1.2, opacity: 0.8 },
                     label: {
                       formatter: `样本外 ${splitDate} →`,
-                      color: cssVar('--warn'),
-                      backgroundColor: cssVar('--panel'),
+                      color: chartTheme.css('--warn'),
+                      backgroundColor: chartTheme.css('--panel'),
                       padding: [2, 6],
                       borderRadius: 4,
                       fontSize: 11,
@@ -449,7 +449,7 @@ export default function Backtest() {
           }
         }),
         ...shownStrategies.map((s) => {
-          const c = cssVar(STRAT_META[s.name]?.colorVar ?? '--ink-2')
+          const c = chartTheme.css(STRAT_META[s.name]?.colorVar ?? '--ink-2')
           const isSel = hasInspect ? s.name === activeStratObj!.name : true
           return {
             id: `${s.name}-drawdown`,
@@ -472,18 +472,16 @@ export default function Backtest() {
         }),
       ],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [r, visibleStrats, activeStratObj, split, theme, equityHeight])
+  }, [r, visibleStrats, activeStratObj, split, chartTheme, equityHeight])
 
   const ablationOption = useMemo<EChartsOption | null>(() => {
     if (!ablation?.rows?.length) return null
-    const ink = cssVar('--ink-2')
-    const inkMain = cssVar('--ink')
-    const line = cssVar('--chart-grid') || cssVar('--line')
-    const accent = cssVar('--accent')
-    const cold = cssVar('--t-cold-2')
-    const warn = cssVar('--warn')
+    const ink = chartTheme.css('--ink-2')
+    const inkMain = chartTheme.css('--ink')
+    const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
+    const accent = chartTheme.css('--accent')
+    const cold = chartTheme.css('--t-cold-2')
+    const warn = chartTheme.css('--warn')
     const baseOutVal = +fmtNumber(ablation.rows[0].out.valRet * 100,1)
     const names = ablation.rows.map((row) => row.label.replace(/（.*?）/g, ''))
     return {
@@ -492,8 +490,8 @@ export default function Backtest() {
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'shadow' },
-        backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-        borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
         valueFormatter: (v: unknown) => (typeof v === 'number' ? `${v >= 0 ? '+' : ''}${fmtNumber(v,1)}%` : String(v)),
@@ -534,18 +532,16 @@ export default function Backtest() {
         },
       ],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ablation, theme])
+  }, [ablation, chartTheme])
 
   const inspector = useMemo(() => {
     if (!r || !activeStratObj || r.dates.length === 0) return null
-    const ink = cssVar('--ink-2')
-    const inkMain = cssVar('--ink')
-    const line = cssVar('--chart-grid') || cssVar('--line')
-    const buyColor = cssVar('--t-cold-2')
-    const sellColor = cssVar('--t-hot-2')
-    const stratColor = cssVar(activeMeta.colorVar)
+    const ink = chartTheme.css('--ink-2')
+    const inkMain = chartTheme.css('--ink')
+    const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
+    const buyColor = chartTheme.css('--t-cold-2')
+    const sellColor = chartTheme.css('--t-hot-2')
+    const stratColor = chartTheme.css(activeMeta.colorVar)
     const splitDate = r.dates.find((d) => d >= split)
 
     const allSigs = r.signals ?? []
@@ -563,7 +559,7 @@ export default function Backtest() {
       .map((s) => {
         const isBuy = s.side > 0
         const isValInLayered = stratName === 'layered' && s.source === 'valuation'
-        const color = isValInLayered ? cssVar('--t-hot-1') : isBuy ? buyColor : sellColor
+        const color = isValInLayered ? chartTheme.css('--t-hot-1') : isBuy ? buyColor : sellColor
         const label =
           s.source === 'valuation'
             ? isBuy
@@ -597,8 +593,8 @@ export default function Backtest() {
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
       tooltip: {
         trigger: 'axis',
-        backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-        borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
       },
@@ -622,7 +618,7 @@ export default function Backtest() {
         : [{ type: 'value', scale: true, name: '沪深300', nameTextStyle: { color: ink, fontSize: 11 }, splitLine: { lineStyle: { color: line, type: 'dashed' } }, axisLabel: { color: ink, fontSize: 11 } }],
       dataZoom: [
         { type: 'inside', xAxisIndex: hasPos ? [0, 1] : [0] },
-        { type: 'slider', xAxisIndex: hasPos ? [0, 1] : [0], height: 18, bottom: 8, borderColor: cssVar('--line'), textStyle: { color: ink } },
+        { type: 'slider', xAxisIndex: hasPos ? [0, 1] : [0], height: 18, bottom: 8, borderColor: chartTheme.css('--line'), textStyle: { color: ink } },
       ],
       series: [
         {
@@ -644,7 +640,7 @@ export default function Backtest() {
             ? {
                 symbol: 'none',
                 silent: true,
-                lineStyle: { color: cssVar('--warn'), type: 'dashed', width: 1, opacity: 0.65 },
+                lineStyle: { color: chartTheme.css('--warn'), type: 'dashed', width: 1, opacity: 0.65 },
                 label: { show: false },
                 data: [{ xAxis: splitDate }],
               }
@@ -670,9 +666,7 @@ export default function Backtest() {
     }
 
     return { option, count: matched.length, hasPos }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [r, activeStratObj, activeMeta, split, theme])
+  }, [r, activeStratObj, activeMeta, split, chartTheme])
 
   const thermoSignals = (r?.signals ?? []).filter((s) => s.source === 'thermometer')
   const stratOf = (k: string) => r?.strategies.find((s) => s.name === k)

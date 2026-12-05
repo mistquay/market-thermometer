@@ -116,6 +116,7 @@ import type {
   ,NewsItem
 } from './types'
 import { newsQuery } from '../newsLogic.mjs'
+import { requestTimeoutMs, withTimeout } from './timeouts.mjs'
 
 export class ApiError extends Error {
   status: number
@@ -132,17 +133,30 @@ export function setUnauthorizedHandler(f: () => void) {
 
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, headers?: Record<string, string>): Promise<T> {
   const rawBody = typeof body === 'string'
-  const res = await fetch(path, {
-    method,
-    credentials: 'same-origin',
-    signal,
-    headers: body === undefined ? undefined : headers ?? { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : rawBody ? body : JSON.stringify(body),
-  })
-  const data = await res.json().catch(() => null)
+  // P9-B4：默认超时（普通 30s、长耗时接口 180s），调用方取消仍按 AbortError 传播。
+  const timeoutMs = requestTimeoutMs(path)
+  const guard = withTimeout(signal, timeoutMs)
+  let res: Response
+  let data: unknown
+  try {
+    res = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      signal: guard.signal,
+      headers: body === undefined ? undefined : headers ?? { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : rawBody ? body : JSON.stringify(body),
+    })
+    data = await res.json().catch(() => null)
+  } catch (err) {
+    if (guard.timedOut()) throw new ApiError(408, `请求超时（${Math.round(timeoutMs / 1000)} 秒未响应），请稍后重试`)
+    throw err
+  } finally {
+    guard.dispose()
+  }
+  if (guard.timedOut()) throw new ApiError(408, `请求超时（${Math.round(timeoutMs / 1000)} 秒未响应），请稍后重试`)
   if (!res.ok) {
     if (res.status === 401 && path !== '/api/auth/login') onUnauthorized()
-    throw new ApiError(res.status, data?.error ?? `HTTP ${res.status}`)
+    throw new ApiError(res.status, (data as { error?: string } | null)?.error ?? `HTTP ${res.status}`)
   }
   return data as T
 }

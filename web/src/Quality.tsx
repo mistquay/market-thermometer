@@ -1,5 +1,6 @@
 import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useState } from 'react'
+import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { RefreshCw, ShieldCheck } from 'lucide-react'
 import { api, ApiError, type JobStatus, type QualityReport } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
@@ -37,19 +38,14 @@ export default function Quality() {
   useEffect(load, [load])
 
   const running = job?.state === 'running'
-  useEffect(() => {
-    if (!running) return
-    const t = setInterval(() => {
-      api.currentJob().then(
-        (j) => {
-          setJob(j)
-          if (j?.state !== 'running') load()
-        },
-        () => {},
-      )
-    }, 1500)
-    return () => clearInterval(t)
-  }, [running, load])
+  useVisibilityPoll(({ active }) => api.currentJob().then(
+    (j) => {
+      if (!active()) return
+      setJob(j)
+      if (j?.state !== 'running') load()
+    },
+    () => {},
+  ), running ? 1500 : null)
 
   const start = (f: () => Promise<JobStatus>) =>
     (async () => {

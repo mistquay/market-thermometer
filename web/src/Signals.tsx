@@ -4,7 +4,7 @@ import { api, type ScoreSeries, type SignalsResp } from './api'
 import EChart from './EChart'
 import { asMarkers, priceWithSignals } from './charts'
 import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_SHORT } from './temperature'
-import { useTheme } from './theme'
+import { useChartTheme } from './hooks/useChartTheme'
 
 const FILTERS = [
   { key: 'signal', label: '正式买卖信号', types: ['BUY_DIP', 'SELL_PEAK'] },
@@ -28,7 +28,7 @@ export default function Signals() {
   const [prices, setPrices] = useState<ScoreSeries | null>(null)
   const [filter, setFilter] = useState<(typeof FILTERS)[number]['key']>('signal')
   const [error, setError] = useState('')
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
 
   useEffect(() => {
     api.signals().then(setData, (e) => setError(e.message))
@@ -42,13 +42,12 @@ export default function Signals() {
   }, [data, filter])
 
   const option = useMemo(() => {
+    void chartTheme // priceWithSignals 内部读取 CSS 变量：主题切换（chartTheme 变化）时重建
     if (!prices || !data || prices.dates.length === 0) return null
     const idx = prices.series.tS.findIndex((x) => x !== null)
     if (idx < 0) return null
     return priceWithSignals(prices.dates.slice(idx), prices.series.close.slice(idx), asMarkers(data.events))
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prices, data, theme])
+  }, [prices, data, chartTheme])
 
   if (error) return <div className="error" role="alert">{error}</div>
   if (!data) return null

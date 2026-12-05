@@ -1,9 +1,10 @@
 import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowLeft, Plus, Radio, ShieldAlert, Trash2 } from 'lucide-react'
 import { api, type PMAccountView, type PMMarket, type PMOrder, type PMShadowStatus, type PMSignal, type PMSimParams } from './api'
-import EChart, { cssVar, type EChartsOption } from './EChart'
-import { useTheme } from './theme'
+import EChart, { type EChartsOption } from './EChart'
+import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import DataTable, { type DataColumn } from './ui/DataTable'
 
@@ -234,9 +235,8 @@ export function AccountPage({ id }: { id: number }) {
   )
   useEffect(() => {
     load()
-    const t = window.setInterval(load, 15000)
-    return () => window.clearInterval(t)
   }, [load])
+  useVisibilityPoll(load, 15000)
 
   if (!v || !p) {
     return <div className="page">{error ? <div className="error">{error}</div> : <div className="panel empty">加载中…</div>}</div>
@@ -607,7 +607,7 @@ export function OrderTicket({
 /** 策略影子模式面板：进行中市场的实时估值、正态 vs Student-t 白盒分布对比图与最近信号。 */
 export function ShadowPanel({ s }: { s: PMShadowStatus }) {
   const [sigs, setSigs] = useState<PMSignal[]>([])
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
   useEffect(() => {
     api.pmSignals(Date.now() - 24 * 3600_000).then(setSigs, () => setSigs([]))
   }, [s.signals])
@@ -623,12 +623,12 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
 
   // 白盒分布对比图：标准正态 Φ(z) vs Student-t(df) + 实时市场点 (z, P) & (z, Ask)
   const distOption = useMemo<EChartsOption>(() => {
-    const ink = cssVar('--ink-2')
-    const inkMain = cssVar('--ink')
-    const line = cssVar('--chart-grid') || cssVar('--line')
-    const accent = cssVar('--accent')
-    const warn = cssVar('--warn')
-    const ok = cssVar('--us-up') || cssVar('--ok')
+    const ink = chartTheme.css('--ink-2')
+    const inkMain = chartTheme.css('--ink')
+    const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
+    const accent = chartTheme.css('--accent')
+    const warn = chartTheme.css('--warn')
+    const ok = chartTheme.css('--us-up') || chartTheme.css('--ok')
     const df = s.df && s.df > 2 ? s.df : 6
     const zs: number[] = []
     for (let i = -30; i <= 30; i++) zs.push(+fmtNumber(i * 0.1,1))
@@ -652,8 +652,8 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
       grid: { left: 48, right: 20, top: 34, bottom: 38 },
       tooltip: {
         trigger: 'item',
-        backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-        borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
         formatter: (p: unknown) => {
@@ -719,9 +719,7 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
           : []),
       ],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [s.df, s.evals, theme])
+  }, [s.df, s.evals, chartTheme])
 
   return (
     <section className="panel overflow-hidden">

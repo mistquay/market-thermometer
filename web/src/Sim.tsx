@@ -1,10 +1,10 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, dir } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Plus, RefreshCw, Search, Trash2, Wallet, X } from 'lucide-react'
 import { api, ApiError, type PortfolioData, type SecurityHit, type SimAccount, type SimOrder, type SimParams, type SimPlan, type SimView } from './api'
-import EChart, { cssVar, type EChartsOption } from './EChart'
+import EChart, { type EChartsOption } from './EChart'
 import { pct, TIER_TEXT } from './temperature'
-import { useTheme } from './theme'
+import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import { useLatest } from './hooks/useLatest'
 import { SimAttributionPanel, SimFollowPanel } from './SimFollow'
@@ -22,10 +22,7 @@ const SOURCE: Record<string, string> = { manual: '手工', rebalance: '组合调
 const money = (x: number) => x.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const qtyText = (x: number) => x.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
 
-function dir(x: number) {
-  if (Math.abs(x) < 0.005) return ''
-  return x > 0 ? 'up' : 'down'
-}
+const simDir = (x: number) => dir(x, 0.005)
 
 export default function Sim() {
   const [accounts, setAccounts] = useState<SimAccount[]>([])
@@ -202,7 +199,7 @@ function CreateForm({ defaults, onCancel, onCreated }: { defaults: SimParams; on
 
 function Account({ view, reload, onDelete, onError }: { view: SimView; reload: () => void; onDelete: () => void; onError: (s: string) => void }) {
   const { account: a, state: s } = view
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
   const ret = s.equity / a.cash - 1
   const curve = useMemo(() => s.curve ?? [], [s.curve])
   const bench = useMemo(() => view.bench ?? [], [view.bench])
@@ -211,13 +208,13 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
 
   const option = useMemo<EChartsOption | null>(() => {
     if (curve.length < 2) return null
-    const ink = cssVar('--ink-2'), inkMain = cssVar('--ink'), line = cssVar('--chart-grid') || cssVar('--line')
+    const ink = chartTheme.css('--ink-2'), inkMain = chartTheme.css('--ink'), line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
     return {
       animation: false,
       tooltip: {
         trigger: 'axis',
-        backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-        borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
         valueFormatter: (v: unknown) => (typeof v === 'number' ? fmtNumber(v,4) : String(v)),
@@ -226,15 +223,13 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
       grid: { left: 54, right: 24, top: 34, bottom: 50 },
       xAxis: { type: 'category', data: curve.map((p) => p.date), boundaryGap: false, axisLine: { lineStyle: { color: line } }, axisTick: { show: false }, axisLabel: { color: ink, fontSize: 11 } },
       yAxis: { type: 'value', scale: true, splitLine: { lineStyle: { color: line, type: 'dashed' } }, axisLabel: { color: ink, fontSize: 11 } },
-      dataZoom: [{ type: 'inside' }, { type: 'slider', height: 18, bottom: 8, borderColor: cssVar('--line'), textStyle: { color: ink } }],
+      dataZoom: [{ type: 'inside' }, { type: 'slider', height: 18, bottom: 8, borderColor: chartTheme.css('--line'), textStyle: { color: ink } }],
       series: [
-        { name: '账户净值', type: 'line', data: curve.map((p) => p.equity / a.cash), showSymbol: false, lineStyle: { width: 2, color: cssVar('--accent') }, itemStyle: { color: cssVar('--accent') } },
+        { name: '账户净值', type: 'line', data: curve.map((p) => p.equity / a.cash), showSymbol: false, lineStyle: { width: 2, color: chartTheme.css('--accent') }, itemStyle: { color: chartTheme.css('--accent') } },
         { name: '沪深300', type: 'line', data: bench.map((b) => (bench[0] > 0 ? b / bench[0] : null)), showSymbol: false, lineStyle: { width: 1.3, color: ink }, itemStyle: { color: ink } },
       ],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [curve, bench, a.cash, theme])
+  }, [curve, bench, a.cash, chartTheme])
 
   const st = view.stats
   const tiles: { k: string; v: string; sub: string; cls?: string }[] = [
@@ -248,13 +243,13 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
           : benchRet === null
             ? ''
             : `同期沪深300 ${pct(benchRet, 2)}`,
-      cls: dir(ret),
+      cls: simDir(ret),
     },
     {
       k: '年化 / 夏普',
       v: st?.cagr != null ? pct(st.cagr, 1) : '—',
       sub: st?.sharpe != null ? `夏普 ${fmtNumber(st.sharpe,2)} · 波动 ${pct(st.vol ?? 0, 1).replace('+', '')}` : `交易日 ${st?.tradingDays ?? curve.length} 天`,
-      cls: st?.cagr != null ? dir(st.cagr) : '',
+      cls: st?.cagr != null ? simDir(st.cagr) : '',
     },
     {
       k: '最大回撤 / 费用',
@@ -313,7 +308,7 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
                   <td className="num mono">{money(p.cost)}</td>
                   <td className="num mono">{fmtNumber(p.price,3)} <span className="muted small">{p.priceDate.slice(5)}</span></td>
                   <td className="num mono">{money(p.value)}</td>
-                  <td className={`num mono ${dir(p.pnl)}`}>{money(p.pnl)}</td>
+                  <td className={`num mono ${simDir(p.pnl)}`}>{money(p.pnl)}</td>
                   <td className="num mono">{fmtNumber((p.value / s.equity) * 100,1)}%</td>
                 </tr>
               ))}

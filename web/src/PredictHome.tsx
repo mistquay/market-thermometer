@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { Activity, FlaskConical, Layers, Radio, RefreshCw, Scale, Search, Star, Wallet, X } from 'lucide-react'
 import { api, type PMAccountView, type PMEvent, type PMState } from './api'
-import { ShadowPanel, SimPanel } from './PMSim'
-import { EvalPanel } from './PMEval'
-import { ArbAndQueuePanel } from './PMArbQueue'
-import { EventRow, usd, when } from './predictShared'
+import { EventRow, PanelFallback, usd, when } from './predictShared'
 import { fmtNumber } from './fmt'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useStreamStatus } from './hooks/streamHub'
+
+// P9-B4：各 Tab 的重量级面板按需懒加载。
+const ShadowPanel = lazy(() => import('./PMSim').then((m) => ({ default: m.ShadowPanel })))
+const SimPanel = lazy(() => import('./PMSim').then((m) => ({ default: m.SimPanel })))
+const EvalPanel = lazy(() => import('./PMEval').then((m) => ({ default: m.EvalPanel })))
+const ArbAndQueuePanel = lazy(() => import('./PMArbQueue').then((m) => ({ default: m.ArbAndQueuePanel })))
 
 type ConfiguredPM = Extract<PMState, { configured: true }>
 type PMTick = {
@@ -70,11 +74,7 @@ export default function Home() {
     lastCompletedSync.current = lastRun
     if (sseLive && previous && previous !== lastRun) load()
   }, [lastRun, running, load, sseLive])
-  useEffect(() => {
-    if (!running || sseLive) return
-    const id = window.setInterval(load, 3000)
-    return () => window.clearInterval(id)
-  }, [running, load, sseLive])
+  useVisibilityPoll(load, running && !sseLive ? 3000 : null)
   useEffect(() => {
     if (!series) return
     api.pmEvents(series, 'upcoming', 10).then(setUpcoming, (e: Error) => setError(e.message))
@@ -497,16 +497,16 @@ export default function Home() {
       )}
 
       {/* Tab 2: 影子策略 */}
-      {state?.configured && tab === 'shadow' && shadow && <ShadowPanel s={shadow} />}
+      {state?.configured && tab === 'shadow' && shadow && <Suspense fallback={<PanelFallback />}><ShadowPanel s={shadow} /></Suspense>}
 
       {/* Tab 3: 信号评估与回放 */}
-      {state?.configured && tab === 'eval' && <EvalPanel seriesList={state.series} />}
+      {state?.configured && tab === 'eval' && <Suspense fallback={<PanelFallback />}><EvalPanel seriesList={state.series} /></Suspense>}
 
       {/* Tab 4: 套利与审批 */}
-      {state?.configured && tab === 'arb' && <ArbAndQueuePanel accounts={simSummary?.accounts ?? []} />}
+      {state?.configured && tab === 'arb' && <Suspense fallback={<PanelFallback />}><ArbAndQueuePanel accounts={simSummary?.accounts ?? []} /></Suspense>}
 
       {/* Tab 5: 模拟盘与风控 */}
-      {state?.configured && tab === 'sim' && <SimPanel />}
+      {state?.configured && tab === 'sim' && <Suspense fallback={<PanelFallback />}><SimPanel /></Suspense>}
     </div>
   )
 }

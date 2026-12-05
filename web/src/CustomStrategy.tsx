@@ -13,11 +13,11 @@ import {
   type SecurityHit,
   type StrategyIndex,
 } from './api'
-import EChart, { cssVar, type EChartsOption } from './EChart'
+import EChart, { type EChartsOption } from './EChart'
 import BacktestVisuals from './BacktestVisuals'
 import { useLatest } from './hooks/useLatest'
 import { pct } from './temperature'
-import { useTheme } from './theme'
+import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
 import StrategyRebalance from './StrategyRebalance'
@@ -48,7 +48,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
   const [secHits, setSecHits] = useState<SecurityHit[]>([])
   const [openSec, setOpenSec] = useState(false)
   const secBoxRef = useRef<HTMLDivElement>(null)
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
   const toast = useToast()
   const confirm = useConfirm()
   const libraryRequest = useLatest()
@@ -176,8 +176,8 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
 
   const equityOption = useMemo<EChartsOption | null>(() => {
     if (!result || result.dates.length === 0) return null
-    const ink = cssVar('--ink-2'), inkMain = cssVar('--ink'), line = cssVar('--chart-grid') || cssVar('--line')
-    const accent = cssVar('--accent'), cold = cssVar('--t-cold-2')
+    const ink = chartTheme.css('--ink-2'), inkMain = chartTheme.css('--ink'), line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
+    const accent = chartTheme.css('--accent'), cold = chartTheme.css('--t-cold-2')
     const ddOf = (xs: number[]) => {
       let peak = 0
       return xs.map((v) => {
@@ -191,8 +191,8 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
       tooltip: {
         trigger: 'axis',
-        backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-        borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
       },
@@ -211,7 +211,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
       ],
       dataZoom: [
         { type: 'inside', xAxisIndex: [0, 1] },
-        { type: 'slider', xAxisIndex: [0, 1], height: 18, bottom: 8, borderColor: cssVar('--line'), textStyle: { color: ink } },
+        { type: 'slider', xAxisIndex: [0, 1], height: 18, bottom: 8, borderColor: chartTheme.css('--line'), textStyle: { color: ink } },
       ],
       series: [
         {
@@ -225,8 +225,8 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
             ? {
                 symbol: 'none',
                 silent: true,
-                lineStyle: { color: cssVar('--warn'), type: 'dashed', width: 1.2 },
-                label: { formatter: '样本外 →', color: cssVar('--warn'), fontSize: 11, position: 'insideEndTop' },
+                lineStyle: { color: chartTheme.css('--warn'), type: 'dashed', width: 1.2 },
+                label: { formatter: '样本外 →', color: chartTheme.css('--warn'), fontSize: 11, position: 'insideEndTop' },
                 data: [{ xAxis: splitDate }],
               }
             : undefined,
@@ -262,14 +262,12 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
         },
       ],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, spec.split, stratName, theme, benchmarkName])
+  }, [result, spec.split, stratName, chartTheme, benchmarkName])
 
   const signalOption = useMemo<EChartsOption | null>(() => {
     if (!result || result.dates.length === 0) return null
-    const ink = cssVar('--ink-2'), inkMain = cssVar('--ink'), line = cssVar('--chart-grid') || cssVar('--line')
-    const buyColor = cssVar('--cn-up'), sellColor = cssVar('--cn-down'), accent = cssVar('--accent')
+    const ink = chartTheme.css('--ink-2'), inkMain = chartTheme.css('--ink'), line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
+    const buyColor = chartTheme.css('--cn-up'), sellColor = chartTheme.css('--cn-down'), accent = chartTheme.css('--accent')
     const marks = (result.marks ?? []).map((m) => ({
       coord: [m.date, m.price],
       symbol: m.side === 'buy' ? 'triangle' : 'path://M0,0 L10,0 L5,10 Z',
@@ -283,8 +281,8 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
       tooltip: {
         trigger: 'axis',
-        backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-        borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
       },
@@ -302,7 +300,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
       ],
       dataZoom: [
         { type: 'inside', xAxisIndex: [0, 1] },
-        { type: 'slider', xAxisIndex: [0, 1], height: 18, bottom: 8, borderColor: cssVar('--line'), textStyle: { color: ink } },
+        { type: 'slider', xAxisIndex: [0, 1], height: 18, bottom: 8, borderColor: chartTheme.css('--line'), textStyle: { color: ink } },
       ],
       series: [
         {
@@ -326,9 +324,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
         },
       ],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, theme])
+  }, [result, chartTheme])
 
   const periodRows = useMemo<{ label: string; m: CustomMetrics }[]>(() => {
     if (!result) return []

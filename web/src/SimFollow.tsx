@@ -1,9 +1,9 @@
 import { fmtNumber } from './fmt'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api, type CustomStrategyItem, type SimAttribution, type SimFollowMode, type SimProposal, type SimView } from './api'
-import EChart, { cssVar, type EChartsOption } from './EChart'
+import EChart, { type EChartsOption } from './EChart'
 import { pct } from './temperature'
-import { useTheme } from './theme'
+import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 
 const modes: Record<SimFollowMode, string> = { off: '关闭', proposal: '提案审批', auto_sim: '自动模拟' }
@@ -102,7 +102,7 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
 export function SimAttributionPanel({ view }: { view: SimView }) {
   const [result, setResult] = useState<SimAttribution>()
   const [error, setError] = useState('')
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
   const accountId = view.account.id
   useEffect(() => {
     let active = true
@@ -115,17 +115,15 @@ export function SimAttributionPanel({ view }: { view: SimView }) {
     if (!result?.items.length) return
     const net = (row: SimAttribution['items'][number]) => row.realized + row.unrealized
     const rows = [...result.items].sort((a, b) => Math.abs(net(b)) - Math.abs(net(a))).slice(0, 12).reverse()
-    const ink = cssVar('--ink-2')
+    const ink = chartTheme.css('--ink-2')
     return {
       animation: false, grid: { left: 78, right: 24, top: 8, bottom: 28 },
       tooltip: { trigger: 'axis', valueFormatter: (v: number) => `${money(v)} 元` },
-      xAxis: { type: 'value', axisLabel: { color: ink }, splitLine: { lineStyle: { color: cssVar('--line'), type: 'dashed' } } },
+      xAxis: { type: 'value', axisLabel: { color: ink }, splitLine: { lineStyle: { color: chartTheme.css('--line'), type: 'dashed' } } },
       yAxis: { type: 'category', data: rows.map((row) => row.code), axisLabel: { color: ink } },
-      series: [{ name: '净盈亏', type: 'bar', data: rows.map((row) => ({ value: net(row), itemStyle: { color: cssVar(net(row) >= 0 ? '--cn-up' : '--cn-down') } })) }],
+      series: [{ name: '净盈亏', type: 'bar', data: rows.map((row) => ({ value: net(row), itemStyle: { color: chartTheme.css(net(row) >= 0 ? '--cn-up' : '--cn-down') } })) }],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, theme])
+  }, [result, chartTheme])
   return <section className="panel overflow-hidden" aria-label="持仓收益归因">
     <div className="panel-head flex-wrap border-b border-[var(--line)]">
       <h2 className="m-0 text-sm font-semibold">持仓收益归因</h2>

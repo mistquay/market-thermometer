@@ -19,10 +19,10 @@ import {
 } from 'lucide-react'
 import { api, type DayScore, type MarketBreadth, type ModelHealth, type Num, type Overview as OverviewData, type RadarResp, type SectorETFRow } from './api'
 import ResearchBrief from './ResearchBrief'
-import EChart, { cssVar, type EChartsOption } from './EChart'
+import EChart, { type EChartsOption } from './EChart'
 import ERPChart from './ERPChart'
 import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_COLOR, TIER_SHORT, VALUATION_ANCHORS, valuationWindowLabel, zoneOf } from './temperature'
-import { useTheme } from './theme'
+import { useChartTheme } from './hooks/useChartTheme'
 import MarketBreadthPanel from './MarketBreadth'
 import { useLatest } from './hooks/useLatest'
 import { OverviewDataContext } from './overviewContext'
@@ -271,7 +271,7 @@ export default function Overview() {
   const [error, setError] = useState('')
   const [modelHealth, setModelHealth] = useState<ModelHealth>()
   const [healthOpen, setHealthOpen] = useState(false)
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
   const overviewRequest = useRef(0)
   const radarRequest = useLatest()
   const syncRequest = useLatest()
@@ -383,12 +383,12 @@ export default function Overview() {
     if (!radar?.items?.length) return null
     const valid = radar.items.filter((x) => !x.error && x.pePct10Y != null && x.ma200Dist != null)
     if (valid.length === 0) return null
-    const ink = cssVar('--ink-2')
-    const inkMain = cssVar('--ink')
-    const line = cssVar('--chart-grid') || cssVar('--line')
-    const cold = cssVar('--t-cold-2')
-    const hot = cssVar('--t-hot-2')
-    const accent = cssVar('--accent')
+    const ink = chartTheme.css('--ink-2')
+    const inkMain = chartTheme.css('--ink')
+    const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
+    const cold = chartTheme.css('--t-cold-2')
+    const hot = chartTheme.css('--t-hot-2')
+    const accent = chartTheme.css('--accent')
     const pts = valid.map((x) => {
       const pct10 = x.pePct10Y!
       const dist = +fmtNumber(x.ma200Dist! * 100,1)
@@ -401,7 +401,7 @@ export default function Overview() {
         name: x.name,
         value,
         symbolSize: x.isTR ? 0 : erp == null ? 16 : Math.max(14, Math.min(34, 12 + Math.max(0, erp) * 2.4)),
-        itemStyle: { color: erp == null ? 'transparent' : color, opacity: 0.86, borderColor: erp == null ? color : cssVar('--panel'), borderWidth: 2 },
+        itemStyle: { color: erp == null ? 'transparent' : color, opacity: 0.86, borderColor: erp == null ? color : chartTheme.css('--panel'), borderWidth: 2 },
         label: { position: x.isTR ? ('bottom' as const) : ('top' as const) },
       }
     })
@@ -414,8 +414,8 @@ export default function Overview() {
       grid: { left: 52, right: 26, top: 28, bottom: 42 },
       tooltip: {
         trigger: 'item',
-        backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-        borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
         formatter: (p: unknown) => {
@@ -459,15 +459,15 @@ export default function Overview() {
           markArea: {
             silent: true,
             data: [
-              [{ xAxis: 0, itemStyle: { color: cssVar('--t-cold-bg') } }, { xAxis: 30 }],
-              [{ xAxis: 70, itemStyle: { color: cssVar('--t-hot-bg') } }, { xAxis: 100 }],
+              [{ xAxis: 0, itemStyle: { color: chartTheme.css('--t-cold-bg') } }, { xAxis: 30 }],
+              [{ xAxis: 70, itemStyle: { color: chartTheme.css('--t-hot-bg') } }, { xAxis: 100 }],
             ],
           },
           markLine: {
             silent: true,
             symbol: 'none',
-            lineStyle: { color: cssVar('--line-strong'), type: 'dashed', width: 1 },
-            label: { color: cssVar('--ink-3'), fontSize: 10 },
+            lineStyle: { color: chartTheme.css('--line-strong'), type: 'dashed', width: 1 },
+            label: { color: chartTheme.css('--ink-3'), fontSize: 10 },
             data: [
               { xAxis: 30, label: { formatter: '低估区 30%', position: 'insideEndTop' } },
               { xAxis: 70, label: { formatter: '高估区 70%', position: 'insideEndTop' } },
@@ -477,18 +477,16 @@ export default function Overview() {
         },
       ],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [radar, theme])
+  }, [radar, chartTheme])
 
   const chartOption = useMemo<EChartsOption | null>(() => {
     if (!data?.recent?.length) return null
-    const ink = cssVar('--ink-2')
-    const inkMain = cssVar('--ink')
-    const line = cssVar('--chart-grid') || cssVar('--line')
-    const accent = cssVar('--accent')
-    const tooltipBg = cssVar('--tooltip-bg') || cssVar('--panel')
-    const tooltipBorder = cssVar('--tooltip-border') || cssVar('--line-strong')
+    const ink = chartTheme.css('--ink-2')
+    const inkMain = chartTheme.css('--ink')
+    const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
+    const accent = chartTheme.css('--accent')
+    const tooltipBg = chartTheme.css('--tooltip-bg') || chartTheme.css('--panel')
+    const tooltipBorder = chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong')
 
     return {
       animation: false,
@@ -542,7 +540,7 @@ export default function Overview() {
               x2: 0,
               y2: 1,
               colorStops: [
-                { offset: 0, color: theme === 'dark' ? 'rgba(59, 130, 246, 0.24)' : 'rgba(37, 99, 235, 0.16)' },
+                { offset: 0, color: chartTheme.theme === 'dark' ? 'rgba(59, 130, 246, 0.24)' : 'rgba(37, 99, 235, 0.16)' },
                 { offset: 1, color: 'rgba(59, 130, 246, 0.00)' },
               ],
             },
@@ -550,8 +548,8 @@ export default function Overview() {
           markArea: {
             silent: true,
             data: [
-              [{ yAxis: 0, itemStyle: { color: cssVar('--t-cold-bg') } }, { yAxis: 20 }],
-              [{ yAxis: 80, itemStyle: { color: cssVar('--t-hot-bg') } }, { yAxis: 100 }],
+              [{ yAxis: 0, itemStyle: { color: chartTheme.css('--t-cold-bg') } }, { yAxis: 20 }],
+              [{ yAxis: 80, itemStyle: { color: chartTheme.css('--t-hot-bg') } }, { yAxis: 100 }],
             ],
           },
         },
@@ -566,22 +564,20 @@ export default function Overview() {
         },
       ],
     }
-  }, [data, theme])
+  }, [data, chartTheme])
 
   const erpPreview = useMemo<EChartsOption | null>(() => {
     const recent = data?.recent?.slice(-60) ?? []
     const values = recent.map(row => row.erp == null ? null : row.erp * 100)
     if (values.filter(value => value !== null).length < 2) return null
-    const accent = cssVar('--accent')
+    const accent = chartTheme.css('--accent')
     return { animation: false, grid: { left: 1, right: 2, top: 7, bottom: 5 },
       tooltip: { trigger: 'axis', confine: true, valueFormatter: (v: unknown) => typeof v === 'number' ? `${fmtNumber(v,2)}%` : '—' },
       xAxis: { type: 'category', show: false, boundaryGap: false, data: recent.map(row => row.date) },
       yAxis: { type: 'value', show: false, scale: true },
       series: [{ type: 'line', name: '股债利差', data: values, showSymbol: false, lineStyle: { color: accent, width: 1.6 }, itemStyle: { color: accent }, areaStyle: { color: accent, opacity: 0.08 } }],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, theme])
+  }, [data, chartTheme])
 
   if (error) return <div className="error" role="alert">{error}</div>
   if (!data) return <OverviewSkeleton />

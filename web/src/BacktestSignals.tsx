@@ -2,9 +2,9 @@ import { fmtNumber } from './fmt'
 import { useMemo, useState } from 'react'
 import { AlertCircle, ArrowDownRight, ArrowUpRight, Info } from 'lucide-react'
 import type { BtResult } from './api'
-import EChart, { cssVar, type EChartsOption } from './EChart'
+import EChart, { type EChartsOption } from './EChart'
 import { fmt, pct, TIER_TEXT } from './temperature'
-import { useTheme } from './theme'
+import { useChartTheme } from './hooks/useChartTheme'
 
 const SOURCES = [
   { key: 'thermometer', label: '温度计信号', desc: '择时温度状态机触发（不含观察级）', colorVar: '--accent' },
@@ -30,26 +30,26 @@ export default function BacktestSignals({ r, split }: { r: BtResult; split: stri
   const [side, setSide] = useState<1 | -1>(1)
   const [period, setPeriod] = useState<PeriodKey>('all')
   const [detailSrc, setDetailSrc] = useState<SourceKey>('thermometer')
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
 
-  const horizons = r.config.horizons ?? []
-  const groups = r.groups ?? []
+  const horizons = useMemo(() => r.config.horizons ?? [], [r.config.horizons])
+  const groups = useMemo(() => r.groups ?? [], [r.groups])
 
   const groupOf = (src: SourceKey) => groups.find((g) => g.source === src && g.side === side && g.period === period)
 
   // 中位前瞻收益对比柱状图（温度计 vs 估值档 vs 200日均线 vs 任意一天基准）
   const barOption = useMemo<EChartsOption | null>(() => {
     if (horizons.length === 0) return null
-    const ink = cssVar('--ink-2')
-    const inkMain = cssVar('--ink')
-    const line = cssVar('--chart-grid') || cssVar('--line')
+    const ink = chartTheme.css('--ink-2')
+    const inkMain = chartTheme.css('--ink')
+    const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
 
     const toPct = (v: number | null | undefined) => (v === null || v === undefined ? null : +fmtNumber(v * 100,2))
 
     const series = [
       ...SOURCES.map((s) => {
         const g = groups.find((x) => x.source === s.key && x.side === side && x.period === period)
-        const c = cssVar(s.colorVar)
+        const c = chartTheme.css(s.colorVar)
         return {
           name: s.label,
           type: 'bar' as const,
@@ -73,8 +73,8 @@ export default function BacktestSignals({ r, split }: { r: BtResult; split: stri
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'shadow' },
-        backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-        borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
         valueFormatter: (v: unknown) => (typeof v === 'number' ? `${v > 0 ? '+' : ''}${fmtNumber(v,2)}%` : '—'),
@@ -94,9 +94,7 @@ export default function BacktestSignals({ r, split }: { r: BtResult; split: stri
       },
       series,
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [groups, horizons, period, r.baseRate, side, theme])
+  }, [groups, horizons, period, r.baseRate, side, chartTheme])
 
   // 明细列表：按当前方向、区间、选中来源筛选
   const detailSignals = useMemo(() => {

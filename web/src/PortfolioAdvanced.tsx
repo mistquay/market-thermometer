@@ -1,9 +1,9 @@
 import { fmtNumber } from './fmt'
 import { useMemo, useState } from 'react'
 import { api, type FrontierPoint, type PortfolioAdvanced as AdvancedData, type PortfolioAllocation, type PortfolioStress } from './api'
-import EChart, { cssVar, type EChartsOption } from './EChart'
+import EChart, { type EChartsOption } from './EChart'
 import { pct } from './temperature'
-import { useTheme } from './theme'
+import { useChartTheme } from './hooks/useChartTheme'
 
 export const METHOD_NAMES: Record<string, string> = { inverse_vol: '逆波动率', risk_parity: '风险平价', min_variance: '最小方差', max_sharpe: '最大夏普' }
 const percent = (value: number) => `${fmtNumber(100 * value,1)}%`
@@ -24,7 +24,7 @@ export default function PortfolioAdvanced({ id, onTrial }: { id: number; onTrial
   const [selected, setSelected] = useState('risk_parity')
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
   const allocation = data?.allocation
   const solution = allocation?.allocations?.find(item => item.method === selected)
 
@@ -38,7 +38,7 @@ export default function PortfolioAdvanced({ id, onTrial }: { id: number; onTrial
 
   const frontier = useMemo<EChartsOption | null>(() => {
     if (!allocation?.cloud?.length) return null
-    const accent = cssVar('--accent'), ink = cssVar('--ink-2')
+    const accent = chartTheme.css('--accent'), ink = chartTheme.css('--ink-2')
     return { animation: false, tooltip: { trigger: 'item', confine: true,
       valueFormatter: (value: unknown) => Array.isArray(value) ? `${fmtNumber(Number(value[0]),2)}% 年化波动 · ${fmtNumber(Number(value[1]),2)}% 年化收益` : '—' },
       grid: { top: 44, bottom: 49, left: 55, right: 32 },
@@ -48,12 +48,10 @@ export default function PortfolioAdvanced({ id, onTrial }: { id: number; onTrial
       series: [
         { name: '可行组合样本', type: 'scatter', data: allocation.cloud.map(point), symbolSize: 4, itemStyle: { color: ink, opacity: .38 } },
         { name: '采样有效前沿', type: 'line', showSymbol: false, data: (allocation.frontier ?? []).map(point), lineStyle: { color: accent, width: 2 } },
-        { name: '优化权重', type: 'scatter', symbolSize: 9, data: (allocation.allocations ?? []).map(item => ({ name: METHOD_NAMES[item.method], value: point(item) })), itemStyle: { color: cssVar('--warn') } },
+        { name: '优化权重', type: 'scatter', symbolSize: 9, data: (allocation.allocations ?? []).map(item => ({ name: METHOD_NAMES[item.method], value: point(item) })), itemStyle: { color: chartTheme.css('--warn') } },
       ],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allocation, theme])
+  }, [allocation, chartTheme])
 
   const heatmap = useMemo<EChartsOption | null>(() => {
     if (!allocation?.corr || allocation.assets.length < 2) return null
@@ -64,12 +62,10 @@ export default function PortfolioAdvanced({ id, onTrial }: { id: number; onTrial
       xAxis: { type: 'category', data: axes, axisLabel: { rotate: 25, width: 75, overflow: 'truncate', hideOverlap: true } },
       yAxis: { type: 'category', data: axes, axisLabel: { width: 66, overflow: 'truncate', hideOverlap: true } },
       visualMap: { min: -1, max: 1, length: 130, orient: 'horizontal', left: 'center', bottom: 1,
-        textStyle: { color: cssVar('--ink-2') }, inRange: { color: [cssVar('--t-cold-2'), cssVar('--panel'), cssVar('--t-hot-2')] } },
-      series: [{ type: 'heatmap', data: values, label: { show: axes.length <= 6, color: cssVar('--ink') } }],
+        textStyle: { color: chartTheme.css('--ink-2') }, inRange: { color: [chartTheme.css('--t-cold-2'), chartTheme.css('--panel'), chartTheme.css('--t-hot-2')] } },
+      series: [{ type: 'heatmap', data: values, label: { show: axes.length <= 6, color: chartTheme.css('--ink') } }],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allocation, theme])
+  }, [allocation, chartTheme])
 
   return <div className="min-w-0 space-y-4">
     <section className="panel min-w-0 overflow-hidden" aria-label="权重优化与有效前沿">

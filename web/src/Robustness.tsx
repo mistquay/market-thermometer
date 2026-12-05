@@ -1,13 +1,9 @@
+import { dir } from './fmt'
 import { Fragment, useState } from 'react'
 import { api, type FullParams, type RobustOutcome, type RobustResp } from './api'
 import { pct } from './temperature'
 
 const strat = (o: RobustOutcome | undefined, name: string) => o?.strategies.find((s) => s.name === name)
-
-function dir(x: number | undefined) {
-  if (x === undefined || Math.abs(x) < 0.0005) return ''
-  return x > 0 ? 'up' : 'down'
-}
 
 /** 稳健性检验：参数 ±20% 单参数扰动 + 分年度表现。只展示，不排序、不挑参数。 */
 export default function Robustness({ params, from, split }: { params: FullParams | null; from: string; split: string }) {

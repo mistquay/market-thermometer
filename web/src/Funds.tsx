@@ -1,5 +1,6 @@
 import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowDownRight, ArrowUpRight, Layers, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import { api, ApiError, type FundInfo, type FundNAV, type JobStatus, type WatchedFund } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
@@ -115,24 +116,17 @@ export default function Funds() {
   }, [loadNAV, navRequest])
 
   const running = job?.state === 'running'
-  useEffect(() => {
-    if (!running) return
-    let active = true
-    const t = setInterval(() => {
-      api.currentJob().then(
-        (j) => {
-          if (!active) return
-          setJob(j)
-          if (j?.state !== 'running') {
-            load()
-            loadNAV()
-          }
-        },
-        () => {},
-      )
-    }, 1500)
-    return () => { active = false; clearInterval(t) }
-  }, [running, load, loadNAV])
+  useVisibilityPoll(({ active }) => api.currentJob().then(
+    (j) => {
+      if (!active()) return
+      setJob(j)
+      if (j?.state !== 'running') {
+        load()
+        loadNAV()
+      }
+    },
+    () => {},
+  ), running ? 1500 : null)
 
   async function run(f: () => Promise<unknown>) {
     setError('')

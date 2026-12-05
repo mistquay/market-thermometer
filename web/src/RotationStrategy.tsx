@@ -2,9 +2,9 @@ import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Play, Plus, Save, Trash2 } from 'lucide-react'
 import { api, type CustomStrategyItem, type RotationResult, type RotationSpec } from './api'
-import EChart, { cssVar, type EChartsOption } from './EChart'
+import EChart, { type EChartsOption } from './EChart'
 import BacktestVisuals from './BacktestVisuals'
-import { useTheme } from './theme'
+import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
 import StrategyRebalance from './StrategyRebalance'
@@ -39,7 +39,7 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const toast = useToast()
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
   const confirm = useConfirm()
 
   const applySpec = useCallback((value: RotationSpec, label: string, id?: number) => {
@@ -93,9 +93,7 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
     finally { setBusy('') }
   }
 
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const legend = useMemo(() => ({ type: 'scroll', top: 2, left: 8, right: 12, textStyle: { color: cssVar('--ink-2') }, pageTextStyle: { color: cssVar('--ink-2') } }), [theme])
+  const legend = useMemo(() => ({ type: 'scroll', top: 2, left: 8, right: 12, textStyle: { color: chartTheme.css('--ink-2') }, pageTextStyle: { color: chartTheme.css('--ink-2') } }), [chartTheme])
   const chart = useMemo<EChartsOption>(() => result ? {
     tooltip: { trigger: 'axis' }, legend, grid: { left: 54, right: 22, top: 44, bottom: 28 },
     xAxis: { type: 'category', data: result.dates }, yAxis: { type: 'value', scale: true },

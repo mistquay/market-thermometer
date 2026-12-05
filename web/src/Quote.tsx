@@ -1,10 +1,10 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, SECURITY_KIND_TEXT } from './fmt'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownRight, ArrowUpRight, CandlestickChart, NotebookPen, RefreshCw, Search, Star, Wallet, X } from 'lucide-react'
 import { api, type IntradayBar, type LiveQuote, type NewsItem, type SecurityHit, type SecuritySeries } from './api'
-import EChart, { cssVar, type EChartsOption } from './EChart'
+import EChart, { type EChartsOption } from './EChart'
 import { pct } from './temperature'
-import { useTheme } from './theme'
+import { useChartTheme } from './hooks/useChartTheme'
 import { RENDERERS, useKlineRenderer, type KlineData, type KlineMarker, type KlineTradeFocus } from './kline/kline'
 import { NotesBox } from './NotesBox'
 import QuoteQuickNav from './QuoteQuickNav'
@@ -20,7 +20,7 @@ import { StockBoardTags } from './StockBoardTags'
 import { useValuationLink } from './quoteValuationLink'
 import { isDailyOrHigher } from './valuationLink.mjs'
 
-const KIND_TEXT: Record<string, string> = { stock: '股票', fund: '场内基金', ofund: '场外基金', index: '指数' }
+const KIND_TEXT = SECURITY_KIND_TEXT
 const CORE_ETFS: RecentSec[] = [
   ['510300', '沪深300ETF'], ['588000', '科创50ETF'], ['159915', '创业板ETF'], ['515080', '中证红利ETF'],
   ['513180', '恒生科技ETF'], ['513100', '纳指ETF'], ['518880', '黄金ETF'], ['511010', '国债ETF'],
@@ -116,6 +116,8 @@ export default function Quote() {
   const [mobilePane, setMobilePane] = useState<'left' | 'right' | null>(null)
   const hasMoreRef = useRef(false)
   const loadingMoreRef = useRef(false)
+  // P9-B4：加载更早 K 线失败后不再永久锁死 hasMore，只做 3 秒冷却，继续向左拖动即可重试。
+  const olderRetryAtRef = useRef(0)
   const earliestRef = useRef('')
   const intradayNextOffsetRef = useRef(0)
   const intradayHasMoreRef = useRef(false)
@@ -124,7 +126,7 @@ export default function Quote() {
   const intradayRequest = useRef(0)
   const searchRef = useRef<HTMLDivElement>(null)
   const notesRef = useRef<HTMLDivElement>(null)
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
   const toast = useToast()
 
   useEffect(() => {
@@ -363,7 +365,7 @@ export default function Quote() {
     if (!target || (target.kind !== 'stock' && target.kind !== 'fund')) return
     if (interval !== '1d') {
       const request = intradayRequest.current
-      if (!intradayHasMoreRef.current || loadingMoreRef.current) return
+      if (!intradayHasMoreRef.current || loadingMoreRef.current || Date.now() < olderRetryAtRef.current) return
       loadingMoreRef.current = true
       setLoadingMore(true)
       const off = intradayNextOffsetRef.current
@@ -388,8 +390,10 @@ export default function Quote() {
               return [...fresh, ...prev]
             })
           },
-          () => {
-            if (intradayRequest.current === request) intradayHasMoreRef.current = false
+          (e: Error) => {
+            if (intradayRequest.current !== request) return
+            olderRetryAtRef.current = Date.now() + 3000
+            toast.error(`加载更早分钟线失败：${e.message}（继续向左拖动可重试）`)
           },
         )
         .finally(() => {
@@ -401,7 +405,7 @@ export default function Quote() {
       return
     }
     const request = seriesRequest.current
-    if (!hasMoreRef.current || loadingMoreRef.current || !earliestRef.current) return
+    if (!hasMoreRef.current || loadingMoreRef.current || !earliestRef.current || Date.now() < olderRetryAtRef.current) return
     loadingMoreRef.current = true
     setLoadingMore(true)
     const before = earliestRef.current
@@ -419,8 +423,10 @@ export default function Quote() {
           hasMoreRef.current = !!res.hasMore
           setData(res)
         },
-        () => {
-          if (seriesRequest.current === request) hasMoreRef.current = false
+        (e: Error) => {
+          if (seriesRequest.current !== request) return
+          olderRetryAtRef.current = Date.now() + 3000
+          toast.error(`加载更早 K 线失败：${e.message}（继续向左拖动可重试）`)
         },
       )
       .finally(() => {
@@ -429,7 +435,7 @@ export default function Quote() {
           setLoadingMore(false)
         }
       })
-  }, [target, interval])
+  }, [target, interval, toast])
 
   const refreshLive = useCallback(() => {
     if (!target || (target.kind !== 'stock' && target.kind !== 'fund') || refreshing) return
@@ -540,6 +546,7 @@ export default function Quote() {
   }, [comparisonFrom])
 
   const kline = useMemo<KlineData | null>(() => {
+    void chartTheme // K 线渲染器在主题切换时按新 CSS 变量重建（chartTheme 变化即换肤）
     if (interval !== '1d' && target && (target.kind === 'stock' || target.kind === 'fund')) {
       if (intradayBars.length === 0) return null
       const close = intradayBars.map((b) => b.c)
@@ -629,9 +636,7 @@ export default function Quote() {
     }
     return data.kind === 'ofund' ? { ...base, lines: [] } : withTechnicalIndicators(base, technical,
       comparisonFrom && benchmark?.from === comparisonFrom && !benchmarkError ? benchmark.closes : undefined)
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, prices, modeText, hasK, fills, securityNews, theme, interval, intradayBars, target, liveQuote, mode, technical, comparisonFrom, benchmark, benchmarkError, tradeFocus])
+  }, [data, prices, modeText, hasK, fills, securityNews, chartTheme, interval, intradayBars, target, liveQuote, mode, technical, comparisonFrom, benchmark, benchmarkError, tradeFocus])
 
   const [renderer, setRenderer] = useKlineRenderer()
 
@@ -644,13 +649,13 @@ export default function Quote() {
     const pe = percentileBands(rawPe)
     const pb = percentileBands(rawPb)
     if (!pe && !pb) return null
-    const ink = cssVar('--ink-2')
-    const inkMain = cssVar('--ink')
-    const line = cssVar('--chart-grid') || cssVar('--line')
-    const cold = cssVar('--t-cold-2')
-    const hot = cssVar('--t-hot-2')
-    const coldBg = cssVar('--t-cold-bg')
-    const hotBg = cssVar('--t-hot-bg')
+    const ink = chartTheme.css('--ink-2')
+    const inkMain = chartTheme.css('--ink')
+    const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
+    const cold = chartTheme.css('--t-cold-2')
+    const hot = chartTheme.css('--t-hot-2')
+    const coldBg = chartTheme.css('--t-cold-bg')
+    const hotBg = chartTheme.css('--t-hot-bg')
     const relFrom = Math.min(pe?.from ?? Infinity, pb?.from ?? Infinity)
     const absFrom = startCut + relFrom
     const dates = data.dates.slice(absFrom)
@@ -694,8 +699,8 @@ export default function Quote() {
             animation: false,
             tooltip: {
               trigger: 'axis',
-              backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-              borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+              backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+              borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
               borderWidth: 1,
               textStyle: { color: inkMain, fontSize: 12 },
               valueFormatter: (v: unknown) => (typeof v === 'number' ? fmtNumber(v,2) : '—'),
@@ -716,7 +721,7 @@ export default function Quote() {
             ],
             dataZoom: [
               { type: 'inside' },
-              { type: 'slider', height: 18, bottom: 8, borderColor: cssVar('--line'), textStyle: { color: ink } },
+              { type: 'slider', height: 18, bottom: 8, borderColor: chartTheme.css('--line'), textStyle: { color: ink } },
             ],
             series: [
               {
@@ -725,8 +730,8 @@ export default function Quote() {
                 data: peSeries,
                 showSymbol: false,
                 connectNulls: false,
-                lineStyle: { width: 1.8, color: cssVar('--accent') },
-                itemStyle: { color: cssVar('--accent') },
+                lineStyle: { width: 1.8, color: chartTheme.css('--accent') },
+                itemStyle: { color: chartTheme.css('--accent') },
               },
               {
                 name: 'PB（右轴）',
@@ -734,22 +739,22 @@ export default function Quote() {
                 yAxisIndex: 1,
                 data: pbSeries,
                 showSymbol: false,
-                lineStyle: { width: 1.5, color: cssVar('--t-hot-1') },
-                itemStyle: { color: cssVar('--t-hot-1') },
+                lineStyle: { width: 1.5, color: chartTheme.css('--t-hot-1') },
+                itemStyle: { color: chartTheme.css('--t-hot-1') },
               },
             ],
           }
         : (() => {
             const isPe = effectiveTab === 'pe'
             const b = (isPe ? pe : pb)!
-            const c = isPe ? cssVar('--accent') : cssVar('--t-hot-1')
+            const c = isPe ? chartTheme.css('--accent') : chartTheme.css('--t-hot-1')
             const bands = makeBands(b)
             return {
               animation: false,
               tooltip: {
                 trigger: 'axis',
-                backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
-                borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+                backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
+                borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
                 borderWidth: 1,
                 textStyle: { color: inkMain, fontSize: 12 },
                 valueFormatter: (v: unknown) => (typeof v === 'number' ? fmtNumber(v,2) : '—'),
@@ -772,7 +777,7 @@ export default function Quote() {
               },
               dataZoom: [
                 { type: 'inside' },
-                { type: 'slider', height: 18, bottom: 8, borderColor: cssVar('--line'), textStyle: { color: ink } },
+                { type: 'slider', height: 18, bottom: 8, borderColor: chartTheme.css('--line'), textStyle: { color: ink } },
               ],
               series: [
                 {
@@ -789,9 +794,7 @@ export default function Quote() {
             }
           })()
     return { pe, pb, lastMv, option, effectiveTab, from: data.dates[absFrom], dates }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, valTab, valWin, theme])
+  }, [data, valTab, valWin, chartTheme])
 
   // Q-LINK：估值图跟随日线及以上 K 线的可见区间与十字光标（开关记在本地，默认开）。
   const valLink = useValuationLink({ enabled: followKline && isDailyOrHigher(interval) && !!valuation, dates: valuation?.dates ?? [], option: valuation?.option })

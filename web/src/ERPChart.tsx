@@ -1,8 +1,8 @@
 import { fmtNumber } from './fmt'
 import { useEffect, useMemo, useState } from 'react'
 import { api, type ERPHistory } from './api'
-import EChart, { cssVar, type EChartsOption } from './EChart'
-import { useTheme } from './theme'
+import EChart, { type EChartsOption } from './EChart'
+import { useChartTheme } from './hooks/useChartTheme'
 import { fmt } from './temperature'
 
 const INDICES = [['000300', '沪深300'], ['000905', '中证500'], ['000852', '中证1000'], ['000922', '中证红利'], ['000688', '科创50']]
@@ -18,7 +18,7 @@ export default function ERPChart({ id, modelERP }: { id?: string; modelERP?: { p
   const [response, setResponse] = useState<ERPHistory>()
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
 
   useEffect(() => {
     let active = true
@@ -48,23 +48,23 @@ export default function ERPChart({ id, modelERP }: { id?: string; modelERP?: { p
     const lower = Math.min(...observed, data.minus2Std ?? Infinity)
     const upper = Math.max(...observed, data.plus2Std ?? -Infinity)
     const pad = Math.max(0.2, (upper - lower) * 0.07)
-    const ink = cssVar('--ink-2')
-    const grid = cssVar('--chart-grid')
-    const high = cssVar('--cn-down')
-    const low = cssVar('--cn-up')
-    const accent = cssVar('--accent')
+    const ink = chartTheme.css('--ink-2')
+    const grid = chartTheme.css('--chart-grid')
+    const high = chartTheme.css('--cn-down')
+    const low = chartTheme.css('--cn-up')
+    const accent = chartTheme.css('--accent')
     const secondary = overlay === 'close' ? '指数收盘价' : '10Y 国债收益率'
     return {
       animation: false,
       textStyle: { color: ink },
-      tooltip: { trigger: 'axis', confine: true, backgroundColor: cssVar('--panel'), borderColor: cssVar('--line'), textStyle: { color: cssVar('--ink') } },
+      tooltip: { trigger: 'axis', confine: true, backgroundColor: chartTheme.css('--panel'), borderColor: chartTheme.css('--line'), textStyle: { color: chartTheme.css('--ink') } },
       grid: { left: 54, right: 59, top: 29, bottom: 49 },
       xAxis: { type: 'category', data: dates, boundaryGap: false, axisLabel: { color: ink, hideOverlap: true } },
       yAxis: [
         { type: 'value', name: 'ERP', min: +fmtNumber(lower - pad,2), max: +fmtNumber(upper + pad,2), axisLabel: { color: ink, formatter: '{value}%' }, splitLine: { lineStyle: { color: grid } } },
         { type: 'value', name: overlay === 'close' ? '点' : '收益率', scale: true, axisLabel: { color: ink, ...(overlay === 'bondY10' ? { formatter: '{value}%' } : {}) }, splitLine: { show: false } },
       ],
-      dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: 8, height: 16, borderColor: cssVar('--line') }],
+      dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: 8, height: 16, borderColor: chartTheme.css('--line') }],
       series: [
         {
           name: '股债利差', type: 'line', data: values, showSymbol: false, connectNulls: false, sampling: 'lttb',
@@ -83,9 +83,7 @@ export default function ERPChart({ id, modelERP }: { id?: string; modelERP?: { p
         },
       ],
     }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, period.years, overlay, theme])
+  }, [data, period.years, overlay, chartTheme])
 
   return (
     <section className="panel min-w-0" id={id} aria-label="股债利差历史">

@@ -1,6 +1,7 @@
 import { fmtNumber } from './fmt'
 import { JOB_TEXT, jobETA, jobPhaseLabel } from './jobLabels'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowRight, Check, Database, Download, RefreshCw, Settings2, ShieldCheck } from 'lucide-react'
 import { api, ApiError, type FreshnessReport, type JobStatus, type Metric, type Series, type SourceHealth } from './api'
 import LineChart from './LineChart'
@@ -88,27 +89,21 @@ export default function DataPage() {
   }, [selected])
 
   const running = job?.state === 'running'
-  useEffect(() => {
-    let active = true
-    const t = setInterval(() => {
-      api.currentJob().then(
-        (j) => {
-          if (!active) return
-          setJob(j)
-          if (running && j?.state !== 'running') {
-            loadMetrics()
-            loadStocks()
-            setSelected((cur) => {
-              if (cur) api.series(cur).then(setSeries, () => {})
-              return cur
-            })
-          }
-        },
-        () => {},
-      )
-    }, running ? 1200 : 2500)
-    return () => { active = false; clearInterval(t) }
-  }, [running, loadMetrics, loadStocks])
+  useVisibilityPoll(({ active }) => api.currentJob().then(
+    (j) => {
+      if (!active()) return
+      setJob(j)
+      if (running && j?.state !== 'running') {
+        loadMetrics()
+        loadStocks()
+        setSelected((cur) => {
+          if (cur) api.series(cur).then(setSeries, () => {})
+          return cur
+        })
+      }
+    },
+    () => {},
+  ), running ? 1200 : 2500)
 
   async function cancelCurrentJob(id: number) {
     setCanceling(true)

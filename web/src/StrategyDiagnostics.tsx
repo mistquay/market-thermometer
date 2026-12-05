@@ -1,10 +1,9 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, pct } from './fmt'
 import { useMemo, useState, type FormEvent } from 'react'
 import { api, type CustomBacktestResult, type CustomRule, type CustomSpec, type CustomStrategyItem, type DiagnosticsConfig, type RotationSpec, type ScanAxis, type ScanResult, type StrategyDiagnosticsResult, type YearlyStat } from './api'
-import EChart, { cssVar } from './EChart'
-import { useTheme } from './theme'
+import EChart from './EChart'
+import { useChartTheme } from './hooks/useChartTheme'
 
-const pct = (n: number) => `${fmtNumber(n * 100,1)}%`
 
 export function StrategyYearly({ years }: { years: YearlyStat[] }) {
   if (!years.length) return null
@@ -164,7 +163,7 @@ function WalkForwardDiagnostics({ spec, axis, axisLabel, candidates, isRotation 
   const [result, setResult] = useState<{ data: StrategyDiagnosticsResult; label: string }>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
   const run = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const values = candidates.split(/[,，、\s]+/).filter(Boolean).map(Number)
@@ -183,7 +182,7 @@ function WalkForwardDiagnostics({ spec, axis, axisLabel, candidates, isRotation 
   const charts = useMemo(() => {
     if (!result) return undefined
     const { walk, monteCarlo } = result.data
-    const colors = [cssVar('--accent'), cssVar('--ink-2')]
+    const colors = [chartTheme.css('--accent'), chartTheme.css('--ink-2')]
     const walkChart = {
       animation: false, tooltip: { trigger: 'axis' }, legend: {}, grid: { left: 54, right: 20, top: 34, bottom: 32 },
       xAxis: { type: 'category', data: walk.dates }, yAxis: { type: 'value', scale: true },
@@ -196,12 +195,10 @@ function WalkForwardDiagnostics({ spec, axis, axisLabel, candidates, isRotation 
       xAxis: { type: 'value', axisLabel: { formatter: pct } },
       yAxis: { type: 'category', data: ['P5', 'P25', 'P50', 'P75', 'P95'].reverse() },
       series: [{ type: 'bar', name: '终值收益', data: [monteCarlo.p95, monteCarlo.p75, monteCarlo.p50, monteCarlo.p25, monteCarlo.p5]
-        .map((value) => ({ value, itemStyle: { color: cssVar(value < 0 ? '--cn-down' : '--cn-up') } })) }],
+        .map((value) => ({ value, itemStyle: { color: chartTheme.css(value < 0 ? '--cn-down' : '--cn-up') } })) }],
     }
     return { walkChart, stressChart }
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, theme])
+  }, [result, chartTheme])
 
   return <div className="mt-5 border-t border-[var(--line)] pt-3">
     <h3 className="mt-0 text-sm font-semibold">走步前向与蒙特卡洛压力测试</h3>

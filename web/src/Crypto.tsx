@@ -1,8 +1,9 @@
 import { fmtNumber } from './fmt'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowDownRight, ArrowUpRight, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
 import { api, ApiError, type CryptoBackfillStatus, type CryptoKlineMeta, type CryptoState, type CryptoTick, type CryptoUnavailable, type Kline } from './api'
-import { useTheme } from './theme'
+import { useChartTheme } from './hooks/useChartTheme'
 import { RENDERERS, useKlineRenderer, type KlineData } from './kline/kline'
 import { useToast } from './ui/Feedback'
 import { useLiveStream } from './hooks/useLiveStream'
@@ -57,7 +58,7 @@ export default function Crypto() {
   const [busy, setBusy] = useState(false)
   const [renderer, setRenderer] = useKlineRenderer()
   const [technical, setTechnical] = useTechnicalSettings()
-  const { theme } = useTheme()
+  const chartTheme = useChartTheme()
   const palette = useCryptoPalette()
   const colors = marketPalette(palette)
   const toast = useToast()
@@ -80,7 +81,7 @@ export default function Crypto() {
   const earliestRef = useRef(0)
   const activeKeyRef = useRef('')
   const formedRef = useRef({ key: '', bucket: 0, exactMinute: 0 })
-  const backfillPollRef = useRef<number | undefined>(undefined)
+  const [backfillPolling, setBackfillPolling] = useState(false)
   // RP2：selectionRef 保存最新 venue/market；同一事件循环连续点选基于它拼 URL，避免闭包旧值丢失第一次选择。
   const selectionRef = useRef({ venue: 'auto', market: 'spot' })
 
@@ -175,11 +176,7 @@ export default function Crypto() {
   }, [symbol])
 
   const running = state?.configured && state.status.running
-  useEffect(() => {
-    if (!running) return
-    const id = window.setInterval(loadState, 3000)
-    return () => window.clearInterval(id)
-  }, [running, loadState])
+  useVisibilityPoll(loadState, running ? 3000 : null)
 
   // 拉取并合并最新尾部已收盘 K 线（不丢失用户向左拖出的历史数据）
   const syncTail = useCallback(
@@ -314,34 +311,25 @@ export default function Crypto() {
   )
 
   // X3：回填更早历史（单一 venue，POST 不传 auto）。运行中每 2 秒轮询进度，可取消。
-  const stopBackfillPoll = useCallback(() => {
-    if (backfillPollRef.current !== undefined) {
-      window.clearInterval(backfillPollRef.current)
-      backfillPollRef.current = undefined
-    }
-  }, [])
-  useEffect(() => stopBackfillPoll, [stopBackfillPoll])
-
-  const beginBackfillPoll = useCallback(() => {
-    stopBackfillPoll()
-    backfillPollRef.current = window.setInterval(() => {
-      api.cryptoBackfillState().then(
-        (st) => {
-          setBackfill(st)
-          if (st.state !== 'running') {
-            stopBackfillPoll()
-            if (st.state === 'done') {
-              toast.success(`回填完成：${st.rows} 根 / ${st.pages} 页`)
-              setReloadKey(k => k + 1)
-            } else if (st.state === 'failed') {
-              toast.error(st.error || '回填失败')
-            }
-          }
-        },
-        () => {},
-      )
-    }, 2000)
-  }, [stopBackfillPoll, toast])
+  const stopBackfillPoll = useCallback(() => setBackfillPolling(false), [])
+  const beginBackfillPoll = useCallback(() => setBackfillPolling(true), [])
+  // P9-B4：回填进度轮询改为后台标签页自动暂停（切回前台立即补查一次）。
+  useVisibilityPoll(({ active }) => api.cryptoBackfillState().then(
+    (st) => {
+      if (!active()) return
+      setBackfill(st)
+      if (st.state !== 'running') {
+        stopBackfillPoll()
+        if (st.state === 'done') {
+          toast.success(`回填完成：${st.rows} 根 / ${st.pages} 页`)
+          setReloadKey(k => k + 1)
+        } else if (st.state === 'failed') {
+          toast.error(st.error || '回填失败')
+        }
+      }
+    },
+    () => {},
+  ), backfillPolling ? 2000 : null)
 
   const bfVenue = backfillVenue(meta)
   const bfDays = backfillDays(interval)
@@ -449,6 +437,7 @@ export default function Crypto() {
   }, [symbol, interval, venue, market])
 
   const kline = useMemo<KlineData | null>(() => {
+    void chartTheme // K 线渲染器在主题切换时按新 CSS 变量重建（chartTheme 变化即换肤）
     if (bars.length === 0) return null
     const daily = interval === '1d'
     const close = bars.map((b) => b.c)
@@ -465,9 +454,7 @@ export default function Crypto() {
       digits: digitsFor(close[close.length - 1]),
       volUnit: baseOf(symbol),
     }, technical, undefined, palette)
-  // Theme changes refresh CSS variables used while building this chart option.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bars, interval, symbol, market, theme, technical, palette])
+  }, [bars, interval, symbol, market, chartTheme, technical, palette])
 
   const sync = () => {
     setBusy(true)

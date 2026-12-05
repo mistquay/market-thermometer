@@ -30,9 +30,8 @@ import {
 } from 'lucide-react'
 import { api, setUnauthorizedHandler } from './api'
 import { useTheme } from './theme'
-import CommandPalette, { type PaletteAction } from './CommandPalette'
+import type { PaletteAction } from './CommandPalette'
 import Login from './Login'
-import { OnboardingModal } from './OnboardingModal'
 import { ErrorBoundary } from './ui/ErrorBoundary'
 import { OverviewDataContext } from './overviewContext'
 import type { Overview as OverviewData } from './api'
@@ -63,6 +62,9 @@ const NotesPage = lazy(() => import('./NotesPage'))
 const Crypto = lazy(() => import('./Crypto'))
 const Predict = lazy(() => import('./Predict'))
 const EventCalendar = lazy(() => import('./EventCalendar'))
+// P9-B4：命令面板与新手引导只在打开时加载。
+const CommandPalette = lazy(() => import('./CommandPalette'))
+const OnboardingModal = lazy(() => import('./OnboardingModal').then((m) => ({ default: m.OnboardingModal })))
 
 type Auth = 'checking' | 'setup' | 'in' | 'out'
 
@@ -511,14 +513,18 @@ export default function App() {
         </main>
       </div>
 
-      {cmdOpen && <CommandPalette onClose={() => setCmdOpen(false)} items={cmdItems} actions={actions} />}
+      {cmdOpen && <Suspense fallback={null}><CommandPalette onClose={() => setCmdOpen(false)} items={cmdItems} actions={actions} /></Suspense>}
 
-      <OnboardingModal
-        open={guideOpen}
-        onClose={() => setGuideOpen(false)}
-        modules={modules}
-        onModulesChange={setModules}
-      />
+      {guideOpen && (
+        <Suspense fallback={null}>
+          <OnboardingModal
+            open={guideOpen}
+            onClose={() => setGuideOpen(false)}
+            modules={modules}
+            onModulesChange={setModules}
+          />
+        </Suspense>
+      )}
     </div>
     </OverviewDataContext.Provider>
     </NewsProvider>
