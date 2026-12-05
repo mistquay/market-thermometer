@@ -1,0 +1,652 @@
+package backtest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"market-thermometer/internal/perf"
+	"market-thermometer/internal/sim"
+)
+
+// 多股多因子截面组合回测（P9-C4）。
+//
+// 点时纪律：决策日 T 只用 T 收盘及以前的数据（行情 d ≤ T、财报 published_at < T、分红除权日 ≤ T）打分选股，
+// 在下一交易日 T+1 收盘按复权价调仓成交；调仓日停牌的标的买不进 / 卖不出（分别计数，卖不出的继续持有到下次调仓）；
+// 中途退市的持仓在最后交易日之后按最后可用价格清算为现金。
+// 因子与打分口径与选股器综合打分一致（store.FactorDefinitions：中位秩百分位，缺失或样本不足记 50 分），另加纯 PB 因子。
+// 股票池包含后来退市的股票（由数据源提供）；ST 名称与行业成分只有当前值，结果 warnings 中披露后视风险。
+
+// MultiFactorSpec 是多因子截面回测方案。
+type MultiFactorSpec struct {
+	From           string             `json:"from"`
+	To             string             `json:"to"`
+	Weights        map[string]float64 `json:"weights"`        // 因子权重 0–100：value/pb/quality/dividend/growth/lowVol/momentum
+	Rebalance      string             `json:"rebalance"`      // monthly | biweekly | weekly
+	TopN           int                `json:"topN"`           // 持股数量 3–50，默认 10
+	Weighting      string             `json:"weighting"`      // equal | inv_vol
+	ExcludeST      bool               `json:"excludeST"`      // 剔除 ST / *ST / 退市整理（按当前简称）
+	MinAvgAmount   float64            `json:"minAvgAmount"`   // 近 20 日日均成交额下限（万元），0 不限
+	MaxPerIndustry int                `json:"maxPerIndustry"` // 单一主行业最多持股数，0 不限
+	CostBps        float64            `json:"costBps"`        // 单边佣金 + 滑点（基点），买卖都收
+	StampDutyBps   float64            `json:"stampDutyBps"`   // 卖出印花税（基点）
+}
+
+// MultiFactorKeys 是支持的因子。
+var MultiFactorKeys = []string{"value", "pb", "quality", "dividend", "growth", "lowVol", "momentum"}
+
+// 调仓决策次数上限（周频约 8 年），避免单次请求过长。
+const maxMultiFactorDecisions = 420
+
+// Validate 校验并补齐默认值，权重归一化为合计 1。
+func (s *MultiFactorSpec) Validate() error {
+	for _, d := range []string{s.From, s.To} {
+		if d != "" {
+			if _, err := time.Parse(time.DateOnly, d); err != nil {
+				return errors.New("日期格式应为 YYYY-MM-DD")
+			}
+		}
+	}
+	if s.From == "" {
+		return errors.New("请指定回测起始日")
+	}
+	if s.To != "" && s.To < s.From {
+		return errors.New("起始日不得晚于结束日")
+	}
+	total := 0.0
+	for k, v := range s.Weights {
+		if !slices.Contains(MultiFactorKeys, k) || math.IsNaN(v) || v < 0 || v > 100 {
+			return fmt.Errorf("因子 %q 的权重无效，须为已支持因子的 0–100 权重", k)
+		}
+		total += v
+	}
+	if total <= 0 {
+		return errors.New("至少一个因子权重须大于 0")
+	}
+	norm := map[string]float64{}
+	for k, v := range s.Weights {
+		if v > 0 {
+			norm[k] = v / total
+		}
+	}
+	s.Weights = norm
+	switch s.Rebalance {
+	case "":
+		s.Rebalance = "monthly"
+	case "monthly", "biweekly", "weekly":
+	default:
+		return errors.New("调仓频率须为 monthly / biweekly / weekly")
+	}
+	if s.TopN == 0 {
+		s.TopN = 10
+	}
+	if s.TopN < 3 || s.TopN > 50 {
+		return errors.New("持股数量须在 3–50 之间")
+	}
+	switch s.Weighting {
+	case "":
+		s.Weighting = "equal"
+	case "equal", "inv_vol":
+	default:
+		return errors.New("加权方式须为 equal 或 inv_vol")
+	}
+	switch {
+	case math.IsNaN(s.MinAvgAmount) || s.MinAvgAmount < 0:
+		return errors.New("日均成交额下限须非负")
+	case s.MaxPerIndustry < 0 || s.MaxPerIndustry > 50:
+		return errors.New("单行业持股上限须在 0–50 之间")
+	case math.IsNaN(s.CostBps) || s.CostBps < 0 || s.CostBps > 200, math.IsNaN(s.StampDutyBps) || s.StampDutyBps < 0 || s.StampDutyBps > 100:
+		return errors.New("交易成本须在 0–200 基点、印花税须在 0–100 基点之间")
+	}
+	return nil
+}
+
+// MFStock 是决策日一只股票的点时截面数据（指针为 nil 表示缺失）。
+type MFStock struct {
+	Code      string
+	Name      string // 当前简称（用于 ST 识别，非点时）
+	Industry  string // 当前通达信主行业（非点时），空为未分类
+	Traded    bool   // 决策日有日线（停牌为 false）
+	Close     float64
+	AvgAmount float64 // 近 20 日日均成交额（元）
+	PE, PB    *float64
+	ROE       *float64
+	DebtRatio *float64
+	DivYield  *float64
+	ProfitYoY *float64
+	Ret20     *float64
+	Ret60     *float64
+	Vol20     *float64
+}
+
+// MFBar 是一根不复权日线与除权乘数（mult 描述前一交易日到当日的除权）。
+type MFBar struct {
+	Date  string
+	Close float64
+	Mult  float64
+}
+
+// MultiFactorData 是引擎读取的点时数据（实现见 store.MultiFactorSource；测试使用内存夹具）。
+type MultiFactorData interface {
+	// CrossSection 返回决策日 date 的全市场股票截面（含后来退市的股票）。
+	CrossSection(ctx context.Context, date string) ([]MFStock, error)
+	// Bars 返回指定股票在 [from, to] 的日线（升序）。
+	Bars(ctx context.Context, codes []string, from, to string) (map[string][]MFBar, error)
+	// Delistings 返回已退市股票的最后交易日。
+	Delistings(ctx context.Context) (map[string]string, error)
+}
+
+// MFPick 是一期入选的股票。
+type MFPick struct {
+	Code     string             `json:"code"`
+	Name     string             `json:"name"`
+	Industry string             `json:"industry"`
+	Score    float64            `json:"score"`
+	Weight   float64            `json:"weight"`
+	Factors  map[string]float64 `json:"factors"`
+}
+
+// MFRebalance 是一次调仓的明细。
+type MFRebalance struct {
+	Decision     string   `json:"decision"` // 决策日 T（用 T 收盘及以前数据）
+	Exec         string   `json:"exec"`     // 成交日 T+1（收盘价）
+	Universe     int      `json:"universe"` // 通过过滤的候选数
+	Picks        []MFPick `json:"picks"`
+	Turnover     float64  `json:"turnover"` // 单边换手（成交额 / 2 / 调仓前净值）
+	Cost         float64  `json:"cost"`     // 本次交易成本（占初始净值）
+	BlockedBuys  []string `json:"blockedBuys"`
+	BlockedSells []string `json:"blockedSells"`
+}
+
+// MFLiquidation 是中途退市按最后价格清算的记录。
+type MFLiquidation struct {
+	Code     string  `json:"code"`
+	LastDate string  `json:"lastDate"`
+	Date     string  `json:"date"`
+	Value    float64 `json:"value"`
+}
+
+// MultiFactorMetrics 是整体绩效。
+type MultiFactorMetrics struct {
+	TotalRet       float64  `json:"totalRet"`
+	CAGR           float64  `json:"cagr"`
+	Vol            float64  `json:"vol"`
+	MaxDD          float64  `json:"maxDD"`
+	Sharpe         *float64 `json:"sharpe"`
+	InfoRatio      *float64 `json:"infoRatio"`
+	AnnualTurnover float64  `json:"annualTurnover"` // 年化单边换手率
+	TotalCost      float64  `json:"totalCost"`      // 累计交易成本（占初始净值）
+	BenchRet       float64  `json:"benchRet"`
+	BenchCAGR      float64  `json:"benchCAGR"`
+	ExcessCAGR     float64  `json:"excessCAGR"`
+	BlockedBuys    int      `json:"blockedBuys"`  // 调仓日停牌买不进的次数
+	BlockedSells   int      `json:"blockedSells"` // 调仓日停牌卖不出（顺延持有）的次数
+	Liquidations   int      `json:"liquidations"` // 退市清算次数
+}
+
+// MultiFactorResult 是回测结果。
+type MultiFactorResult struct {
+	Spec         MultiFactorSpec    `json:"spec"`
+	Dates        []string           `json:"dates"`
+	Equity       []float64          `json:"equity"`
+	Bench        []float64          `json:"bench"` // 沪深 300，起点归一为 1
+	Drawdown     []float64          `json:"drawdown"`
+	Summary      MultiFactorMetrics `json:"summary"`
+	Yearly       []YearlyStat       `json:"yearly"`
+	Rebalances   []MFRebalance      `json:"rebalances"`
+	Liquidations []MFLiquidation    `json:"liquidations"`
+	Warnings     []string           `json:"warnings"`
+}
+
+type mfFactorInput struct {
+	read         func(MFStock) *float64
+	inverse      bool
+	positiveOnly bool
+	nonnegative  bool
+}
+
+// mfFactors 与 store.FactorDefinitions（选股器综合打分）同口径，另加纯 PB 因子。
+var mfFactors = []struct {
+	key    string
+	inputs []mfFactorInput
+}{
+	{"value", []mfFactorInput{{read: func(s MFStock) *float64 { return s.PE }, inverse: true, positiveOnly: true}, {read: func(s MFStock) *float64 { return s.PB }, inverse: true, positiveOnly: true}}},
+	{"pb", []mfFactorInput{{read: func(s MFStock) *float64 { return s.PB }, inverse: true, positiveOnly: true}}},
+	{"quality", []mfFactorInput{{read: func(s MFStock) *float64 { return s.ROE }}, {read: func(s MFStock) *float64 { return s.DebtRatio }, inverse: true, nonnegative: true}}},
+	{"dividend", []mfFactorInput{{read: func(s MFStock) *float64 { return s.DivYield }, nonnegative: true}}},
+	{"growth", []mfFactorInput{{read: func(s MFStock) *float64 { return s.ProfitYoY }}}},
+	{"momentum", []mfFactorInput{{read: func(s MFStock) *float64 { return s.Ret20 }}, {read: func(s MFStock) *float64 { return s.Ret60 }}}},
+	{"lowVol", []mfFactorInput{{read: func(s MFStock) *float64 { return s.Vol20 }, inverse: true, nonnegative: true}}},
+}
+
+func (in mfFactorInput) value(s MFStock) (float64, bool) {
+	p := in.read(s)
+	if p == nil || math.IsNaN(*p) || math.IsInf(*p, 0) || (in.positiveOnly && *p <= 0) || (in.nonnegative && *p < 0) {
+		return 0, false
+	}
+	return *p, true
+}
+
+// ScoreMultiFactor 对候选股票按权重计算综合得分（0–100），返回每只的因子分。
+func ScoreMultiFactor(stocks []MFStock, weights map[string]float64) ([]float64, []map[string]float64) {
+	scores := make([]float64, len(stocks))
+	factors := make([]map[string]float64, len(stocks))
+	for i := range factors {
+		factors[i] = map[string]float64{}
+	}
+	for _, f := range mfFactors {
+		w := weights[f.key]
+		if w <= 0 {
+			continue
+		}
+		sums := make([]float64, len(stocks))
+		for _, input := range f.inputs {
+			values := make([]float64, 0, len(stocks))
+			for _, s := range stocks {
+				if v, ok := input.value(s); ok {
+					values = append(values, v)
+				}
+			}
+			sort.Float64s(values)
+			for i, s := range stocks {
+				score := 50.0
+				if v, ok := input.value(s); ok && len(values) > 1 {
+					lower := sort.SearchFloat64s(values, v)
+					upper := sort.Search(len(values), func(j int) bool { return values[j] > v })
+					score = 100 * float64(lower+upper-1) / (2 * float64(len(values)-1))
+					if input.inverse {
+						score = 100 - score
+					}
+				}
+				sums[i] += score
+			}
+		}
+		for i := range stocks {
+			fs := sums[i] / float64(len(f.inputs))
+			factors[i][f.key] = math.Round(fs*100) / 100
+			scores[i] += w * fs
+		}
+	}
+	return scores, factors
+}
+
+// SelectMultiFactor 按过滤条件、综合得分与行业上限选出持仓并计算目标权重；返回入选与候选数。
+func SelectMultiFactor(stocks []MFStock, spec MultiFactorSpec) ([]MFPick, int) {
+	var pool []MFStock
+	for _, s := range stocks {
+		if !s.Traded || !(s.Close > 0) {
+			continue // 决策日停牌或无价
+		}
+		if spec.ExcludeST && sim.IsSTName(s.Name) {
+			continue
+		}
+		if spec.MinAvgAmount > 0 && s.AvgAmount < spec.MinAvgAmount*1e4 {
+			continue
+		}
+		pool = append(pool, s)
+	}
+	scores, factors := ScoreMultiFactor(pool, spec.Weights)
+	order := make([]int, len(pool))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(a, b int) bool {
+		if scores[order[a]] != scores[order[b]] {
+			return scores[order[a]] > scores[order[b]]
+		}
+		return pool[order[a]].Code < pool[order[b]].Code
+	})
+	perIndustry := map[string]int{}
+	var picks []MFPick
+	var vols []float64
+	for _, i := range order {
+		if len(picks) >= spec.TopN {
+			break
+		}
+		s := pool[i]
+		if spec.MaxPerIndustry > 0 && s.Industry != "" {
+			if perIndustry[s.Industry] >= spec.MaxPerIndustry {
+				continue
+			}
+			perIndustry[s.Industry]++
+		}
+		picks = append(picks, MFPick{Code: s.Code, Name: s.Name, Industry: s.Industry, Score: math.Round(scores[i]*100) / 100, Factors: factors[i]})
+		vol := math.NaN()
+		if s.Vol20 != nil && *s.Vol20 > 0 {
+			vol = *s.Vol20
+		}
+		vols = append(vols, vol)
+	}
+	if len(picks) == 0 {
+		return picks, len(pool)
+	}
+	weights := make([]float64, len(picks))
+	if spec.Weighting == "inv_vol" {
+		known := []float64{}
+		for _, v := range vols {
+			if !math.IsNaN(v) {
+				known = append(known, v)
+			}
+		}
+		fill := 1.0
+		if len(known) > 0 {
+			sort.Float64s(known)
+			fill = known[len(known)/2]
+		}
+		total := 0.0
+		for i, v := range vols {
+			if math.IsNaN(v) {
+				v = fill
+			}
+			weights[i] = 1 / v
+			total += weights[i]
+		}
+		for i := range weights {
+			weights[i] /= total
+		}
+	} else {
+		for i := range weights {
+			weights[i] = 1 / float64(len(picks))
+		}
+	}
+	for i := range picks {
+		picks[i].Weight = weights[i]
+	}
+	return picks, len(pool)
+}
+
+// multiFactorDecisions 返回决策日下标：首日建仓，此后按频率取周期最后一个交易日；须留有下一交易日成交。
+func multiFactorDecisions(cal []string, freq string) []int {
+	key := func(d string) string {
+		if freq == "monthly" {
+			return d[:7]
+		}
+		t, _ := time.Parse(time.DateOnly, d)
+		y, w := t.ISOWeek()
+		return fmt.Sprintf("%d-%02d", y, w)
+	}
+	out := []int{0}
+	weeks := 0
+	for i := 1; i+1 < len(cal); i++ {
+		if key(cal[i]) == key(cal[i+1]) {
+			continue
+		}
+		if freq == "biweekly" {
+			weeks++
+			if weeks%2 == 1 {
+				continue
+			}
+		}
+		out = append(out, i)
+	}
+	if len(cal) < 2 {
+		return nil
+	}
+	return out
+}
+
+type mfHolding struct {
+	value     float64
+	lastClose float64
+	lastDate  string // 最后一根已计价日线的日期（长期停牌 / 数据截断提示用）
+}
+
+// RunMultiFactor 运行多因子截面回测。cal 为交易日历（升序），bench 为基准收盘价。
+func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorSpec, cal []string, bench map[string]float64) (MultiFactorResult, error) {
+	if err := spec.Validate(); err != nil {
+		return MultiFactorResult{}, err
+	}
+	var days []string
+	for _, d := range cal {
+		if d >= spec.From && (spec.To == "" || d <= spec.To) && bench[d] > 0 {
+			days = append(days, d)
+		}
+	}
+	if len(days) < 3 {
+		return MultiFactorResult{}, errors.New("回测区间内的交易日不足")
+	}
+	decisions := multiFactorDecisions(days, spec.Rebalance)
+	if len(decisions) > maxMultiFactorDecisions {
+		return MultiFactorResult{}, fmt.Errorf("调仓次数 %d 超过上限 %d，请缩短区间或降低调仓频率", len(decisions), maxMultiFactorDecisions)
+	}
+	delisted, err := data.Delistings(ctx)
+	if err != nil {
+		return MultiFactorResult{}, err
+	}
+	n := len(days)
+	res := MultiFactorResult{Spec: spec, Dates: days, Equity: make([]float64, n), Bench: make([]float64, n), Drawdown: make([]float64, n),
+		Rebalances: []MFRebalance{}, Liquidations: []MFLiquidation{}, Yearly: []YearlyStat{}}
+	execAt := map[int]int{} // 成交日下标 → 决策序号
+	for k, i := range decisions {
+		execAt[i+1] = k
+	}
+	cash := 1.0
+	holdings := map[string]*mfHolding{}
+	bars := map[string]map[string]MFBar{}
+	var pending []MFPick
+	pendingRebalance := -1
+	turnover := make([]float64, n)
+	costRate, stampRate := spec.CostBps/1e4, spec.StampDutyBps/1e4
+	peak := 0.0
+	for i, d := range days {
+		if err := ctx.Err(); err != nil {
+			return MultiFactorResult{}, err
+		}
+		// 1. 按复权涨跌更新持仓市值（停牌日不变）
+		for code, h := range holdings {
+			if b, ok := bars[code][d]; ok && b.Close > 0 && h.lastClose > 0 {
+				mult := b.Mult
+				if !(mult > 0) {
+					mult = 1
+				}
+				h.value *= b.Close * mult / h.lastClose
+				h.lastClose, h.lastDate = b.Close, d
+			}
+		}
+		// 2. 退市清算：最后交易日之后按最后可用价格转为现金
+		for code, h := range holdings {
+			if last, ok := delisted[code]; ok && d > last {
+				cash += h.value
+				res.Liquidations = append(res.Liquidations, MFLiquidation{Code: code, LastDate: last, Date: d, Value: h.value})
+				delete(holdings, code)
+			}
+		}
+		// 3. 成交日按决策日目标调仓（收盘价）
+		if k, ok := execAt[i]; ok && pendingRebalance == k {
+			reb := &res.Rebalances[len(res.Rebalances)-1]
+			equity := cash
+			for _, h := range holdings {
+				equity += h.value
+			}
+			target := map[string]float64{}
+			for _, p := range pending {
+				target[p.Code] = p.Weight
+			}
+			tradable := func(code string) bool { b, ok := bars[code][d]; return ok && b.Close > 0 }
+			traded, cost := 0.0, 0.0
+			codes := make([]string, 0, len(holdings))
+			for code := range holdings {
+				codes = append(codes, code)
+			}
+			sort.Strings(codes)
+			for _, code := range codes {
+				h := holdings[code]
+				tv := target[code] * equity
+				if h.value <= tv+1e-12 {
+					continue
+				}
+				if !tradable(code) {
+					reb.BlockedSells = append(reb.BlockedSells, code)
+					continue
+				}
+				amount := h.value - tv
+				if tv == 0 {
+					amount = h.value
+				}
+				fee := amount * (costRate + stampRate)
+				cash += amount - fee
+				h.value -= amount
+				traded += amount
+				cost += fee
+				if h.value <= 1e-12 {
+					delete(holdings, code)
+				}
+			}
+			type need struct {
+				code   string
+				amount float64
+			}
+			var needs []need
+			totalNeed := 0.0
+			for _, p := range pending {
+				h := holdings[p.Code]
+				have := 0.0
+				if h != nil {
+					have = h.value
+				}
+				amount := p.Weight*equity - have
+				if amount <= 1e-12 {
+					continue
+				}
+				if !tradable(p.Code) {
+					reb.BlockedBuys = append(reb.BlockedBuys, p.Code)
+					continue
+				}
+				needs = append(needs, need{p.Code, amount})
+				totalNeed += amount
+			}
+			scale := 1.0
+			if totalNeed*(1+costRate) > cash {
+				scale = max(0, cash/(totalNeed*(1+costRate)))
+			}
+			for _, nd := range needs {
+				amount := nd.amount * scale
+				if amount <= 0 {
+					continue
+				}
+				fee := amount * costRate
+				cash -= amount + fee
+				traded += amount
+				cost += fee
+				h := holdings[nd.code]
+				if h == nil {
+					h = &mfHolding{}
+					holdings[nd.code] = h
+				}
+				h.value += amount
+				h.lastClose, h.lastDate = bars[nd.code][d].Close, d
+			}
+			cash = max(cash, 0)
+			if equity > 0 {
+				reb.Turnover = traded / 2 / equity
+				turnover[i] = traded / equity
+			}
+			reb.Cost = cost
+			res.Summary.TotalCost += cost
+			res.Summary.BlockedBuys += len(reb.BlockedBuys)
+			res.Summary.BlockedSells += len(reb.BlockedSells)
+			pendingRebalance = -1
+		}
+		// 4. 净值
+		equity := cash
+		for _, h := range holdings {
+			equity += h.value
+		}
+		res.Equity[i] = equity
+		res.Bench[i] = bench[d] / bench[days[0]]
+		peak = max(peak, equity)
+		if peak > 0 {
+			res.Drawdown[i] = equity/peak - 1
+		}
+		// 5. 决策日：用当日收盘及以前数据选股，下一交易日成交
+		if k := slices.Index(decisions, i); k >= 0 {
+			cross, err := data.CrossSection(ctx, d)
+			if err != nil {
+				return MultiFactorResult{}, fmt.Errorf("读取 %s 截面：%w", d, err)
+			}
+			picks, universe := SelectMultiFactor(cross, spec)
+			pending, pendingRebalance = picks, k
+			res.Rebalances = append(res.Rebalances, MFRebalance{Decision: d, Exec: days[i+1], Universe: universe, Picks: picks, BlockedBuys: []string{}, BlockedSells: []string{}})
+			need := map[string]bool{}
+			for code := range holdings {
+				need[code] = true
+			}
+			for _, p := range picks {
+				need[p.Code] = true
+			}
+			codes := make([]string, 0, len(need))
+			for code := range need {
+				codes = append(codes, code)
+			}
+			sort.Strings(codes)
+			end := days[n-1]
+			if k+1 < len(decisions) {
+				end = days[decisions[k+1]+1]
+			}
+			loaded, err := data.Bars(ctx, codes, days[i+1], end)
+			if err != nil {
+				return MultiFactorResult{}, err
+			}
+			bars = make(map[string]map[string]MFBar, len(loaded))
+			for code, list := range loaded {
+				m := make(map[string]MFBar, len(list))
+				for _, b := range list {
+					m[b.Date] = b
+				}
+				bars[code] = m
+			}
+		}
+	}
+	res.Summary.Liquidations = len(res.Liquidations)
+	summarizeMultiFactor(&res, turnover)
+	// 区分「退市清算」与「数据截断 / 长期停牌」：期末仍持有、但 20 个交易日以上没有日线的标的按最后价格平推
+	var stale []string
+	for code, h := range holdings {
+		if i := slices.Index(days, h.lastDate); i >= 0 && n-1-i >= 20 {
+			stale = append(stale, code+"（止于 "+h.lastDate+"）")
+		}
+	}
+	if len(stale) > 0 {
+		sort.Strings(stale)
+		res.Warnings = append(res.Warnings, "期末持仓中以下标的 20 个交易日以上没有日线（长期停牌或本地数据截断，未标记退市），按最后价格平推："+strings.Join(stale, "、"))
+	}
+	return res, nil
+}
+
+func summarizeMultiFactor(res *MultiFactorResult, turnover []float64) {
+	n := len(res.Equity)
+	stats := perf.Analyze(res.Equity, res.Bench, perf.Config{Turnover: turnover})
+	s := &res.Summary
+	s.TotalRet = res.Equity[n-1]/res.Equity[0] - 1
+	s.CAGR, s.Vol, s.MaxDD, s.Sharpe, s.InfoRatio = stats.CAGR, stats.Vol, stats.MaxDD, stats.Sharpe, stats.InformationRatio
+	bench := perf.Analyze(res.Bench, nil, perf.Config{})
+	s.BenchRet, s.BenchCAGR = res.Bench[n-1]-1, bench.CAGR
+	s.ExcessCAGR = s.CAGR - s.BenchCAGR
+	years := float64(n-1) / perf.CNPeriods
+	if years > 0 {
+		sum := 0.0
+		for _, r := range res.Rebalances {
+			sum += r.Turnover
+		}
+		s.AnnualTurnover = sum / years
+	}
+	res.Yearly = yearlyStats(res.Dates, res.Equity, res.Bench)
+	res.Warnings = append(res.Warnings,
+		"ST 识别使用当前证券简称、行业使用当前通达信主行业成分，历史区间存在一定后视偏差",
+		"成交按调仓次日收盘价与复权价格计算，未模拟整手、涨跌停与成交量约束")
+	if s.BlockedBuys+s.BlockedSells > 0 {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("调仓日停牌：%d 次买不进（资金留作现金）、%d 次卖不出（顺延持有）", s.BlockedBuys, s.BlockedSells))
+	}
+	if s.Liquidations > 0 {
+		codes := make([]string, 0, len(res.Liquidations))
+		for _, l := range res.Liquidations {
+			codes = append(codes, l.Code)
+		}
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%d 只持仓中途退市，已按最后交易日价格清算：%s", s.Liquidations, strings.Join(codes, "、")))
+	}
+}

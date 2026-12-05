@@ -134,6 +134,11 @@ func (s *Server) registerPortfolioRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/sim/accounts/{id}/orders/{oid}/cancel", s.auth(s.cancelSimOrder))
 	api.HandleFunc("POST /api/sim/accounts/{id}/rebalance", s.auth(s.planSimRebalance))
 	api.HandleFunc("POST /api/sim/accounts/{id}/from-strategy", s.auth(s.simFromStrategy))
+	api.HandleFunc("POST /api/sim/accounts/{id}/from-multifactor", s.auth(s.simFromMultiFactor))
+	api.HandleFunc("POST /api/multifactor/backtest", s.auth(s.multiFactorBacktest))
+	api.HandleFunc("GET /api/multifactor/strategies", s.auth(s.multiFactorStrategies))
+	api.HandleFunc("POST /api/multifactor/strategies", s.auth(s.saveMultiFactorStrategy))
+	api.HandleFunc("DELETE /api/multifactor/strategies/{id}", s.auth(s.deleteMultiFactorStrategy))
 }
 
 func (s *Server) registerPluginRoutes(api *http.ServeMux) {

@@ -1,0 +1,336 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"math"
+	"strings"
+	"sync"
+	"time"
+
+	"market-thermometer/internal/backtest"
+)
+
+// P9-C4 多因子截面回测的本地数据读取与方案存储。
+// 截面在 DuckDB 中按决策日窗口聚合（只取 d ≤ 决策日的行情、published_at < 决策日的财报、除权日 ≤ 决策日的分红），
+// 不把全市场日线装入内存。
+
+// MultiFactorSource 实现 backtest.MultiFactorData。
+type MultiFactorSource struct {
+	s      *Store
+	fromD  int
+	toD    int
+	once   sync.Once
+	err    error
+	meta   map[string]mfMeta // 股票（含已退市）→ 简称、行业
+	action *CorpActions
+}
+
+type mfMeta struct {
+	name, industry string
+}
+
+// MultiFactorSource 返回覆盖 [from, to] 的点时数据源。
+func (s *Store) MultiFactorSource(from, to string) *MultiFactorSource {
+	if to == "" {
+		to = time.Now().Format(time.DateOnly)
+	}
+	return &MultiFactorSource{s: s, fromD: dateInt(from), toD: dateInt(to)}
+}
+
+func (m *MultiFactorSource) init(ctx context.Context) error {
+	m.once.Do(func() {
+		m.meta = map[string]mfMeta{}
+		rows, err := m.s.db.QueryContext(ctx, `SELECT l.code, COALESCE(n.name, '') FROM stock_list l
+			LEFT JOIN security_name n ON n.code=l.code WHERE l.kind='stock'`)
+		if err != nil {
+			m.err = err
+			return
+		}
+		for rows.Next() {
+			var code, name string
+			if err := rows.Scan(&code, &name); err != nil {
+				rows.Close()
+				m.err = err
+				return
+			}
+			m.meta[code] = mfMeta{name: name}
+		}
+		rows.Close()
+		if m.err = rows.Err(); m.err != nil {
+			return
+		}
+		industries, err := m.s.AllPrimaryIndustries(ctx)
+		if err != nil {
+			m.err = err
+			return
+		}
+		for code, b := range industries {
+			if meta, ok := m.meta[code]; ok {
+				meta.industry = b.Name
+				m.meta[code] = meta
+			}
+		}
+		from := m.fromD
+		if t, err := time.Parse(time.DateOnly, intDate(m.fromD)); err == nil {
+			from = dateInt(t.AddDate(-1, 0, -10).Format(time.DateOnly))
+		}
+		m.action, m.err = m.s.loadCorpActions(ctx, from, m.toD)
+	})
+	return m.err
+}
+
+// CrossSection 返回决策日 date 的全市场股票点时截面。
+func (m *MultiFactorSource) CrossSection(ctx context.Context, date string) ([]backtest.MFStock, error) {
+	if err := m.init(ctx); err != nil {
+		return nil, err
+	}
+	at, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return nil, err
+	}
+	d := dateInt(date)
+	winStart := dateInt(at.AddDate(0, 0, -130).Format(time.DateOnly)) // 约 85 个交易日，覆盖 60 日动量
+	amtStart := dateInt(at.AddDate(0, 0, -30).Format(time.DateOnly))  // 约 20 个交易日
+	rows, err := m.s.duck.QueryContext(ctx, `
+		WITH w AS (
+			SELECT code, d, close,
+			       close * exp(SUM(ln(CASE WHEN mult > 0 THEN mult ELSE 1 END)) OVER (PARTITION BY code ORDER BY d ROWS UNBOUNDED PRECEDING)) AS adj,
+			       ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
+			FROM stock_bar WHERE d > ? AND d <= ? AND close > 0
+		), r AS (
+			SELECT code, d, close, adj, rn, adj / LAG(adj) OVER (PARTITION BY code ORDER BY d) - 1 AS ret FROM w
+		), px AS (
+			SELECT code,
+			       MAX(d) FILTER (WHERE rn = 1) AS last_d,
+			       MAX(close) FILTER (WHERE rn = 1) AS close,
+			       MAX(adj) FILTER (WHERE rn = 1) AS p0,
+			       MAX(adj) FILTER (WHERE rn = 21) AS p20,
+			       MAX(adj) FILTER (WHERE rn = 61) AS p60,
+			       VAR_POP(ret) FILTER (WHERE rn <= 20) AS var20,
+			       COUNT(ret) FILTER (WHERE rn <= 20) AS n20
+			FROM r GROUP BY code
+		), ext AS (
+			SELECT code,
+			       MAX(pe_ttm) FILTER (WHERE d = ?) AS pe,
+			       MAX(pb) FILTER (WHERE d = ?) AS pb,
+			       AVG(amount) FILTER (WHERE amount > 0 AND d > ?) AS avg_amount
+			FROM stock_daily_ext WHERE d > ? AND d <= ? GROUP BY code
+		)
+		SELECT px.code, px.last_d, px.close, px.p0, px.p20, px.p60, px.var20, px.n20, ext.pe, ext.pb, ext.avg_amount
+		FROM px LEFT JOIN ext ON ext.code = px.code`, winStart, d, d, d, amtStart, amtStart, d)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	fundamentals, err := m.s.fundamentalsAt(ctx, date)
+	if err != nil {
+		return nil, err
+	}
+	out := []backtest.MFStock{}
+	for rows.Next() {
+		var code string
+		var lastD, n20 int
+		var closeV, p0 float64
+		var p20, p60, var20, pe, pb, amount sql.NullFloat64
+		if err := rows.Scan(&code, &lastD, &closeV, &p0, &p20, &p60, &var20, &n20, &pe, &pb, &amount); err != nil {
+			return nil, err
+		}
+		meta, ok := m.meta[code]
+		if !ok {
+			continue // 只保留股票（剔除场内基金与未登记代码）
+		}
+		st := backtest.MFStock{Code: code, Name: meta.name, Industry: meta.industry, Traded: lastD == d, Close: closeV, AvgAmount: amount.Float64}
+		if p20.Valid && p20.Float64 > 0 {
+			st.Ret20 = new(p0/p20.Float64 - 1)
+		}
+		if p60.Valid && p60.Float64 > 0 {
+			st.Ret60 = new(p0/p60.Float64 - 1)
+		}
+		if var20.Valid && n20 >= 15 {
+			st.Vol20 = new(math.Sqrt(max(0, var20.Float64)*242) * 100)
+		}
+		if pe.Valid {
+			st.PE = new(pe.Float64)
+		}
+		if pb.Valid {
+			st.PB = new(pb.Float64)
+		}
+		if f, ok := fundamentals[code]; ok {
+			st.ROE, st.DebtRatio, st.ProfitYoY, st.DivYield = f.ROE, f.DebtRatio, f.ProfitYoY, f.DivYieldTTM
+		}
+		if closeV > 0 {
+			// 与选股器一致：近 12 个月现金分红按送转折算到当日股本口径
+			if cash := m.action.CashTTM(code, date); cash > 0 {
+				st.DivYield = new(cash / closeV * 100)
+			}
+		}
+		out = append(out, st)
+	}
+	return out, rows.Err()
+}
+
+// Bars 返回指定股票在 [from, to] 的不复权日线与除权乘数。
+func (m *MultiFactorSource) Bars(ctx context.Context, codes []string, from, to string) (map[string][]backtest.MFBar, error) {
+	out := map[string][]backtest.MFBar{}
+	if len(codes) == 0 {
+		return out, nil
+	}
+	args := []any{dateInt(from), dateInt(to)}
+	for _, c := range codes {
+		args = append(args, c)
+	}
+	rows, err := m.s.duck.QueryContext(ctx, `SELECT code, d, close, mult FROM stock_bar WHERE d >= ? AND d <= ? AND code IN (`+
+		strings.TrimSuffix(strings.Repeat("?,", len(codes)), ",")+`) ORDER BY code, d`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code string
+		var d int
+		var b backtest.MFBar
+		if err := rows.Scan(&code, &d, &b.Close, &b.Mult); err != nil {
+			return nil, err
+		}
+		b.Date = intDate(d)
+		out[code] = append(out[code], b)
+	}
+	return out, rows.Err()
+}
+
+// Delistings 返回已退市股票的最后交易日。
+func (m *MultiFactorSource) Delistings(ctx context.Context) (map[string]string, error) {
+	rows, err := m.s.db.QueryContext(ctx, `SELECT code, COALESCE(last_date, 0) FROM stock_list WHERE kind='stock' AND delisted=1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	var unknown []any
+	for rows.Next() {
+		var code string
+		var last int
+		if err := rows.Scan(&code, &last); err != nil {
+			return nil, err
+		}
+		if last > 0 {
+			out[code] = intDate(last)
+		} else {
+			unknown = append(unknown, code)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(unknown) == 0 {
+		return out, nil
+	}
+	// 退市股票未记录最后交易日时，以本地日线的最后一天为准
+	bars, err := m.s.duck.QueryContext(ctx, `SELECT code, MAX(d) FROM stock_bar WHERE code IN (`+
+		strings.TrimSuffix(strings.Repeat("?,", len(unknown)), ",")+`) GROUP BY code`, unknown...)
+	if err != nil {
+		return nil, err
+	}
+	defer bars.Close()
+	for bars.Next() {
+		var code string
+		var last int
+		if err := bars.Scan(&code, &last); err != nil {
+			return nil, err
+		}
+		out[code] = intDate(last)
+	}
+	return out, bars.Err()
+}
+
+// MultiFactorStrategy 是保存的多因子方案。
+type MultiFactorStrategy struct {
+	ID        int64                    `json:"id"`
+	Name      string                   `json:"name"`
+	Spec      backtest.MultiFactorSpec `json:"spec"`
+	CreatedAt string                   `json:"createdAt"`
+	UpdatedAt string                   `json:"updatedAt"`
+}
+
+func (s *Store) migrateMultiFactor() error {
+	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS multifactor_strategy (
+		id INTEGER PRIMARY KEY, name TEXT NOT NULL, spec_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`)
+	return err
+}
+
+// MultiFactorStrategies 返回全部多因子方案（按 ID 倒序）。
+func (s *Store) MultiFactorStrategies(ctx context.Context) ([]MultiFactorStrategy, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, spec_json, created_at, updated_at FROM multifactor_strategy ORDER BY id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []MultiFactorStrategy{}
+	for rows.Next() {
+		item, err := scanMultiFactor(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// MultiFactorStrategy 读取一个方案；不存在返回 sql.ErrNoRows。
+func (s *Store) MultiFactorStrategy(ctx context.Context, id int64) (MultiFactorStrategy, error) {
+	return scanMultiFactor(s.db.QueryRowContext(ctx, `SELECT id, name, spec_json, created_at, updated_at FROM multifactor_strategy WHERE id=?`, id))
+}
+
+func scanMultiFactor(r scanner) (MultiFactorStrategy, error) {
+	var item MultiFactorStrategy
+	var js string
+	if err := r.Scan(&item.ID, &item.Name, &js, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		return item, err
+	}
+	return item, json.Unmarshal([]byte(js), &item.Spec)
+}
+
+// SaveMultiFactorStrategy 新建（ID 为 0）或更新方案；方案须已通过 Validate。
+func (s *Store) SaveMultiFactorStrategy(ctx context.Context, item MultiFactorStrategy, now time.Time) (MultiFactorStrategy, error) {
+	item.Name = strings.TrimSpace(item.Name)
+	if item.Name == "" || len([]rune(item.Name)) > 40 {
+		return item, errors.New("方案名称须为 1–40 个字符")
+	}
+	js, err := json.Marshal(item.Spec)
+	if err != nil {
+		return item, err
+	}
+	if item.ID == 0 {
+		r, err := s.db.ExecContext(ctx, `INSERT INTO multifactor_strategy(name, spec_json, created_at, updated_at) VALUES(?,?,?,?)`, item.Name, string(js), ts(now), ts(now))
+		if err != nil {
+			return item, err
+		}
+		if item.ID, err = r.LastInsertId(); err != nil {
+			return item, err
+		}
+		return s.MultiFactorStrategy(ctx, item.ID)
+	}
+	r, err := s.db.ExecContext(ctx, `UPDATE multifactor_strategy SET name=?, spec_json=?, updated_at=? WHERE id=?`, item.Name, string(js), ts(now), item.ID)
+	if err != nil {
+		return item, err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return item, sql.ErrNoRows
+	}
+	return s.MultiFactorStrategy(ctx, item.ID)
+}
+
+// DeleteMultiFactorStrategy 删除方案。
+func (s *Store) DeleteMultiFactorStrategy(ctx context.Context, id int64) error {
+	r, err := s.db.ExecContext(ctx, `DELETE FROM multifactor_strategy WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
