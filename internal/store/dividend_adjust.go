@@ -119,10 +119,14 @@ func (c *CorpActions) CashTTM(code, date string) float64 {
 // loadCorpActions 读取 [fromD, toD] 区间的除权事件与现金分红（仅 mult≠1 的交易日）。
 func (s *Store) loadCorpActions(ctx context.Context, fromD, toD int) (*CorpActions, error) {
 	out := NewCorpActions()
+	lookbackD := fromD
+	if t, err := time.Parse(time.DateOnly, intDate(fromD)); err == nil {
+		lookbackD = dateInt(t.AddDate(0, 0, -30).Format(time.DateOnly))
+	}
 	rows, err := s.duck.QueryContext(ctx, `SELECT code, d, mult, COALESCE(prev_close, 0) FROM (
 		SELECT code, d, mult, LAG(close) OVER (PARTITION BY code ORDER BY d) AS prev_close
 		FROM stock_bar WHERE d >= ? AND d <= ?
-	) q WHERE mult > 0 AND ABS(mult - 1) > 1e-9`, fromD-100, toD)
+	) q WHERE mult > 0 AND ABS(mult - 1) > 1e-9`, lookbackD, toD)
 	if err != nil {
 		return nil, err
 	}
