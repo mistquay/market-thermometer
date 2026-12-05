@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"sync"
 )
 
 var (
@@ -66,7 +67,7 @@ func normalizeJSONSlicesDepth(value reflect.Value, depth int) reflect.Value {
 	if !value.IsValid() {
 		return value
 	}
-	if preservesJSONEncoding(value.Type()) || depth >= normalizeJSONMaxDepth {
+	if depth >= normalizeJSONMaxDepth || !typeMayHoldNilSlice(value.Type()) {
 		return value
 	}
 	switch value.Kind() {
@@ -89,8 +90,8 @@ func normalizeJSONSlicesDepth(value reflect.Value, depth int) reflect.Value {
 		if value.IsNil() {
 			return reflect.MakeSlice(value.Type(), 0, 0)
 		}
-		if !sliceNeedsNormalization(value.Type().Elem()) {
-			return value
+		if !typeMayHoldNilSlice(value.Type().Elem()) {
+			return value // 元素类型不可能含 nil 切片：整个列表零拷贝原样返回
 		}
 		out := reflect.MakeSlice(value.Type(), value.Len(), value.Len())
 		for i := 0; i < value.Len(); i++ {
@@ -142,13 +143,45 @@ func preservesJSONEncoding(t reflect.Type) bool {
 	return pointer.Implements(jsonMarshalerType) || pointer.Implements(textMarshalerType)
 }
 
-func sliceNeedsNormalization(t reflect.Type) bool {
-	switch t.Kind() {
-	case reflect.Slice, reflect.Map, reflect.Pointer, reflect.Interface, reflect.Struct:
-		return true
-	case reflect.Array:
-		return sliceNeedsNormalization(t.Elem())
-	default:
+// normalizeTypeCache 缓存「该类型的值是否可能含需要改写的 nil 切片」，避免对纯值结构体大列表逐元素反射深拷贝。
+var normalizeTypeCache sync.Map // reflect.Type → bool
+
+// typeMayHoldNilSlice 报告 t 的值经 normalizeJSONSlices 后是否可能发生变化：
+// 自身是切片、interface（动态类型未知），或通过指针/数组/map 值/导出字段可达这样的类型。
+// 保持 Marshaler/[]byte 原样编码、跳过未导出字段、不改写 nil map 的既有语义。
+func typeMayHoldNilSlice(t reflect.Type) bool {
+	if cached, ok := normalizeTypeCache.Load(t); ok {
+		return cached.(bool)
+	}
+	needs := computeMayHoldNilSlice(t, map[reflect.Type]bool{})
+	normalizeTypeCache.Store(t, needs)
+	return needs
+}
+
+func computeMayHoldNilSlice(t reflect.Type, visiting map[reflect.Type]bool) bool {
+	if preservesJSONEncoding(t) {
 		return false
 	}
+	if visiting[t] {
+		return true // 递归类型保守处理
+	}
+	visiting[t] = true
+	defer delete(visiting, t)
+	switch t.Kind() {
+	case reflect.Slice, reflect.Interface:
+		return true
+	case reflect.Pointer, reflect.Array, reflect.Map:
+		return computeMayHoldNilSlice(t.Elem(), visiting)
+	case reflect.Struct:
+		for i := 0; i < t.NumField(); i++ {
+			field := t.Field(i)
+			if field.PkgPath != "" {
+				continue
+			}
+			if computeMayHoldNilSlice(field.Type, visiting) {
+				return true
+			}
+		}
+	}
+	return false
 }

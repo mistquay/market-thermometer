@@ -64,21 +64,26 @@ func (s *Store) ReplaceBoardSync(ctx context.Context, res BoardSyncResult) error
 		return err
 	}
 	defer tx.Rollback()
-	for _, b := range res.Boards {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO board(code,name,kind,updated_at) VALUES(?,?,?,?)
-			ON CONFLICT(code) DO UPDATE SET name=excluded.name, kind=excluded.kind, updated_at=excluded.updated_at`,
-			b.Code, b.Name, b.Kind, res.UpdatedAt); err != nil {
-			return fmt.Errorf("board %s: %w", b.Code, err)
-		}
+	// 多行 VALUES 分批写入（每批 sqliteBulkChunk 行），显著缩短 SQLite 写锁持有时间。
+	boardRows := make([][]any, len(res.Boards))
+	for i, b := range res.Boards {
+		boardRows[i] = []any{b.Code, b.Name, b.Kind, res.UpdatedAt}
 	}
+	if err := bulkUpsert(ctx, tx, `INSERT INTO board(code,name,kind,updated_at) VALUES `,
+		` ON CONFLICT(code) DO UPDATE SET name=excluded.name, kind=excluded.kind, updated_at=excluded.updated_at`, 4, boardRows, sqliteBulkChunk); err != nil {
+		return fmt.Errorf("board: %w", err)
+	}
+	var memberRows [][]any
 	for _, code := range res.SyncedBoards {
 		for _, stock := range res.Members[code] {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO board_member(board_code,stock_code,updated_at) VALUES(?,?,?)
-				ON CONFLICT(board_code,stock_code) DO UPDATE SET updated_at=excluded.updated_at`,
-				code, stock, res.UpdatedAt); err != nil {
-				return fmt.Errorf("board_member %s/%s: %w", code, stock, err)
-			}
+			memberRows = append(memberRows, []any{code, stock, res.UpdatedAt})
 		}
+	}
+	if err := bulkUpsert(ctx, tx, `INSERT INTO board_member(board_code,stock_code,updated_at) VALUES `,
+		` ON CONFLICT(board_code,stock_code) DO UPDATE SET updated_at=excluded.updated_at`, 3, memberRows, sqliteBulkChunk); err != nil {
+		return fmt.Errorf("board_member: %w", err)
+	}
+	for _, code := range res.SyncedBoards {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM board_member WHERE board_code=? AND updated_at<?`, code, res.UpdatedAt); err != nil {
 			return fmt.Errorf("board_member 清理 %s: %w", code, err)
 		}

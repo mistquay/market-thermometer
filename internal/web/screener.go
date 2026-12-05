@@ -10,20 +10,31 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/store"
 )
 
+// screenerCache 的互斥锁只保护缓存字段读写；构建经 singleflight 合并，不再持锁扫库。
 type screenerCache struct {
 	mu      sync.Mutex
 	asOf    string
 	builtAt time.Time
 	rows    []store.ScreenerRow
+	gen     uint64 // 失效代际：构建途中发生失效时，旧构建结果不写回缓存
+	flight  singleflight.Group
+}
+
+type screenerBuild struct {
+	rows []store.ScreenerRow
+	asOf string
 }
 
 func (s *Server) invalidateScreenerCache() {
 	s.screenerCache.mu.Lock()
 	defer s.screenerCache.mu.Unlock()
+	s.screenerCache.gen++
 	s.screenerCache.rows = nil
 	s.screenerCache.asOf = ""
 	s.screenerCache.builtAt = time.Time{}
@@ -449,19 +460,41 @@ func (s *Server) stockWatchDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// screenerBuildTimeout 是一次全市场选股快照构建的上限（冷启动扫描较慢）。
+const screenerBuildTimeout = 5 * time.Minute
+
 func (s *Server) loadScreener(ctx context.Context, refresh bool) ([]store.ScreenerRow, string, int64, error) {
 	began := time.Now()
-	s.screenerCache.mu.Lock()
-	defer s.screenerCache.mu.Unlock()
-	if !refresh && len(s.screenerCache.rows) > 0 && time.Since(s.screenerCache.builtAt) < 10*time.Minute {
-		return s.screenerCache.rows, s.screenerCache.asOf, time.Since(began).Milliseconds(), nil
+	c := &s.screenerCache
+	c.mu.Lock()
+	if !refresh && len(c.rows) > 0 && time.Since(c.builtAt) < 10*time.Minute {
+		rows, asOf := c.rows, c.asOf
+		c.mu.Unlock()
+		return rows, asOf, time.Since(began).Milliseconds(), nil
 	}
-	rows, asOf, err := s.store.BuildScreenerSnapshot(ctx)
+	gen := c.gen
+	c.mu.Unlock()
+	// refresh 请求不搭非 refresh 的在途构建；代际拼进 key，失效后的新请求不会复用旧构建。
+	key := strconv.FormatUint(gen, 10)
+	if refresh {
+		key += "|refresh"
+	}
+	built, err := sharedLoad(ctx, &c.flight, key, screenerBuildTimeout, func(ctx context.Context) (screenerBuild, error) {
+		rows, asOf, err := s.store.BuildScreenerSnapshot(ctx)
+		if err != nil {
+			return screenerBuild{}, err
+		}
+		c.mu.Lock()
+		if c.gen == gen {
+			c.rows, c.asOf, c.builtAt = rows, asOf, time.Now()
+		}
+		c.mu.Unlock()
+		return screenerBuild{rows: rows, asOf: asOf}, nil
+	})
 	if err != nil {
 		return nil, "", 0, err
 	}
-	s.screenerCache.rows, s.screenerCache.asOf, s.screenerCache.builtAt = rows, asOf, time.Now()
-	return rows, asOf, time.Since(began).Milliseconds(), nil
+	return built.rows, built.asOf, time.Since(began).Milliseconds(), nil
 }
 
 func parseOptFloat(s string) (float64, bool) {

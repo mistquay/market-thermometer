@@ -1,0 +1,139 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/sync/singleflight"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
+)
+
+// ---- P9-A4：singleflight 取代持锁扫库，等待方可响应 ctx.Done() ----
+
+func TestSharedLoadDetachesLeaderCancelAndReturnsOnWaiterCancel(t *testing.T) {
+	var g singleflight.Group
+	var runs atomic.Int32
+	release := make(chan struct{})
+	fn := func(ctx context.Context) (int, error) {
+		runs.Add(1)
+		select {
+		case <-release:
+			return 42, ctx.Err()
+		case <-time.After(5 * time.Second):
+			return 0, errors.New("timeout")
+		}
+	}
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	var leaderErr error
+	var follower int
+	var followerErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { _, leaderErr = sharedLoad(leaderCtx, &g, "k", time.Minute, fn) })
+	time.Sleep(20 * time.Millisecond)
+	wg.Go(func() { follower, followerErr = sharedLoad(context.Background(), &g, "k", time.Minute, fn) })
+	waiterCtx, cancelWaiter := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancelWaiter()
+	began := time.Now()
+	if _, err := sharedLoad(waiterCtx, &g, "k", time.Minute, fn); !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > time.Second {
+		t.Fatalf("超时等待方应立即返回 ctx 错误: %v（%v）", err, time.Since(began))
+	}
+	cancelLeader()
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	if !errors.Is(leaderErr, context.Canceled) {
+		t.Fatalf("首个请求被取消后应返回 ctx 错误: %v", leaderErr)
+	}
+	if followerErr != nil || follower != 42 {
+		t.Fatalf("首个请求取消不应影响共享构建: %v %v", follower, followerErr)
+	}
+	if runs.Load() != 1 {
+		t.Fatalf("并发请求应只构建一次，实际 %d", runs.Load())
+	}
+}
+
+func TestLoadScreenerWaiterHonorsContextWhileBuilding(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600000", Kind: ds.KindStock}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600000": {
+		{Date: "2026-11-27", Close: 10, Mult: 1}, {Date: "2026-11-30", Close: 11, Mult: 1},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{store: st, now: time.Now}
+	// 占住投研写锁：首个构建会卡在写入快照阶段（模拟冷启动长时间扫描）。
+	unlock := st.HoldDuckWriteLock()
+	var once sync.Once
+	releaseLock := func() { once.Do(unlock) }
+	defer releaseLock()
+	timer := time.AfterFunc(3*time.Second, releaseLock) // 防止旧实现永久卡死
+	defer timer.Stop()
+
+	var firstRows []store.ScreenerRow
+	var firstErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { firstRows, _, _, firstErr = s.loadScreener(ctx, false) })
+	time.Sleep(100 * time.Millisecond)
+
+	waitCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	_, _, _, err = s.loadScreener(waitCtx, false)
+	if elapsed := time.Since(began); elapsed > time.Second || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("构建进行中等待方应按 ctx 提前返回：err=%v 耗时 %v", err, elapsed)
+	}
+	releaseLock()
+	wg.Wait()
+	if firstErr != nil || len(firstRows) != 1 {
+		t.Fatalf("首个构建应完成: rows=%d err=%v", len(firstRows), firstErr)
+	}
+	rows, _, _, err := s.loadScreener(ctx, false)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("构建完成后应命中缓存: %d %v", len(rows), err)
+	}
+}
+
+func TestLoadScreenerInvalidationDropsInFlightResult(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600000", Kind: ds.KindStock}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600000": {{Date: "2026-11-30", Close: 11, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{store: st, now: time.Now}
+	unlock := st.HoldDuckWriteLock()
+	var wg sync.WaitGroup
+	wg.Go(func() { _, _, _, _ = s.loadScreener(ctx, false) })
+	time.Sleep(100 * time.Millisecond)
+	s.screenerCache.mu.Lock()
+	s.screenerCache.gen++ // 等价于 invalidateScreenerCache 的代际推进（不触碰写锁）
+	s.screenerCache.mu.Unlock()
+	unlock()
+	wg.Wait()
+	s.screenerCache.mu.Lock()
+	cached := len(s.screenerCache.rows)
+	s.screenerCache.mu.Unlock()
+	if cached != 0 {
+		t.Fatal("失效之后完成的旧构建不应写回缓存")
+	}
+}

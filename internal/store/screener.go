@@ -364,6 +364,29 @@ func (s *Store) SaveScreenerSnapshot(ctx context.Context, asOf string, rows []Sc
 }
 
 func (s *Store) saveScreenerSnapshot(ctx context.Context, asOf string, rows []ScreenerRow, version string) error {
+	// 锁外完成 JSON 编码与按代码去重（同批重复保留最后一条），持锁期间只做分批多行写入。
+	pos := make(map[string]int, len(rows))
+	values := make([][]any, 0, len(rows))
+	for _, row := range rows {
+		encoded, err := json.Marshal(row)
+		if err != nil {
+			return err
+		}
+		item := []any{asOf, row.Code, string(encoded)}
+		if i, ok := pos[row.Code]; ok {
+			values[i] = item
+			continue
+		}
+		pos[row.Code] = len(values)
+		values = append(values, item)
+	}
+	if err := s.writeScreenerSnapshot(ctx, asOf, values); err != nil {
+		return err
+	}
+	return s.SetSettings(ctx, map[string]string{"screener.snapshot_version": version, "screener.snapshot_rows": strconv.Itoa(len(values))})
+}
+
+func (s *Store) writeScreenerSnapshot(ctx context.Context, asOf string, values [][]any) error {
 	s.duckWriteMu.Lock()
 	defer s.duckWriteMu.Unlock()
 	tx, err := s.duck.BeginTx(ctx, nil)
@@ -374,24 +397,11 @@ func (s *Store) saveScreenerSnapshot(ctx context.Context, asOf string, rows []Sc
 	if _, err := tx.ExecContext(ctx, `DELETE FROM screener_snapshot WHERE as_of<>?`, asOf); err != nil {
 		return err
 	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO screener_snapshot(as_of,code,row_json) VALUES(?,?,?) ON CONFLICT(as_of,code) DO UPDATE SET row_json=excluded.row_json`)
-	if err != nil {
+	if err := bulkUpsert(ctx, tx, `INSERT INTO screener_snapshot(as_of,code,row_json) VALUES `,
+		` ON CONFLICT(as_of,code) DO UPDATE SET row_json=excluded.row_json`, 3, values, duckBulkChunk); err != nil {
 		return err
 	}
-	defer stmt.Close()
-	for _, row := range rows {
-		encoded, err := json.Marshal(row)
-		if err != nil {
-			return err
-		}
-		if _, err := stmt.ExecContext(ctx, asOf, row.Code, string(encoded)); err != nil {
-			return err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return s.SetSettings(ctx, map[string]string{"screener.snapshot_version": version, "screener.snapshot_rows": strconv.Itoa(len(rows))})
+	return tx.Commit()
 }
 
 func (s *Store) ClearScreenerSnapshot(ctx context.Context) error {

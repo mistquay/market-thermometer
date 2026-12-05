@@ -3,39 +3,40 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 )
 
 func (s *Store) SaveFundamentals(ctx context.Context, items []ds.Fundamental, now time.Time) error {
-	s.duckWriteMu.Lock()
-	defer s.duckWriteMu.Unlock()
-	tx, err := s.duck.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO stock_fundamental(code,report_date,published_at,roe,net_profit_yoy,rev_yoy,div_yield_ttm,debt_ratio,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(code,report_date) DO UPDATE SET published_at=excluded.published_at,
-		roe=excluded.roe,net_profit_yoy=excluded.net_profit_yoy,rev_yoy=excluded.rev_yoy,
-		div_yield_ttm=excluded.div_yield_ttm,debt_ratio=excluded.debt_ratio, updated_at=excluded.updated_at`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
+	// 同批按主键 (code, report_date) 去重保留最后一条：多行 VALUES 同一语句内重复主键会报错。
+	updated := ts(now)
+	pos := make(map[[2]string]int, len(items))
+	values := make([][]any, 0, len(items))
 	for _, item := range items {
-		if _, err := stmt.ExecContext(ctx, item.Code, item.ReportDate, item.Published, np(item.ROE), np(item.ProfitYoY), np(item.RevenueYoY), np(item.DivYieldTTM), np(item.DebtRatio), ts(now)); err != nil {
-			return err
+		row := []any{item.Code, item.ReportDate, item.Published, np(item.ROE), np(item.ProfitYoY), np(item.RevenueYoY), np(item.DivYieldTTM), np(item.DebtRatio), updated}
+		key := [2]string{item.Code, item.ReportDate}
+		if i, ok := pos[key]; ok {
+			values[i] = row
+			continue
 		}
+		pos[key] = len(values)
+		values = append(values, row)
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+		return bulkUpsert(ctx, tx, `INSERT INTO stock_fundamental(code,report_date,published_at,roe,net_profit_yoy,rev_yoy,div_yield_ttm,debt_ratio,updated_at) VALUES `,
+			` ON CONFLICT(code,report_date) DO UPDATE SET published_at=excluded.published_at,
+			roe=excluded.roe,net_profit_yoy=excluded.net_profit_yoy,rev_yoy=excluded.rev_yoy,
+			div_yield_ttm=excluded.div_yield_ttm,debt_ratio=excluded.debt_ratio, updated_at=excluded.updated_at`, 9, values, duckBulkChunk)
+	}); err != nil {
 		return err
 	}
 	return s.bumpScreenerDataVersion(ctx)
 }
 
-func (s *Store) SaveCashDividends(ctx context.Context, items []ds.CashDividend) error {
+// writeDuckBatch 在投研主库写锁与单事务内执行一批写入。
+func (s *Store) writeDuckBatch(ctx context.Context, fn func(*sql.Tx) error) error {
 	s.duckWriteMu.Lock()
 	defer s.duckWriteMu.Unlock()
 	tx, err := s.duck.BeginTx(ctx, nil)
@@ -43,24 +44,71 @@ func (s *Store) SaveCashDividends(ctx context.Context, items []ds.CashDividend) 
 		return err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO stock_cash_dividend(code,ex_date,report_date,cash_per_share)
-		SELECT ?,?,?,? WHERE ? <> '' OR NOT EXISTS (SELECT 1 FROM stock_cash_dividend WHERE code=? AND ex_date=? AND report_date <> '')
-		ON CONFLICT(code,ex_date,report_date) DO UPDATE SET cash_per_share=excluded.cash_per_share`)
-	if err != nil {
+	if err := fn(tx); err != nil {
 		return err
 	}
-	defer stmt.Close()
+	return tx.Commit()
+}
+
+// SaveCashDividends 写入现金分红。同一 (code, ex_date) 的「已确认」（带 report_date）记录取代未确认（report_date 为空）
+// 记录：批内先归并，再批量删除库中被确认取代的未确认行、批量 upsert 确认行，
+// 未确认行仅在库中不存在对应确认行时写入（与逐行写入的最终结果一致）。
+func (s *Store) SaveCashDividends(ctx context.Context, items []ds.CashDividend) error {
+	type exKey struct{ code, ex string }
+	confirmed := map[exKey]bool{}
 	for _, item := range items {
 		if item.ReportDate != "" {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM stock_cash_dividend WHERE code=? AND ex_date=? AND report_date=''`, item.Code, item.ExDate); err != nil {
+			confirmed[exKey{item.Code, item.ExDate}] = true
+		}
+	}
+	confirmedPos := map[[3]string]int{}
+	pendingPos := map[exKey]int{}
+	var confirmedRows, pendingRows [][]any
+	for _, item := range items {
+		key := exKey{item.Code, item.ExDate}
+		if item.ReportDate != "" {
+			row := []any{item.Code, item.ExDate, item.ReportDate, item.CashPerShare}
+			pk := [3]string{item.Code, item.ExDate, item.ReportDate}
+			if i, ok := confirmedPos[pk]; ok {
+				confirmedRows[i] = row
+			} else {
+				confirmedPos[pk] = len(confirmedRows)
+				confirmedRows = append(confirmedRows, row)
+			}
+			continue
+		}
+		if confirmed[key] {
+			continue // 同批已有确认记录
+		}
+		row := []any{item.Code, item.ExDate, item.CashPerShare}
+		if i, ok := pendingPos[key]; ok {
+			pendingRows[i] = row
+		} else {
+			pendingPos[key] = len(pendingRows)
+			pendingRows = append(pendingRows, row)
+		}
+	}
+	replaced := make([]any, 0, len(confirmed))
+	for key := range confirmed {
+		replaced = append(replaced, key.code+"|"+key.ex)
+	}
+	if err := s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+		for start := 0; start < len(replaced); start += duckBulkChunk {
+			part := replaced[start:min(start+duckBulkChunk, len(replaced))]
+			if _, err := tx.ExecContext(ctx, `DELETE FROM stock_cash_dividend WHERE report_date='' AND code||'|'||ex_date IN (`+
+				strings.TrimSuffix(strings.Repeat("?,", len(part)), ",")+`)`, part...); err != nil {
 				return err
 			}
 		}
-		if _, err := stmt.ExecContext(ctx, item.Code, item.ExDate, item.ReportDate, item.CashPerShare, item.ReportDate, item.Code, item.ExDate); err != nil {
+		if err := bulkUpsert(ctx, tx, `INSERT INTO stock_cash_dividend(code,ex_date,report_date,cash_per_share) VALUES `,
+			` ON CONFLICT(code,ex_date,report_date) DO UPDATE SET cash_per_share=excluded.cash_per_share`, 4, confirmedRows, duckBulkChunk); err != nil {
 			return err
 		}
-	}
-	if err := tx.Commit(); err != nil {
+		return bulkUpsert(ctx, tx, `INSERT INTO stock_cash_dividend(code,ex_date,report_date,cash_per_share)
+			SELECT v.code, v.ex_date, '', v.cash FROM (VALUES `,
+			`) v(code, ex_date, cash) WHERE NOT EXISTS (SELECT 1 FROM stock_cash_dividend d WHERE d.code=v.code AND d.ex_date=v.ex_date AND d.report_date <> '')
+			ON CONFLICT(code,ex_date,report_date) DO UPDATE SET cash_per_share=excluded.cash_per_share`, 3, pendingRows, duckBulkChunk)
+	}); err != nil {
 		return err
 	}
 	return s.bumpScreenerDataVersion(ctx)

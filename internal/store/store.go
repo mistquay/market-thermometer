@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS web_session (
 `
 
 type Store struct {
-	db                *sql.DB    // SQLite 元数据小库
+	db                *sql.DB    // SQLite 元数据小库（单连接，承载全部写入）
+	readDB            *sql.DB    // SQLite 只读连接池（WAL 并发读，不被长写事务阻塞）；:memory: 时与 db 相同
 	duck              *sql.DB    // DuckDB 投研时序主仓（日线/估值/宏观/基金/加密）
 	tick              *sql.DB    // DuckDB 高频盘口专用库（pm_book / pm_spot）
 	duckWriteMu       sync.Mutex // 串行化投研主库写入事务
@@ -120,7 +121,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("open tick db (%s): %w", AnalyticalEngine, err)
 	}
-	st := &Store{db: db, duck: duck, tick: tick, path: path, duckPath: duckPath, tickPath: tickPath}
+	st := &Store{db: db, readDB: db, duck: duck, tick: tick, path: path, duckPath: duckPath, tickPath: tickPath}
 	closeAll := func() {
 		tick.Close()
 		duck.Close()
@@ -182,11 +183,39 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 			return nil, fmt.Errorf("migrate %s: %w", fn.name, err)
 		}
 	}
+	readDB, err := openSQLiteReadPool(path)
+	if err != nil {
+		closeAll()
+		return nil, fmt.Errorf("open sqlite read pool: %w", err)
+	}
+	if readDB == nil {
+		readDB = db
+	}
+	st.readDB = readDB
 	return st, nil
 }
 
+// openSQLiteReadPool 为文件型 SQLite 打开独立只读连接池（WAL 模式下读不阻塞写、写不阻塞读）。
+// 内存库无法跨连接共享，返回 nil 由调用方降级为共享写连接。
+func openSQLiteReadPool(path string) (*sql.DB, error) {
+	if path == ":memory:" || strings.HasPrefix(path, "file::memory:") {
+		return nil, nil
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?_pragma=busy_timeout(5000)&_pragma=query_only(1)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(2)
+	db.SetConnMaxIdleTime(5 * time.Minute)
+	return db, nil
+}
+
 func (s *Store) Close() error {
-	var e1, e2, e3 error
+	var e0, e1, e2, e3 error
+	if s.readDB != nil && s.readDB != s.db {
+		e0 = s.readDB.Close()
+	}
 	if s.tick != nil {
 		e1 = s.tick.Close()
 	}
@@ -196,7 +225,7 @@ func (s *Store) Close() error {
 	if s.db != nil {
 		e3 = s.db.Close()
 	}
-	return errors.Join(e1, e2, e3)
+	return errors.Join(e0, e1, e2, e3)
 }
 
 func (s *Store) Ping(ctx context.Context) error {
@@ -424,7 +453,8 @@ func insertSession(ctx context.Context, db sqliteExecutor, token string, now tim
 
 func (s *Store) ValidSession(ctx context.Context, token string, now time.Time) (bool, error) {
 	var exp string
-	err := s.db.QueryRowContext(ctx, `SELECT expires_at FROM web_session WHERE token_hash=?`, hashToken(token)).Scan(&exp)
+	// 高频鉴权只读查询走只读池，避免被长写事务（如板块同步）阻塞全站请求
+	err := s.readDB.QueryRowContext(ctx, `SELECT expires_at FROM web_session WHERE token_hash=?`, hashToken(token)).Scan(&exp)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

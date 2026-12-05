@@ -7,6 +7,12 @@ import (
 	"strings"
 )
 
+// duckBulkChunk 是 DuckDB 多行 VALUES 每批行数（参数数 = 行数 × 列数，避免单语句绑定过多参数）。
+const duckBulkChunk = 400
+
+// sqliteBulkChunk 是 SQLite 多行 VALUES 每批行数（远低于 SQLITE_MAX_VARIABLE_NUMBER=32766）。
+const sqliteBulkChunk = 500
+
 // bulkUpsert writes rows in bounded multi-value INSERT statements. Callers
 // provide the INSERT prefix and conflict clause so the helper works for both
 // SQLite and DuckDB schemas without hiding table-specific rules.

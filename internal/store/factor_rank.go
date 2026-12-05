@@ -150,22 +150,17 @@ func (s *Store) SaveFactorRanks(ctx context.Context, asOf string, ranks map[stri
 	if _, err := tx.ExecContext(ctx, `DELETE FROM factor_rank_daily WHERE as_of < ?`, cutoff); err != nil {
 		return err
 	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO factor_rank_daily(as_of,code,rank) VALUES(?,?,?) ON CONFLICT(as_of,code) DO UPDATE SET rank=excluded.rank`)
-	if err != nil {
-		return err
-	}
 	codes := make([]string, 0, len(ranks))
 	for code := range ranks {
 		codes = append(codes, code)
 	}
 	sort.Strings(codes)
-	for _, code := range codes {
-		if _, err := stmt.ExecContext(ctx, asOf, code, ranks[code]); err != nil {
-			stmt.Close()
-			return err
-		}
+	values := make([][]any, len(codes))
+	for i, code := range codes {
+		values[i] = []any{asOf, code, ranks[code]}
 	}
-	if err := stmt.Close(); err != nil {
+	if err := bulkUpsert(ctx, tx, `INSERT INTO factor_rank_daily(as_of,code,rank) VALUES `,
+		` ON CONFLICT(as_of,code) DO UPDATE SET rank=excluded.rank`, 3, values, duckBulkChunk); err != nil {
 		return err
 	}
 	return tx.Commit()
