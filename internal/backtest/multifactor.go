@@ -40,8 +40,8 @@ type MultiFactorSpec struct {
 // MultiFactorKeys 是支持的因子。
 var MultiFactorKeys = []string{"value", "pb", "quality", "dividend", "growth", "lowVol", "momentum"}
 
-// 调仓决策次数上限（周频约 8 年），避免单次请求过长。
-const maxMultiFactorDecisions = 420
+// 调仓决策次数上限：真实数据约 0.4 秒 / 期，260 期约 100 秒，留足 170 秒请求超时的余量（周频约 5 年、月频约 21 年）。
+const maxMultiFactorDecisions = 260
 
 // Validate 校验并补齐默认值，权重归一化为合计 1。
 func (s *MultiFactorSpec) Validate() error {
