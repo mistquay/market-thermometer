@@ -137,3 +137,34 @@ func TestLoadScreenerInvalidationDropsInFlightResult(t *testing.T) {
 		t.Fatal("失效之后完成的旧构建不应写回缓存")
 	}
 }
+
+// 失效操作等待投研写锁（清理持久化快照）期间，不得持有缓存锁拖住读请求。
+func TestInvalidateScreenerCacheDoesNotBlockReaders(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	s := &Server{store: st, now: time.Now}
+	s.screenerCache.rows = []store.ScreenerRow{{Code: "600000"}}
+	s.screenerCache.builtAt = time.Now()
+	unlock := st.HoldDuckWriteLock()
+	var once sync.Once
+	release := func() { once.Do(unlock) }
+	defer release()
+	timer := time.AfterFunc(3*time.Second, release)
+	defer timer.Stop()
+	var wg sync.WaitGroup
+	wg.Go(s.invalidateScreenerCache)
+	time.Sleep(100 * time.Millisecond)
+	waitCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	_, _, _, _ = s.loadScreener(waitCtx, false)
+	if elapsed := time.Since(began); elapsed > time.Second {
+		t.Fatalf("失效清理等待写锁时读请求被缓存锁阻塞 %v", elapsed)
+	}
+	release()
+	wg.Wait()
+}

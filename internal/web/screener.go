@@ -33,11 +33,12 @@ type screenerBuild struct {
 
 func (s *Server) invalidateScreenerCache() {
 	s.screenerCache.mu.Lock()
-	defer s.screenerCache.mu.Unlock()
 	s.screenerCache.gen++
 	s.screenerCache.rows = nil
 	s.screenerCache.asOf = ""
 	s.screenerCache.builtAt = time.Time{}
+	s.screenerCache.mu.Unlock()
+	// 清理持久化快照需要投研写锁，放在缓存锁之外，避免长写期间拖住所有读请求。
 	_ = s.store.ClearScreenerSnapshot(context.Background())
 }
 
