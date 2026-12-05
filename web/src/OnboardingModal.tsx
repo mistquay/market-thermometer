@@ -1,17 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Blocks, CheckCircle2, Play, Sparkles, X } from 'lucide-react'
 import { api } from './api'
-
-const MODULE_CHOICES = [
-  { key: 'backtest', label: '策略回测与验证', desc: '对比温度计、分层持仓与买入持有的历史收益和回撤' },
-  { key: 'portfolio', label: '基金/ETF 组合与定投', desc: '跟踪多资产组合净值、再平衡与每月定投回报' },
-  { key: 'sim', label: 'A 股模拟交易', desc: '零成本体验按温度计信号调仓与委托记录' },
-  { key: 'notes', label: '投研复盘笔记', desc: '随手记录每次操作理由与复盘心得' },
-  { key: 'crypto', label: '7×24 加密行情', desc: '比特币 / 以太坊实时价格与本地多周期 K 线（需安装币安/欧易插件）' },
-  { key: 'predict', label: 'Polymarket 预测市场', desc: '二元事件概率、盘口深度与套利监控（需安装 Polymarket 插件）' },
-  { key: 'tdxUnusual', label: '首页盘中异动卡片', desc: '今日市场显示通达信盘中异动最近 20 条（交易时段每分钟刷新）' },
-  { key: 'tdxTopBoard', label: '首页涨跌排行卡片', desc: '今日市场显示通达信涨幅/跌幅/振幅/换手/量比排行（各 10 条）' },
-]
+import { MODULE_DEFS, minimalModules } from './moduleCatalog'
 
 export function OnboardingModal({
   open,
@@ -120,7 +110,7 @@ export function OnboardingModal({
                 </p>
               </div>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {MODULE_CHOICES.map((m) => {
+                {MODULE_DEFS.map((m) => {
                   const on = !!draftMods[m.key]
                   return (
                     <label
@@ -138,8 +128,8 @@ export function OnboardingModal({
                         onChange={(e) => setDraftMods({ ...draftMods, [m.key]: e.target.checked })}
                       />
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-[var(--ink)]">{m.label}</div>
-                        <div className="mt-0.5 text-[11px] leading-snug text-[var(--ink-2)]">{m.desc}</div>
+                        <div className="text-xs font-semibold text-[var(--ink)]">{m.guideLabel}</div>
+                        <div className="mt-0.5 text-[11px] leading-snug text-[var(--ink-2)]">{m.guideDesc}</div>
                       </div>
                     </label>
                   )
@@ -149,7 +139,7 @@ export function OnboardingModal({
                 <button
                   type="button"
                   className="btn btn-ghost text-xs"
-                  onClick={() => setDraftMods({ backtest: false, portfolio: false, sim: false, notes: false, crypto: false, predict: false })}
+                  onClick={() => setDraftMods(minimalModules(draftMods))}
                 >
                   极简新手模式（全部精简）
                 </button>

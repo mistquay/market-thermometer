@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import { api, ApiError, type PluginInfo, type PluginSource } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
+import { MODULE_DEFS, withModuleDefaults } from './moduleCatalog'
 
 type CenterTab = 'market' | 'installed' | 'modules' | 'sources'
 type TestResult = { busy: boolean; text?: string; error?: string }
@@ -32,15 +33,6 @@ const CATEGORY_FILTER = [
   { key: 'notify', label: '消息推送渠道' },
   { key: 'custom', label: '自定义与扩展' },
 ] as const
-
-const MODULE_CARDS: { key: string; label: string; badge: string; desc: string; pluginHint?: string }[] = [
-  { key: 'backtest', label: '策略回测', badge: '进阶投研', desc: '验证不同温度与估值参数在历史牛熊中的真实净值、回撤与胜率。' },
-  { key: 'portfolio', label: '组合与定投', badge: '进阶投研', desc: '创建多只股票/ETF/场外基金组合，模拟定期再平衡与月度定投回报。' },
-  { key: 'sim', label: '模拟交易', badge: '进阶投研', desc: '用虚拟本金演练按温度计仓位调仓，记录每一笔模拟交割单。' },
-  { key: 'notes', label: '研究笔记', badge: '进阶投研', desc: '为个股、基金或市场大盘撰写 Markdown 复盘笔记。' },
-  { key: 'crypto', label: '加密行情', badge: '全球扩展', desc: '7×24 小时跟踪 BTC / ETH 实时报价与本地多周期 K 线。', pluginHint: '建议配合「币安 Binance」或「欧易 OKX」插件使用' },
-  { key: 'predict', label: 'Polymarket 预测市场', badge: '全球扩展', desc: '全球二元预测事件跟踪、盘口深度采集、套利监控与模拟盘。', pluginHint: '建议配合「Polymarket」插件使用' },
-]
 
 const RUNTIME_BADGE: Record<string, { text: string; cls: string }> = {
   go: { text: 'Go 原生进程', cls: 'tag-cold' },
@@ -161,7 +153,8 @@ export default function Plugins() {
     try {
       const saved = await api.saveUIModules({ ...modules, [key]: nextVal })
       notifyModulesChanged(saved)
-      toast.success(`${nextVal ? '已在左侧栏启用' : '已从左侧栏隐藏'}模块`)
+      const def = MODULE_DEFS.find((item) => item.key === key)
+      toast.success(def?.kind === 'card' ? `${nextVal ? '已在首页显示' : '已从首页隐藏'}「${def.label}」` : `${nextVal ? '已在左侧栏启用' : '已从左侧栏隐藏'}模块`)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
     }
@@ -526,12 +519,12 @@ export default function Plugins() {
         <section className="panel overflow-hidden">
           <div className="panel-head border-b border-[var(--line)]">
             <LayoutGrid className="h-4 w-4 text-[var(--accent)]" />
-            <strong>自定义左侧边栏显示的功能模块</strong>
-            <span className="muted text-xs">按需精简界面：关闭不用的模块后，左侧菜单立即清爽隐藏，数据不会丢失</span>
+            <strong>自定义侧栏页面与首页卡片</strong>
+            <span className="muted text-xs">按需精简界面：关闭不用的模块后，侧栏与二级子导航、首页卡片立即隐藏，数据不会丢失</span>
           </div>
           <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2">
-            {MODULE_CARDS.map((m) => {
-              const on = !!modules[m.key]
+            {MODULE_DEFS.map((m) => {
+              const on = !!withModuleDefaults(modules)[m.key]
               return (
                 <div
                   key={m.key}

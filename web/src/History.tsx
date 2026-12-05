@@ -328,11 +328,6 @@ export default function History() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="seg">
-            <a href="#/overview" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">今日市场</a>
-            <a href="#/history" className="on px-3 py-1.5 text-xs font-medium no-underline text-[var(--accent)]">历史走势</a>
-            <a href="#/signals" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">择时信号</a>
-          </div>
           <div className="seg" role="group" aria-label="时间范围">
             {RANGES.map((r) => (
               <button

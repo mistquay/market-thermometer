@@ -406,6 +406,42 @@
     font-weight: 600;
   }
 
+  /* P9-B2：工作区二级子导航（页头胶囊，与 .seg 同风格） */
+  .workspace-subnav {
+    display: inline-flex;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 3px;
+    background: color-mix(in srgb, var(--ink) 5%, transparent);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    gap: 2px;
+  }
+  .workspace-subnav::-webkit-scrollbar { display: none; }
+  .workspace-subnav a {
+    display: inline-flex;
+    align-items: center;
+    height: 26px;
+    padding: 0 11px;
+    border-radius: 6px;
+    color: var(--ink-2);
+    font-size: 12.5px;
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  .workspace-subnav a:hover {
+    color: var(--ink);
+    background: color-mix(in srgb, var(--ink) 5%, transparent);
+  }
+  .workspace-subnav a.on {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
   /* 页面级工作区 Tabs（下划线式，清爽有高级感） */
   .tabs-bar {
     display: flex;

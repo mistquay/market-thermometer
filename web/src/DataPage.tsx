@@ -236,10 +236,6 @@ export default function DataPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="seg">
-            <a href="#/data" className="on px-3 py-1.5 text-xs font-medium no-underline text-[var(--accent)]">数据同步</a>
-            <a href="#/quality" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">健康诊断</a>
-          </div>
           <button type="button" className="btn" onClick={() => setShowProOps((v) => !v)}>
             {showProOps ? '收起低频回填' : '更多回填工具'}
           </button>

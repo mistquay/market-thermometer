@@ -40,7 +40,9 @@ import { AlertCenter } from './PriceAlerts'
 import JobStatusPill from './JobStatusPill'
 import { rememberPaletteVisit } from './paletteRoutes'
 import { useToast } from './ui/Feedback'
-import { HASH_ALIASES, visibleWorkspaceNavigation } from './navigationModel'
+import { PAGE_META, activeWorkspaceKey, breadcrumbGroup, breadcrumbLabel, canonicalPath, fallbackPath, isPageEnabled, visibleWorkspaces, type WorkspaceKey } from './navigationModel'
+import { defaultModules, withModuleDefaults } from './moduleCatalog'
+import { WorkspaceSubnav } from './ui/WorkspaceSubnav'
 import { CriticalNewsBanner, NewsList, NewsProvider, useNews } from './newsStore'
 
 const Overview = lazy(() => import('./Overview'))
@@ -71,65 +73,58 @@ type PageDef = {
   icon: ComponentType<{ className?: string }>
   wide?: boolean
   keywords?: string
-  moduleKey?: string // 可选侧栏功能模块开关名
-  parentPath?: string // 子页面归属的侧栏高亮项（不单独占据侧栏入口）
+  moduleKey?: string // 可选功能模块开关名（来自 navigationModel）
   el: () => ReactNode
 }
 
-const ALL_PAGES: PageDef[] = [
-  // 核心看盘（常驻精简入口，子视图通过页内胶囊无缝切换）
-  { path: 'overview', label: '今日市场', group: '核心看盘', icon: Gauge, keywords: 'temperature dashboard 温度计 总览 首页', el: () => <Overview /> },
-  { path: 'history', label: '历史走势', group: '核心看盘', icon: Activity, parentPath: 'overview', keywords: 'history chart 历史', el: () => <History /> },
-  { path: 'signals', label: '择时信号', group: '核心看盘', icon: Radio, parentPath: 'overview', keywords: 'signals events 信号', el: () => <Signals /> },
-
-  { path: 'screener', label: '选股筛选', group: '核心看盘', icon: Filter, wide: true, keywords: 'screener filter 选股 自选 估值', el: () => <Screener /> },
-  { path: 'quote', label: 'K线看盘', group: '核心看盘', icon: CandlestickChart, wide: true, keywords: 'kline stock 股票 看盘 图表 实时', el: () => <Quote /> },
-  { path: 'funds', label: '场外基金', group: '核心看盘', icon: Layers, keywords: 'funds etf 基金 净值', el: () => <Funds /> },
-
-  // 进阶投研（全部支持在「插件与模块」按需启用/隐藏）
-  { path: 'backtest', label: '策略回测', group: '进阶投研', icon: FlaskConical, wide: true, moduleKey: 'backtest', keywords: 'backtest robust ablation 回测', el: () => <Backtest /> },
-  { path: 'temperature-lab', label: '温度计实验室', group: '进阶投研', icon: FlaskConical, wide: true, moduleKey: 'backtest', keywords: 'temperature lab 参数 热力图', el: () => <TemperatureLab /> },
-  { path: 'portfolio', label: '组合与定投', group: '进阶投研', icon: PieChart, moduleKey: 'portfolio', keywords: 'portfolio 组合 定投', el: () => <Portfolio /> },
-  { path: 'sim', label: '模拟交易', group: '进阶投研', icon: Wallet, wide: true, moduleKey: 'sim', keywords: 'paper trading 模拟盘', el: () => <Sim /> },
-  { path: 'notes', label: '研究笔记', group: '进阶投研', icon: NotebookPen, moduleKey: 'notes', keywords: 'notes 笔记 复盘', el: () => <NotesPage /> },
-  { path: 'calendar', label: '事件日历', group: '进阶投研', icon: CalendarDays, moduleKey: 'portfolio', keywords: 'calendar event 财报 分红 解禁', el: () => <EventCalendar /> },
-
-  // 全球扩展（默认关闭，安装对应插件或手动启用后才在侧栏显示）
-  { path: 'crypto', label: '加密行情', group: '全球扩展', icon: Coins, wide: true, moduleKey: 'crypto', keywords: 'btc eth binance okx 比特币', el: () => <Crypto /> },
-  { path: 'predict', label: 'Polymarket', group: '全球扩展', icon: TrendingUp, wide: true, moduleKey: 'predict', keywords: 'prediction market 预测 盘口 套利', el: () => <Predict /> },
-
-  // 管理与设置
-  { path: 'plugins', label: '插件与模块', group: '管理与设置', icon: Blocks, keywords: 'plugins store market 插件 商店 模块', el: () => <Plugins /> },
-  { path: 'data', label: '数据同步', group: '管理与设置', icon: Database, keywords: 'sync metrics 数据 同步', el: () => <DataPage /> },
-  { path: 'quality', label: '数据健康诊断', group: '管理与设置', icon: ShieldCheck, parentPath: 'data', keywords: 'quality check 诊断 缺口', el: () => <Quality /> },
-  { path: 'settings', label: '系统设置', group: '管理与设置', icon: SettingsIcon, keywords: 'notify push 设置 推送 密码 代理', el: () => <Settings /> },
-]
-
-const WORKSPACE_NAV: PageDef[] = [
-  { path: 'overview', label: '市场', group: '投研工作区', icon: Gauge, keywords: 'market overview history signals 市场 历史 信号', el: () => <Overview /> },
-  { path: 'quote', label: '看盘', group: '投研工作区', icon: CandlestickChart, keywords: 'quote kline funds 看盘 K线 基金', el: () => <Quote /> },
-  { path: 'screener', label: '选股', group: '投研工作区', icon: Filter, wide: true, keywords: 'screener 选股', el: () => <Screener /> },
-  { path: 'backtest', label: '策略工作台', group: '投研工作区', icon: FlaskConical, wide: true, moduleKey: 'backtest', keywords: 'backtest strategy 策略', el: () => <Backtest /> },
-  { path: 'portfolio', label: '组合与模拟盘', group: '投研工作区', icon: Wallet, wide: true, moduleKey: 'portfolio', keywords: 'portfolio sim 组合 模拟', el: () => <Portfolio /> },
-  { path: 'crypto', label: '全球市场', group: '投研工作区', icon: TrendingUp, wide: true, moduleKey: 'global', keywords: 'crypto polymarket 全球', el: () => <Crypto /> },
-  { path: 'data', label: '系统', group: '投研工作区', icon: SettingsIcon, keywords: 'data quality plugins settings 系统', el: () => <DataPage /> },
-]
-
-const BREADCRUMB_GROUP: Record<string, string> = {
-  overview: '市场', history: '市场', signals: '市场',
-  quote: '看盘', funds: '看盘', screener: '选股',
-  backtest: '策略工作台', 'temperature-lab': '策略工作台', portfolio: '策略工作台', sim: '策略工作台', notes: '策略工作台',
-  calendar: '策略工作台',
-  crypto: '全球市场', predict: '全球市场',
-  plugins: '系统', data: '系统', quality: '系统', settings: '系统',
+// 页面渲染与图标；名称、归属工作区与模块开关统一来自 navigationModel（P9-B2 单一事实来源）。
+const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'moduleKey'>> = {
+  overview: { icon: Gauge, keywords: 'temperature dashboard 温度计 总览 首页', el: () => <Overview /> },
+  history: { icon: Activity, keywords: 'history chart 历史', el: () => <History /> },
+  signals: { icon: Radio, keywords: 'signals events 信号', el: () => <Signals /> },
+  quote: { icon: CandlestickChart, wide: true, keywords: 'kline stock 股票 看盘 图表 实时', el: () => <Quote /> },
+  funds: { icon: Layers, keywords: 'funds etf 基金 净值', el: () => <Funds /> },
+  screener: { icon: Filter, wide: true, keywords: 'screener filter 选股 自选 估值', el: () => <Screener /> },
+  backtest: { icon: FlaskConical, wide: true, keywords: 'backtest robust ablation 回测', el: () => <Backtest /> },
+  'temperature-lab': { icon: FlaskConical, wide: true, keywords: 'temperature lab 参数 热力图', el: () => <TemperatureLab /> },
+  notes: { icon: NotebookPen, keywords: 'notes 笔记 复盘', el: () => <NotesPage /> },
+  portfolio: { icon: PieChart, keywords: 'portfolio 组合 定投', el: () => <Portfolio /> },
+  sim: { icon: Wallet, wide: true, keywords: 'paper trading 模拟盘', el: () => <Sim /> },
+  calendar: { icon: CalendarDays, keywords: 'calendar event 财报 分红 解禁', el: () => <EventCalendar /> },
+  crypto: { icon: Coins, wide: true, keywords: 'btc eth binance okx 比特币', el: () => <Crypto /> },
+  predict: { icon: TrendingUp, wide: true, keywords: 'prediction market 预测 盘口 套利', el: () => <Predict /> },
+  data: { icon: Database, keywords: 'sync metrics 数据 同步', el: () => <DataPage /> },
+  quality: { icon: ShieldCheck, keywords: 'quality check 诊断 缺口', el: () => <Quality /> },
+  plugins: { icon: Blocks, keywords: 'plugins store market 插件 商店 模块', el: () => <Plugins /> },
+  settings: { icon: SettingsIcon, keywords: 'notify push 设置 推送 密码 代理', el: () => <Settings /> },
 }
 
-const BREADCRUMB_LABEL: Record<string, string> = { quote: 'K 线' }
+const ALL_PAGES: PageDef[] = PAGE_META.map((meta) => ({
+  ...PAGE_VIEWS[meta.path],
+  path: meta.path,
+  label: meta.label,
+  group: breadcrumbGroup(meta.path),
+  moduleKey: meta.moduleKey,
+}))
+
+// 一级侧栏工作区图标。
+const WORKSPACE_ICON: Record<WorkspaceKey, ComponentType<{ className?: string }>> = {
+  market: Gauge,
+  watch: CandlestickChart,
+  screener: Filter,
+  strategy: FlaskConical,
+  portfolio: Wallet,
+  global: TrendingUp,
+  system: SettingsIcon,
+}
+
+// 面包屑分组 = 页面所属工作区（与侧栏、二级子导航同源）。
+const BREADCRUMB_GROUP: Record<string, string> = Object.fromEntries(PAGE_META.map((meta) => [meta.path, breadcrumbGroup(meta.path)]))
+
+const BREADCRUMB_LABEL: Record<string, string> = Object.fromEntries(PAGE_META.map((meta) => [meta.path, breadcrumbLabel(meta.path)]))
 
 function currentPath() {
-  const p = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]
-  const canonical = HASH_ALIASES[p] ?? p
-  return ALL_PAGES.some((x) => x.path === canonical) ? canonical : ALL_PAGES[0].path
+  return canonicalPath(location.hash.replace(/^#\/?/, '').split(/[/?]/)[0])
 }
 
 function initialCollapsed() {
@@ -150,23 +145,14 @@ export default function App() {
   const [newAlertOpen, setNewAlertOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [overviewData, setOverviewData] = useState<OverviewData>()
-  const [modules, setModules] = useState<Record<string, boolean>>({
-    backtest: true,
-    portfolio: true,
-    sim: true,
-    notes: true,
-    crypto: false,
-    predict: false,
-    tdxUnusual: true,
-    tdxTopBoard: true,
-  })
+  const [modules, setModules] = useState<Record<string, boolean>>(defaultModules)
   const [modulesLoaded, setModulesLoaded] = useState(false)
   const { theme, toggleTheme } = useTheme()
   const toast = useToast()
 
   const loadModules = useCallback(() => {
     api.uiModules().then(
-      (next) => { setModules({ tdxUnusual: true, tdxTopBoard: true, ...next }); setModulesLoaded(true) },
+      (next) => { setModules(withModuleDefaults(next)); setModulesLoaded(true) },
       () => setModulesLoaded(true),
     )
   }, [])
@@ -191,7 +177,7 @@ export default function App() {
     }
     const onMods = (ev: Event) => {
       const detail = (ev as CustomEvent<Record<string, boolean>>).detail
-      if (detail) { setModules({ tdxUnusual: true, tdxTopBoard: true, ...detail }); setModulesLoaded(true) }
+      if (detail) { setModules(withModuleDefaults(detail)); setModulesLoaded(true) }
       else loadModules()
     }
     window.addEventListener('hashchange', onHash)
@@ -220,18 +206,11 @@ export default function App() {
 
   useEffect(() => {
     if (auth !== 'in' || !modulesLoaded) return
+    if (isPageEnabled(path, modules)) return
     const selected = ALL_PAGES.find((item) => item.path === path)
-    if (!selected?.moduleKey) return
-    const enabled = selected.moduleKey === 'global'
-      ? modules.crypto || modules.predict
-      : modules[selected.moduleKey]
-    if (enabled) return
-    if (path === 'crypto' && modules.predict) {
-      location.hash = '#/predict'
-      return
-    }
-    location.hash = '#/overview'
-    toast.info(`${selected.label}模块已关闭，已返回首页`)
+    const next = fallbackPath(path, modules)
+    location.hash = `#/${next}`
+    if (next === 'overview') toast.info(`${selected?.label ?? ''}模块已关闭，已返回首页`)
   }, [auth, modules, modulesLoaded, path, toast])
 
   useEffect(() => {
@@ -258,12 +237,12 @@ export default function App() {
   }
 
   const sidebarItems = useMemo(
-    () => visibleWorkspaceNavigation(WORKSPACE_NAV, modules),
+    () => visibleWorkspaces(modules).map((workspace) => ({ key: workspace.key, path: workspace.entry, label: workspace.label, icon: WORKSPACE_ICON[workspace.key] })),
     [modules],
   )
 
   const cmdItems = useMemo(
-    () => ALL_PAGES.filter((p) => !p.moduleKey || modules[p.moduleKey]),
+    () => ALL_PAGES.filter((p) => isPageEnabled(p.path, modules)),
     [modules],
   )
 
@@ -316,10 +295,7 @@ export default function App() {
   if (auth === 'out' || auth === 'setup') return <Login needsSetup={auth === 'setup'} onDone={() => setAuth('in')} />
 
   const page = ALL_PAGES.find((x) => x.path === path) ?? ALL_PAGES[0]
-  const activeNavPath = ({
-    history: 'overview', signals: 'overview', funds: 'quote', notes: 'backtest', sim: 'portfolio', predict: 'crypto',
-    quality: 'data', plugins: 'data', settings: 'data',
-  } as Record<string, string>)[path] ?? page.parentPath ?? page.path
+  const activeNav = activeWorkspaceKey(page.path)
 
   const renderNav = (compact: boolean, inDrawer = false) => (
     <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-4">
@@ -331,13 +307,13 @@ export default function App() {
         )}
         {sidebarItems.map((item) => {
               const Icon = item.icon
-              const active = item.path === activeNavPath
+              const active = item.key === activeNav
               return (
                 <a
-                  key={item.path}
+                  key={item.key}
                   href={`#/${item.path}`}
                   onClick={inDrawer ? () => setMobileOpen(false) : undefined}
-                  title={compact ? `${item.group} · ${item.label}` : undefined}
+                  title={compact ? item.label : undefined}
                   aria-current={active ? 'page' : undefined}
                   className={`group flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13.5px] font-medium no-underline transition-colors ${
                     compact ? 'justify-center px-0' : ''
@@ -474,6 +450,7 @@ export default function App() {
               <ChevronRight className="hidden h-3.5 w-3.5 text-[var(--ink-3)] sm:inline" />
               <span className="truncate font-semibold text-[var(--ink)]">{BREADCRUMB_LABEL[page.path] ?? page.label}</span>
             </div>
+            <WorkspaceSubnav path={page.path} modules={modules} className="ml-1 hidden md:inline-flex" />
           </div>
 
           <div className="flex items-center gap-2">
@@ -518,6 +495,7 @@ export default function App() {
         </header>
 
         <main className={`mx-auto w-full flex-1 px-4 py-5 lg:px-6 lg:py-6 ${page.wide ? 'max-w-[1680px]' : 'max-w-[1320px]'}`}>
+          <WorkspaceSubnav path={page.path} modules={modules} className="mb-3 md:hidden" />
           <CriticalNewsBanner />
           <ErrorBoundary resetKey={path}>
             <Suspense

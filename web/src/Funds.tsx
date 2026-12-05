@@ -330,11 +330,6 @@ export default function Funds() {
               </ul>
             )}
           </div>
-          <div className="seg">
-            <a href="#/screener" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">选股筛选</a>
-            <a href="#/quote" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">K线看盘</a>
-            <a href="#/funds" className="on px-3 py-1.5 text-xs font-medium no-underline text-[var(--accent)]">场外基金</a>
-          </div>
           <button className="btn btn-primary" disabled={running || !configured} onClick={sync}>
             <RefreshCw className={`h-3.5 w-3.5 ${running ? 'animate-spin' : ''}`} />
             {running ? '同步中…' : infoCount === 0 ? '下载清单并同步' : '同步净值'}

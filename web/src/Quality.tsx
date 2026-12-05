@@ -95,10 +95,6 @@ export default function Quality() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="seg">
-            <a href="#/data" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">数据同步</a>
-            <a href="#/quality" className="on px-3 py-1.5 text-xs font-medium no-underline text-[var(--accent)]">健康诊断</a>
-          </div>
           <button className="btn" disabled={loading} onClick={load}>
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             {loading ? '扫描中…' : '重新扫描'}

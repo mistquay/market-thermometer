@@ -63,11 +63,6 @@ export default function Signals() {
             把左侧「冰点/过热观察」与右侧「企稳/回落确认」分成两步，避免下跌途中过早抄底、上涨途中过早卖飞。
           </p>
         </div>
-        <div className="seg">
-          <a href="#/overview" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">今日市场</a>
-          <a href="#/history" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">历史走势</a>
-          <a href="#/signals" className="on px-3 py-1.5 text-xs font-medium no-underline text-[var(--accent)]">择时信号</a>
-        </div>
       </div>
 
       {/* 通俗化当前状态解释卡 */}

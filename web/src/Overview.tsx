@@ -640,11 +640,6 @@ export default function Overview() {
             <span className="text-xs text-[var(--ink-3)] mono">数据截至 {d.date}</span>
           </div>
         </div>
-        <div className="seg">
-          <a href="#/overview" className="on px-3 py-1.5 text-xs font-medium no-underline text-[var(--accent)]">今日市场</a>
-          <a href="#/history" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">历史走势</a>
-          <a href="#/signals" className="px-3 py-1.5 text-xs no-underline text-[var(--ink-2)] hover:text-[var(--ink)]">择时信号</a>
-        </div>
       </div>
 
       {syncError && <p className="error" role="alert">{syncError}</p>}
