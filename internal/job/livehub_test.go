@@ -15,6 +15,7 @@ func TestLiveQuoteHubSharesStockSamplingAndStopsOnUnsubscribe(t *testing.T) {
 	h := NewLiveQuoteHub(nil, func(context.Context, string, string) (any, error) { return calls.Add(1), nil }, func() bool { return true })
 	t.Cleanup(h.Close)
 	h.stockEvery = 35 * time.Millisecond
+	h.quoteIdleGrace = 10 * time.Millisecond
 	a, stopA := h.Subscribe("quote:stock:600519")
 	b, stopB := h.Subscribe("quote:stock:600519")
 	for want := int64(1); want <= 3; want++ {

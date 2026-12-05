@@ -29,3 +29,10 @@ test('alert watch snapshot merges without overriding newer SSE events', async ()
   assert.match(source, /setWatchStatuses\(\(current\) => \(\{\s*\.\.\.snapshot,\s*\.\.\.current\s*\}\)\)/)
   assert.match(source, /watchStatusEvents\.current\.add\(status\.topic\)/)
 })
+
+test('alert stream refills missed triggers and watch statuses after a reconnect', async () => {
+  const source = await readFile(new URL('./PriceAlerts.tsx', import.meta.url), 'utf8')
+  assert.match(source, /onReconnect: \(\{ first \}\) => refillAlerts\(first\)/)
+  assert.match(source, /item\.id > baseline && item\.id > lastLogId\.current/)
+  assert.match(source, /lastLogId\.current = Math\.max\(lastLogId\.current, entry\.id\)/)
+})

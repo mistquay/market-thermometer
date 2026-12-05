@@ -217,8 +217,28 @@ export function AlertCenter({ createOpen, onCreateClose }: { createOpen: boolean
     }).catch(() => { /* SSE remains available when the snapshot cannot be read. */ })
     return () => { active = false }
   }, [])
+  // P9-B1：告警流挂在全局单连接上，切页重建连接存在短暂空窗（alerts 无快照回放）。
+  // 非首次（重新）连接后补拉监控状态与最近触发日志，补齐空窗内漏推的告警。
+  const lastLogId = useRef(0)
+  const refillAlerts = (first: boolean) => {
+    if (first) {
+      if (lastLogId.current === 0) api.priceAlertLogs(1).then((items) => { lastLogId.current = Math.max(lastLogId.current, items[0]?.id ?? 0) }, () => {})
+      return
+    }
+    api.alertWatchStatuses().then((items) => setWatchStatuses(Object.fromEntries(items.map((item) => [item.topic, item]))), () => {})
+    const baseline = lastLogId.current
+    api.priceAlertLogs(10).then((items) => {
+      const missed = items.filter((item) => item.id > baseline && item.id > lastLogId.current).sort((a, b) => a.id - b.id)
+      if (missed.length === 0) return
+      lastLogId.current = Math.max(lastLogId.current, ...missed.map((item) => item.id))
+      setRecent(missed[missed.length - 1])
+      setUnread(!open && !createOpen)
+      for (const entry of missed.slice(-3)) toast.info(entry.message)
+    }, () => {})
+  }
   useLiveStream<{ alert_triggered: PriceAlertLog; alert_watch_paused: AlertWatchStatus; alert_watch_resumed: AlertWatchStatus }>('alerts', {
     alert_triggered: (entry) => {
+      lastLogId.current = Math.max(lastLogId.current, entry.id)
       setRecent(entry)
       setUnread(!open && !createOpen)
       toast.info(entry.message)
@@ -237,7 +257,7 @@ export function AlertCenter({ createOpen, onCreateClose }: { createOpen: boolean
         return next
       })
     },
-  }, async () => ({}))
+  }, async () => ({}), { onReconnect: ({ first }) => refillAlerts(first) })
   return <>
     <button type="button" className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink-2)] hover:text-[var(--ink)]"
       aria-label={unread ? '盯盘告警，有新提醒' : '盯盘告警'} title="盯盘告警" onClick={() => { setUnread(false); setOpen(true) }}>

@@ -75,6 +75,10 @@ type LiveQuoteHub struct {
 	// 推送一次 crypto_unavailable（RO2）；零值按 30 秒。
 	parseWatchdog time.Duration
 	quoteCancel   context.CancelFunc
+	// P9-B1：前端 StreamHub 切页时会关旧连接、开新连接，A 股行情主题可能短暂清零。
+	// 清零后保留轮询器 quoteIdleGrace（零值按 5 秒）再停止，避免重建连接导致上游（腾讯批量行情）立即全量重拉。
+	quoteIdleGrace time.Duration
+	quoteIdleTimer *time.Timer
 
 	venues       []string
 	perpVenues   []string
@@ -179,8 +183,7 @@ func (h *LiveQuoteHub) unsubscribe(topics []string, client chan LiveEvent) {
 			delete(h.liqStates, topic) // X4 强平限流状态随主题一起释放
 
 			if isQuoteTopic(topic) && h.noQuoteTopicsLocked() && h.quoteCancel != nil {
-				h.quoteCancel()
-				h.quoteCancel = nil
+				h.scheduleQuoteIdleStopLocked()
 			}
 		}
 	}
@@ -201,7 +204,36 @@ func (h *LiveQuoteHub) noQuoteTopicsLocked() bool {
 	return true
 }
 
+// scheduleQuoteIdleStopLocked 在行情主题清零后延迟停止轮询器；宽限期内重新订阅会复用原轮询器。
+func (h *LiveQuoteHub) scheduleQuoteIdleStopLocked() {
+	if h.quoteIdleTimer != nil {
+		return
+	}
+	grace := h.quoteIdleGrace
+	if grace <= 0 {
+		grace = 5 * time.Second
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(grace, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.quoteIdleTimer != timer {
+			return // 已被取消或被新的宽限计时取代
+		}
+		h.quoteIdleTimer = nil
+		if h.noQuoteTopicsLocked() && h.quoteCancel != nil {
+			h.quoteCancel()
+			h.quoteCancel = nil
+		}
+	})
+	h.quoteIdleTimer = timer
+}
+
 func (h *LiveQuoteHub) ensureQuotePollerLocked() {
+	if h.quoteIdleTimer != nil {
+		h.quoteIdleTimer.Stop()
+		h.quoteIdleTimer = nil
+	}
 	if h.quoteCancel != nil || h.stock == nil && h.stockBatch == nil {
 		return
 	}
@@ -213,6 +245,10 @@ func (h *LiveQuoteHub) ensureQuotePollerLocked() {
 func (h *LiveQuoteHub) Close() {
 	h.mu.Lock()
 	h.cancel()
+	if h.quoteIdleTimer != nil {
+		h.quoteIdleTimer.Stop()
+		h.quoteIdleTimer = nil
+	}
 	if h.newsTimer != nil {
 		h.newsTimer.Stop()
 		h.newsTimer = nil
@@ -266,23 +302,41 @@ func (h *LiveQuoteHub) pollTopic(ctx context.Context, key string, topic *liveTop
 func (h *LiveQuoteHub) pollQuotes(ctx context.Context) {
 	timer := time.NewTicker(h.stockEvery)
 	defer timer.Stop()
-	for first := true; ctx.Err() == nil; first = false {
+	// attempted 记录已至少拉取过一次的主题：非交易时段只为新加入的主题补一次首帧快照。
+	attempted := map[string]bool{}
+	for ctx.Err() == nil {
 		h.mu.Lock()
 		requests := make([]StockQuoteRequest, 0)
+		fresh := make([]StockQuoteRequest, 0)
+		current := map[string]bool{}
 		for topic := range h.topics {
 			if !isQuoteTopic(topic) {
 				continue
 			}
 			parts := strings.Split(topic, ":")
-			requests = append(requests, StockQuoteRequest{Kind: parts[1], Code: parts[2]})
+			request := StockQuoteRequest{Kind: parts[1], Code: parts[2]}
+			requests = append(requests, request)
+			current[topic] = true
+			if !attempted[topic] {
+				fresh = append(fresh, request)
+			}
 		}
 		batch := h.stockBatch
 		trading := h.trading == nil || h.trading()
 		h.mu.Unlock()
-		if len(requests) == 0 {
-			return
+		for topic := range attempted {
+			if !current[topic] {
+				delete(attempted, topic)
+			}
 		}
-		if first || trading {
+		// 非交易时段只为新主题补首帧；宽限期内暂无行情主题时 requests 为空，不请求上游，等待重新订阅或被取消。
+		if !trading {
+			requests = fresh
+		}
+		for _, request := range requests {
+			attempted["quote:"+request.Kind+":"+request.Code] = true
+		}
+		if len(requests) > 0 {
 			requestCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 			if batch != nil {
 				quotes, err := batch(requestCtx, requests)
