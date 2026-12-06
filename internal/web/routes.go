@@ -23,6 +23,10 @@ func (s *Server) registerAuthRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/ai/sessions/{id}", s.auth(s.aiSessionGet))
 	api.HandleFunc("DELETE /api/ai/sessions/{id}", s.auth(s.aiSessionDelete))
 	api.HandleFunc("POST /api/ai/chat", s.auth(s.aiChat))
+	api.HandleFunc("POST /api/ai/diagnose/stock", s.auth(s.aiDiagnoseStock))
+	api.HandleFunc("POST /api/ai/diagnose/portfolio", s.auth(s.aiDiagnosePortfolio))
+	api.HandleFunc("POST /api/ai/review/backtest", s.auth(s.aiReviewBacktest))
+	api.HandleFunc("POST /api/ai/screen/proposal", s.auth(s.aiScreenProposal))
 }
 
 func (s *Server) registerResearchRoutes(api *http.ServeMux) {

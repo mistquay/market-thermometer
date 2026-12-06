@@ -145,6 +145,10 @@ func (s *Server) buildResearchBrief(ctx context.Context, tradeDate string) (stri
 			sections[i].Lines = []string{text}
 		}
 	}
+	// P10-C2：「自选与持仓关注」轻量节只在有内容时追加（失败不影响简报主体）。
+	if focus, err := s.watchFocusLines(ctx, date, now); err == nil && len(focus) > 0 {
+		sections = append(sections, briefSection{Title: watchFocusSectionTitle, Lines: focus})
+	}
 	return date, sections, nil
 }
 
