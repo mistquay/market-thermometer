@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -565,4 +567,28 @@ func (b aiToolBackend) SearchNotes(ctx context.Context, keyword, target string, 
 		out = append(out, note{ID: n.ID, Target: n.Target, Title: n.Title, Excerpt: string(excerpt), Tags: n.Tags, UpdatedAt: n.UpdatedAt})
 	}
 	return map[string]any{"count": len(out), "notes": out}, nil
+}
+
+// aiToolsList GET /api/ai/tools：当前暴露的只读工具清单与 mt mcp 接入参数（P10-B3）。
+func (s *Server) aiToolsList(w http.ResponseWriter, r *http.Request) {
+	infos := s.AIToolRegistry().Infos()
+	list := make([]map[string]string, 0, len(infos))
+	for _, info := range infos {
+		list = append(list, map[string]string{"name": info.Name, "description": info.Description})
+	}
+	command := "mt"
+	if exe, err := os.Executable(); err == nil {
+		command = exe
+	}
+	dbPath, _ := s.store.Paths()
+	if abs, err := filepath.Abs(dbPath); err == nil {
+		dbPath = abs
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"serverName": "market-thermometer",
+		"tools":      list,
+		"command":    command,
+		"args":       []string{"mcp", "-db", dbPath},
+		"note":       "mt mcp 以 stdio 运行、只读；与正在运行的 mt serve 共用同一数据库时可能因 DuckDB 独占锁无法启动，可改用数据库副本。",
+	})
 }

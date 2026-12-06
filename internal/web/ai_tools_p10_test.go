@@ -225,3 +225,23 @@ func TestAgentWithRealRegistryPassesSanitizedToolOutput(t *testing.T) {
 		t.Fatalf("daily usage = %d", used)
 	}
 }
+
+func TestAIToolsEndpointListsReadOnlyToolsAndMCPCommand(t *testing.T) {
+	h, cookie, _ := newConfigTestServer(t, nil)
+	if rec := aiRequest(t, h, &http.Cookie{Name: "x", Value: "y"}, http.MethodGet, "/api/ai/tools", nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated = %d", rec.Code)
+	}
+	rec := aiRequest(t, h, cookie, http.MethodGet, "/api/ai/tools", nil)
+	var resp struct {
+		ServerName string              `json:"serverName"`
+		Tools      []map[string]string `json:"tools"`
+		Command    string              `json:"command"`
+		Args       []string            `json:"args"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	if resp.ServerName != "market-thermometer" || len(resp.Tools) != len(tools.ReadOnlyToolNames) || resp.Command == "" || len(resp.Args) != 3 || resp.Args[0] != "mcp" || resp.Args[1] != "-db" || !filepath.IsAbs(resp.Args[2]) {
+		t.Fatalf("resp = %+v", resp)
+	}
+}
