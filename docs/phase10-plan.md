@@ -1,0 +1,175 @@
+# Market Thermometer 阶段十实施方案（A-Stock-Data 精华源吸收、Web AI 投研副驾与 MCP 底座）
+
+> **编制日期**：2026-12-06  
+> **基线 Commit**：`5c03664`（阶段九收口）  
+> **协作模式**：Antigravity（总控架构与审核）+ Claude Code（分批开发与单测）无人值守闭环  
+> **参考开源项目**：[simonlin1212/a-stock-data](https://github.com/simonlin1212/a-stock-data)（Apache-2.0 协议，移植或参考公开接口规范时须在代码注释与文档中注明出处）  
+> **纪律**：严格遵守根目录 [AGENTS.md](../AGENTS.md)。每个编号任务单独提交（Conventional Commits，带任务编号后缀如 `P10-A1`），提交前必须通过全套门禁（`gofmt -l ./cmd ./internal` 为空、`go vet ./...`、受影响包 `CGO_ENABLED=1 go test -count=1`、并发包 `-race`；涉及前端时跑 `cd web && npm run build && npm test && npm run lint` 达到 0 error / 0 warning）。**严禁 `git push`；严禁运行闭源 `stockdb`；严禁把真实 API Key / secret / cookie 写入日志、测试夹具或 Git。**
+
+---
+
+## 0. 阶段目标与架构原则
+
+阶段十围绕两条高价值主线展开，形成 **「高质量数据供给 → 统一只读投研工具层 → Web AI 副驾 & MCP 雙端复用」** 的完整闭环：
+
+1. **吸收 `a-stock-data`（Apache-2.0）精华数据源（Go 原生直连优先）**：
+   - 先拉取 `a-stock-data` 的 `SKILL.md` 到 `data/scratch/p10/`（不入 Git）做精确接口对照与温和实测（每个端点单次探活），**绝不臆造 URL 或字段**；
+   - 将高价值纯 HTTP 公开源直接用 Go 原生实现（零 Python 依赖、接入统一限速与 `source_health`）：通达信官网 HTTP 盘后包、深交所官方交易日历、财联社电报（本地签名零 Key）、巨潮沪深北全量公告、事件驱动日历（业绩预告/解禁/增减持/回购/机构调研）、个股研报与一致预期、互动易/上证e互动问答、龙虎榜（含官方备胎）、筹码分布 CYQ（本地计算）、宏观利率（社融/PMI/LPR/中债曲线）；
+   - 核查并修复现有腾讯 K 线源科创板（688/689）成交量单位问题；
+   - 提供一个可选、零核心侵入的轻量 `examples/plugins/baostock_source/` 外部插件示例（供需要全 A 历史点时 ST / 退市日 / 财报三表的用户自选启用）。
+2. **Web 一站式配置的 AI 投研副驾 + 标准 `mt mcp` 服务端（一套底层工具，两头通吃）**：
+   - **Web 配置优先**：AI Provider（Base URL / Model / API Key / 超时 / 温度 / 最大工具步数 / 每日配额 / 代理）全部落库 `app_config` 并在 Web 设置页可视化管理与一键测试连接（兼容旧 `MT_RESEARCH_AI_*` 环境变量作回退）；
+   - **API Key 安全红线**：`GET /api/config` 与 `GET /api/ai/config` **严禁回传明文 `apiKey`**（只返回 `apiKeySet` 与脱敏掩码）；严禁把密钥写入日志、错误响应或审计记录；
+   - **AI 工具 100% 只读**：所有供 LLM 与 MCP 调用的本地投研工具严格只读（绝不暴露下单、改配置、删数据接口）；外部不可信文本（新闻/公告/互动易/研报摘要）进入 Prompt 时统一使用 `SanitizeNewsBlockText` 分隔块隔离防 Prompt Injection；
+   - **前端渲染安全**：AI 对话、研报诊断与互动问答一律安全渲染，禁止 `dangerouslySetInnerHTML`，外链严格校验 `http/https`。
+
+---
+
+## 1. 执行顺序
+
+```text
+Batch A（吸收 a-stock-data 精华 Go 原生源 + 可选 baostock 插件示例）→ 审核
+→ Batch B（Web AI 配置中心 + 统一只读工具层/Tool Calling 引擎 + mt mcp 服务端）→ 审核
+→ Batch C（Web AI 副驾工作台/抽屉 + 四大业务场景一键诊断与提案排雷）→ 审核
+→ Batch D（端到端联调验收 + 全量门禁 + 文档收口）→ 终审收口
+```
+
+---
+
+## 2. 详细任务清单
+
+### Batch A：吸收 `a-stock-data` 精华数据源
+
+#### `P10-A1` 腾讯科创板成交量核查修复 + 深交所官方交易日历 + 通达信官网 HTTP 盘后包
+- **前置步骤**：下载 `https://raw.githubusercontent.com/simonlin1212/a-stock-data/main/SKILL.md` 至 `data/scratch/p10/a-stock-data-SKILL.md`（不入 Git）精确对照接口规范与实测边界。
+- **范围**：`internal/datasource/tencent/`、`internal/datasource/szse/`（新建）、`internal/datasource/tdxpack/`（新建）、`internal/job/`、`cmd/mt/`
+- **要求**：
+  1. **核查并修复腾讯 K 线科创板成交量单位**：对照 `a-stock-data` V3.10.1 结论，检查 `internal/datasource/tencent` 解析成交量时对 `688`/`689` 科创板代码是否误乘 100 或口径不统一，统一到仓库既有 `stock_bar.volume` 口径并补脱敏夹具单测；
+  2. **深交所官方交易日历**：按 `a-stock-data` 接口规范实现 Go 客户端，支持按自然月拉取官方交易日标志并写入既有 SQLite `trade_calendar` 表（接入 `source_health`，失败保留已有内置休市日不破坏调度），提供 `mt calendar sync` 命令与定时低频刷新；
+  3. **通达信官网 HTTP 盘后包**：实现 Go 下载与二进制/压缩包解析器（单日沪深北全市场日线 zip 约 2–3 MB，含开高低收成交量成交额，自动按日期校验与 `stock_bar` 写入对接），接入 `source_health`，提供 `mt tdx pack-sync` 一次性命令并写完离线二进制/zip 夹具单测。
+- **验收**：离线夹具测试覆盖科创板成交量、深交所日历解析/异常拒写、盘后包解析；本机温和单次联网探活记录结论，单独提交。
+
+#### `P10-A2` 财联社电报复活 + 巨潮全量公告 + 事件驱动日历自动同步
+- **范围**：`internal/datasource/news/`、`internal/datasource/events/`（新建）、`internal/store/corporate_events.go`、`internal/job/`、`web/src/EventCalendar.tsx`、`web/src/Settings.tsx`
+- **要求**：
+  1. **财联社电报（`cls_telegraph`）**：参考 `a-stock-data`（Apache-2.0）本地签名算法用纯 Go 实现零 Key 接入 `KindNews`（支持脱敏 fixture 单测、接入 `source_health` 与 `NewsHub` 错峰轮询/去重/重要度打分，在新闻源开关列表可见）；
+  2. **巨潮（cninfo）全量公告源**：纯 Go 实现沪深北公告查询（支持按个股代码或最近全市场查询，返回纯文本标题、发布时间、分类与 `http/https` PDF 公告直链），接入 `source_health` 并可作为公告新闻/个股公告补充源；
+  3. **事件驱动日历自动同步**：参考 `a-stock-data` 事件驱动层纯 HTTP 接口实现业绩预告、限售解禁、股东增减持、股票回购、机构调研的 Go 抓取器，归一化写入既有 `corporate_event` 表（幂等去重，按自选+持仓或全市场增量同步），在 `EventCalendar.tsx` 增加一键「同步最新事件」按钮与事件类型筛选；
+- **验收**：各新源均有脱敏离线夹具测试、非法 URL 拒绝测试与 `-race` 覆盖，单独提交。
+
+#### `P10-A3` 投研按需深度信源（研报/互动易/龙虎榜/筹码 CYQ/宏观利率）与可选 Baostock 插件示例
+- **范围**：`internal/datasource/research/`（新建）、`internal/indicator/cyq.go`（新建）、`internal/job/research_data.go`（新建）、`internal/web/research_data.go`（新建）、`web/src/Quote.tsx`、`examples/plugins/baostock_source/`（新建）
+- **要求**：
+  1. **纯本地筹码分布 CYQ**（`internal/indicator/cyq.go`）：基于本地 `stock_bar`（复权价格、成交量、换手率）纯本地计算获利比例、平均成本、70%/90% 成本区间与集中度、主筹码峰（零外部请求，全单测覆盖）；
+  2. **按需投研抓取 + 短缓存 + singleflight + `source_health`**（参考 `a-stock-data` 对应接口，每源独立容错不阻塞页面）：
+     - 个股研报列表与机构一致预期（东财 reportapi + 新浪研报备胎）；
+     - 投资者互动问答（深市互动易 + 沪市上证e互动，纯文本清洗）；
+     - 龙虎榜个股/全市场上榜明细（含交易所官方备胎思路或清晰降级）；
+     - 宏观利率快照（社融 / PMI / LPR / 中债收益率曲线，短/日级缓存）；
+  3. 暴露鉴权只读 REST 接口（`/api/securities/stock/{code}/research-ext`、`/api/macro/cn`、`/api/market/dragon-tiger` 等），在看盘页研究面板新增轻量的「筹码 / 研报 / 互动」折叠或子标签展示；
+  4. 新增 `examples/plugins/baostock_source/` 轻量外部 Python 插件示例（遵循 `docs/plugin-protocol.md` JSON-RPC 2.0 协议，演示如何按需接入 `baostock` 历史点时估值/ST/退市日/财报，附 `README.md` 与离线自测，**不给核心增加任何 Python 运行时依赖**）。
+- **验收**：CYQ 算法单测、各按需源脱敏夹具与 singleflight/降级单测、前端构建/测试/lint 全绿，单独提交。
+
+---
+
+### Batch B：Web AI 配置中心、统一只读工具引擎与 `mt mcp` 服务端
+
+#### `P10-B1` AI 配置数据库化、脱敏安全存储与 Web 设置页一站式管理
+- **范围**：`internal/config/config.go`、`internal/ai/`、`internal/web/config.go`、`internal/web/ai_config.go`（新建）、`cmd/mt/`、`web/src/Settings.tsx`、`web/src/api/types.ts`
+- **要求**：
+  1. `config.Config` 新增 `AI` 配置块（`enabled`、`provider`、`baseUrl`、`model`、`apiKey`、`timeoutSec`、`temperature`、`maxToolSteps`、`dailyLimit`、`useProxy`），持久化在 `app_config`，未配置时优雅回退读取旧环境变量 `MT_RESEARCH_AI_*`；
+  2. **严格脱敏保护**：任何 `GET /api/config` / `GET /api/ai/config` 响应严禁包含明文 `apiKey`（返回 `apiKeySet: bool` + 脱敏预览 `apiKeyMask`）；`PUT` 更新时若提交空串或原掩码则保留库中既有密钥，显式传 `clearApiKey: true` 才清空；严禁日志/错误/审计出现密钥；
+  3. 新增 `POST /api/ai/test`（鉴权，支持用表单未保存的临时配置或已存配置发起最小化连通性测试，返回模型回执与耗时，受限流与超时保护）；
+  4. `internal/ai` 接入运行时热配置（保存即热生效，`hotReloadKeys` 补充 `ai`，不再要求重启服务）；
+  5. 前端 `Settings.tsx` 新增独立的「AI 投研配置」Tab（内含主流兼容预设快捷填充：OpenAI / DeepSeek / 通义千问 / 智谱 / 本地 Ollama / 自定义；支持「测试连接」、热生效保存，并将 `news.llmTags` 开关归拢展示在此处方便统一管理）。
+- **验收**：单测覆盖明文不泄漏、掩码保留原密钥、环境变量回退、热重载与 `httptest` 连通性测试；前端测试与 lint 全绿，单独提交。
+
+#### `P10-B2` 统一只读投研工具层（`internal/ai/tools`）与多轮 Tool Calling + SSE 流式引擎
+- **范围**：`internal/ai/client.go`、`internal/ai/agent.go`（新建）、`internal/ai/tools/`（新建）
+- **要求**：
+  1. 升级 `internal/ai` OpenAI 兼容客户端支持标准 `tools` / `tool_calls`、多轮工具调用编排循环（默认上限 `maxToolSteps = 8`，超限强制总结收敛、不死循环）、单步与总超时控制、每日调用配额统计（复用或扩展 SQLite 计数表）以及流式回调事件（`tool_start` / `tool_result` / `delta` / `done` / `error`）；
+  2. 构建统一只读工具注册表 `internal/ai/tools`（带标准 JSON Schema 定义、参数校验、输出长度裁剪与不可信文本分隔块防注入），首批实现 **11 个核心只读工具**：
+     - `get_market_overview`（大盘温度计、宽基估值雷达、市场广度、当日异动/排行）
+     - `get_stock_profile`（个股行情、5Y 估值分位、TDX 主行业/概念、财报/股息、主力资金流、本地 CYQ 筹码）
+     - `get_stock_news_and_events`（个股近期新闻、公告、业绩预告/解禁/增减持/回购事件）
+     - `get_stock_research_and_qa`（个股研报/一致预期、互动易/e互动官方问答、龙虎榜）
+     - `query_screener`（按估值/因子/行业/概念查询本地选股器 TopN）
+     - `get_portfolio_and_sim`（组合持仓、Brinson 行业归因、模拟盘账户/持仓/绩效/近期成交复盘/风控状态）
+     - `get_crypto_derivatives`（加密现货/永续资金费率、OI、基差、多空比与过热/冰点共振）
+     - `get_macro_snapshot`（社融/PMI/LPR/中债曲线及全球跨市场指数）
+     - `run_custom_backtest_preview`（只读试算单标的自定义策略，不落库）
+     - `run_multifactor_preview`（只读试算多股多因子截面回测，限期数防超时，不落库）
+     - `search_research_notes`（检索本地研究笔记）
+  3. **严守只读边界**：注册表禁止包含任何写库/下单/改配置工具；外部文本字段统一经 `SanitizeUntrustedBlock` 清洗包裹。
+- **验收**：用假 OpenAI server 完成多轮 tool call、工具报错降级、步数上限截断、prompt injection 防护、取消与 `-race` 测试，单独提交。
+
+#### `P10-B3` 标准 MCP Server（`mt mcp` 子命令 + Web 接入指引）
+- **范围**：`internal/mcpserver/`（新建）、`cmd/mt/mcp.go`（新建）、`cmd/mt/main.go`、`web/src/Settings.tsx`
+- **要求**：
+  1. 纯 Go 实现标准 MCP stdio JSON-RPC 2.0 服务端（`initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`），直接复用 `internal/ai/tools` 全部只读工具定义与执行器（零重复逻辑）；
+  2. `cmd/mt` 新增 `mt mcp -db <path>` 子命令：严格保证 stdout 仅输出合法 JSON-RPC 帧（所有日志重定向至 stderr），退出信号优雅关闭数据库；
+  3. 在 Web 设置页「AI 投研配置」中新增「MCP 外部客户端接入」折叠卡片，展示当前暴露的只读工具清单与一键复制的 JSON 配置示例（适配 Claude Code / Antigravity / Cursor）。
+- **验收**：编写 stdio 管道端到端协议测试（`initialize` → `tools/list` → `tools/call` → 非法参数错误码 → EOF 优雅退出）通过，单独提交。
+
+---
+
+### Batch C：Web 端 AI 投研副驾与四大业务场景全闭环
+
+#### `P10-C1` 全站「AI 投研副驾」对话工作台、右侧快捷抽屉与会话持久化
+- **范围**：`internal/store/ai_chat.go`（新建）、`internal/web/ai_chat.go`（新建）、`web/src/AICopilot.tsx`（新建，独立懒加载）、`web/src/ui/AIDrawer.tsx`（新建）、`web/src/navigationModel.ts`、`web/src/App.tsx`
+- **要求**：
+  1. SQLite 新增 `ai_session`、`ai_message` 表（持久化历史会话、消息文本、工具调用轨迹 JSON、关联上下文标的/账户）；
+  2. 新增鉴权 REST + 流式 SSE 接口：`GET/POST/DELETE /api/ai/sessions`、`GET /api/ai/sessions/{id}`、`POST /api/ai/chat`（支持流式输出 `tool_start` / `tool_result` / `delta` / `done` / `error`，支持 `AbortSignal` 中断生成，未配置 AI 时返回清晰引导文案直达「系统设置 → AI 投研配置」）；
+  3. 前端实现：
+     - 独立懒加载页面 `#/ai`（纳入 `navigationModel.ts`，放在策略工作区或顶栏直达，所有导航测试同步覆盖）；
+     - 顶栏「AI 副驾」快捷抽屉（类似快讯抽屉：限高可滚动、`Escape`/点外关闭、自动感知当前页面上下文——看盘页带入当前证券代码、模拟盘带入当前账户 ID、加密页带入当前交易对）；
+     - 实时展示工具调用折叠徽章（用户一眼看到 AI 查了哪些本地数据）、安全的 Markdown/纯文本渲染器（**绝不使用 `dangerouslySetInnerHTML`**，外链校验 `http/https`）、以及一键「保存到研究笔记」按钮。
+- **验收**：后端流式聊天与持久化单测、前端安全渲染与导航回归测试全绿，单独提交。
+
+#### `P10-C2` 四大业务场景一键深度 AI 诊断 + 模拟盘提案排雷评审 + 盘后自选简报增强
+- **范围**：`internal/web/ai_workflows.go`（新建）、`internal/job/research_brief.go`、`web/src/Quote.tsx`、`web/src/Sim.tsx`、`web/src/Portfolio.tsx`、`web/src/Backtest.tsx`、`web/src/MultiFactorBacktest.tsx`
+- **要求**：
+  1. **看盘页「AI 深度体检」**：个股看盘页一键发起结构化体检（自动调用工具查估值分位、财报、板块/资金流/CYQ 筹码、近期公告/研报/互动易问答），输出带数据溯源的结论并可一键存为研究笔记；
+  2. **模拟盘 & 组合页「AI 复盘医生」**：一键分析当前账户/组合的收益归因、持仓集中度、近期交易复盘与持仓股新闻/解禁/业绩预告风险；
+  3. **回测页「AI 过拟合挑刺」**：温度计 / 自定义 / 多因子截面回测结果区新增「AI 评审」按钮，自动挑刺样本内外衰减、高换手成本、集中度与 ST/行业暴露；
+  4. **模拟盘调仓提案「AI 排雷评审」**：在模拟盘调仓预览（组合调仓 / 策略跟单 / 多因子提案）提供可选「AI 排雷检查」按钮，针对待买入标的批量核查近 30 天重大负面新闻、减持/立案公告、业绩预亏与风险警示，给出逐标的绿/黄/红风险徽标与依据（**严格只提示，不替代也不绕过核心风控 `sim.Checkers`**）；未配置 AI 时仍支持纯规则版排雷（查本地 `news_item` + `corporate_event` + ST 状态）！
+  5. **盘后简报增强**：`research_brief` 增加「自选与持仓异动 / 即将到来的事件（解禁/业绩预告）」轻量板块（规则版与模型版均支持）。
+- **验收**：规则版排雷与模型版工作流均通过离线测试（含未配置 AI 优雅降级）；前端构建/测试/lint 全绿，单独提交。
+
+---
+
+### Batch D：端到端联调验收、全量门禁与文档收口
+
+#### `P10-D1` 真实数据副本联调验收（新数据源 + Web AI 副驾 + `mt mcp` + 全量门禁）
+- **范围**：验证脚本与必要修复
+- **要求**：
+  1. 在副本 `data/scratch/p10/` 启动 `mt-dev.exe`（`-schedule=false -news=off -listen 127.0.0.1:8091`），实测：
+     - 温和单次实测移植的新数据源（深交所交易日历、财联社电报、巨潮公告、事件日历、研报/互动易/龙虎榜/宏观）与纯本地 CYQ 筹码；
+     - 启一个本地 mock OpenAI SSE server，端到端实测：Web 设置页保存 AI 配置与掩码脱敏、`POST /api/ai/test`、AI 副驾多轮 Tool Calling 流式对话、看盘体检/提案排雷接口；
+     - 实测 `mt mcp -db <副本>` 经 stdio 完成 `initialize` → `tools/list` → `tools/call(get_market_overview / get_stock_profile / query_screener)` 全链路；
+     - 测完关闭 `mt-dev.exe` 并确认 8091 端口释放；
+  2. 执行全套终极门禁：`gofmt -l ./cmd ./internal`、`go vet ./...`、`CGO_ENABLED=1 go test -count=1 ./...`、核心并发包 `go test -race -count=1`、前端 `npm run build` / `npm test` / `npm run lint`（0 error 0 warning）。
+
+#### `P10-D2` 文档收口与开源致谢同步
+- **范围**：`docs/phase10-plan.md`、`docs/roadmap.md`、`docs/handoff.md`、`AGENTS.md`
+- **要求**：
+  - 更新 `docs/phase10-plan.md` 进度表与实测收口记录；
+  - 更新 `docs/roadmap.md`、`docs/handoff.md`（附 Web AI 配置指引与 `mt mcp` 接入 Claude Code / Antigravity 示例）及 `AGENTS.md` 必读文档首位；
+  - 明确记录对 `simonlin1212/a-stock-data`（Apache-2.0）的接口参考出处。
+
+---
+
+## 3. 进度表
+
+| 编号 | 任务 | 状态 | 验证说明 |
+|---|---|---|---|
+| P10-A1 | 腾讯科创板成交量修复 + 深交所日历 + 通达信盘后包 | [ ] | |
+| P10-A2 | 财联社电报复活 + 巨潮公告 + 事件驱动日历自动同步 | [ ] | |
+| P10-A3 | 筹码 CYQ + 研报/互动易/龙虎榜/宏观按需源 + Baostock 示例插件 | [ ] | |
+| P10-B1 | AI 配置数据库化、脱敏安全存储与 Web 设置页一站式管理 | [ ] | |
+| P10-B2 | 统一只读投研工具层（`internal/ai/tools`）与多轮 Tool Calling 引擎 | [ ] | |
+| P10-B3 | 标准 MCP Server（`mt mcp`）与 Web 接入指引 | [ ] | |
+| P10-C1 | 全站 AI 投研副驾工作台、右侧快捷抽屉与会话持久化 | [ ] | |
+| P10-C2 | 四大业务场景一键诊断、提案排雷评审与盘后简报增强 | [ ] | |
+| P10-D1 | 副本全链路联调验收（新源 + AI 流式 + `mt mcp` + 全量门禁） | [ ] | |
+| P10-D2 | 文档收口、开源出处致谢与接入指南同步 | [ ] | |
