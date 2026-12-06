@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"market-thermometer/internal/config"
@@ -81,6 +82,8 @@ type Runtime struct {
 	getenv    func(string) string
 	transport *http.Transport // 按代理缓存的连接池
 	transKey  string
+	usage     UsageCounter     // 每日对话配额计数（P10-B2）；nil 时不限
+	now       func() time.Time // 测试注入
 }
 
 // NewRuntime 返回使用默认配置（关闭、回退环境变量）的运行时。
@@ -337,12 +340,15 @@ type Message struct {
 
 // ToolCall 是模型返回的一次函数调用。
 type ToolCall struct {
-	ID       string `json:"id"`
-	Type     string `json:"type"`
-	Function struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"function"`
+	ID       string       `json:"id"`
+	Type     string       `json:"type"`
+	Function ToolFunction `json:"function"`
+}
+
+// ToolFunction 是函数调用的名称与 JSON 参数串。
+type ToolFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
 }
 
 // Complete 以 system=instruction、user=input 调用投研模型，返回去掉 Markdown 代码围栏的文本。
@@ -365,11 +371,11 @@ func (r *Runtime) chatText(ctx context.Context, s Settings, messages []Message, 
 	if maxTokens > 0 {
 		body["max_tokens"] = maxTokens
 	}
-	response, cleanup, err := r.post(ctx, s, body)
+	c, err := r.post(ctx, s, body)
 	if err != nil {
 		return "", err
 	}
-	defer cleanup()
+	defer c.close()
 	var out struct {
 		Choices []struct {
 			Message struct {
@@ -377,23 +383,74 @@ func (r *Runtime) chatText(ctx context.Context, s Settings, messages []Message, 
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, maxResponse)).Decode(&out); err != nil || len(out.Choices) == 0 || strings.TrimSpace(out.Choices[0].Message.Content) == "" {
+	if err := json.NewDecoder(io.LimitReader(c.body, maxResponse)).Decode(&out); err != nil {
+		if c.timedOut() {
+			return "", errTimeout
+		}
+		return "", errors.New("投研模型未返回有效内容")
+	}
+	if len(out.Choices) == 0 || strings.TrimSpace(out.Choices[0].Message.Content) == "" {
 		return "", errors.New("投研模型未返回有效内容")
 	}
 	return out.Choices[0].Message.Content, nil
 }
 
-// post 发送 chat/completions 请求并检查状态码；成功时调用方负责 cleanup。
-func (r *Runtime) post(ctx context.Context, s Settings, body map[string]any) (*http.Response, func(), error) {
+var errTimeout = errors.New("投研模型请求超时")
+
+// modelCall 是一次进行中的模型请求。body 每读到数据就重置空闲计时器：
+// Settings.Timeout 是「无数据空闲超时」，流式长回答只要持续输出就不会被截断。
+type modelCall struct {
+	resp     *http.Response
+	body     io.Reader
+	timedOut func() bool
+	close    func()
+}
+
+type watchedBody struct {
+	r     io.Reader
+	touch func()
+}
+
+func (w watchedBody) Read(p []byte) (int, error) {
+	n, err := w.r.Read(p)
+	if n > 0 {
+		w.touch()
+	}
+	return n, err
+}
+
+// readErr 把读取响应体时的错误转换为不含上游细节的提示。
+func (c *modelCall) readErr(ctx context.Context, err error) error {
+	switch {
+	case c.timedOut():
+		return errTimeout
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		return errors.New("投研模型响应中断")
+	default:
+		return nil
+	}
+}
+
+// post 发送 chat/completions 请求并检查状态码；成功时调用方负责 close。
+func (r *Runtime) post(ctx context.Context, s Settings, body map[string]any) (*modelCall, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return nil, nil, errors.New("投研模型请求构造失败")
+		return nil, errors.New("投研模型请求构造失败")
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.Timeout)
+	timeout := s.Timeout
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	var fired atomic.Bool
+	timer := time.AfterFunc(timeout, func() { fired.Store(true); cancel() })
+	stop := func() { timer.Stop(); cancel() }
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, s.BaseURL+"/chat/completions", bytes.NewReader(payload))
 	if err != nil {
-		cancel()
-		return nil, nil, errors.New("投研模型地址无效")
+		stop()
+		return nil, errors.New("投研模型地址无效")
 	}
 	request.Header.Set("Content-Type", "application/json")
 	if s.APIKey != "" {
@@ -401,26 +458,24 @@ func (r *Runtime) post(ctx context.Context, s Settings, body map[string]any) (*h
 	}
 	response, err := r.client(s).Do(request)
 	if err != nil {
-		cancel()
+		stop()
 		var netErr net.Error
-		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-			return nil, nil, errors.New("投研模型请求超时")
+		if fired.Load() || errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+			return nil, errTimeout
 		}
 		if errors.Is(err, context.Canceled) {
-			return nil, nil, context.Canceled
+			return nil, context.Canceled
 		}
-		return nil, nil, errors.New("投研模型请求失败（网络不可达或地址错误）")
+		return nil, errors.New("投研模型请求失败（网络不可达或地址错误）")
 	}
-	cleanup := func() {
-		response.Body.Close()
-		cancel()
-	}
+	c := &modelCall{resp: response, timedOut: fired.Load, close: func() { response.Body.Close(); stop() }}
+	c.body = watchedBody{r: response.Body, touch: func() { timer.Reset(timeout) }}
 	if response.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
-		cleanup()
-		return nil, nil, statusError(response.StatusCode)
+		c.close()
+		return nil, statusError(response.StatusCode)
 	}
-	return response, cleanup, nil
+	return c, nil
 }
 
 func statusError(code int) error {

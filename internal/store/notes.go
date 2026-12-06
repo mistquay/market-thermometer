@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 )
 
@@ -52,6 +53,37 @@ func (s *Store) Notes(ctx context.Context, target string, limit int) ([]Research
 		args = []any{limit}
 	}
 	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ResearchNote{}
+	for rows.Next() {
+		var n ResearchNote
+		if err := rows.Scan(&n.ID, &n.Target, &n.Title, &n.Content, &n.Tags, &n.CreatedAt, &n.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// SearchNotes 按关键词（标题/正文/标签，不区分大小写的子串）与可选标的检索笔记，按更新时间倒序。
+func (s *Store) SearchNotes(ctx context.Context, keyword, target string, limit int) ([]ResearchNote, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	where, args := []string{"1=1"}, []any{}
+	if target != "" {
+		where, args = append(where, "target=?"), append(args, target)
+	}
+	if keyword != "" {
+		pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(strings.ToLower(keyword)) + "%"
+		where = append(where, `(lower(title) LIKE ? ESCAPE '\' OR lower(content) LIKE ? ESCAPE '\' OR lower(tags) LIKE ? ESCAPE '\')`)
+		args = append(args, pattern, pattern, pattern)
+	}
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, target, title, content, tags, created_at, updated_at FROM research_note WHERE `+strings.Join(where, " AND ")+` ORDER BY updated_at DESC, id DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}

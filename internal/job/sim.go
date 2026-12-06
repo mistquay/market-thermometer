@@ -132,6 +132,16 @@ func LoadSimJournal(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 
 // LoadSim 回放账户，保存新产生的撮合结果，返回视图。extra 为额外需要最新价的证券（下单、调仓时用）。
 func LoadSim(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, extra []string, now time.Time) (*SimView, map[string]float64, error) {
+	return loadSim(ctx, st, hub, mkt, id, extra, now, true)
+}
+
+// PreviewSim 与 LoadSim 相同地在内存中回放账户，但不保存撮合结果（供 AI 只读工具使用，绝不写库）。
+func PreviewSim(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, now time.Time) (*SimView, error) {
+	v, _, err := loadSim(ctx, st, hub, mkt, id, nil, now, false)
+	return v, err
+}
+
+func loadSim(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, extra []string, now time.Time, persist bool) (*SimView, map[string]float64, error) {
 	acc, err := st.SimAccount(ctx, id)
 	if err != nil {
 		return nil, nil, err
@@ -151,8 +161,10 @@ func LoadSim(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Marke
 			changed = append(changed, o)
 		}
 	}
-	if err := st.UpdateSimOrders(ctx, changed, now); err != nil {
-		return nil, nil, err
+	if persist {
+		if err := st.UpdateSimOrders(ctx, changed, now); err != nil {
+			return nil, nil, err
+		}
 	}
 	if updated == nil {
 		updated = []sim.Order{} // JSON 输出 [] 而不是 null

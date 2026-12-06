@@ -167,6 +167,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"multifactor", st.migrateMultiFactor},
 		{"corporate-events", st.migrateCorporateEvents},
 		{"appconfig", st.migrateAppConfig},
+		{"ai-usage", st.migrateAIUsage},
 		{"plugins", st.migratePlugins},
 		{"trade-calendar", st.migrateTradeCalendar},
 		{"source-health", st.migrateSourceHealth},

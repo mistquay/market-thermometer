@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"market-thermometer/internal/ai"
+	"market-thermometer/internal/ai/tools"
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
@@ -68,6 +69,8 @@ type Server struct {
 	ai           *ai.Runtime
 	aiTestGate   aiTestGate
 	configSaveMu sync.Mutex // 串行化整份配置与 AI 配置的读-改-写
+	aiToolsOnce  sync.Once
+	aiTools      *tools.Registry
 	startedAt    time.Time
 	allowedHosts map[string]bool
 
@@ -121,6 +124,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 			srv.ai.Apply(opt.Config.AI, opt.Config.HTTPProxy)
 		}
 	}
+	srv.ai.SetUsage(st) // P10-B2 每日对话配额持久化到 ai_usage_daily
 	srv.allowedHosts = allowedHosts(opt.Config)
 	srv.intraday = newTDXIntradayPool()
 	srv.tdxMonitor = opt.TDXMonitor
