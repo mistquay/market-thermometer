@@ -1,0 +1,190 @@
+# Market Thermometer（脉图投研）
+
+> **本地优先（Local-First）、单二进制零外部运维依赖的全栈量化投研与 AI 副驾终端**  
+> 基于 **Go + DuckDB / SQLite + React 19 / TypeScript / Vite** 构建，集 A 股大盘温度计、全市场选股与看盘、多策略与多因子截面回测、组合归因与模拟交易、实时新闻与复合告警、加密现货/永续与预测市场分析、以及 **Web AI 投研副驾 + 标准 MCP 只读服务端**于一体。
+
+---
+
+## 核心特性
+
+### 1. A 股大盘择时与估值雷达
+- **市场温度计**：以沪深 300 股债利差（ERP = `1/PE(T-1) − Y10(T-1)`）为核心估值锚，叠加换手率、融资占比、MA200 市场广度与双周期 RSI 四维择时状态机，白盒展示每日推导公式与分层目标仓位。
+- **温度计实验室**：支持参数网格搜索、Walk-Forward 样本外滚动检验、二维参数热力图、维度消融与扰动稳健性体检。
+- **多宽基估值雷达与跨市场对比**：覆盖沪深 300 / 300 全收益 / 中证 500 / 中证 1000 / 中证红利 / 科创 50、风格比价、行业 ETF 热度以及美港股与宏观利率（社融 / PMI / LPR / 中债收益率曲线）。
+
+### 2. 全市场选股、看盘与深度数据
+- **本地秒级选股器**：基于 DuckDB 六因子综合秩分位（估值 / PB / 质量 / 红利 / 成长 / 低波 / 动量）、近 5 年 PE/PB 历史分位与通达信行业/概念板块筛选（含行业内估值分位），支持单日历史截面后验与月度因子 Rank IC / IR / 五分位分层研究。
+- **三栏看盘工作区**：日线（前后复权）与 `1m`–`60m` 分钟线、五档盘口、SSE 实时报价、K 线与估值联动、模拟成交与重要新闻打点，支持 ECharts / Lightweight Charts 切换与左拖无感回溯。
+- **个股深度研究扩展**：纯本地计算**筹码分布（CYQ）**，按需拉取研报与机构一致预期（东财 + 新浪备胎）、投资者互动问答（深市互动易 / 沪市上证 e 互动）、巨潮公告与龙虎榜（含官方备胎）。
+- **多源数据底座**：纯 Go 原生直连免费公开数据源（通达信行情/MAC 板块/官网 HTTP 盘后包、腾讯、中证、深交所官方交易日历、东财、新浪、财联社、巨潮等），统一限速、熔断与源健康观测。
+
+### 3. 四大回测引擎、组合优化与模拟交易
+- **多模式策略工作台**：
+  - **温度计择时回测**：样本内外对比、交易成本与滑点敏感度分析；
+  - **20 因子可视化单标的策略**：支持 A 股 / ETF / 指数与**加密现货/永续**，内置分批建仓、冷却期、止盈/止损/移动止盈、参数扫描、Walk-Forward 与蒙特卡洛压力检验；
+  - **ETF / 宽基动量轮动**与**多策略母组合**；
+  - **多股多因子截面组合回测**：严格 T 日点时决策、T+1 复权收盘成交、中途退市清算、单行业持股上限与双边成本，支持从选股器一键带入并挂接模拟盘。
+- **组合分析与优化**：定期/阈值再平衡（含双边成本与逐期守恒归因）、定投模拟、Ledoit-Wolf 收缩协方差优化（风险平价 / 最小方差 / 最大夏普）、压力情景测试与通达信三级回退 Brinson 行业归因。
+- **A 股模拟盘与强制核心风控**：委托回放制撮合（T+1、整手、佣金印花税、滑点、除权、涨跌停），内置**全局一键熔断**、单日买入上限、单标的持仓占比上限、单日笔数上限、黑白名单与禁买 ST 规则，全链路记录审计日志。
+
+### 4. 实时新闻、事件日历与复合告警
+- **实时快讯与公告**：内置 10+ 免费新闻与公告源（东财 7×24、新浪、华尔街见闻、同花顺、财联社电报、东财/巨潮公告、OKX 公告、CoinDesk/Cointelegraph RSS 等），支持跨源聚类去重、可解释重要度（0–3）打分、全站快讯抽屉与分级保留清理。
+- **事件驱动日历**：自动同步业绩预告、限售解禁、股东增减持、股票回购与机构调研，并兼容自定义 CSV 导入。
+- **复合条件告警与推送**：支持行情、收盘因子、重要新闻与加密永续指标的多条件组合告警，接入钉钉、飞书、企业微信、Telegram 与静默时段限频推送。
+
+### 5. 加密多交易所与 Polymarket 预测市场
+- **加密现货与永续分析（只读）**：支持 Binance（自动降级 Vision 公共镜像防 451）与 OKX 现货/永续 K 线、资金费率年化、持仓量（OI）、期现基差、多空账户比、实时强平流及「杠杆过热 / 冰点」共振信号与告警。
+- **Polymarket 工具箱**：盘口与现货实时采集、Student-t 肥尾定价评估、时间聚类延迟回放（Taker/Maker）、二元与 NegRisk 套利监控、鲸鱼成交流及模拟盘分级执行（`shadow` → `hitl` → `auto_sim`）。
+
+### 6. Web AI 投研副驾 & 标准 MCP 只读服务端
+- **网页一站式配置（告别环境变量）**：在「系统设置 → AI 投研配置」内直接管理 OpenAI / DeepSeek / 通义千问 / 智谱 / 本地 Ollama 或任意 OpenAI 兼容接口；API Key 独立持久化并全程脱敏（只进不出、换主机须重填、保存即热生效），支持连通性测试与每日配额限制。
+- **统一 11 个只读本地投研工具**：多轮 Tool Calling + SSE 流式编排，外部文本统一隔离包裹防 Prompt Injection，绝不暴露下单或写配置权限：
+  - `get_market_overview` / `get_stock_profile` / `get_stock_news_and_events` / `get_stock_research_and_qa`
+  - `query_screener` / `get_portfolio_and_sim` / `get_crypto_derivatives` / `get_macro_snapshot`
+  - `run_custom_backtest_preview` / `run_multifactor_preview` / `search_research_notes`
+- **全站副驾与四大场景**：独立 `#/ai` 对话工作台（会话持久化、工具轨迹折叠、安全无 HTML 注入渲染、导出与一键存研究笔记）+ 顶栏上下文抽屉 + 四大业务场景一键入口（看盘**AI 深度体检**、模拟盘/组合**AI 复盘医生**、回测**AI 过拟合挑刺**、调仓提案**规则+AI 排雷检查**）。
+- **标准 MCP Server（`mt mcp`）**：直接复用同一套 11 个只读工具，通过 stdio JSON-RPC 2.0 供 Claude Code、Antigravity、Cursor 等外部 AI 客户端接入。
+
+---
+
+## 系统架构
+
+```mermaid
+flowchart TB
+    Web["React 19 + Vite SPA<br/>(embed 进单一二进制 · 单连接 SSE 总线 /api/stream?mux=1)"]
+    MCP["外部 AI 客户端<br/>(Claude Code / Antigravity / Cursor)"]
+
+    subgraph Core["mt 单一 Go 二进制"]
+        API["Web Server & Auth<br/>(Cookie 会话 / 限流 / 审计)"]
+        AI["AI Agent & MCP Server<br/>(多轮 Tool Calling · 11 个只读工具)"]
+        Engine["投研计算核心<br/>(温度计 / 选股 / CYQ / 四大回测 / 组合 / 核心风控)"]
+        Jobs["调度与实时总线<br/>(LiveQuoteHub / NewsHub / AlertEngine / Sync)"]
+        PluginHost["插件宿主<br/>(内置 Go 源 + stdio JSON-RPC 2.0 外部插件池)"]
+    end
+
+    subgraph Storage["三库冷热分层（零 CGO 模式自动回退单 SQLite）"]
+        Meta["data/mt.db (SQLite WAL)<br/>配置 / 策略 / 模拟盘 / 新闻 / 板块 / 笔记 / AI 会话"]
+        Duck["data/market.duckdb (DuckDB)<br/>全市场日线 / 估值 / 财报分红 / 加密 K 线 / 因子截面"]
+        Tick["data/tick.duckdb (DuckDB)<br/>Polymarket 高频盘口与现货快照"]
+    end
+
+    Web <-->|"REST + 单条复用 SSE"| API
+    MCP <-->|"stdio JSON-RPC (mt mcp)"| AI
+    API --> Engine
+    API --> AI
+    API --> Jobs
+    AI --> Engine
+    Jobs --> PluginHost
+    Engine --> Storage
+    Jobs --> Storage
+```
+
+---
+
+## 快速开始
+
+### 环境要求
+- **Go 1.24+**（启用 DuckDB 分析引擎时需本机 C 编译器并设置 `CGO_ENABLED=1`；无 C 环境可设 `CGO_ENABLED=0` 自动回退纯 Go SQLite 模式）
+- **Node.js 20+** 与 **pnpm**（或 npm，用于构建前端静态资源）
+
+### 1. 从源码构建与启动
+
+```bash
+# 1. 构建前端产物（输出至 internal/webui/dist，由 Go embed 打入二进制）
+cd web
+pnpm install
+pnpm build
+cd ..
+
+# 2. 编译单一可执行文件（推荐开启 CGO 以启用 DuckDB 冷热分层）
+# Linux / macOS:
+CGO_ENABLED=1 go build -trimpath -o mt ./cmd/mt
+# Windows PowerShell:
+# $env:CGO_ENABLED="1"; go build -trimpath -o mt.exe ./cmd/mt
+
+# 3. 零配置启动（无需手工准备 config.yaml）
+./mt serve
+```
+
+启动后浏览器访问 `http://127.0.0.1:8080`：
+1. 首次打开会引导设置管理员口令（bcrypt 哈希保存在 `data/mt.db`）；
+2. 进入首页即可一键同步核心市场数据，或在「数据同步」页同步全市场行情、通达信板块、事件日历与交易日历；
+3. 进入 **系统设置 → AI 投研配置** 选择模型预设并填入 API Key，点「测试连接」并保存即可启用全站 AI 副驾。
+
+### 2. Docker 运行
+
+```bash
+docker compose up -d
+```
+
+默认监听 `8080` 端口并将数据持久化至 `./data`。如需通过反代域名访问，请在环境变量中设置 `MT_ALLOWED_HOSTS` 并启用 `-trust-proxy`（详见 [部署指南](docs/deploy.md)）。
+
+### 3. 常用命令行速查
+
+```bash
+mt serve [-db data/mt.db] [-listen 127.0.0.1:8080] [-schedule=true] [-news=auto]
+mt sync [-db data/mt.db]                 # 一次性同步核心指标与行情
+mt calendar sync [-db data/mt.db]        # 同步深交所官方交易日历
+mt tdx boards-sync [-db data/mt.db]      # 同步通达信行业/概念板块
+mt tdx pack-sync [-db data/mt.db]        # 拉取通达信官网盘后全市场日线包
+mt news fetch [-db data/mt.db]           # 执行一轮实时快讯抓取
+mt crypto perp-sync [-db data/mt.db]     # 同步加密永续 K 线 / 资金费率 / OI / 多空比
+mt mcp [-db data/mt.db]                  # 以标准 stdio MCP Server 模式运行只读投研工具
+```
+
+### 4. 接入外部 AI 客户端（MCP）
+
+在 Claude Code、Antigravity 或 Cursor 的 MCP 配置中加入：
+
+```json
+{
+  "mcpServers": {
+    "market-thermometer": {
+      "command": "/path/to/mt",
+      "args": ["mcp", "-db", "/path/to/data/mt.db"]
+    }
+  }
+}
+```
+
+> **提示**：由于 DuckDB 文件锁限制，在 `CGO_ENABLED=1` 模式下，`mt mcp` 暂不支持与正在运行的 `mt serve` 同时打开同一个数据库目录；建议停止 `mt serve` 后调用或指向只读副本（设置页「AI 投研配置 → MCP 外部客户端接入」也提供一键复制配置）。
+
+---
+
+## 开发与测试
+
+```bash
+# 后端格式、静态检查与全量测试
+gofmt -l ./cmd ./internal
+go vet ./...
+CGO_ENABLED=1 go test -count=1 ./...
+
+# 前端构建、单元测试与 Hooks Lint
+cd web
+npm run build
+npm test
+npm run lint
+```
+
+---
+
+## 文档索引
+
+- [架构与温度计模型设计](docs/design.md) — 估值层 ERP、四维择时模型与历史回测基线
+- [部署与运维指南](docs/deploy.md) — Linux systemd、Caddy HTTPS 反代与容器部署
+- [A 股模拟盘口径说明](docs/sim.md) — 撮合规则、除权折算、成本与核心风控
+- [外部插件协议规范](docs/plugin-protocol.md) — stdio JSON-RPC 2.0 插件协议与 Python 示例（见 `examples/plugins/`）
+- [外部数据导入格式](docs/import.md) — 自定义 CSV 日线与事件导入说明
+- [Polymarket 模块文档](docs/polymarket.md) — 盘口采集、公允定价、评估回放与套利监控
+- [平台演进路线图](docs/roadmap.md) — 核心与插件边界、交易安全红线与各阶段演进记录
+
+---
+
+## 开源致谢
+
+- 公开 A 股数据源接口规范（通达信盘后包、深交所官方日历、财联社电报本地签名、巨潮公告、事件驱动日历、研报/互动问答/龙虎榜/宏观利率以及本地筹码分布 CYQ 算法）参考自 [simonlin1212/a-stock-data](https://github.com/simonlin1212/a-stock-data)（Apache-2.0 License），特此致谢。
+- 感谢 [bensema/gotdx](https://github.com/bensema/gotdx)、[duckdb/duckdb-go](https://github.com/duckdb/duckdb-go)、[modernc.org/sqlite](https://gitlab.com/cznic/sqlite)、[Apache ECharts](https://echarts.apache.org/) 与 [Lightweight Charts](https://github.com/tradingview/lightweight-charts) 等优秀开源项目。
+
+## 免责声明
+
+本项目仅用于个人量化投研、数据可视化与技术学习，**不构成任何投资建议**。系统默认仅提供只读分析与模拟盘验证，不包含实盘自动下单能力；任何基于本项目数据或模型做出的投资决策，风险由使用者自行承担。
