@@ -84,6 +84,8 @@ func main() {
 		err = cmdNews(os.Args[2:])
 	case "tdx":
 		err = cmdTDX(os.Args[2:])
+	case "calendar":
+		err = cmdCalendar(os.Args[2:])
 	case "pmbook":
 		err = cmdPMBook(os.Args[2:])
 	case "pmeval":
@@ -113,7 +115,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "脉图投研 Market Terminal (mt) — 本地多市场量化投研与模拟交易终端")
-	fmt.Fprintln(os.Stderr, "用法: mt serve|sync|breadth|score|config|plugin|crypto|news|tdx|polymarket|pmbook|pmeval|gapfill|import-bars|ext-backfill|hashpw|healthcheck|version [-db data/mt.db] [-listen 127.0.0.1:8080]")
+	fmt.Fprintln(os.Stderr, "用法: mt serve|sync|breadth|score|config|plugin|crypto|news|tdx|calendar|polymarket|pmbook|pmeval|gapfill|import-bars|ext-backfill|hashpw|healthcheck|version [-db data/mt.db] [-listen 127.0.0.1:8080]")
 	os.Exit(2)
 }
 
@@ -775,6 +777,7 @@ func cmdServe(args []string) error {
 		}
 	}
 	a.startServeTDXBoards(ctx, *schedule)
+	a.startServeCalendar(ctx, *schedule)
 	log.Printf("mt %s (%s) listening on http://%s  允许的 Host: %v  已启用指标源: %v  分析引擎: %s", version, commit, a.cfg.Listen, a.cfg.AllowedHosts, a.hub.Sources(), store.AnalyticalEngine)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err

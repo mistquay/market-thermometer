@@ -70,3 +70,88 @@ func TestCorporateEventImportCountReportsRowsWritten(t *testing.T) {
 		t.Fatalf("imported=%d err=%v, want one written row", count, err)
 	}
 }
+
+func febDays(open func(day int) bool) []CalendarDay {
+	out := make([]CalendarDay, 0, 28)
+	for d := 1; d <= 28; d++ {
+		out = append(out, CalendarDay{Date: time.Date(2027, 2, d, 0, 0, 0, 0, time.UTC).Format(time.DateOnly), Open: open(d)})
+	}
+	return out
+}
+
+func TestApplyOfficialCalendarP10(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	// 先懒插入一条内置行：2027-02-08 内置为休市
+	if open, err := s.IsTradingDay(ctx, "2027-02-08"); err != nil || open {
+		t.Fatalf("builtin closure: %v %v", open, err)
+	}
+	now := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	// 缺日：拒写且不破坏已有行
+	if _, err := s.ApplyOfficialCalendar(ctx, febDays(func(int) bool { return true })[:27], CalendarSourceOfficial, now); err == nil {
+		t.Fatal("缺日应拒写")
+	}
+	// 重复：拒写
+	dup := febDays(func(int) bool { return true })
+	dup[1].Date = dup[0].Date
+	if _, err := s.ApplyOfficialCalendar(ctx, dup, CalendarSourceOfficial, now); err == nil {
+		t.Fatal("重复日期应拒写")
+	}
+	// 跨月：拒写
+	cross := febDays(func(int) bool { return true })
+	cross[27].Date = "2027-03-01"
+	if _, err := s.ApplyOfficialCalendar(ctx, cross, CalendarSourceOfficial, now); err == nil {
+		t.Fatal("跨月应拒写")
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT count(*) FROM trade_calendar WHERE source=?`, CalendarSourceOfficial).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("拒写后不应有官方行: %d %v", n, err)
+	}
+	if open, _ := s.IsTradingDay(ctx, "2027-02-08"); open {
+		t.Fatal("拒写后内置行应保持")
+	}
+	// 完整月份：官方覆盖内置（假设官方 2027-02-08 开市，以官方为准）
+	full := febDays(func(d int) bool {
+		wd := time.Date(2027, 2, d, 0, 0, 0, 0, time.UTC).Weekday()
+		return wd != time.Saturday && wd != time.Sunday && d != 9 && d != 10
+	})
+	changed, err := s.ApplyOfficialCalendar(ctx, full, CalendarSourceOfficial, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed != 28 {
+		// 只有 02-08 有旧行（且状态变化），其余 27 天是新行，合计 28
+		t.Fatalf("changed=%d", changed)
+	}
+	if open, _ := s.IsTradingDay(ctx, "2027-02-08"); !open {
+		t.Fatal("官方日历应覆盖内置行")
+	}
+	if open, _ := s.IsTradingDay(ctx, "2027-02-09"); open {
+		t.Fatal("官方休市日应为休市")
+	}
+	months, err := s.OfficialCalendarMonths(ctx, CalendarSourceOfficial)
+	if err != nil || !months["2027-02"] {
+		t.Fatalf("months=%v err=%v", months, err)
+	}
+	// 幂等：再次写入无变化
+	if changed, err := s.ApplyOfficialCalendar(ctx, full, CalendarSourceOfficial, now); err != nil || changed != 0 {
+		t.Fatalf("idempotent changed=%d err=%v", changed, err)
+	}
+	// PrevTradingDay 跳过官方休市 02-09/02-10 与周末
+	if prev, err := s.PrevTradingDay(ctx, "2027-02-11"); err != nil || prev != "2027-02-08" {
+		t.Fatalf("prev=%s err=%v", prev, err)
+	}
+	if prev, err := s.PrevTradingDay(ctx, "2027-02-15"); err != nil || prev != "2027-02-12" {
+		t.Fatalf("prev over weekend=%s err=%v", prev, err)
+	}
+	var rows int
+	_ = s.db.QueryRow(`SELECT count(*) FROM trade_calendar`).Scan(&rows)
+	if prev, err := s.PrevTradingDay(ctx, "2026-10-08"); err != nil || prev != "2026-09-30" {
+		t.Fatalf("builtin prev=%s err=%v", prev, err)
+	}
+	var after int
+	_ = s.db.QueryRow(`SELECT count(*) FROM trade_calendar`).Scan(&after)
+	if after != rows {
+		t.Fatal("PrevTradingDay 不应写库")
+	}
+}

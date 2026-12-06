@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"time"
 )
 
@@ -68,4 +69,134 @@ func boolInt(v bool) int {
 		return 1
 	}
 	return 0
+}
+
+// CalendarDay 是官方交易日历中的一天。
+type CalendarDay struct {
+	Date string
+	Open bool
+}
+
+// CalendarSourceOfficial 是深交所官方日历在 trade_calendar.source 中的标记（P10-A1）。
+const CalendarSourceOfficial = "szse"
+
+// ApplyOfficialCalendar 把一个完整自然月的官方日历写入 trade_calendar（P10-A1）。
+// 先整体校验（非空、日期合法且不重复、同属一个自然月、天数完整），任一不符整月拒写，
+// 已有的内置 / 懒插入行保持不变；校验通过后在单事务内 upsert，返回状态发生变化的天数。
+func (s *Store) ApplyOfficialCalendar(ctx context.Context, days []CalendarDay, source string, now time.Time) (int, error) {
+	if source == "" {
+		return 0, fmt.Errorf("trade_calendar: 缺少来源")
+	}
+	if len(days) == 0 {
+		return 0, fmt.Errorf("trade_calendar: 官方日历为空，拒绝写入")
+	}
+	seen := make(map[string]bool, len(days))
+	var month string
+	var first time.Time
+	for _, d := range days {
+		parsed, err := time.Parse(time.DateOnly, d.Date)
+		if err != nil {
+			return 0, fmt.Errorf("trade_calendar: 非法日期 %q，拒绝写入", d.Date)
+		}
+		if month == "" {
+			month = d.Date[:7]
+		} else if d.Date[:7] != month {
+			return 0, fmt.Errorf("trade_calendar: 日历跨月（%s / %s），拒绝写入", month, d.Date[:7])
+		}
+		if seen[d.Date] {
+			return 0, fmt.Errorf("trade_calendar: 日期 %s 重复，拒绝写入", d.Date)
+		}
+		seen[d.Date] = true
+		first = time.Date(parsed.Year(), parsed.Month(), 1, 0, 0, 0, 0, time.UTC)
+	}
+	if want := first.AddDate(0, 1, -1).Day(); len(days) != want {
+		return 0, fmt.Errorf("trade_calendar: %s 应有 %d 天，实际 %d 天，拒绝写入", month, want, len(days))
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	stamp := now.UTC().Format(time.RFC3339)
+	changed := 0
+	for _, d := range days {
+		var prev sql.NullInt64
+		if err := tx.QueryRowContext(ctx, `SELECT is_open FROM trade_calendar WHERE trade_date=?`, d.Date).Scan(&prev); err != nil && err != sql.ErrNoRows {
+			return 0, err
+		}
+		if !prev.Valid || (prev.Int64 != 0) != d.Open {
+			changed++
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO trade_calendar(trade_date,is_open,source,updated_at) VALUES(?,?,?,?)
+			ON CONFLICT(trade_date) DO UPDATE SET is_open=excluded.is_open, source=excluded.source, updated_at=excluded.updated_at`,
+			d.Date, boolInt(d.Open), source, stamp); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return changed, nil
+}
+
+// OfficialCalendarMonths 返回已由 source 完整覆盖的月份（YYYY-MM）。
+func (s *Store) OfficialCalendarMonths(ctx context.Context, source string) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT substr(trade_date,1,7) m, count(*) FROM trade_calendar WHERE source=? GROUP BY m`, source)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var m string
+		var n int
+		if err := rows.Scan(&m, &n); err != nil {
+			return nil, err
+		}
+		if t, err := time.Parse("2006-01", m); err == nil && n == t.AddDate(0, 1, -1).Day() {
+			out[m] = true
+		}
+	}
+	return out, rows.Err()
+}
+
+// PrevTradingDay 返回 date 之前最近的交易日（只读：优先 trade_calendar 已知行，
+// 缺失日按工作日 + 内置休市日推断，不写库）。最多回看 30 天。
+func (s *Store) PrevTradingDay(ctx context.Context, date string) (string, error) {
+	day, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return "", err
+	}
+	from := day.AddDate(0, 0, -30).Format(time.DateOnly)
+	known := map[string]bool{}
+	rows, err := s.db.QueryContext(ctx, `SELECT trade_date,is_open FROM trade_calendar WHERE trade_date>=? AND trade_date<?`, from, date)
+	if err != nil {
+		return "", err
+	}
+	for rows.Next() {
+		var d string
+		var open int
+		if err := rows.Scan(&d, &open); err != nil {
+			rows.Close()
+			return "", err
+		}
+		known[d] = open != 0
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	for i := 1; i <= 30; i++ {
+		d := day.AddDate(0, 0, -i)
+		key := d.Format(time.DateOnly)
+		open, ok := known[key]
+		if !ok {
+			_, closed := builtInClosures[key]
+			open = d.Weekday() != time.Saturday && d.Weekday() != time.Sunday && !closed
+		}
+		if open {
+			return key, nil
+		}
+	}
+	return "", fmt.Errorf("trade_calendar: %s 前 30 天内没有交易日", date)
 }
