@@ -6,6 +6,8 @@ import type {
   AIProbeBody,
   AIProbeResult,
   AIToolsResp,
+  AISessionDetail,
+  AISessionInfo,
   AppConfig,
   AppConfigSaveResp,
   AppConfigResp,
@@ -147,6 +149,11 @@ export function setUnauthorizedHandler(f: () => void) {
   onUnauthorized = f
 }
 
+/** 供不走 request() 的流式请求（AI 副驾 SSE）在 401 时触发登出。 */
+export function notifyUnauthorized() {
+  onUnauthorized()
+}
+
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, headers?: Record<string, string>): Promise<T> {
   const rawBody = typeof body === 'string'
   // P9-B4：默认超时（普通 30s、长耗时接口 180s），调用方取消仍按 AbortError 传播。
@@ -197,6 +204,9 @@ export const api = {
   saveAIConfig: (body: AIConfigSaveBody) => request<AIConfigResp>('PUT', '/api/ai/config', body),
   testAI: (body: AIProbeBody) => request<AIProbeResult>('POST', '/api/ai/test', body),
   aiTools: () => request<AIToolsResp>('GET', '/api/ai/tools'),
+  aiSessions: (limit = 100) => request<{ items: AISessionInfo[] }>('GET', `/api/ai/sessions?limit=${limit}`),
+  aiSession: (id: number, signal?: AbortSignal) => request<AISessionDetail>('GET', `/api/ai/sessions/${id}`, undefined, signal),
+  deleteAISession: (id: number) => request<{ ok: boolean }>('DELETE', `/api/ai/sessions/${id}`),
   testProxy: (httpProxy: string, targetUrl = '') =>
     request<{ ok: boolean; elapsedMs: number; status?: number; error?: string; target: string }>('POST', '/api/config/test-proxy', { httpProxy, targetUrl }),
   me: () => request<{ ok: boolean }>('GET', '/api/auth/me'),

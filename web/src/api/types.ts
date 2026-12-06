@@ -260,6 +260,12 @@ export type AIConfigSaveBody = AIConfig & { apiKey?: string; clearApiKey?: boole
 export type AIProbeBody = { baseUrl: string; model: string; apiKey?: string; useProxy: boolean }
 export type AIProbeResult = { ok: boolean; latencyMs: number; model: string; replyPreview?: string; error?: string }
 // P10-B3 mt mcp 接入：只读工具清单与启动参数。
+// P10-C1 AI 副驾会话。
+export type AISessionContext = { page?: string; kind?: string; code?: string; accountId?: number; portfolioId?: number; symbol?: string }
+export type AISessionInfo = { id: number; title: string; context: AISessionContext; createdAt: string; updatedAt: string }
+export type AIToolCallRecord = { step: number; tool: string; args: string; ok: boolean; error?: string; durationMs: number }
+export type AIMessageRecord = { id: number; role: 'user' | 'assistant'; content: string; toolCalls: AIToolCallRecord[] | null; createdAt: string }
+export type AISessionDetail = { session: AISessionInfo; messages: AIMessageRecord[] }
 export type AIToolsResp = { serverName: string; tools: { name: string; description: string }[]; command: string; args: string[]; note?: string }
 
 // X2 永续合约行情与同步配置（crypto.perp），默认关闭。

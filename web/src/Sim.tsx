@@ -13,6 +13,7 @@ import DataTable, { type DataColumn } from './ui/DataTable'
 import SimRiskPanel from './SimRiskPanel'
 import HoldingsNews from './HoldingsNews'
 import SimMultiFactorPanel from './SimMultiFactorPanel'
+import { publishAIContext } from './aiChat.mjs'
 
 const STATUS: Record<string, [string, string]> = {
   pending: ['待成交', 'tag-warn'],
@@ -31,6 +32,11 @@ export default function Sim() {
   const [accounts, setAccounts] = useState<SimAccount[]>([])
   const [defaults, setDefaults] = useState<SimParams | null>(null)
   const [selected, setSelected] = useState(0)
+  // P10-C1：把当前账户告知 AI 副驾抽屉（账户不在 hash 中）。
+  useEffect(() => {
+    publishAIContext('sim', selected ? { accountId: selected } : null)
+    return () => publishAIContext('sim', null)
+  }, [selected])
   const [viewState, setView] = useState<SimView | null>(null)
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState('')

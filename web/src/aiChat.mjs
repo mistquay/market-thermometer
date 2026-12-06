@@ -1,0 +1,186 @@
+// P10-C1：AI 副驾前端纯逻辑（可被 node --test 直接导入）：SSE 增量解析、页面上下文感知、工具中文名、
+// 会话导出 Markdown 与研究笔记归属。
+
+/**
+ * 增量解析 text/event-stream。push 可接收任意切分的文本块（含跨块半行、CRLF），
+ * 每解析出一个完整事件调用 onEvent(name, data)；data 非法 JSON 时跳过。
+ */
+export function createSSEParser(onEvent) {
+  let buffer = ''
+  let name = ''
+  let data = []
+  const dispatch = () => {
+    if (data.length) {
+      try {
+        onEvent(name || 'message', JSON.parse(data.join('\n')))
+      } catch {
+        // 忽略无法解析的事件
+      }
+    }
+    name = ''
+    data = []
+  }
+  const line = (raw) => {
+    const text = raw.endsWith('\r') ? raw.slice(0, -1) : raw
+    if (text === '') return dispatch()
+    if (text.startsWith(':')) return
+    const idx = text.indexOf(':')
+    const field = idx < 0 ? text : text.slice(0, idx)
+    let value = idx < 0 ? '' : text.slice(idx + 1)
+    if (value.startsWith(' ')) value = value.slice(1)
+    if (field === 'event') name = value
+    else if (field === 'data') data.push(value)
+  }
+  return {
+    push(chunk) {
+      buffer += chunk
+      let idx = buffer.indexOf('\n')
+      while (idx >= 0) {
+        line(buffer.slice(0, idx))
+        buffer = buffer.slice(idx + 1)
+        idx = buffer.indexOf('\n')
+      }
+    },
+    end() {
+      if (buffer) line(buffer)
+      buffer = ''
+      dispatch()
+    },
+  }
+}
+
+// 页面主动发布的上下文（如模拟盘当前账户，不在 hash 中）。
+const published = new Map()
+
+/** 页面发布或清除自身的 AI 上下文（page 为路由首段）。 */
+export function publishAIContext(page, ctx) {
+  if (ctx && Object.keys(ctx).length) published.set(page, { ...ctx })
+  else published.delete(page)
+}
+
+const STOCK_CODE = /^\d{6}$/
+const SYMBOL = /^[A-Za-z0-9]{1,20}(?:[-/_][A-Za-z0-9]{1,12}){0,2}$/
+const QUOTE_KINDS = ['stock', 'fund', 'ofund', 'index']
+
+function positiveId(raw) {
+  const n = Number(raw)
+  return Number.isInteger(n) && n > 0 ? n : undefined
+}
+
+/** 从 location.hash（及页面发布的上下文）推导当前页面的 AI 上下文。 */
+export function aiPageContext(hash) {
+  const [path, query = ''] = String(hash ?? '').replace(/^#\/?/, '').split('?')
+  const segments = path.split('/')
+  const page = /^[a-z][a-z0-9-]{0,31}$/.test(segments[0]) ? segments[0] : ''
+  const params = new URLSearchParams(query)
+  const ctx = {}
+  if (page) ctx.page = page
+  if (page === 'quote') {
+    let kind = params.get('kind') ?? ''
+    let code = params.get('code') ?? ''
+    if (segments.length === 3) [kind, code] = [segments[1], segments[2]] // 旧格式 #/quote/stock/600519
+    if (STOCK_CODE.test(code)) {
+      ctx.code = code
+      ctx.kind = QUOTE_KINDS.includes(kind) ? kind : 'stock'
+    }
+  } else if (page === 'crypto') {
+    const symbol = params.get('symbol') ?? ''
+    if (SYMBOL.test(symbol)) ctx.symbol = symbol.toUpperCase()
+  } else if (page === 'portfolio') {
+    const id = positiveId(params.get('id'))
+    if (id) ctx.portfolioId = id
+  } else if (page === 'sim') {
+    const code = params.get('code') ?? ''
+    if (STOCK_CODE.test(code)) { ctx.code = code; ctx.kind = 'stock' }
+  }
+  const extra = page ? published.get(page) : undefined
+  return extra ? { ...ctx, ...extra } : ctx
+}
+
+/** 上下文的人读说明（用于抽屉顶部提示）。 */
+export function describeAIContext(ctx) {
+  if (!ctx) return ''
+  const parts = []
+  if (ctx.code) parts.push(`${ctx.kind === 'fund' ? '基金' : ctx.kind === 'ofund' ? '场外基金' : ctx.kind === 'index' ? '指数' : '股票'} ${ctx.code}`)
+  if (ctx.accountId) parts.push(`模拟盘账户 #${ctx.accountId}`)
+  if (ctx.portfolioId) parts.push(`组合 #${ctx.portfolioId}`)
+  if (ctx.symbol) parts.push(ctx.symbol)
+  return parts.join(' · ')
+}
+
+/** 按页面给出的快捷提问。 */
+export function quickPrompts(ctx) {
+  const code = ctx?.code
+  if (ctx?.page === 'quote' && code) {
+    return [`${code} 当前估值处于历史什么位置？`, `${code} 最近有哪些重要公告、新闻和解禁事件？`, `总结 ${code} 的研报一致预期与互动问答要点`]
+  }
+  if (ctx?.page === 'sim') return ['复盘当前模拟盘账户的持仓集中度与近期交易', '当前持仓股近期有哪些风险事件？']
+  if (ctx?.page === 'portfolio') return ['分析当前组合的行业归因与集中度', '组合持仓近期有哪些需要关注的公告与事件？']
+  if (ctx?.page === 'crypto' && ctx.symbol) return [`${ctx.symbol} 当前资金费率、持仓量与多空比是否过热？`, '加密市场当前整体情绪如何？']
+  return ['今天大盘温度和宽基估值处于什么位置？', '按低估值高股息筛选 10 只股票', '最近的宏观利率与社融数据说明了什么？']
+}
+
+/** 全屏工作台的预设投研卡片。 */
+export const PRESET_CARDS = [
+  { title: '大盘体温', prompt: '今天大盘温度、宽基估值分位和市场广度如何？给出仓位层面的参考结论。' },
+  { title: '低估值高股息', prompt: '用选股器找出 PE 分位较低、股息率较高的 10 只股票，并说明各自的主要风险。' },
+  { title: '宏观利率', prompt: '总结最新的社融、PMI、LPR 与中债收益率曲线，说明对 A 股估值的含义。' },
+  { title: '加密情绪', prompt: 'BTCUSDT 当前的资金费率、持仓量、基差与多空比是否显示过热或冰点？' },
+  { title: '笔记回顾', prompt: '检索我最近的研究笔记，总结主要观点并列出需要跟踪验证的事项。' },
+  { title: '多因子试算', prompt: '用低估值 + 动量两个因子做一次多因子截面回测试算，并点评结果是否可信。' },
+]
+
+export const TOOL_LABELS = {
+  get_market_overview: '大盘总览',
+  get_stock_profile: '个股档案',
+  get_stock_news_and_events: '新闻与事件',
+  get_stock_research_and_qa: '研报与问答',
+  query_screener: '选股器',
+  get_portfolio_and_sim: '组合与模拟盘',
+  get_crypto_derivatives: '加密衍生品',
+  get_macro_snapshot: '宏观快照',
+  run_custom_backtest_preview: '自定义回测试算',
+  run_multifactor_preview: '多因子试算',
+  search_research_notes: '研究笔记检索',
+}
+
+export function toolLabel(name) {
+  return TOOL_LABELS[name] ?? name
+}
+
+/** 研究笔记归属：个股 → stock:代码，组合 → portfolio:id，其余 general。 */
+export function noteTarget(ctx) {
+  if (ctx?.code && (ctx.kind === 'stock' || !ctx.kind)) return `stock:${ctx.code}`
+  if (ctx?.code && ctx.kind === 'fund') return `fund:${ctx.code}`
+  if (ctx?.portfolioId) return `portfolio:${ctx.portfolioId}`
+  return 'general'
+}
+
+/** 会话导出为 Markdown 文本。 */
+export function conversationMarkdown(title, messages, exportedAt = '') {
+  const out = [`# ${title || 'AI 投研对话'}`, '']
+  if (exportedAt) out.push(`> 导出时间：${exportedAt}`, '')
+  for (const m of messages ?? []) {
+    if (!m?.content) continue
+    out.push(m.role === 'user' ? '## 提问' : '## AI 副驾', '', m.content, '')
+    const tools = (m.tools ?? []).map((t) => `${toolLabel(t.tool)}${t.ok === false ? '（失败）' : ''}`)
+    if (m.role === 'assistant' && tools.length) out.push(`> 调用的本地工具：${tools.join('、')}`, '')
+  }
+  out.push('---', '', '*以上内容由 AI 基于本地数据生成，不构成投资建议。*', '')
+  return out.join('\n')
+}
+
+/** 规范化服务端保存的工具轨迹。 */
+export function normalizeToolCalls(raw) {
+  if (!Array.isArray(raw)) return []
+  return raw.filter((t) => t && typeof t.tool === 'string').map((t, i) => ({
+    callId: String(t.callId ?? `saved-${i}`),
+    step: Number(t.step) || 0,
+    tool: t.tool,
+    args: typeof t.args === 'string' ? t.args : '',
+    ok: t.ok === true,
+    error: typeof t.error === 'string' ? t.error : '',
+    durationMs: Number(t.durationMs) || 0,
+    running: false,
+  }))
+}

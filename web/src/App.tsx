@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import {
   Activity,
   Blocks,
+  Bot,
   CalendarDays,
   CandlestickChart,
   ChevronRight,
@@ -62,6 +63,9 @@ const NotesPage = lazy(() => import('./NotesPage'))
 const Crypto = lazy(() => import('./Crypto'))
 const Predict = lazy(() => import('./Predict'))
 const EventCalendar = lazy(() => import('./EventCalendar'))
+const AICopilot = lazy(() => import('./AICopilot'))
+// P10-C1：AI 副驾抽屉只在打开时加载。
+const AIDrawer = lazy(() => import('./ui/AIDrawer'))
 // P9-B4：命令面板与新手引导只在打开时加载。
 const CommandPalette = lazy(() => import('./CommandPalette'))
 const OnboardingModal = lazy(() => import('./OnboardingModal').then((m) => ({ default: m.OnboardingModal })))
@@ -89,6 +93,7 @@ const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'mod
   screener: { icon: Filter, wide: true, keywords: 'screener filter 选股 自选 估值', el: () => <Screener /> },
   backtest: { icon: FlaskConical, wide: true, keywords: 'backtest robust ablation 回测', el: () => <Backtest /> },
   'temperature-lab': { icon: FlaskConical, wide: true, keywords: 'temperature lab 参数 热力图', el: () => <TemperatureLab /> },
+  ai: { icon: Bot, wide: true, keywords: 'ai copilot chat llm 副驾 对话 问答 大模型', el: () => <AICopilot /> },
   notes: { icon: NotebookPen, keywords: 'notes 笔记 复盘', el: () => <NotesPage /> },
   portfolio: { icon: PieChart, keywords: 'portfolio 组合 定投', el: () => <Portfolio /> },
   sim: { icon: Wallet, wide: true, keywords: 'paper trading 模拟盘', el: () => <Sim /> },
@@ -458,6 +463,7 @@ export default function App() {
           <div className="flex items-center gap-2">
             <JobStatusPill />
             <NewsButton />
+            <AIButton />
             <AlertCenter createOpen={newAlertOpen} onCreateClose={() => setNewAlertOpen(false)} />
             <button
               type="button"
@@ -564,6 +570,38 @@ function NewsButton() {
     {open && <aside ref={drawerRef} aria-label="实时快讯" className="fixed right-3 top-16 z-50 flex max-h-[calc(100vh-5.5rem)] w-[min(420px,calc(100vw-1.5rem))] flex-col rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl">
       <div className="mb-3 flex shrink-0 items-center justify-between"><strong>实时快讯</strong><button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={() => setOpen(false)}>关闭</button></div>
       <NewsList scroll />
+    </aside>}
+  </>
+}
+
+// P10-C1：顶栏「AI 副驾」按钮与抽屉外壳（Escape / 点击外部关闭；抽屉内容懒加载）。
+function AIButton() {
+  const [open, setOpen] = useState(false)
+  const drawerRef = useRef<HTMLElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (!target || drawerRef.current?.contains(target) || buttonRef.current?.contains(target)) return
+      // 确认框等挂在 body 上的浮层不算外部点击
+      if (target instanceof Element && target.closest('[role="dialog"],[role="alertdialog"]')) return
+      setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    document.addEventListener('pointerdown', onPointer)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.removeEventListener('pointerdown', onPointer)
+    }
+  }, [open])
+  return <>
+    <button ref={buttonRef} type="button" className="btn btn-ghost gap-1 text-xs" aria-expanded={open} aria-label="打开 AI 副驾" onClick={() => setOpen(value => !value)}><Bot className="h-3.5 w-3.5 text-[var(--accent)]" /><span className="hidden sm:inline">AI 副驾</span></button>
+    {open && <aside ref={drawerRef} aria-label="AI 副驾" className="fixed right-3 top-16 z-50 flex w-[min(460px,calc(100vw-1.5rem))] flex-col rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl">
+      <Suspense fallback={<div className="flex h-24 items-center justify-center"><div className="h-5 w-5 animate-spin rounded-full border-2 border-[var(--line-strong)] border-t-[var(--accent)]" /></div>}>
+        <AIDrawer onClose={() => setOpen(false)} />
+      </Suspense>
     </aside>}
   </>
 }

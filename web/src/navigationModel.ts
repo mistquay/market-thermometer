@@ -21,13 +21,13 @@ export const WORKSPACES: WorkspaceMeta[] = [
   { key: 'market', label: '市场', pages: ['overview', 'history', 'signals'] },
   { key: 'watch', label: '看盘', pages: ['quote', 'funds'] },
   { key: 'screener', label: '选股', pages: ['screener'] },
-  { key: 'strategy', label: '策略工作台', pages: ['backtest', 'temperature-lab', 'notes'] },
+  { key: 'strategy', label: '策略工作台', pages: ['backtest', 'temperature-lab', 'ai', 'notes'] },
   { key: 'portfolio', label: '组合与模拟盘', pages: ['portfolio', 'sim', 'calendar'] },
   { key: 'global', label: '全球市场', pages: ['crypto', 'predict'] },
   { key: 'system', label: '系统', pages: ['data', 'quality', 'plugins', 'settings'] },
 ]
 
-// 全部 18 个路由页。
+// 全部 19 个路由页。
 export const PAGE_META: PageMeta[] = [
   { path: 'overview', label: '今日市场', workspace: 'market' },
   { path: 'history', label: '历史走势', workspace: 'market' },
@@ -37,6 +37,7 @@ export const PAGE_META: PageMeta[] = [
   { path: 'screener', label: '选股筛选', workspace: 'screener' },
   { path: 'backtest', label: '策略回测', workspace: 'strategy', moduleKey: 'backtest' },
   { path: 'temperature-lab', label: '温度计实验室', workspace: 'strategy', moduleKey: 'backtest' },
+  { path: 'ai', label: 'AI 投研副驾', workspace: 'strategy', crumb: 'AI 副驾' }, // P10-C1 常驻（未配置模型时页面内引导）
   { path: 'notes', label: '研究笔记', workspace: 'strategy', moduleKey: 'notes' },
   { path: 'portfolio', label: '组合与定投', workspace: 'portfolio', moduleKey: 'portfolio' },
   { path: 'sim', label: '模拟交易', workspace: 'portfolio', moduleKey: 'sim' },

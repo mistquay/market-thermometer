@@ -32,8 +32,8 @@ test('global workspace stays visible when only Polymarket is enabled', () => {
   assert.equal(global?.entry, 'predict', 'sidebar entry points at the first enabled sub page')
 })
 
-test('every page belongs to exactly one workspace and all 18 routes are declared once', () => {
-  assert.equal(PAGE_META.length, 18)
+test('every page belongs to exactly one workspace and all 19 routes are declared once', () => {
+  assert.equal(PAGE_META.length, 19)
   const declared = WORKSPACES.flatMap((ws) => ws.pages)
   assert.equal(new Set(declared).size, declared.length, 'no page listed twice')
   assert.deepEqual([...declared].sort(), PAGE_META.map((page) => page.path).sort())
@@ -51,6 +51,7 @@ test('breadcrumbs, sidebar highlight and subnav share one source (former orphan 
     calendar: ['组合与模拟盘', 'portfolio'],
     'temperature-lab': ['策略工作台', 'strategy'],
     notes: ['策略工作台', 'strategy'],
+    ai: ['策略工作台', 'strategy'],
     funds: ['看盘', 'watch'],
     quote: ['看盘', 'watch'],
     predict: ['全球市场', 'global'],
@@ -70,15 +71,16 @@ test('workspace subnav lists match the phase-9 spec and filter by module switche
   const paths = (key, modules = allOn) => visibleSubpages(key, modules).map((page) => page.path)
   assert.deepEqual(paths('market'), ['overview', 'history', 'signals'])
   assert.deepEqual(paths('watch'), ['quote', 'funds'])
-  assert.deepEqual(paths('strategy'), ['backtest', 'temperature-lab', 'notes'])
+  assert.deepEqual(paths('strategy'), ['backtest', 'temperature-lab', 'ai', 'notes'])
   assert.deepEqual(paths('portfolio'), ['portfolio', 'sim', 'calendar'])
   assert.deepEqual(paths('global'), ['crypto', 'predict'])
   assert.deepEqual(paths('system'), ['data', 'quality', 'plugins', 'settings'])
-  assert.deepEqual(paths('strategy', { ...allOn, backtest: false }), ['notes'])
+  assert.deepEqual(paths('strategy', { ...allOn, backtest: false }), ['ai', 'notes'])
+  assert.deepEqual(paths('strategy', allOff), ['ai'], 'P10-C1 AI copilot stays reachable with every module off')
   assert.deepEqual(paths('portfolio', { ...allOn, portfolio: false }), ['sim'], 'sim stays reachable when portfolio is off')
 })
 
-test('all 18 pages are reachable within two clicks when modules are enabled', () => {
+test('all 19 pages are reachable within two clicks when modules are enabled', () => {
   for (const page of PAGE_META) {
     assert.ok(clicksToReach(page.path, allOn) <= 2, `${page.path} needs ${clicksToReach(page.path, allOn)} clicks`)
   }
@@ -86,7 +88,10 @@ test('all 18 pages are reachable within two clicks when modules are enabled', ()
     assert.ok(clicksToReach(page.path, allOff) <= 2, `${page.path} always reachable`)
   }
   assert.equal(clicksToReach('sim', allOff), Infinity)
-  assert.equal(visibleWorkspaces(allOff).length, 4)
+  assert.equal(visibleWorkspaces(allOff).length, 5)
+  assert.equal(clicksToReach('ai', allOn), 2)
+  assert.equal(clicksToReach('ai', allOff), 1)
+  assert.equal(breadcrumbLabel('ai'), 'AI 副驾')
 })
 
 test('disabled pages fall back to an enabled sibling before the home page', () => {
