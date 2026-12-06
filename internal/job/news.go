@@ -334,6 +334,12 @@ func sourceInterval(name string) time.Duration {
 	if name == "eastmoney_notice" {
 		return 90 * time.Second
 	}
+	if name == "cls_telegraph" {
+		return 60 * time.Second // P10-A2：财联社电报温和轮询
+	}
+	if name == "cninfo_notice" {
+		return 120 * time.Second // P10-A2：巨潮全市场公告
+	}
 	if strings.Contains(name, "rss") {
 		return 60 * time.Second
 	}

@@ -82,16 +82,28 @@ func TestFetchRecordsTransportFailureButNotCancellation(t *testing.T) {
 	}
 }
 
-func TestBuiltinSourcesCoverNineHosts(t *testing.T) {
+func TestBuiltinSourcesCoverElevenHosts(t *testing.T) {
 	hosts := map[string]bool{}
 	for _, s := range NewBuiltin(nil) {
-		u, err := url.Parse(s.(*Source).endpoint)
+		endpoint := ""
+		switch src := s.(type) {
+		case *Source:
+			endpoint = src.endpoint
+		case *clsSource:
+			endpoint = src.endpoint
+		case *cninfoNoticeSource:
+			endpoint = src.client.QueryURL
+		default:
+			t.Fatalf("unexpected builtin source type %T", s)
+		}
+		u, err := url.Parse(endpoint)
 		if err != nil {
 			t.Fatal(err)
 		}
 		hosts[u.Host] = true
 	}
-	if len(hosts) != 9 {
-		t.Fatalf("builtin news hosts = %d (%v), want 9 distinct source-health rows", len(hosts), hosts)
+	// P10-A2：新增财联社（www.cls.cn）与巨潮（www.cninfo.com.cn）
+	if len(hosts) != 11 {
+		t.Fatalf("builtin news hosts = %d (%v), want 11 distinct source-health rows", len(hosts), hosts)
 	}
 }

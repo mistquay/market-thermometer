@@ -1,0 +1,152 @@
+package job
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"market-thermometer/internal/datasource/events"
+	"market-thermometer/internal/store"
+)
+
+type fakeEvents struct {
+	mu    sync.Mutex
+	calls []events.Kind
+	block chan struct{}
+	fail  map[events.Kind]error
+	data  map[events.Kind][]events.Event
+}
+
+func (f *fakeEvents) Fetch(ctx context.Context, kind events.Kind, q events.Query) ([]events.Event, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, kind)
+	block := f.block
+	f.mu.Unlock()
+	if block != nil {
+		<-block
+	}
+	if q.From == "" || q.Limit <= 0 {
+		return nil, errors.New("window missing")
+	}
+	if err := f.fail[kind]; err != nil {
+		return nil, err
+	}
+	return f.data[kind], nil
+}
+
+func TestEventSyncerP10(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "events.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	fake := &fakeEvents{
+		fail: map[events.Kind]error{events.KindSurvey: errors.New("http 403")},
+		data: map[events.Kind][]events.Event{
+			events.KindForecast: {{Kind: events.KindForecast, Code: "600519", Name: "贵州茅台", Date: "2026-12-02", Title: "业绩预告（2026年报）：预增"}, {Kind: events.KindForecast, Code: "000002", Date: "2026-12-02", Title: "业绩预告（2026年报）：预亏"}},
+			events.KindLockup:   {{Kind: events.KindLockup, Code: "600519", Name: "贵州茅台", Date: "2027-01-05", Title: "限售解禁：首发原股东限售股份"}},
+			events.KindHolder:   {{Kind: events.KindHolder, Code: "510300", Date: "2026-12-01", Title: "股东减持：某基金"}},
+		},
+	}
+	syncer := NewEventSyncer(st, fake)
+	syncer.now = func() time.Time { return now }
+
+	// 自选为空：不发请求
+	rep, err := syncer.Sync(ctx, "", nil)
+	if err != nil || rep.Message == "" || len(fake.calls) != 0 {
+		t.Fatalf("empty watch rep=%+v err=%v calls=%v", rep, err, fake.calls)
+	}
+	if err := st.WatchStock(ctx, store.SecStock, "600519", now); err != nil {
+		t.Fatal(err)
+	}
+	// 用户 CSV 导入的同名事件必须保留
+	csv := store.CorporateEvent{Kind: store.SecStock, Code: "600519", Type: "lockup", Date: "2027-01-05", Title: "贵州茅台 限售解禁：首发原股东限售股份", Source: "csv"}
+	if err := st.ImportCorporateEvents(ctx, []store.CorporateEvent{csv}, now); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = syncer.Sync(ctx, EventScopeWatch, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Codes != 1 || len(rep.Kinds) != 5 || rep.Inserted != 1 {
+		t.Fatalf("rep=%+v", rep)
+	}
+	for _, k := range rep.Kinds {
+		if k.Kind == events.KindSurvey && k.Error == "" {
+			t.Fatal("失败子源应记录错误")
+		}
+		if k.Kind == events.KindForecast && (k.Fetched != 2 || k.Kept != 1 || k.Inserted != 1) {
+			t.Fatalf("forecast=%+v", k)
+		}
+		if k.Kind == events.KindLockup && (k.Kept != 1 || k.Inserted != 0) {
+			t.Fatalf("lockup 应命中 CSV 已有行不覆盖: %+v", k)
+		}
+	}
+	items, err := st.CorporateEvents(ctx, map[string]string{"stock:600519": store.SecStock}, "2026-11-01", "2027-02-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := map[string]string{}
+	for _, it := range items {
+		sources[it.Type] = it.Source
+	}
+	if sources["lockup"] != "csv" || sources["earnings_forecast"] != EventSource {
+		t.Fatalf("sources=%v", sources)
+	}
+	// 冷却
+	if _, err := syncer.Sync(ctx, EventScopeWatch, nil); !errors.Is(err, ErrEventSyncCooldown) {
+		t.Fatalf("want cooldown, got %v", err)
+	}
+	now = now.Add(4 * time.Minute)
+	// 全市场：基金代码按 fund 落库；幂等
+	rep, err = syncer.Sync(ctx, EventScopeMarket, []events.Kind{events.KindForecast, events.KindHolder})
+	if err != nil || rep.Inserted != 2 {
+		t.Fatalf("market rep=%+v err=%v", rep, err)
+	}
+	fund, _ := st.CorporateEvents(ctx, map[string]string{"fund:510300": store.SecFund}, "2026-11-01", "2027-02-01")
+	if len(fund) != 1 || fund[0].Kind != store.SecFund {
+		t.Fatalf("fund=%+v", fund)
+	}
+	// 全部失败返回错误
+	now = now.Add(4 * time.Minute)
+	if _, err := syncer.Sync(ctx, EventScopeMarket, []events.Kind{events.KindSurvey}); err == nil {
+		t.Fatal("全部失败应报错")
+	}
+	if _, err := syncer.Sync(ctx, "bad", nil); err == nil {
+		t.Fatal("非法 scope 应报错")
+	}
+}
+
+func TestEventSyncerBusy(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "events-busy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	fake := &fakeEvents{block: make(chan struct{})}
+	syncer := NewEventSyncer(st, fake)
+	done := make(chan struct{})
+	go func() {
+		_, _ = syncer.Sync(context.Background(), EventScopeMarket, []events.Kind{events.KindForecast})
+		close(done)
+	}()
+	for {
+		fake.mu.Lock()
+		n := len(fake.calls)
+		fake.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := syncer.Sync(context.Background(), EventScopeMarket, nil); !errors.Is(err, ErrEventSyncBusy) {
+		t.Fatalf("want busy, got %v", err)
+	}
+	close(fake.block)
+	<-done
+}

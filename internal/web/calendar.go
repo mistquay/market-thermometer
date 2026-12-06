@@ -60,7 +60,7 @@ func (s *Server) eventCalendar(w http.ResponseWriter, r *http.Request) {
 	for _, event := range corporate {
 		items = append(items, map[string]any{"id": event.ID, "kind": event.Kind, "code": event.Code, "type": event.Type, "title": event.Title, "date": event.Date, "source": event.Source})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"from": fromDate, "to": toDate, "source": "local/csv", "fallback": "没有免费 A 股事件源时，请导入 CSV（kind,code,type,date,title）", "items": items})
+	writeJSON(w, http.StatusOK, map[string]any{"from": fromDate, "to": toDate, "source": "local/csv/eastmoney_events", "syncAvailable": s.opt.Events != nil, "fallback": "可点击「同步最新事件」联网拉取业绩预告、解禁、增减持、回购与机构调研，也可导入 CSV（kind,code,type,date,title）", "items": items})
 }
 
 func (s *Server) importCorporateEvents(w http.ResponseWriter, r *http.Request) {

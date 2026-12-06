@@ -35,6 +35,7 @@ import (
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
 	_ "market-thermometer/internal/datasource/binance" // X2：注册内置币安源（现货镜像降级 + 永续），与 okx 一样优先于同名外部插件
+	"market-thermometer/internal/datasource/events"
 	newsds "market-thermometer/internal/datasource/news"
 	_ "market-thermometer/internal/derived/ma200"
 	"market-thermometer/internal/engine"
@@ -665,6 +666,7 @@ func cmdServe(args []string) error {
 		}
 	}
 
+	eventSyncer := job.NewEventSyncer(a.store, events.New(directHTTP(25*time.Second)))
 	webSrv := web.New(web.Options{
 		PasswordHash:  a.cfg.AdminPasswordHash,
 		TrustProxy:    *trustProxy,
@@ -684,6 +686,7 @@ func cmdServe(args []string) error {
 		ConfigSource:  a.cfgSource,
 		News:          a.news,
 		TDXMonitor:    a.tdxMonitor,
+		Events:        eventSyncer,
 	}, a.store, a.hub, a.runner)
 	a.webSrv = webSrv
 	webSrv.ConfigureLiveCrypto(activePluginsOfKind(plugin.KindCrypto, a.cfg.Crypto.Sources), cryptoProxy(a.cfg))
@@ -778,6 +781,9 @@ func cmdServe(args []string) error {
 	}
 	a.startServeTDXBoards(ctx, *schedule)
 	a.startServeCalendar(ctx, *schedule)
+	if *schedule {
+		go eventSyncer.Run(ctx) // P10-A2：每天 18:00 后同步一次自选 + 持仓事件
+	}
 	log.Printf("mt %s (%s) listening on http://%s  允许的 Host: %v  已启用指标源: %v  分析引擎: %s", version, commit, a.cfg.Listen, a.cfg.AllowedHosts, a.hub.Sources(), store.AnalyticalEngine)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err

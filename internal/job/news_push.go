@@ -324,6 +324,7 @@ var newsSourceLabels = map[string]string{
 	"eastmoney_101": "东方财富", "eastmoney_102": "东方财富", "eastmoney_notice": "东方财富公告",
 	"sina_724": "新浪", "wallstreetcn": "华尔街见闻", "ths_724": "同花顺", "jin10": "金十",
 	"okx_announce": "OKX 公告", "coindesk_rss": "CoinDesk", "cointelegraph_rss": "Cointelegraph",
+	"cls_telegraph": "财联社", "cninfo_notice": "巨潮公告",
 }
 
 // NewsSourceLabel 返回新闻来源中文名（未知来源原样返回），供推送与盘后简报共用。

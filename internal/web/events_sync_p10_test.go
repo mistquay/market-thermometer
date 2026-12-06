@@ -1,0 +1,95 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/datasource/events"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/store"
+)
+
+type webFakeEvents struct{ fail bool }
+
+func (f webFakeEvents) Fetch(_ context.Context, kind events.Kind, _ events.Query) ([]events.Event, error) {
+	if f.fail || kind == events.KindSurvey {
+		return nil, errors.New("http 403")
+	}
+	return []events.Event{{Kind: kind, Code: "600519", Name: "贵州茅台", Date: "2026-12-04", Title: kind.Label() + "：示例"}}, nil
+}
+
+func newEventsServer(t *testing.T, fetch job.EventFetcher) (http.Handler, *store.Store) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	hub, err := ds.NewHub(ds.Env{}, []string{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, _ := bcrypt.GenerateFromPassword([]byte("correct-horse"), bcrypt.MinCost)
+	opt := Options{PasswordHash: string(hash)}
+	if fetch != nil {
+		opt.Events = job.NewEventSyncer(st, fetch)
+	}
+	return New(opt, st, hub, job.NewRunner(st, hub, market.CN, time.Now())).Handler(), st
+}
+
+func TestEventsSyncEndpointP10(t *testing.T) {
+	h, st := newEventsServer(t, webFakeEvents{})
+	cookies := testAdminCookies(t, h)
+	if w := do(h, http.MethodPost, "/api/events/sync", `{}`, nil, "http://mt.local"); w.Code != http.StatusUnauthorized {
+		t.Fatalf("未登录应 401: %d", w.Code)
+	}
+	if w := do(h, http.MethodPost, "/api/events/sync", `{"scope":"all"}`, cookies, "http://mt.local"); w.Code != http.StatusBadRequest {
+		t.Fatalf("非法 scope: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, http.MethodPost, "/api/events/sync", `{"kinds":["bogus"]}`, cookies, "http://mt.local"); w.Code != http.StatusBadRequest {
+		t.Fatalf("非法 kind: %d %s", w.Code, w.Body)
+	}
+	if err := st.WatchStock(t.Context(), store.SecStock, "600519", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, http.MethodPost, "/api/events/sync", `{"scope":"watchlist"}`, cookies, "http://mt.local")
+	if w.Code != http.StatusOK {
+		t.Fatalf("sync: %d %s", w.Code, w.Body)
+	}
+	var rep job.EventSyncReport
+	if err := json.Unmarshal(w.Body.Bytes(), &rep); err != nil || rep.Inserted != 4 || len(rep.Kinds) != 5 {
+		t.Fatalf("rep=%+v err=%v", rep, err)
+	}
+	if w := do(h, http.MethodPost, "/api/events/sync", ``, cookies, "http://mt.local"); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("冷却期应 429: %d", w.Code)
+	}
+	cal := do(h, http.MethodGet, "/api/calendar/events?from=1764000000&to=1830000000", "", cookies, "")
+	var body struct {
+		SyncAvailable bool             `json:"syncAvailable"`
+		Items         []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(cal.Body.Bytes(), &body); err != nil || !body.SyncAvailable || len(body.Items) != 4 {
+		t.Fatalf("calendar: %s err=%v", cal.Body, err)
+	}
+}
+
+func TestEventsSyncEndpointUnavailableAndAllFailed(t *testing.T) {
+	h, _ := newEventsServer(t, nil)
+	if w := do(h, http.MethodPost, "/api/events/sync", `{}`, testAdminCookies(t, h), "http://mt.local"); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("未启用应 503: %d", w.Code)
+	}
+	h2, _ := newEventsServer(t, webFakeEvents{fail: true})
+	w := do(h2, http.MethodPost, "/api/events/sync", `{"scope":"market"}`, testAdminCookies(t, h2), "http://mt.local")
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("全部失败应 502: %d %s", w.Code, w.Body)
+	}
+}

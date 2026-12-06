@@ -48,6 +48,7 @@ type Options struct {
 	PMArb         *job.PMArbMonitor           // 后台套利扫描器；为 nil 时按需创建
 	News          *job.NewsHub                // 实时新闻采集与 SSE 发布器
 	TDXMonitor    *job.TDXMonitor             // T2 资金流/异动/涨跌排行按需监控；为 nil 时接口返回 available:false
+	Events        *job.EventSyncer            // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
 	Config        *config.Config              // 启动时生效的完整配置（只读回退）
 	ConfigSource  string                      // 配置来源：db | default | imported
 }

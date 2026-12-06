@@ -47,6 +47,8 @@ func NewBuiltin(client *http.Client) []ds.NewsSource {
 		&Source{name: "okx_announce", endpoint: "https://www.okx.com/api/v5/support/announcements?locale=zh-CN&page=1&limit=20", client: client, interval: 90 * time.Second, headers: common},
 		&Source{name: "coindesk_rss", endpoint: "https://www.coindesk.com/arc/outboundfeeds/rss/", client: client, interval: 60 * time.Second, headers: http.Header{"User-Agent": []string{"Mozilla/5.0"}, "Accept": []string{"application/rss+xml,application/xml"}}},
 		&Source{name: "cointelegraph_rss", endpoint: "https://cointelegraph.com/rss", client: client, interval: 60 * time.Second, headers: http.Header{"User-Agent": []string{"Mozilla/5.0"}, "Accept": []string{"application/rss+xml,application/xml"}}},
+		newCLS(client),          // P10-A2 财联社电报（本地签名，零 Key）
+		newCninfoNotice(client), // P10-A2 巨潮全市场公告（默认关闭，补充源）
 	}
 }
 
