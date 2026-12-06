@@ -127,3 +127,19 @@ export function aiStatusText(resp) {
   if (!st.effectiveConfigured) return st.reason ? `未生效：${st.reason}` : '未生效'
   return `已生效 · 来源：${SOURCE_LABEL[st.source] ?? st.source} · 模型 ${st.effectiveModel ?? ''}`
 }
+
+/** mcpServers JSON 片段（Antigravity / Cursor / Claude Desktop 通用格式）。 */
+export function mcpServersJSON(resp) {
+  if (!resp) return ''
+  const name = resp.serverName || 'market-thermometer'
+  return JSON.stringify({ mcpServers: { [name]: { command: resp.command, args: resp.args ?? [] } } }, null, 2)
+}
+
+const shellQuote = (value) => (/^[A-Za-z0-9_./:\-]+$/.test(value) ? value : `"${String(value).replace(/"/g, '\\"')}"`)
+
+/** Claude Code 一行添加命令。 */
+export function claudeCodeCommand(resp) {
+  if (!resp) return ''
+  const name = resp.serverName || 'market-thermometer'
+  return ['claude', 'mcp', 'add', name, '--', resp.command, ...(resp.args ?? [])].map(shellQuote).join(' ')
+}

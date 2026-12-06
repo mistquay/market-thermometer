@@ -259,6 +259,8 @@ export type AIConfigResp = {
 export type AIConfigSaveBody = AIConfig & { apiKey?: string; clearApiKey?: boolean; newsLlmTags: boolean }
 export type AIProbeBody = { baseUrl: string; model: string; apiKey?: string; useProxy: boolean }
 export type AIProbeResult = { ok: boolean; latencyMs: number; model: string; replyPreview?: string; error?: string }
+// P10-B3 mt mcp 接入：只读工具清单与启动参数。
+export type AIToolsResp = { serverName: string; tools: { name: string; description: string }[]; command: string; args: string[]; note?: string }
 
 // X2 永续合约行情与同步配置（crypto.perp），默认关闭。
 export type CryptoPerpConfig = {

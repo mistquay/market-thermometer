@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bot, PlugZap, RefreshCw, Save, Trash2 } from 'lucide-react'
-import { api, ApiError, type AIConfigResp, type AIProbeResult } from './api'
-import { AI_PRESETS, aiProbeBody, aiSaveBody, aiStatusText, applyPreset, hostChanged, presetOf, readAIForm, validateAIForm, type AIForm } from './aiSettings.mjs'
+import { Bot, Copy, PlugZap, RefreshCw, Save, Server, Trash2 } from 'lucide-react'
+import { api, ApiError, type AIConfigResp, type AIProbeResult, type AIToolsResp } from './api'
+import { AI_PRESETS, aiProbeBody, aiSaveBody, aiStatusText, applyPreset, claudeCodeCommand, hostChanged, mcpServersJSON, presetOf, readAIForm, validateAIForm, type AIForm } from './aiSettings.mjs'
 import { useToast } from './ui/Feedback'
 
 // P10-B1：AI 投研配置 Tab。密钥只进不出：输入框永不回填掩码，已设置状态只在提示文字中展示。
@@ -156,7 +156,7 @@ export default function AISettingsTab({ onSaved }: { onSaved: (resp: AIConfigRes
               <input className="input" type="number" min={1} max={20} value={form.maxToolSteps} onChange={(e) => set({ maxToolSteps: Number(e.target.value) })} />
             </label>
             <label className="field">
-              <span>每日调用配额</span>
+              <span>每日对话次数上限</span>
               <input className="input" type="number" min={1} max={100000} value={form.dailyLimit} onChange={(e) => set({ dailyLimit: Number(e.target.value) })} />
             </label>
           </div>
@@ -191,6 +191,76 @@ export default function AISettingsTab({ onSaved }: { onSaved: (resp: AIConfigRes
         </label>
         <p className="muted mt-2 mb-0 text-xs">与上方配置一起保存；新闻标题作为不可信数据送入模型，不会执行其中的指令。</p>
       </section>
+      <MCPAccessCard />
     </>
+  )
+}
+
+// P10-B3：MCP 外部客户端接入指引。工具清单与启动参数来自 GET /api/ai/tools，与 Web 副驾共用同一只读注册表。
+function MCPAccessCard() {
+  const [tools, setTools] = useState<AIToolsResp | null>(null)
+  const [error, setError] = useState('')
+  const toast = useToast()
+  useEffect(() => {
+    api.aiTools().then(setTools, (e: Error) => setError(e.message || '工具清单加载失败'))
+  }, [])
+  const copy = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success(`已复制${label}`)
+    } catch {
+      toast.error('复制失败，请手动选择文本复制')
+    }
+  }
+  const json = mcpServersJSON(tools)
+  const command = claudeCodeCommand(tools)
+  return (
+    <details className="panel overflow-hidden" id="mcp-access">
+      <summary className="panel-head cursor-pointer border-b border-[var(--line)]">
+        <Server className="h-4 w-4 text-[var(--accent)]" />
+        <strong>MCP 外部客户端接入</strong>
+        <span className="muted text-xs">让 Claude Code / Antigravity / Cursor 直接调用本机只读投研工具（不需要上方的模型配置）</span>
+      </summary>
+      <div className="flex flex-col gap-3 p-4 text-sm">
+        {error && <p className="bad-text m-0 text-xs" role="alert">{error}</p>}
+        {!tools && !error && <p className="muted m-0 text-xs">加载工具清单中…</p>}
+        {tools && (
+          <>
+            <p className="m-0 text-xs">
+              当前暴露 <strong>{tools.tools.length}</strong> 个只读工具（不会下单、改配置或删数据；外部新闻/公告/问答文本以不可信分隔块返回）：
+            </p>
+            <ul className="m-0 grid gap-1 pl-4 text-xs md:grid-cols-2">
+              {tools.tools.map((t) => (
+                <li key={t.name}>
+                  <code>{t.name}</code>
+                  <span className="muted"> — {t.description}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-[var(--ink-2)]">Claude Code（终端执行）</span>
+                <button type="button" className="btn btn-ghost h-7 px-2.5 text-xs" onClick={() => copy(command, ' Claude Code 命令')}>
+                  <Copy className="h-3.5 w-3.5" />
+                  复制
+                </button>
+              </div>
+              <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-all rounded bg-[var(--bg-subtle)] p-2 text-xs">{command}</pre>
+            </div>
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-[var(--ink-2)]">Antigravity / Cursor / Claude Desktop（mcpServers 配置）</span>
+                <button type="button" className="btn btn-ghost h-7 px-2.5 text-xs" onClick={() => copy(json, ' mcpServers 配置')}>
+                  <Copy className="h-3.5 w-3.5" />
+                  复制
+                </button>
+              </div>
+              <pre className="m-0 overflow-x-auto rounded bg-[var(--bg-subtle)] p-2 text-xs">{json}</pre>
+            </div>
+            {tools.note && <p className="muted m-0 text-xs">{tools.note}</p>}
+          </>
+        )}
+      </div>
+    </details>
   )
 }

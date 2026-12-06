@@ -88,3 +88,19 @@ test('AI settings tab is a separate component, never renders the stored key and 
   assert.match(tab, /测试连接/)
   assert.match(tab, /newsLlmTags/)
 })
+
+test('MCP snippets carry the executable and db path from /api/ai/tools', async () => {
+  const { mcpServersJSON, claudeCodeCommand } = await import('./aiSettings.mjs')
+  const exe = String.raw`D:\apps\mt\mt.exe`
+  const db = String.raw`D:\data dir\mt.db`
+  const resp = { serverName: 'market-thermometer', tools: [], command: exe, args: ['mcp', '-db', db] }
+  const parsed = JSON.parse(mcpServersJSON(resp))
+  assert.deepEqual(parsed, { mcpServers: { 'market-thermometer': { command: exe, args: ['mcp', '-db', db] } } })
+  assert.equal(claudeCodeCommand(resp), `claude mcp add market-thermometer -- "${exe}" mcp -db "${db}"`)
+  assert.equal(claudeCodeCommand({ ...resp, command: '/usr/local/bin/mt', args: ['mcp', '-db', '/srv/mt.db'] }), 'claude mcp add market-thermometer -- /usr/local/bin/mt mcp -db /srv/mt.db')
+  assert.equal(mcpServersJSON(null), '')
+  const tab = await readFile(new URL('./AISettingsTab.tsx', import.meta.url), 'utf8')
+  assert.match(tab, /api\.aiTools\(\)/)
+  assert.match(tab, /MCP 外部客户端接入/)
+  assert.match(tab, /navigator\.clipboard\.writeText/)
+})

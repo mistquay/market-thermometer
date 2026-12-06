@@ -1,4 +1,4 @@
-import type { AIConfigResp, AIConfigSaveBody, AIProbeBody, AppConfig } from './api'
+import type { AIConfigResp, AIConfigSaveBody, AIProbeBody, AIToolsResp, AppConfig } from './api'
 
 export type AIPreset = { id: string; label: string; baseUrl: string; model: string; needsKey: boolean }
 export type AIForm = {
@@ -26,3 +26,5 @@ export function aiSaveBody(form: AIForm): AIConfigSaveBody
 export function aiProbeBody(form: AIForm): AIProbeBody
 export function withSavedAI(latest: AppConfig, resp: AIConfigResp): AppConfig
 export function aiStatusText(resp: AIConfigResp | null | undefined): string
+export function mcpServersJSON(resp: AIToolsResp | null | undefined): string
+export function claudeCodeCommand(resp: AIToolsResp | null | undefined): string
