@@ -18,6 +18,11 @@ func (s *Server) registerAuthRoutes(api *http.ServeMux) {
 	api.HandleFunc("PUT /api/ai/config", s.auth(s.aiConfigSave))
 	api.HandleFunc("POST /api/ai/test", s.auth(s.aiTest))
 	api.HandleFunc("GET /api/ai/tools", s.auth(s.aiToolsList))
+	api.HandleFunc("GET /api/ai/sessions", s.auth(s.aiSessionsList))
+	api.HandleFunc("POST /api/ai/sessions", s.auth(s.aiSessionCreate))
+	api.HandleFunc("GET /api/ai/sessions/{id}", s.auth(s.aiSessionGet))
+	api.HandleFunc("DELETE /api/ai/sessions/{id}", s.auth(s.aiSessionDelete))
+	api.HandleFunc("POST /api/ai/chat", s.auth(s.aiChat))
 }
 
 func (s *Server) registerResearchRoutes(api *http.ServeMux) {

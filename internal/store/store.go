@@ -168,6 +168,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"corporate-events", st.migrateCorporateEvents},
 		{"appconfig", st.migrateAppConfig},
 		{"ai-usage", st.migrateAIUsage},
+		{"ai-chat", st.migrateAIChat},
 		{"plugins", st.migratePlugins},
 		{"trade-calendar", st.migrateTradeCalendar},
 		{"source-health", st.migrateSourceHealth},

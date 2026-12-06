@@ -68,7 +68,8 @@ type Server struct {
 	limiter      *loginLimiter
 	ai           *ai.Runtime
 	aiTestGate   aiTestGate
-	configSaveMu sync.Mutex // 串行化整份配置与 AI 配置的读-改-写
+	aiChats      atomic.Int32 // P10-C1 同时进行的副驾对话数
+	configSaveMu sync.Mutex   // 串行化整份配置与 AI 配置的读-改-写
 	aiToolsOnce  sync.Once
 	aiTools      *tools.Registry
 	startedAt    time.Time
