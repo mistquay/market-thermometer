@@ -238,8 +238,10 @@ type ScreenItem struct {
 
 var (
 	redKeywords    = []string{"立案", "被调查", "行政处罚", "处罚决定", "市场禁入", "终止上市", "退市", "暂停上市", "财务造假", "欺诈发行", "重大违法", "破产", "无法表示意见", "否定意见", "实控人被", "董事长被", "留置"}
-	yellowKeywords = []string{"减持", "解禁", "预亏", "首亏", "续亏", "增亏", "预减", "略减", "亏损", "下滑", "下降", "问询函", "关注函", "监管函", "警示函", "监管措施", "纪律处分", "通报批评", "诉讼", "仲裁", "质押", "冻结", "违约", "逾期", "减值", "商誉", "风险提示", "终止", "延期", "辞职"}
-	badForecast    = []string{"预减", "略减", "首亏", "续亏", "增亏", "预亏", "亏损"}
+	yellowKeywords = []string{"减持", "解禁", "预亏", "首亏", "续亏", "增亏", "预减", "略减", "亏损", "问询函", "关注函", "监管函", "警示函", "监管措施", "纪律处分", "通报批评", "诉讼", "仲裁", "质押", "冻结", "违约", "逾期", "减值", "商誉", "风险提示"}
+	// 否定或利好语境（如「终止减持计划」）不算黄色风险。
+	yellowExempt = []string{"终止减持", "取消减持", "提前终止减持", "不减持", "无减持", "解除质押", "解除冻结"}
+	badForecast  = []string{"预减", "略减", "首亏", "续亏", "增亏", "预亏", "亏损"}
 )
 
 func keywordHit(text string, words []string) string {
@@ -295,11 +297,15 @@ func (s *Server) screenProposal(ctx context.Context, codes []string) ([]ScreenIt
 			if seen[key] {
 				continue
 			}
-			text := n.Title + " " + n.Content
-			level, hit := "", ""
-			if hit = keywordHit(text, redKeywords); hit != "" {
+			// 红色词只看标题；正文只在该新闻仅关联本标的时才看，避免多代码快讯/综述正文里别家的「立案」「退市」误伤。
+			text := n.Title
+			if len(n.Codes) == 1 {
+				text += " " + n.Content
+			}
+			level := ""
+			if keywordHit(text, redKeywords) != "" {
 				level = "red"
-			} else if hit = keywordHit(n.Title, yellowKeywords); hit != "" || n.LLMSentiment == "利空" {
+			} else if (keywordHit(n.Title, yellowKeywords) != "" && keywordHit(n.Title, yellowExempt) == "") || n.LLMSentiment == "利空" {
 				level = "yellow"
 			}
 			if level == "" {

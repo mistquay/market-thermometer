@@ -298,3 +298,31 @@ func TestResearchBriefWatchFocusSection(t *testing.T) {
 		t.Fatalf("block = %q", block)
 	}
 }
+
+// 多代码快讯正文里别家公司的「立案」不误伤；否定/利好语境不报黄。
+func TestScreenProposalKeywordScopeAvoidsFalsePositives(t *testing.T) {
+	h, cookies, st, srv := newChatServer(t, "", nil)
+	srv.now = func() time.Time { return workflowNow }
+	ts := workflowNow.Add(-2 * time.Hour).UnixMilli()
+	if _, err := st.SaveNews(t.Context(), []ds.NewsItem{
+		{ID: "m1", Source: "sina_724", TS: ts, Title: "两市早盘综述", Content: "另一家公司被证监会立案调查", Codes: []string{"600005", "600006"}, Tags: []string{}, Importance: 2, Market: "cn"},
+		{ID: "m2", Source: "eastmoney_notice", TS: ts, Title: "关于终止减持计划的公告", Codes: []string{"600005"}, Tags: []string{"announcement"}, Importance: 2, Market: "cn"},
+		{ID: "m3", Source: "sina_724", TS: ts, Title: "成本下降带动毛利率提升", Codes: []string{"600005"}, Tags: []string{}, Importance: 2, Market: "cn"},
+		{ID: "m4", Source: "eastmoney_notice", TS: ts, Title: "重大事项公告", Content: "公司于近日收到立案告知书", Codes: []string{"600006"}, Tags: []string{"announcement"}, Importance: 2, Market: "cn"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := do(h, http.MethodPost, "/api/ai/screen/proposal", `{"codes":["600005","600006"]}`, cookies, "http://mt.local")
+	var out struct {
+		Items []ScreenItem `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Items) != 2 {
+		t.Fatalf("screen = %d %s", rec.Code, rec.Body)
+	}
+	if out.Items[0].Level != "green" || len(out.Items[0].Reasons) != 0 {
+		t.Fatalf("600005 should be green: %+v", out.Items[0])
+	}
+	if out.Items[1].Level != "red" || out.Items[1].Reasons[0].Text != "重大事项公告" {
+		t.Fatalf("600006 single-code content should be red: %+v", out.Items[1])
+	}
+}
