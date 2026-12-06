@@ -803,6 +803,7 @@ func cmdServe(args []string) error {
 		return err
 	}
 	<-shutdownDone
+	a.crypto.WaitBackfill() // 生命周期 ctx 已取消：等回填 goroutine 退出后再由 defer 关库
 	return nil
 }
 

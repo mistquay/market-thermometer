@@ -133,8 +133,17 @@ func (c *CryptoSyncer) StartBackfill(req BackfillRequest) error {
 	c.backfillCancel = cancel
 	c.backfillState = BackfillStatus{State: "running", Venue: req.Venue, Market: req.Market, Symbol: req.Symbol,
 		Interval: req.Interval, Days: req.Days, StartedAt: time.Now().UnixMilli()}
-	go c.runBackfill(ctx, req)
+	c.backfillWG.Go(func() { c.runBackfill(ctx, req) })
 	return nil
+}
+
+// WaitBackfill 阻塞到已启动的回填 goroutine 全部退出（调用方应先取消生命周期 ctx 或 CancelBackfill）。
+// 服务退出与测试清理须按「取消 → WaitBackfill → 关闭存储」顺序，避免 Windows 下库文件仍被占用。
+func (c *CryptoSyncer) WaitBackfill() {
+	if c == nil {
+		return
+	}
+	c.backfillWG.Wait()
 }
 
 // BackfillState 返回当前或最近一次回填任务状态。

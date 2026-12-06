@@ -28,13 +28,23 @@ func (backfillBlockSource) Price(context.Context, string) (float64, error) { ret
 
 // X3：回填 REST——鉴权/CSRF、400 校验、409 忙、DELETE 取消与状态。
 func TestCryptoBackfillREST(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "backfill-web.db"))
+	// 清理顺序（t.Cleanup 后进先出）：取消生命周期 → 等回填 goroutine 退出 → 关闭存储 → 最后才删 TempDir；
+	// 否则 Windows 下 backfill-web-market.duckdb 仍被占用，TempDir RemoveAll 报 unlinkat 失败。
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "backfill-web.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	life, stop := context.WithCancel(context.Background())
 	syncer := job.NewCryptoSyncer(st, []ds.KlineSource{backfillBlockSource{}}, []string{"BTCUSDT"}, map[string]int{"1h": 7}, 0)
-	syncer.AttachLifecycle(t.Context())
+	syncer.AttachLifecycle(life)
+	t.Cleanup(func() {
+		stop()
+		syncer.WaitBackfill()
+		if err := st.Close(); err != nil {
+			t.Errorf("关闭存储：%v", err)
+		}
+	})
 	hub, err := ds.NewHub(ds.Env{}, []string{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)

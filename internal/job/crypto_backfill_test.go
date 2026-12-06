@@ -40,12 +40,10 @@ func fastBackfillGap(c *CryptoSyncer) { c.backfillGap = time.Millisecond }
 // stopBackfillCleanup 测试结束前取消任务并等待回填 goroutine 退出（RO4：Fatal 后不留后台 goroutine）。
 func stopBackfillCleanup(t *testing.T, c *CryptoSyncer) {
 	t.Helper()
+	// 须在 newPerpSyncer 之后注册：LIFO 下先取消并等回填 goroutine 真正退出，再关库、删 TempDir。
 	t.Cleanup(func() {
 		c.CancelBackfill()
-		deadline := time.Now().Add(15 * time.Second)
-		for c.BackfillState().State == "running" && time.Now().Before(deadline) {
-			time.Sleep(2 * time.Millisecond)
-		}
+		c.WaitBackfill()
 	})
 }
 
