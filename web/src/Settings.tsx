@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bell, Clock, Coins, FileCheck2, Newspaper, Plus, RefreshCw, Save, Send, Shield, Trash2 } from 'lucide-react'
-import { api, ApiError, type AppConfig, type AppConfigResp, type AppConfigSaveResp, type AuditEntry, type NotifyChannel, type NotifyKind, type NotifyState } from './api'
+import { Bell, Bot, Clock, Coins, FileCheck2, Newspaper, Plus, RefreshCw, Save, Send, Shield, Trash2 } from 'lucide-react'
+import { api, ApiError, type AIConfigResp, type AppConfig, type AppConfigResp, type AppConfigSaveResp, type AuditEntry, type NotifyChannel, type NotifyKind, type NotifyState } from './api'
 import { PERP_VENUES, mergeConfigSection, readPerpForm, saveResultMessage, validatePerpForm, withCryptoPerp, type PerpForm } from './settingsConfig.mjs'
 import { ConfigPanel } from './ConfigPanel'
+import AISettingsTab from './AISettingsTab'
+import { withSavedAI } from './aiSettings.mjs'
 import { defaultNewsPush, readNewsPush, withNewsPush, type NewsPushSettings } from './newsLogic.mjs'
 import { useConfirm, useToast } from './ui/Feedback'
 import WorkspaceTransfer from './WorkspaceTransfer'
 import { setCryptoPalette, useCryptoPalette } from './marketPalette'
 
 type Draft = { id: number; kind: string; name: string; config: Record<string, string>; masked: Record<string, string>; enabled: boolean }
-type SettingsTab = 'notify' | 'system' | 'audit'
+type SettingsTab = 'notify' | 'system' | 'ai' | 'audit'
 
 const ACTION_LABEL: Record<string, string> = {
   'pm.halt': 'PM 全局熔断',
@@ -29,6 +31,8 @@ const ACTION_LABEL: Record<string, string> = {
   'config.save': '网络与基础配置',
   'config.reset': '重置系统配置',
   'events.sync': '同步事件日历',
+  'ai.config': 'AI 投研配置',
+  'ai.test': 'AI 连接测试',
   'auth.setup': '初始化口令',
   'auth.password': '修改登录密码',
   'storage.compact': '三库空间瘦身整理',
@@ -63,7 +67,7 @@ const newsSourceFlags = (sources: string[] | null | undefined): Record<string, b
 
 function initialSettingsTab(): SettingsTab {
   const tab = new URLSearchParams(location.hash.split('?')[1] ?? '').get('tab')
-  return tab === 'system' || tab === 'audit' ? tab : 'notify'
+  return tab === 'system' || tab === 'ai' || tab === 'audit' ? tab : 'notify'
 }
 
 export default function Settings() {
@@ -129,6 +133,11 @@ export default function Settings() {
   const applySaved = useCallback((r: AppConfigSaveResp) => {
     setCfgResp((current) => (current ? { ...current, config: r.config } : current))
   }, [])
+  // P10-B1：AI Tab 经 /api/ai/config 保存后写回共享快照，防止其他卡片用旧快照整份 PUT 回滚 AI 设置。
+  const applyAISaved = useCallback((r: AIConfigResp) => {
+    setCfgResp((current) => (current ? { ...current, config: withSavedAI(current.config, r), aiStatus: r.status } : current))
+    loadAudits()
+  }, [loadAudits])
   const notifySaved = (r: AppConfigSaveResp, okText: string) => {
     applySaved(r)
     const message = saveResultMessage(r, okText)
@@ -315,6 +324,10 @@ export default function Settings() {
         <button type="button" role="tab" aria-selected={tab === 'system'} className={`tab-btn ${tab === 'system' ? 'on' : ''}`} onClick={() => setTab('system')}>
           <Shield className="h-4 w-4" />
           网络代理、密码与存储
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'ai'} className={`tab-btn ${tab === 'ai' ? 'on' : ''}`} onClick={() => setTab('ai')}>
+          <Bot className="h-4 w-4" />
+          AI 投研配置
         </button>
         <button type="button" role="tab" aria-selected={tab === 'audit'} className={`tab-btn ${tab === 'audit' ? 'on' : ''}`} onClick={() => setTab('audit')}>
           <FileCheck2 className="h-4 w-4" />
@@ -727,6 +740,8 @@ export default function Settings() {
         <WorkspaceTransfer onRestored={loadAudits} />
         {cfgResp ? <ConfigPanel resp={cfgResp} onConfigSaved={applySaved} onSaved={loadAudits} /> : !cfgError && <div className="panel empty">加载设置中…</div>}
       </>}
+
+      {tab === 'ai' && <AISettingsTab onSaved={applyAISaved} />}
 
       {tab === 'audit' && (
         <section className="panel">

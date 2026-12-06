@@ -217,7 +217,48 @@ export type AppConfig = {
     push?: NewsPushConfig
     llmTags?: boolean // 新闻 LLM 打标签（默认关闭）
   }
+  ai?: AIConfig // P10-B1：不含密钥（密钥只进不出）
 }
+
+// P10-B1 AI 投研配置（OpenAI 兼容）。响应永不包含明文密钥，只给 apiKeySet 与掩码。
+export type AIConfig = {
+  enabled: boolean
+  provider: string // openai / deepseek / dashscope / zhipu / ollama / custom
+  baseUrl: string
+  model: string
+  timeoutSec: number
+  temperature: number
+  maxToolSteps: number
+  dailyLimit: number
+  useProxy: boolean
+}
+export type AIStatus = {
+  source: 'db' | 'env' | 'none'
+  effectiveConfigured: boolean
+  effectiveBaseUrl?: string
+  effectiveModel?: string
+  apiKeySet: boolean
+  apiKeyMask?: string
+  envConfigured: boolean
+  envApiKeySet: boolean
+  reason?: string
+}
+export type AIConfigResp = {
+  config: AIConfig
+  defaults: AIConfig
+  status: AIStatus
+  apiKey: '' // 恒为空串
+  apiKeySet: boolean
+  apiKeyMask?: string
+  source: AIStatus['source']
+  effectiveConfigured: boolean
+  newsLlmTags: boolean
+  ok?: boolean
+  warnings?: string[] | null
+}
+export type AIConfigSaveBody = AIConfig & { apiKey?: string; clearApiKey?: boolean; newsLlmTags: boolean }
+export type AIProbeBody = { baseUrl: string; model: string; apiKey?: string; useProxy: boolean }
+export type AIProbeResult = { ok: boolean; latencyMs: number; model: string; replyPreview?: string; error?: string }
 
 // X2 永续合约行情与同步配置（crypto.perp），默认关闭。
 export type CryptoPerpConfig = {
@@ -260,6 +301,7 @@ export type AppConfigResp = {
   hotReloadKeys: string[]
   restartKeys: string[]
   pluginsReadOnly: boolean
+  aiStatus?: AIStatus
 }
 
 export type AppConfigSaveResp = { ok: boolean; config: AppConfig; hotApplied?: string[]; restartRequired?: boolean; restartKeys?: string[]; warnings?: string[] | null }

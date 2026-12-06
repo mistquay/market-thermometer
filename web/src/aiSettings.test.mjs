@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { readFile } from 'node:fs/promises'
+import { AI_PRESETS, aiProbeBody, aiSaveBody, aiStatusText, applyPreset, hostChanged, readAIForm, validateAIForm, withSavedAI } from './aiSettings.mjs'
+
+const savedResp = () => ({
+  config: { enabled: true, provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', timeoutSec: 60, temperature: 0.2, maxToolSteps: 8, dailyLimit: 100, useProxy: false },
+  status: { source: 'db', effectiveConfigured: true, effectiveModel: 'deepseek-chat', apiKeySet: true, apiKeyMask: 'sk-***1234', envConfigured: false, envApiKeySet: false },
+  apiKey: '', apiKeySet: true, apiKeyMask: 'sk-***1234', source: 'db', effectiveConfigured: true, newsLlmTags: true,
+})
+
+test('form never prefills the key and save body omits it unless typed or cleared', () => {
+  const form = readAIForm(savedResp())
+  assert.equal(form.apiKey, '', 'mask is never put into the input')
+  assert.equal(form.newsLlmTags, true)
+  const body = aiSaveBody(form)
+  assert.equal('apiKey' in body, false, 'untouched key is not sent, so the backend keeps the stored one')
+  assert.equal('clearApiKey' in body, false)
+  assert.deepEqual(Object.keys(body).sort(), ['baseUrl', 'dailyLimit', 'enabled', 'maxToolSteps', 'model', 'newsLlmTags', 'provider', 'temperature', 'timeoutSec', 'useProxy'])
+  assert.equal(aiSaveBody({ ...form, apiKey: ' sk-new ' }).apiKey, 'sk-new')
+  const cleared = aiSaveBody({ ...form, apiKey: 'sk-new', clearApiKey: true })
+  assert.equal(cleared.clearApiKey, true)
+  assert.equal('apiKey' in cleared, false)
+})
+
+test('presets fill url and model, custom keeps typed values, ollama needs no key', () => {
+  const form = readAIForm(savedResp())
+  assert.deepEqual(AI_PRESETS.map(p => p.id), ['openai', 'deepseek', 'dashscope', 'zhipu', 'ollama', 'custom'])
+  const qwen = applyPreset(form, 'dashscope')
+  assert.equal(qwen.baseUrl, 'https://dashscope.aliyuncs.com/compatible-mode/v1')
+  assert.equal(qwen.provider, 'dashscope')
+  assert.equal(qwen.apiKey, '')
+  const custom = applyPreset(qwen, 'custom')
+  assert.equal(custom.baseUrl, qwen.baseUrl)
+  assert.equal(custom.provider, 'custom')
+  assert.equal(AI_PRESETS.find(p => p.id === 'ollama').needsKey, false)
+  assert.equal(hostChanged(qwen, savedResp().config.baseUrl), true)
+  assert.equal(hostChanged({ ...form, baseUrl: 'https://API.deepseek.com/beta' }, savedResp().config.baseUrl), false)
+  assert.equal(hostChanged(form, ''), false)
+})
+
+test('validation rejects unsafe urls, masks and out-of-range numbers', () => {
+  const form = readAIForm(savedResp())
+  assert.equal(validateAIForm(form), '')
+  assert.match(validateAIForm({ ...form, baseUrl: 'ftp://x' }), /http/)
+  assert.match(validateAIForm({ ...form, baseUrl: 'https://u:p@x.example.com/v1' }), /账号口令/)
+  assert.match(validateAIForm({ ...form, baseUrl: 'https://x.example.com/v1?k=1' }), /查询参数/)
+  assert.match(validateAIForm({ ...form, model: '' }), /模型名/)
+  assert.match(validateAIForm({ ...form, temperature: 3 }), /温度/)
+  assert.match(validateAIForm({ ...form, maxToolSteps: 50 }), /工具步数/)
+  assert.match(validateAIForm({ ...form, apiKey: 'sk-***1234' }), /掩码/)
+  assert.equal(validateAIForm({ ...form, enabled: false, baseUrl: '', model: '' }), '')
+})
+
+test('probe body uses the unsaved form and only sends a typed key', () => {
+  const form = applyPreset(readAIForm(savedResp()), 'ollama')
+  assert.deepEqual(aiProbeBody(form), { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b', useProxy: false })
+  assert.equal(aiProbeBody({ ...form, apiKey: 'sk-typed' }).apiKey, 'sk-typed')
+  assert.equal('apiKey' in aiProbeBody({ ...form, apiKey: 'sk-typed', clearApiKey: true }), false)
+})
+
+test('AI save is merged into the shared AppConfig snapshot so later full saves do not roll it back', () => {
+  const latest = { listen: '127.0.0.1:8080', news: { enabled: true, sources: ['sina_724'], llmTags: false }, ai: { enabled: false, model: '' } }
+  const merged = withSavedAI(latest, savedResp())
+  assert.equal(merged.ai.model, 'deepseek-chat')
+  assert.equal(merged.ai.enabled, true)
+  assert.equal(merged.news.llmTags, true)
+  assert.deepEqual(merged.news.sources, ['sina_724'])
+  assert.equal('apiKey' in merged.ai, false)
+  assert.equal(withSavedAI(null, savedResp()), null)
+})
+
+test('status text names the effective source', () => {
+  assert.match(aiStatusText(savedResp()), /设置页配置/)
+  assert.match(aiStatusText({ status: { source: 'env', effectiveConfigured: true, effectiveModel: 'm' } }), /环境变量/)
+  assert.match(aiStatusText({ status: { source: 'none', effectiveConfigured: false, reason: '未配置模型地址与模型名' } }), /未生效/)
+})
+
+test('AI settings tab is a separate component, never renders the stored key and writes back to the shared snapshot', async () => {
+  const tab = await readFile(new URL('./AISettingsTab.tsx', import.meta.url), 'utf8')
+  const settings = await readFile(new URL('./Settings.tsx', import.meta.url), 'utf8')
+  assert.match(settings, /<AISettingsTab onSaved=\{applyAISaved\} \/>/)
+  assert.match(settings, /withSavedAI\(current\.config, r\)/)
+  assert.match(tab, /type="password"/)
+  assert.match(tab, /value=\{form\.apiKey\}/)
+  assert.doesNotMatch(tab, /value=\{resp\.apiKeyMask/)
+  assert.doesNotMatch(tab, /dangerouslySetInnerHTML/)
+  assert.match(tab, /测试连接/)
+  assert.match(tab, /newsLlmTags/)
+})

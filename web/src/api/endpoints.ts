@@ -1,6 +1,10 @@
 import type {
   AblationResp,
   AlertWatchStatus,
+  AIConfigResp,
+  AIConfigSaveBody,
+  AIProbeBody,
+  AIProbeResult,
   AppConfig,
   AppConfigSaveResp,
   AppConfigResp,
@@ -188,6 +192,9 @@ export const api = {
   saveAppConfig: (cfg: AppConfig, confirmPublic = false) =>
     request<AppConfigSaveResp>('PUT', '/api/config', { ...cfg, confirmPublic }),
   resetAppConfig: () => request<AppConfigSaveResp>('POST', '/api/config/reset'),
+  aiConfig: () => request<AIConfigResp>('GET', '/api/ai/config'),
+  saveAIConfig: (body: AIConfigSaveBody) => request<AIConfigResp>('PUT', '/api/ai/config', body),
+  testAI: (body: AIProbeBody) => request<AIProbeResult>('POST', '/api/ai/test', body),
   testProxy: (httpProxy: string, targetUrl = '') =>
     request<{ ok: boolean; elapsedMs: number; status?: number; error?: string; target: string }>('POST', '/api/config/test-proxy', { httpProxy, targetUrl }),
   me: () => request<{ ok: boolean }>('GET', '/api/auth/me'),
