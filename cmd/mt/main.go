@@ -147,6 +147,7 @@ type app struct {
 	news       *job.NewsHub
 	tdxBoards  *job.TDXBoardSyncer
 	tdxMonitor *job.TDXMonitor
+	ai         *ai.Runtime // P10-B1 投研模型运行时配置，热重载时更新
 }
 
 func defaultDBPath() string {
@@ -285,7 +286,9 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 		pm:         job.NewPMSyncer(st, nil, nil, 30, 10*time.Minute),
 		tdxBoards:  job.NewTDXBoardSyncer(st),
 		tdxMonitor: job.NewTDXMonitor(st),
+		ai:         ai.NewRuntime(),
 	}
+	a.ai.Apply(cfg.AI, cfg.HTTPProxy)
 	selectedNews := a.buildNewsSources(cfg)
 	a.news = job.NewNewsHub(st, selectedNews)
 
@@ -431,6 +434,9 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	metricNames := activePluginsOfKind(plugin.KindMetric, cfg.Sources.Enabled)
 	if err := a.hub.Reload(env, metricNames, cfg.Sources.Routes, cfg.Sources.Options); err != nil {
 		log.Printf("Hub 热重载部分回退: %v", err)
+	}
+	if a.ai != nil {
+		a.ai.Apply(cfg.AI, cfg.HTTPProxy)
 	}
 	stockSrcs, _ := a.applyRuntimeStock(env, cfg)
 	a.applyRuntimeNotify(cfg)
@@ -643,8 +649,8 @@ func cmdServe(args []string) error {
 	newsPush := job.NewNewsPusher(a.store, pusher)
 	newsPush.SetConfig(func() config.NewsPush { return a.currentCfg().News.Push })
 	a.news.SetPusher(newsPush)
-	newsTagger := job.NewNewsTagger(a.store, ai.Complete)
-	newsTagger.SetEnabled(func() bool { return a.currentCfg().News.LLMTags && ai.Configured() })
+	newsTagger := job.NewNewsTagger(a.store, a.ai.Complete)
+	newsTagger.SetEnabled(func() bool { return a.currentCfg().News.LLMTags && a.ai.Configured() })
 	a.news.SetTagger(newsTagger)
 	if a.pmBook != nil {
 		a.pmBook.OnAlert(pusher.SendAlert)
@@ -676,6 +682,7 @@ func cmdServe(args []string) error {
 		StockSource:   strings.Join(stockLabels, " → "),
 		PluginManager: a.pmgr,
 		OnReload:      a.Reload,
+		AI:            a.ai,
 		Pusher:        pusher,
 		Crypto:        a.crypto,
 		CryptoSources: activePluginsOfKind(plugin.KindCrypto, a.cfg.Crypto.Sources),
@@ -1294,8 +1301,8 @@ func cmdNews(args []string) error {
 	newsPush := job.NewNewsPusher(a.store, pusher)
 	newsPush.SetConfig(func() config.NewsPush { return a.currentCfg().News.Push })
 	a.news.SetPusher(newsPush)
-	newsTagger := job.NewNewsTagger(a.store, ai.Complete)
-	newsTagger.SetEnabled(func() bool { return a.currentCfg().News.LLMTags && ai.Configured() })
+	newsTagger := job.NewNewsTagger(a.store, a.ai.Complete)
+	newsTagger.SetEnabled(func() bool { return a.currentCfg().News.LLMTags && a.ai.Configured() })
 	a.news.SetTagger(newsTagger)
 	reports, err := a.news.FetchOnce(context.Background())
 	for _, report := range reports {

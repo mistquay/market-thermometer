@@ -14,6 +14,9 @@ func (s *Server) registerAuthRoutes(api *http.ServeMux) {
 	api.HandleFunc("PUT /api/config", s.auth(s.configSave))
 	api.HandleFunc("POST /api/config/reset", s.auth(s.configReset))
 	api.HandleFunc("POST /api/config/test-proxy", s.auth(s.configTestProxy))
+	api.HandleFunc("GET /api/ai/config", s.auth(s.aiConfigGet))
+	api.HandleFunc("PUT /api/ai/config", s.auth(s.aiConfigSave))
+	api.HandleFunc("POST /api/ai/test", s.auth(s.aiTest))
 }
 
 func (s *Server) registerResearchRoutes(api *http.ServeMux) {

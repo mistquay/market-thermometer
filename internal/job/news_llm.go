@@ -15,7 +15,7 @@ import (
 // N8 可选 LLM 新闻标签：只对 importance>=2 的新条目调用模型，
 // 带缓冲队列 + 独立 goroutine，采集路径永不阻塞；缓冲满丢弃并计数。
 // 每日调用上限默认 200，计数存 news_llm_usage，跨进程重启不重置。
-// news.llmTags 默认关闭；未配置 MT_RESEARCH_AI_* 时自动关闭（enabledFn 由调用方注入）。
+// news.llmTags 默认关闭；未配置投研模型（设置页 AI 配置或 MT_RESEARCH_AI_* 回退）时自动关闭（enabledFn 由调用方注入）。
 // 模型返回非法 JSON 或字段越界直接丢弃，不重试刷次数。
 
 const (

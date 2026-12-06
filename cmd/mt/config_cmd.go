@@ -46,7 +46,7 @@ func cmdConfig(args []string) error {
 			return nil
 		}
 		b, _ := json.MarshalIndent(cfg, "", "  ")
-		fmt.Printf("# source=%s updatedAt=%s hasPassword=%v\n%s\n", src, updated, cfg.AdminPasswordHash != "", string(b))
+		fmt.Printf("# source=%s updatedAt=%s hasPassword=%v aiApiKeySet=%v\n%s\n", src, updated, cfg.AdminPasswordHash != "", cfg.AI.APIKey != "", string(b))
 		return nil
 
 	case "import":

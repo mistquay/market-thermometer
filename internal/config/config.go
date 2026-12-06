@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,7 +36,79 @@ type Config struct {
 	Crypto         Crypto     `yaml:"crypto" json:"crypto"`
 	News           News       `yaml:"news" json:"news"`
 	Polymarket     Polymarket `yaml:"polymarket" json:"polymarket"`
+	AI             AI         `yaml:"ai" json:"ai"`
 	newsConfigured bool
+}
+
+// AI 是投研模型（OpenAI 兼容 /chat/completions）配置。
+// APIKey 不参与 JSON 序列化：主配置 JSON 会原样返回给前端，密钥单独存库（app_config key='ai_secret'），
+// 由 store.LoadAppConfig 回填、仅在显式保存密钥时写入，避免任何整份配置往返把密钥泄漏或覆盖。
+type AI struct {
+	Enabled      bool    `yaml:"enabled" json:"enabled"`
+	Provider     string  `yaml:"provider" json:"provider"` // openai / deepseek / dashscope / zhipu / ollama / custom
+	BaseURL      string  `yaml:"base_url" json:"baseUrl"`
+	Model        string  `yaml:"model" json:"model"`
+	APIKey       string  `yaml:"api_key" json:"-"`
+	TimeoutSec   int     `yaml:"timeout_sec" json:"timeoutSec"`
+	Temperature  float64 `yaml:"temperature" json:"temperature"`
+	MaxToolSteps int     `yaml:"max_tool_steps" json:"maxToolSteps"`
+	DailyLimit   int     `yaml:"daily_limit" json:"dailyLimit"`
+	UseProxy     bool    `yaml:"use_proxy" json:"useProxy"` // 经 http_proxy（未填时读系统代理环境变量）访问
+}
+
+// AIProviders 是允许的服务商预设标识。
+var AIProviders = []string{"", "openai", "deepseek", "dashscope", "zhipu", "ollama", "custom"}
+
+// DefaultAI 返回 AI 配置默认值（默认关闭，未配置时回退旧环境变量 MT_RESEARCH_AI_*）。
+func DefaultAI() AI {
+	return AI{TimeoutSec: 60, Temperature: 0.2, MaxToolSteps: 8, DailyLimit: 100}
+}
+
+// Normalize 补全默认值并校验地址：须为不带账号口令的 http/https URL。
+func (a *AI) Normalize() error {
+	a.Provider = strings.ToLower(strings.TrimSpace(a.Provider))
+	if !slices.Contains(AIProviders, a.Provider) {
+		return fmt.Errorf("ai.provider 不支持：%q", a.Provider)
+	}
+	a.BaseURL = strings.TrimRight(strings.TrimSpace(a.BaseURL), "/")
+	a.Model = strings.TrimSpace(a.Model)
+	a.APIKey = strings.TrimSpace(a.APIKey)
+	if a.BaseURL != "" {
+		if err := ValidateAIBaseURL(a.BaseURL); err != nil {
+			return err
+		}
+	}
+	if a.TimeoutSec <= 0 {
+		a.TimeoutSec = 60
+	}
+	if a.TimeoutSec > 600 {
+		return errors.New("ai.timeoutSec 不能超过 600 秒")
+	}
+	if a.Temperature < 0 || a.Temperature > 2 {
+		return errors.New("ai.temperature 须在 0–2 之间")
+	}
+	if a.MaxToolSteps <= 0 {
+		a.MaxToolSteps = 8
+	}
+	if a.MaxToolSteps > 20 {
+		return errors.New("ai.maxToolSteps 不能超过 20")
+	}
+	if a.DailyLimit <= 0 {
+		a.DailyLimit = 100
+	}
+	if a.DailyLimit > 100000 {
+		return errors.New("ai.dailyLimit 不能超过 100000")
+	}
+	return nil
+}
+
+// ValidateAIBaseURL 校验模型服务地址：http/https、有主机、不含账号口令、不带查询串。
+func ValidateAIBaseURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("ai.baseUrl 须为 http/https 地址（不含账号口令与查询参数），如 https://api.deepseek.com/v1")
+	}
+	return nil
 }
 
 type News struct {
@@ -227,6 +301,7 @@ func Default() *Config {
 			Book:        PMBook{EveryMs: 2500, Levels: 10, KeepDays: 14, WS: true},
 			Strategy:    PMStrat{Shadow: true, MinEdge: 0.03, DF: 6},
 		},
+		AI: DefaultAI(),
 	}
 }
 
@@ -360,6 +435,9 @@ func (c *Config) Normalize() error {
 			return errors.New("news.push 静默时间须为 HH:MM")
 		}
 	}
+	if err := c.AI.Normalize(); err != nil {
+		return err
+	}
 	if c.News.Sources == nil && !c.newsConfigured {
 		c.News.Enabled = true
 		c.News.Sources = append([]string(nil), Default().News.Sources...)
@@ -399,6 +477,7 @@ func (c *Config) Clone() *Config {
 	out := &Config{}
 	_ = json.Unmarshal(b, out)
 	out.AdminPasswordHash = c.AdminPasswordHash
+	out.AI.APIKey = c.AI.APIKey
 	out.newsConfigured = c.newsConfigured
 	return out
 }
@@ -415,6 +494,9 @@ func Load(path string) (*Config, error) {
 	var raw map[string]any
 	if err := yaml.Unmarshal(b, &raw); err == nil {
 		_, c.newsConfigured = raw["news"]
+		if _, ok := raw["ai"]; !ok {
+			c.AI = DefaultAI()
+		}
 	}
 	if err := c.Normalize(); err != nil {
 		return nil, err

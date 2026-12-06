@@ -19,6 +19,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/sync/singleflight"
 
+	"market-thermometer/internal/ai"
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
@@ -50,6 +51,7 @@ type Options struct {
 	TDXMonitor    *job.TDXMonitor             // T2 资金流/异动/涨跌排行按需监控；为 nil 时接口返回 available:false
 	Events        *job.EventSyncer            // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
 	Research      *job.ResearchData           // P10-A3 按需投研深度信源；为 nil 时相关接口返回 503
+	AI            *ai.Runtime                 // P10-B1 投研模型运行时配置；为 nil 时按 Config 新建（单测）
 	Config        *config.Config              // 启动时生效的完整配置（只读回退）
 	ConfigSource  string                      // 配置来源：db | default | imported
 }
@@ -63,6 +65,9 @@ type Server struct {
 	runner       *job.Runner
 	pusher       *job.Pusher
 	limiter      *loginLimiter
+	ai           *ai.Runtime
+	aiTestGate   aiTestGate
+	configSaveMu sync.Mutex // 串行化整份配置与 AI 配置的读-改-写
 	startedAt    time.Time
 	allowedHosts map[string]bool
 
@@ -109,6 +114,13 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	}
 	srv := &Server{opt: opt, stockSource: opt.StockSource, store: st, hub: hub, runner: runner, pusher: pusher, limiter: newLoginLimiter(), startedAt: time.Now(), now: time.Now, sessionCheckInterval: 60 * time.Second}
 	srv.pmProposalQuery = st.PMProposals
+	srv.ai = opt.AI
+	if srv.ai == nil {
+		srv.ai = ai.NewRuntime()
+		if opt.Config != nil {
+			srv.ai.Apply(opt.Config.AI, opt.Config.HTTPProxy)
+		}
+	}
 	srv.allowedHosts = allowedHosts(opt.Config)
 	srv.intraday = newTDXIntradayPool()
 	srv.tdxMonitor = opt.TDXMonitor
@@ -468,17 +480,12 @@ func (s *Server) saveMetricRoute(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "该指标由本地日线自动派生计算，无需手工指定外部来源")
 		return
 	}
-	cfg, _, _, exists, err := s.store.LoadAppConfig(r.Context())
+	s.configSaveMu.Lock()
+	defer s.configSaveMu.Unlock()
+	cfg, err := s.currentConfig(r.Context())
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
-	}
-	if !exists {
-		if s.opt.Config != nil {
-			cfg = s.opt.Config.Clone()
-		} else {
-			cfg = config.Default()
-		}
 	}
 	if cfg.Sources.Routes == nil {
 		cfg.Sources.Routes = map[string][]string{}

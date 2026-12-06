@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"market-thermometer/internal/ai"
 	"market-thermometer/internal/config"
 )
 
@@ -145,7 +146,7 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 //   - polymarket 的 source/series/historyDays/everyMin/proxy 经 applyRuntimePM 热重建，strategy.minEdge/df 经 UpdateParams 热更新；
 //   - polymarket.book（盘口采集器）与 polymarket.strategy.shadow（影子策略）只在启动时构建，修改后需重启。
 var (
-	configHotReloadKeys = []string{"httpProxy", "backfillStart", "sources", "stocks", "funds", "crypto", "polymarket", "news"}
+	configHotReloadKeys = []string{"httpProxy", "backfillStart", "sources", "stocks", "funds", "crypto", "polymarket", "news", "ai"}
 	configRestartKeys   = []string{"listen", "allowedHosts", "polymarket.book", "polymarket.strategy.shadow"}
 )
 
@@ -222,8 +223,8 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 		"engineStats":     s.store.EngineStats(),
 		"hotReloadKeys":   configHotReloadKeys,
 		"restartKeys":     configRestartKeys,
-		"pluginsReadOnly": true, // configSave 始终保留旧 Plugins，Web 端不可写
-
+		"pluginsReadOnly": true,          // configSave 始终保留旧 Plugins，Web 端不可写
+		"aiStatus":        s.ai.Status(), // config.ai 不含密钥，这里只给是否已设置与掩码
 	})
 }
 
@@ -243,16 +244,24 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var raw map[string]json.RawMessage
+	aiSubmitted := false
 	if err := json.Unmarshal(body, &raw); err == nil {
 		if _, configured := raw["news"]; configured {
 			request.Config.MarkNewsConfigured()
 		}
+		_, aiSubmitted = raw["ai"]
 	}
+	var secret struct {
+		AI aiSecretFields `json:"ai"`
+	}
+	_ = json.Unmarshal(body, &secret)
 	next := request.Config
 	if err := next.Normalize(); err != nil {
 		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
+	s.configSaveMu.Lock()
+	defer s.configSaveMu.Unlock()
 	prev, _, _, ok, err := s.store.LoadAppConfig(r.Context())
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
@@ -260,6 +269,17 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ok && s.opt.Config != nil {
 		prev = s.opt.Config.Clone()
+	}
+	// AI 密钥：未提交 ai 分区时整块保留；提交了但密钥为空或掩码时保留原密钥，显式 clearApiKey 才清空。
+	var prevAI config.AI
+	if prev != nil {
+		prevAI = prev.AI
+	}
+	if !aiSubmitted {
+		next.AI = prevAI
+	} else if next.AI.APIKey, err = ai.MergeKey(prevAI, next.AI.BaseURL, secret.AI.APIKey, secret.AI.ClearAPIKey); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	prevListen := config.Default().Listen
 	if prev != nil {
@@ -278,10 +298,11 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 		next.Plugins = nil
 	}
 
-	if err := s.store.SaveAppConfig(r.Context(), &next, "db", s.now()); err != nil {
+	if err := s.store.SaveAppConfigWithAIKey(r.Context(), &next, "db", s.now()); err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.ai.Apply(next.AI, next.HTTPProxy)
 
 	var hotApplied []string
 	if s.opt.PMShadow != nil {
@@ -307,6 +328,7 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 		"restartRequired": restartRequired,
 		"restartKeys":     restartChanged,
 		"reloadFailed":    len(warnings) > 0,
+		"aiApiKeyChanged": prevAI.APIKey != next.AI.APIKey,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":              true,
@@ -322,16 +344,20 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 func (s *Server) configReset(w http.ResponseWriter, r *http.Request) {
 	def := config.Default()
 	var restartRequired bool
+	s.configSaveMu.Lock()
+	defer s.configSaveMu.Unlock()
 	if prev, _, _, ok, err := s.store.LoadAppConfig(r.Context()); err == nil && ok {
 		restartRequired = prev.Listen != def.Listen || len(prev.AllowedHosts) != 0
 		def.Plugins = prev.Plugins
 		def.DBPath = prev.DBPath
 		def.TickDBPath = prev.TickDBPath
+		def.AI = prev.AI // AI 配置与密钥在独立 Tab 管理，重置系统配置不清除
 	}
 	if err := s.store.SaveAppConfig(r.Context(), def, "default", s.now()); err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.ai.Apply(def.AI, def.HTTPProxy)
 	if s.opt.PMShadow != nil {
 		s.opt.PMShadow.UpdateParams(def.Polymarket.Strategy.MinEdge, def.Polymarket.Strategy.DF)
 	}
