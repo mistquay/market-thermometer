@@ -99,6 +99,15 @@ func (s *Store) StockList(ctx context.Context) ([]StockInfo, error) {
 }
 
 func (s *Store) SaveStockBars(ctx context.Context, source string, bars map[string][]ds.StockBar) error {
+	return s.saveStockBars(ctx, source, bars, ` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close, mult=excluded.mult, source=excluded.source`)
+}
+
+// InsertStockBarsKeepExisting 只插入本地尚无的 (code, d) 日线，已有行（含其除权 mult）一律保留（P10-A1 盘后包）。
+func (s *Store) InsertStockBarsKeepExisting(ctx context.Context, source string, bars map[string][]ds.StockBar) error {
+	return s.saveStockBars(ctx, source, bars, ` ON CONFLICT(code,d) DO NOTHING`)
+}
+
+func (s *Store) saveStockBars(ctx context.Context, source string, bars map[string][]ds.StockBar, conflict string) error {
 	if len(bars) == 0 {
 		return nil
 	}
@@ -140,7 +149,7 @@ func (s *Store) SaveStockBars(ctx context.Context, source string, bars map[strin
 		for i, r := range flat {
 			rows[i] = []any{r.code, r.d, r.close, r.mult, source}
 		}
-		if err := bulkUpsert(ctx, dtx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `, ` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close, mult=excluded.mult, source=excluded.source`, 5, rows, 600); err != nil {
+		if err := bulkUpsert(ctx, dtx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `, conflict, 5, rows, 600); err != nil {
 			dtx.Rollback()
 			s.duckWriteMu.Unlock()
 			return err

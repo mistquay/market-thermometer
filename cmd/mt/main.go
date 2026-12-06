@@ -1230,8 +1230,11 @@ func (a *app) startServeTDXBoards(ctx context.Context, scheduleOn bool) {
 
 // cmdTDX 通达信一次性命令（T1）：mt tdx boards-sync -db <path> 手动同步行业/概念板块（副本验证用）。
 func cmdTDX(args []string) error {
+	if len(args) > 0 && args[0] == "pack-sync" {
+		return cmdTDXPackSync(args[1:])
+	}
 	if len(args) == 0 || args[0] != "boards-sync" {
-		return errors.New("用法：mt tdx boards-sync -db <path>")
+		return errors.New("用法：mt tdx boards-sync -db <path> | mt tdx pack-sync -db <path> -date YYYY-MM-DD [-dry-run]")
 	}
 	fs := flag.NewFlagSet("tdx", flag.ExitOnError)
 	a, err := setup(fs, args[1:])
