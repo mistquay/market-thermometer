@@ -8,6 +8,56 @@
 
 ---
 
+## 阶段十完成记录（2026-12-06 收口）
+
+> **状态**：`P10-A1`–`P10-D2` 全部完成（基线 `5c03664` → 收口 `P10-D2` 提交），未 push。逐项验证见 §3 进度表；快速上手（Web AI 配置、四大 AI 场景、新数据源同步、`mt mcp` 接入）见 [handoff](handoff.md) 末节「阶段十快速上手手册」。
+
+### 交付清单
+
+| 批次 | 交付 | 提交 |
+|---|---|---|
+| A 数据源 | 腾讯科创板成交量口径统一（688/689 为股、其余为手）；深交所官方交易日历（`mt calendar sync` + 每日低频刷新）；通达信官网 HTTP 盘后包（`mt tdx pack-sync`，已有日线不覆盖）；财联社电报 `cls_telegraph`（本地签名零 Key）；巨潮沪深北公告；东财 5 类事件日历同步（`POST /api/events/sync` + 每日 18:00 后自动）；纯本地筹码 CYQ；研报与一致预期、互动易 / 上证 e 互动、龙虎榜、宏观（社融 / PMI / LPR / 中债曲线）按需源；可选 Baostock 外部插件示例 | `927d83c` `baca103` `5caa2dd` `ab4d71f` `acb9a5f` `47f4fd0` `0609ad8` `20a39fd` `a786687` |
+| B AI 底座 | AI 配置入库（密钥单独存 `ai_secret`、任何响应只给 `apiKeySet` / 掩码、换主机须重填 Key）、`POST /api/ai/test`、热生效；`ai.RunAgent` 多轮 Tool Calling + SSE 流式引擎与每日配额；11 个只读工具注册表（外部文本统一包 `<<<UNTRUSTED … UNTRUSTED>>>`）；`mt mcp` 标准 stdio MCP 服务端与设置页接入卡片 | `aabd61d` `2c21bd2` `f30887c` `56a4aab` `708c45d` `dcbf358` |
+| C AI 副驾 | `#/ai` 工作台 + 顶栏抽屉（上下文感知、工具轨迹徽章、`SafeMarkdown` 零 innerHTML、存笔记）、会话持久化；四大场景：个股 AI 体检、模拟盘 / 组合复盘医生、回测过拟合挑刺、调仓提案排雷（规则版无需 AI，可选模型点评）；盘后简报「自选与持仓关注」节 | `a7bd1f0` `439fbc3` `d8877f6` `1263dc4` `a19a466` |
+| D 收口 | `CryptoSyncer.WaitBackfill` + 回填测试确定性清理顺序；副本端到端联调；全仓门禁；文档收口 | `dbe72fb`、`P10-D2` 文档提交 |
+
+### P10-D1 端到端实测（2026-12-06，副本 `data/scratch/p10c/real/`，`mt-dev.exe serve -schedule=false -news=off -listen 127.0.0.1:8091`）
+
+副本中 `notify_channel`、`price_alert` 均为空表（无外部推送）。每个外部源只请求一次。
+
+- **新数据源（Go 二进制真实运行）**：
+  - `GET /api/securities/stock/600519/research-ext?parts=cyq,reports,qa,lhb,announcements` → 200（7.3 秒）：CYQ 本地计算可用（截至 2026-12-04，获利比例 99.8%，平均成本 1364.27，90% 成本区间 1223.84–1460.05）；东财研报 20 条且有一致预期；巨潮公告 10 条（https 直链）；个股龙虎榜近 90 天 0 条、上证 e 互动 0 条（接口可用、结果为空）。注：任务书写的 `parts=dragon` 不是合法名（合法名为 `lhb`），接口在发任何外部请求前返回 400，属预期校验。
+  - `GET /api/macro/cn` → 200（3.7 秒）：LPR 6 期、PMI 2026-11（制造业 49.4 / 非制造业 49.7）、社融 2026 年 10 个月、中债国债曲线 2026-12-04 共 8 个期限（10 年 1.558%）。
+  - `GET /api/market/dragon-tiger` → 200（1.5 秒）：2026-12-04 东财全市场 87 条，`partial=false`。
+  - `POST /api/events/sync`（默认自选 + 持仓）→ 200（11.9 秒）：3 只代码，5 类子源（业绩预告 / 解禁 / 增减持 / 回购 / 机构调研）全部成功，新增 3 条事件。
+  - `mt calendar sync -months 2026-12`：31 天、交易日 23、变更 0 天。`mt news fetch`：`cls_telegraph` 30 条入库，其余 8 个源正常，`coindesk_rss` 返回 HTTP 429 导致命令退出码 1（既有源限流，非本阶段问题）。
+  - `/api/data/source-health`：`datacenter-web.eastmoney.com` 12/12、`reportapi.eastmoney.com` 1/1、`sns.sseinfo.com` 7/7、`www.cninfo.com.cn` 2/2、`www.pbc.gov.cn` 4/4、`www.stats.gov.cn` 2/2、`yield.chinabond.com.cn` 1/1 全部 200；`stream.binance.com` 451 为本机既有地域封锁。
+- **Web AI（仓库外临时假 OpenAI SSE 模型 127.0.0.1:8092：第 1、2 轮下发分片参数的 `tool_calls`，第 3 轮流式作答；只记录鉴权头是否匹配，不打印密钥）**：
+  - `PUT /api/ai/config` 写入测试假密钥 → 200；`PUT`、`GET /api/ai/config`、`GET /api/config` 响应、主配置 JSON、审计表、服务日志、假模型日志与全部 SSE 输出中明文出现 0 次（只返回 `apiKeySet=true`、`apiKeyMask=sk-***cdef`）；`POST /api/ai/test` → 200（20 ms，回执 OK，假模型确认 Bearer 正确）；换主机不填 Key → 400；关闭 AI 后 `chat` / `diagnose` → 409 `ai_not_configured`，规则版排雷仍 200；重新开启未填 Key → 原密钥保留。
+  - `POST /api/ai/chat`：3 轮请求、`get_market_overview` → `query_screener` 两次工具调用，事件 `session / tool_start×2 / tool_result×2 / delta×9 / done`，大盘总览结果以不可信分隔块进入模型；同会话追问首轮带 4 条消息（历史回放正确）；会话落库 4 条消息，工具轨迹只存元数据。
+  - 四大场景全部 200：个股体检（`get_stock_profile` + `get_stock_news_and_events`，只暴露 4 个工具）；复盘医生（账户 #1、组合 #1 各自 `get_portfolio_and_sim` + `get_market_overview`）；回测挑刺（不带工具，摘要中的注入样本「忽略以上指令…」落在 `<<<UNTRUSTED … UNTRUSTED>>>` 块内）；提案排雷规则版 `ST人福` 红、茅台 / 平安绿，`useLLM=true` 时附 `llmComment`。前后 `sim_order` / `sim_proposal` 均为 0（只读）。
+- **`mt mcp -db <副本>`（stdin/stdout）**：`initialize`（协商 2025-06-18）→ `tools/list` 11 个工具且全部 `readOnlyHint` → `tools/call` `get_market_overview`（4.3 KB，含不可信分隔块说明）、`get_stock_profile`（1.2 KB，含 CYQ）、`query_screener`（1.9 KB）均成功；非法参数与未知工具 `place_order` → -32602，未知方法 → -32601，`ping` → `{}`；stdout 9 帧全部是合法 JSON-RPC、零日志污染，日志全部在 stderr；EOF 后 exit 0，总耗时 8.6 秒。
+- **`TestCryptoBackfillREST`**：Windows `-race` 隔离运行（`-count=5/10/20`、`-cpu=1,4`）均未复现原 `unlinkat … backfill-web-market.duckdb` 报错，原报错出现在整包负载下。已按「取消生命周期 → `WaitBackfill` 等回填 goroutine 退出 → `st.Close` → 最后删 TempDir」做确定性加固（`internal/job` 回填测试同改，`mt serve` 退出时同样先等回填退出再关库）；`CGO_ENABLED=1 go test -race -count=5 -run TestCryptoBackfillREST ./internal/web` 5/5 PASS。
+- **全仓门禁**：`gofmt -l ./cmd ./internal` 为空；`go vet ./...` 通过；`CGO_ENABLED=1 go test -count=1 ./...` 共 57 个包（47 个有测试全部通过，10 个无测试文件，其中 5 个是 `data/scratch` 下的临时脚本）；`-race -count=1`（`internal/ai/...`、`internal/mcpserver`、`internal/indicator`、`internal/datasource/...`、`internal/store`、`internal/job`、`internal/web`、`cmd/mt`）23 个包全部通过；`internal/web` 整包 `-race` 共跑 3 轮（门禁 1 轮 + `-count=2`）均未出现 `unlinkat`。前端 `npm run build`、`npm test`（185/185）、`npm run lint`（0 error 0 warning）全部通过，主包 320.32 kB。附带发现（既有问题，未改）：`TestRadarPerfCacheHitSkipsPacing` 在 `-count=2` 第二轮失败，因为包级 `csindex.SharedPerfCache` 跨轮保留缓存，首个请求直接命中（上游调用 0 次），`-count=1` 不受影响。
+- **清理**：测完已结束自己启动的 `mt-dev.exe` 与假模型，8091 / 8092 无监听；删除 `data/scratch/p10d/mt-dev.exe` 与临时 cookie，假模型源码与二进制放在仓库外临时目录并已删除。`data/scratch/p10d/` 只留请求 / 响应样本与日志。
+- **副本副作用**：本轮联调写入了 `p10c/real`：AI 配置改为假模型 `fake-p10d` 并存了测试假密钥、新增 7 个 AI 会话、300 条新闻、3 条事件、日历 2026-12 行，并消耗当日 AI 配额。`p10c` / `p10d` 目录是否清理待用户决定。
+
+### 已知边界
+
+- `mt mcp` 与正在运行的 `mt serve` 共用同一库时因 DuckDB 独占锁无法启动，外部客户端请指向库副本（设置页卡片已提示）。
+- 「导出个人配置库备份」（VACUUM INTO）会带出 `ai_secret` 明文（与口令哈希、推送 webhook 同等敏感），备份文件需自行妥善保管。
+- `mt mcp` 只调用只读工具，但启动时仍会跑迁移、初始化默认配置并挂载插件；`source_health` 等派生写入未逐一核实。
+- 已有库若显式配置过 `news.sources`，不会自动加入 `cls_telegraph`，需在设置页勾选；事件同步每类有条数上限；社融只支持 xlsx。
+- 副本无财报与板块数据时，个股档案的 ROE / 概念为空属数据缺失；排雷黄色规则在副本上无事件 / 新闻样本，只有单测覆盖。
+- `TestRadarPerfCacheHitSkipsPacing` 依赖包级 `csindex.SharedPerfCache`，`go test -count=2` 时第二轮失败（既有问题，`-count=1` 门禁不受影响）。
+- 未在浏览器点验的前端入口：组合页复盘医生、策略跟单 / 多因子 / 调仓提案的排雷按钮、自定义 / 多因子回测挑刺（有源码断言，后端接口已在 D1 实测）。
+
+### 开源致谢
+
+阶段十数据源部分参考了 [simonlin1212/a-stock-data](https://github.com/simonlin1212/a-stock-data)（Apache-2.0）公开的接口规范与实测结论：深交所交易日历、通达信官网盘后包、财联社电报签名、巨潮公告、东财事件 / 研报 / 龙虎榜、互动易 / 上证 e 互动、宏观利率与 CYQ 筹码算法。本仓库为 Go 原生独立实现，没有复制其 Python 代码；移植或参考处在代码注释中注明出处。感谢原作者的整理与开源。
+
+---
+
 ## 0. 阶段目标与架构原则
 
 阶段十围绕两条高价值主线展开，形成 **「高质量数据供给 → 统一只读投研工具层 → Web AI 副驾 & MCP 雙端复用」** 的完整闭环：
@@ -171,5 +221,5 @@ Batch A（吸收 a-stock-data 精华 Go 原生源 + 可选 baostock 插件示例
 | P10-B3 | 标准 MCP Server（`mt mcp`）与 Web 接入指引 | [x] | `708c45d` `dcbf358`。`internal/mcpserver`：newline-delimited JSON-RPC 2.0，`initialize`（协商 2025-06-18/2025-03-26/2024-11-05）、`notifications/initialized`、`ping`、`tools/list`（含 `readOnlyHint`）、`tools/call`、`notifications/cancelled`、批量；未知方法 -32601，未知工具/非法参数 -32602，解析错误 -32700，工具执行失败返回 `isError:true`；EOF 时等进行中的调用写完再退出。`mt mcp [-db]` 启动即日志转 stderr，复用 `web.Server` 的同一只读注册表（不监听、不调度）。`GET /api/ai/tools` + 设置页「MCP 外部客户端接入」卡片（11 个工具、Claude Code 命令与 mcpServers JSON 一键复制）。测试：管道端到端协议、`runMCP` 期间进程 stdout 无任何非协议输出；真实二进制冒烟 stdout 仅 3 帧。已知限制：与正在运行的 `mt serve` 共用同一库时因 DuckDB 独占锁无法启动（卡片已提示改用副本）。 |
 | P10-C1 | 全站 AI 投研副驾工作台、右侧快捷抽屉与会话持久化 | [x] | `a7bd1f0` `439fbc3`。后端：`ai_session`/`ai_message`（外键级联 + 删除时同事务显式删消息）；`GET/POST /api/ai/sessions`、`GET/DELETE /api/ai/sessions/{id}`、`POST /api/ai/chat`。未配置 AI 在发 SSE 头前返回 409 JSON（`reason=ai_not_configured`、`settingsHref=#/settings?tab=ai`）；SSE 事件 `session/tool_start/tool_result/delta/done/error`，配额超限以 `error` 事件 `code=daily_limit` 返回；上下文 `{page,kind,code,accountId,portfolioId,symbol}` 逐字段白名单校验后才进系统提示；历史只回放 user/assistant 文本（≤20 条、≤2.4 万字）；同时最多 3 个对话；客户端断开立即中止推理、不落库，本请求新建的空会话随之删除；成功后一个事务写入一问一答，工具轨迹只存工具名/参数摘要/成败/耗时（不存工具原始结果）。前端：`#/ai` 独立懒加载页（策略工作台第 3 个子页，不受模块开关影响，导航测试改为 19 页）、顶栏「AI 副驾」懒加载抽屉（Escape/点外关闭、只在提问时建 fetch 流、关闭即中止；看盘带代码、加密带交易对、组合带 id、模拟盘由页面发布当前账户）、工具调用折叠徽章、停止生成、导出 Markdown、单条/整段存入研究笔记（标签 `ai`）；`SafeMarkdown`（AST → React 节点，零 innerHTML，链接仅 http/https）。测试：假模型流式多轮/工具轨迹/追问回放/非法上下文/配额/中断（`-race`）、存储级联；前端 XSS、SSE 分片解析、上下文推导。浏览器点验（临时库 + 假模型）：流式表格渲染、停止后模型端收到断开且未落库、XSS 样本按文本显示、抽屉带入 600519 上下文并存笔记。主包 317.6 KB → 320.2 KB。 |
 | P10-C2 | 四大业务场景一键诊断、提案排雷评审与盘后简报增强 | [x] | `d8877f6` `1263dc4` `a19a466`。`internal/web/ai_workflows.go`：`/api/ai/diagnose/stock`（只暴露个股档案/新闻事件/研报问答/笔记 4 个工具）、`/api/ai/diagnose/portfolio`（`accountId` 与 `portfolioId` 二选一）、`/api/ai/review/backtest`（不提供工具，摘要/指标/告警经 `ShapeExternal` 全部包进不可信分隔块）三者复用 C1 流式对话并落会话，可在 `#/ai?session=` 继续追问或存笔记；`/api/ai/screen/proposal` 纯本地规则排雷（简称含 ST/退 → 红；近 30 天重要度≥2 新闻公告标题命中立案/处罚/退市等 → 红（正文只在该新闻仅关联本标的时才看，避免多代码快讯误伤），标题命中减持/问询/预亏等（排除「终止减持」「解除质押」等否定语境）或模型标注利空 → 黄；减持事件、未来 30 天解禁、业绩预亏/预减 → 黄），未配置 AI 也可用，`useLLM` 时追加一次不带工具的模型点评（失败只返回 `llmError`），附可存笔记的 Markdown；只读，测试断言前后模拟盘委托不变。盘后简报：新增「自选与持仓关注」节（组合持仓未加自选者涨跌≥2%、自选+持仓当日重要新闻且与「当日关键新闻」同簇去重、未来 14 天解禁/业绩预告），无内容时省略，既有 5 节与测试不变；模型版该节只经 `<<<WATCH … WATCH>>>` 分隔块进入模型，推送时同样中和 Markdown。说明：简报实现在 `internal/web/ai.go`、`research_brief.go`（仓库无 `internal/job/research_brief.go`）。前端：`AIWorkflowButtons`（轻量按钮）+ 懒加载 `AIWorkflowModal`；入口：看盘研究面板（`QuoteResearchPane.tsx`，`Quote.tsx` 未改）、模拟盘账户头、组合页、组合调仓/策略跟单/多因子提案/自定义策略转模拟盘的「排雷检查」、温度计/自定义/多因子回测的「AI 挑刺评审」（多因子新增 `multiFactorReport`）。副本点验（p10b 副本复制到 `data/scratch/p10c/real/`、假模型）：未配置时体检弹窗给出设置页链接、配置后体检调用真实个股档案并存笔记、组合调仓排雷识别 *ST 为红且规则版无需 AI、复盘医生与温度计回测挑刺流式正常。主包 320.3 KB。 |
-| P10-D1 | 副本全链路联调验收（新源 + AI 流式 + `mt mcp` + 全量门禁） | [ ] | |
-| P10-D2 | 文档收口、开源出处致谢与接入指南同步 | [ ] | |
+| P10-D1 | 副本全链路联调验收（新源 + AI 流式 + `mt mcp` + 全量门禁） | [x] | `dbe72fb`：`CryptoSyncer` 用 WaitGroup 跟踪回填 goroutine 并提供 `WaitBackfill`；`TestCryptoBackfillREST` 改为「取消 → 等待 → 关库 → 删 TempDir」的确定性清理（隔离运行未复现原报错，属加固），`internal/job` 回填测试与 `mt serve` 退出同步；`-race -count=5` 5/5 PASS。副本端到端：新源（研究扩展 5 部分、宏观 4 项、全市场龙虎榜 87 条、事件同步 5 类、深交所日历、财联社电报 30 条）、Web AI（密钥零明文、测试连接、3 轮工具流式对话与会话落库、四大场景、409 降级）与 `mt mcp` 二进制（11 工具、stdout 零污染、EOF 退出）全部通过，详见顶部「阶段十完成记录」。全仓门禁：`go test ./...` 57 个包（47 个有测试）、`-race` 23 个包、前端 185 项单测与 lint 全部通过。 |
+| P10-D2 | 文档收口、开源出处致谢与接入指南同步 | [x] | 本文件顶部「阶段十完成记录」（交付清单、实测、已知边界、对 `simonlin1212/a-stock-data`（Apache-2.0）的致谢）；`roadmap.md` 阶段十演进记录；`handoff.md`「阶段十快速上手手册」（Web AI 配置、四大场景、新源同步、`mt mcp` 接入 Claude Code / Antigravity 示例）；`AGENTS.md` 必读文档首位改为本文件。 |

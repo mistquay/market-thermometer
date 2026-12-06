@@ -456,3 +456,66 @@ $p.Id | Set-Content "$root/capture.pid"
 
   若「成功 N 轮」10 分钟以上不增长或「目标 0」持续，记录断采时刻、结束 `$root/capture.pid` 中的进程后用同一命令重启，并在 next-phase-plan 的 T4.1 记录中注明缺口。
 - 窗口结束、进程退出释放库锁后，按 next-phase-plan T4.1 的命令把 `$sampleRoot` 换成新目录、`-from/-to` 换成新窗口，先跑 `-coverage` 覆盖核验，再分别回放 Maker 与 Taker。
+
+### 阶段十快速上手手册（2026-12-06）
+
+> 阶段十交付与实测记录见 [phase10-plan.md](phase10-plan.md) 顶部「阶段十完成记录」。以下示例中的密钥一律用 `sk-...` 占位，路径用 `<...>` 占位；**不要把真实 API Key 写进文档、日志、截图或 Git**。
+
+**一、Web 端 AI 投研配置（系统设置 → AI 投研配置，`#/settings?tab=ai`）**
+
+1. 选择预设快速填充地址：OpenAI、DeepSeek、通义千问（DashScope）、智谱 GLM、本地 Ollama（`http://127.0.0.1:11434/v1`）或自定义；填写模型名与 API Key（`sk-...`），按需调整超时、温度、最大工具步数（默认 8）、每日配额（默认 100 次对话）、是否走设置页代理。
+2. 点「测试连接」（同一时刻 1 个、每分钟最多 6 次）确认回执，再保存；保存即热生效，无需重启。
+3. 密钥只进不出：任何接口只返回 `apiKeySet` 与掩码（如 `sk-***cdef`），密码框不回填；整份保存配置时未带密钥会保留原值，点「清空」才删除。**更换模型服务地址（主机）时必须重新填写 Key**，已存密钥不会发往新主机。
+4. 库里没填地址和模型时回退旧环境变量 `MT_RESEARCH_AI_*`；填了但关闭视为关闭。`news.llmTags`（新闻 LLM 打标）开关也归拢在此页。
+5. 注意：「导出个人配置库备份」会带出 AI 密钥（与口令哈希、推送 webhook 同等敏感），备份文件请妥善保管。
+
+**二、四大 AI 场景**
+
+| 场景 | 入口 | 接口 | 说明 |
+|---|---|---|---|
+| AI 投研副驾 | 顶栏「AI 副驾」抽屉；策略工作台 `#/ai` | `POST /api/ai/chat`（SSE） | 自动带入当前页面上下文（看盘代码、加密交易对、组合、模拟盘账户）；可停止生成、导出 Markdown、存入研究笔记（标签 `ai`）。 |
+| 个股 AI 体检 | 看盘页研究面板 | `POST /api/ai/diagnose/stock` | 只开放个股档案、新闻事件、研报问答、笔记 4 个工具。 |
+| 复盘医生 | 模拟盘账户头、组合页 | `POST /api/ai/diagnose/portfolio` | `accountId` 与 `portfolioId` 二选一。 |
+| 回测过拟合挑刺 | 温度计 / 自定义 / 多因子回测结果区 | `POST /api/ai/review/backtest` | 不调用工具，回测摘要整体作为不可信数据进入模型。 |
+| 调仓提案排雷 | 组合调仓、策略跟单、多因子提案、自定义策略转模拟盘的「排雷检查」 | `POST /api/ai/screen/proposal` | 规则版无需 AI、不扣配额（ST / 退 → 红；立案、处罚等标题 → 红；减持、问询、预亏、解禁等 → 黄）；勾选模型点评时额外调用一次模型。只提示，不替代也不绕过核心风控 `sim.Checkers`。 |
+
+- 未配置 AI 时副驾与三个诊断接口返回 409（`reason=ai_not_configured`），前端给出跳转设置页的链接；每日配额用完时流内返回 `error` 事件 `code=daily_limit`。
+- 每轮对话（含诊断与模型点评）扣 1 次配额，工具步、盘后简报、自然语言建策略、新闻打标不计。中断或失败不落库。
+- 会话可在 `#/ai?session=<id>` 继续追问；工具轨迹只保存工具名、参数摘要、成败与耗时，不保存工具原始结果。
+
+**三、新数据源同步与查看**
+
+- 交易日历：`mt calendar sync -db <库路径> [-months 2026-12,2027-01]`；`serve -schedule` 时每日自动刷新当月与下月。
+- 通达信盘后包：`mt tdx pack-sync -db <库路径> [-date YYYY-MM-DD] [-dry-run] [-file <zip>]`；已有日线一律不覆盖，有缺口或无历史的代码跳过。
+- 财联社电报：默认启用；**已有库若显式配置过新闻源，需在「系统设置 → 新闻源」手动勾选 `cls_telegraph`**。巨潮公告新闻源 `cninfo_notice` 默认关闭。
+- 事件日历：事件日历页「同步最新事件」按钮或 `POST /api/events/sync`（默认自选 + 持仓，可选 `{"scope":"market"}` 与 `kinds`，3 分钟冷却）；`serve -schedule` 时每天 18:00 后自动同步一次。
+- 个股深度信源：看盘页研究面板展开「筹码 / 研报 / 互动」时才联网；接口 `GET /api/securities/stock/<代码>/research-ext?parts=cyq,reports,qa,lhb,announcements`（不带 `parts` 时只算本地 CYQ，非法 part 返回 400）。
+- 宏观与龙虎榜：`GET /api/macro/cn`（社融 / PMI / LPR / 中债曲线）、`GET /api/market/dragon-tiger[?date=YYYY-MM-DD]`。
+- 各源健康度：`GET /api/data/source-health` 或数据同步页。
+
+**四、`mt mcp` 接入外部 AI 客户端**
+
+`mt mcp` 是标准 stdio MCP 服务端（JSON-RPC 2.0，stdout 只输出协议帧，日志在 stderr），暴露与 Web 副驾同一套 11 个只读工具（不含任何下单、改配置、删数据能力），不需要配置模型。
+
+> **重要**：DuckDB 是独占锁，`mt mcp` 不能与正在运行的 `mt serve` 共用同一个库。请先复制一份库（`mt.db` 与同目录的 `market.duckdb`、`tick.duckdb`）到单独目录，让 MCP 指向副本；或只在 `mt serve` 停止时使用。
+
+Claude Code（一行添加，设置页「MCP 外部客户端接入」卡片可一键复制本机实际路径）：
+
+```powershell
+claude mcp add market-thermometer -- <mt.exe 绝对路径> mcp -db <库副本目录>/mt.db
+```
+
+Antigravity / Cursor / Claude Desktop 等使用 `mcpServers` 配置的客户端（粘贴到各自的 MCP 配置文件中；Windows 路径中的反斜杠在 JSON 里写成 `\` 或改用 `/`）：
+
+```json
+{
+  "mcpServers": {
+    "market-thermometer": {
+      "command": "<mt.exe 绝对路径>",
+      "args": ["mcp", "-db", "<库副本目录>/mt.db"]
+    }
+  }
+}
+```
+
+接入后可在客户端中直接提问，例如「用 market-thermometer 看一下今天大盘温度和低估值股票」，客户端会调用 `get_market_overview`、`query_screener` 等工具。自检方法：向 `mt mcp` 的 stdin 依次写入 `initialize`、`tools/list` 两帧，应返回 11 个工具，关闭输入后进程正常退出。

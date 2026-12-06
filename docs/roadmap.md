@@ -161,6 +161,12 @@
   - **前端**：全站 SSE 合并为单条 `/api/stream?mux=1` 连接（有配额与连接上限）；7 个工作区 / 18 个路由统一导航；设置页单一配置源，补上永续配置 UI；后台标签页暂停轮询，页面按需懒加载。
   - **投研闭环**：A 股模拟盘核心风控（熔断、金额 / 笔数 / 持仓占比、黑白名单、ST，全部写审计）；组合再平衡计入成本并精确归因；通达信行业 / 概念板块接入选股器，重要新闻、永续指标接入复合告警；多股多因子截面组合回测可衔接模拟盘调仓提案（经核心风控）。
   - **安全与健壮性**：转发头只在 `-trust-proxy` 时采信，改口令计入登录限流，代理检测限定 http/https；新闻源接入 source-health；插件池修正崩溃熔断计数并给 `stop()` 加超时；新增 `internal/ai` 包，`cmd/mt` 的新闻 LLM 标签不再经由 `internal/web` 调用模型。
-  - 生产升级步骤与 T4.1 采样重启手册见 [handoff](handoff.md) 末节；T4.1 上一轮采样 12-03 10:02 起断采，需要用新二进制重启 14 天窗口。
+  - 生产升级步骤与 T4.1 采样重启手册见 [handoff](handoff.md)「阶段九生产升级与 T4.1 重启操作手册」；T4.1 上一轮采样 12-03 10:02 起断采，需要用新二进制重启 14 天窗口。
 
-阶段九逐项验证见 [阶段九实施方案](phase9-plan.md)，阶段八见 [阶段八执行计划](phase8-plan.md)，阶段六见 [阶段六执行计划](phase6-plan.md)，阶段五见 [阶段五记录](phase5-plan.md)，早期阶段一～四见 [历史执行计划](next-phase-plan.md)。协作与分段提交规范见 [AGENTS.md](../AGENTS.md)。
+- **阶段十（2026-12-06，a-stock-data 精华源吸收、Web AI 投研副驾与 MCP 底座；基线 `5c03664`，P10-A1–P10-D2 全部完成，未 push）**：
+  - **数据源（Go 原生、接入限速与 source-health）**：腾讯科创板成交量口径统一；深交所官方交易日历（`mt calendar sync`）；通达信官网盘后包（`mt tdx pack-sync`）；财联社电报 `cls_telegraph`；巨潮沪深北公告；东财 5 类事件日历同步；纯本地筹码 CYQ；研报与一致预期、互动易 / 上证 e 互动、龙虎榜、宏观（社融 / PMI / LPR / 中债曲线）按需接口；可选 Baostock 外部插件示例。接口规范参考 [simonlin1212/a-stock-data](https://github.com/simonlin1212/a-stock-data)（Apache-2.0）。
+  - **AI 底座**：AI 配置入库并在设置页一站式管理（密钥只进不出、换主机须重填、保存即热生效、每日配额）；`ai.RunAgent` 多轮 Tool Calling + SSE 流式引擎；11 个只读投研工具统一注册，外部文本一律进不可信分隔块。
+  - **两端复用**：Web 端 `#/ai` 工作台与顶栏抽屉（会话持久化、工具轨迹、安全渲染）及四大场景（个股体检、复盘医生、回测挑刺、提案排雷，规则版排雷无需 AI 且不绕过核心风控）；`mt mcp` 标准 stdio MCP 服务端供 Claude Code / Antigravity / Cursor 接入同一套只读工具。
+  - **收口**：副本端到端联调（新源、Web AI 流式与脱敏、`mt mcp` 二进制）与全仓门禁通过；回填测试改为确定性清理顺序。已知边界：`mt mcp` 不能与运行中的 `mt serve` 共用同一库（DuckDB 独占锁）；配置库备份会带出 AI 密钥。
+
+阶段十逐项验证见 [阶段十实施方案](phase10-plan.md)，阶段九见 [阶段九实施方案](phase9-plan.md)，阶段八见 [阶段八执行计划](phase8-plan.md)，阶段六见 [阶段六执行计划](phase6-plan.md)，阶段五见 [阶段五记录](phase5-plan.md)，早期阶段一～四见 [历史执行计划](next-phase-plan.md)。协作与分段提交规范见 [AGENTS.md](../AGENTS.md)。
