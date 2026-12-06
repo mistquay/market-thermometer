@@ -2,6 +2,7 @@ import { fmtNumber } from './fmt'
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
 import { api, type LiveQuote, type NewsItem, type SecuritySeries, type TdxCapitalFlow } from './api'
 import { NotesBox } from './NotesBox'
+import QuoteResearchExt from './QuoteResearchExt'
 import { useLatest } from './hooks/useLatest'
 import { beijingTimeLabel, flowAmount, flowSignClass } from './tdxView.mjs'
 
@@ -17,6 +18,7 @@ export default function QuoteResearchPane({ data, liveQuote, news, recentAlertLo
             </div> : <div className="muted mt-2 text-xs">暂无盘口数据</div>}
           </details>
           {data?.kind === 'stock' && <CapitalFlowPanel code={data.code} />}
+          {data?.kind === 'stock' && <QuoteResearchExt code={data.code} />}
           <details open={rightSections.alerts} onToggle={(event) => { const open = event.currentTarget.open; setRightSections((current) => ({ ...current, alerts: open })) }}>
             <summary className="cursor-pointer text-xs font-semibold">最近价格告警</summary>
             <div className="mt-2 grid gap-1.5 text-[11px]">{recentAlertLogs.length ? recentAlertLogs.map((entry) => <div key={entry.id}><span className="mono">{new Date(entry.triggeredAt).toLocaleString('zh-CN')}</span><div className="text-[var(--ink-2)]">{entry.message}</div></div>) : <div className="muted">暂无触发记录</div>}</div>

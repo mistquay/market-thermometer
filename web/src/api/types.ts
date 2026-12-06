@@ -368,6 +368,21 @@ export type CompositeMetric = 'price' | 'change_pct' | 'ma20' | 'rsi14' | 'valua
 export type CompositeCondition = { kind: 'stock' | 'fund' | 'crypto' | 'index'; code: string; metric: CompositeMetric; op: 'gte' | 'lte' | 'gt' | 'lt' | 'cross_up' | 'cross_down'; threshold: number; rankN?: number; windowHours?: number; venue?: string }
 export type CompositeAlert = { id: number; name: string; logic: 'and' | 'or'; conditions: CompositeCondition[]; enabled: boolean; cooldownMin: number; muteStart?: string; muteEnd?: string; lastTriggeredAt: number; createdAt: number; dailyNote?: string }
 export type CalendarEvent = { id: string | number; kind?: string; code?: string; type?: string; title: string; series?: string; date?: string; start?: string; end?: string; source?: string; closed?: boolean }
+// P10-A3：按需投研扩展（各部分独立 available）
+export type ResearchPart<T = unknown> = { available: boolean; cached?: boolean; error?: string; fetchedAt?: string; data?: T }
+export type CYQBucket = { price: number; weight: number }
+export type CYQData = { asOf: string; days: number; windowTurnover: number; price: number; profitRatio: number; avgCost: number; cost90Low: number; cost90High: number; cost70Low: number; cost70High: number; concentration90: number; concentration70: number; peakPrice: number; buckets: CYQBucket[]; window: number; turnoverSource: string; note: string }
+export type ResearchReport = { date: string; title: string; org: string; rating?: string; type?: string; author?: string; url?: string; eps?: (number | null)[] }
+export type ResearchConsensus = { windowDays: number; orgs: number; caution: boolean; years: { year: number; eps: number; min: number; max: number; orgs: number }[] }
+export type ResearchReports = { source: 'eastmoney' | 'sina'; items: ResearchReport[]; consensus?: ResearchConsensus; note?: string }
+export type ResearchQA = { id: string; code: string; name?: string; question: string; answer?: string; answerer?: string; questionTime?: string; answerTime?: string }
+export type ResearchQAResult = { source: 'cninfo_irm' | 'sse_e'; items: ResearchQA[] }
+export type LHBRecord = { date: string; code: string; name?: string; reason?: string; close?: number; changePct?: number; netBuy?: number; buy?: number; sell?: number; turnoverPct?: number; dealAmount?: number; deviation?: string }
+export type StockLHB = { days: number; items: LHBRecord[] }
+export type CninfoAnnouncement = { id: string; code: string; name: string; title: string; category: string; ts: number; date: string; url: string; pdfUrl?: string }
+export type ResearchExtResp = { code: string; parts: { cyq?: ResearchPart<CYQData>; reports?: ResearchPart<ResearchReports>; qa?: ResearchPart<ResearchQAResult>; lhb?: ResearchPart<StockLHB>; announcements?: ResearchPart<CninfoAnnouncement[]> } }
+export type MarketLHB = { date: string; source: 'eastmoney' | 'szse'; partial: boolean; total: number; note?: string; items: LHBRecord[] }
+export type MacroCN = Record<'socialFinancing' | 'pmi' | 'lpr' | 'treasuryCurve', ResearchPart>
 export type EventSyncKindReport = { kind: string; label: string; fetched: number; kept: number; inserted: number; error?: string }
 export type EventSyncReport = { scope: 'watchlist' | 'market'; codes: number; inserted: number; kinds: EventSyncKindReport[]; message?: string; startedAt: string; finishedAt: string }
 export type IndustryAttribution = { asOf: string; benchmark: number; benchmarkLabel?: string; portfolio?: number; warning?: string; items: { category: string; portfolioWeight: number; benchmarkWeight: number; portfolioReturn: number; benchmarkReturn: number; benchmarkReturnSource?: string; allocationEffect: number; selectionEffect: number; interactionEffect: number; activeContribution: number }[]; holdings?: { code: string; kind: string; weight: number; industry: string; industrySource: string }[] }

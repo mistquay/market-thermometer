@@ -29,6 +29,7 @@ export const LONG_REQUEST_PREFIXES = [
   '/api/market/', // breadth-detail / style-compass 冷启动扫描
   '/api/data/freshness/', // 一键补齐同步
   '/api/calendar/import',
+  '/api/macro/', // P10-A3 宏观利率快照（社融四跳 + PMI + 中债 + LPR，首次可能较慢）
   '/api/events/sync', // P10-A2 事件日历联网同步（东财串行限速，十余次请求）
   '/api/securities/', // series / intraday 首次在线拉取
   '/api/tdx/',
