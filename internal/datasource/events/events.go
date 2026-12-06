@@ -21,13 +21,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -93,54 +91,25 @@ type Query struct {
 	Limit int
 }
 
-// Client 是串行限速的东财数据中心客户端。
+// Client 是东财数据中心客户端；限速与熔断使用进程级共享的 ds.Eastmoney（与研报等东财接口共用）。
 type Client struct {
-	HTTP     *http.Client
-	BaseURL  string
-	Interval time.Duration
-	Jitter   time.Duration
-
-	mu           sync.Mutex
-	next         time.Time
-	blockedUntil time.Time
+	HTTP    *http.Client
+	BaseURL string
+	Pacer   *ds.Pacer
 }
 
 func New(c *http.Client) *Client {
 	if c == nil {
 		c = &http.Client{Timeout: 25 * time.Second}
 	}
-	return &Client{HTTP: c, BaseURL: datacenterURL, Interval: 1200 * time.Millisecond, Jitter: 400 * time.Millisecond}
+	return &Client{HTTP: c, BaseURL: datacenterURL, Pacer: ds.Eastmoney}
 }
 
-func (c *Client) pace(ctx context.Context) error {
-	c.mu.Lock()
-	now := time.Now()
-	if now.Before(c.blockedUntil) {
-		until := c.blockedUntil
-		c.mu.Unlock()
-		return fmt.Errorf("东财数据中心疑似限流，%s 前暂停请求", until.In(ds.Shanghai).Format("15:04"))
+func (c *Client) pacer() *ds.Pacer {
+	if c.Pacer == nil {
+		return ds.Eastmoney
 	}
-	wait := c.next.Sub(now)
-	if wait < 0 {
-		wait = 0
-	}
-	gap := c.Interval
-	if c.Jitter > 0 {
-		gap += time.Duration(rand.Int64N(int64(c.Jitter)))
-	}
-	c.next = now.Add(wait + gap)
-	c.mu.Unlock()
-	if wait == 0 {
-		return nil
-	}
-	t := time.NewTimer(wait)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
+	return c.Pacer
 }
 
 type spec struct {
@@ -231,7 +200,7 @@ func (c *Client) datacenter(ctx context.Context, report, filter, sortCols, sortT
 	firstPages, firstCount := -1, -1
 	seen := map[string]bool{}
 	for page := 1; ; page++ {
-		if err := c.pace(ctx); err != nil {
+		if err := c.pacer().Wait(ctx); err != nil {
 			return nil, err
 		}
 		params := url.Values{"reportName": {report}, "columns": {"ALL"}, "filter": {filter}, "pageNumber": {strconv.Itoa(page)},
@@ -241,12 +210,8 @@ func (c *Client) datacenter(ctx context.Context, report, filter, sortCols, sortT
 			base = datacenterURL
 		}
 		body, err := ds.GetBodyOnce(ctx, c.HTTP, base+"?"+params.Encode(), nil)
+		c.pacer().Observe(err)
 		if err != nil {
-			if ds.IsBlocked(err) {
-				c.mu.Lock()
-				c.blockedUntil = time.Now().Add(10 * time.Minute)
-				c.mu.Unlock()
-			}
 			return nil, fmt.Errorf("东财 %s 请求失败: %w", report, err)
 		}
 		var resp struct {

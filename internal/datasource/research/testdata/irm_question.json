@@ -1,0 +1,105 @@
+{
+ "pageNo": 1,
+ "pageSize": 5,
+ "total": 15,
+ "totalPage": 3,
+ "rows": [
+  {
+   "indexId": "2395251268697587712",
+   "contentType": 11,
+   "trade": [
+    "金融业"
+   ],
+   "mainContent": "董秘您好，目前多家上市银行已联合航天合作伙伴推出定制遥感、低轨物联网 / 宽带卫星，部分卫星已在轨并投入业务使用，用于抵押物遥感监测、项目贷后巡检、供应链风控、极端场景通信灾备等场景。\n想向公司请教：贵行是否有布局这类定制卫星、获取卫星一手数据使用权的相关规划？如有相关安排，目前推进进度如何，预计何时落地并接入本行风控体系投入业务应用？谢谢",
+   "attachmentUrl": null,
+   "boardType": [
+    "012002"
+   ],
+   "filetype": null,
+   "pubDate": 1793579947000,
+   "stockCode": "000001",
+   "companyShortName": "平安银行",
+   "pubClient": "4",
+   "attachedId": "2416273965361618944",
+   "attachedContent": "您好。本行超前布局新模式，全面布局“硬科技”，推进物联网、AI、大数据、卫星通信系统等新技术与银行业务深度融合。本行创设LAMBDA实验室，前瞻性探索尖端技术在金融场景的潜在应用，协同合作伙伴成功研制卫星通信终端，并于2020年、2022年先后发射“平安1号”、“平安2号“卫星，以及“谷神星·平安银行数字口袋号”火箭发射，不断赋能新型供应链，降低企业融资成本，并持续探索量子计算、量子通信在金融建模、隐私安全等领域的应用。感谢您的关注。",
+   "attachedAuthor": "平安银行",
+   "attachedPubDate": null,
+   "updateDate": 1796197504000,
+   "isPraise": "0",
+   "isFavorite": "0",
+   "isForward": "0",
+   "praiseCount": "0",
+   "qaStatus": "0",
+   "rights": 0,
+   "topStatus": 0,
+   "companyLogo": "S000001/images/000001.gif",
+   "favoriteCount": "0",
+   "forwardCount": "0"
+  },
+  {
+   "indexId": "2393199408201465856",
+   "contentType": 11,
+   "trade": [
+    "金融业"
+   ],
+   "mainContent": "平安的招牌背后还有集团平台做支撑，按理净利和名次应该成招行类似的存在，是什么限制了企业发展？人才？策略？规划？还是战略？",
+   "attachmentUrl": null,
+   "boardType": [
+    "012002"
+   ],
+   "filetype": null,
+   "pubDate": 1793341080000,
+   "stockCode": "000001",
+   "companyShortName": "平安银行",
+   "pubClient": "4",
+   "attachedId": "2416273235217178624",
+   "attachedContent": "您好。本行积极加强与平安集团的协同协作，借助平安集团的客户、产品、品牌等优势，通过资源整合、相互协同，打造鲜明的综合金融优势。本行坚持从客户需求出发，全面完善综合金融的管理模式、协作机制和服务平台，持续强化关联交易管理，强化客户信息保护，坚持公允定价，有效做好风险隔离，依法合规开展综合金融业务。在战略上，本行坚持“零售做强、对公做精、同业做专”方针，以“中国最卓越、全球领先的智能化零售银行”为目标，深化数字化转型，做好金融“五篇大文章”，依托综合金融与科技赋能，强化风险管控，推动高质量发展。感谢您的关注。",
+   "attachedAuthor": "平安银行",
+   "attachedPubDate": null,
+   "updateDate": 1796027283000,
+   "isPraise": "0",
+   "isFavorite": "0",
+   "isForward": "0",
+   "praiseCount": "0",
+   "qaStatus": "0",
+   "rights": 0,
+   "topStatus": 0,
+   "companyLogo": "S000001/images/000001.gif",
+   "favoriteCount": "0",
+   "forwardCount": "0"
+  },
+  {
+   "indexId": "2414123921898450944",
+   "contentType": 11,
+   "trade": [
+    "金融业"
+   ],
+   "mainContent": "公司未来发展方向",
+   "attachmentUrl": null,
+   "boardType": [
+    "012002"
+   ],
+   "filetype": null,
+   "pubDate": 1795777014000,
+   "stockCode": "000001",
+   "companyShortName": "平安银行",
+   "pubClient": "1",
+   "attachedId": "2416272694051299328",
+   "attachedContent": "您好。本行积极贯彻国家战略，将坚持党建引领，深化党业融合；提升金融服务实体经济能力，做好金融“五篇大章”，助力新质生产力与扩大内需；同时强化风险防控，聚焦重点领域化解风险，升级智慧风控，并加强合规与消费者权益保护，确保金融安全与高质量发展。感谢您的关注。",
+   "attachedAuthor": "平安银行",
+   "attachedPubDate": null,
+   "updateDate": 1796027223000,
+   "isPraise": "0",
+   "isFavorite": "0",
+   "isForward": "0",
+   "praiseCount": "0",
+   "qaStatus": "0",
+   "rights": 0,
+   "topStatus": 0,
+   "companyLogo": "S000001/images/000001.gif",
+   "favoriteCount": "0",
+   "forwardCount": "0"
+  }
+ ],
+ "count": true
+}

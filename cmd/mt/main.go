@@ -35,8 +35,10 @@ import (
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
 	_ "market-thermometer/internal/datasource/binance" // X2：注册内置币安源（现货镜像降级 + 永续），与 okx 一样优先于同名外部插件
+	"market-thermometer/internal/datasource/cninfo"
 	"market-thermometer/internal/datasource/events"
 	newsds "market-thermometer/internal/datasource/news"
+	"market-thermometer/internal/datasource/research"
 	_ "market-thermometer/internal/derived/ma200"
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/importer"
@@ -687,6 +689,9 @@ func cmdServe(args []string) error {
 		News:          a.news,
 		TDXMonitor:    a.tdxMonitor,
 		Events:        eventSyncer,
+		Research: job.NewResearchData(a.store, job.LiveResearchSources{
+			Client: research.New(directHTTP(20 * time.Second)), Cninfo: cninfo.New(directHTTP(20 * time.Second)),
+		}),
 	}, a.store, a.hub, a.runner)
 	a.webSrv = webSrv
 	webSrv.ConfigureLiveCrypto(activePluginsOfKind(plugin.KindCrypto, a.cfg.Crypto.Sources), cryptoProxy(a.cfg))

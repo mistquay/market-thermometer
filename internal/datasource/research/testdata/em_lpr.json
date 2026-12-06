@@ -1,0 +1,33 @@
+{
+ "version": "9265e43e1973c9bcb3867113b1bde130",
+ "result": {
+  "pages": 526,
+  "data": [
+   {
+    "TRADE_DATE": "2026-11-20 00:00:00",
+    "LPR1Y": 3,
+    "LPR5Y": 3.5,
+    "RATE_1": 4.35,
+    "RATE_2": 4.9
+   },
+   {
+    "TRADE_DATE": "2026-10-20 00:00:00",
+    "LPR1Y": 3,
+    "LPR5Y": 3.5,
+    "RATE_1": 4.35,
+    "RATE_2": 4.9
+   },
+   {
+    "TRADE_DATE": "2026-09-20 00:00:00",
+    "LPR1Y": 3,
+    "LPR5Y": 3.5,
+    "RATE_1": 4.35,
+    "RATE_2": 4.9
+   }
+  ],
+  "count": 1578
+ },
+ "success": true,
+ "message": "ok",
+ "code": 0
+}

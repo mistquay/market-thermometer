@@ -8,6 +8,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
 )
 
 func fixtureServer(t *testing.T) (*httptest.Server, *[]string) {
@@ -34,7 +37,7 @@ func fixtureServer(t *testing.T) (*httptest.Server, *[]string) {
 func testClient(srv *httptest.Server) *Client {
 	c := New(srv.Client())
 	c.BaseURL = srv.URL + "/api/data/v1/get"
-	c.Interval, c.Jitter = 0, 0
+	c.Pacer = &ds.Pacer{Name: "测试", Cooldown: time.Minute}
 	return c
 }
 
