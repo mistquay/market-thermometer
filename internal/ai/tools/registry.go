@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -257,9 +258,10 @@ func SanitizeUntrustedBlock(text string) string {
 	return untrustedOpen + clean + untrustedClose
 }
 
-// ShapeExternal 把任意外部来源结构转成通用 JSON 值：键名属于 untrustedKeys 的字符串改为 Untrusted，
-// 数组最多保留 maxItems 项（超出时追加一条说明）。用于研报、问答、公告等结构化外部数据。
-func ShapeExternal(v any, maxItems int, untrustedKeys ...string) any {
+// ShapeExternal 把任意外部来源结构转成通用 JSON 值（默认不信任）：除 safeKeys 指定的结构性键（日期、代码、来源标识等）外，
+// 所有字符串一律清洗、截断到 maxRunes 并包裹为 Untrusted；键名含 url 的字符串只保留 http/https 链接；
+// 数组最多保留 maxItems 项（超出时追加一条说明）。用于研报、问答、龙虎榜、宏观等结构化外部数据。
+func ShapeExternal(v any, maxItems, maxRunes int, safeKeys ...string) any {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return nil
@@ -270,34 +272,45 @@ func ShapeExternal(v any, maxItems int, untrustedKeys ...string) any {
 	if dec.Decode(&generic) != nil {
 		return nil
 	}
-	keys := map[string]bool{}
-	for _, k := range untrustedKeys {
-		keys[strings.ToLower(k)] = true
+	safe := map[string]bool{}
+	for _, k := range safeKeys {
+		safe[strings.ToLower(k)] = true
 	}
-	return shapeValue(generic, "", maxItems, keys)
+	return shapeValue(generic, "", maxItems, maxRunes, safe)
 }
 
-func shapeValue(v any, key string, maxItems int, keys map[string]bool) any {
+func shapeValue(v any, key string, maxItems, maxRunes int, safe map[string]bool) any {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, child := range x {
-			x[k] = shapeValue(child, k, maxItems, keys)
+			x[k] = shapeValue(child, k, maxItems, maxRunes, safe)
 		}
 		return x
 	case []any:
 		n := len(x)
 		if maxItems > 0 && n > maxItems {
-			x = append(x[:maxItems:maxItems], fmt.Sprintf("…共 %d 项，仅列前 %d 项", n, maxItems))
+			x = x[:maxItems:maxItems]
 		}
 		for i, child := range x {
-			x[i] = shapeValue(child, key, maxItems, keys)
+			x[i] = shapeValue(child, key, maxItems, maxRunes, safe)
+		}
+		if n > len(x) {
+			x = append(x, fmt.Sprintf("…共 %d 项，仅列前 %d 项", n, len(x)))
 		}
 		return x
 	case string:
-		if keys[strings.ToLower(key)] {
-			return Untrusted(x)
+		lower := strings.ToLower(key)
+		switch {
+		case strings.Contains(lower, "url"):
+			if u, err := url.Parse(x); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+				return x
+			}
+			return ""
+		case safe[lower]:
+			return SanitizeUntrustedText(x, 40)
+		default:
+			return Untrusted(SanitizeUntrustedText(x, maxRunes))
 		}
-		return x
 	default:
 		return v
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -38,6 +39,9 @@ func (s *Server) AIToolRegistry() *tools.Registry {
 }
 
 type aiToolBackend struct{ s *Server }
+
+// externalSafeKeys 是外部结构化数据中可原样输出的结构性键（日期、代码、来源标识）；其余字符串一律按不可信文本包裹。
+var externalSafeKeys = []string{"date", "code", "source", "month", "period", "questionTime", "answerTime", "tenors", "prevDate", "id", "asOf", "fetchedAt", "market", "time"}
 
 var _ tools.Backend = aiToolBackend{}
 
@@ -84,7 +88,14 @@ func (b aiToolBackend) MarketOverview(ctx context.Context) (any, error) {
 	out := map[string]any{}
 	var ov map[string]any
 	if err := s.innerGET(ctx, s.overview, "/api/overview", nil, &ov); err == nil {
-		out["thermometer"] = pick(ov, "market", "index", "paramsName", "phase", "raw", "position", "last", "prev", "recentEvents")
+		thermo := pick(ov, "index", "paramsName", "phase", "raw", "position", "last")
+		if prev, ok := ov["prev"].(map[string]any); ok {
+			thermo["prev"] = pick(prev, "date", "close", "tS", "v", "tier")
+		}
+		if events, ok := ov["recentEvents"].([]any); ok {
+			thermo["recentEvents"] = events[:min(len(events), 3)]
+		}
+		out["thermometer"] = thermo
 	} else {
 		out["thermometer"] = map[string]any{"error": err.Error()}
 	}
@@ -96,22 +107,54 @@ func (b aiToolBackend) MarketOverview(ctx context.Context) (any, error) {
 		rows[i] = s.readRadarRows(ctx, def, from, to)
 	}
 	radar := s.radarResponse(ctx, now, rows)
-	out["valuationRadar"] = map[string]any{"bondY10": radar.BondY10, "bondDate": radar.BondDate, "items": radar.Items, "note": "本地缓存序列，PE 分位 0–100，ERP 为百分点，涨跌为小数"}
+	items := make([]map[string]any, 0, len(radar.Items))
+	for _, it := range radar.Items {
+		if it.Error != "" || it.Date == "" {
+			continue
+		}
+		items = append(items, map[string]any{
+			"name": it.Name, "date": it.Date, "close": round4(it.Close), "pe": roundPtr(it.PE), "pePct5Y": roundPtr(it.PEPct5Y), "pePct10Y": roundPtr(it.PEPct10Y),
+			"erp": roundPtr(it.ERP), "tier": it.Tier, "ret20d": roundPtr(it.Ret20D), "ret250d": roundPtr(it.Ret250D), "ma200Dist": roundPtr(it.MA200Dist),
+		})
+	}
+	out["valuationRadar"] = map[string]any{"bondY10": roundPtr(radar.BondY10), "items": items, "note": "本地缓存序列；PE 分位 0–100，ERP 为百分点，涨跌与 ma200Dist 为小数"}
 	if breadth, err := s.loadMarketBreadth(ctx); err == nil {
 		out["breadth"] = map[string]any{"asOf": breadth.AsOf, "stockCount": breadth.StockCount, "distribution": breadth.Distribution, "movingAverage": breadth.MovingAverage}
 	} else {
 		out["breadth"] = map[string]any{"error": "市场广度暂不可用"}
 	}
 	if s.tdxMonitor != nil {
-		var unusual, top map[string]any
-		if err := s.innerGET(ctx, s.tdxUnusual, "/api/tdx/unusual?limit=10", nil, &unusual); err == nil {
-			out["tdxUnusual"] = pick(unusual, "available", "reason", "asOf", "items")
+		var unusual, top struct {
+			Available bool             `json:"available"`
+			Reason    string           `json:"reason"`
+			Items     []map[string]any `json:"items"`
 		}
-		if err := s.innerGET(ctx, s.tdxTopBoard, "/api/tdx/top-board?type=rise&limit=10", nil, &top); err == nil {
-			out["tdxTopRise"] = pick(top, "available", "reason", "asOf", "items")
+		if err := s.innerGET(ctx, s.tdxUnusual, "/api/tdx/unusual?limit=8", nil, &unusual); err == nil {
+			// 异动描述来自通达信协议文本：每条压成一行并按不可信文本包裹。
+			lines := []tools.Untrusted{}
+			for _, it := range unusual.Items {
+				lines = append(lines, tools.Untrusted(fmt.Sprintf("%v %v %v：%v %v", it["time"], it["code"], it["name"], it["desc"], it["value"])))
+			}
+			out["tdxUnusual"] = map[string]any{"available": unusual.Available, "reason": unusual.Reason, "items": lines}
+		}
+		if err := s.innerGET(ctx, s.tdxTopBoard, "/api/tdx/top-board?type=rise&limit=8", nil, &top); err == nil {
+			lines := []string{}
+			for _, it := range top.Items {
+				lines = append(lines, tools.SanitizeUntrustedText(fmt.Sprintf("%v %v 价 %v 涨 %v%%", it["code"], it["name"], it["price"], it["value"]), 60))
+			}
+			out["tdxTopRise"] = map[string]any{"available": top.Available, "reason": top.Reason, "items": lines}
 		}
 	}
 	return out, nil
+}
+
+func round4(v float64) float64 { return math.Round(v*1e4) / 1e4 }
+
+func roundPtr(v *float64) any {
+	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) {
+		return nil
+	}
+	return round4(*v)
 }
 
 func (b aiToolBackend) StockProfile(ctx context.Context, code string, withFlow bool) (any, error) {
@@ -265,7 +308,7 @@ func (b aiToolBackend) StockResearchQA(ctx context.Context, code string, parts [
 		}
 		out[part] = map[string]any{
 			"available": true, "fetchedAt": r.FetchedAt,
-			"data": tools.ShapeExternal(r.Data, 10, "title", "question", "answer", "content", "reason", "summary", "note", "caution"),
+			"data": tools.ShapeExternal(r.Data, 6, 120, externalSafeKeys...),
 		}
 	}
 	return out, nil
@@ -470,7 +513,7 @@ func (b aiToolBackend) MacroSnapshot(ctx context.Context) (any, error) {
 		macro := map[string]any{}
 		for key, part := range s.opt.Research.Macro(ctx) {
 			if part.Available {
-				macro[key] = tools.ShapeExternal(part.Data, 24, "note")
+				macro[key] = tools.ShapeExternal(part.Data, 24, 80, externalSafeKeys...)
 			} else {
 				macro[key] = map[string]any{"available": false, "reason": tools.SanitizeUntrustedText(part.Error, 120)}
 			}
