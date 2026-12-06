@@ -18,6 +18,7 @@ import (
 	"github.com/bensema/gotdx/types"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/datasource/tencent"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/store"
 )
@@ -295,6 +296,12 @@ func (p *tdxIntradayPool) fetchTencentIntraday(ctx context.Context, code, qqKey 
 	if err != nil {
 		return nil, err
 	}
+	return parseTencentMinute(body, prefix+code, qqKey)
+}
+
+// parseTencentMinute 解析腾讯 mkline 分钟线；成交量按 tencent.VolumeToShares 统一换算为股
+// （科创板 688/689 腾讯原样返回股，其余为手，P10-A1）。
+func parseTencentMinute(body []byte, key, qqKey string) ([]IntradayBar, error) {
 	var resp struct {
 		Code int                                   `json:"code"`
 		Data map[string]map[string]json.RawMessage `json:"data"`
@@ -302,7 +309,7 @@ func (p *tdxIntradayPool) fetchTencentIntraday(ctx context.Context, code, qqKey 
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return nil, err
 	}
-	rawBars, ok := resp.Data[prefix+code][qqKey]
+	rawBars, ok := resp.Data[key][qqKey]
 	if !ok {
 		return []IntradayBar{}, nil
 	}
@@ -344,7 +351,7 @@ func (p *tdxIntradayPool) fetchTencentIntraday(ctx context.Context, code, qqKey 
 			H:     h,
 			L:     l,
 			C:     c,
-			V:     v * 100, // 腾讯分钟量单位为手，统一转为股
+			V:     tencent.VolumeToShares(key, v),
 		})
 	}
 	return out, nil
@@ -435,7 +442,7 @@ func parseTencentQuote(kind, code, text string, now time.Time) (LiveQuote, error
 		Low:       low,
 		Change:    change,
 		ChangePct: changePct,
-		Volume:    pf(6) * 100, // 手 → 股
+		Volume:    tencent.VolumeToShares(code, pf(6)), // 科创板为股，其余手 → 股
 		Amount:    amount,
 		Date:      dateStr,
 		Time:      timeStr,

@@ -131,8 +131,8 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) ([]ds.StockBar
 type rawBar struct {
 	date   string
 	close  float64
-	volume float64
-	fh     string // 分红送转说明，如 "10派4.1元"
+	volume float64 // 仅用于停牌过滤；单位科创板为股、其余为手（见 volume.go）
+	fh     string  // 分红送转说明，如 "10派4.1元"
 }
 
 // parseKline 解析 fqkline 响应。每根 K 线是 [日期, 开, 收, 高, 低, 量, {分红标注}?]，数值为字符串。
