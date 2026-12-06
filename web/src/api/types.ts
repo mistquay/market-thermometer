@@ -266,6 +266,13 @@ export type AISessionInfo = { id: number; title: string; context: AISessionConte
 export type AIToolCallRecord = { step: number; tool: string; args: string; ok: boolean; error?: string; durationMs: number }
 export type AIMessageRecord = { id: number; role: 'user' | 'assistant'; content: string; toolCalls: AIToolCallRecord[] | null; createdAt: string }
 export type AISessionDetail = { session: AISessionInfo; messages: AIMessageRecord[] }
+// P10-C2 调仓提案排雷（规则版 + 可选模型点评），只读。
+export type AIScreenReason = { level: 'yellow' | 'red'; kind: string; text: string; date?: string; source?: string; url?: string }
+export type AIScreenItem = { code: string; name?: string; level: 'green' | 'yellow' | 'red'; reasons: AIScreenReason[] }
+export type AIScreenResult = {
+  date: string; items: AIScreenItem[]; summary: Record<'green' | 'yellow' | 'red', number>; notice: string; markdown: string
+  llmComment?: string; llmError?: string; llmReason?: string
+}
 export type AIToolsResp = { serverName: string; tools: { name: string; description: string }[]; command: string; args: string[]; note?: string }
 
 // X2 永续合约行情与同步配置（crypto.perp），默认关闭。

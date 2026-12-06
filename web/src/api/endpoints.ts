@@ -7,6 +7,7 @@ import type {
   AIProbeResult,
   AIToolsResp,
   AISessionDetail,
+  AIScreenResult,
   AISessionInfo,
   AppConfig,
   AppConfigSaveResp,
@@ -207,6 +208,7 @@ export const api = {
   aiSessions: (limit = 100) => request<{ items: AISessionInfo[] }>('GET', `/api/ai/sessions?limit=${limit}`),
   aiSession: (id: number, signal?: AbortSignal) => request<AISessionDetail>('GET', `/api/ai/sessions/${id}`, undefined, signal),
   deleteAISession: (id: number) => request<{ ok: boolean }>('DELETE', `/api/ai/sessions/${id}`),
+  screenProposal: (codes: string[], useLLM: boolean, signal?: AbortSignal) => request<AIScreenResult>('POST', '/api/ai/screen/proposal', { codes, useLLM }, signal),
   testProxy: (httpProxy: string, targetUrl = '') =>
     request<{ ok: boolean; elapsedMs: number; status?: number; error?: string; target: string }>('POST', '/api/config/test-proxy', { httpProxy, targetUrl }),
   me: () => request<{ ok: boolean }>('GET', '/api/auth/me'),

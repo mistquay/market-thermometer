@@ -34,30 +34,32 @@ export function useAIChat(options: Options = {}) {
   useEffect(() => { optionsRef.current = options })
   useEffect(() => () => { controller.current?.abort(); loadRef.current?.abort() }, [])
 
-  const patchLast = useCallback((fn: (m: ChatMessage) => ChatMessage) => {
-    setMessages((list) => (list.length && list[list.length - 1].role === 'assistant' ? [...list.slice(0, -1), fn(list[list.length - 1])] : list))
+  const patch = useCallback((key: string, fn: (m: ChatMessage) => ChatMessage) => {
+    setMessages((list) => list.map((m) => (m.key === key ? fn(m) : m)))
   }, [])
 
   /** 发起一次流式请求（对话或场景工作流）；userText 为显示在消息流中的提问。 */
   const run = useCallback(async (path: string, body: Record<string, unknown>, userText: string) => {
-    if (controller.current) return
+    if (controller.current && !controller.current.signal.aborted) return
     const ctl = new AbortController()
     controller.current = ctl
     setBusy(true)
     setNotConfigured('')
     const seq = ++keySeq
-    setMessages((list) => [...list, { key: `u${seq}`, role: 'user', content: userText, tools: [] }, { key: `a${seq}`, role: 'assistant', content: '', tools: [], streaming: true }])
+    const key = `a${seq}`
+    const update = (fn: (m: ChatMessage) => ChatMessage) => patch(key, fn)
+    setMessages((list) => [...list, { key: `u${seq}`, role: 'user', content: userText, tools: [] }, { key, role: 'assistant', content: '', tools: [], streaming: true }])
     try {
       await streamAI(path, body, ctl.signal, (name, data) => {
         switch (name) {
           case 'delta':
-            patchLast((m) => ({ ...m, content: m.content + String(data.text ?? '') }))
+            update((m) => ({ ...m, content: m.content + String(data.text ?? '') }))
             break
           case 'tool_start':
-            patchLast((m) => ({ ...m, tools: [...m.tools, { callId: String(data.callId ?? ''), step: Number(data.step) || 0, tool: String(data.tool ?? ''), args: String(data.args ?? ''), running: true }] }))
+            update((m) => ({ ...m, tools: [...m.tools, { callId: String(data.callId ?? ''), step: Number(data.step) || 0, tool: String(data.tool ?? ''), args: String(data.args ?? ''), running: true }] }))
             break
           case 'tool_result':
-            patchLast((m) => ({ ...m, tools: m.tools.map((t) => (t.callId === String(data.callId ?? '') ? { ...t, running: false, ok: data.ok === true, error: String(data.error ?? ''), durationMs: Number(data.durationMs) || 0 } : t)) }))
+            update((m) => ({ ...m, tools: m.tools.map((t) => (t.callId === String(data.callId ?? '') ? { ...t, running: false, ok: data.ok === true, error: String(data.error ?? ''), durationMs: Number(data.durationMs) || 0 } : t)) }))
             break
           case 'done': {
             const id = Number(data.sessionId)
@@ -66,29 +68,31 @@ export function useAIChat(options: Options = {}) {
               setSessionId(id)
               optionsRef.current.onSaved?.(id)
             }
-            patchLast((m) => ({ ...m, id: Number(data.messageId) || undefined, content: typeof data.text === 'string' ? data.text : m.content, streaming: false }))
+            update((m) => ({ ...m, id: Number(data.messageId) || undefined, content: typeof data.text === 'string' ? data.text : m.content, streaming: false }))
             break
           }
           case 'error':
-            patchLast((m) => ({ ...m, streaming: false, error: String(data.error ?? 'AI 对话失败'), errorCode: String(data.code ?? '') }))
+            update((m) => ({ ...m, streaming: false, error: String(data.error ?? 'AI 对话失败'), errorCode: String(data.code ?? '') }))
             break
         }
       })
     } catch (err) {
       if (ctl.signal.aborted) {
-        patchLast((m) => ({ ...m, streaming: false, stopped: true }))
+        update((m) => ({ ...m, streaming: false, stopped: true }))
       } else if (err instanceof AIRequestError && err.reason === 'ai_not_configured') {
         setNotConfigured(err.message)
-        setMessages((list) => list.filter((m) => m.key !== `u${seq}` && m.key !== `a${seq}`))
+        setMessages((list) => list.filter((m) => m.key !== `u${seq}` && m.key !== key))
       } else {
-        patchLast((m) => ({ ...m, streaming: false, error: err instanceof Error ? err.message : String(err) }))
+        update((m) => ({ ...m, streaming: false, error: err instanceof Error ? err.message : String(err) }))
       }
     } finally {
-      patchLast((m) => (m.streaming ? { ...m, streaming: false, error: m.error || '连接已中断，请重试' } : m))
-      controller.current = null
-      setBusy(false)
+      update((m) => (m.streaming ? { ...m, streaming: false, error: m.error || '连接已中断，请重试' } : m))
+      if (controller.current === ctl) {
+        controller.current = null
+        setBusy(false)
+      }
     }
-  }, [patchLast])
+  }, [patch])
 
   const send = useCallback((text: string, context?: AIPageContext) => {
     const message = text.trim()

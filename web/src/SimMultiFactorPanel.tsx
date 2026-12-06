@@ -3,6 +3,7 @@ import { Layers } from 'lucide-react'
 import { api, ApiError, type MultiFactorProposal, type MultiFactorStrategy } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
 import { multiFactorHref } from './multiFactor.mjs'
+import { AIScreenButton } from './ui/AIWorkflowButtons'
 
 // 从已保存的多因子方案生成当期目标持仓的调仓提案：预览 → 确认下单；确认时后端重新计算并核对确认码，
 // 委托一律经过核心风控 sim.Checkers（含全局熔断、单日限额、持仓占比、黑白名单与 ST）。
@@ -83,7 +84,7 @@ export default function SimMultiFactorPanel({ accountId, onPlaced }: { accountId
               ))}
             </tbody></table></div>
           )}
-          {proposal.plan.orders.length > 0 && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void place()}>确认下单</button>}
+          {proposal.plan.orders.length > 0 && <div className="flex flex-wrap gap-2"><AIScreenButton orders={proposal.plan.orders} /><button type="button" className="btn btn-primary" disabled={busy} onClick={() => void place()}>确认下单</button></div>}
         </div>
       )}
     </section>

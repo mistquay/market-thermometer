@@ -5,6 +5,7 @@ import EChart, { type EChartsOption } from './EChart'
 import { pct } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
+import { AIScreenButton } from './ui/AIWorkflowButtons'
 
 const modes: Record<SimFollowMode, string> = { off: '关闭', proposal: '提案审批', auto_sim: '自动模拟' }
 const statuses: Record<SimProposal['status'], string> = { pending: '待确认', submitted: '已提交模拟委托', rejected: '风控拦截', superseded: '已失效', dismissed: '已忽略', no_orders: '无需调仓' }
@@ -89,6 +90,7 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
               {p.plan.orders.map((o, i) => <li key={`${o.code}:${i}`}><span className={o.side === 'buy' ? 'up' : 'down'}>{o.side === 'buy' ? '买入' : '卖出'}</span> <span className="mono">{o.code} · {o.qty.toLocaleString()} 股</span> <span className="muted">{o.note}</span></li>)}
             </ul>}
             {pending && <div className="mt-2 flex flex-wrap gap-2">
+              <AIScreenButton orders={p.plan.orders} />
               <button type="button" className="btn btn-primary" disabled={busy} onClick={() => resolve(p, true)}>批准并提交模拟委托</button>
               <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => resolve(p, false)}>忽略</button>
             </div>}

@@ -5,11 +5,13 @@ import { NotesBox } from './NotesBox'
 import QuoteResearchExt from './QuoteResearchExt'
 import { useLatest } from './hooks/useLatest'
 import { beijingTimeLabel, flowAmount, flowSignClass } from './tdxView.mjs'
+import { AIDiagnoseStockButton } from './ui/AIWorkflowButtons'
 
 export default function QuoteResearchPane({ data, liveQuote, news, recentAlertLogs, rightSections, setRightSections, mobilePane, setMobilePane }: { data: SecuritySeries | null; liveQuote: LiveQuote | null; news: NewsItem[]; recentAlertLogs: { id: number; triggeredAt: number; message: string }[]; rightSections: { orderbook: boolean; alerts: boolean; notes: boolean }; setRightSections: Dispatch<SetStateAction<{ orderbook: boolean; alerts: boolean; notes: boolean }>>; mobilePane: 'left' | 'right' | null; setMobilePane: (next: 'left' | 'right' | null) => void }) {
   return (
         <aside className={`quote-workspace-pane quote-workspace-actions ${mobilePane === 'right' ? 'mobile-open' : ''}`} aria-label="盘口与研究工具">
           <div className="quote-workspace-title">盘口与研究</div>
+          {data && (data.kind === 'stock' || data.kind === 'fund') && <AIDiagnoseStockButton code={data.code} name={data.name} kind={data.kind} className="w-full justify-center text-xs" />}
           <details open={rightSections.orderbook} onToggle={(event) => { const open = event.currentTarget.open; setRightSections((current) => ({ ...current, orderbook: open })) }}>
             <summary className="cursor-pointer text-xs font-semibold">五档盘口</summary>
             {liveQuote && (liveQuote.bids?.length || liveQuote.asks?.length) ? <div className="mt-2 grid gap-1 text-[11px] mono">

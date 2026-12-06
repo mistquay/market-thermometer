@@ -28,6 +28,7 @@ import TradeDetails from './TradeDetails'
 import { copySpec, DEFAULT_SPEC, describeRules, IndexOptions, RULE_DEFS, RuleRow } from './CustomStrategyRules'
 import CryptoTargetPicker from './CryptoTargetPicker'
 import { CRYPTO_BACKTEST_NOTE, cryptoRuleIssues } from './cryptoTarget.mjs'
+import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 export default function CustomStrategy({ initialStrategyId }: { initialStrategyId?: number }) {
   const [spec, setSpec] = useState<CustomSpec>(DEFAULT_SPEC)
   const [editingId, setEditingId] = useState<number | undefined>(undefined)
@@ -747,6 +748,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
       {result && (
         <div className="space-y-4">
           <ResearchReportActions report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} />
+          <AIBacktestReviewButton kind="custom" report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} metrics={{ summary: result.summary, inSample: result.inSample, outSample: result.outSample }} />
           <StrategyRebalance key={JSON.stringify(result.spec)} input={{ spec: result.spec }} />
           <StrategyYearly years={result.yearly ?? []} />
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">

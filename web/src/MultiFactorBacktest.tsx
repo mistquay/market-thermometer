@@ -6,6 +6,8 @@ import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import { pct } from './temperature'
 import { MF_FACTORS, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight } from './multiFactor.mjs'
+import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
+import { multiFactorReport } from './researchReports'
 
 // 无符号百分比（换手、成本、权重）；涨跌类数字仍用带符号的 pct。
 const plainPct = (x: number, digits = 1) => (Number.isFinite(x) ? `${(x * 100).toFixed(digits)}%` : '—')
@@ -168,6 +170,7 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
             </div>
             {navOption && <EChart option={navOption} height={380} />}
             {result.warnings.length > 0 && <ul className="m-0 list-disc pl-5 text-xs text-[var(--ink-3)]">{result.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
+            <AIBacktestReviewButton kind="multifactor" report={multiFactorReport(result)} metrics={{ summary: result.summary, spec: result.spec, rebalances: result.rebalances.length, avgTurnover: result.rebalances.length ? result.rebalances.reduce((sum, x) => sum + x.turnover, 0) / result.rebalances.length : 0 }} warnings={result.warnings} />
           </section>
           <section className="panel space-y-2 p-3">
             <strong>分年度收益</strong>

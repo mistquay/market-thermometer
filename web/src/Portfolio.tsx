@@ -13,6 +13,7 @@ import { portfolioReport } from './researchReports'
 import { contributionNote } from './portfolioView.mjs'
 import HoldingsNews from './HoldingsNews'
 import { benchmarkSourceLabel, industrySourceLabel } from './tdxView.mjs'
+import { AIDiagnosePortfolioButton } from './ui/AIWorkflowButtons'
 
 const KIND_TEXT = SECURITY_KIND_TEXT
 
@@ -162,6 +163,7 @@ export default function Portfolio() {
                       onChange={(e) => setDca(Math.max(0, e.target.valueAsNumber || 0))}
                     />
                   </label>
+                  <AIDiagnosePortfolioButton portfolioId={current.id} className="btn-ghost" />
                   <button className="btn btn-ghost" onClick={() => { setTrial(null); setDraft(structuredClone(current)) }}>编辑</button>
                   <button className="btn btn-ghost" onClick={remove}>删除</button>
                 </div>

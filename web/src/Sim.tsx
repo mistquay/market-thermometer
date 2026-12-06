@@ -14,6 +14,7 @@ import SimRiskPanel from './SimRiskPanel'
 import HoldingsNews from './HoldingsNews'
 import SimMultiFactorPanel from './SimMultiFactorPanel'
 import { publishAIContext } from './aiChat.mjs'
+import { AIDiagnosePortfolioButton, AIScreenButton } from './ui/AIWorkflowButtons'
 
 const STATUS: Record<string, [string, string]> = {
   pending: ['待成交', 'tag-warn'],
@@ -280,6 +281,7 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
             {a.params.checkPriceLimit && '、启用涨跌停约束'}
           </span>
           <span style={{ flex: 1 }} />
+          <AIDiagnosePortfolioButton accountId={a.id} className="btn-ghost" />
           <button className="btn btn-ghost" onClick={reload}>
             <RefreshCw className="h-3.5 w-3.5" />
             刷新
@@ -617,6 +619,7 @@ function RebalanceForm({ accountId, onPlaced }: { accountId: number; onPlaced: (
           <div className="form-foot" style={{ padding: '8px 16px 16px' }}>
             <span className="muted small">{plan.plan.note}</span>
             <span style={{ flex: 1 }} />
+            <AIScreenButton orders={planOrders} />
             <button className="btn" onClick={() => setPlan(null)}>取消</button>
             <button className="btn btn-primary" disabled={busy} onClick={confirmPlan}>一键提交 {planOrders.length} 笔调仓委托</button>
           </div>

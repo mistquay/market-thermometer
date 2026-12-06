@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, type SimAccount, type SimStrategyInput, type SimStrategyPreview } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
+import { AIScreenButton } from './ui/AIWorkflowButtons'
 
 export default function StrategyRebalance({ input }: { input: SimStrategyInput }) {
   const [accounts, setAccounts] = useState<SimAccount[] | null>(null)
@@ -57,7 +58,7 @@ export default function StrategyRebalance({ input }: { input: SimStrategyInput }
             <thead><tr><th>代码</th><th>方向</th><th>数量</th></tr></thead>
             <tbody>{preview.plan.orders.map((order) => <tr key={`${order.code}-${order.side}`}><td>{order.code}</td><td>{order.side === 'buy' ? '买入' : '卖出'}</td><td>{order.qty.toLocaleString()}</td></tr>)}</tbody>
           </table></div>
-          <button type="button" className="btn btn-primary justify-self-start" disabled={busy} onClick={submit}>确认并提交模拟委托</button>
+          <div className="flex flex-wrap gap-2"><AIScreenButton orders={preview.plan.orders} /><button type="button" className="btn btn-primary" disabled={busy} onClick={submit}>确认并提交模拟委托</button></div>
         </> : <span>当前持仓无需调整</span>}
       </div>}
     </div>}

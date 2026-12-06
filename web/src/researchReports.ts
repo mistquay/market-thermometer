@@ -1,4 +1,4 @@
-import type { BtResult, ComboMetrics, ComboResult, CustomMetrics, PortfolioAnalysis, ResearchBrief, YearlyStat } from './api'
+import type { BtResult, ComboMetrics, ComboResult, CustomMetrics, MultiFactorResult, PortfolioAnalysis, ResearchBrief, YearlyStat } from './api'
 import type { ReportSection, ResearchDocument } from './ResearchReport'
 import { pct } from './temperature'
 
@@ -83,5 +83,21 @@ export function portfolioReport(analysis: PortfolioAnalysis, trialName?: string)
     title: '组合分析报告', filename: `组合分析-${result.to}`,
     meta: [`${portfolio.name}${trialName ? ` · ${trialName}权重试算` : ''}`, `分析区间 ${range(result.from, result.to)} · ${rebalance}${result.rebalances ? ` · 再平衡 ${result.rebalances} 次` : ''}`],
     sections,
+  }
+}
+
+// P10-C2：多因子截面回测摘要（供 AI 挑刺评审）。
+export function multiFactorReport(result: MultiFactorResult): ResearchDocument {
+  const s = result.summary
+  const spec = result.spec
+  const weights = Object.entries(spec.weights).map(([key, weight]) => `${key}×${weight}`).join('、')
+  return {
+    title: '多因子截面回测报告', filename: `多因子回测-${spec.to}`,
+    meta: [`回测区间 ${range(spec.from, spec.to)} · ${spec.rebalance} 调仓 ${result.rebalances.length} 次 · Top${spec.topN} ${spec.weighting === 'inv_vol' ? '逆波动加权' : '等权'}`,
+      `因子权重 ${weights || '—'} · 剔除 ST ${spec.excludeST ? '是' : '否'} · 行业上限 ${spec.maxPerIndustry || '不限'} · 成本 ${spec.costBps}bp + 印花税 ${spec.stampDutyBps}bp`],
+    sections: [{ title: '组合表现', table: {
+      columns: ['累计收益', '年化收益', '年化波动', '最大回撤', '夏普', '信息比率', '年化换手', '累计成本', '基准年化', '超额年化'],
+      rows: [[pct(s.totalRet), pct(s.cagr), pct(s.vol), pct(s.maxDD), fmt(s.sharpe), fmt(s.infoRatio), fmt(s.annualTurnover), pct(s.totalCost), pct(s.benchCAGR), pct(s.excessCAGR)]],
+    } }, ...yearlySection(result.yearly, '沪深300')],
   }
 }

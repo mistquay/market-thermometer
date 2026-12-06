@@ -16,6 +16,7 @@ import { temperatureReport } from './researchReports'
 const Robustness = lazy(() => import('./Robustness'))
 import { useConfirm, useToast } from './ui/Feedback'
 import { readBacktestRoute, type Workbench } from './backtestRoute'
+import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 
 type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean }
 type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
@@ -1120,6 +1121,7 @@ export default function Backtest() {
 
           {r && r.days === 0 && <div className="panel empty">所选区间暂无行情数据，请先前往「数据同步」同步指标。</div>}
           {res && r && r.days > 0 && <ResearchReportActions report={temperatureReport(r, visibleStrats, res.paramsVersion)} />}
+          {res && r && r.days > 0 && <AIBacktestReviewButton kind="temperature" report={temperatureReport(r, visibleStrats, res.paramsVersion)} metrics={{ config: r.config, strategies: Object.fromEntries(r.strategies.map((x) => [x.name, { totalRet: x.totalRet, cagr: x.cagr, maxDD: x.maxDD, exposure: x.exposure, switches: x.switches, sharpe: x.sharpe, turnover: x.turnover }])) }} />}
 
           {r && r.days > 0 && tab === 'equity' && (
             <>
