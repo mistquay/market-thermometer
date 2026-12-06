@@ -149,7 +149,7 @@ export function NewsProvider({ children }: { children: ReactNode }) {
 
 export function useNews() { const value = useContext(NewsContext); if (!value) throw new Error('useNews must be used inside NewsProvider'); return value }
 
-const sourceNames: Record<string, string> = { eastmoney_101: '东方财富', eastmoney_102: '东方财富', eastmoney_notice: '东方财富公告', sina_724: '新浪', wallstreetcn: '华尔街见闻', ths_724: '同花顺', jin10: '金十', okx_announce: 'OKX 公告', coindesk_rss: 'CoinDesk', cointelegraph_rss: 'Cointelegraph' }
+const sourceNames: Record<string, string> = { eastmoney_101: '东方财富', eastmoney_102: '东方财富', eastmoney_notice: '东方财富公告', sina_724: '新浪', wallstreetcn: '华尔街见闻', ths_724: '同花顺', jin10: '金十', okx_announce: 'OKX 公告', coindesk_rss: 'CoinDesk', cointelegraph_rss: 'Cointelegraph', cls_telegraph: '财联社', cninfo_notice: '巨潮公告' }
 function sourceLabel(source: string) { return sourceNames[source] ?? source }
 const codeKind = newsCodeKind
 

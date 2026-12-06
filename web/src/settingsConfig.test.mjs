@@ -87,6 +87,9 @@ test('style and rendering fixes: .input, Screener tab-btn, non-mutating calendar
   const calendar = await readFile(new URL('./EventCalendar.tsx', import.meta.url), 'utf8')
   assert.match(styles, /\n  \.input \{/)
   assert.match(screener, /className=\{`tab-btn \$\{!research \? 'on' : ''\}`\}/)
-  assert.match(calendar, /\[\.\.\.items\]\.sort\(/)
+  // P10-A2：排序抽到 eventCalendarView.mjs 的 sortEvents，仍须复制后再排序、不原地修改状态
+  const calendarView = await readFile(new URL('./eventCalendarView.mjs', import.meta.url), 'utf8')
+  assert.match(calendar, /sortEvents\(/)
+  assert.match(calendarView, /\[\.\.\.\(items \?\? \[\]\)\]\.sort\(/)
   assert.doesNotMatch(calendar, /\{items\.sort\(/)
 })
