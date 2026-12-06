@@ -1,0 +1,11 @@
+{
+  "name": "baostock_source",
+  "kind": "stock_source",
+  "version": "0.1.0",
+  "label": "Baostock 估值 / ST / 上市退市（示例）",
+  "runtime": "python",
+  "entry": "main.py",
+  "description": "可选示例外部插件：按需从 baostock 拉取日频历史估值（PE/PB/PS/PCF）、换手率、停牌与 ST 标记，以及上市 / 退市日期。不提供日线与证券清单，不改变核心默认行为；需用户自行 pip install baostock。参考 simonlin1212/a-stock-data (Apache-2.0) SKILL.md §6.5/§6.6。",
+  "capabilities": ["ext"],
+  "config": []
+}
