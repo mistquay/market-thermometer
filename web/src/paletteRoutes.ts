@@ -1,3 +1,5 @@
+import { pageHref } from './navigationModel.ts'
+
 export type PaletteVisit = { href: string; title: string; detail: string }
 
 const historyKey = 'mt-recent-routes'
@@ -18,9 +20,9 @@ export function rememberPaletteVisit(visit: PaletteVisit) {
 }
 
 export function cryptoHash(symbol: string) {
-  return `#/crypto?${new URLSearchParams({ symbol })}`
+  return pageHref('crypto', { symbol })
 }
 
 export function strategyHash(id: number, rotation: boolean) {
-  return `#/backtest?${new URLSearchParams({ workbench: rotation ? 'rotation' : 'custom', strategy: String(id) })}`
+  return pageHref('backtest', { workbench: rotation ? 'rotation' : 'custom', strategy: String(id) })
 }

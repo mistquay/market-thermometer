@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { Bell, BellPlus, X } from 'lucide-react'
+import { BellPlus, Siren, X } from 'lucide-react'
 import { api, type AlertMetric, type AlertTarget, type AlertWatchStatus, type CompositeAlert, type CompositeCondition, type CompositeMetric, type PriceAlert, type PriceAlertInput, type PriceAlertLog } from './api'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useToast } from './ui/Feedback'
@@ -266,9 +266,9 @@ export function AlertCenter({ createOpen, onCreateClose }: { createOpen: boolean
     },
   }, async () => ({}), { onReconnect: ({ first }) => refillAlerts(first) })
   return <>
-    <button type="button" className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink-2)] hover:text-[var(--ink)]"
+    <button type="button" className="topbar-btn relative w-8 justify-center px-0"
       aria-label={unread ? '盯盘告警，有新提醒' : '盯盘告警'} title="盯盘告警" onClick={() => { setUnread(false); setOpen(true) }}>
-      <Bell className="h-4 w-4" />
+      <Siren className="h-4 w-4" />
       {unread && <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--bad)]" />}
     </button>
     {(open || createOpen) && <ErrorBoundary resetKey="alert-dialog" onClose={() => { setOpen(false); onCreateClose() }}><AlertDialog key={createOpen ? 'new' : 'center'} startWithForm={createOpen} recent={recent} watchStatuses={Object.values(watchStatuses)} onClose={() => { setOpen(false); onCreateClose() }} /></ErrorBoundary>}

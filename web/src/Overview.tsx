@@ -32,6 +32,7 @@ import { NewsList } from './newsStore'
 import TdxMonitorSection from './TdxMonitorCards'
 import { ErrorState } from './ui/StateViews'
 import { replaceHashQuery } from './hashRoute'
+import { isPageHash } from './navigationModel'
 import { DataBlockedNotice } from './PositionBlocked'
 import { InitProgress } from './InitProgress'
 
@@ -290,7 +291,7 @@ export default function Overview() {
 
   useEffect(() => {
     const onHash = () => {
-      if (!/^#\/overview(?:\?|$)/.test(location.hash)) return
+      if (!isPageHash(location.hash, 'overview')) return
       const next = readOverviewRoute()
       setRoute(next)
       setSectionState(next.tab)

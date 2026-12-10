@@ -22,6 +22,7 @@ import { useValuationLink } from './quoteValuationLink'
 import { isDailyOrHigher } from './valuationLink'
 import { readStorage, writeStorage } from './safeStorage'
 import { initialQuoteInterval, isWatchedTarget, readQuoteInterval, writeQuoteInterval, type QuoteInterval } from './quotePrefs'
+import { resolveHash } from './navigationModel'
 
 const KIND_TEXT = SECURITY_KIND_TEXT
 const CORE_ETFS: RecentSec[] = [
@@ -57,16 +58,25 @@ type QuoteTarget = { kind: string; code: string; tradeFocus?: KlineTradeFocus }
 const datePattern = /^\d{4}-\d{2}-\d{2}$/
 
 function fromHash(): QuoteTarget | null {
-  const [path, query] = location.hash.split('?')
-  const old = path.match(/^#\/quote\/(stock|fund|ofund)\/(\d{6})$/)
-  if (old) return { kind: old[1], code: old[2] }
-  if (path !== '#/quote') return null
-  const params = new URLSearchParams(query)
+  // V7：#/watch?kind=&code=、#/watch/<kind>/<code>、#/watch/<code>，以及旧 #/quote… 都由 resolveHash 统一解析。
+  const route = resolveHash(location.hash)
+  if (route.page !== 'quote') return null
+  const [first = '', second = ''] = route.rest
+  if (route.rest.length === 2 && /^(stock|fund|ofund)$/.test(first) && /^\d{6}$/.test(second)) return { kind: first, code: second }
+  if (route.rest.length === 1 && /^\d{6}$/.test(first)) return { kind: 'stock', code: first }
+  if (route.rest.length) return null
+  const params = new URLSearchParams(route.query)
   const kind = params.get('kind') ?? '', code = params.get('code') ?? ''
   if (!isQuoteTarget(kind, code)) return null
   const date = params.get('date') ?? '', end = params.get('end') || date
   const tradeFocus = datePattern.test(date) && datePattern.test(end) && date <= end ? { from: date, to: end, open: params.get('open') === '1' } : undefined
   return { kind, code, tradeFocus }
+}
+
+/** 看盘页没有指定标的（#/watch 或旧 #/quote，不带参数）：自动打开最近看过或自选第一只。 */
+function isBareQuoteHash() {
+  const route = resolveHash(location.hash)
+  return route.page === 'quote' && route.rest.length === 0 && route.query === ''
 }
 
 type FillItem = {
@@ -199,7 +209,7 @@ export default function Quote() {
   }, [])
 
   useEffect(() => {
-    if (target || location.hash !== '#/quote') return
+    if (target || !isBareQuoteHash()) return
     const remembered = recent[0]
     if (!remembered && watched === null) return
     const preferred = remembered ?? watched?.find((item) => item.kind === 'stock' || item.kind === 'fund') ?? watched?.[0] ?? CORE_ETFS[0]
@@ -1362,7 +1372,7 @@ export default function Quote() {
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--panel-2)] text-[var(--ink-3)]">
             <CandlestickChart className="h-6 w-6" />
           </span>
-          {target || location.hash === '#/quote' ? <div className="text-sm font-medium text-[var(--ink)]" role="status">{target ? `正在加载 ${target.code} 行情…` : '正在读取默认看盘标的…'}</div> : <>
+          {target || isBareQuoteHash() ? <div className="text-sm font-medium text-[var(--ink)]" role="status">{target ? `正在加载 ${target.code} 行情…` : '正在读取默认看盘标的…'}</div> : <>
             <div className="text-sm font-medium text-[var(--ink)]">选择证券查看走势</div>
             <p className="m-0 max-w-md text-xs text-[var(--ink-2)]">
             在右上角输入 6 位代码或简称，也可以随时按 <kbd className="mono rounded border border-[var(--line)] px-1.5 py-0.5">Ctrl K</kbd> 全局搜索直达。

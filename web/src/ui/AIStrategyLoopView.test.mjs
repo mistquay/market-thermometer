@@ -85,7 +85,7 @@ test('未配置模型：空状态引导去 AI 配置页，并可重试', () => {
   const props = { ...handlers(), backtest: { status: 'done', result }, review: { status: 'not-configured', message: '' } }
   const markup = html(h(StrategyLoopView, props))
   assert.match(markup, /尚未配置 AI 模型/)
-  assert.match(markup, /href="#\/settings\?tab=ai"/)
+  assert.match(markup, /href="#\/system\/settings\?tab=ai"/)
   const [empty] = findAll(StrategyLoopView(props), (el) => el.type === EmptyState)
   assert.equal(empty.props.secondary.onClick, props.onRetryReview)
 })

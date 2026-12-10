@@ -1,35 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
-import {
-  Activity,
-  Blocks,
-  Bot,
-  CalendarDays,
-  CandlestickChart,
-  ChevronRight,
-  Coins,
-  Database,
-  Filter,
-  FlaskConical,
-  Gauge,
-  Layers,
-  LogOut,
-  Menu,
-  Monitor,
-  Moon,
-  NotebookPen,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PieChart,
-  Radio,
-  Search,
-  Settings as SettingsIcon,
-  ShieldCheck,
-  Sparkles,
-  Sun,
-  TrendingUp,
-  Wallet,
-  X,
-} from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Bell, Bot, Gauge, LogOut, Menu, Monitor, Moon, Search, Sun, X } from 'lucide-react'
 import { api, setUnauthorizedHandler } from './api'
 import { useTheme } from './theme'
 import type { PaletteAction } from './CommandPalette'
@@ -43,13 +13,17 @@ import JobStatusPill from './JobStatusPill'
 import { rememberPaletteVisit } from './paletteRoutes'
 import { AI_MODEL_SETTINGS_HREF } from './settingsTab'
 import { useToast } from './ui/Feedback'
-import { PAGE_META, activeWorkspaceKey, breadcrumbGroup, breadcrumbLabel, canonicalPath, disabledModuleOf, isPageEnabled, visibleWorkspaces, type WorkspaceKey } from './navigationModel'
+import { PAGE_META, breadcrumbGroup, disabledModuleOf, isPageEnabled, pageHref, resolveHash, topNavItems } from './navigationModel'
 import { defaultModules, withModuleDefaults } from './moduleCatalog'
 import { WorkspaceSubnav } from './ui/WorkspaceSubnav'
+import { MobileNavList, SystemMenu, TopNavLinks } from './ui/TopNav'
+import { MarketStatus } from './ui/MarketStatus'
+import { DataStatusDot } from './ui/DataStatusDot'
 import { ModuleDisabled } from './ModuleDisabled'
 import { CriticalNewsBanner, NewsList, NewsProvider, useNews } from './newsStore'
 import { pageTitle } from './pageTitle'
 import { nextThemePreference, THEME_PREFERENCE_LABEL } from './themeMode'
+import { spriteKey } from './topBarModel'
 
 const Overview = lazy(() => import('./Overview'))
 const History = lazy(() => import('./History'))
@@ -70,6 +44,7 @@ const Crypto = lazy(() => import('./Crypto'))
 const Predict = lazy(() => import('./Predict'))
 const EventCalendar = lazy(() => import('./EventCalendar'))
 const AICopilot = lazy(() => import('./AICopilot'))
+const NewsPage = lazy(() => import('./pages/news/NewsPage'))
 // P10-C1：AI 副驾抽屉只在打开时加载。
 const AIDrawer = lazy(() => import('./ui/AIDrawer'))
 // P9-B4：命令面板与新手引导只在打开时加载。
@@ -82,34 +57,34 @@ type PageDef = {
   path: string
   label: string
   group: string
-  icon: ComponentType<{ className?: string }>
   wide?: boolean
   keywords?: string
   moduleKey?: string // 可选功能模块开关名（来自 navigationModel）
   el: () => ReactNode
 }
 
-// 页面渲染与图标；名称、归属工作区与模块开关统一来自 navigationModel（P9-B2 单一事实来源）。
+// 页面渲染；名称、路由、归属一级导航与模块开关统一来自 navigationModel（单一事实来源）。
 const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'moduleKey'>> = {
-  overview: { icon: Gauge, keywords: 'temperature dashboard 温度计 总览 首页', el: () => <Overview /> },
-  history: { icon: Activity, keywords: 'history chart 历史', el: () => <History /> },
-  signals: { icon: Radio, keywords: 'signals events 信号', el: () => <Signals /> },
-  quote: { icon: CandlestickChart, wide: true, keywords: 'kline stock 股票 看盘 图表 实时', el: () => <Quote /> },
-  funds: { icon: Layers, keywords: 'funds etf 基金 净值', el: () => <Funds /> },
-  screener: { icon: Filter, wide: true, keywords: 'screener filter 选股 自选 估值', el: () => <Screener /> },
-  backtest: { icon: FlaskConical, wide: true, keywords: 'backtest robust ablation 回测', el: () => <Backtest /> },
-  'temperature-lab': { icon: FlaskConical, wide: true, keywords: 'temperature lab 参数 热力图', el: () => <TemperatureLab /> },
-  ai: { icon: Bot, wide: true, keywords: 'ai copilot chat llm 副驾 对话 问答 大模型', el: () => <AICopilot /> },
-  notes: { icon: NotebookPen, keywords: 'notes 笔记 复盘', el: () => <NotesPage /> },
-  portfolio: { icon: PieChart, keywords: 'portfolio 组合 定投', el: () => <Portfolio /> },
-  sim: { icon: Wallet, wide: true, keywords: 'paper trading 模拟盘', el: () => <Sim /> },
-  calendar: { icon: CalendarDays, keywords: 'calendar event 财报 分红 解禁', el: () => <EventCalendar /> },
-  crypto: { icon: Coins, wide: true, keywords: 'btc eth binance okx 比特币', el: () => <Crypto /> },
-  predict: { icon: TrendingUp, wide: true, keywords: 'prediction market 预测 盘口 套利', el: () => <Predict /> },
-  data: { icon: Database, keywords: 'sync metrics 数据 同步', el: () => <DataPage /> },
-  quality: { icon: ShieldCheck, keywords: 'quality check 诊断 缺口', el: () => <Quality /> },
-  plugins: { icon: Blocks, keywords: 'plugins store market 插件 商店 模块', el: () => <Plugins /> },
-  settings: { icon: SettingsIcon, keywords: 'notify push 设置 推送 密码 代理 ai 模型 model llm key', el: () => <Settings /> },
+  overview: { keywords: 'today temperature dashboard 今日 温度计 总览 首页 市场', el: () => <Overview /> },
+  quote: { wide: true, keywords: 'watch kline stock 自选 股票 看盘 图表 实时 K线', el: () => <Quote /> },
+  funds: { keywords: 'funds etf 基金 净值 场外', el: () => <Funds /> },
+  news: { keywords: 'news flash 资讯 快讯 公告 新闻', el: () => <NewsPage /> },
+  screener: { wide: true, keywords: 'screener filter 选股 筛选 估值', el: () => <Screener /> },
+  backtest: { wide: true, keywords: 'strategy backtest robust ablation 回测 策略 战绩', el: () => <Backtest /> },
+  signals: { keywords: 'signals events 择时 信号 战绩', el: () => <Signals /> },
+  portfolio: { keywords: 'portfolio 组合 定投', el: () => <Portfolio /> },
+  sim: { wide: true, keywords: 'paper trading 模拟盘 模拟交易', el: () => <Sim /> },
+  calendar: { keywords: 'calendar event 财报 分红 解禁 事件', el: () => <EventCalendar /> },
+  history: { keywords: 'research history chart valuation 研究 估值 历史', el: () => <History /> },
+  'temperature-lab': { wide: true, keywords: 'research temperature lab 参数 热力图 研究', el: () => <TemperatureLab /> },
+  ai: { wide: true, keywords: 'research ai copilot chat llm 副驾 对话 问答 大模型 研究', el: () => <AICopilot /> },
+  notes: { keywords: 'research notes 笔记 复盘 研究', el: () => <NotesPage /> },
+  crypto: { wide: true, keywords: 'global btc eth binance okx 比特币 全球市场 加密', el: () => <Crypto /> },
+  predict: { wide: true, keywords: 'global polymarket prediction market 预测 盘口 套利 全球市场', el: () => <Predict /> },
+  data: { keywords: 'system sync metrics 数据 同步', el: () => <DataPage /> },
+  quality: { keywords: 'system quality check 诊断 缺口 健康', el: () => <Quality /> },
+  plugins: { keywords: 'system plugins store market 插件 商店 模块', el: () => <Plugins /> },
+  settings: { keywords: 'system notify push 设置 推送 密码 代理 ai 模型 model llm key 功能定制 新手向导', el: () => <Settings /> },
 }
 
 const ALL_PAGES: PageDef[] = PAGE_META.map((meta) => ({
@@ -120,49 +95,49 @@ const ALL_PAGES: PageDef[] = PAGE_META.map((meta) => ({
   moduleKey: meta.moduleKey,
 }))
 
-// 一级侧栏工作区图标。
-const WORKSPACE_ICON: Record<WorkspaceKey, ComponentType<{ className?: string }>> = {
-  market: Gauge,
-  watch: CandlestickChart,
-  screener: Filter,
-  strategy: FlaskConical,
-  portfolio: Wallet,
-  global: TrendingUp,
-  system: SettingsIcon,
-}
-
-// 面包屑分组 = 页面所属工作区（与侧栏、二级子导航同源）。
-const BREADCRUMB_GROUP: Record<string, string> = Object.fromEntries(PAGE_META.map((meta) => [meta.path, breadcrumbGroup(meta.path)]))
-
-const BREADCRUMB_LABEL: Record<string, string> = Object.fromEntries(PAGE_META.map((meta) => [meta.path, breadcrumbLabel(meta.path)]))
-
-function currentPath() {
-  return canonicalPath(location.hash.replace(/^#\/?/, '').split(/[/?]/)[0])
-}
-
-function initialCollapsed() {
-  try {
-    return localStorage.getItem('mt-sidebar-collapsed') === '1'
-  } catch {
-    return false
+/** 当前 hash 对应的页面；旧路由与只写了一级的路由就地改写成规范路由（replaceState：不新增历史、不触发 hashchange）。 */
+function syncRoute(modules: Record<string, boolean>): string {
+  const route = resolveHash(location.hash)
+  let canonical = route.canonical
+  let page = route.page
+  // #/strategy、#/portfolio 这类只写一级的地址：默认页关闭时改去该一级导航第一个启用的子页（与点顶栏一致）。
+  if (route.bare && !isPageEnabled(page, modules)) {
+    const nav = topNavItems(modules).find((item) => item.pages.includes(page))
+    if (nav && nav.entry !== page) {
+      page = nav.entry
+      canonical = pageHref(page, route.query)
+    }
   }
+  if (canonical !== location.hash) {
+    try { history.replaceState(history.state, '', canonical) } catch { /* 个别嵌入环境禁止改写历史，页面照常渲染 */ }
+  }
+  return page
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"]') !== null
 }
 
 export default function App() {
   const [auth, setAuth] = useState<Auth>('checking')
-  const [path, setPath] = useState(currentPath)
-  const [collapsed, setCollapsed] = useState(initialCollapsed)
+  const [modules, setModules] = useState<Record<string, boolean>>(defaultModules)
+  const [modulesLoaded, setModulesLoaded] = useState(false)
+  const modulesRef = useRef(modules)
+  const [path, setPath] = useState(() => syncRoute(modulesRef.current))
   const [mobileOpen, setMobileOpen] = useState(false)
   const mobileDrawer = useRef<HTMLDialogElement>(null)
   const [cmdOpen, setCmdOpen] = useState(false)
+  // 键盘精灵：命令面板懒加载期间继续敲的字符先攒在这里，面板挂载后一次性带进搜索框。
+  const paletteSeed = useRef<string | null>(null)
   const [newAlertOpen, setNewAlertOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [overviewData, setOverviewData] = useState<OverviewData>()
-  const [modules, setModules] = useState<Record<string, boolean>>(defaultModules)
-  const [modulesLoaded, setModulesLoaded] = useState(false)
   const { preference, cyclePreference } = useTheme()
   const nextPreference = nextThemePreference(preference)
   const toast = useToast()
+
+  useEffect(() => { modulesRef.current = modules }, [modules])
 
   const loadModules = useCallback(() => {
     api.uiModules().then(
@@ -182,7 +157,7 @@ export default function App() {
         ),
     )
     const onHash = () => {
-      const next = currentPath()
+      const next = syncRoute(modulesRef.current)
       setPath((previous) => {
         if (previous !== next) window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
         return next
@@ -194,17 +169,26 @@ export default function App() {
       if (detail) { setModules(withModuleDefaults(detail)); setModulesLoaded(true) }
       else loadModules()
     }
+    // 设置页“新手向导与功能定制”按钮（V7 起顶栏不再放“功能定制”）。
+    const onGuide = () => setGuideOpen(true)
     window.addEventListener('hashchange', onHash)
     window.addEventListener('mt-modules-changed', onMods)
+    window.addEventListener('mt-open-guide', onGuide)
     return () => {
       window.removeEventListener('hashchange', onHash)
       window.removeEventListener('mt-modules-changed', onMods)
+      window.removeEventListener('mt-open-guide', onGuide)
     }
   }, [loadModules])
 
   useEffect(() => {
     if (auth === 'in') loadModules()
   }, [auth, loadModules])
+
+  // 模块开关读到后重新解析一次：#/strategy 等一级地址在默认页关闭时改去第一个启用的子页。
+  useEffect(() => {
+    if (modulesLoaded) setPath(syncRoute(modules))
+  }, [modules, modulesLoaded])
 
   // WP-8 U14：标签页标题跟随当前页面。
   useEffect(() => { document.title = pageTitle(path, auth === 'in') }, [auth, path])
@@ -222,32 +206,36 @@ export default function App() {
   }, [auth, overviewData])
 
   useEffect(() => {
+    if (auth !== 'in') return
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
+        paletteSeed.current = null
         setCmdOpen((v) => !v)
+        return
       }
+      // 面板还在加载：继续攒字符，避免快速敲 600519 时丢位。
+      if (paletteSeed.current !== null) {
+        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault()
+          paletteSeed.current += e.key
+        }
+        return
+      }
+      const key = spriteKey({
+        key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, isComposing: e.isComposing, defaultPrevented: e.defaultPrevented,
+        editable: isEditableTarget(e.target) || isEditableTarget(document.activeElement),
+        dialogOpen: document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]') !== null,
+        pageOwnsLetters: document.querySelector('[data-letter-hotkeys]') !== null,
+      })
+      if (!key) return
+      e.preventDefault()
+      paletteSeed.current = key
+      setCmdOpen(true)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
-
-  const toggleCollapse = () => {
-    setCollapsed((v) => {
-      const next = !v
-      try {
-        localStorage.setItem('mt-sidebar-collapsed', next ? '1' : '0')
-      } catch {
-        // ignore
-      }
-      return next
-    })
-  }
-
-  const sidebarItems = useMemo(
-    () => visibleWorkspaces(modules).map((workspace) => ({ key: workspace.key, path: workspace.entry, label: workspace.label, icon: WORKSPACE_ICON[workspace.key] })),
-    [modules],
-  )
+  }, [auth])
 
   const cmdItems = useMemo(
     () => ALL_PAGES.filter((p) => isPageEnabled(p.path, modules)),
@@ -257,7 +245,7 @@ export default function App() {
   useEffect(() => {
     if (auth !== 'in' || location.hash.includes('?')) return
     const visit = ALL_PAGES.find(item => item.path === path)
-    if (visit) rememberPaletteVisit({ href: `#/${visit.path}`, title: visit.label, detail: visit.group })
+    if (visit) rememberPaletteVisit({ href: pageHref(visit.path), title: visit.label, detail: visit.group })
   }, [auth, path])
 
   useEffect(() => {
@@ -270,10 +258,13 @@ export default function App() {
     return () => { dialog.close(); desktop.removeEventListener('change', closeOnDesktop) }
   }, [auth, mobileOpen])
 
+  const logout = () => { api.logout().finally(() => setAuth('out')) }
+  const closePalette = useCallback(() => { paletteSeed.current = null; setCmdOpen(false) }, [])
+
   const actions: PaletteAction[] = [
     { key: 'sync', title: '同步今日数据（首页与自选）', search: 'sync refresh 数据同步 极速刷新首页与自选', run: () => {
       api.startSyncFast().then(job => {
-        location.hash = `#/overview?sync=${job.id}`
+        location.hash = pageHref('overview', { sync: String(job.id) })
         toast.info('正在同步今日数据')
       }, (err: Error) => toast.error(err.message))
     } },
@@ -283,9 +274,10 @@ export default function App() {
     { key: 'brief', title: '生成今日盘后简报', search: 'brief report 研究报告 盘后', run: () => {
       toast.info('正在生成盘后简报')
       api.researchBrief(false).then(report => {
-        location.hash = `#/overview?${new URLSearchParams({ tab: 'brief', date: report.date, revision: String(Date.now()) })}`
+        location.hash = pageHref('overview', { tab: 'brief', date: report.date, revision: String(Date.now()) })
       }, (err: Error) => toast.error(err.message))
     } },
+    { key: 'guide', title: '新手向导与功能定制', search: 'guide onboarding modules 新手 向导 功能定制 模块', run: () => setGuideOpen(true) },
     { key: 'workspace', title: '导出投研工作区 JSON', search: 'export workspace 备份 下载', run: () => {
       const link = document.createElement('a')
       link.href = '/api/workspace/export'
@@ -301,122 +293,80 @@ export default function App() {
   if (auth === 'out' || auth === 'setup') return <Login needsSetup={auth === 'setup'} onDone={() => setAuth('in')} />
 
   const page = ALL_PAGES.find((x) => x.path === path) ?? ALL_PAGES[0]
-  // V3：模块关闭时深链就地显示“未启用 → 启用”，不再静默跳回首页；模块设置读完之前先不判断，避免已启用的页面闪一下。
-  const disabledModule = disabledModuleOf(page.path, modules)
-  const activeNav = activeWorkspaceKey(page.path)
+  // 模块关闭时就地显示“未启用 → 启用”，不再静默跳回首页；模块设置读完之前先不判断，避免已启用的页面闪一下。
+  // 前端默认值可能与后端不一致（以后端为准）：带模块开关的页面等模块设置读到再渲染，避免已关闭的页面先露出来。
+  const waitingModules = !modulesLoaded && page.moduleKey !== undefined
+  const disabledModule = modulesLoaded ? disabledModuleOf(page.path, modules) : null
 
-  const renderNav = (compact: boolean, inDrawer = false) => (
-    <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-4">
-      <div className="flex flex-col gap-1">
-        {!compact && (
-          <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wider text-[var(--ink-3)] uppercase">
-            投研工作区
-          </div>
-        )}
-        {sidebarItems.map((item) => {
-              const Icon = item.icon
-              const active = item.key === activeNav
-              return (
-                <a
-                  key={item.key}
-                  href={`#/${item.path}`}
-                  onClick={inDrawer ? () => setMobileOpen(false) : undefined}
-                  title={compact ? item.label : undefined}
-                  aria-current={active ? 'page' : undefined}
-                  className={`group flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13.5px] font-medium no-underline transition-colors ${
-                    compact ? 'justify-center px-0' : ''
-                  } ${
-                    active
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'text-[var(--ink-2)] hover:bg-[var(--panel-2)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  <Icon
-                    className={`h-4 w-4 shrink-0 transition-colors ${
-                      active ? 'text-[var(--accent)]' : 'text-[var(--ink-3)] group-hover:text-[var(--ink)]'
-                    }`}
-                  />
-                  {!compact && <span className="truncate">{item.label}</span>}
-                </a>
-              )
-            })}
-      </div>
-    </div>
+  const brand = (full: boolean) => (
+    <a href={pageHref('overview')} className="flex shrink-0 items-center gap-2 text-[var(--ink)] no-underline" aria-label="脉图投研 · 今日">
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
+        style={{ background: 'linear-gradient(135deg, var(--t-cold-2) 0%, var(--accent) 52%, var(--t-hot-2) 100%)' }} aria-hidden>
+        <Gauge className="h-3.5 w-3.5 text-white" />
+      </span>
+      <span className={`${full ? '' : 'hidden sm:inline'} text-[14px] font-bold tracking-tight whitespace-nowrap`}>脉图投研</span>
+    </a>
   )
 
   return (
     <NewsProvider>
     <OverviewDataContext.Provider value={{ data: overviewData, setData: setOverviewData }}>
-    <div className="flex min-h-screen bg-[var(--bg)] text-[var(--ink)]">
-      {/* 桌面端左侧栏 */}
-      <aside
-        className={`sticky top-0 hidden h-screen shrink-0 flex-col border-r border-[var(--line)] bg-[var(--bg-subtle)] transition-[width] duration-200 lg:flex ${
-          collapsed ? 'w-16' : 'w-56'
-        }`}
-      >
-        <div className={`flex h-14 items-center border-b border-[var(--line)] ${collapsed ? 'justify-center px-2' : 'justify-between px-4'}`}>
-          <a href="#/overview" className="flex items-center gap-2.5 text-[var(--ink)] no-underline">
-            <span
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg shadow-sm"
-              style={{ background: 'linear-gradient(135deg, var(--t-cold-2) 0%, var(--accent) 52%, var(--t-hot-2) 100%)' }}
-              aria-hidden
-            >
-              <Gauge className="h-4 w-4 text-white" />
-            </span>
-            {!collapsed && (
-              <div className="flex flex-col leading-tight">
-                <span className="text-[14.5px] font-bold tracking-tight">脉图投研</span>
-                <span className="text-[10px] font-medium tracking-wider text-[var(--ink-3)] uppercase">Market Terminal</span>
-              </div>
-            )}
-          </a>
-        </div>
+    <div className="flex min-h-screen flex-col bg-[var(--bg)] text-[var(--ink)]">
+      <header className="topbar">
+        <button
+          type="button"
+          onClick={() => setMobileOpen(true)}
+          className="topbar-btn w-8 justify-center px-0 lg:hidden"
+          aria-label="打开菜单"
+          aria-expanded={mobileOpen}
+          aria-controls={mobileOpen ? 'mobile-navigation' : undefined}
+        >
+          <Menu className="h-4 w-4" />
+        </button>
+        {brand(false)}
+        <TopNavLinks path={page.path} modules={modules} />
 
-        {renderNav(collapsed)}
-
-        <div className={`flex items-center border-t border-[var(--line)] p-2.5 ${collapsed ? 'flex-col gap-1.5' : 'justify-between'}`}>
+        <div className="topbar-right">
           <button
             type="button"
-            onClick={toggleCollapse}
-            title={collapsed ? '展开侧边栏' : '收起侧边栏'}
-            aria-label="收起侧边栏"
-            aria-pressed={collapsed}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-2)] transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--ink)]"
+            onClick={() => { paletteSeed.current = null; setCmdOpen(true) }}
+            aria-label="搜索证券（代码、名称、拼音首字母）或执行指令"
+            title="搜索代码 / 名称 / 拼音，或执行指令（Ctrl K；页面任意位置直接敲代码也可以）"
+            className="topbar-search"
+            data-ux-block="search"
           >
-            {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+            <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ink-3)]" aria-hidden />
+            <span className="hidden truncate xl:inline">代码 / 名称 / 拼音</span>
+            <kbd className="mono hidden shrink-0 rounded border border-[var(--line)] bg-[var(--bg-subtle)] px-1 text-[10px] text-[var(--ink-3)] xl:inline">Ctrl K</kbd>
           </button>
+          <MarketStatus className="hidden md:flex" />
+          <DataStatusDot />
+          <NewsButton />
+          <AIButton />
+          <JobStatusPill />
+          <AlertCenter createOpen={newAlertOpen} onCreateClose={() => setNewAlertOpen(false)} />
           <button
             type="button"
-            onClick={() => api.logout().finally(() => setAuth('out'))}
-            title="退出登录"
-            aria-label="退出登录"
-            className={`flex h-8 items-center gap-1.5 rounded-lg text-xs font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--bad)] ${
-              collapsed ? 'w-8 justify-center' : 'px-2.5'
-            }`}
+            onClick={cyclePreference}
+            title={`主题：${THEME_PREFERENCE_LABEL[preference]}（点击切换为${THEME_PREFERENCE_LABEL[nextPreference]}）`}
+            aria-label={`主题：${THEME_PREFERENCE_LABEL[preference]}，点击切换为${THEME_PREFERENCE_LABEL[nextPreference]}`}
+            className="topbar-btn w-8 justify-center px-0"
           >
-            <LogOut className="h-3.5 w-3.5" />
-            {!collapsed && <span>退出</span>}
+            {preference === 'system' ? <Monitor className="h-4 w-4" /> : preference === 'dark' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
           </button>
+          <span className="hidden lg:contents"><SystemMenu path={page.path} modules={modules} onLogout={logout} /></span>
         </div>
-      </aside>
+      </header>
 
-      {/* 移动端抽屉侧边栏 */}
+      {/* 窄屏（<1024px）菜单 */}
       {mobileOpen && (
         <dialog ref={mobileDrawer} id="mobile-navigation" aria-label="站点导航" className="mobile-drawer"
           onCancel={event => { event.preventDefault(); setMobileOpen(false) }} onClick={event => {
             if (event.target === mobileDrawer.current && event.clientX > event.currentTarget.getBoundingClientRect().right) setMobileOpen(false)
           }}>
           <div className="flex h-full min-h-0 flex-col">
-            <div className="flex h-14 items-center justify-between border-b border-[var(--line)] px-4">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span
-                  className="flex h-7 w-7 items-center justify-center rounded-lg"
-                  style={{ background: 'linear-gradient(135deg, var(--t-cold-2) 0%, var(--accent) 52%, var(--t-hot-2) 100%)' }}
-                >
-                  <Gauge className="h-4 w-4 text-white" />
-                </span>
-                <span className="truncate font-semibold">脉图投研</span>
-              </div>
+            <div className="flex h-12 items-center justify-between border-b border-[var(--line)] px-4">
+              {brand(true)}
               <button
                 type="button"
                 autoFocus
@@ -427,11 +377,11 @@ export default function App() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            {renderNav(false, true)}
+            <MobileNavList path={page.path} modules={modules} onPick={() => setMobileOpen(false)} />
             <div className="border-t border-[var(--line)] p-3">
               <button
                 type="button"
-                onClick={() => api.logout().finally(() => setAuth('out'))}
+                onClick={logout}
                 className="flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--line-strong)] py-2 text-xs font-medium text-[var(--ink-2)] hover:text-[var(--bad)]"
               >
                 <LogOut className="h-3.5 w-3.5" />
@@ -442,88 +392,23 @@ export default function App() {
         </dialog>
       )}
 
-      {/* 右侧主区域 */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--line)] bg-[var(--bg)]/85 px-3 py-2 backdrop-blur-md sm:px-4 lg:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setMobileOpen(true)}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-2)] hover:bg-[var(--panel-2)] hover:text-[var(--ink)] lg:hidden"
-              aria-label="打开菜单"
-              aria-expanded={mobileOpen}
-              aria-controls={mobileOpen ? 'mobile-navigation' : undefined}
-            >
-              <Menu className="h-4 w-4" />
-            </button>
-            <div className="flex min-w-0 items-center gap-1.5 text-sm">
-              <span className="hidden text-[var(--ink-3)] sm:inline">{BREADCRUMB_GROUP[page.path] ?? page.group}</span>
-              <ChevronRight className="hidden h-3.5 w-3.5 text-[var(--ink-3)] sm:inline" />
-              <span className="truncate font-semibold text-[var(--ink)]">{BREADCRUMB_LABEL[page.path] ?? page.label}</span>
-            </div>
-            <WorkspaceSubnav path={page.path} modules={modules} className="ml-1 hidden md:inline-flex" />
-          </div>
-
-          <div className="flex items-center gap-2">
-            <JobStatusPill />
-            <NewsButton />
-            <AIButton />
-            <AlertCenter createOpen={newAlertOpen} onCreateClose={() => setNewAlertOpen(false)} />
-            <button
-              type="button"
-              onClick={() => setGuideOpen(true)}
-              title="打开新手向导与模块定制"
-              className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span className="hidden md:inline">功能定制</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCmdOpen(true)}
-              aria-label="打开投研命令面板"
-              className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:border-[var(--ink-3)] hover:text-[var(--ink)] sm:w-56 sm:justify-between"
-            >
-              <span className="flex items-center gap-2 whitespace-nowrap">
-                <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ink-3)]" />
-                <span className="hidden sm:inline">搜索或执行指令…</span>
-              </span>
-              <kbd className="mono hidden shrink-0 rounded border border-[var(--line)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ink-3)] sm:inline">
-                Ctrl K
-              </kbd>
-            </button>
-
-            <button
-              type="button"
-              onClick={cyclePreference}
-              title={`主题：${THEME_PREFERENCE_LABEL[preference]}（点击切换为${THEME_PREFERENCE_LABEL[nextPreference]}）`}
-              aria-label={`主题：${THEME_PREFERENCE_LABEL[preference]}，点击切换为${THEME_PREFERENCE_LABEL[nextPreference]}`}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink-2)] transition-colors hover:border-[var(--ink-3)] hover:text-[var(--ink)]"
-            >
-              {preference === 'system' ? <Monitor className="h-4 w-4" /> : preference === 'dark' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-            </button>
-          </div>
-        </header>
-
-        <main className={`mx-auto w-full flex-1 px-4 py-5 lg:px-6 lg:py-6 ${page.wide ? 'max-w-[1680px]' : 'max-w-[1320px]'}`}>
-          <WorkspaceSubnav path={page.path} modules={modules} className="mb-3 md:hidden" />
-          <CriticalNewsBanner />
-          <ErrorBoundary resetKey={path}>
-            <Suspense
-              fallback={<SpinnerBlock className="min-h-[260px]" label="正在加载页面" />}
-            >
-              {disabledModule
-                ? (modulesLoaded
-                    ? <ModuleDisabled moduleKey={disabledModule} pageLabel={page.label} onEnabled={(next) => setModules(withModuleDefaults(next))} />
-                    : <SpinnerBlock className="min-h-[260px]" label="正在读取功能模块设置" />)
+      <main className={`mx-auto w-full flex-1 px-4 py-4 lg:px-6 lg:py-5 ${page.wide ? 'max-w-[1680px]' : 'max-w-[1320px]'}`}>
+        <WorkspaceSubnav path={page.path} modules={modules} className="mb-3" />
+        <CriticalNewsBanner />
+        <ErrorBoundary resetKey={path}>
+          <Suspense
+            fallback={<SpinnerBlock className="min-h-[260px]" label="正在加载页面" />}
+          >
+            {waitingModules
+              ? <SpinnerBlock className="min-h-[260px]" label="正在读取功能模块设置" />
+              : disabledModule
+                ? <ModuleDisabled moduleKey={disabledModule} pageLabel={page.label} onEnabled={(next) => setModules(withModuleDefaults(next))} />
                 : page.el()}
-            </Suspense>
-          </ErrorBoundary>
-        </main>
-      </div>
+          </Suspense>
+        </ErrorBoundary>
+      </main>
 
-      {cmdOpen && <Suspense fallback={null}><CommandPalette onClose={() => setCmdOpen(false)} items={cmdItems} actions={actions} /></Suspense>}
+      {cmdOpen && <Suspense fallback={null}><CommandPalette onClose={closePalette} items={cmdItems} actions={actions} seed={paletteSeed} /></Suspense>}
 
       {guideOpen && (
         <Suspense fallback={null}>
@@ -541,6 +426,7 @@ export default function App() {
   )
 }
 
+// V7：顶栏资讯铃铛（未读数）。点开是快讯弹层，弹层里可去资讯页；V11 换成分级通知中心。
 function NewsButton() {
   const { unread, setDrawerOpen } = useNews()
   const [open, setOpen] = useState(false)
@@ -561,24 +447,39 @@ function NewsButton() {
       if (!target || drawerRef.current?.contains(target) || buttonRef.current?.contains(target)) return
       setOpen(false)
     }
+    // 点资讯里的相关股票跳到看盘页后收起弹层，不再盖住落地页（V0 评审 S4）。
+    const onHash = () => setOpen(false)
     window.addEventListener('keydown', onKey)
+    window.addEventListener('hashchange', onHash)
     document.addEventListener('pointerdown', onPointer)
     return () => {
       window.removeEventListener('keydown', onKey)
+      window.removeEventListener('hashchange', onHash)
       document.removeEventListener('pointerdown', onPointer)
     }
   }, [open, setDrawerOpen])
   useEffect(() => () => setDrawerOpen(false), [setDrawerOpen])
+  const label = unread > 0 ? `资讯，${unread} 条未读` : '资讯'
   return <>
-    <button ref={buttonRef} type="button" className="btn btn-ghost relative text-xs" aria-expanded={open} onClick={() => setOpen(value => !value)}>快讯{unread > 0 && <span className="ml-1 rounded-full bg-[var(--bad)] px-1.5 text-[10px] text-white">{unread > 99 ? '99+' : unread}</span>}</button>
-    {open && <aside ref={drawerRef} aria-label="实时快讯" className="fixed right-3 top-16 z-50 flex max-h-[calc(100vh-5.5rem)] w-[min(420px,calc(100vw-1.5rem))] flex-col rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl">
-      <div className="mb-3 flex shrink-0 items-center justify-between"><strong>实时快讯</strong><button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={() => setOpen(false)}>关闭</button></div>
+    <button ref={buttonRef} type="button" className="topbar-btn relative w-8 justify-center px-0" aria-expanded={open} aria-label={label} title={label}
+      data-ux-block="news-bell" onClick={() => setOpen(value => !value)}>
+      <Bell className="h-4 w-4" aria-hidden />
+      {unread > 0 && <span className="topbar-badge mono">{unread > 99 ? '99+' : unread}</span>}
+    </button>
+    {open && <aside ref={drawerRef} aria-label="实时资讯" data-ux-block="news-panel" className="fixed right-3 top-14 z-50 flex max-h-[calc(100vh-5rem)] w-[min(420px,calc(100vw-1.5rem))] flex-col rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl">
+      <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
+        <strong>实时资讯</strong>
+        <span className="flex items-center gap-1">
+          <a className="btn btn-ghost h-7 px-2 text-xs no-underline" href={pageHref('news')} onClick={() => setOpen(false)}>资讯页 →</a>
+          <button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={() => setOpen(false)}>关闭</button>
+        </span>
+      </div>
       <NewsList scroll />
     </aside>}
   </>
 }
 
-// P10-C1：顶栏「AI 副驾」按钮与抽屉外壳（Escape / 点击外部关闭；抽屉内容懒加载）。
+// P10-C1：顶栏「问 AI」按钮与抽屉外壳（Escape / 点击外部关闭；抽屉内容懒加载）。
 function AIButton() {
   const [open, setOpen] = useState(false)
   const drawerRef = useRef<HTMLElement>(null)
@@ -601,8 +502,10 @@ function AIButton() {
     }
   }, [open])
   return <>
-    <button ref={buttonRef} type="button" className="btn btn-ghost gap-1 text-xs" aria-expanded={open} aria-label="打开 AI 副驾" onClick={() => setOpen(value => !value)}><Bot className="h-3.5 w-3.5 text-[var(--accent)]" /><span className="hidden sm:inline">AI 副驾</span></button>
-    {open && <aside ref={drawerRef} aria-label="AI 副驾" className="fixed right-3 top-16 z-50 flex max-h-[calc(100dvh-5rem)] w-[min(460px,calc(100vw-1.5rem))] flex-col overflow-y-auto overscroll-contain rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl">
+    <button ref={buttonRef} type="button" className="topbar-btn" aria-expanded={open} aria-label="问 AI：打开 AI 副驾" title="问 AI" onClick={() => setOpen(value => !value)}>
+      <Bot className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden /><span className="hidden xl:inline">问 AI</span>
+    </button>
+    {open && <aside ref={drawerRef} aria-label="AI 副驾" className="fixed right-3 top-14 z-50 flex max-h-[calc(100dvh-4.5rem)] w-[min(460px,calc(100vw-1.5rem))] flex-col overflow-y-auto overscroll-contain rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl">
       <Suspense fallback={<SpinnerBlock className="h-24" size="sm" label="正在加载 AI 副驾" />}>
         <AIDrawer onClose={() => setOpen(false)} />
       </Suspense>

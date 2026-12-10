@@ -107,7 +107,22 @@ func (s *Store) SearchSecurities(ctx context.Context, q string, limit int) ([]Se
 		}
 		out = append(out, x)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// V7：纯字母的搜索词再按拼音首字母找（gzmt → 贵州茅台），排在代码与名称命中之后。
+	if IsPinyinQuery(q) && len(out) < limit {
+		skip := make(map[string]bool, len(out))
+		for _, x := range out {
+			skip[x.Kind+":"+x.Code] = true
+		}
+		more, err := s.searchPinyin(ctx, q, limit-len(out), skip)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, more...)
+	}
+	return out, nil
 }
 
 // SecurityNames 批量查证券名称，返回 "kind:code" → 名称（只含查到且非空的）。

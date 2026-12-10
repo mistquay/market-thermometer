@@ -10,6 +10,8 @@ test('settings tab is parsed from the hash query and falls back to notify', () =
   assert.equal(parseSettingsTab('#/settings?tab=bogus'), 'notify')
   assert.equal(parseSettingsTab(''), 'notify')
   assert.equal(parseSettingsTab(AI_MODEL_SETTINGS_HREF), 'ai')
+  assert.equal(parseSettingsTab('#/system/settings?tab=system'), 'system')
+  assert.equal(AI_MODEL_SETTINGS_HREF, '#/system/settings?tab=ai')
 })
 
 test('only settings hashes are treated as settings routes', () => {
@@ -17,13 +19,15 @@ test('only settings hashes are treated as settings routes', () => {
   assert.equal(isSettingsHash('#/settings?tab=ai'), true)
   assert.equal(isSettingsHash('#/settingsx'), false)
   assert.equal(isSettingsHash('#/overview?tab=ai'), false)
+  assert.equal(isSettingsHash('#/system/settings?tab=ai'), true)
+  assert.equal(isSettingsHash('#/system'), false, 'the bare system route opens data sync')
 })
 
 test('switching tab writes ?tab= back and keeps other query params', () => {
-  assert.equal(settingsTabHash('#/settings', 'ai'), '#/settings?tab=ai')
-  assert.equal(settingsTabHash('#/settings?tab=ai', 'system'), '#/settings?tab=system')
-  assert.equal(settingsTabHash('#/settings?tab=ai', 'notify'), '#/settings')
-  assert.equal(settingsTabHash('#/settings?x=1&tab=ai', 'audit'), '#/settings?x=1&tab=audit')
-  assert.equal(settingsTabHash('#/overview?tab=brief', 'ai'), '#/settings?tab=ai')
+  assert.equal(settingsTabHash('#/settings', 'ai'), '#/system/settings?tab=ai', 'legacy hashes are rewritten to the new route')
+  assert.equal(settingsTabHash('#/system/settings?tab=ai', 'system'), '#/system/settings?tab=system')
+  assert.equal(settingsTabHash('#/system/settings?tab=ai', 'notify'), '#/system/settings')
+  assert.equal(settingsTabHash('#/system/settings?x=1&tab=ai', 'audit'), '#/system/settings?x=1&tab=audit')
+  assert.equal(settingsTabHash('#/today?tab=brief', 'ai'), '#/system/settings?tab=ai')
   for (const tab of ['notify', 'system', 'ai', 'audit']) assert.equal(parseSettingsTab(settingsTabHash('#/settings?tab=ai', tab)), tab)
 })
