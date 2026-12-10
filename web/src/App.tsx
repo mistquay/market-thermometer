@@ -302,7 +302,7 @@ export default function App() {
         style={{ background: 'linear-gradient(135deg, var(--t-cold-2) 0%, var(--accent) 52%, var(--t-hot-2) 100%)' }} aria-hidden>
         <Gauge className="h-3.5 w-3.5 text-white" />
       </span>
-      <span className="text-[14px] font-bold tracking-tight whitespace-nowrap">脉图投研</span>
+      <span className="hidden text-[14px] font-bold tracking-tight whitespace-nowrap sm:inline">脉图投研</span>
     </a>
   )
 
