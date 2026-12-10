@@ -19,7 +19,7 @@ import (
 
 // directHTTP 是访问境内官方源（深交所、通达信官网）的直连客户端（不走代理）。
 func directHTTP(timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout, Transport: &http.Transport{Proxy: nil}}
+	return &http.Client{Timeout: timeout, Transport: directTransport()}
 }
 
 // cmdCalendar：mt calendar sync -db <path> [-months 2026-12,2027-01]（P10-A1）。
@@ -65,10 +65,10 @@ func cmdCalendar(args []string) error {
 }
 
 // startServeCalendar 只在 -schedule=true 时启动深交所日历每日低频同步（当月 + 下月）。
-func (a *app) startServeCalendar(ctx context.Context, scheduleOn bool) {
+func (a *app) startServeCalendar(scheduleOn bool) {
 	if !scheduleOn {
 		return
 	}
-	go job.NewCalendarSyncer(a.store, szse.New(directHTTP(40*time.Second))).Run(ctx)
+	a.runner.Go(job.NewCalendarSyncer(a.store, szse.New(directHTTP(40*time.Second))).Run)
 	log.Printf("深交所交易日历同步已启用：每天一次（当月 + 下月）")
 }

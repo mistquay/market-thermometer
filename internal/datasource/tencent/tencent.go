@@ -40,28 +40,33 @@ func init() {
 	})
 }
 
-// blockCooldown：被 WAF 拦截后暂停请求的时长。
-const blockCooldown = 30 * time.Minute
-
 type Source struct {
 	http     *http.Client
 	now      func() time.Time
 	interval time.Duration
+	// gate 是被拦截后的熔断（暂停 30 分钟），nil 时用进程级共享的 ds.TencentKline：
+	// 与指数备用源（ds.FetchIndexDailyTencent）及热重载重建的其他实例共用同一状态。
+	gate *ds.Pacer
 
-	mu           sync.Mutex
-	next         time.Time // 下一次允许发请求的时间（限速）
-	blockedUntil time.Time
+	mu   sync.Mutex
+	next time.Time // 下一次允许发请求的时间（限速）
+}
+
+func (s *Source) breaker() *ds.Pacer {
+	if s.gate != nil {
+		return s.gate
+	}
+	return ds.TencentKline
 }
 
 // get 限速、熔断后发出请求（不重试：被拦截时重试只会延长封禁）。
 func (s *Source) get(ctx context.Context, url string) ([]byte, error) {
+	gate := s.breaker()
+	if err := gate.Wait(ctx); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	now := time.Now()
-	if now.Before(s.blockedUntil) {
-		until := s.blockedUntil
-		s.mu.Unlock()
-		return nil, fmt.Errorf("腾讯接口疑似被限流，%s 前暂停请求", until.In(ds.Shanghai).Format("15:04"))
-	}
 	wait := s.next.Sub(now)
 	s.next = maxTime(now, s.next).Add(s.interval)
 	s.mu.Unlock()
@@ -73,11 +78,7 @@ func (s *Source) get(ctx context.Context, url string) ([]byte, error) {
 		}
 	}
 	body, err := ds.GetBodyOnce(ctx, s.http, url, nil)
-	if ds.IsBlocked(err) {
-		s.mu.Lock()
-		s.blockedUntil = time.Now().Add(blockCooldown)
-		s.mu.Unlock()
-	}
+	gate.Observe(err)
 	return body, err
 }
 

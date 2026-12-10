@@ -173,7 +173,21 @@ func (s *Server) serveRadar(w http.ResponseWriter, r *http.Request, primary rada
 	}
 	cache.mu.Unlock()
 	if started {
-		go s.refreshRadarSnapshot(context.WithoutCancel(r.Context()), refresh, previous, now, force, primary, fallback)
+		// 刷新会写库（UpsertPoints），登记到服务生命周期：关停时取消并在关库前等待。
+		if !s.goBackground(func(ctx context.Context) {
+			s.refreshRadarSnapshot(ctx, refresh, previous, now, force, primary, fallback)
+		}) {
+			// 正在关停：不再刷新，释放等待者。
+			cache.mu.Lock()
+			cache.refresh = nil
+			cache.mu.Unlock()
+			refresh.resp = missingRadar(now, "服务正在关停")
+			if previous != nil {
+				refresh.resp = *previous
+				refresh.resp.Stale = true
+			}
+			close(refresh.done)
+		}
 	}
 	if previous != nil && (!force || !started) {
 		resp := *previous

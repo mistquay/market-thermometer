@@ -29,7 +29,7 @@ var GlobalMarkets = []GlobalMarketDef{
 
 func FetchGlobalIndex(ctx context.Context, client *http.Client, def GlobalMarketDef, from, to time.Time) (string, []IndexDailyBar, error) {
 	if def.Code == "HSTECH" {
-		bars, err := fetchTencentIndexBars(ctx, client, def.Symbol, from, to, to.AddDate(0, 0, 1))
+		bars, err := fetchTencentIndexBars(ctx, client, TencentKline, def.Symbol, from, to, to.AddDate(0, 0, 1)) // 同一腾讯主机，共用熔断
 		return "tencent", bars, err
 	}
 	params := url.Values{

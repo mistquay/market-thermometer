@@ -67,7 +67,7 @@ func TestBlockedCircuitBreaker(t *testing.T) {
 		r.URL.Scheme, r.URL.Host = u.Scheme, u.Host
 		return http.DefaultTransport.RoundTrip(r)
 	})}
-	s := &Source{http: client, now: time.Now}
+	s := &Source{http: client, now: time.Now, gate: &ds.Pacer{Name: "test", Cooldown: time.Minute}}
 	ctx := context.Background()
 	if _, err := s.Bars(ctx, "600000", "2026-01-01", "2026-02-01"); err == nil {
 		t.Fatal("want error")
@@ -96,5 +96,44 @@ func TestIntervalOptionSurvivesJSON(t *testing.T) {
 	}
 	if got := src.(*Source).interval; got != 1500*time.Millisecond {
 		t.Fatalf("interval = %v, want 1.5s", got)
+	}
+}
+
+// M9：同一熔断下的多个腾讯源实例（热重载重建、个股/基金两条链路）共享冷却：一处被拦截，另一处不再请求。
+func TestSharedGateAcrossInstances(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusNotImplemented)
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		r.URL.Scheme, r.URL.Host = u.Scheme, u.Host
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	gate := &ds.Pacer{Name: "腾讯", Cooldown: time.Minute}
+	a := &Source{http: client, now: time.Now, gate: gate}
+	b := &Source{http: client, now: time.Now, gate: gate}
+	ctx := context.Background()
+	if _, err := a.Bars(ctx, "600000", "2026-01-01", "2026-02-01"); err == nil {
+		t.Fatal("want error")
+	}
+	if _, err := b.Bars(ctx, "600001", "2026-01-01", "2026-02-01"); err == nil {
+		t.Fatal("another instance must fail fast while the shared gate is cooling down")
+	}
+	if calls != 1 {
+		t.Fatalf("want exactly 1 request, got %d", calls)
+	}
+}
+
+// 生产路径默认与指数备用源（ds.FetchIndexDailyTencent）共用 ds.TencentKline。
+func TestDefaultGateIsSharedTencentKline(t *testing.T) {
+	src, err := ds.BuildStock(Name, ds.Env{HTTP: http.DefaultClient, Now: time.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.(*Source).breaker() != ds.TencentKline {
+		t.Fatal("tencent source must default to ds.TencentKline")
 	}
 }

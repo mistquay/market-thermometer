@@ -9,7 +9,8 @@ import (
 	"time"
 )
 
-// 调用方取消只撤销本次调用自己拉起进程时的启动记录，不能抹掉此前的启动（含崩溃重启）。
+// 调用方取消不计入熔断：撤销本次调用自己拉起进程时的启动记录，取消导致的下一次重启也不计数；
+// 但不能抹掉此前的启动（含崩溃重启）。
 func TestCancelOnlyRefundsLaunchOfSameCall(t *testing.T) {
 	p, err := Load(helperSpec(t, `{"name":"refund","kind":"metric_source","version":"1","metrics":[{"id":"ext.refund","name":"r"}]}`, 10*time.Second))
 	if err != nil {
@@ -46,7 +47,8 @@ func TestCancelOnlyRefundsLaunchOfSameCall(t *testing.T) {
 	if err := p.Call(t.Context(), "probe", 0, nil); err != nil {
 		t.Fatal(err)
 	}
-	if st := p.Status(); st.Starts != 2 {
+	// 重启是因为上一次取消时宿主结束了进程，不计数；但此前的启动记录（1 次）保持不变。
+	if st := p.Status(); st.Starts != 1 || !st.Running {
 		t.Fatalf("restart after cancellations: %+v", st)
 	}
 }
@@ -118,5 +120,31 @@ func TestStopWithOrphanGrandchildHoldingPipes(t *testing.T) {
 	}
 	if err := p.Call(t.Context(), "probe", 0, &probe); err != nil || probe.Mode != "next" {
 		t.Fatalf("replacement process: %v %+v", err, probe)
+	}
+}
+
+// L5：反复的调用方取消（例如浏览器频繁切换页面）不能把插件推进“10 分钟内启动 5 次”熔断。
+func TestRepeatedCallerCancelsDoNotTripRestartLimit(t *testing.T) {
+	p, err := Load(helperSpec(t, `{"name":"cancels","kind":"metric_source","version":"1","metrics":[{"id":"ext.cancels","name":"c"}]}`, 10*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Close)
+	if err := p.Call(t.Context(), "probe", 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	for i := range restartLimit + 3 {
+		ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+		err := p.Call(ctx, "probe", 5*time.Second, nil)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("cancel #%d: %v", i+1, err)
+		}
+	}
+	if err := p.Call(t.Context(), "probe", 0, nil); err != nil {
+		t.Fatalf("plugin paused after caller cancellations: %v", err)
+	}
+	if st := p.Status(); st.Starts != 1 {
+		t.Fatalf("cancellations were counted as restarts: %+v", st)
 	}
 }

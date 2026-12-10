@@ -68,7 +68,7 @@ func TestTencentIndexBarsPaginatesBackwardsAndSorts(t *testing.T) {
 	var calls atomic.Int32
 	from, _ := time.Parse(time.DateOnly, days[100])
 	to, _ := time.Parse(time.DateOnly, days[999])
-	bars, err := fetchTencentIndexBars(t.Context(), fakeTencent(t, days, &calls, 0), "sh000300", from, to, afterClose)
+	bars, err := fetchTencentIndexBars(t.Context(), fakeTencent(t, days, &calls, 0), nil, "sh000300", from, to, afterClose)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestTencentIndexBarsClipsUnfinishedDayAndBadRows(t *testing.T) {
 	})}
 	from := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
-	bars, err := fetchTencentIndexBars(t.Context(), client, "sz399006", from, to, afterClose)
+	bars, err := fetchTencentIndexBars(t.Context(), client, nil, "sz399006", from, to, afterClose)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,12 +113,12 @@ func TestTencentIndexBarsErrorHandling(t *testing.T) {
 	from, _ := time.Parse(time.DateOnly, days[0])
 	to, _ := time.Parse(time.DateOnly, days[999])
 	var calls atomic.Int32
-	if _, err := fetchTencentIndexBars(t.Context(), fakeTencent(t, days, &calls, 1), "sh000300", from, to, afterClose); err == nil {
+	if _, err := fetchTencentIndexBars(t.Context(), fakeTencent(t, days, &calls, 1), nil, "sh000300", from, to, afterClose); err == nil {
 		t.Fatal("first page failure must be an error")
 	}
 	// 第二页失败时保留已取得的最近 640 根，不整体报错。
 	calls.Store(0)
-	bars, err := fetchTencentIndexBars(t.Context(), fakeTencent(t, days, &calls, 2), "sh000300", from, to, afterClose)
+	bars, err := fetchTencentIndexBars(t.Context(), fakeTencent(t, days, &calls, 2), nil, "sh000300", from, to, afterClose)
 	if err != nil || len(bars) != 640 || bars[639].Date != days[999] {
 		t.Fatalf("partial result: %d bars, %v", len(bars), err)
 	}
@@ -126,7 +126,7 @@ func TestTencentIndexBarsErrorHandling(t *testing.T) {
 	empty := &http.Client{Transport: fallbackTransport(func(*http.Request) (*http.Response, error) {
 		return jsonResponse(map[string]any{"data": map[string]any{}}), nil
 	})}
-	if bars, err := fetchTencentIndexBars(t.Context(), empty, "sh000300", from, to, afterClose); err != nil || len(bars) != 0 {
+	if bars, err := fetchTencentIndexBars(t.Context(), empty, nil, "sh000300", from, to, afterClose); err != nil || len(bars) != 0 {
 		t.Fatalf("missing key: %v %v", bars, err)
 	}
 }
@@ -216,4 +216,64 @@ func TestPaceCSIndexSpacesRequests(t *testing.T) {
 	if err := PaceCSIndex(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("cancelled pacing: %v", err)
 	}
+}
+
+// M9：指数备用源的翻页错误即使被吞掉（返回部分结果），也要触发共享熔断；熔断期内不再请求。
+func TestTencentIndexBarsTripsSharedGate(t *testing.T) {
+	days := weekdays("2022-01-03", 1000)
+	from, _ := time.Parse(time.DateOnly, days[0])
+	to, _ := time.Parse(time.DateOnly, days[999])
+	gate := &Pacer{Name: "腾讯", Cooldown: time.Minute}
+	var calls atomic.Int32
+	bars, err := fetchTencentIndexBars(t.Context(), fakeTencent(t, days, &calls, 2), gate, "sh000300", from, to, afterClose)
+	if err != nil || len(bars) != 640 {
+		t.Fatalf("partial result: %d bars, %v", len(bars), err)
+	}
+	calls.Store(0)
+	if _, err := fetchTencentIndexBars(t.Context(), fakeTencent(t, days, &calls, 0), gate, "sh000300", from, to, afterClose); err == nil {
+		t.Fatal("want fast failure while the shared gate is cooling down")
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("requests during cooldown: %d", calls.Load())
+	}
+}
+
+// 腾讯个股源把 ds.TencentKline 熔断后，FetchIndexDailyTencent 不发请求直接失败。
+func TestFetchIndexDailyTencentHonorsTencentKline(t *testing.T) {
+	TencentKline.Observe(&HTTPError{Status: 501})
+	t.Cleanup(func() {
+		TencentKline.mu.Lock()
+		TencentKline.blockedUntil = time.Time{}
+		TencentKline.mu.Unlock()
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err := FetchIndexDailyTencent(ctx, "000300", afterClose.AddDate(0, -1, 0), afterClose, afterClose)
+	if err == nil || !strings.Contains(err.Error(), "暂停请求") {
+		t.Fatalf("want cooldown error without network, got %v", err)
+	}
+}
+
+// M9：429 与 IsBlocked 口径一致，GetBody 不重试（重试只会延长封禁）；5xx 仍然重试。
+func TestGetBodyDoesNotRetry429(t *testing.T) {
+	var calls atomic.Int32
+	client := &http.Client{Transport: fallbackTransport(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("slow down"))}, nil
+	})}
+	_, err := GetBody(t.Context(), client, "https://example.invalid/x", nil)
+	if !IsBlocked(err) {
+		t.Fatalf("want blocked error, got %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("429 retried: %d requests", calls.Load())
+	}
+}
+
+func TestNilPacerIsNoop(t *testing.T) {
+	var p *Pacer
+	if err := p.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	p.Observe(&HTTPError{Status: 429})
 }
