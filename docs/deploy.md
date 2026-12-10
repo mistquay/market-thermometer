@@ -53,7 +53,7 @@ mt.example.com {
 }
 ```
 
-- compose 中设置 `MT_ALLOWED_HOSTS: mt.example.com`，并在 `command` 里加 `-trust-proxy`。
+- 必须把域名加入允许的 Host：compose 中设置 `MT_ALLOWED_HOSTS: mt.example.com`，并在 `command` 里加 `-trust-proxy`；二进制方式用 `-allowed-hosts mt.example.com -trust-proxy`（见第 7.3 节）。
 - 大陆服务器的域名需要 ICP 备案，80 / 443 端口才能正常访问。
 - 安全组只开放 22、80、443，不要开放 8080。
 - Caddy 默认透传 `Host`，程序的同源校验（写接口检查 `Origin` 与 `Host` 一致）不需要额外配置。
@@ -77,7 +77,7 @@ cd /srv/mt   # compose 所在目录，按实际调整
 mkdir -p backup
 for f in mt market tick; do
   src=data/$f.db; [ "$f" != mt ] && src=data/$f.duckdb
-  sqlite3 "$src" ".backup 'backup/$f-$(date +%F).db'"
+  sudo sqlite3 "$src" ".backup 'backup/$f-$(date +%F).db'"   # 数据目录属于 65532，需要 sudo
 done
 ```
 
@@ -89,7 +89,7 @@ done
 
 ## 4. 服务器上的个股数据源（2026-11-26 改为通达信）
 
-服务器上没有 stockdb，个股和场内基金改用通达信行情插件 `tdx`。它是纯 Go 实现，免注册，首次启动可以自己回填。在 Web「系统设置 → 系统配置（数据库）」里设置（字段与 `config.example.yaml` 相同）：
+服务器上没有 stockdb，个股和场内基金用通达信行情插件 `tdx`。它是纯 Go 实现，免注册，首次启动可以自己回填。内置默认配置的 `stocks.sources` 已是 `[tdx, stockdb, tencent]`（按顺序回退），一般不用改。需要调整时，用 `mt config show` 查看当前配置，用 `mt config import -file <yaml>` 导入 YAML（字段同 `config.example.yaml`），例如：
 
 ```yaml
 stocks:
@@ -180,7 +180,7 @@ Wants=network-online.target
 User=mt
 Group=mt
 WorkingDirectory=/opt/mt
-ExecStart=/opt/mt/mt serve -db /opt/mt/data/mt.db -listen 127.0.0.1:8080 -trust-proxy
+ExecStart=/opt/mt/mt serve -db /opt/mt/data/mt.db -listen 127.0.0.1:8080 -trust-proxy -allowed-hosts mt.example.com
 Restart=on-failure
 RestartSec=5
 # 加固
