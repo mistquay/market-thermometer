@@ -722,6 +722,12 @@ export default function Backtest() {
       insufficient: runInsufficient,
     })
     : null
+  // V14b：仓位规则已是“只看估值”时，补一句首页实际用的规则表现，免得用户把分层持仓的结论当成首页建议。
+  const ruleIsValuation = (params?.position as { rule?: string } | undefined)?.rule === 'valuation'
+  const ruleNote = ruleIsValuation && focusStrat?.name !== 'valuation' && valBase && !strategyLacksData(valBase, runInsufficient) && r && r.days > 0
+    ? backtestConclusion({ subject: '首页仓位现用的「纯估值档」', from: r.from, to: r.to, cagr: valBase.cagr, maxDD: valBase.maxDD,
+      base: holdBase ? { label: '买入持有', cagr: holdBase.cagr } : null, insufficient: runInsufficient })
+    : null
 
   const shownGroups = SCHEMA.filter((g) => !g.advanced || showAdvanced)
 
@@ -1098,6 +1104,7 @@ export default function Backtest() {
         {/* 右侧：核心结论 KPI + 工作区 Tab */}
         <div className="flex min-w-0 flex-col gap-4">
           <BacktestConclusion conclusion={conclusion} />
+          {ruleNote && <p className="m-0 -mt-2 text-xs text-[var(--ink-2)]" data-ux-block="rule-note">{ruleNote.text}<a className="ml-1" href="#/strategy">看各信号战绩</a></p>}
           {r && r.days > 0 && focusStrat && (
             <KpiStrip
               aria-label="回测核心结论"
