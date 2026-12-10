@@ -21,6 +21,7 @@ import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { EmptyState } from './ui/StateViews'
 import { KpiStrip } from './ui/KpiStrip'
 import { toneOf } from './ui/stateViewsModel'
+import { replaceHashQuery } from './hashRoute'
 
 type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean }
 type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
@@ -195,7 +196,12 @@ export default function Backtest() {
   const [tab, setTab] = useState<TabKey>('equity')
   const [visualStrategy, setVisualStrategy] = useState('')
   const [launch, setLaunch] = useState(readBacktestRoute)
-  const [workbench, setWorkbench] = useState<Workbench>(launch.workbench)
+  const [workbench, setWorkbenchState] = useState<Workbench>(launch.workbench)
+  // WP-8 U9：切换工作台时写回 #/backtest?workbench=…；策略 id、轮动池与多因子预填只属于进入时的工作台，一并清掉。
+  const setWorkbench = useCallback((next: Workbench) => {
+    setWorkbenchState(next)
+    replaceHashQuery('backtest', { workbench: next === 'thermo' ? null : next, strategy: null, universe: null, mf: null })
+  }, [])
   const thermoStarted = useRef(false)
 
   // 支持多选勾选曲线对比 + 可点击展开/再次点击取消单策略检视
@@ -232,7 +238,7 @@ export default function Backtest() {
       if (!/^#\/backtest(?:\?|$)/.test(location.hash)) return
       const next = readBacktestRoute()
       setLaunch(next)
-      setWorkbench(next.workbench)
+      setWorkbenchState(next.workbench)
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)

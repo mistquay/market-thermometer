@@ -17,16 +17,22 @@ import { AIDiagnosePortfolioButton } from './ui/AIWorkflowButtons'
 import { EmptyState } from './ui/StateViews'
 import { Panel } from './ui/Panel'
 import { KpiStrip } from './ui/KpiStrip'
+import { replaceHashQuery } from './hashRoute'
 
 const KIND_TEXT = SECURITY_KIND_TEXT
 
 const blank = (): PortfolioData => ({ id: 0, name: '', note: '', start: '', items: [], updatedAt: '' })
 
+function readSelectedPortfolio() {
+  const id = Number(new URLSearchParams(location.hash.split('?')[1]).get('id'))
+  return Number.isSafeInteger(id) && id > 0 ? id : 0
+}
+
 export default function Portfolio() {
   const [list, setList] = useState<PortfolioData[]>([])
   // 首次列表返回前不显示“还没有组合”的空状态，避免加载中闪现。
   const [loaded, setLoaded] = useState(false)
-  const [selected, setSelected] = useState(() => Number(new URLSearchParams(location.hash.split('?')[1]).get('id')) || 0)
+  const [selected, setSelected] = useState(readSelectedPortfolio)
   const [draft, setDraft] = useState<PortfolioData | null>(null)
   const [analysis, setAnalysis] = useState<PortfolioAnalysis | null>(null)
   const [trial, setTrial] = useState<{ id: number; label: string; weights: Record<string, number> } | null>(null)
@@ -45,6 +51,17 @@ export default function Portfolio() {
     setSelected((cur) => (l.some((p) => p.id === cur) ? cur : l[0]?.id ?? 0))
   }, (e) => setError(e.message)), [])
   useEffect(() => { load() }, [load])
+  // WP-8 U9：选中的组合写回 #/portfolio?id=…，刷新后仍停在该组合；站内跳到另一个 id 时跟随切换。
+  useEffect(() => { if (selected > 0) replaceHashQuery('portfolio', { id: String(selected) }) }, [selected])
+  useEffect(() => {
+    const onHash = () => {
+      if (!/^#\/portfolio(?:\?|$)/.test(location.hash)) return
+      const id = readSelectedPortfolio()
+      if (id > 0) setSelected(id)
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
 
   const analyze = useCallback((id: number, rb = rebalance, monthly = dca, cost = costBps) => {
     const request = ++analysisRequest.current
