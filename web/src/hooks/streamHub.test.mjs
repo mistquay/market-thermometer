@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildStreamURL, createStreamHub, nextBackoff, normalizeTopics, parseEnvelope, statusAfterFailure } from './streamHubCore.mjs'
+import { buildStreamURL, createStreamHub, nextBackoff, normalizeTopics, parseEnvelope, statusAfterFailure } from './streamHubCore.ts'
 
 // 可控的假时钟与假 EventSource。
 function fakeEnv({ supported = true } = {}) {

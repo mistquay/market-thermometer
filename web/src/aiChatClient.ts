@@ -1,7 +1,7 @@
 // P10-C1：AI 副驾流式请求。不走 request()（其 180 秒超时与 res.json() 不适合长流）；
 // 只在发送提问时建立 fetch 流，结束或 AbortController 中止即释放连接。
 import { ApiError, notifyUnauthorized } from './api/endpoints'
-import { createSSEParser } from './aiChat.mjs'
+import { createSSEParser } from './aiChat'
 
 export class AIRequestError extends ApiError {
   reason: string

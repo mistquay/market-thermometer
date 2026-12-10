@@ -14,6 +14,9 @@ type ComboMember struct {
 	Name   string    `json:"name"`
 	Dates  []string  `json:"-"`
 	Equity []float64 `json:"equity"`
+	// BondYields 是子策略自己的无风险利率设置（选了十年国债时非空，否则按固定 2%），
+	// 母组合重算子策略夏普时沿用，与单独回测时显示的夏普一致。
+	BondYields []perf.BondYield `json:"-"`
 }
 
 type ComboPeriod struct {
@@ -168,7 +171,7 @@ func RunStrategyComboPeriod(members []ComboMember, weights []float64, rebalance 
 		out.Drawdown[i] = out.Equity[i]/peak - 1
 	}
 	out.FinalWeights = current
-	out.Summary = comboMetrics(dates, out.Equity, nil, turnover)
+	out.Summary = comboMetrics(dates, out.Equity, nil, turnover, nil)
 	out.Correlation = comboCorrelations(returns)
 	out.Comparison, out.Yearly = compareCombo(out.Summary, dates, out.Equity, aligned)
 	benchmark := aligned[0].Equity
@@ -181,10 +184,10 @@ func RunStrategyComboPeriod(members []ComboMember, weights []float64, rebalance 
 	out.Summary.InformationRatio = perf.Analyze(out.Equity, benchmark, perf.Config{}).InformationRatio
 	cut, _ := slices.BinarySearch(dates, period.Split)
 	if cut >= 2 {
-		out.InSample = new(comboMetrics(dates[:cut], out.Equity[:cut], benchmark[:cut], turnover[:cut]))
+		out.InSample = new(comboMetrics(dates[:cut], out.Equity[:cut], benchmark[:cut], turnover[:cut], nil))
 	}
 	if days-cut >= 2 {
-		out.OutSample = new(comboMetrics(dates[cut:], out.Equity[cut:], benchmark[cut:], turnover[cut:]))
+		out.OutSample = new(comboMetrics(dates[cut:], out.Equity[cut:], benchmark[cut:], turnover[cut:], nil))
 	}
 
 	return out, nil
@@ -237,7 +240,7 @@ func alignComboMembers(members []ComboMember, period ComboPeriod) ([]string, []C
 				return nil, nil, fmt.Errorf("%s 的子策略净值或日期无效", member.Name)
 			}
 		}
-		aligned[k].Name = member.Name
+		aligned[k].Name, aligned[k].BondYields = member.Name, member.BondYields
 	}
 	indices := make([]int, len(members))
 	var dates []string
@@ -310,9 +313,10 @@ func comboMeanVol(series []float64) (float64, float64) {
 	return mean, math.Sqrt(max(0, ss/float64(len(series)-1)))
 }
 
-func comboMetrics(dates []string, equity, benchmark, turnover []float64) ComboMetrics {
+// comboMetrics 计算净值指标；bonds 为空时无风险利率按固定 2%，否则按日期取十年国债收益率。
+func comboMetrics(dates []string, equity, benchmark, turnover []float64, bonds []perf.BondYield) ComboMetrics {
 	last := len(equity) - 1
-	stats := perf.Analyze(equity, benchmark, perf.Config{Turnover: turnover})
+	stats := perf.Analyze(equity, benchmark, perf.Config{Dates: dates, BondYields: bonds, Turnover: turnover})
 	out := ComboMetrics{TotalRet: equity[last]/equity[0] - 1, MaxDD: stats.MaxDD, From: dates[0], To: dates[last], Ratios: stats.Ratios}
 	if last >= 25 {
 		out.CAGR = &stats.CAGR
@@ -342,20 +346,27 @@ func comboCorrelations(returns [][]float64) [][]*float64 {
 func compareCombo(summary ComboMetrics, dates []string, equity []float64, members []ComboMember) (ComboComparison, []YearlyStat) {
 	var out ComboComparison
 	bestSharpe, bestDD := math.Inf(-1), math.Inf(-1)
+	var bestBonds []perf.BondYield
 	benchmark := members[0].Equity
 	out.BenchmarkMember = members[0].Name
 	for _, member := range members {
-		m := comboMetrics(dates, member.Equity, nil, nil)
+		// 子策略夏普沿用其自己的无风险利率设置，与单独回测一致
+		m := comboMetrics(dates, member.Equity, nil, nil, member.BondYields)
 		if m.Sharpe != nil && *m.Sharpe > bestSharpe {
-			bestSharpe, out.SharpeMember, benchmark = *m.Sharpe, member.Name, member.Equity
+			bestSharpe, out.SharpeMember, benchmark, bestBonds = *m.Sharpe, member.Name, member.Equity, member.BondYields
 			out.BenchmarkMember = member.Name
 		}
 		if m.MaxDD > bestDD {
 			bestDD, out.DrawdownMember = m.MaxDD, member.Name
 		}
 	}
-	if summary.Sharpe != nil && !math.IsInf(bestSharpe, 0) {
-		out.SharpeDelta = new(*summary.Sharpe - bestSharpe)
+	// 夏普差按同一无风险利率口径比较：母组合在这里改用最佳子策略的利率设置重算
+	comboSharpe := summary.Sharpe
+	if len(bestBonds) > 0 {
+		comboSharpe = comboMetrics(dates, equity, nil, nil, bestBonds).Sharpe
+	}
+	if comboSharpe != nil && !math.IsInf(bestSharpe, 0) {
+		out.SharpeDelta = new(*comboSharpe - bestSharpe)
 	}
 	out.DrawdownDelta = summary.MaxDD - bestDD
 	return out, yearlyStats(dates, equity, benchmark)

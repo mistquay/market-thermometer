@@ -4,7 +4,7 @@ import {
   applyVenueMarket, BACKFILL_DAYS, backfillDays, backfillVenue, cryptoTopic, effectiveVenue, fallbackNotice,
   hashVenueMarketChange, matchesChartSource, parseVenueParams, perpSupported, readStoredVenueMarket, resolveVenueMarket,
   venueOptions, writeStoredVenueMarket,
-} from './cryptoVenue.mjs'
+} from './cryptoVenue.ts'
 
 const memStorage = () => {
   const m = new Map()

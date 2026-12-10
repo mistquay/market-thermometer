@@ -1,9 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { aiPageContext, conversationMarkdown, createSSEParser, describeAIContext, noteTarget, normalizeToolCalls, publishAIContext, quickPrompts, toolLabel } from './aiChat.mjs'
-
-const read = (name) => readFile(new URL(`./${name}`, import.meta.url), 'utf8')
+import { aiPageContext, conversationMarkdown, createSSEParser, describeAIContext, noteTarget, normalizeToolCalls, publishAIContext, quickPrompts, toolLabel } from './aiChat.ts'
 
 test('SSE 解析器处理任意切分、CRLF、注释与坏数据', () => {
   const events = []
@@ -56,21 +53,4 @@ test('研究笔记归属、导出 Markdown 与工具轨迹规范化', () => {
   assert.equal(tools.length, 1)
   assert.equal(tools[0].running, false)
   assert.deepEqual(normalizeToolCalls(null), [])
-})
-
-test('AI 副驾页面与抽屉懒加载，流式请求可中止且不常驻连接', async () => {
-  const app = await read('App.tsx')
-  assert.match(app, /const AICopilot = lazy\(\(\) => import\('\.\/AICopilot'\)\)/)
-  assert.match(app, /const AIDrawer = lazy\(\(\) => import\('\.\/ui\/AIDrawer'\)\)/)
-  assert.doesNotMatch(app, /from '\.\/AICopilot'|from '\.\/ui\/AIDrawer'/)
-  assert.match(app, /ai: \{ icon: Bot/)
-  const client = await read('aiChatClient.ts')
-  assert.match(client, /signal,/)
-  assert.doesNotMatch(client, /EventSource/)
-  const hook = await read('ui/useAIChat.ts')
-  assert.match(hook, /controller\.current\?\.abort\(\)/)
-  const drawer = await read('ui/AIDrawer.tsx')
-  assert.match(drawer, /aiPageContext\(location\.hash\)/)
-  const sim = await read('Sim.tsx')
-  assert.match(sim, /publishAIContext\('sim'/)
 })

@@ -1,4 +1,4 @@
-import { parsePrefill } from './multiFactor.mjs'
+import { parsePrefill } from './multiFactor'
 
 export type Workbench = 'thermo' | 'custom' | 'rotation' | 'combo' | 'multifactor'
 

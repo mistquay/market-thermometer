@@ -1,5 +1,5 @@
 import type { CompositeCondition, CompositeMetric } from './api'
-import { metricMeta, metricOptions, normalizeCondition, OP_LABELS } from './compositeConditions.mjs'
+import { metricMeta, metricOptions, normalizeCondition, OP_LABELS } from './compositeConditions'
 
 const inputClass = 'rounded-md border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-sm text-[var(--ink)]'
 const compositeKinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对', index: '指数' } as const

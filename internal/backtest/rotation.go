@@ -2,12 +2,15 @@ package backtest
 
 import (
 	"fmt"
-	"market-thermometer/internal/perf"
 	"math"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/perf"
+	"market-thermometer/internal/sim"
 )
 
 type RotationSpec struct {
@@ -47,6 +50,7 @@ type RotationResult struct {
 	TargetPrices     map[string]float64   `json:"targetPrices"`
 	Turnover         float64              `json:"turnover"`
 	Rebalances       int                  `json:"rebalances"`
+	LimitBlocked     int                  `json:"limitBlocked"` // 调仓日收盘涨停买不进 / 跌停卖不出、本次未调整的次数
 	RebalanceIndices []int                `json:"-"`
 	Summary          CustomMetrics        `json:"summary"`
 	InSample         *CustomMetrics       `json:"inSample,omitempty"`
@@ -102,6 +106,9 @@ func ValidateRotationSpec(s *RotationSpec) error {
 type rotationAsset struct {
 	code        string
 	bars        map[string]float64
+	points      map[string]CustomSeriesPoint
+	prevRaw     float64 // 上一根已计价日线的不复权收盘（判断涨跌停的前收）
+	lastRaw     float64
 	history     []float64
 	last        float64
 	shares      float64
@@ -127,10 +134,10 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 		codes = append(codes, spec.SafeAsset)
 	}
 	for _, code := range codes {
-		asset := rotationAsset{code: code, bars: map[string]float64{}}
+		asset := rotationAsset{code: code, bars: map[string]float64{}, points: map[string]CustomSeriesPoint{}}
 		for _, bar := range universe[code] {
 			if _, err := time.Parse(time.DateOnly, bar.Date); err == nil && bar.Close > 0 && !math.IsInf(bar.Close, 0) && (spec.To == "" || bar.Date <= spec.To) {
-				asset.bars[bar.Date], dates[bar.Date] = bar.Close, true
+				asset.bars[bar.Date], asset.points[bar.Date], dates[bar.Date] = bar.Close, bar, true
 			}
 		}
 		assets = append(assets, asset)
@@ -151,6 +158,7 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 			if close := assets[i].bars[date]; close > 0 {
 				assets[i].last = close
 				assets[i].history = append(assets[i].history, close)
+				assets[i].prevRaw, assets[i].lastRaw = assets[i].lastRaw, assets[i].points[date].RawClose
 			}
 		}
 		if date < spec.From {
@@ -162,8 +170,10 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 		}
 		var turnover float64
 		if pending != nil {
-			cash, turnover = executeRotation(assets, pending, date, day, cash, spec.CostBps/1e4, &res.Trades)
+			var limited int
+			cash, turnover, limited = executeRotation(assets, pending, date, day, cash, spec.CostBps/1e4, &res.Trades)
 			res.Turnover += turnover
+			res.LimitBlocked += limited
 			if turnover > 0 {
 				res.Rebalances++
 				res.RebalanceIndices = append(res.RebalanceIndices, day)
@@ -345,7 +355,19 @@ func rotationSlope(window []float64) float64 {
 	return cov / varX * cov * cov / (varX * varY)
 }
 
-func executeRotation(assets []rotationAsset, target map[string]float64, date string, day int, cash, cost float64, trades *[]RotationTrade) (float64, float64) {
+// limitBlocked 判断场内标的在 date 收盘是否涨停（买）/ 跌停（卖）。只对带不复权收盘的 A 股 / 场内基金生效，
+// 指数等不受涨跌停约束；与自定义回测同口径。
+func (a *rotationAsset) limitBlocked(date, side string) bool {
+	p, ok := a.points[date]
+	if !ok || p.RawClose <= 0 || a.prevRaw <= 0 || ds.KindOf(a.code) == "" {
+		return false
+	}
+	return priceLimitBlocked(a.code, "", side, CustomSeriesPoint{RawClose: a.prevRaw}, p)
+}
+
+// executeRotation 以 date 收盘调仓到目标权重。停牌，或需要加仓却涨停、需要减仓却跌停的标的本次不调整（保持原持仓），
+// 其目标权重对应的资金留作现金；返回现金、换手率与受涨跌停影响未调整的标的数。
+func executeRotation(assets []rotationAsset, target map[string]float64, date string, day int, cash, cost float64, trades *[]RotationTrade) (float64, float64, int) {
 	available := cash
 	for _, a := range assets {
 		if a.bars[date] > 0 {
@@ -353,25 +375,41 @@ func executeRotation(assets []rotationAsset, target map[string]float64, date str
 		}
 	}
 	if available <= 0 {
-		return cash, 0
+		return cash, 0, 0
+	}
+	frozen := map[string]bool{}
+	for i := range assets {
+		a := &assets[i]
+		if a.bars[date] <= 0 {
+			continue
+		}
+		want := available*target[a.code] - a.shares*a.last
+		if (want > 1e-12*available && a.limitBlocked(date, sim.Buy)) || (want < -1e-12*available && a.limitBlocked(date, sim.Sell)) {
+			frozen[a.code] = true
+			available -= a.shares * a.last
+		}
+	}
+	tradable := func(a *rotationAsset) bool { return a.bars[date] > 0 && !frozen[a.code] }
+	if available <= 0 {
+		return cash, 0, len(frozen)
 	}
 	turnover := 0.0
-	for _, a := range assets {
-		if a.bars[date] > 0 {
+	for i := range assets {
+		if a := &assets[i]; tradable(a) {
 			turnover += math.Abs(available*target[a.code] - a.shares*a.last)
 		}
 	}
 	budget := max(0, available-turnover*cost)
 	var volume float64
-	for _, asset := range assets {
-		if asset.bars[date] > 0 {
+	for i := range assets {
+		if asset := &assets[i]; tradable(asset) {
 			volume += math.Abs(budget*target[asset.code] - asset.shares*asset.last)
 		}
 	}
 	cash = budget
 	for i := range assets {
 		asset := &assets[i]
-		if asset.bars[date] <= 0 {
+		if !tradable(asset) {
 			continue
 		}
 		desired := budget * target[asset.code]
@@ -386,7 +424,7 @@ func executeRotation(assets []rotationAsset, target map[string]float64, date str
 		asset.shares = shares
 		cash -= desired
 	}
-	return max(0, cash), turnover / available
+	return max(0, cash), turnover / available, len(frozen)
 }
 
 func yearlyStats(dates []string, eq, bench []float64) []YearlyStat {

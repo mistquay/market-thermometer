@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Bot, Copy, PlugZap, RefreshCw, Save, Server, Trash2 } from 'lucide-react'
 import { api, ApiError, type AIConfigResp, type AIProbeResult, type AIToolsResp } from './api'
-import { AI_PRESETS, aiProbeBody, aiSaveBody, aiStatusText, applyPreset, claudeCodeCommand, hostChanged, mcpServersJSON, presetOf, readAIForm, validateAIForm, type AIForm } from './aiSettings.mjs'
+import { AI_PRESETS, aiProbeBody, aiSaveBody, aiStatusText, apiKeyInputProps, applyPreset, claudeCodeCommand, hostChanged, mcpServersJSON, presetOf, readAIForm, validateAIForm, type AIForm } from './aiSettings'
 import { useToast } from './ui/Feedback'
 
 // P10-B1：AI 投研配置 Tab。密钥只进不出：输入框永不回填掩码，已设置状态只在提示文字中展示。
@@ -75,6 +75,7 @@ export default function AISettingsTab({ onSaved }: { onSaved: (resp: AIConfigRes
   }
   if (!resp) return <div className="panel empty">加载 AI 配置中…</div>
 
+  const keyInput = apiKeyInputProps(resp, form, preset.needsKey)
   const keyHint = form.clearApiKey
     ? '保存后将清空已保存的 API Key'
     : resp.apiKeySet
@@ -127,9 +128,9 @@ export default function AISettingsTab({ onSaved }: { onSaved: (resp: AIConfigRes
                 className="input flex-1"
                 type="password"
                 autoComplete="new-password"
-                value={form.apiKey}
-                disabled={form.clearApiKey}
-                placeholder={resp.apiKeySet ? `${resp.apiKeyMask ?? '***'}（留空保持不变）` : preset.needsKey ? 'sk-...' : '可留空'}
+                value={keyInput.value}
+                disabled={keyInput.disabled}
+                placeholder={keyInput.placeholder}
                 onChange={(e) => set({ apiKey: e.target.value })}
               />
               {resp.apiKeySet && (

@@ -213,6 +213,7 @@ func TestTemperatureLabBacktestUsesCandidateDaysForLayeredPosition(t *testing.T)
 	first.CheapBelow, first.ExpensiveAbove = 60, 80
 	second.CheapBelow, second.ExpensiveAbove = 40, 70
 	cfg := backtest.DefaultConfig()
+	cfg.ExecLag = 0 // 本用例只验证候选参数的影响，固定为信号日收盘成交
 	cfg.From, cfg.To = "2026-01-02", "2026-01-04"
 	cfg.Position = first.Position
 	firstDays := engine.Compute(inputs, first)
@@ -401,7 +402,9 @@ func TestTemperatureLabEvaluatesEachCandidateOnceAcrossWindows(t *testing.T) {
 	}}
 	windows := []temperatureLabWindow{{trainFrom: "2026-01-01", trainTo: "2026-01-03", testFrom: "2026-01-03", testTo: "2026-01-06"}}
 	calls := make(map[string]int)
-	rows, _, err := evaluateTemperatureLabCandidates(context.Background(), backtest.DefaultConfig(), []engine.Params{first, second}, windows, []string{"2026-01-03"}, func(p engine.Params) ([]engine.Day, []engine.Event) {
+	cfg := backtest.DefaultConfig()
+	cfg.ExecLag = 0 // 本用例只验证候选参数的影响，固定为信号日收盘成交
+	rows, _, err := evaluateTemperatureLabCandidates(context.Background(), cfg, []engine.Params{first, second}, windows, []string{"2026-01-03"}, func(p engine.Params) ([]engine.Day, []engine.Event) {
 		calls[p.Version()]++
 		days := engine.Compute(inputs, p)
 		_, events := engine.RunSignals(days, p.SignalRules())

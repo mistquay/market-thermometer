@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { displayColumns, legacyColumnsKey, hiddenColumnsKey, readHiddenColumns, readLegacyVisibleColumns, withLegacyHidden } from './dataTableColumns'
 
 export type DataColumn<T> = { key: string; label: string; render: (row: T) => ReactNode; sortValue?: (row: T) => string | number | null | undefined; className?: string; width?: number; sortable?: boolean; title?: string }
 type SortDirection = 'asc' | 'desc'
@@ -15,30 +16,12 @@ type Props<T> = {
 }
 const rowHeight = 40
 
-function readHiddenColumns(storageKey: string) {
-  try {
-    const hidden = JSON.parse(localStorage.getItem(`${storageKey}:hidden`) || 'null')
-    if (Array.isArray(hidden)) return new Set(hidden)
-  } catch { /* optional */ }
-  return new Set<string>()
-}
-
-function readLegacyVisibleColumns(storageKey: string) {
-  try {
-    const visible = JSON.parse(localStorage.getItem(`${storageKey}:columns`) || 'null')
-    return Array.isArray(visible) ? visible : undefined
-  } catch { /* optional */
-    return undefined
-  }
-}
-
 export default function DataTable<T>({ rows, columns, rowKey, storageKey, empty = '暂无数据', onRowClick, sortKey, sortDir = 'asc', onSortChange }: Props<T>) {
   const [sort, setSort] = useState<{ key: string; direction: 'asc' | 'desc' }>()
   const legacyVisible = useRef<string[] | undefined>(undefined)
   const [hidden, setHidden] = useState(() => readHiddenColumns(storageKey))
   const [scrollTop, setScrollTop] = useState(0)
-  const activeColumns = columns.filter((column) => !hidden.has(column.key))
-  const visibleColumns = activeColumns.length > 0 ? activeColumns : columns.slice(0, 1)
+  const visibleColumns = displayColumns(columns, hidden)
   const controlled = Boolean(onSortChange)
   const activeSort = controlled ? (sortKey ? { key: sortKey, direction: sortDir } : undefined) : sort
   const sorted = useMemo(() => {
@@ -59,14 +42,11 @@ export default function DataTable<T>({ rows, columns, rowKey, storageKey, empty 
   useEffect(() => {
     const visible = legacyVisible.current
     if (!visible || columns.length === 0) return
-    setHidden((current) => {
-      const missing = columns.map((column) => column.key).filter((key) => !visible.includes(key))
-      return new Set([...current, ...missing])
-    })
+    setHidden((current) => withLegacyHidden(current, columns.map((column) => column.key), visible))
     legacyVisible.current = undefined
-    try { localStorage.removeItem(`${storageKey}:columns`) } catch { /* optional */ }
+    try { localStorage.removeItem(legacyColumnsKey(storageKey)) } catch { /* optional */ }
   }, [columns, storageKey])
-  useEffect(() => { try { localStorage.setItem(`${storageKey}:hidden`, JSON.stringify([...hidden])) } catch { /* optional */ } }, [storageKey, hidden])
+  useEffect(() => { try { localStorage.setItem(hiddenColumnsKey(storageKey), JSON.stringify([...hidden])) } catch { /* optional */ } }, [storageKey, hidden])
   const toggleColumn = (key: string) => setHidden((current) => {
     const next = new Set(current)
     if (next.has(key)) next.delete(key)

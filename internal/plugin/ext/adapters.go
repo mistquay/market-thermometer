@@ -395,6 +395,11 @@ func (s *stockSource) TakeExt() map[string][]ds.StockExt {
 	return out
 }
 
+// ProvidesValuation 由清单 capabilities 中的 "valuation" 声明：扩展字段里带 PE(TTM) / PB。
+func (s *stockSource) ProvidesValuation() bool {
+	return slices.Contains(s.p.manifest.Capabilities, "valuation")
+}
+
 func (s *stockSource) TakeNames() map[string]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

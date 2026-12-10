@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { CustomTarget } from './api'
-import { cryptoTarget } from './cryptoTarget.mjs'
+import { cryptoTarget } from './cryptoTarget'
 
 // 自定义策略的加密标的选择：交易对 + 交易所 + 现货 / 永续，只读本地已同步的 1d K 线回测。
 export default function CryptoTargetPicker({ current, onPick }: { current: CustomTarget; onPick: (t: CustomTarget) => void }) {

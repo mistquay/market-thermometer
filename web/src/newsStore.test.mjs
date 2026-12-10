@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { defaultNewsPush, matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsLLMLabel, newsMarkerDate, newsQuery, olderCursor, planIngest, planRefillStep, readNewsPush, refillProgress, summaryRequestCursor, withNewsPush } from './newsLogic.mjs'
+import { defaultNewsPush, matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsLLMLabel, newsMarkerDate, newsQuery, olderCursor, planIngest, planRefillStep, readNewsPush, refillProgress, summaryRequestCursor, withNewsPush } from './newsLogic.ts'
 
 const item = (id, ts, importance = 0, extra = {}) => ({ id, source: 'sina_724', ts, title: id, content: '', url: '', codes: [], tags: [], importance, clusterId: '', market: 'cn', firstSeen: ts, sources: [], ...extra })
 

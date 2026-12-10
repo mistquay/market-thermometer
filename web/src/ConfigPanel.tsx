@@ -2,7 +2,7 @@ import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useState } from 'react'
 import { Archive, CheckCircle2, Database, Download, Globe, HardDriveDownload, KeyRound, PackagePlus, Save, Sparkles, Trash2, Wifi } from 'lucide-react'
 import { api, ApiError, type AppConfig, type AppConfigResp, type AppConfigSaveResp, type EngineStats } from './api'
-import { saveResultMessage, withNetworkDraft, type NetworkDraft } from './settingsConfig.mjs'
+import { saveResultMessage, withNetworkDraft, type NetworkDraft } from './settingsConfig'
 import { useConfirm, useToast } from './ui/Feedback'
 
 const inputCls =

@@ -173,7 +173,7 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
         {resultTab === 'visuals' ? <BacktestVisuals dates={result.dates} equity={result.equity} benchEquity={result.benchEquity} position={invested} label="轮动净值" /> : <>
         <section className="panel p-4">
           <h2 className="mt-0 text-base font-semibold">轮动净值</h2>
-          <p className="muted text-xs">累计换手 {percent(result.turnover)} · 成交调仓 {result.rebalances} 次 · 收盘评分，下一交易日成交</p>
+          <p className="muted text-xs">累计换手 {percent(result.turnover)} · 成交调仓 {result.rebalances} 次{result.limitBlocked ? ` · 受涨跌停影响未成交 ${result.limitBlocked} 次` : ''} · 收盘评分，下一交易日成交</p>
           <StrategyRebalance key={JSON.stringify(result.spec)} input={{ spec: { rotation: result.spec } }} />
           <EChart option={chart} height={300} />
           <div className="table-scroll"><table className="table static"><thead><tr><th>区间</th><th>轮动收益</th><th>基准收益</th><th>最大回撤</th><th>夏普</th></tr></thead><tbody>

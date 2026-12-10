@@ -11,9 +11,9 @@ import { useConfirm, useToast } from './ui/Feedback'
 import PortfolioAdvanced, { METHOD_NAMES } from './PortfolioAdvanced'
 import ResearchReportActions from './ResearchReport'
 import { portfolioReport } from './researchReports'
-import { contributionNote } from './portfolioView.mjs'
+import { contributionNote } from './portfolioView'
 import HoldingsNews from './HoldingsNews'
-import { benchmarkSourceLabel, industrySourceLabel } from './tdxView.mjs'
+import { benchmarkSourceLabel, industrySourceLabel } from './tdxView'
 import { AIDiagnosePortfolioButton } from './ui/AIWorkflowButtons'
 
 const KIND_TEXT = SECURITY_KIND_TEXT

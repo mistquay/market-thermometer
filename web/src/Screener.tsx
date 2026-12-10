@@ -6,7 +6,7 @@ import { useConfirm, useToast } from './ui/Feedback'
 import { useJobFinished } from './hooks/useJobFinished'
 import { SetAlertButton } from './PriceAlerts'
 import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFactors'
-import { multiFactorHref, prefillFromScreener } from './multiFactor.mjs'
+import { multiFactorHref, prefillFromScreener } from './multiFactor'
 import DataTable, { type DataColumn } from './ui/DataTable'
 
 type FilterState = {

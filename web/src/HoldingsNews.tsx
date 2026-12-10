@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Newspaper } from 'lucide-react'
 import { api, type NewsItem } from './api'
-import { newsCodeKind, safeExternalURL } from './newsLogic.mjs'
+import { newsCodeKind, safeExternalURL } from './newsLogic'
 
 // 持仓关键新闻 / 公告：复用 /api/news?codes=…&minImportance=1，只读本地新闻库。
 // 新闻是不可信文本：一律纯文本渲染（不使用 innerHTML），外链只放行 http/https，代码点击跳转看盘。

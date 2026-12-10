@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, type NewsItem } from './api'
 import { streamHub } from './hooks/streamHub'
-import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsLLMLabel, olderCursor, planIngest, planRefillStep, refillProgress, summaryRequestCursor, safeExternalURL, newsCodeKind } from './newsLogic.mjs'
+import { matchesNewsFilter, mergeNewsItems, needsServerRefill, newsCursor, newsLLMLabel, olderCursor, planIngest, planRefillStep, refillProgress, summaryRequestCursor, safeExternalURL, newsCodeKind } from './newsLogic'
 
 export type NewsFilter = { market: string; important: boolean; watched: boolean; kind: 'flash' | 'announcement' }
 export type NewsSummary = { topic: string; count: number; important: boolean; minFirstSeen: number }

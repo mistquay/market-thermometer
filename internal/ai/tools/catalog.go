@@ -324,7 +324,7 @@ func customBacktestTool(b Backend) Tool {
 "buyLogic":{"type":"string","enum":["and","or"]},"buyRules":{"type":"array","maxItems":6,"items":` + rule + `},
 "sellLogic":{"type":"string","enum":["and","or"]},"sellRules":{"type":"array","maxItems":6,"items":` + rule + `},
 "positionPct":{"type":"number"},"stopLossPct":{"type":"number"},"takeProfitPct":{"type":"number"},"trailingPct":{"type":"number"},
-"costBps":{"type":"number"},"execLag":{"type":"integer","enum":[0,1]}},"required":["target","from","buyRules"],"additionalProperties":false}`),
+"costBps":{"type":"number","description":"单边交易成本（基点），默认 10"},"execLag":{"type":"integer","enum":[0,1],"description":"成交时点：1 下一交易日收盘成交（默认）；0 信号当日收盘成交，存在前视偏差、结果偏乐观"}},"required":["target","from","buyRules"],"additionalProperties":false}`),
 		Execute: func(ctx context.Context, args json.RawMessage) (any, error) {
 			var in struct {
 				Target        backtest.CustomTarget `json:"target"`

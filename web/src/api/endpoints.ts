@@ -134,8 +134,9 @@ import type {
   WorkspaceImportReport
   ,NewsItem
 } from './types'
-import { newsQuery } from '../newsLogic.mjs'
-import { requestTimeoutMs, withTimeout } from './timeouts.mjs'
+// 运行时依赖写 .ts 扩展名，让 node --test 可以直接加载本模块（见 endpoints.test.mjs）；tsc 产出时改写为 .js。
+import { newsQuery } from '../newsLogic.ts'
+import { requestTimeoutMs, withTimeout } from './timeouts.ts'
 
 export class ApiError extends Error {
   status: number
@@ -212,9 +213,19 @@ async function downloadMetaBackup(password: string, includeSecrets: boolean): Pr
   }
 }
 
-async function requestList<T>(path: string, signal?: AbortSignal): Promise<T[]> {
+// 列表接口返回的 Promise 带一个只存在于类型层面的标记：只有 requestList 能产出 ApiListPromise（null → []）。
+// 解析值仍是普通数组，调用方不受影响。api/listEndpoints.typecheck.ts 遍历 api 的全部接口，
+// 凡是解析为数组的都必须返回 ApiListPromise，否则 tsc（CI 的 Typecheck 步骤）报错，防止新接口绕过归一化。
+declare const API_LIST: unique symbol
+export type ApiListPromise<T> = Promise<T[]> & { readonly [API_LIST]: true }
+
+async function requestListData<T>(path: string, signal?: AbortSignal): Promise<T[]> {
   const data = await request<T[] | null>('GET', path, undefined, signal)
   return data ?? []
+}
+
+function requestList<T>(path: string, signal?: AbortSignal): ApiListPromise<T> {
+  return requestListData<T>(path, signal) as ApiListPromise<T>
 }
 
 // ---- 加密货币与预测市场 ----
