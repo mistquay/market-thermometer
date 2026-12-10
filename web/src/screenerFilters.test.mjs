@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   SCREENER_DEFAULT_TOP_N, SCREENER_INIT, SCREENER_SESSION_KEY, clampTopN, cleanScreenerFilter, clearScreenerSession,
-  isDefaultScreenerFilter, readScreenerSession, writeScreenerSession,
+  customConditionCount, isDefaultScreenerFilter, readScreenerSession, writeScreenerSession,
 } from './screenerFilters.ts'
 
 function memoryStorage() {
@@ -55,4 +55,12 @@ test('clampTopN keeps the 1–100 range of the TopN input', () => {
   assert.equal(clampTopN('abc'), SCREENER_DEFAULT_TOP_N)
   assert.equal(clampTopN(7.9), 7)
   assert.equal(clampTopN(1000), 100)
+})
+
+test('customConditionCount counts conditions that differ from the defaults, not sorting', () => {
+  assert.equal(customConditionCount(SCREENER_INIT), 0)
+  assert.equal(customConditionCount({ ...SCREENER_INIT, sort: 'pe', desc: '0', limit: 100 }), 0)
+  assert.equal(customConditionCount({ ...SCREENER_INIT, peMax: '15', mvMin: '200', asOf: '2024-09-18' }), 3)
+  assert.equal(customConditionCount({ ...SCREENER_INIT, mvMin: '', watched: true }), 2)
+  assert.equal(customConditionCount({ ...SCREENER_INIT, factorWeights: { value: 1, quality: 0, dividend: 0, growth: 0, momentum: 0, lowVol: 0 } }), 1)
 })

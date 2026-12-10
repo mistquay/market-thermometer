@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"market-thermometer/internal/backtest"
@@ -106,5 +107,39 @@ func TestTrackOverviewEndpoint(t *testing.T) {
 	}
 	if total != len(resp.Rows) || resp.Counts[tierWatch] != len(resp.Rows) {
 		t.Fatalf("counts = %v rows = %d", resp.Counts, len(resp.Rows))
+	}
+}
+
+// V13：从头到尾空仓的方案回测（全市场日线、估值还没补齐时常见）在总览和战绩条里都不当战绩，并说明原因。
+func TestPresetBacktestWithoutPicksIsNotATrackRecord(t *testing.T) {
+	h, st := newTestServerStore(t)
+	ck := testAdminCookies(t, h)
+	empty, _ := json.Marshal(job.PresetBacktest{Preset: "big-value", Factor: "value", From: "2023-12-11", To: "2026-12-10",
+		BenchCAGR: 0.055, ExcessCAGR: -0.055, Rebalances: 36, Universe: 5000, Version: job.PresetBacktestVersion, ComputedAt: "2026-12-10T10:00:00Z"})
+	if err := st.SetSetting(t.Context(), "track.backtest.screener.big-value", string(empty)); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, http.MethodGet, "/api/track-record/overview", "", ck, "")
+	var overview trackOverviewResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &overview); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("overview: %d %s (%v)", w.Code, w.Body, err)
+	}
+	found := false
+	for _, row := range overview.Rows {
+		if row.Kind == store.SignalScreener && row.Subject == "big-value" {
+			found = true
+			if row.Backtest.Available || row.Backtest.Excess != nil || !strings.Contains(row.Backtest.Note, "一只股票也没选出") {
+				t.Fatalf("empty-pick row = %+v", row.Backtest)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("overview missing big-value")
+	}
+	w = do(h, http.MethodGet, "/api/track-record?kind=screener&subject=big-value", "", ck, "")
+	var rec trackRecordResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &rec); w.Code != http.StatusOK || err != nil || rec.Backtest != nil ||
+		rec.Verdict != verdictInsufficient || !strings.Contains(rec.Reason, "一只股票也没选出") {
+		t.Fatalf("track record: %d %s (%v)", w.Code, w.Body, err)
 	}
 }

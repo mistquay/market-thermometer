@@ -2,7 +2,7 @@ package screen
 
 import "net/url"
 
-// Preset 是内置选股方案（与选股页 web/src/Screener.tsx 的 PRESETS 同 id、同条件）。
+// Preset 是内置选股方案（与选股页 web/src/screenerPresets.ts 的 PRESETS 同 id、同条件、同白话名）。
 // 信号战绩按 id 记录每天收盘后的前 N 只，并用多因子截面回测估算历史表现。
 type Preset struct {
 	ID    string
@@ -28,19 +28,19 @@ func q(pairs ...string) url.Values {
 
 // Presets 是全部内置选股方案。
 var Presets = []Preset{
-	{ID: "dividend-low-vol", Label: "高股息红利低波", Factor: "dividend",
+	{ID: "dividend-low-vol", Label: "高股息、走势稳", Factor: "dividend",
 		Query: q("divYieldMin", "3", "vol20Max", "25", "sort", "divYieldTtm", "desc", "1")},
-	{ID: "garp", Label: "GARP 成长价值", Factor: "growth",
+	{ID: "garp", Label: "赚钱多、增长快、还不贵", Factor: "growth",
 		Query: q("roeMin", "10", "profitYoYMin", "10", "peMin", "0", "peMax", "25", "debtRatioMax", "65", "sort", "profitYoY", "desc", "1")},
-	{ID: "big-value", Label: "大盘低估值 (市值≥200亿 · PE≤15)", Factor: "value",
+	{ID: "big-value", Label: "便宜的大公司", Factor: "value",
 		Query: q("kind", "stock", "mvMin", "200", "peMin", "0", "peMax", "15", "sort", "pe", "desc", "0")},
-	{ID: "low-pct", Label: "历史低位估值 (5Y PE分位≤20%)", Factor: "value",
+	{ID: "low-pct", Label: "估值在自己 5 年低位", Factor: "value",
 		Query: q("kind", "stock", "mvMin", "100", "peMin", "0", "pePctMax", "20", "sort", "pePct", "desc", "0")},
-	{ID: "ma200-up", Label: "站上 MA200 强势 (市值≥100亿)", Factor: "momentum",
+	{ID: "ma200-up", Label: "大盘股走强", Factor: "momentum",
 		Query: q("kind", "stock", "mvMin", "100", "aboveMa200", "1", "sort", "ret20", "desc", "1")},
-	{ID: "deep-pb", Label: "深度破净 (PB≤0.8 · PE>0)", Factor: "pb",
+	{ID: "deep-pb", Label: "股价低于净资产", Factor: "pb",
 		Query: q("kind", "stock", "mvMin", "50", "peMin", "0", "pbMin", "0", "pbMax", "0.8", "sort", "pb", "desc", "0")},
-	{ID: "etf-mom", Label: "场内 ETF 动量榜",
+	{ID: "etf-mom", Label: "近期最强的 ETF",
 		Query: func() url.Values { v := q("kind", "fund", "sort", "ret20", "desc", "1"); v.Del("mvMin"); return v }()},
 }
 

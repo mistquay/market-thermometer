@@ -4,6 +4,7 @@ import { FACTOR_RESEARCH_IMPACT, FULL_MARKET_BACKFILL } from './insufficientCopy
 import { InsufficientState } from './ui/StateViews'
 import { isInsufficient, lacksData } from './ui/stateViewsModel'
 import { useFullMarketBackfill } from './useFullMarketBackfill'
+import { factorConclusion, tierText, type FactorSummary } from './factorResearchModel'
 
 type Factor = FactorResearchResp['factors'][number]
 
@@ -32,12 +33,36 @@ export function missingFactorSentence(factors: readonly Factor[]): string {
   return `${missing.map((f) => f.label).join('、')} 暂时算不出：缺${needs.join('、')}`
 }
 
-/** 月度因子研究结果；样本不足时写清缺什么 · 影响什么 · 怎么补 · 预计多久，并给一键回填。 */
+/** 因子强弱图：每个因子一根横条，长度是“前 20% 比后 20% 每年多赚多少”，向左表示反着用才有效。 */
+export function FactorSpreadChart({ bars }: { bars: readonly FactorSummary[] }) {
+  const scale = Math.max(0.01, ...bars.map((b) => Math.abs(b.spreadAnnual)))
+  return <figure className="m-0 grid gap-1.5" aria-label="各因子前 20% 与后 20% 股票的年化收益差">
+    <figcaption className="muted text-xs">各因子得分前 20% 的股票比后 20% 每年多赚（约）</figcaption>
+    {bars.map((b) => {
+      const width = `${(50 * Math.abs(b.spreadAnnual)) / scale}%`
+      const positive = b.spreadAnnual >= 0
+      const color = b.tier === 'reverse' ? 'var(--warn)' : b.tier === 'weak' ? 'var(--ink-3)' : 'var(--accent)'
+      const hint = `${b.label}：Rank IC ${fmtNumber(b.rankIc, 3)} · ${b.months} 个月${b.hitMonths != null ? `（${b.hitMonths} 个月有效）` : ''} · 效果持续约 ${b.persistMonths} 个月`
+      return <div key={b.key} className="grid grid-cols-[3.5rem_minmax(0,1fr)_5.5rem_2.5rem] items-center gap-2 text-xs" title={hint}>
+        <span className="truncate text-[var(--ink-2)]">{b.label}</span>
+        <span className="relative h-3.5" aria-hidden="true">
+          <span className="absolute inset-y-0 left-1/2 w-px bg-[var(--line-strong)]" />
+          <span className={`absolute inset-y-0.5 ${positive ? 'left-1/2 rounded-r' : 'right-1/2 rounded-l'}`} style={{ width, background: color }} />
+        </span>
+        <span className="mono text-right tabular-nums text-[var(--ink)]">{positive ? '+' : '−'}{fmtNumber(Math.abs(b.spreadAnnual) * 100, 1)}%/年</span>
+        <span className={b.tier === 'reverse' ? 'text-[var(--warn)]' : b.tier === 'weak' ? 'text-[var(--ink-3)]' : 'text-[var(--ink-2)]'}>{tierText(b.tier)}</span>
+      </div>
+    })}
+  </figure>
+}
+
+/** 月度因子研究结果：先给一句话结论和强弱图，原始统计表折叠为“明细”；样本不足时写清缺什么 · 影响什么 · 怎么补 · 预计多久，并给一键回填。 */
 export default function FactorResearchPanel({ research }: { research: FactorResearchResp }) {
   const backfill = useFullMarketBackfill()
   const insufficient = factorResearchInsufficient(research)
   const readyFactors = research.factors.filter((f) => f.months > 0)
   const missingSentence = missingFactorSentence(research.factors)
+  const conclusion = factorConclusion(research.factors)
   return <section className="panel overflow-hidden" aria-label="因子研究">
     <div className="panel-head"><strong>月度因子研究</strong><span className="muted text-xs">{research.from} 至 {research.to}{!insufficient && ` · 样本 ${research.samples.toLocaleString()} 行`}</span></div>
     {insufficient ? <div className="grid gap-2 p-3">
@@ -51,7 +76,21 @@ export default function FactorResearchPanel({ research }: { research: FactorRese
         secondary={{ label: '查看同步进度', href: '#/data' }}
       />
       {backfill.notice && <p className="muted m-0 text-xs" role="status">{backfill.notice}</p>}
-    </div> : <div className="table-scroll"><table className="table static"><thead><tr><th>因子</th><th className="num">月数</th><th className="num">Rank IC</th><th className="num">IR</th><th className="num">换手</th><th>五分位组合净值（累计）</th><th>1–12 月衰减</th><th className="num">样本数</th></tr></thead><tbody>{readyFactors.map((factor) => <tr key={factor.key}><th scope="row">{factor.label}</th><td className="num mono">{factor.months}</td><td className="num mono">{fmtNumber(factor.rankIc, 3)}</td><td className="num mono">{fmtNumber(factor.ir, 2)}</td><td className="num mono">{fmtNumber(factor.turnover, 2)}</td><td className="mono text-xs">{factor.quintiles.map((value, index) => <span key={index} className="mr-2">Q{index + 1} {fmtNumber(value * 100, 1)}%</span>)}</td><td className="mono text-xs">{factor.decay.map((value, index) => <span key={index} className="mr-1">{index + 1}M:{fmtNumber(value * 100, 1)}%</span>)}</td><td className="num mono">{factor.sampleCount.toLocaleString()}</td></tr>)}</tbody></table></div>}
+    </div> : <>
+      {conclusion.headline && <div className="grid gap-3 border-b border-[var(--line)] px-4 py-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]" data-ux-block="factor-conclusion">
+        <div className="grid content-start gap-1.5">
+          <p className="m-0 text-sm font-semibold leading-6 text-[var(--ink)]">{conclusion.headline}</p>
+          {conclusion.detail && <p className="m-0 text-xs leading-5 text-[var(--ink-2)]">{conclusion.detail}</p>}
+          <p className="muted m-0 text-xs leading-5">这是历史统计，不保证以后还有效；想照着选股，可以去「选股」页用综合打分把有效的因子调高权重。</p>
+        </div>
+        <FactorSpreadChart bars={conclusion.bars} />
+      </div>}
+      <details className="group">
+        <summary className="cursor-pointer px-4 py-2 text-xs text-[var(--ink-2)] hover:text-[var(--ink)]">明细：每个因子的 Rank IC、五分位收益与有效期</summary>
+        <p className="muted m-0 px-4 pb-2 text-xs leading-5">Rank IC：因子排名与下个月涨幅排名的相关程度，越大越管用，0.03 以上才算有点用。IR：Rank IC 的稳定程度，越高越稳。换手：前 20% 组合每月换掉的比例。五分位：把股票按因子从差到好分成 5 组（Q5 最好），各组持有 20 个交易日的平均收益。衰减：选出后第 1–12 个月的 Rank IC。</p>
+        <div className="table-scroll"><table className="table static"><thead><tr><th>因子</th><th className="num">月数</th><th className="num">Rank IC</th><th className="num">IR</th><th className="num">换手</th><th>五分位组合月均收益</th><th>1–12 月衰减</th><th className="num">样本数</th></tr></thead><tbody>{readyFactors.map((factor) => <tr key={factor.key}><th scope="row">{factor.label}</th><td className="num mono">{factor.months}</td><td className="num mono">{fmtNumber(factor.rankIc, 3)}</td><td className="num mono">{fmtNumber(factor.ir, 2)}</td><td className="num mono">{fmtNumber(factor.turnover, 2)}</td><td className="mono text-xs">{factor.quintiles.map((value, index) => <span key={index} className="mr-2">Q{index + 1} {fmtNumber(value * 100, 1)}%</span>)}</td><td className="mono text-xs">{factor.decay.map((value, index) => <span key={index} className="mr-1">{index + 1}M:{fmtNumber(value * 100, 1)}%</span>)}</td><td className="num mono">{factor.sampleCount.toLocaleString()}</td></tr>)}</tbody></table></div>
+      </details>
+    </>}
     {!insufficient && missingSentence && <p className="muted m-0 flex flex-wrap items-center gap-x-2 border-t border-[var(--line)] px-4 py-2 text-xs">
       <span>{missingSentence}。在「数据同步」回填个股 K 线与估值、同步财报与分红后会补上。</span>
       <a className="text-[var(--accent)] hover:underline" href="#/data">去数据同步</a>

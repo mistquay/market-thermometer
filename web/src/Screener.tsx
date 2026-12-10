@@ -1,36 +1,31 @@
 import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { BookmarkPlus, CandlestickChart, ChevronLeft, ChevronRight, Download, Filter, History, RefreshCw, RotateCcw, Star, Wallet, X } from 'lucide-react'
-import { api, ApiError, type FactorResearchResp, type ScreenerPreset, type ScreenerResp, type ScreenerRow, type BoardWithCount } from './api'
+import { BookmarkPlus, CandlestickChart, ChevronLeft, ChevronRight, Download, FlaskConical, History, RefreshCw, RotateCcw, SlidersHorizontal, Star, Wallet, X } from 'lucide-react'
+import { api, ApiError, type ScreenerPreset, type ScreenerResp, type ScreenerRow, type BoardWithCount } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
-import { onTabListKeyDown } from './ui/tabKeys'
 import { useJobFinished } from './hooks/useJobFinished'
 import { SetAlertButton } from './PriceAlerts'
 import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFactors'
-import FactorResearchPanel from './FactorResearchPanel'
 import { multiFactorHref, prefillFromScreener } from './multiFactor'
 import DataTable, { type DataColumn } from './ui/DataTable'
-import { EmptyState, InsufficientState } from './ui/StateViews'
+import { EmptyState, InsufficientState, type InsufficientStateProps } from './ui/StateViews'
 import { FULL_MARKET_BACKFILL } from './insufficientCopy'
 import { useFullMarketBackfill } from './useFullMarketBackfill'
+import { useValuationFill } from './useValuationFill'
 import { screenerPoolTooThin } from './screenerPool'
-import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, readScreenerSession, writeScreenerSession, type ScreenerFilter } from './screenerFilters'
+import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, customConditionCount, readScreenerSession, writeScreenerSession, type ScreenerFilter } from './screenerFilters'
+import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, PRESETS, VALUATION_FILL, dataGaps, findPreset, type DataGap } from './screenerPresets'
 import { SecName } from './ui/SecName'
 import { secLabel } from './ui/secNameModel'
+import { TrackRecordChip } from './ui/TrackRecordChip'
+import { pageHref } from './navigationModel'
 
 type FilterState = ScreenerFilter
 
 const INIT: FilterState = SCREENER_INIT
 
-const PRESETS: { id: string; label: string; patch: Partial<FilterState> }[] = [
-  { id: 'dividend-low-vol', label: '高股息红利低波', patch: { divYieldMin: '3', vol20Max: '25', sort: 'divYieldTtm', desc: '1' } },
-  { id: 'garp', label: 'GARP 成长价值', patch: { roeMin: '10', profitYoYMin: '10', peMin: '0', peMax: '25', debtRatioMax: '65', sort: 'profitYoY', desc: '1' } },
-  { id: 'big-value', label: '大盘低估值 (市值≥200亿 · PE≤15)', patch: { kind: 'stock', mvMin: '200', peMin: '0', peMax: '15', pePctMax: '', pbMax: '', aboveMa200: '', sort: 'pe', desc: '0' } },
-  { id: 'low-pct', label: '历史低位估值 (5Y PE分位≤20%)', patch: { kind: 'stock', mvMin: '100', peMin: '0', peMax: '', pePctMax: '20', pbMax: '', aboveMa200: '', sort: 'pePct', desc: '0' } },
-  { id: 'ma200-up', label: '站上 MA200 强势 (市值≥100亿)', patch: { kind: 'stock', mvMin: '100', peMin: '', peMax: '', pePctMax: '', pbMax: '', aboveMa200: '1', sort: 'ret20', desc: '1' } },
-  { id: 'deep-pb', label: '深度破净 (PB≤0.8 · PE>0)', patch: { kind: 'stock', mvMin: '50', peMin: '0', peMax: '', pePctMax: '', pbMin: '0', pbMax: '0.8', aboveMa200: '', sort: 'pb', desc: '0' } },
-  { id: 'etf-mom', label: '场内 ETF 动量榜', patch: { kind: 'fund', mvMin: '', peMin: '', peMax: '', pePctMax: '', pbMin: '', pbMax: '', aboveMa200: '', sort: 'ret20', desc: '1' } },
-]
+/** 因子研究已移到研究区（V13，方案 2.6）。 */
+const FACTOR_RESEARCH_HREF = pageHref('factors')
 
 const HIST_DATES = [
   { date: '', label: '最新实时截面' },
@@ -85,9 +80,8 @@ export default function Screener() {
   const reportQuarters = endedReportQuarters(new Date())
   const reportFrom = reportQuarters.includes(fundamentalFrom) ? fundamentalFrom : ''
   const [error, setError] = useState('')
-  const [research, setResearch] = useState<FactorResearchResp | null>(null)
   const backfill = useFullMarketBackfill()
-  const [researchBusy, setResearchBusy] = useState(false)
+  const valuationFill = useValuationFill()
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
   const [topN, setTopN] = useState(restored.topN)
@@ -236,12 +230,6 @@ export default function Screener() {
     setTopN(SCREENER_DEFAULT_TOP_N)
   }
 
-  const loadResearch = async () => {
-    setResearchBusy(true)
-    try { setResearch(await api.factorResearch()) } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
-    finally { setResearchBusy(false) }
-  }
-
   const toggleSort = (key: string) => {
     setF((cur) => ({ ...cur, sort: key, desc: cur.sort === key && cur.desc === '1' ? '0' : '1' }))
   }
@@ -387,57 +375,46 @@ export default function Screener() {
     return columns
   }, [applyIndustry, isBacktest, isFundOnly, isRanked, showFundamentalColumns, toggleWatch])
 
+  const activeDef = findPreset(activePreset)
+  const activeCustom = activePreset.startsWith('custom:') ? customPresets.find((p) => `custom:${p.id}` === activePreset) : undefined
+  const gaps = dataGaps(f, { valuation: data?.valuationCoverage, fundamentals: coverage, dividends: data?.dividendCoverage })
+  const missingGap = gaps.find((g) => g.kind === 'missing')
+  const partialGaps = gaps.filter((g) => g.kind === 'partial')
+  const dropValuationFilters = () => patchFilter({ mvMin: '', mvMax: '', peMin: '', peMax: '', pbMin: '', pbMax: '', pePctMax: '', pbPctMax: '', industryPePctMax: '' })
+  const gapState = (g: DataGap): InsufficientStateProps => {
+    const text = DATA_NEED_TEXT[g.need]
+    const base = {
+      title: `还没有${text.label}，${activeDef || activeCustom ? '这个方案' : '这些条件'}暂时选不出股票`,
+      missing: `条件用到了${text.fields}；本地 ${g.total.toLocaleString()} 只股票里有这项数据的 0 只`,
+      impact: '结果为空不代表没有符合条件的股票，只是还没有数据可比',
+    }
+    if (g.need === 'valuation') {
+      const source = data?.valuationSource === true
+      return { ...base, remedy: source ? VALUATION_FILL.remedy : VALUATION_FILL.noSource, eta: source ? VALUATION_FILL.eta : undefined,
+        action: source ? valuationFill.action : { label: '去掉估值条件再筛', onClick: dropValuationFilters },
+        secondary: source ? { label: '去掉估值条件再筛', onClick: dropValuationFilters } : { label: '查看数据健康', href: '#/data' } }
+    }
+    return { ...base, remedy: FUNDAMENTALS_SYNC.remedy, eta: FUNDAMENTALS_SYNC.eta,
+      action: { label: fundamentalBusy ? '正在启动…' : '同步财报与分红', onClick: () => { void syncFundamentals() }, disabled: fundamentalBusy },
+      secondary: { label: '查看同步进度', href: '#/data' } }
+  }
+  const conditionCount = customConditionCount(f)
+  // 自定义条件默认收起：选了方案时只看结果；没选方案、又改过条件时展开（刷新后恢复上次的状态）。
+  const [customOpen, setCustomOpen] = useState(() => !restored.preset && customConditionCount(restored.filter) > 0)
+  const resultTitle = activeDef ? `「${activeDef.name}」` : activeCustom ? `「${activeCustom.name}」` : conditionCount ? '按自定义条件' : '全部 A 股（市值 50 亿以上）'
+
   return (
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>选股筛选与历史回测</h1>
-          <p className="sub">
-            基于 DuckDB 列式引擎秒级扫描全市场估值分位，支持自定义方案收藏与任意历史日期截面选股复盘。
-                {data && (
-              <span className="muted mono block sm:inline">
-                {' '}
-                截面 {data.asOf || '—'} · 样本池 {data.universe.toLocaleString()} 只 · 命中 {data.total.toLocaleString()} 只（{data.elapsedMs}ms）
-              </span>
-            )}
-            {data?.boardNote && <span className="block text-xs text-[var(--warn)]">{data.boardNote}</span>}
-          </p>
+          <h1>选股</h1>
+          <p className="sub">先挑一个方案看候选；每个方案都写了它过去的表现，回测和上线后的真实记录分开写。</p>
         </div>
         <div className="actions flex-wrap">
+          <a className="btn btn-ghost no-underline" href={FACTOR_RESEARCH_HREF} title="哪些选股因子在 A 股真正有效：一句话结论和图，原始统计在明细里"><FlaskConical className="h-3.5 w-3.5" />因子研究</a>
           <SetAlertButton />
-          <button type="button" className="btn" aria-pressed={Boolean(f.factorWeights)} onClick={() => patchFilter({ factorWeights: f.factorWeights ? undefined : DEFAULT_FACTOR_WEIGHTS })}>综合打分模式</button>
-          {f.kind === 'fund'
-            ? <button type="button" className="btn" disabled title="多因子回测只覆盖 A 股，请先把证券类别切到股票">带入多因子回测</button>
-            : <a className="btn" href={multiFactorHref(prefillFromScreener(f, f.factorWeights ? topN : undefined))} title="带入当前综合打分权重、成交额下限、TopN 与全部筛选条件：回测时每个调仓日按当日截面重新筛选股票池（只用当日及以前的数据）">带入多因子回测</a>}
-          <button className="btn" disabled={!data?.items?.length} onClick={exportCSV}>
-            <Download className="h-3.5 w-3.5" />
-            导出 CSV
-          </button>
-          <button
-            className="btn"
-            disabled={busy}
-            onClick={() => run(f, true)}
-            title="数据同步完新日线后，点击此处重新汇总全市场涨跌幅、均线与 5 年估值分位快照（约 1 秒）"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
-            刷新选股指标
-          </button>
-          <button className="btn btn-primary" disabled={busy} onClick={() => run(f)}>
-            <Filter className="h-3.5 w-3.5" />
-            {busy ? '筛选中…' : '立即筛选'}
-          </button>
         </div>
       </div>
-
-      <div className="tabs-bar" role="tablist" aria-label="选股研究模块" onKeyDown={(e) => onTabListKeyDown(e, false)}>
-        <button type="button" className={`tab-btn ${!research ? 'on' : ''}`} role="tab" aria-selected={!research} tabIndex={!research ? 0 : -1} onClick={() => setResearch(null)}>选股筛选</button>
-        <button type="button" className={`tab-btn ${research ? 'on' : ''}`} role="tab" aria-selected={!!research} tabIndex={research ? 0 : -1} onClick={loadResearch} disabled={researchBusy}>{researchBusy ? '因子研究计算中…' : '因子研究'}</button>
-      </div>
-      {research && <FactorResearchPanel research={research} />}
-
-      {research && <button type="button" className="btn btn-ghost self-start" onClick={() => setResearch(null)}>返回选股筛选</button>}
-      {research && <div className="sr-only" aria-live="polite">因子研究结果已加载</div>}
-      {!research && <>
 
       {error && (
         <div className="error" role="alert">
@@ -445,33 +422,36 @@ export default function Screener() {
         </div>
       )}
 
-      {f.factorWeights && <ScreenerFactors weights={f.factorWeights} onChange={factorWeights => patchFilter({ factorWeights })}
-        count={isRanked ? allItems.length : 0} topN={topN} setTopN={setTopN} onWatch={() => void applyTop('watch')} onPortfolio={() => void applyTop('portfolio')}
-        pending={busy || applyingTop || appliedFilters.current !== JSON.stringify(f)} neutralFactors={data?.neutralFactors} />}
-
-      {/* 快捷预设药丸 + 自定义收藏 + 历史截面选股栏 */}
-      <section className="panel overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-3">
-          <span className="text-xs font-semibold text-[var(--ink-2)]">选股方案</span>
+      <section className="panel overflow-hidden" aria-label="选股方案">
+        <div className="panel-head flex-wrap border-b border-[var(--line)]">
+          <strong>选股方案</strong>
+          <span className="muted text-xs">点一下就出结果。战绩：回测（近 3 年，每月换成前 10 只）｜ 上线后每天收盘记录前 10 只并跟踪</span>
+        </div>
+        <div className="grid grid-cols-1 gap-2.5 p-3 sm:grid-cols-2 xl:grid-cols-4">
           {PRESETS.map((p) => {
             const on = activePreset === p.id
             return (
-              <button
+              <div
                 key={p.id}
-                type="button"
-                aria-pressed={on}
+                data-ux-block="preset"
+                data-preset={p.id}
                 onClick={() => applyPreset(p.id, p.patch)}
-                className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                  on
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink-2)] hover:border-[var(--ink-3)] hover:text-[var(--ink)]'
+                className={`grid cursor-pointer content-start gap-1.5 rounded-lg border p-3 transition-colors ${
+                  on ? 'border-[var(--accent)] bg-[var(--accent-soft)]' : 'border-[var(--line-strong)] bg-[var(--panel)] hover:border-[var(--ink-3)]'
                 }`}
               >
-                {p.label}
-              </button>
+                <button type="button" aria-pressed={on} className="grid cursor-pointer gap-0.5 border-0 bg-transparent p-0 text-left">
+                  <strong className={`text-sm ${on ? 'text-[var(--accent)]' : 'text-[var(--ink)]'}`}>{p.name}</strong>
+                  <span className="text-xs leading-5 text-[var(--ink-2)]">{p.desc}</span>
+                </button>
+                <span className="text-[11px] text-[var(--ink-3)]">历史战绩</span>
+                <TrackRecordChip kind="screener" subject={p.id} className="w-full" />
+              </div>
             )
           })}
-
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2.5">
+          <span className="text-xs text-[var(--ink-2)]">我收藏的条件{customPresets.length ? '（自己收藏的没有战绩）' : ''}</span>
           {customPresets.map((cp) => {
             const key = `custom:${cp.id}`
             const on = activePreset === key
@@ -536,25 +516,29 @@ export default function Screener() {
             </button>
           )}
 
-          <div className="ml-auto flex items-center gap-3">
-            <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[var(--ink)]">
-              <input
-                type="checkbox"
-                className="accent-[var(--accent)]"
-                checked={f.watched}
-                onChange={(e) => patchFilter({ watched: e.target.checked, mvMin: e.target.checked ? '' : f.mvMin }, false)}
-              />
-              仅看自选 ({data?.watched ?? 0})
-            </label>
-            <button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={resetFilter} title="清除本标签页记住的筛选条件，恢复默认">
-              <RotateCcw className="h-3 w-3" />
-              重置条件
-            </button>
-          </div>
         </div>
+      </section>
 
-        {/* 历史截面回测时间穿梭条 */}
-        <div className="flex flex-wrap items-center gap-2.5 border-b border-[var(--line)] bg-[var(--panel)] px-4 py-2.5">
+      <details className="panel overflow-hidden" open={customOpen} onToggle={(e) => setCustomOpen(e.currentTarget.open)}>
+        <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-4 py-2.5 text-sm">
+          <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" />
+          <strong>自定义条件</strong>
+          <span className="muted text-xs">{conditionCount ? `已设 ${conditionCount} 项` : '估值、市值、涨跌、行业、财报；也可以按多个因子打分或回看历史某一天'}</span>
+        </summary>
+        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] px-4 py-2.5">
+          <button type="button" className="btn" aria-pressed={Boolean(f.factorWeights)} onClick={() => patchFilter({ factorWeights: f.factorWeights ? undefined : DEFAULT_FACTOR_WEIGHTS })} title="按价值、质量、红利、成长、动量、低波六个因子加权打分排序">综合打分</button>
+          {f.kind === 'fund'
+            ? <button type="button" className="btn" disabled title="多因子回测只覆盖 A 股，请先把证券类别切到股票">带入多因子回测</button>
+            : <a className="btn" href={multiFactorHref(prefillFromScreener(f, f.factorWeights ? topN : undefined))} title="带入当前综合打分权重、成交额下限、TopN 与全部筛选条件：回测时每个调仓日按当日截面重新筛选股票池（只用当日及以前的数据）">带入多因子回测</a>}
+          <button type="button" className="btn btn-ghost ml-auto" onClick={resetFilter} title="清除本标签页记住的筛选条件，恢复默认">
+            <RotateCcw className="h-3 w-3" />
+            重置条件
+          </button>
+        </div>
+        {f.factorWeights && <div className="border-t border-[var(--line)] p-3"><ScreenerFactors weights={f.factorWeights} onChange={factorWeights => patchFilter({ factorWeights })}
+          count={isRanked ? allItems.length : 0} topN={topN} setTopN={setTopN} onWatch={() => void applyTop('watch')} onPortfolio={() => void applyTop('portfolio')}
+          pending={busy || applyingTop || appliedFilters.current !== JSON.stringify(f)} neutralFactors={data?.neutralFactors} /></div>}
+        <div className="flex flex-wrap items-center gap-2.5 border-t border-[var(--line)] bg-[var(--panel)] px-4 py-2.5">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-2)]">
             <History className="h-3.5 w-3.5 text-[var(--accent)]" />
             历史截面选股回测：
@@ -587,7 +571,7 @@ export default function Screener() {
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-3.5 p-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3.5 border-t border-[var(--line)] p-4 sm:grid-cols-2 lg:grid-cols-4">
           <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
             <span>证券类别</span>
             <select className={inputCls} value={f.kind} onChange={(e) => patchFilter({ kind: e.target.value as FilterState['kind'] })}>
@@ -661,7 +645,28 @@ export default function Screener() {
             <input className={inputCls} placeholder="如 30（行业样本 <5 只的不计）" value={f.industryPePctMax} onChange={(e) => patchFilter({ industryPePctMax: e.target.value })} />
           </label>
         </div>
-      </section>
+        {!isFundOnly && <div className="border-t border-[var(--line)] p-4" role="group" aria-label="基本面与红利">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="m-0 text-sm font-semibold">基本面与红利{coverage?.covered ? <span className="ml-2 text-xs font-normal text-[var(--ink-3)]">财报仅覆盖 {coverage.covered.toLocaleString('zh-CN')} 只（自选 / 持仓 / 市值前 300）</span> : null}</h2>
+            <div className="flex flex-wrap items-end gap-2 text-xs">
+              <label className="grid gap-1">
+                起始报告期
+                <select className={inputCls} value={reportFrom} onChange={(e) => setFundamentalFrom(e.target.value)}>
+                  <option value="">默认最近两季</option>
+                  {reportQuarters.map((date) => <option key={date} value={date}>{date}</option>)}
+                </select>
+              </label>
+              {(!coverage?.total || showFundamentalColumns) && <button type="button" className="btn" disabled={fundamentalBusy} onClick={syncFundamentals}>同步财报与分红</button>}
+            </div>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+            {([['roeMin', 'ROE ≥ (%)'], ['divYieldMin', '股息率 ≥ (%)'], ['profitYoYMin', '净利润同比 ≥ (%)'], ['debtRatioMax', '负债率 ≤ (%)'], ['vol20Max', '20日年化波动 ≤ (%)']] as const).map(([field, label]) => (
+              <label key={field} className="grid gap-1 text-xs">{label}<input className={inputCls} inputMode="decimal" value={f[field]} onChange={(e) => patchFilter({ [field]: e.target.value })} /></label>
+            ))}
+          </div>
+        </div>}
+
+      </details>
 
       {/* 历史截面后验收益统计卡片 */}
       {isBacktest && data?.backtest && (
@@ -700,40 +705,36 @@ export default function Screener() {
         </section>
       )}
 
-      {/* 结果表（吸顶表头 + 分页 + 快捷下单/K线） */}
-      {!isFundOnly && <section className="panel p-4" aria-label="基本面与红利">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="m-0 text-sm font-semibold">基本面与红利{coverage?.covered ? <span className="ml-2 text-xs font-normal text-[var(--ink-3)]">财报仅覆盖 {coverage.covered.toLocaleString('zh-CN')} 只（自选 / 持仓 / 市值前 300）</span> : null}</h2>
-          <div className="flex flex-wrap items-end gap-2 text-xs">
-            <label className="grid gap-1">
-              起始报告期
-              <select className={inputCls} value={reportFrom} onChange={(e) => setFundamentalFrom(e.target.value)}>
-                <option value="">默认最近两季</option>
-                {reportQuarters.map((date) => <option key={date} value={date}>{date}</option>)}
-              </select>
-            </label>
-            {(!coverage?.total || showFundamentalColumns) && <button type="button" className="btn" disabled={fundamentalBusy} onClick={syncFundamentals}>同步财报与分红</button>}
-          </div>
-        </div>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
-          {([['roeMin', 'ROE ≥ (%)'], ['divYieldMin', '股息率 ≥ (%)'], ['profitYoYMin', '净利润同比 ≥ (%)'], ['debtRatioMax', '负债率 ≤ (%)'], ['vol20Max', '20日年化波动 ≤ (%)']] as const).map(([field, label]) => (
-            <label key={field} className="grid gap-1 text-xs">{label}<input className={inputCls} inputMode="decimal" value={f[field]} onChange={(e) => patchFilter({ [field]: e.target.value })} /></label>
-          ))}
-        </div>
-      </section>}
-
       {isFundOnly && (
         <div className="notice text-xs" role="status">
           提示：场内 ETF 是一篮子指数/行业基金，本身没有单一上市公司的总市值、PE(TTM) 或 5 年 PE/PB 分位数据，已自动隐藏个股估值列并聚焦价格、区间动量与均线趋势。
         </div>
       )}
-      {!isFundOnly && !!coverage?.total && !coverage.covered && (
-        <div className="notice flex flex-wrap items-center gap-2 text-xs" role="status">
-          <span>财报数据尚未回填（{coverage.covered.toLocaleString('zh-CN')}/{coverage.total.toLocaleString('zh-CN')}）</span>
-          <button type="button" className="btn btn-ghost" disabled={fundamentalBusy} onClick={syncFundamentals}>立即回填</button>
+      <section className="panel overflow-hidden" aria-label="选股结果">
+        <div className="panel-head flex-wrap border-b border-[var(--line)]">
+          <strong>{resultTitle}{data ? ` 命中 ${data.total.toLocaleString()} 只` : ''}</strong>
+          {data && <span className="muted mono text-xs">{isBacktest ? '历史截面' : '截面'} {data.asOf || '—'} · 全市场 {data.universe.toLocaleString()} 只</span>}
+          {data?.boardNote && <span className="text-xs text-[var(--warn)]">{data.boardNote}</span>}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[var(--ink)]">
+              <input
+                type="checkbox"
+                className="accent-[var(--accent)]"
+                checked={f.watched}
+                onChange={(e) => patchFilter({ watched: e.target.checked, mvMin: e.target.checked ? '' : f.mvMin }, false)}
+              />
+              只看自选 ({data?.watched ?? 0})
+            </label>
+            <button type="button" className="btn btn-ghost h-7 px-2 text-xs" disabled={!data?.items?.length} onClick={exportCSV}>
+              <Download className="h-3.5 w-3.5" />
+              导出
+            </button>
+            <button type="button" className="btn btn-ghost h-7 px-2 text-xs" disabled={busy} onClick={() => run(f, true)} title="数据同步完新日线后，重新汇总全市场涨跌幅、均线与 5 年估值分位（约 1 秒）">
+              <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+              {busy ? '筛选中…' : '刷新'}
+            </button>
+          </div>
         </div>
-      )}
-      <section className="panel overflow-hidden">
         {(noMarketData || thinPool) && !isBacktest ? (
           <div className="grid gap-1.5 p-3">
             <InsufficientState compact={thinPool && allItems.length > 0}
@@ -746,8 +747,18 @@ export default function Screener() {
               secondary={{ label: '查看同步进度', href: '#/data' }} />
             {backfill.notice && <p className="muted m-0 text-xs" role="status">{backfill.notice}</p>}
           </div>
+        ) : missingGap ? (
+          <div className="grid gap-1.5 p-3">
+            <InsufficientState {...gapState(missingGap)} />
+            {missingGap.need === 'valuation' && valuationFill.notice && <p className="muted m-0 text-xs" role="status">{valuationFill.notice}</p>}
+          </div>
         ) : null}
-        {(noMarketData || thinPool) && !isBacktest && allItems.length === 0 ? null : noMarketData ? (
+        {!missingGap && partialGaps.map((g) => (
+          <p key={g.need} className="m-0 border-b border-[var(--line)] px-4 py-2 text-xs text-[var(--ink-2)]" role="note">
+            {DATA_NEED_TEXT[g.need].label}只覆盖 {g.covered.toLocaleString()} / {g.total.toLocaleString()} 只{g.need === 'fundamentals' ? '（市值前 300 与自选、持仓）' : ''}，用到{DATA_NEED_TEXT[g.need].fields}的条件只在这些股票里筛。
+          </p>
+        ))}
+        {((noMarketData || thinPool) && !isBacktest && allItems.length === 0) || missingGap ? null : noMarketData ? (
           <EmptyState
             title={isBacktest ? `${f.asOf} 没有本地行情截面` : '尚未同步行情'}
             hint={isBacktest ? '换一个交易日，或先同步覆盖该日期的全市场日线。' : '选股基于本地全市场日线与估值截面，首次使用请先同步全市场个股，完成后本页自动刷新。'}
@@ -799,7 +810,6 @@ export default function Screener() {
           </div>
         )}
       </section>
-      </>}
     </div>
   )
 }
