@@ -1,10 +1,10 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, signedPct } from './fmt'
 import { markPointDateNameTooltip } from './ui/escapeHtml'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckSquare, ChevronDown, ChevronRight, Eye, EyeOff, FlaskConical, Layers, PanelLeftClose, PanelLeftOpen, Play, Plus, RotateCcw, Save, ShieldCheck, SlidersHorizontal, Square, Trash2, TrendingUp, X } from 'lucide-react'
 import { api, type AblationResp, type BacktestResp, type FullParams, type ParamsResp, type RiskFreeMode, type ValuationMode } from './api'
 import EChart, { type EChartsOption } from './EChart'
-import { pct, TIER_SHORT, VALUATION_ANCHORS } from './temperature'
+import { TIER_SHORT, VALUATION_ANCHORS } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
 import BacktestSignals from './BacktestSignals'
 import BacktestVisuals from './BacktestVisuals'
@@ -1052,36 +1052,36 @@ export default function Backtest() {
               <div className="panel p-4">
                 <div className="text-xs text-[var(--ink-2)]">{focusStrat.label} · 累计收益</div>
                 <div className={`mt-1 text-2xl font-bold tracking-tight mono ${dirClass(focusStrat.totalRet)}`}>
-                  {pct(focusStrat.totalRet)}
+                  {signedPct(focusStrat.totalRet)}
                 </div>
                 <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-                  年化 {pct(focusStrat.cagr)} · 平均仓位 {Math.round(focusStrat.exposure * 100)}%
+                  年化 {signedPct(focusStrat.cagr)} · 平均仓位 {Math.round(focusStrat.exposure * 100)}%
                 </div>
               </div>
               <div className="panel p-4">
                 <div className="text-xs text-[var(--ink-2)]">{focusStrat.label} · 最大回撤</div>
-                <div className="mt-1 text-2xl font-bold tracking-tight mono down">{pct(focusStrat.maxDD)}</div>
+                <div className="mt-1 text-2xl font-bold tracking-tight mono down">{signedPct(focusStrat.maxDD)}</div>
                 <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-                  纯估值 {valBase ? pct(valBase.maxDD) : '—'} · 死拿不动 {holdBase ? pct(holdBase.maxDD) : '—'}
+                  纯估值 {valBase ? signedPct(valBase.maxDD) : '—'} · 死拿不动 {holdBase ? signedPct(holdBase.maxDD) : '—'}
                 </div>
               </div>
               <div className="panel p-4">
                 <div className="text-xs text-[var(--ink-2)]">纯估值基线收益</div>
                 <div className={`mt-1 text-2xl font-bold tracking-tight mono ${dirClass(valBase?.totalRet ?? null)}`}>
-                  {valBase ? pct(valBase.totalRet) : '—'}
+                  {valBase ? signedPct(valBase.totalRet) : '—'}
                 </div>
                 <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
                   {valBase
                     ? focusStrat.totalRet >= valBase.totalRet
-                      ? `超额 ${pct(focusStrat.totalRet - valBase.totalRet)}`
-                      : `相差 ${pct(focusStrat.totalRet - valBase.totalRet)}`
+                      ? `超额 ${signedPct(focusStrat.totalRet - valBase.totalRet)}`
+                      : `相差 ${signedPct(focusStrat.totalRet - valBase.totalRet)}`
                     : ''}
                 </div>
               </div>
               <div className="panel p-4">
                 <div className="text-xs text-[var(--ink-2)]">{r?.benchmarkName ?? '沪深300价格指数'}基准</div>
                 <div className={`mt-1 text-2xl font-bold tracking-tight mono ${dirClass(holdBase?.totalRet ?? null)}`}>
-                  {benchmarkRet !== null ? pct(benchmarkRet) : holdBase ? pct(holdBase.totalRet) : '—'}
+                  {benchmarkRet !== null ? signedPct(benchmarkRet) : holdBase ? signedPct(holdBase.totalRet) : '—'}
                 </div>
                 <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
                   {r?.config.cashYield === 'none' ? '空仓不计息' : r?.config.cashYield === 'fixed' ? `空仓现金年化 ${fmtNumber((r.config.cashRate ?? 0) * 100,1)}%` : '空仓按本地十年期国债计息'} · 期间触发 {thermoSignals.length} 次温度信号
@@ -1230,14 +1230,14 @@ export default function Backtest() {
                                 <span className={isSel ? 'font-semibold text-[var(--accent)]' : 'font-medium'}>{s.label}</span>
                               </div>
                             </td>
-                            <td className={`num mono font-semibold ${dirClass(s.totalRet)}`}>{pct(s.totalRet)}</td>
-                            <td className={`num mono ${dirClass(s.cagr)}`}>{pct(s.cagr)}</td>
-                            <td className="num mono down">{pct(s.maxDD)}</td>
+                            <td className={`num mono font-semibold ${dirClass(s.totalRet)}`}>{signedPct(s.totalRet)}</td>
+                            <td className={`num mono ${dirClass(s.cagr)}`}>{signedPct(s.cagr)}</td>
+                            <td className="num mono down">{signedPct(s.maxDD)}</td>
                             <td className="num mono">{fmtNumber(s.sharpe,2) ?? '—'}</td>
                             <td className="num mono">{fmtNumber(s.sortino,2) ?? '—'}</td>
                             <td className="num mono">{fmtNumber(s.calmar,2) ?? '—'}</td>
                             <td className="num mono">{fmtNumber(s.informationRatio,2) ?? '—'}</td>
-                            <td className="num mono">{pct(s.turnover ?? null)}</td>
+                            <td className="num mono">{signedPct(s.turnover ?? null)}</td>
                             <td className="num mono">{Math.round(s.exposure * 100)}%</td>
                             <td className="num mono">{s.switches}</td>
                             <td className="num">
@@ -1426,16 +1426,16 @@ export default function Backtest() {
                               <div className="font-medium text-[var(--ink)]">{row.label}</div>
                               <div className="text-[11px] text-[var(--ink-3)]">{row.desc}</div>
                             </td>
-                            <td className={`num mono nowrap font-semibold ${dirClass(row.all.thermoRet)}`}>{pct(row.all.thermoRet)}</td>
-                            <td className={`num mono nowrap font-semibold ${dirClass(row.all.layeredRet)}`}>{pct(row.all.layeredRet)}</td>
-                            <td className="num mono nowrap down">{pct(row.all.layeredDD)}</td>
+                            <td className={`num mono nowrap font-semibold ${dirClass(row.all.thermoRet)}`}>{signedPct(row.all.thermoRet)}</td>
+                            <td className={`num mono nowrap font-semibold ${dirClass(row.all.layeredRet)}`}>{signedPct(row.all.layeredRet)}</td>
+                            <td className="num mono nowrap down">{signedPct(row.all.layeredDD)}</td>
                             <td className="num mono small nowrap">
-                              <span className={dirClass(row.in.thermoRet)}>{pct(row.in.thermoRet)}</span> /{' '}
-                              <span className={dirClass(row.in.layeredRet)}>{pct(row.in.layeredRet)}</span>
+                              <span className={dirClass(row.in.thermoRet)}>{signedPct(row.in.thermoRet)}</span> /{' '}
+                              <span className={dirClass(row.in.layeredRet)}>{signedPct(row.in.layeredRet)}</span>
                             </td>
                             <td className="num mono small nowrap">
-                              <span className={dirClass(row.out.thermoRet)}>{pct(row.out.thermoRet)}</span> /{' '}
-                              <span className={dirClass(row.out.layeredRet)}>{pct(row.out.layeredRet)}</span>
+                              <span className={dirClass(row.out.thermoRet)}>{signedPct(row.out.thermoRet)}</span> /{' '}
+                              <span className={dirClass(row.out.layeredRet)}>{signedPct(row.out.layeredRet)}</span>
                             </td>
                             <td className="num mono small nowrap">
                               {row.all.buys} / {row.all.sells}

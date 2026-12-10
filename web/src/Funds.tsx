@@ -1,10 +1,9 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, signedPct } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowDownRight, ArrowUpRight, Layers, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import { api, ApiError, type FundInfo, type FundNAV, type JobStatus, type WatchedFund } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
-import { pct } from './temperature'
 import { useTheme } from './theme'
 import { useLatest } from './hooks/useLatest'
 
@@ -447,23 +446,23 @@ export default function Funds() {
                         <div className="text-xs text-[var(--ink-2)]">近 1 月</div>
                         <div className={`mt-1 flex items-center gap-0.5 text-lg font-bold mono ${kpiColor(stats.m1)}`}>
                           {stats.m1 !== null && (stats.m1 >= 0 ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />)}
-                          {pct(stats.m1)}
+                          {signedPct(stats.m1)}
                         </div>
                       </div>
                       <div>
                         <div className="text-xs text-[var(--ink-2)]">近 1 年</div>
                         <div className={`mt-1 flex items-center gap-0.5 text-lg font-bold mono ${kpiColor(stats.y1)}`}>
                           {stats.y1 !== null && (stats.y1 >= 0 ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />)}
-                          {pct(stats.y1)}
+                          {signedPct(stats.y1)}
                         </div>
                       </div>
                       <div>
                         <div className="text-xs text-[var(--ink-2)]">当前区间累计</div>
-                        <div className={`mt-1 text-lg font-bold mono ${kpiColor(stats.spanRet)}`}>{pct(stats.spanRet)}</div>
+                        <div className={`mt-1 text-lg font-bold mono ${kpiColor(stats.spanRet)}`}>{signedPct(stats.spanRet)}</div>
                       </div>
                       <div>
                         <div className="text-xs text-[var(--ink-2)]">区间最大回撤</div>
-                        <div className="mt-1 text-lg font-bold mono down">{pct(stats.mdd)}</div>
+                        <div className="mt-1 text-lg font-bold mono down">{signedPct(stats.mdd)}</div>
                       </div>
                     </div>
                   )}

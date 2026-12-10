@@ -1,4 +1,4 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, usdMoney } from './fmt'
 import { escapeHtml } from './ui/escapeHtml'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
@@ -9,12 +9,11 @@ import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import DataTable, { type DataColumn } from './ui/DataTable'
 
-const money = (x: number) => `${x < 0 ? '−' : ''}$${fmtNumber(Math.abs(x),2)}`
 const cents = (p: number) => `${fmtNumber(p * 100,1)}¢`
 const signed = (x: number) => (
   <span className={x > 0 ? 'us-up' : x < 0 ? 'us-down' : ''}>
     {x > 0 ? '+' : ''}
-    {money(x)}
+    {usdMoney(x)}
   </span>
 )
 
@@ -68,12 +67,12 @@ const PM_ORDER_COLUMNS: DataColumn<PMOrder>[] = [
   { key: 'time', label: '时间', render: (o) => <span className="mono small text-[var(--ink-2)]">{hms(o.time)}</span>, sortValue: (o) => o.time },
   { key: 'market', label: '市场', render: (o) => <a className="link" href={`#/predict/${o.slug}`}>{o.question}</a> },
   { key: 'side', label: '方向', render: (o) => <span className={o.side === 'buy' ? 'us-up font-medium' : 'us-down font-medium'}>{o.side === 'buy' ? '买' : '卖'} {o.outcomeName}</span> },
-  { key: 'request', label: '请求', render: (o) => o.reqAmount ? money(o.reqAmount) : `${o.reqShares} 股` },
+  { key: 'request', label: '请求', render: (o) => o.reqAmount ? usdMoney(o.reqAmount) : `${o.reqShares} 股` },
   { key: 'status', label: '状态', render: (o) => o.status === 'rejected' ? <span className="tag tag-bad" title={o.reason}>拒单：{o.reason}</span> : <span className="tag tag-ok">{STATUS[o.status]}</span> },
   { key: 'shares', label: '成交股数', render: (o) => o.fill.shares ? fmtNumber(o.fill.shares, 2) : '', sortValue: (o) => o.fill.shares, className: 'num mono' },
   { key: 'avg', label: '均价', render: (o) => o.fill.shares ? cents(o.fill.gross / o.fill.shares) : '', className: 'num mono' },
-  { key: 'gross', label: '成交额', render: (o) => o.fill.shares ? money(o.fill.gross) : '', sortValue: (o) => o.fill.gross, className: 'num mono' },
-  { key: 'fee', label: '手续费', render: (o) => o.fill.shares ? money(o.fill.fee) : '', className: 'num mono' },
+  { key: 'gross', label: '成交额', render: (o) => o.fill.shares ? usdMoney(o.fill.gross) : '', sortValue: (o) => o.fill.gross, className: 'num mono' },
+  { key: 'fee', label: '手续费', render: (o) => o.fill.shares ? usdMoney(o.fill.fee) : '', className: 'num mono' },
   { key: 'source', label: '来源', render: (o) => <span className="muted small">{o.source}</span> },
 ]
 
@@ -181,11 +180,11 @@ export function SimPanel() {
                 }}
               >
                 <td className="font-medium text-[var(--accent)]">{v.account.name}</td>
-                <td className="num mono font-semibold">{money(v.equity)}</td>
-                <td className="num mono">{money(v.state.cash)}</td>
+                <td className="num mono font-semibold">{usdMoney(v.equity)}</td>
+                <td className="num mono">{usdMoney(v.state.cash)}</td>
                 <td className="num mono">{signed(v.unrealized)}</td>
                 <td className="num mono">{signed(v.state.realized)}</td>
-                <td className="num mono text-[var(--ink-2)]">{money(v.state.fees)}</td>
+                <td className="num mono text-[var(--ink-2)]">{usdMoney(v.state.fees)}</td>
                 <td className="num mono">{v.state.orders}</td>
                 <td>{v.account.params.halted ? <span className="tag tag-bad">熔断</span> : <span className="tag tag-ok">正常</span>}</td>
               </tr>
@@ -306,13 +305,13 @@ export function AccountPage({ id }: { id: number }) {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <div className="panel p-4">
           <div className="text-xs text-[var(--ink-2)]">账户权益</div>
-          <div className="mt-1 text-xl font-bold mono">{money(v.equity)}</div>
+          <div className="mt-1 text-xl font-bold mono">{usdMoney(v.equity)}</div>
           <div className="mt-0.5 text-xs mono">{signed(v.equity - v.account.cash)}</div>
         </div>
         <div className="panel p-4">
           <div className="text-xs text-[var(--ink-2)]">可用现金</div>
-          <div className="mt-1 text-xl font-bold mono">{money(v.state.cash)}</div>
-          <div className="mt-0.5 text-xs text-[var(--ink-3)] mono">初始 {money(v.account.cash)}</div>
+          <div className="mt-1 text-xl font-bold mono">{usdMoney(v.state.cash)}</div>
+          <div className="mt-0.5 text-xs text-[var(--ink-3)] mono">初始 {usdMoney(v.account.cash)}</div>
         </div>
         <div className="panel p-4">
           <div className="text-xs text-[var(--ink-2)]">浮动盈亏</div>
@@ -322,11 +321,11 @@ export function AccountPage({ id }: { id: number }) {
         <div className="panel p-4">
           <div className="text-xs text-[var(--ink-2)]">已实现盈亏</div>
           <div className="mt-1 text-xl font-bold mono">{signed(v.state.realized)}</div>
-          <div className="mt-0.5 text-xs text-[var(--ink-3)] mono">成交额 {money(v.state.volume)}</div>
+          <div className="mt-0.5 text-xs text-[var(--ink-3)] mono">成交额 {usdMoney(v.state.volume)}</div>
         </div>
         <div className="panel p-4">
           <div className="text-xs text-[var(--ink-2)]">累计手续费</div>
-          <div className="mt-1 text-xl font-bold mono">{money(v.state.fees)}</div>
+          <div className="mt-1 text-xl font-bold mono">{usdMoney(v.state.fees)}</div>
           <div className="mt-0.5 text-xs text-[var(--ink-3)] mono">{v.state.orders} 笔成交</div>
         </div>
       </div>
@@ -388,10 +387,10 @@ export function AccountPage({ id }: { id: number }) {
                     <td className="font-medium">{x.question}</td>
                     <td><span className="tag tag-cold">{x.outcomeName}</span></td>
                     <td className="num mono">{fmtNumber(x.shares,2)}</td>
-                    <td className="num mono">{money(x.cost)}</td>
+                    <td className="num mono">{usdMoney(x.cost)}</td>
                     <td className="num mono">{cents(x.cost / x.shares)}</td>
                     <td className="num mono">{x.mark ? cents(x.mark) : '—'}</td>
-                    <td className="num mono">{money(val)}</td>
+                    <td className="num mono">{usdMoney(val)}</td>
                     <td className="num mono">{signed(val - x.cost)}</td>
                     <td className="mono small text-[var(--ink-2)]">{hms(x.end)}</td>
                   </tr>
@@ -402,10 +401,10 @@ export function AccountPage({ id }: { id: number }) {
                   <td>{x.question}</td>
                   <td><span className="tag tag-muted">{x.outcomeName}</span></td>
                   <td className="num mono">{fmtNumber(x.shares,2)}</td>
-                  <td className="num mono">{money(x.cost)}</td>
+                  <td className="num mono">{usdMoney(x.cost)}</td>
                   <td className="num mono">{cents(x.cost / x.shares)}</td>
                   <td className="num muted">已结算</td>
-                  <td className="num mono">{money(x.payout ?? 0)}</td>
+                  <td className="num mono">{usdMoney(x.payout ?? 0)}</td>
                   <td className="num mono">{signed((x.payout ?? 0) - x.cost)}</td>
                   <td className="mono small text-[var(--ink-2)]">{hms(x.end)}</td>
                 </tr>
@@ -527,7 +526,7 @@ export function OrderTicket({
       ) : (
         <span className="mono">
           {STATUS[o.status]} {fmtNumber(o.fill.shares,2)} 股，均价 {cents(o.fill.gross / o.fill.shares)}，成交额{' '}
-          {money(o.fill.gross)}，手续费 {money(o.fill.fee)}
+          {usdMoney(o.fill.gross)}，手续费 {usdMoney(o.fill.fee)}
           <span className="muted">（{(o.fill.levels ?? []).map((l) => `${cents(l.price)}×${l.size}`).join('、')}）</span>
         </span>
       )}
@@ -541,7 +540,7 @@ export function OrderTicket({
         <select className={inputCls} value={acct} onChange={(e) => setAcct(Number(e.target.value))}>
           {accts.map((a) => (
             <option key={a.account.id} value={a.account.id}>
-              {a.account.name}（现金 {money(a.state.cash)}）
+              {a.account.name}（现金 {usdMoney(a.state.cash)}）
             </option>
           ))}
         </select>

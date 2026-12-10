@@ -1,4 +1,4 @@
-import { fmtNumber, pct } from './fmt'
+import { fmtNumber, pct, usdMoney } from './fmt'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { FlaskConical, Play } from 'lucide-react'
 import { api, type PMBucketStat, type PMEvalConfig, type PMEvalReport } from './api'
@@ -26,11 +26,10 @@ const DEFAULT_CFG: PMEvalConfig = {
   useFairLimit: true,
 }
 
-const money = (x: number) => `${x < 0 ? '−' : ''}$${fmtNumber(Math.abs(x),2)}`
 const signedMoney = (x: number) => (
   <span className={x > 0 ? 'us-up' : x < 0 ? 'us-down' : ''}>
     {x > 0 ? '+' : ''}
-    {money(x)}
+    {usdMoney(x)}
   </span>
 )
 
@@ -423,7 +422,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
                 <span className={rep.replay.roiOnVolume >= 0 ? 'us-up' : 'us-down'}>{fmtNumber(rep.replay.roiOnVolume * 100,2)}%</span>
               </div>
               <div className="mt-0.5 text-[11px] text-[var(--ink-3)] mono">
-                额 {money(rep.replay.totalGross)} · 费 {money(rep.replay.totalFees)}
+                额 {usdMoney(rep.replay.totalGross)} · 费 {usdMoney(rep.replay.totalFees)}
               </div>
             </div>
             <div className="panel p-3.5">
@@ -458,7 +457,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
               <div className="mb-2 flex items-center justify-between">
                 <strong className="text-sm">历史盘口回放权益曲线</strong>
                 <span className="text-xs text-[var(--ink-2)] mono">
-                  初始 {money(rep.replay.initialCash)} → 期末 {money(rep.replay.finalEquity)}
+                  初始 {usdMoney(rep.replay.initialCash)} → 期末 {usdMoney(rep.replay.finalEquity)}
                 </span>
               </div>
               {curveOption ? <EChart option={curveOption} height={240} /> : <div className="empty">无成交记录</div>}

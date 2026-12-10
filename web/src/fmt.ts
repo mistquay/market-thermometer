@@ -8,6 +8,7 @@ export function round(value: number, digits = 2): number {
   return Math.round(value * factor) / factor
 }
 export function num(value: number | null | undefined, digits = 2): string { return fmtNumber(value, digits) }
+/** 不带正号的百分比（权重、仓位、胜率、波动等）。 */
 export function pct(value: number | null | undefined, digits = 1): string { return value == null || !Number.isFinite(value) ? '—' : `${(value * 100).toFixed(digits)}%` }
 /** 涨跌方向 class（up/down/空串），|x| < eps 视为持平。 */
 export function dir(x: number | null | undefined, eps = 0.0005): '' | 'up' | 'down' {
@@ -16,9 +17,16 @@ export function dir(x: number | null | undefined, eps = 0.0005): '' | 'up' | 'do
 }
 /** 证券类型中文名（组合、看盘等共用）。 */
 export const SECURITY_KIND_TEXT: Record<string, string> = { stock: '股票', fund: '场内基金', ofund: '场外基金', index: '指数' }
-export function signedPct(value: number | null | undefined, digits = 1): string { return value == null || !Number.isFinite(value) ? '—' : `${value >= 0 ? '+' : ''}${(value * 100).toFixed(digits)}%` }
+/** 涨跌类百分比：正数带 +，0 与负数不加（0 显示为 0.0%）。 */
+export function signedPct(value: number | null | undefined, digits = 1): string { return value == null || !Number.isFinite(value) ? '—' : `${value > 0 ? '+' : ''}${(value * 100).toFixed(digits)}%` }
 export function price(value: number | null | undefined, digits = 2): string { return fmtNumber(value, digits) }
+/** 人民币金额：千分位 + 固定小数位（模拟盘、跟单等）。 */
 export function money(value: number | null | undefined, digits = 2): string { return value == null || !Number.isFinite(value) ? '—' : value.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits }) }
+/** 美元金额（Polymarket 模拟盘 / 评估）：$ 前缀、负数用 − 号、不加千分位，例如 −$12.50。 */
+export function usdMoney(value: number | null | undefined, digits = 2): string {
+  if (value == null || !Number.isFinite(value)) return '—'
+  return `${value < 0 ? '−' : ''}$${Math.abs(value).toFixed(digits)}`
+}
 export function bigNum(value: number | null | undefined, digits = 1): string {
   if (value == null || !Number.isFinite(value)) return '—'
   const abs = Math.abs(value)

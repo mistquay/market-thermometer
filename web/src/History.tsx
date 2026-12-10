@@ -1,10 +1,9 @@
-import { fmtNumber, round } from './fmt'
+import { fmtNumber, round, signedPct } from './fmt'
 import { useEffect, useMemo, useState } from 'react'
 import { Activity, ArrowDownRight, ArrowUpRight, Flame, Snowflake, TrendingUp } from 'lucide-react'
 import { api, type ScoreSeries } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import ERPChart from './ERPChart'
-import { pct } from './temperature'
 import { useTheme } from './theme'
 import { useJobFinished } from './hooks/useJobFinished'
 import GlobalMarketHistory from './GlobalMarketHistory'
@@ -373,7 +372,7 @@ export default function History() {
               {sliceInfo.cRet !== null && (
                 <span className={`inline-flex items-center text-xs font-semibold mono ${sliceInfo.cRet >= 0 ? 'up' : 'down'}`}>
                   {sliceInfo.cRet >= 0 ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
-                  {pct(sliceInfo.cRet)}
+                  {signedPct(sliceInfo.cRet)}
                 </span>
               )}
             </div>
