@@ -66,6 +66,16 @@ func TestScreenerRankSortsAllCandidatesBeforeApplyingTheLimit(t *testing.T) {
 	if !slices.Equal([]string{result.Items[0].Code, result.Items[1].Code}, []string{"600002", "600003"}) {
 		t.Fatalf("expected lower PE followed by code order: %s", w.Body)
 	}
+	// V13：估值与股息率覆盖随结果返回；测试环境没有估值数据源。
+	var coverage struct {
+		ValuationCoverage struct{ Covered, Total int }
+		DividendCoverage  struct{ Covered, Total int }
+		ValuationSource   *bool
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &coverage); err != nil || coverage.ValuationCoverage.Covered != 3 || coverage.ValuationCoverage.Total != 3 ||
+		coverage.DividendCoverage.Covered != 0 || coverage.DividendCoverage.Total != 3 || coverage.ValuationSource == nil || *coverage.ValuationSource {
+		t.Fatalf("coverage: %+v (%v) %s", coverage, err, w.Body)
+	}
 	w = do(h, http.MethodGet, "/api/screener?factorWeights="+url.QueryEscape(`{"value":0}`), "", cookies, "")
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("zero-weight status: %d", w.Code)

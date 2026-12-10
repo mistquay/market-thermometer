@@ -158,12 +158,18 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		elapsedMs += time.Since(btBegan).Milliseconds()
 	}
 
-	stockCount, reportCount := 0, 0
+	stockCount, reportCount, valuationCount, dividendCount := 0, 0, 0, 0
 	for _, row := range rows {
 		if row.Kind == "stock" {
 			stockCount++
 			if row.ROE != nil || row.ProfitYoY != nil || row.DebtRatio != nil {
 				reportCount++
+			}
+			if row.TotalMV != nil || row.PETTM != nil || row.PB != nil {
+				valuationCount++
+			}
+			if row.DivYieldTTM != nil {
+				dividendCount++
 			}
 		}
 	}
@@ -176,6 +182,10 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		"items":               matched,
 		"backtest":            backtest,
 		"fundamentalCoverage": map[string]int{"covered": reportCount, "total": stockCount},
+		// V13：估值（市值 / PE / PB）与股息率的覆盖；估值缺失时选股页说明缺什么，而不是“放宽条件”。
+		"valuationCoverage": map[string]int{"covered": valuationCount, "total": stockCount},
+		"dividendCoverage":  map[string]int{"covered": dividendCount, "total": stockCount},
+		"valuationSource":   s.runner != nil && s.runner.HasValuationSource(ctx),
 	}
 	if weights != nil {
 		response["factorWeights"] = weights

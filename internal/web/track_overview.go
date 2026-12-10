@@ -294,15 +294,12 @@ func median(xs []float64) float64 {
 
 func (s *Server) presetOverviewStats(ctx context.Context, preset screen.Preset) trackOverviewStats {
 	cached, err := job.CachedPresetBacktest(ctx, s.store, preset.ID)
-	if err != nil || cached == nil {
-		return trackOverviewStats{Note: "回测在后台计算中（收盘后全市场日线到齐时自动开始）"}
+	if err != nil {
+		cached = nil
 	}
-	if cached.From == "" {
-		note := "回测没有算出结果"
-		if len(cached.Warnings) > 0 {
-			note += "：" + cached.Warnings[0]
-		}
-		return trackOverviewStats{Note: note}
+	// 与 /api/track-record 同一判断：没算过、失败、从头到尾空仓的结果都不当战绩。
+	if ok, reason := cached.Usable(); !ok {
+		return trackOverviewStats{Note: reason}
 	}
 	return trackOverviewStats{Available: true, From: cached.From, To: cached.To, Samples: cached.Rebalances, SampleOf: "次调仓",
 		Excess: floatOrNil(cached.ExcessCAGR), ExcessOf: "年化，对沪深300", MaxDD: floatOrNil(cached.MaxDD), MaxDDOf: "组合净值最大回撤"}

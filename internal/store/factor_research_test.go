@@ -261,9 +261,12 @@ func TestFactorResearchDirectionLongQuintile(t *testing.T) {
 		if f.Turnover != 0 {
 			t.Fatalf("%s 多头组不变时换手应为 0，实际 %v", key, f.Turnover)
 		}
+		if f.HitRate != 1 {
+			t.Fatalf("%s 两个月 IC 都为正，命中月份占比应为 1，实际 %v", key, f.HitRate)
+		}
 	}
-	if f := byKey["momentum"]; math.Abs(f.RankIC+1) > 1e-9 || !(f.Quintiles[4] < f.Quintiles[0]) {
-		t.Fatalf("动量与收益反向时 RankIC 应为 -1：%+v", f)
+	if f := byKey["momentum"]; math.Abs(f.RankIC+1) > 1e-9 || !(f.Quintiles[4] < f.Quintiles[0]) || f.HitRate != 0 {
+		t.Fatalf("动量与收益反向时 RankIC 应为 -1、命中月份占比为 0：%+v", f)
 	}
 }
 

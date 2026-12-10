@@ -88,6 +88,43 @@ func (r *Runner) RunExtBackfill(ctx context.Context, from string) (*Status, erro
 // ErrNoValuationSource 表示没有能提供 PE / PB 的个股数据源，扩展字段回填无法进行。
 var ErrNoValuationSource = errors.New("没有能直接提供 PE / PB 的个股数据源（stockdb，或在清单 capabilities 中声明 valuation 并在扩展字段里带估值的外部插件）；只启用了 tdx 时请改用“个股估值”（mt valuation），由通达信股本与财报按本地日线推算")
 
+// HasValuationSource 报告当前有没有可用的估值数据源（能提供 PE / PB / 市值，且可达）。选股页据此决定
+// 估值缺失时给“一键回填”还是说明“需要估值数据源”。数据源实现了 ds.Pinger 时探测一次（短超时），
+// 结果缓存 5 分钟，避免每次选股请求都去探测。
+func (r *Runner) HasValuationSource(ctx context.Context) bool {
+	src, err := r.extSource(r.withRuntime(ctx))
+	if err != nil {
+		return false
+	}
+	p, ok := src.(ds.Pinger)
+	if !ok {
+		return true
+	}
+	valuationProbe.Lock()
+	defer valuationProbe.Unlock()
+	key := fmt.Sprintf("%s|%p", src.Name(), src)
+	if valuationProbe.key == key && time.Since(valuationProbe.at) < valuationProbeTTL {
+		return valuationProbe.ok
+	}
+	pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	ok = p.Ping(pctx) == nil
+	if ctx.Err() == nil {
+		valuationProbe.key, valuationProbe.at, valuationProbe.ok = key, time.Now(), ok
+	}
+	return ok
+}
+
+const valuationProbeTTL = 5 * time.Minute
+
+// valuationProbe 缓存最近一次估值数据源可达性探测（按数据源实例区分，配置变更后自然失效）。
+var valuationProbe struct {
+	sync.Mutex
+	key string
+	at  time.Time
+	ok  bool
+}
+
 // extSource 选择第一个能在扩展字段中提供 PE / PB 的个股数据源。
 func (r *Runner) extSource(ctx context.Context) (ds.StockSource, error) {
 	for _, s := range r.runtime(ctx).stocks {

@@ -23,12 +23,15 @@ type FactorResearch struct {
 	Sufficiency
 	Factors []FactorResearchFactor `json:"factors"`
 }
+
+// FactorResearchFactor 是单个因子的月度统计。HitRate 是月度 Rank IC 为正的月份占比（因子按预期方向生效的比例），用于“持续性”结论。
 type FactorResearchFactor struct {
 	Key         string    `json:"key"`
 	Label       string    `json:"label"`
 	Months      int       `json:"months"`
 	RankIC      float64   `json:"rankIc"`
 	IR          float64   `json:"ir"`
+	HitRate     float64   `json:"hitRate"`
 	Turnover    float64   `json:"turnover"`
 	Quintiles   []float64 `json:"quintiles"`
 	Decay       []float64 `json:"decay"`
@@ -59,8 +62,8 @@ var factorResearchSpecs = []struct {
 	{"momentum", "动量", false, false},
 }
 
-// v5：结果带 sufficient / stocks / eligibleMonths；旧版本缓存缺这些字段，必须失效。
-const factorResearchCacheVersion = "v5"
+// v5：结果带 sufficient / stocks / eligibleMonths；v6：因子带 hitRate。旧版本缓存缺这些字段，必须失效。
+const factorResearchCacheVersion = "v6"
 
 // FactorResearchMonthly computes monthly cross-sectional Rank IC and quintile portfolios.
 // 价格类因子与未来收益均使用 stock_bar.mult 链式复权价；样本仅含 stock_list.kind='stock' 的个股；
@@ -338,6 +341,9 @@ func aggregateFactorResearch(from, to string, all []factorResearchRow) FactorRes
 			out.Factors[fi].RankIC += ic
 			out.Factors[fi].IR += ic * ic
 			out.Factors[fi].Months++
+			if ic > 0 {
+				out.Factors[fi].HitRate++
+			}
 			top := make(map[string]bool)
 			for _, item := range items[4*len(items)/5:] {
 				top[item.code] = true
@@ -371,6 +377,7 @@ func aggregateFactorResearch(from, to string, all []factorResearchRow) FactorRes
 		if f.Months > 0 {
 			f.RankIC /= float64(f.Months)
 			f.IR = f.RankIC / math.Sqrt(maxFloat(f.IR/float64(f.Months)-f.RankIC*f.RankIC, 1e-12))
+			f.HitRate /= float64(f.Months)
 			if turnoverPeriods[i] > 0 {
 				f.Turnover /= float64(turnoverPeriods[i])
 			}
