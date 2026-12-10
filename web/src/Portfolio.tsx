@@ -1,4 +1,4 @@
-import { fmtNumber, dir, SECURITY_KIND_TEXT, signedPct } from './fmt'
+import { fmtNumber, dir, pct, SECURITY_KIND_TEXT, signedPct } from './fmt'
 import { escapeHtml } from './ui/escapeHtml'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
@@ -16,6 +16,7 @@ import { benchmarkSourceLabel, industrySourceLabel } from './tdxView'
 import { AIDiagnosePortfolioButton } from './ui/AIWorkflowButtons'
 import { EmptyState } from './ui/StateViews'
 import { Panel } from './ui/Panel'
+import { KpiStrip } from './ui/KpiStrip'
 
 const KIND_TEXT = SECURITY_KIND_TEXT
 
@@ -399,7 +400,7 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
   const tiles: [string, string, string][] = [
     ['总收益', signedPct(s.totalRet), `沪深300 ${signedPct(b.totalRet)}`],
     ['年化收益', signedPct(s.cagr), `超额 ${signedPct(s.cagr - b.cagr)}`],
-    ['年化波动', signedPct(s.vol), `沪深300 ${signedPct(b.vol)}`],
+    ['年化波动', pct(s.vol), `沪深300 ${pct(b.vol)}`],
     ['最大回撤', signedPct(s.maxDD), `沪深300 ${signedPct(b.maxDD)}`],
     ['夏普（无风险利率 0）', s.sharpe === null ? '—' : fmtNumber(s.sharpe,2), `沪深300 ${b.sharpe === null ? '—' : fmtNumber(b.sharpe,2)}`],
     ['Beta / 相关系数', `${r.beta === null ? '—' : fmtNumber(r.beta,2)} / ${r.benchCorr === null ? '—' : fmtNumber(r.benchCorr,2)}`, '相对沪深300 日收益'],
@@ -418,11 +419,7 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
         <strong>数据截断提示</strong>
         <ul className="mt-1 list-disc pl-5">{(r.warnings ?? []).map((w) => <li key={w}>{w}</li>)}</ul>
       </div>}
-      <div className="pf-tiles">
-        {tiles.map(([k, v, sub]) => (
-          <div key={k} className="panel pf-tile"><span className="muted small">{k}</span><strong className="mono">{v}</strong><span className="muted small">{sub}</span></div>
-        ))}
-      </div>
+      <KpiStrip aria-label="组合绩效" className="pf-tiles" items={tiles.map(([label, value, sub]) => ({ label, value, sub }))} />
       {r.dca && (
         <section className="panel px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">

@@ -8,6 +8,7 @@ import EChart, { type EChartsOption } from './EChart'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import DataTable, { type DataColumn } from './ui/DataTable'
+import { KpiStrip } from './ui/KpiStrip'
 
 const cents = (p: number) => `${fmtNumber(p * 100,1)}¢`
 const signed = (x: number) => (
@@ -302,33 +303,18 @@ export function AccountPage({ id }: { id: number }) {
       </div>
 
       {/* 账户 KPI 条 */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <div className="panel p-4">
-          <div className="text-xs text-[var(--ink-2)]">账户权益</div>
-          <div className="mt-1 text-xl font-bold mono">{usdMoney(v.equity)}</div>
-          <div className="mt-0.5 text-xs mono">{signed(v.equity - v.account.cash)}</div>
-        </div>
-        <div className="panel p-4">
-          <div className="text-xs text-[var(--ink-2)]">可用现金</div>
-          <div className="mt-1 text-xl font-bold mono">{usdMoney(v.state.cash)}</div>
-          <div className="mt-0.5 text-xs text-[var(--ink-3)] mono">初始 {usdMoney(v.account.cash)}</div>
-        </div>
-        <div className="panel p-4">
-          <div className="text-xs text-[var(--ink-2)]">浮动盈亏</div>
-          <div className="mt-1 text-xl font-bold mono">{signed(v.unrealized)}</div>
-          <div className="mt-0.5 text-xs text-[var(--ink-3)]">按买一估值</div>
-        </div>
-        <div className="panel p-4">
-          <div className="text-xs text-[var(--ink-2)]">已实现盈亏</div>
-          <div className="mt-1 text-xl font-bold mono">{signed(v.state.realized)}</div>
-          <div className="mt-0.5 text-xs text-[var(--ink-3)] mono">成交额 {usdMoney(v.state.volume)}</div>
-        </div>
-        <div className="panel p-4">
-          <div className="text-xs text-[var(--ink-2)]">累计手续费</div>
-          <div className="mt-1 text-xl font-bold mono">{usdMoney(v.state.fees)}</div>
-          <div className="mt-0.5 text-xs text-[var(--ink-3)] mono">{v.state.orders} 笔成交</div>
-        </div>
-      </div>
+      <KpiStrip
+        aria-label="账户概览"
+        size="md"
+        className="grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5"
+        items={[
+          { label: '账户权益', value: usdMoney(v.equity), sub: <span className="text-xs">{signed(v.equity - v.account.cash)}</span> },
+          { label: '可用现金', value: usdMoney(v.state.cash), sub: `初始 ${usdMoney(v.account.cash)}` },
+          { label: '浮动盈亏', value: signed(v.unrealized), sub: '按买一估值' },
+          { label: '已实现盈亏', value: signed(v.state.realized), sub: `成交额 ${usdMoney(v.state.volume)}` },
+          { label: '累计手续费', value: usdMoney(v.state.fees), sub: `${v.state.orders} 笔成交` },
+        ]}
+      />
 
       {error && (
         <div className="error" role="alert">

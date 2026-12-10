@@ -19,6 +19,8 @@ import { useConfirm, useToast } from './ui/Feedback'
 import { readBacktestRoute, type Workbench } from './backtestRoute'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { EmptyState } from './ui/StateViews'
+import { KpiStrip } from './ui/KpiStrip'
+import { toneOf } from './ui/stateViewsModel'
 
 type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean }
 type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
@@ -1049,46 +1051,39 @@ export default function Backtest() {
         {/* 右侧：核心结论 KPI + 工作区 Tab */}
         <div className="flex min-w-0 flex-col gap-4">
           {r && r.days > 0 && focusStrat && (
-            <div className="grid grid-cols-2 gap-3.5 xl:grid-cols-4">
-              <div className="panel p-4">
-                <div className="text-xs text-[var(--ink-2)]">{focusStrat.label} · 累计收益</div>
-                <div className={`mt-1 text-2xl font-bold tracking-tight mono ${dirClass(focusStrat.totalRet)}`}>
-                  {signedPct(focusStrat.totalRet)}
-                </div>
-                <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-                  年化 {signedPct(focusStrat.cagr)} · 平均仓位 {Math.round(focusStrat.exposure * 100)}%
-                </div>
-              </div>
-              <div className="panel p-4">
-                <div className="text-xs text-[var(--ink-2)]">{focusStrat.label} · 最大回撤</div>
-                <div className="mt-1 text-2xl font-bold tracking-tight mono down">{signedPct(focusStrat.maxDD)}</div>
-                <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-                  纯估值 {valBase ? signedPct(valBase.maxDD) : '—'} · 死拿不动 {holdBase ? signedPct(holdBase.maxDD) : '—'}
-                </div>
-              </div>
-              <div className="panel p-4">
-                <div className="text-xs text-[var(--ink-2)]">纯估值基线收益</div>
-                <div className={`mt-1 text-2xl font-bold tracking-tight mono ${dirClass(valBase?.totalRet ?? null)}`}>
-                  {valBase ? signedPct(valBase.totalRet) : '—'}
-                </div>
-                <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-                  {valBase
-                    ? focusStrat.totalRet >= valBase.totalRet
-                      ? `超额 ${signedPct(focusStrat.totalRet - valBase.totalRet)}`
-                      : `相差 ${signedPct(focusStrat.totalRet - valBase.totalRet)}`
-                    : ''}
-                </div>
-              </div>
-              <div className="panel p-4">
-                <div className="text-xs text-[var(--ink-2)]">{r?.benchmarkName ?? '沪深300价格指数'}基准</div>
-                <div className={`mt-1 text-2xl font-bold tracking-tight mono ${dirClass(holdBase?.totalRet ?? null)}`}>
-                  {benchmarkRet !== null ? signedPct(benchmarkRet) : holdBase ? signedPct(holdBase.totalRet) : '—'}
-                </div>
-                <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-                  {r?.config.cashYield === 'none' ? '空仓不计息' : r?.config.cashYield === 'fixed' ? `空仓现金年化 ${fmtNumber((r.config.cashRate ?? 0) * 100,1)}%` : '空仓按本地十年期国债计息'} · 期间触发 {thermoSignals.length} 次温度信号
-                </div>
-              </div>
-            </div>
+            <KpiStrip
+              aria-label="回测核心结论"
+              items={[
+                {
+                  key: 'total',
+                  label: `${focusStrat.label} · 累计收益`,
+                  value: signedPct(focusStrat.totalRet),
+                  tone: toneOf(focusStrat.totalRet),
+                  sub: `年化 ${signedPct(focusStrat.cagr)} · 平均仓位 ${Math.round(focusStrat.exposure * 100)}%`,
+                },
+                {
+                  key: 'maxdd',
+                  label: `${focusStrat.label} · 最大回撤`,
+                  value: signedPct(focusStrat.maxDD),
+                  tone: 'down',
+                  sub: `纯估值 ${valBase ? signedPct(valBase.maxDD) : '—'} · 死拿不动 ${holdBase ? signedPct(holdBase.maxDD) : '—'}`,
+                },
+                {
+                  key: 'valuation',
+                  label: '纯估值基线收益',
+                  value: valBase ? signedPct(valBase.totalRet) : '—',
+                  tone: toneOf(valBase?.totalRet),
+                  sub: valBase ? `${focusStrat.totalRet >= valBase.totalRet ? '超额' : '相差'} ${signedPct(focusStrat.totalRet - valBase.totalRet)}` : '',
+                },
+                {
+                  key: 'benchmark',
+                  label: `${r?.benchmarkName ?? '沪深300价格指数'}基准`,
+                  value: benchmarkRet !== null ? signedPct(benchmarkRet) : holdBase ? signedPct(holdBase.totalRet) : '—',
+                  tone: toneOf(holdBase?.totalRet),
+                  sub: `${r?.config.cashYield === 'none' ? '空仓不计息' : r?.config.cashYield === 'fixed' ? `空仓现金年化 ${fmtNumber((r.config.cashRate ?? 0) * 100,1)}%` : '空仓按本地十年期国债计息'} · 期间触发 ${thermoSignals.length} 次温度信号`,
+                },
+              ]}
+            />
           )}
 
           <div className="tabs-bar" role="tablist">

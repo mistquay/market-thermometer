@@ -616,8 +616,6 @@
   .pf-editor .fund-search { padding: 0 18px 12px; }
   .pf-weight { width: 90px; height: 32px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--bg-subtle); color: var(--ink); font: inherit; text-align: right; }
   .pf-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 14px; }
-  .pf-tile { padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
-  .pf-tile strong { font-size: 22px; font-variant-numeric: tabular-nums; }
   .pf-two { display: grid; grid-template-columns: 3fr 2fr; gap: 18px; align-items: start; }
 
   /* 模拟交易 */

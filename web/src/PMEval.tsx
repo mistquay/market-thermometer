@@ -1,4 +1,5 @@
 import { fmtNumber, pct, usdMoney } from './fmt'
+import { KpiStrip } from './ui/KpiStrip'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { FlaskConical, Play } from 'lucide-react'
 import { api, type PMBucketStat, type PMEvalConfig, type PMEvalReport } from './api'
@@ -394,55 +395,41 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
       {rep && (
         <>
           {/* 汇总 KPI 条 */}
-          <div className="grid grid-cols-2 gap-3.5 md:grid-cols-3 xl:grid-cols-6">
-            <div className="panel p-3.5">
-              <div className="text-xs text-[var(--ink-2)]">有效信号 / 市场 / 聚类</div>
-              <div className="mt-1 text-lg font-bold mono">
-                {rep.filteredSignals} <span className="text-xs font-normal text-[var(--ink-3)]">/ {rep.uniqueMarkets} / {rep.clusters}</span>
-              </div>
-              <div className="mt-0.5 text-[11px] text-[var(--ink-3)] mono">原始 {rep.rawSignals} 条 · {rep.config.clusterMin}m 聚类</div>
-            </div>
-            <div className="panel p-3.5">
-              <div className="text-xs text-[var(--ink-2)]">信号胜率 vs 模型均价</div>
-              <div className="mt-1 text-lg font-bold mono">
-                {pct(rep.overall.winRate)} <span className="text-xs font-normal text-[var(--ink-3)]">vs {pct(rep.overall.avgModelP)}</span>
-              </div>
-              <div className="mt-0.5 text-[11px] text-[var(--ink-3)] mono">Brier {fmtNumber(rep.overall.brier,4)} · 已结算 {rep.overall.resolved}</div>
-            </div>
-            <div className="panel p-3.5">
-              <div className="text-xs text-[var(--ink-2)]">回放净盈亏</div>
-              <div className="mt-1 text-lg font-bold mono">{signedMoney(rep.replay.netPnl)}</div>
-              <div className="mt-0.5 text-[11px] text-[var(--ink-3)] mono">
-                成交 {rep.replay.executed} 笔 · 胜率 {pct(rep.replay.winRate)}
-              </div>
-            </div>
-            <div className="panel p-3.5">
-              <div className="text-xs text-[var(--ink-2)]">成交额 ROI / 手续费</div>
-              <div className="mt-1 text-lg font-bold mono">
-                <span className={rep.replay.roiOnVolume >= 0 ? 'us-up' : 'us-down'}>{fmtNumber(rep.replay.roiOnVolume * 100,2)}%</span>
-              </div>
-              <div className="mt-0.5 text-[11px] text-[var(--ink-3)] mono">
-                额 {usdMoney(rep.replay.totalGross)} · 费 {usdMoney(rep.replay.totalFees)}
-              </div>
-            </div>
-            <div className="panel p-3.5">
-              <div className="text-xs text-[var(--ink-2)]">最大回撤 / 平均滑点</div>
-              <div className="mt-1 text-lg font-bold mono">
-                <span className="us-down">{fmtNumber(rep.replay.maxDD * 100,2)}%</span>
-              </div>
-              <div className="mt-0.5 text-[11px] text-[var(--ink-3)] mono">
-                滑点 {rep.replay.avgSlippage >= 0 ? '+' : ''}
-                {fmtNumber(rep.replay.avgSlippage * 100,2)}¢
-              </div>
-            </div>
-            <div className="panel p-3.5">
-              <div className="text-xs text-[var(--ink-2)]">聚类夏普 / 跳过笔数</div>
-              <div className="mt-1 text-lg font-bold mono">{fmtNumber(rep.replay.clusterSharpe,2)}</div>
-              <div className="mt-0.5 text-[11px] text-[var(--ink-3)] mono">
-                超时 {rep.replay.skippedStale} · 缺簿 {rep.replay.skippedNoBook} · 风控 {rep.replay.skippedRisk} · 未成 {rep.replay.skippedNoFill}
-              </div>
-            </div>
-          </div>
+          <KpiStrip
+            aria-label="评估汇总"
+            size="sm"
+            className="grid-cols-2 gap-3.5 md:grid-cols-3 xl:grid-cols-6"
+            items={[
+              {
+                label: '有效信号 / 市场 / 聚类',
+                value: <>{rep.filteredSignals} <span className="text-xs font-normal text-[var(--ink-3)]">/ {rep.uniqueMarkets} / {rep.clusters}</span></>,
+                sub: `原始 ${rep.rawSignals} 条 · ${rep.config.clusterMin}m 聚类`,
+              },
+              {
+                label: '信号胜率 vs 模型均价',
+                value: <>{pct(rep.overall.winRate)} <span className="text-xs font-normal text-[var(--ink-3)]">vs {pct(rep.overall.avgModelP)}</span></>,
+                sub: `Brier ${fmtNumber(rep.overall.brier,4)} · 已结算 ${rep.overall.resolved}`,
+              },
+              { label: '回放净盈亏', value: signedMoney(rep.replay.netPnl), sub: `成交 ${rep.replay.executed} 笔 · 胜率 ${pct(rep.replay.winRate)}` },
+              {
+                label: '成交额 ROI / 手续费',
+                value: `${fmtNumber(rep.replay.roiOnVolume * 100,2)}%`,
+                tone: rep.replay.roiOnVolume >= 0 ? 'us-up' : 'us-down',
+                sub: `额 ${usdMoney(rep.replay.totalGross)} · 费 ${usdMoney(rep.replay.totalFees)}`,
+              },
+              {
+                label: '最大回撤 / 平均滑点',
+                value: `${fmtNumber(rep.replay.maxDD * 100,2)}%`,
+                tone: 'us-down',
+                sub: `滑点 ${rep.replay.avgSlippage >= 0 ? '+' : ''}${fmtNumber(rep.replay.avgSlippage * 100,2)}¢`,
+              },
+              {
+                label: '聚类夏普 / 跳过笔数',
+                value: fmtNumber(rep.replay.clusterSharpe,2),
+                sub: `超时 ${rep.replay.skippedStale} · 缺簿 ${rep.replay.skippedNoBook} · 风控 ${rep.replay.skippedRisk} · 未成 ${rep.replay.skippedNoFill}`,
+              },
+            ]}
+          />
 
           {/* 校准图 + 回放净值曲线 */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
