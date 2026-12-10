@@ -494,6 +494,7 @@ func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchR
 					log.Printf("复合告警 %d 记录失败: %v", composite.ID, err)
 					continue
 				}
+				RecordCompositeAlertSignal(ctx, e.store, composite, entry, now)
 				e.hub.publish("alerts", nil, LiveEvent{Type: "alert_triggered", Data: entry}, "")
 				select {
 				case e.delivery <- entry:
@@ -596,6 +597,7 @@ func (e *AlertEngine) observe(ctx context.Context, rule store.PriceAlert, value 
 	if err != nil || entry == nil {
 		return err
 	}
+	RecordAlertSignal(ctx, e.store, *entry, now)
 	e.hub.publish("alerts", nil, LiveEvent{Type: "alert_triggered", Data: *entry}, "")
 	select {
 	case e.delivery <- *entry:
@@ -792,6 +794,7 @@ func (e *AlertEngine) evaluateCompositeDailyWithValueMode(ctx context.Context, d
 			failures = append(failures, err)
 			continue
 		}
+		RecordCompositeAlertSignal(ctx, e.store, alert, entry, e.now())
 		e.hub.publish("alerts", nil, LiveEvent{Type: "alert_triggered", Data: entry}, "")
 		select {
 		case e.delivery <- entry:

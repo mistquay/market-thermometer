@@ -102,6 +102,7 @@ type Server struct {
 	modelHealthCache     modelHealthCache
 	dataHealth           dataHealthCache    // V4 数据健康中心结果缓存（60 秒）
 	dataHealthGroup      singleflight.Group // V4 同一时刻只算一份数据健康
+	trackBacktest        trackBacktestCache
 	sessionCheckInterval time.Duration
 	streamSlots          streamLimiter // P9-B1：并发 SSE 连接数保护（单会话 / 全局）
 	pmProposalCache      pmProposalCache
@@ -135,6 +136,9 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	srv.allowedHosts = allowedHosts(opt.Config)
 	srv.intraday = newTDXIntradayPool()
 	srv.tdxMonitor = opt.TDXMonitor
+	if srv.tdxMonitor != nil { // V6：自选与持仓的盘中异动留档为信号
+		srv.tdxMonitor.SetUnusualHook(job.NewUnusualSignalRecorder(st, srv.mineStockCodes).Record)
+	}
 	srv.names = opt.Names
 	srv.liveQuotes = job.NewLiveQuoteHub(opt.Crypto, func(ctx context.Context, kind, code string) (any, error) {
 		return srv.loadSecurityQuote(ctx, kind, code)

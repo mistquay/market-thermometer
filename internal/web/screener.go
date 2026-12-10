@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -138,98 +137,7 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		neutralFactors = scoreScreenerRows(matched, weights)
 		sortKey, desc = "compositeScore", true
 	}
-	valOf := func(r store.ScreenerRow) (float64, bool) {
-		switch sortKey {
-		case "compositeScore":
-			if r.CompositeScore != nil {
-				return *r.CompositeScore, true
-			}
-		case "roe":
-			if r.ROE != nil {
-				return *r.ROE, true
-			}
-		case "divYieldTtm":
-			if r.DivYieldTTM != nil {
-				return *r.DivYieldTTM, true
-			}
-		case "profitYoY":
-			if r.ProfitYoY != nil {
-				return *r.ProfitYoY, true
-			}
-		case "debtRatio":
-			if r.DebtRatio != nil {
-				return *r.DebtRatio, true
-			}
-		case "vol20":
-			if r.Vol20 != nil {
-				return *r.Vol20, true
-			}
-		case "pe":
-			if r.PETTM != nil {
-				return *r.PETTM, true
-			}
-		case "pb":
-			if r.PB != nil {
-				return *r.PB, true
-			}
-		case "pePct":
-			if r.PEPct5Y != nil {
-				return *r.PEPct5Y, true
-			}
-		case "pbPct":
-			if r.PBPct5Y != nil {
-				return *r.PBPct5Y, true
-			}
-		case "ret20":
-			if r.Ret20 != nil {
-				return *r.Ret20, true
-			}
-		case "ret60":
-			if r.Ret60 != nil {
-				return *r.Ret60, true
-			}
-		case "distMa200":
-			if r.DistMA200 != nil {
-				return *r.DistMA200, true
-			}
-		case "amount":
-			if r.Amount != nil {
-				return *r.Amount, true
-			}
-		case "industryPePct":
-			if r.IndustryPEPct != nil {
-				return *r.IndustryPEPct, true
-			}
-		case "industryPbPct":
-			if r.IndustryPBPct != nil {
-				return *r.IndustryPBPct, true
-			}
-		case "close":
-			return r.Close, true
-		default: // mv
-			if r.TotalMV != nil {
-				return *r.TotalMV, true
-			}
-		}
-		return 0, false
-	}
-	sort.SliceStable(matched, func(i, j int) bool {
-		vi, oki := valOf(matched[i])
-		vj, okj := valOf(matched[j])
-		if oki != okj {
-			return oki // 有值的排前面
-		}
-		if !oki {
-			return matched[i].Code < matched[j].Code
-		}
-		if vi == vj {
-			return matched[i].Code < matched[j].Code
-		}
-		if desc {
-			return vi > vj
-		}
-		return vi < vj
-	})
+	store.SortScreenerRows(matched, sortKey, desc)
 
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	if limit <= 0 || limit > 500 {
