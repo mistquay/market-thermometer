@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# 部署指定 digest 的镜像，失败自动回滚。
+#
+# 用法：sudo /srv/mt/deploy.sh <registry/owner/repo@sha256:<64 位十六进制>>
+#
+# 流程：
+#   1. 拉取新镜像（失败则什么都不改，退出 1）；
+#   2. 停止当前容器，做部署前快照（backup.sh predeploy）。启动时会自动执行不可逆的表结构迁移，
+#      只换回旧镜像不一定能回滚，所以必须先备份；
+#   3. 把 .env 的 MT_IMAGE 换成新 digest，compose up -d，轮询 /healthz（默认最多 180 秒）；
+#   4. 失败：切回上一个 digest（deploy/current）；旧版本也起不来时恢复部署前快照再启动旧版本。
+#
+# 退出码：0 成功；1 失败但服务已回到原状态（或首次部署失败已停止）；2 回滚过程中需要恢复快照或仍未恢复，需要人工处理；
+#         64 参数错误。
+# 环境变量（仅手动执行时有用，经 deploy-wrapper 的 sudo 调用会被重置）：MT_HEALTH_TIMEOUT 健康检查超时秒数。
+set -euo pipefail
+export LC_ALL=C
+
+ref="${1:-}"
+if [[ $# -ne 1 || ! "$ref" =~ ^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$ ]]; then
+	echo "用法：$0 <registry/owner/repo@sha256:<64 位十六进制>>（只接受 digest，不接受 tag）" >&2
+	exit 64
+fi
+
+MT_HOME="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+# shellcheck source=deploy/lib.sh
+. "$MT_HOME/lib.sh"
+
+require_root
+acquire_lock
+
+[[ -f "$ENV_FILE" ]] || die "缺少 $ENV_FILE，请先按 README-deploy.md 初始化服务器"
+[[ -f "$MT_HOME/compose.yaml" ]] || die "缺少 $MT_HOME/compose.yaml"
+install -d -m 755 "$STATE_DIR"
+if [[ ! -d "$DATA_DIR" ]]; then
+	install -d -m 750 -o "$APP_UID" -g "$APP_GID" "$DATA_DIR"
+fi
+
+port="$(env_get MT_HOST_PORT)"
+port="${port:-8080}"
+health_timeout="${MT_HEALTH_TIMEOUT:-180}"
+current="$(cat "$STATE_DIR/current" 2>/dev/null || true)"
+previous="$(cat "$STATE_DIR/previous" 2>/dev/null || true)"
+
+record() {
+	printf '%s\t%s\t%s\n' "$(date '+%F %T %z')" "$1" "$2" >>"$STATE_DIR/history.log"
+}
+
+# wait_healthy <ref>：等待容器以指定镜像运行且 /healthz 返回 2xx。
+wait_healthy() {
+	local want="$1" deadline image restarts
+	deadline=$((SECONDS + health_timeout))
+	while ((SECONDS < deadline)); do
+		image="$(docker inspect -f '{{.Config.Image}}' "$CONTAINER" 2>/dev/null || true)"
+		if [[ "$image" == "$want" ]]; then
+			if curl -fsS --max-time 5 "http://127.0.0.1:$port/healthz" >/dev/null 2>&1; then
+				return 0
+			fi
+			restarts="$(docker inspect -f '{{.RestartCount}}' "$CONTAINER" 2>/dev/null || echo 0)"
+			if ((restarts >= 3)); then
+				log "容器已重启 $restarts 次，判定启动失败"
+				return 1
+			fi
+		fi
+		sleep 3
+	done
+	log "等待 /healthz 超过 ${health_timeout} 秒"
+	return 1
+}
+
+# up_and_check <ref>：切换 .env 的 MT_IMAGE 并启动，返回是否健康。
+up_and_check() {
+	env_set MT_IMAGE "$1"
+	log "启动 $1"
+	if ! compose up -d --remove-orphans; then
+		log "compose up 失败"
+		return 1
+	fi
+	if wait_healthy "$1"; then
+		log "健康检查通过：http://127.0.0.1:$port/healthz"
+		return 0
+	fi
+	log "健康检查失败，最近的容器日志："
+	docker logs --tail 80 "$CONTAINER" 2>&1 | sed 's/^/    | /' >&2 || true
+	return 1
+}
+
+# prune_images：只清理本仓库的旧镜像（保留 current / previous），绝不动机器上其他项目的镜像。
+# 按镜像 ID 逐个看 RepoDigests（containerd 镜像存储下 `docker image ls` 的 Digest 列为空，不能直接用）。
+# 被其他标签引用或仍有容器使用的镜像，docker image rm 不带 -f 会拒绝删除，这里忽略失败。
+prune_images() {
+	local repo="${ref%@*}" id digests
+	docker image ls -q --no-trunc "$repo" 2>/dev/null | sort -u | while read -r id; do
+		digests="$(docker image inspect -f '{{join .RepoDigests " "}}' "$id" 2>/dev/null || true)"
+		[[ -n "$digests" ]] || continue
+		case " $digests " in
+		*" $current "* | *" $previous "*) continue ;;
+		esac
+		if docker image rm "$id" >/dev/null 2>&1; then
+			log "已清理旧镜像 $digests"
+		fi
+	done
+}
+
+log "部署 $ref（当前：${current:-无}）"
+
+log "拉取镜像"
+docker pull -q "$ref" >/dev/null || die "拉取 $ref 失败，未做任何改动"
+
+snapshot=""
+if [[ -n "$(find "$DATA_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+	was_running=0
+	container_running && was_running=1
+	stop_container
+	if ! snapshot="$("$MT_HOME/backup.sh" predeploy)"; then
+		if [[ $was_running == 1 ]]; then
+			docker start "$CONTAINER" >/dev/null || true
+		fi
+		record "$ref" "aborted: predeploy backup failed"
+		die "部署前备份失败，已放弃本次部署"
+	fi
+	log "部署前快照：$snapshot"
+fi
+
+if up_and_check "$ref"; then
+	if [[ "$ref" != "$current" ]]; then
+		previous="$current"
+		[[ -n "$previous" ]] && printf '%s\n' "$previous" >"$STATE_DIR/previous"
+		current="$ref"
+		printf '%s\n' "$current" >"$STATE_DIR/current"
+	fi
+	record "$ref" "ok"
+	prune_images
+	log "部署成功：$ref"
+	exit 0
+fi
+
+if [[ -z "$current" ]]; then
+	compose down || true
+	env_set MT_IMAGE ""
+	record "$ref" "failed: first deploy, nothing to roll back"
+	die "首次部署失败，没有可回滚的版本，服务已停止"
+fi
+
+log "回滚到上一个版本 $current"
+if up_and_check "$current"; then
+	record "$ref" "failed: rolled back to $current"
+	die "部署失败，已回滚到 $current"
+fi
+
+if [[ -n "$snapshot" ]]; then
+	log "旧版本也无法启动（新版本可能已迁移表结构），恢复部署前快照 $snapshot"
+	stop_container
+	if "$MT_HOME/restore.sh" "$snapshot" --no-start && up_and_check "$current"; then
+		record "$ref" "failed: rolled back to $current after restoring $snapshot"
+		die "部署失败，已恢复部署前快照并回滚到 $current，请检查数据" 2
+	fi
+fi
+
+record "$ref" "failed: rollback failed, service down"
+die "部署失败且回滚未成功，服务可能不可用，需要人工处理（快照：${snapshot:-无}）" 2
