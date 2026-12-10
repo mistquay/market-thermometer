@@ -161,6 +161,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"pmsim", st.migratePMSim},
 		{"pmsignal", st.migratePMSignal},
 		{"audit", st.migrateAudit},
+		{"api-token", st.migrateAPIToken},
 		{"pmproposal", st.migratePMProposal},
 		{"notes", st.migrateNotes},
 		{"research-brief", st.migrateResearchBriefs},

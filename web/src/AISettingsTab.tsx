@@ -3,6 +3,7 @@ import { Bot, Copy, PlugZap, RefreshCw, Save, Server, Trash2 } from 'lucide-reac
 import { api, ApiError, type AIConfigResp, type AIProbeResult, type AIToolsResp } from './api'
 import { AI_PRESETS, aiProbeBody, aiSaveBody, aiStatusText, apiKeyInputProps, applyPreset, claudeCodeCommand, hostChanged, mcpServersJSON, presetOf, readAIForm, validateAIForm, type AIForm } from './aiSettings'
 import { useToast } from './ui/Feedback'
+import MCPRemoteAccess from './MCPRemoteAccess'
 
 // P10-B1：AI 投研配置 Tab。密钥只进不出：输入框永不回填掩码，已设置状态只在提示文字中展示。
 export default function AISettingsTab({ onSaved }: { onSaved: (resp: AIConfigResp) => void }) {
@@ -261,6 +262,7 @@ function MCPAccessCard() {
             {tools.note && <p className="muted m-0 text-xs">{tools.note}</p>}
           </>
         )}
+        <MCPRemoteAccess copy={copy} />
       </div>
     </details>
   )

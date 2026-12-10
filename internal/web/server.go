@@ -111,6 +111,7 @@ type Server struct {
 	now                   func() time.Time
 	autoBriefMu           sync.Mutex
 	lastAutoBrief         string
+	mcp                   mcpRemote // WP-13 远程只读 MCP（/api/mcp）的限流与信号量
 }
 
 var requestSequence atomic.Uint64
@@ -246,6 +247,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerNewsRoutes(api)
 	s.registerTDXRoutes(api)
 	s.registerAdminRoutes(api)
+	s.registerMCPRoutes(api)
 	api.HandleFunc("GET /api/auth/me", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	}))

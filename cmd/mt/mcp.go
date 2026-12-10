@@ -20,6 +20,7 @@ import (
 
 // cmdMCP：mt mcp [-db data/mt.db]（P10-B3）。以 MCP stdio 服务端暴露只读投研工具，供 Claude Code / Antigravity / Cursor 等接入。
 // stdout 只输出 JSON-RPC 帧：启动第一时间把标准库日志切到 stderr；不启动 Web 监听与定时写任务。
+// mt mcp -remote <url> [-token-file <path>]（WP-13）：stdio→HTTP 桥接到远端 /api/mcp，不打开任何本地数据库。
 func cmdMCP(args []string) error {
 	log.SetOutput(os.Stderr)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -29,6 +30,9 @@ func cmdMCP(args []string) error {
 
 func runMCP(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	log.SetOutput(os.Stderr)
+	if remoteMCPRequested(args) {
+		return runMCPRemote(ctx, args, in, out) // 远程模式：不调用 setup()，不碰本地数据目录
+	}
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	a, err := setup(fs, args)
