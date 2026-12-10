@@ -4,9 +4,9 @@
 /** 名称缺失时的提示（后端已在后台补名）。 */
 export const NAME_PENDING = '名称同步中'
 
-/** 去掉空白；与代码相同的“名称”视为缺失（旧接口曾用代码冒充名称）。 */
+/** 去掉首尾空白，并去掉汉字之间的空白（通达信清单把三字简称补齐成“五 粮 液”）；与代码相同的“名称”视为缺失（旧接口曾用代码冒充名称）。 */
 export function cleanSecName(code: string, name: string | null | undefined): string {
-  const n = (name ?? '').trim()
+  const n = (name ?? '').trim().replace(/(\p{Script=Han})\s+(?=\p{Script=Han})/gu, '$1')
   return n && n !== code.trim() ? n : ''
 }
 
