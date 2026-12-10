@@ -58,7 +58,7 @@ function CompositeAlertPanel({ preset }: { preset?: CompositePreset }) {
   </div>
 }
 
-function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithForm = false, composite }: { target?: AlertTarget; onClose: () => void; recent?: PriceAlertLog; watchStatuses?: AlertWatchStatus[]; startWithForm?: boolean; composite?: CompositePreset }) {
+function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithForm = false, composite, notePreset, onSaved }: { target?: AlertTarget; onClose: () => void; recent?: PriceAlertLog; watchStatuses?: AlertWatchStatus[]; startWithForm?: boolean; composite?: CompositePreset; notePreset?: string; onSaved?: (alert: PriceAlert) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const title = useId()
   const toast = useToast()
@@ -108,7 +108,7 @@ function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithFor
     }
     void update(async () => {
       const result = await api.savePriceAlert(rule, editing?.id)
-      if (target) { toast.success('已设盯盘告警'); onClose(); return }
+      if (target) { toast.success('已设盯盘告警'); onSaved?.(result); onClose(); return }
       setItems((all) => editing ? all.map((item) => item.id === result.id ? result : item) : [result, ...all])
       setCreating(false)
     })
@@ -143,7 +143,7 @@ function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithFor
         </div>
         <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
           <label className="grid gap-1">冷却（分钟）<input className={inputClass} name="cooldown" type="number" min={1} max={10080} defaultValue={editing?.cooldownMin ?? 60} required /></label>
-          <label className="grid gap-1">备注（可选）<input className={inputClass} name="note" defaultValue={editing?.note} maxLength={300} /></label>
+          <label className="grid gap-1">备注（可选）<input className={inputClass} name="note" defaultValue={editing?.note ?? notePreset} maxLength={300} /></label>
         </div>
         <p className="muted m-0 text-xs">首次取值建立基线，穿越阈值时触发。{metric === 'pe_pct' || metric === 'rsi14' ? '收盘同步后检查。' : kind === 'crypto' ? '涨跌幅使用交易对的 24 小时变化。' : '在 A 股交易时段检查。'}</p>
         <div className="flex justify-end gap-2">
@@ -191,11 +191,12 @@ function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithFor
   </dialog>
 }
 
-export function SetAlertButton({ target }: { target?: AlertTarget }) {
+/** 就地设告警（弹窗，不跳页）。label / className 可定制按钮；note 预填备注（例如资讯标题）；onSaved 在保存成功后回调。 */
+export function SetAlertButton({ target, label = '设告警', className = 'btn', note, onSaved }: { target?: AlertTarget; label?: string; className?: string; note?: string; onSaved?: (alert: PriceAlert) => void }) {
   const [open, setOpen] = useState(false)
   return <>
-    <button type="button" className="btn" onClick={() => setOpen(true)}><BellPlus className="h-3.5 w-3.5" />设告警</button>
-    {open && <ErrorBoundary resetKey="alert-dialog" onClose={() => setOpen(false)}><AlertDialog target={target} startWithForm onClose={() => setOpen(false)} /></ErrorBoundary>}
+    <button type="button" className={className} onClick={() => setOpen(true)}><BellPlus className="h-3.5 w-3.5" />{label}</button>
+    {open && <ErrorBoundary resetKey="alert-dialog" onClose={() => setOpen(false)}><AlertDialog target={target} startWithForm notePreset={note} onSaved={onSaved} onClose={() => setOpen(false)} /></ErrorBoundary>}
   </>
 }
 
