@@ -30,7 +30,7 @@ const (
 	aiChatHistoryRunes  = 24000 // 回放的历史总字符上限
 	aiChatMaxConcurrent = 3     // 同时进行的对话上限
 	aiChatTitleRunes    = 30
-	aiSettingsHref      = "#/settings?tab=ai"
+	aiSettingsHref      = "#/system/settings?tab=ai"
 )
 
 var (

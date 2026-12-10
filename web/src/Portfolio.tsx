@@ -19,6 +19,7 @@ import { Panel } from './ui/Panel'
 import { KpiStrip } from './ui/KpiStrip'
 import { replaceHashQuery } from './hashRoute'
 import { SecName } from './ui/SecName'
+import { isPageHash } from './navigationModel'
 
 const KIND_TEXT = SECURITY_KIND_TEXT
 
@@ -56,9 +57,9 @@ export default function Portfolio() {
   useEffect(() => { if (selected > 0) replaceHashQuery('portfolio', { id: String(selected) }) }, [selected])
   useEffect(() => {
     const onHash = () => {
-      if (!/^#\/portfolio(?:\?|$)/.test(location.hash)) return
+      if (!isPageHash(location.hash, 'portfolio')) return
       const id = readSelectedPortfolio()
-      // 侧栏重新点进 #/portfolio 时没有 id：把当前选中的组合写回去，刷新后不丢。
+      // 导航重新点进 #/portfolio 时没有 id：把当前选中的组合写回去，刷新后不丢。
       if (id > 0) setSelected(id)
       else if (selected > 0) replaceHashQuery('portfolio', { id: String(selected) })
     }

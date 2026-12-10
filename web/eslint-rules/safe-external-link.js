@@ -4,14 +4,14 @@
 // 规则作用于 tsc 编译后的 JS：<a href={x} rel="…"> 已变成 _jsx("a", { href: x, rel: "…" })。
 // 站内链接（放行，避免误报）：
 // - 字符串或模板字面量以 "#" 或 "/"（非 "//"）开头，例如 "#/overview"、`#/quote/${code}`；
-// - 调用 options.internalHelpers 里的站内链接构造函数，例如 quoteHash(item)；
+// - 调用 options.internalHelpers 里的站内链接构造函数，例如 quoteHash(item)、pageHref('backtest')；
 // - options.internalConstants 里的站内链接常量，例如 PERP_SETTINGS_HREF；
 // - 指向上述值的 const 变量，以及 const link = targetLink(...) 的 link.href。
 // 其余写法（任意变量、成员、函数调用、http/https 字面量）一律视为外链。
 
 const DEFAULTS = {
   safe: ['safeExternalURL', 'safeHref'],
-  internalHelpers: ['quoteHash', 'multiFactorHref', 'targetLink', 'hashHref'],
+  internalHelpers: ['quoteHash', 'multiFactorHref', 'targetLink', 'hashHref', 'pageHref'],
   internalConstants: ['PERP_SETTINGS_HREF', 'AI_SETTINGS_HREF'],
 }
 const JSX_FACTORY = /^_?(jsx|jsxs|jsxDEV)$/
