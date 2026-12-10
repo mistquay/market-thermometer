@@ -273,3 +273,13 @@ func TestPerfCacheFetchOnceDoesNotRetry(t *testing.T) {
 		t.Fatalf("FetchOnce must try exactly once: err=%v calls=%d", err, calls)
 	}
 }
+
+func TestRegisteredSourceDefaultsNowWhenEnvHasNone(t *testing.T) {
+	src, err := ds.BuildSource(Name, ds.Env{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := src.(*Source); !ok || s.now == nil {
+		t.Fatalf("空 Env 建出的中证源缺少时钟：%#v", src)
+	}
+}

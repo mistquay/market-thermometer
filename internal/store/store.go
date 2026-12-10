@@ -66,6 +66,9 @@ type Store struct {
 	tickPath          string      // 高频盘口库路径
 	names             nameCache   // 证券名称进程内缓存（SecurityNames）
 	pinyin            pinyinIndex // 拼音首字母搜索索引（V7 键盘精灵）
+	newsCatMu         sync.Mutex  // V11 资讯分类用的行业板块名缓存
+	newsIndustry      []string
+	newsIndustryAt    time.Time
 }
 
 // DefaultTickPath 由主库路径推导高频盘口库路径（如 data/mt.db → data/tick.duckdb）。
@@ -179,6 +182,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"source-health", st.migrateSourceHealth},
 		{"news", st.migrateNews},
 		{"tdx-boards", st.migrateBoards},
+		{"news-category", st.migrateNewsCategory}, // 依赖 news 与 tdx-boards（行业板块名参与分类）
 		{"signal-log", st.migrateSignalLog},
 		{"duckdb-legacy", st.migrateLegacyToDuckDB},
 		{"crypto-bar-venue-market", st.migrateCryptoBarVenueMarket},

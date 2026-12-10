@@ -1,0 +1,267 @@
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
+import { X } from 'lucide-react'
+import type { NewsItem } from '../api'
+import { api } from '../api'
+import { newsHeadline } from '../newsLogic'
+import { useNews } from '../newsStore'
+import { readStorageJSON, writeStorageJSON } from '../safeStorage'
+import { hashHref } from './stateViewsModel'
+import {
+  RESTORE_WINDOW_MS, TOAST_AUTO_HIDE_MS, categoryLabel, clusterKey, createLimiter, importanceLabel, inQuietHours, notifyAllows, notifyTarget,
+  planNotify, rememberSeen, securityNewsHref, sourceCount, toastSticky,
+} from '../notifyRules'
+import { SecName } from './SecName'
+import './notify.css'
+
+/**
+ * V11 分级悬浮通知（方案 9.2）：右下角弹出，不遮挡顶部市场带。
+ * - 紧急常驻直到点掉；重要（以及与我相关降级后达到阈值的一般）8 秒后自动收起，悬停时暂停计时；
+ * - 同一事件只弹一次，后续来源只更新“N 个来源”；同分类 60 秒 1 条、全局每分钟上限，超出合并成“另有 N 条”；
+ * - 免打扰时段不弹；页面在后台时不弹，回到前台后汇总成一条；
+ * - 点击：有关联证券去看盘页该股票，否则打开资讯页这一条，并标为已读；
+ * - 打开页面时，恢复最近 2 小时内还没读、达到阈值、在本浏览器没弹过的资讯（与我相关优先）；
+ *   紧急通知常驻直到点掉：没关掉就刷新，下次打开还会出现，关掉或点开后不再出现。
+ */
+
+type Toast = {
+  key: string
+  /** item 单条；merged 限频合并；away 后台期间汇总；restore 打开页面时其余未读的汇总。 */
+  kind: 'item' | 'merged' | 'away' | 'restore'
+  item?: NewsItem
+  sources: Set<string>
+  items: NewsItem[]
+  sticky: boolean
+  createdAt: number
+}
+
+const SEEN_KEY = 'mt-notify-seen'
+const MAX_TOASTS = 4
+
+function readSeen(): string[] {
+  const value = readStorageJSON(SEEN_KEY)
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+}
+
+function levelClass(importance: number) {
+  return importance >= 3 ? 'notify-urgent' : importance === 2 ? 'notify-important' : 'notify-general'
+}
+
+function hm(ts: number) {
+  return new Date(ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+}
+
+export function NotificationCenter() {
+  const { notify, notifyReady, subscribe, markRead, addHistory } = useNews()
+  const [toasts, setToasts] = useState<Toast[]>([])
+  // 从通知跳到看盘页或资讯页后，其余通知收成一个小条，不挡落地页；有新通知弹出时再展开。
+  const [collapsed, setCollapsed] = useState(false)
+  const limiter = useRef(createLimiter())
+  const away = useRef<NewsItem[]>([])
+  const notifyRef = useRef(notify)
+  useEffect(() => { notifyRef.current = notify }, [notify])
+
+  const remember = useCallback((key: string) => { writeStorageJSON(SEEN_KEY, rememberSeen(readSeen(), key)) }, [])
+
+  const pushToast = useCallback((toast: Toast) => {
+    setCollapsed(false)
+    setToasts(list => {
+      const next = [...list.filter(entry => entry.key !== toast.key), toast]
+      // 最多同时 4 条：先挤掉最早的非常驻通知。
+      while (next.length > MAX_TOASTS) {
+        const index = next.findIndex(entry => !entry.sticky)
+        next.splice(index >= 0 ? index : 0, 1)
+      }
+      return next
+    })
+  }, [])
+
+  const showItem = useCallback((item: NewsItem) => {
+    const key = clusterKey(item)
+    // 紧急通知常驻直到点掉：没关掉就刷新页面，下次打开还会出现；其余弹出即记为“弹过”（自动收起后进铃铛）。
+    if (!toastSticky(item.importance)) remember(key)
+    addHistory({ key, at: Date.now(), item, kind: 'pop' })
+    pushToast({ key, kind: 'item', item, sources: new Set([...(item.sources ?? []), item.source]), items: [item], sticky: toastSticky(item.importance), createdAt: Date.now() })
+  }, [addHistory, pushToast, remember])
+
+  // “另有 N 条”累计到被关掉、或 1 分钟内没有新的合并为止。
+  const merged = useRef<{ items: NewsItem[]; at: number }>({ items: [], at: 0 })
+  const mergeItem = useCallback((item: NewsItem) => {
+    remember(clusterKey(item))
+    const now = Date.now()
+    if (now - merged.current.at > 60_000) merged.current.items = []
+    merged.current = { items: [...merged.current.items, item], at: now }
+    const items = merged.current.items
+    addHistory({ key: `merged-${items[0].id}`, at: now, merged: items, kind: 'merged' })
+    pushToast({ key: 'merged', kind: 'merged', sources: new Set(), items, sticky: items.some(entry => entry.importance >= 3), createdAt: now })
+  }, [addHistory, pushToast, remember])
+
+  const deliver = useCallback((item: NewsItem, options: { fromAway?: boolean } = {}) => {
+    const cfg = notifyRef.current
+    if (!notifyAllows(cfg, item)) return
+    const now = Date.now()
+    if (inQuietHours(cfg, now)) return
+    if (!options.fromAway && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      if (!away.current.some(entry => clusterKey(entry) === clusterKey(item))) away.current.push(item)
+      return
+    }
+    const decision = planNotify(limiter.current, item, now, cfg.perMinute)
+    if (decision.action === 'update') {
+      setToasts(list => list.map(entry => entry.key === decision.key ? { ...entry, sources: new Set([...entry.sources, item.source, ...(item.sources ?? [])]), item: item.importance > (entry.item?.importance ?? 0) ? { ...entry.item, ...item } : entry.item, sticky: entry.sticky || toastSticky(item.importance) } : entry))
+      return
+    }
+    if (decision.action === 'merge') mergeItem(item)
+    else showItem(item)
+  }, [mergeItem, showItem])
+
+  // 实时资讯。
+  useEffect(() => {
+    if (!notifyReady) return
+    return subscribe(item => deliver(item))
+  }, [deliver, notifyReady, subscribe])
+
+  // 回到前台：离开期间达到阈值的资讯汇总成一条（只有一条时直接弹它）。
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || away.current.length === 0) return
+      const items = away.current
+      away.current = []
+      if (items.length === 1) { deliver(items[0], { fromAway: true }); return }
+      for (const item of items) { limiter.current.popped.add(clusterKey(item)); remember(clusterKey(item)) }
+      addHistory({ key: `away-${Date.now()}`, at: Date.now(), merged: items, kind: 'away' })
+      pushToast({ key: 'away', kind: 'away', sources: new Set(), items, sticky: items.some(entry => entry.importance >= 3), createdAt: Date.now() })
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [addHistory, deliver, pushToast, remember])
+
+  // 打开页面时恢复最近 2 小时内未读、达阈值、本浏览器没弹过的资讯（紧急优先）。
+  const restored = useRef(false)
+  useEffect(() => {
+    if (!notifyReady || restored.current) return
+    restored.current = true
+    const controller = new AbortController()
+    // 与我相关单独取一次：全部资讯每天上千条，一般级别的自选公告会被挤出前 50 条。
+    Promise.all([
+      api.news({ category: 'mine', unread: true, minImportance: 1, collapse: 'cluster', limit: 20 }, controller.signal),
+      api.news({ category: 'all', unread: true, minImportance: 2, collapse: 'cluster', limit: 50 }, controller.signal),
+    ]).then(([mine, important]) => {
+      const byKey = new Map<string, NewsItem>()
+      for (const item of [...mine, ...important]) if (!byKey.has(clusterKey(item))) byKey.set(clusterKey(item), item)
+      const items = [...byKey.values()]
+      const seen = new Set(readSeen())
+      const since = Date.now() - RESTORE_WINDOW_MS
+      const pending = items
+        .filter(item => (item.firstSeen || item.ts) >= since && !seen.has(clusterKey(item)) && notifyAllows(notifyRef.current, item))
+        // 与我相关优先，其次紧急、重要，再按时间。
+        .sort((a, b) => Number(Boolean(b.mine)) - Number(Boolean(a.mine)) || b.importance - a.importance || b.ts - a.ts)
+      // 打开页面时只单独弹最该看的 1 条，其余汇总成一条，避免一打开首页右侧就压满通知。
+      const [first, ...rest] = pending
+      if (first) deliver(first)
+      if (rest.length) {
+        for (const item of rest) limiter.current.popped.add(clusterKey(item))
+        addHistory({ key: `restore-${Date.now()}`, at: Date.now(), merged: rest, kind: 'restore' })
+        pushToast({ key: 'restore', kind: 'restore', sources: new Set(), items: rest, sticky: rest.some(item => toastSticky(item.importance)), createdAt: Date.now() })
+      }
+    }, () => { /* 恢复失败不影响实时通知 */ })
+    return () => controller.abort()
+  }, [addHistory, deliver, notifyReady, pushToast])
+
+  const toastsRef = useRef<Toast[]>([])
+  useEffect(() => { toastsRef.current = toasts }, [toasts])
+  const dismiss = useCallback((key: string) => {
+    if (key === 'merged') merged.current = { items: [], at: 0 }
+    else if (key === 'restore' || key === 'away') {
+      // 关掉汇总条：里面的资讯都算“弹过”（紧急的也不再常驻），仍是未读，在资讯页和铃铛里。
+      for (const item of toastsRef.current.find(entry => entry.key === key)?.items ?? []) remember(clusterKey(item))
+    } else remember(key)
+    setToasts(list => list.filter(entry => entry.key !== key))
+  }, [remember])
+  const open = useCallback((toast: Toast, href?: string) => {
+    dismiss(toast.key)
+    setCollapsed(true)
+    if (toast.item) void markRead([toast.item.id]).catch(() => { /* 标记失败不阻断跳转 */ })
+    const target = href ?? (toast.item ? notifyTarget(toast.item) : '#/news?category=all&unread=1')
+    if (location.hash !== target) location.hash = target
+  }, [dismiss, markRead])
+
+  if (toasts.length === 0) return null
+  if (collapsed) {
+    const urgent = toasts.filter(toast => toast.sticky).length
+    return (
+      <section className="notify-stack" aria-label="资讯通知" aria-live="polite">
+        <button type="button" className={`notify-pill ${urgent ? 'notify-urgent' : 'notify-important'}`} data-ux-block="notification-collapsed" onClick={() => setCollapsed(false)}>
+          还有 {toasts.length} 条通知{urgent ? `（${urgent} 条紧急）` : ''} · 展开
+        </button>
+      </section>
+    )
+  }
+  return (
+    <section className="notify-stack" aria-label="资讯通知" aria-live="polite">
+      {toasts.map(toast => <ToastCard key={toast.key} toast={toast} onDismiss={() => dismiss(toast.key)} onOpen={href => open(toast, href)} />)}
+    </section>
+  )
+}
+
+function ToastCard({ toast, onDismiss, onOpen }: { toast: Toast; onDismiss: () => void; onOpen: (href?: string) => void }) {
+  const [paused, setPaused] = useState(false)
+  const remaining = useRef(TOAST_AUTO_HIDE_MS)
+  const startedAt = useRef(0)
+  useEffect(() => {
+    if (toast.sticky || paused) return
+    startedAt.current = Date.now()
+    const timer = window.setTimeout(onDismiss, remaining.current)
+    return () => { window.clearTimeout(timer); remaining.current -= Date.now() - startedAt.current }
+  }, [toast.sticky, paused, onDismiss])
+
+  // 点卡片空白处等同点标题；按钮与链接各自处理。
+  const onCardClick = (event: MouseEvent<HTMLElement>) => {
+    if ((event.target as HTMLElement).closest('a,button')) return
+    onOpen()
+  }
+  const hover = { onMouseEnter: () => setPaused(true), onMouseLeave: () => setPaused(false), onFocus: () => setPaused(true), onBlur: () => setPaused(false) }
+
+  if (toast.kind !== 'item' || !toast.item) {
+    const urgent = toast.items.filter(item => item.importance >= 3).length
+    const important = toast.items.some(item => item.importance >= 2)
+    const level = urgent ? '重要或紧急' : important ? '重要' : ''
+    const label = toast.kind === 'away' ? `离开期间有 ${toast.items.length} 条资讯达到通知级别`
+      : toast.kind === 'restore' ? `最近 2 小时还有 ${toast.items.length} 条未读的${level || '值得关注的'}资讯`
+        : `另有 ${toast.items.length} 条${level}资讯`
+    return (
+      <article className={`notify-card ${urgent ? 'notify-urgent' : 'notify-important'}`} data-ux-block="notification" onClick={onCardClick} {...hover}>
+        <div className="notify-meta"><span>{toast.kind === 'away' ? '离开期间' : toast.kind === 'restore' ? '未读汇总' : '已合并'}</span><span className="mono">{hm(toast.createdAt)}</span></div>
+        <a className="notify-title" href="#/news?category=all&unread=1" onClick={event => { event.preventDefault(); onOpen('#/news?category=all&unread=1') }}>{label} · 查看</a>
+        <ul className="notify-list">{toast.items.slice(-3).reverse().map(item => <li key={item.id} className="truncate">{importanceLabel(item.importance)} · {newsHeadline(item).headline}</li>)}</ul>
+        <button type="button" className="notify-close" aria-label="关闭通知" onClick={onDismiss}><X className="h-3.5 w-3.5" aria-hidden /></button>
+        {!toast.sticky && <span className={`notify-timer ${paused ? 'paused' : ''}`} aria-hidden />}
+      </article>
+    )
+  }
+  const item = toast.item
+  const target = hashHref(notifyTarget(item))
+  const codes = item.codes.filter(code => /^\d{6}$/.test(code)).slice(0, 3)
+  const count = sourceCount([...toast.sources])
+  return (
+    <article className={`notify-card ${levelClass(item.importance)}`} data-ux-block="notification" data-importance={item.importance} onClick={onCardClick} {...hover}>
+      <div className="notify-meta">
+        <span className={`tag ${item.importance >= 3 ? 'tag-bad' : item.importance === 2 ? 'tag-warn' : ''}`}>{importanceLabel(item.importance)}</span>
+        <span>{item.mine ? '与我相关' : categoryLabel(item.category)}</span>
+        <span className="mono">{hm(item.ts)}</span>
+        {count > 1 && <span>{count} 个来源</span>}
+      </div>
+      <a className="notify-title" href={target} onClick={event => { event.preventDefault(); onOpen(target) }}>{newsHeadline(item).headline}</a>
+      {codes.length > 0 && (
+        <div className="notify-secs" onClickCapture={event => {
+          const anchor = (event.target as HTMLElement).closest('a')
+          if (!anchor) return
+          event.preventDefault()
+          onOpen(anchor.getAttribute('href') ?? target)
+        }}>
+          {codes.map(code => <SecName key={code} code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id)} />)}
+        </div>
+      )}
+      <button type="button" className="notify-close" aria-label="关闭通知" onClick={onDismiss}><X className="h-3.5 w-3.5" aria-hidden /></button>
+      {!toast.sticky && <span className={`notify-timer ${paused ? 'paused' : ''}`} aria-hidden />}
+    </article>
+  )
+}

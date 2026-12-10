@@ -117,6 +117,7 @@ type News struct {
 	Retention NewsRetention `yaml:"retention" json:"retention"`
 	Proxy     bool          `yaml:"proxy" json:"proxy"`
 	Push      NewsPush      `yaml:"push" json:"push"`
+	Notify    NewsNotify    `yaml:"notify" json:"notify"`
 	LLMTags   bool          `yaml:"llmTags" json:"llmTags"`
 }
 
@@ -292,7 +293,7 @@ func Default() *Config {
 			EveryMin: 15,
 			Options:  map[string]map[string]any{},
 		},
-		News: News{Enabled: true, Sources: []string{"eastmoney_101", "eastmoney_102", "sina_724", "wallstreetcn", "ths_724", "eastmoney_notice", "okx_announce", "coindesk_rss", "cointelegraph_rss", "cls_telegraph"}, Retention: NewsRetention{DefaultDays: 7, ImportantDays: 365, AnnouncementDays: 365}, Push: NewsPush{MinImportance: 3, WatchedMinImportance: 2}},
+		News: News{Enabled: true, Sources: []string{"eastmoney_101", "eastmoney_102", "sina_724", "wallstreetcn", "ths_724", "eastmoney_notice", "okx_announce", "coindesk_rss", "cointelegraph_rss", "cls_telegraph"}, Retention: NewsRetention{DefaultDays: 7, ImportantDays: 365, AnnouncementDays: 365}, Push: NewsPush{MinImportance: 3, WatchedMinImportance: 2}, Notify: DefaultNewsNotify()},
 		Polymarket: Polymarket{
 			Source:      "polymarket",
 			Series:      []string{"btc-up-or-down-5m", "btc-up-or-down-15m", "btc-up-or-down-hourly", "eth-up-or-down-5m", "eth-up-or-down-15m", "eth-up-or-down-hourly"},
@@ -433,6 +434,15 @@ func (c *Config) Normalize() error {
 	for _, quiet := range []string{c.News.Push.QuietStart, c.News.Push.QuietEnd} {
 		if quiet != "" && !newsQuietPattern.MatchString(quiet) {
 			return errors.New("news.push 静默时间须为 HH:MM")
+		}
+	}
+	if c.News.Notify.Thresholds == nil {
+		c.News.Notify = DeriveNewsNotify(c.News.Push)
+	}
+	c.News.Notify = c.News.Notify.Normalized()
+	for _, quiet := range []string{c.News.Notify.QuietStart, c.News.Notify.QuietEnd} {
+		if quiet != "" && !newsQuietPattern.MatchString(quiet) {
+			return errors.New("news.notify 免打扰时间须为 HH:MM")
 		}
 	}
 	if err := c.AI.Normalize(); err != nil {
