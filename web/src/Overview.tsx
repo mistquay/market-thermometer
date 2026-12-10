@@ -28,7 +28,7 @@ import MarketBreadthPanel from './MarketBreadth'
 import { useLatest } from './hooks/useLatest'
 import { useJobFinished } from './hooks/useJobFinished'
 import { OverviewDataContext } from './overviewContext'
-import { NewsList } from './newsStore'
+import { ImportantNewsRail } from './pages/news/ImportantNewsRail'
 import TdxMonitorSection from './TdxMonitorCards'
 import { ErrorState, InsufficientState } from './ui/StateViews'
 import { isInsufficient } from './ui/stateViewsModel'
@@ -694,7 +694,8 @@ export default function Overview() {
         {data.position && <div className="mt-2"><TrackRecordChip kind="position" /></div>}
       </section>
 
-      <section className="panel mt-4 p-4" aria-label="最新快讯"><div className="panel-head mb-2"><strong>最新快讯</strong><span className="muted text-xs">最多显示 10 条</span></div><NewsList limit={10} compact /></section>
+      {/* V11：首页只留重要资讯窄栏（重要度 ≥2 的 5 条），完整快讯流在资讯页 */}
+      <div className="mt-4"><ImportantNewsRail /></div>
 
       <TdxMonitorSection />
 
