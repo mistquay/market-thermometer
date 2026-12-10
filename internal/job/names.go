@@ -13,20 +13,52 @@ const (
 	// SettingNamesAt：最近一次完整取到证券名称的时间（RFC3339）。
 	SettingNamesAt = "names.updated_at"
 	// SettingNamesTried：每日同步中最近一次尝试取名称的日期（YYYY-MM-DD），一天最多尝试一次（失败也算），
-	// 避免调度在 17:30–22:00 每 30 分钟重试时反复请求东财（push2 会封 IP）。
+	// 避免调度在 17:30–22:00 每 30 分钟重试时反复请求东财（push2 会封 IP）。只约束东财兜底。
 	SettingNamesTried = "names.tried"
 	// SettingNamesCursor：名称列表分批拉取的游标（未取完时下次从这里继续）。
 	SettingNamesCursor = "names.cursor"
-	// namesMaxAge：证券名称完整取到后，过这么久才再刷新（名称变化很少）。
+	// namesMaxAge：东财兜底时，证券名称完整取到后过这么久才再刷新（push2 会封 IP，名称变化很少）。
 	namesMaxAge = 7 * 24 * time.Hour
+	// namesFreshFor：完整名称在这段时间内视为新鲜，非强制刷新直接跳过（盘前刷新一次即可覆盖当日 ST 与更名）。
+	namesFreshFor = 20 * time.Hour
 )
 
-// refreshNames 分批更新证券名称：每次调用取一批（受数据源限流约束），保存已取到的部分与游标，
-// 全部取完后记录时间。force=true 时忽略“最近已更新”的判断。
+// refreshNames 更新证券名称。来源顺序：
+//  1. 能一次列出全部名称的个股数据源（ds.NameLister，如通达信深、沪、北三市场证券清单，约 10 秒）；
+//  2. 东财 push2 名称列表（ds.NameSource，分批 + 游标，一天最多尝试一次）；
+//  3. 腾讯报价单只兜底由 NameKeeper 在后台补（见 name_keeper.go）。
+//
+// force=true 时忽略“最近已更新”的判断（手动触发、首次启动名称不足时）。
 func (r *Runner) refreshNames(ctx context.Context, force bool) error {
 	cursor, err := r.store.Setting(ctx, SettingNamesCursor)
 	if err != nil {
 		return err
+	}
+	if !force && cursor == "" {
+		at, err := r.store.Setting(ctx, SettingNamesAt)
+		if err != nil {
+			return err
+		}
+		if t, err := time.Parse(time.RFC3339, at); err == nil && r.now().Sub(t) < namesFreshFor {
+			return nil
+		}
+	}
+	listed, lerr := r.refreshNamesFromListers(ctx)
+	if listed {
+		return lerr
+	}
+	if lerr != nil {
+		r.logf("✗ 证券名称（证券清单）：%v，改用东财", lerr)
+	}
+	var sources []ds.NameSource
+	if cfg := r.runtime(ctx); cfg != nil && cfg.hub != nil {
+		sources = cfg.hub.NameSources()
+	}
+	if len(sources) == 0 {
+		if lerr != nil {
+			return lerr
+		}
+		return errors.New("没有能提供证券名称的数据源（需启用通达信或东财）")
 	}
 	if !force {
 		today := r.now().In(ds.Shanghai).Format("2006-01-02")
@@ -46,10 +78,6 @@ func (r *Runner) refreshNames(ctx context.Context, force bool) error {
 			return err
 		}
 	}
-	sources := r.runtime(ctx).hub.NameSources()
-	if len(sources) == 0 {
-		return errors.New("没有能提供证券名称的数据源（需启用 eastmoney）")
-	}
 	names, next, ferr := sources[0].SecurityNames(ctx, cursor)
 	if len(names) > 0 {
 		if err := r.store.SaveNames(ctx, names, r.now()); err != nil {
@@ -68,6 +96,41 @@ func (r *Runner) refreshNames(ctx context.Context, force bool) error {
 	}
 	r.logf("✓ 证券名称已全部更新（本次 %d 条）", len(names))
 	return r.store.SetSetting(ctx, SettingNamesAt, r.now().UTC().Format(time.RFC3339))
+}
+
+// nameListers 返回已启用个股 / 场内基金数据源中能一次列出全部名称的（去重，保持配置顺序）。
+func (r *Runner) nameListers(ctx context.Context) []ds.NameLister {
+	cfg := r.runtime(ctx)
+	if cfg == nil {
+		return nil
+	}
+	var out []ds.NameLister
+	seen := map[ds.StockSource]bool{}
+	for _, s := range append(append([]ds.StockSource{}, cfg.stocks...), cfg.funds...) {
+		if nl, ok := s.(ds.NameLister); ok && !seen[s] {
+			seen[s] = true
+			out = append(out, nl)
+		}
+	}
+	return out
+}
+
+// refreshNamesFromListers 依次尝试清单源，第一个成功的写入名称并记下完成时间；都失败时返回最后一个错误。
+func (r *Runner) refreshNamesFromListers(ctx context.Context) (bool, error) {
+	var lastErr error
+	for _, nl := range r.nameListers(ctx) {
+		names, err := nl.ListNames(ctx)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if err := r.store.SaveNames(ctx, names, r.now()); err != nil {
+			return false, err
+		}
+		r.logf("✓ 证券名称已从证券清单更新（%d 条，含北交所）", len(names))
+		return true, r.store.SetSetting(ctx, SettingNamesAt, r.now().UTC().Format(time.RFC3339))
+	}
+	return false, lastErr
 }
 
 // StartNames 在后台立即取一批证券名称。
