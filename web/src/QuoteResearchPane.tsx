@@ -1,13 +1,36 @@
 import { fmtNumber } from './fmt'
-import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { api, type LiveQuote, type NewsItem, type SecuritySeries, type TdxCapitalFlow } from './api'
 import { NotesBox } from './NotesBox'
 import QuoteResearchExt from './QuoteResearchExt'
 import { useLatest } from './hooks/useLatest'
+import { resolveHash } from './navigationModel'
 import { beijingTimeLabel, flowAmount, flowSignClass } from './tdxView'
 import { AIDiagnoseStockButton } from './ui/AIWorkflowButtons'
 
+// V11：从资讯通知或资讯页点进来（#/watch/stock/600519?news=<id>）时，把那条资讯置顶并高亮。
+function useFocusNews(): string {
+  const read = () => new URLSearchParams(resolveHash(location.hash).query).get('news') ?? ''
+  const [id, setId] = useState(read)
+  useEffect(() => {
+    const onHash = () => setId(new URLSearchParams(resolveHash(location.hash).query).get('news') ?? '')
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  return id
+}
+function isFocusedNews(item: NewsItem, focus: string): boolean {
+  return focus !== '' && (item.id === focus || (item.clusterId !== '' && item.clusterId === focus))
+}
+function orderedNews(news: NewsItem[], focus: string): NewsItem[] {
+  const index = news.findIndex(item => isFocusedNews(item, focus))
+  return index <= 0 ? news : [news[index], ...news.slice(0, index), ...news.slice(index + 1)]
+}
+
 export default function QuoteResearchPane({ data, liveQuote, news, recentAlertLogs, rightSections, setRightSections, mobilePane, setMobilePane }: { data: SecuritySeries | null; liveQuote: LiveQuote | null; news: NewsItem[]; recentAlertLogs: { id: number; triggeredAt: number; message: string }[]; rightSections: { orderbook: boolean; alerts: boolean; notes: boolean }; setRightSections: Dispatch<SetStateAction<{ orderbook: boolean; alerts: boolean; notes: boolean }>>; mobilePane: 'left' | 'right' | null; setMobilePane: (next: 'left' | 'right' | null) => void }) {
+  const focusNews = useFocusNews()
+  const focusRef = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (focusNews && news.length) focusRef.current?.scrollIntoView({ block: 'nearest' }) }, [focusNews, news])
   return (
         <aside className={`quote-workspace-pane quote-workspace-actions ${mobilePane === 'right' ? 'mobile-open' : ''}`} aria-label="盘口与研究工具">
           <div className="quote-workspace-title">盘口与研究</div>
@@ -31,7 +54,10 @@ export default function QuoteResearchPane({ data, liveQuote, news, recentAlertLo
           </details>
           <details open={news.length > 0}>
             <summary className="cursor-pointer text-xs font-semibold">新闻 / 公告</summary>
-            <div className="mt-2 grid gap-1.5 text-[11px]">{news.slice(0, 20).map(item => <div key={item.id} className={item.importance >= 2 ? 'text-[var(--bad)]' : ''}><span className="mono text-[var(--ink-3)]">{new Date(item.ts).toLocaleDateString('zh-CN')}</span> {item.title}</div>)}{news.length === 0 && <div className="muted">暂无关联新闻</div>}</div>
+            <div className="mt-2 grid gap-1.5 text-[11px]">{orderedNews(news, focusNews).slice(0, 20).map(item => {
+              const focused = isFocusedNews(item, focusNews)
+              return <div key={item.id} ref={focused ? focusRef : undefined} data-ux-block={focused ? 'focused-news' : undefined} className={`${item.importance >= 2 ? 'text-[var(--bad)]' : ''} ${focused ? 'rounded-md bg-[var(--accent-soft)] px-1.5 py-1 font-semibold' : ''}`}>{focused && <span className="tag tag-warn mr-1">刚才的通知</span>}<span className="mono text-[var(--ink-3)]">{new Date(item.ts).toLocaleDateString('zh-CN')}</span> {item.title}</div>
+            })}{news.length === 0 && <div className="muted">暂无关联新闻</div>}</div>
           </details>
           <button type="button" className="quote-mobile-close" onClick={() => setMobilePane(null)}>关闭</button>
         </aside>

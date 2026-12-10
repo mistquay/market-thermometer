@@ -285,6 +285,7 @@ export type AppConfig = {
     retention: { defaultDays: number; importantDays: number; announcementDays: number }
     proxy: boolean
     push?: NewsPushConfig
+    notify?: NewsNotifyConfigDTO // V11 分级通知偏好（网页通知与机器人推送共用阈值）
     llmTags?: boolean // 新闻 LLM 打标签（默认关闭）
   }
   ai?: AIConfig // P10-B1：不含密钥（密钥只进不出）
@@ -731,7 +732,14 @@ export type StrategyDiagnosticsResult = {
 }
 export type StrategyDraft = Pick<CustomSpec, 'buyLogic' | 'buyRules' | 'sellLogic' | 'sellRules' | 'stopLossPct' | 'takeProfitPct' | 'trailingPct'>
 export type ResearchBrief = { date: string; sections: { title: string; lines: string[] }[]; narrative?: string; modelError?: string; modelUsed?: boolean; createdAt?: string }
-export type NewsItem = { id: string; source: string; ts: number; title: string; content: string; url: string; codes: string[]; tags: string[]; importance: number; clusterId: string; market: string; firstSeen: number; sources: string[]; llmSentiment?: string; llmSectors?: string[]; llmConfidence?: number }
+export type NewsItem = {
+  id: string; source: string; ts: number; title: string; content: string; url: string; codes: string[]; tags: string[]; importance: number; clusterId: string; market: string; firstSeen: number; sources: string[]; llmSentiment?: string; llmSectors?: string[]; llmConfidence?: number
+  // V11：规则分类、已读、与我相关（自选或持仓）、关联证券代码 → 名称（缺名时没有该键）
+  category?: string; read?: boolean; mine?: boolean; names?: Record<string, string>
+}
+export type NewsCount = { total: number; unread: number; important: number; urgent: number; unreadNotable: number }
+export type NewsCounts = { windowStart: number; all: NewsCount; mine: NewsCount; categories: Record<string, NewsCount>; notableSince: number }
+export type NewsNotifyConfigDTO = { thresholds: Record<string, number>; mineBoost?: boolean | null; perMinute: number; quietStart: string; quietEnd: string }
 
 export type SecuritySeries = {
   kind: string; code: string; name: string; dates: string[]; close: number[]; adjusted: number[]

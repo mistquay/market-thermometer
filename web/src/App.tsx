@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Bell, Bot, Gauge, LogOut, Menu, Monitor, Moon, Search, Sun, X } from 'lucide-react'
+import { Bot, Gauge, LogOut, Menu, Monitor, Moon, Search, Sun, X } from 'lucide-react'
 import { api, setUnauthorizedHandler } from './api'
 import { useTheme } from './theme'
 import type { PaletteAction } from './CommandPalette'
@@ -20,7 +20,9 @@ import { MobileNavList, SystemMenu, TopNavLinks } from './ui/TopNav'
 import { MarketStatus } from './ui/MarketStatus'
 import { HealthDot } from './ui/HealthDot'
 import { ModuleDisabled } from './ModuleDisabled'
-import { CriticalNewsBanner, NewsList, NewsProvider, useNews } from './newsStore'
+import { NewsProvider } from './newsStore'
+import { NewsBell } from './ui/NewsBell'
+import { NotificationCenter } from './ui/NotificationCenter'
 import { pageTitle } from './pageTitle'
 import { nextThemePreference, THEME_PREFERENCE_LABEL } from './themeMode'
 import { spriteKey } from './topBarModel'
@@ -339,7 +341,7 @@ export default function App() {
           </button>
           <MarketStatus className="hidden md:flex" />
           <HealthDot />
-          <NewsButton />
+          <NewsBell />
           <AIButton />
           <JobStatusPill />
           <AlertCenter createOpen={newAlertOpen} onCreateClose={() => setNewAlertOpen(false)} />
@@ -392,7 +394,6 @@ export default function App() {
 
       <main className={`mx-auto w-full flex-1 px-4 py-4 lg:px-6 lg:py-5 ${page.wide ? 'max-w-[1680px]' : 'max-w-[1320px]'}`}>
         <WorkspaceSubnav path={page.path} modules={modules} className="mb-3" />
-        <CriticalNewsBanner />
         <ErrorBoundary resetKey={path}>
           <Suspense
             fallback={<SpinnerBlock className="min-h-[260px]" label="正在加载页面" />}
@@ -406,6 +407,7 @@ export default function App() {
         </ErrorBoundary>
       </main>
 
+      <NotificationCenter />
       {cmdOpen && <Suspense fallback={null}><CommandPalette onClose={closePalette} items={cmdItems} actions={actions} seed={paletteSeed} /></Suspense>}
 
       {guideOpen && (
@@ -422,59 +424,6 @@ export default function App() {
     </OverviewDataContext.Provider>
     </NewsProvider>
   )
-}
-
-// V7：顶栏资讯铃铛（未读数）。点开是快讯弹层，弹层里可去资讯页；V11 换成分级通知中心。
-function NewsButton() {
-  const { unread, setDrawerOpen } = useNews()
-  const [open, setOpen] = useState(false)
-  const drawerRef = useRef<HTMLElement>(null)
-  const buttonRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    const handler = () => setOpen(true)
-    window.addEventListener('mt-open-news', handler)
-    return () => window.removeEventListener('mt-open-news', handler)
-  }, [])
-  // P9-B3：抽屉打开期间不累计未读；Escape 与点击抽屉外部关闭。
-  useEffect(() => {
-    setDrawerOpen(open)
-    if (!open) return
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
-    const onPointer = (event: PointerEvent) => {
-      const target = event.target as Node | null
-      if (!target || drawerRef.current?.contains(target) || buttonRef.current?.contains(target)) return
-      setOpen(false)
-    }
-    // 点资讯里的相关股票跳到看盘页后收起弹层，不再盖住落地页（V0 评审 S4）。
-    const onHash = () => setOpen(false)
-    window.addEventListener('keydown', onKey)
-    window.addEventListener('hashchange', onHash)
-    document.addEventListener('pointerdown', onPointer)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('hashchange', onHash)
-      document.removeEventListener('pointerdown', onPointer)
-    }
-  }, [open, setDrawerOpen])
-  useEffect(() => () => setDrawerOpen(false), [setDrawerOpen])
-  const label = unread > 0 ? `资讯，${unread} 条未读` : '资讯'
-  return <>
-    <button ref={buttonRef} type="button" className="topbar-btn relative w-8 justify-center px-0" aria-expanded={open} aria-label={label} title={label}
-      data-ux-block="news-bell" onClick={() => setOpen(value => !value)}>
-      <Bell className="h-4 w-4" aria-hidden />
-      {unread > 0 && <span className="topbar-badge mono">{unread > 99 ? '99+' : unread}</span>}
-    </button>
-    {open && <aside ref={drawerRef} aria-label="实时资讯" data-ux-block="news-panel" className="fixed right-3 top-14 z-50 flex max-h-[calc(100vh-5rem)] w-[min(420px,calc(100vw-1.5rem))] flex-col rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl">
-      <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
-        <strong>实时资讯</strong>
-        <span className="flex items-center gap-1">
-          <a className="btn btn-ghost h-7 px-2 text-xs no-underline" href={pageHref('news')} onClick={() => setOpen(false)}>资讯页 →</a>
-          <button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={() => setOpen(false)}>关闭</button>
-        </span>
-      </div>
-      <NewsList scroll />
-    </aside>}
-  </>
 }
 
 // P10-C1：顶栏「问 AI」按钮与抽屉外壳（Escape / 点击外部关闭；抽屉内容懒加载）。

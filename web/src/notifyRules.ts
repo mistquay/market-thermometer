@@ -1,0 +1,197 @@
+// V11 资讯分类与分级悬浮通知的纯逻辑（方案第 9 节）。可被 node --test 直接导入（只用可擦除的类型语法）。
+// notifyAllows 与后端 internal/config/news_notify.go 的 Allows 必须同一口径：两边的单测用例一一对应。
+
+export type NewsCategory = 'macro' | 'announcement' | 'industry' | 'overseas' | 'crypto' | 'market'
+export type NotifyRowKey = 'mine' | NewsCategory
+/** 资讯页左栏的筛选项：全部、与我相关与 6 个分类。 */
+export type NewsCategoryFilter = 'all' | NotifyRowKey
+
+export const NEWS_CATEGORIES: readonly NewsCategory[] = ['macro', 'announcement', 'industry', 'overseas', 'crypto', 'market']
+export const NOTIFY_ROWS: readonly NotifyRowKey[] = ['mine', ...NEWS_CATEGORIES]
+export const CATEGORY_FILTERS: readonly NewsCategoryFilter[] = ['mine', ...NEWS_CATEGORIES, 'all']
+
+export const CATEGORY_LABEL: Record<NewsCategoryFilter, string> = {
+  all: '全部', mine: '与我相关', macro: '宏观', announcement: '公司公告', industry: '行业', overseas: '海外', crypto: '加密', market: '市场',
+}
+export const CATEGORY_HINT: Record<NotifyRowKey, string> = {
+  mine: '自选和持仓的公告、资讯',
+  macro: '央行、财政、统计数据、国常会',
+  announcement: '全市场公告；与我相关的另算',
+  industry: '行业政策、板块与产业链',
+  overseas: '美股、港股、海外央行',
+  crypto: '研究区模块，默认不弹',
+  market: '其余盘面与市场快讯',
+}
+
+export function categoryLabel(category: string | undefined): string {
+  return CATEGORY_LABEL[(category ?? '') as NewsCategoryFilter] ?? '市场'
+}
+
+/** 级别：3 紧急、2 重要、1 一般、0 普通。 */
+export function importanceLabel(importance: number): string {
+  return importance >= 3 ? '紧急' : importance === 2 ? '重要' : importance === 1 ? '一般' : '普通'
+}
+
+/** 阈值：0 不弹、1 ≥一般、2 ≥重要、3 仅紧急。 */
+export const THRESHOLD_OPTIONS: readonly { value: number; label: string }[] = [
+  { value: 0, label: '不弹' }, { value: 1, label: '≥一般' }, { value: 2, label: '≥重要' }, { value: 3, label: '仅紧急' },
+]
+
+export type NewsNotifyConfig = {
+  thresholds: Record<NotifyRowKey, number>
+  mineBoost: boolean
+  perMinute: number
+  quietStart: string
+  quietEnd: string
+}
+
+export const defaultNewsNotify: NewsNotifyConfig = {
+  thresholds: { mine: 1, macro: 2, announcement: 2, industry: 3, overseas: 3, crypto: 0, market: 3 },
+  mineBoost: true,
+  perMinute: 3,
+  quietStart: '',
+  quietEnd: '',
+}
+
+const clampInt = (value: unknown, lo: number, hi: number, fallback: number) => {
+  const n = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : fallback
+  return Math.min(hi, Math.max(lo, n))
+}
+
+/** 从 /api/config 的整份配置里读出通知偏好（服务端已按旧 news.push 推导过；这里再兜一次底）。 */
+export function readNewsNotify(cfg: unknown): NewsNotifyConfig {
+  const raw = (cfg as { news?: { notify?: Partial<NewsNotifyConfig> & { mineBoost?: boolean | null } } } | null | undefined)?.news?.notify
+  const thresholds = { ...defaultNewsNotify.thresholds }
+  for (const key of NOTIFY_ROWS) thresholds[key] = clampInt(raw?.thresholds?.[key], 0, 3, defaultNewsNotify.thresholds[key])
+  return {
+    thresholds,
+    mineBoost: typeof raw?.mineBoost === 'boolean' ? raw.mineBoost : true,
+    perMinute: clampInt(raw?.perMinute, 1, 10, 3),
+    quietStart: typeof raw?.quietStart === 'string' ? raw.quietStart : '',
+    quietEnd: typeof raw?.quietEnd === 'string' ? raw.quietEnd : '',
+  }
+}
+
+/** 只替换 news.notify，保留配置其余部分。 */
+export function withNewsNotify<T extends { news?: object }>(cfg: T, notify: NewsNotifyConfig): T {
+  return { ...cfg, news: { ...cfg.news, notify: { ...notify, thresholds: { ...notify.thresholds } } } }
+}
+
+export type NotifyItem = { id: string; clusterId?: string; source?: string; category?: string; importance: number; mine?: boolean }
+
+/**
+ * 是否达到弹出阈值（与后端 NewsNotify.Allows 同口径）：
+ * 普通（0）永不弹；分类阈值在“与我相关且开启降一级”时按重要度 + 1 比较；“与我相关”行再按原始重要度判一次；
+ * 盘中异动快讯（tdx_unusual）不弹（首页异动区块已展示，避免自选一动就弹）。
+ */
+export function notifyAllows(cfg: NewsNotifyConfig, item: NotifyItem): boolean {
+  if (item.source === 'tdx_unusual' || !(item.importance > 0)) return false
+  const key = (NEWS_CATEGORIES as readonly string[]).includes(item.category ?? '') ? (item.category as NewsCategory) : 'market'
+  const threshold = cfg.thresholds[key] ?? 0
+  const effective = item.importance + (item.mine && cfg.mineBoost ? 1 : 0)
+  if (threshold > 0 && effective >= threshold) return true
+  const mine = cfg.thresholds.mine ?? 0
+  return Boolean(item.mine) && mine > 0 && item.importance >= mine
+}
+
+/** 北京时间 HH:MM。 */
+export function beijingHM(epochMs: number): string {
+  return new Date(epochMs + 8 * 3600_000).toISOString().slice(11, 16)
+}
+
+/** 免打扰时段（HH:MM，北京时间，支持跨午夜；两项都填且不相等才生效）。 */
+export function inQuietHours(cfg: Pick<NewsNotifyConfig, 'quietStart' | 'quietEnd'>, epochMs: number): boolean {
+  const { quietStart: start, quietEnd: end } = cfg
+  if (!start || !end || start === end) return false
+  const clock = beijingHM(epochMs)
+  return start < end ? clock >= start && clock < end : clock >= start || clock < end
+}
+
+/** 同一事件的键（与后端 news_read 同口径）。 */
+export function clusterKey(item: { id: string; clusterId?: string }): string {
+  return item.clusterId || item.id
+}
+
+/** 紧急常驻直到点掉；其余 8 秒后自动收起。 */
+export const TOAST_AUTO_HIDE_MS = 8_000
+export function toastSticky(importance: number): boolean {
+  return importance >= 3
+}
+
+// ---- 去重与限频合并 ----
+
+/** 同一分类 60 秒内最多弹 1 条。 */
+export const CATEGORY_GAP_MS = 60_000
+
+export type NotifyLimiter = {
+  /** 已弹出过的事件（同簇只弹一次）。 */
+  popped: Set<string>
+  /** 最近一分钟内弹出的记录。 */
+  recent: { at: number; category: string }[]
+}
+
+export function createLimiter(): NotifyLimiter {
+  return { popped: new Set(), recent: [] }
+}
+
+export type NotifyDecision =
+  /** 同簇已弹过：只更新那条通知上的“N 个来源”。 */
+  | { action: 'update'; key: string }
+  /** 单独弹出。 */
+  | { action: 'pop'; key: string }
+  /** 超过限频：并入“另有 N 条”。 */
+  | { action: 'merge'; key: string }
+
+/**
+ * 一条已达阈值的资讯怎么处理。会修改 limiter（记录弹出与已处理的簇）。
+ * 规则：同簇只处理一次；同分类 60 秒最多 1 条；全局每分钟最多 perMinute 条；超出的合并。
+ */
+export function planNotify(limiter: NotifyLimiter, item: NotifyItem, now: number, perMinute: number): NotifyDecision {
+  const key = clusterKey(item)
+  if (limiter.popped.has(key)) return { action: 'update', key }
+  limiter.popped.add(key)
+  if (limiter.popped.size > 2000) {
+    const first = limiter.popped.values().next().value
+    if (first !== undefined) limiter.popped.delete(first)
+  }
+  limiter.recent = limiter.recent.filter(entry => now - entry.at < 60_000)
+  const category = item.mine ? 'mine' : (item.category || 'market')
+  const sameCategory = limiter.recent.some(entry => entry.category === category && now - entry.at < CATEGORY_GAP_MS)
+  if (sameCategory || limiter.recent.length >= Math.max(1, perMinute)) return { action: 'merge', key }
+  limiter.recent.push({ at: now, category })
+  return { action: 'pop', key }
+}
+
+/** 页面加载时恢复的时间窗：最近 2 小时内、还未读、达到阈值、且在本浏览器没弹过的资讯（紧急常驻直到点掉）。 */
+export const RESTORE_WINDOW_MS = 2 * 3600_000
+
+/** 本浏览器已弹过或已点掉的事件（localStorage，最多保留 300 个）。 */
+export function rememberSeen(list: string[], key: string, cap = 300): string[] {
+  const next = list.filter(value => value !== key)
+  next.push(key)
+  return next.length > cap ? next.slice(next.length - cap) : next
+}
+
+/** 通知点击去哪里：有关联证券时去看盘页该股票（带上资讯 id 便于定位），否则打开资讯页的那一条。 */
+export function notifyTarget(item: { id: string; codes?: string[] }): string {
+  const code = (item.codes ?? []).find(value => /^\d{6}$/.test(value))
+  if (code) return securityNewsHref(code, item.id)
+  return `#/news/${encodeURIComponent(item.id)}`
+}
+
+/** 场内基金代码段（与 newsLogic.newsCodeKind 一致）。 */
+export function codeKind(code: string): 'fund' | 'stock' {
+  return /^(15|16|50|51|56|58)/.test(code) ? 'fund' : 'stock'
+}
+
+export function securityNewsHref(code: string, newsID?: string): string {
+  const base = `#/watch/${codeKind(code)}/${code}`
+  return newsID ? `${base}?news=${encodeURIComponent(newsID)}` : base
+}
+
+/** “N 个来源”：同簇各来源去重计数。 */
+export function sourceCount(sources: readonly string[] | undefined, fallback?: string): number {
+  const set = new Set((sources ?? []).filter(Boolean))
+  if (set.size === 0 && fallback) set.add(fallback)
+  return Math.max(1, set.size)
+}
