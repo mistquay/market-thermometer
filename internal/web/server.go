@@ -35,14 +35,13 @@ import (
 type Options struct {
 	StockSource        string // 个股数据源名称（展示用）
 	PasswordHash       string
-	TrustProxy         bool           // 是否信任反向代理传入的 X-Real-IP（用于登录限速）；还要求 RemoteAddr 属于 TrustedProxies
-	TrustedProxies     []netip.Prefix // 可信反向代理网段；为空时默认 127.0.0.1/32 与 ::1/128
-	SetupToken         string         // 首次初始化口令所需的一次性令牌；为空时只允许回环直连初始化（若开启）
-	SetupTokenFile     string         // 令牌落盘路径，初始化成功后删除
-	SetupAllowLoopback bool           // 允许本机回环直连（无代理转发头）免令牌初始化
-	Static             fs.FS          // 前端构建产物；为 nil 时不托管静态文件
-	Pusher             *job.Pusher    // 推送；为 nil 时用直连、无代理的默认配置
-	PluginOptions      map[string]map[string]any
+	TrustProxy         bool                        // 是否信任反向代理传入的 X-Real-IP（用于登录限速）；还要求 RemoteAddr 属于 TrustedProxies
+	TrustedProxies     []netip.Prefix              // 可信反向代理网段；为空时默认 127.0.0.1/32 与 ::1/128
+	SetupToken         string                      // 首次初始化口令所需的一次性令牌；为空时只允许回环直连初始化（若开启）
+	SetupTokenFile     string                      // 令牌落盘路径，初始化成功后删除
+	SetupAllowLoopback bool                        // 允许本机回环直连（无代理转发头）免令牌初始化
+	Static             fs.FS                       // 前端构建产物；为 nil 时不托管静态文件
+	Pusher             *job.Pusher                 // 推送；为 nil 时用直连、无代理的默认配置
 	PluginManager      *pmarket.Manager            // 插件市场与独立进程挂载管理器
 	OnReload           func(context.Context) error // 配置或插件变更后的运行时热重载钩子
 	Crypto             *job.CryptoSyncer           // 加密行情同步器；为 nil 时加密页显示未配置
