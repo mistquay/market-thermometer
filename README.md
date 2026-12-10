@@ -62,7 +62,7 @@ flowchart TB
         PluginHost["插件宿主<br/>(内置 Go 源 + stdio JSON-RPC 2.0 外部插件池)"]
     end
 
-    subgraph Storage["三库冷热分层（零 CGO 模式自动回退单 SQLite）"]
+    subgraph Storage["三库冷热分层（零 CGO 模式分析库回退纯 Go SQLite）"]
         Meta["data/mt.db (SQLite WAL)<br/>配置 / 策略 / 模拟盘 / 新闻 / 板块 / 笔记 / AI 会话"]
         Duck["data/market.duckdb (DuckDB)<br/>全市场日线 / 估值 / 财报分红 / 加密 K 线 / 因子截面"]
         Tick["data/tick.duckdb (DuckDB)<br/>Polymarket 高频盘口与现货快照"]
@@ -84,8 +84,24 @@ flowchart TB
 ## 快速开始
 
 ### 环境要求
-- **Go 1.24+**（启用 DuckDB 分析引擎时需本机 C 编译器并设置 `CGO_ENABLED=1`；无 C 环境可设 `CGO_ENABLED=0` 自动回退纯 Go SQLite 模式）
-- **Node.js 20+** 与 **pnpm**（或 npm，用于构建前端静态资源）
+- **Go 1.27+**（与 `go.mod` 一致；启用 DuckDB 分析引擎时需本机 C 编译器并设置 `CGO_ENABLED=1`；无 C 环境可设 `CGO_ENABLED=0` 回退纯 Go SQLite 模式，能力差异见下表）
+- **Node.js 20+** 与 **pnpm**（仓库只提供 `pnpm-lock.yaml`，用于构建前端静态资源）
+
+### 分析引擎与发布产物
+
+| 产物 | 构建方式 | 分析引擎 |
+|---|---|---|
+| GitHub Release 二进制（Linux / Windows / macOS） | `CGO_ENABLED=0` | SQLite 回退（`sqlite-fallback`） |
+| GHCR Docker 镜像（`docker-compose.yml`） | `CGO_ENABLED=0` | SQLite 回退（`sqlite-fallback`） |
+| 本机源码构建，`CGO_ENABLED=1` | 需 C 编译器 | DuckDB |
+
+启动日志里的“分析引擎: …”会显示当前实际使用的引擎。两种引擎的差异：
+
+- **SQL 兼容性**：部分分析 SQL 目前只在 DuckDB 下可用，SQLite 回退模式下首页市场广度、因子研究、多因子截面回测与调仓提案、通达信盘后包同步、现金分红写入、Polymarket 评估覆盖率等功能会报错或不可用（正在修复）。需要完整功能时请用 `CGO_ENABLED=1` 从源码构建。
+- **并发与性能**：SQLite 回退模式下分析库只有 1 个连接，读请求要排在写请求后面；DuckDB 模式为 4 个连接的列式引擎，大范围回测与截面查询更快。
+- **Parquet 快照导出**：仅 DuckDB 模式支持。
+- **数据文件不通用**：两种模式都使用 `market.duckdb` / `tick.duckdb` 文件名，但回退模式写出的实际是 SQLite 文件，与 DuckDB 文件互不兼容，切换模式前先备份，不要直接复用同一个数据目录。
+- **进程并存**：DuckDB 模式下文件有独占写锁，`mt mcp` 不能与运行中的 `mt serve` 同时打开同一数据目录（见下文 MCP 提示）。
 
 ### 1. 从源码构建与启动
 
@@ -117,7 +133,7 @@ CGO_ENABLED=1 go build -trimpath -o mt ./cmd/mt
 docker compose up -d
 ```
 
-默认监听 `8080` 端口并将数据持久化至 `./data`。如需通过反代域名访问，请在环境变量中设置 `MT_ALLOWED_HOSTS` 并启用 `-trust-proxy`（详见 [部署指南](docs/deploy.md)）。
+默认只在宿主机 `127.0.0.1:8080` 上提供服务，数据持久化至 `./data`；镜像为 `CGO_ENABLED=0` 构建，使用 SQLite 回退引擎（见上文能力差异）。**首次初始化管理员口令前，不要把端口暴露到公网**。如需远程访问，请走 Tailscale 等内网通道，或用反代域名访问并设置 `MT_ALLOWED_HOSTS`、启用 `-trust-proxy`（详见 [部署指南](docs/deploy.md)）。
 
 ### 3. 常用命令行速查
 
@@ -153,17 +169,21 @@ mt mcp [-db data/mt.db]                  # 以标准 stdio MCP Server 模式运�
 
 ## 开发与测试
 
-```bash
-# 后端格式、静态检查与全量测试
-gofmt -l ./cmd ./internal
-go vet ./...
-CGO_ENABLED=1 go test -count=1 ./...
+本地只做编译检查，完整测试由 CI（`.github/workflows/ci.yml`）在 PR 上执行，协作规则见 [AGENTS.md](AGENTS.md)。
 
-# 前端构建、单元测试与 Hooks Lint
-cd web
-npm run build
-npm test
-npm run lint
+```bash
+# 本地门禁：格式、编译与静态检查
+gofmt -l ./cmd ./internal
+go build ./...
+go vet ./...
+pnpm --dir web typecheck
+
+# 完整门禁（CI 执行，也可在本地按需手动运行）
+CGO_ENABLED=0 go test -count=1 ./...
+CGO_ENABLED=1 go test -race -count=1 ./...
+pnpm --dir web test
+pnpm --dir web lint
+pnpm --dir web build
 ```
 
 ---
@@ -171,7 +191,7 @@ npm run lint
 ## 文档索引
 
 - [架构与温度计模型设计](docs/design.md) — 估值层 ERP、四维择时模型与历史回测基线
-- [部署与运维指南](docs/deploy.md) — Linux systemd、Caddy HTTPS 反代与容器部署
+- [部署与运维指南](docs/deploy.md) — Docker Compose（推荐）、Caddy HTTPS 反代、备份与二进制 + systemd 备选方式
 - [A 股模拟盘口径说明](docs/sim.md) — 撮合规则、除权折算、成本与核心风控
 - [外部插件协议规范](docs/plugin-protocol.md) — stdio JSON-RPC 2.0 插件协议与 Python 示例（见 `examples/plugins/`）
 - [外部数据导入格式](docs/import.md) — 自定义 CSV 日线与事件导入说明
