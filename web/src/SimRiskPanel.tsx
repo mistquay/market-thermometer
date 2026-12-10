@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ShieldAlert, ShieldCheck } from 'lucide-react'
-import { api, ApiError, type SimRiskRules } from './api'
+import { api, ApiError, type SimRiskRules, type SimRiskUsage } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
-import { EMPTY_RISK_RULES, formatCodeList, parseCodeList, riskSummary } from './simRisk'
+import { EMPTY_RISK_RULES, formatCodeList, parseCodeList, quotaBars, riskSummary, type QuotaBar } from './simRisk'
 
 type Draft = { maxDailyBuy: string; maxPositionPct: string; maxDailyOrders: string; whitelist: string; blacklist: string; rejectST: boolean }
 
@@ -16,7 +16,8 @@ const toDraft = (r: SimRiskRules): Draft => ({
 })
 
 // 模拟盘全局核心风控：所有账户的手工下单、组合调仓与策略跟单都经后端 sim.Checkers 强制校验。
-export default function SimRiskPanel() {
+// V15：上方三条额度进度条显示当前账户今天的占用（usage 由账户视图带回，与 sim.Checkers 同口径），规则修改后由 onChanged 刷新。
+export default function SimRiskPanel({ usage, names, onChanged }: { usage?: SimRiskUsage | null; names?: Record<string, string>; onChanged?: () => void } = {}) {
   const [rules, setRules] = useState<SimRiskRules | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
@@ -42,6 +43,7 @@ export default function SimRiskPanel() {
     setBusy(true)
     try {
       setRules(await api.simHalt(halting, halting ? '手动一键熔断' : ''))
+      onChanged?.()
       toast.success(halting ? '已开启全局熔断' : '已解除全局熔断')
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e))
@@ -66,6 +68,7 @@ export default function SimRiskPanel() {
     setBusy(true)
     try {
       setRules(await api.saveSimRisk(next))
+      onChanged?.()
       setDraft(null)
       toast.success('风控规则已保存，对所有模拟账户立即生效')
     } catch (e) {
@@ -75,13 +78,16 @@ export default function SimRiskPanel() {
     }
   }
 
-  const summary = riskSummary(rules ?? EMPTY_RISK_RULES)
+  const bars = quotaBars(usage, names)
+  // 三项额度已经画成进度条，标签里只列其余规则（黑白名单、ST、熔断）。
+  const summary = riskSummary(usage ? { ...(rules ?? EMPTY_RISK_RULES), maxDailyBuy: 0, maxPositionPct: 0, maxDailyOrders: 0 } : rules ?? EMPTY_RISK_RULES)
+  const headline = quotaHeadline(bars, rules?.halted ?? false)
   return (
-    <section className={`panel space-y-2 p-3 ${rules?.halted ? 'border-[var(--bad)]' : ''}`} aria-label="模拟盘核心风控">
+    <section className={`panel space-y-2 p-3 ${rules?.halted ? 'border-[var(--bad)]' : ''}`} aria-label="模拟盘风控额度">
       <div className="flex flex-wrap items-center gap-2">
         {rules?.halted ? <ShieldAlert className="h-4 w-4 text-[var(--bad)]" /> : <ShieldCheck className="h-4 w-4 text-[var(--ok)]" />}
-        <strong>核心风控</strong>
-        <span className="muted small">全局生效，手工、调仓与策略跟单均强制校验，不可绕过</span>
+        <strong>风控额度</strong>
+        <span className="muted small">{usage ? `${usage.date.slice(5)} · ` : ''}与下单时的风控检查同口径，所有下单路径都经过它</span>
         <span style={{ flex: 1 }} />
         {rules && !draft && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setDraft(toDraft(rules))}>编辑规则</button>}
         {rules && <button type="button" title="模拟盘全局熔断开关" disabled={busy} onClick={toggleHalt}
@@ -90,12 +96,14 @@ export default function SimRiskPanel() {
           {rules.halted ? '全局熔断中 · 点击解除' : '一键熔断'}
         </button>}
       </div>
+      {bars.length > 0 && <p className={`m-0 text-xs ${headline.tone === 'bad' ? 'text-[var(--bad)]' : headline.tone === 'warn' ? 'text-[var(--warn)]' : 'muted'}`}>{headline.text}</p>}
       {error && <div className="error" role="alert" onClick={() => setError('')}>{error}</div>}
       {rules?.halted && <div className="notice" role="status">
         已于 {rules.haltedAt || '—'} 开启全局熔断：拒绝一切买入委托与自动跟单，人工卖出（含人工确认的组合调仓卖出）仍可执行，便于止损降仓。被拦截的委托写入审计日志。
       </div>}
+      {bars.length > 0 && <div className="grid gap-2.5">{bars.map((bar) => <QuotaMeter key={bar.key} bar={bar} />)}</div>}
       {!draft && <div className="flex flex-wrap gap-1.5 small">
-        {summary.length ? summary.map((s) => <span key={s} className="tag tag-muted">{s}</span>) : <span className="muted">未设置额外限额（仍执行资金、可卖数量、整手与单笔上限等基础检查）</span>}
+        {summary.length ? summary.map((s) => <span key={s} className="tag tag-muted">{s}</span>) : !usage && <span className="muted">未设置额外限额（仍执行资金、可卖数量、整手与单笔上限等基础检查）</span>}
       </div>}
       {draft && <div className="space-y-2">
         <div className="form-grid">
@@ -113,4 +121,35 @@ export default function SimRiskPanel() {
       </div>}
     </section>
   )
+}
+
+const TONE_COLOR: Record<QuotaBar['tone'], string> = { ok: 'var(--ok)', warn: 'var(--warn)', bad: 'var(--bad)', none: 'var(--line-strong)' }
+
+/** 一条额度进度条：标签 · 已用 / 上限，下面一句“还剩多少”。没设上限时不画比例，只写已用量。 */
+function QuotaMeter({ bar }: { bar: QuotaBar }) {
+  const percent = bar.ratio == null ? 0 : Math.min(100, Math.round(bar.ratio * 1000) / 10)
+  return (
+    <div data-ux-block="risk-quota" data-quota={bar.key} title={bar.hint}>
+      <div className="flex items-baseline justify-between gap-2 text-xs">
+        <span className="text-[var(--ink-2)]">{bar.label}</span>
+        <span className="mono tabular-nums"><strong className="text-[var(--ink)]">{bar.usedText}</strong><span className="muted"> / {bar.limitText}</span></span>
+      </div>
+      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--line)]" role="progressbar" aria-label={`${bar.label}：已用 ${bar.usedText}，上限 ${bar.limitText}`}
+        aria-valuemin={0} aria-valuemax={100} aria-valuenow={bar.ratio == null ? undefined : percent} aria-valuetext={bar.ratio == null ? `已用 ${bar.usedText}，未设上限` : `${percent}%`}>
+        <div className="h-full rounded-full transition-[width] motion-reduce:transition-none" style={{ width: bar.ratio == null ? '0%' : `${percent}%`, background: TONE_COLOR[bar.tone] }} />
+      </div>
+      <div className={`mt-0.5 text-[11px] ${bar.tone === 'bad' ? 'text-[var(--bad)]' : bar.tone === 'warn' ? 'text-[var(--warn)]' : 'text-[var(--ink-3)]'}`}>{bar.remainText}</div>
+    </div>
+  )
+}
+
+/** 面板第一行结论：熔断 / 哪项用完 / 哪项接近上限 / 额度充足 / 没设上限。 */
+function quotaHeadline(bars: QuotaBar[], halted: boolean): { text: string; tone: 'bad' | 'warn' | 'ok' } {
+  if (halted) return { text: '已全局熔断：今天不能买入，只能人工卖出降仓', tone: 'bad' }
+  const full = bars.filter((b) => b.tone === 'bad')
+  if (full.length) return { text: `${full.map((b) => b.label).join('、')}已到上限，再下单会被拦下`, tone: 'bad' }
+  const near = bars.filter((b) => b.tone === 'warn')
+  if (near.length) return { text: `${near.map((b) => b.label).join('、')}已用到 80% 以上`, tone: 'warn' }
+  if (bars.every((b) => b.tone === 'none')) return { text: '没有设置额度上限：只做资金、可卖数量、整手等基础检查（可在“编辑规则”里设上限）', tone: 'ok' }
+  return { text: '今天的风控额度充足', tone: 'ok' }
 }
