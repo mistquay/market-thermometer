@@ -11,7 +11,7 @@
 
 const DEFAULTS = {
   safe: ['safeExternalURL', 'safeHref'],
-  internalHelpers: ['quoteHash', 'multiFactorHref', 'targetLink'],
+  internalHelpers: ['quoteHash', 'multiFactorHref', 'targetLink', 'hashHref'],
   internalConstants: ['PERP_SETTINGS_HREF', 'AI_SETTINGS_HREF'],
 }
 const JSX_FACTORY = /^_?(jsx|jsxs|jsxDEV)$/
