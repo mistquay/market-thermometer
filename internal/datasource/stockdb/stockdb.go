@@ -62,6 +62,15 @@ func (s *Source) TakeExt() map[string][]ds.StockExt {
 	return out
 }
 
+// Ping 只探测本机服务是否已启动（实现 ds.Pinger）：读一次日 K 表长度，2 秒短超时、不重试、不跟随重定向。
+func (s *Source) Ping(ctx context.Context) error {
+	client := &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if _, err := ds.GetBodyOnce(ctx, client, s.base+"/?json=1&cmd=len&t="+tblDaily, nil); err != nil {
+		return fmt.Errorf("stockdb: %w（stockdb.exe 是否已启动？）", err)
+	}
+	return nil
+}
+
 // ProvidesValuation 表示日 K 扩展字段带 PE(TTM) / PB（实现 ds.ValuationProvider）。
 func (s *Source) ProvidesValuation() bool { return true }
 
