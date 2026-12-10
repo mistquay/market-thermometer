@@ -447,10 +447,14 @@ function NewsButton() {
       if (!target || drawerRef.current?.contains(target) || buttonRef.current?.contains(target)) return
       setOpen(false)
     }
+    // 点资讯里的相关股票跳到看盘页后收起弹层，不再盖住落地页（V0 评审 S4）。
+    const onHash = () => setOpen(false)
     window.addEventListener('keydown', onKey)
+    window.addEventListener('hashchange', onHash)
     document.addEventListener('pointerdown', onPointer)
     return () => {
       window.removeEventListener('keydown', onKey)
+      window.removeEventListener('hashchange', onHash)
       document.removeEventListener('pointerdown', onPointer)
     }
   }, [open, setDrawerOpen])
