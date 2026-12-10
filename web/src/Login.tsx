@@ -13,7 +13,7 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
   const [busy, setBusy] = useState(false)
   const { theme, toggleTheme } = useTheme()
 
-  // 本机回环直连可免令牌；其余来源（含 Docker、反向代理）必须填写启动日志或 setup-token 文件中的初始化令牌。
+  // 本机回环直连可免令牌；其余来源（含 Docker、反向代理）必须填写数据目录下 setup-token 文件中的初始化令牌（令牌不写入日志）。
   useEffect(() => {
     if (!needsSetup) return
     let alive = true
@@ -94,7 +94,7 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
               {needsSetup ? '脉图投研 · 初始化口令' : '脉图投研 · Market Terminal'}
             </h1>
             <p className="mt-1 text-xs text-[var(--ink-2)]">
-              {needsSetup ? (tokenRequired ? '首次初始化需填写初始化令牌：见服务启动日志，或数据目录下的 setup-token 文件' : '零配置模式已就绪，请设置管理员访问口令（bcrypt 存库）') : '本地多市场量化投研、选股回测与模拟交易终端'}
+              {needsSetup ? (tokenRequired ? '首次初始化需填写初始化令牌：见数据目录下的 setup-token 文件（Docker 部署在宿主机读取挂载目录中的 data/setup-token，启动日志会提示路径）' : '零配置模式已就绪，请设置管理员访问口令（bcrypt 存库）') : '本地多市场量化投研、选股回测与模拟交易终端'}
             </p>
           </div>
         </div>
@@ -110,7 +110,7 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
               name="setupToken"
               autoComplete="off"
               spellCheck={false}
-              placeholder="粘贴启动日志或 setup-token 文件中的令牌"
+              placeholder="粘贴 setup-token 文件中的令牌"
               value={setupToken}
               onChange={(e) => setSetupToken(e.target.value)}
               className="mono w-full"
