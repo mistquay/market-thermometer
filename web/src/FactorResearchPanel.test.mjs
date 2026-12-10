@@ -49,3 +49,18 @@ test('factors that never had a month of data collapse into one sentence instead 
   assert.match(markup, /href="#\/data">去数据同步<\/a>/)
   assert.equal(missingFactorSentence([live('lowVol', '低波')]), '')
 })
+
+test('sufficient results lead with a one-sentence conclusion and chart, the raw table folds into details', () => {
+  const dividend = { ...zeroFactor('dividend', '红利'), months: 130, rankIc: 0.052, ir: 0.6, hitRate: 0.7, quintiles: [0.002, 0.004, 0.005, 0.007, 0.009], sampleCount: 480000 }
+  const momentum = { ...zeroFactor('momentum', '动量'), months: 130, rankIc: 0.01, quintiles: [0.005, 0.005, 0.005, 0.005, 0.006], sampleCount: 480000 }
+  const markup = html(h(FactorResearchPanel, { research: { ...base, samples: 480000, sufficient: true, factors: [dividend, momentum] } }))
+  assert.match(markup, /data-ux-block="factor-conclusion"/)
+  assert.match(markup, /「红利」因子最管用：得分前 20% 的股票每年比后 20% 多赚约 8\.4%，130 个月里有 91 个月有效/)
+  assert.match(markup, /<figure[^>]*aria-label="各因子前 20% 与后 20% 股票的年化收益差"/)
+  assert.match(markup, /\+8\.4%\/年/)
+  const conclusionAt = markup.indexOf('factor-conclusion')
+  const detailsAt = markup.indexOf('<details')
+  assert.ok(conclusionAt > 0 && detailsAt > conclusionAt, '结论在明细之前')
+  assert.ok(markup.indexOf('<table') > detailsAt, '原表折叠在明细里')
+  assert.match(markup, /五分位组合月均收益/)
+})

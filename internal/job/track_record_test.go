@@ -6,9 +6,11 @@ import (
 	"math"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/tdx"
 	"market-thermometer/internal/engine"
@@ -341,16 +343,47 @@ func TestPresetBacktestSpecsValidateAndFreshness(t *testing.T) {
 		want   bool
 	}{
 		{"never computed", nil, false},
-		{"fresh success", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent}, true},
-		{"success but data moved on", &PresetBacktest{From: "2023-12-01", To: "2026-11-20", ComputedAt: recent}, false},
-		{"recent failure waits a week", &PresetBacktest{ComputedAt: recent, Warnings: []string{"超时"}}, true},
-		{"old failure retries", &PresetBacktest{ComputedAt: stale}, false},
-		{"bad timestamp", &PresetBacktest{From: "x", To: "2026-12-09", ComputedAt: "bad"}, false},
+		{"fresh success", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Picked: 30, Universe: 5000, Version: PresetBacktestVersion}, true},
+		{"success but data moved on", &PresetBacktest{From: "2023-12-01", To: "2026-11-20", ComputedAt: recent, Universe: 5000, Version: PresetBacktestVersion}, false},
+		{"recent failure waits a week", &PresetBacktest{ComputedAt: recent, Warnings: []string{"超时"}, Universe: 5000, Version: PresetBacktestVersion}, true},
+		{"old failure retries", &PresetBacktest{ComputedAt: stale, Universe: 5000, Version: PresetBacktestVersion}, false},
+		{"bad timestamp", &PresetBacktest{From: "x", To: "2026-12-09", ComputedAt: "bad", Universe: 5000, Version: PresetBacktestVersion}, false},
+		{"old summary format recomputes", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent}, false},
+		{"computed during backfill recomputes", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Universe: 1500, Version: PresetBacktestVersion}, false},
+		{"failure during backfill recomputes", &PresetBacktest{ComputedAt: recent, Universe: 1500, Version: PresetBacktestVersion}, false},
+		{"small growth keeps cache", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Picked: 30, Universe: 4700, Version: PresetBacktestVersion}, true},
+		{"empty picks retry after a day", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Universe: 5000, Version: PresetBacktestVersion}, false},
+		{"empty picks keep within a day", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: now.Add(-2 * time.Hour).UTC().Format(time.RFC3339), Universe: 5000, Version: PresetBacktestVersion}, true},
 	}
 	for _, c := range cases {
-		if got := presetBacktestFresh(c.cached, "2026-12-10", now); got != c.want {
+		if got := presetBacktestFresh(c.cached, "2026-12-10", 5000, now); got != c.want {
 			t.Errorf("%s: fresh = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// 回测从头到尾一只股票都没选出（全市场日线回填期间常见）时，不能当成“年化 0%、跑输沪深300”展示。
+func TestPresetBacktestUsable(t *testing.T) {
+	cases := []struct {
+		name   string
+		b      *PresetBacktest
+		ok     bool
+		reason string
+	}{
+		{"missing", nil, false, "回测在后台计算中"},
+		{"old version", &PresetBacktest{From: "2023-12-01", Picked: 30}, false, "回测在后台计算中"},
+		{"failed", &PresetBacktest{Version: PresetBacktestVersion, Warnings: []string{"超时"}}, false, "回测没有算出结果：超时"},
+		{"never picked", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Version: PresetBacktestVersion}, false, "一只股票也没选出"},
+		{"ok", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Picked: 36, Version: PresetBacktestVersion}, true, ""},
+	}
+	for _, c := range cases {
+		ok, reason := c.b.Usable()
+		if ok != c.ok || !strings.Contains(reason, c.reason) {
+			t.Errorf("%s: usable = %v %q", c.name, ok, reason)
+		}
+	}
+	if n := pickedPeriods([]backtest.MFRebalance{{Picks: []backtest.MFPick{{}}}, {}, {Picks: []backtest.MFPick{{}, {}}}}); n != 2 {
+		t.Fatalf("pickedPeriods = %d, want 2", n)
 	}
 }
 

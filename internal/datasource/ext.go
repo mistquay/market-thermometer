@@ -1,5 +1,7 @@
 package datasource
 
+import "context"
+
 // StockExt 是个股日线的扩展字段（OHLC、成交、估值、市值），用于 K 线图与估值走势。
 // 不复权价格；字段缺失时为 nil（如亏损股的 PE、来源不提供的字段）。
 type StockExt struct {
@@ -25,6 +27,12 @@ type ExtCollector interface {
 // tdx 只提供开高低收与成交，不实现它；扩展字段回填只选择实现它且返回 true 的数据源。
 type ValuationProvider interface {
 	ProvidesValuation() bool
+}
+
+// Pinger 是数据源的可选能力：用一次轻量请求确认服务可达（例如本机服务是否已启动）。
+// 实现必须短超时、不重试，且不发全市场查询。
+type Pinger interface {
+	Ping(ctx context.Context) error
 }
 
 // ProvidesValuation 判断个股数据源能否在扩展字段中提供 PE / PB。

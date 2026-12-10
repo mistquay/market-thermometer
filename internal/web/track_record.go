@@ -169,14 +169,10 @@ func (s *Server) trackBacktestFor(ctx context.Context, kind, subject string, hor
 			return nil, "多因子截面回测只覆盖 A 股，ETF 方案没有回测"
 		}
 		cached, err := job.CachedPresetBacktest(ctx, s.store, p.ID)
-		if err != nil || cached == nil {
-			return nil, "回测在后台计算中（收盘后全市场日线到齐时自动开始）"
+		if err != nil {
+			cached = nil
 		}
-		if cached.From == "" {
-			reason := "回测没有算出结果"
-			if len(cached.Warnings) > 0 {
-				reason += "：" + cached.Warnings[0]
-			}
+		if ok, reason := cached.Usable(); !ok {
 			return nil, reason
 		}
 		return &trackBacktest{Kind: store.SignalScreener, From: cached.From, To: cached.To,
