@@ -1,6 +1,6 @@
-import { fmtNumber, dir, money, pct, signedMoney, signedPct } from './fmt'
+import { bigNum, fmtNumber, dir, money, pct, signedMoney, signedPct } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Plus, RefreshCw, Search, Trash2, Wallet, X } from 'lucide-react'
+import { Plus, RefreshCw, Scale, Search, Trash2, Wallet, X } from 'lucide-react'
 import { api, ApiError, type PortfolioData, type SecurityHit, type SimAccount, type SimOrder, type SimParams, type SimPlan, type SimView } from './api'
 import EChart, { type EChartsOption } from './EChart'
 import { TIER_TEXT } from './temperature'
@@ -17,6 +17,12 @@ import SimMultiFactorPanel from './SimMultiFactorPanel'
 import { publishAIContext } from './aiChat'
 import { AIDiagnosePortfolioButton, AIScreenButton } from './ui/AIWorkflowButtons'
 import { SecName } from './ui/SecName'
+import { TrackRecordChip } from './ui/TrackRecordChip'
+import { EmptyState, LoadingState } from './ui/StateViews'
+import SimHoldingEvents from './SimHoldingEvents'
+import { holdingRows, holdingsSummary, planRejections, rebalancePlacedMessage, rebalanceProblem, type RebalanceProblem } from './simHoldings'
+import { pageHref } from './navigationModel'
+import { replaceHashQuery } from './hashRoute'
 
 const STATUS: Record<string, [string, string]> = {
   pending: ['待成交', 'tag-warn'],
@@ -25,10 +31,11 @@ const STATUS: Record<string, [string, string]> = {
   expired: ['已过期', 'tag-muted'],
   canceled: ['已撤单', 'tag-muted'],
 }
-const SOURCE: Record<string, string> = { manual: '手工', rebalance: '组合调仓', strategy: '策略调仓' }
+const SOURCE: Record<string, string> = { manual: '手工', rebalance: '调仓（人工确认）', strategy: '策略调仓' }
 const qtyText = (x: number) => x.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
 
 const simDir = (x: number) => dir(x, 0.005)
+const MIN_ANNUAL_DAYS = 20
 
 export default function Sim() {
   const [accounts, setAccounts] = useState<SimAccount[]>([])
@@ -100,56 +107,59 @@ export default function Sim() {
     }
   }
 
+  // V15：首页“按建议调仓”（#/portfolio?action=rebalance）与页头按钮都发一次调仓请求；调仓区挂载后只消费一次。
+  const [adviceRequest, setAdviceRequest] = useState(() => (parseSimQuery().action === 'rebalance' ? 1 : 0))
+  const consumedAdvice = useRef(0)
+  const consumeAdvice = useCallback((request: number) => {
+    if (!request || consumedAdvice.current === request) return false
+    consumedAdvice.current = request
+    replaceHashQuery('sim', { action: null }) // 刷新页面不再重复触发
+    return true
+  }, [])
+  useEffect(() => {
+    const onHash = () => { if (parseSimQuery().action === 'rebalance') setAdviceRequest((n) => n + 1) }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
   return (
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>模拟交易与跟单调仓</h1>
+          <h1>组合与模拟盘</h1>
           <p className="sub">
-            支持按「投资组合 × 今日大盘温度计仓位」一键测算应买应卖股数并批量挂单。委托在下一交易日按本地收盘价撮合，每笔交割均可追溯。
+            看持仓盈亏、风控额度和持仓事件；按首页仓位建议一键测算调仓，确认后下单。所有下单都经核心风控检查，委托在下一交易日按收盘价撮合。
           </p>
         </div>
         <div className="actions">
-          {accounts.length > 0 && <button className="btn btn-primary" disabled={creating} onClick={() => setCreating(true)}>
+          {accounts.length > 0 && <button type="button" className="btn btn-primary" data-ux-block="rebalance" disabled={!view} onClick={() => { setCreating(false); setAdviceRequest((n) => n + 1) }}
+            title="按首页的建议仓位测算调仓清单（预览确认后才下单）">
+            <Scale className="h-4 w-4" />
+            按建议调仓
+          </button>}
+          {accounts.length > 0 && <button type="button" className="btn" disabled={creating} onClick={() => setCreating(true)}>
             <Plus className="h-4 w-4" />
-            新建自定义账户
+            新建账户
           </button>}
         </div>
       </div>
       {error && <div className="error" role="alert" onClick={() => setError('')}>{error}</div>}
-      {accounts.length > 0 && <SimRiskPanel />}
-
-      {accounts.length === 0 && defaults ? <section className="panel flex min-h-[320px] flex-col items-center justify-center gap-4 p-8 text-center">
-        <Wallet className="h-10 w-10 text-[var(--accent)]" />
-        <div><h2 className="m-0 text-lg">开始你的模拟盘</h2><p className="muted m-0 mt-2 text-sm">用本地行情按下一交易日收盘撮合，检查策略仓位、风控和调仓计划。</p></div>
-        <button type="button" className="btn btn-primary" onClick={createQuickDefault}>一键开启 100 万模拟盘</button>
-      </section> : <div className="pf-layout">
-        <aside className="panel pf-list">
-          {accounts.length === 0 && (
-            <div className="empty space-y-3 py-6">
-              <div>还没有模拟账户</div>
-              {defaults && (
-                <button type="button" className="btn btn-primary text-xs" onClick={createQuickDefault}>
-                  一键开启 100 万模拟盘
-                </button>
-              )}
-            </div>
-          )}
-          {accounts.map((a) => (
-            <button key={a.id} className={`pf-item ${a.id === selected ? 'on' : ''}`} onClick={() => { setCreating(false); setSelected(a.id) }}>
-              <strong>{a.name}</strong>
-              <span className="muted small">初始 {money(a.cash)} · {a.start} 起</span>
-            </button>
-          ))}
-        </aside>
-        <div className="pf-main">
-          {creating && defaults ? (
-            <CreateForm defaults={defaults} onCancel={() => setCreating(false)} onCreated={(id) => { setCreating(false); loadList().then(() => setSelected(id)) }} />
-          ) : view ? (
-            <Account view={view} reload={loadView} onDelete={remove} onError={setError} />
-          ) : null}
-        </div>
+      {accounts.length > 1 && <div className="seg flex-wrap" role="group" aria-label="模拟账户">
+        {accounts.map((a) => (
+          <button key={a.id} type="button" className={a.id === selected && !creating ? 'on' : ''} aria-pressed={a.id === selected && !creating}
+            title={`初始 ${money(a.cash)} · ${a.start} 起`} onClick={() => { setCreating(false); setSelected(a.id) }}>{a.name}</button>
+        ))}
       </div>}
+
+      {accounts.length === 0 && defaults ? <section className="panel flex min-h-[320px] flex-col items-center justify-center gap-4 p-8 text-center" data-ux-block="sim-empty">
+        <Wallet className="h-10 w-10 text-[var(--accent)]" />
+        <div><h2 className="m-0 text-lg">{adviceRequest ? '先开一个模拟账户，再按建议调仓' : '开始你的模拟盘'}</h2><p className="muted m-0 mt-2 text-sm">用本地行情按下一交易日收盘撮合，检查仓位建议、风控和调仓计划，不涉及真实资金。</p></div>
+        <button type="button" className="btn btn-primary" onClick={createQuickDefault}>{adviceRequest ? '一键开启 100 万模拟盘并测算调仓' : '一键开启 100 万模拟盘'}</button>
+      </section> : creating && defaults ? (
+        <CreateForm defaults={defaults} onCancel={() => setCreating(false)} onCreated={(id) => { setCreating(false); loadList().then(() => setSelected(id)) }} />
+      ) : view ? (
+        <Account view={view} reload={loadView} onDelete={remove} onError={setError} adviceRequest={adviceRequest} consumeAdvice={consumeAdvice} />
+      ) : accounts.length > 0 && !error ? <div className="panel p-4"><LoadingState rows={3} label="正在回放模拟账户…" /></div> : null}
     </div>
   )
 }
@@ -209,7 +219,7 @@ function CreateForm({ defaults, onCancel, onCreated }: { defaults: SimParams; on
   )
 }
 
-function Account({ view, reload, onDelete, onError }: { view: SimView; reload: () => void; onDelete: () => void; onError: (s: string) => void }) {
+function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice }: { view: SimView; reload: () => void; onDelete: () => void; onError: (s: string) => void; adviceRequest: number; consumeAdvice: (request: number) => boolean }) {
   const { account: a, state: s } = view
   const chartTheme = useChartTheme()
   const ret = s.equity / a.cash - 1
@@ -244,6 +254,8 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
   }, [curve, bench, a.cash, chartTheme])
 
   const st = view.stats
+  // 一两个交易日算出的年化、夏普只是噪声（例如 −0.3%、夏普 −42），样本够了再显示。
+  const annualOk = (st?.tradingDays ?? 0) >= MIN_ANNUAL_DAYS
   const tiles: { k: string; v: string; sub: string; cls?: string }[] = [
     { k: '总资产', v: money(s.equity), sub: `初始 ${money(a.cash)} · 可用现金 ${money(s.cash)}` },
     {
@@ -259,9 +271,9 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
     },
     {
       k: '年化 / 夏普',
-      v: st?.cagr != null ? signedPct(st.cagr, 1) : '—',
-      sub: st?.sharpe != null ? `夏普 ${fmtNumber(st.sharpe,2)} · 波动 ${pct(st.vol ?? 0, 1)}` : `交易日 ${st?.tradingDays ?? curve.length} 天`,
-      cls: st?.cagr != null ? simDir(st.cagr) : '',
+      v: annualOk && st?.cagr != null ? signedPct(st.cagr, 1) : '待积累',
+      sub: annualOk && st?.sharpe != null ? `夏普 ${fmtNumber(st.sharpe,2)} · 波动 ${pct(st.vol ?? 0, 1)}` : `已运行 ${st?.tradingDays ?? curve.length} 个交易日，满 ${MIN_ANNUAL_DAYS} 个交易日再算年化`,
+      cls: annualOk && st?.cagr != null ? simDir(st.cagr) : '',
     },
     {
       k: '最大回撤 / 费用',
@@ -270,13 +282,17 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
       cls: st && st.maxDD < -0.0005 ? 'down' : '',
     },
   ]
+  const rows = holdingRows(s.positions, s.equity, view.names)
+  const sum = holdingsSummary(rows, s.equity, s.cash)
+  const pendingBuys = (view.orders ?? []).filter((o) => o.status === 'pending' && o.side === 'buy').length
+  const holdingCodes = useMemo(() => [...new Set([...(s.positions ?? []).map((p) => p.code), ...(view.orders ?? []).filter((o) => o.status === 'pending' && o.side === 'buy').map((o) => o.code)])], [s.positions, view.orders])
   return (
     <>
       <section className="panel">
         <div className="panel-head">
           <strong>{a.name}</strong>
           <span className="muted text-xs">
-            {a.start} 起 · 回放到 {s.asOf || '—'}（撮合 {view.cutoff} 前日线）· 佣金万 {fmtNumber(a.params.commissionRate * 1e4,1)}、最低 {a.params.minCommission} 元、
+            {a.start} 起 · 回放到 {s.asOf || a.start}（撮合 {view.cutoff} 前日线）· 佣金万 {fmtNumber(a.params.commissionRate * 1e4,1)}、最低 {a.params.minCommission} 元、
             印花税万 {fmtNumber(a.params.stampDuty * 1e4,1)}、滑点 {a.params.slippageBps} bp
             {a.params.maxOrderAmount > 0 && `、单笔上限 ${money(a.params.maxOrderAmount)}`}
             {a.params.checkPriceLimit && '、启用涨跌停约束'}
@@ -293,6 +309,7 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
           </button>
         </div>
       </section>
+      <RebalanceForm accountId={a.id} onPlaced={reload} adviceRequest={adviceRequest} consumeAdvice={consumeAdvice} />
       <div className="grid grid-cols-2 gap-3.5 xl:grid-cols-4">
         {tiles.map((t) => (
           <div key={t.k} className="panel p-4">
@@ -302,41 +319,56 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
           </div>
         ))}
       </div>
+      <div className="grid items-start gap-3.5 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <section className="panel min-w-0" aria-label="持仓" data-ux-block="holdings">
+          <div className="panel-head">
+            <strong>持仓</strong>
+            <span className="muted text-xs">{rows.length
+              ? `${rows.length} 只 · 市值 ${bigNum(sum.value, 2)} · 仓位 ${pct(sum.positionPct, 1)} · 现金 ${pct(sum.cashPct, 1)}${pendingBuys ? ` · ${pendingBuys} 笔买单待成交` : ''}`
+              : pendingBuys ? `${pendingBuys} 笔买单待成交` : '空仓'}</span>
+            {rows.length > 0 && <span className={`ml-auto mono text-xs ${simDir(sum.pnl)}`}>浮动盈亏 {signedMoney(sum.pnl)}{sum.pnlPct != null && `（${signedPct(sum.pnlPct, 2)}）`}</span>}
+          </div>
+          {rows.length > 0 ? (
+            <div className="table-scroll"><table className="table static">
+              <thead><tr><th>证券</th><th className="num">数量</th><th className="num">成本价</th><th className="num">现价</th><th className="num">市值</th><th className="num">浮动盈亏</th><th className="num">占比</th></tr></thead>
+              <tbody>
+                {rows.map((p) => (
+                  <tr key={p.code}>
+                    <td><SecName code={p.code} name={p.name} kind={p.kind} href={`#/watch/${p.kind}/${p.code}`} /></td>
+                    <td className="num mono">{qtyText(p.qty)}</td>
+                    <td className="num mono">{p.avgCost != null ? fmtNumber(p.avgCost, p.kind === 'fund' ? 3 : 2) : ''}</td>
+                    <td className="num mono" title={`最新收盘价（${p.priceDate}）；模拟盘按收盘价估值与撮合`}>{fmtNumber(p.price, p.kind === 'fund' ? 3 : 2)} <span className="muted small">{p.priceDate.slice(5)}</span></td>
+                    <td className="num mono">{money(p.value)}</td>
+                    <td className={`num mono nowrap ${simDir(p.pnl)}`}>{signedMoney(p.pnl)}{p.pnlPct != null && <span className="small ml-1.5">{signedPct(p.pnlPct, 2)}</span>}</td>
+                    <td className="num mono">{p.weight != null ? pct(p.weight, 1) : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+          ) : pendingBuys ? (
+            <EmptyState title={`还没有成交的持仓：${pendingBuys} 笔买单待撮合`} hint="委托在提交后的下一个交易日按收盘价成交，成交结果在再下一个交易日出现。" />
+          ) : (
+            <EmptyState title="空仓" hint="按首页的建议仓位一键测算调仓，或在下方手工下单。" />
+          )}
+        </section>
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3.5">
+          <SimRiskPanel usage={view.riskUsage} names={view.names} onChanged={reload} />
+          <SimHoldingEvents codes={holdingCodes} names={view.names} />
+        </div>
+      </div>
+      <OrderForm accountId={a.id} onPlaced={reload} />
+      <Orders key={a.id} orders={view.orders ?? []} name={name} accountId={a.id} onChanged={reload} onError={onError} />
       {option && (
         <section className="panel chart-panel">
           <div className="panel-head"><strong>净值</strong><span className="muted">账户总资产 ÷ 初始资金，沪深300 为价格指数</span></div>
           <EChart option={option} height={300} />
         </section>
       )}
-      <section className="panel">
-        <div className="panel-head"><strong>持仓</strong><span className="muted">分红送转按除权乘数折算为持股数（相当于红利再投资）</span></div>
-        {s.positions && s.positions.length > 0 ? (
-          <div className="table-scroll"><table className="table static">
-            <thead><tr><th>证券</th><th className="num">数量</th><th className="num">成本</th><th className="num">最新价</th><th className="num">市值</th><th className="num">浮动盈亏</th><th className="num">占比</th></tr></thead>
-            <tbody>
-              {s.positions.map((p) => (
-                <tr key={p.code}>
-                  <td><SecName code={p.code} name={name(p.code)} kind={p.kind} href={`#/quote/${p.kind}/${p.code}`} /></td>
-                  <td className="num mono">{qtyText(p.qty)}</td>
-                  <td className="num mono">{money(p.cost)}</td>
-                  <td className="num mono">{fmtNumber(p.price,3)} <span className="muted small">{p.priceDate.slice(5)}</span></td>
-                  <td className="num mono">{money(p.value)}</td>
-                  <td className={`num mono ${simDir(p.pnl)}`}>{signedMoney(p.pnl)}</td>
-                  <td className="num mono">{fmtNumber((p.value / s.equity) * 100,1)}%</td>
-                </tr>
-              ))}
-            </tbody>
-          </table></div>
-        ) : <div className="empty">空仓。</div>}
-      </section>
       <HoldingsNews codes={(view.state.positions ?? []).map((p) => p.code)} names={view.names} />
       <SimAttributionPanel view={view} />
       <SimJournalPanel key={a.id} accountId={a.id} orders={view.orders} />
       <SimFollowPanel key={a.id} view={view} reload={reload} />
       <SimMultiFactorPanel key={`mf-${a.id}`} accountId={a.id} onPlaced={reload} />
-      <OrderForm accountId={a.id} onPlaced={reload} onError={onError} />
-      <RebalanceForm accountId={a.id} onPlaced={reload} />
-      <Orders key={a.id} orders={view.orders ?? []} name={name} accountId={a.id} onChanged={reload} onError={onError} />
     </>
   )
 }
@@ -348,7 +380,7 @@ function parseSimQuery() {
   return { code: sp.get('code') ?? '', name: sp.get('name') ?? '', action: sp.get('action') ?? '' }
 }
 
-function OrderForm({ accountId, onPlaced, onError }: { accountId: number; onPlaced: () => void; onError: (s: string) => void }) {
+function OrderForm({ accountId, onPlaced }: { accountId: number; onPlaced: () => void }) {
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<SecurityHit[]>([])
   const [open, setOpen] = useState(false)
@@ -358,6 +390,7 @@ function OrderForm({ accountId, onPlaced, onError }: { accountId: number; onPlac
   const [qty, setQty] = useState(100)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState<{ ok: boolean; title: string; detail: string } | null>(null)
   const toast = useToast()
   const boxRef = useRef<HTMLDivElement>(null)
   const secRef = useRef<HTMLElement>(null)
@@ -391,14 +424,18 @@ function OrderForm({ accountId, onPlaced, onError }: { accountId: number; onPlac
   }, [q])
   const submit = async () => {
     setBusy(true)
+    setFeedback(null)
     try {
       const { ids } = await api.placeSimOrders(accountId, 'manual', [{ code, side, qty, note }])
       setNote('')
-      // WP-5 U4：下单成功后明确提示代码、方向、数量与排队状态。
-      toast.success(simOrderPlacedMessage({ ids: ids ?? [], code, name: selectedName, side, qty }))
+      // WP-5 U4：下单成功后明确提示代码、方向、数量与排队状态；V15 起同时在面板内留一条结果，不只靠一闪而过的 toast。
+      const message = simOrderPlacedMessage({ ids: ids ?? [], code, name: selectedName, side, qty })
+      toast.success(message)
+      setFeedback({ ok: true, title: message, detail: '' })
       onPlaced()
     } catch (e) {
-      onError(e instanceof ApiError ? e.message : String(e))
+      const problem = rebalanceProblem(e instanceof ApiError ? e.message : String(e))
+      setFeedback({ ok: false, title: problem.kind === 'risk' ? '被核心风控拦下，委托没有提交' : '委托没有提交', detail: problem.detail })
     } finally {
       setBusy(false)
     }
@@ -455,6 +492,9 @@ function OrderForm({ accountId, onPlaced, onError }: { accountId: number; onPlac
         <input className="sim-note" placeholder="备注（可空）" aria-label="委托备注" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
         <button type="button" className="btn btn-primary" disabled={busy || !code || qty <= 0} onClick={submit}>提交委托</button>
       </div>
+      {feedback && <div className={`${feedback.ok ? 'rounded-lg border border-[var(--ok)] bg-[var(--panel-2)] px-3 py-2 text-sm text-[var(--ink)]' : 'error'} mx-4 mb-3`} role={feedback.ok ? 'status' : 'alert'} data-ux-block="order-feedback">
+        <strong>{feedback.title}</strong>{feedback.detail && <div className="mt-1 whitespace-pre-line text-xs">{feedback.detail}</div>}
+      </div>}
     </section>
   )
 }
@@ -466,166 +506,178 @@ const ETF_PROXIES = [
   { code: '159915', label: '创业板ETF' },
 ]
 
-function RebalanceForm({ accountId, onPlaced }: { accountId: number; onPlaced: () => void }) {
+type RebalanceMode = 'advice' | 'thermo_pf' | 'strategy' | 'portfolio'
+const REBALANCE_MODES: { key: RebalanceMode; label: string; hint: string }[] = [
+  { key: 'advice', label: '按首页建议（推荐）', hint: '有持仓时把现有持仓等比例调到建议总仓位，不替你换股；空仓时用所选宽基 ETF 承接。' },
+  { key: 'thermo_pf', label: '目标组合 × 建议仓位', hint: '按目标组合的权重配置，总仓位乘以首页建议仓位；组合里没有的持仓会卖出。' },
+  { key: 'strategy', label: '单只宽基 ETF', hint: '把建议仓位全部放进一只宽基 ETF；其他持仓会全部卖出。' },
+  { key: 'portfolio', label: '目标组合满仓', hint: '按目标组合权重满仓再平衡，不看仓位建议；组合里没有的持仓会卖出。' },
+]
+
+// V15：调仓预览。测算 → 逐笔风控预检 → 确认后整批提交（后端 PlaceSimOrders 再完整走一遍 sim.Checkers，任何一笔不过整批不提交）。
+function RebalanceForm({ accountId, onPlaced, adviceRequest, consumeAdvice }: { accountId: number; onPlaced: () => void; adviceRequest: number; consumeAdvice: (request: number) => boolean }) {
   const [portfolios, setPortfolios] = useState<PortfolioData[]>([])
-  const [mode, setMode] = useState<'thermo_pf' | 'strategy' | 'portfolio'>('thermo_pf')
+  const [mode, setMode] = useState<RebalanceMode>('advice')
   const [pid, setPid] = useState(0)
   const [proxy, setProxy] = useState('510300')
   const [plan, setPlan] = useState<SimPlan | null>(null)
-  const [error, setError] = useState('')
+  const [problem, setProblem] = useState<RebalanceProblem | null>(null)
+  const [placed, setPlaced] = useState('')
+  const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const rebRef = useRef<HTMLElement>(null)
   const toast = useToast()
 
   useEffect(() => {
-    api.portfolios().then(
-      (l) => {
-        setPortfolios(l)
-        setPid((cur) => cur || l[0]?.id || 0)
-        if (l.length === 0) setMode('strategy')
-      },
-      () => setMode('strategy'),
-    )
+    api.portfolios().then((l) => { setPortfolios(l); setPid((cur) => cur || l[0]?.id || 0) }, () => setPortfolios([]))
   }, [])
 
-  useEffect(() => {
-    const q = parseSimQuery()
-    if (q.action === 'rebalance') {
-      setTimeout(() => rebRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150)
-    }
-  }, [accountId])
-
-  const preview = async () => {
-    setError('')
+  const preview = useCallback(async (m: RebalanceMode) => {
+    setProblem(null)
+    setPlaced('')
     setPlan(null)
+    setLoading(true)
     try {
-      const body =
-        mode === 'strategy'
-          ? { strategyCode: proxy }
-          : { portfolioId: pid, useThermometer: mode === 'thermo_pf' }
+      const body = m === 'advice' ? { followAdvice: true, strategyCode: proxy }
+        : m === 'strategy' ? { strategyCode: proxy }
+          : { portfolioId: pid, useThermometer: m === 'thermo_pf' }
       setPlan(await api.planSimRebalance(accountId, body))
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e))
+      setProblem(rebalanceProblem(e instanceof ApiError ? e.message : String(e)))
+    } finally {
+      setLoading(false)
     }
-  }
+  }, [accountId, pid, proxy])
+  const previewRef = useRef(preview)
+  useEffect(() => { previewRef.current = preview }, [preview])
+
+  // 首页“按建议调仓”或页头按钮：切到“按首页建议”并立即测算，滚到这里。
+  useEffect(() => {
+    if (!consumeAdvice(adviceRequest)) return
+    setMode('advice')
+    void previewRef.current('advice')
+    const timer = setTimeout(() => rebRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120)
+    return () => clearTimeout(timer)
+  }, [adviceRequest, consumeAdvice])
+
   const confirmPlan = async () => {
     if (!plan) return
+    const orders = plan.plan.orders ?? []
     setBusy(true)
-    setError('')
+    setProblem(null)
     try {
-      await api.placeSimOrders(
+      const { ids } = await api.placeSimOrders(
         accountId,
-        mode === 'portfolio' ? 'rebalance' : 'strategy',
-        (plan.plan.orders ?? []).map((o) => ({ code: o.code, side: o.side, qty: o.qty, note: `${plan.plan.note}：${o.note ?? ''}` })),
+        plan.source ?? (mode === 'portfolio' ? 'rebalance' : 'strategy'),
+        orders.map((o) => ({ code: o.code, side: o.side, qty: o.qty, note: `${plan.plan.note}：${o.note ?? ''}` })),
       )
-      toast.success(`已批量提交 ${(plan.plan.orders ?? []).length} 笔调仓委托`)
+      const message = rebalancePlacedMessage(ids, orders.length)
+      toast.success(message)
+      setPlaced(message)
       setPlan(null)
       onPlaced()
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e))
+      setProblem(rebalanceProblem(e instanceof ApiError ? e.message : String(e)))
     } finally {
       setBusy(false)
     }
   }
+
   const sp = plan?.strategy
   const planOrders = plan?.plan.orders ?? []
+  const rejected = planRejections(plan)
+  const needsPortfolio = mode === 'thermo_pf' || mode === 'portfolio'
+  const canPreview = needsPortfolio ? pid > 0 : /^\d{6}$/.test(proxy)
   return (
-    <section ref={rebRef} className="panel">
+    <section ref={rebRef} className="panel" aria-label="按建议调仓" data-ux-block="rebalance-panel">
       <div className="panel-head">
-        <strong>智能跟单调仓助手</strong>
-        <span className="muted">结合今日大盘温度参考仓位与最新收盘价，自动算出每只标的应买/应卖整手股数（预览确认后才下单）</span>
+        <Scale className="h-4 w-4 text-[var(--accent)]" />
+        <strong>调仓</strong>
+        <span className="muted text-xs">按最新收盘价算出每只应买 / 应卖的整手数量，预览并通过风控预检后才下单</span>
       </div>
       <div className="sim-order flex-wrap">
-        <div className="seg sim-rebalance-modes">
-          <button className={mode === 'thermo_pf' ? 'on' : ''} onClick={() => { setMode('thermo_pf'); setPlan(null) }}>
-            组合 × 温度仓位（推荐）
-          </button>
-          <button className={mode === 'strategy' ? 'on' : ''} onClick={() => { setMode('strategy'); setPlan(null) }}>
-            单只宽基 ETF 跟单
-          </button>
-          <button className={mode === 'portfolio' ? 'on' : ''} onClick={() => { setMode('portfolio'); setPlan(null) }}>
-            组合满仓再平衡
-          </button>
+        <div className="seg sim-rebalance-modes" role="group" aria-label="调仓方式">
+          {REBALANCE_MODES.map((m) => (
+            <button key={m.key} type="button" className={mode === m.key ? 'on' : ''} aria-pressed={mode === m.key} title={m.hint}
+              onClick={() => { setMode(m.key); setPlan(null); setProblem(null) }}>{m.label}</button>
+          ))}
         </div>
-        {mode !== 'strategy' ? (
+        {needsPortfolio ? (
           portfolios.length > 0 ? (
-            <select className="sim-select" value={pid} onChange={(e) => setPid(+e.target.value)}>
-              {portfolios.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}（{p.items.length} 只标的）
-                </option>
-              ))}
+            <select className="sim-select" aria-label="目标组合" value={pid} onChange={(e) => { setPid(+e.target.value); setPlan(null) }}>
+              {portfolios.map((p) => <option key={p.id} value={p.id}>{p.name}（{p.items.length} 只标的）</option>)}
             </select>
           ) : (
-            <a href="#/portfolio" className="btn btn-ghost text-xs no-underline">
-              还没有投资组合，去创建一个（或切到单只 ETF 跟单）→
-            </a>
+            <a href={pageHref('portfolio')} className="btn btn-ghost text-xs no-underline">还没有目标组合，去建一个 →</a>
           )
         ) : (
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={mode === 'advice' ? '空仓时承接的宽基 ETF' : '宽基 ETF'}>
+            {mode === 'advice' && <span className="muted text-xs">空仓时买入</span>}
             {ETF_PROXIES.map((etf) => (
-              <button
-                key={etf.code}
-                type="button"
-                onClick={() => { setProxy(etf.code); setPlan(null) }}
-                className={`cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors ${
-                  proxy === etf.code
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                    : 'border-[var(--line-strong)] bg-[var(--bg-subtle)] text-[var(--ink-2)] hover:text-[var(--ink)]'
-                }`}
-              >
-                {etf.code} {etf.label}
+              <button key={etf.code} type="button" aria-pressed={proxy === etf.code} onClick={() => { setProxy(etf.code); setPlan(null) }}
+                className={`cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors ${proxy === etf.code
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                  : 'border-[var(--line-strong)] bg-[var(--bg-subtle)] text-[var(--ink-2)] hover:text-[var(--ink)]'}`}>
+                {etf.label} <span className="mono">{etf.code}</span>
               </button>
             ))}
-            <input
-              className="pf-weight mono text-xs"
-              placeholder="6位代码"
-              value={proxy}
-              maxLength={6}
-              onChange={(e) => setProxy(e.target.value.trim())}
-            />
+            <input className="pf-weight mono text-xs" aria-label="其他 ETF 代码" placeholder="6位代码" value={proxy} maxLength={6} onChange={(e) => { setProxy(e.target.value.trim()); setPlan(null) }} />
           </div>
         )}
-        <button className="btn btn-primary" disabled={mode !== 'strategy' ? !pid : !/^\d{6}$/.test(proxy)} onClick={preview}>
-          测算调仓清单
+        <button type="button" className="btn btn-primary" disabled={!canPreview || loading} onClick={() => void preview(mode)}>
+          {loading ? '测算中…' : '测算调仓清单'}
         </button>
       </div>
-      {error && <div className="error" style={{ margin: '0 16px 12px' }}>{error}</div>}
+      <p className="muted m-0 px-4 pb-2 text-xs">{REBALANCE_MODES.find((m) => m.key === mode)?.hint}</p>
+      {placed && <div className="mx-4 mb-3 rounded-lg border border-[var(--ok)] bg-[var(--panel-2)] px-3 py-2 text-sm text-[var(--ink)]" role="status" data-ux-block="order-feedback">{placed}。成交后持仓和风控额度会自动更新；也可在下方“委托”里撤单。</div>}
+      {problem && <div className={`${problem.kind === 'risk' || problem.kind === 'other' ? 'error' : 'notice'} mx-4 mb-3`} role="alert" data-ux-block="order-feedback">
+        <strong>{problem.title}</strong>
+        <div className="mt-1 whitespace-pre-line text-xs">{problem.detail}</div>
+        {problem.kind === 'valuation' && <a className="mt-1 inline-block text-xs" href={pageHref('overview')}>回首页看缺什么 →</a>}
+        {problem.kind === 'nodata' && <a className="mt-1 inline-block text-xs" href={pageHref('data')}>去数据健康中心补齐 →</a>}
+      </div>}
+      {loading && <div className="px-4 pb-3"><LoadingState rows={2} label="正在按最新收盘价测算并做风控预检…" /></div>}
       {sp && (
-        <div className="mx-4 mb-3 rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-xs text-[var(--ink-2)]">
-          大盘温度模型参考仓位（{sp.date}）：估值档 <strong className="text-[var(--ink)]">{TIER_TEXT[sp.tier] ?? '—'}</strong> 底仓{' '}
-          <strong className="mono text-[var(--ink)]">{fmtNumber(sp.base * 100,0)}%</strong>
-          {sp.overlay !== 0 && `，温度信号调节 ${sp.overlay > 0 ? '+' : ''}${fmtNumber(sp.overlay * 100,0)}%`} → 目标总仓位{' '}
-          <strong className="mono text-[var(--accent)]">{fmtNumber(sp.weight * 100,0)}%</strong>（保留现金 {fmtNumber(100 - sp.weight * 100,0)}%）。
+        <div className="mx-4 mb-3 grid gap-2 rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-xs text-[var(--ink-2)]">
+          <div>
+            首页建议仓位 <strong className="mono text-[var(--accent)]">{fmtNumber(sp.weight * 100, 0)}%</strong>（{sp.date}）：估值档 <strong className="text-[var(--ink)]">{TIER_TEXT[sp.tier] ?? sp.tier}</strong> 底仓{' '}
+            <strong className="mono text-[var(--ink)]">{fmtNumber(sp.base * 100, 0)}%</strong>
+            {sp.overlay !== 0 && `，温度信号 ${sp.overlay > 0 ? '+' : ''}${fmtNumber(sp.overlay * 100, 0)}%`}，保留现金 {fmtNumber(100 - sp.weight * 100, 0)}%。
+          </div>
+          <TrackRecordChip kind="position" />
         </div>
       )}
       {plan && (planOrders.length === 0 ? (
-        <div className="empty">当前持仓已接近目标仓位，无需调仓操作。</div>
+        <EmptyState title="不用调仓" hint="当前持仓已经接近建议仓位（差额不足一手）。" />
       ) : (
         <>
           <div className="table-scroll"><table className="table static">
-            <thead><tr><th>方向</th><th>证券代码 / 名称</th><th className="num">委托数量（股/份）</th><th>调仓说明</th></tr></thead>
+            <thead><tr><th>方向</th><th>证券</th><th className="num">数量（股 / 份）</th><th>说明</th><th>风控预检</th></tr></thead>
             <tbody>
-              {planOrders.map((o, i) => (
-                <tr key={i}>
-                  <td>
-                    <span className={`tag ${o.side === 'buy' ? 'tag-up' : 'tag-down'}`}>{o.side === 'buy' ? '买入' : '卖出'}</span>
-                  </td>
-                  <td>
-                    <SecName className="text-[var(--ink)]" code={o.code} name={plan.names?.[o.code]} />
-                  </td>
-                  <td className="num mono font-semibold">{qtyText(o.qty)}</td>
-                  <td className="muted small">{o.note}</td>
-                </tr>
-              ))}
+              {planOrders.map((o, i) => {
+                const reason = plan.checks?.[i] ?? ''
+                return (
+                  <tr key={i}>
+                    <td><span className={`tag ${o.side === 'buy' ? 'tag-up' : 'tag-down'}`}>{o.side === 'buy' ? '买入' : '卖出'}</span></td>
+                    <td><SecName className="text-[var(--ink)]" code={o.code} name={plan.names?.[o.code]} href={`#/watch/${o.code}`} /></td>
+                    <td className="num mono font-semibold">{qtyText(o.qty)}</td>
+                    <td className="muted small">{o.note}</td>
+                    <td className="small">{plan.checks ? (reason ? <span className="text-[var(--bad)]">不通过：{reason}</span> : <span className="text-[var(--ok)]">通过</span>) : <span className="muted">提交时检查</span>}</td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table></div>
           <div className="form-foot" style={{ padding: '8px 16px 16px' }}>
-            <span className="muted small">{plan.plan.note}</span>
+            <span className={`small ${rejected.length ? 'text-[var(--bad)]' : 'muted'}`}>
+              {rejected.length ? `${rejected.length} 笔过不了风控，整批不能提交：调整风控规则或换一种调仓方式后再测算` : plan.plan.note}
+            </span>
             <span style={{ flex: 1 }} />
             <AIScreenButton orders={planOrders} />
-            <button className="btn" onClick={() => setPlan(null)}>取消</button>
-            <button className="btn btn-primary" disabled={busy} onClick={confirmPlan}>一键提交 {planOrders.length} 笔调仓委托</button>
+            <button type="button" className="btn" onClick={() => setPlan(null)}>取消</button>
+            <button type="button" className="btn btn-primary" data-ux-block="confirm-rebalance" disabled={busy || rejected.length > 0} onClick={() => void confirmPlan()}>
+              {busy ? '提交中…' : `确认提交 ${planOrders.length} 笔委托`}
+            </button>
           </div>
         </>
       ))}
@@ -647,14 +699,15 @@ function Orders({ orders, name, accountId, onChanged, onError }: { orders: SimOr
   const columns = useMemo<DataColumn<SimOrder>[]>(() => [
     { key: 'id', label: '#', render: (o) => <span className="mono muted">{o.id}</span>, sortValue: (o) => o.id },
     { key: 'placed', label: '提交', render: (o) => <span className="mono nowrap">{o.placedDate}</span>, sortValue: (o) => o.placedDate },
-    { key: 'security', label: '证券', render: (o) => <SecName code={o.code} name={name(o.code)} kind={o.kind} /> },
+    { key: 'security', label: '证券', render: (o) => <SecName code={o.code} name={name(o.code)} kind={o.kind} href={`#/watch/${o.kind}/${o.code}`} /> },
     { key: 'side', label: '方向', render: (o) => <span className={o.side === 'buy' ? 'up' : 'down'}>{o.side === 'buy' ? '买入' : '卖出'}</span> },
     { key: 'qty', label: '数量', render: (o) => qtyText(o.qty), sortValue: (o) => o.qty, className: 'num mono' },
     { key: 'status', label: '状态', render: (o) => { const [label, cls] = STATUS[o.status] ?? [o.status, 'tag-muted']; return <><span className={`tag ${cls}`}>{label}</span>{o.reason && <div className="muted small">{o.reason}</div>}</> } },
-    { key: 'fillDate', label: '成交', render: (o) => o.fillDate || '—' },
-    { key: 'price', label: '成交价', render: (o) => o.status === 'filled' ? fmtNumber(o.fillPrice ?? 0, 3) : '—', sortValue: (o) => o.fillPrice, className: 'num mono' },
-    { key: 'amount', label: '金额', render: (o) => o.status === 'filled' ? money(o.amount ?? 0) : '—', sortValue: (o) => o.amount, className: 'num mono' },
-    { key: 'fee', label: '费用', render: (o) => o.status === 'filled' ? money(o.fee ?? 0) : '—', sortValue: (o) => o.fee, className: 'num mono' },
+    // 未成交的委托没有成交价、金额与费用：留空而不是用“—”占位，状态列已说明原因。
+    { key: 'fillDate', label: '成交', render: (o) => o.fillDate || (o.status === 'pending' ? <span className="muted">待撮合</span> : '') },
+    { key: 'price', label: '成交价', render: (o) => o.status === 'filled' ? fmtNumber(o.fillPrice ?? 0, 3) : '', sortValue: (o) => o.fillPrice, className: 'num mono' },
+    { key: 'amount', label: '金额', render: (o) => o.status === 'filled' ? money(o.amount ?? 0) : '', sortValue: (o) => o.amount, className: 'num mono' },
+    { key: 'fee', label: '费用', render: (o) => o.status === 'filled' ? money(o.fee ?? 0) : '', sortValue: (o) => o.fee, className: 'num mono' },
     { key: 'source', label: '来源 / 说明', render: (o) => <><span className="muted">{SOURCE[o.source] ?? o.source}</span>{o.note && <div className="muted">{o.note}</div>}</> },
     { key: 'actions', label: '操作 / 复盘', render: (o) => <div onClick={(e) => e.stopPropagation()}>{o.status === 'pending' && <button className="btn btn-ghost" onClick={() => cancel(o)}>撤单</button>}{o.status === 'filled' && (reviewId === o.id ? <SimReview accountId={accountId} order={o} onClose={() => setReviewId(undefined)} onSaved={onChanged} /> : <><button className="btn btn-ghost" onClick={() => setReviewId(o.id)}>复盘</button>{o.reviewTags && <div className="small">{o.reviewTags.replaceAll(',', ' · ')}</div>}{o.reviewNote && <div className="muted small whitespace-pre-wrap break-words max-w-60">{o.reviewNote}</div>}</>)}</div> },
   ], [accountId, cancel, name, onChanged, reviewId])
