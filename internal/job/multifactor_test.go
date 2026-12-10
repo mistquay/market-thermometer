@@ -11,6 +11,7 @@ import (
 	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/screen"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
 )
@@ -179,6 +180,49 @@ func TestMultiFactorBacktestAndSimProposalGoThroughRisk(t *testing.T) {
 	for _, o := range orders {
 		if o.Source != "strategy" || o.Status != sim.StatusPending {
 			t.Fatalf("order %+v", o)
+		}
+	}
+}
+
+// 选股条件同时作用于回测与模拟盘调仓提案（同一入口 backtest.MultiFactorCross），保存的方案回测与下单用同一股票池。
+func TestMultiFactorScreenAppliesToBacktestAndSimProposal(t *testing.T) {
+	r, days, now := multiFactorFixture(t)
+	ctx := t.Context()
+	// 前 20 日涨幅 ≤ 7%：剔除动量最强的 600001（约 8.3%），保留 600002–600005
+	spec := backtest.MultiFactorSpec{From: days[0], Weights: map[string]float64{"momentum": 100}, TopN: 3, CostBps: 10, StampDutyBps: 5,
+		Screen: &screen.Filter{Ret20Max: new(7.0)}}
+	res, err := r.RunMultiFactorBacktest(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first := res.Rebalances[0]; first.Universe != 0 || first.Picks == nil || len(first.Picks) != 0 {
+		t.Fatalf("首日没有 20 日涨幅数据，按选股器口径不通过条件：%+v", first)
+	}
+	for _, reb := range res.Rebalances {
+		for _, p := range reb.Picks {
+			if p.Code == "600001" {
+				t.Fatalf("%s 选入了不满足条件的 600001", reb.Decision)
+			}
+		}
+	}
+	last := res.Rebalances[len(res.Rebalances)-1]
+	if len(last.Picks) != 3 || last.Picks[0].Code != "600002" {
+		t.Fatalf("last picks %+v", last.Picks)
+	}
+	account, err := r.store.CreateSimAccount(ctx, store.SimAccount{Name: "mf-screen", Cash: 1e6, Start: days[0], Params: sim.DefaultParams()}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := r.PlanMultiFactor(ctx, account, spec, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Picks) != 3 || p.Universe != 4 {
+		t.Fatalf("proposal picks=%+v universe=%d", p.Picks, p.Universe)
+	}
+	for _, pick := range p.Picks {
+		if pick.Code == "600001" {
+			t.Fatalf("proposal must apply the same screen: %+v", p.Picks)
 		}
 	}
 }

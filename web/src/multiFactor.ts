@@ -1,5 +1,7 @@
 // 多因子截面回测前端纯函数（node --test 见 c4Batch.test.mjs）。
 import type { MultiFactorSpec, MultiFactorSummary } from './api'
+import type { ScreenerFilter } from './screenerFilters'
+import { cleanScreen, screenConditionCount, screenFromScreenerFilter } from './multiFactorScreen.ts'
 
 export const MF_FACTORS: [string, string][] = [
   ['value', '估值（PE+PB）'], ['pb', '低市净率'], ['quality', '质量（ROE / 低负债）'], ['dividend', '股息率'],
@@ -31,9 +33,10 @@ export function cleanWeights(weights: Record<string, number> | undefined): Recor
   return out
 }
 
-// 选股器 → 多因子方案（WP-8 U12）：综合打分权重（键名一致，无权重时用默认值）、成交额下限（万元）与 TopN（夹到 3–50）。
+// 选股器 → 多因子方案（WP-8 U12 / WP-8b）：综合打分权重（键名一致，无权重时用默认值）、成交额下限（万元，按近 20 日日均）、
+// TopN（夹到 3–50），以及其余筛选条件（spec.screen，后端每个决策日按当日截面过滤股票池）。
 export function prefillFromScreener(
-  filter: { factorWeights?: Record<string, number>; amtMin?: string | number } | undefined,
+  filter: (Partial<Omit<ScreenerFilter, 'factorWeights'>> & { factorWeights?: Record<string, number> }) | undefined,
   topN?: number,
 ): Partial<MultiFactorSpec> {
   const spec: Partial<MultiFactorSpec> = {}
@@ -43,6 +46,8 @@ export function prefillFromScreener(
   if (Number.isFinite(amt) && amt > 0) spec.minAvgAmount = amt
   const n = Math.trunc(Number(topN))
   if (Number.isFinite(n) && n > 0) spec.topN = Math.min(50, Math.max(3, n))
+  const screen = screenFromScreenerFilter(filter)
+  if (screen) spec.screen = screen
   return spec
 }
 
@@ -53,28 +58,14 @@ export function carriedFromScreener(prefill: Partial<MultiFactorSpec> | undefine
     prefill.weights ? '综合打分权重' : '',
     prefill.minAvgAmount != null ? '成交额下限' : '',
     prefill.topN != null ? `持股数量 ${prefill.topN}` : '',
+    prefill.screen ? `选股条件 ${screenConditionCount(prefill.screen)} 项` : '',
   ].filter(Boolean)
 }
 
-const MAX_SCREEN_NOTES = 24
-const MAX_SCREEN_NOTE_LENGTH = 80
-
-// screen 是选股页带过来、但多因子引擎无法应用的条件说明（纯文本，回测页只按文本展示）。
-export function multiFactorHref(prefill?: Partial<MultiFactorSpec>, screen?: string[]): string {
+export function multiFactorHref(prefill?: Partial<MultiFactorSpec>): string {
   const q = new URLSearchParams({ workbench: 'multifactor' })
   if (prefill && Object.keys(prefill).length) q.set('mf', JSON.stringify(prefill))
-  const notes = parseScreenNotes(screen?.length ? JSON.stringify(screen) : null)
-  if (notes) q.set('screen', JSON.stringify(notes))
   return `#/backtest?${q.toString()}`
-}
-
-export function parseScreenNotes(raw: string | null | undefined): string[] | undefined {
-  if (!raw) return undefined
-  let arr: unknown
-  try { arr = JSON.parse(raw) } catch { return undefined }
-  if (!Array.isArray(arr)) return undefined
-  const out = arr.filter((x): x is string => typeof x === 'string').map((x) => x.trim().slice(0, MAX_SCREEN_NOTE_LENGTH)).filter(Boolean).slice(0, MAX_SCREEN_NOTES)
-  return out.length ? out : undefined
 }
 
 // 解析 URL 中的预填参数：只接受已知字段与合法取值，其余丢弃。
@@ -92,6 +83,8 @@ export function parsePrefill(raw: string | null | undefined): Partial<MultiFacto
   num('minAvgAmount', 0, 1e7)
   num('topN', 3, 50)
   num('maxPerIndustry', 0, 50)
+  const screen = cleanScreen(obj.screen)
+  if (screen) out.screen = screen
   return Object.keys(out).length ? out as Partial<MultiFactorSpec> : undefined
 }
 

@@ -72,6 +72,8 @@ var ReadOnlyToolNames = []string{
 const (
 	maxScreenerRows   = 20
 	maxMultiFactorPer = 36
+	// 带选股筛选条件时每期还要重建一次全市场选股截面，只读试算的期数上限更低
+	maxMultiFactorScreenPer = 18
 )
 
 var (
@@ -387,15 +389,23 @@ func defaultLogic(v string) string {
 
 func multiFactorTool(b Backend) Tool {
 	return Tool{
-		Name:        "run_multifactor_preview",
-		Description: fmt.Sprintf("只读试算多因子截面选股回测（本地数据，不落库）：因子权重 value/pb/quality/dividend/growth/lowVol/momentum（0–100），按月/双周/周调仓，最多 %d 个调仓期（如月频约 3 年）。", maxMultiFactorPer),
-		Timeout:     120 * time.Second,
+		Name: "run_multifactor_preview",
+		Description: fmt.Sprintf("只读试算多因子截面选股回测（本地数据，不落库）：因子权重 value/pb/quality/dividend/growth/lowVol/momentum（0–100），按月/双周/周调仓，最多 %d 个调仓期（如月频约 3 年）。"+
+			"可选 screen 为与选股页同口径的选股条件（键名同选股页查询参数，如 q/board/watched，aboveMa200 为 \"1\"/\"0\"），每个调仓决策日只用当日及以前的数据过滤股票池（行业/板块/自选按当前成分），带 screen 时最多 %d 期。", maxMultiFactorPer, maxMultiFactorScreenPer),
+		Timeout: 120 * time.Second,
 		Parameters: schema(`{"type":"object","properties":{
 "from":{"type":"string","description":"YYYY-MM-DD"},"to":{"type":"string","description":"默认今天"},
 "weights":{"type":"object","properties":{"value":{"type":"number"},"pb":{"type":"number"},"quality":{"type":"number"},"dividend":{"type":"number"},"growth":{"type":"number"},"lowVol":{"type":"number"},"momentum":{"type":"number"}},"additionalProperties":false},
 "rebalance":{"type":"string","enum":["monthly","biweekly","weekly"]},"topN":{"type":"integer","minimum":3,"maximum":50},
 "weighting":{"type":"string","enum":["equal","inv_vol"]},"excludeST":{"type":"boolean"},"minAvgAmount":{"type":"number","description":"近 20 日日均成交额下限（万元）"},
-"maxPerIndustry":{"type":"integer","minimum":0,"maximum":50},"costBps":{"type":"number"}},"required":["from","weights"],"additionalProperties":false}`),
+"maxPerIndustry":{"type":"integer","minimum":0,"maximum":50},"costBps":{"type":"number"},
+"screen":{"type":"object","description":"选股条件（与选股页同口径，均为可选；百分比字段单位为 %，市值单位亿元）","properties":{
+"q":{"type":"string","description":"代码/名称关键字"},"industry":{"type":"string","description":"通达信行业代码或名称"},"board":{"type":"string","description":"通达信行业/概念板块代码或名称"},
+"peMin":{"type":"number"},"peMax":{"type":"number"},"pbMin":{"type":"number"},"pbMax":{"type":"number"},
+"pePctMax":{"type":"number","description":"近 5 年 PE 分位上限 0–100"},"pbPctMax":{"type":"number","description":"近 5 年 PB 分位上限 0–100"},"industryPePctMax":{"type":"number","description":"行业内 PE 分位上限 0–100"},
+"mvMin":{"type":"number","description":"总市值下限（亿元）"},"mvMax":{"type":"number"},"ret20Min":{"type":"number","description":"前 20 日涨跌下限（%）"},"ret20Max":{"type":"number"},
+"roeMin":{"type":"number"},"divYieldMin":{"type":"number"},"profitYoYMin":{"type":"number"},"debtRatioMax":{"type":"number"},"vol20Max":{"type":"number","description":"20 日年化波动上限（%）"},
+"aboveMa200":{"type":"string","enum":["1","0"],"description":"1 站上 MA200，0 位于下方"},"watched":{"type":"boolean","description":"仅自选（按当前自选清单）"}},"additionalProperties":false}},"required":["from","weights"],"additionalProperties":false}`),
 		Execute: func(ctx context.Context, args json.RawMessage) (any, error) {
 			var spec backtest.MultiFactorSpec
 			if err := DecodeArgs(args, &spec); err != nil {
@@ -407,8 +417,12 @@ func multiFactorTool(b Backend) Tool {
 			if err := spec.Validate(); err != nil {
 				return nil, &ArgError{Msg: err.Error()}
 			}
-			if n := rebalancePeriods(spec); n > maxMultiFactorPer {
-				return nil, &ArgError{Msg: fmt.Sprintf("调仓期数约 %d 期，超过只读试算上限 %d 期，请缩短区间或降低调仓频率", n, maxMultiFactorPer)}
+			limit := maxMultiFactorPer
+			if spec.Screen != nil {
+				limit = maxMultiFactorScreenPer
+			}
+			if n := rebalancePeriods(spec); n > limit {
+				return nil, &ArgError{Msg: fmt.Sprintf("调仓期数约 %d 期，超过只读试算上限 %d 期，请缩短区间或降低调仓频率", n, limit)}
 			}
 			return b.MultiFactorPreview(ctx, spec)
 		},

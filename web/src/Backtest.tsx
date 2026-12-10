@@ -766,7 +766,7 @@ export default function Backtest() {
       ) : workbench === 'combo' ? (
         <ComboWorkbench />
       ) : workbench === 'multifactor' ? (
-        <MultiFactorBacktest key={JSON.stringify([launch.mf ?? {}, launch.screen ?? []])} prefill={launch.mf} screenNotes={launch.screen} />
+        <MultiFactorBacktest key={JSON.stringify(launch.mf ?? {})} prefill={launch.mf} />
       ) : (
         <>
 

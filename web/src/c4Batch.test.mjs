@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { carriedFromScreener, cleanWeights, defaultMultiFactorSpec, multiFactorHref, parsePrefill, parseScreenNotes, prefillFromScreener, summaryTiles, totalWeight, MF_FACTORS } from './multiFactor.ts'
+import { carriedFromScreener, cleanWeights, defaultMultiFactorSpec, multiFactorHref, parsePrefill, prefillFromScreener, summaryTiles, totalWeight, MF_FACTORS } from './multiFactor.ts'
+import { SCREENER_INIT } from './screenerFilters.ts'
 import { requestTimeoutMs, LONG_TIMEOUT_MS } from './api/timeouts.ts'
 
 test('多因子默认方案与权重清洗', () => {
@@ -34,16 +35,17 @@ test('选股器 TopN 夹到多因子引擎的 3–50 区间', () => {
   assert.equal(prefillFromScreener({}, 12.7).topN, 12)
 })
 
-test('未应用的选股条件以纯文本随链接带到回测页', () => {
-  const notes = ['5年PE分位 ≤ 20%', '行业 银行']
-  const href = multiFactorHref({ topN: 10 }, notes)
-  const query = new URLSearchParams(href.split('?')[1])
-  assert.deepEqual(parseScreenNotes(query.get('screen')), notes)
-  assert.equal(new URLSearchParams(multiFactorHref({ topN: 10 }, []).split('?')[1]).get('screen'), null)
-  assert.equal(parseScreenNotes('{bad'), undefined)
-  assert.equal(parseScreenNotes(JSON.stringify({ a: 1 })), undefined)
-  assert.deepEqual(parseScreenNotes(JSON.stringify([1, ' ok ', '', 'x'.repeat(200)])), ['ok', 'x'.repeat(80)])
-  assert.equal(parseScreenNotes(JSON.stringify(Array.from({ length: 40 }, (_, i) => `c${i}`))).length, 24)
+test('选股条件作为 spec.screen 随链接带到回测页并严格解析（WP-8b）', () => {
+  const filter = { ...SCREENER_INIT, pePctMax: '20', industry: '880471', aboveMa200: '1', amtMin: '5000', asOf: '2024-01-02', kind: 'all', sort: 'pe' }
+  const prefill = prefillFromScreener(filter, 15)
+  // 成交额下限按近 20 日日均带入 minAvgAmount，不再按单日成交额重复过滤；类别、截面日期与排序不是股票池条件
+  assert.deepEqual(prefill, { minAvgAmount: 5000, topN: 15, screen: { pePctMax: 20, mvMin: 50, industry: '880471', aboveMa200: '1' } })
+  const raw = new URLSearchParams(multiFactorHref(prefill).split('?')[1]).get('mf')
+  assert.deepEqual(parsePrefill(raw), prefill)
+  assert.equal(new URLSearchParams(multiFactorHref(prefill).split('?')[1]).get('screen'), null)
+  // URL 里的条件只接受已知键与合法取值
+  assert.deepEqual(parsePrefill(JSON.stringify({ topN: 10, screen: { peMax: '25', evil: 1, aboveMa200: 'yes', watched: 'true', q: ' 银行 ', mvMin: 'abc' } })), { topN: 10, screen: { peMax: 25, q: '银行' } })
+  assert.deepEqual(parsePrefill(JSON.stringify({ topN: 10, screen: { kind: 'fund' } })), { topN: 10 })
 })
 
 test('结果摘要卡片', () => {
@@ -63,4 +65,5 @@ test('回测页只说明实际带入的参数', () => {
   assert.deepEqual(carriedFromScreener(undefined), [])
   assert.deepEqual(carriedFromScreener({ topN: 20 }), ['持股数量 20'])
   assert.deepEqual(carriedFromScreener({ weights: { value: 1 }, minAvgAmount: 3000, topN: 8 }), ['综合打分权重', '成交额下限', '持股数量 8'])
+  assert.deepEqual(carriedFromScreener({ topN: 8, screen: { peMin: 5, peMax: 20, mvMin: 50 } }), ['持股数量 8', '选股条件 2 项'])
 })
