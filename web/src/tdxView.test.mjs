@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { flowAmount, flowSignClass, beijingTimeLabel, inCnTradingSession, shouldAutoRefresh, topBoardValueText, splitBoardTags, industrySourceLabel, benchmarkSourceLabel } from './tdxView.ts'
+import { flowAmount, flowSignClass, beijingTimeLabel, inCnTradingSession, shouldAutoRefresh, topBoardValueText, splitBoardTags, industrySourceLabel, benchmarkSourceLabel, secLabel, unusualDirClass, beijingDate, unusualFreshness, unusualCardState, unusualRefreshMs } from './tdxView.ts'
 
 test('flowAmount 万/亿缩写与符号', () => {
   assert.equal(flowAmount(624425984), '6.2 亿')
@@ -88,4 +88,56 @@ test('行业来源与基准来源中文映射', () => {
   assert.equal(benchmarkSourceLabel('tdx_members'), '成分等权')
   assert.equal(benchmarkSourceLabel('benchmark'), '整体基准')
   assert.equal(benchmarkSourceLabel(undefined), '—')
+})
+// ---- V2：盘中异动 ----
+
+test('secLabel 缺名时显示“代码（名称同步中）”，不拿代码冒充名称', () => {
+  assert.deepEqual(secLabel('600519', '贵州茅台'), { text: '贵州茅台', pending: false })
+  assert.deepEqual(secLabel('920670', '920670'), { text: '920670（名称同步中）', pending: true })
+  assert.deepEqual(secLabel('920670', ''), { text: '920670（名称同步中）', pending: true })
+  assert.deepEqual(secLabel('920670', undefined), { text: '920670（名称同步中）', pending: true })
+})
+
+test('unusualDirClass 方向着色', () => {
+  assert.equal(unusualDirClass(1), 'up')
+  assert.equal(unusualDirClass(-1), 'down')
+  assert.equal(unusualDirClass(0), '')
+  assert.equal(unusualDirClass(undefined), '')
+})
+
+test('unusualFreshness 今天写时间与几秒前，旧交易日写收盘数据', () => {
+  const now = Date.UTC(2026, 11, 10, 2, 0, 20) // 北京时间 10:00:20
+  const asOf = Date.UTC(2026, 11, 10, 2, 0, 5) // 北京时间 10:00:05
+  assert.equal(beijingDate(now), '2026-12-10')
+  assert.equal(unusualFreshness(asOf, '2026-12-10', now), '10:00:05（15 秒前）')
+  assert.equal(unusualFreshness(asOf, '2026-12-10', now + 120_000), '10:00:05（2 分钟前）')
+  assert.equal(unusualFreshness(asOf, '2026-12-09', now), '12-09 收盘数据')
+  assert.equal(unusualFreshness(0, '', now), '—')
+})
+
+test('unusualCardState 白话状态，原始错误只进 detail', () => {
+  const base = { available: true, items: [], asOf: 0 }
+  assert.deepEqual(unusualCardState({ ...base, warming: true, elapsedSec: 3.4 }, false), { kind: 'warming', label: '正在采集今日异动（已用 3 秒）…' })
+  const down = unusualCardState({ available: false, reason: 'context deadline exceeded', items: [], asOf: 0 }, false)
+  assert.equal(down.kind, 'unavailable')
+  assert.ok(!down.title.includes('deadline') && !down.hint.includes('deadline'))
+  assert.equal(down.detail, 'context deadline exceeded')
+  assert.equal(unusualCardState(base, false).kind, 'empty')
+  assert.equal(unusualCardState({ ...base, mineCount: 0 }, true).title, '还没有自选或持仓')
+  assert.equal(unusualCardState({ ...base, mineCount: 3 }, true).title, '你的自选和持仓今天没有异动')
+  const stale = unusualCardState({ ...base, items: [{}], stale: true, reason: 'i/o timeout', asOf: Date.UTC(2026, 11, 10, 2, 0, 5) }, false)
+  assert.equal(stale.kind, 'ok')
+  assert.ok(stale.staleNote.includes('10:00:05') && !stale.staleNote.includes('timeout'))
+  assert.equal(stale.staleDetail, 'i/o timeout')
+  assert.deepEqual(unusualCardState({ ...base, items: [{}] }, false), { kind: 'ok', staleNote: '', staleDetail: '' })
+})
+
+test('unusualRefreshMs 采集中 2 秒、交易时段 15 秒、其余不刷新', () => {
+  const session = Date.UTC(2026, 11, 10, 2, 0, 0) // 周四 10:00
+  const closed = Date.UTC(2026, 11, 10, 8, 0, 0) // 周四 16:00
+  assert.equal(unusualRefreshMs({ available: true, warming: true }, closed, false), 2000)
+  assert.equal(unusualRefreshMs({ available: true }, session, false), 15000)
+  assert.equal(unusualRefreshMs(null, session, false), 15000)
+  assert.equal(unusualRefreshMs({ available: true }, closed, false), null)
+  assert.equal(unusualRefreshMs({ available: true, warming: true }, session, true), null)
 })

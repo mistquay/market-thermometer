@@ -63,3 +63,70 @@ export function benchmarkSourceLabel(source: string | undefined): string {
   const labels: Record<string, string> = { etf: '行业 ETF', tdx_members: '成分等权', benchmark: '整体基准' }
   return labels[source as string] ?? '—'
 }
+// ---- V2：盘中异动（后台采集器）----
+
+// 证券显示名：名称缺失（空或等于代码）时写“代码（名称同步中）”，不拿代码冒充名称。
+export function secLabel(code: string, name: string | null | undefined): { text: string; pending: boolean } {
+  const n = (name ?? '').trim()
+  if (!n || n === code) return { text: `${code}（名称同步中）`, pending: true }
+  return { text: n, pending: false }
+}
+
+// 异动方向着色：1 偏多 → up（红），-1 偏空 → down（绿），其余不着色。
+export function unusualDirClass(dir: number | null | undefined): '' | 'up' | 'down' {
+  if (dir === 1) return 'up'
+  if (dir === -1) return 'down'
+  return ''
+}
+
+// 北京时间日期 YYYY-MM-DD。
+export function beijingDate(ms: number): string {
+  return new Date(ms + 8 * 3600 * 1000).toISOString().slice(0, 10)
+}
+
+// 数据时间说明：今天的数据写“HH:mm:ss（N 秒前）”，不是今天的写“MM-DD 收盘数据”。
+export function unusualFreshness(asOfMs: number | null | undefined, day: string | null | undefined, nowMs: number): string {
+  if (day && /^\d{4}-\d{2}-\d{2}$/.test(day) && day !== beijingDate(nowMs)) return `${day.slice(5)} 收盘数据`
+  if (asOfMs == null || !Number.isFinite(asOfMs) || asOfMs <= 0) return '—'
+  const ago = Math.max(0, Math.round((nowMs - asOfMs) / 1000))
+  const agoText = ago < 60 ? `${ago} 秒前` : ago < 3600 ? `${Math.floor(ago / 60)} 分钟前` : `${Math.floor(ago / 3600)} 小时前`
+  return `${beijingTimeLabel(asOfMs)}（${agoText}）`
+}
+
+export type UnusualCardState =
+  | { kind: 'warming'; label: string }
+  | { kind: 'unavailable'; title: string; hint: string; detail: string }
+  | { kind: 'empty'; title: string; hint: string }
+  | { kind: 'ok'; staleNote: string; staleDetail: string }
+
+type UnusualRespLike = { available: boolean; reason?: string; items: unknown[]; warming?: boolean; elapsedSec?: number; stale?: boolean; asOf: number; mineCount?: number }
+
+// 把接口结果折成卡片状态：原始错误串只进 detail（悬停），界面显示白话。
+export function unusualCardState(resp: UnusualRespLike, mineOnly: boolean): UnusualCardState {
+  if (resp.available && resp.warming) {
+    const sec = Math.max(0, Math.round(resp.elapsedSec ?? 0))
+    return { kind: 'warming', label: `正在采集今日异动（已用 ${sec} 秒）…` }
+  }
+  if (!resp.available) {
+    return { kind: 'unavailable', title: '盘中异动暂时取不到', hint: '通达信行情服务器没有响应，系统会自动重试，稍后再看。', detail: resp.reason ?? '' }
+  }
+  if (resp.items.length === 0) {
+    if (mineOnly) {
+      return (resp.mineCount ?? 0) === 0
+        ? { kind: 'empty', title: '还没有自选或持仓', hint: '在看盘页把股票加入自选后，这里会只显示与你有关的异动。' }
+        : { kind: 'empty', title: '你的自选和持仓今天没有异动', hint: '切到“全部”查看全市场最新异动。' }
+    }
+    return { kind: 'empty', title: '今天还没有异动', hint: '异动从 9:15 集合竞价开始出现。' }
+  }
+  if (resp.stale) {
+    return { kind: 'ok', staleNote: `最近一次更新失败，下面是 ${beijingTimeLabel(resp.asOf)} 的数据，正在自动重试。`, staleDetail: resp.reason ?? '' }
+  }
+  return { kind: 'ok', staleNote: '', staleDetail: '' }
+}
+
+// 下次刷新间隔（毫秒）：采集中 2 秒；交易时段且页面可见 15 秒（后台每 20 秒采集）；其余不自动刷新。
+export function unusualRefreshMs(resp: { available: boolean; warming?: boolean } | null, nowMs: number, hidden: boolean): number | null {
+  if (hidden) return null
+  if (resp?.available && resp.warming) return 2_000
+  return inCnTradingSession(nowMs) ? 15_000 : null
+}
