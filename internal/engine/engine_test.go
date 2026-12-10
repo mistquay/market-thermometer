@@ -175,14 +175,11 @@ func TestComputeAbsentDimensionIsDisabled(t *testing.T) {
 			t.Fatalf("day %d: absent breadth %+v vs disabled %+v", i, a, b)
 		}
 	}
-	degraded := 0
-	for _, d := range enabled {
-		if d.Degraded {
-			degraded++
+	// 其余维度预热完成之后（分位窗口最少 60 天，加上均值与 T-1 的几天），缺广度不应让任何一天降级。
+	for i, d := range enabled[200:] {
+		if d.Degraded || math.IsNaN(d.TBase) {
+			t.Fatalf("day %d: absent breadth must not degrade or drop T: %+v", 200+i, d)
 		}
-	}
-	if degraded != 0 {
-		t.Fatalf("absent dimension must not degrade any day, got %d", degraded)
 	}
 }
 
