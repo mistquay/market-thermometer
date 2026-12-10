@@ -29,7 +29,7 @@ const Name = "stockdb"
 func init() {
 	plugin.MustRegister(plugin.Manifest{Name: Name, Kind: plugin.KindStock, Label: "free-stockdb（本机）",
 		Description:  "本机离线数据库，提供证券清单（含退市）、不复权日线与除权乘数；需先启动 stockdb.exe",
-		Capabilities: []string{"list", "bars"},
+		Capabilities: []string{"list", "bars", "valuation"},
 		Config:       []plugin.Field{{Key: "url", Label: "接口地址", Help: "默认 http://127.0.0.1:7899"}}})
 	ds.RegisterStock(Name, func(env ds.Env) (ds.StockSource, error) {
 		base := "http://127.0.0.1:7899"
@@ -62,6 +62,9 @@ func (s *Source) TakeExt() map[string][]ds.StockExt {
 	return out
 }
 
+// ProvidesValuation 表示日 K 扩展字段带 PE(TTM) / PB（实现 ds.ValuationProvider）。
+func (s *Source) ProvidesValuation() bool { return true }
+
 // TakeNames 返回并清空自上次调用以来拉取日线时记下的证券名称（实现 ds.NameCollector）。
 func (s *Source) TakeNames() map[string]string {
 	s.mu.Lock()
@@ -91,9 +94,10 @@ func (s *Source) get(ctx context.Context, query string, v any) error {
 	return nil
 }
 
-// LocalDividends 只探测已运行的本机服务，复权表按单只股票读取。
-func LocalDividends(ctx context.Context, codes []string, from, to string) ([]ds.CashDividend, map[string]bool, error) {
-	const base = "http://127.0.0.1:7899/?json=1&"
+// LocalDividends 读取复权表中的现金分红（按单只股票读取，不发全市场查询）。地址跟随 stocks.options.stockdb.url；
+// 只探测已运行的服务：3 秒短超时、不重试、不跟随重定向，服务没启动时快速失败。
+func (s *Source) LocalDividends(ctx context.Context, codes []string, from, to string) ([]ds.CashDividend, map[string]bool, error) {
+	base := s.base + "/?json=1&"
 	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if _, err := ds.GetBodyOnce(ctx, client, base+"cmd=len&t="+tblDaily, nil); err != nil {
 		return nil, nil, err

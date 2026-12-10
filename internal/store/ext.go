@@ -173,9 +173,11 @@ func (s *Store) ExtStats(ctx context.Context) (codes, rows int, first, last stri
 	return
 }
 
+// ExtCoveredFrom 返回估值扩展字段已覆盖到 from 之后首根日线的股票。只有开高低收、没有 PE / PB 的行
+// （例如 tdx 日常同步写入的）不算覆盖，否则这些股票会被回填永久跳过。
 func (s *Store) ExtCoveredFrom(ctx context.Context, from string) (map[string]bool, error) {
 	rows, err := s.duck.QueryContext(ctx, `SELECT e.code
-		FROM (SELECT code, MIN(d) AS m FROM stock_daily_ext GROUP BY code) e
+		FROM (SELECT code, MIN(d) AS m FROM stock_daily_ext WHERE pe_ttm IS NOT NULL OR pb IS NOT NULL GROUP BY code) e
 		JOIN (SELECT code, MIN(d) AS mb FROM stock_bar WHERE d >= ? GROUP BY code) b ON e.code = b.code
 		WHERE e.m <= b.mb`, dateInt(from))
 	if err != nil {

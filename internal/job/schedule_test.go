@@ -337,22 +337,22 @@ func TestSchedulerRetryUntilComplete(t *testing.T) {
 
 func TestSchedulerDeadline(t *testing.T) {
 	ctx := context.Background()
-	clock := at("2026-10-01", "21:59") // 国庆休市（周四）
+	clock := at("2026-10-15", "21:59") // 周四，交易日历未标休市
 	s, pr := newTestScheduler(t, &clock)
 	s.tick(ctx)
-	clock = at("2026-10-01", "22:00")
+	clock = at("2026-10-15", "22:00")
 	s.tick(ctx) // 截止：没有当日数据 → 视为非交易日，不推送
 	if pr.syncs != 2 || pr.dispatches != 0 {
-		t.Fatalf("holiday: %+v", pr)
+		t.Fatalf("no data at deadline: %+v", pr)
 	}
-	clock = at("2026-10-01", "23:00")
+	clock = at("2026-10-15", "23:00")
 	s.tick(ctx)
 	if pr.syncs != 2 {
 		t.Fatalf("ran after deadline: %+v", pr)
 	}
 
 	// 截止时有当日数据但降级：照常推送
-	clock = at("2026-10-09", "22:00")
+	clock = at("2026-10-16", "22:00")
 	pr.have, pr.degraded = true, true
 	s.tick(ctx)
 	if pr.dispatches != 1 {
@@ -518,5 +518,53 @@ func TestSchedulerManualStocksPreventsAutomaticStart(t *testing.T) {
 	s.tickStocks(ctx)
 	if probe.syncs != 1 || probe.dispatches != 1 {
 		t.Fatalf("manual mode suppressed fast sync or dispatch: %+v", probe)
+	}
+}
+
+// 工作日节假日（交易日历休市）不跑每日同步：不在 17:30–22:00 反复重试，也不会在截止时告警。
+func TestSchedulerSkipsWeekdayHoliday(t *testing.T) {
+	ctx := t.Context()
+	clock := at("2026-10-07", "18:00") // 国庆休市（周三）
+	s, pr := newTestScheduler(t, &clock)
+	s.tick(ctx)
+	if pr.syncs != 0 || pr.dispatches != 0 {
+		t.Fatalf("ran on holiday: %+v", pr)
+	}
+	if done, err := s.runner.store.Setting(ctx, SettingScheduleDone); err != nil || done != "2026-10-07" {
+		t.Fatalf("schedule done = %q, %v", done, err)
+	}
+	clock = at("2026-10-07", "22:00")
+	s.tick(ctx)
+	if pr.syncs != 0 {
+		t.Fatalf("retried on holiday: %+v", pr)
+	}
+	clock = at("2026-10-08", "17:30") // 节后第一个交易日照常同步
+	s.tick(ctx)
+	if pr.syncs != 1 {
+		t.Fatalf("next trading day: %+v", pr)
+	}
+}
+
+// 全市场任务过期超过 24 小时只跳过全市场同步本身，日常维护照常进行。
+func TestStaleFullMarketTaskStillRunsMaintenance(t *testing.T) {
+	ctx := t.Context()
+	clock := at("2026-12-03", "18:00")
+	s, _ := newTestScheduler(t, &clock)
+	st := s.runner.store
+	var calls int
+	s.syncStocks = func(context.Context) error { calls++; return nil }
+	due := clock.Add(-48 * time.Hour)
+	if err := st.SetSettings(ctx, map[string]string{
+		settingFullStocksDue:  due.Format(time.RFC3339Nano),
+		settingFullStocksDate: "2026-12-01",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.tickStocks(ctx)
+	if calls != 0 {
+		t.Fatalf("stale full-market task ran %d times", calls)
+	}
+	if done, err := st.Setting(ctx, settingMaintenanceDone); err != nil || done != "2026-12-03" {
+		t.Fatalf("maintenance done = %q, %v; want today", done, err)
 	}
 }
