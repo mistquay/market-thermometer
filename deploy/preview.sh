@@ -68,9 +68,13 @@ main_port="${main_port:-8080}"
 
 pv_dir() { printf '%s/pr-%s' "$PREVIEW_ROOT" "$1"; }
 
-# pv_env_get <编号> <KEY>：读预览实例自己的 .env。
+# pv_env_get <编号> <KEY>：读预览实例自己的 .env；文件不存在（半途失败留下的目录）时输出空串并成功，
+# 否则在 set -e + pipefail 下 `x="$(pv_env_get …)"` 会直接中止，down 就清理不掉残留。
 pv_env_get() {
-	sed -n "s/^$2=//p" "$(pv_dir "$1")/.env" 2>/dev/null | tail -n 1
+	local f
+	f="$(pv_dir "$1")/.env"
+	[[ -f "$f" ]] || return 0
+	sed -n "s/^$2=//p" "$f" | tail -n 1
 }
 
 pv_compose() {
