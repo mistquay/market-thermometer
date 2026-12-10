@@ -106,7 +106,7 @@ export default function Home() {
         <div className="panel flex flex-col items-center justify-center gap-4 py-16 text-center">
           <div className="text-sm font-semibold text-[var(--ink)]">尚未安装或启用 Polymarket 数据源插件</div>
           <p className="m-0 max-w-md text-xs leading-relaxed text-[var(--ink-2)]">
-            前往「插件与模块」页面点击一键安装「Polymarket」插件后，无需重启服务即可立即开始拉取事件与盘口。
+            前往「系统 → 插件」页面点击一键安装「Polymarket」插件后，无需重启服务即可立即开始拉取事件与盘口。
           </p>
           <a href="#/plugins" className="btn btn-primary no-underline">
             前往插件商店一键安装 →

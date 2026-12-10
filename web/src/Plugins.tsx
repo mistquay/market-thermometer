@@ -8,7 +8,6 @@ import {
   Download,
   FolderGit2,
   Globe,
-  LayoutGrid,
   Play,
   Plus,
   Power,
@@ -22,10 +21,9 @@ import {
 import { api, ApiError, type PluginInfo, type PluginSource } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
 import { Modal } from './ui/Modal'
-import { MODULE_DEFS, withModuleDefaults } from './moduleCatalog'
-import { ModulePresetPicker } from './ModulePresetPicker'
+import { pageHref } from './navigationModel'
 
-type CenterTab = 'market' | 'installed' | 'modules' | 'sources'
+type CenterTab = 'market' | 'installed' | 'sources'
 type TestResult = { busy: boolean; text?: string; error?: string }
 
 const CATEGORY_FILTER = [
@@ -152,24 +150,6 @@ export default function Plugins() {
     load()
   }
 
-  const toggleModule = async (key: string, nextVal: boolean) => {
-    try {
-      const saved = await api.saveUIModules({ ...modules, [key]: nextVal })
-      notifyModulesChanged(saved)
-      const def = MODULE_DEFS.find((item) => item.key === key)
-      toast.success(def?.kind === 'card' ? `${nextVal ? '已在首页显示' : '已从首页隐藏'}「${def.label}」` : `${nextVal ? '已在左侧栏启用' : '已从左侧栏隐藏'}模块`)
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e))
-    }
-  }
-
-  // WP-21：场景预设一次性写入整套模块开关；失败时抛给预设组件在预览里显示原因。
-  const applyModulePreset = async (next: Record<string, boolean>) => {
-    const saved = await api.saveUIModules(next)
-    notifyModulesChanged(saved)
-    toast.success('已更新模块开关，侧栏与首页卡片已同步')
-  }
-
   const addSource = async () => {
     if (!srcURL.trim() || !srcPassword) return
     const password = srcPassword
@@ -256,11 +236,12 @@ export default function Plugins() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="m-0">插件商店与功能模块</h1>
+            <h1 className="m-0">插件</h1>
             <span className="tag tag-ok">全插件子进程解耦架构</span>
           </div>
           <p className="sub mt-1">
             管理独立进程插件。远程源使用 HTTPS，安装包须提供 SHA256 校验和。
+            功能模块开关（显示或隐藏回测、模拟盘、加密、Polymarket 等页面）已移到 <a href={pageHref('settings', { tab: 'account' })}>系统设置 → 账户</a>。
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -289,10 +270,6 @@ export default function Plugins() {
           已安装插件
           <span className="tag tag-ok">{installedCount}</span>
           {updatableCount > 0 && <span className="tag tag-warn">{updatableCount} 可更新</span>}
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'modules'} className={`tab-btn ${tab === 'modules' ? 'on' : ''}`} onClick={() => setTab('modules')}>
-          <LayoutGrid className="h-4 w-4" />
-          侧栏功能模块开关
         </button>
         <button type="button" role="tab" aria-selected={tab === 'sources'} className={`tab-btn ${tab === 'sources' ? 'on' : ''}`} onClick={() => setTab('sources')}>
           <FolderGit2 className="h-4 w-4" />
@@ -528,48 +505,6 @@ export default function Plugins() {
             </div>
           )}
         </>
-      )}
-
-      {/* Tab 3: 侧边栏可选功能模块开关 */}
-      {tab === 'modules' && (
-        <section className="panel overflow-hidden">
-          <div className="panel-head border-b border-[var(--line)]">
-            <LayoutGrid className="h-4 w-4 text-[var(--accent)]" />
-            <strong>自定义侧栏页面与首页卡片</strong>
-            <span className="muted text-xs">按需精简界面：关闭不用的模块后，侧栏与二级子导航、首页卡片立即隐藏，数据不会丢失</span>
-          </div>
-          <ModulePresetPicker modules={modules} onApply={applyModulePreset} className="border-b border-[var(--line)] px-5 pt-4 pb-4" />
-          <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2">
-            {MODULE_DEFS.map((m) => {
-              const on = !!withModuleDefaults(modules)[m.key]
-              return (
-                <div
-                  key={m.key}
-                  className={`flex items-start justify-between gap-4 rounded-xl border p-4 transition-colors ${
-                    on ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)]/30' : 'border-[var(--line)] bg-[var(--bg-subtle)]'
-                  }`}
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <strong className="text-sm font-semibold text-[var(--ink)]">{m.label}</strong>
-                      <span className="tag tag-muted">{m.badge}</span>
-                    </div>
-                    <p className="m-0 text-xs leading-relaxed text-[var(--ink-2)]">{m.desc}</p>
-                    {m.pluginHint && <div className="text-[11px] text-[var(--ink-3)]">{m.pluginHint}</div>}
-                  </div>
-                  <label className="relative inline-flex shrink-0 cursor-pointer items-center pt-1">
-                    <input
-                      type="checkbox"
-                      className="h-4.5 w-4.5 cursor-pointer accent-[var(--accent)]"
-                      checked={on}
-                      onChange={(e) => toggleModule(m.key, e.target.checked)}
-                    />
-                  </label>
-                </div>
-              )
-            })}
-          </div>
-        </section>
       )}
 
       {/* Tab 4: 官方与第三方插件源仓库管理 */}

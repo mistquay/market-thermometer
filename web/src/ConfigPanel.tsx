@@ -23,7 +23,16 @@ function networkDraft(cfg: AppConfig): NetworkDraft {
  * P9-B3：系统配置面板。AppConfig 由 Settings 统一托管并下发（resp），本面板只编辑网络与基础字段的草稿，
  * 保存时以最新共享快照合并草稿，保存结果经 onConfigSaved 回写父级，避免跨卡片整份 PUT 互相覆盖。
  */
-export function ConfigPanel({ resp, onConfigSaved, onSaved }: { resp: AppConfigResp; onConfigSaved: (r: AppConfigSaveResp) => void; onSaved?: () => void }) {
+export type ConfigSection = 'network' | 'password' | 'storage'
+
+export function ConfigPanel({ resp, onConfigSaved, onSaved, sections }: {
+  resp: AppConfigResp
+  onConfigSaved: (r: AppConfigSaveResp) => void
+  onSaved?: () => void
+  /** V16：设置页分组后只渲染其中几块（数据与网络：network + storage；账户：password）。缺省全部渲染。 */
+  sections?: ConfigSection[]
+}) {
+  const show = (section: ConfigSection) => !sections || sections.includes(section)
   const [draft, setDraft] = useState<NetworkDraft>(() => networkDraft(resp.config))
   const [eng, setEng] = useState<EngineStats | null>(resp.engineStats ?? null)
   const [tickBooks, setTickBooks] = useState(0)
@@ -288,6 +297,7 @@ export function ConfigPanel({ resp, onConfigSaved, onSaved }: { resp: AppConfigR
         </div>
       )}
 
+      {show('network') && <>
       {/* 1. 网络代理与基础参数 */}
       <section className="panel overflow-hidden">
         <div className="panel-head border-b border-[var(--line)]">
@@ -356,7 +366,9 @@ export function ConfigPanel({ resp, onConfigSaved, onSaved }: { resp: AppConfigR
           </button>
         </div>
       </section>
+      </>}
 
+      {show('password') && <>
       {/* 2. 管理员密码修改 */}
       <section className="panel overflow-hidden">
         <div className="panel-head border-b border-[var(--line)]">
@@ -382,7 +394,9 @@ export function ConfigPanel({ resp, onConfigSaved, onSaved }: { resp: AppConfigR
           </button>
         </div>
       </section>
+      </>}
 
+      {show('storage') && <>
       {/* 3. 三库冷热物理分层与数据存储治理 */}
       <section className="panel overflow-hidden">
         <div className="panel-head flex-wrap border-b border-[var(--line)]">
@@ -577,6 +591,7 @@ export function ConfigPanel({ resp, onConfigSaved, onSaved }: { resp: AppConfigR
           )}
         </div>
       </section>
+      </>}
     </div>
   )
 }
