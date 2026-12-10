@@ -106,10 +106,16 @@ export function modulePresetDiff(current: Record<string, boolean> | null | undef
   return diff
 }
 
+/** 两组开关在已知模块键上的生效值是否完全相同（清单之外的键不参与比较）。 */
+export function sameModuleSwitches(a: Record<string, boolean> | null | undefined, b: Record<string, boolean> | null | undefined): boolean {
+  const left = withModuleDefaults(a)
+  const right = withModuleDefaults(b)
+  return MODULE_DEFS.every((def) => (left[def.key] === true) === (right[def.key] === true))
+}
+
 /** 当前生效开关与哪个预设完全一致（只比较已知模块键）；都不一致时返回 null。 */
 export function matchModulePreset(current: Record<string, boolean> | null | undefined): ModulePreset | null {
-  const effective = withModuleDefaults(current)
-  return MODULE_PRESETS.find((preset) => MODULE_DEFS.every((def) => (effective[def.key] === true) === (preset.modules[def.key] === true))) ?? null
+  return MODULE_PRESETS.find((preset) => sameModuleSwitches(current, preset.modules)) ?? null
 }
 
 /** 将要开启的模块里需要配合插件使用的提示（预设本身不安装插件）。 */

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  MODULE_DEFS, MODULE_PRESETS, applyModulePreset, defaultModules, matchModulePreset, modulePresetDiff, modulePresetPluginHints, withModuleDefaults,
+  MODULE_DEFS, MODULE_PRESETS, applyModulePreset, defaultModules, matchModulePreset, modulePresetDiff, modulePresetPluginHints, sameModuleSwitches,
+  withModuleDefaults,
 } from './moduleCatalog.ts'
 
 const keys = (defs) => defs.map((def) => def.key)
@@ -85,4 +86,11 @@ test('plugin hints only mention modules that the preset turns on', () => {
   assert.ok(hints.some((hint) => hint.includes('加密行情')))
   assert.ok(hints.some((hint) => hint.includes('Polymarket')))
   assert.deepEqual(modulePresetPluginHints(modulePresetDiff(serverDefaults, preset('quant'))), [])
+})
+
+test('sameModuleSwitches compares effective known keys only (undo is offered only while switches still equal the preset)', () => {
+  const applied = applyModulePreset(serverDefaults, preset('ashare'))
+  assert.equal(sameModuleSwitches(applied, { ...applied, futureModule: true }), true)
+  assert.equal(sameModuleSwitches({}, defaultModules()), true, 'missing keys fall back to defaults')
+  assert.equal(sameModuleSwitches(applied, { ...applied, notes: !applied.notes }), false, 'a manual toggle after applying invalidates undo')
 })

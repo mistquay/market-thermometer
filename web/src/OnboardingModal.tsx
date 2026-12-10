@@ -116,7 +116,7 @@ export function OnboardingModal({
           </button>
         </div>
 
-        <div className="max-h-[calc(100dvh-8rem)] overflow-y-auto p-6">
+        <div className="max-h-[calc(100dvh_-_8rem)] overflow-y-auto p-6">
           {step === 1 && (
             <div className="space-y-4">
               <div>

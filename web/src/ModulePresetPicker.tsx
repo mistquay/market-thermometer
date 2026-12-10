@@ -8,6 +8,7 @@ import {
   matchModulePreset,
   modulePresetDiff,
   modulePresetPluginHints,
+  sameModuleSwitches,
   withModuleDefaults,
   type ModuleDef,
   type ModulePreset,
@@ -103,10 +104,12 @@ export function ModulePresetPicker({ modules, onApply, note, label, className = 
   const [selected, setSelected] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [undo, setUndo] = useState<{ label: string; previous: Record<string, boolean> } | null>(null)
+  const [undo, setUndo] = useState<{ label: string; previous: Record<string, boolean>; applied: Record<string, boolean> } | null>(null)
 
   const current = matchModulePreset(modules)
   const preset = MODULE_PRESETS.find((item) => item.key === selected) ?? null
+  // 应用预设后又手动改过开关时不再提供撤销，避免把这些手动改动一并回退。
+  const canUndo = !!undo && sameModuleSwitches(modules, undo.applied)
 
   const choose = (key: string) => {
     setError('')
@@ -119,8 +122,9 @@ export function ModulePresetPicker({ modules, onApply, note, label, className = 
     setBusy(true)
     setError('')
     try {
-      await onApply(applyModulePreset(modules, preset))
-      setUndo({ label: preset.label, previous })
+      const applied = applyModulePreset(modules, preset)
+      await onApply(applied)
+      setUndo({ label: preset.label, previous, applied })
       setSelected(null)
     } catch (e) {
       setError(`应用预设失败：${errorText(e)}`)
@@ -130,7 +134,7 @@ export function ModulePresetPicker({ modules, onApply, note, label, className = 
   }
 
   const revert = async () => {
-    if (!undo) return
+    if (!undo || !canUndo) return
     setBusy(true)
     setError('')
     try {
@@ -186,7 +190,7 @@ export function ModulePresetPicker({ modules, onApply, note, label, className = 
         />
       )}
       {!preset && error && <p className="error m-0" role="alert">{error}</p>}
-      {undo && !preset && (
+      {undo && canUndo && !preset && (
         <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-[var(--ink-2)]">
           已应用「{undo.label}」。
           <button type="button" className="btn btn-ghost text-xs" disabled={busy} onClick={revert}>
