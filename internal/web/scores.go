@@ -11,6 +11,7 @@ import (
 
 	"market-thermometer/internal/datasource"
 	"market-thermometer/internal/engine"
+	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 )
 
@@ -98,12 +99,40 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		out["recentEvents"] = recent
-		if n := len(days); n > 0 {
+		if n := len(days); n > 0 && days[n-1].Tier != "" {
 			base := p.Position.Base(days[n-1].Tier)
 			weight := math.Max(0, math.Min(1, base+overlay))
 			out["position"] = map[string]any{
 				"tier": days[n-1].Tier, "base": jf(base), "overlay": jf(overlay), "weight": jf(weight), "lastSignal": lastSig,
 			}
+		}
+	}
+	// 打分输入完整性：首页据此说明缺什么；估值档未知时不给仓位（不按“合理”档的 50% 冒充建议）。
+	inputs, inputsErr := job.CheckCoreInputs(r.Context(), s.store, s.hub, market.CN, s.now(), s.runner.HasStockSource())
+	if inputsErr != nil {
+		log.Printf("核心输入检查失败：%v", inputsErr)
+	} else {
+		out["inputs"] = inputs
+	}
+	if n := len(days); n > 0 && (math.IsNaN(days[n-1].TS) || math.IsInf(days[n-1].TS, 0)) {
+		reason, missing := job.TemperatureBlock(inputs)
+		if missing == nil {
+			missing = []string{}
+		}
+		out["temperatureBlocked"] = map[string]any{
+			"reason": reason, "missing": missing,
+			"fix": map[string]string{"action": "sync-core", "label": "补齐", "estimate": "约 1–2 分钟"},
+		}
+	}
+	if n := len(days); n > 0 && days[n-1].Tier == "" {
+		out["position"] = nil
+		reason, missing := job.ValuationBlock(inputs, p)
+		if missing == nil {
+			missing = []string{}
+		}
+		out["positionBlocked"] = map[string]any{
+			"reason": reason, "missing": missing,
+			"fix": map[string]string{"action": "sync-core", "label": "补齐", "estimate": "约 1–2 分钟"},
 		}
 	}
 	if n := len(days); n > 0 {

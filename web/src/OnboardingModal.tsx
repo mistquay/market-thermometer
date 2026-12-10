@@ -22,7 +22,6 @@ export function OnboardingModal({
   const [draftMods, setDraftMods] = useState<Record<string, boolean>>(modules)
   const [pluginCount, setPluginCount] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
-  const [syncStarted, setSyncStarted] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -60,26 +59,24 @@ export function OnboardingModal({
     }
   }
 
-  // WP-5 U2：与首页空状态的「同步今日数据」使用同一个极速同步任务（sync-fast），
-  // 数秒内即可生成今日温度；全市场个股可稍后在数据同步页后台补齐。
-  const triggerFirstSync = async () => {
+  // V3：首次初始化由后台自动分阶段进行（空库时极速同步必然失败），向导不再直接触发同步，只带用户去看进度；
+  // 定时任务关闭（不会自动开始）时顺手开始初始化。
+  const viewInitProgress = async () => {
     setBusy(true)
     setError('')
     try {
-      const job = await api.startSyncFast()
-      setSyncStarted(true)
+      const status = await api.initStatus()
+      if (status.state === 'idle' && status.needed) await api.initAction('start')
       try {
         localStorage.setItem('mt-onboarded-v1', '1')
       } catch {
         // ignore
       }
-      setTimeout(() => {
-        onClose()
-        location.hash = `#/overview?sync=${job.id}`
-      }, 900)
+      onClose()
+      location.hash = '#/overview'
     } catch (e) {
-      // WP-5 U5：同步启动失败时不跳转，留在第 3 步显示原因并允许重试。
-      setError(`同步启动失败：${errorText(e)}`)
+      // 读取失败时留在第 3 步显示原因并允许重试。
+      setError(`读取初始化进度失败：${errorText(e)}`)
     } finally {
       setBusy(false)
     }
@@ -186,7 +183,7 @@ export function OnboardingModal({
                   ← 上一步
                 </button>
                 <button type="button" className="btn btn-primary" onClick={() => goStep(3)}>
-                  下一步：同步市场数据 →
+                  下一步：数据初始化 →
                 </button>
               </div>
             </div>
@@ -197,9 +194,9 @@ export function OnboardingModal({
               <div className="flex items-start gap-3 rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] p-4">
                 <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[var(--ok)]" />
                 <div className="space-y-1.5">
-                  <div className="text-sm font-semibold text-[var(--ink)]">3. 一键拉取最新 A 股指标并计算今日温度</div>
+                  <div className="text-sm font-semibold text-[var(--ink)]">3. 数据会自动补齐，不需要手动同步</div>
                   <p className="m-0 text-xs leading-relaxed text-[var(--ink-2)]">
-                    点击下方按钮将自动从已启用的数据源插件拉取沪深 300、国债收益率、成交热度与两融数据，写入本地高性能 DuckDB 时序引擎，并在数秒内生成今日市场温度与仓位参考。
+                    后台正在分阶段拉取数据，每完成一个阶段就解锁对应功能：核心指标（温度、估值、仓位建议，通常几分钟）→ 证券清单与名称 → 自选、持仓与核心 ETF → 全市场日线（数小时，后台进行，可暂停）→ 广度与因子快照。
                   </p>
                 </div>
               </div>
@@ -208,9 +205,9 @@ export function OnboardingModal({
                 <button type="button" className="btn btn-ghost text-xs" onClick={finish}>
                   稍后再说
                 </button>
-                <button type="button" className="btn btn-primary" disabled={busy || syncStarted} onClick={triggerFirstSync}>
+                <button type="button" className="btn btn-primary" disabled={busy} onClick={viewInitProgress}>
                   <Play className="h-3.5 w-3.5" />
-                  {syncStarted ? '已启动同步，正在返回首页…' : busy ? '正在启动…' : '同步今日数据'}
+                  {busy ? '正在打开…' : '查看初始化进度'}
                 </button>
               </div>
             </div>

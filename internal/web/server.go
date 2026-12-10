@@ -56,6 +56,7 @@ type Options struct {
 	Names              *job.NameKeeper             // V1 证券名称后台补名；为 nil 时缺名称只返回空 name
 	Events             *job.EventSyncer            // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
 	Research           *job.ResearchData           // P10-A3 按需投研深度信源；为 nil 时相关接口返回 503
+	Init               *job.Initializer            // V3 首次初始化；为 nil 时 /api/init 只报告是否需要初始化
 	AI                 *ai.Runtime                 // P10-B1 投研模型运行时配置；为 nil 时按 Config 新建（单测）
 	Config             *config.Config              // 启动时生效的完整配置（只读回退）
 	ConfigSource       string                      // 配置来源：db | default | imported

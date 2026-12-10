@@ -184,12 +184,34 @@ export type Overview = {
   paramsName?: string
   params: Params
   raw?: { pe?: number | null; peDate?: string; peDegraded?: boolean; bondY10?: number | null; bondDate?: string }
-  position?: { tier: string; base: number; overlay: number; weight: number; lastSignal?: string }
+  /** 估值档未知时为 null（后端不再按“合理”档冒充 50%），原因见 positionBlocked。 */
+  position?: { tier: string; base: number; overlay: number; weight: number; lastSignal?: string } | null
+  positionBlocked?: DataBlocked
+  /** 最新交易日温度为空时缺了什么（V3）。 */
+  temperatureBlocked?: DataBlocked
+  /** V3：打分输入完整性（收盘价、PE、国债、成交额、流通市值、两融、广度）。 */
+  inputs?: CoreInput[]
   last?: DayScore
   prev?: DayScore
   recent?: { date: string; close: Num; tS: Num; v: Num; erp?: Num }[]
   phase?: string
   recentEvents?: SignalEvent[] | null
+}
+export type InitPhaseState = 'pending' | 'running' | 'done' | 'partial' | 'failed' | 'skipped'
+export type InitPhase = {
+  key: 'core' | 'names' | 'watchlist' | 'stocks' | 'derived'; label: string; unlocks: string; estimate: string; state: InitPhaseState
+  detail?: string; attempts?: number; done?: number; total?: number; startedAt?: string; finishedAt?: string; retryAt?: string
+}
+/** V3 首次初始化（GET /api/init）。 */
+export type InitStatus = {
+  state: 'idle' | 'running' | 'paused' | 'done'; reason?: string; startedAt?: string; finishedAt?: string
+  phases: InitPhase[]; current?: string; waiting?: string; etaSec?: number; needed: boolean
+}
+export type DataBlocked = { reason: string; missing: string[]; fix: { action: 'sync-core'; label: string; estimate?: string } }
+export type CoreInputStatus = 'ok' | 'stale' | 'short' | 'missing' | 'disabled'
+export type CoreInput = {
+  role: string; metric: string; label: string; status: CoreInputStatus; count: number
+  first?: string; latest?: string; expected?: string; source?: string; affects: string; note?: string
 }
 export type ModelHealth = { status: 'green' | 'yellow' | 'red'; message: string; generatedAt: string; periods: { key: string; label: string; from: string; to: string; thermometer: number; layered: number; valuation: number; hold: number; ma200: number; excessValuation: number; excessHold: number; excessMA200: number; maxDDDiff: number; sharpeDiff: number }[] }
 

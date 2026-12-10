@@ -115,6 +115,13 @@ export function fallbackPath(path: string, modules: Record<string, boolean>): st
   return sibling?.path ?? 'overview'
 }
 
+/** V3：目标页所属模块已关闭时返回该模块键（深链就地显示“未启用 → 启用”，不再静默跳回首页）；否则返回 null。 */
+export function disabledModuleOf(path: string, modules: Record<string, boolean>): string | null {
+  const page = PAGE_BY_PATH.get(path)
+  if (!page?.moduleKey) return null
+  return modules[page.moduleKey] === true ? null : page.moduleKey
+}
+
 /** 规范化 hash 首段（含旧别名），未知路由回落首页。 */
 export function canonicalPath(segment: string): string {
   const canonical = HASH_ALIASES[segment] ?? segment

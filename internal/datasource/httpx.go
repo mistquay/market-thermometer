@@ -144,3 +144,14 @@ func ClipFinalBars(bars []StockBar, now time.Time) []StockBar {
 	}
 	return out
 }
+
+// PartialFetchError 表示长历史分段拉取中途失败：Points 是失败前已拿到的连续部分（从请求起点开始）。
+// 调用方可以先把这部分落库，下次从断点续拉，而不是每次都从头请求（被限流的源会越拉越封）。
+type PartialFetchError struct {
+	Source string
+	Points []Point
+	Err    error
+}
+
+func (e *PartialFetchError) Error() string { return e.Err.Error() }
+func (e *PartialFetchError) Unwrap() error { return e.Err }

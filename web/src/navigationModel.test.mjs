@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   PAGE_META, WORKSPACES, activeWorkspaceKey, breadcrumbGroup, breadcrumbLabel, canonicalPath, clicksToReach,
-  fallbackPath, visibleSubpages, visibleWorkspaceNavigation, visibleWorkspaces,
+  disabledModuleOf, fallbackPath, visibleSubpages, visibleWorkspaceNavigation, visibleWorkspaces,
 } from './navigationModel.ts'
 import { MODULE_DEFS, defaultModules, minimalModules, withModuleDefaults } from './moduleCatalog.ts'
 
@@ -114,4 +114,12 @@ test('minimal mode turns off every known module but keeps unknown future keys', 
   const next = minimalModules({ backtest: true, tdxTopBoard: true, futureModule: true })
   for (const def of MODULE_DEFS) assert.equal(next[def.key], false, def.key)
   assert.equal(next.futureModule, true)
+})
+
+test('deep links to a disabled module report the module instead of redirecting', () => {
+  assert.equal(disabledModuleOf('sim', defaultModules()), 'sim', 'simulated trading is off by default, matching the backend')
+  assert.equal(disabledModuleOf('sim', { ...defaultModules(), sim: true }), null)
+  assert.equal(disabledModuleOf('calendar', { portfolio: false }), 'portfolio')
+  assert.equal(disabledModuleOf('overview', {}), null, 'always-on pages are never disabled')
+  assert.equal(disabledModuleOf('nope', {}), null)
 })

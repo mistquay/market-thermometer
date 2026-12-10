@@ -176,15 +176,18 @@ func (s *Store) DeleteInstalledPlugin(ctx context.Context, id string) error {
 	return err
 }
 
-// DefaultUIModules 返回侧边栏可选扩展模块的默认启用状态（极简开箱，进阶模块按需开启）。
+// DefaultUIModules 返回可选模块的默认启用状态（极简开箱，进阶模块按需开启）。
+// 这是唯一的默认值来源：前端 web/src/moduleCatalog.ts 的 defaultOn 必须与它逐键一致（有测试核对）。
 func DefaultUIModules() map[string]bool {
 	return map[string]bool{
-		"backtest":  true,  // 策略回测
-		"portfolio": false, // 组合与定投（可选）
-		"sim":       false, // 模拟交易（可选）
-		"notes":     false, // 研究笔记（可选）
-		"crypto":    false, // 加密行情（装插件或手动开启）
-		"predict":   false, // Polymarket 预测（装插件或手动开启）
+		"backtest":    true,  // 策略回测
+		"portfolio":   false, // 组合与定投（可选）
+		"sim":         false, // 模拟交易（可选）
+		"notes":       false, // 研究笔记（可选）
+		"crypto":      false, // 加密行情（装插件或手动开启）
+		"predict":     false, // Polymarket 预测（装插件或手动开启）
+		"tdxUnusual":  true,  // 首页盘中异动卡片
+		"tdxTopBoard": true,  // 首页涨跌排行卡片
 	}
 }
 

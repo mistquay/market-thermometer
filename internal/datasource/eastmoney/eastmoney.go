@@ -50,7 +50,7 @@ type Source struct {
 func (s *Source) Name() string { return Name }
 
 func (s *Source) Provides() []ds.MetricID {
-	return []ds.MetricID{ds.CNHS300Close, ds.CNCSIAllTurnover, ds.CNMarketAmount, ds.CNBondY10, ds.CNMarginBuy, ds.CNMarketFloatMV}
+	return []ds.MetricID{ds.CNHS300Close, ds.CNCSIAllAmount, ds.CNCSIAllTurnover, ds.CNMarketAmount, ds.CNBondY10, ds.CNMarginBuy, ds.CNMarketFloatMV}
 }
 
 func (s *Source) Fetch(ctx context.Context, m ds.MetricID, from, to time.Time) ([]ds.Point, error) {
@@ -61,6 +61,9 @@ func (s *Source) Fetch(ctx context.Context, m ds.MetricID, from, to time.Time) (
 	switch m {
 	case ds.CNHS300Close:
 		pts, err = s.klineField(ctx, "1.000300", from, to, func(b Bar) float64 { return b.Close })
+	case ds.CNCSIAllAmount:
+		// 中证全指日 K 的成交额（元，2011-08 起）：中证官网不可达或落后时的备用源。
+		pts, err = s.klineField(ctx, "1.000985", from, to, func(b Bar) float64 { return b.Amount })
 	case ds.CNCSIAllTurnover:
 		pts, err = s.klineField(ctx, "1.000985", from, to, func(b Bar) float64 { return b.Turnover })
 	case ds.CNMarketAmount:
