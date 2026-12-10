@@ -67,7 +67,13 @@ var indexFallbackHTTP = &http.Client{
 }
 
 // FetchIndexDailyTDX 通过通达信 TCP GetIndexBars 拉取指数日线（含收盘价与成交额，不受 HTTP 403 限流影响）。
-func FetchIndexDailyTDX(ctx context.Context, code string, from, to time.Time, now time.Time) ([]IndexDailyBar, error) {
+func FetchIndexDailyTDX(ctx context.Context, code string, from, to time.Time, now time.Time) (bars []IndexDailyBar, err error) {
+	started := time.Now()
+	defer func() { RecordTCPHealth(ctx, TDXHealthHost, started, err) }()
+	return fetchIndexDailyTDX(ctx, code, from, to, now)
+}
+
+func fetchIndexDailyTDX(ctx context.Context, code string, from, to time.Time, now time.Time) ([]IndexDailyBar, error) {
 	hosts := append([]string(nil), gotdx.MainHostAddresses()...)
 	if len(hosts) == 0 {
 		return nil, fmt.Errorf("tdx: 无可用行情服务器")

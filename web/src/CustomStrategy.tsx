@@ -734,7 +734,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
         </>}
       </section>
 
-      <StrategyDraft onApply={(draft) => {
+      <StrategyDraft base={spec} onApply={(draft) => {
         setSpec((current) => ({ ...current, ...draft, plugin: undefined, pluginSettings: undefined }))
         setResult(null)
         setEditingId(undefined)

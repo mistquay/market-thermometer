@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# deploy/ 脚本的离线测试（CI 的 deploy-scripts job 执行，不需要 docker 和 root）：
-#   - deploy-wrapper.sh 只放行本仓库镜像的 digest，其余（空、tag、别的仓库、拼接命令、换行、大写）一律拒绝；
-#   - 放行时把原样的引用作为唯一参数交给 sudo -n /srv/mt/deploy.sh（用 PATH 里的假 sudo 捕获）；
-#   - deploy.sh / backup.sh / restore.sh 在参数错误时以 64 退出，且不需要 root 就能判定。
+# deploy/ 脚本的离线测试（CI 的 deploy-scripts job 执行，不需要 docker；有 root 或免密 sudo 时顺带跑 sync_test.sh）：
+#   - deploy-wrapper.sh 只放行 <ref> / deploy <ref> / preview-up <PR> <ref> / preview-down <PR>（<ref> 为本仓库镜像的 digest），
+#     其余（空、tag、别的仓库、拼接命令、换行、多余空格、大写、前导 0 的编号）一律拒绝；
+#   - 放行时把各字段作为独立参数交给 sudo -n /srv/mt/deploy.sh（用 PATH 里的假 sudo 捕获）；
+#   - deploy.sh / preview.sh / backup.sh / restore.sh 在参数错误时以 64 退出，且不需要 root 就能判定。
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -45,6 +46,13 @@ run_wrapper() {
 # 放行
 check "合法 digest 退出码" 0 "$(run_wrapper "$good")"
 check "合法 digest 原样传给 sudo" "$(printf '%s\n' -n /srv/mt/deploy.sh "$good")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
+check "deploy <ref> 退出码" 0 "$(run_wrapper "deploy $good")"
+check "deploy <ref> 只把 ref 传给 deploy.sh" "$(printf '%s\n' -n /srv/mt/deploy.sh "$good")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
+check "preview-up 退出码" 0 "$(run_wrapper "preview-up 17 $good")"
+check "preview-up 参数" "$(printf '%s\n' -n /srv/mt/deploy.sh preview-up 17 "$good")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
+check "preview-up 6 位编号" 0 "$(run_wrapper "preview-up 999999 $good")"
+check "preview-down 退出码" 0 "$(run_wrapper "preview-down 17")"
+check "preview-down 参数" "$(printf '%s\n' -n /srv/mt/deploy.sh preview-down 17)" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
 
 # 拒绝
 rejects=(
@@ -66,6 +74,41 @@ rejects=(
 	"\$(id)"
 	"/bin/sh"
 	"$good $good"
+	"deploy"
+	"deploy "
+	"deploy  $good"
+	"deploy $good extra"
+	"deploy	$good"
+	"DEPLOY $good"
+	"deploy ghcr.io/mistquay/market-thermometer:main"
+	"deploy ghcr.io/someone/market-thermometer@$digest"
+	"deploy $good"$'\n'"preview-down 1"
+	"preview-up"
+	"preview-up 17"
+	"preview-up $good"
+	"preview-up 0 $good"
+	"preview-up 017 $good"
+	"preview-up -1 $good"
+	"preview-up 1234567 $good"
+	"preview-up 17  $good"
+	"preview-up 17 $good extra"
+	"preview-up 17 ghcr.io/mistquay/market-thermometer:pr-17"
+	"preview-up 17 ghcr.io/someone/market-thermometer@$digest"
+	"preview-up 17;id $good"
+	"preview-up \$(id) $good"
+	"preview-down"
+	"preview-down 0"
+	"preview-down 07"
+	"preview-down abc"
+	"preview-down 17 $good"
+	"preview-down 17; id"
+	"preview-down 17 "
+	"preview-down 17"$'\n'
+	"preview-down ../17"
+	"preview-down 1e3"
+	"PREVIEW-DOWN 17"
+	"preview-list"
+	"preview 17"
 )
 for r in "${rejects[@]}"; do
 	check "拒绝 [${r//$'\n'/\\n}]" 64 "$(run_wrapper "$r")"
@@ -83,10 +126,33 @@ for args in "" "ghcr.io/mistquay/market-thermometer:main" "ghcr.io/mistquay/mark
 	bash "$here/deploy.sh" $args >/dev/null 2>&1
 	check "deploy.sh 拒绝 [$args]" 64 "$?"
 done
+for args in "preview-up" "preview-up 17" "preview-up 0 $good" "preview-up 17 ghcr.io/mistquay/market-thermometer:main" \
+	"preview-up 17 $good extra" "preview-down" "preview-down 0" "preview-down abc" "preview-down 17 extra"; do
+	# shellcheck disable=SC2086
+	bash "$here/deploy.sh" $args >/dev/null 2>&1
+	check "deploy.sh 拒绝 [$args]" 64 "$?"
+done
+for args in "" "up" "up 17" "up 0 $good" "up 17 ghcr.io/mistquay/market-thermometer:main" "up 17 $good extra" \
+	"down" "down 0" "down 17 extra" "down ../x" "list extra" "destroy 17"; do
+	# shellcheck disable=SC2086
+	bash "$here/preview.sh" $args >/dev/null 2>&1
+	check "preview.sh 拒绝 [$args]" 64 "$?"
+done
 bash "$here/backup.sh" weekly >/dev/null 2>&1
 check "backup.sh 拒绝未知类型" 64 "$?"
 bash "$here/restore.sh" >/dev/null 2>&1
 check "restore.sh 缺少参数" 64 "$?"
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
-[[ $fail -eq 0 ]]
+
+# 脚本自同步需要 root（install -o root、属主检查），CI runner 有免密 sudo。
+sync_rc=0
+if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+	bash "$here/tests/sync_test.sh" || sync_rc=$?
+elif sudo -n true 2>/dev/null; then
+	sudo -n bash "$here/tests/sync_test.sh" || sync_rc=$?
+else
+	echo "SKIP: sync_test.sh 需要 root 或免密 sudo"
+fi
+
+[[ $fail -eq 0 && $sync_rc -eq 0 ]]
