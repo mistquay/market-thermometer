@@ -33,7 +33,9 @@ test('styles.css density tokens match the row heights used by virtual scrolling'
   assert.equal(compact['density-row'], `${DENSITY_ROW_PX.compact}px`)
   assert.equal(compact['density-font'], '13px')
   // 表格单元格内边距由密度变量推导，而不是写死像素。
-  assert.match(styles, /\.table td \{[^}]*padding:[^;]*var\(--density-row\)/)
+  assert.match(styles, /\.table \{[^}]*--cell-py:[^;]*var\(--density-row\)[^;]*var\(--density-font\)/)
+  assert.match(styles, /\.table \{[^}]*font-size: var\(--density-font\)/)
+  assert.match(styles, /\.table td \{[^}]*padding: var\(--cell-py\) var\(--cell-px\)/)
 })
 
 // index.html 的防闪屏脚本在 React 之前执行，必须与 parseDensity 得出同样的密度，否则首帧会跳一下。
