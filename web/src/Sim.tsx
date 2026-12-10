@@ -7,6 +7,7 @@ import { pct, TIER_TEXT } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import { useLatest } from './hooks/useLatest'
+import { simOrderPlacedMessage } from './simOrderNotice'
 import { SimAttributionPanel, SimFollowPanel } from './SimFollow'
 import { SimJournalPanel, SimReview } from './SimJournal'
 import DataTable, { type DataColumn } from './ui/DataTable'
@@ -357,6 +358,7 @@ function OrderForm({ accountId, onPlaced, onError }: { accountId: number; onPlac
   const [qty, setQty] = useState(100)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  const toast = useToast()
   const boxRef = useRef<HTMLDivElement>(null)
   const secRef = useRef<HTMLElement>(null)
 
@@ -390,8 +392,10 @@ function OrderForm({ accountId, onPlaced, onError }: { accountId: number; onPlac
   const submit = async () => {
     setBusy(true)
     try {
-      await api.placeSimOrders(accountId, 'manual', [{ code, side, qty, note }])
+      const { ids } = await api.placeSimOrders(accountId, 'manual', [{ code, side, qty, note }])
       setNote('')
+      // WP-5 U4：下单成功后明确提示代码、方向、数量与排队状态。
+      toast.success(simOrderPlacedMessage({ ids: ids ?? [], code, name: selectedName, side, qty }))
       onPlaced()
     } catch (e) {
       onError(e instanceof ApiError ? e.message : String(e))

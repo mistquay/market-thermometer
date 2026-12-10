@@ -9,9 +9,9 @@ import { defaultNewsPush, readNewsPush, withNewsPush, type NewsPushSettings } fr
 import { useConfirm, useToast } from './ui/Feedback'
 import WorkspaceTransfer from './WorkspaceTransfer'
 import { setCryptoPalette, useCryptoPalette } from './marketPalette'
+import { isSettingsHash, parseSettingsTab, settingsTabHash, type SettingsTab } from './settingsTab'
 
 type Draft = { id: number; kind: string; name: string; config: Record<string, string>; masked: Record<string, string>; enabled: boolean }
-type SettingsTab = 'notify' | 'system' | 'ai' | 'audit'
 
 const ACTION_LABEL: Record<string, string> = {
   'pm.halt': 'PM 全局熔断',
@@ -65,13 +65,20 @@ const NEWS_SOURCE_CHOICES: { key: string; label: string; defaultOn: boolean; des
 const newsSourceFlags = (sources: string[] | null | undefined): Record<string, boolean> =>
   Object.fromEntries(NEWS_SOURCE_CHOICES.map((s) => [s.key, sources ? sources.includes(s.key) : s.defaultOn]))
 
-function initialSettingsTab(): SettingsTab {
-  const tab = new URLSearchParams(location.hash.split('?')[1] ?? '').get('tab')
-  return tab === 'system' || tab === 'ai' || tab === 'audit' ? tab : 'notify'
-}
-
 export default function Settings() {
-  const [tab, setTab] = useState<SettingsTab>(initialSettingsTab)
+  const [tab, setTabState] = useState<SettingsTab>(() => parseSettingsTab(location.hash))
+  // WP-5 U1：已在设置页时点击 #/settings?tab=… 链接（如 AI 抽屉、命令面板）也要切换 tab。
+  useEffect(() => {
+    const onHash = () => { if (isSettingsHash(location.hash)) setTabState(parseSettingsTab(location.hash)) }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  // 切换 tab 时用 replaceState 写回 ?tab=，刷新后保留当前 tab，且不新增历史记录、不触发 hashchange。
+  const setTab = (next: SettingsTab) => {
+    setTabState(next)
+    const hash = settingsTabHash(location.hash, next)
+    if (hash !== location.hash) history.replaceState(history.state, '', hash)
+  }
   const [state, setState] = useState<NotifyState | null>(null)
   const [audits, setAudits] = useState<AuditEntry[]>([])
   const [auditFilter, setAuditFilter] = useState('')

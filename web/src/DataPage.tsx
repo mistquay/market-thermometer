@@ -186,7 +186,7 @@ export default function DataPage() {
     setError('')
     try {
       setJob(await (full ? api.startSync(true) : api.startSyncFast()))
-      toast.info(full ? '已启动全量回填任务' : '正在刷新首页与自选…')
+      toast.info(full ? '已启动全量回填任务' : '正在同步今日数据（首页与自选）…')
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e))
     }
@@ -240,7 +240,7 @@ export default function DataPage() {
           </button>
           <button type="button" className="btn btn-primary" disabled={running} onClick={() => startSync()}>
             <RefreshCw className={`h-3.5 w-3.5 ${running ? 'animate-spin' : ''}`} />
-            {running ? '正在同步…' : '刷新首页与自选（极速）'}
+            {running ? '正在同步…' : '同步今日数据'}
           </button>
         </div>
       </div>
@@ -438,7 +438,7 @@ export default function DataPage() {
           {series && series.points.length > 0 ? (
             <LineChart points={series.points} name={current.name} format={format} />
           ) : (
-            <div className="empty">该指标尚未同步数据，点击右上角「一键同步最新数据」即可拉取。</div>
+            <div className="empty">该指标尚未同步数据，点击右上角「同步今日数据」即可拉取。</div>
           )}
         </section>
       )}
