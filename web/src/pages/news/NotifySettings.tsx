@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Save } from 'lucide-react'
 import { api, type AppConfigSaveResp } from '../../api'
 import { useNews } from '../../newsStore'
@@ -11,14 +11,17 @@ import { useToast } from '../../ui/Feedback'
  */
 export function NotifySettings({ onSaved }: { onSaved?: (r: AppConfigSaveResp) => void }) {
   const { notify, setNotify } = useNews()
-  const [draft, setDraft] = useState<NewsNotifyConfig>(notify)
+  const [draft, setDraftState] = useState<NewsNotifyConfig>(notify)
+  // 用户动过草稿后，晚到的服务端配置不能覆盖正在编辑的内容。
+  const touched = useRef(false)
+  const setDraft = (next: NewsNotifyConfig | ((current: NewsNotifyConfig) => NewsNotifyConfig)) => { touched.current = true; setDraftState(next) }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const toast = useToast()
   // 打开时以服务端为准（别的标签页可能改过）。
   useEffect(() => {
     let alive = true
-    api.appConfig().then(r => { if (alive) setDraft(readNewsNotify(r.config)) }, () => { /* 读不到时用当前值 */ })
+    api.appConfig().then(r => { if (alive && !touched.current) setDraftState(readNewsNotify(r.config)) }, () => { /* 读不到时用当前值 */ })
     return () => { alive = false }
   }, [])
 
@@ -31,7 +34,8 @@ export function NotifySettings({ onSaved }: { onSaved?: (r: AppConfigSaveResp) =
       const latest = await api.appConfig()
       const r = await api.saveAppConfig(withNewsNotify(latest.config, draft))
       const saved = readNewsNotify(r.config)
-      setDraft(saved)
+      touched.current = false
+      setDraftState(saved)
       setNotify(saved)
       toast.success('通知设置已保存，立即生效')
       onSaved?.(r)

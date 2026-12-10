@@ -499,3 +499,22 @@ func TestNewsPushUsesSharedNotifyThresholds(t *testing.T) {
 		})
 	}
 }
+
+// 配置里还没有 news.notify（未经 Normalize 推导）时，机器人推送沿用 news.push 的旧阈值，不会突然换成默认矩阵。
+func TestNewsPushFallsBackToPushThresholdsWithoutNotify(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	fake := &fakePushSend{}
+	clock := time.UnixMilli(2_000_000_000_000)
+	p := newTestNewsPusher(t, st, enabledPushConfig(), fake, testPushChannels(), nil, func() time.Time { return clock })
+	p.SetNotify(func() config.NewsNotify { return config.NewsNotify{} })
+	item := pushItem("macro", 2, nil)
+	item.Category = "macro" // 默认矩阵下宏观 ≥重要会推；旧口径全局阈值是 3，不推
+	p.handle(context.Background(), item)
+	if got := len(fake.messages()); got != 0 {
+		t.Fatalf("缺 news.notify 时应沿用旧阈值（3），实际推送 %d 条", got)
+	}
+}

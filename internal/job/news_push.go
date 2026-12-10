@@ -87,11 +87,16 @@ func (p *NewsPusher) SetConfig(fn func() config.NewsPush) { p.cfgFn = fn }
 func (p *NewsPusher) SetNotify(fn func() config.NewsNotify) { p.notifyFn = fn }
 
 func (p *NewsPusher) notify(push config.NewsPush) config.NewsNotify {
-	if p.notifyFn == nil {
+	var n config.NewsNotify
+	if p.notifyFn != nil {
+		n = p.notifyFn()
+	}
+	// 未绑定，或配置还没经过 Normalize（news.notify 缺失）：按 news.push 推导，保持 V11 之前的推送口径。
+	if n.Thresholds == nil {
 		push.Enabled = true
 		return config.DeriveNewsNotify(push).Normalized()
 	}
-	return p.notifyFn().Normalized()
+	return n.Normalized()
 }
 
 // SetInterest 绑定自选/持仓集合读取（NewsHub 的五分钟缓存）。
