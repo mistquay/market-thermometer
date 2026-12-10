@@ -86,13 +86,18 @@ up_and_check() {
 }
 
 # prune_images：只清理本仓库的旧镜像（保留 current / previous），绝不动机器上其他项目的镜像。
+# 按镜像 ID 逐个看 RepoDigests（containerd 镜像存储下 `docker image ls` 的 Digest 列为空，不能直接用）。
+# 被其他标签引用或仍有容器使用的镜像，docker image rm 不带 -f 会拒绝删除，这里忽略失败。
 prune_images() {
-	local repo="${ref%@*}" r
-	docker image ls --no-trunc --format '{{.Repository}}@{{.Digest}}' "$repo" 2>/dev/null | while read -r r; do
-		[[ "$r" == *"@sha256:"* ]] || continue
-		[[ "$r" == "$current" || "$r" == "$previous" ]] && continue
-		if docker image rm "$r" >/dev/null 2>&1; then
-			log "已清理旧镜像 $r"
+	local repo="${ref%@*}" id digests
+	docker image ls -q --no-trunc "$repo" 2>/dev/null | sort -u | while read -r id; do
+		digests="$(docker image inspect -f '{{join .RepoDigests " "}}' "$id" 2>/dev/null || true)"
+		[[ -n "$digests" ]] || continue
+		case " $digests " in
+		*" $current "* | *" $previous "*) continue ;;
+		esac
+		if docker image rm "$id" >/dev/null 2>&1; then
+			log "已清理旧镜像 $digests"
 		fi
 	done
 }
