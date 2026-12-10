@@ -30,7 +30,7 @@ import { spriteKey } from './topBarModel'
 const Overview = lazy(() => import('./Overview'))
 const History = lazy(() => import('./History'))
 const DataPage = lazy(() => import('./DataPage'))
-const Signals = lazy(() => import('./Signals'))
+const StrategyHome = lazy(() => import('./pages/strategy/StrategyHome'))
 const Backtest = lazy(() => import('./Backtest'))
 const TemperatureLab = lazy(() => import('./TemperatureLab'))
 const Funds = lazy(() => import('./Funds'))
@@ -72,7 +72,7 @@ const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'mod
   news: { keywords: 'news flash 资讯 快讯 公告 新闻', el: () => <NewsPage /> },
   screener: { wide: true, keywords: 'screener filter 选股 筛选 估值', el: () => <Screener /> },
   backtest: { wide: true, keywords: 'strategy backtest robust ablation 回测 策略 战绩', el: () => <Backtest /> },
-  signals: { keywords: 'signals events 择时 信号 战绩', el: () => <Signals /> },
+  signals: { wide: true, keywords: 'signals events track record 择时 信号 战绩 值得信', el: () => <StrategyHome /> },
   portfolio: { keywords: 'portfolio 组合 定投', el: () => <Portfolio /> },
   sim: { wide: true, keywords: 'paper trading 模拟盘 模拟交易', el: () => <Sim /> },
   calendar: { keywords: 'calendar event 财报 分红 解禁 事件', el: () => <EventCalendar /> },

@@ -46,7 +46,9 @@ export function backtestText(data: TrackRecord): string {
   switch (bt.kind) {
     case 'position': {
       const cagr = bt.strategy ? `年化 ${signedPct(bt.strategy.cagr)}` : ''
-      return `回测 ${span} ${cagr} · ${beat ? '跑赢' : '跑输'}估值基线 ${points(bt.excess)}`
+      // V14b 起默认规则可能就是“只看估值”，这时对照的是买入持有。
+      const base = bt.baseline?.name === 'hold' ? '买入持有' : '估值基线'
+      return `回测 ${span} ${cagr} · ${beat ? '跑赢' : '跑输'}${base} ${points(bt.excess)}`
     }
     case 'timing': {
       const hit = bt.hitRate != null ? ` · ${bt.horizon ?? data.horizon} 日方向命中 ${Math.round(bt.hitRate * 100)}%` : ''
@@ -85,4 +87,13 @@ export function trackRecordView(data: TrackRecord, now: Date): TrackRecordView {
   if (bt?.note) lines.push(bt.note)
   if (data.live.since) lines.push(`上线记录自 ${data.live.since} 起；满 ${data.minSamples} 次到期样本后给出命中率与平均收益`)
   return { tone, backtest: backtestText(data), live: liveText(data, now), title: lines.join('\n') }
+}
+
+/**
+ * 首页仓位卡上说明当前仓位规则（V14b）。只看估值规则下返回一句话；分层持仓（历史规则）不额外说明，返回空串。
+ * 依据见 docs/thermometer-calibration.md：走步校准后温度计加减仓样本外仍跑输只看估值，按决策 D1 改为默认。
+ */
+export function positionRuleNote(rule: string | undefined): string {
+  if (rule !== 'valuation') return ''
+  return '仓位按「只看估值」给出：便宜满仓、昂贵空仓、合理维持上一档。温度计加减仓经走步校准仍跑输它，已不再参与仓位，温度只作参考。'
 }

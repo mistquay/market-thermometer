@@ -252,13 +252,18 @@ func findStrategy(res backtest.Result, name string) *trackStrategy {
 	return nil
 }
 
-// positionBacktest：仓位建议 = 分层持仓（估值底仓 + 温度加减仓），基线 = 只看估值档。
+// positionBacktest：仓位建议按生效规则取回测曲线——分层持仓（估值底仓 + 温度加减仓）对照“只看估值”基线；
+// 规则已经是“只看估值”（V14b 之后的默认）时对照买入持有，不能拿规则和它自己比。
 func positionBacktest(res backtest.Result) (*trackBacktest, string) {
-	strategy, baseline := findStrategy(res, "layered"), findStrategy(res, "valuation")
-	if strategy == nil || baseline == nil {
-		return nil, "回测结果缺少分层持仓或估值基线"
+	strategyName, baselineName, baselineLabel := "layered", "valuation", "只看估值"
+	if res.Config.Position.Rule == engine.PositionRuleValuation {
+		strategyName, baselineName, baselineLabel = "valuation", "hold", "买入持有"
 	}
-	strategy.Label, baseline.Label = "估值底仓 + 温度加减仓", "只看估值"
+	strategy, baseline := findStrategy(res, strategyName), findStrategy(res, baselineName)
+	if strategy == nil || baseline == nil {
+		return nil, "回测结果缺少仓位规则或对照基线"
+	}
+	strategy.Label, baseline.Label = engine.PositionRuleLabel(res.Config.Position.Rule), baselineLabel
 	cfg := res.Config
 	return &trackBacktest{Kind: store.SignalPosition, From: res.From, To: res.To, Strategy: strategy, Baseline: baseline,
 		Hold: findStrategy(res, "hold"), Excess: strategy.CAGR - baseline.CAGR,

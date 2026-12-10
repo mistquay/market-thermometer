@@ -3,6 +3,9 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Play, Plus, X } from 'lucide-react'
 import { api, type ComboMetrics, type ComboResult, type ComboRun, type CustomStrategyItem, type Sufficiency } from './api'
 import { BacktestSufficiencyNotice } from './BacktestSufficiencyNotice'
+import { backtestConclusion } from './backtestConclusion'
+import { BacktestConclusion } from './ui/BacktestConclusion'
+import { isInsufficient } from './ui/stateViewsModel'
 import EChart, { cssVar } from './EChart'
 import { useTheme } from './theme'
 import ResearchReportActions from './ResearchReport'
@@ -70,6 +73,10 @@ export default function ComboWorkbench() {
       <p className="muted small">初始权重按比例归一化。逆波动率使用最近 60 个共同交易日收益，至少积累 20 个收益样本后生效。母组合再平衡不另扣费用。</p>
       {error && <div className="error" role="alert">{error}</div>}
     </form>
+    {result && <BacktestConclusion conclusion={backtestConclusion({
+      subject: '这个组合', from: result.summary.from || result.dates[0], to: result.summary.to || result.dates.at(-1), cagr: result.summary.cagr, maxDD: result.summary.maxDD,
+      insufficient: isInsufficient(result),
+    })} />}
     {result && <BacktestSufficiencyNotice value={result} />}
     {result && <ComboReport result={result} />}
   </div>

@@ -25,7 +25,7 @@ export const WORKSPACES: WorkspaceMeta[] = [
   { key: 'watch', label: '自选与看盘', pages: ['quote', 'funds'], display: 'primary' },
   { key: 'news', label: '资讯', pages: ['news'], display: 'primary' },
   { key: 'screener', label: '选股', pages: ['screener'], display: 'primary' },
-  { key: 'strategy', label: '策略与战绩', pages: ['backtest', 'signals'], display: 'primary' },
+  { key: 'strategy', label: '策略与战绩', pages: ['signals', 'backtest'], display: 'primary' },
   { key: 'portfolio', label: '组合与模拟盘', pages: ['sim', 'portfolio', 'calendar'], display: 'primary' },
   { key: 'research', label: '研究', pages: ['history', 'temperature-lab', 'ai', 'notes', 'crypto', 'predict'], display: 'menu' },
   { key: 'system', label: '系统', pages: ['data', 'plugins', 'settings'], display: 'icon' },
@@ -39,7 +39,8 @@ export const PAGE_META: PageMeta[] = [
   { path: 'news', route: 'news', label: '资讯', workspace: 'news' },
   { path: 'screener', route: 'screener', label: '选股', workspace: 'screener' },
   { path: 'backtest', route: 'strategy/backtest', label: '策略回测', workspace: 'strategy', moduleKey: 'backtest' },
-  { path: 'signals', route: 'strategy/signals', label: '择时信号', workspace: 'strategy' },
+  // V14：信号战绩总览是“策略与战绩”的第一屏，择时信号并入这一页（页面键沿用 signals，旧链接不变）。
+  { path: 'signals', route: 'strategy/signals', label: '信号战绩', workspace: 'strategy' },
   // V15：组合与模拟盘合并，#/portfolio 落在持仓与模拟盘（持仓、风控额度、持仓事件、按建议调仓）；目标组合与定投移到 #/portfolio/plans。
   { path: 'sim', route: 'portfolio', label: '持仓与模拟盘', workspace: 'portfolio', moduleKey: 'sim' },
   { path: 'portfolio', route: 'portfolio/plans', label: '目标组合与定投', workspace: 'portfolio', moduleKey: 'portfolio' },
@@ -58,7 +59,8 @@ export const PAGE_META: PageMeta[] = [
 /**
  * 旧路由首段 → 新路由前缀。首段之后的路径与查询串原样保留（#/quote/stock/600519 → #/watch/stock/600519，
  * #/predict/<slug> → #/research/predict/<slug>，#/quote?code=… → #/watch?code=…）。
- * watch / strategy / portfolio / screener / system 新旧同名，按新路由解析（旧 #/strategy 指回测，新路由的默认页也是回测）。
+ * watch / strategy / portfolio / screener / system 新旧同名，按新路由解析。旧 #/strategy 指回测：带回测参数（workbench、strategy）
+ * 的 #/strategy?… 仍去回测页，只写 #/strategy 的去 V14 的信号战绩总览。
  */
 export const LEGACY_ROUTES: Record<string, string> = {
   overview: 'today',
@@ -232,7 +234,8 @@ export function resolveHash(hash: string): ResolvedRoute {
     }
   }
   const workspace = segments.length ? WORKSPACE_BY_KEY.get(segments[0] as WorkspaceKey) : undefined
-  const page = PAGE_BY_PATH.get(workspace ? workspace.pages[0] : 'overview')!
+  const legacyBacktest = workspace?.key === 'strategy' && segments.length === 1 && /(^|&)(workbench|strategy)=/.test(query)
+  const page = PAGE_BY_PATH.get(legacyBacktest ? 'backtest' : workspace ? workspace.pages[0] : 'overview')!
   return { page: page.path, rest: [], query, canonical: buildHash(page.route, [], query), bare: true }
 }
 
