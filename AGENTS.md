@@ -33,7 +33,7 @@
 
 ## 2. Git 分段提交规范
 
-> 开发流程：本地只做编译检查；测试、lint、`-race`、打包与部署交给 GitHub Actions；分支由负责人推送并开 PR。前端包管理统一用 **pnpm**（仓库只有 `pnpm-lock.yaml`，不要用 npm 安装依赖）。
+> 开发流程：本地只做编译检查；测试、lint、`-race`、打包与部署交给 GitHub Actions；Agent 推送自己的功能分支并开 PR，合并由负责人决定。前端包管理统一用 **pnpm**（仓库只有 `pnpm-lock.yaml`，不要用 npm 安装依赖）。
 
 1. **一任务 / 一功能边界一提交**：
    - 每个独立任务完成并通过本地门禁后立即本地提交，禁止把多个不相关功能攒成一个大提交。
@@ -43,7 +43,7 @@
    - **本地门禁（提交前必跑，只做编译检查）**：`gofmt -l ./cmd ./internal` 输出为空、`go build ./...`、`go vet ./...`；改动前端时再跑 `pnpm --dir web typecheck`。本地不跑 `go test`、`pnpm test`、`pnpm lint`，但新增或修改功能时必须同时新增或更新对应测试。
    - **完整门禁（CI）**：由 `.github/workflows/ci.yml` 在 PR 上执行，包括 `CGO_ENABLED=0` 与 `CGO_ENABLED=1` 两种引擎下的 `go test -count=1 ./...`（CGO=1 加 `-race`）、前端 `pnpm --dir web test` / `lint` / `build`（0 error / 0 warning；保持 ECharts 单分块，禁止拆散内部 chunk）以及镜像冒烟。**合并前必须全绿。**
 4. **远端操作纪律**：
-   - Agent 不执行 `git push`，由负责人推送 `wp-*` 等工作分支并开 PR；严禁强推或改写已有历史；
+   - Agent 可以 `git push` 自己的功能分支并开 PR；禁止 push `main`，禁止 force push 或改写已有历史，禁止合并 PR，合并由负责人决定；
    - 严禁将 `data/`、`config.yaml`、`mt.exe`、API Key、Webhook、Token、服务器 IP 或个人密钥加入 Git 跟踪。
 
 ---
