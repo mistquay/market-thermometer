@@ -146,6 +146,7 @@ mt tdx pack-sync [-db data/mt.db]        # 拉取通达信官网盘后全市场�
 mt news fetch [-db data/mt.db]           # 执行一轮实时快讯抓取
 mt crypto perp-sync [-db data/mt.db]     # 同步加密永续 K 线 / 资金费率 / OI / 多空比
 mt mcp [-db data/mt.db]                  # 以标准 stdio MCP Server 模式运行只读投研工具
+mt mcp -remote https://host/api/mcp -token-file <path>  # 远程只读 MCP：stdio 转发到服务器，不打开本地数据库
 ```
 
 ### 4. 接入外部 AI 客户端（MCP）
@@ -164,6 +165,8 @@ mt mcp [-db data/mt.db]                  # 以标准 stdio MCP Server 模式运�
 ```
 
 > **提示**：由于 DuckDB 文件锁限制，在 `CGO_ENABLED=1` 模式下，`mt mcp` 暂不支持与正在运行的 `mt serve` 同时打开同一个数据库目录；建议停止 `mt serve` 后调用或指向只读副本（设置页「AI 投研配置 → MCP 外部客户端接入」也提供一键复制配置）。
+
+**远程模式**：数据在服务器上、AI 客户端在另一台电脑上时，在服务器设置页签发只读 Bearer 令牌（需再输口令，只显示一次，可吊销），然后在客户端电脑运行 `mt mcp -remote https://<服务器>/api/mcp -token-file <令牌文件>`。远程模式不打开任何本地数据库，也就没有上面的文件锁问题。注意 `get_portfolio_and_sim` 与 `search_research_notes` 会返回持仓、模拟盘和研究笔记等私人数据。详见 [docs/mcp-remote.md](docs/mcp-remote.md)。
 
 ---
 
