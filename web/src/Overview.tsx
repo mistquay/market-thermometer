@@ -18,7 +18,7 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-react'
-import { api, type DayScore, type MarketBreadth, type ModelHealth, type Num, type Overview as OverviewData, type RadarResp, type SectorETFRow } from './api'
+import { api, type DayScore, type Sufficiency, type MarketBreadth, type ModelHealth, type Num, type Overview as OverviewData, type RadarResp, type SectorETFRow } from './api'
 import ResearchBrief from './ResearchBrief'
 import EChart, { type EChartsOption } from './EChart'
 import ERPChart from './ERPChart'
@@ -30,7 +30,12 @@ import { useJobFinished } from './hooks/useJobFinished'
 import { OverviewDataContext } from './overviewContext'
 import { NewsList } from './newsStore'
 import TdxMonitorSection from './TdxMonitorCards'
-import { ErrorState } from './ui/StateViews'
+import { ErrorState, InsufficientState } from './ui/StateViews'
+import { isInsufficient } from './ui/stateViewsModel'
+import { DIM_INPUT_ROLES, VALUATION_INPUT_ROLES, lackingInputs, lackingSentence, radarMissingSentence, splitRadarRows } from './overviewInsufficient'
+import { FULL_MARKET_BACKFILL } from './insufficientCopy'
+import { useCoreSyncFix } from './useCoreSyncFix'
+import { useFullMarketBackfill } from './useFullMarketBackfill'
 import { replaceHashQuery } from './hashRoute'
 import { DataBlockedNotice } from './PositionBlocked'
 import { InitProgress } from './InitProgress'
@@ -263,7 +268,7 @@ export default function Overview() {
   const [data, setData] = useState<OverviewData>()
   const { setData: publishOverview } = useContext(OverviewDataContext)
   const [radar, setRadar] = useState<RadarResp | null>(null)
-  const [sectors, setSectors] = useState<{ asOf: string; items: SectorETFRow[] } | null>(null)
+  const [sectors, setSectors] = useState<(Sufficiency & { asOf: string; items: SectorETFRow[] }) | null>(null)
   const [breadth, setBreadth] = useState<MarketBreadth>()
   const [breadthError, setBreadthError] = useState('')
   const [radarBusy, setRadarBusy] = useState(false)
@@ -279,6 +284,9 @@ export default function Overview() {
     replaceHashQuery('overview', { tab: tab === 'market' ? null : tab, sync: null })
   }, [])
   const [erpOpen, setERPOpen] = useState(false)
+  // V5：面板内“数据不足”的一键操作（补齐核心指标 / 回填全市场日线）。
+  const coreFix = useCoreSyncFix()
+  const backfill = useFullMarketBackfill()
   const [error, setError] = useState('')
   const [modelHealth, setModelHealth] = useState<ModelHealth>()
   const [healthOpen, setHealthOpen] = useState(false)
@@ -619,6 +627,16 @@ export default function Overview() {
   const posBasePct = data.position ? Math.round(data.position.base * 100) : 0
   const posOverlayPct = data.position ? Math.round(data.position.overlay * 100) : 0
   const posFinalPct = data.position ? Math.round(data.position.weight * 100) : 0
+  // V5：温度、估值算不出来时，面板里写清缺什么（优先用 V3 后端给的原因），不显示“—°”和“—”。
+  const fixLabel = data.temperatureBlocked?.fix.label ?? data.positionBlocked?.fix.label ?? '补齐核心指标'
+  const fixEstimate = data.temperatureBlocked?.fix.estimate ?? data.positionBlocked?.fix.estimate
+  const fixAction = { label: coreFix.busy ? '正在开始…' : fixLabel, onClick: () => { void coreFix.start() }, disabled: coreFix.busy }
+  const temperatureLacking = data.temperatureBlocked?.reason
+    ?? lackingSentence(lackingInputs(data.inputs, ['index_close', 'amount', 'float_mv', 'margin_buy']), '最新交易日的温度还没算出来')
+  const valuationLacking = data.positionBlocked?.reason
+    ?? lackingSentence(lackingInputs(data.inputs, VALUATION_INPUT_ROLES), '估值输入不全，估值水位还没算出来')
+  const valuationMissing = valuationMode !== 'neutral' && d.v === null
+  const radarRows = radar ? splitRadarRows(radar.items) : { ready: [], missing: [] }
 
   return (
     <div className="page">
@@ -656,7 +674,7 @@ export default function Overview() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <dl className="m-0 flex flex-wrap gap-x-8 gap-y-2">
             <div><dt className="muted text-xs">今日温度</dt><dd className="m-0 font-semibold">{data.temperatureBlocked ? <span className="text-sm text-[var(--warn)]" title={data.temperatureBlocked.reason}>暂时算不出</span> : <span className="text-xl tabular-nums" style={{ color: zone?.color }}>{fmt(d.tS, 1, '°')}</span>} <span className="text-xs">{zone?.label}</span></dd></div>
-            <div><dt className="muted text-xs">模型估值档（V）</dt><dd className="m-0 text-xl font-semibold" style={{ color: tierColor }}>{TIER_SHORT[d.tier] ?? '—'}</dd></div>
+            <div><dt className="muted text-xs">模型估值档（V）</dt><dd className="m-0 text-xl font-semibold" style={{ color: tierColor }}>{d.tier ? TIER_SHORT[d.tier] ?? d.tier : <span className="text-sm text-[var(--warn)]" title={valuationLacking}>暂时算不出</span>}</dd></div>
             <div><dt className="muted text-xs">模型目标仓位</dt><dd className="m-0 flex items-center gap-2 text-xl font-semibold tabular-nums">{data.position ? `${posFinalPct}%` : data.positionBlocked ? <span className="text-sm text-[var(--warn)]" title={data.positionBlocked.reason}>暂不给出</span> : '—'}{modelHealth && <button type="button" className={`tag tag-${modelHealth.status === 'green' ? 'ok' : modelHealth.status === 'yellow' ? 'warn' : 'bad'}`} onClick={() => setHealthOpen((open) => !open)} aria-expanded={healthOpen}>模型体检</button>}</dd></div>
           </dl>
           <button type="button" className="btn btn-primary" disabled={syncing} onClick={quickSyncToday} title="更新大盘温度、自选、模拟盘标的和核心 ETF">
@@ -685,54 +703,75 @@ export default function Overview() {
       <div className="grid gap-3 md:grid-cols-2">
         <section className="panel min-w-0 p-4" aria-label="情绪温度计">
           <h2 className="m-0 flex items-center gap-1.5 text-sm font-semibold"><Thermometer size={15} className="text-[var(--accent)]" />情绪温度计</h2>
-          <GaugeMeter value={d.tS} prev={data.prev?.tS ?? null} color={zone?.color ?? 'var(--ink-2)'} marks={[20, 35, 70, 80]}
-            zones={[
-              { from: 0, to: 20, color: 'var(--t-cold-2)' }, { from: 20, to: 35, color: 'var(--t-cold-1)' },
-              { from: 35, to: 70, color: 'var(--t-neutral)' }, { from: 70, to: 80, color: 'var(--t-hot-1)' },
-              { from: 80, to: 100, color: 'var(--t-hot-2)' },
-            ]}
-          />
-          <p className="muted m-0 text-center text-xs">≤20° 冰点 · ≥80° 过热</p>
+          {d.tS === null ? <div className="mt-3 grid gap-1.5">
+            <InsufficientState compact title="今日温度暂时算不出"
+              missing={temperatureLacking}
+              impact="今日温度、择时信号，以及仓位里的择时加减仓"
+              remedy={`${fixLabel}（只同步核心指标，本地历史不足的会从头拉取）`}
+              eta={fixEstimate}
+              action={fixAction} />
+            {coreFix.message && <p className="muted m-0 text-xs" role="status">{coreFix.message}</p>}
+          </div> : <>
+            <GaugeMeter value={d.tS} prev={data.prev?.tS ?? null} color={zone?.color ?? 'var(--ink-2)'} marks={[20, 35, 70, 80]}
+              zones={[
+                { from: 0, to: 20, color: 'var(--t-cold-2)' }, { from: 20, to: 35, color: 'var(--t-cold-1)' },
+                { from: 35, to: 70, color: 'var(--t-neutral)' }, { from: 70, to: 80, color: 'var(--t-hot-1)' },
+                { from: 80, to: 100, color: 'var(--t-hot-2)' },
+              ]}
+            />
+            <p className="muted m-0 text-center text-xs">≤20° 冰点 · ≥80° 过热</p>
+          </>}
         </section>
 
         <section className="panel flex min-w-0 flex-col gap-2 p-4" aria-label="宏观估值与股债利差">
           <h2 className="m-0 flex items-center gap-1.5 text-sm font-semibold"><TrendingUp size={15} className="text-[var(--accent)]" />宏观估值与股债利差</h2>
-          <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
-            <span className="muted">估值水位 V{valuationMode !== 'neutral' && '（越低越便宜）'}</span>
-            <span className="text-xl font-semibold tabular-nums" style={{ color: tierColor }}>{fmt(d.v, 0)}</span>
-          </div>
-          <p className="muted m-0 text-xs">
-            {modelERP ? `依据：股债利差（ERP）${vWindow}分位 ${fmt(modelERP.percentile, 1, '%')}。模型使用上一交易日数据。`
-              : valuationMode === 'neutral' ? '当前模型关闭估值过滤'
-                : `依据：${vWindow}${VALUATION_ANCHORS[valuationMode]}。模型使用上一交易日数据。`}
-          </p>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs">
-            <span className="muted">近 60 个交易日的股债利差</span>
-            <button type="button" className="btn btn-ghost h-7" aria-expanded={erpOpen} aria-controls="overview-erp" onClick={() => setERPOpen(!erpOpen)}>
-              股债性价比 {fmt(d.erp === null ? null : d.erp * 100, 2, '%')}{erpOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-            </button>
-          </div>
-          {erpPreview ? <EChart option={erpPreview} height={85} /> : <p className="muted m-0 text-xs">暂无连续利差数据。</p>}
-          <p className="muted m-0 text-xs">{valuationMode === 'neutral' ? '估值档固定为合理' : `≤${p.cheapBelow} 便宜 · ≥${p.expensiveAbove} 偏贵`}</p>
+          {valuationMissing ? <div className="grid gap-1.5">
+            <InsufficientState compact title="估值水位暂时算不出"
+              missing={valuationLacking}
+              impact="估值档与仓位建议（不会按“合理”档冒充 50%）"
+              remedy={`${fixLabel}（中证官网时好时坏，失败会自动重试）`}
+              eta={fixEstimate}
+              action={fixAction} />
+            {coreFix.message && <p className="muted m-0 text-xs" role="status">{coreFix.message}</p>}
+          </div> : <>
+            <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+              <span className="muted">估值水位 V{valuationMode !== 'neutral' && '（越低越便宜）'}</span>
+              <span className="text-xl font-semibold tabular-nums" style={{ color: tierColor }}>{fmt(d.v, 0)}</span>
+            </div>
+            <p className="muted m-0 text-xs">
+              {modelERP ? `依据：股债利差（ERP）${vWindow}分位 ${fmt(modelERP.percentile, 1, '%')}。模型使用上一交易日数据。`
+                : valuationMode === 'neutral' ? '当前模型关闭估值过滤'
+                  : `依据：${vWindow}${VALUATION_ANCHORS[valuationMode]}。模型使用上一交易日数据。`}
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs">
+              <span className="muted">近 60 个交易日的股债利差</span>
+              <button type="button" className="btn btn-ghost h-7" aria-expanded={erpOpen} aria-controls="overview-erp" onClick={() => setERPOpen(!erpOpen)}>
+                股债性价比 {fmt(d.erp === null ? null : d.erp * 100, 2, '%')}{erpOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              </button>
+            </div>
+            {erpPreview ? <EChart option={erpPreview} height={85} /> : <p className="muted m-0 text-xs">近 60 个交易日的股债利差不连续（部分日期缺 PE 或国债收益率），暂不画走势。</p>}
+            <p className="muted m-0 text-xs">{valuationMode === 'neutral' ? '估值档固定为合理' : `≤${p.cheapBelow} 便宜 · ≥${p.expensiveAbove} 偏贵`}</p>
+          </>}
         </section>
       </div>
 
-      {erpOpen && <ERPChart id="overview-erp" modelERP={modelERP} />}
+      {erpOpen && !valuationMissing && <ERPChart id="overview-erp" modelERP={modelERP} />}
 
       <section className="panel overflow-hidden" aria-label="四维市场体检">
         <h2 className="m-0 border-b border-[var(--line)] px-4 py-2 text-sm font-semibold">四维市场体检</h2>
         <div className="grid grid-cols-2 gap-px bg-[var(--line)] md:grid-cols-4">
           {dimList.map(x => {
             const z = zoneOf(x.score)
+            const lacking = x.enabled && x.score === null
             return <div key={x.name} className="min-w-0 bg-[var(--panel)] p-3" title={x.hint}>
               <div className="flex flex-wrap items-baseline justify-between gap-1 text-xs">
-                <strong>{x.name}</strong><span className="tabular-nums" style={{ color: x.enabled ? z?.color : 'var(--ink-2)' }}>{x.enabled ? fmt(x.score, 0, '°') : '未计权'}</span>
+                <strong>{x.name}</strong>{lacking ? <span className="text-[var(--warn)]">缺数据</span> : <span className="tabular-nums" style={{ color: x.enabled ? z?.color : 'var(--ink-2)' }}>{x.enabled ? fmt(x.score, 0, '°') : '未计权'}</span>}
               </div>
 
               <div className="my-1.5 h-1 overflow-hidden rounded bg-[var(--bg-elevated)]" aria-hidden>
                 <div className="h-full rounded" style={{ width: `${x.enabled ? x.score ?? 0 : 0}%`, background: z?.color ?? 'var(--line-strong)' }} />
               </div>
-              <div className="muted text-xs tabular-nums">{x.raw}</div>
+              <div className="muted text-xs tabular-nums">{lacking ? lackingSentence(lackingInputs(data.inputs, DIM_INPUT_ROLES[x.code] ?? []), '该维度今天还没算出来') : x.raw}</div>
             </div>
           })}
         </div>
@@ -769,14 +808,23 @@ export default function Overview() {
                 </button>
               </div>
 
-              {hs300Radar?.tier && d.tier !== hs300Radar.tier && <p className="muted m-0 border-b border-[var(--line)] px-4 py-2 text-xs">
-                沪深300 的模型估值档为「{TIER_SHORT[d.tier] ?? '—'}」（{valuationMode === 'neutral' ? '估值过滤关闭' : `上一交易日的${VALUATION_ANCHORS[valuationMode]}`}）。雷达为「{TIER_SHORT[hs300Radar.tier]}」，按 PE 10 年分位划档。
+              {hs300Radar?.tier && d.tier && d.tier !== hs300Radar.tier && <p className="muted m-0 border-b border-[var(--line)] px-4 py-2 text-xs">
+                沪深300 的模型估值档为「{TIER_SHORT[d.tier] ?? d.tier}」（{valuationMode === 'neutral' ? '估值过滤关闭' : `上一交易日的${VALUATION_ANCHORS[valuationMode]}`}）。雷达为「{TIER_SHORT[hs300Radar.tier]}」，按 PE 10 年分位划档。
               </p>}
               {radarError && <div className="px-4 py-3" role="alert">
                 <span className="error">估值雷达加载失败，{radarError}</span>
                 <button type="button" className="btn ml-2" disabled={radarBusy} onClick={() => loadRadar()}>重试</button>
               </div>}
-              {radar ? (
+              {radar && isInsufficient(radar) ? (
+                <div className="grid gap-1.5 p-3">
+                  <InsufficientState compact title="宽基估值暂时比不了"
+                    missing={radar.reason}
+                    impact="看不到大盘、中小盘、红利、科创谁更便宜"
+                    remedy="中证官网时好时坏，系统会自动重试；也可以现在重新获取一次"
+                    eta="通常几十秒"
+                    action={{ label: radarBusy ? '正在获取…' : '重新获取', onClick: () => { void loadRadar(true) }, disabled: radarBusy }} />
+                </div>
+              ) : radar ? (
                 <>
                   {radarOption && (
                     <div className="border-b border-[var(--line)] bg-[var(--bg-subtle)]/40 px-4 pt-3 pb-2">
@@ -797,7 +845,7 @@ export default function Overview() {
                         </tr>
                       </thead>
                       <tbody>
-                        {radar.items.map((x) => {
+                        {radarRows.ready.map((x) => {
                           const pct10 = x.pePct10Y
                           const pctColor = (v: Num) =>
                             v === null ? 'var(--ink-2)' : v <= 30 ? 'var(--t-cold-2)' : v >= 70 ? 'var(--t-hot-2)' : 'var(--accent)'
@@ -855,6 +903,7 @@ export default function Overview() {
                       </tbody>
                     </table>
                   </div>
+                  {radarRows.missing.length > 0 && <p className="muted m-0 border-t border-[var(--line)] px-4 py-2 text-xs">{radarMissingSentence(radarRows.missing)}。中证官网恢复后会自动补上，也可以点右上角刷新。</p>}
                 </>
               ) : (
                 !radarError && <div className="empty">{radarBusy ? '正在获取宽基指数估值…' : '点击右上角刷新加载宽基估值表。'}</div>
@@ -918,7 +967,7 @@ export default function Overview() {
             )}
 
             {/* 本地行业与主题 ETF 温度冷热榜 */}
-            {sectors && sectors.items.length > 0 && (
+            {sectors && (isInsufficient(sectors) || sectors.items.length > 0) && (
               <section className="panel overflow-hidden">
                 <div className="panel-head flex-wrap border-b border-[var(--line)]">
                   <Flame className="h-4 w-4 shrink-0 text-[var(--accent)]" />
@@ -928,7 +977,16 @@ export default function Overview() {
                   </span>
                   {sectors.asOf && <span className="ml-auto mono text-xs text-[var(--ink-3)]">截至 {sectors.asOf}</span>}
                 </div>
-                <div className="table-scroll">
+                {isInsufficient(sectors) ? <div className="grid gap-1.5 p-3">
+                  <InsufficientState compact title="行业 ETF 样本不足，排不出冷热"
+                    missing={sectors.reason}
+                    impact="看不到哪些行业处在低位、哪些已经过热"
+                    remedy={`${FULL_MARKET_BACKFILL.remedy.replace('个股日线', '日线')}（回填会一并拉取场内 ETF）`}
+                    eta={FULL_MARKET_BACKFILL.eta}
+                    action={backfill.action}
+                    secondary={{ label: '查看同步进度', href: '#/data' }} />
+                  {backfill.notice && <p className="muted m-0 text-xs" role="status">{backfill.notice}</p>}
+                </div> : <div className="table-scroll">
                   <table className="table">
                     <thead>
                       <tr>
@@ -994,7 +1052,7 @@ export default function Overview() {
                       })}
                     </tbody>
                   </table>
-                </div>
+                </div>}
               </section>
             )}
 
