@@ -63,8 +63,9 @@ type Store struct {
 	cryptoPrimary     string   // X3 默认交易所（auto/okx/binance），空按 auto
 	path              string
 	duckPath          string
-	tickPath          string    // 高频盘口库路径
-	names             nameCache // 证券名称进程内缓存（SecurityNames）
+	tickPath          string      // 高频盘口库路径
+	names             nameCache   // 证券名称进程内缓存（SecurityNames）
+	pinyin            pinyinIndex // 拼音首字母搜索索引（V7 键盘精灵）
 }
 
 // DefaultTickPath 由主库路径推导高频盘口库路径（如 data/mt.db → data/tick.duckdb）。
