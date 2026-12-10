@@ -134,7 +134,7 @@ import type {
   WorkspaceImportReport
   ,NewsItem
 } from './types'
-import { newsQuery } from '../newsLogic.mjs'
+import { newsQuery } from '../newsLogic'
 import { requestTimeoutMs, withTimeout } from './timeouts'
 
 export class ApiError extends Error {

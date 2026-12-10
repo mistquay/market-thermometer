@@ -5,7 +5,7 @@ import { PERP_VENUES, mergeConfigSection, readPerpForm, saveResultMessage, valid
 import { ConfigPanel } from './ConfigPanel'
 import AISettingsTab from './AISettingsTab'
 import { withSavedAI } from './aiSettings.mjs'
-import { defaultNewsPush, readNewsPush, withNewsPush, type NewsPushSettings } from './newsLogic.mjs'
+import { defaultNewsPush, readNewsPush, withNewsPush, type NewsPushSettings } from './newsLogic'
 import { useConfirm, useToast } from './ui/Feedback'
 import WorkspaceTransfer from './WorkspaceTransfer'
 import { setCryptoPalette, useCryptoPalette } from './marketPalette'
