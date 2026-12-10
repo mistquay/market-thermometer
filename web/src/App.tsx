@@ -39,6 +39,7 @@ import type { Overview as OverviewData } from './api'
 import { AlertCenter } from './PriceAlerts'
 import JobStatusPill from './JobStatusPill'
 import { rememberPaletteVisit } from './paletteRoutes'
+import { AI_MODEL_SETTINGS_HREF } from './settingsTab'
 import { useToast } from './ui/Feedback'
 import { PAGE_META, activeWorkspaceKey, breadcrumbGroup, breadcrumbLabel, canonicalPath, fallbackPath, isPageEnabled, visibleWorkspaces, type WorkspaceKey } from './navigationModel'
 import { defaultModules, withModuleDefaults } from './moduleCatalog'
@@ -103,7 +104,7 @@ const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'mod
   data: { icon: Database, keywords: 'sync metrics 数据 同步', el: () => <DataPage /> },
   quality: { icon: ShieldCheck, keywords: 'quality check 诊断 缺口', el: () => <Quality /> },
   plugins: { icon: Blocks, keywords: 'plugins store market 插件 商店 模块', el: () => <Plugins /> },
-  settings: { icon: SettingsIcon, keywords: 'notify push 设置 推送 密码 代理', el: () => <Settings /> },
+  settings: { icon: SettingsIcon, keywords: 'notify push 设置 推送 密码 代理 ai 模型 model llm key', el: () => <Settings /> },
 }
 
 const ALL_PAGES: PageDef[] = PAGE_META.map((meta) => ({
@@ -276,6 +277,8 @@ export default function App() {
         toast.info('正在刷新首页与自选')
       }, (err: Error) => toast.error(err.message))
     } },
+    // WP-5 U1：AI Key / 模型配置直达，已在设置页时由 Settings 监听 hashchange 切换 tab。
+    { key: 'ai-settings', title: 'AI 模型配置', search: 'ai 模型 大模型 model llm key api 密钥 副驾 投研配置 设置 settings', run: () => { location.hash = AI_MODEL_SETTINGS_HREF } },
     { key: 'alert', title: '新建盯盘告警', search: 'alert 报警 提醒 规则', run: () => setNewAlertOpen(true) },
     { key: 'brief', title: '生成今日盘后简报', search: 'brief report 研究报告 盘后', run: () => {
       toast.info('正在生成盘后简报')
