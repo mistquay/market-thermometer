@@ -56,3 +56,22 @@ test('index.html boot script sets data-density the same way as densityMode.ts', 
   }
   assert.equal(runBoot({ stored: 'compact', storageThrows: true }).dataset.density, 'comfortable')
 })
+
+// 所有屏幕上的表格都要跟随界面密度：要么用 .table（内边距由 --density-row 推导），
+// 要么单元格内边距直接引用 --density-row。研究报告打印页（research-print-sheet）按 A4 毫米排版，不参与密度。
+test('every on-screen <table> follows the density tokens', async () => {
+  const { readdirSync } = await import('node:fs')
+  const root = new URL('./', import.meta.url)
+  const files = readdirSync(root, { recursive: true }).filter((f) => String(f).endsWith('.tsx'))
+  const offenders = []
+  for (const file of files) {
+    const src = readFileSync(new URL(String(file).replaceAll('\\', '/'), root), 'utf8')
+    for (const [tag] of src.matchAll(/<table\b[^>]*>/g)) {
+      const usesTableClass = /className=[{"`][^>]*(?<![\w-])table(?![\w-])/.test(tag)
+      const usesDensity = src.includes('var(--density-row)')
+      const printOnly = src.includes('research-print-sheet')
+      if (!usesTableClass && !usesDensity && !printOnly) offenders.push(`${file}: ${tag}`)
+    }
+  }
+  assert.deepEqual(offenders, [])
+})

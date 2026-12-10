@@ -48,13 +48,13 @@ function Block({ block }: { block: MdBlock }) {
     case 'table':
       return (
         <div className="my-2 max-w-full overflow-x-auto">
-          <table className="w-full border-collapse text-[12.5px]">
+          <table className="w-full border-collapse text-[length:calc(var(--density-font)_-_1px)]">
             <thead>
-              <tr>{block.header.map((cell, i) => <th key={i} className="border border-[var(--line)] bg-[var(--panel-2)] px-2 py-1 text-left font-semibold"><Inline nodes={cell} /></th>)}</tr>
+              <tr>{block.header.map((cell, i) => <th key={i} className="border border-[var(--line)] bg-[var(--panel-2)] px-2 py-[calc(var(--density-row)/10.5)] text-left font-semibold"><Inline nodes={cell} /></th>)}</tr>
             </thead>
             <tbody>
               {block.rows.map((row, r) => (
-                <tr key={r}>{block.header.map((_, c) => <td key={c} className="border border-[var(--line)] px-2 py-1 align-top"><Inline nodes={row[c] ?? []} /></td>)}</tr>
+                <tr key={r}>{block.header.map((_, c) => <td key={c} className="border border-[var(--line)] px-2 py-[calc(var(--density-row)/10.5)] align-top"><Inline nodes={row[c] ?? []} /></td>)}</tr>
               ))}
             </tbody>
           </table>
