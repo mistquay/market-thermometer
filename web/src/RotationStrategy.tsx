@@ -3,6 +3,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Play, Plus, Save, Trash2 } from 'lucide-react'
 import { api, type CustomStrategyItem, type RotationResult, type RotationSpec, type Sufficiency } from './api'
 import { BacktestSufficiencyNotice } from './BacktestSufficiencyNotice'
+import { backtestConclusion } from './backtestConclusion'
+import { BacktestConclusion } from './ui/BacktestConclusion'
+import { isInsufficient } from './ui/stateViewsModel'
 import EChart, { type EChartsOption } from './EChart'
 import BacktestVisuals from './BacktestVisuals'
 import { useChartTheme } from './hooks/useChartTheme'
@@ -166,6 +169,10 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
       {error && <div className="error" role="alert">{error}</div>}
       {!result && <div className="panel p-5" aria-live="polite">{busy === 'run' ? '正在读取日线并计算轮动表现…' : '选择一套模板，或填写轮动条件后运行。'}</div>}
       {result && <>
+        <BacktestConclusion conclusion={backtestConclusion({
+          subject: '这个轮动策略', from: result.summary.from || result.dates[0], to: result.summary.to || result.dates.at(-1), cagr: result.summary.cagr, maxDD: result.summary.maxDD,
+          base: { label: '等权买入持有这几只', cagr: result.summary.benchCAGR }, insufficient: isInsufficient(result),
+        })} />
         <BacktestSufficiencyNotice value={result} />
         <ResearchReportActions report={strategyReport('轮动策略回测报告', `轮动标的 ${result.spec.universe.join('、')}`, result)} />
         <div className="tabs-bar" role="tablist" aria-label="轮动回测结果">

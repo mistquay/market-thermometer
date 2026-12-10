@@ -14,3 +14,12 @@ test('real zero results and sufficient runs keep their numbers', () => {
   assert.equal(strategyLacksData({ totalRet: 0, exposure: 0.1, switches: 2 }, true), false)
   assert.equal(strategyLacksData(undefined, true), false)
 })
+
+test('数据充足但整段没交易过的策略：写清没触发信号的原因，不显示一行 0', async () => {
+  const { neverTradedReason } = await import('./backtestRows.ts')
+  const idle = { name: 'thermometer', totalRet: 0, exposure: 0, switches: 0 }
+  assert.match(neverTradedReason(idle, 3130), /3,130 个交易日缺数据/)
+  assert.match(neverTradedReason(idle, 0), /一次都没有买入/)
+  assert.equal(neverTradedReason({ ...idle, switches: 5, exposure: 0.2, totalRet: 0.1 }, 0), '')
+  assert.equal(neverTradedReason({ name: 'hold', totalRet: 0, exposure: 0, switches: 0 }, 0), '')
+})

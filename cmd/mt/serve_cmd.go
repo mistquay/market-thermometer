@@ -97,6 +97,11 @@ func cmdServe(args []string) error {
 	if err := a.store.FailStaleJobs(context.Background(), time.Now()); err != nil {
 		return err
 	}
+	if switched, err := job.MigrateDefaultPositionRule(context.Background(), a.store, time.Now()); err != nil {
+		log.Printf("默认仓位规则迁移失败（保持原参数）：%v", err)
+	} else if switched {
+		log.Printf("仓位建议默认规则已改为“只看估值”（V14b 走步校准结论；原参数集保留，可在回测页切回）")
+	}
 	if res, err := job.Score(context.Background(), a.store, a.hub, market.CN, time.Now()); err != nil {
 		log.Printf("启动重算得分提示（可先同步数据）：%v", err)
 	} else {

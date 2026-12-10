@@ -41,6 +41,7 @@ import { isPageHash, pageHref } from './navigationModel'
 import { DataBlockedNotice } from './PositionBlocked'
 import { InitProgress } from './InitProgress'
 import { TrackRecordChip } from './ui/TrackRecordChip'
+import { positionRuleNote } from './ui/trackRecordModel'
 
 type GaugeZone = { from: number; to: number; color: string; label?: string }
 const overviewTabs = [
@@ -691,7 +692,7 @@ export default function Overview() {
             <a href={pageHref('sim', { action: 'rebalance' })} data-ux-block="rebalance" title="按这个建议仓位测算模拟盘调仓清单，预览确认后才下单" className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline"><Wallet size={13} />按建议调仓</a>
           </div>}
         </div>
-        {data.position && <div className="mt-2"><TrackRecordChip kind="position" /></div>}
+        {data.position && <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1"><TrackRecordChip kind="position" />{positionRuleNote(data.position.rule) && <span className="text-xs text-[var(--ink-2)]" data-ux-block="position-rule">{positionRuleNote(data.position.rule)} <a href="#/strategy">看各信号战绩</a></span>}</div>}
       </section>
 
       {/* V11：首页只留重要资讯窄栏（重要度 ≥2 的 5 条），完整快讯流在资讯页 */}

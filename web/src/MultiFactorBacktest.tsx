@@ -3,6 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Play, Save, Trash2, X } from 'lucide-react'
 import { api, ApiError, type MultiFactorRebalance, type MultiFactorResult, type MultiFactorScreen, type MultiFactorSpec, type MultiFactorStrategy, type Sufficiency } from './api'
 import { BacktestSufficiencyNotice } from './BacktestSufficiencyNotice'
+import { backtestConclusion } from './backtestConclusion'
+import { BacktestConclusion } from './ui/BacktestConclusion'
+import { TermLabel } from './ui/Term'
+import { isInsufficient } from './ui/stateViewsModel'
 import { FULL_MARKET_BACKFILL } from './insufficientCopy'
 import { useFullMarketBackfill } from './useFullMarketBackfill'
 import EChart, { type EChartsOption } from './EChart'
@@ -205,6 +209,10 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
 
       {result && (
         <>
+          <BacktestConclusion conclusion={backtestConclusion({
+            subject: '这个选股组合', from: result.dates[0], to: result.dates.at(-1), cagr: result.summary.cagr, maxDD: result.summary.maxDD,
+            base: { label: '沪深300', cagr: result.summary.benchCAGR }, insufficient: isInsufficient(sufficiency),
+          })} />
           <BacktestSufficiencyNotice value={sufficiency}
             remedy={`${FULL_MARKET_BACKFILL.remedy}；选股条件很窄时，也可以放宽条件或减少持股数`}
             eta={FULL_MARKET_BACKFILL.eta}
@@ -217,7 +225,7 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
               {summaryTiles(result.summary).map(([label, value]) => (
-                <div key={label} className="rounded-lg border border-[var(--line)] p-2"><div className="muted text-[11px]">{label}</div><div className="mono text-sm font-semibold">{value}</div></div>
+                <div key={label} className="rounded-lg border border-[var(--line)] p-2"><div className="muted text-[11px]"><TermLabel label={label} /></div><div className="mono text-sm font-semibold">{value}</div></div>
               ))}
             </div>
             {navOption && <EChart option={navOption} height={380} />}

@@ -22,19 +22,22 @@ import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { InsufficientState } from './ui/StateViews'
 import { KpiStrip } from './ui/KpiStrip'
 import { isInsufficient, toneOf } from './ui/stateViewsModel'
-import { strategyLacksData } from './backtestRows'
+import { neverTradedReason, strategyLacksData } from './backtestRows'
 import { replaceHashQuery } from './hashRoute'
 import { useLatest } from './hooks/useLatest'
 import { isPageHash } from './navigationModel'
+import { backtestConclusion, thermoBaseline } from './backtestConclusion'
+import { BacktestConclusion } from './ui/BacktestConclusion'
+import { Term } from './ui/Term'
 
-type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean }
+type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean; rule?: boolean }
 type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
 type TabKey = 'equity' | 'visuals' | 'signals' | 'robust' | 'ablation'
 
 const BEGINNER_PRESETS: { id: string; label: string; desc: string; apply: (base: FullParams) => FullParams }[] = [
   {
     id: 'balanced',
-    label: '稳健均衡（推荐）',
+    label: '稳健均衡',
     desc: '估值定底仓 + 极端温度加减仓，仅估值高估时卖顶',
     apply: (base) => {
       let p = structuredClone(base)
@@ -44,6 +47,7 @@ const BEGINNER_PRESETS: { id: string; label: string; desc: string; apply: (base:
       p = setPath(p, 'position.baseFair', 0.5)
       p = setPath(p, 'position.baseExpensive', 0.2)
       p = setPath(p, 'position.step', 0.2)
+      p = withLayeredRule(p) // 风格模板都是分层持仓
       return p
     },
   },
@@ -59,6 +63,7 @@ const BEGINNER_PRESETS: { id: string; label: string; desc: string; apply: (base:
       p = setPath(p, 'position.baseFair', 0.4)
       p = setPath(p, 'position.baseExpensive', 0.1)
       p = setPath(p, 'position.step', 0.25)
+      p = withLayeredRule(p) // 风格模板都是分层持仓
       return p
     },
   },
@@ -74,6 +79,7 @@ const BEGINNER_PRESETS: { id: string; label: string; desc: string; apply: (base:
       p = setPath(p, 'position.baseFair', 0.6)
       p = setPath(p, 'position.baseExpensive', 0.25)
       p = setPath(p, 'position.step', 0.3)
+      p = withLayeredRule(p) // 风格模板都是分层持仓
       return p
     },
   },
@@ -92,6 +98,8 @@ const SCHEMA: Group[] = [
     title: '分层目标仓位比例',
     defaultOpen: true,
     fields: [
+      { path: 'position.rule', label: '仓位只看估值（便宜满仓、昂贵空仓，V14b 默认）', rule: true,
+        hint: '勾选时首页仓位只看估值档，下面的底仓与加减仓步长不起作用；取消勾选则按分层底仓 + 温度计加减仓给仓位' },
       { path: 'position.baseCheap', label: '低估便宜底仓', step: 0.05 },
       { path: 'position.baseFair', label: '估值合理底仓', step: 0.05 },
       { path: 'position.baseExpensive', label: '高估偏贵底仓', step: 0.05 },
@@ -159,8 +167,8 @@ const SCHEMA: Group[] = [
 
 const STRAT_META: Record<string, { short: string; colorVar: string; rule: string }> = {
   thermometer: { short: '纯温度计', colorVar: '--accent', rule: '仅靠温度计底部信号满仓，顶部信号空仓' },
-  layered: { short: '分层持仓', colorVar: '--t-cold-2', rule: '按估值档设定底仓，再用温度计底部/顶部信号加减仓（核心推荐）' },
-  valuation: { short: '纯估值档', colorVar: '--t-hot-1', rule: '估值进入便宜档满仓，进入昂贵档空仓' },
+  layered: { short: '分层持仓', colorVar: '--t-cold-2', rule: '按估值档设定底仓，再用温度计底部/顶部信号加减仓（V14b 之前的默认仓位规则；走步校准仍跑输纯估值档）' },
+  valuation: { short: '纯估值档', colorVar: '--t-hot-1', rule: '估值进入便宜档满仓，进入昂贵档空仓，合理档维持上一档（V14b 起的默认仓位规则）' },
   ma200: { short: '200日均线', colorVar: '--dim-2', rule: '收盘价站上 200 日均线满仓，跌破空仓' },
   hold: { short: '买入持有', colorVar: '--ink-2', rule: '全程 100% 满仓持有沪深300（基准对照）' },
 }
@@ -169,7 +177,15 @@ function getPath(p: FullParams, path: string): unknown {
   return path.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown>)?.[k], p)
 }
 
-function setPath(p: FullParams, path: string, v: number | boolean): FullParams {
+/** 改回分层持仓：去掉 position.rule（空值不进 JSON，与后端历史参数一致，不会被当成“试验参数”）。 */
+function withLayeredRule(p: FullParams): FullParams {
+  const next = structuredClone(p)
+  const position = next.position as Record<string, unknown> | undefined
+  if (position) delete position.rule
+  return next
+}
+
+function setPath(p: FullParams, path: string, v: number | boolean | string): FullParams {
   const next = structuredClone(p)
   const keys = path.split('.')
   let o = next as unknown as Record<string, unknown>
@@ -701,6 +717,7 @@ export default function Backtest() {
   }, [r, activeStratObj, activeMeta, split, chartTheme])
 
   const thermoSignals = (r?.signals ?? []).filter((s) => s.source === 'thermometer')
+  const degradedDays = (r?.events ?? []).filter((e) => e.type === 'DATA_DEGRADED').length
   const stratOf = (k: string) => r?.strategies.find((s) => s.name === k)
   const layered = stratOf('layered')
   const thermo = stratOf('thermometer')
@@ -709,6 +726,22 @@ export default function Backtest() {
   const focusStrat = activeStratObj ?? layered ?? thermo
   const strategyForVisuals = r?.strategies.find((strategy) => strategy.name === visualStrategy) ?? focusStrat
   const benchmarkRet = r?.benchmark && r.benchmark.length > 0 ? r.benchmark[r.benchmark.length - 1] - 1 : null
+  // V14：结果第一行是白话结论——选中的策略（默认分层持仓）对照“只看估值”（只看估值本身对照买入持有）。
+  const conclusionBase = focusStrat ? thermoBaseline(focusStrat.name) : null
+  const conclusionBaseStrat = conclusionBase ? stratOf(conclusionBase.name) : undefined
+  const conclusion = r && r.days > 0 && focusStrat && !strategyLacksData(focusStrat, runInsufficient)
+    ? backtestConclusion({
+      subject: `「${STRAT_META[focusStrat.name]?.short ?? focusStrat.label}」`, from: r.from, to: r.to, cagr: focusStrat.cagr, maxDD: focusStrat.maxDD,
+      base: conclusionBase && conclusionBaseStrat && !strategyLacksData(conclusionBaseStrat, runInsufficient) ? { label: conclusionBase.label, cagr: conclusionBaseStrat.cagr } : null,
+      insufficient: runInsufficient,
+    })
+    : null
+  // V14b：仓位规则已是“只看估值”时，补一句首页实际用的规则表现，免得用户把分层持仓的结论当成首页建议。
+  const ruleIsValuation = (params?.position as { rule?: string } | undefined)?.rule === 'valuation'
+  const ruleNote = ruleIsValuation && focusStrat?.name !== 'valuation' && valBase && !strategyLacksData(valBase, runInsufficient) && r && r.days > 0
+    ? backtestConclusion({ subject: '首页仓位现用的「纯估值档」', from: r.from, to: r.to, cagr: valBase.cagr, maxDD: valBase.maxDD,
+      base: holdBase ? { label: '买入持有', cagr: holdBase.cagr } : null, insufficient: runInsufficient })
+    : null
 
   const shownGroups = SCHEMA.filter((g) => !g.advanced || showAdvanced)
 
@@ -811,6 +844,7 @@ export default function Backtest() {
                 <button
                   type="button"
                   className="btn btn-primary h-7 px-2.5 text-xs"
+                  data-ux-block="run-backtest"
                   disabled={busy || !params}
                   onClick={() => run(params)}
                 >
@@ -1002,7 +1036,17 @@ export default function Backtest() {
                         {isOpen && (
                           <div className="mt-2 space-y-2 pb-1">
                             {g.fields.map((f) =>
-                              f.bool ? (
+                              f.rule ? (
+                                <label key={f.path} className="field-check text-xs" title={f.hint}>
+                                  <input
+                                    type="checkbox"
+                                    className="accent-[var(--accent)]"
+                                    checked={getPath(params, f.path) === 'valuation'}
+                                    onChange={(e) => setParams(e.target.checked ? setPath(params, f.path, 'valuation') : withLayeredRule(params))}
+                                  />
+                                  <span>{f.label}</span>
+                                </label>
+                              ) : f.bool ? (
                                 <label key={f.path} className="field-check text-xs" title={f.hint}>
                                   <input
                                     type="checkbox"
@@ -1083,6 +1127,8 @@ export default function Backtest() {
 
         {/* 右侧：核心结论 KPI + 工作区 Tab */}
         <div className="flex min-w-0 flex-col gap-4">
+          <BacktestConclusion conclusion={conclusion} />
+          {ruleNote && <p className="m-0 -mt-2 text-xs text-[var(--ink-2)]" data-ux-block="rule-note">{ruleNote.text}<a className="ml-1" href="#/strategy">看各信号战绩</a></p>}
           {r && r.days > 0 && focusStrat && (
             <KpiStrip
               aria-label="回测核心结论"
@@ -1230,16 +1276,16 @@ export default function Backtest() {
                           </button>
                         </th>
                         <th>策略</th>
-                        <th className="num">总收益</th>
-                        <th className="num">年化收益</th>
-                        <th className="num">最大回撤</th>
-                        <th className="num">夏普</th>
-                        <th className="num">Sortino</th>
-                        <th className="num">Calmar</th>
-                        <th className="num">信息比率</th>
-                        <th className="num">累计换手</th>
-                        <th className="num">平均仓位</th>
-                        <th className="num">调仓次数</th>
+                        <th className="num"><Term k="totalRet">总收益</Term></th>
+                        <th className="num"><Term k="cagr">年化收益</Term></th>
+                        <th className="num"><Term k="maxDD">最大回撤</Term></th>
+                        <th className="num"><Term k="sharpe">夏普</Term></th>
+                        <th className="num"><Term k="sortino">Sortino</Term></th>
+                        <th className="num"><Term k="calmar">Calmar</Term></th>
+                        <th className="num"><Term k="infoRatio">信息比率</Term></th>
+                        <th className="num"><Term k="turnover">累计换手</Term></th>
+                        <th className="num"><Term k="exposure">平均仓位</Term></th>
+                        <th className="num"><Term k="switches">调仓次数</Term></th>
                         <th className="num">买卖点明细</th>
                       </tr>
                     </thead>
@@ -1272,7 +1318,8 @@ export default function Backtest() {
                                 <span className={isSel ? 'font-semibold text-[var(--accent)]' : 'font-medium'}>{s.label}</span>
                               </div>
                             </td>
-                            {strategyLacksData(s, runInsufficient) ? <td colSpan={10} className="text-xs text-[var(--warn)]" title={res?.reason}>缺数据，算不出（整段没有持仓依据，0% 不是真实结果）</td> : <>
+                            {strategyLacksData(s, runInsufficient) ? <td colSpan={10} className="text-xs text-[var(--warn)]" title={res?.reason}>缺数据，算不出（整段没有持仓依据，0% 不是真实结果）</td>
+                              : neverTradedReason(s, degradedDays) ? <td colSpan={10} className="text-xs text-[var(--ink-3)]">{neverTradedReason(s, degradedDays)}</td> : <>
                             <td className={`num mono font-semibold ${dirClass(s.totalRet)}`}>{signedPct(s.totalRet)}</td>
                             <td className={`num mono ${dirClass(s.cagr)}`}>{signedPct(s.cagr)}</td>
                             <td className="num mono down">{signedPct(s.maxDD)}</td>

@@ -59,6 +59,7 @@ import type {
   ModelHealth,
   TrackRecord,
   TrackRecordKind,
+  TrackOverview,
   NotifyChannel,
   NotifyState,
   Overview,
@@ -284,6 +285,7 @@ export const api = {
   modelHealth: () => request<ModelHealth>('GET', '/api/model/health'),
   trackRecord: (kind: TrackRecordKind, subject = '', horizon = 20) =>
     request<TrackRecord>('GET', `/api/track-record?kind=${encodeURIComponent(kind)}&subject=${encodeURIComponent(subject)}&horizon=${horizon}`),
+  trackOverview: (horizon = 20) => request<TrackOverview>('GET', `/api/track-record/overview?horizon=${horizon}`),
   radar: (refresh = false, signal?: AbortSignal) => request<RadarResp>('GET', `/api/radar${refresh ? '?refresh=1' : ''}`, undefined, signal),
   erpHistory: (code: string) => request<ERPHistory>('GET', `/api/erp/history?code=${encodeURIComponent(code)}`),
   scores: (from = '', to = '') =>
