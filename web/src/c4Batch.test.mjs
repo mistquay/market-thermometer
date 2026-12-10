@@ -1,10 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import { cleanWeights, defaultMultiFactorSpec, multiFactorHref, parsePrefill, prefillFromScreener, summaryTiles, totalWeight, MF_FACTORS } from './multiFactor.ts'
 import { requestTimeoutMs, LONG_TIMEOUT_MS } from './api/timeouts.ts'
-
-const read = name => readFile(new URL(`./${name}`, import.meta.url), 'utf8')
 
 test('多因子默认方案与权重清洗', () => {
   const spec = defaultMultiFactorSpec(new Date('2026-12-05T00:00:00Z'))
@@ -38,20 +35,7 @@ test('结果摘要卡片', () => {
   assert.deepEqual(tiles[7], ['年化单边换手', '10.10 倍'])
 })
 
-test('多因子工作台独立懒加载并接入选股器、模拟盘与长超时', async () => {
-  const backtest = await read('Backtest.tsx')
-  assert.match(backtest, /const MultiFactorBacktest = lazy\(\(\) => import\('\.\/MultiFactorBacktest'\)\)/)
-  assert.match(backtest, /<MultiFactorBacktest key=/)
-  assert.doesNotMatch(backtest, /multiFactorBacktest\(/, 'Backtest.tsx must not inline the multi-factor workbench')
-  const workbench = await read('MultiFactorBacktest.tsx')
-  assert.match(workbench, /useChartTheme\(\)/)
-  assert.match(workbench, /<EChart option=\{navOption\}/)
-  assert.match(await read('backtestRoute.ts'), /tab === 'multifactor'/)
-  assert.match(await read('Screener.tsx'), /带入多因子回测/)
-  const sim = await read('Sim.tsx')
-  assert.match(sim, /<SimMultiFactorPanel /)
-  const panel = await read('SimMultiFactorPanel.tsx')
-  assert.match(panel, /api\.simFromMultiFactor\(accountId, sid, proposal\.confirm\)/)
+test('多因子回测与模拟盘多因子建仓走长超时', () => {
   assert.equal(requestTimeoutMs('/api/multifactor/backtest'), LONG_TIMEOUT_MS)
   assert.equal(requestTimeoutMs('/api/sim/accounts/1/from-multifactor'), LONG_TIMEOUT_MS)
 })

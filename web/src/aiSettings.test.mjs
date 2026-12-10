@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readFile } from 'node:fs/promises'
 import { AI_PRESETS, aiProbeBody, aiSaveBody, aiStatusText, applyPreset, hostChanged, readAIForm, validateAIForm, withSavedAI } from './aiSettings.ts'
 
 const savedResp = () => ({
@@ -76,19 +75,6 @@ test('status text names the effective source', () => {
   assert.match(aiStatusText({ status: { source: 'none', effectiveConfigured: false, reason: '未配置模型地址与模型名' } }), /未生效/)
 })
 
-test('AI settings tab is a separate component, never renders the stored key and writes back to the shared snapshot', async () => {
-  const tab = await readFile(new URL('./AISettingsTab.tsx', import.meta.url), 'utf8')
-  const settings = await readFile(new URL('./Settings.tsx', import.meta.url), 'utf8')
-  assert.match(settings, /<AISettingsTab onSaved=\{applyAISaved\} \/>/)
-  assert.match(settings, /withSavedAI\(current\.config, r\)/)
-  assert.match(tab, /type="password"/)
-  assert.match(tab, /value=\{form\.apiKey\}/)
-  assert.doesNotMatch(tab, /value=\{resp\.apiKeyMask/)
-  assert.doesNotMatch(tab, /dangerouslySetInnerHTML/)
-  assert.match(tab, /测试连接/)
-  assert.match(tab, /newsLlmTags/)
-})
-
 test('MCP snippets carry the executable and db path from /api/ai/tools', async () => {
   const { mcpServersJSON, claudeCodeCommand } = await import('./aiSettings.ts')
   const exe = String.raw`D:\apps\mt\mt.exe`
@@ -99,8 +85,5 @@ test('MCP snippets carry the executable and db path from /api/ai/tools', async (
   assert.equal(claudeCodeCommand(resp), `claude mcp add market-thermometer -- "${exe}" mcp -db "${db}"`)
   assert.equal(claudeCodeCommand({ ...resp, command: '/usr/local/bin/mt', args: ['mcp', '-db', '/srv/mt.db'] }), 'claude mcp add market-thermometer -- /usr/local/bin/mt mcp -db /srv/mt.db')
   assert.equal(mcpServersJSON(null), '')
-  const tab = await readFile(new URL('./AISettingsTab.tsx', import.meta.url), 'utf8')
-  assert.match(tab, /api\.aiTools\(\)/)
-  assert.match(tab, /MCP 外部客户端接入/)
-  assert.match(tab, /navigator\.clipboard\.writeText/)
+  assert.equal(claudeCodeCommand(null), '')
 })

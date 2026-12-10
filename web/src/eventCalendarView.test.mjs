@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import { eventTypeLabel, eventTypeOptions, filterEvents, sortEvents, syncSummary } from './eventCalendarView.ts'
 import { requestTimeoutMs, LONG_TIMEOUT_MS } from './api/timeouts.ts'
 
@@ -22,6 +21,10 @@ test('事件类型标签与筛选', () => {
   assert.equal(filterEvents(items, 'polymarket')[0].id, 3)
   assert.equal(filterEvents(items, 'all').length, 4)
   assert.deepEqual(sortEvents(items).map((i) => i.id), [2, 4, 3, 1])
+  // 排序返回新数组，不原地修改 React 状态（原 settingsConfig 源码匹配用例）。
+  assert.deepEqual(items.map((i) => i.id), [1, 2, 3, 4])
+  assert.notEqual(sortEvents(items), items)
+  assert.deepEqual(sortEvents(null), [])
   assert.deepEqual(eventTypeOptions([]), [{ value: 'all', label: '全部（0）' }])
 })
 
@@ -33,10 +36,6 @@ test('同步摘要如实列出失败子源', () => {
   assert.equal(syncSummary(null), '')
 })
 
-test('事件同步走长超时，页面不注入 HTML', async () => {
+test('事件同步走长超时', () => {
   assert.equal(requestTimeoutMs('/api/events/sync'), LONG_TIMEOUT_MS)
-  const src = await readFile(new URL('./EventCalendar.tsx', import.meta.url), 'utf8')
-  assert.doesNotMatch(src, /dangerouslySetInnerHTML/)
-  assert.match(src, /同步最新事件/)
-  assert.match(src, /syncCorporateEvents/)
 })

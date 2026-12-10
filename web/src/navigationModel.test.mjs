@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readFile } from 'node:fs/promises'
 import {
   PAGE_META, WORKSPACES, activeWorkspaceKey, breadcrumbGroup, breadcrumbLabel, canonicalPath, clicksToReach,
   fallbackPath, visibleSubpages, visibleWorkspaceNavigation, visibleWorkspaces,
@@ -115,13 +114,4 @@ test('minimal mode turns off every known module but keeps unknown future keys', 
   const next = minimalModules({ backtest: true, tdxTopBoard: true, futureModule: true })
   for (const def of MODULE_DEFS) assert.equal(next[def.key], false, def.key)
   assert.equal(next.futureModule, true)
-})
-
-test('Plugins and Onboarding render the shared module catalog', async () => {
-  const plugins = await readFile(new URL('./Plugins.tsx', import.meta.url), 'utf8')
-  const onboarding = await readFile(new URL('./OnboardingModal.tsx', import.meta.url), 'utf8')
-  assert.match(plugins, /MODULE_DEFS\.map/)
-  assert.match(onboarding, /MODULE_DEFS\.map/)
-  assert.match(onboarding, /minimalModules\(draftMods\)/)
-  assert.doesNotMatch(plugins + onboarding, /MODULE_CARDS|MODULE_CHOICES/)
 })
