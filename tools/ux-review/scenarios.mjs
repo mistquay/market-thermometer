@@ -204,13 +204,11 @@ export const SCENARIOS = [
         await h.shot('after-fix')
         return
       }
-      h.note('顶栏没有数据状态点；改走侧栏「系统 → 健康诊断」')
+      h.note('顶栏没有数据状态点；改走「系统 → 数据健康」')
       await h.goto('#/system/data')
       await h.shot('data-page')
-      await h.goto('#/quality')
-      await h.shot('quality-page')
-      await h.check('健康诊断页')
-      await h.shot('quality-full', { fullPage: true })
+      await h.check('数据健康页')
+      await h.shot('data-full', { fullPage: true })
       h.note('现状至少需要 2 次导航点击才能看到问题，修复还要在页面里找对应按钮')
     },
   },
