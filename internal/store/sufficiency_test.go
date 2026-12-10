@@ -100,8 +100,10 @@ func TestBreadthSufficiencyUsesCoverageAndAbsoluteFloor(t *testing.T) {
 		{999, 0, false},     // 未同步清单时按绝对下限 1000
 		{1000, 0, true},     // 清单为空时达到下限即可
 		{3000, 5400, false}, // 在市 5400 只需要 4320 只
-		{4320, 5400, true},
+		{4000, 5400, true},  // 需要量封顶 4000
 		{5200, 5400, true},
+		{4100, 9000, true}, // 清单里残留大量已退市代码时也不误判
+		{3999, 9000, false},
 	}
 	for _, c := range cases {
 		got := breadthSufficiency(c.compared, c.listed)

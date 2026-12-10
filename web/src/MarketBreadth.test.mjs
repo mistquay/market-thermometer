@@ -34,11 +34,12 @@ test('theme ETFs without local bars collapse into one summary line instead of da
   assert.doesNotMatch(markup, /<td class="muted mono nowrap">—<\/td>/)
 })
 
-test('no theme ETF data at all shows an insufficient note with a core-sync link', () => {
+test('no theme ETF data at all shows an insufficient note with the backfill action', () => {
   const markup = html(h(MarketBreadthPanel, { data: breadth({ sufficient: false, reason: 'x', themes: [theme('515080', '中证红利')] }), error: '' }))
   assert.match(markup, /核心主题 ETF 还没有本地日线/)
   assert.match(markup, /1 只核心主题 ETF 都没有本地日线（中证红利）/)
-  assert.match(markup, /href="#\/data">去数据同步<\/a>/)
+  assert.match(markup, /回填全市场日线时会一并补齐这些 ETF/)
+  assert.equal(markup.split('开始回填全市场日线').length - 1, 2, '广度与主题 ETF 各一个回填按钮')
   assert.doesNotMatch(markup, /aria-label="核心主题 ETF 热度"/)
 })
 

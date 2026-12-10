@@ -1,7 +1,7 @@
 import { fmtNumber } from './fmt'
 import { ArrowUpRight } from 'lucide-react'
 import type { MarketBreadth, Num } from './api'
-import { BREADTH_IMPACT, FULL_MARKET_BACKFILL, missingSummary, splitByData } from './insufficientCopy'
+import { BREADTH_IMPACT, FULL_MARKET_BACKFILL, missingSummary, splitByData, THEME_ETF_REMEDY } from './insufficientCopy'
 import { InsufficientState } from './ui/StateViews'
 import { isInsufficient } from './ui/stateViewsModel'
 import { useFullMarketBackfill } from './useFullMarketBackfill'
@@ -90,9 +90,10 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
             title="核心主题 ETF 还没有本地日线"
             missing={`${themes.missing.length} 只核心主题 ETF 都没有本地日线（${themes.missing.slice(0, 4).map((item) => item.name).join('、')}${themes.missing.length > 4 ? ' 等' : ''}）`}
             impact="看不到各主题近 1 / 5 / 20 日的冷热对比"
-            remedy="在「数据同步」执行一次核心同步（含核心 ETF）"
-            eta="约 1–2 分钟"
-            action={{ label: '去数据同步', href: '#/data' }}
+            remedy={THEME_ETF_REMEDY}
+            eta={FULL_MARKET_BACKFILL.eta}
+            action={backfill.action}
+            secondary={{ label: '查看同步进度', href: '#/data' }}
           /> : <>
           <div className="table-scroll"><table className="table static text-xs" aria-label="核心主题 ETF 热度">
             <thead><tr><th>主题</th><th>日线日期</th><th className="num">1 日</th><th className="num">5 日</th><th className="num">20 日</th><th className="num">距 MA20</th></tr></thead>
@@ -104,7 +105,7 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
               <HeatCell value={item.ret1d} /><HeatCell value={item.ret5d} /><HeatCell value={item.ret20d} /><HeatCell value={item.distMa20} />
             </tr>)}</tbody>
           </table></div>
-          {themes.missing.length > 0 && <p className="muted m-0 px-4 py-2 text-xs">{missingSummary(themes.missing.map((item) => item.name))}，同步核心数据后自动出现。</p>}
+          {themes.missing.length > 0 && <p className="muted m-0 px-4 py-2 text-xs">{missingSummary(themes.missing.map((item) => item.name))}，全市场日线回填完成后会补齐。</p>}
           </>}
         </div>
       </div>

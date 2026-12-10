@@ -39,13 +39,16 @@ func factorResearchSufficiency(maxStocks, eligibleMonths int) Sufficiency {
 
 // 市场广度至少要覆盖 breadthMinStocks 只、且不少于在市个股的 breadthMinCoverage，
 // 否则几只自选股的涨跌会被当成“全市场赚钱效应”。
+// 覆盖率要求封顶 breadthMaxNeed：stock_list 的 delisted 只随证券清单更新，退市后从清单里消失的代码
+// 可能一直留着 delisted=0，分母偏大；封顶保证全量同步后的库不会被误判为样本不足。
 const (
 	breadthMinStocks   = 1000
 	breadthMinCoverage = 0.8
+	breadthMaxNeed     = 4000
 )
 
 func breadthSufficiency(compared, listed int) Sufficiency {
-	need := max(breadthMinStocks, int(float64(listed)*breadthMinCoverage+0.999))
+	need := max(breadthMinStocks, min(breadthMaxNeed, int(float64(listed)*breadthMinCoverage+0.999)))
 	if compared >= need {
 		return Enough()
 	}

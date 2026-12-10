@@ -7,6 +7,12 @@ export const FULL_MARKET_BACKFILL = {
   eta: '首次回填约 4–6 小时（全市场约 5000 只个股逐只拉取），之后每天收盘后增量更新几分钟',
 } as const
 
+/**
+ * 核心主题 ETF 的日线由“同步今日数据”顺带更新（只给几秒预算，首次常常补不全），
+ * 全市场日线回填会一并拉取场内 ETF，所以一键操作仍是回填。
+ */
+export const THEME_ETF_REMEDY = '回填全市场日线时会一并补齐这些 ETF；「同步今日数据」也会顺带更新，但每次只有几秒，首次常常补不全'
+
 export const FACTOR_RESEARCH_IMPACT = '看不到哪个因子在 A 股真正有效（Rank IC、五分位收益与有效期都需要足够多的股票和月份）'
 export const BREADTH_IMPACT = '涨跌家数、站上均线比例只反映少数几只股票，不能代表全市场；温度计的“广度”维度也会缺失'
 
