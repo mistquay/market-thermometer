@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bell, Bot, Clock, Coins, FileCheck2, Newspaper, Plus, RefreshCw, Save, Send, Shield, Trash2 } from 'lucide-react'
+import { Bell, Bot, Clock, Coins, Database, FileCheck2, Newspaper, Plus, RefreshCw, Save, Send, SlidersHorizontal, Trash2, UserRound, type LucideIcon } from 'lucide-react'
 import { api, ApiError, type AIConfigResp, type AppConfig, type AppConfigResp, type AppConfigSaveResp, type AuditEntry, type NotifyChannel, type NotifyKind, type NotifyState } from './api'
 import { PERP_VENUES, mergeConfigSection, readPerpForm, saveResultMessage, validatePerpForm, withCryptoPerp, type PerpForm } from './settingsConfig'
 import { ConfigPanel } from './ConfigPanel'
@@ -13,7 +13,17 @@ import WorkspaceTransfer from './WorkspaceTransfer'
 import { setCryptoPalette, useCryptoPalette } from './marketPalette'
 import { setDensity, useDensity } from './density'
 import { DENSITIES, DENSITY_LABEL } from './densityMode'
-import { isSettingsHash, parseSettingsTab, settingsTabHash, type SettingsTab } from './settingsTab'
+import { isSettingsHash, parseSettingsTab, settingsTabHash, SETTINGS_TAB_LABEL, SETTINGS_TABS, type SettingsTab } from './settingsTab'
+import { ModuleSwitches } from './ModuleSwitches'
+
+// V16：设置页四组（方案第 5 节）。图标与一句话说明这一组管什么。
+const TAB_ICON: Record<SettingsTab, LucideIcon> = { notify: Bell, data: Database, ai: Bot, account: UserRound }
+const TAB_HINT: Record<SettingsTab, string> = {
+  notify: '哪些资讯在右下角弹出，推送到机器人的信号提醒、收盘简报、资讯与运维告警，以及接收通知的机器人渠道。',
+  data: '每日自动同步时间、新闻采集源、加密行情来源、网络代理与本地存储。',
+  ai: 'AI 副驾使用的模型、密钥与连接测试。',
+  account: '功能模块开关、界面偏好、登录密码、投研工作区导入导出与操作日志。',
+}
 
 type Draft = { id: number; kind: string; name: string; config: Record<string, string>; masked: Record<string, string>; enabled: boolean }
 
@@ -31,7 +41,7 @@ const ACTION_LABEL: Record<string, string> = {
   'plugin.source.add': '添加插件源',
   'plugin.source.remove': '移除插件源',
   'metric.route': '切换指标数据源',
-  'ui.modules': '侧栏功能模块开关',
+  'ui.modules': '功能模块开关',
   'config.save': '网络与基础配置',
   'config.reset': '重置系统配置',
   'events.sync': '同步事件日历',
@@ -72,10 +82,18 @@ const newsSourceFlags = (sources: string[] | null | undefined): Record<string, b
 export default function Settings() {
   const [tab, setTabState] = useState<SettingsTab>(() => parseSettingsTab(location.hash))
   // WP-5 U1：已在设置页时点击 #/settings?tab=… 链接（如 AI 抽屉、命令面板）也要切换 tab。
+  // V16：旧 tab 名（?tab=system / ?tab=audit）就地改写成新分组名，地址栏与当前分组一致（replaceState，不新增历史）。
   useEffect(() => {
-    const onHash = () => { if (isSettingsHash(location.hash)) setTabState(parseSettingsTab(location.hash)) }
-    window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
+    const canonicalize = () => {
+      if (!isSettingsHash(location.hash)) return
+      const next = parseSettingsTab(location.hash)
+      setTabState(next)
+      const hash = settingsTabHash(location.hash, next)
+      if (hash !== location.hash) history.replaceState(history.state, '', hash)
+    }
+    canonicalize()
+    window.addEventListener('hashchange', canonicalize)
+    return () => window.removeEventListener('hashchange', canonicalize)
   }, [])
   // 切换 tab 时用 replaceState 写回 ?tab=，刷新后保留当前 tab，且不新增历史记录、不触发 hashchange。
   const setTab = (next: SettingsTab) => {
@@ -313,12 +331,8 @@ export default function Settings() {
       <div className="page-head">
         <div>
           <h1 className="m-0">系统设置</h1>
-          <p className="sub mt-1">管理消息通知机器人、每日盘后自动同步时间、网络代理与登录密码（数据源与插件请在「插件与模块」或「数据同步」页管理）。</p>
+          <p className="sub mt-1">按通知、数据与网络、AI、账户四组管理。功能模块开关在「账户」；插件安装在「系统 → 插件」，数据同步与修复在「系统 → 数据健康」。</p>
         </div>
-        {/* V7：原顶栏“功能定制”入口移到这里（新手向导 + 模块开关）。 */}
-        <button type="button" className="btn" onClick={() => window.dispatchEvent(new CustomEvent('mt-open-guide'))}>
-          新手向导与功能定制
-        </button>
       </div>
 
       {error && <div className="error" role="alert">{error}</div>}
@@ -333,23 +347,18 @@ export default function Settings() {
       )}
 
       <div className="tabs-bar" role="tablist" aria-label="系统设置分类" onKeyDown={(e) => onTabListKeyDown(e)}>
-        <button type="button" role="tab" aria-selected={tab === 'notify'} tabIndex={tab === 'notify' ? 0 : -1} className={`tab-btn ${tab === 'notify' ? 'on' : ''}`} onClick={() => setTab('notify')}>
-          <Bell className="h-4 w-4" />
-          消息推送与定时同步
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'system'} tabIndex={tab === 'system' ? 0 : -1} className={`tab-btn ${tab === 'system' ? 'on' : ''}`} onClick={() => setTab('system')}>
-          <Shield className="h-4 w-4" />
-          网络代理、密码与存储
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'ai'} tabIndex={tab === 'ai' ? 0 : -1} className={`tab-btn ${tab === 'ai' ? 'on' : ''}`} onClick={() => setTab('ai')}>
-          <Bot className="h-4 w-4" />
-          AI 投研配置
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'audit'} tabIndex={tab === 'audit' ? 0 : -1} className={`tab-btn ${tab === 'audit' ? 'on' : ''}`} onClick={() => setTab('audit')}>
-          <FileCheck2 className="h-4 w-4" />
-          操作日志
-        </button>
+        {SETTINGS_TABS.map((key) => {
+          const Icon = TAB_ICON[key]
+          return (
+            <button key={key} type="button" role="tab" aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} className={`tab-btn ${tab === key ? 'on' : ''}`}
+              title={TAB_HINT[key]} data-ux-block="settings-group" data-group={key} onClick={() => setTab(key)}>
+              <Icon className="h-4 w-4" aria-hidden />
+              {SETTINGS_TAB_LABEL[key]}
+            </button>
+          )
+        })}
       </div>
+      <p className="muted m-0 -mt-1 text-xs">{TAB_HINT[tab]}</p>
 
       {tab === 'notify' && (
         <>
@@ -492,32 +501,6 @@ export default function Settings() {
 
           <section className="panel overflow-hidden">
             <div className="panel-head border-b border-[var(--line)]">
-              <Newspaper className="h-4 w-4 text-[var(--accent)]" />
-              <strong>新闻采集源</strong>
-              <span className="muted text-xs">勾选的源参与快讯采集；保存沿用整份配置流程，其他配置项不变</span>
-            </div>
-            <div className="grid gap-3 px-5 py-4">
-              {NEWS_SOURCE_CHOICES.map((s) => (
-                <label key={s.key} className="flex cursor-pointer items-start justify-between gap-4">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--ink)]">{s.label}</div>
-                    {s.desc && <div className="mt-0.5 text-xs text-[var(--ink-2)]">{s.desc}</div>}
-                  </div>
-                  <input type="checkbox" className="mt-1 h-4 w-4 accent-[var(--accent)]" checked={!!newsSources[s.key]} onChange={(e) => setNewsSources({ ...newsSources, [s.key]: e.target.checked })} />
-                </label>
-              ))}
-              <div className="flex items-center gap-3">
-                <button type="button" className="btn h-7.5 px-2.5 text-xs" disabled={newsSourcesBusy || !appCfg} onClick={saveNewsSources}>
-                  <Save className="h-3 w-3" />
-                  {newsSourcesBusy ? '保存中…' : '保存新闻源设置'}
-                </button>
-                <span className="muted text-xs">保存后立即生效，无需重启。</span>
-              </div>
-            </div>
-          </section>
-
-          <section className="panel overflow-hidden">
-            <div className="panel-head border-b border-[var(--line)]">
               <strong>接收通知的机器人渠道</strong>
               <span className="muted text-xs">支持钉钉、飞书、企业微信直连，Telegram 自动使用网络设置中的海外代理</span>
               {state.kinds.length > 0 ? (
@@ -626,27 +609,6 @@ export default function Settings() {
             )}
           </section>
 
-          <section className="panel overflow-hidden">
-            <div className="panel-head border-b border-[var(--line)]">
-              <Clock className="h-4 w-4 text-[var(--accent)]" />
-              <strong>A 股交易日自动同步时段</strong>
-              <span className="muted text-xs">每个工作日收盘后自动拉取最新行情并计算温度，若部分晚间指标未出炉会自动每 30 分钟补拉</span>
-            </div>
-            <div className="flex flex-wrap items-end gap-4 px-5 py-4">
-              <label className="field">
-                <span>首次同步时间（北京时间）</span>
-                <input className="mono" value={schedStart} onChange={(e) => setSchedStart(e.target.value)} placeholder="17:30" />
-              </label>
-              <label className="field">
-                <span>最晚重试截止时间</span>
-                <input className="mono" value={schedDeadline} onChange={(e) => setSchedDeadline(e.target.value)} placeholder="22:00" />
-              </label>
-              <button className="btn btn-primary" onClick={saveSchedule}>
-                保存时间
-              </button>
-            </div>
-          </section>
-
           {state.logs.length > 0 && (
             <section className="panel">
               <div className="panel-head">
@@ -675,26 +637,54 @@ export default function Settings() {
         </>
       )}
 
-      {tab === 'system' && <>
-        <section className="panel px-4 py-3">
-          <div className="flex flex-wrap items-center gap-3 text-sm">
-            <span id="density-label">界面密度</span>
-            <div className="seg" role="radiogroup" aria-labelledby="density-label">
-              {DENSITIES.map((d) => (
-                <button key={d} type="button" role="radio" aria-checked={density === d} className={density === d ? 'on' : ''} onClick={() => setDensity(d)}>
-                  {DENSITY_LABEL[d]}
-                </button>
-              ))}
+      {tab === 'data' && <>
+        <section className="panel overflow-hidden">
+          <div className="panel-head border-b border-[var(--line)]">
+            <Clock className="h-4 w-4 text-[var(--accent)]" />
+            <strong>A 股交易日自动同步时段</strong>
+            <span className="muted text-xs">每个工作日收盘后自动拉取最新行情并计算温度，若部分晚间指标未出炉会自动每 30 分钟补拉</span>
+          </div>
+          <div className="flex flex-wrap items-end gap-4 px-5 py-4">
+            <label className="field">
+              <span>首次同步时间（北京时间）</span>
+              <input className="mono" value={schedStart} onChange={(e) => setSchedStart(e.target.value)} placeholder="17:30" />
+            </label>
+            <label className="field">
+              <span>最晚重试截止时间</span>
+              <input className="mono" value={schedDeadline} onChange={(e) => setSchedDeadline(e.target.value)} placeholder="22:00" />
+            </label>
+            <button className="btn btn-primary" onClick={saveSchedule}>
+              保存时间
+            </button>
+          </div>
+        </section>
+
+        <section className="panel overflow-hidden">
+          <div className="panel-head border-b border-[var(--line)]">
+            <Newspaper className="h-4 w-4 text-[var(--accent)]" />
+            <strong>新闻采集源</strong>
+            <span className="muted text-xs">勾选的源参与快讯采集；保存沿用整份配置流程，其他配置项不变</span>
+          </div>
+          <div className="grid gap-3 px-5 py-4">
+            {NEWS_SOURCE_CHOICES.map((s) => (
+              <label key={s.key} className="flex cursor-pointer items-start justify-between gap-4">
+                <div>
+                  <div className="text-sm font-medium text-[var(--ink)]">{s.label}</div>
+                  {s.desc && <div className="mt-0.5 text-xs text-[var(--ink-2)]">{s.desc}</div>}
+                </div>
+                <input type="checkbox" className="mt-1 h-4 w-4 accent-[var(--accent)]" checked={!!newsSources[s.key]} onChange={(e) => setNewsSources({ ...newsSources, [s.key]: e.target.checked })} />
+              </label>
+            ))}
+            <div className="flex items-center gap-3">
+              <button type="button" className="btn h-7.5 px-2.5 text-xs" disabled={newsSourcesBusy || !appCfg} onClick={saveNewsSources}>
+                <Save className="h-3 w-3" />
+                {newsSourcesBusy ? '保存中…' : '保存新闻源设置'}
+              </button>
+              <span className="muted text-xs">保存后立即生效，无需重启。</span>
             </div>
           </div>
-          <p className="muted mt-2 mb-0 text-xs">紧凑档把表格行高从 42px 收到 32px、字号 13px，适合大屏多看几行；只保存在本浏览器。</p>
         </section>
-        <section className="panel px-4 py-3">
-          <label className="inline-flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={cryptoPalette === 'cn'} onChange={(e) => setCryptoPalette(e.target.checked ? 'cn' : 'us')} />
-            加密货币也使用红涨绿跌
-          </label>
-        </section>
+
         <section className="panel px-4 py-3">
           <div className="flex flex-wrap items-end gap-3">
             <label className="field">
@@ -748,13 +738,41 @@ export default function Settings() {
             </div>
           </div>
         </section>
-        <WorkspaceTransfer onRestored={loadAudits} />
-        {cfgResp ? <ConfigPanel resp={cfgResp} onConfigSaved={applySaved} onSaved={loadAudits} /> : !cfgError && <div className="panel empty">加载设置中…</div>}
+        {cfgResp ? <ConfigPanel sections={['network', 'storage']} resp={cfgResp} onConfigSaved={applySaved} onSaved={loadAudits} /> : !cfgError && <div className="panel empty">加载设置中…</div>}
       </>}
 
       {tab === 'ai' && <AISettingsTab onSaved={applyAISaved} />}
 
-      {tab === 'audit' && (
+      {tab === 'account' && <>
+        <ModuleSwitches />
+        <section className="panel overflow-hidden" aria-label="界面偏好">
+          <div className="panel-head border-b border-[var(--line)]">
+            <SlidersHorizontal className="h-4 w-4 text-[var(--accent)]" />
+            <strong>界面偏好</strong>
+            <span className="muted text-xs">只保存在本浏览器</span>
+          </div>
+          <div className="border-b border-[var(--line)] px-4 py-3">
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <span id="density-label">界面密度</span>
+              <div className="seg" role="radiogroup" aria-labelledby="density-label">
+                {DENSITIES.map((d) => (
+                  <button key={d} type="button" role="radio" aria-checked={density === d} className={density === d ? 'on' : ''} onClick={() => setDensity(d)}>
+                    {DENSITY_LABEL[d]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="muted mt-2 mb-0 text-xs">紧凑档把表格行高从 42px 收到 32px、字号 13px，适合大屏多看几行。</p>
+          </div>
+          <div className="px-4 py-3">
+            <label className="inline-flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={cryptoPalette === 'cn'} onChange={(e) => setCryptoPalette(e.target.checked ? 'cn' : 'us')} />
+              加密货币也使用红涨绿跌
+            </label>
+          </div>
+        </section>
+        {cfgResp ? <ConfigPanel sections={['password']} resp={cfgResp} onConfigSaved={applySaved} onSaved={loadAudits} /> : !cfgError && <div className="panel empty">加载设置中…</div>}
+        <WorkspaceTransfer onRestored={loadAudits} />
         <section className="panel">
           <div className="panel-head">
             <FileCheck2 className="h-4 w-4 text-[var(--accent)]" />
@@ -802,7 +820,7 @@ export default function Settings() {
             </div>
           )}
         </section>
-      )}
+      </>}
     </div>
   )
 }
