@@ -9,6 +9,7 @@ export type ModuleDef = {
   desc: string
   guideDesc: string
   kind: 'sidebar' | 'card' // sidebar：控制侧栏/子导航页面；card：控制首页卡片
+  /** 必须与后端 store.DefaultUIModules 一致（以后端为准，Go 测试会逐键核对）。 */
   defaultOn: boolean
   pluginHint?: string
 }
@@ -16,11 +17,11 @@ export type ModuleDef = {
 export const MODULE_DEFS: ModuleDef[] = [
   { key: 'backtest', label: '策略回测', guideLabel: '策略回测与验证', badge: '进阶投研', kind: 'sidebar', defaultOn: true,
     desc: '验证不同温度与估值参数在历史牛熊中的真实净值、回撤与胜率。', guideDesc: '对比温度计、分层持仓与买入持有的历史收益和回撤' },
-  { key: 'portfolio', label: '组合与定投', guideLabel: '基金/ETF 组合与定投', badge: '进阶投研', kind: 'sidebar', defaultOn: true,
+  { key: 'portfolio', label: '组合与定投', guideLabel: '基金/ETF 组合与定投', badge: '进阶投研', kind: 'sidebar', defaultOn: false,
     desc: '创建多只股票/ETF/场外基金组合，模拟定期再平衡与月度定投回报，并查看事件日历。', guideDesc: '跟踪多资产组合净值、再平衡与每月定投回报' },
-  { key: 'sim', label: '模拟交易', guideLabel: 'A 股模拟交易', badge: '进阶投研', kind: 'sidebar', defaultOn: true,
+  { key: 'sim', label: '模拟交易', guideLabel: 'A 股模拟交易', badge: '进阶投研', kind: 'sidebar', defaultOn: false,
     desc: '用虚拟本金演练按温度计仓位调仓，记录每一笔模拟交割单。', guideDesc: '零成本体验按温度计信号调仓与委托记录' },
-  { key: 'notes', label: '研究笔记', guideLabel: '投研复盘笔记', badge: '进阶投研', kind: 'sidebar', defaultOn: true,
+  { key: 'notes', label: '研究笔记', guideLabel: '投研复盘笔记', badge: '进阶投研', kind: 'sidebar', defaultOn: false,
     desc: '为个股、基金或市场大盘撰写 Markdown 复盘笔记。', guideDesc: '随手记录每次操作理由与复盘心得' },
   { key: 'crypto', label: '加密行情', guideLabel: '7×24 加密行情', badge: '全球扩展', kind: 'sidebar', defaultOn: false,
     desc: '7×24 小时跟踪 BTC / ETH 实时报价与本地多周期 K 线。', guideDesc: '比特币 / 以太坊实时价格与本地多周期 K 线（需安装币安/欧易插件）',

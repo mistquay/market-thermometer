@@ -1,0 +1,724 @@
+package job
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/store"
+)
+
+// 首次初始化（V3）：mt serve 启动时发现核心历史为空或不全，就自动分五个阶段补齐数据，不需要用户点任何按钮。
+// 每个阶段是一个独立的后台任务（kind=init-<阶段>），完成即解锁对应功能；状态落在 settings，重启后接着做。
+//
+//	1 core      核心指标完整历史（不套极速同步的 4.5 秒预算）→ 温度、估值、仓位建议
+//	2 names     证券清单与名称                             → 名称、搜索
+//	3 watchlist 自选、持仓与核心 ETF 日线                   → 看盘、我的今天
+//	4 stocks    全市场日线（分片执行、可暂停、可续传、限并发）→ 选股、广度、因子
+//	5 derived   广度、温度重算与因子快照                     → 温度第四维、选股方案
+const (
+	SettingInitState = "init.state"
+
+	InitIdle    = "idle"    // 从未需要或从未开始
+	InitRunning = "running" // 正在按阶段推进
+	InitPaused  = "paused"  // 用户暂停（或取消了某个阶段的任务）
+	InitDone    = "done"    // 全部阶段结束（个别阶段可能失败，见各阶段状态）
+
+	PhasePending = "pending"
+	PhaseRunning = "running"
+	PhaseDone    = "done"
+	PhasePartial = "partial" // 部分完成，会按退避重试
+	PhaseFailed  = "failed"  // 重试次数用完
+	PhaseSkipped = "skipped" // 不适用（例如未配置个股数据源）
+
+	initTick          = 5 * time.Second
+	initStockSlice    = 5 * time.Minute  // 全市场回填每片最长运行时间；片与片之间让出任务槽，其他任务和每日同步可以插队
+	initStockRest     = 15 * time.Second // 两片之间的间隔
+	initStockMaxConc  = 4                // 全市场回填的并发上限（不超过配置的并发；实测瓶颈是通达信往返延迟，不是 CPU/内存）
+	initStockMinSlice = 30 * time.Second // 为了给更早的阶段或每日同步让路而缩短分片时，至少跑这么久
+	initMaxAttempts   = 5
+	initNamesMin      = 1000 // 名称少于这么多条视为名称还没取到
+)
+
+// initRetryDelay：失败或部分完成后的重试间隔（第 n 次失败后等待）。
+var initRetryDelay = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour}
+
+// InitPhase 是一个初始化阶段的状态。
+type InitPhase struct {
+	Key        string `json:"key"`
+	Label      string `json:"label"`
+	Unlocks    string `json:"unlocks"`
+	Estimate   string `json:"estimate"`
+	State      string `json:"state"`
+	Detail     string `json:"detail,omitempty"`
+	Attempts   int    `json:"attempts,omitempty"`
+	Done       int    `json:"done,omitempty"`  // 全市场日线：已有日线的证券数
+	Total      int    `json:"total,omitempty"` // 全市场日线：清单内证券数
+	StartedAt  string `json:"startedAt,omitempty"`
+	FinishedAt string `json:"finishedAt,omitempty"`
+	RetryAt    string `json:"retryAt,omitempty"`
+}
+
+// InitStatus 是首次初始化的整体状态（GET /api/init）。
+type InitStatus struct {
+	State      string      `json:"state"`
+	Reason     string      `json:"reason,omitempty"`
+	StartedAt  string      `json:"startedAt,omitempty"`
+	FinishedAt string      `json:"finishedAt,omitempty"`
+	Phases     []InitPhase `json:"phases"`
+	Current    string      `json:"current,omitempty"` // 正在执行的阶段
+	Waiting    string      `json:"waiting,omitempty"` // 为什么暂时没有推进（例如其他任务占用）
+	EtaSec     int64       `json:"etaSec,omitempty"`  // 全市场日线剩余时间估算
+	Needed     bool        `json:"needed"`            // 核心历史不全（空闲时用来提示“需要初始化”）
+}
+
+var initPhaseDefs = []InitPhase{
+	{Key: "core", Label: "核心指标", Unlocks: "温度、估值、仓位建议", Estimate: "1–4 分钟"},
+	{Key: "names", Label: "证券清单与名称", Unlocks: "证券名称、搜索", Estimate: "约 1 分钟"},
+	{Key: "watchlist", Label: "自选、持仓与核心 ETF", Unlocks: "看盘、我的今天", Estimate: "1–2 分钟"},
+	{Key: "stocks", Label: "全市场日线", Unlocks: "选股、市场广度、因子", Estimate: "数小时（后台进行）"},
+	{Key: "derived", Label: "广度与因子快照", Unlocks: "温度第四维、选股方案", Estimate: "几分钟"},
+}
+
+// phaseResult 是一次阶段执行的结果。more=true 表示本阶段还没做完、稍后继续（全市场分片）。
+type phaseResult struct {
+	state, detail string
+	more          bool
+	progress      bool // 本次有实际进展（全市场日线覆盖增加）：失败计数从头算，只数连续无进展的失败
+}
+
+// Initializer 驱动首次初始化。所有阶段都经 Runner 的任务槽执行，与其他任务串行。
+type Initializer struct {
+	runner *Runner
+	store  *store.Store
+	now    func() time.Time
+	logf   func(format string, args ...any)
+
+	auto      bool // 启动时发现核心历史不全就自动开始（mt serve -schedule=true）
+	stockRest time.Duration
+
+	mu      sync.Mutex
+	status  InitStatus
+	loaded  bool
+	current string
+	waiting string
+	rate    stockRate
+	slice   time.Duration // 本次全市场分片的时长上限（step 计算，runPhase 使用）
+	wake    chan struct{}
+
+	// run 执行一个阶段（测试可替换）；默认调用 Runner 上的实现。
+	run func(ctx context.Context, key string) phaseResult
+	// scheduleDue 报告每日同步是否正等着任务槽（全市场分片在此期间让路）。
+	scheduleDue func(ctx context.Context) bool
+}
+
+type stockRate struct {
+	at   time.Time
+	done int
+}
+
+func NewInitializer(r *Runner) *Initializer {
+	in := &Initializer{runner: r, store: r.store, now: r.now, logf: log.Printf, stockRest: initStockRest, wake: make(chan struct{}, 1)}
+	in.run = in.runPhase
+	in.scheduleDue = in.dailySyncDue
+	return in
+}
+
+// SetAuto 设置是否在启动时自动开始（-schedule=false 时不主动联网）。
+func (in *Initializer) SetAuto(auto bool) { in.auto = auto }
+
+func freshPhases() []InitPhase {
+	phases := slices.Clone(initPhaseDefs)
+	for i := range phases {
+		phases[i].State = PhasePending
+	}
+	return phases
+}
+
+func (in *Initializer) ts() string { return in.now().UTC().Format(time.RFC3339) }
+
+// load 读取持久化状态；只在第一次调用时读库。调用方持有 in.mu。
+func (in *Initializer) load(ctx context.Context) {
+	if in.loaded {
+		return
+	}
+	var saved InitStatus
+	ok, err := in.store.LoadJSON(ctx, SettingInitState, &saved)
+	if err != nil {
+		in.logf("读取初始化状态失败，按未开始处理：%v", err)
+	}
+	if ok && len(saved.Phases) > 0 {
+		// 补齐新版本新增的阶段，保留已有进度；上次进程退出时正在执行的阶段从头再做（各阶段都是增量的）。
+		byKey := map[string]InitPhase{}
+		for _, phase := range saved.Phases {
+			byKey[phase.Key] = phase
+		}
+		saved.Phases = freshPhases()
+		for i, def := range saved.Phases {
+			if old, ok := byKey[def.Key]; ok {
+				old.Label, old.Unlocks, old.Estimate = def.Label, def.Unlocks, def.Estimate
+				if old.State == PhaseRunning {
+					old.State = PhasePending
+				}
+				saved.Phases[i] = old
+			}
+		}
+		in.status = saved
+	} else {
+		in.status = InitStatus{State: InitIdle, Phases: freshPhases()}
+	}
+	in.loaded = true
+}
+
+// save 持久化当前状态。调用方持有 in.mu。
+func (in *Initializer) save(ctx context.Context) {
+	if err := in.store.SaveJSON(context.WithoutCancel(ctx), SettingInitState, in.status); err != nil {
+		in.logf("保存初始化状态失败：%v", err)
+	}
+}
+
+func (in *Initializer) signal() {
+	select {
+	case in.wake <- struct{}{}:
+	default:
+	}
+}
+
+// InitInProgress 表示首次初始化正在进行或被暂停（按持久化状态判断，调度器据此把全市场回填交给初始化）。
+func InitInProgress(ctx context.Context, st *store.Store) bool {
+	var saved InitStatus
+	ok, err := st.LoadJSON(ctx, SettingInitState, &saved)
+	return err == nil && ok && (saved.State == InitRunning || saved.State == InitPaused)
+}
+
+// Needed 表示核心历史是否不全（需要初始化核心指标）。
+func (in *Initializer) Needed(ctx context.Context) bool {
+	r := in.runner
+	inputs, err := CheckCoreInputs(ctx, in.store, r.runtime(ctx).hub, r.mkt, in.now(), r.runtime(ctx).hasStocks())
+	return err == nil && !CoreHistoryReady(inputs)
+}
+
+// Status 返回当前状态快照。
+func (in *Initializer) Status(ctx context.Context) InitStatus {
+	in.mu.Lock()
+	in.load(ctx)
+	st := in.status
+	st.Phases = slices.Clone(in.status.Phases)
+	st.Current, st.Waiting = in.current, in.waiting
+	state := st.State
+	in.mu.Unlock()
+	if state != InitRunning {
+		st.Needed = in.Needed(ctx)
+	}
+	// 正在执行的阶段带上实时进度；全市场日线额外估算剩余时间。
+	for i := range st.Phases {
+		if st.Phases[i].Key != "stocks" || (st.Phases[i].State != PhaseRunning && st.Phases[i].State != PhasePending && st.Phases[i].State != PhasePartial) {
+			continue
+		}
+		if stats, err := in.store.StockStats(ctx); err == nil && stats.Stocks > 0 {
+			st.Phases[i].Done, st.Phases[i].Total = stats.WithBars, stats.Stocks
+			st.EtaSec = in.stockETA(stats.WithBars, stats.Stocks)
+		}
+	}
+	return st
+}
+
+// stockETA 用本次进程内观测到的回填速度估算剩余时间；样本太少时不估算。
+func (in *Initializer) stockETA(done, total int) int64 {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if in.rate.at.IsZero() || done <= in.rate.done || total <= done {
+		return 0
+	}
+	elapsed := in.now().Sub(in.rate.at).Seconds()
+	if elapsed < 60 {
+		return 0
+	}
+	perSec := float64(done-in.rate.done) / elapsed
+	return int64(float64(total-done) / perSec)
+}
+
+// Start 开始（或重新开始）初始化：未完成的阶段重新排队，失败计数清零。
+func (in *Initializer) Start(ctx context.Context, reason string) InitStatus {
+	in.mu.Lock()
+	in.load(ctx)
+	if in.status.State != InitRunning {
+		if in.status.State == InitDone || in.status.State == InitIdle {
+			in.status.Phases = freshPhases()
+			in.status.StartedAt, in.status.FinishedAt = in.ts(), ""
+		}
+		for i := range in.status.Phases {
+			phase := &in.status.Phases[i]
+			if phase.State != PhaseDone && phase.State != PhaseSkipped {
+				phase.State, phase.Attempts, phase.RetryAt = PhasePending, 0, ""
+			}
+		}
+		in.status.State, in.status.Reason = InitRunning, reason
+		if in.status.StartedAt == "" {
+			in.status.StartedAt = in.ts()
+		}
+		in.save(ctx)
+		in.logf("首次初始化开始：%s", reason)
+	}
+	in.mu.Unlock()
+	in.signal()
+	return in.Status(ctx)
+}
+
+// Pause 暂停初始化；正在执行的初始化任务会被取消（已写入的数据保留，继续时从断点接着做）。
+func (in *Initializer) Pause(ctx context.Context) InitStatus {
+	in.mu.Lock()
+	in.load(ctx)
+	if in.status.State == InitRunning {
+		in.status.State = InitPaused
+		in.save(ctx)
+	}
+	in.mu.Unlock()
+	if job := in.runner.Current(); job != nil && job.State == "running" && strings.HasPrefix(job.Kind, "init-") {
+		_ = in.runner.Cancel(job.ID)
+	}
+	return in.Status(ctx)
+}
+
+// Resume 继续暂停的初始化。
+func (in *Initializer) Resume(ctx context.Context) InitStatus {
+	in.mu.Lock()
+	in.load(ctx)
+	resumed := in.status.State == InitPaused
+	in.mu.Unlock()
+	if !resumed {
+		return in.Status(ctx)
+	}
+	return in.Start(ctx, "继续初始化")
+}
+
+// Run 是后台循环：启动时决定是否自动开始，之后按阶段推进，直到 ctx 结束。
+func (in *Initializer) Run(ctx context.Context) {
+	in.autoStart(ctx)
+	t := time.NewTicker(initTick)
+	defer t.Stop()
+	for {
+		delay := in.step(ctx)
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			case <-in.wake:
+				timer.Stop()
+			}
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-in.wake:
+		}
+	}
+}
+
+// autoStart：从未初始化过、且核心历史为空或不全时自动开始（只在 auto 打开时）。返回是否开始。
+func (in *Initializer) autoStart(ctx context.Context) bool {
+	in.mu.Lock()
+	in.load(ctx)
+	idle := in.status.State == InitIdle
+	in.mu.Unlock()
+	if !idle || !in.auto || !in.Needed(ctx) {
+		return false
+	}
+	in.Start(ctx, "检测到核心历史为空或不全，自动开始")
+	return true
+}
+
+// next 选出下一个可以执行的阶段；都结束时返回 ok=false 并把整体状态置为完成。调用方持有 in.mu。
+func (in *Initializer) next() (idx int, ok bool) {
+	now := in.now()
+	open := false
+	for i, phase := range in.status.Phases {
+		switch phase.State {
+		case PhaseDone, PhaseSkipped, PhaseFailed:
+			continue
+		}
+		open = true
+		if phase.Key == "derived" && !in.phaseSettled("stocks") {
+			continue // 广度与因子要等全市场日线结束
+		}
+		if phase.RetryAt != "" {
+			if at, err := time.Parse(time.RFC3339, phase.RetryAt); err == nil && now.Before(at) {
+				continue
+			}
+		}
+		return i, true
+	}
+	if !open {
+		in.status.State, in.status.FinishedAt = InitDone, in.ts()
+	}
+	return -1, false
+}
+
+func (in *Initializer) phaseSettled(key string) bool {
+	for _, phase := range in.status.Phases {
+		if phase.Key == key {
+			return phase.State == PhaseDone || phase.State == PhaseSkipped || phase.State == PhaseFailed
+		}
+	}
+	return true
+}
+
+// step 推进一步，返回距下一次推进至少要等多久（0 表示按常规节拍）。
+func (in *Initializer) step(ctx context.Context) time.Duration {
+	if ctx.Err() != nil {
+		return 0
+	}
+	in.mu.Lock()
+	in.load(ctx)
+	if in.status.State != InitRunning {
+		in.mu.Unlock()
+		return 0
+	}
+	idx, ok := in.next()
+	if !ok {
+		if in.status.State == InitDone {
+			in.save(ctx)
+			in.logf("首次初始化结束")
+		}
+		in.mu.Unlock()
+		return 0
+	}
+	key := in.status.Phases[idx].Key
+	in.mu.Unlock()
+
+	if key == "stocks" && in.scheduleDue(ctx) {
+		in.setWaiting("每日同步正在进行，全市场回填稍后继续")
+		return 0
+	}
+	if key == "stocks" {
+		in.mu.Lock()
+		in.slice = in.stockSliceLimit(ctx, idx)
+		in.mu.Unlock()
+	}
+	parent := in.runner.life.Context()
+	jobCtx, id, err := in.runner.begin(parent, "init-"+key)
+	if err != nil {
+		if errors.Is(err, ErrBusy) {
+			in.setWaiting("其他后台任务正在运行，结束后自动继续")
+		} else if !errors.Is(err, ErrShuttingDown) {
+			in.setWaiting(err.Error())
+		}
+		return 0
+	}
+	in.mu.Lock()
+	phase := &in.status.Phases[idx]
+	phase.State, phase.RetryAt = PhaseRunning, ""
+	if phase.StartedAt == "" {
+		phase.StartedAt = in.ts()
+	}
+	in.current, in.waiting = key, ""
+	in.save(ctx)
+	in.mu.Unlock()
+
+	res := in.run(jobCtx, key)
+	jobState := res.state
+	if jobState == PhaseSkipped {
+		jobState = "done"
+	}
+	finished := in.runner.finish(id, jobState, res.detail)
+
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.current = ""
+	phase = &in.status.Phases[idx]
+	phase.Detail = res.detail
+	switch {
+	case finished.State == "canceled" && (ctx.Err() != nil || in.runner.life.Context().Err() != nil):
+		// 服务关停（重启、升级）取消了任务：保持“进行中”，重启后接着做。
+		phase.State = PhasePending
+		phase.Detail = "服务重启，启动后接着做，已写入的数据保留"
+	case finished.State == "canceled":
+		// 用户在任务进度里取消，或点了暂停：整体暂停，等用户继续。
+		phase.State = PhasePending
+		if in.status.State == InitRunning {
+			in.status.State = InitPaused
+		}
+		phase.Detail = "已暂停，已写入的数据保留"
+	case res.more:
+		phase.State, phase.Attempts = PhaseRunning, 0
+		in.save(ctx)
+		return in.stockRest
+	case res.state == "done" || res.state == PhaseSkipped:
+		phase.State, phase.FinishedAt, phase.Attempts = res.state, in.ts(), 0
+		if phase.State == "done" {
+			phase.State = PhaseDone
+		}
+	default:
+		if res.progress {
+			phase.Attempts = 0
+		}
+		phase.Attempts++
+		if phase.Attempts >= initMaxAttempts {
+			phase.State, phase.FinishedAt = PhaseFailed, in.ts()
+		} else {
+			phase.State = PhasePartial
+			delay := initRetryDelay[min(phase.Attempts, len(initRetryDelay))-1]
+			phase.RetryAt = in.now().Add(delay).UTC().Format(time.RFC3339)
+		}
+	}
+	in.save(ctx)
+	return 0
+}
+
+func (in *Initializer) setWaiting(reason string) {
+	in.mu.Lock()
+	in.waiting = reason
+	in.mu.Unlock()
+}
+
+// stockSliceLimit：全市场分片最长 initStockSlice；更早的阶段快到重试时间、或每日同步快开始时提前结束，
+// 让核心指标等更重要的阶段不被几分钟的分片拖住。调用方持有 in.mu。
+func (in *Initializer) stockSliceLimit(ctx context.Context, idx int) time.Duration {
+	now := in.now()
+	limit := initStockSlice
+	for _, phase := range in.status.Phases[:idx] {
+		if phase.State != PhasePartial || phase.RetryAt == "" {
+			continue
+		}
+		if at, err := time.Parse(time.RFC3339, phase.RetryAt); err == nil {
+			limit = min(limit, at.Sub(now))
+		}
+	}
+	if start, ok := in.dailySyncStart(ctx); ok {
+		limit = min(limit, start.Sub(now))
+	}
+	return max(limit, initStockMinSlice)
+}
+
+// dailySyncStart 返回今天每日同步的开始时刻（仅当今天还没同步、且开始时刻在将来）。
+func (in *Initializer) dailySyncStart(ctx context.Context) (time.Time, bool) {
+	now := in.now().In(ds.Shanghai)
+	if wd := now.Weekday(); wd == time.Saturday || wd == time.Sunday {
+		return time.Time{}, false
+	}
+	s := &Scheduler{Start: 17*time.Hour + 30*time.Minute, Deadline: 22 * time.Hour, runner: in.runner}
+	start, _ := s.window(ctx)
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, ds.Shanghai)
+	at := midnight.Add(start)
+	if !now.Before(at) {
+		return time.Time{}, false
+	}
+	if done, err := in.store.Setting(ctx, SettingScheduleDone); err != nil || done >= now.Format(time.DateOnly) {
+		return time.Time{}, false
+	}
+	return at, true
+}
+
+// dailySyncDue：工作日调度窗口内、当天的每日同步还没成功时，全市场分片让出任务槽。
+func (in *Initializer) dailySyncDue(ctx context.Context) bool {
+	now := in.now().In(ds.Shanghai)
+	if wd := now.Weekday(); wd == time.Saturday || wd == time.Sunday {
+		return false
+	}
+	today := now.Format(time.DateOnly)
+	s := &Scheduler{Start: 17*time.Hour + 30*time.Minute, Deadline: 22 * time.Hour, runner: in.runner}
+	start, deadline := s.window(ctx)
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, ds.Shanghai)
+	if now.Before(midnight.Add(start)) || !now.Before(midnight.Add(deadline)) {
+		return false
+	}
+	done, err := in.store.Setting(ctx, SettingScheduleDone)
+	if err != nil || done >= today {
+		return false
+	}
+	success, err := in.store.Setting(ctx, settingFastSuccess)
+	return err == nil && success != today
+}
+
+// runPhase 在 Runner 任务里执行一个阶段。
+func (in *Initializer) runPhase(ctx context.Context, key string) phaseResult {
+	r := in.runner
+	switch key {
+	case "core":
+		return r.initCore(ctx)
+	case "names":
+		return r.initNames(ctx)
+	case "watchlist":
+		return r.initWatchlist(ctx)
+	case "stocks":
+		in.mu.Lock()
+		slice := in.slice
+		in.mu.Unlock()
+		if slice <= 0 {
+			slice = initStockSlice
+		}
+		res := r.initStocks(ctx, slice)
+		if stats, err := in.store.StockStats(ctx); err == nil {
+			in.mu.Lock()
+			if in.rate.at.IsZero() {
+				in.rate = stockRate{at: in.now(), done: stats.WithBars}
+			}
+			in.mu.Unlock()
+		}
+		return res
+	case "derived":
+		return r.initDerived(ctx)
+	}
+	return phaseResult{state: "failed", detail: "未知阶段 " + key}
+}
+
+// coreSnapshot 记下各核心指标的条数与最新日期，用来判断一次重试有没有进展。
+func (r *Runner) coreSnapshot(ctx context.Context) map[market.Role]CoreInput {
+	out := map[market.Role]CoreInput{}
+	if inputs, err := CheckCoreInputs(ctx, r.store, r.runtime(ctx).hub, r.mkt, r.now(), r.runtime(ctx).hasStocks()); err == nil {
+		for _, in := range inputs {
+			out[in.Role] = in
+		}
+	}
+	return out
+}
+
+func (r *Runner) initCore(ctx context.Context) phaseResult {
+	r.logf("首次初始化 · 核心指标：拉取完整历史（不套极速同步预算）")
+	before := r.coreSnapshot(ctx)
+	state, detail := r.syncCoreMetrics(ctx, false, coreParallel)
+	r.score(ctx, &state, &detail)
+	if ctx.Err() == nil {
+		r.mu.Lock()
+		callbacks := slices.Clone(r.onFastSync)
+		r.mu.Unlock()
+		for _, fn := range callbacks {
+			fn() // 估值雷达等首页依赖核心指标的预热
+		}
+	}
+	// 有进展（某项指标条数增加或最新日期前移，例如中证官网续拉了几段）就不累计失败次数。
+	progress := false
+	for role, after := range r.coreSnapshot(ctx) {
+		if old := before[role]; after.Count > old.Count || after.Latest > old.Latest {
+			progress = true
+		}
+	}
+	if inputs, err := CheckCoreInputs(ctx, r.store, r.runtime(ctx).hub, r.mkt, r.now(), r.runtime(ctx).hasStocks()); err == nil && !CoreHistoryReady(inputs) {
+		if state == "done" {
+			state = "partial"
+		}
+		detail = "核心历史仍不完整：" + inputSummary(inputs)
+	}
+	return phaseResult{state: state, detail: detail, progress: progress}
+}
+
+func (r *Runner) initNames(ctx context.Context) phaseResult {
+	var notes []string
+	if len(r.runtime(ctx).stocks) > 0 {
+		list, from, err := r.listStocks(ctx)
+		switch {
+		case err != nil:
+			notes = append(notes, fmt.Sprintf("证券清单：%v", err))
+		case list != nil:
+			if err := r.store.UpsertStockList(ctx, list, r.now()); err != nil {
+				return phaseResult{state: "failed", detail: err.Error()}
+			}
+			r.logf("✓ 证券清单：来自 %s，%d 只", from, len(list))
+			r.stocksUpdated()
+		}
+		r.collectNames(ctx)
+	}
+	if count, _ := r.store.NameCount(ctx); count < initNamesMin {
+		if err := r.refreshNames(ctx, true); err != nil {
+			notes = append(notes, fmt.Sprintf("证券名称：%v", err))
+		}
+	}
+	count, err := r.store.NameCount(ctx)
+	if err != nil {
+		return phaseResult{state: "failed", detail: err.Error()}
+	}
+	if count < initNamesMin {
+		notes = append([]string{fmt.Sprintf("只取到 %d 条名称", count)}, notes...)
+		return phaseResult{state: "partial", detail: strings.Join(notes, "；")}
+	}
+	detail := fmt.Sprintf("已有 %d 条证券名称", count)
+	if len(notes) > 0 {
+		detail += "（" + strings.Join(notes, "；") + "）"
+	}
+	return phaseResult{state: "done", detail: detail}
+}
+
+func (r *Runner) initWatchlist(ctx context.Context) phaseResult {
+	if !r.runtime(ctx).hasStocks() {
+		return phaseResult{state: PhaseSkipped, detail: "未配置个股数据源"}
+	}
+	r.update(func(s *Status) { s.Phase = "watchlist" })
+	if err := r.syncWatchlist(ctx, ctx); err != nil {
+		return phaseResult{state: "partial", detail: err.Error()}
+	}
+	return phaseResult{state: "done", detail: "自选、持仓与核心 ETF 日线已就绪"}
+}
+
+// initStocks 回填一片全市场日线：最多运行 slice，并发不超过 initStockMaxConc。
+// syncStocks 本身按“本地还没有日线的排在最前”断点续传，下一片接着做。
+func (r *Runner) initStocks(ctx context.Context, slice time.Duration) phaseResult {
+	cfg := r.runtime(ctx)
+	if len(cfg.stocks) == 0 {
+		return phaseResult{state: PhaseSkipped, detail: "未配置个股数据源，选股与广度不可用"}
+	}
+	if mode, _ := r.store.Setting(ctx, SettingFullStocksMode); mode == FullStocksManual {
+		return phaseResult{state: PhaseSkipped, detail: "全市场日线已设为仅手动同步"}
+	}
+	before, _ := r.store.StockStats(ctx)
+	limited := *cfg
+	limited.stockConc = min(max(1, cfg.stockConc), initStockMaxConc)
+	runCtx := context.WithValue(ctx, runtimeKey{r}, &limited)
+	sliceCtx, cancel := context.WithTimeout(runCtx, slice)
+	defer cancel()
+	r.update(func(s *Status) { s.Phase = "stocks" })
+	// 分片到时只停止拉取：落库用任务本身的 ctx，已拉到但未凑满一批的日线照样写入（用户取消时任务 ctx 才会结束）。
+	// 名称阶段已把证券清单入库：有本地清单就直接用，不再每片请求清单源（实测清单请求是失败的主要来源）。
+	err := r.syncStocksWith(sliceCtx, runCtx, before.Stocks > 0)
+	stats, _ := r.store.StockStats(ctx)
+	progress := fmt.Sprintf("已有日线 %d / %d 只", stats.WithBars, stats.Stocks)
+	grew := stats.WithBars > before.WithBars
+	switch {
+	case err == nil:
+		return phaseResult{state: "done", detail: "全市场日线回填完成，" + progress, progress: grew}
+	case ctx.Err() == nil && errors.Is(sliceCtx.Err(), context.DeadlineExceeded):
+		return phaseResult{state: "done", detail: "本片结束，" + progress + "，稍后继续", more: true, progress: grew}
+	default:
+		return phaseResult{state: "partial", detail: fmt.Sprintf("%v（%s）", err, progress), progress: grew}
+	}
+}
+
+// initDerivedMinCoverage：全市场日线覆盖率达到这个比例才计算广度，避免用几十只股票算出“全市场广度”写进温度。
+const initDerivedMinCoverage = 0.95
+
+func (r *Runner) initDerived(ctx context.Context) phaseResult {
+	if !r.hasLocalStocks(ctx) {
+		return phaseResult{state: PhaseSkipped, detail: "没有个股日线，跳过广度与因子"}
+	}
+	if stats, err := r.store.StockStats(ctx); err != nil {
+		return phaseResult{state: "partial", detail: err.Error()}
+	} else if stats.Stocks > 0 && float64(stats.WithBars) < initDerivedMinCoverage*float64(stats.Stocks) {
+		return phaseResult{state: PhaseSkipped, detail: fmt.Sprintf("全市场日线只覆盖 %d / %d 只（不足 %.0f%%），暂不计算广度；每日同步补齐后自动计算", stats.WithBars, stats.Stocks, initDerivedMinCoverage*100)}
+	}
+	state, detail := "done", "市场广度、温度与因子快照已更新"
+	if err := r.computeDerived(ctx, true); err != nil {
+		return phaseResult{state: "partial", detail: err.Error()}
+	}
+	r.score(ctx, &state, &detail)
+	stats, err := r.store.StockStats(ctx)
+	if err == nil && stats.Last != "" && ctx.Err() == nil {
+		r.mu.Lock()
+		callbacks := slices.Clone(r.onStocksSyncComplete)
+		r.mu.Unlock()
+		for _, fn := range callbacks {
+			fn(stats.Last) // 全市场因子排名等
+		}
+	}
+	return phaseResult{state: state, detail: detail}
+}

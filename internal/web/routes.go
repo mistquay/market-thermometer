@@ -238,6 +238,8 @@ func (s *Server) registerCryptoRoutes(api *http.ServeMux) {
 
 func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/jobs/current", s.auth(s.currentJob))
+	api.HandleFunc("GET /api/init", s.auth(s.initStatus))
+	api.HandleFunc("POST /api/init/{action}", s.auth(s.initAction))
 	api.HandleFunc("POST /api/jobs/cancel", s.auth(s.cancelJob))
 	api.HandleFunc("GET /api/jobs", s.auth(s.recentJobs))
 	api.HandleFunc("GET /api/audit", s.auth(s.audits))

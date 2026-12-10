@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { JOB_FINISHED_EVENT, jobFinishedDetail, jobFinishShouldReload, jobFinishToast, jobFinishTransition } from './jobEvents.ts'
+import { JOB_FINISHED_EVENT, jobFinishedDetail, jobFinishQuiet, jobFinishShouldReload, jobFinishToast, jobFinishTransition } from './jobEvents.ts'
 
 const job = (id, state, kind = 'sync-fast') => ({ id, kind, state })
 
@@ -44,4 +44,11 @@ test('pages reload after every non-failed finish', () => {
   assert.equal(jobFinishShouldReload({ state: 'canceled' }), true)
   assert.equal(jobFinishShouldReload({ state: 'failed' }), false)
   assert.equal(jobFinishShouldReload(undefined), false)
+})
+
+test('full-market backfill slices finish quietly; other init phases still toast', () => {
+  assert.equal(jobFinishQuiet(job(1, 'done', 'init-stocks')), true)
+  assert.equal(jobFinishQuiet(job(1, 'partial', 'init-stocks')), false, 'problems are still reported')
+  assert.equal(jobFinishQuiet(job(1, 'done', 'init-core')), false)
+  assert.equal(jobFinishQuiet(job(1, 'done')), false)
 })

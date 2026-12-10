@@ -243,3 +243,11 @@ test('minimal mode turns off every known module but keeps unknown future keys', 
   for (const def of MODULE_DEFS) assert.equal(next[def.key], false, def.key)
   assert.equal(next.futureModule, true)
 })
+
+test('V3: modules default off like the backend, so their deep links show the enable notice', () => {
+  assert.equal(disabledModuleOf('sim', defaultModules()), 'sim', 'simulated trading is off by default, matching the backend')
+  assert.equal(disabledModuleOf('sim', { ...defaultModules(), sim: true }), null)
+  assert.equal(disabledModuleOf('calendar', { portfolio: false }), 'portfolio')
+  assert.equal(disabledModuleOf('overview', {}), null, 'always-on pages are never disabled')
+  assert.equal(disabledModuleOf('nope', {}), null)
+})

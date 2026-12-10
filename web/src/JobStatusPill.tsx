@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { api, type JobStatus } from './api'
 import { JOB_TEXT, jobETA, jobPhaseLabel } from './jobLabels'
-import { JOB_FINISHED_EVENT, jobFinishedDetail, jobFinishToast, jobFinishTransition } from './jobEvents'
+import { JOB_FINISHED_EVENT, jobFinishedDetail, jobFinishQuiet, jobFinishToast, jobFinishTransition } from './jobEvents'
 import { useToast } from './ui/Feedback'
 
 export default function JobStatusPill() {
@@ -39,8 +39,10 @@ export default function JobStatusPill() {
           previous = next
           const detail = finished && jobFinishedDetail(finished)
           if (finished && detail) {
-            const notice = jobFinishToast(finished, JOB_TEXT[finished.kind] ?? '后台任务')
-            toast[notice.kind](notice.message)
+            if (!jobFinishQuiet(finished)) {
+              const notice = jobFinishToast(finished, JOB_TEXT[finished.kind] ?? '后台任务')
+              toast[notice.kind](notice.message)
+            }
             window.dispatchEvent(new CustomEvent(JOB_FINISHED_EVENT, { detail }))
           }
         }

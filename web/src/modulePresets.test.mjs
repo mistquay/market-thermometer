@@ -7,7 +7,7 @@ import {
 
 const keys = (defs) => defs.map((def) => def.key)
 const preset = (key) => MODULE_PRESETS.find((item) => item.key === key)
-// 「插件与模块」页拿到的后端原始返回：store.DefaultUIModules 没有首页卡片键，portfolio/sim/notes 默认关。
+// 旧版后端的原始返回：没有首页卡片键（缺失的键按前端默认补齐），portfolio/sim/notes 默认关。
 const serverDefaults = { backtest: true, portfolio: false, sim: false, notes: false, crypto: false, predict: false }
 
 test('three scenario presets, each sets every known module explicitly', () => {
@@ -93,4 +93,10 @@ test('sameModuleSwitches compares effective known keys only (undo is offered onl
   assert.equal(sameModuleSwitches(applied, { ...applied, futureModule: true }), true)
   assert.equal(sameModuleSwitches({}, defaultModules()), true, 'missing keys fall back to defaults')
   assert.equal(sameModuleSwitches(applied, { ...applied, notes: !applied.notes }), false, 'a manual toggle after applying invalidates undo')
+})
+
+test('frontend module defaults match the backend (store.DefaultUIModules): advanced modules start off', () => {
+  const defaults = defaultModules()
+  assert.deepEqual(defaults, { backtest: true, portfolio: false, sim: false, notes: false, crypto: false, predict: false, tdxUnusual: true, tdxTopBoard: true })
+  assert.deepEqual(withModuleDefaults(serverDefaults), defaults, 'old backend response plus frontend defaults equals the new backend defaults')
 })

@@ -1,0 +1,380 @@
+package job
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
+)
+
+// fakeInit 让 Initializer 的各阶段立即返回预设结果，并记录执行顺序。
+type fakeInit struct {
+	mu      sync.Mutex
+	order   []string
+	results map[string][]phaseResult // 每次调用依次取一个；取完后返回 done
+	block   map[string]bool          // 为 true 的阶段一直等到任务被取消
+}
+
+func (f *fakeInit) run(ctx context.Context, key string) phaseResult {
+	f.mu.Lock()
+	f.order = append(f.order, key)
+	block := f.block[key]
+	var res phaseResult
+	if queue := f.results[key]; len(queue) > 0 {
+		res, f.results[key] = queue[0], queue[1:]
+	} else {
+		res = phaseResult{state: "done", detail: key + " ok"}
+	}
+	f.mu.Unlock()
+	if block {
+		<-ctx.Done()
+	}
+	return res
+}
+
+func (f *fakeInit) calls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.order)
+}
+
+func newTestInitializer(t *testing.T, clock *time.Time) (*Initializer, *Runner, *store.Store, *fakeInit) {
+	t.Helper()
+	r, st, _ := newFastSyncRunner(t, *clock, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC))
+	r.now = func() time.Time { return *clock }
+	in := NewInitializer(r)
+	in.logf = t.Logf
+	in.stockRest = time.Millisecond
+	in.scheduleDue = func(context.Context) bool { return false }
+	fake := &fakeInit{results: map[string][]phaseResult{}, block: map[string]bool{}}
+	in.run = fake.run
+	return in, r, st, fake
+}
+
+func stepUntilDone(t *testing.T, in *Initializer, limit int) {
+	t.Helper()
+	for range limit {
+		in.step(t.Context())
+		if in.Status(t.Context()).State == InitDone {
+			return
+		}
+	}
+	t.Fatalf("initializer did not finish: %+v", in.Status(t.Context()))
+}
+
+func phaseState(st InitStatus, key string) InitPhase {
+	for _, phase := range st.Phases {
+		if phase.Key == key {
+			return phase
+		}
+	}
+	return InitPhase{}
+}
+
+// 空库自动开始：五个阶段按顺序作为独立任务执行，状态落库。
+func TestInitializerAutoStartsOnEmptyCoreAndRunsPhasesInOrder(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	in, _, st, fake := newTestInitializer(t, &clock)
+	if !in.Needed(t.Context()) {
+		t.Fatal("empty core history must need initialization")
+	}
+	if in.autoStart(t.Context()) {
+		t.Fatal("auto start must stay off unless enabled (mt serve -schedule=false)")
+	}
+	in.SetAuto(true)
+	if !in.autoStart(t.Context()) || in.Status(t.Context()).State != InitRunning {
+		t.Fatalf("auto start: %+v", in.Status(t.Context()))
+	}
+	stepUntilDone(t, in, 10)
+	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "stocks", "derived"}) {
+		t.Fatalf("order: %v", got)
+	}
+	jobs, err := st.RecentJobs(t.Context(), 10)
+	if err != nil || len(jobs) != 5 || jobs[0].Job != "init-derived" || jobs[4].Job != "init-core" {
+		t.Fatalf("each phase is its own job: %+v %v", jobs, err)
+	}
+	// 重启后读到“已完成”，不会再次自动开始。
+	again := NewInitializer(in.runner)
+	again.SetAuto(true)
+	if again.autoStart(t.Context()) || again.Status(t.Context()).State != InitDone {
+		t.Fatalf("finished initialization must not restart: %+v", again.Status(t.Context()))
+	}
+}
+
+// 某阶段部分失败不挡住后面的阶段，按退避重试；进程重启后接着做。
+func TestInitializerRetriesPartialPhaseAndResumesAfterRestart(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	in, r, _, fake := newTestInitializer(t, &clock)
+	fake.results["names"] = []phaseResult{{state: "partial", detail: "名称源 502"}}
+	fake.results["stocks"] = []phaseResult{{state: "done", detail: "本片结束", more: true}}
+	in.Start(t.Context(), "测试")
+	for range 6 {
+		in.step(t.Context())
+	}
+	st := in.Status(t.Context())
+	if names := phaseState(st, "names"); names.State != PhasePartial || names.RetryAt == "" || names.Attempts != 1 {
+		t.Fatalf("names: %+v", names)
+	}
+	// 全市场第一片没做完，第二片完成；广度与因子要等全市场结束。
+	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "stocks", "stocks", "derived"}) {
+		t.Fatalf("order: %v", got)
+	}
+	if st.State != InitRunning {
+		t.Fatalf("names still pending retry: %+v", st)
+	}
+
+	// 模拟重启：新的 Initializer 从库里读出进度，到了重试时间只补做名称。
+	clock = clock.Add(2 * time.Minute)
+	restarted := NewInitializer(r)
+	restarted.logf, restarted.run, restarted.scheduleDue = t.Logf, fake.run, func(context.Context) bool { return false }
+	stepUntilDone(t, restarted, 5)
+	if got := fake.calls(); got[len(got)-1] != "names" || len(got) != 7 {
+		t.Fatalf("after restart: %v", got)
+	}
+	if names := phaseState(restarted.Status(t.Context()), "names"); names.State != PhaseDone {
+		t.Fatalf("names after retry: %+v", names)
+	}
+}
+
+// 任务槽被其他任务占用时等待，不放弃；每日同步到点时全市场分片让路。
+func TestInitializerWaitsForBusyRunnerAndDailySync(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	in, r, _, fake := newTestInitializer(t, &clock)
+	in.Start(t.Context(), "测试")
+	_, id, err := r.begin(t.Context(), "sync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.step(t.Context())
+	if st := in.Status(t.Context()); len(fake.calls()) != 0 || st.Waiting == "" || phaseState(st, "core").State != PhasePending {
+		t.Fatalf("busy runner: %v %+v", fake.calls(), st)
+	}
+	r.finish(id, "done", "")
+	due := true
+	in.scheduleDue = func(context.Context) bool { return due }
+	for range 3 {
+		in.step(t.Context())
+	}
+	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist"}) {
+		t.Fatalf("stocks must yield to the daily sync: %v", got)
+	}
+	due = false
+	stepUntilDone(t, in, 5)
+}
+
+// 暂停会取消正在执行的初始化任务，继续后从断点接着做。
+func TestInitializerPauseAndResume(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	in, r, _, fake := newTestInitializer(t, &clock)
+	fake.block["core"] = true
+	fake.results["core"] = []phaseResult{{state: "partial", detail: "被取消"}}
+	in.Start(t.Context(), "测试")
+	done := make(chan struct{})
+	go func() { in.step(t.Context()); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if job := r.Current(); job != nil && job.Kind == "init-core" && job.State == "running" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("init-core job did not start")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if st := in.Pause(t.Context()); st.State != InitPaused {
+		t.Fatalf("pause: %+v", st)
+	}
+	<-done
+	st := in.Status(t.Context())
+	if st.State != InitPaused || phaseState(st, "core").State != PhasePending || r.Current().State != "canceled" {
+		t.Fatalf("after pause: %+v job=%+v", st, r.Current())
+	}
+	in.step(t.Context()) // 暂停期间不推进
+	if len(fake.calls()) != 1 {
+		t.Fatalf("paused initializer must not run phases: %v", fake.calls())
+	}
+	fake.block["core"] = false
+	if st := in.Resume(t.Context()); st.State != InitRunning {
+		t.Fatalf("resume: %+v", st)
+	}
+	stepUntilDone(t, in, 10)
+	if got := fake.calls(); got[1] != "core" {
+		t.Fatalf("core must run again after resume: %v", got)
+	}
+}
+
+// 没有个股数据源时，全市场相关阶段跳过而不是失败。
+func TestInitStocksSkipsWithoutStockSource(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	_, r, _, _ := newTestInitializer(t, &clock)
+	for _, res := range []phaseResult{r.initStocks(t.Context(), time.Minute), r.initWatchlist(t.Context()), r.initDerived(t.Context())} {
+		if res.state != PhaseSkipped || res.detail == "" {
+			t.Fatalf("want skipped: %+v", res)
+		}
+	}
+}
+
+// 全市场分片在更早阶段快到重试时间、或每日同步快开始时缩短，给它们让路。
+func TestStockSliceLimitYieldsToRetriesAndDailySync(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai) // 周四
+	in, _, _, _ := newTestInitializer(t, &clock)
+	in.Start(t.Context(), "测试")
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if got := in.stockSliceLimit(t.Context(), 3); got != initStockSlice {
+		t.Fatalf("default slice: %v", got)
+	}
+	in.status.Phases[0].State = PhasePartial
+	in.status.Phases[0].RetryAt = clock.Add(2 * time.Minute).UTC().Format(time.RFC3339)
+	if got := in.stockSliceLimit(t.Context(), 3); got != 2*time.Minute {
+		t.Fatalf("core retry in 2 minutes: %v", got)
+	}
+	in.status.Phases[0].State, in.status.Phases[0].RetryAt = PhaseDone, ""
+	clock = time.Date(2026, 12, 10, 17, 28, 0, 0, ds.Shanghai)
+	if got := in.stockSliceLimit(t.Context(), 3); got != 2*time.Minute {
+		t.Fatalf("daily sync starts at 17:30: %v", got)
+	}
+	clock = time.Date(2026, 12, 10, 17, 29, 50, 0, ds.Shanghai)
+	if got := in.stockSliceLimit(t.Context(), 3); got != initStockMinSlice {
+		t.Fatalf("minimum slice: %v", got)
+	}
+}
+
+// slowStockSource：前 fast 只立即返回日线，其余一直等到请求被取消（模拟分片到时）。
+type slowStockSource struct {
+	mu       sync.Mutex
+	fast     map[string]bool
+	listDown bool
+}
+
+func (*slowStockSource) Name() string { return "test-slow-stock" }
+
+func (s *slowStockSource) ListStocks(context.Context) ([]ds.Stock, error) {
+	s.mu.Lock()
+	down := s.listDown
+	s.mu.Unlock()
+	if down {
+		return nil, errors.New("清单源超时")
+	}
+	return []ds.Stock{{Code: "600001", Kind: ds.KindStock}, {Code: "600002", Kind: ds.KindStock}, {Code: "600003", Kind: ds.KindStock}, {Code: "600004", Kind: ds.KindStock}}, nil
+}
+
+func (s *slowStockSource) Bars(ctx context.Context, code, _, _ string) ([]ds.StockBar, error) {
+	s.mu.Lock()
+	fast := s.fast[code]
+	s.mu.Unlock()
+	if !fast {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return []ds.StockBar{{Date: "2026-12-09", Close: 10, Mult: 1}, {Date: "2026-12-10", Close: 10.5, Mult: 1}}, nil
+}
+
+// V3：全市场分片到时只停止拉取，已拉到、还没凑满一批（100 只）的日线照样写入，下一片接着做。
+func TestInitStocksSliceKeepsFetchedBars(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	_, r, st, _ := newTestInitializer(t, &clock)
+	src := &slowStockSource{fast: map[string]bool{"600001": true, "600002": true}}
+	r.SetStocks([]ds.StockSource{src}, 1)
+	res := r.initStocks(t.Context(), 300*time.Millisecond)
+	if !res.more || res.state != "done" {
+		t.Fatalf("slice result: %+v", res)
+	}
+	stats, err := st.StockStats(t.Context())
+	if err != nil || stats.Stocks != 4 || stats.WithBars != 2 || !res.progress {
+		t.Fatalf("bars fetched before the slice ended must be saved: %+v %v %+v", stats, err, res)
+	}
+	// 下一片：清单源挂了也不影响，直接沿用本地清单接着回填。
+	src.mu.Lock()
+	src.listDown = true
+	src.fast["600003"], src.fast["600004"] = true, true
+	src.mu.Unlock()
+	res = r.initStocks(t.Context(), time.Minute)
+	if res.state != "done" || res.more {
+		t.Fatalf("second slice with the list source down: %+v", res)
+	}
+	if stats, _ := st.StockStats(t.Context()); stats.WithBars != 4 {
+		t.Fatalf("after second slice: %+v", stats)
+	}
+}
+
+// 全市场日线覆盖不足时不计算广度（避免几十只股票算出的“全市场广度”写进温度）。
+func TestInitDerivedNeedsMarketCoverage(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	_, r, _, _ := newTestInitializer(t, &clock)
+	src := &slowStockSource{fast: map[string]bool{"600001": true}}
+	r.SetStocks([]ds.StockSource{src}, 1)
+	r.initStocks(t.Context(), 200*time.Millisecond)
+	if res := r.initDerived(t.Context()); res.state != PhaseSkipped || !strings.Contains(res.detail, "1 / 4") {
+		t.Fatalf("derived with 25%% coverage: %+v", res)
+	}
+}
+
+// 全市场阶段只数“连续无进展”的失败：每次失败前有进展，就不会累积到放弃。
+func TestInitializerStockFailuresResetOnProgress(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	in, _, _, fake := newTestInitializer(t, &clock)
+	for range initMaxAttempts + 2 {
+		fake.results["stocks"] = append(fake.results["stocks"], phaseResult{state: "partial", detail: "清单源超时", progress: true})
+	}
+	in.Start(t.Context(), "测试")
+	for range 3 {
+		in.step(t.Context()) // core、names、watchlist
+	}
+	for range initMaxAttempts + 2 {
+		in.step(t.Context())
+		stocks := phaseState(in.Status(t.Context()), "stocks")
+		if stocks.State != PhasePartial || stocks.Attempts != 1 {
+			t.Fatalf("stocks after a failure with progress: %+v", stocks)
+		}
+		clock = clock.Add(2 * time.Minute) // 过了第一次重试的等待
+	}
+}
+
+// 服务关停取消了正在执行的阶段：不算用户暂停，重启后接着做。
+func TestInitializerShutdownIsNotPause(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	in, r, st, fake := newTestInitializer(t, &clock)
+	fake.block["core"] = true
+	in.Start(t.Context(), "测试")
+	done := make(chan struct{})
+	go func() { in.step(t.Context()); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if job := r.Current(); job != nil && job.Kind == "init-core" && job.State == "running" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("init-core job did not start")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	shutdownCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := r.Shutdown(shutdownCtx); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	restarted := NewInitializer(NewRunner(st, nil, r.mkt, time.Now()))
+	if s := restarted.Status(t.Context()); s.State != InitRunning || phaseState(s, "core").State != PhasePending {
+		t.Fatalf("after shutdown the initializer must resume on restart: %+v", s)
+	}
+}
+
+// 核心阶段有进展（拉到了新数据）时带上 progress，失败计数不累计。
+func TestInitCoreReportsProgress(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	_, r, _, _ := newTestInitializer(t, &clock)
+	if res := r.initCore(t.Context()); !res.progress {
+		t.Fatalf("first core run fetched history, must report progress: %+v", res)
+	}
+	if res := r.initCore(t.Context()); res.progress {
+		t.Fatalf("nothing new on the second run: %+v", res)
+	}
+}

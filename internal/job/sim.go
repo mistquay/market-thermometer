@@ -395,6 +395,9 @@ type StrategyPosition struct {
 	LastSignal string  `json:"lastSignal,omitempty"`
 }
 
+// ErrValuationUnknown 表示最新交易日的估值档未知（通常是缺沪深300 PE 或国债收益率），不能给出仓位建议。
+var ErrValuationUnknown = errors.New("估值档未知（缺沪深300 市盈率或国债收益率历史），暂不能给出仓位建议，请先补齐核心指标")
+
 // ThermometerPosition 按生效参数计算最新的分层仓位。
 func ThermometerPosition(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, now time.Time) (StrategyPosition, error) {
 	p, err := st.ActiveParams(ctx, now)
@@ -418,6 +421,10 @@ func ThermometerPosition(ctx context.Context, st *store.Store, hub *ds.Hub, mkt 
 		}
 	}
 	last := res.Days[len(res.Days)-1]
+	if last.Tier == "" {
+		// 估值档未知时不按“合理”档的底仓驱动调仓（Base 的回测语义保持不变，只在出建议时拦住）。
+		return StrategyPosition{}, ErrValuationUnknown
+	}
 	sp.Date, sp.Tier = last.Date, last.Tier
 	sp.Base = p.Position.Base(last.Tier)
 	sp.Weight = math.Max(0, math.Min(1, sp.Base+sp.Overlay))

@@ -106,7 +106,25 @@ done
 - 升级前先备份一次：启动时会自动执行表结构迁移，只换回旧镜像不一定能回滚成功。
 - 两种引擎的数据文件互不兼容：从 CGO=0 镜像换成 DuckDB 构建（或反过来）前，必须先备份并转换数据，不能直接复用同一个数据目录。
 
-## 4. 服务器上的个股数据源（2026-11-26 改为通达信）
+## 4. 首次启动自动初始化（V3）
+
+空库启动（`-schedule=true`，默认）后不需要点任何同步按钮：服务发现核心指标历史为空或不全，就自动分五个阶段补齐数据，每完成一个阶段解锁对应功能，首页显示进度。
+
+| 阶段 | 内容 | 解锁 |
+|---|---|---|
+| 1 核心指标 | 7 项指标完整历史（不套极速同步的预算） | 温度、估值、仓位建议 |
+| 2 证券清单与名称 | 通达信三市场清单 | 证券名称、搜索 |
+| 3 自选、持仓与核心 ETF | 这些标的的日线 | 看盘、我的今天 |
+| 4 全市场日线 | 按 5 分钟分片回填，并发不超过 4，可暂停、可续传 | 选股、市场广度、因子 |
+| 5 广度与因子快照 | 覆盖率 ≥95% 后计算广度、重算温度、生成因子排名 | 温度第四维、选股方案 |
+
+- 状态落在 `mt.db`，重启后接着做；阶段失败按 1/5/15/30/60 分钟退避重试（全市场阶段只数连续无进展的失败），不挡住后面的阶段。
+- 接口：`GET /api/init` 查看进度，`POST /api/init/start|pause|resume` 开始、暂停、继续。`-schedule=false` 时不自动开始，只响应手动开始（首页与新手向导会给出“开始初始化”按钮）。
+- 初始化进行中，调度器不再启动整段的全市场同步（交给初始化分片），每日同步到点时分片让路。
+- 实测（2026-12-10，境外测试机）：核心指标 1–2 分钟；全市场日线 3.5–5 秒/只，7,800 只约 7–10 小时（瓶颈是通达信往返延迟，不是 CPU 或内存；容器约 1GB 内存）。境内服务器的通达信延迟低得多（见下一节的 9 分钟实测）。
+- 中证官网对部分出口 IP 会整段 403（WAF）。长历史按 2 年一段、同一时刻只发一个请求，已拿到的分段先落库、下次续拉；全市场成交额另有东财中证全指日 K 作备用源。沪深300 PE 目前没有可用的免费日频历史备用源，中证官网不可达时首页显示“缺沪深300 市盈率 → 补齐”，不给仓位建议。
+
+## 5. 服务器上的个股数据源（2026-11-26 改为通达信）
 
 服务器上没有 stockdb，个股和场内基金用通达信行情插件 `tdx`。它是纯 Go 实现，免注册，首次启动可以自己回填。内置默认配置的 `stocks.sources` 已是 `[tdx, stockdb, tencent]`（按顺序回退），一般不用改。需要调整时，用 `mt config show` 查看当前配置，用 `mt config import -file <yaml>` 导入 YAML（字段同 `config.example.yaml`），例如：
 
@@ -124,7 +142,7 @@ stocks:
 - 通达信协议是逆向得来的，数据没有使用授权，服务器地址也可能变化。自用没问题；对外商用应换成有授权的付费源。
 - `http_proxy` 只给 Telegram 用，大陆服务器直连不了 `api.telegram.org`。可以填海外 HTTP 代理，或者不用 Telegram 渠道。A 股数据源一律直连。
 
-## 5. 升级
+## 6. 升级
 
 ```bash
 docker compose pull && docker compose up -d
@@ -132,7 +150,7 @@ docker compose pull && docker compose up -d
 
 启动时会自动迁移表结构，并按生效参数重算得分。升级前先备份（第 3 节）。生产环境建议在 compose 里固定镜像 digest（或版本标签），而不是 `:latest`，便于回滚。
 
-## 6. GitHub Actions 多架构构建发布
+## 7. GitHub Actions 多架构构建发布
 
 项目内置分阶段 CI/CD 流水线（`.github/workflows/build-release.yml`）与多架构容器封装（`Dockerfile.runtime` + 完整多阶段 `Dockerfile` + `docker-compose.yml`）：
 
@@ -167,7 +185,7 @@ docker compose pull && docker compose up -d
 - 需要在仓库 **Settings → Secrets and variables → Actions** 配置的 Secrets（只列名字）：`DEPLOY_SSH_KEY`、`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER`、`DEPLOY_KNOWN_HOSTS`。没有 Variables，也不使用 Environment 审批（无人值守部署）。
 - `:sha-<7位>` 和 `:main` 只属于 DuckDB 镜像；nightly 只推 `:nightly`。DuckDB 镜像的数据文件与 CGO=0 镜像互不兼容（见第 3 节）。
 
-## 7. 备选：二进制 + systemd
+## 8. 备选：二进制 + systemd
 
 不使用 Docker 时，可以直接运行单个二进制。
 

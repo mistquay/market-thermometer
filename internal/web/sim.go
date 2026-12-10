@@ -200,7 +200,7 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 		if req.UseThermometer {
 			sp, err := job.ThermometerPosition(r.Context(), s.store, s.hub, market.CN, s.now())
 			if err != nil {
-				writeInternal(w, http.StatusInternalServerError, err)
+				writeInternal(w, thermometerPositionStatus(err), err)
 				return
 			}
 			pos = &sp
@@ -218,7 +218,7 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 		}
 		sp, err := job.ThermometerPosition(r.Context(), s.store, s.hub, market.CN, s.now())
 		if err != nil {
-			writeInternal(w, http.StatusInternalServerError, err)
+			writeInternal(w, thermometerPositionStatus(err), err)
 			return
 		}
 		pos = &sp
@@ -322,4 +322,12 @@ func (s *Server) simHalt(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r.Context(), action, "sim", map[string]any{"reason": rules.HaltReason})
 	writeJSON(w, http.StatusOK, rules)
+}
+
+// thermometerPositionStatus：估值档未知是数据不足，返回 409 并把原因告诉用户；其余按内部错误处理。
+func thermometerPositionStatus(err error) int {
+	if errors.Is(err, job.ErrValuationUnknown) {
+		return http.StatusConflict
+	}
+	return http.StatusInternalServerError
 }

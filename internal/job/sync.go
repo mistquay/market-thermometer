@@ -281,7 +281,11 @@ func (r *Runner) Cancel(id int64) error {
 }
 
 func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *Status {
-	state, detail := r.syncCoreMetrics(ctx, full, false)
+	mode := coreSequential
+	if skipStocks {
+		mode = coreParallel // 只同步核心指标（首页“补齐”）：并发拉取，中证三个指数的长历史可以同时下载
+	}
+	state, detail := r.syncCoreMetrics(ctx, full, mode)
 	r.score(ctx, &state, &detail)
 
 	// 完整模式保留原 CLI 与回填行为。
@@ -331,7 +335,17 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *
 	return r.finishDailySync(ctx, id, state, detail, breadthUpdated)
 }
 
-func (r *Runner) syncCoreMetrics(ctx context.Context, full, concurrent bool) (state, detail string) {
+// coreMode 是核心指标的拉取方式。
+type coreMode int
+
+const (
+	coreSequential coreMode = iota // 逐项拉取、不设预算（CLI 与完整同步）
+	coreFast                       // 并发拉取、主源 2.5 秒预算（极速同步，只差今天时）
+	coreParallel                   // 并发拉取、不设预算（首次初始化与历史不全时的升级同步）
+)
+
+func (r *Runner) syncCoreMetrics(ctx context.Context, full bool, mode coreMode) (state, detail string) {
+	concurrent := mode != coreSequential
 	var metrics []ds.Metric
 	for _, m := range ds.Metrics() {
 		if len(r.runtime(ctx).hub.Route(m.ID)) > 0 {
@@ -343,7 +357,7 @@ func (r *Runner) syncCoreMetrics(ctx context.Context, full, concurrent bool) (st
 	to := r.now().In(ds.Shanghai)
 	var failed []string
 	var primaryBudget time.Duration
-	if concurrent {
+	if mode == coreFast {
 		primaryBudget = 2500 * time.Millisecond
 	}
 	var hs300From time.Time
@@ -483,6 +497,12 @@ func (r *Runner) score(ctx context.Context, state, detail *string) {
 		return
 	}
 	r.update(func(s *Status) { s.Current = "score" })
+	// 打分前检查输入完整性：缺什么写进日志，首页与数据页据此说明，而不是只显示“完成”。
+	if inputs, err := CheckCoreInputs(ctx, r.store, r.runtime(ctx).hub, r.mkt, r.now(), r.runtime(ctx).hasStocks()); err == nil {
+		if summary := inputSummary(inputs); summary != "" {
+			r.logf("输入检查：%s", summary)
+		}
+	}
 	res, err := Score(ctx, r.store, r.runtime(ctx).hub, r.mkt, r.now())
 	if err != nil {
 		r.logf("✗ 打分失败：%v", err)
@@ -527,22 +547,26 @@ func (r *Runner) finishHeld(id int64, state, detail string) *Status {
 	return &status
 }
 
+// metricFrom 返回一项指标本次同步的起点：full 或本地历史不足 coreMinHistory 个交易日时从 backfill_start 拉起，
+// 否则从本地最新日期往前 incrementalOverlap 天增量拉取。
 func (r *Runner) metricFrom(ctx context.Context, metric ds.MetricID, full bool) (time.Time, error) {
 	from := r.runtime(ctx).start
-	if !full {
-		last, err := r.store.LastDate(ctx, metric)
-		if err != nil {
-			return time.Time{}, err
-		}
-		if last != "" {
-			t, err := time.Parse("2006-01-02", last)
-			if err != nil {
-				return time.Time{}, err
-			}
-			from = t.AddDate(0, 0, -incrementalOverlap)
-		}
+	if full {
+		return from, nil
 	}
-	return from, nil
+	cov, err := r.store.Coverage(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	count, _, last, _ := metricHistory(cov, metric)
+	if count < coreMinHistory || last == "" {
+		return from, nil
+	}
+	t, err := time.Parse(time.DateOnly, last)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return t.AddDate(0, 0, -incrementalOverlap), nil
 }
 
 func (r *Runner) syncOne(ctx context.Context, m ds.Metric, from, to time.Time, primaryBudget time.Duration) error {
@@ -552,6 +576,7 @@ func (r *Runner) syncOne(ctx context.Context, m ds.Metric, from, to time.Time, p
 	}
 	src, pts, err := r.runtime(ctx).hub.Fetch(primaryCtx, m.ID, from, to)
 	cancel()
+	r.savePartialHistory(ctx, m, err)
 	if err != nil && ctx.Err() == nil {
 		// 中证官网 / 东财 K 线触发 403 或限流冷却时，自动回退腾讯 / 通达信指数备用源
 		if fbSrc, fbPts, fbErr := r.fallbackMetric(ctx, m.ID, from, to); fbErr == nil && len(fbPts) > 0 {
@@ -572,7 +597,54 @@ func (r *Runner) syncOne(ctx context.Context, m ds.Metric, from, to time.Time, p
 		rangeText = pts[0].Date + " ~ " + pts[n-1].Date
 	}
 	r.logf("✓ %s：来自 %s，%d 条（%s）", m.Name, src, n, rangeText)
+	r.fillMetricTail(ctx, m, to)
 	return nil
+}
+
+// savePartialHistory：主源分段拉长历史中途失败（如中证官网被 403）时，先保存已拿到的连续部分，
+// 下次同步按本地最新日期续拉，而不是每次都从 2005 年重新请求。
+func (r *Runner) savePartialHistory(ctx context.Context, m ds.Metric, err error) {
+	var partial *ds.PartialFetchError
+	if err == nil || !errors.As(err, &partial) || len(partial.Points) == 0 {
+		return
+	}
+	n, saveErr := r.store.UpsertPoints(context.WithoutCancel(ctx), m.ID, partial.Source, partial.Points, r.now())
+	if saveErr != nil {
+		r.logf("✗ %s：保存已拿到的部分历史失败：%v", m.Name, saveErr)
+		return
+	}
+	r.logf("… %s：%s 中途失败，已先保存 %d 条（%s ~ %s），下次从断点续拉", m.Name, partial.Source, n, partial.Points[0].Date, partial.Points[len(partial.Points)-1].Date)
+}
+
+// fillMetricTail：主源成功但最新日期仍落后于应有交易日时（例如中证全指成交额晚一两天才更新），
+// 用备用源补齐尾部。备用源的点按来源单独落库，主源之后补上同一天时按来源优先级覆盖。
+func (r *Runner) fillMetricTail(ctx context.Context, m ds.Metric, to time.Time) {
+	// 只补收盘价与成交额：PE 的备用源是东财成分股估算（只给最近一天，且 push2 易被封），晚到时由打分的前值填充兜住。
+	switch m.ID {
+	case ds.CNHS300Close, ds.CNCSIAllAmount:
+	default:
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	last, err := r.store.LastDate(ctx, m.ID)
+	expected := expectedTradingDate(r.now())
+	if err != nil || last == "" || expected == "" || last >= expected {
+		return
+	}
+	from, err := time.Parse(time.DateOnly, last)
+	if err != nil {
+		return
+	}
+	src, pts, err := r.fallbackMetric(ctx, m.ID, from.AddDate(0, 0, 1), to)
+	if err != nil || len(pts) == 0 {
+		return
+	}
+	n, err := r.store.UpsertPoints(ctx, m.ID, src, pts, r.now())
+	if err == nil && n > 0 {
+		r.logf("✓ %s：主源只到 %s，用 %s 补齐 %d 条（至 %s）", m.Name, last, src, n, pts[n-1].Date)
+	}
 }
 
 // fallbackMetric 为易触发 403/限流的核心指数指标提供腾讯 + 通达信多源自动兜底。
@@ -598,9 +670,21 @@ func (r *Runner) fallbackMetric(ctx context.Context, id ds.MetricID, from, to ti
 		}
 		return src, pts, nil
 	case ds.CNCSIAllAmount:
+		// 先试东财中证全指日 K 的成交额（历史长、测试机实测可达），再试通达信。
+		var emErr error
+		if hub := r.runtime(ctx).hub; hub != nil {
+			var pts []ds.Point
+			pts, emErr = hub.FetchFrom(ctx, "eastmoney", id, from, to)
+			if emErr == nil && len(pts) > 0 {
+				return "eastmoney", pts, nil
+			}
+			if emErr != nil {
+				emErr = fmt.Errorf("eastmoney: %w", emErr)
+			}
+		}
 		src, bars, err := r.indexFallback(ctx, "000985", true, from, to, now)
 		if err != nil {
-			return "", nil, err
+			return "", nil, errors.Join(emErr, err)
 		}
 		pts := make([]ds.Point, 0, len(bars))
 		for _, b := range bars {

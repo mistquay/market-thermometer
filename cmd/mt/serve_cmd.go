@@ -136,6 +136,9 @@ func cmdServe(args []string) error {
 	}
 
 	eventSyncer := job.NewEventSyncer(a.store, events.New(directHTTP(25*time.Second)))
+	// V3 首次初始化：-schedule=true 时发现核心历史为空或不全就自动开始；关闭定时任务时只响应手动开始。
+	initializer := job.NewInitializer(a.runner)
+	initializer.SetAuto(*schedule)
 	names := job.NewNameKeeper(a.runner, a.store)
 	webSrv := web.New(web.Options{
 		PasswordHash:       a.cfg.AdminPasswordHash,
@@ -163,6 +166,7 @@ func cmdServe(args []string) error {
 		TDXMonitor:         a.tdxMonitor,
 		Names:              names,
 		Events:             eventSyncer,
+		Init:               initializer,
 		Research: job.NewResearchData(a.store, job.LiveResearchSources{
 			Client: research.New(directHTTP(20 * time.Second)), Cninfo: cninfo.New(directHTTP(20 * time.Second)),
 		}),
@@ -185,6 +189,7 @@ func cmdServe(args []string) error {
 		a.runner.Go(names.RunFill)
 	}
 	a.runner.Go(func(ctx context.Context) { job.RunSourceHealthFlush(ctx, a.store, job.SourceHealthFlushInterval) })
+	a.runner.Go(initializer.Run)
 	if *schedule {
 		a.runner.Go(webSrv.RunIndexWarmup)
 		// V2：盘中异动后台采集（交易时段每 20 秒增量；未启用定时任务时由首次请求懒启动）。
