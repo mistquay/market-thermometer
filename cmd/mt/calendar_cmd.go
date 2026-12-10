@@ -19,7 +19,7 @@ import (
 
 // directHTTP 是访问境内官方源（深交所、通达信官网）的直连客户端（不走代理）。
 func directHTTP(timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout, Transport: &http.Transport{Proxy: nil}}
+	return &http.Client{Timeout: timeout, Transport: directTransport()}
 }
 
 // cmdCalendar：mt calendar sync -db <path> [-months 2026-12,2027-01]（P10-A1）。

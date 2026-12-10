@@ -25,7 +25,7 @@ func (a *app) applyRuntimeStock(env ds.Env, cfg *config.Config) ([]ds.StockSourc
 			}
 			e := env
 			e.Options = cfg.Stocks.Options[name]
-			e.HTTP = &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{Proxy: nil}}
+			e.HTTP = &http.Client{Timeout: 5 * time.Minute, Transport: directTransport()} // 热重载复用连接池
 			src, err := ds.BuildStock(name, e)
 			if err != nil {
 				log.Printf("跳过未就绪个股数据源 %s: %v", name, err)

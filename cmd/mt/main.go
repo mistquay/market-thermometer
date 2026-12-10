@@ -333,7 +333,7 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 		log.Printf("本地插件 %s（%s %s）已登记", m.Name, plugin.KindLabel[m.Kind], m.Version)
 	}
 
-	hub, err := ds.NewHub(ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: nil}}, Now: time.Now}, []string{}, nil, nil)
+	hub, err := ds.NewHub(ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second, Transport: directTransport()}, Now: time.Now}, []string{}, nil, nil)
 	if err != nil {
 		st.Close()
 		return nil, err
@@ -432,7 +432,8 @@ func (a *app) Reload(ctx context.Context) error {
 }
 
 func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
-	env := ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: nil}}, Now: time.Now}
+	// 热重载复用同一个直连 Transport（M：避免每次重载遗留一批无超时的空闲连接）。
+	env := ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second, Transport: directTransport()}, Now: time.Now}
 
 	metricNames := activePluginsOfKind(plugin.KindMetric, cfg.Sources.Enabled)
 	if err := a.hub.Reload(env, metricNames, cfg.Sources.Routes, cfg.Sources.Options); err != nil {
@@ -546,7 +547,7 @@ func (a *app) buildNewsSources(cfg *config.Config) []ds.NewsSource {
 	transport, err := outboundTransport(cfg, cfg.News.Proxy)
 	if err != nil {
 		log.Printf("新闻代理配置无效，改用直连：%v", err)
-		transport = &http.Transport{Proxy: nil}
+		transport = directTransport()
 	}
 	all := newsds.NewBuiltin(&http.Client{Timeout: 15 * time.Second, Transport: transport})
 	byName := make(map[string]ds.NewsSource, len(all))
@@ -576,24 +577,24 @@ func cryptoProxy(cfg *config.Config) string {
 
 func outboundTransport(cfg *config.Config, proxy bool) (*http.Transport, error) {
 	if cfg == nil || !proxy || cfg.HTTPProxy == "" {
-		return &http.Transport{Proxy: nil}, nil
+		return directTransport(), nil
 	}
 	u, err := url.Parse(cfg.HTTPProxy)
 	if err != nil {
 		return nil, errors.New("http_proxy: 代理地址格式不正确")
 	}
-	return &http.Transport{Proxy: http.ProxyURL(u)}, nil
+	return sharedTransport(u), nil
 }
 
 func buildNotifyEnv(httpProxy string) (notify.Env, error) {
-	direct := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	direct := &http.Client{Timeout: 30 * time.Second, Transport: directTransport()}
 	proxied := direct
 	if httpProxy != "" {
 		u, err := url.Parse(httpProxy)
 		if err != nil || u.Host == "" {
 			return notify.Env{}, errors.New("代理地址格式不正确")
 		}
-		proxied = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u)}}
+		proxied = &http.Client{Timeout: 30 * time.Second, Transport: sharedTransport(u)}
 	}
 	return notify.Env{HTTP: direct, Proxy: proxied}, nil
 }
