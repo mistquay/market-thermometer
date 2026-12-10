@@ -83,7 +83,7 @@ export function TopNavLinks({ path, modules }: { path: string; modules: Record<s
       {topNavItems(modules).filter((item) => item.display !== 'icon').map((item) => item.display === 'menu'
         ? <ResearchMenu key={item.key} item={item} path={path} active={item.key === active} />
         : (
-          <a key={item.key} href={item.href} className={`topnav-link ${item.key === active ? 'on' : ''}`} aria-current={item.key === active ? 'page' : undefined}>
+          <a key={item.key} href={pageHref(item.entry)} className={`topnav-link ${item.key === active ? 'on' : ''}`} aria-current={item.key === active ? 'page' : undefined}>
             {item.label}
           </a>
         ))}
@@ -99,7 +99,7 @@ export function MobileNavList({ path, modules, onPick, footer }: { path: string;
       <nav aria-label="一级导航" className="flex flex-col gap-0.5">
         {topNavItems(modules).map((item) => (
           <div key={item.key} className="flex flex-col">
-            <a href={item.href} onClick={onPick} aria-current={item.key === active ? 'page' : undefined}
+            <a href={pageHref(item.entry)} onClick={onPick} aria-current={item.key === active ? 'page' : undefined}
               className={`rounded-lg px-2.5 py-2 text-[13.5px] font-medium no-underline ${item.key === active ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--ink)] hover:bg-[var(--panel-2)]'}`}>
               {item.label}
             </a>
