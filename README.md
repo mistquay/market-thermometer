@@ -134,7 +134,7 @@ CGO_ENABLED=1 go build -trimpath -o mt ./cmd/mt
 docker compose up -d
 ```
 
-默认只在宿主机 `127.0.0.1:8080` 上提供服务，数据持久化至 `./data`；镜像为 `CGO_ENABLED=0` 构建，使用 SQLite 回退引擎（见上文能力差异）。**首次初始化管理员口令前，不要把端口暴露到公网**。如需远程访问，请走 Tailscale 等内网通道，或用反代域名访问并设置 `MT_ALLOWED_HOSTS`、启用 `-trust-proxy`（详见 [部署指南](docs/deploy.md)）。
+默认只在宿主机 `127.0.0.1:8080` 上提供服务，数据持久化至 `./data`；镜像为 `CGO_ENABLED=0` 构建，使用 SQLite 回退引擎（见上文能力差异）。**首次初始化管理员口令前，不要把端口暴露到公网**。如需远程访问，请走 Tailscale 等内网通道，或用反代域名访问并设置 `MT_ALLOWED_HOSTS`、启用 `-trust-proxy`（详见 [部署指南](docs/deploy.md)，经 Cloudflare Tunnel 暴露见其第 2.1 节）。
 
 ### 3. 常用命令行速查
 
