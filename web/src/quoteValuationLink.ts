@@ -1,5 +1,5 @@
 // Q-LINK 接线：把 K 线渲染器报告的可见日期区间与十字光标日期联动到估值图。
-// 只更新估值图 dataZoom（不重建 option），rAF 节流；纯日期换算在 valuationLink.mjs。
+// 只更新估值图 dataZoom（不重建 option），rAF 节流；纯日期换算在 valuationLink.ts。
 import { useCallback, useEffect, useRef } from 'react'
 import { echarts } from './echarts'
 import { valuationCrosshairIndex, valuationFollowPlan, valuationZoomRange } from './valuationLink'
