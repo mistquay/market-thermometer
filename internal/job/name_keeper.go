@@ -160,6 +160,9 @@ func (k *NameKeeper) refreshOnce(ctx context.Context, attempt int) time.Duration
 	if ctx.Err() != nil {
 		return 0
 	}
+	if after, err := k.store.NameCount(ctx); err == nil && after != count {
+		k.logf("证券名称：%d → %d 条", count, after)
+	}
 	if missing, err := k.store.MissingNameCodes(ctx, nameMissingScan); err == nil {
 		k.Request(missing...)
 	}
@@ -223,6 +226,8 @@ func (k *NameKeeper) fillPending(ctx context.Context) {
 		if len(names) > 0 {
 			if err := k.store.SaveNames(ctx, names, k.now()); err != nil {
 				k.logf("✗ 保存证券名称：%v", err)
+			} else {
+				k.logf("✓ 证券名称：腾讯补名 %d / %d 只", len(names), len(codes))
 			}
 		}
 		now := k.now()
