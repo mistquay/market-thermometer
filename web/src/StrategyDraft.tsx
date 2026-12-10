@@ -3,7 +3,7 @@ import { Sparkles } from 'lucide-react'
 import { api, type CustomSpec, type StrategyDraft as Draft } from './api'
 import { LOOP_AI_CALLS, loopConfirmMessage, previewSpec } from './strategyLoop'
 import { useConfirm } from './ui/Feedback'
-import { LoadingState } from './ui/StateViews'
+import { ErrorState, LoadingState } from './ui/StateViews'
 
 // WP-20：草稿结果上的「预览回测并请 AI 挑刺」闭环面板，确认后才按需加载。
 const AIStrategyLoop = lazy(() => import('./ui/AIStrategyLoop'))
@@ -46,7 +46,7 @@ export default function StrategyDraft({ onApply, base }: {
         <label className="flex items-center gap-2"><input type="checkbox" checked={model} disabled={busy} onChange={(e) => { setModel(e.target.checked); clearDraft() }} />使用已配置模型</label>
         <button className="btn" type="button" disabled={busy || !text.trim()} onClick={generate}>{busy ? '生成中…' : '生成草稿'}</button>
       </div>
-      {error && <div className="error" role="alert">{error}</div>}
+      {error && <ErrorState title="生成草稿失败" error={error} onRetry={busy || !text.trim() ? undefined : () => void generate()} retryLabel="重新生成" />}
       {draft && <div className="grid gap-2">
         <strong>规则草稿</strong>
         <pre className="max-h-64 overflow-auto rounded-md bg-[var(--bg-subtle)] p-3 mono">{JSON.stringify(draft, null, 2)}</pre>
