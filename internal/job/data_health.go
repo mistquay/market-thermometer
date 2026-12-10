@@ -222,6 +222,9 @@ func CoreHealthDomains(inputs []CoreInput) []HealthDomain {
 		if d.Domain == "" {
 			d.Domain = "core." + string(in.Role)
 		}
+		if in.Role == market.RoleBreadth {
+			d.Group = HealthGroupStocks // 广度由全市场日线本地计算，修复也是补全市场日线
+		}
 		if d.Affects == nil {
 			d.Affects = []string{in.Affects}
 		}

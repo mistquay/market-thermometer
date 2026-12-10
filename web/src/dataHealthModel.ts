@@ -6,6 +6,9 @@ export const HEALTH_STATUS_TEXT: Record<DataHealthStatus, string> = {
 }
 
 const SEVERITY: Record<DataHealthStatus, number> = { missing: 4, stale: 3, partial: 2, suspect: 1, ok: 0, disabled: 0, idle: 0 }
+// 分组优先级：温度与仓位建议直接依赖的核心指标排最前，其次证券与日线、资讯与行情、其他。
+const GROUP_RANK: Record<string, number> = { 核心指标: 0, 证券与日线: 1, 资讯与行情: 2, 其他: 3 }
+const groupRank = (group: string) => GROUP_RANK[group] ?? 4
 
 export function isProblem(status: DataHealthStatus): boolean {
   return SEVERITY[status] > 0
@@ -20,7 +23,7 @@ export function healthTone(status: DataHealthStatus): 'ok' | 'warn' | 'bad' | 'm
 }
 
 export type HealthGroups = {
-  /** 需要处理的问题（按严重程度从高到低，可修复的在前）。 */
+  /** 需要处理的问题（核心指标在前；同组按严重程度从高到低，可修复的在前）。 */
   problems: DataHealthDomain[]
   /** 正在由后台任务补齐的问题：显示进度，不给修复按钮。 */
   syncing: DataHealthDomain[]
@@ -35,7 +38,7 @@ export function groupDomains(domains: DataHealthDomain[] | null | undefined): He
     else if (domain.syncing) out.syncing.push(domain)
     else out.problems.push(domain)
   }
-  out.problems.sort((a, b) => SEVERITY[b.status] - SEVERITY[a.status] || Number(!!b.fix) - Number(!!a.fix))
+  out.problems.sort((a, b) => groupRank(a.group) - groupRank(b.group) || SEVERITY[b.status] - SEVERITY[a.status] || Number(!!b.fix) - Number(!!a.fix))
   return out
 }
 

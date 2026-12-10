@@ -29,6 +29,12 @@ test('problems come first by severity, healthy domains are folded', () => {
   assert.deepEqual(groupDomains(null), { problems: [], syncing: [], healthy: [] })
 })
 
+test('core scoring inputs lead even when other data is more severely broken', () => {
+  const groups = groupDomains([d('财报', 'missing', { group: '证券与日线' }), d('海外指数', 'missing', { group: '其他' }),
+    d('沪深300 收盘价', 'stale', { group: '核心指标' })])
+  assert.deepEqual(groups.problems.map((x) => x.domain), ['沪深300 收盘价', '财报', '海外指数'])
+})
+
 test('top bar dot: stale is yellow, red only when position advice is blocked', () => {
   assert.deepEqual(healthDot(null), { tone: 'pending', label: '数据状态：读取中' })
   assert.equal(healthDot(null, true).tone, 'missing')

@@ -51,7 +51,7 @@ func TestCoreHealthDomainsMapInputStatuses(t *testing.T) {
 	if d := domainByKey(t, domains, "core.amount"); d.Status != HealthMissing || d.Fix == nil {
 		t.Fatalf("missing amount: %+v", d)
 	}
-	if d := domainByKey(t, domains, "core.breadth"); d.Status != HealthDisabled || d.Fix != nil {
+	if d := domainByKey(t, domains, "core.breadth"); d.Status != HealthDisabled || d.Fix != nil || d.Group != HealthGroupStocks {
 		t.Fatalf("disabled breadth: %+v", d)
 	}
 }
