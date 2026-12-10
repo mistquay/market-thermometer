@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BookmarkPlus, CandlestickChart, ChevronLeft, ChevronRight, Download, Filter, History, RefreshCw, RotateCcw, Star, Wallet, X } from 'lucide-react'
 import { api, ApiError, type FactorResearchResp, type ScreenerPreset, type ScreenerResp, type ScreenerRow, type BoardWithCount } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
+import { onTabListKeyDown } from './ui/tabKeys'
 import { useJobFinished } from './hooks/useJobFinished'
 import { SetAlertButton } from './PriceAlerts'
 import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFactors'
@@ -419,9 +420,9 @@ export default function Screener() {
         </div>
       </div>
 
-      <div className="tabs-bar" role="tablist" aria-label="选股研究模块">
-        <button type="button" className={`tab-btn ${!research ? 'on' : ''}`} role="tab" aria-selected={!research} onClick={() => setResearch(null)}>选股筛选</button>
-        <button type="button" className={`tab-btn ${research ? 'on' : ''}`} role="tab" aria-selected={!!research} onClick={loadResearch} disabled={researchBusy}>{researchBusy ? '因子研究计算中…' : '因子研究'}</button>
+      <div className="tabs-bar" role="tablist" aria-label="选股研究模块" onKeyDown={(e) => onTabListKeyDown(e, false)}>
+        <button type="button" className={`tab-btn ${!research ? 'on' : ''}`} role="tab" aria-selected={!research} tabIndex={!research ? 0 : -1} onClick={() => setResearch(null)}>选股筛选</button>
+        <button type="button" className={`tab-btn ${research ? 'on' : ''}`} role="tab" aria-selected={!!research} tabIndex={research ? 0 : -1} onClick={loadResearch} disabled={researchBusy}>{researchBusy ? '因子研究计算中…' : '因子研究'}</button>
       </div>
       {research && <section className="panel overflow-hidden" aria-label="因子研究">
         <div className="panel-head"><strong>月度因子研究</strong><span className="muted text-xs">{research.from} 至 {research.to} · 样本 {research.samples.toLocaleString()} 行</span></div>

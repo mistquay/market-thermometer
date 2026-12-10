@@ -7,6 +7,7 @@ import AISettingsTab from './AISettingsTab'
 import { withSavedAI } from './aiSettings'
 import { defaultNewsPush, readNewsPush, withNewsPush, type NewsPushSettings } from './newsLogic'
 import { useConfirm, useToast } from './ui/Feedback'
+import { onTabListKeyDown } from './ui/tabKeys'
 import WorkspaceTransfer from './WorkspaceTransfer'
 import { setCryptoPalette, useCryptoPalette } from './marketPalette'
 import { isSettingsHash, parseSettingsTab, settingsTabHash, type SettingsTab } from './settingsTab'
@@ -323,20 +324,20 @@ export default function Settings() {
         </div>
       )}
 
-      <div className="tabs-bar" role="tablist">
-        <button type="button" role="tab" aria-selected={tab === 'notify'} className={`tab-btn ${tab === 'notify' ? 'on' : ''}`} onClick={() => setTab('notify')}>
+      <div className="tabs-bar" role="tablist" aria-label="系统设置分类" onKeyDown={(e) => onTabListKeyDown(e)}>
+        <button type="button" role="tab" aria-selected={tab === 'notify'} tabIndex={tab === 'notify' ? 0 : -1} className={`tab-btn ${tab === 'notify' ? 'on' : ''}`} onClick={() => setTab('notify')}>
           <Bell className="h-4 w-4" />
           消息推送与定时同步
         </button>
-        <button type="button" role="tab" aria-selected={tab === 'system'} className={`tab-btn ${tab === 'system' ? 'on' : ''}`} onClick={() => setTab('system')}>
+        <button type="button" role="tab" aria-selected={tab === 'system'} tabIndex={tab === 'system' ? 0 : -1} className={`tab-btn ${tab === 'system' ? 'on' : ''}`} onClick={() => setTab('system')}>
           <Shield className="h-4 w-4" />
           网络代理、密码与存储
         </button>
-        <button type="button" role="tab" aria-selected={tab === 'ai'} className={`tab-btn ${tab === 'ai' ? 'on' : ''}`} onClick={() => setTab('ai')}>
+        <button type="button" role="tab" aria-selected={tab === 'ai'} tabIndex={tab === 'ai' ? 0 : -1} className={`tab-btn ${tab === 'ai' ? 'on' : ''}`} onClick={() => setTab('ai')}>
           <Bot className="h-4 w-4" />
           AI 投研配置
         </button>
-        <button type="button" role="tab" aria-selected={tab === 'audit'} className={`tab-btn ${tab === 'audit' ? 'on' : ''}`} onClick={() => setTab('audit')}>
+        <button type="button" role="tab" aria-selected={tab === 'audit'} tabIndex={tab === 'audit' ? 0 : -1} className={`tab-btn ${tab === 'audit' ? 'on' : ''}`} onClick={() => setTab('audit')}>
           <FileCheck2 className="h-4 w-4" />
           操作日志
         </button>

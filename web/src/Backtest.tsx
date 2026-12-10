@@ -16,6 +16,7 @@ import ResearchReportActions from './ResearchReport'
 import { temperatureReport } from './researchReports'
 const Robustness = lazy(() => import('./Robustness'))
 import { useConfirm, useToast } from './ui/Feedback'
+import { onTabListKeyDown } from './ui/tabKeys'
 import { readBacktestRoute, type Workbench } from './backtestRoute'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { EmptyState } from './ui/StateViews'
@@ -1115,25 +1116,25 @@ export default function Backtest() {
             />
           )}
 
-          <div className="tabs-bar" role="tablist">
-            <button type="button" role="tab" aria-selected={tab === 'equity'} className={`tab-btn ${tab === 'equity' ? 'on' : ''}`} onClick={() => setTab('equity')}>
+          <div className="tabs-bar" role="tablist" aria-label="回测结果视图" onKeyDown={(e) => onTabListKeyDown(e, false)}>
+            <button type="button" role="tab" aria-selected={tab === 'equity'} tabIndex={tab === 'equity' ? 0 : -1} className={`tab-btn ${tab === 'equity' ? 'on' : ''}`} onClick={() => setTab('equity')}>
               <TrendingUp className="h-4 w-4" />
               策略净值对比
             </button>
-            <button type="button" role="tab" aria-selected={tab === 'visuals'} className={`tab-btn ${tab === 'visuals' ? 'on' : ''}`} onClick={() => setTab('visuals')}>专业图表</button>
-            <button type="button" role="tab" aria-selected={tab === 'signals'} className={`tab-btn ${tab === 'signals' ? 'on' : ''}`} onClick={() => setTab('signals')}>
+            <button type="button" role="tab" aria-selected={tab === 'visuals'} tabIndex={tab === 'visuals' ? 0 : -1} className={`tab-btn ${tab === 'visuals' ? 'on' : ''}`} onClick={() => setTab('visuals')}>专业图表</button>
+            <button type="button" role="tab" aria-selected={tab === 'signals'} tabIndex={tab === 'signals' ? 0 : -1} className={`tab-btn ${tab === 'signals' ? 'on' : ''}`} onClick={() => setTab('signals')}>
               <FlaskConical className="h-4 w-4" />
               信号胜率评估
               {thermoSignals.length > 0 && <span className="tag tag-muted">{thermoSignals.length}</span>}
             </button>
-            <button type="button" role="tab" aria-selected={tab === 'robust'} className={`tab-btn ${tab === 'robust' ? 'on' : ''}`} onClick={() => setTab('robust')}>
+            <button type="button" role="tab" aria-selected={tab === 'robust'} tabIndex={tab === 'robust' ? 0 : -1} className={`tab-btn ${tab === 'robust' ? 'on' : ''}`} onClick={() => setTab('robust')}>
               <ShieldCheck className="h-4 w-4" />
               参数稳健性检验
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={tab === 'ablation'}
+              aria-selected={tab === 'ablation'} tabIndex={tab === 'ablation' ? 0 : -1}
               className={`tab-btn ${tab === 'ablation' ? 'on' : ''}`}
               onClick={() => {
                 setTab('ablation')
