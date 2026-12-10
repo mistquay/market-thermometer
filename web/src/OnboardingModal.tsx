@@ -97,7 +97,7 @@ export function OnboardingModal({
       size="xl"
       icon={<Sparkles className="h-4 w-4" />}
       title="欢迎使用脉图投研 · 3 步极简上手"
-      description={`第 ${step} / 3 步 · 随时可在「插件与模块」页面调整`}
+      description={`第 ${step} / 3 步 · 随时可在「系统设置 → 账户 → 功能模块」调整`}
       closeLabel="关闭引导"
       dismissOnBackdrop={false}
       onClose={finish}
@@ -106,7 +106,7 @@ export function OnboardingModal({
           {step === 1 && (
             <div className="space-y-4">
               <div>
-                <h3 className="m-0 text-sm font-semibold text-[var(--ink)]">1. 选择你想在左侧栏显示的功能模块</h3>
+                <h3 className="m-0 text-sm font-semibold text-[var(--ink)]">1. 选择你想在顶部导航显示的功能模块</h3>
                 <p className="mt-1 mb-0 text-xs text-[var(--ink-2)]">
                   「今日市场」和「选股与看盘」始终保留。把暂时用不到的进阶功能关掉，界面会清爽很多：
                 </p>
@@ -174,7 +174,7 @@ export function OnboardingModal({
                     系统已自动为你挂载中证指数、东方财富、通达信、腾讯财经等核心 A 股免费插件。
                   </p>
                   <p className="m-0 text-xs text-[var(--ink-3)]">
-                    后续可在「插件与模块」页随时安装币安、OKX、Polymarket 或添加第三方 Git 插件仓库源。
+                    后续可在「系统 → 插件」页随时安装币安、OKX、Polymarket 或添加第三方 Git 插件仓库源。
                   </p>
                 </div>
               </div>

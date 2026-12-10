@@ -2,24 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ExternalLink, NotebookPen, Plus, Search, Trash2 } from 'lucide-react'
 import { api, type ResearchNote } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
+import { targetCategory, targetLink, type NoteCategory } from './notesTargets'
 
-type Category = 'all' | 'security' | 'pm' | 'portfolio' | 'general'
-
-function targetCategory(target: string): Exclude<Category, 'all'> {
-  if (target.startsWith('stock:') || target.startsWith('fund:') || target.startsWith('ofund:')) return 'security'
-  if (target.startsWith('pm:')) return 'pm'
-  if (target.startsWith('portfolio:')) return 'portfolio'
-  return 'general'
-}
-
-function targetLink(target: string): { href: string; label: string } | null {
-  if (target.startsWith('stock:')) return { href: `#/quote/stock/${target.slice(6)}`, label: `个股 ${target.slice(6)}` }
-  if (target.startsWith('fund:')) return { href: `#/quote/fund/${target.slice(5)}`, label: `基金 ${target.slice(5)}` }
-  if (target.startsWith('ofund:')) return { href: `#/quote/ofund/${target.slice(6)}`, label: `场外基金 ${target.slice(6)}` }
-  if (target.startsWith('pm:')) return { href: `#/predict/${target.slice(3)}`, label: `PM · ${target.slice(3)}` }
-  if (target.startsWith('portfolio:')) return { href: '#/portfolio', label: `组合 #${target.slice(10)}` }
-  return null
-}
+type Category = NoteCategory
 
 export default function NotesPage() {
   const [notes, setNotes] = useState<ResearchNote[]>([])

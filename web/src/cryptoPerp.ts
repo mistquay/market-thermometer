@@ -104,5 +104,5 @@ export function basisIncomplete(basis: unknown[] | undefined | null, days?: numb
   const d = Number.isFinite(days) && days! > 0 ? days! : 7
   return (Array.isArray(basis) ? basis.length : 0) < d * 24 * BASIS_POINT_RATIO
 }
-// P9-B3：永续未启用时的设置页直达链接（系统设置 → 网络代理、密码与存储 → 加密永续合约）。
-export const PERP_SETTINGS_HREF: string = '#/settings?tab=system'
+// P9-B3：永续未启用时的设置页直达链接（V16 起：系统设置 → 数据与网络 → 加密永续合约）。
+export const PERP_SETTINGS_HREF: string = '#/system/settings?tab=data'
