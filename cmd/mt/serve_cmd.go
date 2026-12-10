@@ -136,6 +136,7 @@ func cmdServe(args []string) error {
 	}
 
 	eventSyncer := job.NewEventSyncer(a.store, events.New(directHTTP(25*time.Second)))
+	names := job.NewNameKeeper(a.runner, a.store)
 	webSrv := web.New(web.Options{
 		PasswordHash:       a.cfg.AdminPasswordHash,
 		TrustProxy:         trust,
@@ -160,6 +161,7 @@ func cmdServe(args []string) error {
 		ConfigSource:       a.cfgSource,
 		News:               a.news,
 		TDXMonitor:         a.tdxMonitor,
+		Names:              names,
 		Events:             eventSyncer,
 		Research: job.NewResearchData(a.store, job.LiveResearchSources{
 			Client: research.New(directHTTP(20 * time.Second)), Cninfo: cninfo.New(directHTTP(20 * time.Second)),
@@ -177,6 +179,11 @@ func cmdServe(args []string) error {
 	a.runner.SetStrategyWatcher(strategyWatcher)
 	a.runner.Go(func(ctx context.Context) { strategyWatcher.Run(ctx, webSrv.PushResearchBriefAfterSync) })
 	a.runner.Go(webSrv.RunPriceAlerts)
+	if *schedule {
+		a.runner.Go(names.Run) // 名称不足时立即拉取、每个交易日盘前刷新，并处理接口发来的补名请求
+	} else {
+		a.runner.Go(names.RunFill)
+	}
 	a.runner.Go(func(ctx context.Context) { job.RunSourceHealthFlush(ctx, a.store, job.SourceHealthFlushInterval) })
 	if *schedule {
 		a.runner.Go(webSrv.RunIndexWarmup)

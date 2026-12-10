@@ -239,6 +239,7 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	if len(matched) > limit {
 		matched = matched[:limit]
 	}
+	fillScreenerNames(ctx, s, matched)
 
 	var backtest *store.ScreenerBacktestSummary
 	if asOfReq != "" && len(matched) > 0 {
@@ -366,6 +367,11 @@ func (s *Server) stockWatchList(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	for _, it := range list {
+		if it.Name == "" && it.Kind != store.SecOFund {
+			s.names.Request(it.Code)
+		}
+	}
 	writeJSON(w, http.StatusOK, list)
 }
 
@@ -441,4 +447,24 @@ func (s *Server) loadScreener(ctx context.Context, refresh bool) ([]store.Screen
 		return nil, "", 0, err
 	}
 	return built.rows, built.asOf, time.Since(began).Milliseconds(), nil
+}
+
+// fillScreenerNames 给结果页里快照建好后才补到名称的行填上名称（快照会缓存，名称可能是旧的空值），
+// 仍缺的交给后台补名。
+func fillScreenerNames(ctx context.Context, s *Server, rows []store.ScreenerRow) {
+	var items []store.Security
+	for _, row := range rows {
+		if row.Name == "" {
+			items = append(items, store.Security{Kind: row.Kind, Code: row.Code})
+		}
+	}
+	if len(items) == 0 {
+		return
+	}
+	names := s.secNames(ctx, items)
+	for i := range rows {
+		if rows[i].Name == "" {
+			rows[i].Name = names[rows[i].Kind+":"+rows[i].Code]
+		}
+	}
 }

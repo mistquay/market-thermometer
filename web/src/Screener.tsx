@@ -12,6 +12,8 @@ import { multiFactorHref, prefillFromScreener } from './multiFactor'
 import DataTable, { type DataColumn } from './ui/DataTable'
 import { EmptyState } from './ui/StateViews'
 import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, readScreenerSession, writeScreenerSession, type ScreenerFilter } from './screenerFilters'
+import { SecName } from './ui/SecName'
+import { secLabel } from './ui/secNameModel'
 
 type FilterState = ScreenerFilter
 
@@ -245,7 +247,7 @@ export default function Screener() {
     const op = r.watched ? api.unwatchStock(r.kind, r.code) : api.watchStock(r.kind, r.code)
     op.then(
       () => {
-        toast.success(r.watched ? `已取消自选 ${r.code} ${r.name || ''}` : `已加入自选 ${r.code} ${r.name || ''}`)
+        toast.success(r.watched ? `已取消自选 ${secLabel(r.code, r.name)}` : `已加入自选 ${secLabel(r.code, r.name)}`)
         setData((cur) =>
           cur
             ? {
@@ -336,8 +338,8 @@ export default function Screener() {
   const isRanked = Boolean(f.factorWeights && data?.factorWeights)
   const screenerColumns = useMemo<DataColumn<ScreenerRow>[]>(() => {
     const columns: DataColumn<ScreenerRow>[] = [
-      { key: 'watch', label: '自选', render: (r) => <button type="button" className="cursor-pointer border-0 bg-transparent p-1 text-[var(--ink-3)] hover:text-[var(--warn)]" title={r.watched ? '取消自选' : '加入自选'} aria-label={`自选 ${r.name || r.code}`} aria-pressed={!!r.watched} onClick={(e) => toggleWatch(r, e)}><Star className={`h-3.5 w-3.5 ${r.watched ? 'fill-[var(--warn)] text-[var(--warn)]' : ''}`} /></button>, sortable: false },
-      { key: 'code', label: '代码 / 名称', render: (r) => <><span className="mono font-medium text-[var(--accent)]">{r.code}</span> <span className="ml-2 font-medium text-[var(--ink)]">{r.name || '—'}</span></>, sortValue: (r) => r.code, sortable: false },
+      { key: 'watch', label: '自选', render: (r) => <button type="button" className="cursor-pointer border-0 bg-transparent p-1 text-[var(--ink-3)] hover:text-[var(--warn)]" title={r.watched ? '取消自选' : '加入自选'} aria-label={`自选 ${secLabel(r.code, r.name)}`} aria-pressed={!!r.watched} onClick={(e) => toggleWatch(r, e)}><Star className={`h-3.5 w-3.5 ${r.watched ? 'fill-[var(--warn)] text-[var(--warn)]' : ''}`} /></button>, sortable: false },
+      { key: 'code', label: '名称 / 代码', render: (r) => <SecName className="font-medium text-[var(--ink)]" code={r.code} name={r.name} kind={r.kind} />, sortValue: (r) => r.code, sortable: false },
     ]
     if (isRanked) {
       columns.push(
@@ -375,7 +377,7 @@ export default function Screener() {
         )
       }
     }
-    columns.push({ key: 'actions', label: '快捷', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线" aria-label={`查看 ${r.name || r.code} K 线`}><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘" aria-label={`${r.name || r.code} 带入模拟盘`}><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
+    columns.push({ key: 'actions', label: '快捷', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线" aria-label={`查看 ${secLabel(r.code, r.name)} K 线`}><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘" aria-label={`${secLabel(r.code, r.name)} 带入模拟盘`}><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
     return columns
   }, [applyIndustry, isBacktest, isFundOnly, isRanked, showFundamentalColumns, toggleWatch])
 
