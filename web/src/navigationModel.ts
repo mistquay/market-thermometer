@@ -26,7 +26,7 @@ export const WORKSPACES: WorkspaceMeta[] = [
   { key: 'news', label: '资讯', pages: ['news'], display: 'primary' },
   { key: 'screener', label: '选股', pages: ['screener'], display: 'primary' },
   { key: 'strategy', label: '策略与战绩', pages: ['signals', 'backtest'], display: 'primary' },
-  { key: 'portfolio', label: '组合与模拟盘', pages: ['portfolio', 'sim', 'calendar'], display: 'primary' },
+  { key: 'portfolio', label: '组合与模拟盘', pages: ['sim', 'portfolio', 'calendar'], display: 'primary' },
   { key: 'research', label: '研究', pages: ['history', 'temperature-lab', 'ai', 'notes', 'crypto', 'predict'], display: 'menu' },
   { key: 'system', label: '系统', pages: ['data', 'plugins', 'settings'], display: 'icon' },
 ]
@@ -41,8 +41,9 @@ export const PAGE_META: PageMeta[] = [
   { path: 'backtest', route: 'strategy/backtest', label: '策略回测', workspace: 'strategy', moduleKey: 'backtest' },
   // V14：信号战绩总览是“策略与战绩”的第一屏，择时信号并入这一页（页面键沿用 signals，旧链接不变）。
   { path: 'signals', route: 'strategy/signals', label: '信号战绩', workspace: 'strategy' },
-  { path: 'portfolio', route: 'portfolio', label: '组合与定投', workspace: 'portfolio', moduleKey: 'portfolio' },
-  { path: 'sim', route: 'portfolio/sim', label: '模拟交易', workspace: 'portfolio', moduleKey: 'sim' },
+  // V15：组合与模拟盘合并，#/portfolio 落在持仓与模拟盘（持仓、风控额度、持仓事件、按建议调仓）；目标组合与定投移到 #/portfolio/plans。
+  { path: 'sim', route: 'portfolio', label: '持仓与模拟盘', workspace: 'portfolio', moduleKey: 'sim' },
+  { path: 'portfolio', route: 'portfolio/plans', label: '目标组合与定投', workspace: 'portfolio', moduleKey: 'portfolio' },
   { path: 'calendar', route: 'portfolio/calendar', label: '事件日历', workspace: 'portfolio', moduleKey: 'portfolio' },
   { path: 'history', route: 'research/history', label: '估值与历史', workspace: 'research' },
   { path: 'temperature-lab', route: 'research/temperature-lab', label: '温度计实验室', workspace: 'research', moduleKey: 'backtest' },
@@ -68,7 +69,7 @@ export const LEGACY_ROUTES: Record<string, string> = {
   funds: 'watch/funds',
   backtest: 'strategy/backtest',
   signals: 'strategy/signals',
-  sim: 'portfolio/sim',
+  sim: 'portfolio',
   calendar: 'portfolio/calendar',
   history: 'research/history',
   'temperature-lab': 'research/temperature-lab',
@@ -204,6 +205,17 @@ function buildHash(route: string, rest: string[], query: string): string {
 }
 
 /**
+ * V15 之前组合工作区的地址：#/portfolio/sim（V7 的模拟盘规范地址）→ 持仓与模拟盘；
+ * #/portfolio?id=N（组合详情；选股“存为组合”、研究笔记仍这样链接）→ 目标组合与定投。
+ */
+function portfolioCompat(segments: string[], query: string): string[] {
+  if (segments[0] !== 'portfolio') return segments
+  if (segments[1] === 'sim') return ['portfolio', ...segments.slice(2)]
+  if (segments.length === 1 && new URLSearchParams(query).has('id')) return ['portfolio', 'plans']
+  return segments
+}
+
+/**
  * 解析任意 hash（新路由、旧路由、空 hash、未知路由）为页面键与规范 hash。
  * 未知路由回落“今日”；已知工作区下的未知子路由回落该工作区默认页。
  */
@@ -212,6 +224,7 @@ export function resolveHash(hash: string): ResolvedRoute {
   let segments = raw
   const legacy = raw.length ? LEGACY_ROUTES[raw[0]] : undefined
   if (legacy) segments = [...legacy.split('/'), ...raw.slice(1)]
+  segments = portfolioCompat(segments, query)
   for (const route of ROUTES) {
     if (route.segments.length > segments.length) continue
     if (route.segments.every((segment, index) => segments[index] === segment)) {

@@ -234,9 +234,11 @@ func placeSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 
 var ErrSimRiskRejected = errors.New("模拟委托未通过风控")
 
-func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) error {
+// checkSimOrders 规整委托字段（就地修改 orders）并逐笔执行 sim.Checkers，返回与 orders 对齐的拒绝原因（通过为 nil）。
+// 第二个返回值是无法开始检查的错误（数量不合法、代码无效、读库失败）。
+func checkSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) ([]error, error) {
 	if len(orders) == 0 || len(orders) > 100 {
-		return errors.New("一次须提交 1–100 笔委托")
+		return nil, errors.New("一次须提交 1–100 笔委托")
 	}
 	var codes []string
 	for i := range orders {
@@ -244,7 +246,7 @@ func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt ma
 		o.Code = strings.TrimSpace(o.Code)
 		o.Kind = simSecurityKind(o.Code)
 		if o.Kind == "" {
-			return fmt.Errorf("%q 不是沪深京 A 股或场内基金代码（场外基金不支持模拟交易）", o.Code)
+			return nil, fmt.Errorf("%q 不是沪深京 A 股或场内基金代码（场外基金不支持模拟交易）", o.Code)
 		}
 		o.Source, o.PlacedDate, o.Status = source, now.In(ds.Shanghai).Format("2006-01-02"), sim.StatusPending
 		o.Qty = math.Round(o.Qty*10000) / 10000
@@ -252,7 +254,7 @@ func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt ma
 	}
 	v, prices, err := LoadSim(ctx, st, hub, mkt, id, codes, now)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var pending []sim.Order
 	for _, o := range v.Orders {
@@ -262,28 +264,85 @@ func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt ma
 	}
 	rules, err := st.SimRiskRules(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	names, err := simRiskNames(ctx, st, orders, rules)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	today := now.In(ds.Shanghai).Format("2006-01-02")
-	var errs []error
+	errs := make([]error, len(orders))
 	var accepted []sim.Order
 	for i, o := range orders {
 		in := sim.NewCheckInput(o, v.State, pending, accepted, prices, v.Account.Params)
 		in.Risk = sim.NewRiskContext(rules, o, v.State, v.Orders, accepted, today, prices, names)
 		if err := sim.CheckAll(in, v.Account.Params); err != nil {
-			errs = append(errs, fmt.Errorf("第 %d 笔（%s %s %.0f）：%w", i+1, sideText(o.Side), o.Code, o.Qty, err))
+			errs[i] = err
 			continue
 		}
 		accepted = append(accepted, o)
 	}
-	if len(errs) > 0 {
-		return fmt.Errorf("%w：%w", ErrSimRiskRejected, errors.Join(errs...))
+	return errs, nil
+}
+
+// validateSimOrders 校验一批委托：任何一笔未通过 sim.Checkers 就返回包含全部拒绝原因的错误（整批不提交）。
+func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) error {
+	errs, err := checkSimOrders(ctx, st, hub, mkt, id, orders, source, now)
+	if err != nil {
+		return err
+	}
+	var rejected []error
+	for i, e := range errs {
+		if e != nil {
+			o := orders[i]
+			rejected = append(rejected, fmt.Errorf("第 %d 笔（%s %s %.0f）：%w", i+1, sideText(o.Side), o.Code, o.Qty, e))
+		}
+	}
+	if len(rejected) > 0 {
+		return fmt.Errorf("%w：%w", ErrSimRiskRejected, errors.Join(rejected...))
 	}
 	return nil
+}
+
+// PreviewSimOrderChecks 预检一批委托能否通过风控：与 PlaceSimOrders 用同一个 checkSimOrders（同一套 sim.Checkers、
+// 同一时点的价格与当日统计），但不提交、不写审计。返回与 orders 对齐的拒绝原因，通过为空串。
+// 只用于调仓预览逐笔提示；真正提交时 PlaceSimOrders 会重新完整校验，预检结果不能替代它。
+func PreviewSimOrderChecks(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) ([]string, error) {
+	unlock := st.LockSimOrders()
+	defer unlock()
+	errs, err := checkSimOrders(ctx, st, hub, mkt, id, slices.Clone(orders), source, now)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(errs))
+	for i, e := range errs {
+		if e != nil {
+			out[i] = e.Error()
+		}
+	}
+	return out, nil
+}
+
+// AdviceTargets 把“按建议仓位调仓”换成调仓目标：有持仓时按现有持仓的市值比例整体缩放到建议总仓位，
+// 不替用户换股（sim.Rebalance 会卖掉目标里没有的持仓，所以不能只给一只代理 ETF）；空仓时由代理 ETF 承接建议仓位。
+func AdviceTargets(st sim.State, weight float64, proxy string) []sim.Target {
+	weight = math.Max(0, math.Min(1, weight))
+	total := 0.0
+	for _, ps := range st.Positions {
+		if ps.Value > 0 {
+			total += ps.Value
+		}
+	}
+	if total <= 0 {
+		return []sim.Target{{Code: proxy, Weight: weight}}
+	}
+	out := make([]sim.Target, 0, len(st.Positions))
+	for _, ps := range st.Positions {
+		if ps.Value > 0 {
+			out = append(out, sim.Target{Code: ps.Code, Kind: ps.Kind, Weight: ps.Value / total * weight})
+		}
+	}
+	return out
 }
 
 // simRiskNames 在开启 ST 限制时读取买入证券的本地简称。

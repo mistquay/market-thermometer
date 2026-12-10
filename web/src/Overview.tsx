@@ -37,7 +37,7 @@ import { FULL_MARKET_BACKFILL } from './insufficientCopy'
 import { useCoreSyncFix } from './useCoreSyncFix'
 import { useFullMarketBackfill } from './useFullMarketBackfill'
 import { replaceHashQuery } from './hashRoute'
-import { isPageHash } from './navigationModel'
+import { isPageHash, pageHref } from './navigationModel'
 import { DataBlockedNotice } from './PositionBlocked'
 import { InitProgress } from './InitProgress'
 import { TrackRecordChip } from './ui/TrackRecordChip'
@@ -689,7 +689,7 @@ export default function Overview() {
           <p className="muted m-0">{PHASE_TEXT[data.phase ?? 'IDLE'] ?? '平稳观望'} · {zone?.advice ?? PHASE_HINT.IDLE}</p>
           {data.position && <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="muted tabular-nums">底仓 {posBasePct}% · 择时 {posOverlayPct > 0 ? '+' : ''}{posOverlayPct}% · 现金 {Math.max(0, 100 - posFinalPct)}%</span>
-            <a href="#/sim?action=rebalance" className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline"><Wallet size={13} />模拟盘调仓</a>
+            <a href={pageHref('sim', { action: 'rebalance' })} data-ux-block="rebalance" title="按这个建议仓位测算模拟盘调仓清单，预览确认后才下单" className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline"><Wallet size={13} />按建议调仓</a>
           </div>}
         </div>
         {data.position && <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1"><TrackRecordChip kind="position" />{positionRuleNote(data.position.rule) && <span className="text-xs text-[var(--ink-2)]" data-ux-block="position-rule">{positionRuleNote(data.position.rule)} <a href="#/strategy">看各信号战绩</a></span>}</div>}

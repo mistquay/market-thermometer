@@ -251,3 +251,24 @@ func (s *Store) SimRiskRules(ctx context.Context) (sim.RiskRules, error) {
 func (s *Store) SaveSimRiskRules(ctx context.Context, r sim.RiskRules) error {
 	return s.SaveJSON(ctx, simRiskKey, r.Normalize())
 }
+
+// SimHeldCodes 返回全部模拟账户当前持有或待买入的证券（code → kind）。按委托净成交数量估算
+// （待成交买单算作即将持有，待成交卖单不扣减），供事件同步与“持仓相关”事件日历圈定范围。
+func (s *Store) SimHeldCodes(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT code, kind FROM sim_order WHERE status IN ('filled','pending')
+		GROUP BY account_id, code, kind
+		HAVING SUM(CASE WHEN side='buy' THEN qty WHEN status='filled' THEN -qty ELSE 0 END) > 0`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var code, kind string
+		if err := rows.Scan(&code, &kind); err != nil {
+			return nil, err
+		}
+		out[code] = kind
+	}
+	return out, rows.Err()
+}
