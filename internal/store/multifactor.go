@@ -95,6 +95,11 @@ func (m *MultiFactorSource) CrossSection(ctx context.Context, date string) ([]ba
 	winStart := dateInt(at.AddDate(0, 0, -130).Format(time.DateOnly)) // 约 85 个交易日，覆盖 60 日动量
 	// 估值取决策日及以前 30 个自然日内最新一条（扩展数据常比日线晚一天入库），成交额取同一窗口（约 20 个交易日）均值
 	amtStart := dateInt(at.AddDate(0, 0, -30).Format(time.DateOnly))
+	// 先读财报截面再开主查询：SQLite 回退模式下分析库只有 1 个连接，持有未关闭的 rows 时再查询会死锁。
+	fundamentals, err := m.s.fundamentalsAt(ctx, date)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := m.s.duck.QueryContext(ctx, `
 		WITH w AS (
 			SELECT code, d, close,
@@ -110,15 +115,21 @@ func (m *MultiFactorSource) CrossSection(ctx context.Context, date string) ([]ba
 			       MAX(adj) FILTER (WHERE rn = 1) AS p0,
 			       MAX(adj) FILTER (WHERE rn = 21) AS p20,
 			       MAX(adj) FILTER (WHERE rn = 61) AS p60,
-			       VAR_POP(ret) FILTER (WHERE rn <= 20) AS var20,
+			       `+sqlVarPopFilter("ret", "rn <= 20")+` AS var20,
 			       COUNT(ret) FILTER (WHERE rn <= 20) AS n20
 			FROM r GROUP BY code
+		), ext_ranked AS (
+			-- 等价于 ARG_MAX(x, d) FILTER (WHERE x IS NOT NULL)：(code, d) 唯一，非空分区内 d 最大的一行 rn=1
+			SELECT code, pe_ttm, pb, amount,
+			       ROW_NUMBER() OVER (PARTITION BY code, pe_ttm IS NULL ORDER BY d DESC) AS pe_rn,
+			       ROW_NUMBER() OVER (PARTITION BY code, pb IS NULL ORDER BY d DESC) AS pb_rn
+			FROM stock_daily_ext WHERE d > ? AND d <= ?
 		), ext AS (
 			SELECT code,
-			       ARG_MAX(pe_ttm, d) FILTER (WHERE pe_ttm IS NOT NULL) AS pe,
-			       ARG_MAX(pb, d) FILTER (WHERE pb IS NOT NULL) AS pb,
+			       MAX(pe_ttm) FILTER (WHERE pe_ttm IS NOT NULL AND pe_rn = 1) AS pe,
+			       MAX(pb) FILTER (WHERE pb IS NOT NULL AND pb_rn = 1) AS pb,
 			       AVG(amount) FILTER (WHERE amount > 0) AS avg_amount
-			FROM stock_daily_ext WHERE d > ? AND d <= ? GROUP BY code
+			FROM ext_ranked GROUP BY code
 		)
 		SELECT px.code, px.last_d, px.close, px.p0, px.p20, px.p60, px.var20, px.n20, ext.pe, ext.pb, ext.avg_amount
 		FROM px LEFT JOIN ext ON ext.code = px.code`, winStart, d, amtStart, d)
@@ -126,10 +137,6 @@ func (m *MultiFactorSource) CrossSection(ctx context.Context, date string) ([]ba
 		return nil, err
 	}
 	defer rows.Close()
-	fundamentals, err := m.s.fundamentalsAt(ctx, date)
-	if err != nil {
-		return nil, err
-	}
 	out := []backtest.MFStock{}
 	for rows.Next() {
 		var code string

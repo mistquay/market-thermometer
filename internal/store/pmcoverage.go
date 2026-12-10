@@ -37,7 +37,7 @@ func (s *Store) PMTwoSidedBookCoverage(ctx context.Context, windows []PMBookWind
 				JOIN pm_book b ON b.k=k.id AND b.t>=w.from_t AND b.t<w.end_t
 				WHERE b.bids<>'' AND b.asks<>''
 			)
-			SELECT i, count(*), greatest(max(t-prev_t), max(end_t)-max(t))
+			SELECT i, count(*), `+sqlGreatest("max(t-prev_t)", "max(end_t)-max(t)")+`
 			FROM observations GROUP BY i`, args...)
 		if err != nil {
 			return nil, err
