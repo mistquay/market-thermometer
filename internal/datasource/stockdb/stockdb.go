@@ -29,7 +29,7 @@ const Name = "stockdb"
 func init() {
 	plugin.MustRegister(plugin.Manifest{Name: Name, Kind: plugin.KindStock, Label: "free-stockdb（本机）",
 		Description:  "本机离线数据库，提供证券清单（含退市）、不复权日线与除权乘数；需先启动 stockdb.exe",
-		Capabilities: []string{"list", "bars"},
+		Capabilities: []string{"list", "bars", "valuation"},
 		Config:       []plugin.Field{{Key: "url", Label: "接口地址", Help: "默认 http://127.0.0.1:7899"}}})
 	ds.RegisterStock(Name, func(env ds.Env) (ds.StockSource, error) {
 		base := "http://127.0.0.1:7899"
@@ -61,6 +61,9 @@ func (s *Source) TakeExt() map[string][]ds.StockExt {
 	s.ext = nil
 	return out
 }
+
+// ProvidesValuation 表示日 K 扩展字段带 PE(TTM) / PB（实现 ds.ValuationProvider）。
+func (s *Source) ProvidesValuation() bool { return true }
 
 // TakeNames 返回并清空自上次调用以来拉取日线时记下的证券名称（实现 ds.NameCollector）。
 func (s *Source) TakeNames() map[string]string {
