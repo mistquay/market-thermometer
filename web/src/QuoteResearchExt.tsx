@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, type ResearchExtResp } from './api'
 import { useLatest } from './hooks/useLatest'
-import { RESEARCH_TABS, consensusText, cyqBars, cyqRows, partError, price, safeHref, yuan } from './researchExtView.mjs'
+import { RESEARCH_TABS, consensusText, cyqBars, cyqRows, partError, price, safeHref, yuan } from './researchExtView'
 
 type TabKey = (typeof RESEARCH_TABS)[number]['key']
 type Parts = ResearchExtResp['parts']

@@ -1,5 +1,5 @@
 import { Fragment, memo, useMemo, type ReactNode } from 'react'
-import { parseMarkdown, type MdBlock, type MdInline } from './markdownModel.mjs'
+import { parseMarkdown, type MdBlock, type MdInline } from './markdownModel'
 
 // P10-C1：安全 Markdown 渲染。AST 来自 markdownModel.mjs，所有文本都作为 React 子节点输出（自动转义），
 // 不使用 dangerouslySetInnerHTML；链接已在解析阶段限定为 http/https，并以新窗口 + noopener noreferrer 打开。

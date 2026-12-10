@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseInline, parseMarkdown, safeHref } from './markdownModel.mjs'
+import { parseInline, parseMarkdown, safeHref } from './markdownModel.ts'
 
 const links = (nodes) => JSON.stringify(nodes).match(/"href":"[^"]*"/g) ?? []
 

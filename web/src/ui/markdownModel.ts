@@ -3,11 +3,27 @@
 // 链接只放行 http/https 绝对地址，其余协议（javascript:/data:/vbscript:/相对路径等）降级为纯文本。
 // 支持：标题、无序/有序列表、粗体、行内代码、代码块、简易表格、引用、分隔线、裸 http(s) 链接。
 
-import { safeHref } from '../researchExtView.mjs'
+// 显式写 .ts 扩展名：node --test 直接加载本模块时需要真实路径；tsc 的 rewriteRelativeImportExtensions 会在产出时改写为 .js。
+import { safeHref } from '../researchExtView.ts'
 
 export { safeHref }
 
-export const MAX_MARKDOWN_CHARS = 200_000
+export type MdInline =
+  | { type: 'text'; text: string }
+  | { type: 'code'; text: string }
+  | { type: 'strong'; children: MdInline[] }
+  | { type: 'link'; href: string; text: string }
+
+export type MdBlock =
+  | { type: 'heading'; level: number; children: MdInline[] }
+  | { type: 'paragraph'; lines: MdInline[][] }
+  | { type: 'list'; ordered: boolean; start: number; items: MdInline[][] }
+  | { type: 'code'; lang: string; text: string }
+  | { type: 'table'; header: MdInline[][]; rows: MdInline[][][] }
+  | { type: 'quote'; lines: MdInline[][] }
+  | { type: 'hr' }
+
+export const MAX_MARKDOWN_CHARS: number = 200_000
 const MAX_TABLE_COLS = 20
 const MAX_TABLE_ROWS = 300
 
@@ -16,12 +32,12 @@ const INLINE_SOURCE = /(`([^`\n]+)`)|(\*\*([^\n]+?)\*\*)|(\[([^\]\n]{1,300})\]\(
 const TRAILING_PUNCT = /[.,;:!?]+$/
 
 /** 解析行内元素。bold 内部不再嵌套 bold。 */
-export function parseInline(text, depth = 0) {
-  const out = []
+export function parseInline(text: string, depth = 0): MdInline[] {
+  const out: MdInline[] = []
   const src = String(text ?? '')
   let last = 0
   const INLINE = new RegExp(INLINE_SOURCE) // 每次调用独立的正则（递归解析粗体时不共享 lastIndex）
-  const pushText = (value) => {
+  const pushText = (value: string) => {
     if (!value) return
     const prev = out[out.length - 1]
     if (prev && prev.type === 'text') prev.text += value
@@ -64,11 +80,11 @@ const OL = /^\s{0,6}(\d{1,9})[.)]\s+(.*)$/
 const QUOTE = /^\s{0,3}>\s?(.*)$/
 const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
 
-function splitRow(line) {
+function splitRow(line: string) {
   let s = line.trim()
   if (s.startsWith('|')) s = s.slice(1)
   if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1)
-  const cells = []
+  const cells: string[] = []
   let cur = ''
   for (let i = 0; i < s.length; i++) {
     if (s[i] === '\\' && s[i + 1] === '|') { cur += '|'; i++; continue }
@@ -79,17 +95,17 @@ function splitRow(line) {
   return cells.slice(0, MAX_TABLE_COLS)
 }
 
-function isTableStart(lines, i) {
+function isTableStart(lines: string[], i: number) {
   return lines[i].includes('|') && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1]) && lines[i + 1].includes('-')
 }
 
 /** 把 Markdown 文本解析为块级 AST。 */
-export function parseMarkdown(input) {
+export function parseMarkdown(input: string | null | undefined): MdBlock[] {
   let text = String(input ?? '')
   if (text.length > MAX_MARKDOWN_CHARS) text = text.slice(0, MAX_MARKDOWN_CHARS) + '\n…（内容过长已截断）'
   const lines = text.replace(/\r\n?/g, '\n').split('\n')
-  const blocks = []
-  let para = []
+  const blocks: MdBlock[] = []
+  let para: string[] = []
   const flush = () => {
     if (para.length) blocks.push({ type: 'paragraph', lines: para.map((line) => parseInline(line)) })
     para = []
@@ -99,7 +115,7 @@ export function parseMarkdown(input) {
     const fence = line.match(FENCE)
     if (fence) {
       flush()
-      const body = []
+      const body: string[] = []
       i++
       while (i < lines.length && !lines[i].trim().startsWith(fence[1])) body.push(lines[i++])
       i++ // 跳过结束围栏（未闭合则吞到末尾）
@@ -118,7 +134,7 @@ export function parseMarkdown(input) {
     if (isTableStart(lines, i)) {
       flush()
       const header = splitRow(lines[i]).map((cell) => parseInline(cell))
-      const rows = []
+      const rows: MdInline[][][] = []
       i += 2
       while (i < lines.length && lines[i].includes('|') && lines[i].trim()) {
         if (rows.length < MAX_TABLE_ROWS) rows.push(splitRow(lines[i]).map((cell) => parseInline(cell)))
@@ -133,7 +149,7 @@ export function parseMarkdown(input) {
       flush()
       const ordered = !!ol
       const start = ol ? Number(ol[1]) : 1
-      const items = []
+      const items: string[][] = []
       while (i < lines.length) {
         const m = ordered ? lines[i].match(OL) : lines[i].match(UL)
         if (m) {
@@ -150,7 +166,7 @@ export function parseMarkdown(input) {
     const quote = line.match(QUOTE)
     if (quote) {
       flush()
-      const quoted = []
+      const quoted: MdInline[][] = []
       while (i < lines.length) {
         const q = lines[i].match(QUOTE)
         if (!q) break
