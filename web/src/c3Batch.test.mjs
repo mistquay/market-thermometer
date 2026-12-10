@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { metricOptions, normalizeCondition, opsFor, isPerpMetric, perpAlertPreset, describeCondition } from './compositeConditions.mjs'
-import { normalizeCryptoSymbol, cryptoTarget, cryptoRuleIssues } from './cryptoTarget.mjs'
+import { normalizeCryptoSymbol, cryptoTarget, cryptoRuleIssues } from './cryptoTarget.ts'
 
 const read = name => readFile(new URL(`./${name}`, import.meta.url), 'utf8')
 

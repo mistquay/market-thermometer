@@ -27,7 +27,7 @@ import TradeDetails from './TradeDetails'
 
 import { copySpec, DEFAULT_SPEC, describeRules, IndexOptions, RULE_DEFS, RuleRow } from './CustomStrategyRules'
 import CryptoTargetPicker from './CryptoTargetPicker'
-import { CRYPTO_BACKTEST_NOTE, cryptoRuleIssues } from './cryptoTarget.mjs'
+import { CRYPTO_BACKTEST_NOTE, cryptoRuleIssues } from './cryptoTarget'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 export default function CustomStrategy({ initialStrategyId }: { initialStrategyId?: number }) {
   const [spec, setSpec] = useState<CustomSpec>(DEFAULT_SPEC)
