@@ -134,6 +134,7 @@ import type {
   WorkspaceImportReport
   ,NewsItem
 } from './types'
+import type { MCPToken, MCPTokenIssued, MCPTokenList } from '../mcpRemote'
 import { newsQuery } from '../newsLogic.mjs'
 import { requestTimeoutMs, withTimeout } from './timeouts.mjs'
 
@@ -232,6 +233,11 @@ export const api = {
   saveAIConfig: (body: AIConfigSaveBody) => request<AIConfigResp>('PUT', '/api/ai/config', body),
   testAI: (body: AIProbeBody) => request<AIProbeResult>('POST', '/api/ai/test', body),
   aiTools: () => request<AIToolsResp>('GET', '/api/ai/tools'),
+  // WP-13 远程只读 MCP 令牌：签发需再次输入管理员口令，明文只在签发响应中出现一次。
+  mcpTokens: () => request<MCPTokenList>('GET', '/api/mcp/tokens'),
+  issueMCPToken: (name: string, expiresDays: number, password: string) =>
+    request<MCPTokenIssued>('POST', '/api/mcp/tokens', { name, expiresDays, password }),
+  revokeMCPToken: (id: number) => request<{ ok: boolean; info: MCPToken }>('DELETE', `/api/mcp/tokens/${id}`),
   aiSessions: (limit = 100) => request<{ items: AISessionInfo[] }>('GET', `/api/ai/sessions?limit=${limit}`),
   aiSession: (id: number, signal?: AbortSignal) => request<AISessionDetail>('GET', `/api/ai/sessions/${id}`, undefined, signal),
   deleteAISession: (id: number) => request<{ ok: boolean }>('DELETE', `/api/ai/sessions/${id}`),
