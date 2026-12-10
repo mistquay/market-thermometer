@@ -306,6 +306,7 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
           </button>
         </div>
       </section>
+      <RebalanceForm accountId={a.id} onPlaced={reload} adviceRequest={adviceRequest} consumeAdvice={consumeAdvice} />
       <div className="grid grid-cols-2 gap-3.5 xl:grid-cols-4">
         {tiles.map((t) => (
           <div key={t.k} className="panel p-4">
@@ -335,7 +336,7 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
                     <td className="num mono">{p.avgCost != null ? fmtNumber(p.avgCost, p.kind === 'fund' ? 3 : 2) : ''}</td>
                     <td className="num mono" title={`最新收盘价（${p.priceDate}）；模拟盘按收盘价估值与撮合`}>{fmtNumber(p.price, p.kind === 'fund' ? 3 : 2)} <span className="muted small">{p.priceDate.slice(5)}</span></td>
                     <td className="num mono">{money(p.value)}</td>
-                    <td className={`num mono ${simDir(p.pnl)}`}>{signedMoney(p.pnl)}{p.pnlPct != null && <div className="small">{signedPct(p.pnlPct, 2)}</div>}</td>
+                    <td className={`num mono nowrap ${simDir(p.pnl)}`}>{signedMoney(p.pnl)}{p.pnlPct != null && <span className="small ml-1.5">{signedPct(p.pnlPct, 2)}</span>}</td>
                     <td className="num mono">{p.weight != null ? pct(p.weight, 1) : ''}</td>
                   </tr>
                 ))}
@@ -352,7 +353,6 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
           <SimHoldingEvents codes={holdingCodes} names={view.names} />
         </div>
       </div>
-      <RebalanceForm accountId={a.id} onPlaced={reload} adviceRequest={adviceRequest} consumeAdvice={consumeAdvice} />
       <OrderForm accountId={a.id} onPlaced={reload} />
       <Orders key={a.id} orders={view.orders ?? []} name={name} accountId={a.id} onChanged={reload} onError={onError} />
       {option && (

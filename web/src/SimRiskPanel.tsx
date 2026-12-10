@@ -101,7 +101,7 @@ export default function SimRiskPanel({ usage, names, onChanged }: { usage?: SimR
       {rules?.halted && <div className="notice" role="status">
         已于 {rules.haltedAt || '—'} 开启全局熔断：拒绝一切买入委托与自动跟单，人工卖出（含人工确认的组合调仓卖出）仍可执行，便于止损降仓。被拦截的委托写入审计日志。
       </div>}
-      {bars.length > 0 && <div className="grid gap-2.5">{bars.map((bar) => <QuotaMeter key={bar.key} bar={bar} />)}</div>}
+      {bars.length > 0 && <div className="mt-1 grid gap-3">{bars.map((bar) => <QuotaMeter key={bar.key} bar={bar} />)}</div>}
       {!draft && <div className="flex flex-wrap gap-1.5 small">
         {summary.length ? summary.map((s) => <span key={s} className="tag tag-muted">{s}</span>) : !usage && <span className="muted">未设置额外限额（仍执行资金、可卖数量、整手与单笔上限等基础检查）</span>}
       </div>}

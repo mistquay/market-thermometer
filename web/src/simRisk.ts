@@ -1,5 +1,6 @@
 // 模拟盘全局风控规则的表单转换与摘要（纯函数，node --test 见 simRisk.test.mjs）。
 import type { SimRiskRules, SimRiskUsage } from './api'
+import { secLabel } from './ui/secNameModel.ts'
 
 // 名单文本 → 6 位代码数组：支持逗号、空白、顿号、换行分隔，去重保序；返回 { codes, invalid }。
 export function parseCodeList(text: string): { codes: string[]; invalid: string[] } {
@@ -82,7 +83,7 @@ export function quotaBars(u: SimRiskUsage | null | undefined, names: Record<stri
   const topPct = top?.pct ?? 0
   const posRatio = ratio(topPct, u.maxPositionPct)
   const orderRatio = ratio(u.dailyOrders, u.maxDailyOrders)
-  const topName = top ? `${names[top.code] ? `${names[top.code]} ` : ''}${top.code}` : ''
+  const topName = top ? secLabel(top.code, names[top.code]) : ''
   return [
     {
       key: 'dailyBuy', label: '今日买入', ratio: buyRatio, tone: quotaTone(buyRatio),

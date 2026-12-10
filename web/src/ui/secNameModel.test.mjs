@@ -10,6 +10,8 @@ const html = (props) => ReactDOMServer.renderToStaticMarkup(React.createElement(
 
 test('cleanSecName：空白与“名称 = 代码”视为缺失', () => {
   assert.equal(cleanSecName('600519', ' 贵州茅台 '), '贵州茅台')
+  assert.equal(cleanSecName('000858', '五 粮 液'), '五粮液', 'TDX pads short names with spaces between characters')
+  assert.equal(cleanSecName('510300', '沪深300ETF 华泰'), '沪深300ETF 华泰', 'spaces next to non-Han characters are kept')
   assert.equal(cleanSecName('600519', '600519'), '')
   assert.equal(cleanSecName('600519', ''), '')
   assert.equal(cleanSecName('600519', null), '')

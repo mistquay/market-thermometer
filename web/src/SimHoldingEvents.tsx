@@ -44,20 +44,20 @@ export default function SimHoldingEvents({ codes, names }: { codes: string[]; na
       <div className="panel-head">
         <CalendarDays className="h-4 w-4 text-[var(--accent)]" />
         <strong>持仓事件</strong>
-        <span className="muted text-xs">{view.upcoming.length ? `未来 ${view.upcoming.length} 件，最近 ${view.upcoming[0].date?.slice(5)}` : '财报、分红、解禁、增减持'}</span>
+        {view.upcoming.length > 0 && <span className="muted text-xs">未来 {view.upcoming.length} 件</span>}
         <span style={{ flex: 1 }} />
         {data?.syncAvailable && key && <button type="button" className="btn btn-ghost" disabled={syncing} onClick={() => void sync()} title="联网同步自选与持仓的公司事件">
           <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin motion-reduce:animate-none' : ''}`} />同步
         </button>}
-        <a className="btn btn-ghost no-underline" href={pageHref('calendar')}>完整日历</a>
+        <a className="btn btn-ghost nowrap no-underline" href={pageHref('calendar')}>全部事件</a>
       </div>
       {notice && <p className="muted m-0 px-3 pt-2 text-xs" role="status">{notice}</p>}
       {error ? <ErrorState error={error} onRetry={load} /> : !data ? <LoadingState rows={2} label="正在读取持仓事件…" /> : !key ? (
-        <EmptyState title="空仓，没有需要盯的公司事件" hint="买入后，这里会列出持仓的财报、分红、解禁和增减持。" />
+        <EmptyState className="py-4" title="空仓，没有需要盯的公司事件" hint="买入后，这里会列出持仓的财报、分红、解禁和增减持。" />
       ) : view.rows.length === 0 ? (
         data.syncedAt
-          ? <EmptyState title={`持仓 ${key.split(',').length} 只近期没有公司事件`} hint={`已查最近 30 天到未来 90 天；事件库更新于 ${data.syncedAt.slice(0, 16).replace('T', ' ')}。`} action={syncButton} />
-          : <EmptyState title="还没有同步过公司事件" hint="同步后会列出持仓的业绩预告、解禁、增减持、回购与机构调研（分红按本地数据显示）。" action={syncButton} />
+          ? <EmptyState className="py-4" title={`持仓 ${key.split(',').length} 只近期没有公司事件`} hint={`已查最近 30 天到未来 90 天；事件库更新于 ${data.syncedAt.slice(0, 16).replace('T', ' ')}。`} action={syncButton} />
+          : <EmptyState className="py-4" title="还没有同步过公司事件" hint="同步后会列出持仓的业绩预告、解禁、增减持、回购与机构调研（分红按本地数据显示）。" action={syncButton} />
       ) : (
         <ul className="m-0 list-none divide-y divide-[var(--line)] p-0">
           {view.rows.map((item, index) => (
