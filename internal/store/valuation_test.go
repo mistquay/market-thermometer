@@ -12,7 +12,8 @@ import (
 
 func vf(v float64) *float64 { return &v }
 
-// 估值只更新已有扩展行的四列：不动开高低与成交，空值写成 NULL（转亏后 PE 清空），没有扩展行的日子跳过。
+// 估值只写扩展行的四列：不动开高低与成交，空值写成 NULL（转亏后 PE 清空）；没有扩展行的日子插入只有估值的行，
+// 读取时高价为 0（按“没有 OHLC”处理）。
 func TestValuationStoreRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	st, err := Open(filepath.Join(t.TempDir(), "t.db"))
@@ -69,12 +70,15 @@ func TestValuationStoreRoundTrip(t *testing.T) {
 	}
 	rows := valuation.Compute(in.Bars["600519"], in.Shares["600519"], in.Reports["600519"])
 	n, err := st.SaveValuation(ctx, map[string][]valuation.Row{"600519": rows})
-	if err != nil || n != 1 { // 04-08 没有扩展行，跳过
+	if err != nil || n != 2 { // 04-03 更新、04-08 没有扩展行则插入
 		t.Fatalf("saved %d %v", n, err)
 	}
 	got, err := st.StockExt(ctx, "600519")
-	if err != nil || len(got) != 2 {
+	if err != nil || len(got) != 3 {
 		t.Fatalf("ext: %+v %v", got, err)
+	}
+	if v := got[2]; v.Open != 0 || v.High != 0 || v.Volume != 0 || v.TotalMV == nil || *v.TotalMV != 1320 || v.PETTM == nil || *v.PETTM != 264 || *v.PB != 13.2 {
+		t.Fatalf("valuation-only row: %+v", v)
 	}
 	e := got[1]
 	// 04-03 是公告日当天，年报还不可用：PE、PB 为空（原来的 99 被清掉），市值 = 11 × 110
@@ -85,10 +89,10 @@ func TestValuationStoreRoundTrip(t *testing.T) {
 		t.Fatalf("04-02 untouched: %+v", got[0])
 	}
 	cov, err := st.ValuationCoverageAt(ctx, "2024-04-03")
-	if err != nil || cov.Stocks != 1 || cov.MV != 1 || cov.PB != 0 || cov.Latest != "2024-04-03" || cov.FinCodes != 1 || cov.FinLatest != "2023-12-31" || cov.ShareCodes != 1 {
+	if err != nil || cov.Stocks != 1 || cov.MV != 1 || cov.PB != 0 || cov.Latest != "2024-04-08" || cov.FinCodes != 1 || cov.FinLatest != "2023-12-31" || cov.ShareCodes != 1 {
 		t.Fatalf("coverage: %+v %v", cov, err)
 	}
-	if targets, _ := st.ValuationTargets(ctx, "2024-01-01"); targets[0].LastVal != 20240403 {
+	if targets, _ := st.ValuationTargets(ctx, "2024-01-01"); targets[0].LastVal != 20240408 {
 		t.Fatalf("progress: %+v", targets)
 	}
 	// 数据源撤掉的记录在下次保存时删除（upsert 后删旧行，不在同一事务里删后重插同一主键）

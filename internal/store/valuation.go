@@ -317,8 +317,9 @@ func (s *Store) LoadValuationInputs(ctx context.Context, codes []string, from ma
 	return out, rows.Err()
 }
 
-// SaveValuation 只更新 stock_daily_ext 已有行的估值四列（总市值、流通市值、PE(TTM)、PB），空值照写为 NULL
-// （例如转为亏损后 PE 清空），不动开高低与成交；没有扩展行的日子跳过（扩展行由日线同步写入）。返回更新的行数。
+// SaveValuation 写 stock_daily_ext 的估值四列（总市值、流通市值、PE(TTM)、PB）：已有行只更新这四列，空值照写为 NULL
+// （例如转为亏损后 PE 清空），不动开高低与成交；没有扩展行的日子（日线来源不带扩展字段）插入只有估值的行。
+// 返回写入的行数。
 func (s *Store) SaveValuation(ctx context.Context, rows map[string][]valuation.Row) (int64, error) {
 	values := make([][]any, 0, 1024)
 	for code, list := range rows {
@@ -346,6 +347,15 @@ func (s *Store) SaveValuation(ctx context.Context, rows map[string][]valuation.R
 			return err
 		}
 		updated, _ = res.RowsAffected()
+		// 日线来源不带扩展字段（没有扩展行）的日子：只写估值，开高低与成交留空（读取时按“没有 OHLC”处理）。
+		res, err = tx.ExecContext(ctx, `INSERT INTO stock_daily_ext(code,d,pe_ttm,pb,total_mv,float_mv)
+			SELECT v.code, v.d, v.pe, v.pb, v.tmv, v.fmv FROM valuation_stage v
+			WHERE v.tmv IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stock_daily_ext e WHERE e.code=v.code AND e.d=v.d)`)
+		if err != nil {
+			return err
+		}
+		inserted, _ := res.RowsAffected()
+		updated += inserted
 		_, err = tx.ExecContext(ctx, `DELETE FROM valuation_stage`)
 		return err
 	})
