@@ -46,6 +46,7 @@ import { PAGE_META, activeWorkspaceKey, breadcrumbGroup, breadcrumbLabel, canoni
 import { defaultModules, withModuleDefaults } from './moduleCatalog'
 import { WorkspaceSubnav } from './ui/WorkspaceSubnav'
 import { CriticalNewsBanner, NewsList, NewsProvider, useNews } from './newsStore'
+import { pageTitle } from './pageTitle'
 
 const Overview = lazy(() => import('./Overview'))
 const History = lazy(() => import('./History'))
@@ -200,6 +201,9 @@ export default function App() {
   useEffect(() => {
     if (auth === 'in') loadModules()
   }, [auth, loadModules])
+
+  // WP-8 U14：标签页标题跟随当前页面。
+  useEffect(() => { document.title = pageTitle(path, auth === 'in') }, [auth, path])
 
   // 登录后检查是否需要弹出新手 3 步引导
   useEffect(() => {
