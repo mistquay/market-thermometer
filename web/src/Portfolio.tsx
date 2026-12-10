@@ -18,6 +18,7 @@ import { EmptyState } from './ui/StateViews'
 import { Panel } from './ui/Panel'
 import { KpiStrip } from './ui/KpiStrip'
 import { replaceHashQuery } from './hashRoute'
+import { SecName } from './ui/SecName'
 
 const KIND_TEXT = SECURITY_KIND_TEXT
 
@@ -317,7 +318,7 @@ function Editor({ draft, setDraft, onSave, onCancel }: { draft: PortfolioData; s
           <ul className="fund-hits">
             {hits.map((h) => (
               <li key={h.kind + h.code}>
-                <span className="mono">{h.code}</span> {h.name || '（无名称）'}
+                <SecName code={h.code} name={h.name} kind={h.kind} />
                 <span className="tag tag-muted">{KIND_TEXT[h.kind]}</span>
                 {h.type && <span className="muted small">{h.type}</span>}
                 {!h.hasData && <span className="tag tag-warn">本地无数据</span>}
@@ -334,7 +335,7 @@ function Editor({ draft, setDraft, onSave, onCancel }: { draft: PortfolioData; s
           <tbody>
             {draft.items.map((it, i) => (
               <tr key={it.kind + it.code}>
-                <td><span className="mono">{it.code}</span> {it.name}</td>
+                <td><SecName code={it.code} name={it.name} kind={it.kind} /></td>
                 <td className="muted">{KIND_TEXT[it.kind]}</td>
                 <td className="num"><input className="pf-weight" type="number" min={0} step="any" value={it.weight} onChange={(e) => setItem(i, { weight: e.target.valueAsNumber || 0 })} /></td>
                 <td className="num mono">{total > 0 ? `${fmtNumber((it.weight / total) * 100,1)}%` : '—'}</td>

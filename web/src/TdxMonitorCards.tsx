@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type TdxTopBoardResp, type TdxUnusualResp } from './api'
 import { useLatest } from './hooks/useLatest'
 import { quoteHash } from './quoteTargets'
+import { SecName } from './ui/SecName'
 import { fmtNumber } from './fmt'
 import { beijingTimeLabel, flowSignClass, shouldAutoRefresh, topBoardValueText } from './tdxView'
 
@@ -91,7 +92,7 @@ function TDXUnusualCard() {
               {resp.items.map((item, index) => (
                 <tr key={`${item.code}-${item.time}-${index}`}>
                   <td className="mono whitespace-nowrap">{item.time}</td>
-                  <td className="whitespace-nowrap"><a className="text-[var(--accent)] hover:underline" href={quoteHash({ kind: 'stock', code: item.code })}>{item.name}</a></td>
+                  <td className="whitespace-nowrap"><SecName className="text-[var(--accent)]" code={item.code} name={item.name} href={quoteHash({ kind: 'stock', code: item.code })} /></td>
                   <td>{item.desc}</td>
                   <td className="num mono">{item.value}</td>
                 </tr>
@@ -136,7 +137,7 @@ function TDXTopBoardCard() {
             <tbody>
               {resp.items.map((item) => (
                 <tr key={`${item.market}-${item.code}`}>
-                  <td className="whitespace-nowrap"><a className="text-[var(--accent)] hover:underline" href={quoteHash({ kind: 'stock', code: item.code })}>{item.name}</a></td>
+                  <td className="whitespace-nowrap"><SecName className="text-[var(--accent)]" code={item.code} name={item.name} href={quoteHash({ kind: 'stock', code: item.code })} /></td>
                   <td className="num mono">{fmtNumber(item.price, 2)}</td>
                   <td className={`num mono ${flowSignClass(item.value)}`}>{topBoardValueText(type, item.value)}</td>
                 </tr>

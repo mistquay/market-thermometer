@@ -424,7 +424,7 @@ export type AlertWatchStatus = { topic: string; message: string }
 export type CompositeMetric = 'price' | 'change_pct' | 'ma20' | 'rsi14' | 'valuation_pct' | 'thermo_tier' | 'factor_rank' | 'news_important' | 'funding_annual' | 'oi_growth_24h' | 'basis_pct' | 'perp_signal'
 export type CompositeCondition = { kind: 'stock' | 'fund' | 'crypto' | 'index'; code: string; metric: CompositeMetric; op: 'gte' | 'lte' | 'gt' | 'lt' | 'cross_up' | 'cross_down'; threshold: number; rankN?: number; windowHours?: number; venue?: string }
 export type CompositeAlert = { id: number; name: string; logic: 'and' | 'or'; conditions: CompositeCondition[]; enabled: boolean; cooldownMin: number; muteStart?: string; muteEnd?: string; lastTriggeredAt: number; createdAt: number; dailyNote?: string }
-export type CalendarEvent = { id: string | number; kind?: string; code?: string; type?: string; title: string; series?: string; date?: string; start?: string; end?: string; source?: string; closed?: boolean }
+export type CalendarEvent = { id: string | number; kind?: string; code?: string; name?: string; type?: string; title: string; series?: string; date?: string; start?: string; end?: string; source?: string; closed?: boolean }
 // P10-A3：按需投研扩展（各部分独立 available）
 export type ResearchPart<T = unknown> = { available: boolean; cached?: boolean; error?: string; fetchedAt?: string; data?: T }
 export type CYQBucket = { price: number; weight: number }
@@ -442,7 +442,7 @@ export type MarketLHB = { date: string; source: 'eastmoney' | 'szse'; partial: b
 export type MacroCN = Record<'socialFinancing' | 'pmi' | 'lpr' | 'treasuryCurve', ResearchPart>
 export type EventSyncKindReport = { kind: string; label: string; fetched: number; kept: number; inserted: number; error?: string }
 export type EventSyncReport = { scope: 'watchlist' | 'market'; codes: number; inserted: number; kinds: EventSyncKindReport[]; message?: string; startedAt: string; finishedAt: string }
-export type IndustryAttribution = { asOf: string; benchmark: number; benchmarkLabel?: string; portfolio?: number; warning?: string; items: { category: string; portfolioWeight: number; benchmarkWeight: number; portfolioReturn: number; benchmarkReturn: number; benchmarkReturnSource?: string; allocationEffect: number; selectionEffect: number; interactionEffect: number; activeContribution: number }[]; holdings?: { code: string; kind: string; weight: number; industry: string; industrySource: string }[] }
+export type IndustryAttribution = { asOf: string; benchmark: number; benchmarkLabel?: string; portfolio?: number; warning?: string; items: { category: string; portfolioWeight: number; benchmarkWeight: number; portfolioReturn: number; benchmarkReturn: number; benchmarkReturnSource?: string; allocationEffect: number; selectionEffect: number; interactionEffect: number; activeContribution: number }[]; holdings?: { code: string; kind: string; name?: string; weight: number; industry: string; industrySource: string }[] }
 export type PortfolioItem = { kind: string; code: string; weight: number; name?: string }
 export type PortfolioData = { id: number; name: string; note: string; start: string; items: PortfolioItem[]; updatedAt: string }
 export type PfStats = { totalRet: number; cagr: number; vol: number; maxDD: number; sharpe: number | null }
@@ -707,7 +707,7 @@ export type SimProposal = {
 }
 export type SimAttribution = {
   asOf: string; equity: number; initialCash: number
-  items: { code: string; kind: string; realized: number; unrealized: number; commission: number; stampDuty: number; sales: number; winRate: Num; avgHoldDays: Num; contribution: Num }[]
+  items: { code: string; kind: string; name?: string; realized: number; unrealized: number; commission: number; stampDuty: number; sales: number; winRate: Num; avgHoldDays: Num; contribution: Num }[]
 }
 
 export type Kline = { t: number; o: number; h: number; l: number; c: number; v: number; q: number } // t 为 UTC 毫秒
