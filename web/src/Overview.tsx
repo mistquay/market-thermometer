@@ -1,4 +1,5 @@
 import { fmtNumber } from './fmt'
+import { escapeHtml } from './ui/escapeHtml'
 import { useCallback, useEffect, useMemo, useRef, useState, useContext } from 'react'
 import {
   AlertTriangle,
@@ -422,7 +423,7 @@ export default function Overview() {
           const { name, value } = p as { name: string; value: [number, number, Num, Num, Num, Num] }
           const signed = (n: Num) => n == null ? '—' : `${n >= 0 ? '+' : ''}${fmt(n, 1, '%')}`
           return [
-            `<strong>${name}</strong>`,
+            `<strong>${escapeHtml(name)}</strong>`,
             `10年 PE 分位：<b>${fmt(value[0], 1, '%')}</b>（5年 ${fmt(value[4], 0, '%')}）`,
             `距 MA200：<b>${signed(value[1])}</b>`,
             `PE(TTM)：${fmt(value[3], 2)} · 股债利差：${fmt(value[2], 2, '%')}`,
