@@ -19,7 +19,8 @@ import './notify.css'
  * - 同一事件只弹一次，后续来源只更新“N 个来源”；同分类 60 秒 1 条、全局每分钟上限，超出合并成“另有 N 条”；
  * - 免打扰时段不弹；页面在后台时不弹，回到前台后汇总成一条；
  * - 点击：有关联证券去看盘页该股票，否则打开资讯页这一条，并标为已读；
- * - 打开页面时，恢复最近 2 小时内还没读、达到阈值、在本浏览器没弹过的资讯（与我相关优先；紧急常驻直到点掉，这是它的本义）。
+ * - 打开页面时，恢复最近 2 小时内还没读、达到阈值、在本浏览器没弹过的资讯（与我相关优先）；
+ *   紧急通知常驻直到点掉：没关掉就刷新，下次打开还会出现，关掉或点开后不再出现。
  */
 
 type Toast = {
@@ -72,7 +73,8 @@ export function NotificationCenter() {
 
   const showItem = useCallback((item: NewsItem) => {
     const key = clusterKey(item)
-    remember(key)
+    // 紧急通知常驻直到点掉：没关掉就刷新页面，下次打开还会出现；其余弹出即记为“弹过”（自动收起后进铃铛）。
+    if (!toastSticky(item.importance)) remember(key)
     addHistory({ key, at: Date.now(), item, kind: 'pop' })
     pushToast({ key, kind: 'item', item, sources: new Set([...(item.sources ?? []), item.source]), items: [item], sticky: toastSticky(item.importance), createdAt: Date.now() })
   }, [addHistory, pushToast, remember])
@@ -155,8 +157,9 @@ export function NotificationCenter() {
 
   const dismiss = useCallback((key: string) => {
     if (key === 'merged') merged.current = { items: [], at: 0 }
+    else if (key !== 'away') remember(key)
     setToasts(list => list.filter(entry => entry.key !== key))
-  }, [])
+  }, [remember])
   const open = useCallback((toast: Toast, href?: string) => {
     dismiss(toast.key)
     if (toast.item) void markRead([toast.item.id]).catch(() => { /* 标记失败不阻断跳转 */ })

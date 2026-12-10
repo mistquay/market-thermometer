@@ -102,13 +102,15 @@ function HistoryRow({ record, onPick }: { record: NotificationRecord; onPick: (i
   const codes = item.codes.filter(code => /^\d{6}$/.test(code)).slice(0, 3)
   return (
     <li className="border-b border-[var(--line)] px-3 py-2 text-xs last:border-b-0">
-      <div className="muted mb-0.5 flex flex-wrap items-center gap-2 text-[11px]">
-        <span className={`tag ${item.importance >= 3 ? 'tag-bad' : item.importance === 2 ? 'tag-warn' : ''}`}>{importanceLabel(item.importance)}</span>
-        <span>{item.mine ? '与我相关' : categoryLabel(item.category)}</span>
-        <span className="mono">{time}</span>
+      <div className="flex items-start gap-2">
+        <time className="mono shrink-0 text-[var(--ink-3)]">{time}</time>
+        <a className="line-clamp-2 min-w-0 flex-1 text-[var(--ink)] no-underline hover:underline" href={target} onClick={() => onPick(item)}>{newsHeadline(item).headline}</a>
       </div>
-      <a className="block text-[var(--ink)] no-underline hover:underline" href={target} onClick={() => onPick(item)}>{newsHeadline(item).headline}</a>
-      {codes.length > 0 && <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1" onClick={() => onPick(item)}>{codes.map(code => <SecName key={code} code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id)} />)}</div>}
+      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 pl-10 text-[11px] text-[var(--ink-3)]" onClick={event => { if ((event.target as HTMLElement).closest('a')) onPick(item) }}>
+        <span className={`tag ${item.importance >= 3 ? 'tag-bad' : item.importance === 2 ? 'tag-warn' : 'tag-muted'}`}>{importanceLabel(item.importance)}</span>
+        <span>{item.mine ? '与我相关' : categoryLabel(item.category)}</span>
+        {codes.map(code => <SecName key={code} code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id)} />)}
+      </div>
     </li>
   )
 }
