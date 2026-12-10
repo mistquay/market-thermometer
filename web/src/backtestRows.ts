@@ -6,3 +6,15 @@ export function strategyLacksData(strategy: StrategyFigures | null | undefined, 
   if (!insufficient || !strategy) return false
   return strategy.exposure === 0 && strategy.switches === 0 && Math.abs(strategy.totalRet) < 1e-9
 }
+
+/**
+ * 数据充足、但整段一次都没持过仓的策略（例如温度计在所选区间没有发出正式买入信号）：它的 0% 是真的没交易，
+ * 不是收益为 0，要说清原因，不能和别的策略并排显示一行 0（V14，S9 评审的“整行为 0”）。返回原因；不是这种情况返回空串。
+ */
+export function neverTradedReason(strategy: StrategyFigures & { name: string }, degradedDays: number): string {
+  if (strategy.name === 'hold' || strategy.exposure !== 0 || strategy.switches !== 0 || Math.abs(strategy.totalRet) >= 1e-9) return ''
+  if (strategy.name === 'thermometer' && degradedDays > 0) {
+    return `没有触发过信号：区间内有 ${degradedDays.toLocaleString('zh-CN')} 个交易日缺数据（例如市场广度未回填），缺数据的日子温度计不发信号`
+  }
+  return '没有触发过信号：所选区间里这条规则一次都没有买入，收益、回撤都无从谈起'
+}

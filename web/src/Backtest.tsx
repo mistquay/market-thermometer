@@ -22,7 +22,7 @@ import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { InsufficientState } from './ui/StateViews'
 import { KpiStrip } from './ui/KpiStrip'
 import { isInsufficient, toneOf } from './ui/stateViewsModel'
-import { strategyLacksData } from './backtestRows'
+import { neverTradedReason, strategyLacksData } from './backtestRows'
 import { replaceHashQuery } from './hashRoute'
 import { useLatest } from './hooks/useLatest'
 import { isPageHash } from './navigationModel'
@@ -30,14 +30,14 @@ import { backtestConclusion, thermoBaseline } from './backtestConclusion'
 import { BacktestConclusion } from './ui/BacktestConclusion'
 import { Term } from './ui/Term'
 
-type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean }
+type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean; rule?: boolean }
 type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
 type TabKey = 'equity' | 'visuals' | 'signals' | 'robust' | 'ablation'
 
 const BEGINNER_PRESETS: { id: string; label: string; desc: string; apply: (base: FullParams) => FullParams }[] = [
   {
     id: 'balanced',
-    label: '稳健均衡（推荐）',
+    label: '稳健均衡',
     desc: '估值定底仓 + 极端温度加减仓，仅估值高估时卖顶',
     apply: (base) => {
       let p = structuredClone(base)
@@ -47,6 +47,7 @@ const BEGINNER_PRESETS: { id: string; label: string; desc: string; apply: (base:
       p = setPath(p, 'position.baseFair', 0.5)
       p = setPath(p, 'position.baseExpensive', 0.2)
       p = setPath(p, 'position.step', 0.2)
+      p = withLayeredRule(p) // 风格模板都是分层持仓
       return p
     },
   },
@@ -62,6 +63,7 @@ const BEGINNER_PRESETS: { id: string; label: string; desc: string; apply: (base:
       p = setPath(p, 'position.baseFair', 0.4)
       p = setPath(p, 'position.baseExpensive', 0.1)
       p = setPath(p, 'position.step', 0.25)
+      p = withLayeredRule(p) // 风格模板都是分层持仓
       return p
     },
   },
@@ -77,6 +79,7 @@ const BEGINNER_PRESETS: { id: string; label: string; desc: string; apply: (base:
       p = setPath(p, 'position.baseFair', 0.6)
       p = setPath(p, 'position.baseExpensive', 0.25)
       p = setPath(p, 'position.step', 0.3)
+      p = withLayeredRule(p) // 风格模板都是分层持仓
       return p
     },
   },
@@ -95,6 +98,8 @@ const SCHEMA: Group[] = [
     title: '分层目标仓位比例',
     defaultOpen: true,
     fields: [
+      { path: 'position.rule', label: '仓位只看估值（便宜满仓、昂贵空仓，V14b 默认）', rule: true,
+        hint: '勾选时首页仓位只看估值档，下面的底仓与加减仓步长不起作用；取消勾选则按分层底仓 + 温度计加减仓给仓位' },
       { path: 'position.baseCheap', label: '低估便宜底仓', step: 0.05 },
       { path: 'position.baseFair', label: '估值合理底仓', step: 0.05 },
       { path: 'position.baseExpensive', label: '高估偏贵底仓', step: 0.05 },
@@ -172,7 +177,15 @@ function getPath(p: FullParams, path: string): unknown {
   return path.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown>)?.[k], p)
 }
 
-function setPath(p: FullParams, path: string, v: number | boolean): FullParams {
+/** 改回分层持仓：去掉 position.rule（空值不进 JSON，与后端历史参数一致，不会被当成“试验参数”）。 */
+function withLayeredRule(p: FullParams): FullParams {
+  const next = structuredClone(p)
+  const position = next.position as Record<string, unknown> | undefined
+  if (position) delete position.rule
+  return next
+}
+
+function setPath(p: FullParams, path: string, v: number | boolean | string): FullParams {
   const next = structuredClone(p)
   const keys = path.split('.')
   let o = next as unknown as Record<string, unknown>
@@ -704,6 +717,7 @@ export default function Backtest() {
   }, [r, activeStratObj, activeMeta, split, chartTheme])
 
   const thermoSignals = (r?.signals ?? []).filter((s) => s.source === 'thermometer')
+  const degradedDays = (r?.events ?? []).filter((e) => e.type === 'DATA_DEGRADED').length
   const stratOf = (k: string) => r?.strategies.find((s) => s.name === k)
   const layered = stratOf('layered')
   const thermo = stratOf('thermometer')
@@ -1022,7 +1036,17 @@ export default function Backtest() {
                         {isOpen && (
                           <div className="mt-2 space-y-2 pb-1">
                             {g.fields.map((f) =>
-                              f.bool ? (
+                              f.rule ? (
+                                <label key={f.path} className="field-check text-xs" title={f.hint}>
+                                  <input
+                                    type="checkbox"
+                                    className="accent-[var(--accent)]"
+                                    checked={getPath(params, f.path) === 'valuation'}
+                                    onChange={(e) => setParams(e.target.checked ? setPath(params, f.path, 'valuation') : withLayeredRule(params))}
+                                  />
+                                  <span>{f.label}</span>
+                                </label>
+                              ) : f.bool ? (
                                 <label key={f.path} className="field-check text-xs" title={f.hint}>
                                   <input
                                     type="checkbox"
@@ -1294,7 +1318,8 @@ export default function Backtest() {
                                 <span className={isSel ? 'font-semibold text-[var(--accent)]' : 'font-medium'}>{s.label}</span>
                               </div>
                             </td>
-                            {strategyLacksData(s, runInsufficient) ? <td colSpan={10} className="text-xs text-[var(--warn)]" title={res?.reason}>缺数据，算不出（整段没有持仓依据，0% 不是真实结果）</td> : <>
+                            {strategyLacksData(s, runInsufficient) ? <td colSpan={10} className="text-xs text-[var(--warn)]" title={res?.reason}>缺数据，算不出（整段没有持仓依据，0% 不是真实结果）</td>
+                              : neverTradedReason(s, degradedDays) ? <td colSpan={10} className="text-xs text-[var(--ink-3)]">{neverTradedReason(s, degradedDays)}</td> : <>
                             <td className={`num mono font-semibold ${dirClass(s.totalRet)}`}>{signedPct(s.totalRet)}</td>
                             <td className={`num mono ${dirClass(s.cagr)}`}>{signedPct(s.cagr)}</td>
                             <td className="num mono down">{signedPct(s.maxDD)}</td>
