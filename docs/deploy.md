@@ -157,3 +157,4 @@ ssh server 'sudo install -o mt -g mt -m 755 /tmp/mt.new /opt/mt/mt && sudo syste
 3. **Docker 零配置运行**
    - 镜像基于 `gcr.io/distroless/static-debian12:nonroot`（零 QEMU 构建、无 shell、自带 CA 证书、Go 二进制内嵌 `time/tzdata` 与 `mt healthcheck`），内置 `MT_DB=/app/data/mt.db`、`MT_LISTEN=0.0.0.0:8080`、`TZ=Asia/Shanghai`，以非 root 用户（UID/GID `65532`）运行。
    - 首次启动无需 `config.yaml`，挂载 `./data:/app/data`（宿主机目录可提前 `chown -R 65532:65532 ./data`）后打开 `http://<host>:8080` 即可初始化管理员口令并在 Web 设置页完成全部配置；完整 compose 示例见仓库根目录 `docker-compose.yml`。
+   - **初始化令牌（setup token）**：尚未设置管理员口令时，`mt serve` 每次启动都会生成一次性令牌，写入启动日志（`docker logs market-thermometer`）和数据目录下的 `setup-token` 文件（权限 0600，宿主机上即 `./data/setup-token`，可能需要 `sudo cat`）。初始化页面必须填写该令牌，设置成功后文件自动删除、令牌失效；重启会换新令牌。只有本机回环直连（未经反向代理、未开 `-trust-proxy`）的请求可以免令牌，可用 `mt serve -setup-loopback=false` 关闭该放行。
