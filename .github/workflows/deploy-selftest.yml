@@ -1,0 +1,85 @@
+name: Deploy self-test (temporary)
+
+# 临时：在 PR 分支上验证 deploy.yml 的 artifact → SSH → wrapper 链路，验证后删除。
+on:
+  push:
+    branches: [SingleJohn/wp-4-deploy]
+    paths: [.github/workflows/deploy-selftest.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: deploy-test-server
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to test server
+    # workflow_run 只接受本仓库 main 分支 push 触发且成功的 image.yml（fork 的分支也可能叫 main）。
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download deploy-image artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: deploy-image
+          path: ${{ runner.temp }}/deploy-image
+          run-id: 48470983609
+          github-token: ${{ github.token }}
+
+      - name: Resolve image reference
+        id: ref
+        shell: bash
+        env:
+          INPUT_DIGEST: ${{ inputs.digest }}
+        run: |
+          set -euo pipefail
+          if true; then
+            digest="$(tr -d '[:space:]' < "$RUNNER_TEMP/deploy-image/digest")"
+          else
+            digest="$(printf '%s' "$INPUT_DIGEST" | tr -d '[:space:]')"
+          fi
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::digest 格式不对，应为 sha256:<64 位十六进制>"
+            exit 1
+          fi
+          ref="ghcr.io/${GITHUB_REPOSITORY,,}@$digest"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "部署镜像：$ref"
+
+      - name: Deploy over SSH
+        shell: bash
+        env:
+          REF: ${{ steps.ref.outputs.ref }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          for v in DEPLOY_SSH_KEY DEPLOY_HOST DEPLOY_PORT DEPLOY_USER DEPLOY_KNOWN_HOSTS; do
+            [[ -n "${!v}" ]] || { echo "::error::缺少 secret $v"; exit 1; }
+          done
+          dir="$RUNNER_TEMP/ssh"
+          install -d -m 700 "$dir"
+          trap 'rm -rf "$dir"' EXIT
+          ( umask 077; printf '%s\n' "$DEPLOY_SSH_KEY" > "$dir/key"; printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$dir/known_hosts" )
+          # 远端只认强制命令，这里传的命令行就是 wrapper 收到的 SSH_ORIGINAL_COMMAND。
+          ssh -i "$dir/key" -p "$DEPLOY_PORT" \
+            -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" \
+            -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
+            "$DEPLOY_USER@$DEPLOY_HOST" "$REF"
+
+      - name: Summary
+        if: success()
+        shell: bash
+        env:
+          REF: ${{ steps.ref.outputs.ref }}
+        run: |
+          echo "### 已部署到测试机" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$REF\`" >> "$GITHUB_STEP_SUMMARY"
