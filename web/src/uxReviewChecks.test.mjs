@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  classifyCell,
+  classifyCodeOccurrence,
+  evaluateFirstScreen,
+  findBareCodes,
+  findCodes,
+  findRawErrors,
+  findZeroRows,
+  findZeroWalls,
+  hasNameToken,
+  marketPhase,
+  runPageChecks,
+  zeroWallStats,
+} from '../../tools/ux-review/checks.mjs'
+import { renderReport } from '../../tools/ux-review/report.mjs'
+
+// V0 体验评审脚本（tools/ux-review）的自动检查口径。脚本本身在测试机上用 Playwright 跑，
+// 这里只覆盖不依赖浏览器的判定函数，夹具取自现状页面（d859c59）的真实文本。
+
+const cells = (...texts) => texts.map((text) => ({ text, header: false }))
+const rowHeader = (text) => ({ text, header: true })
+
+test('findCodes 只认 6 位证券代码，不把数值、日期和时间当代码', () => {
+  assert.deepEqual(findCodes('300047'), ['300047'])
+  assert.deepEqual(findCodes('sh600519 / 000001.SZ'), ['600519', '000001'])
+  assert.deepEqual(findCodes('920670 北交所'), ['920670'])
+  assert.deepEqual(findCodes('12.48/610300.00'), [])
+  assert.deepEqual(findCodes('0.82%/1183.00'), [])
+  assert.deepEqual(findCodes('2026-12-10 15:00:03'), [])
+  assert.deepEqual(findCodes('20261210'), [])
+  assert.deepEqual(findCodes('700001'), [], '7 开头不是 A 股代码')
+})
+
+test('裸代码：现状首页异动与排行（名称列里只有代码）判为裸代码', () => {
+  // 盘中异动：时间 | 名称(=代码) | 描述 | 数值，描述列的中文不能当名称。
+  assert.equal(classifyCodeOccurrence({ code: '300047', context: '300047', nameCells: ['300047'] }), 'bare')
+  // 涨跌排行：北交所 920 开头同样没有名称。
+  assert.equal(classifyCodeOccurrence({ code: '920670', context: '920670', nameCells: ['920670'] }), 'bare')
+  // 看盘自选：“600519 600519”与“600519 股票”都不算有名称。
+  assert.equal(classifyCodeOccurrence({ code: '600519', context: '600519 600519' }), 'bare')
+  assert.equal(classifyCodeOccurrence({ code: '600519', context: '600519 股票' }), 'bare')
+})
+
+test('裸代码：名称 + 代码、ETF 简称、名称同步中', () => {
+  assert.equal(classifyCodeOccurrence({ code: '600519', context: '贵州茅台 600519' }), 'named')
+  assert.equal(classifyCodeOccurrence({ code: '300047', context: '300047', nameCells: ['天源迪科'] }), 'named')
+  assert.equal(classifyCodeOccurrence({ code: '159915', context: '159915 创业板ETF' }), 'named')
+  assert.equal(classifyCodeOccurrence({ code: '510300', context: '510300 300ETF' }), 'named')
+  assert.equal(classifyCodeOccurrence({ code: '000001', context: '*ST 平安 000001' }), 'named')
+  assert.equal(classifyCodeOccurrence({ code: '600519', context: '600519（名称同步中）' }), 'pending')
+  assert.equal(hasNameToken('加入自选 600519 查看', '600519'), false)
+})
+
+test('findBareCodes 按位置与代码去重，并分出名称同步中', () => {
+  const { bare, pending } = findBareCodes([
+    { where: '表格「盘中异动」', code: '300049', context: '300049', nameCells: ['300049'], rowText: '15:00:03 | 300049 | 尾盘拉升 | 0.82%/1183.00' },
+    { where: '表格「盘中异动」', code: '300049', context: '300049', nameCells: ['300049'], rowText: '15:00:03 | 300049 | 大单托盘 | 42.85/138200.00' },
+    { where: '表格「涨跌排行」', code: '300049', context: '300049', nameCells: ['300049'] },
+    { where: '列表「自选」', code: '600519', context: '600519（名称同步中）' },
+    { where: '列表「自选」', code: '159915', context: '159915 创业板ETF' },
+  ])
+  assert.deepEqual(bare.map((b) => `${b.where}:${b.code}`), ['表格「盘中异动」:300049', '表格「涨跌排行」:300049'])
+  assert.deepEqual(pending.map((p) => p.code), ['600519'])
+})
+
+test('classifyCell：0、占位符、复合单元格与文字', () => {
+  for (const text of ['0', '0.000', '0.0%', '+0.00%', '-0.00', '−0.0%', '0/0', 'Q1 0.0%Q2 0.0%Q3 0.0%Q4 0.0%Q5 0.0%', '1M:0.0%2M:0.0%12M:0.0%']) {
+    assert.equal(classifyCell(text), 'zero', text)
+  }
+  for (const text of ['—', '-', '--', '暂无', 'N/A']) assert.equal(classifyCell(text), 'placeholder', text)
+  for (const text of ['12.38', '26.33%', '-0.75%', '1,234', '3.2 亿', 'Q1 1.2%Q2 0.0%']) assert.equal(classifyCell(text), 'number', text)
+  for (const text of ['大单压盘', '12.48/610300.00 大单', '2026-12-10', '15:00:03', '600519', '东方财富', '']) {
+    assert.equal(classifyCell(text), 'text', text)
+  }
+})
+
+test('0 墙：现状因子研究（样本不足时满屏 0）判为 0 墙', () => {
+  const factor = (label) => [rowHeader(label), ...cells('0', '0.000', '0.00', '0.00', 'Q1 0.0%Q2 0.0%Q3 0.0%Q4 0.0%Q5 0.0%', '1M:0.0%2M:0.0%3M:0.0%', '4')]
+  const table = { where: '因子研究', rows: ['估值', '动量', '红利', '质量', '低波', '规模', '成长'].map(factor) }
+  const stats = zeroWallStats(table)
+  assert.equal(stats.isWall, true)
+  assert.equal(stats.numericCells, 49)
+  assert.equal(stats.zeroCells, 42)
+  assert.equal(findZeroWalls([table]).length, 1)
+})
+
+test('0 墙：整列“—”的数值表判墙；文字列里的“—”不计入', () => {
+  // 现状 ETF 热度：名称列是文字，其余数值列全是“—”。
+  const etf = { where: 'ETF 热度', rows: Array.from({ length: 5 }, (_, i) => cells(`红利ETF${i}`, '—', '—', '—')) }
+  assert.equal(zeroWallStats(etf).isWall, true)
+  // 现状健康诊断：数据源与日期列里的“—”是“缺失”而不是数值 0，不能算 0 墙。
+  const quality = {
+    where: '指标新鲜度检查',
+    rows: [
+      cells('沪深300 收盘价', '东方财富', '2026-12-10', '2026-12-10', '最新'),
+      cells('沪深300 市盈率(TTM)', '—', '—', '2026-12-10', '暂无数据'),
+      cells('全市场成交额', '—', '—', '2026-12-10', '暂无数据'),
+      cells('两融融资买入额', '东方财富', '2026-12-09', '2026-12-09', '最新'),
+    ],
+  }
+  assert.equal(zeroWallStats(quality).numericCells, 0)
+  assert.equal(findZeroWalls([quality]).length, 0)
+})
+
+test('0 墙：正常表格、少量 0 与小表不判墙；整行为 0 单独提示', () => {
+  const board = { where: '涨跌排行', rows: [cells('920670', '12.38', '26.33%'), cells('688203', '20.74', '20.02%'), cells('300859', '24.53', '20.01%'), cells('688797', '212.16', '0.00%')] }
+  assert.equal(zeroWallStats(board).isWall, false)
+  const tiny = { where: '小表', rows: [cells('0', '0'), cells('0', '—')] }
+  assert.equal(zeroWallStats(tiny).isWall, false, '数值单元格少于 6 个不判墙')
+  const backtest = {
+    where: '策略收益对比',
+    rows: [
+      [rowHeader('估值档持仓'), ...cells('0.0%', '0.0%', '0.0%', '0%')],
+      [rowHeader('估值底仓 + 温度计加减仓'), ...cells('+36.5%', '+2.4%', '-32.6%', '62%')],
+      [rowHeader('200 日均线择时'), ...cells('+100.0%', '+5.5%', '-35.4%', '55%')],
+      [rowHeader('买入持有'), ...cells('+73.0%', '+4.3%', '-46.7%', '100%')],
+    ],
+  }
+  assert.equal(zeroWallStats(backtest).isWall, false)
+  assert.equal(zeroWallStats(backtest).zeroRows, 1)
+  assert.equal(findZeroRows([backtest]).length, 1)
+})
+
+test('原始错误串：现状异动超时原文与 NaN、undefined', () => {
+  const hits = findRawErrors('盘中异动 获取失败：context deadline exceeded · 涨幅 NaN% · 名称 undefined · [object Object]')
+  assert.deepEqual(hits.map((h) => h.key).sort(), ['NaN', '[object Object]', 'context deadline exceeded', 'undefined'].sort())
+  assert.deepEqual(findRawErrors('数据完整 · 截至 15:00；Undefined Behavior 不是错误串前缀'), [])
+  assert.deepEqual(findRawErrors('Nanjing 银行'), [])
+})
+
+test('首屏四块：全部露出才算通过，顶部必须落在视口内', () => {
+  const ok = { found: true, top: 120, bottom: 300, via: 'data-ux-block' }
+  const all = { 'market-strip': ok, 'my-day': ok, position: ok, 'data-status': ok }
+  assert.equal(evaluateFirstScreen(all, 900).pass, true)
+  const below = { ...all, 'data-status': { found: true, top: 890, bottom: 960, via: 'data-ux-block' } }
+  assert.deepEqual(evaluateFirstScreen(below, 900).missing, ['数据状态'])
+  // 现状首页：只找得到“模型目标仓位”。
+  const current = { position: { found: true, top: 130, bottom: 210, via: 'text:模型目标仓位' } }
+  assert.deepEqual(evaluateFirstScreen(current, 900).missing, ['市场带', '我的今天', '数据状态'])
+})
+
+test('marketPhase 按北京时间判断盘前、盘中、午休、盘后与周末', () => {
+  assert.equal(marketPhase(new Date('2026-12-10T01:00:00Z')), 'pre') // 09:00
+  assert.equal(marketPhase(new Date('2026-12-10T02:00:00Z')), 'intraday') // 10:00
+  assert.equal(marketPhase(new Date('2026-12-10T04:00:00Z')), 'midday') // 12:00
+  assert.equal(marketPhase(new Date('2026-12-10T06:30:00Z')), 'intraday') // 14:30
+  assert.equal(marketPhase(new Date('2026-12-10T08:40:00Z')), 'post') // 16:40
+  assert.equal(marketPhase(new Date('2026-12-12T02:00:00Z')), 'closed') // 周六
+})
+
+test('runPageChecks 汇总一页，报告草稿不含实例地址', () => {
+  const snapshot = {
+    tables: [{ where: '因子研究', rows: Array.from({ length: 3 }, () => cells('0.000', '0.00', '0.0%')) }],
+    codeOccurrences: [{ where: '表格「涨跌排行」', code: '920670', context: '920670', nameCells: ['920670'] }],
+    visibleText: '盘中异动 context deadline exceeded',
+  }
+  const result = runPageChecks(snapshot)
+  assert.equal(result.bareCodes.length, 1)
+  assert.equal(result.zeroWalls.length, 1)
+  assert.equal(result.rawErrors.length, 1)
+  const md = renderReport({
+    startedAtShanghai: '2026-12-10 16:45', marketPhase: 'post', viewport: '1440x900', themes: ['dark'], fresh: false, allowWrite: false, completeness: null,
+    results: [{ id: 'S1', title: '首页', phase: 'pre', pass: '—', theme: 'dark', clicks: 0, seconds: 1, steps: [], shots: ['S1-dark-01-first-screen.png'], checks: [{ label: '首页', ...result }], firstScreen: null, error: '' }],
+  })
+  assert.match(md, /裸代码 920670/)
+  assert.match(md, /0 墙 @ 表格「因子研究」/)
+  assert.doesNotMatch(md, /https?:\/\//)
+})
