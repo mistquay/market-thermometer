@@ -8,9 +8,11 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -30,10 +32,37 @@ import (
 	"market-thermometer/internal/webui"
 )
 
+// resolveProxyTrust 合并 -trust-proxy / -trusted-proxies 与环境变量 MT_TRUST_PROXY / MT_TRUSTED_PROXIES：
+// 命令行显式传入的参数优先，其次是非空的环境变量，最后是参数默认值。环境变量为空视为未设置，
+// 这样 compose 里留空的变量与不写时行为一致。
+func resolveProxyTrust(fs *flag.FlagSet, trustProxy bool, trustedProxies string, getenv func(string) string) (bool, []netip.Prefix, error) {
+	explicit := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+	if !explicit["trust-proxy"] {
+		if v := strings.TrimSpace(getenv("MT_TRUST_PROXY")); v != "" {
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return false, nil, fmt.Errorf("MT_TRUST_PROXY 取值无效 %q（应为 true/false/1/0）", v)
+			}
+			trustProxy = b
+		}
+	}
+	if !explicit["trusted-proxies"] {
+		if v := strings.TrimSpace(getenv("MT_TRUSTED_PROXIES")); v != "" {
+			trustedProxies = v
+		}
+	}
+	proxies, err := web.ParseTrustedProxies(trustedProxies)
+	if err != nil {
+		return false, nil, err
+	}
+	return trustProxy, proxies, nil
+}
+
 func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	trustProxy := fs.Bool("trust-proxy", false, "信任反向代理的 X-Real-IP 头（部署在 Caddy/Nginx 之后时开启；仅对 -trusted-proxies 网段内的来源生效）")
-	trustedProxies := fs.String("trusted-proxies", web.DefaultTrustedProxies, "可信反向代理网段（逗号分隔的 CIDR 或 IP）；只有来自这些地址的请求才采信 X-Real-IP")
+	trustProxy := fs.Bool("trust-proxy", false, "信任反向代理传入的访客 IP（Cf-Connecting-IP / X-Real-IP）与 X-Forwarded-Proto（部署在 Caddy/Nginx/Cloudflare Tunnel 之后时开启；仅对 -trusted-proxies 网段内的来源生效；也可用 MT_TRUST_PROXY）")
+	trustedProxies := fs.String("trusted-proxies", web.DefaultTrustedProxies, "可信反向代理网段（逗号分隔的 CIDR 或 IP）；只有来自这些地址的请求才采信代理头（也可用 MT_TRUSTED_PROXIES）")
 	setupLoopback := fs.Bool("setup-loopback", true, "允许本机回环直连（未经反代）免 setup token 初始化管理员口令")
 	schedule := fs.Bool("schedule", true, "启用每日定时同步与推送（交易日 17:30 起，22:00 截止）")
 	newsMode := fs.String("news", "auto", "新闻采集模式：auto 跟随 schedule，on 强制开启，off 强制关闭")
@@ -59,7 +88,7 @@ func cmdServe(args []string) error {
 	defer a.store.Close()
 	defer ext.CloseAll()
 	defer a.shutdownBackground() // 早退路径同样先停后台任务再关库（幂等）
-	proxies, err := web.ParseTrustedProxies(*trustedProxies)
+	trust, proxies, err := resolveProxyTrust(fs, *trustProxy, *trustedProxies, os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -109,7 +138,7 @@ func cmdServe(args []string) error {
 	eventSyncer := job.NewEventSyncer(a.store, events.New(directHTTP(25*time.Second)))
 	webSrv := web.New(web.Options{
 		PasswordHash:       a.cfg.AdminPasswordHash,
-		TrustProxy:         *trustProxy,
+		TrustProxy:         trust,
 		TrustedProxies:     proxies,
 		SetupToken:         setupToken,
 		SetupTokenFile:     setupTokenFile,
