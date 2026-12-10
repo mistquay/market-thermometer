@@ -2,6 +2,7 @@ package csindex
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -240,5 +241,23 @@ func TestPerfCacheSerializesRequests(t *testing.T) {
 	wg.Wait()
 	if peak.Load() != 1 {
 		t.Fatalf("concurrent csindex requests: %d", peak.Load())
+	}
+}
+
+// V3：长历史某一段被 403 时，带回失败前已拿到的部分（调用方先落库，下次从断点续拉）。
+func TestFetchReturnsPartialHistoryOnBlockedSegment(t *testing.T) {
+	client := &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Query().Get("startDate") != "19980105" {
+			return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader("blocked"))}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"code":"200","data":[{"tradeDate":"19980105","close":1000,"peg":20},{"tradeDate":"19991230","close":1100,"peg":21}]}`))}, nil
+	})}
+	from := time.Date(1998, 1, 5, 0, 0, 0, 0, time.UTC) // 区间只在本测试里使用，避免命中共享缓存
+	to := time.Date(2001, 6, 29, 0, 0, 0, 0, time.UTC)
+	s := &Source{http: client, now: func() time.Time { return to.AddDate(0, 0, 1) }}
+	_, err := s.Fetch(t.Context(), ds.CNHS300PE, from, to)
+	var partial *ds.PartialFetchError
+	if !errors.As(err, &partial) || partial.Source != Name || len(partial.Points) != 2 || partial.Points[1].Value != 21 || !ds.IsBlocked(err) {
+		t.Fatalf("partial: %+v err=%v", partial, err)
 	}
 }

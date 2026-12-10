@@ -576,6 +576,7 @@ func (r *Runner) syncOne(ctx context.Context, m ds.Metric, from, to time.Time, p
 	}
 	src, pts, err := r.runtime(ctx).hub.Fetch(primaryCtx, m.ID, from, to)
 	cancel()
+	r.savePartialHistory(ctx, m, err)
 	if err != nil && ctx.Err() == nil {
 		// 中证官网 / 东财 K 线触发 403 或限流冷却时，自动回退腾讯 / 通达信指数备用源
 		if fbSrc, fbPts, fbErr := r.fallbackMetric(ctx, m.ID, from, to); fbErr == nil && len(fbPts) > 0 {
@@ -598,6 +599,21 @@ func (r *Runner) syncOne(ctx context.Context, m ds.Metric, from, to time.Time, p
 	r.logf("✓ %s：来自 %s，%d 条（%s）", m.Name, src, n, rangeText)
 	r.fillMetricTail(ctx, m, to)
 	return nil
+}
+
+// savePartialHistory：主源分段拉长历史中途失败（如中证官网被 403）时，先保存已拿到的连续部分，
+// 下次同步按本地最新日期续拉，而不是每次都从 2005 年重新请求。
+func (r *Runner) savePartialHistory(ctx context.Context, m ds.Metric, err error) {
+	var partial *ds.PartialFetchError
+	if err == nil || !errors.As(err, &partial) || len(partial.Points) == 0 {
+		return
+	}
+	n, saveErr := r.store.UpsertPoints(context.WithoutCancel(ctx), m.ID, partial.Source, partial.Points, r.now())
+	if saveErr != nil {
+		r.logf("✗ %s：保存已拿到的部分历史失败：%v", m.Name, saveErr)
+		return
+	}
+	r.logf("… %s：%s 中途失败，已先保存 %d 条（%s ~ %s），下次从断点续拉", m.Name, partial.Source, n, partial.Points[0].Date, partial.Points[len(partial.Points)-1].Date)
 }
 
 // fillMetricTail：主源成功但最新日期仍落后于应有交易日时（例如中证全指成交额晚一两天才更新），

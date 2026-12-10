@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -148,5 +149,48 @@ func TestSyncFillsLaggingTailFromFallback(t *testing.T) {
 	}
 	if rows, err := st.Series(t.Context(), ds.CNCSIAllAmount, "tencent", "", ""); err != nil || len(rows) != 2 {
 		t.Fatalf("fallback rows are stored under their own source: %v %v", rows, err)
+	}
+}
+
+// partialSource 模拟长历史拉到一半被封：带回已拿到的部分。
+type partialSource struct{ name string }
+
+func (s partialSource) Name() string            { return s.name }
+func (s partialSource) Provides() []ds.MetricID { return []ds.MetricID{ds.CNHS300PE} }
+func (s partialSource) Fetch(context.Context, ds.MetricID, time.Time, time.Time) ([]ds.Point, error) {
+	return nil, &ds.PartialFetchError{Source: s.name, Points: []ds.Point{{Date: "2005-01-04", Value: 15}, {Date: "2005-01-05", Value: 15.2}}, Err: &ds.HTTPError{Status: 403}}
+}
+
+// V3：主源中途被封时先保存已拿到的部分历史，下次从断点续拉。
+func TestSyncSavesPartialHistory(t *testing.T) {
+	now := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	st, err := store.Open(filepath.Join(t.TempDir(), "partial.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	src := partialSource{name: "test-partial-pe"}
+	ds.Register(src.name, func(ds.Env) (ds.Source, error) { return src, nil })
+	t.Cleanup(func() { ds.Unregister(src.name) })
+	hub, err := ds.NewHub(ds.Env{}, []string{src.name}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(st, hub, market.CN, time.Date(2005, 1, 1, 0, 0, 0, 0, time.UTC))
+	r.now = func() time.Time { return now }
+	r.peFallback = func(context.Context, time.Time, time.Time, time.Time) ([]ds.Point, error) {
+		return nil, errors.New("push2 502")
+	}
+	var metric ds.Metric
+	for _, m := range ds.Metrics() {
+		if m.ID == ds.CNHS300PE {
+			metric = m
+		}
+	}
+	if err := r.syncOne(t.Context(), metric, time.Date(2005, 1, 1, 0, 0, 0, 0, time.UTC), now, 0); err == nil {
+		t.Fatal("the metric is still incomplete, syncOne must report the failure")
+	}
+	if rows, err := st.Series(t.Context(), ds.CNHS300PE, src.name, "", ""); err != nil || len(rows) != 2 {
+		t.Fatalf("partial history must be saved: %v %v", rows, err)
 	}
 }

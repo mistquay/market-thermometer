@@ -91,6 +91,10 @@ func (s *Source) Fetch(ctx context.Context, m ds.MetricID, from, to time.Time) (
 		return FetchPerf(ctx, s.http, code, from, to)
 	})
 	if err != nil {
+		// 前面几段已经拿到：带回给调用方先落库，下次从断点续拉。
+		if pts := ds.ClipFinal(Points(rows, pick), s.now()); len(pts) > 0 {
+			return nil, &ds.PartialFetchError{Source: Name, Points: pts, Err: err}
+		}
 		return nil, err
 	}
 	return ds.ClipFinal(Points(rows, pick), s.now()), nil
@@ -115,7 +119,8 @@ func PerfSegments(from, to time.Time) [][2]time.Time {
 	return out
 }
 
-// FetchPerfSegments 分段拉取 index-perf 并按日期合并；任何一段失败则整体失败（已成功的段留在缓存里，下次直接复用）。
+// FetchPerfSegments 分段拉取 index-perf 并按日期合并。某一段失败时返回错误，同时返回失败前已拿到的各段
+// （从 from 起连续），调用方可以先保存这部分；已成功的段也留在缓存里。
 func FetchPerfSegments(ctx context.Context, cache *PerfCache, code string, from, to time.Time, fetch func(context.Context, time.Time, time.Time) ([]Row, error)) ([]Row, error) {
 	var out []Row
 	seen := map[string]bool{}
@@ -124,7 +129,8 @@ func FetchPerfSegments(ctx context.Context, cache *PerfCache, code string, from,
 			return fetch(ctx, seg[0], seg[1])
 		})
 		if err != nil {
-			return nil, fmt.Errorf("%s ~ %s：%w", seg[0].Format(time.DateOnly), seg[1].Format(time.DateOnly), err)
+			sort.Slice(out, func(i, j int) bool { return out[i].Date < out[j].Date })
+			return out, fmt.Errorf("%s ~ %s：%w", seg[0].Format(time.DateOnly), seg[1].Format(time.DateOnly), err)
 		}
 		for _, row := range rows {
 			if !seen[row.Date] {
