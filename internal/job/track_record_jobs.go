@@ -210,18 +210,43 @@ func PresetTop(ctx context.Context, st *store.Store, p screen.Preset, rows []sto
 
 // PresetBacktest 是选股预设回测摘要（多因子截面回测的近似：同一筛选条件，排序键换成最接近的单一因子）。
 type PresetBacktest struct {
-	Preset     string   `json:"preset"`
-	Factor     string   `json:"factor"`
-	From       string   `json:"from"`
-	To         string   `json:"to"`
-	CAGR       float64  `json:"cagr"`
-	BenchCAGR  float64  `json:"benchCAGR"`
-	ExcessCAGR float64  `json:"excessCAGR"`
-	MaxDD      float64  `json:"maxDD"`
-	Rebalances int      `json:"rebalances"`
+	Preset     string  `json:"preset"`
+	Factor     string  `json:"factor"`
+	From       string  `json:"from"`
+	To         string  `json:"to"`
+	CAGR       float64 `json:"cagr"`
+	BenchCAGR  float64 `json:"benchCAGR"`
+	ExcessCAGR float64 `json:"excessCAGR"`
+	MaxDD      float64 `json:"maxDD"`
+	Rebalances int     `json:"rebalances"`
+	// Picked 是至少选出一只股票的调仓期数：为 0 时回测从头到尾空仓，年化 0% 不是方案的真实表现。
+	Picked int `json:"picked"`
+	// Universe 是计算时有日线的股票数：全市场日线回填期间算出的结果，回填完成后要重算。
+	Universe   int      `json:"universe"`
+	Version    int      `json:"version"`
 	Warnings   []string `json:"warnings,omitempty"`
 	Note       string   `json:"note"`
 	ComputedAt string   `json:"computedAt"`
+}
+
+// PresetBacktestVersion 是预设回测摘要的口径版本；低于它的缓存（缺 Picked、Universe）视为没算过。
+const PresetBacktestVersion = 2
+
+// Usable 判断摘要能否作为方案战绩展示；不能时给出白话原因。
+func (b *PresetBacktest) Usable() (bool, string) {
+	switch {
+	case b == nil || b.Version < PresetBacktestVersion:
+		return false, "回测在后台计算中（收盘后全市场日线到齐时自动开始）"
+	case b.From == "":
+		reason := "回测没有算出结果"
+		if len(b.Warnings) > 0 {
+			reason += "：" + b.Warnings[0]
+		}
+		return false, reason
+	case b.Picked == 0:
+		return false, "回测期内一只股票也没选出（全市场日线、估值或财报还不全），数据补齐后自动重算"
+	}
+	return true, ""
 }
 
 // PresetBacktestSpec 返回预设对应的多因子截面回测方案；不支持的预设（ETF）返回 false。
@@ -248,8 +273,9 @@ func CachedPresetBacktest(ctx context.Context, st *store.Store, presetID string)
 }
 
 // presetBacktestFresh：缓存在有效期内且覆盖到最近一周（成功），或在有效期内失败过（一周后再试），都不重算。
-func presetBacktestFresh(cached *PresetBacktest, last string, now time.Time) bool {
-	if cached == nil {
+// 口径版本过旧、或计算后有日线的股票数又增加了 10% 以上（全市场日线回填期间算的），立即重算。
+func presetBacktestFresh(cached *PresetBacktest, last string, withBars int, now time.Time) bool {
+	if cached == nil || cached.Version < PresetBacktestVersion || withBars*10 > cached.Universe*11 {
 		return false
 	}
 	at, err := time.Parse(time.RFC3339, cached.ComputedAt)
@@ -257,6 +283,17 @@ func presetBacktestFresh(cached *PresetBacktest, last string, now time.Time) boo
 		return false
 	}
 	return cached.From == "" || cached.To >= shiftDate(last, -7)
+}
+
+// pickedPeriods 统计至少选出一只股票的调仓期数。
+func pickedPeriods(rebalances []backtest.MFRebalance) int {
+	n := 0
+	for _, r := range rebalances {
+		if len(r.Picks) > 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // refreshPresetBacktests 每轮最多刷新一个过期（或从未算过）的预设回测：带筛选条件的截面回测较慢，摊到多轮里做。
@@ -276,7 +313,7 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if presetBacktestFresh(cached, stats.Last, now) {
+		if presetBacktestFresh(cached, stats.Last, stats.WithBars, now) {
 			continue
 		}
 		to := stats.Last
@@ -299,7 +336,8 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 			t.logf("信号战绩：选股预设 %s 回测失败：%v", p.ID, err)
 		}
 		summary := PresetBacktest{Preset: p.ID, Factor: p.Factor, CAGR: res.Summary.CAGR, BenchCAGR: res.Summary.BenchCAGR,
-			ExcessCAGR: res.Summary.ExcessCAGR, MaxDD: res.Summary.MaxDD, Rebalances: len(res.Rebalances), Warnings: res.Warnings,
+			ExcessCAGR: res.Summary.ExcessCAGR, MaxDD: res.Summary.MaxDD, Rebalances: len(res.Rebalances), Picked: pickedPeriods(res.Rebalances),
+			Universe: stats.WithBars, Version: PresetBacktestVersion, Warnings: res.Warnings,
 			Note:       "多因子截面回测近似：同一筛选条件，按「" + p.Factor + "」因子取前 " + strconv.Itoa(trackScreenerTopN) + " 只、月度调仓、计佣金滑点 10bp 与印花税 5bp",
 			ComputedAt: now.UTC().Format(time.RFC3339)}
 		if len(res.Dates) > 0 {
