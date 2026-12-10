@@ -18,7 +18,7 @@ import './notify.css'
  * - 同一事件只弹一次，后续来源只更新“N 个来源”；同分类 60 秒 1 条、全局每分钟上限，超出合并成“另有 N 条”；
  * - 免打扰时段不弹；页面在后台时不弹，回到前台后汇总成一条；
  * - 点击：有关联证券去看盘页该股票，否则打开资讯页这一条，并标为已读；
- * - 打开页面时，恢复最近 2 小时内还没读、达到阈值、在本浏览器没弹过的资讯（紧急常驻直到点掉，这是它的本义）。
+ * - 打开页面时，恢复最近 2 小时内还没读、达到阈值、在本浏览器没弹过的资讯（与我相关优先；紧急常驻直到点掉，这是它的本义）。
  */
 
 type Toast = {
@@ -138,7 +138,8 @@ export function NotificationCenter() {
       const since = Date.now() - RESTORE_WINDOW_MS
       const pending = items
         .filter(item => (item.firstSeen || item.ts) >= since && !seen.has(clusterKey(item)) && notifyAllows(notifyRef.current, item))
-        .sort((a, b) => b.importance - a.importance || b.ts - a.ts)
+        // 与我相关优先，其次紧急、重要，再按时间。
+        .sort((a, b) => Number(Boolean(b.mine)) - Number(Boolean(a.mine)) || b.importance - a.importance || b.ts - a.ts)
       for (const item of pending.slice(0, 20)) deliver(item)
     }, () => { /* 恢复失败不影响实时通知 */ })
     return () => controller.abort()

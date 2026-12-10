@@ -42,20 +42,20 @@ export function NotifySettings({ onSaved }: { onSaved?: (r: AppConfigSaveResp) =
 
   return (
     <div className="grid gap-3 text-xs" data-ux-block="notify-settings">
-      <table className="w-full border-collapse text-left">
+      <table className="table w-full text-left">
         <thead>
-          <tr className="text-[11px] text-[var(--ink-2)]"><th className="py-1.5 pr-3 font-medium">分类</th><th className="py-1.5 pr-3 font-medium">弹出阈值</th><th className="py-1.5 font-medium">说明</th></tr>
+          <tr><th>分类</th><th>弹出阈值</th><th>说明</th></tr>
         </thead>
         <tbody>
           {NOTIFY_ROWS.map(key => (
-            <tr key={key} className="border-t border-[var(--line)]">
-              <th scope="row" className="py-1.5 pr-3 font-semibold text-[var(--ink)]">{CATEGORY_LABEL[key]}</th>
-              <td className="py-1.5 pr-3">
+            <tr key={key} className="cursor-default">
+              <th scope="row" className="bg-transparent font-semibold text-[var(--ink)]">{CATEGORY_LABEL[key]}</th>
+              <td>
                 <select className="input h-7" value={draft.thresholds[key]} aria-label={`${CATEGORY_LABEL[key]}的弹出阈值`} onChange={event => setThreshold(key, Number(event.target.value))}>
                   {THRESHOLD_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
               </td>
-              <td className="py-1.5 text-[var(--ink-2)]">{CATEGORY_HINT[key]}</td>
+              <td className="text-[var(--ink-2)]">{CATEGORY_HINT[key]}</td>
             </tr>
           ))}
         </tbody>
