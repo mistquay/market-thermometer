@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { formatDuration, initHeadline, initPhaseNote, initPhasePercent, initSettledCount, initVisible } from './initModel.ts'
+import { formatDuration, initHeadline, initPhaseNote, initPhasePercent, initSettledSignature, initVisible } from './initModel.ts'
 
 const phase = (key, state, extra = {}) => ({ key, label: key, unlocks: '', estimate: '约 1 分钟', state, ...extra })
 const status = (state, phases, extra = {}) => ({ state, phases, needed: false, ...extra })
@@ -13,11 +13,14 @@ test('progress is visible only while running or paused', () => {
   assert.equal(initVisible(null), false)
 })
 
-test('settled count grows when a phase finishes, so the page reloads its data', () => {
+test('settled signature changes when a phase finishes or a partial phase succeeds on retry', () => {
   const before = status('running', [phase('core', 'running'), phase('names', 'pending')])
-  const after = status('running', [phase('core', 'partial'), phase('names', 'running')])
-  assert.equal(initSettledCount(before), 0)
-  assert.equal(initSettledCount(after), 1)
+  const partial = status('running', [phase('core', 'partial'), phase('names', 'running')])
+  const retried = status('running', [phase('core', 'done'), phase('names', 'running')])
+  assert.equal(initSettledSignature(before), '')
+  assert.notEqual(initSettledSignature(partial), initSettledSignature(before))
+  assert.notEqual(initSettledSignature(retried), initSettledSignature(partial), 'partial → done must reload the page')
+  assert.equal(initSettledSignature(status('running', [phase('core', 'done'), phase('stocks', 'running', { done: 10 })])), initSettledSignature(status('running', [phase('core', 'done'), phase('stocks', 'running', { done: 20 })])), 'backfill progress alone does not reload')
 })
 
 test('headline says what is happening in plain words', () => {

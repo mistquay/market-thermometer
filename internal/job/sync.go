@@ -603,8 +603,9 @@ func (r *Runner) syncOne(ctx context.Context, m ds.Metric, from, to time.Time, p
 // fillMetricTail：主源成功但最新日期仍落后于应有交易日时（例如中证全指成交额晚一两天才更新），
 // 用备用源补齐尾部。备用源的点按来源单独落库，主源之后补上同一天时按来源优先级覆盖。
 func (r *Runner) fillMetricTail(ctx context.Context, m ds.Metric, to time.Time) {
+	// 只补收盘价与成交额：PE 的备用源是东财成分股估算（只给最近一天，且 push2 易被封），晚到时由打分的前值填充兜住。
 	switch m.ID {
-	case ds.CNHS300Close, ds.CNCSIAllAmount, ds.CNHS300PE, ds.CNHS300TRClose:
+	case ds.CNHS300Close, ds.CNCSIAllAmount:
 	default:
 		return
 	}

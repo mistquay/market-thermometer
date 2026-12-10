@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, CircleDashed, CircleSlash, LoaderCircle, Pause, Play, TriangleAlert } from 'lucide-react'
 import { api, type InitPhase, type InitStatus } from './api'
-import { INIT_PHASE_STATE_TEXT, initHeadline, initPhaseNote, initPhasePercent, initSettledCount, initVisible } from './initModel'
+import { INIT_PHASE_STATE_TEXT, initHeadline, initPhaseNote, initPhasePercent, initSettledSignature, initVisible } from './initModel'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)) || '未知错误'
 
@@ -25,15 +25,15 @@ export function InitProgress({ variant, onPhaseSettled }: { variant: 'full' | 'c
   const [status, setStatus] = useState<InitStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const settled = useRef<number | null>(null)
+  const settled = useRef<string | null>(null)
   const latestCallback = useRef(onPhaseSettled)
   useEffect(() => { latestCallback.current = onPhaseSettled })
 
   const apply = useCallback((next: InitStatus) => {
     setStatus(next)
-    const count = initSettledCount(next)
-    if (settled.current !== null && count > settled.current) latestCallback.current?.()
-    settled.current = count
+    const signature = initSettledSignature(next)
+    if (settled.current !== null && signature !== settled.current) latestCallback.current?.()
+    settled.current = signature
   }, [])
 
   useEffect(() => {

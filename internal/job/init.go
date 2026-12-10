@@ -90,6 +90,7 @@ var initPhaseDefs = []InitPhase{
 type phaseResult struct {
 	state, detail string
 	more          bool
+	progress      bool // 本次有实际进展（全市场日线覆盖增加）：失败计数从头算，只数连续无进展的失败
 }
 
 // Initializer 驱动首次初始化。所有阶段都经 Runner 的任务槽执行，与其他任务串行。
@@ -446,7 +447,7 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 		}
 		phase.Detail = "已暂停，已写入的数据保留"
 	case res.more:
-		phase.State = PhaseRunning
+		phase.State, phase.Attempts = PhaseRunning, 0
 		in.save(ctx)
 		return in.stockRest
 	case res.state == "done" || res.state == PhaseSkipped:
@@ -455,6 +456,9 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 			phase.State = PhaseDone
 		}
 	default:
+		if res.progress {
+			phase.Attempts = 0
+		}
 		phase.Attempts++
 		if phase.Attempts >= initMaxAttempts {
 			phase.State, phase.FinishedAt = PhaseFailed, in.ts()
@@ -643,6 +647,7 @@ func (r *Runner) initStocks(ctx context.Context, slice time.Duration) phaseResul
 	if mode, _ := r.store.Setting(ctx, SettingFullStocksMode); mode == FullStocksManual {
 		return phaseResult{state: PhaseSkipped, detail: "全市场日线已设为仅手动同步"}
 	}
+	before, _ := r.store.StockStats(ctx)
 	limited := *cfg
 	limited.stockConc = min(max(1, cfg.stockConc), initStockMaxConc)
 	runCtx := context.WithValue(ctx, runtimeKey{r}, &limited)
@@ -650,22 +655,32 @@ func (r *Runner) initStocks(ctx context.Context, slice time.Duration) phaseResul
 	defer cancel()
 	r.update(func(s *Status) { s.Phase = "stocks" })
 	// 分片到时只停止拉取：落库用任务本身的 ctx，已拉到但未凑满一批的日线照样写入（用户取消时任务 ctx 才会结束）。
-	err := r.syncStocksSaving(sliceCtx, runCtx)
+	// 名称阶段已把证券清单入库：有本地清单就直接用，不再每片请求清单源（实测清单请求是失败的主要来源）。
+	err := r.syncStocksWith(sliceCtx, runCtx, before.Stocks > 0)
 	stats, _ := r.store.StockStats(ctx)
 	progress := fmt.Sprintf("已有日线 %d / %d 只", stats.WithBars, stats.Stocks)
+	grew := stats.WithBars > before.WithBars
 	switch {
 	case err == nil:
-		return phaseResult{state: "done", detail: "全市场日线回填完成，" + progress}
+		return phaseResult{state: "done", detail: "全市场日线回填完成，" + progress, progress: grew}
 	case ctx.Err() == nil && errors.Is(sliceCtx.Err(), context.DeadlineExceeded):
-		return phaseResult{state: "done", detail: "本片结束，" + progress + "，稍后继续", more: true}
+		return phaseResult{state: "done", detail: "本片结束，" + progress + "，稍后继续", more: true, progress: grew}
 	default:
-		return phaseResult{state: "partial", detail: fmt.Sprintf("%v（%s）", err, progress)}
+		return phaseResult{state: "partial", detail: fmt.Sprintf("%v（%s）", err, progress), progress: grew}
 	}
 }
+
+// initDerivedMinCoverage：全市场日线覆盖率达到这个比例才计算广度，避免用几十只股票算出“全市场广度”写进温度。
+const initDerivedMinCoverage = 0.95
 
 func (r *Runner) initDerived(ctx context.Context) phaseResult {
 	if !r.hasLocalStocks(ctx) {
 		return phaseResult{state: PhaseSkipped, detail: "没有个股日线，跳过广度与因子"}
+	}
+	if stats, err := r.store.StockStats(ctx); err != nil {
+		return phaseResult{state: "partial", detail: err.Error()}
+	} else if stats.Stocks > 0 && float64(stats.WithBars) < initDerivedMinCoverage*float64(stats.Stocks) {
+		return phaseResult{state: PhaseSkipped, detail: fmt.Sprintf("全市场日线只覆盖 %d / %d 只（不足 %.0f%%），暂不计算广度；每日同步补齐后自动计算", stats.WithBars, stats.Stocks, initDerivedMinCoverage*100)}
 	}
 	state, detail := "done", "市场广度、温度与因子快照已更新"
 	if err := r.computeDerived(ctx, true); err != nil {

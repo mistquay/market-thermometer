@@ -183,12 +183,13 @@ func (r *Runner) hasLocalStocks(ctx context.Context) bool {
 // 都不可用时沿用本地清单；每只证券从本地最后日期（含）开始拉取，数据源按顺序回退；
 // 已退市且本地已有数据的跳过。可随时中断，已提交的批次保留。
 func (r *Runner) syncStocks(ctx context.Context) error {
-	return r.syncStocksSaving(ctx, ctx)
+	return r.syncStocksWith(ctx, ctx, false)
 }
 
-// syncStocksSaving 与 syncStocks 相同，但拉取用 ctx、落库用 saveCtx：
-// 首次初始化按时间分片回填时，分片到时只停止拉取，已拉到、还没凑满一批的日线照常写入，下一片接着做。
-func (r *Runner) syncStocksSaving(ctx, saveCtx context.Context) error {
+// syncStocksWith 与 syncStocks 相同，但拉取用 ctx、落库用 saveCtx：首次初始化按时间分片回填时，
+// 分片到时只停止拉取，已拉到、还没凑满一批的日线照常写入，下一片接着做。
+// localList=true 时直接沿用本地证券清单（初始化的名称阶段刚入库过），不再每片重新请求清单源。
+func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) error {
 	ctx = r.withRuntime(ctx)
 	cfg := r.runtime(ctx)
 	changed := false
@@ -200,12 +201,19 @@ func (r *Runner) syncStocksSaving(ctx, saveCtx context.Context) error {
 	if len(cfg.stocks) == 0 {
 		return ErrNoStockSource
 	}
-	srcList, listFrom, err := r.listStocks(ctx)
+	var srcList []ds.Stock
+	var listFrom string
+	var err error
+	if !localList {
+		srcList, listFrom, err = r.listStocks(ctx)
+	}
 	if err != nil {
 		// 清单源（通常是本机 stockdb）不可用：本轮跳过，不逐只回退到在线源，否则全市场请求会触发限流（如腾讯 WAF）
 		return fmt.Errorf("证券清单不可用，已保留本地日线和市场广度：%w", err)
 	}
-	if srcList == nil {
+	if srcList == nil && localList {
+		r.logf("沿用本地证券清单（初始化阶段刚更新过）")
+	} else if srcList == nil {
 		r.logf("没有数据源提供证券清单，沿用本地清单（新上市证券要等配置了清单源后才会加入）")
 	} else if err := r.store.UpsertStockList(ctx, srcList, r.now()); err != nil {
 		return err

@@ -15,9 +15,15 @@ export function initVisible(status: InitStatus | null | undefined): boolean {
   return status?.state === 'running' || status?.state === 'paused'
 }
 
-/** 已经结束（产生了新数据或确定跳过）的阶段数：变大时页面重新加载数据。 */
-export function initSettledCount(status: InitStatus | null | undefined): number {
-  return status?.phases.filter((phase) => phase.state === 'done' || phase.state === 'partial' || phase.state === 'skipped' || phase.state === 'failed').length ?? 0
+/**
+ * 各阶段“有结果”的状态签名：某个阶段结束（含部分完成），或部分完成的阶段重试后变成完成时签名会变，
+ * 页面据此重新加载数据。只比较数量会漏掉“部分完成 → 完成”。
+ */
+export function initSettledSignature(status: InitStatus | null | undefined): string {
+  return (status?.phases ?? [])
+    .filter((phase) => phase.state === 'done' || phase.state === 'partial' || phase.state === 'skipped' || phase.state === 'failed')
+    .map((phase) => `${phase.key}:${phase.state}`)
+    .join(',')
 }
 
 export function formatDuration(seconds: number | undefined): string {

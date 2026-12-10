@@ -2,7 +2,9 @@ package job
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -246,13 +248,20 @@ func TestStockSliceLimitYieldsToRetriesAndDailySync(t *testing.T) {
 
 // slowStockSource：前 fast 只立即返回日线，其余一直等到请求被取消（模拟分片到时）。
 type slowStockSource struct {
-	mu   sync.Mutex
-	fast map[string]bool
+	mu       sync.Mutex
+	fast     map[string]bool
+	listDown bool
 }
 
 func (*slowStockSource) Name() string { return "test-slow-stock" }
 
-func (*slowStockSource) ListStocks(context.Context) ([]ds.Stock, error) {
+func (s *slowStockSource) ListStocks(context.Context) ([]ds.Stock, error) {
+	s.mu.Lock()
+	down := s.listDown
+	s.mu.Unlock()
+	if down {
+		return nil, errors.New("清单源超时")
+	}
 	return []ds.Stock{{Code: "600001", Kind: ds.KindStock}, {Code: "600002", Kind: ds.KindStock}, {Code: "600003", Kind: ds.KindStock}, {Code: "600004", Kind: ds.KindStock}}, nil
 }
 
@@ -278,7 +287,52 @@ func TestInitStocksSliceKeepsFetchedBars(t *testing.T) {
 		t.Fatalf("slice result: %+v", res)
 	}
 	stats, err := st.StockStats(t.Context())
-	if err != nil || stats.Stocks != 4 || stats.WithBars != 2 {
-		t.Fatalf("bars fetched before the slice ended must be saved: %+v %v", stats, err)
+	if err != nil || stats.Stocks != 4 || stats.WithBars != 2 || !res.progress {
+		t.Fatalf("bars fetched before the slice ended must be saved: %+v %v %+v", stats, err, res)
+	}
+	// 下一片：清单源挂了也不影响，直接沿用本地清单接着回填。
+	src.mu.Lock()
+	src.listDown = true
+	src.fast["600003"], src.fast["600004"] = true, true
+	src.mu.Unlock()
+	res = r.initStocks(t.Context(), time.Minute)
+	if res.state != "done" || res.more {
+		t.Fatalf("second slice with the list source down: %+v", res)
+	}
+	if stats, _ := st.StockStats(t.Context()); stats.WithBars != 4 {
+		t.Fatalf("after second slice: %+v", stats)
+	}
+}
+
+// 全市场日线覆盖不足时不计算广度（避免几十只股票算出的“全市场广度”写进温度）。
+func TestInitDerivedNeedsMarketCoverage(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	_, r, _, _ := newTestInitializer(t, &clock)
+	src := &slowStockSource{fast: map[string]bool{"600001": true}}
+	r.SetStocks([]ds.StockSource{src}, 1)
+	r.initStocks(t.Context(), 200*time.Millisecond)
+	if res := r.initDerived(t.Context()); res.state != PhaseSkipped || !strings.Contains(res.detail, "1 / 4") {
+		t.Fatalf("derived with 25%% coverage: %+v", res)
+	}
+}
+
+// 全市场阶段只数“连续无进展”的失败：每次失败前有进展，就不会累积到放弃。
+func TestInitializerStockFailuresResetOnProgress(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	in, _, _, fake := newTestInitializer(t, &clock)
+	for range initMaxAttempts + 2 {
+		fake.results["stocks"] = append(fake.results["stocks"], phaseResult{state: "partial", detail: "清单源超时", progress: true})
+	}
+	in.Start(t.Context(), "测试")
+	for range 3 {
+		in.step(t.Context()) // core、names、watchlist
+	}
+	for range initMaxAttempts + 2 {
+		in.step(t.Context())
+		stocks := phaseState(in.Status(t.Context()), "stocks")
+		if stocks.State != PhasePartial || stocks.Attempts != 1 {
+			t.Fatalf("stocks after a failure with progress: %+v", stocks)
+		}
+		clock = clock.Add(2 * time.Minute) // 过了第一次重试的等待
 	}
 }
