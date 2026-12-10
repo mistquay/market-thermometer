@@ -1,0 +1,50 @@
+# syntax=docker/dockerfile:1.7
+# DuckDB 版镜像（CGO_ENABLED=1），供 .github/workflows/image.yml 在原生 runner 上构建：
+#   - arm64 在 ubuntu-24.04-arm、amd64 在 ubuntu-latest 上各自原生构建，不交叉编译、不用 QEMU；
+#   - 构建阶段与运行阶段都基于 Debian 12（bookworm），保证 glibc / libstdc++ 版本一致；
+#   - 运行时 gcr.io/distroless/cc-debian12:nonroot 自带 glibc、libgcc、libstdc++ 与 CA 证书，非 root（65532）、无 shell。
+# 数据文件与 CGO=0 镜像（Dockerfile / Dockerfile.runtime）互不兼容，见 docs/deploy.md。
+
+FROM node:24-alpine AS web-builder
+WORKDIR /src/web
+RUN corepack enable && corepack prepare pnpm@11 --activate
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+RUN pnpm build
+
+FROM golang:1.27-bookworm AS go-builder
+ARG VERSION=dev
+ARG COMMIT=none
+ARG BUILD_DATE=unknown
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+COPY --from=web-builder /src/internal/webui/dist ./internal/webui/dist
+RUN mkdir -p /rootfs/app/data /rootfs/usr/local/bin \
+    && CGO_ENABLED=1 go build -trimpath \
+       -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildDate=${BUILD_DATE}" \
+       -o /rootfs/usr/local/bin/mt ./cmd/mt \
+    && chmod 755 /rootfs/usr/local/bin/mt \
+    && chown -R 65532:65532 /rootfs/app
+
+FROM gcr.io/distroless/cc-debian12:nonroot AS runtime
+COPY --from=go-builder /rootfs/ /
+
+WORKDIR /app
+USER nonroot:nonroot
+
+ENV TZ=Asia/Shanghai \
+    MT_DB=/app/data/mt.db \
+    MT_LISTEN=0.0.0.0:8080
+
+EXPOSE 8080
+VOLUME ["/app/data"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD ["/usr/local/bin/mt", "healthcheck"]
+
+ENTRYPOINT ["/usr/local/bin/mt"]
+CMD ["serve"]
