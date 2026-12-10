@@ -33,7 +33,6 @@ const Backtest = lazy(() => import('./Backtest'))
 const TemperatureLab = lazy(() => import('./TemperatureLab'))
 const Funds = lazy(() => import('./Funds'))
 const Settings = lazy(() => import('./Settings'))
-const Quality = lazy(() => import('./Quality'))
 const Plugins = lazy(() => import('./Plugins'))
 const Portfolio = lazy(() => import('./Portfolio'))
 const Quote = lazy(() => import('./Quote'))
@@ -81,8 +80,7 @@ const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'mod
   notes: { keywords: 'research notes 笔记 复盘 研究', el: () => <NotesPage /> },
   crypto: { wide: true, keywords: 'global btc eth binance okx 比特币 全球市场 加密', el: () => <Crypto /> },
   predict: { wide: true, keywords: 'global polymarket prediction market 预测 盘口 套利 全球市场', el: () => <Predict /> },
-  data: { keywords: 'system sync metrics 数据 同步', el: () => <DataPage /> },
-  quality: { keywords: 'system quality check 诊断 缺口 健康', el: () => <Quality /> },
+  data: { keywords: 'system sync metrics quality health 数据 同步 健康 诊断 缺口 修复', el: () => <DataPage /> },
   plugins: { keywords: 'system plugins store market 插件 商店 模块', el: () => <Plugins /> },
   settings: { keywords: 'system notify push 设置 推送 密码 代理 ai 模型 model llm key 功能定制 新手向导', el: () => <Settings /> },
 }

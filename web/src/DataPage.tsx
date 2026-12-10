@@ -2,14 +2,18 @@ import { fmtNumber } from './fmt'
 import { JOB_TEXT, jobETA, jobPhaseLabel } from './jobLabels'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
-import { ArrowRight, Check, Database, Download, RefreshCw, Settings2, ShieldCheck } from 'lucide-react'
-import { api, ApiError, type FreshnessReport, type JobStatus, type Metric, type Series, type SourceHealth } from './api'
+import { ArrowRight, Check, Database, Download, RefreshCw, Settings2 } from 'lucide-react'
+import { api, ApiError, type DataHealth, type DataHealthDomain, type JobStatus, type Metric, type Series, type SourceHealth } from './api'
 import EChart from './EChart'
 import { metricLine } from './charts'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import { Modal } from './ui/Modal'
-import DataFreshness from './DataFreshness'
+import { ErrorState, LoadingState } from './ui/StateViews'
+import { DATA_HEALTH_EVENT, notifyDataHealthChanged, startHealthFix } from './ui/HealthDot'
+import { HEALTH_STATUS_TEXT, coverageText, domainReason, groupDomains, healthSummary, healthTone } from './dataHealthModel'
+import { DataMaintenance } from './DataMaintenance'
+import { QualityDetails } from './QualityDetails'
 
 function formatter(unit: string): (v: number) => string {
   if (unit === '元') return (v) => `${(v / 1e8).toLocaleString('zh-CN', { maximumFractionDigits: 0 })} 亿`
@@ -34,6 +38,46 @@ function HealthBadge({ m }: { m: Metric }) {
   return <span className="tag tag-ok">最新</span>
 }
 
+/** 一个有问题的数据域：缺什么、为什么、影响什么、一键修复（原始错误折叠）。 */
+function DomainCard({ domain, fixing, note, onFix }: {
+  domain: DataHealthDomain; fixing: boolean; note?: { ok: boolean; text: string }; onFix: (domain: DataHealthDomain) => void
+}) {
+  const reason = domainReason(domain)
+  const coverage = coverageText(domain.coverage)
+  const facts: [string, string][] = [
+    ['最新数据', domain.latest ?? ''], ['应有日期', domain.expected ?? ''], ['覆盖率', coverage], ['来源', domain.source ?? ''],
+  ]
+  return (
+    <article className="grid content-start gap-2 bg-[var(--panel)] p-4" aria-label={domain.label}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="m-0 text-sm font-semibold">{domain.label}</h3>
+        <span className={`tag tag-${domain.syncing ? 'muted' : healthTone(domain.status)}`}>{domain.syncing ? '补齐中' : HEALTH_STATUS_TEXT[domain.status]}</span>
+      </div>
+      {reason && <p className="m-0 text-xs text-[var(--ink-2)]">{reason}</p>}
+      <dl className="m-0 grid grid-cols-2 gap-2 text-xs">
+        {facts.filter(([, value]) => value).map(([label, value]) => (
+          <div key={label}><dt className="muted">{label}</dt><dd className="m-0 mono">{value}</dd></div>
+        ))}
+      </dl>
+      {domain.affects.length > 0 && <p className="muted m-0 text-xs">影响：{domain.affects.join('、')}</p>}
+      {domain.lastError?.raw && (
+        <details className="text-xs">
+          <summary className="muted cursor-pointer">原始错误</summary>
+          <code className="mono mt-1 block break-all text-[11px]">{domain.lastError.raw}</code>
+          {domain.lastError.at && <span className="muted">{new Date(domain.lastError.at).toLocaleString('zh-CN', { hour12: false })}</span>}
+        </details>
+      )}
+      {domain.fix && (
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <button type="button" className="btn btn-primary" disabled={fixing} onClick={() => onFix(domain)}>{fixing ? '启动中…' : domain.fix.label}</button>
+          {domain.fix.estimate && <span className="muted text-xs">预计{domain.fix.estimate}</span>}
+        </div>
+      )}
+      {note && <p className={`m-0 text-xs ${note.ok ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}`} role="status">{note.text}</p>}
+    </article>
+  )
+}
+
 const STATE_TEXT: Record<JobStatus['state'], string> = {
   running: '运行中',
   done: '已完成',
@@ -42,9 +86,18 @@ const STATE_TEXT: Record<JobStatus['state'], string> = {
   canceled: '已取消',
 }
 
+/**
+ * 数据健康（V4，方案 11.3）：原“数据同步”与“健康诊断”两页合并。问题在上（每项一个一键修复），
+ * 全部正常的数据域折叠；同步工具、指标来源、请求统计与日线缺口明细收在下方折叠区。
+ */
 export default function DataPage() {
+  const [health, setHealth] = useState<DataHealth | null>(null)
+  const [healthError, setHealthError] = useState('')
+  const [fixing, setFixing] = useState('')
+  const [fixNotes, setFixNotes] = useState<Record<string, { ok: boolean; text: string }>>({})
+  const [qualityOpen, setQualityOpen] = useState(false)
+  const [metricsOpen, setMetricsOpen] = useState(false)
   const [metrics, setMetrics] = useState<Metric[]>([])
-  const [domains, setDomains] = useState<FreshnessReport['domains']>([])
   const [selected, setSelected] = useState<string>('')
   const [series, setSeries] = useState<Series | null>(null)
   const [job, setJob] = useState<JobStatus | null>(null)
@@ -54,7 +107,6 @@ export default function DataPage() {
   const [backupSrc, setBackupSrc] = useState('')
   const [savingRoute, setSavingRoute] = useState(false)
   const [routeError, setRouteError] = useState('')
-  const [showProOps, setShowProOps] = useState(false)
   const [error, setError] = useState('')
   const [stocks, setStocks] = useState<Awaited<ReturnType<typeof api.stockStats>> | null>(null)
   const [sourceHealth, setSourceHealth] = useState<SourceHealth[]>([])
@@ -62,6 +114,15 @@ export default function DataPage() {
   const toast = useToast()
 
   const loadStocks = useCallback(() => api.stockStats().then(setStocks, () => {}), [])
+  const loadHealth = useCallback(() => api.dataHealth().then((next) => { setHealth(next); setHealthError('') },
+    (e) => setHealthError(e instanceof Error ? e.message : String(e))), [])
+
+  useEffect(() => {
+    void loadHealth()
+    const onChange = () => void loadHealth()
+    window.addEventListener(DATA_HEALTH_EVENT, onChange)
+    return () => window.removeEventListener(DATA_HEALTH_EVENT, onChange)
+  }, [loadHealth])
 
   const loadMetrics = useCallback(() => {
     api.metrics().then(
@@ -100,6 +161,7 @@ export default function DataPage() {
       if (running && j?.state !== 'running') {
         loadMetrics()
         loadStocks()
+        notifyDataHealthChanged()
         setSelected((cur) => {
           if (cur) api.series(cur).then(setSeries, () => {})
           return cur
@@ -108,6 +170,22 @@ export default function DataPage() {
     },
     () => {},
   ), running ? 1200 : 2500)
+
+  async function fixDomain(domain: DataHealthDomain) {
+    setFixing(domain.domain)
+    try {
+      const text = await startHealthFix(domain)
+      setFixNotes((current) => ({ ...current, [domain.domain]: { ok: true, text } }))
+      toast.success(text)
+      api.currentJob().then(setJob, () => {})
+    } catch (e) {
+      const text = (e as Error).message
+      setFixNotes((current) => ({ ...current, [domain.domain]: { ok: false, text } }))
+      toast.warn(text)
+    } finally {
+      setFixing('')
+    }
+  }
 
   async function cancelCurrentJob(id: number) {
     setCanceling(true)
@@ -216,7 +294,8 @@ export default function DataPage() {
     () => (series && currentName ? metricLine(series.points, currentName, format, chartTheme.theme) : null),
     [series, currentName, format, chartTheme],
   )
-  const healthy = domains.filter((domain) => domain.status === 'fresh').length
+  const groups = groupDomains(health?.domains)
+  const attention = [...groups.problems, ...groups.syncing]
 
   const currentJobLabel = useMemo(() => {
     if (!job?.current) return ''
@@ -230,64 +309,61 @@ export default function DataPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="m-0">数据同步中心</h1>
-            {domains.length > 0 && (
-              <span className={`tag ${healthy === domains.length ? 'tag-ok' : 'tag-warn'}`}>
-                {healthy} / {domains.length} 数据域就绪
+            <h1 className="m-0">数据健康</h1>
+            {health && (
+              <span className={`tag ${groups.problems.length ? 'tag-warn' : 'tag-ok'}`}>
+                {groups.problems.length ? `${groups.problems.length} 项需要处理` : health.initializing ? '初始化中' : '全部正常'}
               </span>
             )}
           </div>
-          <p className="sub mt-1">
-            极速刷新更新大盘温度、自选、模拟盘标的和核心 ETF。全市场日线与广度在后台增量同步，自动跳过已更新标的。
-          </p>
+          <p className="sub mt-1">{health ? healthSummary(health) : '正在检查各项数据…'}</p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="btn" onClick={() => setShowProOps((v) => !v)}>
-            {showProOps ? '收起低频回填' : '更多回填工具'}
-          </button>
-          <button type="button" className="btn" disabled={running} onClick={syncStocksIncremental} title="增量更新全市场个股与 ETF 日线并重算 200 日均线广度（已更新至今日的自动跳过）">
-            <Database className="h-3.5 w-3.5" />
-            后台同步全市场个股
-          </button>
-          <button type="button" className="btn btn-primary" disabled={running} onClick={() => startSync()}>
-            <RefreshCw className={`h-3.5 w-3.5 ${running ? 'animate-spin' : ''}`} />
-            {running ? '正在同步…' : '同步今日数据'}
-          </button>
-        </div>
+        <button type="button" className="btn" onClick={() => void loadHealth()}>
+          <RefreshCw className="h-3.5 w-3.5" />
+          重新检查
+        </button>
       </div>
 
-      <DataFreshness revision={`${job?.id ?? 0}:${job?.state ?? ''}`} running={!!running} onJob={setJob} onDomains={setDomains}
-        onCore={() => startSync()} onStocks={syncStocksIncremental} />
+      {!health && !healthError && <LoadingState rows={2} label="正在检查各项数据…" />}
+      {healthError && !health && <ErrorState error={healthError} onRetry={() => void loadHealth()} />}
 
-      <section className="panel overflow-hidden" aria-label="数据源健康">
-        <div className="panel-head flex-wrap">
-          <strong>数据源健康</strong>
-          <span className="muted text-xs">仅统计当前进程通过统一 HTTP 客户端发出的真实请求</span>
-          <button type="button" className="btn btn-ghost ml-auto text-xs" onClick={() => api.sourceHealth().then((report) => setSourceHealth(report.items), () => {})}>刷新</button>
-        </div>
-        {sourceHealth.length === 0 ? <div className="empty py-8">暂无请求样本</div> : <div className="table-scroll"><table className="table static"><thead><tr><th>主机</th><th className="num">请求</th><th className="num">成功率</th><th className="num">403 / 501</th><th>最近延迟</th><th>最近状态</th></tr></thead><tbody>{sourceHealth.map((item) => <tr key={item.host}><td className="mono text-xs">{item.host}</td><td className="num mono">{item.requests}</td><td className="num mono">{item.requests ? fmtNumber(item.successes / item.requests * 100, 1) : '—'}%</td><td className="num mono">{item.forbidden} / {item.notImplemented}</td><td className="num mono">{item.lastMs} ms</td><td><span className={`tag ${item.lastStatus >= 200 && item.lastStatus < 300 ? 'tag-ok' : 'tag-warn'}`}>{item.lastStatus || '网络错误'}</span></td></tr>)}</tbody></table></div>}
-      </section>
-
-      {showProOps && (
-        <section className="panel flex flex-wrap items-center justify-between gap-3 bg-[var(--bg-subtle)] px-5 py-3.5">
-          <div className="text-xs text-[var(--ink-2)]">
-            <strong className="text-[var(--ink)]">低频初始化 / 修复操作：</strong>首次搭建或更换历史数据源时按需运行一次即可，日常无需重复点击。
+      {attention.length > 0 && (
+        <section className="panel overflow-hidden" aria-label="需要处理的数据">
+          <div className="panel-head border-b border-[var(--line)]">
+            <strong>需要处理</strong>
+            <span className="muted text-xs">按严重程度排列；修复在后台进行，可以离开本页</span>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className="btn text-xs" disabled={running} onClick={startBreadth}>
-              <Database className="h-3.5 w-3.5" />
-              回填全市场广度
-            </button>
-            <button type="button" className="btn text-xs" disabled={running} onClick={startExt}>
-              <Download className="h-3.5 w-3.5" />
-              回填个股 K 线与估值
-            </button>
-            <button type="button" className="btn text-xs" disabled={running} onClick={() => startSync(true)}>
-              全量重拉历史指标
-            </button>
+          <div className="grid gap-px bg-[var(--line)] sm:grid-cols-2 xl:grid-cols-3">
+            {attention.map((domain) => (
+              <DomainCard key={domain.domain} domain={domain} fixing={fixing === domain.domain} note={fixNotes[domain.domain]} onFix={(d) => void fixDomain(d)} />
+            ))}
           </div>
         </section>
+      )}
+
+      {groups.healthy.length > 0 && (
+        <details className="panel overflow-hidden" open={attention.length === 0}>
+          <summary className="panel-head cursor-pointer">
+            <strong>{attention.length ? `其余 ${groups.healthy.length} 项正常` : `全部 ${groups.healthy.length} 项正常`}</strong>
+            {health && <span className="muted text-xs">检查日期 {health.expected}</span>}
+          </summary>
+          <div className="table-scroll">
+            <table className="table static">
+              <thead><tr><th>数据</th><th>状态</th><th>最新数据</th><th className="num">覆盖率</th><th>说明</th></tr></thead>
+              <tbody>
+                {groups.healthy.map((domain) => (
+                  <tr key={domain.domain}>
+                    <td className="font-medium text-[var(--ink)]">{domain.label}</td>
+                    <td><span className={`tag tag-${healthTone(domain.status)}`}>{HEALTH_STATUS_TEXT[domain.status]}</span></td>
+                    <td className="mono text-xs">{domain.latest ?? ''}</td>
+                    <td className="num mono">{coverageText(domain.coverage)}</td>
+                    <td className="muted text-xs">{domain.detail ?? ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
       )}
 
       {error && (
@@ -320,37 +396,50 @@ export default function DataPage() {
         </section>
       )}
 
-      {stocks && (
-        <section className="panel flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-          <div className="text-xs">
-            <strong className="text-sm text-[var(--ink)]">全市场个股与 ETF 本地行情库（DuckDB）</strong>
-            <span className="ml-2 text-[var(--ink-2)]">当前数据源：{stocks.source || '尚未启用个股插件'}</span>
+      <details className="panel overflow-hidden">
+        <summary className="panel-head cursor-pointer">
+          <strong>同步与回填工具</strong>
+          <span className="muted text-xs">日常同步由系统自动完成；这里只在需要时手动触发</span>
+        </summary>
+        <div className="grid gap-3 px-4 pb-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="btn" disabled={running} onClick={() => startSync()} title="同步今日核心指标、自选、持仓与核心 ETF">
+              <RefreshCw className={`h-3.5 w-3.5 ${running ? 'animate-spin' : ''}`} />
+              同步今日数据
+            </button>
+            <button type="button" className="btn" disabled={running} onClick={syncStocksIncremental} title="增量更新全市场个股与 ETF 日线并重算 200 日均线广度（已更新至今日的自动跳过）">
+              <Database className="h-3.5 w-3.5" />
+              后台同步全市场个股
+            </button>
+            <button type="button" className="btn" disabled={running} onClick={startBreadth}>
+              <Database className="h-3.5 w-3.5" />
+              回填全市场广度
+            </button>
+            <button type="button" className="btn" disabled={running} onClick={startExt}>
+              <Download className="h-3.5 w-3.5" />
+              回填个股 K 线与估值
+            </button>
+            <button type="button" className="btn" disabled={running} onClick={() => startSync(true)}>
+              全量重拉历史指标
+            </button>
           </div>
-          {stocks.stats.withBars === 0 ? (
-            <div className="flex items-center gap-2 text-xs text-[var(--ink-2)]">
-              <span>尚未拉取全市场个股日线</span>
-              <button type="button" className="btn btn-ghost h-7 px-2.5 text-xs text-[var(--accent)]" disabled={running} onClick={startBreadth}>
-                立即回填 →
-              </button>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center gap-3 text-xs mono text-[var(--ink-2)]">
-              <span>股票 {stocks.stats.withBars.toLocaleString('zh-CN')} 只（含退市 {stocks.stats.delisted.toLocaleString('zh-CN')} 只）</span>
-              <span>·</span>
-              <span>场内基金 {stocks.stats.funds.toLocaleString('zh-CN')} 只</span>
-              <span>·</span>
-              <span>覆盖 {stocks.stats.first} ~ {stocks.stats.last}</span>
-              <a href="#/quality" className="inline-flex items-center gap-1 font-sans text-[var(--accent)] no-underline hover:underline">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                数据体检
-              </a>
-            </div>
+          {stocks && (
+            <p className="m-0 text-xs text-[var(--ink-2)]">
+              本地行情库：个股数据源 {stocks.source || '尚未启用个股插件'}
+              {stocks.stats.withBars > 0 && <span className="mono">{` · 股票 ${stocks.stats.withBars.toLocaleString('zh-CN')} 只（含退市 ${stocks.stats.delisted.toLocaleString('zh-CN')} 只） · 场内基金 ${stocks.stats.funds.toLocaleString('zh-CN')} 只 · 覆盖 ${stocks.stats.first} ~ ${stocks.stats.last}`}</span>}
+            </p>
           )}
-        </section>
-      )}
+          <DataMaintenance />
+        </div>
+      </details>
 
+      <details className="panel overflow-hidden" onToggle={(e) => setMetricsOpen(e.currentTarget.open)}>
+        <summary className="panel-head cursor-pointer">
+          <strong>核心指标来源与历史</strong>
+          <span className="muted text-xs">查看每项指标的数据来源、覆盖区间，切换主备来源</span>
+        </summary>
       {/* 核心指标列表（隐藏一切内部英文代码标识，支持可视化修改数据来源） */}
-      <section className="panel overflow-hidden">
+      <section className="overflow-hidden border-t border-[var(--line)]">
         <div className="table-scroll">
           <table className="table">
             <thead>
@@ -437,8 +526,8 @@ export default function DataPage() {
         </div>
       </section>
 
-      {current && (
-        <section className="panel">
+      {metricsOpen && current && (
+        <section className="panel m-3">
           <div className="chart-head">
             <strong>{current.name} · 历史数据预览</strong>
             <span className="muted">
@@ -450,10 +539,29 @@ export default function DataPage() {
           {chartOption && series && series.points.length > 0 ? (
             <EChart option={chartOption} height={380} />
           ) : (
-            <div className="empty">该指标尚未同步数据，点击右上角「同步今日数据」即可拉取。</div>
+            <div className="empty">该指标尚未同步数据，在「同步与回填工具」里点「同步今日数据」即可拉取。</div>
           )}
         </section>
       )}
+
+      </details>
+
+      <details className="panel overflow-hidden">
+        <summary className="panel-head cursor-pointer">
+          <strong>数据源请求统计</strong>
+          <span className="muted text-xs">各数据源累计请求的成功率与最近延迟</span>
+        </summary>
+        <div className="flex justify-end px-4"><button type="button" className="btn btn-ghost text-xs" onClick={() => api.sourceHealth().then((report) => setSourceHealth(report.items), () => {})}>刷新</button></div>
+        {sourceHealth.length === 0 ? <p className="muted m-0 px-4 pb-4 text-xs">还没有请求样本</p> : <div className="table-scroll"><table className="table static"><thead><tr><th>主机</th><th className="num">请求</th><th className="num">成功率</th><th className="num">403 / 501</th><th className="num">最近延迟</th><th>最近状态</th></tr></thead><tbody>{sourceHealth.map((item) => <tr key={item.host}><td className="mono text-xs">{item.host}</td><td className="num mono">{item.requests}</td><td className="num mono">{item.requests ? `${fmtNumber(item.successes / item.requests * 100, 1)}%` : ''}</td><td className="num mono">{item.forbidden} / {item.notImplemented}</td><td className="num mono">{item.lastMs} ms</td><td><span className={`tag ${item.lastStatus >= 200 && item.lastStatus < 300 ? 'tag-ok' : 'tag-warn'}`}>{item.lastStatus || '网络错误'}</span></td></tr>)}</tbody></table></div>}
+      </details>
+
+      <details className="panel overflow-hidden" onToggle={(e) => setQualityOpen(e.currentTarget.open)}>
+        <summary className="panel-head cursor-pointer">
+          <strong>日线缺口与多源核对</strong>
+          <span className="muted text-xs">停牌缺口、按日覆盖、与其他数据源交叉核对（展开时扫描，约 1–3 秒）</span>
+        </summary>
+        {qualityOpen && <div className="px-4 pb-4"><QualityDetails job={job} onJob={setJob} /></div>}
+      </details>
 
       {/* 可视化切换指标数据来源弹窗 */}
       {editingMetric && (
