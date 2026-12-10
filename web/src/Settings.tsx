@@ -19,7 +19,7 @@ import { ModuleSwitches } from './ModuleSwitches'
 // V16：设置页四组（方案第 5 节）。图标与一句话说明这一组管什么。
 const TAB_ICON: Record<SettingsTab, LucideIcon> = { notify: Bell, data: Database, ai: Bot, account: UserRound }
 const TAB_HINT: Record<SettingsTab, string> = {
-  notify: '推送到机器人的信号提醒、收盘简报、突发新闻与运维告警，以及接收通知的机器人渠道。',
+  notify: '哪些资讯在右下角弹出，推送到机器人的信号提醒、收盘简报、资讯与运维告警，以及接收通知的机器人渠道。',
   data: '每日自动同步时间、新闻采集源、加密行情来源、网络代理与本地存储。',
   ai: 'AI 副驾使用的模型、密钥与连接测试。',
   account: '功能模块开关、界面偏好、登录密码、投研工作区导入导出与操作日志。',
