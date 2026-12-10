@@ -211,9 +211,35 @@ func TestInitializerPauseAndResume(t *testing.T) {
 func TestInitStocksSkipsWithoutStockSource(t *testing.T) {
 	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
 	_, r, _, _ := newTestInitializer(t, &clock)
-	for _, res := range []phaseResult{r.initStocks(t.Context()), r.initWatchlist(t.Context()), r.initDerived(t.Context())} {
+	for _, res := range []phaseResult{r.initStocks(t.Context(), time.Minute), r.initWatchlist(t.Context()), r.initDerived(t.Context())} {
 		if res.state != PhaseSkipped || res.detail == "" {
 			t.Fatalf("want skipped: %+v", res)
 		}
+	}
+}
+
+// 全市场分片在更早阶段快到重试时间、或每日同步快开始时缩短，给它们让路。
+func TestStockSliceLimitYieldsToRetriesAndDailySync(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai) // 周四
+	in, _, _, _ := newTestInitializer(t, &clock)
+	in.Start(t.Context(), "测试")
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if got := in.stockSliceLimit(t.Context(), 3); got != initStockSlice {
+		t.Fatalf("default slice: %v", got)
+	}
+	in.status.Phases[0].State = PhasePartial
+	in.status.Phases[0].RetryAt = clock.Add(2 * time.Minute).UTC().Format(time.RFC3339)
+	if got := in.stockSliceLimit(t.Context(), 3); got != 2*time.Minute {
+		t.Fatalf("core retry in 2 minutes: %v", got)
+	}
+	in.status.Phases[0].State, in.status.Phases[0].RetryAt = PhaseDone, ""
+	clock = time.Date(2026, 12, 10, 17, 28, 0, 0, ds.Shanghai)
+	if got := in.stockSliceLimit(t.Context(), 3); got != 2*time.Minute {
+		t.Fatalf("daily sync starts at 17:30: %v", got)
+	}
+	clock = time.Date(2026, 12, 10, 17, 29, 50, 0, ds.Shanghai)
+	if got := in.stockSliceLimit(t.Context(), 3); got != initStockMinSlice {
+		t.Fatalf("minimum slice: %v", got)
 	}
 }

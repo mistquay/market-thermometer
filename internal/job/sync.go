@@ -596,7 +596,38 @@ func (r *Runner) syncOne(ctx context.Context, m ds.Metric, from, to time.Time, p
 		rangeText = pts[0].Date + " ~ " + pts[n-1].Date
 	}
 	r.logf("✓ %s：来自 %s，%d 条（%s）", m.Name, src, n, rangeText)
+	r.fillMetricTail(ctx, m, to)
 	return nil
+}
+
+// fillMetricTail：主源成功但最新日期仍落后于应有交易日时（例如中证全指成交额晚一两天才更新），
+// 用备用源补齐尾部。备用源的点按来源单独落库，主源之后补上同一天时按来源优先级覆盖。
+func (r *Runner) fillMetricTail(ctx context.Context, m ds.Metric, to time.Time) {
+	switch m.ID {
+	case ds.CNHS300Close, ds.CNCSIAllAmount, ds.CNHS300PE, ds.CNHS300TRClose:
+	default:
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	last, err := r.store.LastDate(ctx, m.ID)
+	expected := expectedTradingDate(r.now())
+	if err != nil || last == "" || expected == "" || last >= expected {
+		return
+	}
+	from, err := time.Parse(time.DateOnly, last)
+	if err != nil {
+		return
+	}
+	src, pts, err := r.fallbackMetric(ctx, m.ID, from.AddDate(0, 0, 1), to)
+	if err != nil || len(pts) == 0 {
+		return
+	}
+	n, err := r.store.UpsertPoints(ctx, m.ID, src, pts, r.now())
+	if err == nil && n > 0 {
+		r.logf("✓ %s：主源只到 %s，用 %s 补齐 %d 条（至 %s）", m.Name, last, src, n, pts[n-1].Date)
+	}
 }
 
 // fallbackMetric 为易触发 403/限流的核心指数指标提供腾讯 + 通达信多源自动兜底。

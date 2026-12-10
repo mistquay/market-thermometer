@@ -96,3 +96,57 @@ func TestFastSyncUpgradesWhenCoreHistoryMissing(t *testing.T) {
 		t.Fatalf("second fast sync must stay incremental: %+v %+v", second, src.from)
 	}
 }
+
+// laggingAmountSource 的全市场成交额只到 12-08（主源成功但落后两天）。
+type laggingAmountSource struct{ name string }
+
+func (s laggingAmountSource) Name() string            { return s.name }
+func (s laggingAmountSource) Provides() []ds.MetricID { return []ds.MetricID{ds.CNCSIAllAmount} }
+func (s laggingAmountSource) Fetch(context.Context, ds.MetricID, time.Time, time.Time) ([]ds.Point, error) {
+	return []ds.Point{{Date: "2026-12-07", Value: 1.1e12}, {Date: "2026-12-08", Value: 1.2e12}}, nil
+}
+
+// V3：主源成功但落后于应有交易日时，用备用源补齐尾部，温度不因成交额晚到而空白。
+func TestSyncFillsLaggingTailFromFallback(t *testing.T) {
+	now := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	st, err := store.Open(filepath.Join(t.TempDir(), "tail.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	src := laggingAmountSource{name: "test-lagging-amount"}
+	ds.Register(src.name, func(ds.Env) (ds.Source, error) { return src, nil })
+	t.Cleanup(func() { ds.Unregister(src.name) })
+	hub, err := ds.NewHub(ds.Env{}, []string{src.name}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(st, hub, market.CN, now.AddDate(-1, 0, 0))
+	r.now = func() time.Time { return now }
+	var asked time.Time
+	r.indexFallback = func(_ context.Context, code string, amount bool, from, _ time.Time, _ time.Time) (string, []ds.IndexDailyBar, error) {
+		if code != "000985" || !amount {
+			t.Errorf("fallback request: %s %v", code, amount)
+		}
+		asked = from
+		return "tencent", []ds.IndexDailyBar{{Date: "2026-12-09", Amount: 1.3e12}, {Date: "2026-12-10", Amount: 1.4e12}}, nil
+	}
+	var metric ds.Metric
+	for _, m := range ds.Metrics() {
+		if m.ID == ds.CNCSIAllAmount {
+			metric = m
+		}
+	}
+	if err := r.syncOne(t.Context(), metric, now.AddDate(0, 0, -10), now, 0); err != nil {
+		t.Fatal(err)
+	}
+	if asked.Format(time.DateOnly) != "2026-12-09" {
+		t.Fatalf("fallback must start after the primary's last day: %v", asked)
+	}
+	if last, err := st.LastDate(t.Context(), ds.CNCSIAllAmount); err != nil || last != "2026-12-10" {
+		t.Fatalf("tail not filled: %s %v", last, err)
+	}
+	if rows, err := st.Series(t.Context(), ds.CNCSIAllAmount, "tencent", "", ""); err != nil || len(rows) != 2 {
+		t.Fatalf("fallback rows are stored under their own source: %v %v", rows, err)
+	}
+}

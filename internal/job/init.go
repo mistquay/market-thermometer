@@ -37,12 +37,13 @@ const (
 	PhaseFailed  = "failed"  // 重试次数用完
 	PhaseSkipped = "skipped" // 不适用（例如未配置个股数据源）
 
-	initTick         = 5 * time.Second
-	initStockSlice   = 5 * time.Minute  // 全市场回填每片最长运行时间；片与片之间让出任务槽，其他任务和每日同步可以插队
-	initStockRest    = 15 * time.Second // 两片之间的间隔
-	initStockMaxConc = 2                // 全市场回填的并发上限（后台限速，不超过配置的并发）
-	initMaxAttempts  = 5
-	initNamesMin     = 1000 // 名称少于这么多条视为名称还没取到
+	initTick          = 5 * time.Second
+	initStockSlice    = 5 * time.Minute  // 全市场回填每片最长运行时间；片与片之间让出任务槽，其他任务和每日同步可以插队
+	initStockRest     = 15 * time.Second // 两片之间的间隔
+	initStockMaxConc  = 4                // 全市场回填的并发上限（不超过配置的并发；实测瓶颈是通达信往返延迟，不是 CPU/内存）
+	initStockMinSlice = 30 * time.Second // 为了给更早的阶段或每日同步让路而缩短分片时，至少跑这么久
+	initMaxAttempts   = 5
+	initNamesMin      = 1000 // 名称少于这么多条视为名称还没取到
 )
 
 // initRetryDelay：失败或部分完成后的重试间隔（第 n 次失败后等待）。
@@ -107,6 +108,7 @@ type Initializer struct {
 	current string
 	waiting string
 	rate    stockRate
+	slice   time.Duration // 本次全市场分片的时长上限（step 计算，runPhase 使用）
 	wake    chan struct{}
 
 	// run 执行一个阶段（测试可替换）；默认调用 Runner 上的实现。
@@ -391,6 +393,11 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 		in.setWaiting("每日同步正在进行，全市场回填稍后继续")
 		return 0
 	}
+	if key == "stocks" {
+		in.mu.Lock()
+		in.slice = in.stockSliceLimit(ctx, idx)
+		in.mu.Unlock()
+	}
 	parent := in.runner.life.Context()
 	jobCtx, id, err := in.runner.begin(parent, "init-"+key)
 	if err != nil {
@@ -460,6 +467,44 @@ func (in *Initializer) setWaiting(reason string) {
 	in.mu.Unlock()
 }
 
+// stockSliceLimit：全市场分片最长 initStockSlice；更早的阶段快到重试时间、或每日同步快开始时提前结束，
+// 让核心指标等更重要的阶段不被几分钟的分片拖住。调用方持有 in.mu。
+func (in *Initializer) stockSliceLimit(ctx context.Context, idx int) time.Duration {
+	now := in.now()
+	limit := initStockSlice
+	for _, phase := range in.status.Phases[:idx] {
+		if phase.State != PhasePartial || phase.RetryAt == "" {
+			continue
+		}
+		if at, err := time.Parse(time.RFC3339, phase.RetryAt); err == nil {
+			limit = min(limit, at.Sub(now))
+		}
+	}
+	if start, ok := in.dailySyncStart(ctx); ok {
+		limit = min(limit, start.Sub(now))
+	}
+	return max(limit, initStockMinSlice)
+}
+
+// dailySyncStart 返回今天每日同步的开始时刻（仅当今天还没同步、且开始时刻在将来）。
+func (in *Initializer) dailySyncStart(ctx context.Context) (time.Time, bool) {
+	now := in.now().In(ds.Shanghai)
+	if wd := now.Weekday(); wd == time.Saturday || wd == time.Sunday {
+		return time.Time{}, false
+	}
+	s := &Scheduler{Start: 17*time.Hour + 30*time.Minute, Deadline: 22 * time.Hour, runner: in.runner}
+	start, _ := s.window(ctx)
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, ds.Shanghai)
+	at := midnight.Add(start)
+	if !now.Before(at) {
+		return time.Time{}, false
+	}
+	if done, err := in.store.Setting(ctx, SettingScheduleDone); err != nil || done >= now.Format(time.DateOnly) {
+		return time.Time{}, false
+	}
+	return at, true
+}
+
 // dailySyncDue：工作日调度窗口内、当天的每日同步还没成功时，全市场分片让出任务槽。
 func (in *Initializer) dailySyncDue(ctx context.Context) bool {
 	now := in.now().In(ds.Shanghai)
@@ -492,7 +537,13 @@ func (in *Initializer) runPhase(ctx context.Context, key string) phaseResult {
 	case "watchlist":
 		return r.initWatchlist(ctx)
 	case "stocks":
-		res := r.initStocks(ctx)
+		in.mu.Lock()
+		slice := in.slice
+		in.mu.Unlock()
+		if slice <= 0 {
+			slice = initStockSlice
+		}
+		res := r.initStocks(ctx, slice)
 		if stats, err := in.store.StockStats(ctx); err == nil {
 			in.mu.Lock()
 			if in.rate.at.IsZero() {
@@ -575,9 +626,9 @@ func (r *Runner) initWatchlist(ctx context.Context) phaseResult {
 	return phaseResult{state: "done", detail: "自选、持仓与核心 ETF 日线已就绪"}
 }
 
-// initStocks 回填一片全市场日线：最多运行 initStockSlice，并发不超过 initStockMaxConc。
+// initStocks 回填一片全市场日线：最多运行 slice，并发不超过 initStockMaxConc。
 // syncStocks 本身按“本地还没有日线的排在最前”断点续传，下一片接着做。
-func (r *Runner) initStocks(ctx context.Context) phaseResult {
+func (r *Runner) initStocks(ctx context.Context, slice time.Duration) phaseResult {
 	cfg := r.runtime(ctx)
 	if len(cfg.stocks) == 0 {
 		return phaseResult{state: PhaseSkipped, detail: "未配置个股数据源，选股与广度不可用"}
@@ -587,7 +638,7 @@ func (r *Runner) initStocks(ctx context.Context) phaseResult {
 	}
 	limited := *cfg
 	limited.stockConc = min(max(1, cfg.stockConc), initStockMaxConc)
-	sliceCtx, cancel := context.WithTimeout(context.WithValue(ctx, runtimeKey{r}, &limited), initStockSlice)
+	sliceCtx, cancel := context.WithTimeout(context.WithValue(ctx, runtimeKey{r}, &limited), slice)
 	defer cancel()
 	r.update(func(s *Status) { s.Phase = "stocks" })
 	err := r.syncStocks(sliceCtx)
