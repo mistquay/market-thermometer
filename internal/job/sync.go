@@ -382,6 +382,7 @@ func (r *Runner) syncCoreMetrics(ctx context.Context, full bool, mode coreMode) 
 		if err != nil {
 			r.logf("✗ %s：%v", m.Name, err)
 		}
+		r.noteDomainResult(ctx, CoreHealthDomainKey(m.ID), err) // V4：数据健康中心显示最近一次失败原因
 		r.update(func(s *Status) { s.Done++ })
 		return err
 	}

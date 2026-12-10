@@ -98,6 +98,8 @@ type LiveQuoteHub struct {
 	okxCtVal     map[string]float64   // RQ1：OKX instId → ctVal（每张币数），fetchOKXCtVal 写入、解码读取
 	// ctValRetryEvery：RS4 失败品种的重试间隔，零值按 10 分钟；测试可注入短间隔。
 	ctValRetryEvery time.Duration
+	// quoteStats：A 股批量报价最近 10 分钟的成功率与延迟（V4 数据健康中心）。
+	quoteStats quoteStatsRing
 }
 
 func (h *LiveQuoteHub) SetStockBatch(batch func(context.Context, []StockQuoteRequest) (map[string]any, error)) {
@@ -342,7 +344,11 @@ func (h *LiveQuoteHub) pollQuotes(ctx context.Context) {
 		if len(requests) > 0 {
 			requestCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 			if batch != nil {
+				started := time.Now()
 				quotes, err := batch(requestCtx, requests)
+				if ctx.Err() == nil {
+					h.quoteStats.record(time.Now(), time.Since(started), err)
+				}
 				if err == nil {
 					for _, request := range requests {
 						if quote, ok := quotes[request.Kind+":"+request.Code]; ok {
