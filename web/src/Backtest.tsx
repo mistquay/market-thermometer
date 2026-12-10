@@ -1,10 +1,10 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, signedPct } from './fmt'
 import { markPointDateNameTooltip } from './ui/escapeHtml'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckSquare, ChevronDown, ChevronRight, Eye, EyeOff, FlaskConical, Layers, PanelLeftClose, PanelLeftOpen, Play, Plus, RotateCcw, Save, ShieldCheck, SlidersHorizontal, Square, Trash2, TrendingUp, X } from 'lucide-react'
 import { api, type AblationResp, type BacktestResp, type FullParams, type ParamsResp, type RiskFreeMode, type ValuationMode } from './api'
 import EChart, { type EChartsOption } from './EChart'
-import { pct, TIER_SHORT, VALUATION_ANCHORS } from './temperature'
+import { TIER_SHORT, VALUATION_ANCHORS } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
 import BacktestSignals from './BacktestSignals'
 import BacktestVisuals from './BacktestVisuals'
@@ -18,6 +18,9 @@ const Robustness = lazy(() => import('./Robustness'))
 import { useConfirm, useToast } from './ui/Feedback'
 import { readBacktestRoute, type Workbench } from './backtestRoute'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
+import { EmptyState } from './ui/StateViews'
+import { KpiStrip } from './ui/KpiStrip'
+import { toneOf } from './ui/stateViewsModel'
 
 type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean }
 type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
@@ -205,6 +208,7 @@ export default function Backtest() {
   )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [noData, setNoData] = useState(false)
   const [notice, setNotice] = useState('')
   const [name, setName] = useState('')
   const [paramsOpen, setParamsOpen] = useState(true)
@@ -240,9 +244,11 @@ export default function Backtest() {
       setError('')
       try {
         const out = await api.backtest(p, { from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark })
-        if (!out.result.dates?.length || !out.result.strategies?.length) {
+        // 空库或区间内没有数据时后端返回空结果（200），按空状态处理而不是报错，并引导去同步。
+        const empty = !out.result.dates?.length || !out.result.strategies?.length
+        setNoData(empty)
+        if (empty) {
           setRes(null)
-          setError('当前区间暂无大盘温度回测数据')
           return
         }
         setRes(out)
@@ -252,6 +258,7 @@ export default function Backtest() {
           return valid.length > 0 ? valid : allNames
         })
       } catch (e) {
+        setNoData(false)
         setError(e instanceof Error ? e.message : String(e))
       } finally {
         setBusy(false)
@@ -1048,46 +1055,39 @@ export default function Backtest() {
         {/* 右侧：核心结论 KPI + 工作区 Tab */}
         <div className="flex min-w-0 flex-col gap-4">
           {r && r.days > 0 && focusStrat && (
-            <div className="grid grid-cols-2 gap-3.5 xl:grid-cols-4">
-              <div className="panel p-4">
-                <div className="text-xs text-[var(--ink-2)]">{focusStrat.label} · 累计收益</div>
-                <div className={`mt-1 text-2xl font-bold tracking-tight mono ${dirClass(focusStrat.totalRet)}`}>
-                  {pct(focusStrat.totalRet)}
-                </div>
-                <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-                  年化 {pct(focusStrat.cagr)} · 平均仓位 {Math.round(focusStrat.exposure * 100)}%
-                </div>
-              </div>
-              <div className="panel p-4">
-                <div className="text-xs text-[var(--ink-2)]">{focusStrat.label} · 最大回撤</div>
-                <div className="mt-1 text-2xl font-bold tracking-tight mono down">{pct(focusStrat.maxDD)}</div>
-                <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-                  纯估值 {valBase ? pct(valBase.maxDD) : '—'} · 死拿不动 {holdBase ? pct(holdBase.maxDD) : '—'}
-                </div>
-              </div>
-              <div className="panel p-4">
-                <div className="text-xs text-[var(--ink-2)]">纯估值基线收益</div>
-                <div className={`mt-1 text-2xl font-bold tracking-tight mono ${dirClass(valBase?.totalRet ?? null)}`}>
-                  {valBase ? pct(valBase.totalRet) : '—'}
-                </div>
-                <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-                  {valBase
-                    ? focusStrat.totalRet >= valBase.totalRet
-                      ? `超额 ${pct(focusStrat.totalRet - valBase.totalRet)}`
-                      : `相差 ${pct(focusStrat.totalRet - valBase.totalRet)}`
-                    : ''}
-                </div>
-              </div>
-              <div className="panel p-4">
-                <div className="text-xs text-[var(--ink-2)]">{r?.benchmarkName ?? '沪深300价格指数'}基准</div>
-                <div className={`mt-1 text-2xl font-bold tracking-tight mono ${dirClass(holdBase?.totalRet ?? null)}`}>
-                  {benchmarkRet !== null ? pct(benchmarkRet) : holdBase ? pct(holdBase.totalRet) : '—'}
-                </div>
-                <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
-                  {r?.config.cashYield === 'none' ? '空仓不计息' : r?.config.cashYield === 'fixed' ? `空仓现金年化 ${fmtNumber((r.config.cashRate ?? 0) * 100,1)}%` : '空仓按本地十年期国债计息'} · 期间触发 {thermoSignals.length} 次温度信号
-                </div>
-              </div>
-            </div>
+            <KpiStrip
+              aria-label="回测核心结论"
+              items={[
+                {
+                  key: 'total',
+                  label: `${focusStrat.label} · 累计收益`,
+                  value: signedPct(focusStrat.totalRet),
+                  tone: toneOf(focusStrat.totalRet),
+                  sub: `年化 ${signedPct(focusStrat.cagr)} · 平均仓位 ${Math.round(focusStrat.exposure * 100)}%`,
+                },
+                {
+                  key: 'maxdd',
+                  label: `${focusStrat.label} · 最大回撤`,
+                  value: signedPct(focusStrat.maxDD),
+                  tone: 'down',
+                  sub: `纯估值 ${valBase ? signedPct(valBase.maxDD) : '—'} · 死拿不动 ${holdBase ? signedPct(holdBase.maxDD) : '—'}`,
+                },
+                {
+                  key: 'valuation',
+                  label: '纯估值基线收益',
+                  value: valBase ? signedPct(valBase.totalRet) : '—',
+                  tone: toneOf(valBase?.totalRet),
+                  sub: valBase ? `${focusStrat.totalRet >= valBase.totalRet ? '超额' : '相差'} ${signedPct(focusStrat.totalRet - valBase.totalRet)}` : '',
+                },
+                {
+                  key: 'benchmark',
+                  label: `${r?.benchmarkName ?? '沪深300价格指数'}基准`,
+                  value: benchmarkRet !== null ? signedPct(benchmarkRet) : holdBase ? signedPct(holdBase.totalRet) : '—',
+                  tone: toneOf(holdBase?.totalRet),
+                  sub: `${r?.config.cashYield === 'none' ? '空仓不计息' : r?.config.cashYield === 'fixed' ? `空仓现金年化 ${fmtNumber((r.config.cashRate ?? 0) * 100,1)}%` : '空仓按本地十年期国债计息'} · 期间触发 ${thermoSignals.length} 次温度信号`,
+                },
+              ]}
+            />
           )}
 
           <div className="tabs-bar" role="tablist">
@@ -1120,7 +1120,7 @@ export default function Backtest() {
             </button>
           </div>
 
-          {r && r.days === 0 && <div className="panel empty">所选区间暂无行情数据，请先前往「数据同步」同步指标。</div>}
+          {!busy && (noData || (r && r.days === 0)) && <EmptyState className="panel" title="所选区间暂无行情数据" hint="大盘温度回测依赖本地的指数与市场指标，同步后回到这里重新运行回测。" action={{ label: '去数据同步', href: '#/data' }} />}
           {res && r && r.days > 0 && <ResearchReportActions report={temperatureReport(r, visibleStrats, res.paramsVersion)} />}
           {res && r && r.days > 0 && <AIBacktestReviewButton kind="temperature" report={temperatureReport(r, visibleStrats, res.paramsVersion)} metrics={{ config: r.config, strategies: Object.fromEntries(r.strategies.map((x) => [x.name, { totalRet: x.totalRet, cagr: x.cagr, maxDD: x.maxDD, exposure: x.exposure, switches: x.switches, sharpe: x.sharpe, turnover: x.turnover }])) }} />}
 
@@ -1230,14 +1230,14 @@ export default function Backtest() {
                                 <span className={isSel ? 'font-semibold text-[var(--accent)]' : 'font-medium'}>{s.label}</span>
                               </div>
                             </td>
-                            <td className={`num mono font-semibold ${dirClass(s.totalRet)}`}>{pct(s.totalRet)}</td>
-                            <td className={`num mono ${dirClass(s.cagr)}`}>{pct(s.cagr)}</td>
-                            <td className="num mono down">{pct(s.maxDD)}</td>
+                            <td className={`num mono font-semibold ${dirClass(s.totalRet)}`}>{signedPct(s.totalRet)}</td>
+                            <td className={`num mono ${dirClass(s.cagr)}`}>{signedPct(s.cagr)}</td>
+                            <td className="num mono down">{signedPct(s.maxDD)}</td>
                             <td className="num mono">{fmtNumber(s.sharpe,2) ?? '—'}</td>
                             <td className="num mono">{fmtNumber(s.sortino,2) ?? '—'}</td>
                             <td className="num mono">{fmtNumber(s.calmar,2) ?? '—'}</td>
                             <td className="num mono">{fmtNumber(s.informationRatio,2) ?? '—'}</td>
-                            <td className="num mono">{pct(s.turnover ?? null)}</td>
+                            <td className="num mono">{signedPct(s.turnover ?? null)}</td>
                             <td className="num mono">{Math.round(s.exposure * 100)}%</td>
                             <td className="num mono">{s.switches}</td>
                             <td className="num">
@@ -1426,16 +1426,16 @@ export default function Backtest() {
                               <div className="font-medium text-[var(--ink)]">{row.label}</div>
                               <div className="text-[11px] text-[var(--ink-3)]">{row.desc}</div>
                             </td>
-                            <td className={`num mono nowrap font-semibold ${dirClass(row.all.thermoRet)}`}>{pct(row.all.thermoRet)}</td>
-                            <td className={`num mono nowrap font-semibold ${dirClass(row.all.layeredRet)}`}>{pct(row.all.layeredRet)}</td>
-                            <td className="num mono nowrap down">{pct(row.all.layeredDD)}</td>
+                            <td className={`num mono nowrap font-semibold ${dirClass(row.all.thermoRet)}`}>{signedPct(row.all.thermoRet)}</td>
+                            <td className={`num mono nowrap font-semibold ${dirClass(row.all.layeredRet)}`}>{signedPct(row.all.layeredRet)}</td>
+                            <td className="num mono nowrap down">{signedPct(row.all.layeredDD)}</td>
                             <td className="num mono small nowrap">
-                              <span className={dirClass(row.in.thermoRet)}>{pct(row.in.thermoRet)}</span> /{' '}
-                              <span className={dirClass(row.in.layeredRet)}>{pct(row.in.layeredRet)}</span>
+                              <span className={dirClass(row.in.thermoRet)}>{signedPct(row.in.thermoRet)}</span> /{' '}
+                              <span className={dirClass(row.in.layeredRet)}>{signedPct(row.in.layeredRet)}</span>
                             </td>
                             <td className="num mono small nowrap">
-                              <span className={dirClass(row.out.thermoRet)}>{pct(row.out.thermoRet)}</span> /{' '}
-                              <span className={dirClass(row.out.layeredRet)}>{pct(row.out.layeredRet)}</span>
+                              <span className={dirClass(row.out.thermoRet)}>{signedPct(row.out.thermoRet)}</span> /{' '}
+                              <span className={dirClass(row.out.layeredRet)}>{signedPct(row.out.layeredRet)}</span>
                             </td>
                             <td className="num mono small nowrap">
                               {row.all.buys} / {row.all.sells}

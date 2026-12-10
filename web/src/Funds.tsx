@@ -1,12 +1,12 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, signedPct } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowDownRight, ArrowUpRight, Layers, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import { api, ApiError, type FundInfo, type FundNAV, type JobStatus, type WatchedFund } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
-import { pct } from './temperature'
 import { useTheme } from './theme'
 import { useLatest } from './hooks/useLatest'
+import { KpiStrip, type KpiTone } from './ui/KpiStrip'
 
 const RANGES = [
   { key: '3m', label: '3 月', days: 90 },
@@ -257,7 +257,13 @@ export default function Funds() {
     }
   }, [filteredNavs, theme])
 
-  const kpiColor = (v: number | null) => (v === null ? '' : v > 0 ? 'up' : v < 0 ? 'down' : '')
+  const kpiColor = (v: number | null): KpiTone => (v === null ? '' : v > 0 ? 'up' : v < 0 ? 'down' : '')
+  const withArrow = (v: number | null) => (
+    <span className="inline-flex items-center gap-0.5">
+      {v !== null && (v >= 0 ? <ArrowUpRight className="h-4 w-4" aria-hidden /> : <ArrowDownRight className="h-4 w-4" aria-hidden />)}
+      {signedPct(v)}
+    </span>
+  )
 
   return (
     <div className="page">
@@ -442,30 +448,18 @@ export default function Funds() {
 
                   {/* 4 列基金绩效 KPI */}
                   {stats && (
-                    <div className="mt-4 grid grid-cols-2 gap-3 border-t border-[var(--line)] pt-4 sm:grid-cols-4">
-                      <div>
-                        <div className="text-xs text-[var(--ink-2)]">近 1 月</div>
-                        <div className={`mt-1 flex items-center gap-0.5 text-lg font-bold mono ${kpiColor(stats.m1)}`}>
-                          {stats.m1 !== null && (stats.m1 >= 0 ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />)}
-                          {pct(stats.m1)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-xs text-[var(--ink-2)]">近 1 年</div>
-                        <div className={`mt-1 flex items-center gap-0.5 text-lg font-bold mono ${kpiColor(stats.y1)}`}>
-                          {stats.y1 !== null && (stats.y1 >= 0 ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />)}
-                          {pct(stats.y1)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-xs text-[var(--ink-2)]">当前区间累计</div>
-                        <div className={`mt-1 text-lg font-bold mono ${kpiColor(stats.spanRet)}`}>{pct(stats.spanRet)}</div>
-                      </div>
-                      <div>
-                        <div className="text-xs text-[var(--ink-2)]">区间最大回撤</div>
-                        <div className="mt-1 text-lg font-bold mono down">{pct(stats.mdd)}</div>
-                      </div>
-                    </div>
+                    <KpiStrip
+                      aria-label="基金绩效"
+                      card={false}
+                      size="sm"
+                      className="mt-4 grid-cols-2 gap-3 border-t border-[var(--line)] pt-4 sm:grid-cols-4"
+                      items={[
+                        { label: '近 1 月', value: withArrow(stats.m1), tone: kpiColor(stats.m1) },
+                        { label: '近 1 年', value: withArrow(stats.y1), tone: kpiColor(stats.y1) },
+                        { label: '当前区间累计', value: signedPct(stats.spanRet), tone: kpiColor(stats.spanRet) },
+                        { label: '区间最大回撤', value: signedPct(stats.mdd), tone: 'down' },
+                      ]}
+                    />
                   )}
                 </section>
 

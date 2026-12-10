@@ -1,7 +1,6 @@
-import { dir } from './fmt'
+import { dir, signedPct } from './fmt'
 import { Fragment, useState } from 'react'
 import { api, type FullParams, type RobustOutcome, type RobustResp } from './api'
-import { pct } from './temperature'
 
 const strat = (o: RobustOutcome | undefined, name: string) => o?.strategies.find((s) => s.name === name)
 
@@ -32,7 +31,7 @@ export default function Robustness({ params, from, split }: { params: FullParams
   }
   const range = (rows: RobustResp['rows']) => {
     const xs = [strat(base, 'layered')?.totalRet, ...rows.map((r) => strat(r.outcome, 'layered')?.totalRet)].filter((x): x is number => x !== undefined)
-    return xs.length ? `${pct(Math.min(...xs))} ~ ${pct(Math.max(...xs))}` : '—'
+    return xs.length ? `${signedPct(Math.min(...xs))} ~ ${signedPct(Math.max(...xs))}` : '—'
   }
   const years = res?.years ?? []
   const beat = years.filter((y) => (strat(y.outcome, 'layered')?.totalRet ?? 0) > (strat(y.outcome, 'valuation')?.totalRet ?? 0)).length
@@ -42,11 +41,11 @@ export default function Robustness({ params, from, split }: { params: FullParams
     return (
       <>
         <td className="num mono">{o ? `${o.buySignals} / ${o.sellSignals}` : '—'}</td>
-        <td className={`num mono ${dir(t?.totalRet)}`}>{t ? pct(t.totalRet) : '—'}</td>
-        <td className="num mono muted">{t ? pct(t.maxDD) : '—'}</td>
-        <td className={`num mono ${dir(l?.totalRet)}`}>{l ? pct(l.totalRet) : '—'}</td>
-        <td className="num mono muted">{l ? pct(l.maxDD) : '—'}</td>
-        <td className="num mono">{v ? pct(v.totalRet) : '—'}</td>
+        <td className={`num mono ${dir(t?.totalRet)}`}>{t ? signedPct(t.totalRet) : '—'}</td>
+        <td className="num mono muted">{t ? signedPct(t.maxDD) : '—'}</td>
+        <td className={`num mono ${dir(l?.totalRet)}`}>{l ? signedPct(l.totalRet) : '—'}</td>
+        <td className="num mono muted">{l ? signedPct(l.maxDD) : '—'}</td>
+        <td className="num mono">{v ? signedPct(v.totalRet) : '—'}</td>
       </>
     )
   }
@@ -126,12 +125,12 @@ export default function Robustness({ params, from, split }: { params: FullParams
                     <tr key={y.from} className={y.from >= split ? 'oos' : ''}>
                       <td>{y.label}{y.from >= split && <span className="muted small"> · 样本外</span>}</td>
                       <td className="num mono">{y.outcome.buySignals} / {y.outcome.sellSignals}</td>
-                      <td className={`num mono ${dir(t?.totalRet)}`}>{t ? pct(t.totalRet) : '—'}</td>
-                      <td className={`num mono ${dir(l?.totalRet)}`}>{l ? pct(l.totalRet) : '—'}</td>
-                      <td className={`num mono ${dir(v?.totalRet)}`}>{v ? pct(v.totalRet) : '—'}</td>
-                      <td className={`num mono ${dir(h?.totalRet)}`}>{h ? pct(h.totalRet) : '—'}</td>
-                      <td className={`num mono ${dir(diff)}`}>{diff !== undefined ? pct(diff) : '—'}</td>
-                      <td className="num mono muted">{l ? pct(l.maxDD) : '—'}</td>
+                      <td className={`num mono ${dir(t?.totalRet)}`}>{t ? signedPct(t.totalRet) : '—'}</td>
+                      <td className={`num mono ${dir(l?.totalRet)}`}>{l ? signedPct(l.totalRet) : '—'}</td>
+                      <td className={`num mono ${dir(v?.totalRet)}`}>{v ? signedPct(v.totalRet) : '—'}</td>
+                      <td className={`num mono ${dir(h?.totalRet)}`}>{h ? signedPct(h.totalRet) : '—'}</td>
+                      <td className={`num mono ${dir(diff)}`}>{diff !== undefined ? signedPct(diff) : '—'}</td>
+                      <td className="num mono muted">{l ? signedPct(l.maxDD) : '—'}</td>
                     </tr>
                   )
                 })}

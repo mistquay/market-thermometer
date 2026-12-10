@@ -10,6 +10,7 @@
 #   3. 把 .env 的 MT_IMAGE 换成新 digest，compose up -d，轮询 /healthz（默认最多 180 秒）；
 #   4. 失败：切回上一个 digest（deploy/current）；旧版本也起不来时恢复部署前快照再启动旧版本。
 #
+# 健康检查失败时完整容器日志写到 deploy/logs/failed-<时间>-<digest 前 12 位>.log，标准输出（即公开的 Actions 日志）只给状态和路径。
 # 退出码：0 成功；1 失败但服务已回到原状态（或首次部署失败已停止）；2 回滚过程中需要恢复快照或仍未恢复，需要人工处理；
 #         64 参数错误。
 # 环境变量（仅手动执行时有用，经 deploy-wrapper 的 sudo 调用会被重置）：MT_HEALTH_TIMEOUT 健康检查超时秒数。
@@ -80,9 +81,27 @@ up_and_check() {
 		log "健康检查通过：http://127.0.0.1:$port/healthz"
 		return 0
 	fi
-	log "健康检查失败，最近的容器日志："
-	docker logs --tail 80 "$CONTAINER" 2>&1 | sed 's/^/    | /' >&2 || true
+	# 仓库公开、Actions 日志公开：这里只输出容器状态和服务器上的日志路径，完整日志留在服务器（root 600）。
+	log "健康检查失败：$(docker inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}} restarts={{.RestartCount}}' "$CONTAINER" 2>/dev/null || echo '容器不存在')"
+	log "容器日志已保存到服务器 $(save_failure_logs "$1")"
 	return 1
+}
+
+# save_failure_logs <ref>：把失败容器的日志写到 deploy/logs/，输出文件路径；只保留最近 20 份。
+save_failure_logs() {
+	local dir="$STATE_DIR/logs" digest="${1##*sha256:}" f
+	install -d -m 700 "$dir"
+	f="$dir/failed-$(date +%Y%m%d-%H%M%S)-${digest:0:12}.log"
+	(
+		umask 077
+		{
+			echo "# image: $1"
+			docker inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}} restarts={{.RestartCount}} started={{.State.StartedAt}} finished={{.State.FinishedAt}}' "$CONTAINER" 2>&1 || true
+			docker logs --tail 1000 "$CONTAINER" 2>&1 || true
+		} >"$f"
+	)
+	find "$dir" -maxdepth 1 -name 'failed-*.log' | sort -r | tail -n +21 | xargs -r rm -f --
+	printf '%s' "$f"
 }
 
 # prune_images：只清理本仓库的旧镜像（保留 current / previous），绝不动机器上其他项目的镜像。

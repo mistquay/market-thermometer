@@ -1,9 +1,8 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, signedPct } from './fmt'
 import { useEffect, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { api, type StyleGroup } from './api'
 import EChart, { cssVar } from './EChart'
-import { pct } from './temperature'
 import { useTheme } from './theme'
 
 export default function StyleCompass() {
@@ -51,9 +50,9 @@ function StyleCard({ group }: { group: StyleGroup }) {
     }} />}
     {series.length === 0 && <div className="muted small py-3">近一年暂无共同日线</div>}
     <dl className="grid grid-cols-3 gap-1 text-xs">
-      <div><dt className="muted">20 日</dt><dd className="mono">{pct(momentum20)}</dd></div>
-      <div><dt className="muted">60 日</dt><dd className="mono">{pct(momentum60)}</dd></div>
-      <div title={`实际覆盖 ${samples} 个交易日`}><dt className="muted">五年分位</dt><dd className="mono">{pct(percentile, 0)}</dd></div>
+      <div><dt className="muted">20 日</dt><dd className="mono">{signedPct(momentum20)}</dd></div>
+      <div><dt className="muted">60 日</dt><dd className="mono">{signedPct(momentum60)}</dd></div>
+      <div title={`实际覆盖 ${samples} 个交易日`}><dt className="muted">五年分位</dt><dd className="mono">{signedPct(percentile, 0)}</dd></div>
     </dl>
     <p className="muted m-0 text-xs">按 20 日动量判定占优，60 日方向相反时标为分歧。</p>
     <a className="btn btn-ghost" href={href} aria-label={`用${title}的 ETF 池做轮动回测`}>轮动回测 <ArrowUpRight size={13} /></a>

@@ -118,6 +118,8 @@ push main → image.yml（原生构建 arm64/amd64 → 冒烟 → GHCR :main、:
   cat /srv/mt/deploy/history.log
   ```
 
+健康检查失败时，`deploy.sh` 只在输出（也就是公开的 Actions 日志）里打印容器状态和日志文件路径，完整容器日志保存在服务器 `/srv/mt/deploy/logs/failed-<时间>-<digest 前 12 位>.log`（root 600，保留最近 20 份）。
+
 `deploy.sh` 的退出码：`0` 成功；`1` 失败，已回到原版本（首次部署失败则服务停止）；`2` 回滚时旧版本也起不来，已恢复部署前快照（或仍未恢复），**需要人工检查**；`64` 参数错误。
 
 健康检查默认等 180 秒，手动执行时可用 `sudo MT_HEALTH_TIMEOUT=300 /srv/mt/deploy.sh …` 调整。
@@ -137,7 +139,7 @@ ssh -N -L 8080:127.0.0.1:<MT_HOST_PORT> <管理账号>@<服务器> -p <SSH端口
 sudo cat /srv/mt/data/setup-token
 ```
 
-口令设置成功后文件自动删除；容器重启会换新令牌。
+口令设置成功后文件自动删除、令牌失效。设置口令之前，部署和每晚备份重启容器都会沿用同一个令牌，不用每次重新读取；要作废它，停容器后删掉该文件再启动即可换新令牌。
 
 ## 四、备份与恢复
 
@@ -161,6 +163,7 @@ curl -fsS http://127.0.0.1:<MT_HOST_PORT>/healthz
 ```bash
 sudo docker compose --project-directory /srv/mt logs --tail 200 mt
 cat /srv/mt/deploy/current /srv/mt/deploy/previous
+sudo ls -lt /srv/mt/deploy/logs/                # 部署失败时保存的容器日志
 journalctl -t mt-deploy --since today          # wrapper 收到的请求
 journalctl -u mt-backup.service --since today  # 每日备份
 ```

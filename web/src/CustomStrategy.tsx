@@ -1,4 +1,4 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, signedPct } from './fmt'
 import { markPointNameTooltip } from './ui/escapeHtml'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ResearchReportActions from './ResearchReport'
@@ -17,7 +17,6 @@ import {
 import EChart, { type EChartsOption } from './EChart'
 import BacktestVisuals from './BacktestVisuals'
 import { useLatest } from './hooks/useLatest'
-import { pct } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
@@ -754,12 +753,12 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
           <StrategyYearly years={result.yearly ?? []} />
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {[
-              { label: '累计收益', val: pct(result.summary.totalRet, 1), sub: `基准 ${pct(result.summary.benchRet, 1)}`, cls: result.summary.totalRet >= 0 ? 'up' : 'down' },
-              { label: '年化收益', val: pct(result.summary.cagr, 1), sub: `基准 ${pct(result.summary.benchCAGR, 1)}`, cls: result.summary.cagr >= 0 ? 'up' : 'down' },
-              { label: '最大回撤', val: pct(result.summary.maxDD, 1), sub: `基准 ${pct(result.summary.benchMaxDD, 1)}`, cls: 'down' },
+              { label: '累计收益', val: signedPct(result.summary.totalRet, 1), sub: `基准 ${signedPct(result.summary.benchRet, 1)}`, cls: result.summary.totalRet >= 0 ? 'up' : 'down' },
+              { label: '年化收益', val: signedPct(result.summary.cagr, 1), sub: `基准 ${signedPct(result.summary.benchCAGR, 1)}`, cls: result.summary.cagr >= 0 ? 'up' : 'down' },
+              { label: '最大回撤', val: signedPct(result.summary.maxDD, 1), sub: `基准 ${signedPct(result.summary.benchMaxDD, 1)}`, cls: 'down' },
               { label: '夏普比率', val: fmtNumber(result.summary.sharpe,2), sub: `耗时 ${elapsedMs}ms`, cls: '' },
-              { label: '交易胜率', val: pct(result.summary.winRate, 0), sub: `盈亏比 ${fmtNumber(result.summary.profitFactor,2)}`, cls: '' },
-              { label: '轮次 / 仓位', val: `${result.summary.trades} 轮`, sub: `平均仓位 ${pct(result.summary.exposure, 0)}`, cls: '' },
+              { label: '交易胜率', val: signedPct(result.summary.winRate, 0), sub: `盈亏比 ${fmtNumber(result.summary.profitFactor,2)}`, cls: '' },
+              { label: '轮次 / 仓位', val: `${result.summary.trades} 轮`, sub: `平均仓位 ${signedPct(result.summary.exposure, 0)}`, cls: '' },
             ].map((k) => (
               <div key={k.label} className="panel p-3.5">
                 <div className="text-[11px] text-[var(--ink-3)]">{k.label}</div>
@@ -818,12 +817,12 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
                         <td className="mono small text-[var(--ink-2)]">
                           {m.from} ~ {m.to}
                         </td>
-                        <td className={`num mono font-semibold ${m.totalRet >= 0 ? 'up' : 'down'}`}>{pct(m.totalRet, 1)}</td>
-                        <td className="num mono text-[var(--ink-2)]">{pct(m.benchRet, 1)}</td>
-                        <td className={`num mono ${m.cagr >= 0 ? 'up' : 'down'}`}>{pct(m.cagr, 1)}</td>
-                        <td className="num mono down">{pct(m.maxDD, 1)}</td>
+                        <td className={`num mono font-semibold ${m.totalRet >= 0 ? 'up' : 'down'}`}>{signedPct(m.totalRet, 1)}</td>
+                        <td className="num mono text-[var(--ink-2)]">{signedPct(m.benchRet, 1)}</td>
+                        <td className={`num mono ${m.cagr >= 0 ? 'up' : 'down'}`}>{signedPct(m.cagr, 1)}</td>
+                        <td className="num mono down">{signedPct(m.maxDD, 1)}</td>
                         <td className="num mono">{fmtNumber(m.sharpe,2)}</td>
-                        <td className="num mono">{pct(m.winRate, 0)}</td>
+                        <td className="num mono">{signedPct(m.winRate, 0)}</td>
                         <td className="num mono">{m.trades}</td>
                       </tr>
                     ))}

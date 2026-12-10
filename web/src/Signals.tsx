@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Info, Radio } from 'lucide-react'
 import { api, type ScoreSeries, type SignalsResp } from './api'
 import EChart from './EChart'
 import { asMarkers, priceWithSignals } from './charts'
 import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_SHORT } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
+import { ErrorState, LoadingState } from './ui/StateViews'
 
 const FILTERS = [
   { key: 'signal', label: '正式买卖信号', types: ['BUY_DIP', 'SELL_PEAK'] },
@@ -30,10 +31,12 @@ export default function Signals() {
   const [error, setError] = useState('')
   const chartTheme = useChartTheme()
 
-  useEffect(() => {
-    api.signals().then(setData, (e) => setError(e.message))
-    api.scores().then(setPrices, (e) => setError(e.message))
+  const load = useCallback(() => {
+    setError('')
+    api.signals().then(setData, (e: Error) => setError(e.message))
+    api.scores().then(setPrices, (e: Error) => setError(e.message))
   }, [])
+  useEffect(() => { load() }, [load])
 
   const shown = useMemo(() => {
     const f = FILTERS.find((x) => x.key === filter)!
@@ -49,8 +52,8 @@ export default function Signals() {
     return priceWithSignals(prices.dates.slice(idx), prices.series.close.slice(idx), asMarkers(data.events))
   }, [prices, data, chartTheme])
 
-  if (error) return <div className="error" role="alert">{error}</div>
-  if (!data) return null
+  if (error) return <div className="page"><ErrorState title="择时信号加载失败" error={error} onRetry={load} /></div>
+  if (!data) return <div className="page"><LoadingState rows={2} label="正在加载择时信号…" /></div>
   const nSignals = data.events.filter((e) => e.type === 'BUY_DIP' || e.type === 'SELL_PEAK').length
 
   return (

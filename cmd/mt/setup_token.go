@@ -8,6 +8,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 )
 
 // setupTokenFileName 是首次初始化令牌在数据目录下的文件名（权限 0600，初始化成功后由 Web 端删除）。
@@ -19,7 +21,10 @@ type passwordHashLoader interface {
 
 // prepareSetupToken 在尚未设置管理员口令时生成一次性初始化令牌并写入 <dataDir>/setup-token（0600）。
 // 令牌本身绝不写入日志（AGENTS.md：Token 不得出现在日志），日志只提示文件路径。
-// 已有口令时删除遗留的令牌文件并返回空值。令牌只在本进程内存中有效，重启会重新生成。
+// 已有口令时删除遗留的令牌文件并返回空值。
+// 尚未设置口令且令牌文件已存在、格式正确、是普通文件且未对组/其他用户开放时，重启后复用同一令牌，
+// 免得部署或备份重启容器后负责人手里的令牌失效；文件异常（符号链接、权限过宽、内容不合法）时重新生成。
+// 口令设置成功后 Web 端删除文件，令牌随之失效。
 func prepareSetupToken(ctx context.Context, st passwordHashLoader, configHash, dataDir, listen string) (token, path string) {
 	path = filepath.Join(dataDir, setupTokenFileName)
 	if configHash != "" {
@@ -35,7 +40,11 @@ func prepareSetupToken(ctx context.Context, st passwordHashLoader, configHash, d
 		removeSetupTokenFile(path)
 		return "", ""
 	}
-	b := make([]byte, 16)
+	if token = readReusableSetupToken(path); token != "" {
+		log.Printf("尚未设置管理员口令：沿用数据目录中已有的初始化令牌 %s（权限 0600，初始化成功后自动删除）。请浏览器访问 http://%s 完成初始化", path, listen)
+		return token, path
+	}
+	b := make([]byte, setupTokenBytes)
 	if _, err := rand.Read(b); err != nil {
 		log.Printf("生成初始化令牌失败：%v", err)
 		return "", ""
@@ -47,6 +56,35 @@ func prepareSetupToken(ctx context.Context, st passwordHashLoader, configHash, d
 	}
 	log.Printf("首次启动：尚未设置管理员口令。请浏览器访问 http://%s ，填写初始化令牌完成初始化；令牌保存在 %s（权限 0600，Docker 部署可在宿主机读取挂载卷中的同名文件，初始化成功后自动删除）", listen, path)
 	return token, path
+}
+
+// setupTokenBytes 是令牌的随机字节数，文件里保存其小写十六进制（32 个字符）。
+const setupTokenBytes = 16
+
+// readReusableSetupToken 读取已有令牌文件；不满足复用条件时返回空串（调用方会重新生成并覆盖）。
+func readReusableSetupToken(path string) string {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 256 {
+		return ""
+	}
+	// Windows 上权限位不可靠，只在类 Unix 系统检查“未对组/其他用户开放”。
+	if runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0 {
+		return ""
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	tok := strings.TrimSpace(string(b))
+	if len(tok) != 2*setupTokenBytes {
+		return ""
+	}
+	for _, c := range tok {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return ""
+		}
+	}
+	return tok
 }
 
 func writeSetupTokenFile(path, token string) error {

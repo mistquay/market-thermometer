@@ -1,8 +1,7 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, signedPct } from './fmt'
 import { useEffect, useState } from 'react'
 import { api, type SimJournalGroup, type SimJournalStats, type SimOrder } from './api'
 import EChart, { cssVar } from './EChart'
-import { pct } from './temperature'
 import { useTheme } from './theme'
 
 const quickTags = ['按计划执行', '信号触发', '追高', '恐慌止损', '过早止盈']
@@ -77,6 +76,6 @@ function JournalTable({ rows, label }: { rows: SimJournalGroup[]; label: string 
     <thead><tr><th>{label}</th><th className="num">成交</th><th className="num">卖出样本</th><th className="num">盈亏</th><th className="num">平均盈亏</th><th className="num">胜率</th></tr></thead>
     <tbody>{rows.map(row => <tr key={row.label}><td>{row.label}</td><td className="num">{row.fills}</td><td className="num">{row.sales}</td>
       <td className="num">{row.sales ? amount(row.pnl) : '—'}</td><td className="num">{row.avgPnl == null ? '—' : amount(row.avgPnl)}</td>
-      <td className="num">{pct(row.winRate)}</td></tr>)}</tbody>
+      <td className="num">{signedPct(row.winRate)}</td></tr>)}</tbody>
   </table></div>
 }

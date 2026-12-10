@@ -1,10 +1,9 @@
-import { fmtNumber, dir, SECURITY_KIND_TEXT } from './fmt'
+import { fmtNumber, dir, pct, SECURITY_KIND_TEXT, signedPct } from './fmt'
 import { escapeHtml } from './ui/escapeHtml'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { api, ApiError, type IndustryAttribution, type JobStatus, type PortfolioAnalysis, type PortfolioData, type PortfolioItem, type SecurityHit } from './api'
 import EChart, { type EChartsOption } from './EChart'
-import { pct } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
 import { NotesBox } from './NotesBox'
 import { useConfirm, useToast } from './ui/Feedback'
@@ -15,6 +14,9 @@ import { contributionNote } from './portfolioView'
 import HoldingsNews from './HoldingsNews'
 import { benchmarkSourceLabel, industrySourceLabel } from './tdxView'
 import { AIDiagnosePortfolioButton } from './ui/AIWorkflowButtons'
+import { EmptyState } from './ui/StateViews'
+import { Panel } from './ui/Panel'
+import { KpiStrip } from './ui/KpiStrip'
 
 const KIND_TEXT = SECURITY_KIND_TEXT
 
@@ -22,6 +24,8 @@ const blank = (): PortfolioData => ({ id: 0, name: '', note: '', start: '', item
 
 export default function Portfolio() {
   const [list, setList] = useState<PortfolioData[]>([])
+  // 首次列表返回前不显示“还没有组合”的空状态，避免加载中闪现。
+  const [loaded, setLoaded] = useState(false)
   const [selected, setSelected] = useState(() => Number(new URLSearchParams(location.hash.split('?')[1]).get('id')) || 0)
   const [draft, setDraft] = useState<PortfolioData | null>(null)
   const [analysis, setAnalysis] = useState<PortfolioAnalysis | null>(null)
@@ -37,6 +41,7 @@ export default function Portfolio() {
 
   const load = useCallback(() => api.portfolios().then((l) => {
     setList(l)
+    setLoaded(true)
     setSelected((cur) => (l.some((p) => p.id === cur) ? cur : l[0]?.id ?? 0))
   }, (e) => setError(e.message)), [])
   useEffect(() => { load() }, [load])
@@ -179,6 +184,13 @@ export default function Portfolio() {
               <HoldingsNews codes={current.items.filter((it) => it.kind !== 'ofund').map((it) => it.code)} names={Object.fromEntries(current.items.map((it) => [it.code, it.name ?? '']))} />
               <NotesBox target={`portfolio:${current.id}`} label={current.name} />
             </>
+          ) : loaded && list.length === 0 ? (
+            <EmptyState
+              className="panel"
+              title="还没有组合"
+              hint="新建一个组合，填入股票、ETF 或场外基金及目标权重，即可用本地数据分析收益、回撤、贡献与相关性。"
+              action={{ label: '新建组合', onClick: () => setDraft(blank()) }}
+            />
           ) : null}
         </div>
       </div>
@@ -189,17 +201,27 @@ export default function Portfolio() {
 function IndustryAttributionPanel({ id }: { id: number }) {
   const [data, setData] = useState<IndustryAttribution>()
   const [error, setError] = useState('')
-  useEffect(() => { api.industryAttribution(id).then(setData, (e: Error) => setError(e.message)) }, [id])
-  if (error) return <section className="panel p-4"><p className="error m-0">{error}</p></section>
-  if (!data) return <section className="panel p-4"><p className="muted m-0 text-xs">正在计算行业归因…</p></section>
+  const load = useCallback(() => {
+    setError('')
+    api.industryAttribution(id).then(setData, (e: Error) => setError(e.message))
+  }, [id])
+  useEffect(() => { load() }, [load])
   // T1：行业来源按 holdings[].industrySource（同类别取首个持仓）；基准收益来源按 items[].benchmarkReturnSource。
   const sourceByCategory: Record<string, string> = {}
-  for (const h of data.holdings ?? []) {
+  for (const h of data?.holdings ?? []) {
     if (h.industry && !(h.industry in sourceByCategory)) sourceByCategory[h.industry] = h.industrySource
   }
   return (
-    <section className="panel overflow-hidden">
-      <div className="panel-head"><strong>行业 Brinson 归因</strong><span className="muted text-xs">{data.benchmarkLabel ?? '行业 ETF 等权基准'} · 近 20 日 · 配置 + 选股 + 交互</span></div>
+    <Panel
+      title="行业 Brinson 归因"
+      subtitle={`${data?.benchmarkLabel ?? '行业 ETF 等权基准'} · 近 20 日 · 配置 + 选股 + 交互`}
+      asOf={data?.asOf}
+      loading={!data}
+      loadingLabel="正在计算行业归因…"
+      error={error}
+      onRetry={load}
+    >
+      {data && <>
       {data.warning && <p className="m-0 border-b border-[var(--line)] px-4 py-3 text-xs text-[var(--ink-2)]" role="status">{data.warning}</p>}
       <div className="table-scroll">
         <table className="table static">
@@ -221,7 +243,8 @@ function IndustryAttributionPanel({ id }: { id: number }) {
           </tbody>
         </table>
       </div>
-    </section>
+      </>}
+    </Panel>
   )
 }
 
@@ -375,10 +398,10 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
   if (r.note) return <div className="panel empty">{r.note}{r.missing.length > 0 && `（缺数据：${r.missing.join('、')}）`}</div>
   const s = r.stats, b = r.bench
   const tiles: [string, string, string][] = [
-    ['总收益', pct(s.totalRet), `沪深300 ${pct(b.totalRet)}`],
-    ['年化收益', pct(s.cagr), `超额 ${pct(s.cagr - b.cagr)}`],
+    ['总收益', signedPct(s.totalRet), `沪深300 ${signedPct(b.totalRet)}`],
+    ['年化收益', signedPct(s.cagr), `超额 ${signedPct(s.cagr - b.cagr)}`],
     ['年化波动', pct(s.vol), `沪深300 ${pct(b.vol)}`],
-    ['最大回撤', pct(s.maxDD), `沪深300 ${pct(b.maxDD)}`],
+    ['最大回撤', signedPct(s.maxDD), `沪深300 ${signedPct(b.maxDD)}`],
     ['夏普（无风险利率 0）', s.sharpe === null ? '—' : fmtNumber(s.sharpe,2), `沪深300 ${b.sharpe === null ? '—' : fmtNumber(b.sharpe,2)}`],
     ['Beta / 相关系数', `${r.beta === null ? '—' : fmtNumber(r.beta,2)} / ${r.benchCorr === null ? '—' : fmtNumber(r.benchCorr,2)}`, '相对沪深300 日收益'],
   ]
@@ -396,11 +419,7 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
         <strong>数据截断提示</strong>
         <ul className="mt-1 list-disc pl-5">{(r.warnings ?? []).map((w) => <li key={w}>{w}</li>)}</ul>
       </div>}
-      <div className="pf-tiles">
-        {tiles.map(([k, v, sub]) => (
-          <div key={k} className="panel pf-tile"><span className="muted small">{k}</span><strong className="mono">{v}</strong><span className="muted small">{sub}</span></div>
-        ))}
-      </div>
+      <KpiStrip aria-label="组合绩效" className="pf-tiles" items={tiles.map(([label, value, sub]) => ({ label, value, sub }))} />
       {r.dca && (
         <section className="panel px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
@@ -408,10 +427,10 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
             <span className="mono text-[var(--ink-2)]">共 {r.dca.months} 期 · 累计投入 ¥{r.dca.invested.toLocaleString('zh-CN')}</span>
             <span className="mono">
               期末市值 <strong>¥{r.dca.finalValue.toLocaleString('zh-CN')}</strong>（
-              <span className={dir(r.dca.totalRet)}>{pct(r.dca.totalRet)}</span>）
+              <span className={dir(r.dca.totalRet)}>{signedPct(r.dca.totalRet)}</span>）
             </span>
             <span className="mono text-[var(--ink-2)]">
-              同期定投沪深300：¥{r.dca.benchValue.toLocaleString('zh-CN')}（{pct(r.dca.benchRet)}）
+              同期定投沪深300：¥{r.dca.benchValue.toLocaleString('zh-CN')}（{signedPct(r.dca.benchRet)}）
             </span>
           </div>
         </section>
@@ -422,7 +441,7 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
           <span className="muted">
             {r.from} ~ {r.to}，{r.dates.length} 个交易日
             {r.rebalances ? `，再平衡 ${r.rebalances} 次` : ''}
-            {r.rebalances && r.costBps ? `，累计交易成本 ${pct(-(r.totalCost ?? 0))}（${r.costBps}bp）` : ''}
+            {r.rebalances && r.costBps ? `，累计交易成本 ${signedPct(-(r.totalCost ?? 0))}（${r.costBps}bp）` : ''}
             ，耗时 {a.elapsedMs} ms
           </span>
         </div>
@@ -438,10 +457,10 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
                 <td><a className="mono" href={`#/quote/${x.key.replace(':', '/')}`}>{x.key.split(':')[1]}</a> {x.label !== x.key.split(':')[1] && x.label} <span className="tag tag-muted">{KIND_TEXT[x.key.split(':')[0]]}</span></td>
                 <td className="num mono">{fmtNumber(x.weight * 100,1)}%</td>
                 <td className="num mono">{fmtNumber(x.endWeight * 100,1)}%</td>
-                <td className={`num mono ${dir(x.totalRet)}`}>{pct(x.totalRet)}</td>
-                <td className={`num mono ${dir(x.contribution)}`}>{pct(x.contribution)}</td>
-                <td className="num mono">{pct(x.vol)}</td>
-                <td className="num mono">{pct(x.maxDD)}</td>
+                <td className={`num mono ${dir(x.totalRet)}`}>{signedPct(x.totalRet)}</td>
+                <td className={`num mono ${dir(x.contribution)}`}>{signedPct(x.contribution)}</td>
+                <td className="num mono">{signedPct(x.vol)}</td>
+                <td className="num mono">{signedPct(x.maxDD)}</td>
                 <td className="mono muted nowrap">
                   {x.first} ~ {x.last}
                   {x.stale && <div className="bad-text small">数据止于 {x.last}，之后按最后价格计算</div>}
@@ -466,9 +485,9 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
               {r.years.map((y) => (
                 <tr key={y.year}>
                   <td>{y.year}</td>
-                  <td className={`num mono ${dir(y.ret)}`}>{pct(y.ret)}</td>
-                  <td className={`num mono ${dir(y.bench)}`}>{pct(y.bench)}</td>
-                  <td className={`num mono ${dir(y.excess)}`}>{pct(y.excess)}</td>
+                  <td className={`num mono ${dir(y.ret)}`}>{signedPct(y.ret)}</td>
+                  <td className={`num mono ${dir(y.bench)}`}>{signedPct(y.bench)}</td>
+                  <td className={`num mono ${dir(y.excess)}`}>{signedPct(y.excess)}</td>
                 </tr>
               ))}
             </tbody>

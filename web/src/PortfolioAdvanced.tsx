@@ -1,8 +1,7 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, signedPct } from './fmt'
 import { useMemo, useState } from 'react'
 import { api, type FrontierPoint, type PortfolioAdvanced as AdvancedData, type PortfolioAllocation, type PortfolioStress } from './api'
 import EChart, { type EChartsOption } from './EChart'
-import { pct } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
 
 export const METHOD_NAMES: Record<string, string> = { inverse_vol: '逆波动率', risk_parity: '风险平价', min_variance: '最小方差', max_sharpe: '最大夏普' }
@@ -12,8 +11,8 @@ const point = (row: FrontierPoint) => [row.vol * 100, row.ret * 100]
 function StressCell({ stats }: { stats: PortfolioStress | null }) {
   if (!stats) return <td className="muted">覆盖不足</td>
   return <td className="whitespace-nowrap text-xs tabular-nums">
-    <div className="font-medium">{pct(stats.return)}</div>
-    <div className="muted">回撤 {pct(stats.maxDrawdown)}</div>
+    <div className="font-medium">{signedPct(stats.return)}</div>
+    <div className="muted">回撤 {signedPct(stats.maxDrawdown)}</div>
     <div className="muted">{stats.recoveryDays === null ? '截至样本末未修复' : stats.recoveryDays === 0 ? '无回撤' : `修复 ${stats.recoveryDays} 日`}</div>
   </td>
 }
@@ -85,7 +84,7 @@ export default function PortfolioAdvanced({ id, onTrial }: { id: number; onTrial
           <label className="flex items-center gap-1.5">查看权重<select value={selected} onChange={(e) => setSelected(e.target.value)}>
             {allocation?.allocations?.map(item => <option key={item.method} value={item.method}>{METHOD_NAMES[item.method]}</option>)}
           </select></label>
-          <span className="muted tabular-nums">年化收益 {pct(solution.ret)} · 波动 {percent(solution.vol)} · 夏普 {fmtNumber(solution.sharpe,2) ?? '—'}</span>
+          <span className="muted tabular-nums">年化收益 {signedPct(solution.ret)} · 波动 {percent(solution.vol)} · 夏普 {fmtNumber(solution.sharpe,2) ?? '—'}</span>
           {(solution.method === 'risk_parity' || solution.method === 'max_sharpe') && <button type="button" className="btn ml-auto" onClick={() => onTrial(solution)}>试算{METHOD_NAMES[solution.method]}</button>}
         </div>
         <div className="table-scroll max-h-64 overflow-auto"><table className="table static"><thead><tr><th>标的</th><th className="num">建议权重</th><th className="num">风险贡献</th></tr></thead>
