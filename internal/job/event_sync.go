@@ -85,7 +85,7 @@ func eventWindows(now time.Time) map[events.Kind]events.Query {
 	}
 }
 
-// WatchCodes 返回自选与组合持仓中的 A 股 / 场内基金代码。
+// WatchCodes 返回自选、组合与模拟盘持仓中的 A 股 / 场内基金代码。
 func WatchCodes(ctx context.Context, st *store.Store) (map[string]string, error) {
 	codes := map[string]string{}
 	watched, err := st.StockWatched(ctx)
@@ -106,6 +106,16 @@ func WatchCodes(ctx context.Context, st *store.Store) (map[string]string, error)
 			if item.Kind == store.SecStock || item.Kind == store.SecFund {
 				codes[item.Code] = item.Kind
 			}
+		}
+	}
+	// 模拟盘持仓也算“持仓”（V15）：组合与模拟盘页的持仓事件依赖这里把它们纳入同步范围。
+	held, err := st.SimHeldCodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for code, kind := range held {
+		if kind == store.SecStock || kind == store.SecFund {
+			codes[code] = kind
 		}
 	}
 	return codes, nil

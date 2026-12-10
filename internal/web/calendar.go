@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
 	"market-thermometer/internal/store"
 )
 
@@ -25,34 +26,39 @@ func (s *Server) eventCalendar(w http.ResponseWriter, r *http.Request) {
 	if to == 0 {
 		to = s.now().AddDate(0, 0, 90).Unix()
 	}
-	events, err := s.store.PMEvents(r.Context(), store.PMEventQuery{From: from, To: to, Asc: true, Limit: 500})
-	if err != nil {
-		writeInternal(w, http.StatusInternalServerError, err)
-		return
-	}
-	items := make([]map[string]any, 0, len(events))
-	for _, event := range events {
-		items = append(items, map[string]any{"id": event.ID, "title": event.Title, "series": event.Series, "slug": event.Slug, "start": event.Start.Format(time.RFC3339), "end": event.End.Format(time.RFC3339), "closed": event.Closed, "volume": event.Volume, "liquidity": event.Liquidity})
-	}
-	codes := map[string]string{}
-	if watched, watchErr := s.store.StockWatched(r.Context()); watchErr == nil {
-		for _, item := range watched {
-			if item.Kind == store.SecStock || item.Kind == store.SecFund {
-				codes[item.Kind+":"+item.Code] = item.Kind
-			}
+	// codes=600519,510300：只看这些证券的公司事件（组合与模拟盘页的“持仓事件”），不含预测市场事件。
+	only, scoped := calendarCodes(r.URL.Query().Get("codes"))
+	items := []map[string]any{}
+	if !scoped {
+		events, err := s.store.PMEvents(r.Context(), store.PMEventQuery{From: from, To: to, Asc: true, Limit: 500})
+		if err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
+		for _, event := range events {
+			items = append(items, map[string]any{"id": event.ID, "title": event.Title, "series": event.Series, "slug": event.Slug, "start": event.Start.Format(time.RFC3339), "end": event.End.Format(time.RFC3339), "closed": event.Closed, "volume": event.Volume, "liquidity": event.Liquidity})
 		}
 	}
-	if portfolios, portfolioErr := s.store.Portfolios(r.Context()); portfolioErr == nil {
-		for _, portfolio := range portfolios {
-			for _, item := range portfolio.Items {
-				if item.Kind == store.SecStock || item.Kind == store.SecFund {
-					codes[item.Kind+":"+item.Code] = item.Kind
-				}
+	codes := only
+	if !scoped {
+		// 自选、组合与模拟盘持仓（与“同步最新事件”的自选 + 持仓范围同口径）。
+		codes = map[string]string{}
+		if watch, watchErr := job.WatchCodes(r.Context(), s.store); watchErr == nil {
+			for code, kind := range watch {
+				codes[kind+":"+code] = kind
 			}
 		}
 	}
 	fromDate, toDate := calendarDate(from), calendarDate(to)
-	corporate, err := s.store.CorporateEvents(r.Context(), codes, fromDate, toDate)
+	var corporate []store.CorporateEvent
+	if !scoped || len(codes) > 0 { // CorporateEvents 的空 codes 表示不过滤：限定范围却没有有效代码时不查
+		var err error
+		if corporate, err = s.store.CorporateEvents(r.Context(), codes, fromDate, toDate); err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+	syncedAt, err := s.store.CorporateEventsUpdatedAt(r.Context())
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
@@ -65,7 +71,7 @@ func (s *Server) eventCalendar(w http.ResponseWriter, r *http.Request) {
 	for _, event := range corporate {
 		items = append(items, map[string]any{"id": event.ID, "kind": event.Kind, "code": event.Code, "name": eventNames[event.Kind+":"+event.Code], "type": event.Type, "title": event.Title, "date": event.Date, "source": event.Source})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"from": fromDate, "to": toDate, "source": "local/csv/eastmoney_events", "syncAvailable": s.opt.Events != nil, "fallback": "可点击「同步最新事件」联网拉取业绩预告、解禁、增减持、回购与机构调研，也可导入 CSV（kind,code,type,date,title）", "items": items})
+	writeJSON(w, http.StatusOK, map[string]any{"from": fromDate, "to": toDate, "source": "local/csv/eastmoney_events", "syncAvailable": s.opt.Events != nil, "syncedAt": syncedAt, "fallback": "可点击「同步最新事件」联网拉取业绩预告、解禁、增减持、回购与机构调研，也可导入 CSV（kind,code,type,date,title）", "items": items})
 }
 
 func (s *Server) importCorporateEvents(w http.ResponseWriter, r *http.Request) {
@@ -477,4 +483,25 @@ func equalSectorWeight(count int) float64 {
 		return 0
 	}
 	return 1 / float64(count)
+}
+
+// calendarCodes 解析 codes 查询参数（逗号分隔的 6 位代码，最多 200 个）。第二个返回值表示调用方是否限定了范围；
+// 限定了但没有一个有效代码时返回空 map（结果为空），不会退化成“看全部”。
+func calendarCodes(raw string) (map[string]string, bool) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, false
+	}
+	out := map[string]string{}
+	for _, code := range strings.Split(raw, ",") {
+		code = strings.TrimSpace(code)
+		kind := datasource.KindOf(code)
+		if datasource.IsBeijingShare(code) {
+			kind = datasource.KindStock
+		}
+		if kind == "" || len(out) >= 200 {
+			continue
+		}
+		out[kind+":"+code] = kind
+	}
+	return out, true
 }
