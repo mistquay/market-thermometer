@@ -42,6 +42,12 @@ function readSeen(): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
 }
 
+function isEditing(): boolean {
+  if (typeof document === 'undefined') return false
+  const el = document.activeElement
+  return el instanceof HTMLElement && (el.isContentEditable || el.matches('input:not([type=checkbox]):not([type=radio]):not([type=button]), textarea, select'))
+}
+
 function levelClass(importance: number) {
   return importance >= 3 ? 'notify-urgent' : importance === 2 ? 'notify-important' : 'notify-general'
 }
@@ -63,7 +69,8 @@ export function NotificationCenter() {
   const remember = useCallback((key: string) => { writeStorageJSON(SEEN_KEY, rememberSeen(readSeen(), key)) }, [])
 
   const pushToast = useCallback((toast: Toast) => {
-    setCollapsed(false)
+    // 用户正在输入（记笔记、搜索、设置）时不展开，只更新右下角“还有 N 条通知”小条，免得盖住正在写的内容。
+    setCollapsed(isEditing())
     setToasts(list => {
       const next = [...list.filter(entry => entry.key !== toast.key), toast]
       // 最多同时 4 条：先挤掉最早的非常驻通知。
