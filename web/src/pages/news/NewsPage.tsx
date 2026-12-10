@@ -256,7 +256,7 @@ export default function NewsPage() {
         <div><dt>与我相关</dt><dd className="mono">{counts ? <>{counts.mine.total}{counts.mine.unread > 0 && <span className="news-kpi-sub">{counts.mine.unread} 未读</span>}</> : '…'}</dd></div>
         <div><dt>重要 / 紧急</dt><dd className="mono">{counts ? <>{counts.all.important}<span className="news-kpi-sep">/</span><span className={counts.all.urgent ? 'text-[var(--bad)]' : ''}>{counts.all.urgent}</span></> : '…'}</dd></div>
         <div><dt>本次已弹出通知</dt><dd className="mono">{popped}{mergedCount > 0 && <span className="news-kpi-sub">合并 {mergedCount} 条</span>}</dd></div>
-        <div><dt>最新一条</dt><dd className="mono">{latest ? hm(latest.firstSeen || latest.ts) : '—'}{latest && <span className="news-kpi-sub">{sourceLabel(latest.source)}</span>}</dd></div>
+        <div><dt>当前列表最新一条</dt><dd className="mono">{latest ? hm(latest.firstSeen || latest.ts) : '—'}{latest && <span className="news-kpi-sub">{sourceLabel(latest.source)}</span>}</dd></div>
       </dl>
 
       <div className="news-grid">

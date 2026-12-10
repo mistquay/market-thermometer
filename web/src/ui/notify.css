@@ -31,6 +31,20 @@
   .notify-card.notify-urgent { border-left-color: var(--bad); }
   .notify-card.notify-important { border-left-color: var(--warn); }
   .notify-card.notify-general { border-left-color: var(--accent); }
+  .notify-pill {
+    align-self: flex-end;
+    padding: 6px 12px;
+    border: 1px solid var(--line-strong);
+    border-left-width: 3px;
+    border-radius: var(--radius);
+    background: var(--panel);
+    box-shadow: var(--shadow-md);
+    color: var(--ink);
+    font-size: 12px;
+    pointer-events: auto;
+  }
+  .notify-pill.notify-urgent { border-left-color: var(--bad); }
+  .notify-pill.notify-important { border-left-color: var(--warn); }
   .notify-meta {
     display: flex;
     flex-wrap: wrap;
