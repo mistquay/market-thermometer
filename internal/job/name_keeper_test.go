@@ -175,6 +175,37 @@ func TestNameKeeperFillBatches(t *testing.T) {
 	if calls != 3 || len(k.missed) != 130 {
 		t.Fatalf("calls = %d missed = %d", calls, len(k.missed))
 	}
+	// 请求失败只短暂避让：1 分钟内不重试，5 分钟后可以重试
+	k.now = func() time.Time { return time.Now().Add(time.Minute) }
+	k.Request("600000")
+	if k.Pending() != 0 {
+		t.Fatal("failed batch should back off briefly")
+	}
+	k.now = func() time.Time { return time.Now().Add(nameFillErrRetry + time.Minute) }
+	k.Request("600000")
+	if k.Pending() != 1 {
+		t.Fatal("failed batch should be retried after nameFillErrRetry")
+	}
+}
+
+func TestRefreshNamesScheduledIgnoresFreshness(t *testing.T) {
+	st := openNamesStore(t)
+	ctx := t.Context()
+	sh := ds.Shanghai
+	lister := &fakeLister{names: map[string]string{"600519": "贵州茅台"}}
+	// 前一天收盘后同步刷新过名称
+	r := newNamesRunner(t, st, lister, time.Date(2026, 12, 9, 17, 20, 0, 0, sh))
+	if err := r.refreshNames(ctx, false); err != nil || lister.calls != 1 {
+		t.Fatalf("calls = %d err = %v", lister.calls, err)
+	}
+	// 次日 08:45 盘前：常规同步口径会跳过，盘前刷新必须重新拉清单
+	r.now = func() time.Time { return time.Date(2026, 12, 10, 8, 45, 0, 0, sh) }
+	if err := r.refreshNames(ctx, false); err != nil || lister.calls != 1 {
+		t.Fatalf("sync path should still skip: calls = %d err = %v", lister.calls, err)
+	}
+	if err := r.refreshNamesScheduled(ctx, false); err != nil || lister.calls != 2 {
+		t.Fatalf("premarket refresh should re-list: calls = %d err = %v", lister.calls, err)
+	}
 }
 
 func TestNameKeeperBootstrapRetries(t *testing.T) {

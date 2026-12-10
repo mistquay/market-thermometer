@@ -19,6 +19,8 @@ const (
 	namesPremarket = 8*time.Hour + 45*time.Minute
 	// nameFillMissTTL：腾讯也查不到的代码，这段时间内不再重复查。
 	nameFillMissTTL = 6 * time.Hour
+	// nameFillErrRetry：腾讯请求本身失败（超时、拦截）时，这批代码过这么久就可以重试。
+	nameFillErrRetry = 5 * time.Minute
 	// nameFillPendingMax：待补名队列上限，超出的请求丢弃（下一次请求会再进来）。
 	nameFillPendingMax = 2000
 	// nameFillPace：两次腾讯批量请求之间的间隔。
@@ -56,7 +58,7 @@ func NewNameKeeper(r *Runner, st *store.Store) *NameKeeper {
 	client := &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{Proxy: nil}}
 	return &NameKeeper{
 		store: st, now: time.Now, logf: log.Printf,
-		refresh: r.refreshNames,
+		refresh: r.refreshNamesScheduled,
 		fetch: func(ctx context.Context, codes []string) (map[string]string, error) {
 			return tencent.QuoteNames(ctx, client, codes)
 		},
@@ -231,10 +233,15 @@ func (k *NameKeeper) fillPending(ctx context.Context) {
 			}
 		}
 		now := k.now()
+		// 请求成功但没有返回的代码才算“查不到”；请求失败只短暂避让
+		missedAt := now
+		if err != nil {
+			missedAt = now.Add(nameFillErrRetry - nameFillMissTTL)
+		}
 		k.mu.Lock()
 		for _, c := range codes {
 			if names[c] == "" {
-				k.missed[c] = now
+				k.missed[c] = missedAt
 			}
 		}
 		for c, at := range k.missed {

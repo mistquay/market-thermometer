@@ -89,6 +89,11 @@ func (s *Server) simAccount(w http.ResponseWriter, r *http.Request) {
 	if s.simErr(w, err) {
 		return
 	}
+	for _, o := range v.Orders { // 持仓都来自委托：缺名称的交给后台补名
+		if v.Names[o.Code] == "" {
+			s.names.Request(o.Code)
+		}
+	}
 	writeJSON(w, http.StatusOK, v)
 }
 
@@ -234,7 +239,7 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 	for _, o := range plan.Orders {
 		secs = append(secs, store.Security{Kind: store.SecStock, Code: o.Code}, store.Security{Kind: store.SecFund, Code: o.Code})
 	}
-	rawNames, _ := s.store.SecurityNames(r.Context(), secs)
+	rawNames := s.secNames(r.Context(), secs)
 	names := map[string]string{}
 	for _, o := range plan.Orders {
 		if n := rawNames["stock:"+o.Code]; n != "" {

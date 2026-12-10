@@ -48,6 +48,15 @@ var secNameEndpoints = []secNameEndpoint{
 	{"/api/tdx/top-board?type=rise", listAt("items")},
 	{"/api/stocks/watch", listAt()},
 	{"/api/securities/search?q=600519", listAt("items")},
+	{"/api/screener?kind=all&limit=10", listAt("items")},
+	{"/api/portfolios", func(resp any) []map[string]any {
+		var out []map[string]any
+		for _, p := range listAt()(resp) {
+			out = append(out, listAt("items")(p)...)
+		}
+		return out
+	}},
+	{"/api/industry/attribution?portfolio=1", listAt("holdings")},
 	{"/api/calendar/events", func(resp any) []map[string]any {
 		var out []map[string]any
 		for _, it := range listAt("items")(resp) {
@@ -91,11 +100,24 @@ func seedSecNames(t *testing.T, st *store.Store, codes ...string) {
 			t.Fatal(err)
 		}
 	}
-	day := now.In(ds.Shanghai).AddDate(0, 0, 5).Format(time.DateOnly)
+	eventDay := now.In(ds.Shanghai).AddDate(0, 0, 5).Format(time.DateOnly)
 	if err := st.ImportCorporateEvents(ctx, []store.CorporateEvent{
-		{Kind: store.SecStock, Code: "600519", Type: "earnings", Date: day, Title: "业绩预告", Source: "csv"},
-		{Kind: store.SecStock, Code: "920000", Type: "unlock", Date: day, Title: "限售解禁", Source: "csv"},
+		{Kind: store.SecStock, Code: "600519", Type: "earnings", Date: eventDay, Title: "业绩预告", Source: "csv"},
+		{Kind: store.SecStock, Code: "920000", Type: "unlock", Date: eventDay, Title: "限售解禁", Source: "csv"},
 	}, now); err != nil {
+		t.Fatal(err)
+	}
+	// 选股截面：两只证券各一根日线
+	day := now.In(ds.Shanghai).AddDate(0, 0, -1).Format(time.DateOnly)
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{
+		"600519": {{Date: day, Close: 1500, Mult: 1}}, "510300": {{Date: day, Close: 4, Mult: 1}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 组合（id=1）：股票、场内基金、北交所股票
+	if _, err := st.SavePortfolio(ctx, store.Portfolio{Name: "契约", Items: []store.PortfolioItem{
+		{Kind: store.SecStock, Code: "600519", Weight: 1}, {Kind: store.SecFund, Code: "510300", Weight: 1}, {Kind: store.SecStock, Code: "920000", Weight: 1},
+	}}, now); err != nil {
 		t.Fatal(err)
 	}
 	all := map[string]string{"600519": "贵州茅台", "510300": "沪深300ETF", "920000": "安徽凤凰"}
@@ -182,5 +204,32 @@ func TestSecurityEndpointsMissingNameIsEmptyAndQueued(t *testing.T) {
 	items := listAt("items")(getJSON(t, h, cookies, "/api/tdx/top-board?type=rise"))
 	if fmt.Sprint(items[0]["name"]) != "安徽凤凰" {
 		t.Fatalf("补名后应返回名称：%v", items)
+	}
+}
+
+func TestScreenerFillsNamesMissingFromCachedSnapshot(t *testing.T) {
+	h, st, keeper := newSecNameServer(t, secNameFake())
+	seedSecNames(t, st) // 先不给任何名称：选股快照建好时名称为空
+	cookies := testAdminCookies(t, h)
+	items := listAt("items")(getJSON(t, h, cookies, "/api/screener?kind=all&limit=10"))
+	if len(items) != 2 {
+		t.Fatalf("items = %v", items)
+	}
+	for _, it := range items {
+		if it["name"] != "" {
+			t.Fatalf("缺名称时 name 应为空：%v", it)
+		}
+	}
+	if keeper.Pending() != 2 {
+		t.Fatalf("pending = %d", keeper.Pending())
+	}
+	if err := st.SaveNames(t.Context(), map[string]string{"600519": "贵州茅台", "510300": "沪深300ETF"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// 快照仍是缓存的旧快照，结果页按最新名称补齐
+	for _, it := range listAt("items")(getJSON(t, h, cookies, "/api/screener?kind=all&limit=10")) {
+		if n, _ := it["name"].(string); n == "" || n == it["code"] {
+			t.Fatalf("补名后应返回名称：%v", it)
+		}
 	}
 }
