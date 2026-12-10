@@ -18,7 +18,8 @@ type FundamentalSource struct {
 	Client   *http.Client
 	Endpoint string
 	Codes    []string
-	lastCall time.Time
+	// Pacer 是限速与熔断，nil 时用进程级共享的 ds.Eastmoney：与事件、研报、datacenter 指标共用同一风控面。
+	Pacer *ds.Pacer
 }
 
 type pageReply[T any] struct {
@@ -46,6 +47,10 @@ func fundamentalPages[T any](ctx context.Context, source *FundamentalSource, rep
 	if client == nil {
 		client = &http.Client{Timeout: 12 * time.Second}
 	}
+	pacer := source.Pacer
+	if pacer == nil {
+		pacer = ds.Eastmoney
+	}
 	endpoint := source.Endpoint
 	if endpoint == "" {
 		endpoint = datacenterURL
@@ -54,16 +59,12 @@ func fundamentalPages[T any](ctx context.Context, source *FundamentalSource, rep
 	var out []T
 	const maxPages = 100
 	for page := 1; page <= maxPages; page++ {
-		if delay := time.Until(source.lastCall.Add(time.Second)); delay > 0 {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(delay):
-			}
+		if err := pacer.Wait(ctx); err != nil {
+			return nil, err
 		}
-		source.lastCall = time.Now()
 		q.Set("pageNumber", strconv.Itoa(page))
 		body, err := ds.GetBodyOnce(ctx, client, endpoint+"?"+q.Encode(), nil)
+		pacer.Observe(err)
 		if err != nil {
 			return nil, err
 		}

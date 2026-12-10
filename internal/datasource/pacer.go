@@ -25,9 +25,17 @@ type Pacer struct {
 // 参考 simonlin1212/a-stock-data (Apache-2.0)「东财防封铁律」——串行、间隔 ≥1s + 随机抖动，被拒后暂停。
 var Eastmoney = &Pacer{Name: "东财", Interval: 1200 * time.Millisecond, Jitter: 400 * time.Millisecond, Cooldown: 10 * time.Minute}
 
+// TencentKline 是腾讯 web.ifzq.gtimg.cn（fqkline）共用的被拒熔断：个股日线源与指数备用源打到同一主机、
+// 同一 WAF，一处被拦截（501/403/429）后两边一起暂停。Interval 为 0：限速间隔由各调用方自己控制
+// （腾讯个股源的 interval_ms 配置），这里只共享熔断状态。
+var TencentKline = &Pacer{Name: "腾讯", Cooldown: 30 * time.Minute}
+
 // Wait 预约下一个请求时隙并等待。熔断期内直接报错；若 ctx 截止时间早于时隙则不预约、立即报错，
-// 避免排队请求堆积。
+// 避免排队请求堆积。nil Pacer 不限速。
 func (p *Pacer) Wait(ctx context.Context) error {
+	if p == nil {
+		return nil
+	}
 	p.mu.Lock()
 	now := time.Now()
 	if now.Before(p.blockedUntil) {
@@ -59,9 +67,9 @@ func (p *Pacer) Wait(ctx context.Context) error {
 	}
 }
 
-// Observe 根据请求结果更新熔断：被拒（403/429/501）后暂停 Cooldown。
+// Observe 根据请求结果更新熔断：被拒（403/429/501）后暂停 Cooldown。nil Pacer 忽略。
 func (p *Pacer) Observe(err error) {
-	if !IsBlocked(err) || p.Cooldown <= 0 {
+	if p == nil || !IsBlocked(err) || p.Cooldown <= 0 {
 		return
 	}
 	p.mu.Lock()

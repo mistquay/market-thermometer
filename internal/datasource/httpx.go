@@ -13,6 +13,7 @@ import (
 const UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 
 // GetBody 发起 GET 请求并返回响应体；网络错误和 5xx 会重试（共 3 次，退避 2s/5s）。
+// 429 / 403 / 501 视为限流或封禁（见 IsBlocked），不重试：几秒内重试只会延长封禁。
 func GetBody(ctx context.Context, c *http.Client, url string, header map[string]string) ([]byte, error) {
 	return getWithBackoff(ctx, c, url, header, []time.Duration{0, 2 * time.Second, 5 * time.Second})
 }
@@ -66,7 +67,8 @@ func getOnce(ctx context.Context, c *http.Client, url string, header map[string]
 	}
 	if resp.StatusCode != http.StatusOK {
 		RecordSourceHealth(url, resp.StatusCode, time.Since(started), true)
-		retry := (resp.StatusCode >= 500 && resp.StatusCode != http.StatusNotImplemented) || resp.StatusCode == 429
+		// 429 与 IsBlocked 口径一致按限流处理，交给调用方的冷却 / 熔断，不在这里重试。
+		retry := resp.StatusCode >= 500 && resp.StatusCode != http.StatusNotImplemented
 		return nil, retry, &HTTPError{Status: resp.StatusCode}
 	}
 	RecordSourceHealth(url, resp.StatusCode, time.Since(started), false)

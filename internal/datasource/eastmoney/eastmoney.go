@@ -26,7 +26,7 @@ func init() {
 	plugin.MustRegister(plugin.Manifest{Name: Name, Kind: plugin.KindMetric, Label: "东方财富",
 		Description: "国债收益率、两融、流通市值（datacenter）；K 线（push2his）会封 IP，失败后短路 10 分钟"})
 	ds.Register(Name, func(env ds.Env) (ds.Source, error) {
-		return &Source{http: env.HTTP, now: env.Now}, nil
+		return &Source{http: env.HTTP, now: env.Now, pacer: ds.Eastmoney}, nil
 	})
 }
 
@@ -36,6 +36,9 @@ type Source struct {
 
 	mu                sync.Mutex
 	klineBlockedUntil time.Time
+
+	// pacer 是 datacenter 请求的限速与熔断，nil 时用进程级共享的 ds.Eastmoney（与事件、研报、财报共用）。
+	pacer *ds.Pacer
 }
 
 func (s *Source) Name() string { return Name }
@@ -184,6 +187,13 @@ func SumAmount(a, b []Bar) []ds.Point {
 
 const datacenterURL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 
+func (s *Source) emPacer() *ds.Pacer {
+	if s.pacer != nil {
+		return s.pacer
+	}
+	return ds.Eastmoney
+}
+
 func (s *Source) datacenter(ctx context.Context, report, dateCol, valCol string, from, to time.Time) ([]ds.Point, error) {
 	var out []ds.Point
 	for page := 1; ; page++ {
@@ -197,7 +207,11 @@ func (s *Source) datacenter(ctx context.Context, report, dateCol, valCol string,
 			"filter": {fmt.Sprintf("(%s>='%s')(%s<='%s')",
 				dateCol, from.Format("2006-01-02"), dateCol, to.Format("2006-01-02"))},
 		}
+		if err := s.emPacer().Wait(ctx); err != nil {
+			return nil, fmt.Errorf("datacenter %s: %w", report, err)
+		}
 		body, err := ds.GetBody(ctx, s.http, datacenterURL+"?"+q.Encode(), nil)
+		s.emPacer().Observe(err)
 		if err != nil {
 			return nil, fmt.Errorf("datacenter %s: %w", report, err)
 		}
