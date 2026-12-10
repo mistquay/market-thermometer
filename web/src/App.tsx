@@ -34,6 +34,7 @@ import { useTheme } from './theme'
 import type { PaletteAction } from './CommandPalette'
 import Login from './Login'
 import { ErrorBoundary } from './ui/ErrorBoundary'
+import { SpinnerBlock } from './ui/StateViews'
 import { OverviewDataContext } from './overviewContext'
 import type { Overview as OverviewData } from './api'
 import { AlertCenter } from './PriceAlerts'
@@ -296,11 +297,7 @@ export default function App() {
   ]
 
   if (auth === 'checking') {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--bg)]">
-        <div className="h-6 w-6 animate-spin rounded-full border-2 border-[var(--line-strong)] border-t-[var(--accent)]" />
-      </div>
-    )
+    return <SpinnerBlock className="min-h-screen bg-[var(--bg)]" label="正在验证登录状态" />
   }
   if (auth === 'out' || auth === 'setup') return <Login needsSetup={auth === 'setup'} onDone={() => setAuth('in')} />
 
@@ -510,11 +507,7 @@ export default function App() {
           <CriticalNewsBanner />
           <ErrorBoundary resetKey={path}>
             <Suspense
-              fallback={
-                <div className="flex min-h-[260px] items-center justify-center">
-                  <div className="h-6 w-6 animate-spin rounded-full border-2 border-[var(--line-strong)] border-t-[var(--accent)]" />
-                </div>
-              }
+              fallback={<SpinnerBlock className="min-h-[260px]" label="正在加载页面" />}
             >
               {page.el()}
             </Suspense>
@@ -602,7 +595,7 @@ function AIButton() {
   return <>
     <button ref={buttonRef} type="button" className="btn btn-ghost gap-1 text-xs" aria-expanded={open} aria-label="打开 AI 副驾" onClick={() => setOpen(value => !value)}><Bot className="h-3.5 w-3.5 text-[var(--accent)]" /><span className="hidden sm:inline">AI 副驾</span></button>
     {open && <aside ref={drawerRef} aria-label="AI 副驾" className="fixed right-3 top-16 z-50 flex w-[min(460px,calc(100vw-1.5rem))] flex-col rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl">
-      <Suspense fallback={<div className="flex h-24 items-center justify-center"><div className="h-5 w-5 animate-spin rounded-full border-2 border-[var(--line-strong)] border-t-[var(--accent)]" /></div>}>
+      <Suspense fallback={<SpinnerBlock className="h-24" size="sm" label="正在加载 AI 副驾" />}>
         <AIDrawer onClose={() => setOpen(false)} />
       </Suspense>
     </aside>}
