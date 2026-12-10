@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { formatDuration, initHeadline, initPhaseNote, initPhasePercent, initSettledCount, initVisible } from './initModel.ts'
+
+const phase = (key, state, extra = {}) => ({ key, label: key, unlocks: '', estimate: '约 1 分钟', state, ...extra })
+const status = (state, phases, extra = {}) => ({ state, phases, needed: false, ...extra })
+
+test('progress is visible only while running or paused', () => {
+  assert.equal(initVisible(status('running', [])), true)
+  assert.equal(initVisible(status('paused', [])), true)
+  assert.equal(initVisible(status('done', [])), false)
+  assert.equal(initVisible(status('idle', [])), false)
+  assert.equal(initVisible(null), false)
+})
+
+test('settled count grows when a phase finishes, so the page reloads its data', () => {
+  const before = status('running', [phase('core', 'running'), phase('names', 'pending')])
+  const after = status('running', [phase('core', 'partial'), phase('names', 'running')])
+  assert.equal(initSettledCount(before), 0)
+  assert.equal(initSettledCount(after), 1)
+})
+
+test('headline says what is happening in plain words', () => {
+  const running = status('running', [phase('core', 'done'), phase('names', 'running', { label: '证券清单与名称' }), phase('stocks', 'pending')], { current: 'names' })
+  assert.equal(initHeadline(running), '正在初始化：证券清单与名称（已完成 1/3 个阶段）')
+  assert.match(initHeadline(status('paused', [phase('core', 'done')])), /已暂停/)
+  assert.equal(initHeadline(status('done', [phase('core', 'done'), phase('stocks', 'failed')])), '初始化结束，个别阶段未成功')
+  assert.equal(initHeadline({ ...status('idle', []), needed: true }), '还没有核心历史数据，需要先初始化')
+})
+
+test('full-market phase shows coverage and ETA instead of a bare number', () => {
+  const stocks = phase('stocks', 'running', { done: 1200, total: 5400 })
+  assert.equal(initPhasePercent(stocks), 22)
+  assert.equal(initPhaseNote(stocks, status('running', [stocks], { etaSec: 3 * 3600 + 25 * 60 })), '已有日线 1200 / 5400 只 · 预计还需约 3 小时 25 分')
+  assert.equal(initPhasePercent(phase('core', 'running')), null)
+  assert.equal(initPhaseNote(phase('core', 'pending'), status('running', [])), '预计约 1 分钟')
+  assert.equal(initPhaseNote(phase('names', 'partial', { detail: '只取到 0 条名称' }), status('running', [])), '只取到 0 条名称')
+})
+
+test('durations', () => {
+  assert.equal(formatDuration(0), '')
+  assert.equal(formatDuration(45), '约 45 秒')
+  assert.equal(formatDuration(61), '约 2 分钟')
+  assert.equal(formatDuration(7260), '约 2 小时 1 分')
+})

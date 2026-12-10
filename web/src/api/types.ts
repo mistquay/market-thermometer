@@ -193,6 +193,16 @@ export type Overview = {
   phase?: string
   recentEvents?: SignalEvent[] | null
 }
+export type InitPhaseState = 'pending' | 'running' | 'done' | 'partial' | 'failed' | 'skipped'
+export type InitPhase = {
+  key: 'core' | 'names' | 'watchlist' | 'stocks' | 'derived'; label: string; unlocks: string; estimate: string; state: InitPhaseState
+  detail?: string; attempts?: number; done?: number; total?: number; startedAt?: string; finishedAt?: string; retryAt?: string
+}
+/** V3 首次初始化（GET /api/init）。 */
+export type InitStatus = {
+  state: 'idle' | 'running' | 'paused' | 'done'; reason?: string; startedAt?: string; finishedAt?: string
+  phases: InitPhase[]; current?: string; waiting?: string; etaSec?: number; needed: boolean
+}
 export type CoreInputStatus = 'ok' | 'stale' | 'short' | 'missing' | 'disabled'
 export type CoreInput = {
   role: string; metric: string; label: string; status: CoreInputStatus; count: number

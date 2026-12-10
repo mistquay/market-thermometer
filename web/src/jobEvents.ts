@@ -41,3 +41,8 @@ export function jobFinishToast(job: JobLike, label: string): JobFinishToast {
 export function jobFinishShouldReload(detail: Pick<JobFinishedDetail, 'state'> | null | undefined): boolean {
   return !!detail && detail.state !== 'failed'
 }
+
+/** V3：全市场回填按片执行，每片结束都会产生一次“任务结束”；这些中间片不弹提示（仍广播刷新）。 */
+export function jobFinishQuiet(job: Pick<JobLike, 'kind' | 'state'>): boolean {
+  return job.kind === 'init-stocks' && job.state === 'done'
+}

@@ -33,6 +33,7 @@ import TdxMonitorSection from './TdxMonitorCards'
 import { ErrorState } from './ui/StateViews'
 import { replaceHashQuery } from './hashRoute'
 import { PositionBlockedNotice } from './PositionBlocked'
+import { InitProgress } from './InitProgress'
 
 type GaugeZone = { from: number; to: number; color: string; label?: string }
 const overviewTabs = [
@@ -592,23 +593,15 @@ export default function Overview() {
         <div className="page-head">
           <div>
             <h1>今日市场</h1>
-            <p className="sub">首次启动尚未拉取行情数据，同步完成后即可生成今日温度与仓位结论。</p>
+            <p className="sub">首次启动会自动补齐数据：核心指标就绪后（通常几分钟）这里显示今日温度与仓位建议。</p>
           </div>
         </div>
-        <div className="panel flex flex-col items-center justify-center gap-4 py-16 text-center">
-          <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
-            <Sparkles className="h-6 w-6" />
-          </span>
-          <div>
-            <div className="text-base font-semibold text-[var(--ink)]">只需一步：同步核心指数与市场指标</div>
-            <p className="mt-1 mb-0 text-xs text-[var(--ink-2)]">同步核心指数与市场指标后，首页会显示温度和仓位参考。</p>
-          </div>
-          <button type="button" className="btn btn-primary" disabled={syncing} onClick={quickSyncToday}>
-            {syncing ? '正在同步…' : '同步今日数据'}
-          </button>
-          {syncError && <p className="error" role="alert">{syncError}</p>}
-          {syncNotice && <p className="muted" role="status">{syncNotice}</p>}
-        </div>
+        {/* V3：不再要求用户点“同步今日数据”（空库时极速同步必然失败），改为显示自动初始化的阶段进度。 */}
+        <InitProgress variant="full" onPhaseSettled={() => reloadAll(false)} />
+        <p className="muted m-0 flex items-center gap-1.5 text-xs">
+          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+          长时间没有进展时，可在「数据同步」页查看任务日志。
+        </p>
         <MarketBreadthPanel data={breadth} error={breadthError} />
         <ResearchBrief key={`${route.date}:${route.revision}`} initialDate={route.date} />
       </div>
@@ -651,6 +644,8 @@ export default function Overview() {
           <span>今日有 1 个辅助指标尚未披露，当前温度已按其余指标平滑估算，不影响长期参考。</span>
         </div>
       )}
+
+      <InitProgress variant="compact" onPhaseSettled={() => reloadAll(false)} />
 
       {data.positionBlocked && <PositionBlockedNotice blocked={data.positionBlocked} />}
 
