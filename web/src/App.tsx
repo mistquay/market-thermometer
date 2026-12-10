@@ -271,10 +271,10 @@ export default function App() {
   }, [auth, mobileOpen])
 
   const actions: PaletteAction[] = [
-    { key: 'sync', title: '极速刷新首页与自选', search: 'sync refresh 数据同步', run: () => {
+    { key: 'sync', title: '同步今日数据（首页与自选）', search: 'sync refresh 数据同步 极速刷新首页与自选', run: () => {
       api.startSyncFast().then(job => {
         location.hash = `#/overview?sync=${job.id}`
-        toast.info('正在刷新首页与自选')
+        toast.info('正在同步今日数据')
       }, (err: Error) => toast.error(err.message))
     } },
     // WP-5 U1：AI Key / 模型配置直达，已在设置页时由 Settings 监听 hashchange 切换 tab。

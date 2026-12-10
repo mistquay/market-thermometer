@@ -604,7 +604,7 @@ export default function Overview() {
             <p className="mt-1 mb-0 text-xs text-[var(--ink-2)]">同步核心指数与市场指标后，首页会显示温度和仓位参考。</p>
           </div>
           <button type="button" className="btn btn-primary" disabled={syncing} onClick={quickSyncToday}>
-            {syncing ? '正在同步…' : '刷新首页与自选（极速）'}
+            {syncing ? '正在同步…' : '同步今日数据'}
           </button>
           {syncError && <p className="error" role="alert">{syncError}</p>}
           {syncNotice && <p className="muted" role="status">{syncNotice}</p>}
@@ -661,7 +661,7 @@ export default function Overview() {
           </dl>
           <button type="button" className="btn btn-primary" disabled={syncing} onClick={quickSyncToday} title="更新大盘温度、自选、模拟盘标的和核心 ETF">
             <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin motion-reduce:animate-none' : ''}`} />
-            {syncing ? '正在同步…' : '刷新首页与自选（极速）'}
+            {syncing ? '正在同步…' : '同步今日数据'}
           </button>
         </div>
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs">

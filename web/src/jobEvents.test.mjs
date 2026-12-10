@@ -30,7 +30,7 @@ test('a newer job that started and finished between two polls is reported', () =
 })
 
 test('finish toast and event payload describe the outcome', () => {
-  assert.deepEqual(jobFinishToast(job(1, 'done'), '刷新首页与自选'), { kind: 'success', message: '刷新首页与自选已完成' })
+  assert.deepEqual(jobFinishToast(job(1, 'done'), '同步今日数据'), { kind: 'success', message: '同步今日数据已完成' })
   assert.equal(jobFinishToast(job(1, 'failed'), 'X').kind, 'error')
   assert.equal(jobFinishToast(job(1, 'partial'), 'X').kind, 'warn')
   assert.equal(jobFinishToast(job(1, 'canceled'), 'X').kind, 'info')
