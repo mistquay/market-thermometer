@@ -128,7 +128,7 @@ export function NotesBox({ target, label }: { target: string; label?: string }) 
                   >
                     编辑
                   </button>
-                  <button className="btn btn-ghost text-[var(--bad)]" onClick={() => remove(n.id)}>
+                  <button type="button" className="btn btn-ghost text-[var(--bad)]" aria-label={`删除笔记「${n.title}」`} title="删除笔记" onClick={() => remove(n.id)}>
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>

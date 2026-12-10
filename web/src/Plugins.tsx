@@ -317,12 +317,14 @@ export default function Plugins() {
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 placeholder="搜索插件名称或标签…"
+                aria-label="搜索插件"
                 className="h-8.5 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] pr-8 pl-9 text-xs text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:outline-none"
               />
               {q && (
                 <button
                   type="button"
                   onClick={() => setQ('')}
+                  aria-label="清空搜索"
                   className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[var(--ink-3)] hover:text-[var(--ink)]"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -483,6 +485,7 @@ export default function Plugins() {
                                 type="button"
                                 className="btn btn-ghost h-8 px-2 text-xs"
                                 title="查看子进程状态与日志"
+                                aria-label={`查看「${p.label}」子进程状态与日志`}
                                 onClick={() => setLogModal(p)}
                               >
                                 <Terminal className="h-3.5 w-3.5" />
@@ -508,6 +511,7 @@ export default function Plugins() {
                                 className="btn btn-ghost h-8 px-2 text-xs text-[var(--ink-3)] hover:text-[var(--bad)]"
                                 disabled={isBusy}
                                 title="卸载插件"
+                                aria-label={`卸载插件「${p.label}」`}
                                 onClick={() => uninstall(p)}
                               >
                                 <Trash2 className="h-3.5 w-3.5" />

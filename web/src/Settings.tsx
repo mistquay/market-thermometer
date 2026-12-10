@@ -580,7 +580,7 @@ export default function Settings() {
                           <button className="btn btn-ghost" disabled={!!draft} onClick={() => startEdit(c)}>
                             编辑
                           </button>
-                          <button className="btn btn-ghost text-[var(--bad)]" onClick={() => remove(c)}>
+                          <button type="button" className="btn btn-ghost text-[var(--bad)]" aria-label={`删除通知渠道「${c.name}」`} title="删除通知渠道" onClick={() => remove(c)}>
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </td>

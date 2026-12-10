@@ -334,7 +334,7 @@ export default function Screener() {
   const isRanked = Boolean(f.factorWeights && data?.factorWeights)
   const screenerColumns = useMemo<DataColumn<ScreenerRow>[]>(() => {
     const columns: DataColumn<ScreenerRow>[] = [
-      { key: 'watch', label: '自选', render: (r) => <button type="button" className="cursor-pointer border-0 bg-transparent p-1 text-[var(--ink-3)] hover:text-[var(--warn)]" title={r.watched ? '取消自选' : '加入自选'} onClick={(e) => toggleWatch(r, e)}><Star className={`h-3.5 w-3.5 ${r.watched ? 'fill-[var(--warn)] text-[var(--warn)]' : ''}`} /></button>, sortable: false },
+      { key: 'watch', label: '自选', render: (r) => <button type="button" className="cursor-pointer border-0 bg-transparent p-1 text-[var(--ink-3)] hover:text-[var(--warn)]" title={r.watched ? '取消自选' : '加入自选'} aria-label={`${r.watched ? '取消自选' : '加入自选'} ${r.name || r.code}`} aria-pressed={!!r.watched} onClick={(e) => toggleWatch(r, e)}><Star className={`h-3.5 w-3.5 ${r.watched ? 'fill-[var(--warn)] text-[var(--warn)]' : ''}`} /></button>, sortable: false },
       { key: 'code', label: '代码 / 名称', render: (r) => <><span className="mono font-medium text-[var(--accent)]">{r.code}</span> <span className="ml-2 font-medium text-[var(--ink)]">{r.name || '—'}</span></>, sortValue: (r) => r.code, sortable: false },
     ]
     if (isRanked) {
@@ -494,6 +494,7 @@ export default function Screener() {
                   onClick={(e) => removeCustomPreset(cp, e)}
                   className="rounded-full p-0.5 text-[var(--ink-3)] hover:text-[var(--bad)]"
                   title="删除收藏方案"
+                  aria-label={`删除收藏方案「${cp.name}」`}
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -757,6 +758,7 @@ export default function Screener() {
                 type="button"
                 className="btn h-7 px-2 text-xs"
                 disabled={curPage <= 1}
+                aria-label="上一页"
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
@@ -768,6 +770,7 @@ export default function Screener() {
                 type="button"
                 className="btn h-7 px-2 text-xs"
                 disabled={curPage >= totalPages}
+                aria-label="下一页"
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               >
                 <ChevronRight className="h-3.5 w-3.5" />

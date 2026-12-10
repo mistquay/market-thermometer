@@ -902,6 +902,7 @@ export default function Backtest() {
                                 <button
                                   type="button"
                                   title="删除该自定义模板"
+                                  aria-label="删除该自定义模板"
                                   className="mt-0.5 rounded p-1 text-[var(--ink-3)] opacity-70 hover:bg-[var(--panel-2)] hover:text-[var(--bad)] hover:opacity-100"
                                   onClick={async () => {
                                     const ok = await confirm({
