@@ -6,6 +6,7 @@ import { useToast } from './ui/Feedback'
 import { ErrorBoundary } from './ui/ErrorBoundary'
 import CompositeConditionRow from './CompositeConditionRow'
 import { describeCondition, isCloseMetric, isPerpMetric, PERP_NOTE } from './compositeConditions'
+import { mergeWatchSnapshot, missedAlertLogs, watchSnapshot } from './priceAlertsModel'
 
 const metrics: Record<AlertMetric, string> = { price: '价格', change_pct: '涨跌幅 (%)', pe_pct: '近 5 年 PE 分位 (%)', rsi14: 'RSI(14)' }
 const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对' }
@@ -218,8 +219,8 @@ export function AlertCenter({ createOpen, onCreateClose }: { createOpen: boolean
     let active = true
     api.alertWatchStatuses().then((items) => {
       if (!active) return
-      const snapshot = Object.fromEntries(items.filter((item) => !watchStatusEvents.current.has(item.topic)).map((item) => [item.topic, item]))
-      setWatchStatuses((current) => ({ ...snapshot, ...current }))
+      const snapshot = watchSnapshot(items, watchStatusEvents.current)
+      setWatchStatuses((current) => mergeWatchSnapshot(snapshot, current))
     }).catch(() => { /* SSE remains available when the snapshot cannot be read. */ })
     return () => { active = false }
   }, [])
@@ -234,7 +235,7 @@ export function AlertCenter({ createOpen, onCreateClose }: { createOpen: boolean
     api.alertWatchStatuses().then((items) => setWatchStatuses(Object.fromEntries(items.map((item) => [item.topic, item]))), () => {})
     const baseline = lastLogId.current
     api.priceAlertLogs(10).then((items) => {
-      const missed = items.filter((item) => item.id > baseline && item.id > lastLogId.current).sort((a, b) => a.id - b.id)
+      const missed = missedAlertLogs(items, baseline, lastLogId.current)
       if (missed.length === 0) return
       lastLogId.current = Math.max(lastLogId.current, ...missed.map((item) => item.id))
       setRecent(missed[missed.length - 1])
