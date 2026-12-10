@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { useTheme, type Theme } from '../theme'
+import { CHART_NUMERIC_FONT } from '../chartStyle'
 
 // 本文件刻意不从 EChart.tsx 导入 cssVar，避免把 echarts 拉进主包（ECharts 必须保持单分块）。
 function readVar(name: string) {
@@ -24,6 +25,8 @@ export type ChartTheme = {
   bad: string
   tooltipBg: string
   tooltipBorder: string
+  /** WP-9：坐标轴 / 数值标签用的等宽数字字体栈（EChart withTheme 已默认套用到坐标轴）。 */
+  mono: string
 }
 
 export function buildChartTheme(theme: Theme): ChartTheme {
@@ -52,6 +55,7 @@ export function buildChartTheme(theme: Theme): ChartTheme {
     bad: css('--bad'),
     tooltipBg: css('--tooltip-bg') || css('--panel'),
     tooltipBorder: css('--tooltip-border') || css('--line-strong'),
+    mono: CHART_NUMERIC_FONT,
   }
 }
 

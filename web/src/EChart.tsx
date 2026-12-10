@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { applyChartTheme } from './chartStyle'
 import { echarts, type EChartsOption } from './echarts'
 import { useTheme } from './theme'
 
@@ -8,34 +9,21 @@ export function cssVar(name: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
 }
 
-type ChartComponent = Record<string, unknown>
-
-function record(value: unknown): ChartComponent {
-  return value && typeof value === 'object' ? (value as ChartComponent) : {}
-}
-
-function mapComponent(value: unknown, apply: (value: ChartComponent) => ChartComponent): unknown {
-  if (Array.isArray(value)) return value.map(part => apply(record(part)))
-  return value == null ? value : apply(record(value))
-}
-
 function withTheme(option: EChartsOption): EChartsOption {
-  const ink = cssVar('--ink-2')
-  const grid = cssVar('--chart-grid')
-  const border = cssVar('--line-strong')
-  const axis = (item: ChartComponent) => ({ ...item,
-    axisLabel: { color: ink, ...record(item.axisLabel) }, nameTextStyle: { color: ink, ...record(item.nameTextStyle) },
-    axisLine: { ...record(item.axisLine), lineStyle: { color: border, ...record(record(item.axisLine).lineStyle) } },
-    splitLine: { ...record(item.splitLine), lineStyle: { color: grid, ...record(record(item.splitLine).lineStyle) } },
-  })
-  return { ...option, textStyle: { color: ink, ...record(option.textStyle) },
-    xAxis: mapComponent(option.xAxis, axis), yAxis: mapComponent(option.yAxis, axis),
-    legend: mapComponent(option.legend, legend => ({ pageIconColor: ink, pageIconInactiveColor: border, ...legend,
-      textStyle: { color: ink, ...record(legend.textStyle) }, pageTextStyle: { color: ink, ...record(legend.pageTextStyle) } })),
-    tooltip: mapComponent(option.tooltip, tooltip => ({ backgroundColor: cssVar('--tooltip-bg'), borderColor: cssVar('--tooltip-border'), ...tooltip,
-      textStyle: { color: cssVar('--ink'), ...record(tooltip.textStyle) } })),
-  }
+  return applyChartTheme(option, cssVar)
 }
+
+// 坐标轴用自托管的 JetBrains Mono 绘制在 canvas 上；字体晚于首帧到达时 canvas 不会自动重绘，
+// 所以等字体加载完再 setOption 一次（只在字体尚未就绪时触发）。
+const monoFontReady: Promise<unknown> | null = (() => {
+  try {
+    const fonts = typeof document === 'undefined' ? undefined : document.fonts
+    if (!fonts || fonts.check('12px "JetBrains Mono"')) return null
+    return fonts.load('12px "JetBrains Mono"').catch(() => undefined)
+  } catch {
+    return null
+  }
+})()
 
 /** 通用 ECharts 容器，尺寸跟随容器宽度。 */
 export default function EChart({
@@ -54,6 +42,14 @@ export default function EChart({
   const { theme } = useTheme()
   const onReadyRef = useRef(onReady)
   onReadyRef.current = onReady
+  const [fontEpoch, setFontEpoch] = useState(0)
+
+  useEffect(() => {
+    if (!monoFontReady) return
+    let alive = true
+    void monoFontReady.then(() => { if (alive) setFontEpoch(1) })
+    return () => { alive = false }
+  }, [])
 
   useEffect(() => {
     const node = el.current
@@ -92,7 +88,7 @@ export default function EChart({
       }
     })
     return () => cancelAnimationFrame(raf)
-  }, [option, height, replaceMerge, theme])
+  }, [option, height, replaceMerge, theme, fontEpoch])
 
   return <div ref={el} className="w-full min-w-0" style={{ height, width: '100%' }} />
 }

@@ -259,19 +259,7 @@ export default function History() {
           itemStyle: { color: inkMain },
           areaStyle: hasOverlay
             ? undefined
-            : {
-                color: {
-                  type: 'linear',
-                  x: 0,
-                  y: 0,
-                  x2: 0,
-                  y2: 1,
-                  colorStops: [
-                    { offset: 0, color: theme === 'dark' ? 'rgba(241, 245, 249, 0.10)' : 'rgba(15, 23, 42, 0.08)' },
-                    { offset: 1, color: 'rgba(241, 245, 249, 0.00)' },
-                  ],
-                },
-              },
+            : { color: inkMain, opacity: theme === 'dark' ? 0.1 : 0.08 },
         },
         ...extraIndexSeries,
         {

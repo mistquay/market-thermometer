@@ -122,19 +122,7 @@ export function metricLine(points: Point[], name: string, format: (v: number) =>
         sampling: 'lttb',
         lineStyle: { width: 1.8, color: accent },
         itemStyle: { color: accent },
-        areaStyle: {
-          color: {
-            type: 'linear',
-            x: 0,
-            y: 0,
-            x2: 0,
-            y2: 1,
-            colorStops: [
-              { offset: 0, color: theme === 'dark' ? 'rgba(59, 130, 246, 0.20)' : 'rgba(37, 99, 235, 0.14)' },
-              { offset: 1, color: 'rgba(59, 130, 246, 0.00)' },
-            ],
-          },
-        },
+        areaStyle: { color: accent, opacity: theme === 'dark' ? 0.2 : 0.14 },
       },
     ],
   }
