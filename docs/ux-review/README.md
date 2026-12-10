@@ -91,6 +91,7 @@
 | `track-record` | 战绩条（`TrackRecordChip`）根元素 | S5、S6 |
 | `data-status` | 首页数据状态行或面板 | S1 首屏 |
 | `health-dot` | 顶栏数据状态点；加 `data-status="ok|stale|missing|partial|suspect"` | S8 |
+| `search` / `market-status` | 顶栏全局搜索按钮 / 顶栏市场状态（带 `data-phase`）（V7） | 导航 |
 | `health-fix` | 数据状态弹层里的一键修复按钮 | S8 |
 | `unusual` | 盘中异动面板 | S2 |
 | `notification` | 悬浮通知的根元素 | S4 |
