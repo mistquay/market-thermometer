@@ -39,6 +39,7 @@ type NewsItem struct {
 	Market        string   `json:"market"`
 	FirstSeen     int64    `json:"firstSeen"`
 	Sources       []string `json:"sources"`
+	Category      string   `json:"category"` // V11 规则分类（store.ClassifyNews），入库时计算
 	LLMSentiment  string   `json:"llmSentiment,omitempty"`
 	LLMsectors    []string `json:"llmSectors,omitempty"`
 	LLMConfidence float64  `json:"llmConfidence,omitempty"`

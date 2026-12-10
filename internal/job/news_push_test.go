@@ -454,3 +454,67 @@ func TestNewsHubFetchOnceSubmitsToPusher(t *testing.T) {
 		t.Fatalf("一次性抓取路径也应触发推送：%d", len(fake.messages()))
 	}
 }
+
+// V11：机器人推送与网页通知共用 news.notify 的分类阈值；盘中异动快讯永不推送。
+func TestNewsPushUsesSharedNotifyThresholds(t *testing.T) {
+	boost := true
+	notify := config.NewsNotify{Thresholds: map[string]int{"mine": 1, "macro": 2, "announcement": 2, "industry": 3, "overseas": 3, "crypto": 0, "market": 3}, MineBoost: &boost, PerMinute: 3}
+	cases := []struct {
+		name       string
+		source     string
+		category   string
+		importance int
+		mine       bool
+		want       int
+	}{
+		{"宏观重要", "cls_telegraph", "macro", 2, false, 1},
+		{"行业重要不推", "cls_telegraph", "industry", 2, false, 0},
+		{"行业重要但与我相关降一级", "cls_telegraph", "industry", 2, true, 1},
+		{"与我相关的一般级别", "eastmoney_notice", "announcement", 1, true, 1},
+		{"加密紧急也不推", "coindesk_rss", "crypto", 3, false, 0},
+		{"盘中异动与我相关也不推", "tdx_unusual", "market", 1, true, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			fake := &fakePushSend{}
+			clock := time.UnixMilli(2_000_000_000_000)
+			var interest map[string]struct{}
+			codes := []string{"600519"}
+			if tc.mine {
+				interest = map[string]struct{}{"600519": {}}
+			}
+			p := newTestNewsPusher(t, st, enabledPushConfig(), fake, testPushChannels(), interest, func() time.Time { return clock })
+			p.SetNotify(func() config.NewsNotify { return notify })
+			item := pushItem("a", tc.importance, codes)
+			item.Source, item.Category = tc.source, tc.category
+			p.handle(context.Background(), item)
+			if got := len(fake.messages()); got != tc.want {
+				t.Fatalf("发送条数=%d，期望 %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// 配置里还没有 news.notify（未经 Normalize 推导）时，机器人推送沿用 news.push 的旧阈值，不会突然换成默认矩阵。
+func TestNewsPushFallsBackToPushThresholdsWithoutNotify(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	fake := &fakePushSend{}
+	clock := time.UnixMilli(2_000_000_000_000)
+	p := newTestNewsPusher(t, st, enabledPushConfig(), fake, testPushChannels(), nil, func() time.Time { return clock })
+	p.SetNotify(func() config.NewsNotify { return config.NewsNotify{} })
+	item := pushItem("macro", 2, nil)
+	item.Category = "macro" // 默认矩阵下宏观 ≥重要会推；旧口径全局阈值是 3，不推
+	p.handle(context.Background(), item)
+	if got := len(fake.messages()); got != 0 {
+		t.Fatalf("缺 news.notify 时应沿用旧阈值（3），实际推送 %d 条", got)
+	}
+}

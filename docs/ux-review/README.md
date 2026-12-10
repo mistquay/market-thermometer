@@ -96,6 +96,10 @@
 | `unusual` | 盘中异动面板 | S2 |
 | `notification` | 悬浮通知的根元素 | S4 |
 | `news-bell` / `news-panel` | 顶栏资讯铃铛 / 资讯弹层或资讯页列表 | S4 |
+| `news-list` / `news-item` / `news-detail` / `news-filters` | 资讯页中栏列表 / 每一条 / 右栏详情 / 左栏筛选（V11） | S4、资讯页 |
+| `important-news` | 首页“重要资讯”窄栏（V11） | S1 |
+| `focused-news` | 看盘页里从通知点进来的那条资讯（`?news=<id>` 高亮）（V11） | S4（落地页显示该公告） |
+| `notify-settings` | 通知设置（分类 × 级别阈值矩阵）（V11） | 设置 |
 | `last-price` | 看盘页头部现价 | S3（比较两次快照是否变化） |
 | `preset` | 选股方案卡片（每张卡片一个） | S6 |
 | `factor-research-tab` / `factor-conclusion` | 因子研究入口（V13 已移到研究区 `#/research/factors`，选股页不再有 tab）/ 因子研究的一句话结论与强弱图（V13） | S6 |
