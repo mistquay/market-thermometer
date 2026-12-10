@@ -23,6 +23,11 @@ type ScoreResult struct {
 	Sources map[market.Role]string
 	Events  int
 	State   engine.State
+
+	// 供收盘后记录信号战绩（RecordScoreSignals）使用。
+	params    engine.Params
+	days      []engine.Day
+	allEvents []engine.Event
 }
 
 // LoadDays 读取该市场各角色的原始数据，按参数 p 计算全部交易日得分（只读，不写库）。
@@ -173,7 +178,7 @@ func Score(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market,
 		return nil, err
 	}
 	days, states, events := out.Days, out.States, out.Events
-	res := &ScoreResult{Version: p.Version(), Sources: sources}
+	res := &ScoreResult{Version: p.Version(), Sources: sources, params: p, days: days, allEvents: events}
 	if err := st.ReplaceScoreBundle(ctx, mkt.ID, res.Version, days, states, events); err != nil {
 		return nil, err
 	}

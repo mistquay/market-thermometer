@@ -215,6 +215,36 @@ export type CoreInput = {
 }
 export type ModelHealth = { status: 'green' | 'yellow' | 'red'; message: string; generatedAt: string; periods: { key: string; label: string; from: string; to: string; thermometer: number; layered: number; valuation: number; hold: number; ma200: number; excessValuation: number; excessHold: number; excessMA200: number; maxDDDiff: number; sharpeDiff: number }[] }
 
+export type TrackRecordKind = 'position' | 'timing' | 'alert' | 'screener' | 'news' | 'unusual'
+export type TrackRecordVerdict = 'beats_baseline' | 'lags_baseline' | 'insufficient'
+export type TrackRecordStrategy = { name: string; label: string; cagr: number; totalRet: number; maxDD: number }
+/** 信号战绩（V6 /api/track-record）：回测与上线后的真实跟踪分开；样本不足时上线部分只有次数。 */
+export type TrackRecord = {
+  kind: TrackRecordKind
+  subject: string
+  horizon: number
+  backtest: {
+    kind: TrackRecordKind
+    from: string
+    to: string
+    strategy?: TrackRecordStrategy
+    baseline?: TrackRecordStrategy
+    hold?: TrackRecordStrategy
+    excess: number
+    signals?: number
+    hitRate?: number | null
+    avgRet?: number | null
+    baseRet?: number | null
+    horizon?: number
+    note?: string
+  } | null
+  live: { count: number; n: number; since?: string; horizon: number; hitRate: number | null; avgRet: number | null; avgExcess: number | null; maxDD: number | null }
+  sufficient: boolean
+  verdict: TrackRecordVerdict
+  minSamples: number
+  reason?: string
+}
+
 export type NewsPushConfig = { enabled: boolean; minImportance: number; watchedMinImportance: number; quietStart: string; quietEnd: string; dryRun?: boolean }
 
 export type AppConfig = {

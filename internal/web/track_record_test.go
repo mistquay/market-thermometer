@@ -1,0 +1,122 @@
+package web
+
+import (
+	"encoding/json"
+	"math"
+	"net/http"
+	"testing"
+	"time"
+
+	"market-thermometer/internal/backtest"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/store"
+)
+
+func TestTrackRecordEndpoint(t *testing.T) {
+	h, st := newTestServerStore(t)
+	ck := testAdminCookies(t, h)
+	for _, path := range []string{"/api/track-record", "/api/track-record?kind=nope", "/api/track-record?kind=position&horizon=7"} {
+		if w := do(h, http.MethodGet, path, "", ck, ""); w.Code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+		}
+	}
+	// 空库：没有回测、没有上线记录，verdict 为 insufficient，不报错
+	w := do(h, http.MethodGet, "/api/track-record?kind=position", "", ck, "")
+	var resp trackRecordResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("position: %d %s (%v)", w.Code, w.Body, err)
+	}
+	if resp.Subject != "CN" || resp.Horizon != 20 || resp.Backtest != nil || resp.Reason == "" || resp.Verdict != verdictInsufficient || resp.Sufficient || resp.Live.Count != 0 || resp.MinSamples != job.TrackMinSamples {
+		t.Fatalf("empty position = %+v", resp)
+	}
+	// 上线记录只有次数（样本不足不出比率）
+	now := time.Date(2026, 11, 20, 2, 0, 0, 0, time.UTC)
+	for i, d := range []string{"2026-11-18", "2026-11-19"} {
+		id, _, err := st.AppendSignal(t.Context(), store.SignalRecord{Kind: store.SignalNews, Subject: "600519", EmittedAt: now, TradeDate: d, DedupKey: "news:" + d})
+		if err != nil {
+			t.Fatal(err)
+		}
+		excess := 0.01 * float64(i+1)
+		if err := st.SaveSignalOutcomes(t.Context(), []store.SignalOutcome{{SignalID: id, Horizon: 5, EntryDate: d, ExitDate: d, Ret: 0.02, Excess: &excess}}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w = do(h, http.MethodGet, "/api/track-record?kind=news&subject=600519&horizon=5", "", ck, "")
+	resp = trackRecordResponse{}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("news: %d %s (%v)", w.Code, w.Body, err)
+	}
+	if resp.Live.Count != 2 || resp.Live.N != 2 || resp.Live.AvgRet != nil || resp.Live.Since != "2026-11-18" || resp.Verdict != verdictInsufficient || resp.Backtest != nil {
+		t.Fatalf("news = %+v", resp)
+	}
+	// 选股预设：回测还没算出来时说明原因
+	w = do(h, http.MethodGet, "/api/track-record?kind=screener&subject=garp", "", ck, "")
+	resp = trackRecordResponse{}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); w.Code != http.StatusOK || err != nil || resp.Backtest != nil || resp.Reason == "" {
+		t.Fatalf("screener: %d %s (%v)", w.Code, w.Body, err)
+	}
+}
+
+func f64(v float64) *float64 { return &v }
+
+func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+
+func TestTrackVerdictFollowsBacktest(t *testing.T) {
+	res := backtest.Result{From: "2014-01-02", To: "2026-11-30", Strategies: []backtest.Strategy{
+		{Name: "layered", CAGR: 0.036, TotalRet: 0.579, MaxDD: -0.238},
+		{Name: "valuation", CAGR: 0.061, TotalRet: 1.17, MaxDD: -0.30},
+		{Name: "hold", CAGR: 0.045},
+	}, Config: backtest.Config{From: "2014-01-01", CostBps: 5, ExecLag: 1}}
+	bt, reason := positionBacktest(res)
+	if reason != "" || bt == nil || bt.Strategy.Label != "估值底仓 + 温度加减仓" || bt.Baseline.Label != "只看估值" || bt.Hold == nil {
+		t.Fatalf("position backtest = %+v %q", bt, reason)
+	}
+	if !near(bt.Excess, -0.025) {
+		t.Fatalf("excess = %v", bt.Excess)
+	}
+	// 跑输估值基线：即使上线样本充足且为正，也以回测为准
+	live := job.TrackLive{AvgExcess: f64(0.02)}
+	if v := trackVerdict(bt, live, true); v != verdictLags {
+		t.Fatalf("verdict = %s", v)
+	}
+	res.Strategies[0].CAGR = 0.07
+	bt, _ = positionBacktest(res)
+	if v := trackVerdict(bt, job.TrackLive{}, false); v != verdictBeats {
+		t.Fatalf("verdict beats = %s", v)
+	}
+	// 没有回测：上线样本充足时看平均超额，否则 insufficient
+	if v := trackVerdict(nil, job.TrackLive{AvgExcess: f64(-0.01)}, true); v != verdictLags {
+		t.Fatalf("live lags = %s", v)
+	}
+	if v := trackVerdict(nil, job.TrackLive{AvgRet: f64(0.01)}, true); v != verdictBeats {
+		t.Fatalf("live beats = %s", v)
+	}
+	if v := trackVerdict(nil, job.TrackLive{AvgExcess: f64(0.5)}, false); v != verdictInsufficient {
+		t.Fatalf("insufficient = %s", v)
+	}
+	if _, reason := positionBacktest(backtest.Result{}); reason == "" {
+		t.Fatal("missing strategies should explain")
+	}
+}
+
+func TestTimingBacktestDirectionalEdge(t *testing.T) {
+	res := backtest.Result{Config: backtest.Config{Horizons: []int{1, 5, 20, 60}},
+		BaseRate: []backtest.HStat{{}, {}, {N: 1000, Mean: f64(0.01)}, {}},
+		Groups: []backtest.Group{
+			{Source: "thermometer", Side: 1, Period: "all", Horizons: []backtest.HStat{{}, {}, {N: 3, Mean: f64(0.04), WinRate: f64(1)}, {}}},
+			{Source: "thermometer", Side: -1, Period: "all", Horizons: []backtest.HStat{{}, {}, {N: 1, Mean: f64(0.03), WinRate: f64(0)}, {}}},
+			{Source: "thermometer", Side: 1, Period: "out", Horizons: []backtest.HStat{{}, {}, {N: 9, Mean: f64(-1)}, {}}},
+			{Source: "valuation", Side: 1, Period: "all", Horizons: []backtest.HStat{{}, {}, {N: 9, Mean: f64(-1)}, {}}},
+		}}
+	bt, reason := timingBacktest(res, 20)
+	if reason != "" || bt.Signals != 4 {
+		t.Fatalf("timing = %+v %q", bt, reason)
+	}
+	// 底部 3 次 +4%（基线 +1%）、顶部 1 次 +3%（看跌却涨）：方向化收益 (0.12-0.03)/4，优势 (3×0.03 − 0.02)/4
+	if !near(*bt.AvgRet, 0.0225) || !near(bt.Excess, 0.0175) || !near(*bt.HitRate, 0.75) || !near(*bt.BaseRet, 0.01) {
+		t.Fatalf("timing stats = %+v avg=%v hit=%v", bt, *bt.AvgRet, *bt.HitRate)
+	}
+	if _, reason := timingBacktest(res, 60); reason == "" {
+		t.Fatal("missing base rate should explain")
+	}
+}
