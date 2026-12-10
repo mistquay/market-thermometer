@@ -4,7 +4,7 @@ import { api, type LiveQuote, type NewsItem, type SecuritySeries, type TdxCapita
 import { NotesBox } from './NotesBox'
 import QuoteResearchExt from './QuoteResearchExt'
 import { useLatest } from './hooks/useLatest'
-import { beijingTimeLabel, flowAmount, flowSignClass } from './tdxView.mjs'
+import { beijingTimeLabel, flowAmount, flowSignClass } from './tdxView'
 import { AIDiagnoseStockButton } from './ui/AIWorkflowButtons'
 
 export default function QuoteResearchPane({ data, liveQuote, news, recentAlertLogs, rightSections, setRightSections, mobilePane, setMobilePane }: { data: SecuritySeries | null; liveQuote: LiveQuote | null; news: NewsItem[]; recentAlertLogs: { id: number; triggeredAt: number; message: string }[]; rightSections: { orderbook: boolean; alerts: boolean; notes: boolean }; setRightSections: Dispatch<SetStateAction<{ orderbook: boolean; alerts: boolean; notes: boolean }>>; mobilePane: 'left' | 'right' | null; setMobilePane: (next: 'left' | 'right' | null) => void }) {
