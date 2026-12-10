@@ -98,19 +98,19 @@ func cmdConfig(args []string) error {
 		}, now)
 
 		cal := engine.CalibratedParams()
-		if err := a.store.SaveParams(ctx, "方案C+昂贵卖顶（已校准）", cal, true, now); err != nil {
+		if err := a.store.SaveParams(ctx, job.DefaultPositionRuleName, cal, true, now); err != nil {
 			return err
 		}
 		_ = a.store.AddAudit(ctx, "cli", "params.save", cal.Version(), map[string]any{
-			"name": "方案C+昂贵卖顶（已校准）", "activate": true, "skipTPct": cal.SkipTPct, "topOnlyExpensive": cal.Signal.TopOnlyExpensive,
+			"name": job.DefaultPositionRuleName, "activate": true, "skipTPct": cal.SkipTPct, "topOnlyExpensive": cal.Signal.TopOnlyExpensive,
 		}, now)
 		res, err := job.Score(ctx, a.store, a.hub, market.CN, now)
 		if err != nil {
 			return fmt.Errorf("参数已激活，但重算得分失败: %w", err)
 		}
 		fmt.Printf("✓ 已启用 Polymarket WS=%v, Student-t df=%.0f（已落库 app_config）\n", a.cfg.Polymarket.Book.WS, a.cfg.Polymarket.Strategy.DF)
-		fmt.Printf("✓ 已激活 A 股温度计校准参数「方案C+昂贵卖顶（已校准）」(%s)，重算 %d 个交易日，最新 %s（T_s=%.1f, V=%.1f %s）\n",
-			res.Version, res.Days, res.Last.Date, res.Last.TS, res.Last.V, res.Last.Tier)
+		fmt.Printf("✓ 已激活 A 股内置推荐参数「%s」(%s)，重算 %d 个交易日，最新 %s（T_s=%.1f, V=%.1f %s）\n",
+			job.DefaultPositionRuleName, res.Version, res.Days, res.Last.Date, res.Last.TS, res.Last.V, res.Last.Tier)
 		return nil
 
 	default:

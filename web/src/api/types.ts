@@ -185,7 +185,7 @@ export type Overview = {
   params: Params
   raw?: { pe?: number | null; peDate?: string; peDegraded?: boolean; bondY10?: number | null; bondDate?: string }
   /** 估值档未知时为 null（后端不再按“合理”档冒充 50%），原因见 positionBlocked。 */
-  position?: { tier: string; base: number; overlay: number; weight: number; lastSignal?: string } | null
+  position?: { tier: string; base: number; overlay: number; weight: number; lastSignal?: string; rule?: '' | 'valuation'; ruleLabel?: string } | null
   positionBlocked?: DataBlocked
   /** 最新交易日温度为空时缺了什么（V3）。 */
   temperatureBlocked?: DataBlocked
@@ -244,6 +244,22 @@ export type TrackRecord = {
   minSamples: number
   reason?: string
 }
+
+/** 信号战绩总览（V14 /api/track-record/overview）的一边：回测或上线。比率为 null 表示不适用或样本不足，note 用白话说明。 */
+export type TrackOverviewStats = {
+  samples: number; sampleOf: string
+  hitRate: number | null
+  excess: number | null; excessOf: string
+  maxDD: number | null; maxDDOf: string
+  from?: string; to?: string; note?: string; available: boolean
+}
+export type TrackTier = 'trust' | 'watch' | 'avoid'
+export type TrackOverviewRow = {
+  kind: TrackRecordKind; subject: string; label: string; desc: string; group: 'market' | 'screener' | 'event'
+  backtest: TrackOverviewStats; live: TrackOverviewStats; liveCount: number; since?: string
+  sufficient: boolean; verdict: TrackRecordVerdict; tier: TrackTier; tierReason: string
+}
+export type TrackOverview = { horizon: number; minSamples: number; rows: TrackOverviewRow[]; counts: Record<TrackTier, number> }
 
 export type NewsPushConfig = { enabled: boolean; minImportance: number; watchedMinImportance: number; quietStart: string; quietEnd: string; dryRun?: boolean }
 

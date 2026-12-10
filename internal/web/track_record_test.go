@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"market-thermometer/internal/backtest"
+	"market-thermometer/internal/engine"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/store"
 )
@@ -96,6 +97,12 @@ func TestTrackVerdictFollowsBacktest(t *testing.T) {
 	}
 	if _, reason := positionBacktest(backtest.Result{}); reason == "" {
 		t.Fatal("missing strategies should explain")
+	}
+	// V14b：规则已是“只看估值”时，战绩取估值档曲线、对照买入持有（不拿规则和它自己比）
+	res.Config.Position.Rule = engine.PositionRuleValuation
+	bt, reason = positionBacktest(res)
+	if reason != "" || bt.Strategy.Name != "valuation" || bt.Baseline.Name != "hold" || bt.Baseline.Label != "买入持有" || !near(bt.Excess, 0.061-0.045) {
+		t.Fatalf("valuation rule backtest = %+v %q", bt, reason)
 	}
 }
 
