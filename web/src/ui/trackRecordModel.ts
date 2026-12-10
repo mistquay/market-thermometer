@@ -1,0 +1,88 @@
+// 信号战绩条（TrackRecordChip）的文案逻辑：纯函数，可在 Node 里直接测试。
+// 规则（方案第 10 节）：回测与上线分开写；跑输基线要直接说；样本不足只写累计次数，不用 0 或“—”冒充比率。
+import type { TrackRecord } from '../api/types'
+
+export type TrackTone = 'warn' | 'ok' | 'muted'
+
+export type TrackRecordView = {
+  tone: TrackTone
+  backtest: string
+  live: string
+  title: string
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+function signedPct(value: number, digits = 1): string {
+  const v = value * 100
+  const s = Math.abs(v).toFixed(digits)
+  if (Number(s) === 0) return `${(0).toFixed(digits)}%`
+  return `${v > 0 ? '+' : '−'}${s}%`
+}
+
+function points(value: number): string {
+  return `${Math.abs(value * 100).toFixed(1)} 个百分点`
+}
+
+function yearSpan(from: string, to: string): string {
+  const a = from.slice(0, 4)
+  const b = to.slice(0, 4)
+  return a === b ? a : `${a}–${b}`
+}
+
+/** 上线天数（自然日，含当天）；日期不可解析时返回 null。 */
+export function liveDays(since: string | undefined, now: Date): number | null {
+  if (!since) return null
+  const t = Date.parse(`${since}T00:00:00+08:00`)
+  if (!Number.isFinite(t)) return null
+  return Math.max(1, Math.floor((now.getTime() - t) / DAY_MS) + 1)
+}
+
+export function backtestText(data: TrackRecord): string {
+  const bt = data.backtest
+  if (!bt) return data.reason ? `回测：${data.reason}` : '回测：无历史回放'
+  const span = yearSpan(bt.from, bt.to)
+  const beat = bt.excess >= 0
+  switch (bt.kind) {
+    case 'position': {
+      const cagr = bt.strategy ? `年化 ${signedPct(bt.strategy.cagr)}` : ''
+      return `回测 ${span} ${cagr} · ${beat ? '跑赢' : '跑输'}估值基线 ${points(bt.excess)}`
+    }
+    case 'timing': {
+      const hit = bt.hitRate != null ? ` · ${bt.horizon ?? data.horizon} 日方向命中 ${Math.round(bt.hitRate * 100)}%` : ''
+      return `回测 ${span} 共 ${bt.signals ?? 0} 次信号${hit} · 比任意一天买入${beat ? '多' : '少'} ${points(bt.excess)}`
+    }
+    default: {
+      const cagr = bt.strategy ? `年化 ${signedPct(bt.strategy.cagr)}` : ''
+      return `回测 ${span} ${cagr} · ${beat ? '跑赢' : '跑输'}沪深300 ${points(bt.excess)}`
+    }
+  }
+}
+
+export function liveText(data: TrackRecord, now: Date): string {
+  const live = data.live
+  if (live.count === 0) return '上线跟踪：收盘后开始自动记录'
+  const days = liveDays(live.since, now)
+  const head = days == null ? '上线' : `上线 ${days} 天`
+  if (!data.sufficient) return `${head} · 样本不足（已累计 ${live.count} 次）`
+  const parts = [`${head} · ${live.n} 次`]
+  if (live.avgExcess != null) parts.push(`${live.horizon} 日平均超额 ${signedPct(live.avgExcess)}`)
+  else if (live.avgRet != null) parts.push(`${live.horizon} 日平均收益 ${signedPct(live.avgRet)}`)
+  if (live.hitRate != null) parts.push(`命中 ${Math.round(live.hitRate * 100)}%`)
+  return parts.join(' · ')
+}
+
+export function trackRecordView(data: TrackRecord, now: Date): TrackRecordView {
+  const tone: TrackTone = data.verdict === 'lags_baseline' ? 'warn' : data.verdict === 'beats_baseline' ? 'ok' : 'muted'
+  const bt = data.backtest
+  const lines: string[] = []
+  if (bt?.strategy && bt.baseline) {
+    lines.push(`回测区间 ${bt.from} ~ ${bt.to}`)
+    lines.push(`${bt.strategy.label}：年化 ${signedPct(bt.strategy.cagr)}，最大回撤 ${signedPct(bt.strategy.maxDD)}`)
+    lines.push(`${bt.baseline.label}：年化 ${signedPct(bt.baseline.cagr)}${bt.baseline.maxDD ? `，最大回撤 ${signedPct(bt.baseline.maxDD)}` : ''}`)
+    if (bt.hold) lines.push(`买入持有：年化 ${signedPct(bt.hold.cagr)}`)
+  }
+  if (bt?.note) lines.push(bt.note)
+  if (data.live.since) lines.push(`上线记录自 ${data.live.since} 起；满 ${data.minSamples} 次到期样本后给出命中率与平均收益`)
+  return { tone, backtest: backtestText(data), live: liveText(data, now), title: lines.join('\n') }
+}
