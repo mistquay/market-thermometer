@@ -10,41 +10,6 @@ import (
 	"market-thermometer/internal/store"
 )
 
-func TestScreenerIndustryStatsUseWholeMarketAndMinimumSample(t *testing.T) {
-	primary := map[string]store.Board{}
-	var rows []store.ScreenerRow
-	for i, pe := range []float64{10, 20, 30, 40, 50, -5} { // 负 PE 不计入样本
-		code := "60000" + string(rune('0'+i))
-		primary[code] = store.Board{Code: "IND1", Name: "银行"}
-		rows = append(rows, store.ScreenerRow{Code: code, Kind: "stock", PETTM: new(pe), PB: new(1.0)})
-	}
-	for i := range 3 { // 小行业：样本 3 < 5
-		code := "00000" + string(rune('1'+i))
-		primary[code] = store.Board{Code: "IND2", Name: "小行业"}
-		rows = append(rows, store.ScreenerRow{Code: code, Kind: "stock", PETTM: new(10.0)})
-	}
-	rows = append(rows, store.ScreenerRow{Code: "510300", Kind: "fund", PETTM: new(1.0)})
-	primary["510300"] = store.Board{Code: "IND1"}
-	stats := screenerIndustryStats(rows, primary)
-	for code, want := range map[string]float64{"600000": 0, "600001": 25, "600002": 50, "600004": 100} {
-		if got := stats[code].pePct; got == nil || *got != want {
-			t.Errorf("%s pePct=%v want %v", code, got, want)
-		}
-	}
-	if stats["600005"].pePct != nil || stats["600005"].board.Name != "银行" {
-		t.Errorf("negative PE should keep industry but have no percentile: %+v", stats["600005"])
-	}
-	if p := stats["600000"].pbPct; p == nil || *p != 50 { // 6 个相同 PB → 中位秩 50
-		t.Errorf("tied pb pct=%v", p)
-	}
-	if stats["000001"].pePct != nil || stats["000001"].board.Code != "IND2" {
-		t.Errorf("small industry should have null pct: %+v", stats["000001"])
-	}
-	if _, ok := stats["510300"]; ok {
-		t.Error("funds must not join industry samples")
-	}
-}
-
 func TestScreenerFiltersByIndustryAndConceptBoard(t *testing.T) {
 	h, st := newTestServerStore(t)
 	ctx := t.Context()

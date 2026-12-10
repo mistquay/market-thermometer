@@ -12,6 +12,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/perf"
+	"market-thermometer/internal/screen"
 	"market-thermometer/internal/sim"
 )
 
@@ -23,20 +24,23 @@ import (
 // 中途退市的持仓在最后交易日之后按最后可用价格清算为现金。
 // 因子与打分口径与选股器综合打分一致（store.FactorDefinitions：中位秩百分位，缺失或样本不足记 50 分），另加纯 PB 因子。
 // 股票池包含后来退市的股票（由数据源提供）；ST 名称与行业成分只有当前值，结果 warnings 中披露后视风险。
+// 可选的选股器筛选条件（spec.screen）在每个决策日 T 的点时截面上应用（与选股页「历史截面 = T」同口径、同一份过滤实现），
+// 只用 T 及以前的数据；行业 / 板块成分、自选清单与名称只有当前值，使用时在 warnings 中披露。
 
 // MultiFactorSpec 是多因子截面回测方案。
 type MultiFactorSpec struct {
 	From           string             `json:"from"`
 	To             string             `json:"to"`
-	Weights        map[string]float64 `json:"weights"`        // 因子权重 0–100：value/pb/quality/dividend/growth/lowVol/momentum
-	Rebalance      string             `json:"rebalance"`      // monthly | biweekly | weekly
-	TopN           int                `json:"topN"`           // 持股数量 3–50，默认 10
-	Weighting      string             `json:"weighting"`      // equal | inv_vol
-	ExcludeST      bool               `json:"excludeST"`      // 剔除 ST / *ST / 退市整理（按当前简称）
-	MinAvgAmount   float64            `json:"minAvgAmount"`   // 近 20 日日均成交额下限（万元），0 不限
-	MaxPerIndustry int                `json:"maxPerIndustry"` // 单一主行业最多持股数，0 不限
-	CostBps        float64            `json:"costBps"`        // 单边佣金 + 滑点（基点），买卖都收
-	StampDutyBps   float64            `json:"stampDutyBps"`   // 卖出印花税（基点）
+	Weights        map[string]float64 `json:"weights"`          // 因子权重 0–100：value/pb/quality/dividend/growth/lowVol/momentum
+	Rebalance      string             `json:"rebalance"`        // monthly | biweekly | weekly
+	TopN           int                `json:"topN"`             // 持股数量 3–50，默认 10
+	Weighting      string             `json:"weighting"`        // equal | inv_vol
+	ExcludeST      bool               `json:"excludeST"`        // 剔除 ST / *ST / 退市整理（按当前简称）
+	MinAvgAmount   float64            `json:"minAvgAmount"`     // 近 20 日日均成交额下限（万元），0 不限
+	MaxPerIndustry int                `json:"maxPerIndustry"`   // 单一主行业最多持股数，0 不限
+	CostBps        float64            `json:"costBps"`          // 单边佣金 + 滑点（基点），买卖都收
+	StampDutyBps   float64            `json:"stampDutyBps"`     // 卖出印花税（基点）
+	Screen         *screen.Filter     `json:"screen,omitempty"` // 选股器筛选条件，每个决策日按当日截面过滤股票池；nil 不过滤
 }
 
 // MultiFactorKeys 是支持的因子。
@@ -44,6 +48,10 @@ var MultiFactorKeys = []string{"value", "pb", "quality", "dividend", "growth", "
 
 // 调仓决策次数上限：真实数据约 0.4 秒 / 期，260 期约 100 秒，留足 170 秒请求超时的余量（周频约 5 年、月频约 21 年）。
 const maxMultiFactorDecisions = 260
+
+// MaxMultiFactorScreenDecisions 是带选股筛选条件时的调仓决策次数上限：每期还要构建一次全市场选股截面
+// （与选股页历史截面同一查询，含 5 年估值分位），单期耗时明显更长（月频约 4 年）。
+const MaxMultiFactorScreenDecisions = 48
 
 // Validate 校验并补齐默认值，权重归一化为合计 1。
 func (s *MultiFactorSpec) Validate() error {
@@ -105,7 +113,38 @@ func (s *MultiFactorSpec) Validate() error {
 	case math.IsNaN(s.CostBps) || s.CostBps < 0 || s.CostBps > 200, math.IsNaN(s.StampDutyBps) || s.StampDutyBps < 0 || s.StampDutyBps > 100:
 		return errors.New("交易成本须在 0–200 基点、印花税须在 0–100 基点之间")
 	}
+	return s.validateScreen()
+}
+
+// validateScreen 校验选股筛选条件；没有任何条件时置为 nil，结果与不带条件完全一致。
+func (s *MultiFactorSpec) validateScreen() error {
+	if !s.Screen.Active() {
+		s.Screen = nil
+		return nil
+	}
+	f := *s.Screen
+	if err := f.Validate(); err != nil {
+		return err
+	}
+	switch f.Kind {
+	case "", "stock", "all":
+		f.Kind = "stock" // 多因子回测只覆盖 A 股
+	default:
+		return errors.New("多因子回测只覆盖 A 股，筛选条件 kind 不能为 fund")
+	}
+	if f.AmtMin != nil {
+		return errors.New("成交额条件请用 minAvgAmount（近 20 日日均成交额，万元），screen 中不支持 amtMin")
+	}
+	s.Screen = &f
 	return nil
+}
+
+// maxDecisions 返回本方案允许的调仓决策次数上限。
+func (s *MultiFactorSpec) maxDecisions() int {
+	if s.Screen != nil {
+		return MaxMultiFactorScreenDecisions
+	}
+	return maxMultiFactorDecisions
 }
 
 // MFStock 是决策日一只股票的点时截面数据（指针为 nil 表示缺失）。
@@ -141,6 +180,39 @@ type MultiFactorData interface {
 	Bars(ctx context.Context, codes []string, from, to string) (map[string][]MFBar, error)
 	// Delistings 返回已退市股票的最后交易日。
 	Delistings(ctx context.Context) (map[string]string, error)
+}
+
+// MultiFactorScreener 由支持选股筛选条件的数据源实现（store.MultiFactorSource）。
+type MultiFactorScreener interface {
+	// ScreenCodes 在决策日 date 的点时截面（只用 date 及以前的数据）上应用筛选条件，返回通过的股票代码。
+	ScreenCodes(ctx context.Context, date string, f screen.Filter) (map[string]bool, error)
+}
+
+// MultiFactorCross 读取决策日 date 的截面，并按 spec.screen（如有）过滤；回测与模拟盘调仓提案共用。
+// 方案带筛选条件而数据源不支持时报错，不会静默忽略条件。
+func MultiFactorCross(ctx context.Context, data MultiFactorData, spec MultiFactorSpec, date string) ([]MFStock, error) {
+	cross, err := data.CrossSection(ctx, date)
+	if err != nil || spec.Screen == nil {
+		return cross, err
+	}
+	screener, ok := data.(MultiFactorScreener)
+	if !ok {
+		return nil, errors.New("当前数据源不支持选股筛选条件")
+	}
+	if date == "" {
+		return nil, errors.New("选股筛选缺少决策日")
+	}
+	allowed, err := screener.ScreenCodes(ctx, date, *spec.Screen)
+	if err != nil {
+		return nil, fmt.Errorf("按选股条件筛选 %s 截面：%w", date, err)
+	}
+	out := make([]MFStock, 0, len(allowed))
+	for _, s := range cross {
+		if allowed[s.Code] {
+			out = append(out, s)
+		}
+	}
+	return out, nil
 }
 
 // MFPick 是一期入选的股票。
@@ -424,8 +496,16 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 		return MultiFactorResult{}, errors.New("回测区间内的交易日不足")
 	}
 	decisions := multiFactorDecisions(days, spec.Rebalance)
-	if len(decisions) > maxMultiFactorDecisions {
-		return MultiFactorResult{}, fmt.Errorf("调仓次数 %d 超过上限 %d，请缩短区间或降低调仓频率", len(decisions), maxMultiFactorDecisions)
+	if limit := spec.maxDecisions(); len(decisions) > limit {
+		if spec.Screen != nil {
+			return MultiFactorResult{}, fmt.Errorf("带选股筛选条件时调仓次数 %d 超过上限 %d（每期需重建选股截面），请缩短区间或降低调仓频率", len(decisions), limit)
+		}
+		return MultiFactorResult{}, fmt.Errorf("调仓次数 %d 超过上限 %d，请缩短区间或降低调仓频率", len(decisions), limit)
+	}
+	if spec.Screen != nil {
+		if _, ok := data.(MultiFactorScreener); !ok {
+			return MultiFactorResult{}, errors.New("当前数据源不支持选股筛选条件")
+		}
 	}
 	delisted, err := data.Delistings(ctx)
 	if err != nil {
@@ -609,7 +689,7 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 		}
 		// 5. 决策日：用当日收盘及以前数据选股，下一交易日成交
 		if k := slices.Index(decisions, i); k >= 0 {
-			cross, err := data.CrossSection(ctx, d)
+			cross, err := MultiFactorCross(ctx, data, spec, d)
 			if err != nil {
 				return MultiFactorResult{}, fmt.Errorf("读取 %s 截面：%w", d, err)
 			}
@@ -703,6 +783,21 @@ func summarizeMultiFactor(res *MultiFactorResult, turnover []float64) {
 	for _, k := range MultiFactorKeys {
 		if c := neutralCount[k]; c > 0 {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("因子 %s 在 %d/%d 期截面没有可用数据，按中性 50 分处理（请先同步财报 / 行情扩展数据）", k, c, len(res.Rebalances)))
+		}
+	}
+	if res.Spec.Screen != nil {
+		empty := 0
+		for _, r := range res.Rebalances {
+			if r.Universe == 0 {
+				empty++
+			}
+		}
+		res.Warnings = append(res.Warnings, "每个决策日先按选股条件在当日截面上过滤股票池（与选股页「历史截面」同口径，只用决策日及以前的数据）")
+		if res.Spec.Screen.UsesCurrentState() {
+			res.Warnings = append(res.Warnings, "行业 / 板块成分、自选清单与名称关键字只有当前值，历史各期按当前值筛选，存在后视偏差")
+		}
+		if empty > 0 {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%d/%d 期按选股条件筛选后没有候选股票，该期空仓", empty, len(res.Rebalances)))
 		}
 	}
 	if s.Liquidations > 0 {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"market-thermometer/internal/backtest"
 )
@@ -46,5 +47,58 @@ func TestCustomBacktestPreviewDefaultsToNextClose(t *testing.T) {
 	}
 	if b.spec.ExecLag != 0 {
 		t.Fatalf("explicit execLag 0 → %d", b.spec.ExecLag)
+	}
+}
+
+type multiFactorBackend struct {
+	Backend
+	spec *backtest.MultiFactorSpec
+}
+
+func (b *multiFactorBackend) MultiFactorPreview(_ context.Context, spec backtest.MultiFactorSpec) (any, error) {
+	b.spec = &spec
+	return map[string]any{}, nil
+}
+
+// run_multifactor_preview 的 screen 与选股页同口径：schema 列出条件，参数透传到回测方案，未知键与基金类别被拒绝。
+func TestMultiFactorPreviewAcceptsScreen(t *testing.T) {
+	b := &multiFactorBackend{}
+	tool := multiFactorTool(b)
+	var params struct {
+		Properties map[string]struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(tool.Parameters, &params); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"peMax", "pePctMax", "mvMin", "industry", "board", "industryPePctMax", "aboveMa200", "watched"} {
+		if _, ok := params.Properties["screen"].Properties[key]; !ok {
+			t.Errorf("screen schema missing %s", key)
+		}
+	}
+	from := time.Now().AddDate(-1, 0, 0).Format(time.DateOnly)
+	args := `{"from":"` + from + `","weights":{"value":1},"screen":{"pePctMax":30,"mvMin":50,"industry":"银行","aboveMa200":"1"}}`
+	if _, err := tool.Execute(context.Background(), json.RawMessage(args)); err != nil {
+		t.Fatal(err)
+	}
+	s := b.spec.Screen
+	if s == nil || s.PEPctMax == nil || *s.PEPctMax != 30 || *s.MVMin != 50 || s.Industry != "银行" || s.AboveMA200 != "1" || s.Kind != "stock" {
+		t.Fatalf("screen passed to backend: %+v", s)
+	}
+	for _, bad := range []string{
+		`{"from":"` + from + `","weights":{"value":1},"screen":{"magic":1}}`,
+		`{"from":"` + from + `","weights":{"value":1},"screen":{"kind":"fund","peMax":10}}`,
+		// 带 screen 时期数上限更低：约 3 年月频超过上限
+		`{"from":"` + time.Now().AddDate(-3, 0, 0).Format(time.DateOnly) + `","weights":{"value":1},"screen":{"peMax":20}}`,
+	} {
+		if _, err := tool.Execute(context.Background(), json.RawMessage(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	// 空 screen 等价于不带条件
+	b.spec = nil
+	if _, err := tool.Execute(context.Background(), json.RawMessage(`{"from":"`+from+`","weights":{"value":1},"screen":{}}`)); err != nil || b.spec.Screen != nil {
+		t.Fatalf("empty screen: %v %+v", err, b.spec)
 	}
 }

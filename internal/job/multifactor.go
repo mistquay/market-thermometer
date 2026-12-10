@@ -105,8 +105,8 @@ func (r *Runner) planMultiFactor(ctx context.Context, accountID int64, spec back
 	if date == "" {
 		return nil, errors.New("本地还没有已收盘的交易日")
 	}
-	src := r.store.MultiFactorSource(date, date)
-	cross, err := src.CrossSection(ctx, date)
+	// 与回测同一入口：方案带选股筛选条件时，按最新截面同口径过滤股票池
+	cross, err := backtest.MultiFactorCross(ctx, r.store.MultiFactorSource(date, date), spec, date)
 	if err != nil {
 		return nil, err
 	}
