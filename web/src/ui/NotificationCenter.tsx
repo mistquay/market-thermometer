@@ -159,7 +159,7 @@ export function NotificationCenter() {
       if (first) deliver(first)
       if (rest.length) {
         for (const item of rest) limiter.current.popped.add(clusterKey(item))
-        addHistory({ key: `restore-${Date.now()}`, at: Date.now(), merged: rest, kind: 'away' })
+        addHistory({ key: `restore-${Date.now()}`, at: Date.now(), merged: rest, kind: 'restore' })
         pushToast({ key: 'restore', kind: 'restore', sources: new Set(), items: rest, sticky: rest.some(item => toastSticky(item.importance)), createdAt: Date.now() })
       }
     }, () => { /* 恢复失败不影响实时通知 */ })

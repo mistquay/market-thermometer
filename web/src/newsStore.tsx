@@ -15,7 +15,7 @@ import { readStorage, writeStorage } from './safeStorage'
 export type NewsListener = (item: NewsItem) => void
 
 /** 铃铛里的一条通知记录：单条资讯，或“另有 N 条”合并项。 */
-export type NotificationRecord = { key: string; at: number; item?: NewsItem; merged?: NewsItem[]; kind: 'pop' | 'merged' | 'away' }
+export type NotificationRecord = { key: string; at: number; item?: NewsItem; merged?: NewsItem[]; kind: 'pop' | 'merged' | 'away' | 'restore' }
 
 type NewsState = {
   counts: NewsCounts | null

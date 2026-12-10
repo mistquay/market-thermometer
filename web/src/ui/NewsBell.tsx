@@ -63,7 +63,7 @@ export function NewsBell() {
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-2">
           <div className="min-w-0">
             <strong className="text-[13px]">通知中心</strong>
-            <span className="muted ml-2 text-[11px]">{counts ? `24 小时内重要或与我相关 ${counts.all.unreadNotable} 条未读 · 全部未读 ${counts.all.unread}` : '正在读取未读数…'}</span>
+            <span className="muted ml-2 text-[11px]">{counts ? `重要或与我相关 ${counts.all.unreadNotable} 条未读（24 小时）` : '正在读取未读数…'}</span>
           </div>
           <button type="button" className="btn btn-ghost h-6 px-2 text-[11px]" disabled={notable === 0} onClick={() => { void markAllRead() }}>全部已读</button>
         </header>
@@ -92,7 +92,7 @@ function HistoryRow({ record, onPick }: { record: NotificationRecord; onPick: (i
     const items = record.merged ?? []
     return (
       <li className="border-b border-[var(--line)] px-3 py-2 text-xs last:border-b-0">
-        <div className="muted mb-0.5 flex gap-2 text-[11px]"><span className="mono">{time}</span><span>{record.kind === 'away' ? '离开期间汇总' : '已合并'}</span></div>
+        <div className="muted mb-0.5 flex gap-2 text-[11px]"><span className="mono">{time}</span><span>{record.kind === 'away' ? '离开期间汇总' : record.kind === 'restore' ? '打开时的未读汇总' : '已合并'}</span></div>
         <a className="no-underline" href="#/news?category=all&unread=1">另有 {items.length} 条资讯达到通知级别 · 查看</a>
       </li>
     )
