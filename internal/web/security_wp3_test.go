@@ -250,10 +250,19 @@ func TestBackupMetaRequiresPasswordAndRedactsSecrets(t *testing.T) {
 	cfg := config.Default()
 	cfg.AI.APIKey = aiKey
 	cfg.HTTPProxy = "http://fixture-user:fixture-pass@localhost:7890"
+	const optToken, cfgPluginKey, installedToken, pluginCfgSecret = "wp3-opt-token-fixture", "wp3-cfg-plugin-key-fixture", "wp3-installed-token-fixture", "wp3-plugin-cfg-secret-fixture"
+	cfg.Stocks.Options["fixture"] = map[string]any{"apiToken": optToken, "interval_ms": 400}
+	cfg.Plugins = []config.Plugin{{Dir: "/safe/plugin", Command: []string{"python", "main.py"}, Config: map[string]string{"api_key": cfgPluginKey, "region": "cn"}}}
 	if err := st.SaveAppConfigWithAIKey(ctx, cfg, "db", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.SaveNotifyChannel(ctx, store.NotifyChannel{Kind: "webhook", Name: "wp3", Config: map[string]string{"url": hook}, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveInstalledPlugin(ctx, store.InstalledPluginRecord{ID: "stock/wp3", SourceID: "src", Version: "1.0.0", InstallDir: t.TempDir(), Runtime: "python", Command: []string{"python", "main.py"}, Enabled: true, Config: map[string]string{"token": installedToken, "region": "cn"}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SavePluginConfig(ctx, "stock/wp3cfg", store.PluginConfig{Enabled: true, Config: map[string]string{"secret": pluginCfgSecret}}); err != nil {
 		t.Fatal(err)
 	}
 	ck := testAdminCookies(t, h)
@@ -292,7 +301,8 @@ func TestBackupMetaRequiresPasswordAndRedactsSecrets(t *testing.T) {
 		t.Fatalf("redacted backup = %d %s", w.Code, w.Body)
 	}
 	body := w.Body.Bytes()
-	for _, secret := range []string{aiKey, hook, "fixture-pass"} {
+	pluginSecrets := []string{optToken, cfgPluginKey, installedToken, pluginCfgSecret}
+	for _, secret := range append([]string{aiKey, hook, "fixture-pass"}, pluginSecrets...) {
 		if bytes.Contains(body, []byte(secret)) {
 			t.Fatalf("redacted backup still contains %q", secret)
 		}
@@ -307,6 +317,11 @@ func TestBackupMetaRequiresPasswordAndRedactsSecrets(t *testing.T) {
 	}
 	if ai, ch := inspect(w.Body.Bytes()); ai != 1 || ch != 1 {
 		t.Fatalf("full backup rows: ai_secret=%d notify_channel=%d", ai, ch)
+	}
+	for _, secret := range pluginSecrets {
+		if !bytes.Contains(w.Body.Bytes(), []byte(secret)) {
+			t.Fatalf("full backup should keep plugin secret %q", secret)
+		}
 	}
 	if key, _ := st.LoadAIAPIKey(ctx); key != aiKey {
 		t.Fatal("live database must keep the AI key after a redacted backup")

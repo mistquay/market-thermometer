@@ -17,7 +17,8 @@ type passwordHashLoader interface {
 	LoadAdminPasswordHash(ctx context.Context) (string, error)
 }
 
-// prepareSetupToken 在尚未设置管理员口令时生成一次性初始化令牌：写入日志与 <dataDir>/setup-token（0600）。
+// prepareSetupToken 在尚未设置管理员口令时生成一次性初始化令牌并写入 <dataDir>/setup-token（0600）。
+// 令牌本身绝不写入日志（AGENTS.md：Token 不得出现在日志），日志只提示文件路径。
 // 已有口令时删除遗留的令牌文件并返回空值。令牌只在本进程内存中有效，重启会重新生成。
 func prepareSetupToken(ctx context.Context, st passwordHashLoader, configHash, dataDir, listen string) (token, path string) {
 	path = filepath.Join(dataDir, setupTokenFileName)
@@ -41,14 +42,10 @@ func prepareSetupToken(ctx context.Context, st passwordHashLoader, configHash, d
 	}
 	token = hex.EncodeToString(b)
 	if err := writeSetupTokenFile(path, token); err != nil {
-		log.Printf("写入 %s 失败（令牌仍可从本日志获取）：%v", path, err)
-		path = ""
+		log.Printf("写入初始化令牌文件 %s 失败：%v；本次启动只能从本机回环直连初始化口令（-setup-loopback），或修复数据目录权限后重启", path, err)
+		return "", ""
 	}
-	// 令牌一次性、初始化成功即失效，按 WP-3 方案写入日志以便 docker logs 获取。
-	log.Printf("首次启动：尚未设置管理员口令。请浏览器访问 http://%s 完成初始化，初始化令牌：%s", listen, token)
-	if path != "" {
-		log.Printf("初始化令牌同时保存在 %s（权限 0600，初始化成功后自动删除）", path)
-	}
+	log.Printf("首次启动：尚未设置管理员口令。请浏览器访问 http://%s ，填写初始化令牌完成初始化；令牌保存在 %s（权限 0600，Docker 部署可在宿主机读取挂载卷中的同名文件，初始化成功后自动删除）", listen, path)
 	return token, path
 }
 

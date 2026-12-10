@@ -51,7 +51,7 @@ func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-const setupTokenRequiredMsg = "初始化令牌缺失或不正确：请在服务启动日志或数据目录下的 setup-token 文件中查看"
+const setupTokenRequiredMsg = "初始化令牌缺失或不正确：请查看数据目录下的 setup-token 文件（启动日志会提示其路径）"
 
 // authSetup 首次零配置启动初始化管理员口令（仅当库内尚无口令时允许调用一次）。
 // 必须携带启动时生成的一次性 setup token；本机回环直连（且未经反代）可按配置免令牌。
