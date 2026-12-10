@@ -175,7 +175,7 @@ export type TemperatureLabCandidate = { params: FullParams; version: string; tra
 export type TemperatureLabResp = { activeVersion: string; activeOutSharpe?: number; activeOutReturn?: number; activeOutDrawdown?: number; count: number; windows?: number; trainMonths?: number; testMonths?: number; stepMonths?: number; lastCompleteTestTo?: string; cancelable: boolean; inertDims?: string[]; candidates: TemperatureLabCandidate[]; heatmap?: { x: number; y: number; value: number; version: string }[]; oosCurve?: { dates: string[]; equity: (number | null)[]; benchmark: (number | null)[]; breaks?: number[] } }
 /** 统计类接口的样本标志（方案 11.4）：后端明确返回 sufficient:false 时 reason 是白话原因（含当前与需要的数量）。 */
 export type Sufficiency = { sufficient?: boolean; reason?: string }
-export type FactorResearchResp = Sufficiency & { asOf: string; from: string; to: string; samples: number; stocks?: number; eligibleMonths?: number; factors: { key: string; label: string; months: number; rankIc: number; ir: number; turnover: number; quintiles: number[]; decay: number[]; sampleCount: number }[] }
+export type FactorResearchResp = Sufficiency & { asOf: string; from: string; to: string; samples: number; stocks?: number; eligibleMonths?: number; factors: { key: string; label: string; months: number; rankIc: number; ir: number; hitRate?: number; turnover: number; quintiles: number[]; decay: number[]; sampleCount: number }[] }
 
 export type Overview = {
   market: string
