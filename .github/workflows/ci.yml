@@ -142,3 +142,22 @@ jobs:
 
       - name: Build
         run: pnpm --dir web build
+
+  # ─────────────────────────────────────────────────────────────────
+  # 部署脚本：bash -n、shellcheck、wrapper 与参数校验的离线测试
+  # ─────────────────────────────────────────────────────────────────
+  deploy-scripts:
+    name: Deploy scripts · bash -n, shellcheck, tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: bash -n
+        run: for f in deploy/*.sh deploy/tests/*.sh .github/scripts/*.sh; do bash -n "$f"; done
+
+      - name: shellcheck
+        run: shellcheck -x deploy/*.sh deploy/tests/*.sh .github/scripts/*.sh
+
+      - name: Script tests
+        run: bash deploy/tests/scripts_test.sh

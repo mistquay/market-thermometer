@@ -4,6 +4,7 @@ data/
 *.db
 *.db-*
 *.duckdb
+!/Dockerfile.duckdb
 *.duckdb.*
 __pycache__/
 

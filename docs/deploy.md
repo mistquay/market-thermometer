@@ -3,8 +3,8 @@
 > 推荐方式是 **Docker Compose**（第 1 节）。老的“二进制 + systemd”方式保留为备选（第 7 节）。
 >
 > 部署产物的存储是三个文件：`mt.db`（SQLite 主库）、`market.duckdb`（分析库）、`tick.duckdb`（高频盘口库），都在数据目录下。
-> 当前发布的二进制和 Docker 镜像都是 `CGO_ENABLED=0` 构建，分析库走纯 Go SQLite 回退（启动日志显示 `分析引擎: sqlite-fallback`），
-> 部分分析功能在此模式下不可用，能力差异见 [README](../README.md#分析引擎与发布产物)。需要 DuckDB 引擎时须用 `CGO_ENABLED=1` 从源码构建。
+> 发布的二进制和 `:latest` / `:vX.Y.Z` / `:nightly` 镜像都是 `CGO_ENABLED=0` 构建，分析库走纯 Go SQLite 回退（启动日志显示 `分析引擎: sqlite-fallback`），
+> 部分分析功能在此模式下不可用，能力差异见 [README](../README.md#分析引擎与发布产物)。需要 DuckDB 引擎时用 `:main` / `:sha-<7位>` 镜像（`Dockerfile.duckdb`，`CGO_ENABLED=1`，见第 6.1 节），或用 `CGO_ENABLED=1` 从源码构建。
 
 > ⚠️ **首次初始化管理员口令前，不要把端口暴露到公网。** 新实例在设置口令之前，谁先访问谁就能设置口令。
 
@@ -114,7 +114,7 @@ stocks:
 docker compose pull && docker compose up -d
 ```
 
-启动时会自动迁移表结构，并按生效参数重算得分。升级前先备份（第 3 节）。生产环境建议在 compose 里固定 `:sha-<commit>` 标签或镜像 digest，而不是 `:latest`，便于回滚。
+启动时会自动迁移表结构，并按生效参数重算得分。升级前先备份（第 3 节）。生产环境建议在 compose 里固定镜像 digest（或版本标签），而不是 `:latest`，便于回滚。
 
 ## 6. GitHub Actions 多架构构建发布
 
@@ -127,7 +127,7 @@ docker compose pull && docker compose up -d
    - `Stage 4 · release`：将 Stage 2 的独立二进制包与校验和发布到 GitHub Release。
 
 2. **版本触发规则**
-   - **默认推送 `master` / `main`**：仅打 `nightly` 滚动版本（Docker 标签 `:nightly`、`:sha-<commit>`；GitHub Release 滚动覆盖 `nightly` Pre-release）。
+   - **默认推送 `master` / `main`**：仅打 `nightly` 滚动版本（Docker 标签 `:nightly`；GitHub Release 滚动覆盖 `nightly` Pre-release）。
    - **手动运行 Action（`workflow_dispatch`）**：
      - `version` 留空：基于仓库最新正式 SemVer tag（`vX.Y.Z`）按 `bump`（`patch` / `minor` / `major`，无历史 tag 时默认 `v0.1.0`）自动递增，自动打 tag、发正式 Release 并推送 `:vX.Y.Z`、`:X.Y.Z`、`:X.Y`、`:latest` 镜像；
      - `version` 填写指定版本号（如 `v1.2.0` 或 `1.2.0`）：校验格式与去重后直接按指定版本发布。
@@ -135,6 +135,18 @@ docker compose pull && docker compose up -d
 3. **镜像说明**
    - 基于 `gcr.io/distroless/static-debian12:nonroot`（无 shell、自带 CA 证书、Go 二进制内嵌 `time/tzdata` 与 `mt healthcheck`），内置 `MT_DB=/app/data/mt.db`、`MT_LISTEN=0.0.0.0:8080`、`TZ=Asia/Shanghai`，以非 root 用户（UID/GID `65532`）运行。
    - 因为是 `CGO_ENABLED=0` 静态二进制，分析库走 SQLite 回退。
+
+### 6.1 DuckDB 镜像与测试机自动部署
+
+| Workflow | 触发 | 作用 |
+|---|---|---|
+| `image.yml`（*Image (DuckDB)*） | push main、PR、手动 | 用 `Dockerfile.duckdb` 在 `ubuntu-24.04-arm` / `ubuntu-latest` 上原生构建 `CGO_ENABLED=1` 镜像（运行时 `distroless/cc-debian12:nonroot`），每个架构先冒烟（`/healthz`、启动日志 `分析引擎: duckdb`、`setup-token`、`mt healthcheck`、`mt mcp` 的 `tools/list`），通过后才推送。main 推 `:main` 和 `:sha-<7位>`，同仓库 PR 推 `:pr-<编号>`，fork PR 只构建不推送 |
+| `deploy.yml`（*Deploy (test server)*） | `image.yml` 在 main push 上成功后（`workflow_run`）；手动指定 digest | 按 `image.yml` 产出的 manifest digest（不按标签）SSH 到测试机执行 `deploy.sh` |
+
+- 部署脚本、compose 文件、服务器初始化和恢复步骤见 [`deploy/README-deploy.md`](../deploy/README-deploy.md)。`deploy.sh` 部署前先冷备，`/healthz` 180 秒内不通就切回上一个 digest，旧版本也起不来时恢复部署前快照。
+- 部署密钥在服务器上被 `authorized_keys` 的强制命令限定为只能执行 `deploy-wrapper.sh`，wrapper 只接受 `ghcr.io/<owner>/market-thermometer@sha256:<64 位十六进制>` 一个参数。
+- 需要在仓库 **Settings → Secrets and variables → Actions** 配置的 Secrets（只列名字）：`DEPLOY_SSH_KEY`、`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER`、`DEPLOY_KNOWN_HOSTS`。没有 Variables，也不使用 Environment 审批（无人值守部署）。
+- `:sha-<7位>` 和 `:main` 只属于 DuckDB 镜像；nightly 只推 `:nightly`。DuckDB 镜像的数据文件与 CGO=0 镜像互不兼容（见第 3 节）。
 
 ## 7. 备选：二进制 + systemd
 

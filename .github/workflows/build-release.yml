@@ -303,8 +303,8 @@ jobs:
           IMG="$(echo "${IMAGE_LOWER}" | tr '[:upper:]' '[:lower:]')"
           TAGS=()
           if [[ "${IS_NIGHTLY}" == "true" ]]; then
+            # :sha-<commit> 与 :main 留给 image.yml 的 DuckDB 镜像（测试机部署用），nightly 不再推送，避免同名标签互相覆盖。
             TAGS+=("${IMG}:nightly")
-            TAGS+=("${IMG}:sha-${COMMIT}")
           else
             TAGS+=("${IMG}:${TAG}")
             TAGS+=("${IMG}:${SHORT_VER}")
@@ -389,7 +389,6 @@ jobs:
               "- **多架构 Docker 镜像**（\`linux/amd64\` + \`linux/arm64\`）：" \
               '  ```bash' \
               "  docker pull ${IMG}:nightly" \
-              "  docker pull ${IMG}:sha-${COMMIT}" \
               '  ```' \
               "- **独立二进制**：下方附件包含 Linux (amd64/arm64)、Windows (amd64)、macOS (arm64) 单文件产物及 \`SHA256SUMS.txt\`。" \
               > "${NOTES_FILE}"
