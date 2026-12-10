@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, type ReactNode } from 'react'
 import { ShieldAlert, Sparkles, Stethoscope } from 'lucide-react'
-import { buyCodes, compactMetrics, documentText } from '../aiWorkflow.mjs'
+import { buyCodes, compactMetrics, documentText } from '../aiWorkflow'
 import type { ResearchDocument } from '../ResearchReport'
 import type { AIWorkflowRequest } from './AIWorkflowModal'
 

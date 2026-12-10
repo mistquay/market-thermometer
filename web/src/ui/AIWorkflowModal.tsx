@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ExternalLink, NotebookPen, ShieldAlert, Sparkles, Square, X } from 'lucide-react'
 import { api, ApiError, type AIScreenResult } from '../api'
-import { reasonKindLabel, screenLevel } from '../aiWorkflow.mjs'
+import { reasonKindLabel, screenLevel } from '../aiWorkflow'
 import { safeHref } from './markdownModel.mjs'
 import { AIMessages, AINotConfiguredHint, AI_SETTINGS_HREF, saveAINote } from './AIChatView'
 import { SafeMarkdown } from './SafeMarkdown'
