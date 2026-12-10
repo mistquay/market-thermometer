@@ -80,7 +80,7 @@ export type HoldingEventRow = CalendarEvent & { past: boolean }
 const shanghaiDay = (now: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
 
 /**
- * 持仓事件列表：未来的事件按日期从近到远排在前（最多 limit 条），后面跟最近 7 天内已发生的（最多 2 条，置灰）。
+ * 持仓事件列表：未来的事件按日期从近到远排在前（最多 limit 条），后面跟最近 7 天内已发生的（最多 2 条，置灰）；没有未来事件时列最近发生的 3 件。
  * 只看带证券代码的公司事件，日期按北京时间比较。
  */
 export function holdingEventsView(items: CalendarEvent[] | null | undefined, now: Date, limit = 8): { rows: HoldingEventRow[]; upcoming: HoldingEventRow[] } {
@@ -88,6 +88,7 @@ export function holdingEventsView(items: CalendarEvent[] | null | undefined, now
   const weekAgo = shanghaiDay(new Date(now.getTime() - 7 * 86400000))
   const dated = (items ?? []).filter((item) => item.code && item.date).map((item) => ({ ...item, past: String(item.date) < today }))
   const upcoming = dated.filter((item) => !item.past).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.code).localeCompare(String(b.code)))
-  const recent = dated.filter((item) => item.past && String(item.date) >= weekAgo).sort((a, b) => String(b.date).localeCompare(String(a.date)))
-  return { rows: [...upcoming.slice(0, limit), ...recent.slice(0, 2)], upcoming }
+  // 没有未来事件时，退而列出时间窗内（最近 30 天）最近发生的 3 件，而不是说“近期没有事件”。
+  const recent = dated.filter((item) => item.past && (upcoming.length === 0 || String(item.date) >= weekAgo)).sort((a, b) => String(b.date).localeCompare(String(a.date)))
+  return { rows: [...upcoming.slice(0, limit), ...recent.slice(0, upcoming.length ? 2 : 3)], upcoming }
 }

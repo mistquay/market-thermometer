@@ -96,3 +96,17 @@ test('holdingEventsView puts upcoming events first and keeps a little recent his
   assert.equal(view.upcoming.length, 2)
   assert.deepEqual(holdingEventsView(null, now).rows, [])
 })
+
+test('holdingEventsView falls back to the latest past events when nothing is upcoming', () => {
+  const now = new Date('2026-12-11T02:00:00Z')
+  const items = [
+    { id: 1, code: '000858', date: '2026-11-20', title: 'a', type: 'buyback' },
+    { id: 2, code: '000333', date: '2026-11-25', title: 'b', type: 'institution_survey' },
+    { id: 3, code: '000651', date: '2026-11-15', title: 'c', type: 'institution_survey' },
+    { id: 4, code: '002594', date: '2026-11-12', title: 'd', type: 'institution_survey' },
+  ]
+  const view = holdingEventsView(items, now)
+  assert.deepEqual(view.rows.map((r) => r.id), [2, 1, 3])
+  assert.ok(view.rows.every((r) => r.past))
+  assert.equal(view.upcoming.length, 0)
+})
