@@ -1,0 +1,286 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"market-thermometer/internal/config"
+	"market-thermometer/internal/datasource/cninfo"
+	"market-thermometer/internal/datasource/events"
+	"market-thermometer/internal/datasource/research"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/plugin"
+	"market-thermometer/internal/plugin/ext"
+	"market-thermometer/internal/pmtrade"
+	"market-thermometer/internal/store"
+	"market-thermometer/internal/web"
+	"market-thermometer/internal/webui"
+)
+
+func cmdServe(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	trustProxy := fs.Bool("trust-proxy", false, "信任反向代理的 X-Real-IP 头（部署在 Caddy/Nginx 之后时开启；仅对 -trusted-proxies 网段内的来源生效）")
+	trustedProxies := fs.String("trusted-proxies", web.DefaultTrustedProxies, "可信反向代理网段（逗号分隔的 CIDR 或 IP）；只有来自这些地址的请求才采信 X-Real-IP")
+	setupLoopback := fs.Bool("setup-loopback", true, "允许本机回环直连（未经反代）免 setup token 初始化管理员口令")
+	schedule := fs.Bool("schedule", true, "启用每日定时同步与推送（交易日 17:30 起，22:00 截止）")
+	newsMode := fs.String("news", "auto", "新闻采集模式：auto 跟随 schedule，on 强制开启，off 强制关闭")
+	logFile := fs.String("log", "", "日志文件路径（自动按 20MB 轮转，保留 5 份；为空输出到 stderr）")
+	a, err := setup(fs, args)
+	if err != nil {
+		return err
+	}
+	if err := a.startServeNews(*schedule, *newsMode); err != nil {
+		a.store.Close()
+		return err
+	}
+	if *logFile != "" {
+		rf, err := openRotatingFile(*logFile, 20<<20, 5)
+		if err != nil {
+			a.store.Close()
+			return fmt.Errorf("open log: %w", err)
+		}
+		defer rf.Close()
+		log.SetOutput(rf)
+	}
+	// 关停顺序（defer 后进先出）：取消信号 → 后台任务 Shutdown 并等待 → webSrv.Close → 插件 → 关库。
+	defer a.store.Close()
+	defer ext.CloseAll()
+	defer a.shutdownBackground() // 早退路径同样先停后台任务再关库（幂等）
+	proxies, err := web.ParseTrustedProxies(*trustedProxies)
+	if err != nil {
+		return err
+	}
+	mainPath, _ := a.store.Paths()
+	setupToken, setupTokenFile := prepareSetupToken(context.Background(), a.store, a.cfg.AdminPasswordHash, filepath.Dir(mainPath), a.cfg.Listen)
+	if err := a.store.FailStaleJobs(context.Background(), time.Now()); err != nil {
+		return err
+	}
+	if res, err := job.Score(context.Background(), a.store, a.hub, market.CN, time.Now()); err != nil {
+		log.Printf("启动重算得分提示（可先同步数据）：%v", err)
+	} else {
+		log.Printf("打分完成：参数 %s，%d 个交易日，最新 %s", res.Version, res.Days, res.Last.Date)
+	}
+	pusher, err := a.newPusher()
+	if err != nil {
+		return err
+	}
+	a.pusher = pusher
+	newsPush := job.NewNewsPusher(a.store, pusher)
+	newsPush.SetConfig(func() config.NewsPush { return a.currentCfg().News.Push })
+	a.news.SetPusher(newsPush)
+	newsTagger := job.NewNewsTagger(a.store, a.ai.Complete)
+	newsTagger.SetEnabled(func() bool { return a.currentCfg().News.LLMTags && a.ai.Configured() })
+	a.news.SetTagger(newsTagger)
+	if a.pmBook != nil {
+		a.pmBook.OnAlert(pusher.SendAlert)
+	}
+	pmBroker := pmtrade.NewRuntimeSim(a.store, a.pm.Source)
+	if a.shadow != nil {
+		a.shadow.WithBroker(pmBroker, pusher)
+	}
+	var pmArb *job.PMArbMonitor
+	if a.pm.Configured() {
+		pmArb = job.NewPMArbMonitor(a.store, a.pm.Source(), a.pm.Series(), 90*time.Second, pusher)
+	}
+
+	stocks, _, _ := a.runner.SourceNames()
+	var stockLabels []string
+	for _, name := range stocks {
+		if mf, ok := plugin.Get(plugin.KindStock, name); ok && mf.Label != "" {
+			stockLabels = append(stockLabels, mf.Label)
+		} else {
+			stockLabels = append(stockLabels, name)
+		}
+	}
+
+	eventSyncer := job.NewEventSyncer(a.store, events.New(directHTTP(25*time.Second)))
+	webSrv := web.New(web.Options{
+		PasswordHash:       a.cfg.AdminPasswordHash,
+		TrustProxy:         *trustProxy,
+		TrustedProxies:     proxies,
+		SetupToken:         setupToken,
+		SetupTokenFile:     setupTokenFile,
+		SetupAllowLoopback: *setupLoopback,
+		Static:             webui.FS(),
+		StockSource:        strings.Join(stockLabels, " → "),
+		PluginManager:      a.pmgr,
+		OnReload:           a.Reload,
+		AI:                 a.ai,
+		Pusher:             pusher,
+		Crypto:             a.crypto,
+		CryptoSources:      activePluginsOfKind(plugin.KindCrypto, a.cfg.Crypto.Sources),
+		PM:                 a.pm,
+		PMSim:              pmBroker,
+		PMBook:             a.pmBook,
+		PMShadow:           a.shadow,
+		PMArb:              pmArb,
+		Config:             a.cfg,
+		ConfigSource:       a.cfgSource,
+		News:               a.news,
+		TDXMonitor:         a.tdxMonitor,
+		Events:             eventSyncer,
+		Research: job.NewResearchData(a.store, job.LiveResearchSources{
+			Client: research.New(directHTTP(20 * time.Second)), Cninfo: cninfo.New(directHTTP(20 * time.Second)),
+		}),
+	}, a.store, a.hub, a.runner)
+	a.webSrv = webSrv
+	webSrv.ConfigureLiveCrypto(activePluginsOfKind(plugin.KindCrypto, a.cfg.Crypto.Sources), cryptoProxy(a.cfg))
+	defer webSrv.Close()
+	defer a.shutdownBackground() // 在 webSrv.Close 之前：后台循环可能仍在使用推流与盘中行情
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// 所有后台循环都经 Runner 生命周期启动：Shutdown 统一取消并等待，之后才关库（M5）。
+	life := a.runner.Lifecycle()
+	strategyWatcher := job.NewStrategyWatcher(a.runner, pusher)
+	a.runner.SetStrategyWatcher(strategyWatcher)
+	a.runner.Go(func(ctx context.Context) { strategyWatcher.Run(ctx, webSrv.PushResearchBriefAfterSync) })
+	a.runner.Go(webSrv.RunPriceAlerts)
+	if *schedule {
+		a.runner.Go(webSrv.RunIndexWarmup)
+	}
+	if a.pmBook != nil {
+		a.pmBook.SetLifecycle(life)
+	}
+	if a.shadow != nil {
+		a.shadow.SetLifecycle(life)
+	}
+	if pmArb != nil {
+		pmArb.SetLifecycle(life)
+	}
+
+	srv := &http.Server{
+		Addr:              a.cfg.Listen,
+		Handler:           webSrv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		// ReadTimeout 只约束读取请求头与请求体：net/http 在请求体读完后会清除读截止时间再做后台读，
+		// 因此不影响 SSE 长连接与长耗时处理；SSE 自身的写超时保持不变。
+		ReadTimeout: 30 * time.Second,
+		IdleTimeout: 120 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return ctx },
+	}
+
+	a.mu.Lock()
+	a.serveCtx = life.Context()
+	a.scheduleOn = *schedule
+	a.mu.Unlock()
+	a.crypto.AttachLifecycle(life.Context())
+
+	shutdownDone := make(chan struct{})
+	go func() {
+		defer close(shutdownDone)
+		<-ctx.Done()
+		// 收到信号立即开始取消后台任务，与 HTTP 连接排空并行，压缩总关停时间。
+		var background sync.WaitGroup
+		background.Go(a.shutdownBackground)
+		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shut); err != nil {
+			_ = srv.Close()
+		}
+		background.Wait()
+	}()
+	if a.news != nil {
+		a.news.SetRetention(func() store.NewsRetention {
+			cfg := a.currentCfg()
+			return store.NewsRetention{DefaultDays: cfg.News.Retention.DefaultDays, ImportantDays: cfg.News.Retention.ImportantDays, AnnouncementDays: cfg.News.Retention.AnnouncementDays}
+		})
+		a.runner.Go(a.news.Run)
+		if newsCollectionEnabled(a.cfg, *schedule, *newsMode) {
+			log.Printf("新闻采集已启用：%v（schedule=%v）", a.cfg.News.Sources, *schedule)
+		} else {
+			log.Printf("新闻采集未启用（schedule=%v，-news=%s）", *schedule, *newsMode)
+		}
+	}
+	if *schedule {
+		a.runner.Go(job.NewScheduler(a.runner, pusher).Run)
+		log.Printf("定时任务已启用：交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止")
+		if a.crypto.Configured() || a.crypto.PerpConfigured() {
+			a.mu.Lock()
+			a.cryptoStarted = true
+			a.mu.Unlock()
+			a.runner.Go(a.crypto.Run)
+			log.Printf("加密行情同步已启用：%v", a.crypto.Symbols())
+		}
+		if a.pm.Configured() {
+			a.mu.Lock()
+			a.pmStarted = true
+			a.mu.Unlock()
+			a.runner.Go(a.pm.Run)
+			log.Printf("Polymarket 同步已启用：%v", a.pm.Series())
+		}
+		if a.pmBook.Configured() {
+			a.runner.Go(a.pmBook.Run)
+			log.Printf("Polymarket 盘口采集已启用：每 %s", a.pmBook.Status().Every)
+		}
+		if pmArb != nil {
+			a.runner.Go(pmArb.Run)
+			log.Printf("Polymarket 后台套利扫描已启用：每 90s")
+		}
+	}
+	a.startServeTDXBoards(*schedule)
+	a.startServeCalendar(*schedule)
+	if *schedule {
+		a.runner.Go(eventSyncer.Run) // P10-A2：每天 18:00 后同步一次自选 + 持仓事件
+	}
+	log.Printf("mt %s (%s) listening on http://%s  允许的 Host: %v  已启用指标源: %v  分析引擎: %s", version, commit, a.cfg.Listen, a.cfg.AllowedHosts, a.hub.Sources(), store.AnalyticalEngine)
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	<-shutdownDone
+	// 后台任务（含加密回填）已由 shutdownBackground 取消并等待，随后 defer 依次关闭插件与数据库。
+	return nil
+}
+
+func healthcheckURL(listen string) string {
+	addr := strings.TrimSpace(listen)
+	if addr == "" {
+		addr = "127.0.0.1:8080"
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "http://127.0.0.1:8080/healthz"
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/healthz"
+}
+
+func cmdHealthcheck(args []string) error {
+	fs := flag.NewFlagSet("healthcheck", flag.ExitOnError)
+	target := fs.String("url", "", "健康检查 URL（留空则按 MT_LISTEN 自动推导本机 /healthz）")
+	timeout := fs.Duration("timeout", 4*time.Second, "请求超时时间")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	u := strings.TrimSpace(*target)
+	if u == "" {
+		u = healthcheckURL(os.Getenv("MT_LISTEN"))
+	}
+	cli := &http.Client{
+		Timeout:   *timeout,
+		Transport: &http.Transport{Proxy: nil},
+	}
+	resp, err := cli.Get(u)
+	if err != nil {
+		return fmt.Errorf("healthcheck %s: %w", u, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthcheck %s: status %d", u, resp.StatusCode)
+	}
+	return nil
+}
