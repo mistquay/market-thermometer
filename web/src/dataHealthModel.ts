@@ -1,0 +1,91 @@
+// V4 数据健康中心的纯逻辑（可被 node --test 直接导入）：状态文字与色调、问题排序与分组、顶栏状态点、一行摘要。
+import type { DataHealth, DataHealthDomain, DataHealthStatus } from './api/types'
+
+export const HEALTH_STATUS_TEXT: Record<DataHealthStatus, string> = {
+  ok: '正常', stale: '已过期', missing: '缺失', partial: '不完整', suspect: '可疑', disabled: '未启用', idle: '暂无样本',
+}
+
+const SEVERITY: Record<DataHealthStatus, number> = { missing: 4, stale: 3, partial: 2, suspect: 1, ok: 0, disabled: 0, idle: 0 }
+
+export function isProblem(status: DataHealthStatus): boolean {
+  return SEVERITY[status] > 0
+}
+
+/** 标签色调：缺失为红，过期、不完整、可疑为黄，未启用与暂无样本为灰。 */
+export function healthTone(status: DataHealthStatus): 'ok' | 'warn' | 'bad' | 'muted' {
+  if (status === 'ok') return 'ok'
+  if (status === 'missing') return 'bad'
+  if (status === 'disabled' || status === 'idle') return 'muted'
+  return 'warn'
+}
+
+export type HealthGroups = {
+  /** 需要处理的问题（按严重程度从高到低，可修复的在前）。 */
+  problems: DataHealthDomain[]
+  /** 正在由后台任务补齐的问题：显示进度，不给修复按钮。 */
+  syncing: DataHealthDomain[]
+  /** 正常、未启用或暂无样本：默认折叠。 */
+  healthy: DataHealthDomain[]
+}
+
+export function groupDomains(domains: DataHealthDomain[] | null | undefined): HealthGroups {
+  const out: HealthGroups = { problems: [], syncing: [], healthy: [] }
+  for (const domain of domains ?? []) {
+    if (!isProblem(domain.status)) out.healthy.push(domain)
+    else if (domain.syncing) out.syncing.push(domain)
+    else out.problems.push(domain)
+  }
+  out.problems.sort((a, b) => SEVERITY[b.status] - SEVERITY[a.status] || Number(!!b.fix) - Number(!!a.fix))
+  return out
+}
+
+export type DotState = {
+  /** status-dot 的样式类：ok 绿、stale/partial/suspect 黄、missing 红、syncing 蓝、pending 灰。 */
+  tone: 'ok' | 'stale' | 'partial' | 'suspect' | 'missing' | 'syncing' | 'pending'
+  /** data-status 属性（体验评审脚本读取）：ok|stale|missing|partial|suspect；读取中为空。 */
+  status?: 'ok' | 'stale' | 'missing' | 'partial' | 'suspect'
+  label: string
+}
+
+/**
+ * 顶栏状态点。黄色表示有数据过期、不完整或可疑；红色只用于“仓位建议依赖的数据缺失”（critical）；
+ * 首次初始化期间显示蓝色“初始化中”，正在补齐的数据域不让状态点变色。
+ */
+export function healthDot(health: DataHealth | null | undefined, failed = false): DotState {
+  if (!health) return failed ? { tone: 'missing', label: '数据状态：读取失败' } : { tone: 'pending', label: '数据状态：读取中' }
+  const status = (isProblem(health.status) ? health.status : 'ok') as DotState['status']
+  if (status === 'ok') {
+    if (health.initializing) return { tone: 'syncing', status, label: `数据状态：首次初始化中${health.initPhase ? `（${health.initPhase}）` : ''}` }
+    return { tone: 'ok', status, label: '数据状态：全部正常' }
+  }
+  const tone: DotState['tone'] = status === 'missing' && !health.critical ? 'stale' : status!
+  return { tone, status, label: `数据状态：${health.problems} 项需要处理` }
+}
+
+/** 首页与数据健康页顶部的一行摘要。 */
+export function healthSummary(health: DataHealth | null | undefined): string {
+  if (!health) return ''
+  const { problems, syncing } = groupDomains(health.domains)
+  if (problems.length === 0) {
+    if (health.initializing) return `首次初始化中${health.initPhase ? `（${health.initPhase}）` : ''}，完成的部分会自动解锁`
+    if (syncing.length > 0) return `${syncing.map((d) => d.label).join('、')} 正在后台补齐`
+    return `数据完整 · 截至 ${health.expected}`
+  }
+  const first = problems[0]
+  const reason = first.lastError?.plain || first.detail
+  const lead = `${first.label}${HEALTH_STATUS_TEXT[first.status]}${reason ? `（${reason}）` : ''}`
+  return problems.length === 1 ? `1 项数据有问题：${lead}` : `${problems.length} 项数据有问题：${lead} 等`
+}
+
+/** 覆盖率文字；不适用时返回空串（不显示“—”或 0）。 */
+export function coverageText(coverage: number | null | undefined): string {
+  if (coverage == null || !Number.isFinite(coverage)) return ''
+  const pct = coverage * 100
+  return `${pct >= 99.95 || pct === 0 ? pct.toFixed(0) : pct.toFixed(1)}%`
+}
+
+/** 卡片里的一句话原因：优先最近错误的白话说明，其次后端给的说明。 */
+export function domainReason(domain: DataHealthDomain): string {
+  if (domain.lastError?.plain && domain.detail && !domain.detail.includes(domain.lastError.plain)) return `${domain.detail}；${domain.lastError.plain}`
+  return domain.lastError?.plain || domain.detail || ''
+}

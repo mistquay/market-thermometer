@@ -18,7 +18,7 @@ import { defaultModules, withModuleDefaults } from './moduleCatalog'
 import { WorkspaceSubnav } from './ui/WorkspaceSubnav'
 import { MobileNavList, SystemMenu, TopNavLinks } from './ui/TopNav'
 import { MarketStatus } from './ui/MarketStatus'
-import { DataStatusDot } from './ui/DataStatusDot'
+import { HealthDot } from './ui/HealthDot'
 import { ModuleDisabled } from './ModuleDisabled'
 import { CriticalNewsBanner, NewsList, NewsProvider, useNews } from './newsStore'
 import { pageTitle } from './pageTitle'
@@ -340,7 +340,7 @@ export default function App() {
             <kbd className="mono hidden shrink-0 rounded border border-[var(--line)] bg-[var(--bg-subtle)] px-1 text-[10px] text-[var(--ink-3)] xl:inline">Ctrl K</kbd>
           </button>
           <MarketStatus className="hidden md:flex" />
-          <DataStatusDot />
+          <HealthDot />
           <NewsButton />
           <AIButton />
           <JobStatusPill />

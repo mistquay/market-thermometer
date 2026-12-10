@@ -543,6 +543,24 @@ export type MarketStatus = {
   phase: 'holiday' | 'pre' | 'auction' | 'preopen' | 'open' | 'lunch' | 'closing' | 'closed'
   label: string; live: boolean; nextChange: string
 }
+/** V4 数据健康中心：数据域状态。前五种是问题状态；disabled（未配置）与 idle（暂无请求样本）不算问题。 */
+export type DataHealthStatus = 'ok' | 'stale' | 'missing' | 'partial' | 'suspect' | 'disabled' | 'idle'
+export type DataHealthDomain = {
+  domain: string; label: string; group: string; status: DataHealthStatus
+  latest?: string; expected?: string; coverage: number | null; source?: string; affects: string[]; detail?: string
+  /** 最近一次失败：plain 是白话说明，raw 是脱敏后的原文（默认折叠）。 */
+  lastError?: { plain: string; raw?: string; at?: string }
+  fix?: { action: string; label: string; estimate?: string }
+  /** 正在由后台任务（或首次初始化）补齐，不计入总体状态。 */
+  syncing?: boolean
+}
+/** GET /api/data/health */
+export type DataHealth = {
+  generatedAt: string; status: DataHealthStatus; problems: number; critical: boolean
+  initializing: boolean; initPhase?: string; expected: string; domains: DataHealthDomain[]
+}
+/** POST /api/data/health/fix */
+export type DataHealthFixResult = { domain: string; action: string; message: string; job?: JobStatus }
 export type FreshnessReport = { settings: FreshnessSettings; domains: {
   key: FreshnessKey; name: string; latest: string; expected: string; covered: number; current: number; total: number
   status: 'missing' | 'lagging' | 'partial' | 'fresh' | 'disabled'; detail?: string
