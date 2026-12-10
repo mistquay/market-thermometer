@@ -1,0 +1,146 @@
+name: CI
+
+# PR 门禁：Go 双引擎测试 + 前端 test/lint/build。
+# 发布与镜像推送仍由 build-release.yml 负责。
+on:
+  pull_request:
+  push:
+    branches-ignore: [main, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ─────────────────────────────────────────────────────────────────
+  # Go · CGO=0（SQLite 回退）：与发布二进制、Docker 镜像的配置一致
+  # ─────────────────────────────────────────────────────────────────
+  go-portable:
+    name: Go · portable (CGO=0)
+    runs-on: ubuntu-latest
+    # 已知 CGO=0 下有 SQL 方言用例失败（方案 H1）。WP-2 合入后改为必须通过：删掉下一行。
+    continue-on-error: true
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l cmd internal)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt 未通过："
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test -count=1 ./...
+
+  # ─────────────────────────────────────────────────────────────────
+  # Go · CGO=1（DuckDB）+ -race，arm64 原生，与测试机架构一致
+  # ─────────────────────────────────────────────────────────────────
+  go-duckdb:
+    name: Go · duckdb (CGO=1, race, arm64)
+    # 若仓库无法使用 GitHub 托管 arm64 runner，退回 ubuntu-latest。
+    runs-on: ubuntu-24.04-arm
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # internal/plugin/ext 的 Python 示例测试需要真实解释器，否则会被跳过。
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l cmd internal)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt 未通过："
+            echo "$unformatted"
+            exit 1
+          fi
+
+      # CGO=1 才会检查带 cgo 构建标签的文件（如 duck_cgo.go）。
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test (race)
+        run: go test -race -count=1 ./...
+
+      # 确认依赖 Python 的插件测试真的跑了，而不是被 requirePython 跳过。
+      - name: Verify python plugin tests ran
+        shell: bash
+        run: |
+          go test -count=1 -v -run '^(TestPythonStrategyExample|TestPythonExample|TestExternalBrokerPlugin|TestStockBatchRPCAndLegacyFallback)$' ./internal/plugin/ext | tee "$RUNNER_TEMP/py.log"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/py.log"; then
+            echo "::error::Python 插件测试被跳过"
+            exit 1
+          fi
+          test "$(grep -c -- '--- PASS' "$RUNNER_TEMP/py.log")" -eq 4
+
+  # ─────────────────────────────────────────────────────────────────
+  # 前端：typecheck → test → lint → build
+  # ─────────────────────────────────────────────────────────────────
+  web:
+    name: Web · typecheck, test, lint, build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm --dir web install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm --dir web typecheck
+
+      # 把 node --test 的汇总行（tests / pass / fail …）单独打到日志末尾，便于核对用例总数。
+      - name: Test
+        # shell: bash 带 -o pipefail，tee 不会吞掉测试失败的退出码。
+        shell: bash
+        run: |
+          pnpm --dir web test 2>&1 | tee "$RUNNER_TEMP/web-test.log"
+          echo "──── node --test summary ────"
+          grep -E '^(ℹ|#) (tests|suites|pass|fail|cancelled|skipped|todo) ' "$RUNNER_TEMP/web-test.log" || true
+
+      - name: Lint
+        run: pnpm --dir web lint
+
+      - name: Build
+        run: pnpm --dir web build
