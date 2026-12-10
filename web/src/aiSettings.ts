@@ -51,6 +51,18 @@ export function readAIForm(resp: AIConfigResp | null | undefined): AIForm {
   }
 }
 
+/**
+ * API Key 输入框的属性。value 只来自用户本次输入（form.apiKey，readAIForm 恒置空），
+ * 已保存密钥的掩码只出现在占位文字里，绝不进入输入框的值（否则再次保存会把掩码当成新密钥）。
+ */
+export function apiKeyInputProps(resp: Pick<AIConfigResp, 'apiKeySet' | 'apiKeyMask'>, form: Pick<AIForm, 'apiKey' | 'clearApiKey'>, needsKey: boolean): { value: string; disabled: boolean; placeholder: string } {
+  return {
+    value: form.apiKey,
+    disabled: form.clearApiKey,
+    placeholder: resp.apiKeySet ? `${resp.apiKeyMask ?? '***'}（留空保持不变）` : needsKey ? 'sk-...' : '可留空',
+  }
+}
+
 /** 套用预设：填地址与模型；custom 保留当前填写。不碰密钥输入。 */
 export function applyPreset(form: AIForm, presetId: string): AIForm {
   const preset = AI_PRESETS.find(p => p.id === presetId)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { AI_PRESETS, aiProbeBody, aiSaveBody, aiStatusText, applyPreset, hostChanged, readAIForm, validateAIForm, withSavedAI } from './aiSettings.ts'
+import { AI_PRESETS, aiProbeBody, aiSaveBody, aiStatusText, apiKeyInputProps, applyPreset, hostChanged, readAIForm, validateAIForm, withSavedAI } from './aiSettings.ts'
 
 const savedResp = () => ({
   config: { enabled: true, provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', timeoutSec: 60, temperature: 0.2, maxToolSteps: 8, dailyLimit: 100, useProxy: false },
@@ -86,4 +86,32 @@ test('MCP snippets carry the executable and db path from /api/ai/tools', async (
   assert.equal(claudeCodeCommand({ ...resp, command: '/usr/local/bin/mt', args: ['mcp', '-db', '/srv/mt.db'] }), 'claude mcp add market-thermometer -- /usr/local/bin/mt mcp -db /srv/mt.db')
   assert.equal(mcpServersJSON(null), '')
   assert.equal(claudeCodeCommand(null), '')
+})
+
+test('the stored key mask never becomes the API key input value', () => {
+  const resp = savedResp()
+  const mask = resp.apiKeyMask
+  const form = readAIForm(resp)
+  // 由响应生成的表单初值里任何字段都不含掩码。
+  for (const [field, value] of Object.entries(form)) assert.ok(!String(value).includes(mask), `form.${field} must not carry the mask`)
+  const input = apiKeyInputProps(resp, form, true)
+  assert.equal(input.value, '')
+  assert.equal(input.disabled, false)
+  assert.ok(input.placeholder.includes(mask), 'the mask is only shown as placeholder text')
+  // 切换预设、清空密钥后输入框的值仍然不是掩码。
+  for (const preset of AI_PRESETS) assert.equal(apiKeyInputProps(resp, applyPreset(form, preset.id), preset.needsKey).value, '', preset.id)
+  const cleared = apiKeyInputProps(resp, { ...form, clearApiKey: true, apiKey: '' }, true)
+  assert.equal(cleared.value, '')
+  assert.equal(cleared.disabled, true)
+  // 只有用户本次输入才会进入输入框。
+  assert.equal(apiKeyInputProps(resp, { ...form, apiKey: 'sk-typed' }, true).value, 'sk-typed')
+  // 保存结果写回共享配置快照时同样不带掩码。
+  assert.ok(!JSON.stringify(withSavedAI({ listen: ':8080', news: {} }, resp)).includes(mask))
+})
+
+test('API key placeholder without a stored key depends on whether the provider needs one', () => {
+  const form = readAIForm(null)
+  assert.deepEqual(apiKeyInputProps({ apiKeySet: false }, form, true), { value: '', disabled: false, placeholder: 'sk-...' })
+  assert.equal(apiKeyInputProps({ apiKeySet: false }, form, false).placeholder, '可留空')
+  assert.equal(apiKeyInputProps({ apiKeySet: true }, form, true).placeholder, '***（留空保持不变）')
 })
