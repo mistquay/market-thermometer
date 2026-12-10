@@ -19,6 +19,7 @@ import { StockBoardTags } from './StockBoardTags'
 import { useValuationLink } from './quoteValuationLink'
 import { isDailyOrHigher } from './valuationLink'
 import { readStorage, writeStorage } from './safeStorage'
+import { initialQuoteInterval, isWatchedTarget, readQuoteInterval, writeQuoteInterval, type QuoteInterval } from './quotePrefs'
 
 const KIND_TEXT = SECURITY_KIND_TEXT
 const CORE_ETFS: RecentSec[] = [
@@ -72,7 +73,6 @@ type FillItem = {
 
 type ValTab = 'pe' | 'pb' | 'both'
 type ValWin = '3y' | '5y' | 'all'
-type QuoteInterval = '1m' | '5m' | '15m' | '30m' | '60m' | '1d'
 
 const QUOTE_INTERVALS: { id: QuoteInterval; label: string }[] = [
   { id: '1m', label: '1分' },
@@ -89,12 +89,13 @@ export default function Quote() {
   const data = series?.kind === target?.kind && series?.code === target?.code ? series : null
   const [recent, setRecent] = useState(readRecentSecurities)
   const [watched, setWatched] = useState<RecentSec[] | null>(null)
+  const [watchBusy, setWatchBusy] = useState(false)
   const [quickGroup, setQuickGroup] = useState('')
   const [liveQuote, setLiveQuote] = useState<LiveQuote | null>(null)
   const [workspaceQuotes, setWorkspaceQuotes] = useState<Record<string, LiveQuote>>({})
   const [recentAlertLogs, setRecentAlertLogs] = useState<Awaited<ReturnType<typeof api.priceAlertLogs>>>([])
   const [rightSections, setRightSections] = useState({ orderbook: true, alerts: true, notes: true })
-  const [interval, setInterval_] = useState<QuoteInterval>('1d')
+  const [interval, setInterval_] = useState<QuoteInterval>(readQuoteInterval)
   const [intradayBars, setIntradayBars] = useState<IntradayBar[]>([])
   const [intradayLoading, setIntradayLoading] = useState(false)
   const [showOrderbook, setShowOrderbook] = useState(false)
@@ -228,7 +229,8 @@ export default function Quote() {
     setData(null)
     setLiveQuote(null)
     setIntradayBars([])
-    if (target.kind === 'ofund' || target.kind === 'index' || target.tradeFocus) setInterval_('1d')
+    // WP-8 U11：只有日线的标的强制 1d，其余恢复用户记住的周期。
+    setInterval_(initialQuoteInterval(target.kind === 'ofund' || target.kind === 'index' || !!target.tradeFocus, readQuoteInterval()))
     setError('')
     setFills([])
     const options = { from: target.tradeFocus?.from }
@@ -818,16 +820,21 @@ export default function Quote() {
 
   const rangePos = stats && stats.hi > stats.lo ? ((stats.last - stats.lo) / (stats.hi - stats.lo)) * 100 : 50
 
-  const quickWatch = () => {
-    if (!data) return
-    api.watchStock(data.kind, data.code).then(
+  // WP-8 U11：“加自选”是开关，与选股页星标一致；自选列表加载前（null）按钮禁用。
+  const isWatched = isWatchedTarget(watched, data)
+  const toggleWatch = () => {
+    if (!data || isWatched === null || watchBusy) return
+    const item = { code: data.code, kind: data.kind, name: data.name }
+    const same = (sec: RecentSec) => sec.code === item.code && sec.kind === item.kind
+    setWatchBusy(true)
+    const op = isWatched ? api.unwatchStock(item.kind, item.code) : api.watchStock(item.kind, item.code)
+    op.then(
       () => {
-        const item = { code: data.code, kind: data.kind, name: data.name }
-        setWatched((prev) => [item, ...(prev ?? []).filter((sec) => sec.code !== item.code || sec.kind !== item.kind)])
-        toast.success(`已将 ${data.code} ${data.name || ''} 加入自选清单`)
+        setWatched((prev) => isWatched ? (prev ?? []).filter((sec) => !same(sec)) : [item, ...(prev ?? []).filter((sec) => !same(sec))])
+        toast.success(isWatched ? `已将 ${item.code} ${item.name || ''} 移出自选清单` : `已将 ${item.code} ${item.name || ''} 加入自选清单`)
       },
       (e: Error) => toast.error(e.message),
-    )
+    ).finally(() => setWatchBusy(false))
   }
 
   const groups = [
@@ -1048,9 +1055,10 @@ export default function Quote() {
                     <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                     {refreshing ? '刷新中…' : '刷新行情'}
                   </button>
-                  <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs" onClick={quickWatch} title="加入自选股">
-                    <Star className="h-3.5 w-3.5 text-[var(--warn)]" />
-                    加自选
+                  <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs" onClick={toggleWatch} disabled={isWatched === null || watchBusy}
+                    aria-pressed={isWatched === true} title={isWatched ? '已在自选中，点击移出自选' : '加入自选股'}>
+                    <Star className={`h-3.5 w-3.5 text-[var(--warn)] ${isWatched ? 'fill-[var(--warn)]' : ''}`} />
+                    {isWatched ? '已自选' : '加自选'}
                   </button>
                   <a
                     href={`#/sim?code=${encodeURIComponent(data.code)}&name=${encodeURIComponent(data.name || '')}`}
@@ -1112,7 +1120,7 @@ export default function Quote() {
               <div className="flex flex-wrap items-center gap-2">
                 <div className="seg">
                   {QUOTE_INTERVALS.map((iv) => (
-                    <button key={iv.id} className={iv.id === interval ? 'on' : ''} onClick={() => setInterval_(iv.id)}>
+                    <button key={iv.id} className={iv.id === interval ? 'on' : ''} onClick={() => { setInterval_(iv.id); writeQuoteInterval(iv.id) }}>
                       {iv.label}
                     </button>
                   ))}
