@@ -32,10 +32,21 @@ type modelHealthPeriod struct {
 }
 
 type modelHealthResponse struct {
-	Status      string              `json:"status"`
+	Status      string              `json:"status"` // green | yellow | red | insufficient
 	Message     string              `json:"message"`
 	GeneratedAt string              `json:"generatedAt"`
 	Periods     []modelHealthPeriod `json:"periods"`
+	// Sufficient=false 表示本地历史不够做模型体检（例如空库、核心历史还在初始化）；此时 Reason 说明缺什么，Periods 为空。
+	Sufficient bool   `json:"sufficient"`
+	Reason     string `json:"reason,omitempty"`
+}
+
+// modelHealthMinDays：模型体检至少需要这么多个交易日（约 1 年），否则“近 1 年”都算不出来。
+const modelHealthMinDays = 250
+
+func insufficientModelHealth(now time.Time, reason string) modelHealthResponse {
+	return modelHealthResponse{Status: "insufficient", Message: reason, Reason: reason, GeneratedAt: now.Format(time.RFC3339),
+		Periods: []modelHealthPeriod{}}
 }
 
 // modelHealthCache 是模型健康度结果的 24 小时缓存；generation 在参数变更时递增，丢弃过期的在途计算结果。
@@ -63,6 +74,11 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	latest, _ := s.store.LastDate(r.Context(), ds.CNHS300Close)
+	if latest == "" {
+		// 空库或核心历史还没拉到：不是服务器错误，按“数据不足”返回 200（WP-9 遗留：此前返回 500）。
+		writeJSON(w, http.StatusOK, insufficientModelHealth(now, "还没有沪深300 历史收盘价，模型体检要等核心指标同步完成后才能计算"))
+		return
+	}
 	cacheKey := p.Version() + "|" + latest
 	s.modelHealthCache.mu.Lock()
 	if s.modelHealthCache.key == cacheKey && !s.modelHealthCache.at.IsZero() && now.Sub(s.modelHealthCache.at) < 24*time.Hour {
@@ -94,8 +110,8 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "读取模型回测数据失败")
 		return
 	}
-	if len(days) == 0 {
-		writeErr(w, http.StatusServiceUnavailable, "模型暂无可用回测数据")
+	if len(days) < modelHealthMinDays {
+		writeJSON(w, http.StatusOK, insufficientModelHealth(now, fmt.Sprintf("本地只有 %d 个交易日的打分数据，模型体检至少需要 %d 个（约 1 年）", len(days), modelHealthMinDays)))
 		return
 	}
 	end := days[len(days)-1].Date
@@ -109,7 +125,7 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 	periods := []struct{ key, label, from string }{
 		{"1y", "最近 1 年", cutoffDate(end, 1)}, {"3y", "最近 3 年", cutoffDate(end, 3)}, {"5y", "最近 5 年", cutoffDate(end, 5)}, {"all", "全样本", days[0].Date}, {"out", "样本外", cfg.Split},
 	}
-	result := modelHealthResponse{GeneratedAt: now.Format(time.RFC3339), Periods: make([]modelHealthPeriod, 0, len(periods))}
+	result := modelHealthResponse{GeneratedAt: now.Format(time.RFC3339), Periods: make([]modelHealthPeriod, 0, len(periods)), Sufficient: true}
 	for _, period := range periods {
 		if period.from == "" || period.from > end {
 			continue
@@ -123,6 +139,9 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	result.Status, result.Message = healthStatus(result.Periods)
+	if len(result.Periods) == 0 {
+		result = insufficientModelHealth(now, "历史区间不足，暂时算不出任何一段回测")
+	}
 	s.modelHealthCache.mu.Lock()
 	if s.modelHealthCache.generation == generation {
 		s.modelHealthCache.value, s.modelHealthCache.at, s.modelHealthCache.key = result, now, cacheKey

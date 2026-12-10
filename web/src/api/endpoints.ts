@@ -139,6 +139,8 @@ import type {
   WorkspaceGroup,
   WorkspaceImportReport
   ,NewsItem
+  ,DataHealth
+  ,DataHealthFixResult
 } from './types'
 import type { MCPToken, MCPTokenIssued, MCPTokenList } from '../mcpRemote'
 // 运行时依赖写 .ts 扩展名，让 node --test 可以直接加载本模块（见 endpoints.test.mjs）；tsc 产出时改写为 .js。
@@ -394,6 +396,8 @@ export const api = {
   marketStatus: (signal?: AbortSignal) => request<MarketStatus>('GET', '/api/market/status', undefined, signal),
   dataFreshness: () => request<FreshnessReport>('GET', '/api/data/freshness'),
   sourceHealth: () => request<{ scope: string; items: SourceHealth[] }>('GET', '/api/data/source-health'),
+  dataHealth: () => request<DataHealth>('GET', '/api/data/health'),
+  fixDataHealth: (domain: string) => request<DataHealthFixResult>('POST', '/api/data/health/fix', { domain }),
   importWorkspace: (mode: 'preview' | 'merge', workspace: unknown, selection: WorkspaceGroup[], confirm?: string) =>
     request<WorkspaceImportReport>('POST', '/api/workspace/import', { mode, workspace, selection, confirm }),
   saveFreshnessSettings: (patch: Partial<FreshnessSettings>) => request<FreshnessSettings>('PUT', '/api/data/freshness/settings', patch),

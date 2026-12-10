@@ -30,14 +30,18 @@ const (
 //
 // force=true 时忽略“最近已更新”的判断（手动触发、首次启动名称不足时）。
 func (r *Runner) refreshNames(ctx context.Context, force bool) error {
-	return r.refreshNamesWith(ctx, force, false)
+	err := r.refreshNamesWith(ctx, force, false)
+	r.noteDomainResult(ctx, HealthDomainNames, err)
+	return err
 }
 
 // refreshNamesScheduled 是 NameKeeper 的启动检查与盘前刷新：清单源（约 10 秒、无日限）总是重新拉，
 // 不受“20 小时内已更新”约束（否则前一天收盘后同步过，次日盘前就会被跳过，ST 与更名要到收盘后才生效）；
 // 清单源失败时东财兜底仍受“一天一次、7 天有效”约束，force=true 时才放开。
 func (r *Runner) refreshNamesScheduled(ctx context.Context, force bool) error {
-	return r.refreshNamesWith(ctx, force, true)
+	err := r.refreshNamesWith(ctx, force, true)
+	r.noteDomainResult(ctx, HealthDomainNames, err)
+	return err
 }
 
 func (r *Runner) refreshNamesWith(ctx context.Context, force, listAlways bool) error {

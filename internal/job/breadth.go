@@ -189,7 +189,7 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 // syncStocksWith 与 syncStocks 相同，但拉取用 ctx、落库用 saveCtx：首次初始化按时间分片回填时，
 // 分片到时只停止拉取，已拉到、还没凑满一批的日线照常写入，下一片接着做。
 // localList=true 时直接沿用本地证券清单（初始化的名称阶段刚入库过），不再每片重新请求清单源。
-func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) error {
+func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (err error) {
 	ctx = r.withRuntime(ctx)
 	cfg := r.runtime(ctx)
 	changed := false
@@ -197,13 +197,16 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) er
 		if changed {
 			r.stocksUpdated()
 		}
+		// V4：记下全市场日线最近一次失败原因。初始化分片到时或用户取消（ctx 已结束）不算失败。
+		if ctx.Err() == nil && !errors.Is(err, ErrNoStockSource) {
+			r.noteDomainResult(saveCtx, HealthDomainStocks, err)
+		}
 	}()
 	if len(cfg.stocks) == 0 {
 		return ErrNoStockSource
 	}
 	var srcList []ds.Stock
 	var listFrom string
-	var err error
 	if !localList {
 		srcList, listFrom, err = r.listStocks(ctx)
 	}
