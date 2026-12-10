@@ -25,6 +25,7 @@ import { isInsufficient, toneOf } from './ui/stateViewsModel'
 import { strategyLacksData } from './backtestRows'
 import { replaceHashQuery } from './hashRoute'
 import { useLatest } from './hooks/useLatest'
+import { isPageHash } from './navigationModel'
 
 type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean }
 type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
@@ -238,7 +239,7 @@ export default function Backtest() {
 
   useEffect(() => {
     const onHash = () => {
-      if (!/^#\/backtest(?:\?|$)/.test(location.hash)) return
+      if (!isPageHash(location.hash, 'backtest')) return
       const next = readBacktestRoute()
       setLaunch(next)
       setWorkbenchState(next.workbench)

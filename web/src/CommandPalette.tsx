@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ArrowRight, Clock, Search, X } from 'lucide-react'
 import { api, type CustomStrategyItem, type SecurityHit, type StrategyIndex } from './api'
 import { quoteHash, readRecentSecurities } from './quoteTargets'
 import { cryptoHash, readPaletteVisits, rememberPaletteVisit, strategyHash, type PaletteVisit } from './paletteRoutes'
+import { pageHref, resolveHash } from './navigationModel'
 
 export type NavItem = { path: string; label: string; group: string; keywords?: string }
 export type PaletteAction = { key: string; title: string; search: string; run: () => void }
@@ -20,8 +21,11 @@ const kinds: Record<string, string> = { stock: '股票', fund: '场内 ETF', ofu
 const coinNames: Record<string, string> = { BTC: '比特币 Bitcoin', ETH: '以太坊 Ethereum', SOL: '索拉纳 Solana', XRP: '瑞波币 Ripple' }
 const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase()
 
-export default function CommandPalette({ onClose, items, actions }: { onClose: () => void; items: NavItem[]; actions: PaletteAction[] }) {
-  const [query, setQuery] = useState('')
+/**
+ * seed：键盘精灵（V7）在页面上直接敲的字符。面板懒加载期间 App 继续往里追加，挂载时一次性取走写进搜索框。
+ */
+export default function CommandPalette({ onClose, items, actions, seed }: { onClose: () => void; items: NavItem[]; actions: PaletteAction[]; seed?: RefObject<string | null> }) {
+  const [query, setQuery] = useState(() => seed?.current ?? '')
   const [matches, setMatches] = useState<{ term: string; hits: SecurityHit[] }>({ term: '', hits: [] })
   const [library, setLibrary] = useState<{ strategies: CustomStrategyItem[]; indices: StrategyIndex[] }>({ strategies: [], indices: [] })
   const [symbols, setSymbols] = useState<string[]>([])
@@ -41,8 +45,13 @@ export default function CommandPalette({ onClose, items, actions }: { onClose: (
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
     el?.showModal()
     input.current?.focus()
+    if (seed?.current != null) {
+      const typed = seed.current
+      seed.current = null
+      setQuery(typed)
+    }
     return () => { el?.close(); before?.focus({ preventScroll: true }) }
-  }, [])
+  }, [seed])
 
   const cryptoEnabled = items.some(item => item.path === 'crypto')
   const backtestEnabled = items.some(item => item.path === 'backtest')
@@ -70,7 +79,7 @@ export default function CommandPalette({ onClose, items, actions }: { onClose: (
   }, [q])
 
   const match = (...values: (string | undefined)[]) => values.some(value => value && normalize(value).includes(q))
-  const belongsToEnabledPage = (href: string) => items.some(page => page.path === href.slice(2).split(/[/?]/)[0])
+  const belongsToEnabledPage = (href: string) => items.some(page => page.path === resolveHash(href).page)
   const recentItems: PaletteItem[] = []
   if (!q) {
     const unique = new Map<string, PaletteVisit>()
@@ -80,7 +89,7 @@ export default function CommandPalette({ onClose, items, actions }: { onClose: (
     recentItems.push(...[...unique.values()].slice(0, 6).map(item => ({ ...item, key: `recent:${item.href}`, section: '最近访问' })))
   }
   const navItems = items.filter(item => !q || match(item.label, item.path, item.group, item.keywords)).map(item => ({
-    key: `page:${item.path}`, section: '页面导航', title: item.label, detail: item.group, href: `#/${item.path}`,
+    key: `page:${item.path}`, section: '页面导航', title: item.label, detail: item.group, href: pageHref(item.path),
   }))
   const actionItems = actions.filter(action => !q || match(action.title, action.search)).map(action => ({
     ...action, section: '快捷指令', detail: '',
@@ -151,7 +160,7 @@ export default function CommandPalette({ onClose, items, actions }: { onClose: (
     <div className="flex items-center gap-3 border-b border-[var(--line)] px-4 py-3">
       <Search aria-hidden className="h-4 w-4 shrink-0 text-[var(--ink-2)]" />
       <input ref={input} value={query} role="combobox" aria-label="搜索证券、策略、指令或页面" aria-expanded="true" aria-controls={listId} aria-autocomplete="list" aria-activedescendant={activeID}
-        onChange={event => { setQuery(event.target.value); setActiveKey('') }} placeholder="搜代码、策略，或输入快捷指令…"
+        onChange={event => { setQuery(event.target.value); setActiveKey('') }} placeholder="搜代码、名称、拼音首字母、策略，或输入快捷指令…"
         className="w-full border-0 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none" />
       <button ref={closeButton} type="button" className="btn btn-ghost" aria-label="关闭命令面板" onClick={dismiss}><X size={16} /></button>
     </div>

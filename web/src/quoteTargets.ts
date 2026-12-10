@@ -1,3 +1,5 @@
+import { pageHref } from './navigationModel.ts'
+
 export type RecentSec = { kind: string; code: string; name: string }
 
 const RECENT_KEY = 'mt-recent-securities'
@@ -8,7 +10,7 @@ export function isQuoteTarget(kind: string, code: string) {
 }
 
 export function quoteHash({ kind, code }: Pick<RecentSec, 'kind' | 'code'>) {
-  return `#/quote?${new URLSearchParams({ kind, code })}`
+  return pageHref('quote', { kind, code })
 }
 
 export function readRecentSecurities(): RecentSec[] {

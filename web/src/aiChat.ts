@@ -1,5 +1,6 @@
 // P10-C1：AI 副驾前端纯逻辑（可被 node --test 直接导入）：SSE 增量解析、页面上下文感知、工具中文名、
 // 会话导出 Markdown 与研究笔记归属。
+import { resolveHash } from './navigationModel.ts'
 
 export type AIPageContext = {
   page?: string
@@ -89,16 +90,19 @@ function positiveId(raw: unknown) {
 
 /** 从 location.hash（及页面发布的上下文）推导当前页面的 AI 上下文。 */
 export function aiPageContext(hash: string | null | undefined): AIPageContext {
-  const [path, query = ''] = String(hash ?? '').replace(/^#\/?/, '').split('?')
-  const segments = path.split('/')
-  const page = /^[a-z][a-z0-9-]{0,31}$/.test(segments[0]) ? segments[0] : ''
-  const params = new URLSearchParams(query)
+  // 页面键与路由无关（V7 起 #/watch… 与旧 #/quote… 都解析为 quote）；空 hash 不带页面。
+  const blank = !String(hash ?? '').replace(/^#\/?/, '').split('?')[0]
+  const route = resolveHash(String(hash ?? ''))
+  const page = blank ? '' : route.page
+  const segments = [page, ...route.rest]
+  const params = new URLSearchParams(route.query)
   const ctx: AIPageContext = {}
   if (page) ctx.page = page
   if (page === 'quote') {
     let kind = params.get('kind') ?? ''
     let code = params.get('code') ?? ''
-    if (segments.length === 3) [kind, code] = [segments[1], segments[2]] // 旧格式 #/quote/stock/600519
+    if (segments.length === 3) [kind, code] = [segments[1], segments[2]] // 路径格式 #/watch/stock/600519（旧 #/quote/stock/600519）
+    else if (segments.length === 2) code = segments[1] // #/watch/600519
     if (STOCK_CODE.test(code)) {
       ctx.code = code
       ctx.kind = QUOTE_KINDS.includes(kind) ? kind : 'stock'

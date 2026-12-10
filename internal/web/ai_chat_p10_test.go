@@ -158,7 +158,7 @@ func TestAIChatRequiresConfiguredModel(t *testing.T) {
 	}
 	var out map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
-	if out["reason"] != "ai_not_configured" || out["settingsHref"] != "#/settings?tab=ai" || !strings.Contains(out["error"].(string), "AI 投研配置") {
+	if out["reason"] != "ai_not_configured" || out["settingsHref"] != "#/system/settings?tab=ai" || !strings.Contains(out["error"].(string), "AI 投研配置") {
 		t.Fatalf("unexpected body %v", out)
 	}
 	if items, _ := st.AISessions(t.Context(), 0); len(items) != 0 {

@@ -314,6 +314,10 @@ export default function Settings() {
           <h1 className="m-0">系统设置</h1>
           <p className="sub mt-1">管理消息通知机器人、每日盘后自动同步时间、网络代理与登录密码（数据源与插件请在「插件与模块」或「数据同步」页管理）。</p>
         </div>
+        {/* V7：原顶栏“功能定制”入口移到这里（新手向导 + 模块开关）。 */}
+        <button type="button" className="btn" onClick={() => window.dispatchEvent(new CustomEvent('mt-open-guide'))}>
+          新手向导与功能定制
+        </button>
       </div>
 
       {error && <div className="error" role="alert">{error}</div>}
