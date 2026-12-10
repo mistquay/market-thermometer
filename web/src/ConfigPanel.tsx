@@ -43,6 +43,43 @@ export function ConfigPanel({ resp, onConfigSaved, onSaved }: { resp: AppConfigR
   const [confirmPw, setConfirmPw] = useState('')
   const [pwBusy, setPwBusy] = useState(false)
 
+  // 元数据库备份：需再次输入管理员口令；默认剔除密钥，勾选「包含密钥」需二次确认
+  const [backupOpen, setBackupOpen] = useState(false)
+  const [backupPw, setBackupPw] = useState('')
+  const [backupSecrets, setBackupSecrets] = useState(false)
+  const [backupBusy, setBackupBusy] = useState(false)
+
+  const downloadBackup = async () => {
+    if (!backupPw || backupBusy) return
+    if (backupSecrets) {
+      const ok = await confirm({
+        title: '导出包含密钥的完整备份',
+        message: '该文件将包含 AI 密钥、推送渠道 Webhook / Token、代理凭据与登录会话等敏感信息，任何拿到文件的人都可以使用它们。请只保存在可信位置，确认继续？',
+        confirmText: '确认导出',
+        danger: true,
+      })
+      if (!ok) return
+    }
+    const password = backupPw
+    setBackupPw('')
+    setBackupBusy(true)
+    try {
+      const { blob, fileName } = await api.backupMeta(password, backupSecrets)
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = fileName
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+      toast.success(backupSecrets ? '已导出包含密钥的完整备份' : '已导出备份（不含密钥）')
+      setBackupOpen(false)
+      setBackupSecrets(false)
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setBackupBusy(false)
+    }
+  }
+
   const load = useCallback(() => {
     api.storageState().then(
       (st) => {
@@ -356,16 +393,39 @@ export function ConfigPanel({ resp, onConfigSaved, onSaved }: { resp: AppConfigR
             SQLite 元数据 + 双 DuckDB 冷热隔离
           </span>
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <a href="/api/storage/backup-meta" download className="btn h-8 px-2.5 text-xs no-underline">
+            <button type="button" className="btn h-8 px-2.5 text-xs" aria-expanded={backupOpen} onClick={() => setBackupOpen((v) => !v)}>
               <Download className="h-3.5 w-3.5" />
               备份个人配置与笔记 (.db)
-            </a>
+            </button>
             <button type="button" className="btn btn-primary h-8 px-3 text-xs" disabled={!!govBusy} onClick={compactAll}>
               <Sparkles className="h-3.5 w-3.5" />
               {govBusy === 'compact' ? '空间回收整理中…' : '一键空间瘦身整理'}
             </button>
           </div>
         </div>
+
+        {backupOpen && (
+          <form
+            className="flex flex-wrap items-end gap-3.5 border-b border-[var(--line)] px-5 py-3 text-xs"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void downloadBackup()
+            }}
+          >
+            <label className="flex flex-col gap-1 text-[var(--ink-2)]">
+              <span>重新输入管理员口令</span>
+              <input type="password" autoComplete="current-password" className={`${inputCls} w-48`} value={backupPw} disabled={backupBusy} onChange={(e) => setBackupPw(e.target.value)} />
+            </label>
+            <label className="flex items-center gap-1.5 text-[var(--ink-2)]">
+              <input type="checkbox" checked={backupSecrets} disabled={backupBusy} onChange={(e) => setBackupSecrets(e.target.checked)} />
+              包含密钥（AI Key、推送渠道、代理凭据）
+            </label>
+            <button type="submit" className="btn btn-primary h-8.5" disabled={backupBusy || !backupPw}>
+              {backupBusy ? '生成备份中…' : '下载备份'}
+            </button>
+            <span className="basis-full text-[var(--ink-3)]">默认导出不含密钥，恢复后需重新填写 AI Key 与推送渠道。</span>
+          </form>
+        )}
 
         {migrationBackups.length > 0 && (
           <div className="flex flex-wrap items-center gap-3 border-b border-[var(--line)] px-5 py-3 text-xs">

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,7 +17,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/sync/singleflight"
 
 	"market-thermometer/internal/ai"
@@ -33,47 +33,52 @@ import (
 )
 
 type Options struct {
-	StockSource   string // 个股数据源名称（展示用）
-	PasswordHash  string
-	TrustProxy    bool        // 是否信任反向代理传入的 X-Real-IP（用于登录限速）
-	Static        fs.FS       // 前端构建产物；为 nil 时不托管静态文件
-	Pusher        *job.Pusher // 推送；为 nil 时用直连、无代理的默认配置
-	PluginOptions map[string]map[string]any
-	PluginManager *pmarket.Manager            // 插件市场与独立进程挂载管理器
-	OnReload      func(context.Context) error // 配置或插件变更后的运行时热重载钩子
-	Crypto        *job.CryptoSyncer           // 加密行情同步器；为 nil 时加密页显示未配置
-	CryptoSources []string                    // 已配置的加密行情插件名
-	PM            *job.PMSyncer               // Polymarket 同步器；为 nil 时预测市场页显示未配置
-	PMSim         *pmtrade.Sim                // Web、人工审批和自动策略共用的模拟撮合实例
-	PMBook        *job.PMBookCollector        // 盘口采集器；为 nil 时不采集
-	PMShadow      *job.PMShadow               // 策略影子模式；为 nil 时未启用
-	PMArb         *job.PMArbMonitor           // 后台套利扫描器；为 nil 时按需创建
-	News          *job.NewsHub                // 实时新闻采集与 SSE 发布器
-	TDXMonitor    *job.TDXMonitor             // T2 资金流/异动/涨跌排行按需监控；为 nil 时接口返回 available:false
-	Events        *job.EventSyncer            // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
-	Research      *job.ResearchData           // P10-A3 按需投研深度信源；为 nil 时相关接口返回 503
-	AI            *ai.Runtime                 // P10-B1 投研模型运行时配置；为 nil 时按 Config 新建（单测）
-	Config        *config.Config              // 启动时生效的完整配置（只读回退）
-	ConfigSource  string                      // 配置来源：db | default | imported
+	StockSource        string // 个股数据源名称（展示用）
+	PasswordHash       string
+	TrustProxy         bool           // 是否信任反向代理传入的 X-Real-IP（用于登录限速）；还要求 RemoteAddr 属于 TrustedProxies
+	TrustedProxies     []netip.Prefix // 可信反向代理网段；为空时默认 127.0.0.1/32 与 ::1/128
+	SetupToken         string         // 首次初始化口令所需的一次性令牌；为空时只允许回环直连初始化（若开启）
+	SetupTokenFile     string         // 令牌落盘路径，初始化成功后删除
+	SetupAllowLoopback bool           // 允许本机回环直连（无代理转发头）免令牌初始化
+	Static             fs.FS          // 前端构建产物；为 nil 时不托管静态文件
+	Pusher             *job.Pusher    // 推送；为 nil 时用直连、无代理的默认配置
+	PluginOptions      map[string]map[string]any
+	PluginManager      *pmarket.Manager            // 插件市场与独立进程挂载管理器
+	OnReload           func(context.Context) error // 配置或插件变更后的运行时热重载钩子
+	Crypto             *job.CryptoSyncer           // 加密行情同步器；为 nil 时加密页显示未配置
+	CryptoSources      []string                    // 已配置的加密行情插件名
+	PM                 *job.PMSyncer               // Polymarket 同步器；为 nil 时预测市场页显示未配置
+	PMSim              *pmtrade.Sim                // Web、人工审批和自动策略共用的模拟撮合实例
+	PMBook             *job.PMBookCollector        // 盘口采集器；为 nil 时不采集
+	PMShadow           *job.PMShadow               // 策略影子模式；为 nil 时未启用
+	PMArb              *job.PMArbMonitor           // 后台套利扫描器；为 nil 时按需创建
+	News               *job.NewsHub                // 实时新闻采集与 SSE 发布器
+	TDXMonitor         *job.TDXMonitor             // T2 资金流/异动/涨跌排行按需监控；为 nil 时接口返回 available:false
+	Events             *job.EventSyncer            // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
+	Research           *job.ResearchData           // P10-A3 按需投研深度信源；为 nil 时相关接口返回 503
+	AI                 *ai.Runtime                 // P10-B1 投研模型运行时配置；为 nil 时按 Config 新建（单测）
+	Config             *config.Config              // 启动时生效的完整配置（只读回退）
+	ConfigSource       string                      // 配置来源：db | default | imported
 }
 
 type Server struct {
-	mu           sync.RWMutex
-	authMu       sync.RWMutex
-	opt          Options
-	store        *store.Store
-	hub          *ds.Hub
-	runner       *job.Runner
-	pusher       *job.Pusher
-	limiter      *loginLimiter
-	ai           *ai.Runtime
-	aiTestGate   aiTestGate
-	aiChats      atomic.Int32 // P10-C1 同时进行的副驾对话数
-	configSaveMu sync.Mutex   // 串行化整份配置与 AI 配置的读-改-写
-	aiToolsOnce  sync.Once
-	aiTools      *tools.Registry
-	startedAt    time.Time
-	allowedHosts map[string]bool
+	mu             sync.RWMutex
+	authMu         sync.RWMutex
+	opt            Options
+	store          *store.Store
+	hub            *ds.Hub
+	runner         *job.Runner
+	pusher         *job.Pusher
+	limiter        *loginLimiter
+	trustedProxies []netip.Prefix
+	ai             *ai.Runtime
+	aiTestGate     aiTestGate
+	aiChats        atomic.Int32 // P10-C1 同时进行的副驾对话数
+	configSaveMu   sync.Mutex   // 串行化整份配置与 AI 配置的读-改-写
+	aiToolsOnce    sync.Once
+	aiTools        *tools.Registry
+	startedAt      time.Time
+	allowedHosts   map[string]bool
 
 	pmSim                 *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
 	stockSource           string       // 个股数据源名称，仅用于展示
@@ -118,6 +123,10 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	}
 	srv := &Server{opt: opt, stockSource: opt.StockSource, store: st, hub: hub, runner: runner, pusher: pusher, limiter: newLoginLimiter(), startedAt: time.Now(), now: time.Now, sessionCheckInterval: 60 * time.Second}
 	srv.pmProposalQuery = st.PMProposals
+	srv.trustedProxies = opt.TrustedProxies
+	if len(srv.trustedProxies) == 0 {
+		srv.trustedProxies, _ = ParseTrustedProxies(DefaultTrustedProxies)
+	}
 	srv.ai = opt.AI
 	if srv.ai == nil {
 		srv.ai = ai.NewRuntime()
@@ -281,13 +290,6 @@ func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r, s.opt.TrustProxy)
-	now := s.now()
-	if blocked, left := s.limiter.Blocked(ip, now); blocked {
-		w.Header().Set("Retry-After", strconv.Itoa(int(left.Seconds())+1))
-		writeErr(w, http.StatusTooManyRequests, "登录失败次数过多，请稍后再试")
-		return
-	}
 	var req struct {
 		Password string `json:"password"`
 	}
@@ -297,23 +299,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	s.authMu.RLock()
 	defer s.authMu.RUnlock()
-	pwHash, err := s.passwordHash(r.Context())
-	if err != nil {
-		writeInternal(w, http.StatusInternalServerError, err)
+	if !s.verifyAdminPassword(w, r, req.Password, loginText) {
 		return
 	}
-	if pwHash == "" {
-		writeErr(w, http.StatusPreconditionRequired, "尚未初始化管理员口令，请先设置口令")
-		return
-	}
-	if bcrypt.CompareHashAndPassword([]byte(pwHash), []byte(req.Password)) != nil {
-		s.limiter.Fail(ip, now)
-		writeErr(w, http.StatusUnauthorized, "口令错误")
-		return
-	}
-	s.limiter.Reset(ip)
 	token := newToken()
-	if err := s.store.CreateSession(r.Context(), token, now, sessionTTL); err != nil {
+	if err := s.store.CreateSession(r.Context(), token, s.now(), sessionTTL); err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}

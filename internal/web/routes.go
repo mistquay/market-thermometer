@@ -182,7 +182,7 @@ func (s *Server) registerStorageRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/storage", s.auth(s.storageState))
 	api.HandleFunc("POST /api/storage/compact", s.auth(s.storageCompact))
 	api.HandleFunc("POST /api/storage/prune-tick", s.auth(s.storagePruneTick))
-	api.HandleFunc("GET /api/storage/backup-meta", s.auth(s.storageBackupMeta))
+	api.HandleFunc("POST /api/storage/backup-meta", s.auth(s.storageBackupMeta))
 	api.HandleFunc("POST /api/storage/cleanup-backups", s.auth(s.storageCleanupBackups))
 	api.HandleFunc("POST /api/storage/snapshots/export", s.auth(s.storageExportParquet))
 	api.HandleFunc("POST /api/storage/snapshots/import", s.auth(s.storageImportParquet))
