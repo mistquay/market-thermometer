@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Play, Save, Trash2 } from 'lucide-react'
-import { api, ApiError, type MultiFactorResult, type MultiFactorSpec, type MultiFactorStrategy } from './api'
+import { api, ApiError, type MultiFactorRebalance, type MultiFactorResult, type MultiFactorSpec, type MultiFactorStrategy } from './api'
 import EChart, { type EChartsOption } from './EChart'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
@@ -14,6 +14,17 @@ const plainPct = (x: number, digits = 1) => (Number.isFinite(x) ? `${(x * 100).t
 
 // P9-C4 多股多因子截面回测工作台：本地全市场复权日线 + 估值 / 财报 / 分红 + 通达信主行业，
 // 决策日 T 选股、T+1 收盘调仓，严格无未来函数；方案可保存并在模拟盘生成当期调仓提案。
+
+// blockedText 汇总一次调仓中停牌与涨跌停导致的未成交标的。
+function blockedText(r: MultiFactorRebalance) {
+  const parts = [
+    r.blockedBuys.length ? `停牌买不进 ${r.blockedBuys.join('、')}` : '',
+    r.blockedSells.length ? `停牌卖不出 ${r.blockedSells.join('、')}` : '',
+    r.limitBuys?.length ? `涨停买不进 ${r.limitBuys.join('、')}` : '',
+    r.limitSells?.length ? `跌停卖不出 ${r.limitSells.join('、')}` : '',
+  ].filter(Boolean)
+  return parts.length ? parts.join('；') : '—'
+}
 export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<MultiFactorSpec> }) {
   const [spec, setSpec] = useState<MultiFactorSpec>(() => ({ ...defaultMultiFactorSpec(), ...prefill }))
   const [result, setResult] = useState<MultiFactorResult | null>(null)
@@ -180,7 +191,7 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
           </section>
           <section className="panel space-y-2 p-3">
             <strong>逐期调仓明细</strong>
-            <div className="table-scroll"><table className="table static"><thead><tr><th>决策日</th><th>成交日</th><th className="num">候选</th><th className="num">单边换手</th><th className="num">成本</th><th>停牌</th><th>入选（得分 · 行业 · 权重）</th></tr></thead><tbody>
+            <div className="table-scroll"><table className="table static"><thead><tr><th>决策日</th><th>成交日</th><th className="num">候选</th><th className="num">单边换手</th><th className="num">成本</th><th>未成交</th><th>入选（得分 · 行业 · 权重）</th></tr></thead><tbody>
               {[...result.rebalances].reverse().map((r) => (
                 <tr key={r.decision}>
                   <td className="mono nowrap">{r.decision}</td>
@@ -188,7 +199,7 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
                   <td className="num mono">{r.universe}</td>
                   <td className="num mono">{plainPct(r.turnover)}</td>
                   <td className="num mono">{plainPct(r.cost, 2)}</td>
-                  <td className="text-xs">{r.blockedBuys.length + r.blockedSells.length > 0 ? `买不进 ${r.blockedBuys.join('、') || '—'}；卖不出 ${r.blockedSells.join('、') || '—'}` : '—'}</td>
+                  <td className="text-xs">{blockedText(r)}</td>
                   <td className="text-xs">
                     <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-left text-[var(--accent)]" onClick={() => setOpenRebalance((k) => k === r.decision ? '' : r.decision)}>
                       {r.picks.length} 只{r.neutral?.length ? `（无数据因子：${r.neutral.join('、')}）` : ''}

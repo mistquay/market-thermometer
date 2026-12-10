@@ -54,7 +54,14 @@ func (s CustomSpec) stockOrderBlocked(points []CustomSeriesPoint, i int, side st
 	if name == "" {
 		name = s.Target.Name
 	}
+	return priceLimitBlocked(s.Target.Code, name, side, points[i-1], p)
+}
+
+// priceLimitBlocked 判断按收盘价成交是否因涨跌停无法成交：买入要求收盘封涨停（最高价不高于收盘），
+// 卖出要求收盘封跌停（最低价不低于收盘）；涨跌停价按前一根的不复权收盘与当日除权乘数计算。
+// 多因子与轮动回测共用这一口径。
+func priceLimitBlocked(code, name, side string, prev, p CustomSeriesPoint) bool {
 	tolerance := math.Abs(p.Close) * 1e-9
 	atClose := (side == sim.Buy && p.High <= p.Close+tolerance) || (side == sim.Sell && (p.Low <= 0 || p.Low >= p.Close-tolerance))
-	return atClose && sim.AtPriceLimit(s.Target.Code, name, side, points[i-1].executionPrice(), p.executionPrice(), p.Mult)
+	return atClose && sim.AtPriceLimit(code, name, side, prev.executionPrice(), p.executionPrice(), p.Mult)
 }

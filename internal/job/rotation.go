@@ -72,9 +72,10 @@ func (r *Runner) rotationUniverse(ctx context.Context, spec backtest.RotationSpe
 				dates[i], close[i], mult[i] = b.Date, b.Close, b.Mult
 			}
 			adjusted := portfolio.HFQ(dates, close, mult)
-			for _, date := range dates {
+			for i, date := range dates {
 				if date <= end {
-					universe[code] = append(universe[code], backtest.CustomSeriesPoint{Date: date, Close: adjusted[date]})
+					// 不复权收盘与除权乘数供轮动回测判断涨跌停
+					universe[code] = append(universe[code], backtest.CustomSeriesPoint{Date: date, Close: adjusted[date], RawClose: close[i], Mult: mult[i]})
 				}
 			}
 		} else {
