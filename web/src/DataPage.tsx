@@ -8,6 +8,7 @@ import EChart from './EChart'
 import { metricLine } from './charts'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
+import { Modal } from './ui/Modal'
 import DataFreshness from './DataFreshness'
 
 function formatter(unit: string): (v: number) => string {
@@ -52,6 +53,7 @@ export default function DataPage() {
   const [primarySrc, setPrimarySrc] = useState('')
   const [backupSrc, setBackupSrc] = useState('')
   const [savingRoute, setSavingRoute] = useState(false)
+  const [routeError, setRouteError] = useState('')
   const [showProOps, setShowProOps] = useState(false)
   const [error, setError] = useState('')
   const [stocks, setStocks] = useState<Awaited<ReturnType<typeof api.stockStats>> | null>(null)
@@ -122,12 +124,14 @@ export default function DataPage() {
     const avail = m.availableSources ?? []
     setPrimarySrc(m.route[0] ?? avail[0]?.name ?? '')
     setBackupSrc(m.route[1] ?? '')
+    setRouteError('')
     setEditingMetric(m)
   }
 
   const saveRoute = async () => {
     if (!editingMetric) return
     setSavingRoute(true)
+    setRouteError('')
     try {
       const nextRoute = [primarySrc, backupSrc].filter((x, idx, arr) => x && arr.indexOf(x) === idx)
       await api.saveMetricRoute(editingMetric.id, nextRoute)
@@ -138,7 +142,7 @@ export default function DataPage() {
         api.series(editingMetric.id).then(setSeries, () => {})
       }
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : String(e))
+      setRouteError(e instanceof ApiError ? e.message : String(e))
     } finally {
       setSavingRoute(false)
     }
@@ -453,57 +457,49 @@ export default function DataPage() {
 
       {/* 可视化切换指标数据来源弹窗 */}
       {editingMetric && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-          onClick={() => setEditingMetric(null)}
+        <Modal
+          title={`设置「${editingMetric.name}」的数据来源`}
+          description="同步时优先请求主数据源；若主源网络超时或限流，系统会自动无缝切换到备用数据源。"
+          closeLabel="关闭数据来源设置"
+          onClose={() => setEditingMetric(null)}
+          footer={<>
+            <button type="button" className="btn" onClick={() => setEditingMetric(null)}>
+              取消
+            </button>
+            <button type="button" className="btn btn-primary" disabled={savingRoute || !primarySrc} onClick={saveRoute}>
+              <Check className="h-3.5 w-3.5" />
+              {savingRoute ? '保存中…' : '保存并立即生效'}
+            </button>
+          </>}
         >
-          <div
-            className="w-full max-w-md rounded-2xl border border-[var(--line-strong)] bg-[var(--panel)] p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="m-0 text-base font-semibold text-[var(--ink)]">设置「{editingMetric.name}」的数据来源</h3>
-            <p className="mt-1 mb-4 text-xs text-[var(--ink-2)]">
-              同步时优先请求主数据源；若主源网络超时或限流，系统会自动无缝切换到备用数据源。
-            </p>
+          <div className="space-y-3">
+            <label className="field">
+              <span>优先主数据源</span>
+              <select value={primarySrc} onChange={(e) => setPrimarySrc(e.target.value)}>
+                {(editingMetric.availableSources ?? []).map((opt) => (
+                  <option key={opt.name} value={opt.name}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
 
-            <div className="space-y-3">
-              <label className="field">
-                <span>优先主数据源</span>
-                <select value={primarySrc} onChange={(e) => setPrimarySrc(e.target.value)}>
-                  {(editingMetric.availableSources ?? []).map((opt) => (
+            <label className="field">
+              <span>自动回退备用源（可选）</span>
+              <select value={backupSrc} onChange={(e) => setBackupSrc(e.target.value)}>
+                <option value="">不设置备用源</option>
+                {(editingMetric.availableSources ?? [])
+                  .filter((opt) => opt.name !== primarySrc)
+                  .map((opt) => (
                     <option key={opt.name} value={opt.name}>
                       {opt.label}
                     </option>
                   ))}
-                </select>
-              </label>
-
-              <label className="field">
-                <span>自动回退备用源（可选）</span>
-                <select value={backupSrc} onChange={(e) => setBackupSrc(e.target.value)}>
-                  <option value="">不设置备用源</option>
-                  {(editingMetric.availableSources ?? [])
-                    .filter((opt) => opt.name !== primarySrc)
-                    .map((opt) => (
-                      <option key={opt.name} value={opt.name}>
-                        {opt.label}
-                      </option>
-                    ))}
-                </select>
-              </label>
-            </div>
-
-            <div className="mt-5 flex justify-end gap-2">
-              <button type="button" className="btn" onClick={() => setEditingMetric(null)}>
-                取消
-              </button>
-              <button type="button" className="btn btn-primary" disabled={savingRoute || !primarySrc} onClick={saveRoute}>
-                <Check className="h-3.5 w-3.5" />
-                {savingRoute ? '保存中…' : '保存并立即生效'}
-              </button>
-            </div>
+              </select>
+            </label>
+            {routeError && <div className="error" role="alert">{routeError}</div>}
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   )
