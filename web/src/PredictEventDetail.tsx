@@ -11,6 +11,7 @@ import { NotesBox } from './NotesBox'
 import { useToast } from './ui/Feedback'
 import { useLatest } from './hooks/useLatest'
 import { Outcome, cents, noPrices, noSnaps, secs, usd, when } from './predictShared'
+import { safeExternalURL } from './newsLogic'
 export default function EventDetail({ slug }: { slug: string }) {
   const [ev, setEv] = useState<PMEvent | null>(null)
   const [watched, setWatched] = useState(false)
@@ -381,9 +382,9 @@ export default function EventDetail({ slug }: { slug: string }) {
               {ev.series && <span className="tag tag-muted mono">{ev.series}</span>}
               <a
                 className="inline-flex items-center gap-1 text-[var(--accent)] no-underline hover:underline"
-                href={`https://polymarket.com/event/${ev.slug}`}
+                href={safeExternalURL(`https://polymarket.com/event/${ev.slug}`)}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
               >
                 Polymarket
                 <ExternalLink className="h-3 w-3" />

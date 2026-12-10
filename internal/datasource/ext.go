@@ -20,3 +20,18 @@ type StockExt struct {
 type ExtCollector interface {
 	TakeExt() map[string][]StockExt
 }
+
+// ValuationProvider 是 ExtCollector 的可选补充：返回 true 表示扩展字段里带 PE(TTM) / PB 等估值。
+// tdx 只提供开高低收与成交，不实现它；扩展字段回填只选择实现它且返回 true 的数据源。
+type ValuationProvider interface {
+	ProvidesValuation() bool
+}
+
+// ProvidesValuation 判断个股数据源能否在扩展字段中提供 PE / PB。
+func ProvidesValuation(s StockSource) bool {
+	if _, ok := s.(ExtCollector); !ok {
+		return false
+	}
+	v, ok := s.(ValuationProvider)
+	return ok && v.ProvidesValuation()
+}

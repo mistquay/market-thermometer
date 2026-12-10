@@ -95,5 +95,6 @@ func (r *Runner) savedComboMember(ctx context.Context, item store.CustomStrategy
 		return backtest.ComboMember{Name: item.Name, Dates: res.Dates, Equity: res.Equity}, err
 	}
 	res, err := r.RunCustomBacktest(ctx, item.Spec, false)
-	return backtest.ComboMember{Name: item.Name, Dates: res.Dates, Equity: res.Equity}, err
+	// 沿用子策略自己的无风险利率（选了十年国债时 res.Spec.BondYields 已加载）
+	return backtest.ComboMember{Name: item.Name, Dates: res.Dates, Equity: res.Equity, BondYields: res.Spec.BondYields}, err
 }

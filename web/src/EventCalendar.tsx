@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { api, type CalendarEvent, type EventSyncReport } from './api'
-import { SYNC_SCOPES, eventTypeLabel, eventTypeOptions, filterEvents, sortEvents, syncSummary } from './eventCalendarView.mjs'
+import { SYNC_SCOPES, eventTypeLabel, eventTypeOptions, filterEvents, sortEvents, syncSummary } from './eventCalendarView'
 
 export default function EventCalendar() {
   const [items, setItems] = useState<CalendarEvent[]>([])

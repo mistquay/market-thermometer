@@ -31,8 +31,9 @@ type Config struct {
 	Position engine.PositionParams `json:"-"` // 分层持仓参数，取自打分参数
 }
 
+// DefaultConfig 的 ExecLag 为 1（下一交易日收盘成交），与前端默认一致；以信号当日收盘成交（0）偏乐观，须显式指定。
 func DefaultConfig() Config {
-	return Config{From: "2014-01-01", Split: "2021-01-01", Horizons: []int{20, 60, 120}, MAEWindow: 60, CashYield: "none", Benchmark: "price"}
+	return Config{From: "2014-01-01", Split: "2021-01-01", Horizons: []int{20, 60, 120}, MAEWindow: 60, ExecLag: 1, CashYield: "none", Benchmark: "price"}
 }
 
 // EventOut 是可安全编码为 JSON 的事件（NaN → null）。

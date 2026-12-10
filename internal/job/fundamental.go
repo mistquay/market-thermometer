@@ -17,7 +17,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/eastmoney"
-	"market-thermometer/internal/datasource/stockdb"
+	_ "market-thermometer/internal/datasource/stockdb" // 注册内置 stockdb 个股源（此前由 stockdb.LocalDividends 的直接调用顺带注册）
 	"market-thermometer/internal/importer"
 )
 
@@ -167,6 +167,22 @@ func importFundamentalFile[T any](path string, parse func(io.Reader) ([]T, error
 	return len(rows), save(rows)
 }
 
+// localDividendSource 是能从本地复权表读取现金分红的个股数据源（stockdb）。
+type localDividendSource interface {
+	LocalDividends(ctx context.Context, codes []string, from, to string) ([]ds.CashDividend, map[string]bool, error)
+}
+
+// localDividendSource 返回运行时个股数据源中的 stockdb 实例（地址跟随其 options.url）；
+// 未在 stocks.sources 中启用或插件已停用时返回 nil，不再探测本机端口。
+func (r *Runner) localDividendSource(ctx context.Context) localDividendSource {
+	for _, s := range r.runtime(ctx).stocks {
+		if src, ok := s.(localDividendSource); ok {
+			return src
+		}
+	}
+	return nil
+}
+
 func (r *Runner) syncFundamental(ctx context.Context, dates []string) error {
 	defer r.stocksUpdated()
 	first, _ := time.Parse(time.DateOnly, dates[len(dates)-1])
@@ -177,9 +193,13 @@ func (r *Runner) syncFundamental(ctx context.Context, dates []string) error {
 		return err
 	}
 
-	local, localCodes, err := stockdb.LocalDividends(ctx, codes, dividendFrom, end)
-	if err != nil && ctx.Err() == nil {
-		r.logf("本地 StockDB 复权未完全读取：%v", err)
+	var local []ds.CashDividend
+	var localCodes map[string]bool
+	if src := r.localDividendSource(ctx); src != nil {
+		local, localCodes, err = src.LocalDividends(ctx, codes, dividendFrom, end)
+		if err != nil && ctx.Err() == nil {
+			r.logf("本地 StockDB 复权未完全读取：%v", err)
+		}
 	}
 	if len(local) > 0 {
 		if err := r.store.SaveCashDividends(ctx, local); err != nil {

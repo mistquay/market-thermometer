@@ -1,7 +1,7 @@
 import { Fragment, memo, useMemo, type ReactNode } from 'react'
-import { parseMarkdown, type MdBlock, type MdInline } from './markdownModel.mjs'
+import { parseMarkdown, safeHref, type MdBlock, type MdInline } from './markdownModel'
 
-// P10-C1：安全 Markdown 渲染。AST 来自 markdownModel.mjs，所有文本都作为 React 子节点输出（自动转义），
+// P10-C1：安全 Markdown 渲染。AST 来自 markdownModel.ts，所有文本都作为 React 子节点输出（自动转义），
 // 不使用 dangerouslySetInnerHTML；链接已在解析阶段限定为 http/https，并以新窗口 + noopener noreferrer 打开。
 
 function Inline({ nodes }: { nodes: MdInline[] }) {
@@ -16,7 +16,8 @@ function Inline({ nodes }: { nodes: MdInline[] }) {
           case 'strong':
             return <strong key={i} className="font-semibold text-[var(--ink)]"><Inline nodes={node.children} /></strong>
           case 'link':
-            return <a key={i} href={node.href} target="_blank" rel="noopener noreferrer nofollow" className="break-all text-[var(--accent)] underline">{node.text}</a>
+            // 解析阶段已用 safeHref 过滤；渲染处再过一次（幂等），让 lint 能在调用点确认外链经过过滤。
+            return <a key={i} href={safeHref(node.href)} target="_blank" rel="noopener noreferrer nofollow" className="break-all text-[var(--accent)] underline">{node.text}</a>
         }
       })}
     </>

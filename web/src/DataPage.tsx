@@ -161,7 +161,7 @@ export default function DataPage() {
   async function startExt() {
     const ok = await confirm({
       title: '回填个股 K 线与估值扩展字段',
-      message: '将通过本地 StockDB 插件回填 2015 年以来 A 股的开高低收、成交量与 PE / PB 估值数据，供选股器与个股估值分位使用。确定开始？',
+      message: '将从已启用且能提供 PE / PB 的个股数据源（如本地 StockDB 插件；通达信不含估值，不参与回填）补齐 2015 年以来 A 股的开高低收、成交量与 PE / PB 估值数据，供选股器与个股估值分位使用。已有估值的股票会跳过。确定开始？',
       confirmText: '开始回填',
     })
     if (!ok) return

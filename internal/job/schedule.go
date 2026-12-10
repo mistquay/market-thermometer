@@ -44,6 +44,7 @@ const (
 // 全市场日线由独立后台任务在确认当日交易后延迟执行，也可设为仅手动。
 // “完整”以引擎的口径判断：最新得分日期为当天且不是降级日。交易日以沪深300 当日有数据为准
 // （打分的交易日历即沪深300 收盘价），到 22:00 仍没有当日得分则视为非交易日，静默结束。
+// 交易日历（store.IsTradingDay）已知休市的工作日直接跳过。
 // 完成后调用推送（推送自身按开关与去重决定是否发送）。
 type Scheduler struct {
 	Start, Deadline time.Duration // 距当日 0 点（北京时间）
@@ -173,9 +174,8 @@ func (s *Scheduler) tickStocks(ctx context.Context) {
 	if taskDate == "" {
 		taskDate = due.In(ds.Shanghai).Format(time.DateOnly)
 	}
-	if now.Sub(due) > 24*time.Hour {
-		return
-	}
+	// 过期超过 24 小时的全市场任务不再补跑，但后面的日常维护与首次回填照常进行
+	stale := now.Sub(due) > 24*time.Hour
 	done, err := st.Setting(ctx, settingFullStocksDone)
 	if err != nil {
 		return
@@ -184,7 +184,7 @@ func (s *Scheduler) tickStocks(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	if mode != FullStocksManual && done < taskDate {
+	if !stale && mode != FullStocksManual && done < taskDate {
 		if !s.tryFullStocks(ctx, taskDate) {
 			return
 		}
@@ -402,6 +402,15 @@ func (s *Scheduler) tick(ctx context.Context) {
 		if err != nil {
 			s.logf("调度：读取状态失败：%v", err)
 		}
+		return
+	}
+	// 工作日休市（节假日）按交易日历跳过，不在 17:30–22:00 之间反复重试、也不在截止时发同步失败告警。
+	// 日历读取失败时按工作日处理（与此前行为一致）。
+	if open, err := s.runner.store.IsTradingDay(ctx, today); err != nil {
+		s.logf("调度：读取交易日历失败，按交易日处理：%v", err)
+	} else if !open {
+		s.logf("调度：%s 休市，跳过每日同步", today)
+		s.finish(ctx, today)
 		return
 	}
 	deadline := midnight.Add(dl)

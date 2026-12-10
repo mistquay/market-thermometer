@@ -92,6 +92,8 @@
 
 `stocks.barsBatch` 可在清单的 `capabilities` 中声明为 `barsBatch`。TDX 的单批上限为 50 只，查询区间最多回看 90 个自然日，宿主的全市场增量同步按 30–40 只分批。响应中的空 `bars` 表示请求成功但暂无数据，省略代码或返回 `error` 则由宿主逐只重试。旧 TDX 返回 `-32601` 时，宿主记住该能力缺失，后续直接走单标的接口。
 
+个股插件若在 `stocks.bars` / `stocks.barsBatch` 的 `ext` 中提供 `peTtm`、`pb`，应在清单 `capabilities` 中声明 `valuation`。「回填 K 线与估值指标」只选择声明了该能力的数据源（内置 stockdb 已声明；tdx 只有开高低收，不参与回填），并且只有带 PE 或 PB 的扩展行才算已覆盖。
+
 外部策略须按输入顺序返回每个交易日一条目标仓位。`weight` 的范围为 0–1。第 `t` 日的仓位只能引用截至该日的行情，宿主用它计算下一交易日的收益，并生成模拟盘调仓预览。
 
 本地示例位于 `examples/plugins/py_strategy/`。用本机插件配置将该目录设为 `dir`，将 `command` 设为 `[python, -I, main.py]`，并重启服务。启用后可在「策略回测 → 自定义可视化策略 → 策略执行方式」选择 Python 均线策略。通过插件管理页修改 `window`。示例使用 Python 标准库，使用 pandas 或 NumPy 的第三方实现可沿用同一协议。

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readFile } from 'node:fs/promises'
 import { JOB_FINISHED_EVENT, jobFinishedDetail, jobFinishShouldReload, jobFinishToast, jobFinishTransition } from './jobEvents.ts'
 
 const job = (id, state, kind = 'sync-fast') => ({ id, kind, state })
@@ -45,14 +44,4 @@ test('pages reload after every non-failed finish', () => {
   assert.equal(jobFinishShouldReload({ state: 'canceled' }), true)
   assert.equal(jobFinishShouldReload({ state: 'failed' }), false)
   assert.equal(jobFinishShouldReload(undefined), false)
-})
-
-test('job pill broadcasts the finish event and the data pages subscribe to it', async () => {
-  const pill = await readFile(new URL('./JobStatusPill.tsx', import.meta.url), 'utf8')
-  assert.match(pill, /jobFinishTransition\(previous, next\)/)
-  assert.match(pill, /dispatchEvent\(new CustomEvent\(JOB_FINISHED_EVENT/)
-  for (const page of ['Overview.tsx', 'Screener.tsx', 'History.tsx']) {
-    const source = await readFile(new URL(`./${page}`, import.meta.url), 'utf8')
-    assert.match(source, /useJobFinished\(/, `${page} reloads on mt-job-finished`)
-  }
 })

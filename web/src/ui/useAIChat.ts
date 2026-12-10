@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import { normalizeToolCalls, type AIPageContext, type ChatTool } from '../aiChat.mjs'
+import { normalizeToolCalls, type AIPageContext, type ChatTool } from '../aiChat'
 import { AIRequestError, streamAI } from '../aiChatClient'
 
 // P10-C1：副驾对话状态（全屏工作台、顶栏抽屉与 P10-C2 场景弹窗共用）。

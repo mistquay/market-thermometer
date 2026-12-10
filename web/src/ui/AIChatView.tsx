@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Bot, CheckCircle2, Loader2, NotebookPen, Send, Square, User, Wrench, XCircle } from 'lucide-react'
 import { api } from '../api'
-import { toolLabel, type ChatTool } from '../aiChat.mjs'
+import { toolLabel, type ChatTool } from '../aiChat'
 import { SafeMarkdown } from './SafeMarkdown'
 import type { ChatMessage } from './useAIChat'
 
