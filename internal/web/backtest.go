@@ -16,6 +16,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/perf"
+	"market-thermometer/internal/store"
 )
 
 // signals：生效参数下的全部状态机事件 + 当前阶段。
@@ -215,9 +216,11 @@ func (s *Server) runBacktest(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if strings.Contains(err.Error(), "尚未同步") {
 			empty := backtest.Run(nil, nil, cfg)
+			sufficiency := backtestSufficiency(empty.Days)
 			writeJSON(w, http.StatusOK, map[string]any{
 				"paramsVersion": p.Version(), "activeVersion": active.Version(), "params": p,
 				"elapsedMs": time.Since(start).Milliseconds(), "result": empty,
+				"sufficient": sufficiency.Sufficient, "reason": sufficiency.Reason,
 			})
 			return
 		}
@@ -232,10 +235,27 @@ func (s *Server) runBacktest(w http.ResponseWriter, r *http.Request) {
 			res.Benchmark, res.BenchmarkName = alignBenchmark(res.Dates, points)
 		}
 	}
+	sufficiency := backtestSufficiency(res.Days)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"paramsVersion": p.Version(), "activeVersion": active.Version(), "params": p,
 		"elapsedMs": time.Since(start).Milliseconds(), "result": res,
+		"sufficient": sufficiency.Sufficient, "reason": sufficiency.Reason,
 	})
+}
+
+// backtestMinDays：少于约一年的交易日，年化收益、回撤与夏普都只是噪声。
+const backtestMinDays = 250
+
+// backtestSufficiency 判断温度计回测区间的样本是否足够得出结论（方案 11.4）。
+func backtestSufficiency(days int) store.Sufficiency {
+	switch {
+	case days >= backtestMinDays:
+		return store.Enough()
+	case days == 0:
+		return store.Lacking("所选区间没有可回测的温度数据：核心指数与市场指标尚未同步")
+	default:
+		return store.Lacking("所选区间只有 %d 个交易日的温度数据，至少需要 %d 个（约 1 年）才能得出可靠的收益与回撤统计", days, backtestMinDays)
+	}
 }
 
 func alignBenchmark(dates []string, points []ds.Point) ([]float64, string) {

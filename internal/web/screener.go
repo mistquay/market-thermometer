@@ -350,10 +350,13 @@ func (s *Server) sectorETFs(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	sufficiency := store.SectorETFSufficiency(items)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"asOf":      asOf,
-		"items":     items,
-		"elapsedMs": time.Since(began).Milliseconds(),
+		"asOf":       asOf,
+		"items":      items,
+		"elapsedMs":  time.Since(began).Milliseconds(),
+		"sufficient": sufficiency.Sufficient,
+		"reason":     sufficiency.Reason,
 	})
 }
 
