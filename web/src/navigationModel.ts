@@ -28,10 +28,10 @@ export const WORKSPACES: WorkspaceMeta[] = [
   { key: 'strategy', label: '策略与战绩', pages: ['backtest', 'signals'], display: 'primary' },
   { key: 'portfolio', label: '组合与模拟盘', pages: ['sim', 'portfolio', 'calendar'], display: 'primary' },
   { key: 'research', label: '研究', pages: ['history', 'temperature-lab', 'ai', 'notes', 'crypto', 'predict'], display: 'menu' },
-  { key: 'system', label: '系统', pages: ['data', 'quality', 'plugins', 'settings'], display: 'icon' },
+  { key: 'system', label: '系统', pages: ['data', 'plugins', 'settings'], display: 'icon' },
 ]
 
-// 全部 20 个路由页。
+// 全部 19 个路由页（V4 把“数据同步”与“健康诊断”合并为“数据健康”）。
 export const PAGE_META: PageMeta[] = [
   { path: 'overview', route: 'today', label: '今日', workspace: 'today' },
   { path: 'quote', route: 'watch', label: '自选与看盘', workspace: 'watch', crumb: '看盘' },
@@ -50,8 +50,7 @@ export const PAGE_META: PageMeta[] = [
   { path: 'notes', route: 'research/notes', label: '研究笔记', workspace: 'research', moduleKey: 'notes' },
   { path: 'crypto', route: 'research/crypto', label: '加密行情', workspace: 'research', moduleKey: 'crypto' },
   { path: 'predict', route: 'research/predict', label: 'Polymarket', workspace: 'research', moduleKey: 'predict' },
-  { path: 'data', route: 'system/data', label: '数据同步', workspace: 'system' },
-  { path: 'quality', route: 'system/quality', label: '健康诊断', workspace: 'system' },
+  { path: 'data', route: 'system/data', label: '数据健康', workspace: 'system' },
   { path: 'plugins', route: 'system/plugins', label: '插件与模块', workspace: 'system' },
   { path: 'settings', route: 'system/settings', label: '系统设置', workspace: 'system' },
 ]
@@ -78,7 +77,7 @@ export const LEGACY_ROUTES: Record<string, string> = {
   predict: 'research/predict',
   global: 'research/crypto',
   data: 'system/data',
-  quality: 'system/quality',
+  quality: 'system/data', // V4：健康诊断并入数据健康页（#/system/quality 也回落到 #/system/data）
   plugins: 'system/plugins',
   settings: 'system/settings',
 }

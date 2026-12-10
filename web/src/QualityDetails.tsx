@@ -1,9 +1,9 @@
 import { fmtNumber } from './fmt'
-import { useCallback, useEffect, useState } from 'react'
-import { useVisibilityPoll } from './hooks/useVisibilityPoll'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { RefreshCw, ShieldCheck } from 'lucide-react'
 import { api, ApiError, type JobStatus, type QualityReport } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
+import { InsufficientState, LoadingState } from './ui/StateViews'
 
 const DIFF_TEXT: Record<string, string> = {
   close: '收盘价不一致',
@@ -21,10 +21,14 @@ const SOURCE_NAMES: Record<string, string> = {
   derived: '本地自动计算',
 }
 
-export default function Quality() {
+/**
+ * 日线缺口、按日覆盖与多源交叉核对明细（原“健康诊断”页，V4 并入数据健康页的折叠区）。
+ * 只在展开时挂载并扫描本地日线（约 1–3 秒）；任务状态由数据健康页统一轮询后传入。
+ */
+export function QualityDetails({ job, onJob }: { job: JobStatus | null; onJob: (job: JobStatus) => void }) {
   const [rep, setRep] = useState<QualityReport | null>(null)
-  const [job, setJob] = useState<JobStatus | null>(null)
   const [error, setError] = useState('')
+  const [needSync, setNeedSync] = useState('')
   const [loading, setLoading] = useState(false)
   const [showAllCov, setShowAllCov] = useState(false)
   const [gapQ, setGapQ] = useState('')
@@ -33,25 +37,28 @@ export default function Quality() {
 
   const load = useCallback(() => {
     setLoading(true)
-    api.quality().then(setRep, (e) => setError(e.message)).finally(() => setLoading(false))
+    setError('')
+    api.quality().then((report) => { setRep(report); setNeedSync('') }, (e) => {
+      // 409：还没有交易日历（核心指标未同步），属于“数据不足”而不是错误。
+      if (e instanceof ApiError && e.status === 409) setNeedSync(e.message)
+      else setError(e instanceof Error ? e.message : String(e))
+    }).finally(() => setLoading(false))
   }, [])
   useEffect(load, [load])
 
   const running = job?.state === 'running'
-  useVisibilityPoll(({ active }) => api.currentJob().then(
-    (j) => {
-      if (!active()) return
-      setJob(j)
-      if (j?.state !== 'running') load()
-    },
-    () => {},
-  ), running ? 1500 : null)
+  // 任务结束后重新扫描一次（核对、补缺口的结果要体现在明细里）。
+  const wasRunning = useRef(running)
+  useEffect(() => {
+    if (wasRunning.current && !running) load()
+    wasRunning.current = running
+  }, [running, load])
 
   const start = (f: () => Promise<JobStatus>) =>
     (async () => {
       setError('')
       try {
-        setJob(await f())
+        onJob(await f())
       } catch (e) {
         setError(e instanceof ApiError ? e.message : String(e))
       }
@@ -72,7 +79,6 @@ export default function Quality() {
   }
   const missingCodes = (source: string) => [...new Set((cc?.diffs ?? []).filter((d) => d.src === source && d.kind === 'only_source').map((d) => d.code))]
 
-  const freshness = rep?.freshness ?? []
   const cov = rep?.coverage ?? []
   const lowDays = cov.filter((c) => c.low)
   const covShown = showAllCov ? [...cov].reverse() : lowDays
@@ -81,15 +87,12 @@ export default function Quality() {
   const gaps = allGaps.filter((g) => g.code.includes(gapQ.trim()))
 
   return (
-    <div className="page">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="m-0">数据健康诊断</h1>
-          <p className="sub mt-1">
-            自动检查本地 DuckDB 时序库的新鲜度、覆盖完整度与停牌缺口。
-            {rep && <span className="muted"> 最新交易日 {rep.calendarLast} · 扫描耗时 {rep.elapsedMs} ms</span>}
-          </p>
-        </div>
+    <div className="grid gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="muted m-0 text-xs">
+          检查本地日线的停牌缺口、按日覆盖与多源一致性。
+          {rep && <span> 最新交易日 {rep.calendarLast} · 扫描耗时 {rep.elapsedMs} ms</span>}
+        </p>
         <div className="flex flex-wrap items-center gap-2">
           <button className="btn" disabled={loading} onClick={load}>
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -103,7 +106,8 @@ export default function Quality() {
       </div>
 
       {error && <div className="error" role="alert">{error}</div>}
-      {job && job.kind === 'crosscheck' && job.log && job.log.length > 0 && <pre className="log panel">{job.log.join('\n')}</pre>}
+      {needSync && <InsufficientState compact missing={needSync} impact="日线缺口与多源核对" remedy="等核心指标同步完成（首次初始化会自动进行）后再扫描" />}
+      {!rep && !needSync && !error && loading && <LoadingState rows={3} label="正在扫描本地日线…" />}
 
       {rep && (
         <>
@@ -147,45 +151,6 @@ export default function Quality() {
               </table>
             </section>
           )}
-
-          <section className="panel overflow-hidden">
-            <div className="panel-head border-b border-[var(--line)]">
-              <strong>指标新鲜度检查</strong>
-              <span className="muted">自动扣除周末与指标固有披露延迟（如两融 T+1）</span>
-            </div>
-            <div className="table-scroll">
-              <table className="table static">
-                <thead>
-                  <tr>
-                    <th>指标名称</th>
-                    <th>当前数据源</th>
-                    <th>本地最新日期</th>
-                    <th>应达日期</th>
-                    <th>状态</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {freshness.map((f) => (
-                    <tr key={f.id}>
-                      <td className="font-medium text-[var(--ink)]">{f.name}</td>
-                      <td className="muted">{SOURCE_NAMES[f.source] ?? (f.source || '—')}</td>
-                      <td className="mono">{f.last || '—'}</td>
-                      <td className="mono">{f.expected}</td>
-                      <td>
-                        {f.behind < 0 ? (
-                          <span className="tag tag-bad">暂无数据</span>
-                        ) : f.behind === 0 ? (
-                          <span className="tag tag-ok">最新</span>
-                        ) : (
-                          <span className={`tag ${f.behind > 2 ? 'tag-bad' : 'tag-warn'}`}>落后 {f.behind} 个交易日</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
 
           <section className="panel">
             <div className="panel-head">

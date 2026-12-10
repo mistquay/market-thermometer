@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 
+	"market-thermometer/internal/job"
 	"market-thermometer/internal/plugin/ext"
 )
 
@@ -19,6 +20,14 @@ func (a *app) startServeTDXBoards(scheduleOn bool) {
 	}
 	a.runner.Go(a.tdxBoards.Run)
 	log.Printf("TDX 板块同步已启用：每天一次（MAC 行业/概念，单轮 ≤3000 次调用）")
+}
+
+// tdxBoardsIfScheduled：-schedule=false 时不对外请求（T1），数据健康中心也就不提供板块的一键修复。
+func (a *app) tdxBoardsIfScheduled(scheduleOn bool) *job.TDXBoardSyncer {
+	if !scheduleOn {
+		return nil
+	}
+	return a.tdxBoards
 }
 
 // cmdTDX 通达信一次性命令（T1）：mt tdx boards-sync -db <path> 手动同步行业/概念板块（副本验证用）。
