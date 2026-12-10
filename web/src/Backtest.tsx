@@ -1154,10 +1154,11 @@ export default function Backtest() {
             eta="首次同步约 1–2 分钟"
             action={{ label: '去数据同步', href: '#/data' }} />}
           {!busy && res && r && r.days > 0 && isInsufficient(res) && <InsufficientState compact
-            title="样本偏少，下面的统计仅供参考"
+            title="数据不全，下面的统计不能当结论"
             missing={res.reason}
-            impact="年化收益、最大回撤和夏普在不到一年的区间里波动很大，不能据此判断策略好坏"
-            remedy="把回测起点往前调，或先同步更长的历史数据" />}
+            impact="受影响的策略收益、回撤会显示成 0 或明显失真，不能据此判断策略好坏"
+            remedy="在「数据同步」补齐缺失的指标（或把回测起点往前调），再重新运行回测"
+            action={{ label: '去数据同步', href: '#/data' }} />}
           {res && r && r.days > 0 && <ResearchReportActions report={temperatureReport(r, visibleStrats, res.paramsVersion)} />}
           {res && r && r.days > 0 && <AIBacktestReviewButton kind="temperature" report={temperatureReport(r, visibleStrats, res.paramsVersion)} metrics={{ config: r.config, strategies: Object.fromEntries(r.strategies.map((x) => [x.name, { totalRet: x.totalRet, cagr: x.cagr, maxDD: x.maxDD, exposure: x.exposure, switches: x.switches, sharpe: x.sharpe, turnover: x.turnover }])) }} />}
 

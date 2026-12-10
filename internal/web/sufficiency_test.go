@@ -4,17 +4,33 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"market-thermometer/internal/engine"
 )
 
 func TestBacktestSufficiencyNeedsAboutOneYear(t *testing.T) {
-	if s := backtestSufficiency(0); s.Sufficient || !strings.Contains(s.Reason, "尚未同步") {
+	if s := backtestSufficiency(0, 0); s.Sufficient || !strings.Contains(s.Reason, "尚未同步") {
 		t.Fatalf("0 天：%+v", s)
 	}
-	if s := backtestSufficiency(120); s.Sufficient || !strings.Contains(s.Reason, "只有 120 个交易日") {
+	if s := backtestSufficiency(120, 120); s.Sufficient || !strings.Contains(s.Reason, "只有 120 个交易日") {
 		t.Fatalf("120 天：%+v", s)
 	}
-	if s := backtestSufficiency(backtestMinDays); !s.Sufficient || s.Reason != "" {
+	if s := backtestSufficiency(backtestMinDays, 1); !s.Sufficient || s.Reason != "" {
 		t.Fatalf("%d 天：%+v", backtestMinDays, s)
+	}
+	// 缺 PE：天数够，但估值档全部未知，估值相关策略全是 0。
+	if s := backtestSufficiency(3000, 0); s.Sufficient || !strings.Contains(s.Reason, "市盈率") || strings.Contains(s.Reason, "%!") {
+		t.Fatalf("缺估值档：%+v", s)
+	}
+}
+
+func TestCountTieredOnlyCountsKnownTiersInRange(t *testing.T) {
+	days := []engine.Day{{Date: "2020-01-02"}, {Date: "2020-01-03", Tier: engine.TierFair}, {Date: "2021-01-04", Tier: engine.TierCheap}}
+	if n := countTiered(days, "2020-01-01", "2020-12-31"); n != 1 {
+		t.Fatalf("countTiered = %d", n)
+	}
+	if n := countTiered(days[:1], "2020-01-01", "2020-12-31"); n != 0 {
+		t.Fatalf("countTiered without tiers = %d", n)
 	}
 }
 
