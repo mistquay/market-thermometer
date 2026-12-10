@@ -32,7 +32,7 @@ func TestQuotePrefix(t *testing.T) {
 func TestQuoteNamesDecodesGBK(t *testing.T) {
 	var gotQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotQuery = r.URL.RawQuery
+		gotQuery = r.URL.RequestURI() // 腾讯的参数写在路径里：/q=s_bj920000
 		body, _ := simplifiedchinese.GBK.NewEncoder().String(`v_s_bj920000="62~安徽凤凰~920000~9.64";`)
 		_, _ = w.Write([]byte(body))
 	}))
