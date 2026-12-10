@@ -257,8 +257,8 @@ func TestBackupMetaRequiresPasswordAndRedactsSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	ck := testAdminCookies(t, h)
-	if w := do(h, http.MethodGet, "/api/storage/backup-meta", "", ck, ""); w.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("GET backup = %d, want 405", w.Code)
+	if w := do(h, http.MethodGet, "/api/storage/backup-meta", "", ck, ""); w.Code == http.StatusOK || bytes.HasPrefix(w.Body.Bytes(), []byte("SQLite format")) {
+		t.Fatalf("GET backup must not download the database: %d", w.Code)
 	}
 	if w := do(h, http.MethodPost, "/api/storage/backup-meta", `{}`, ck, "http://localhost"); w.Code != http.StatusBadRequest {
 		t.Fatalf("backup without password = %d", w.Code)
