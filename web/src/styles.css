@@ -478,6 +478,127 @@
     font-weight: 600;
   }
 
+  /* V7：顶部横排一级导航与顶栏（方案 6.1 / 6.2，高 48px） */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 48px;
+    padding: 0 12px;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line);
+  }
+  @media (min-width: 1024px) { .topbar { gap: 16px; padding: 0 16px; } }
+  .topnav { align-items: center; gap: 2px; min-width: 0; }
+  .topnav-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    color: var(--ink-2);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  .topnav-link:hover { color: var(--ink); background: var(--panel-2); text-decoration: none; }
+  .topnav-link.on { color: var(--ink); background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); }
+  @media (max-width: 1279px) { .topnav-link { padding: 0 7px; } }
+  .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .topbar-btn {
+    position: relative;
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--panel);
+    color: var(--ink-2);
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: border-color 0.14s ease, color 0.14s ease;
+  }
+  .topbar-btn:hover { color: var(--ink); border-color: var(--ink-3); }
+  .topbar-btn.on { color: var(--accent); border-color: var(--accent); }
+  .topbar-search {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    padding: 0 9px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--panel-2);
+    color: var(--ink-3);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .topbar-search:hover { color: var(--ink-2); border-color: var(--ink-3); }
+  @media (min-width: 1280px) { .topbar-search { width: 220px; } .topbar-search kbd { margin-left: auto; } }
+  .topbar-badge {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--bad);
+    color: #fff;
+    font-size: 10px;
+    line-height: 16px;
+    text-align: center;
+  }
+  .topbar-pop {
+    position: absolute;
+    top: calc(100% + 6px);
+    z-index: 50;
+    padding: 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    background: var(--panel);
+    box-shadow: var(--shadow-md);
+  }
+  .topbar-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    color: var(--ink-2);
+    font-size: 13px;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .topbar-menu-item:hover { color: var(--ink); background: var(--panel-2); text-decoration: none; }
+  .topbar-menu-item.on { color: var(--accent); background: var(--accent-soft); }
+  .mkt-status { align-items: center; gap: 6px; flex-shrink: 0; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+  .status-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+  .status-dot.ok { background: var(--ok); }
+  .status-dot.stale, .status-dot.partial { background: var(--warn); }
+  .status-dot.missing { background: var(--bad); }
+  .status-dot.idle, .status-dot.pending { background: var(--ink-3); }
+  .status-dot.live { background: var(--cn-up); animation: mt-live-pulse 1.6s infinite; }
+  @keyframes mt-live-pulse {
+    0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--cn-up) 45%, transparent); }
+    70% { box-shadow: 0 0 0 6px transparent; }
+    100% { box-shadow: 0 0 0 0 transparent; }
+  }
+  @media (prefers-reduced-motion: reduce) { .status-dot.live { animation: none; } }
+
   /* P9-B2：工作区二级子导航（页头胶囊，与 .seg 同风格） */
   .workspace-subnav {
     display: inline-flex;

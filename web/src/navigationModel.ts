@@ -1,66 +1,92 @@
-// P9-B2：导航单一事实来源。侧栏一级工作区、二级子页、面包屑分组、侧栏高亮与模块开关过滤
-// 全部由 WORKSPACES + PAGE_META 推导，App / WorkspaceSubnav / CommandPalette 不再各自维护映射表。
+// 导航单一事实来源（P9-B2 起；V7 改为顶部横排一级导航与新路由，方案第 6.1 节）。
+// 顶部一级导航、二级子页、面包屑、高亮、模块开关过滤、hash 解析与旧路由别名全部由 WORKSPACES + PAGE_META 推导，
+// App / TopNav / WorkspaceSubnav / CommandPalette / 各页面的 hash 解析不再各自维护映射表。
 // 注意：本文件需能被 node --test 直接导入（只用可擦除的类型语法，不 import 任何 TSX）。
 
-export type NavigationEntry = { path: string; moduleKey?: string }
-
-export type WorkspaceKey = 'market' | 'watch' | 'screener' | 'strategy' | 'portfolio' | 'global' | 'system'
+export type WorkspaceKey = 'today' | 'watch' | 'news' | 'screener' | 'strategy' | 'portfolio' | 'research' | 'system'
 
 export type PageMeta = {
+  /** 页面键：组件、AI 上下文、模块开关都按它识别；与 hash 无关，改路由不改它。 */
   path: string
+  /** 规范 hash 路由（不含 #/），例如 strategy/backtest。 */
+  route: string
   label: string
   workspace: WorkspaceKey
   moduleKey?: string // 对应「插件与模块」开关；未设置表示常驻
   crumb?: string // 面包屑末级的简称（缺省用 label）
 }
 
-export type WorkspaceMeta = { key: WorkspaceKey; label: string; pages: string[] }
+/** primary：顶栏直接平铺；menu：顶栏下拉（研究）；icon：顶栏右侧图标菜单（系统）。 */
+export type WorkspaceMeta = { key: WorkspaceKey; label: string; pages: string[]; display: 'primary' | 'menu' | 'icon' }
 
-// 一级侧栏工作区（顺序即侧栏顺序），pages 为二级子页顺序。
+// 一级导航（顺序即顶栏顺序），pages 为二级子页顺序，第一个是该工作区的默认页。
 export const WORKSPACES: WorkspaceMeta[] = [
-  { key: 'market', label: '市场', pages: ['overview', 'history', 'signals'] },
-  { key: 'watch', label: '看盘', pages: ['quote', 'funds'] },
-  { key: 'screener', label: '选股', pages: ['screener'] },
-  { key: 'strategy', label: '策略工作台', pages: ['backtest', 'temperature-lab', 'ai', 'notes'] },
-  { key: 'portfolio', label: '组合与模拟盘', pages: ['portfolio', 'sim', 'calendar'] },
-  { key: 'global', label: '全球市场', pages: ['crypto', 'predict'] },
-  { key: 'system', label: '系统', pages: ['data', 'quality', 'plugins', 'settings'] },
+  { key: 'today', label: '今日', pages: ['overview'], display: 'primary' },
+  { key: 'watch', label: '自选与看盘', pages: ['quote', 'funds'], display: 'primary' },
+  { key: 'news', label: '资讯', pages: ['news'], display: 'primary' },
+  { key: 'screener', label: '选股', pages: ['screener'], display: 'primary' },
+  { key: 'strategy', label: '策略与战绩', pages: ['backtest', 'signals'], display: 'primary' },
+  { key: 'portfolio', label: '组合与模拟盘', pages: ['portfolio', 'sim', 'calendar'], display: 'primary' },
+  { key: 'research', label: '研究', pages: ['history', 'temperature-lab', 'ai', 'notes', 'crypto', 'predict'], display: 'menu' },
+  { key: 'system', label: '系统', pages: ['data', 'quality', 'plugins', 'settings'], display: 'icon' },
 ]
 
-// 全部 19 个路由页。
+// 全部 20 个路由页。
 export const PAGE_META: PageMeta[] = [
-  { path: 'overview', label: '今日市场', workspace: 'market' },
-  { path: 'history', label: '历史走势', workspace: 'market' },
-  { path: 'signals', label: '择时信号', workspace: 'market' },
-  { path: 'quote', label: 'K线看盘', workspace: 'watch', crumb: 'K 线' },
-  { path: 'funds', label: '场外基金', workspace: 'watch' },
-  { path: 'screener', label: '选股筛选', workspace: 'screener' },
-  { path: 'backtest', label: '策略回测', workspace: 'strategy', moduleKey: 'backtest' },
-  { path: 'temperature-lab', label: '温度计实验室', workspace: 'strategy', moduleKey: 'backtest' },
-  { path: 'ai', label: 'AI 投研副驾', workspace: 'strategy', crumb: 'AI 副驾' }, // P10-C1 常驻（未配置模型时页面内引导）
-  { path: 'notes', label: '研究笔记', workspace: 'strategy', moduleKey: 'notes' },
-  { path: 'portfolio', label: '组合与定投', workspace: 'portfolio', moduleKey: 'portfolio' },
-  { path: 'sim', label: '模拟交易', workspace: 'portfolio', moduleKey: 'sim' },
-  { path: 'calendar', label: '事件日历', workspace: 'portfolio', moduleKey: 'portfolio' },
-  { path: 'crypto', label: '加密行情', workspace: 'global', moduleKey: 'crypto' },
-  { path: 'predict', label: 'Polymarket', workspace: 'global', moduleKey: 'predict' },
-  { path: 'data', label: '数据同步', workspace: 'system' },
-  { path: 'quality', label: '健康诊断', workspace: 'system' },
-  { path: 'plugins', label: '插件与模块', workspace: 'system' },
-  { path: 'settings', label: '系统设置', workspace: 'system' },
+  { path: 'overview', route: 'today', label: '今日', workspace: 'today' },
+  { path: 'quote', route: 'watch', label: '自选与看盘', workspace: 'watch', crumb: '看盘' },
+  { path: 'funds', route: 'watch/funds', label: '场外基金', workspace: 'watch' },
+  { path: 'news', route: 'news', label: '资讯', workspace: 'news' },
+  { path: 'screener', route: 'screener', label: '选股', workspace: 'screener' },
+  { path: 'backtest', route: 'strategy/backtest', label: '策略回测', workspace: 'strategy', moduleKey: 'backtest' },
+  { path: 'signals', route: 'strategy/signals', label: '择时信号', workspace: 'strategy' },
+  { path: 'portfolio', route: 'portfolio', label: '组合与定投', workspace: 'portfolio', moduleKey: 'portfolio' },
+  { path: 'sim', route: 'portfolio/sim', label: '模拟交易', workspace: 'portfolio', moduleKey: 'sim' },
+  { path: 'calendar', route: 'portfolio/calendar', label: '事件日历', workspace: 'portfolio', moduleKey: 'portfolio' },
+  { path: 'history', route: 'research/history', label: '估值与历史', workspace: 'research' },
+  { path: 'temperature-lab', route: 'research/temperature-lab', label: '温度计实验室', workspace: 'research', moduleKey: 'backtest' },
+  { path: 'ai', route: 'research/ai', label: 'AI 工作台', workspace: 'research' }, // P10-C1 常驻（未配置模型时页面内引导）
+  { path: 'notes', route: 'research/notes', label: '研究笔记', workspace: 'research', moduleKey: 'notes' },
+  { path: 'crypto', route: 'research/crypto', label: '加密行情', workspace: 'research', moduleKey: 'crypto' },
+  { path: 'predict', route: 'research/predict', label: 'Polymarket', workspace: 'research', moduleKey: 'predict' },
+  { path: 'data', route: 'system/data', label: '数据同步', workspace: 'system' },
+  { path: 'quality', route: 'system/quality', label: '健康诊断', workspace: 'system' },
+  { path: 'plugins', route: 'system/plugins', label: '插件与模块', workspace: 'system' },
+  { path: 'settings', route: 'system/settings', label: '系统设置', workspace: 'system' },
 ]
 
-// 旧版一级入口别名（#/market 等）映射到实际页面。
-export const HASH_ALIASES: Record<string, string> = {
-  market: 'overview',
-  watch: 'quote',
-  strategy: 'backtest',
-  global: 'crypto',
-  system: 'data',
+/**
+ * 旧路由首段 → 新路由前缀。首段之后的路径与查询串原样保留（#/quote/stock/600519 → #/watch/stock/600519，
+ * #/predict/<slug> → #/research/predict/<slug>，#/quote?code=… → #/watch?code=…）。
+ * watch / strategy / portfolio / screener / system 新旧同名，按新路由解析（旧 #/strategy 指回测，新路由的默认页也是回测）。
+ */
+export const LEGACY_ROUTES: Record<string, string> = {
+  overview: 'today',
+  market: 'today',
+  quote: 'watch',
+  funds: 'watch/funds',
+  backtest: 'strategy/backtest',
+  signals: 'strategy/signals',
+  sim: 'portfolio/sim',
+  calendar: 'portfolio/calendar',
+  history: 'research/history',
+  'temperature-lab': 'research/temperature-lab',
+  ai: 'research/ai',
+  notes: 'research/notes',
+  crypto: 'research/crypto',
+  predict: 'research/predict',
+  global: 'research/crypto',
+  data: 'system/data',
+  quality: 'system/quality',
+  plugins: 'system/plugins',
+  settings: 'system/settings',
 }
 
 const PAGE_BY_PATH = new Map(PAGE_META.map((page) => [page.path, page]))
 const WORKSPACE_BY_KEY = new Map(WORKSPACES.map((workspace) => [workspace.key, workspace]))
+// 路由按段数从多到少排列，最长前缀优先（watch/funds 先于 watch）。
+const ROUTES = PAGE_META.map((page) => ({ page: page.path, segments: page.route.split('/') }))
+  .sort((a, b) => b.segments.length - a.segments.length)
 
 export function pageMeta(path: string): PageMeta | undefined {
   return PAGE_BY_PATH.get(path)
@@ -88,6 +114,13 @@ export function isPageEnabled(path: string, modules: Record<string, boolean>): b
   return !page.moduleKey || modules[page.moduleKey] === true
 }
 
+/** 目标页所属模块已关闭时返回该模块键（深链就地显示“未启用 → 启用”，不静默跳转）；否则返回 null。 */
+export function disabledModuleOf(path: string, modules: Record<string, boolean>): string | null {
+  const page = PAGE_BY_PATH.get(path)
+  if (!page?.moduleKey) return null
+  return modules[page.moduleKey] === true ? null : page.moduleKey
+}
+
 /** 工作区内按模块开关过滤后的二级子页（保持声明顺序）。 */
 export function visibleSubpages(workspace: WorkspaceKey, modules: Record<string, boolean>): PageMeta[] {
   const meta = WORKSPACE_BY_KEY.get(workspace)
@@ -95,48 +128,110 @@ export function visibleSubpages(workspace: WorkspaceKey, modules: Record<string,
   return meta.pages.filter((path) => isPageEnabled(path, modules)).map((path) => PAGE_BY_PATH.get(path)!)
 }
 
-/** 侧栏可见的一级工作区：至少有一个子页启用；入口指向第一个启用的子页。 */
-export function visibleWorkspaces(modules: Record<string, boolean>): (WorkspaceMeta & { entry: string })[] {
-  return WORKSPACES.flatMap((workspace) => {
-    const pages = visibleSubpages(workspace.key, modules)
-    return pages.length ? [{ ...workspace, entry: pages[0].path }] : []
+export type TopNavItem = WorkspaceMeta & {
+  /** 点击一级入口去的页面：第一个启用的子页；全部关闭时指向默认页（显示“未启用 → 启用”）。 */
+  entry: string
+  href: string
+  /** 下拉 / 图标菜单里列出的子页（已按模块过滤）。 */
+  items: PageMeta[]
+}
+
+/**
+ * 顶栏一级导航。今日、自选与看盘、资讯、选股、策略与战绩、组合与模拟盘、研究、系统 8 项始终显示：
+ * 模块全部关闭的一级页（例如组合与模拟盘）点进去显示启用提示，而不是从导航里消失、让用户找不到。
+ */
+export function topNavItems(modules: Record<string, boolean>): TopNavItem[] {
+  return WORKSPACES.map((workspace) => {
+    const items = visibleSubpages(workspace.key, modules)
+    const entry = items[0]?.path ?? workspace.pages[0]
+    return { ...workspace, entry, href: pageHref(entry), items }
   })
 }
 
-/** 当前路由在侧栏高亮的工作区 key。 */
+/** 当前路由高亮的一级导航 key。 */
 export function activeWorkspaceKey(path: string): WorkspaceKey | undefined {
   return PAGE_BY_PATH.get(path)?.workspace
 }
 
-/** 页面因模块关闭不可用时的去处：同工作区第一个启用的子页，否则首页。 */
-export function fallbackPath(path: string, modules: Record<string, boolean>): string {
-  const page = PAGE_BY_PATH.get(path)
-  const sibling = page ? visibleSubpages(page.workspace, modules)[0] : undefined
-  return sibling?.path ?? 'overview'
-}
-
-/** 规范化 hash 首段（含旧别名），未知路由回落首页。 */
-export function canonicalPath(segment: string): string {
-  const canonical = HASH_ALIASES[segment] ?? segment
-  return PAGE_BY_PATH.has(canonical) ? canonical : 'overview'
-}
-
-/** 从侧栏到目标页需要的点击次数：工作区入口即目标页为 1，否则经二级子导航为 2。 */
+/**
+ * 从顶栏到目标页的点击次数：平铺的一级入口正好是目标页为 1；
+ * 研究 / 系统菜单里的页面、或一级页里的其他子页（页头二级导航）为 2；模块关闭的页面不可达。
+ */
 export function clicksToReach(path: string, modules: Record<string, boolean>): number {
   const page = PAGE_BY_PATH.get(path)
   if (!page || !isPageEnabled(path, modules)) return Infinity
-  const workspace = visibleWorkspaces(modules).find((item) => item.key === page.workspace)
-  if (!workspace) return Infinity
-  return workspace.entry === path ? 1 : 2
+  const nav = topNavItems(modules).find((item) => item.key === page.workspace)
+  if (!nav) return Infinity
+  if (nav.display === 'primary' && nav.entry === path) return 1
+  return 2
 }
 
-// 兼容旧接口：按 moduleKey 过滤任意导航条目（'global' 表示加密或预测任一启用）。
-export function isNavigationEnabled(item: NavigationEntry, modules: Record<string, boolean>) {
-  if (!item.moduleKey) return true
-  if (item.moduleKey === 'global') return !!(modules.crypto || modules.predict)
-  return modules[item.moduleKey] === true
+// ---------- hash 路由 ----------
+
+export type ResolvedRoute = {
+  /** 页面键（PageMeta.path）。 */
+  page: string
+  /** 页面路由之后的路径段（例如看盘的 stock/600519、Polymarket 的事件 slug），已 decodeURIComponent。 */
+  rest: string[]
+  /** 查询串（不含 ?）。 */
+  query: string
+  /** 规范 hash（#/新路由[/rest][?query]）。与当前 hash 不同时应 replaceState 成它。 */
+  canonical: string
+  /** 只写了一级工作区（#/strategy、#/research），按工作区默认页解析；App 会在默认页关闭时改去第一个启用的子页。 */
+  bare: boolean
 }
 
-export function visibleWorkspaceNavigation<T extends NavigationEntry>(items: T[], modules: Record<string, boolean>) {
-  return items.filter((item) => isNavigationEnabled(item, modules))
+function splitHash(hash: string): { segments: string[]; query: string } {
+  const body = String(hash ?? '').replace(/^#/, '').replace(/^\/+/, '')
+  const mark = body.indexOf('?')
+  const path = mark < 0 ? body : body.slice(0, mark)
+  const query = mark < 0 ? '' : body.slice(mark + 1)
+  return { segments: path.split('/').filter(Boolean), query }
+}
+
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
+}
+
+function buildHash(route: string, rest: string[], query: string): string {
+  const tail = rest.length ? `/${rest.map((segment) => encodeURIComponent(segment)).join('/')}` : ''
+  return `#/${route}${tail}${query ? `?${query}` : ''}`
+}
+
+/**
+ * 解析任意 hash（新路由、旧路由、空 hash、未知路由）为页面键与规范 hash。
+ * 未知路由回落“今日”；已知工作区下的未知子路由回落该工作区默认页。
+ */
+export function resolveHash(hash: string): ResolvedRoute {
+  const { segments: raw, query } = splitHash(hash)
+  let segments = raw
+  const legacy = raw.length ? LEGACY_ROUTES[raw[0]] : undefined
+  if (legacy) segments = [...legacy.split('/'), ...raw.slice(1)]
+  for (const route of ROUTES) {
+    if (route.segments.length > segments.length) continue
+    if (route.segments.every((segment, index) => segments[index] === segment)) {
+      const rest = segments.slice(route.segments.length).map(decodeSegment)
+      const page = PAGE_BY_PATH.get(route.page)!
+      return { page: page.path, rest, query, canonical: buildHash(page.route, rest, query), bare: false }
+    }
+  }
+  const workspace = segments.length ? WORKSPACE_BY_KEY.get(segments[0] as WorkspaceKey) : undefined
+  const page = PAGE_BY_PATH.get(workspace ? workspace.pages[0] : 'overview')!
+  return { page: page.path, rest: [], query, canonical: buildHash(page.route, [], query), bare: true }
+}
+
+/** 页面的规范链接：pageHref('backtest', 'workbench=custom') → #/strategy/backtest?workbench=custom。 */
+export function pageHref(path: string, query?: string | URLSearchParams | Record<string, string>): string {
+  const route = PAGE_BY_PATH.get(path)?.route ?? 'today'
+  const search = query == null ? '' : typeof query === 'string' ? query.replace(/^\?/, '') : new URLSearchParams(query).toString()
+  return `#/${route}${search ? `?${search}` : ''}`
+}
+
+/** hash 是否指向某个页面（新旧路由都认）。 */
+export function isPageHash(hash: string, path: string): boolean {
+  return resolveHash(hash).page === path
 }

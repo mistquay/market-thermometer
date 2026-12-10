@@ -1,38 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  PAGE_META, WORKSPACES, activeWorkspaceKey, breadcrumbGroup, breadcrumbLabel, canonicalPath, clicksToReach,
-  fallbackPath, visibleSubpages, visibleWorkspaceNavigation, visibleWorkspaces,
+  LEGACY_ROUTES, PAGE_META, WORKSPACES, activeWorkspaceKey, breadcrumbGroup, breadcrumbLabel, clicksToReach, disabledModuleOf,
+  isPageHash, pageHref, resolveHash, topNavItems, visibleSubpages,
 } from './navigationModel.ts'
 import { MODULE_DEFS, defaultModules, minimalModules, withModuleDefaults } from './moduleCatalog.ts'
 
 const allOn = { backtest: true, portfolio: true, sim: true, notes: true, crypto: true, predict: true }
 const allOff = { backtest: false, portfolio: false, sim: false, notes: false, crypto: false, predict: false }
 
-const workspace = [
-  { path: 'overview' },
-  { path: 'quote' },
-  { path: 'screener' },
-  { path: 'backtest', moduleKey: 'backtest' },
-  { path: 'portfolio', moduleKey: 'portfolio' },
-  { path: 'global', moduleKey: 'global' },
-  { path: 'data' },
-]
-
-test('legacy helper: default workspace renders all seven enabled entries', () => {
-  assert.equal(visibleWorkspaceNavigation(workspace, { backtest: true, portfolio: true, crypto: true, predict: false }).length, 7)
-})
-
-test('global workspace stays visible when only Polymarket is enabled', () => {
-  const legacy = visibleWorkspaceNavigation(workspace, { backtest: true, portfolio: true, crypto: false, predict: true })
-  assert.ok(legacy.some((item) => item.path === 'global'))
-  const visible = visibleWorkspaces({ ...allOn, crypto: false })
-  const global = visible.find((item) => item.key === 'global')
-  assert.equal(global?.entry, 'predict', 'sidebar entry points at the first enabled sub page')
-})
-
-test('every page belongs to exactly one workspace and all 19 routes are declared once', () => {
-  assert.equal(PAGE_META.length, 19)
+test('every page belongs to exactly one workspace and all 20 routes are declared once', () => {
+  assert.equal(PAGE_META.length, 20)
   const declared = WORKSPACES.flatMap((ws) => ws.pages)
   assert.equal(new Set(declared).size, declared.length, 'no page listed twice')
   assert.deepEqual([...declared].sort(), PAGE_META.map((page) => page.path).sort())
@@ -40,65 +18,215 @@ test('every page belongs to exactly one workspace and all 19 routes are declared
     const owner = WORKSPACES.find((ws) => ws.pages.includes(page.path))
     assert.equal(owner?.key, page.workspace, `${page.path} workspace mismatch`)
   }
-  assert.equal(WORKSPACES.length, 7)
+  const routes = PAGE_META.map((page) => page.route)
+  assert.equal(new Set(routes).size, routes.length, 'routes are unique')
 })
 
-test('breadcrumbs, sidebar highlight and subnav share one source (former orphan pages)', () => {
+test('top navigation follows plan section 6.1: eight first-level entries in order', () => {
+  assert.deepEqual(WORKSPACES.map((ws) => ws.label), ['今日', '自选与看盘', '资讯', '选股', '策略与战绩', '组合与模拟盘', '研究', '系统'])
+  assert.deepEqual(WORKSPACES.filter((ws) => ws.display === 'primary').map((ws) => ws.key), ['today', 'watch', 'news', 'screener', 'strategy', 'portfolio'])
+  assert.equal(WORKSPACES.find((ws) => ws.key === 'research').display, 'menu')
+  assert.equal(WORKSPACES.find((ws) => ws.key === 'system').display, 'icon')
+  const routeOf = Object.fromEntries(PAGE_META.map((page) => [page.path, page.route]))
+  assert.equal(routeOf.overview, 'today')
+  assert.equal(routeOf.quote, 'watch')
+  assert.equal(routeOf.news, 'news')
+  assert.equal(routeOf.screener, 'screener')
+  assert.ok(routeOf.backtest.startsWith('strategy') && routeOf.signals.startsWith('strategy'))
+  assert.ok(['portfolio', 'sim', 'calendar'].every((path) => routeOf[path].startsWith('portfolio')))
+  assert.ok(['history', 'temperature-lab', 'ai', 'notes', 'crypto', 'predict'].every((path) => routeOf[path].startsWith('research/')))
+  assert.ok(['data', 'quality', 'plugins', 'settings'].every((path) => routeOf[path].startsWith('system/')))
+})
+
+test('every canonical route resolves to its own page and stays canonical', () => {
+  for (const page of PAGE_META) {
+    const hash = `#/${page.route}`
+    const resolved = resolveHash(hash)
+    assert.equal(resolved.page, page.path, hash)
+    assert.equal(resolved.canonical, hash, `${hash} is already canonical`)
+    assert.deepEqual(resolved.rest, [])
+    assert.equal(pageHref(page.path), hash)
+    assert.ok(isPageHash(hash, page.path))
+  }
+})
+
+test('every legacy hash opens the matching new page (old bookmarks keep working)', () => {
+  const cases = {
+    '': ['overview', '#/today'],
+    '#': ['overview', '#/today'],
+    '#/': ['overview', '#/today'],
+    '#/overview': ['overview', '#/today'],
+    '#/market': ['overview', '#/today'],
+    '#/quote': ['quote', '#/watch'],
+    '#/funds': ['funds', '#/watch/funds'],
+    '#/watch': ['quote', '#/watch'],
+    '#/screener': ['screener', '#/screener'],
+    '#/backtest': ['backtest', '#/strategy/backtest'],
+    '#/signals': ['signals', '#/strategy/signals'],
+    '#/strategy': ['backtest', '#/strategy/backtest'],
+    '#/history': ['history', '#/research/history'],
+    '#/temperature-lab': ['temperature-lab', '#/research/temperature-lab'],
+    '#/ai': ['ai', '#/research/ai'],
+    '#/notes': ['notes', '#/research/notes'],
+    '#/crypto': ['crypto', '#/research/crypto'],
+    '#/predict': ['predict', '#/research/predict'],
+    '#/global': ['crypto', '#/research/crypto'],
+    '#/portfolio': ['portfolio', '#/portfolio'],
+    '#/sim': ['sim', '#/portfolio/sim'],
+    '#/calendar': ['calendar', '#/portfolio/calendar'],
+    '#/data': ['data', '#/system/data'],
+    '#/quality': ['quality', '#/system/quality'],
+    '#/plugins': ['plugins', '#/system/plugins'],
+    '#/settings': ['settings', '#/system/settings'],
+    '#/system': ['data', '#/system/data'],
+  }
+  for (const [hash, [page, canonical]] of Object.entries(cases)) {
+    const resolved = resolveHash(hash)
+    assert.equal(resolved.page, page, `${hash} page`)
+    assert.equal(resolved.canonical, canonical, `${hash} canonical`)
+  }
+  // 别名表里的每个旧首段都指向一个真实页面路由。
+  for (const [old, next] of Object.entries(LEGACY_ROUTES)) {
+    assert.ok(PAGE_META.some((page) => page.route === next), `${old} → ${next} is a real route`)
+  }
+  // 原来的 19 个页面键全部可以作为旧 hash 打开。
+  for (const page of PAGE_META.filter((item) => item.path !== 'news')) {
+    assert.equal(resolveHash(`#/${page.path}`).page, page.path, `#/${page.path}`)
+  }
+})
+
+test('legacy hashes keep their parameters and sub paths', () => {
+  const cases = {
+    '#/quote?code=600519': ['quote', '#/watch?code=600519', []],
+    '#/quote?kind=fund&code=510300&date=2026-01-05': ['quote', '#/watch?kind=fund&code=510300&date=2026-01-05', []],
+    '#/quote/stock/600519': ['quote', '#/watch/stock/600519', ['stock', '600519']],
+    '#/quote/fund/510300': ['quote', '#/watch/fund/510300', ['fund', '510300']],
+    '#/overview?tab=brief&date=2026-01-02': ['overview', '#/today?tab=brief&date=2026-01-02', []],
+    '#/overview?sync=12': ['overview', '#/today?sync=12', []],
+    '#/backtest?workbench=custom&strategy=7': ['backtest', '#/strategy/backtest?workbench=custom&strategy=7', []],
+    '#/settings?tab=ai': ['settings', '#/system/settings?tab=ai', []],
+    '#/crypto?symbol=BTCUSDT&venue=okx': ['crypto', '#/research/crypto?symbol=BTCUSDT&venue=okx', []],
+    '#/predict/some-event-slug': ['predict', '#/research/predict/some-event-slug', ['some-event-slug']],
+    '#/predict/acct/3': ['predict', '#/research/predict/acct/3', ['acct', '3']],
+    '#/portfolio?id=3': ['portfolio', '#/portfolio?id=3', []],
+    '#/sim?code=600519&name=%E8%8C%85%E5%8F%B0&action=buy': ['sim', '#/portfolio/sim?code=600519&name=%E8%8C%85%E5%8F%B0&action=buy', []],
+    '#/ai?session=5': ['ai', '#/research/ai?session=5', []],
+    '#/market?tab=trend': ['overview', '#/today?tab=trend', []],
+  }
+  for (const [hash, [page, canonical, rest]] of Object.entries(cases)) {
+    const resolved = resolveHash(hash)
+    assert.equal(resolved.page, page, `${hash} page`)
+    assert.equal(resolved.canonical, canonical, `${hash} canonical`)
+    assert.deepEqual(resolved.rest, rest, `${hash} rest`)
+  }
+})
+
+test('new watch routes accept kind/code and a bare code; funds wins over the code slot', () => {
+  assert.deepEqual(resolveHash('#/watch/stock/600519').rest, ['stock', '600519'])
+  assert.deepEqual(resolveHash('#/watch/600519').rest, ['600519'])
+  assert.equal(resolveHash('#/watch/funds').page, 'funds')
+  assert.equal(resolveHash('#/watch/funds?code=000001').canonical, '#/watch/funds?code=000001')
+  assert.equal(resolveHash('#/news/42').page, 'news')
+  assert.deepEqual(resolveHash('#/news/42').rest, ['42'])
+})
+
+test('unknown routes fall back to Today, unknown sub routes to the workspace default page', () => {
+  assert.equal(resolveHash('#/nope').page, 'overview')
+  assert.equal(resolveHash('#/nope').canonical, '#/today')
+  assert.equal(resolveHash('#/research/valuation').page, 'history')
+  assert.equal(resolveHash('#/research').page, 'history')
+  assert.ok(resolveHash('#/research').bare)
+  assert.ok(!resolveHash('#/research/ai').bare)
+  assert.equal(resolveHash('#/system/unknown?x=1').canonical, '#/system/data?x=1')
+})
+
+test('pageHref builds canonical links with optional queries', () => {
+  assert.equal(pageHref('backtest', 'workbench=custom'), '#/strategy/backtest?workbench=custom')
+  assert.equal(pageHref('settings', { tab: 'ai' }), '#/system/settings?tab=ai')
+  assert.equal(pageHref('quote', new URLSearchParams({ kind: 'stock', code: '600519' })), '#/watch?kind=stock&code=600519')
+  assert.equal(pageHref('overview', ''), '#/today')
+  assert.equal(pageHref('nope'), '#/today')
+})
+
+test('breadcrumbs, highlight and subnav share one source', () => {
   const cases = {
     portfolio: ['组合与模拟盘', 'portfolio'],
     sim: ['组合与模拟盘', 'portfolio'],
     calendar: ['组合与模拟盘', 'portfolio'],
-    'temperature-lab': ['策略工作台', 'strategy'],
-    notes: ['策略工作台', 'strategy'],
-    ai: ['策略工作台', 'strategy'],
-    funds: ['看盘', 'watch'],
-    quote: ['看盘', 'watch'],
-    predict: ['全球市场', 'global'],
+    backtest: ['策略与战绩', 'strategy'],
+    signals: ['策略与战绩', 'strategy'],
+    'temperature-lab': ['研究', 'research'],
+    notes: ['研究', 'research'],
+    ai: ['研究', 'research'],
+    history: ['研究', 'research'],
+    funds: ['自选与看盘', 'watch'],
+    quote: ['自选与看盘', 'watch'],
+    predict: ['研究', 'research'],
     quality: ['系统', 'system'],
     plugins: ['系统', 'system'],
     settings: ['系统', 'system'],
   }
   for (const [path, [group, key]] of Object.entries(cases)) {
     assert.equal(breadcrumbGroup(path), group, `${path} breadcrumb`)
-    assert.equal(activeWorkspaceKey(path), key, `${path} sidebar highlight`)
-    assert.ok(visibleSubpages(key, allOn).some((page) => page.path === path), `${path} reachable from subnav`)
+    assert.equal(activeWorkspaceKey(path), key, `${path} highlight`)
+    assert.ok(visibleSubpages(key, allOn).some((page) => page.path === path), `${path} reachable from its workspace`)
   }
-  assert.equal(breadcrumbLabel('quote'), 'K 线')
+  assert.equal(breadcrumbLabel('quote'), '看盘')
 })
 
-test('workspace subnav lists match the phase-9 spec and filter by module switches', () => {
+test('sub pages filter by module switches', () => {
   const paths = (key, modules = allOn) => visibleSubpages(key, modules).map((page) => page.path)
-  assert.deepEqual(paths('market'), ['overview', 'history', 'signals'])
   assert.deepEqual(paths('watch'), ['quote', 'funds'])
-  assert.deepEqual(paths('strategy'), ['backtest', 'temperature-lab', 'ai', 'notes'])
+  assert.deepEqual(paths('strategy'), ['backtest', 'signals'])
+  assert.deepEqual(paths('strategy', allOff), ['signals'])
   assert.deepEqual(paths('portfolio'), ['portfolio', 'sim', 'calendar'])
-  assert.deepEqual(paths('global'), ['crypto', 'predict'])
-  assert.deepEqual(paths('system'), ['data', 'quality', 'plugins', 'settings'])
-  assert.deepEqual(paths('strategy', { ...allOn, backtest: false }), ['ai', 'notes'])
-  assert.deepEqual(paths('strategy', allOff), ['ai'], 'P10-C1 AI copilot stays reachable with every module off')
   assert.deepEqual(paths('portfolio', { ...allOn, portfolio: false }), ['sim'], 'sim stays reachable when portfolio is off')
+  assert.deepEqual(paths('portfolio', allOff), [])
+  assert.deepEqual(paths('research'), ['history', 'temperature-lab', 'ai', 'notes', 'crypto', 'predict'])
+  assert.deepEqual(paths('research', allOff), ['history', 'ai'], 'AI workbench and valuation history stay with every module off')
+  assert.deepEqual(paths('system', allOff), ['data', 'quality', 'plugins', 'settings'])
 })
 
-test('all 19 pages are reachable within two clicks when modules are enabled', () => {
-  for (const page of PAGE_META) {
-    assert.ok(clicksToReach(page.path, allOn) <= 2, `${page.path} needs ${clicksToReach(page.path, allOn)} clicks`)
+test('all eight first-level entries stay visible even when their modules are off', () => {
+  for (const modules of [allOn, allOff, defaultModules()]) {
+    const items = topNavItems(modules)
+    assert.equal(items.length, 8)
+    for (const item of items) assert.equal(item.href, pageHref(item.entry))
   }
-  for (const page of PAGE_META.filter((item) => !item.moduleKey)) {
-    assert.ok(clicksToReach(page.path, allOff) <= 2, `${page.path} always reachable`)
+  const off = Object.fromEntries(topNavItems(allOff).map((item) => [item.key, item]))
+  assert.equal(off.portfolio.entry, 'portfolio', 'all modules off: entry shows the enable notice')
+  assert.deepEqual(off.portfolio.items, [])
+  assert.equal(off.strategy.entry, 'signals', 'backtest off: strategy lands on timing signals')
+  const on = Object.fromEntries(topNavItems(allOn).map((item) => [item.key, item]))
+  assert.equal(on.strategy.entry, 'backtest')
+  assert.equal(on.portfolio.entry, 'portfolio')
+  assert.equal(topNavItems({ ...allOn, portfolio: false }).find((item) => item.key === 'portfolio').entry, 'sim')
+})
+
+test('every first-level page is one click away; menus and sub pages two', () => {
+  for (const modules of [allOn, allOff]) {
+    for (const item of topNavItems(modules).filter((nav) => nav.display === 'primary' && nav.items.length)) {
+      assert.equal(clicksToReach(item.entry, modules), 1, `${item.key} entry`)
+    }
   }
-  assert.equal(clicksToReach('sim', allOff), Infinity)
-  assert.equal(visibleWorkspaces(allOff).length, 5)
+  for (const page of PAGE_META) assert.ok(clicksToReach(page.path, allOn) <= 2, `${page.path} needs ${clicksToReach(page.path, allOn)} clicks`)
+  for (const page of PAGE_META.filter((item) => !item.moduleKey)) assert.ok(clicksToReach(page.path, allOff) <= 2, `${page.path} always reachable`)
+  for (const path of ['overview', 'quote', 'news', 'screener', 'backtest', 'portfolio']) assert.equal(clicksToReach(path, allOn), 1, path)
+  assert.equal(clicksToReach('signals', allOn), 2)
+  assert.equal(clicksToReach('signals', allOff), 1)
   assert.equal(clicksToReach('ai', allOn), 2)
-  assert.equal(clicksToReach('ai', allOff), 1)
-  assert.equal(breadcrumbLabel('ai'), 'AI 副驾')
+  assert.equal(clicksToReach('settings', allOn), 2)
+  assert.equal(clicksToReach('sim', allOff), Infinity)
 })
 
-test('disabled pages fall back to an enabled sibling before the home page', () => {
-  assert.equal(fallbackPath('crypto', { ...allOn, crypto: false }), 'predict')
-  assert.equal(fallbackPath('portfolio', { ...allOn, portfolio: false }), 'sim')
-  assert.equal(fallbackPath('sim', allOff), 'overview')
-  assert.equal(canonicalPath('global'), 'crypto')
-  assert.equal(canonicalPath('nope'), 'overview')
+test('deep links to a disabled module report the module instead of redirecting', () => {
+  assert.equal(disabledModuleOf('sim', { ...allOn, sim: false }), 'sim')
+  assert.equal(disabledModuleOf('sim', allOn), null)
+  assert.equal(disabledModuleOf('calendar', { portfolio: false }), 'portfolio')
+  assert.equal(disabledModuleOf('temperature-lab', { backtest: false }), 'backtest')
+  assert.equal(disabledModuleOf('overview', {}), null, 'always-on pages are never disabled')
+  assert.equal(disabledModuleOf('news', {}), null)
+  assert.equal(disabledModuleOf('nope', {}), null)
 })
 
 test('module catalog is shared and includes TDX home cards', () => {
