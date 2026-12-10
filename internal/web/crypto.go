@@ -175,9 +175,12 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 			}
 			key := venue + ":" + market + ":" + sym + ":" + iv
 			done := s.cryptoFetchGroup.DoChan(key, func() (any, error) {
-				bctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				_, _, _ = fetchRange(bctx, fetchFrom, nowMs)
+				// 补拉在响应返回后可能继续落盘：登记到服务生命周期，关停时取消并在关库前等待。
+				s.doBackground(func(life context.Context) {
+					bctx, cancel := context.WithTimeout(life, 30*time.Second)
+					defer cancel()
+					_, _, _ = fetchRange(bctx, fetchFrom, nowMs)
+				})
 				return nil, nil
 			})
 			select {
@@ -264,6 +267,10 @@ func (s *Server) startCryptoSync(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "加密行情同步正在进行")
 		return
 	}
-	go c.SyncOnce(context.Background()) // 与请求无关，不能用 r.Context()
+	// 与请求无关，不能用 r.Context()；登记到服务生命周期，关停时取消并等待。
+	if !s.goBackground(func(ctx context.Context) { _ = c.SyncOnce(ctx) }) {
+		writeErr(w, http.StatusServiceUnavailable, "服务正在关停")
+		return
+	}
 	writeJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }

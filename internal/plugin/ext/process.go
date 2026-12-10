@@ -2,7 +2,8 @@
 // JSON-RPC 2.0 通信（协议见 docs/plugin-protocol.md）。核心负责启动、超时、重启与隔离：
 //   - 懒启动：第一次调用时启动进程，并发送 initialize（下发配置）；
 //   - 每个进程同一时间只处理一个请求；调用超时即结束进程，下次调用时重启；
-//   - 10 分钟内最多启动 5 次，超过后暂停调用，避免崩溃循环；
+//   - 结束插件时连同它派生的子孙进程一起结束（Unix 进程组 / Windows Job Object）；
+//   - 10 分钟内最多启动 5 次，超过后暂停调用，避免崩溃循环；调用方主动取消导致的结束与重启不计数；
 //   - 插件的 stderr 保留最近 50 行，供管理页查看；返回的数据一律按不可信输入校验。
 //
 // 可执行文件与参数来自配置（旧版 config.yaml 导入或数据库）以及插件市场（internal/plugin/market）：
@@ -74,6 +75,7 @@ type Process struct {
 type processWorker struct {
 	*Process
 	cmd         *exec.Cmd
+	group       *processGroup // 插件及其子孙进程（Unix 进程组 / Windows Job Object），结束时整组清理
 	stdin       io.WriteCloser
 	closeOutput func()
 	lines       chan []byte
@@ -88,6 +90,8 @@ type processWorker struct {
 	// 由 Process.infoMu 保护，同时用于状态查询与重启熔断。
 	pid    int
 	starts []time.Time
+	// freeRestart：上一个进程因调用方主动取消被结束，下一次启动不计入熔断（由 infoMu 保护）。
+	freeRestart bool
 }
 
 // stopWaitTimeout 是结束进程后等待管道读完、进程回收的上限。
@@ -311,6 +315,7 @@ func (p *processWorker) start(ctx context.Context) error {
 	cmd.Dir = p.spec.Dir
 	cmd.Env = pluginEnvironment(p.manifest.Env, p.spec.Env)
 	cmd.WaitDelay = 2 * time.Second
+	prepareProcessGroup(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -326,6 +331,11 @@ func (p *processWorker) start(ctx context.Context) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("启动插件 %s：%w", p.manifest.Name, err)
 	}
+	group, err := attachProcessGroup(cmd)
+	if err != nil {
+		p.logStderr("[宿主] 无法建立进程组，结束插件时只能结束主进程：" + err.Error())
+	}
+	p.group = group
 	lines, done := make(chan []byte, 1), make(chan struct{})
 	var readers sync.WaitGroup // 管道读完之后才能 Wait（os/exec 的要求）
 	readers.Add(2)
@@ -394,6 +404,11 @@ func (p *processWorker) recordStart() error {
 	if len(recent) >= restartLimit {
 		return fmt.Errorf("插件 %s 在 %v 内已启动 %d 次，暂停调用（检查插件日志）", p.manifest.Name, restartWindow, restartLimit)
 	}
+	if p.freeRestart {
+		// 上一个进程是调用方主动取消时由宿主结束的，不是插件崩溃：这次重启不计数。
+		p.freeRestart = false
+		return nil
+	}
 	p.starts = append(recent, now)
 	p.launched = now
 	return nil
@@ -411,6 +426,18 @@ func (p *processWorker) refundLaunch() {
 		p.starts = slices.Delete(p.starts, i, i+1)
 	}
 	p.launched = time.Time{}
+}
+
+// cancelledByCaller 记录一次调用方主动取消：本次调用拉起的启动记录撤销；进程原本就在运行时，
+// 由于宿主要结束它，下一次重启不计入熔断。插件自身超时、崩溃或协议错误仍照常计数。
+func (p *processWorker) cancelledByCaller() {
+	if !p.launched.IsZero() {
+		p.refundLaunch()
+		return
+	}
+	p.infoMu.Lock()
+	defer p.infoMu.Unlock()
+	p.freeRestart = true
 }
 
 func (p *processWorker) setPID(pid int) {
@@ -461,9 +488,9 @@ func (p *processWorker) roundTrip(ctx context.Context, method string, params, re
 			}
 			written = nil
 		case <-ctx.Done():
-			// 调用方主动取消不计入重启熔断，但仅限本次调用刚拉起的进程。
+			// 调用方主动取消（不是插件超时）不计入重启熔断。
 			if procCtx.Err() == nil {
-				p.refundLaunch()
+				p.cancelledByCaller()
 			}
 			p.stop()
 			return ctx.Err()
@@ -506,6 +533,7 @@ func (p *processWorker) stop() {
 		return
 	}
 	close(p.done)
+	p.group.kill() // 先结束整组（含插件派生的子孙进程），再兜底结束主进程
 	_ = p.cmd.Process.Kill()
 	p.closeOutput()
 	_ = p.stdin.Close()
@@ -519,7 +547,8 @@ func (p *processWorker) stop() {
 		p.clearPID(pid)
 		p.logStderr(fmt.Sprintf("[宿主] 插件进程 %d 已结束，但 %v 内输出管道未关闭（可能被其派生的子进程继承），不再等待", pid, stopWaitTimeout))
 	}
-	p.cmd, p.stdin, p.closeOutput = nil, nil, nil
+	p.group.release()
+	p.cmd, p.stdin, p.closeOutput, p.group = nil, nil, nil, nil
 	p.lines, p.done, p.exited = nil, nil, nil
 }
 

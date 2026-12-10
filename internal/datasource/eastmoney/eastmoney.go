@@ -11,10 +11,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/plugin"
@@ -26,7 +29,7 @@ func init() {
 	plugin.MustRegister(plugin.Manifest{Name: Name, Kind: plugin.KindMetric, Label: "东方财富",
 		Description: "国债收益率、两融、流通市值（datacenter）；K 线（push2his）会封 IP，失败后短路 10 分钟"})
 	ds.Register(Name, func(env ds.Env) (ds.Source, error) {
-		return &Source{http: env.HTTP, now: env.Now}, nil
+		return &Source{http: env.HTTP, now: env.Now, pacer: ds.Eastmoney}, nil
 	})
 }
 
@@ -36,6 +39,12 @@ type Source struct {
 
 	mu                sync.Mutex
 	klineBlockedUntil time.Time
+
+	// pacer 是 datacenter 请求的限速与熔断，nil 时用进程级共享的 ds.Eastmoney（与事件、研报、财报共用）。
+	pacer *ds.Pacer
+
+	dcFlight singleflight.Group
+	dcCache  map[string]datacenterPages // 由 mu 保护
 }
 
 func (s *Source) Name() string { return Name }
@@ -184,12 +193,85 @@ func SumAmount(a, b []Bar) []ds.Point {
 
 const datacenterURL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 
+func (s *Source) emPacer() *ds.Pacer {
+	if s.pacer != nil {
+		return s.pacer
+	}
+	return ds.Eastmoney
+}
+
+// reportValueCols：同一报表里的多个指标一次取回（两融买入额与流通市值同在 RPTA_RZRQ_LSHJ）。
+// 请求走共享限速（时隙间隔 1.2–1.6 秒），极速同步并发取各指标、主源预算只有 2.5 秒，
+// 合并后东财 datacenter 只占两个时隙，否则第三个请求会因排不进预算而被限速器拒绝。
+var reportValueCols = map[string][]string{"RPTA_RZRQ_LSHJ": {"RZMRE", "LTSZ"}}
+
+// datacenterReuse：同一报表、同一区间的响应在这段时间内复用（顺序同步时两项指标先后到达）。
+const datacenterReuse = 30 * time.Second
+
+type datacenterPages struct {
+	bodies [][]byte
+	at     time.Time
+}
+
 func (s *Source) datacenter(ctx context.Context, report, dateCol, valCol string, from, to time.Time) ([]ds.Point, error) {
+	cols := reportValueCols[report]
+	if !slices.Contains(cols, valCol) {
+		cols = []string{valCol}
+	}
+	bodies, err := s.datacenterBodies(ctx, report, dateCol, cols, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("datacenter %s: %w", report, err)
+	}
 	var out []ds.Point
+	for _, body := range bodies {
+		pts, _, err := ParseDatacenter(body, dateCol, valCol)
+		if err != nil {
+			return nil, fmt.Errorf("datacenter %s: %w", report, err)
+		}
+		out = append(out, pts...)
+	}
+	return out, nil
+}
+
+// datacenterBodies 取回报表各页原始响应：并发的同一请求合并为一次（singleflight），成功结果短暂复用。
+func (s *Source) datacenterBodies(ctx context.Context, report, dateCol string, cols []string, from, to time.Time) ([][]byte, error) {
+	key := strings.Join([]string{report, dateCol, strings.Join(cols, ","), from.Format(time.DateOnly), to.Format(time.DateOnly)}, "|")
+	s.mu.Lock()
+	if hit, ok := s.dcCache[key]; ok && time.Since(hit.at) < datacenterReuse {
+		s.mu.Unlock()
+		return hit.bodies, nil
+	}
+	s.mu.Unlock()
+	v, err, _ := s.dcFlight.Do(key, func() (any, error) {
+		bodies, err := s.fetchDatacenter(ctx, report, dateCol, cols, from, to)
+		if err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.dcCache == nil {
+			s.dcCache = map[string]datacenterPages{}
+		}
+		for k, old := range s.dcCache {
+			if time.Since(old.at) >= datacenterReuse {
+				delete(s.dcCache, k)
+			}
+		}
+		s.dcCache[key] = datacenterPages{bodies: bodies, at: time.Now()}
+		return bodies, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.([][]byte), nil
+}
+
+func (s *Source) fetchDatacenter(ctx context.Context, report, dateCol string, cols []string, from, to time.Time) ([][]byte, error) {
+	var bodies [][]byte
 	for page := 1; ; page++ {
 		q := url.Values{
 			"reportName":  {report},
-			"columns":     {dateCol + "," + valCol},
+			"columns":     {dateCol + "," + strings.Join(cols, ",")},
 			"sortColumns": {dateCol},
 			"sortTypes":   {"1"},
 			"pageSize":    {"500"},
@@ -197,17 +279,21 @@ func (s *Source) datacenter(ctx context.Context, report, dateCol, valCol string,
 			"filter": {fmt.Sprintf("(%s>='%s')(%s<='%s')",
 				dateCol, from.Format("2006-01-02"), dateCol, to.Format("2006-01-02"))},
 		}
+		if err := s.emPacer().Wait(ctx); err != nil {
+			return nil, err
+		}
 		body, err := ds.GetBody(ctx, s.http, datacenterURL+"?"+q.Encode(), nil)
+		s.emPacer().Observe(err)
 		if err != nil {
-			return nil, fmt.Errorf("datacenter %s: %w", report, err)
+			return nil, err
 		}
-		pts, pages, err := ParseDatacenter(body, dateCol, valCol)
+		_, pages, err := ParseDatacenter(body, dateCol, cols[0])
 		if err != nil {
-			return nil, fmt.Errorf("datacenter %s: %w", report, err)
+			return nil, err
 		}
-		out = append(out, pts...)
+		bodies = append(bodies, body)
 		if page >= pages {
-			return out, nil
+			return bodies, nil
 		}
 	}
 }

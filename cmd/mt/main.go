@@ -127,7 +127,8 @@ func usage() {
 type app struct {
 	mu            sync.Mutex
 	reloadMu      sync.Mutex
-	serveCtx      context.Context
+	serveCtx      context.Context // serve 的后台生命周期 ctx；非 nil 表示正在 serve（热启动后台同步用）
+	shutdownOnce  sync.Once
 	scheduleOn    bool
 	newsMode      string
 	newsConfigKey string
@@ -332,7 +333,7 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 		log.Printf("本地插件 %s（%s %s）已登记", m.Name, plugin.KindLabel[m.Kind], m.Version)
 	}
 
-	hub, err := ds.NewHub(ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: nil}}, Now: time.Now}, []string{}, nil, nil)
+	hub, err := ds.NewHub(ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second, Transport: directTransport()}, Now: time.Now}, []string{}, nil, nil)
 	if err != nil {
 		st.Close()
 		return nil, err
@@ -431,7 +432,8 @@ func (a *app) Reload(ctx context.Context) error {
 }
 
 func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
-	env := ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: nil}}, Now: time.Now}
+	// 热重载复用同一个直连 Transport（M：避免每次重载遗留一批无超时的空闲连接）。
+	env := ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second, Transport: directTransport()}, Now: time.Now}
 
 	metricNames := activePluginsOfKind(plugin.KindMetric, cfg.Sources.Enabled)
 	if err := a.hub.Reload(env, metricNames, cfg.Sources.Routes, cfg.Sources.Options); err != nil {
@@ -463,12 +465,12 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	if a.scheduleOn && a.serveCtx != nil {
 		if !a.cryptoStarted && (a.crypto.Configured() || a.crypto.PerpConfigured()) {
 			a.cryptoStarted = true
-			go a.crypto.Run(a.serveCtx)
+			a.runner.Go(a.crypto.Run)
 			log.Printf("加密行情后台同步已热启动：%v", a.crypto.Symbols())
 		}
 		if !a.pmStarted && a.pm.Configured() {
 			a.pmStarted = true
-			go a.pm.Run(a.serveCtx)
+			a.runner.Go(a.pm.Run)
 			log.Printf("Polymarket 后台同步已热启动：%v", a.pm.Series())
 		}
 	}
@@ -545,7 +547,7 @@ func (a *app) buildNewsSources(cfg *config.Config) []ds.NewsSource {
 	transport, err := outboundTransport(cfg, cfg.News.Proxy)
 	if err != nil {
 		log.Printf("新闻代理配置无效，改用直连：%v", err)
-		transport = &http.Transport{Proxy: nil}
+		transport = directTransport()
 	}
 	all := newsds.NewBuiltin(&http.Client{Timeout: 15 * time.Second, Transport: transport})
 	byName := make(map[string]ds.NewsSource, len(all))
@@ -575,24 +577,24 @@ func cryptoProxy(cfg *config.Config) string {
 
 func outboundTransport(cfg *config.Config, proxy bool) (*http.Transport, error) {
 	if cfg == nil || !proxy || cfg.HTTPProxy == "" {
-		return &http.Transport{Proxy: nil}, nil
+		return directTransport(), nil
 	}
 	u, err := url.Parse(cfg.HTTPProxy)
 	if err != nil {
 		return nil, errors.New("http_proxy: 代理地址格式不正确")
 	}
-	return &http.Transport{Proxy: http.ProxyURL(u)}, nil
+	return sharedTransport(u), nil
 }
 
 func buildNotifyEnv(httpProxy string) (notify.Env, error) {
-	direct := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	direct := &http.Client{Timeout: 30 * time.Second, Transport: directTransport()}
 	proxied := direct
 	if httpProxy != "" {
 		u, err := url.Parse(httpProxy)
 		if err != nil || u.Host == "" {
 			return notify.Env{}, errors.New("代理地址格式不正确")
 		}
-		proxied = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u)}}
+		proxied = &http.Client{Timeout: 30 * time.Second, Transport: sharedTransport(u)}
 	}
 	return notify.Env{HTTP: direct, Proxy: proxied}, nil
 }
@@ -630,8 +632,10 @@ func cmdServe(args []string) error {
 		defer rf.Close()
 		log.SetOutput(rf)
 	}
+	// 关停顺序（defer 后进先出）：取消信号 → 后台任务 Shutdown 并等待 → webSrv.Close → 插件 → 关库。
 	defer a.store.Close()
 	defer ext.CloseAll()
+	defer a.shutdownBackground() // 早退路径同样先停后台任务再关库（幂等）
 	proxies, err := web.ParseTrustedProxies(*trustedProxies)
 	if err != nil {
 		return err
@@ -712,32 +716,27 @@ func cmdServe(args []string) error {
 	a.webSrv = webSrv
 	webSrv.ConfigureLiveCrypto(activePluginsOfKind(plugin.KindCrypto, a.cfg.Crypto.Sources), cryptoProxy(a.cfg))
 	defer webSrv.Close()
+	defer a.shutdownBackground() // 在 webSrv.Close 之前：后台循环可能仍在使用推流与盘中行情
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// 所有后台循环都经 Runner 生命周期启动：Shutdown 统一取消并等待，之后才关库（M5）。
+	life := a.runner.Lifecycle()
 	strategyWatcher := job.NewStrategyWatcher(a.runner, pusher)
 	a.runner.SetStrategyWatcher(strategyWatcher)
-	strategyWatchDone := make(chan struct{})
-	priceAlertsDone := make(chan struct{})
-	indexWarmupDone := make(chan struct{})
-	go func() {
-		defer close(strategyWatchDone)
-		strategyWatcher.Run(ctx, webSrv.PushResearchBriefAfterSync)
-	}()
-	go func() {
-		defer close(priceAlertsDone)
-		webSrv.RunPriceAlerts(ctx)
-	}()
-	go func() {
-		defer close(indexWarmupDone)
-		if *schedule {
-			webSrv.RunIndexWarmup(ctx)
-		}
-	}()
-	defer func() {
-		stop()
-		<-strategyWatchDone
-		<-priceAlertsDone
-		<-indexWarmupDone
-	}()
+	a.runner.Go(func(ctx context.Context) { strategyWatcher.Run(ctx, webSrv.PushResearchBriefAfterSync) })
+	a.runner.Go(webSrv.RunPriceAlerts)
+	if *schedule {
+		a.runner.Go(webSrv.RunIndexWarmup)
+	}
+	if a.pmBook != nil {
+		a.pmBook.SetLifecycle(life)
+	}
+	if a.shadow != nil {
+		a.shadow.SetLifecycle(life)
+	}
+	if pmArb != nil {
+		pmArb.SetLifecycle(life)
+	}
 
 	srv := &http.Server{
 		Addr:              a.cfg.Listen,
@@ -751,27 +750,31 @@ func cmdServe(args []string) error {
 	}
 
 	a.mu.Lock()
-	a.serveCtx = ctx
+	a.serveCtx = life.Context()
 	a.scheduleOn = *schedule
 	a.mu.Unlock()
-	a.crypto.AttachLifecycle(ctx)
+	a.crypto.AttachLifecycle(life.Context())
 
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)
 		<-ctx.Done()
+		// 收到信号立即开始取消后台任务，与 HTTP 连接排空并行，压缩总关停时间。
+		var background sync.WaitGroup
+		background.Go(a.shutdownBackground)
 		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(shut); err != nil {
 			_ = srv.Close()
 		}
+		background.Wait()
 	}()
 	if a.news != nil {
 		a.news.SetRetention(func() store.NewsRetention {
 			cfg := a.currentCfg()
 			return store.NewsRetention{DefaultDays: cfg.News.Retention.DefaultDays, ImportantDays: cfg.News.Retention.ImportantDays, AnnouncementDays: cfg.News.Retention.AnnouncementDays}
 		})
-		go a.news.Run(ctx)
+		a.runner.Go(a.news.Run)
 		if newsCollectionEnabled(a.cfg, *schedule, *newsMode) {
 			log.Printf("新闻采集已启用：%v（schedule=%v）", a.cfg.News.Sources, *schedule)
 		} else {
@@ -779,42 +782,42 @@ func cmdServe(args []string) error {
 		}
 	}
 	if *schedule {
-		go job.NewScheduler(a.runner, pusher).Run(ctx)
+		a.runner.Go(job.NewScheduler(a.runner, pusher).Run)
 		log.Printf("定时任务已启用：交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止")
 		if a.crypto.Configured() || a.crypto.PerpConfigured() {
 			a.mu.Lock()
 			a.cryptoStarted = true
 			a.mu.Unlock()
-			go a.crypto.Run(ctx)
+			a.runner.Go(a.crypto.Run)
 			log.Printf("加密行情同步已启用：%v", a.crypto.Symbols())
 		}
 		if a.pm.Configured() {
 			a.mu.Lock()
 			a.pmStarted = true
 			a.mu.Unlock()
-			go a.pm.Run(ctx)
+			a.runner.Go(a.pm.Run)
 			log.Printf("Polymarket 同步已启用：%v", a.pm.Series())
 		}
 		if a.pmBook.Configured() {
-			go a.pmBook.Run(ctx)
+			a.runner.Go(a.pmBook.Run)
 			log.Printf("Polymarket 盘口采集已启用：每 %s", a.pmBook.Status().Every)
 		}
 		if pmArb != nil {
-			go pmArb.Run(ctx)
+			a.runner.Go(pmArb.Run)
 			log.Printf("Polymarket 后台套利扫描已启用：每 90s")
 		}
 	}
-	a.startServeTDXBoards(ctx, *schedule)
-	a.startServeCalendar(ctx, *schedule)
+	a.startServeTDXBoards(*schedule)
+	a.startServeCalendar(*schedule)
 	if *schedule {
-		go eventSyncer.Run(ctx) // P10-A2：每天 18:00 后同步一次自选 + 持仓事件
+		a.runner.Go(eventSyncer.Run) // P10-A2：每天 18:00 后同步一次自选 + 持仓事件
 	}
 	log.Printf("mt %s (%s) listening on http://%s  允许的 Host: %v  已启用指标源: %v  分析引擎: %s", version, commit, a.cfg.Listen, a.cfg.AllowedHosts, a.hub.Sources(), store.AnalyticalEngine)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	<-shutdownDone
-	a.crypto.WaitBackfill() // 生命周期 ctx 已取消：等回填 goroutine 退出后再由 defer 关库
+	// 后台任务（含加密回填）已由 shutdownBackground 取消并等待，随后 defer 依次关闭插件与数据库。
 	return nil
 }
 
@@ -1252,11 +1255,11 @@ func cmdCryptoPerpReset(a *app, yes bool) error {
 }
 
 // startServeTDXBoards 只在 -schedule=true 时启动 TDX 板块每日同步（T1：schedule=false 不对外请求）。
-func (a *app) startServeTDXBoards(ctx context.Context, scheduleOn bool) {
+func (a *app) startServeTDXBoards(scheduleOn bool) {
 	if !scheduleOn || a.tdxBoards == nil {
 		return
 	}
-	go a.tdxBoards.Run(ctx)
+	a.runner.Go(a.tdxBoards.Run)
 	log.Printf("TDX 板块同步已启用：每天一次（MAC 行业/概念，单轮 ≤3000 次调用）")
 }
 

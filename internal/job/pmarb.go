@@ -44,6 +44,7 @@ type PMArbMonitor struct {
 	every  time.Duration
 	shares float64
 	pusher *Pusher
+	life   *Lifecycle // 告警 goroutine 登记在此；nil 为不跟踪
 	now    func() time.Time
 	logf   func(string, ...any)
 
@@ -188,11 +189,12 @@ func (m *PMArbMonitor) Scan(ctx context.Context, targetShares float64, discover 
 				RawSumAsk: o.RawSumAsk, NetPerUnit: o.NetPerUnit, NetProfit: o.NetProfit,
 			}}, m.history...)
 			if m.pusher != nil && o.NetPerUnit >= 0.01 && o.NetProfit >= 1 {
-				go m.pusher.SendAlert(context.Background(), "pm-arb-"+o.Slug, "💰【Polymarket 扣费正套利机会】"+o.Title, []string{
+				pusher, key, title, lines := m.pusher, "pm-arb-"+o.Slug, "💰【Polymarket 扣费正套利机会】"+o.Title, []string{
 					fmt.Sprintf("类型：%s｜可配对 %.1f 份｜卖一合计 %.2f¢", o.Kind, o.Shares, o.RawSumAsk*100),
 					fmt.Sprintf("含费总成本 $%.2f → 到期兑付 $%.2f｜净利 +$%.2f（每份 +%.2f¢，ROI %.2f%%）",
 						o.TotalCost, o.Payout, o.NetProfit, o.NetPerUnit*100, o.ROI*100),
-				})
+				}
+				m.life.Go(func(ctx context.Context) { pusher.SendAlert(ctx, key, title, lines) })
 			}
 		}
 	}
@@ -208,4 +210,10 @@ func (m *PMArbMonitor) Last() (*PMArbSnapshot, []PMArbHit) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.last, append([]PMArbHit(nil), m.history...)
+}
+
+// SetLifecycle 让告警 goroutine 登记到进程生命周期（关停时取消并等待）。须在 Run 之前调用。
+func (m *PMArbMonitor) SetLifecycle(l *Lifecycle) *PMArbMonitor {
+	m.life = l
+	return m
 }

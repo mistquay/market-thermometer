@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	ds "market-thermometer/internal/datasource"
 )
 
 func TestFundamentalPagesStopsAtEmptyPage(t *testing.T) {
@@ -26,7 +28,7 @@ func TestFundamentalPagesStopsAtEmptyPage(t *testing.T) {
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	source := &FundamentalSource{Client: srv.Client(), Endpoint: srv.URL, Codes: []string{"600000"}}
+	source := &FundamentalSource{Client: srv.Client(), Endpoint: srv.URL, Codes: []string{"600000"}, Pacer: &ds.Pacer{Name: "test"}}
 	rows, err := source.Quarter(ctx, "2026-09-30")
 	if err != nil || len(rows) != 0 || calls.Load() != 1 {
 		t.Fatalf("empty report: %v, %v, %d requests", rows, err, calls.Load())

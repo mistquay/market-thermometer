@@ -124,11 +124,13 @@ func FetchIndexDailyTDX(ctx context.Context, code string, from, to time.Time, no
 }
 
 // FetchIndexDailyTencent 通过腾讯 fqkline 接口分页拉取指数历史日线（免费、稳定，不触发中证 403）。
+// 与腾讯个股日线源共用 TencentKline 熔断：任一处被 WAF 拦截后两边一起暂停。
 func FetchIndexDailyTencent(ctx context.Context, code string, from, to time.Time, now time.Time) ([]IndexDailyBar, error) {
-	return fetchTencentIndexBars(ctx, indexFallbackHTTP, indexMarketPrefix(code)+code, from, to, now)
+	return fetchTencentIndexBars(ctx, indexFallbackHTTP, TencentKline, indexMarketPrefix(code)+code, from, to, now)
 }
 
-func fetchTencentIndexBars(ctx context.Context, client *http.Client, key string, from, to, now time.Time) ([]IndexDailyBar, error) {
+// gate 为共享熔断（nil 不熔断）：每页请求前检查、请求后记录，部分成功时吞掉的翻页错误同样会触发熔断。
+func fetchTencentIndexBars(ctx context.Context, client *http.Client, gate *Pacer, key string, from, to, now time.Time) ([]IndexDailyBar, error) {
 	fromStr := from.Format("2006-01-02")
 	toStr := min(to.Format("2006-01-02"), LatestFinalDate(now))
 	const pageSize = 640
@@ -136,7 +138,12 @@ func fetchTencentIndexBars(ctx context.Context, client *http.Client, key string,
 	seen := map[string]bool{}
 	for end := toStr; end >= fromStr; {
 		u := fmt.Sprintf("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=%s,day,%s,%s,%d,", key, fromStr, end, pageSize)
-		body, err := GetBodyOnce(ctx, client, u, nil)
+		var body []byte
+		err := gate.Wait(ctx)
+		if err == nil {
+			body, err = GetBodyOnce(ctx, client, u, nil)
+			gate.Observe(err)
+		}
 		if err != nil {
 			if len(out) > 0 {
 				break

@@ -15,7 +15,8 @@ func RegisterFactorRankSync(runner *Runner, st *store.Store) {
 		return
 	}
 	runner.OnStocksSyncComplete(func(date string) {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		// 生命周期派生：关停时中止，Runner 在回调跑完前不会释放任务登记。
+		ctx, cancel := context.WithTimeout(runner.Lifecycle().Context(), 5*time.Minute)
 		defer cancel()
 		count, err := st.BuildFactorRanks(ctx, date)
 		if err != nil {

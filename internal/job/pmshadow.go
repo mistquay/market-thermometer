@@ -47,6 +47,7 @@ type PMShadow struct {
 	df       float64       // Student-t 自由度（0 为正态，>2 为厚尾 t 分布）
 	cooldown time.Duration // 同一市场同一结果两次信号的最小间隔
 	keep     time.Duration // 内存里保留多久的现价
+	life     *Lifecycle    // 异步执行与补拉起始价的 goroutine 登记在此，关停时等待；nil 为不跟踪
 
 	mu       sync.Mutex
 	spot     map[string][]pmstrat.Point // 品种 → 现价（升序）
@@ -272,7 +273,7 @@ func (p *PMShadow) tick(ctx context.Context, now time.Time, targets []PMBookTarg
 		}
 		cfg := p.execCfg
 		if cfg.Mode == "hitl" || cfg.Mode == "auto_sim" {
-			go p.dispatchExec(context.Background(), cfg, sigs, now)
+			p.life.Go(func(ctx context.Context) { p.dispatchExec(context.WithoutCancel(ctx), cfg, sigs, now) })
 		}
 	}
 	return nil
@@ -517,8 +518,8 @@ func (p *PMShadow) fetchStartPrice(asset string, start int64, now time.Time) {
 		return
 	}
 	p.fetching[slug], p.fetching[key] = true, true
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	started := p.life.Go(func(ctx context.Context) {
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		evs, err := p.src.Events(ctx, ds.PMEventQuery{Slug: slug, Limit: 1})
 		found := err == nil && len(evs) == 1 && evs[0].PriceToBeat > 0
@@ -540,7 +541,17 @@ func (p *PMShadow) fetchStartPrice(asset string, start int64, now time.Time) {
 				p.ptbLag = p.ptbLag[len(p.ptbLag)-50:]
 			}
 		}
-	}()
+	})
+	if !started { // 正在关停：撤销节流标记（调用方持有 p.mu）
+		delete(p.fetching, slug)
+		delete(p.fetching, key)
+	}
+}
+
+// SetLifecycle 让异步执行与补拉起始价登记到进程生命周期（关停时取消并等待）。须在 Run 之前调用。
+func (p *PMShadow) SetLifecycle(l *Lifecycle) *PMShadow {
+	p.life = l
+	return p
 }
 
 // PMShadowStatus 是影子模式状态（含模型白盒元数据）。
