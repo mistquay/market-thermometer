@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { coverageText, domainReason, groupDomains, healthDot, healthSummary, healthTone, isProblem } from './dataHealthModel.ts'
+
+const d = (domain, status, extra = {}) => ({ domain, label: domain, group: 'g', status, coverage: null, affects: [], ...extra })
+const health = (domains, extra = {}) => {
+  const rank = { missing: 4, stale: 3, partial: 2, suspect: 1 }
+  const problems = domains.filter((x) => rank[x.status] && !x.syncing)
+  const status = problems.reduce((worst, x) => (rank[x.status] > (rank[worst] ?? 0) ? x.status : worst), 'ok')
+  return { generatedAt: '', status, problems: problems.length, critical: false, initializing: false, expected: '2026-12-10', domains, ...extra }
+}
+
+test('status tone and problem classification', () => {
+  assert.equal(healthTone('ok'), 'ok')
+  assert.equal(healthTone('missing'), 'bad')
+  for (const s of ['stale', 'partial', 'suspect']) assert.equal(healthTone(s), 'warn')
+  for (const s of ['disabled', 'idle']) {
+    assert.equal(healthTone(s), 'muted')
+    assert.equal(isProblem(s), false)
+  }
+})
+
+test('problems come first by severity, healthy domains are folded', () => {
+  const groups = groupDomains([d('a', 'ok'), d('b', 'suspect'), d('c', 'missing'), d('d', 'stale', { fix: { action: 'x', label: '修' } }),
+    d('e', 'stale'), d('f', 'partial', { syncing: true }), d('g', 'idle'), d('h', 'disabled')])
+  assert.deepEqual(groups.problems.map((x) => x.domain), ['c', 'd', 'e', 'b'])
+  assert.deepEqual(groups.syncing.map((x) => x.domain), ['f'])
+  assert.deepEqual(groups.healthy.map((x) => x.domain), ['a', 'g', 'h'])
+  assert.deepEqual(groupDomains(null), { problems: [], syncing: [], healthy: [] })
+})
+
+test('core scoring inputs lead even when other data is more severely broken', () => {
+  const groups = groupDomains([d('财报', 'missing', { group: '证券与日线' }), d('海外指数', 'missing', { group: '其他' }),
+    d('沪深300 收盘价', 'stale', { group: '核心指标' })])
+  assert.deepEqual(groups.problems.map((x) => x.domain), ['沪深300 收盘价', '财报', '海外指数'])
+})
+
+test('top bar dot: stale is yellow, red only when position advice is blocked', () => {
+  assert.deepEqual(healthDot(null), { tone: 'pending', label: '数据状态：读取中' })
+  assert.equal(healthDot(null, true).tone, 'missing')
+  const ok = healthDot(health([d('a', 'ok')]))
+  assert.equal(ok.tone, 'ok')
+  assert.equal(ok.status, 'ok')
+  const stale = healthDot(health([d('a', 'ok'), d('b', 'stale')]))
+  assert.equal(stale.tone, 'stale')
+  assert.equal(stale.status, 'stale')
+  assert.equal(stale.label, '数据状态：1 项需要处理')
+  assert.equal(healthDot(health([d('a', 'missing')])).tone, 'stale', 'missing non-critical data is yellow')
+  assert.equal(healthDot(health([d('a', 'missing')], { critical: true })).tone, 'missing')
+  assert.equal(healthDot(health([d('a', 'suspect')])).tone, 'suspect')
+  const init = healthDot(health([d('a', 'missing', { syncing: true })], { initializing: true, initPhase: '核心指标' }))
+  assert.equal(init.tone, 'syncing')
+  assert.match(init.label, /初始化中（核心指标）/)
+})
+
+test('one-line summary names the first problem and its plain reason', () => {
+  assert.equal(healthSummary(health([d('a', 'ok')])), '数据完整 · 截至 2026-12-10')
+  const one = health([d('沪深300 市盈率', 'stale', { lastError: { plain: '中证官网：长时间无响应（超时）', raw: 'context deadline exceeded' } })])
+  assert.equal(healthSummary(one), '1 项数据有问题：沪深300 市盈率已过期（中证官网：长时间无响应（超时））')
+  assert.doesNotMatch(healthSummary(one), /deadline/, 'raw errors never reach the summary')
+  const two = health([d('全市场日线', 'partial', { detail: '2700 / 5400 只' }), d('资讯源', 'missing')])
+  assert.match(healthSummary(two), /^2 项数据有问题：资讯源缺失/)
+  assert.match(healthSummary(health([d('a', 'partial', { syncing: true })])), /正在后台补齐/)
+  assert.match(healthSummary(health([], { initializing: true })), /首次初始化中/)
+  assert.equal(healthSummary(null), '')
+})
+
+test('coverage text never shows a dash or fake zero', () => {
+  assert.equal(coverageText(null), '')
+  assert.equal(coverageText(undefined), '')
+  assert.equal(coverageText(1), '100%')
+  assert.equal(coverageText(0.5), '50.0%')
+  assert.equal(coverageText(0.9996), '100%')
+  assert.equal(coverageText(0), '0%')
+})
+
+test('domain reason joins detail and plain error once', () => {
+  assert.equal(domainReason(d('a', 'stale', { detail: '落后 3 个交易日', lastError: { plain: '中证官网：超时' } })), '落后 3 个交易日；中证官网：超时')
+  assert.equal(domainReason(d('a', 'stale', { detail: '中证官网：超时', lastError: { plain: '中证官网：超时' } })), '中证官网：超时')
+  assert.equal(domainReason(d('a', 'stale')), '')
+})

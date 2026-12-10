@@ -589,9 +589,10 @@
   .mkt-status { align-items: center; gap: 6px; flex-shrink: 0; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
   .status-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
   .status-dot.ok { background: var(--ok); }
-  .status-dot.stale, .status-dot.partial { background: var(--warn); }
+  .status-dot.stale, .status-dot.partial, .status-dot.suspect { background: var(--warn); }
   .status-dot.missing { background: var(--bad); }
-  .status-dot.idle, .status-dot.pending { background: var(--ink-3); }
+  .status-dot.idle, .status-dot.pending, .status-dot.disabled { background: var(--ink-3); }
+  .status-dot.syncing { background: var(--accent); }
   .status-dot.live { background: var(--cn-up); animation: mt-live-pulse 1.6s infinite; }
   @keyframes mt-live-pulse {
     0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--cn-up) 45%, transparent); }
