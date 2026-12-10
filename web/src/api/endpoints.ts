@@ -136,10 +136,11 @@ import type {
   WorkspaceGroup,
   WorkspaceImportReport
   ,NewsItem
+  ,NewsCounts
 } from './types'
 import type { MCPToken, MCPTokenIssued, MCPTokenList } from '../mcpRemote'
 // 运行时依赖写 .ts 扩展名，让 node --test 可以直接加载本模块（见 endpoints.test.mjs）；tsc 产出时改写为 .js。
-import { newsQuery } from '../newsLogic.ts'
+import { newsQuery, type NewsQueryOptions } from '../newsLogic.ts'
 import { requestTimeoutMs, withTimeout } from './timeouts.ts'
 
 export class ApiError extends Error {
@@ -355,8 +356,14 @@ export const api = {
     const qs = q.toString()
     return request<SecuritySeries>('GET', `/api/securities/${kind}/${encodeURIComponent(code)}/series${qs ? `?${qs}` : ''}`)
   },
-  news: (opts: { limit?: number; since?: number; after?: string; before?: string; market?: string; minImportance?: number; watched?: boolean; kind?: 'flash' | 'announcement'; collapse?: 'cluster'; codes?: string[] } = {}, signal?: AbortSignal) =>
+  news: (opts: NewsQueryOptions = {}, signal?: AbortSignal) =>
     requestList<NewsItem>(`/api/news?${newsQuery(opts)}`, signal),
+  newsCounts: (signal?: AbortSignal) => request<NewsCounts>('GET', '/api/news/counts', undefined, signal),
+  // V11：按 id 标已读（unread=true 撤销），或 all=true 把 before 之前（可限定分类）全部标为已读；返回最新计数。
+  markNewsRead: (body: { ids?: string[]; all?: boolean; before?: number; category?: string; unread?: boolean }) => request<NewsCounts>('POST', '/api/news/read', body),
+  newsFeedback: (id: string, expected: string) => request<{ ok: boolean }>('POST', '/api/news/feedback', { id, expected }),
+  newsQuotes: (codes: string[], signal?: AbortSignal) =>
+    request<Record<string, { price: number; changePct: number; trading: boolean; time: string }>>('GET', `/api/news/quotes?codes=${codes.slice(0, 50).join(',')}`, undefined, signal),
   securityNews: (kind: string, code: string, limit = 100) => requestList<NewsItem>(`/api/securities/${kind}/${encodeURIComponent(code)}/news?limit=${limit}`),
   securityQuote: (kind: string, code: string) =>
     request<LiveQuote>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/quote`),

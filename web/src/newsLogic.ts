@@ -62,7 +62,9 @@ export function planRefillStep({ stopped, generation, currentGeneration, count }
 
 // RL0a：请求查询串只由 URLSearchParams 编码一次，调用方不得再 encodeURIComponent，
 // 否则后端 URL.Query 解码一次后 id 仍含 %3A，SQL 字节比较使游标永不前进。
-export function newsQuery(opts: { limit?: number; since?: number; after?: string; before?: string; market?: string; minImportance?: number; watched?: boolean; kind?: 'flash' | 'announcement'; collapse?: 'cluster'; codes?: string[] } = {}): string {
+export type NewsQueryOptions = { limit?: number; since?: number; after?: string; before?: string; market?: string; minImportance?: number; watched?: boolean; kind?: 'flash' | 'announcement'; collapse?: 'cluster'; codes?: string[]; category?: string; q?: string; unread?: boolean; id?: string; sources?: string[] }
+
+export function newsQuery(opts: NewsQueryOptions = {}): string {
   const q = new URLSearchParams()
   q.set('limit', String(opts.limit ?? 50))
   if (opts.since) q.set('since', String(opts.since))
@@ -73,6 +75,11 @@ export function newsQuery(opts: { limit?: number; since?: number; after?: string
   if (opts.watched) q.set('watched', '1')
   if (opts.kind) q.set('kind', opts.kind)
   if (opts.collapse) q.set('collapse', opts.collapse)
+  if (opts.category) q.set('category', opts.category)
+  if (opts.q && opts.q.trim()) q.set('q', opts.q.trim())
+  if (opts.unread) q.set('unread', '1')
+  if (opts.id) q.set('id', opts.id)
+  if (opts.sources?.length) q.set('sources', opts.sources.join(','))
   const codes = [...new Set((opts.codes ?? []).filter((code) => /^\d{6}$/.test(code)))].slice(0, 50)
   if (codes.length) q.set('codes', codes.join(','))
   return q.toString()

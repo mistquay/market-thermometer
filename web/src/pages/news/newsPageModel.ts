@@ -1,0 +1,86 @@
+// V11 资讯页的纯逻辑（可被 node --test 直接导入）：路由参数、时间分组、级别筛选、键盘上下条。
+import { CATEGORY_FILTERS, type NewsCategoryFilter } from '../../notifyRules.ts'
+
+export type LevelFilter = 0 | 1 | 2 | 3
+export const LEVEL_OPTIONS: readonly { value: LevelFilter; label: string }[] = [
+  { value: 0, label: '全部' }, { value: 1, label: '≥一般' }, { value: 2, label: '≥重要' }, { value: 3, label: '紧急' },
+]
+
+export type NewsPageState = { category: NewsCategoryFilter; level: LevelFilter; unread: boolean; q: string; sources: string[]; id: string }
+
+/** 解析资讯页地址：#/news/<id>?category=&level=&unread=1&q=&sources=a,b。未知分类回落到“与我相关”或“全部”。 */
+export function parseNewsRoute(rest: string[], query: string, hasMine: boolean): NewsPageState {
+  const params = new URLSearchParams(query)
+  const rawCategory = params.get('category') ?? ''
+  const category = (CATEGORY_FILTERS as readonly string[]).includes(rawCategory) ? (rawCategory as NewsCategoryFilter) : hasMine ? 'mine' : 'all'
+  const level = Number(params.get('level'))
+  return {
+    category,
+    level: (level === 1 || level === 2 || level === 3 ? level : 0) as LevelFilter,
+    unread: params.get('unread') === '1',
+    q: (params.get('q') ?? '').slice(0, 64),
+    sources: (params.get('sources') ?? '').split(',').map(s => s.trim()).filter(Boolean),
+    id: rest[0] ?? '',
+  }
+}
+
+/** 资讯页地址（不含详情 id 以外的默认值）。 */
+export function newsRouteHash(state: NewsPageState): string {
+  const params = new URLSearchParams()
+  params.set('category', state.category)
+  if (state.level) params.set('level', String(state.level))
+  if (state.unread) params.set('unread', '1')
+  if (state.q.trim()) params.set('q', state.q.trim())
+  if (state.sources.length) params.set('sources', state.sources.join(','))
+  return `#/news${state.id ? `/${encodeURIComponent(state.id)}` : ''}?${params.toString()}`
+}
+
+const DAY_MS = 86_400_000
+const BJ_OFFSET = 8 * 3600_000
+
+function bjDay(ts: number): number {
+  return Math.floor((ts + BJ_OFFSET) / DAY_MS)
+}
+
+/**
+ * 列表按时间分组（北京时间）：今天按整点（“10:00 以后”），昨天与更早按日期。
+ * 输入已按时间倒序；输出保持顺序。
+ */
+export function groupByTime<T extends { ts: number }>(items: T[], now: number): { label: string; items: T[] }[] {
+  const today = bjDay(now)
+  const groups: { label: string; items: T[] }[] = []
+  for (const item of items) {
+    const day = bjDay(item.ts)
+    let label: string
+    if (day === today) {
+      const hour = new Date(item.ts + BJ_OFFSET).getUTCHours()
+      label = `今天 ${String(hour).padStart(2, '0')}:00 以后`
+    } else if (day === today - 1) {
+      label = '昨天'
+    } else {
+      const date = new Date(item.ts + BJ_OFFSET)
+      label = `${date.getUTCMonth() + 1} 月 ${date.getUTCDate()} 日`
+    }
+    const last = groups[groups.length - 1]
+    if (last && last.label === label) last.items.push(item)
+    else groups.push({ label, items: [item] })
+  }
+  return groups
+}
+
+/** J/K 上下条：没有选中时 J 选第一条、K 选最后一条；到头停住。 */
+export function stepSelection(ids: string[], current: string, delta: 1 | -1): string {
+  if (ids.length === 0) return ''
+  const index = ids.indexOf(current)
+  if (index < 0) return delta > 0 ? ids[0] : ids[ids.length - 1]
+  return ids[Math.min(ids.length - 1, Math.max(0, index + delta))]
+}
+
+/** 涨跌幅文本（输入为小数，0.0261 = +2.61%）：带正负号与箭头（色弱也能分辨），两位小数。 */
+export function changeText(ratio: number): string {
+  if (!Number.isFinite(ratio)) return ''
+  const pct = ratio * 100
+  const sign = pct > 0 ? '+' : pct < 0 ? '−' : ''
+  const arrow = pct > 0 ? '▲' : pct < 0 ? '▼' : ''
+  return `${arrow}${sign}${Math.abs(pct).toFixed(2)}%`
+}
