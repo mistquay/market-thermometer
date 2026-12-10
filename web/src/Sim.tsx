@@ -348,7 +348,7 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
             <EmptyState title="空仓" hint="按首页的建议仓位一键测算调仓，或在下方手工下单。" />
           )}
         </section>
-        <div className="grid min-w-0 gap-3.5">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3.5">
           <SimRiskPanel usage={view.riskUsage} names={view.names} onChanged={reload} />
           <SimHoldingEvents codes={holdingCodes} names={view.names} />
         </div>
