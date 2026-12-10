@@ -2,7 +2,7 @@
 // 只更新估值图 dataZoom（不重建 option），rAF 节流；纯日期换算在 valuationLink.mjs。
 import { useCallback, useEffect, useRef } from 'react'
 import { echarts } from './echarts'
-import { valuationCrosshairIndex, valuationFollowPlan, valuationZoomRange } from './valuationLink.mjs'
+import { valuationCrosshairIndex, valuationFollowPlan, valuationZoomRange } from './valuationLink'
 
 export type KlineVisibleRange = { from: string; to: string } | null
 

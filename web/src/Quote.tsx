@@ -18,7 +18,7 @@ import { rememberPaletteVisit } from './paletteRoutes'
 import { newsMarkerDate } from './newsLogic.mjs'
 import { StockBoardTags } from './StockBoardTags'
 import { useValuationLink } from './quoteValuationLink'
-import { isDailyOrHigher } from './valuationLink.mjs'
+import { isDailyOrHigher } from './valuationLink'
 
 const KIND_TEXT = SECURITY_KIND_TEXT
 const CORE_ETFS: RecentSec[] = [
