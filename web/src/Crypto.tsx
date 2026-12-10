@@ -21,6 +21,7 @@ import {
   perpSupported, readStoredVenueMarket, resolveVenueMarket, venueLabel, venueOptions, writeStoredVenueMarket,
   type StoredVenueMarket,
 } from './cryptoVenue'
+import { isPageHash } from './navigationModel'
 
 const IV_TEXT: Record<string, string> = { '1m': '1 分', '5m': '5 分', '15m': '15 分', '1h': '1 小时', '4h': '4 小时', '1d': '日线' }
 const IV_MS: Record<string, number> = {
@@ -119,7 +120,7 @@ export default function Crypto() {
   useEffect(() => {
     if (!state?.configured) return
     const onHash = () => {
-      if (!/^#\/crypto(?:\?|$)/.test(location.hash)) return
+      if (!isPageHash(location.hash, 'crypto')) return
       const requested = hashSymbol()
       if (state.symbols.includes(requested)) {
         setSymbol(requested)

@@ -100,7 +100,7 @@ export function StrategyLoopView({ backtest, review, saving = false, saved = fal
           {review.status === 'pending' && <LoadingState inline label="等待提交评审…" />}
           {review.status === 'running' && !reviewText && <LoadingState inline label="AI 正在评审回测结果…" />}
           {review.status === 'not-configured' && (
-            <EmptyState title="尚未配置 AI 模型" hint={review.message || '请先在「系统设置 → AI 投研配置」中填写模型地址和模型名。'} action={{ label: '前往 AI 投研配置', href: '#/settings?tab=ai' }} secondary={{ label: '已配置，重试', onClick: onRetryReview }} />
+            <EmptyState title="尚未配置 AI 模型" hint={review.message || '请先在「系统设置 → AI 投研配置」中填写模型地址和模型名。'} action={{ label: '前往 AI 投研配置', href: '#/system/settings?tab=ai' }} secondary={{ label: '已配置，重试', onClick: onRetryReview }} />
           )}
           {review.status === 'error' && <ErrorState title="AI 挑刺失败" error={review.error} onRetry={onRetryReview} retryLabel="重试挑刺（再计 1 次配额）" />}
           {review.status === 'stopped' && <ErrorState title="AI 挑刺已停止" error="评审未完成" onRetry={onRetryReview} retryLabel="重新挑刺（再计 1 次配额）" />}

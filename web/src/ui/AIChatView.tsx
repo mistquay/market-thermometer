@@ -2,13 +2,14 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Bot, CheckCircle2, Loader2, NotebookPen, Send, Square, User, Wrench, XCircle } from 'lucide-react'
 import { api } from '../api'
 import { toolLabel, type ChatTool } from '../aiChat'
+import { AI_MODEL_SETTINGS_HREF } from '../settingsTab'
 import { SafeMarkdown } from './SafeMarkdown'
 import type { ChatMessage } from './useAIChat'
 
 // P10-C1：副驾对话的共享展示组件（消息流、工具调用徽章、输入框、未配置提示）。
 // AI 文本统一经 SafeMarkdown 渲染；用户输入以纯文本显示。
 
-export const AI_SETTINGS_HREF = '#/settings?tab=ai'
+export const AI_SETTINGS_HREF = AI_MODEL_SETTINGS_HREF
 
 /** 存入研究笔记（复用 POST /api/notes），标题与正文按接口上限截断。 */
 export async function saveAINote(title: string, content: string, target: string) {
