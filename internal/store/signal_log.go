@@ -1,0 +1,313 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+)
+
+// V6 信号战绩：signal_log 在信号发出时点时留档（只追加，事后不可修改；修正时新增一条并在 supersedes 引用旧 id），
+// signal_outcome 是由行情事后算出的前向表现（衍生数据，可随时重算覆盖）。
+//
+// 去重：同一 source 下 dedup_key 唯一。打分会被反复全量重算、异动缓冲会反复发布，钩子用 dedup_key 保证
+// “同一个信号只记一次、以第一次发出为准”。
+const signalLogSchema = `
+CREATE TABLE IF NOT EXISTS signal_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  emitted_at TEXT NOT NULL,
+  trade_date TEXT NOT NULL,
+  params_version TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'live',
+  dedup_key TEXT NOT NULL,
+  supersedes INTEGER,
+  payload TEXT NOT NULL DEFAULT '{}'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS signal_log_dedup ON signal_log(source, dedup_key);
+CREATE INDEX IF NOT EXISTS signal_log_kind ON signal_log(kind, subject, trade_date);
+CREATE TRIGGER IF NOT EXISTS signal_log_no_update BEFORE UPDATE ON signal_log
+BEGIN SELECT RAISE(ABORT, 'signal_log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS signal_log_no_delete BEFORE DELETE ON signal_log
+BEGIN SELECT RAISE(ABORT, 'signal_log is append-only'); END;
+CREATE TABLE IF NOT EXISTS signal_outcome (
+  signal_id INTEGER NOT NULL,
+  horizon INTEGER NOT NULL,
+  entry_date TEXT NOT NULL,
+  exit_date TEXT NOT NULL,
+  ret REAL NOT NULL,
+  excess REAL,
+  hit INTEGER,
+  max_dd REAL NOT NULL,
+  evaluated_at TEXT NOT NULL,
+  PRIMARY KEY (signal_id, horizon)
+) WITHOUT ROWID;
+`
+
+// 信号类别。
+const (
+	SignalPosition = "position" // 收盘打分后的仓位建议
+	SignalTiming   = "timing"   // 择时状态机事件
+	SignalAlert    = "alert"    // 价格 / 指标告警触发
+	SignalScreener = "screener" // 选股预设每日前 N 只
+	SignalNews     = "news"     // 重要度 ≥2 且有关联证券的资讯簇
+	SignalUnusual  = "unusual"  // 自选、持仓的盘中异动
+)
+
+// SignalKinds 是全部信号类别（接口校验与总览用）。
+var SignalKinds = []string{SignalPosition, SignalTiming, SignalAlert, SignalScreener, SignalNews, SignalUnusual}
+
+// 信号来源：live 为上线后点时留档；backtest 预留给历史回放写入（目前回测部分即时计算，不落表）。
+const (
+	SignalSourceLive     = "live"
+	SignalSourceBacktest = "backtest"
+)
+
+// SignalRecord 是 signal_log 的一行。
+type SignalRecord struct {
+	ID            int64           `json:"id"`
+	Kind          string          `json:"kind"`
+	Subject       string          `json:"subject"`
+	EmittedAt     time.Time       `json:"emittedAt"`
+	TradeDate     string          `json:"tradeDate"` // 信号所属交易日（北京时间 YYYY-MM-DD）
+	ParamsVersion string          `json:"paramsVersion,omitempty"`
+	Source        string          `json:"source"`
+	DedupKey      string          `json:"-"`
+	Supersedes    int64           `json:"supersedes,omitempty"`
+	Payload       json.RawMessage `json:"payload"`
+}
+
+// SignalOutcome 是一条信号在某个前瞻期（交易日数）的表现。收益为小数。
+type SignalOutcome struct {
+	SignalID  int64
+	Horizon   int
+	EntryDate string
+	ExitDate  string
+	Ret       float64  // 按信号方向 / 仓位折算后的收益
+	Excess    *float64 // 相对沪深300 的超额；标的就是沪深300 的方向信号没有超额
+	Hit       *bool    // 方向是否命中；没有方向的信号为 nil
+	MaxDD     float64  // 期间最大回撤（≤0）
+}
+
+func (s *Store) migrateSignalLog() error {
+	_, err := s.db.Exec(signalLogSchema)
+	return err
+}
+
+var errSignalInvalid = errors.New("signal_log: kind、subject、trade_date、dedup_key 不能为空")
+
+// AppendSignal 追加一条信号；同一 source 下 dedup_key 已存在时不写入，返回 inserted=false。
+func (s *Store) AppendSignal(ctx context.Context, rec SignalRecord) (id int64, inserted bool, err error) {
+	if rec.Kind == "" || rec.Subject == "" || rec.TradeDate == "" || rec.DedupKey == "" {
+		return 0, false, errSignalInvalid
+	}
+	if rec.Source == "" {
+		rec.Source = SignalSourceLive
+	}
+	payload := strings.TrimSpace(string(rec.Payload))
+	if payload == "" {
+		payload = "{}"
+	}
+	if !json.Valid([]byte(payload)) {
+		return 0, false, errors.New("signal_log: payload 不是合法 JSON")
+	}
+	var supersedes any
+	if rec.Supersedes > 0 {
+		supersedes = rec.Supersedes
+	}
+	res, err := s.db.ExecContext(ctx, `INSERT INTO signal_log(kind,subject,emitted_at,trade_date,params_version,source,dedup_key,supersedes,payload)
+		VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(source,dedup_key) DO NOTHING`,
+		rec.Kind, rec.Subject, ts(rec.EmittedAt), rec.TradeDate, rec.ParamsVersion, rec.Source, rec.DedupKey, supersedes, payload)
+	if err != nil {
+		return 0, false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return 0, false, err
+	}
+	id, err = res.LastInsertId()
+	return id, err == nil, err
+}
+
+const signalActive = `NOT EXISTS (SELECT 1 FROM signal_log c WHERE c.supersedes = s.id)`
+
+func scanSignal(row interface{ Scan(...any) error }) (SignalRecord, error) {
+	var rec SignalRecord
+	var emitted, payload string
+	var supersedes sql.NullInt64
+	if err := row.Scan(&rec.ID, &rec.Kind, &rec.Subject, &emitted, &rec.TradeDate, &rec.ParamsVersion, &rec.Source, &rec.DedupKey, &supersedes, &payload); err != nil {
+		return rec, err
+	}
+	rec.EmittedAt, _ = time.Parse(time.RFC3339, emitted)
+	rec.Supersedes = supersedes.Int64
+	rec.Payload = json.RawMessage(payload)
+	return rec, nil
+}
+
+const signalColumns = `s.id,s.kind,s.subject,s.emitted_at,s.trade_date,s.params_version,s.source,s.dedup_key,s.supersedes,s.payload`
+
+// PendingSignals 返回上线信号中还缺少某些前瞻期结果的记录（被修正替代的旧记录不再评估）。
+func (s *Store) PendingSignals(ctx context.Context, horizons int, limit int) ([]SignalRecord, error) {
+	if limit <= 0 {
+		limit = 5000
+	}
+	rows, err := s.readDB.QueryContext(ctx, `SELECT `+signalColumns+` FROM signal_log s
+		WHERE s.source=? AND `+signalActive+`
+		AND (SELECT COUNT(*) FROM signal_outcome o WHERE o.signal_id=s.id) < ?
+		ORDER BY s.id LIMIT ?`, SignalSourceLive, horizons, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SignalRecord
+	for rows.Next() {
+		rec, err := scanSignal(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// EvaluatedHorizons 返回各信号已有结果的前瞻期集合。
+func (s *Store) EvaluatedHorizons(ctx context.Context, ids []int64) (map[int64]map[int]bool, error) {
+	out := map[int64]map[int]bool{}
+	for start := 0; start < len(ids); start += 500 {
+		chunk := ids[start:min(len(ids), start+500)]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := s.readDB.QueryContext(ctx, `SELECT signal_id, horizon FROM signal_outcome WHERE signal_id IN (`+placeholders(len(chunk))+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id int64
+			var h int
+			if err := rows.Scan(&id, &h); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if out[id] == nil {
+				out[id] = map[int]bool{}
+			}
+			out[id][h] = true
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func placeholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+// SaveSignalOutcomes 写入（或按重算结果覆盖）前瞻表现。
+func (s *Store) SaveSignalOutcomes(ctx context.Context, items []SignalOutcome, now time.Time) error {
+	if len(items) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO signal_outcome(signal_id,horizon,entry_date,exit_date,ret,excess,hit,max_dd,evaluated_at)
+		VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(signal_id,horizon) DO UPDATE SET entry_date=excluded.entry_date, exit_date=excluded.exit_date,
+		ret=excluded.ret, excess=excluded.excess, hit=excluded.hit, max_dd=excluded.max_dd, evaluated_at=excluded.evaluated_at`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, o := range items {
+		var excess, hit any
+		if o.Excess != nil {
+			excess = nf(*o.Excess)
+		}
+		if o.Hit != nil {
+			hit = 0
+			if *o.Hit {
+				hit = 1
+			}
+		}
+		if _, err := stmt.ExecContext(ctx, o.SignalID, o.Horizon, o.EntryDate, o.ExitDate, nf(o.Ret), excess, hit, nf(o.MaxDD), ts(now)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// SignalStats 是某类信号在某个前瞻期的上线战绩汇总（只统计 source=live、未被修正替代的记录）。
+type SignalStats struct {
+	Count     int      // 已累计的信号次数（含尚未到期的）
+	Since     string   // 最早一条的交易日；没有记录时为空
+	N         int      // 该前瞻期已到期、已评估的次数
+	AvgRet    *float64 // 平均收益
+	AvgExcess *float64 // 平均超额（只统计有超额的信号）
+	HitRate   *float64 // 方向命中率（只统计有方向的信号）
+	HitN      int      // 参与命中率统计的次数
+	MaxDD     *float64 // 平均期间最大回撤
+}
+
+// SignalStats 汇总上线战绩。subject 为空表示该类别全部标的。
+func (s *Store) SignalStats(ctx context.Context, kind, subject string, horizon int) (SignalStats, error) {
+	var st SignalStats
+	where := `s.source=? AND s.kind=? AND (?='' OR s.subject=?) AND ` + signalActive
+	args := []any{SignalSourceLive, kind, subject, subject}
+	var since sql.NullString
+	if err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*), MIN(s.trade_date) FROM signal_log s WHERE `+where, args...).Scan(&st.Count, &since); err != nil {
+		return st, err
+	}
+	st.Since = since.String
+	if st.Count == 0 {
+		return st, nil
+	}
+	var avgRet, avgExcess, hitRate, maxDD sql.NullFloat64
+	err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*), AVG(o.ret), AVG(o.excess), AVG(o.hit), COUNT(o.hit), AVG(o.max_dd)
+		FROM signal_outcome o JOIN signal_log s ON s.id=o.signal_id WHERE o.horizon=? AND `+where,
+		append([]any{horizon}, args...)...).Scan(&st.N, &avgRet, &avgExcess, &hitRate, &st.HitN, &maxDD)
+	if err != nil {
+		return st, err
+	}
+	for _, pair := range []struct {
+		src sql.NullFloat64
+		dst **float64
+	}{{avgRet, &st.AvgRet}, {avgExcess, &st.AvgExcess}, {hitRate, &st.HitRate}, {maxDD, &st.MaxDD}} {
+		if pair.src.Valid {
+			v := pair.src.Float64
+			*pair.dst = &v
+		}
+	}
+	return st, nil
+}
+
+// RecentSignals 返回某类信号最近的记录（倒序）。
+func (s *Store) RecentSignals(ctx context.Context, kind, subject string, limit int) ([]SignalRecord, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 20
+	}
+	rows, err := s.readDB.QueryContext(ctx, `SELECT `+signalColumns+` FROM signal_log s
+		WHERE s.kind=? AND (?='' OR s.subject=?) AND `+signalActive+` ORDER BY s.id DESC LIMIT ?`, kind, subject, subject, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SignalRecord{}
+	for rows.Next() {
+		rec, err := scanSignal(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}

@@ -1,0 +1,103 @@
+package store
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+)
+
+func TestSignalLogAppendOnlyAndDedup(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 10, 9, 45, 0, 0, time.UTC)
+	rec := SignalRecord{Kind: SignalPosition, Subject: "cn", EmittedAt: now, TradeDate: "2026-12-10", ParamsVersion: "v1",
+		DedupKey: "position:cn:2026-12-10:v1", Payload: json.RawMessage(`{"weight":0.7}`)}
+	id, inserted, err := s.AppendSignal(ctx, rec)
+	if err != nil || !inserted || id <= 0 {
+		t.Fatalf("first append: id=%d inserted=%v err=%v", id, inserted, err)
+	}
+	// 同一信号重复记录（打分反复重算）：不写入，保留第一次
+	rec.Payload = json.RawMessage(`{"weight":0.3}`)
+	if _, inserted, err := s.AppendSignal(ctx, rec); err != nil || inserted {
+		t.Fatalf("duplicate append: inserted=%v err=%v", inserted, err)
+	}
+	got, err := s.RecentSignals(ctx, SignalPosition, "cn", 10)
+	if err != nil || len(got) != 1 || string(got[0].Payload) != `{"weight":0.7}` || got[0].Source != SignalSourceLive {
+		t.Fatalf("recent = %+v err=%v", got, err)
+	}
+	// 只追加：改与删都被触发器拒绝
+	if _, err := s.db.ExecContext(ctx, `UPDATE signal_log SET payload='{}' WHERE id=?`, id); err == nil {
+		t.Fatal("update should be rejected")
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM signal_log WHERE id=?`, id); err == nil {
+		t.Fatal("delete should be rejected")
+	}
+	// 非法输入
+	if _, _, err := s.AppendSignal(ctx, SignalRecord{Kind: SignalPosition}); err == nil {
+		t.Fatal("missing fields should fail")
+	}
+	if _, _, err := s.AppendSignal(ctx, SignalRecord{Kind: "x", Subject: "y", TradeDate: "2026-12-10", DedupKey: "k", Payload: json.RawMessage(`{`)}); err == nil {
+		t.Fatal("invalid payload should fail")
+	}
+}
+
+func TestSignalLogSupersedeAndStats(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 10, 9, 45, 0, 0, time.UTC)
+	add := func(key, date string, supersedes int64) int64 {
+		t.Helper()
+		id, ok, err := s.AppendSignal(ctx, SignalRecord{Kind: SignalAlert, Subject: "600519", EmittedAt: now, TradeDate: date, DedupKey: key, Supersedes: supersedes})
+		if err != nil || !ok {
+			t.Fatalf("append %s: %v", key, err)
+		}
+		return id
+	}
+	a := add("a", "2026-11-02", 0)
+	b := add("b", "2026-11-03", 0)
+	c := add("c", "2026-11-04", 0)
+	fix := add("b-fix", "2026-11-03", b) // 修正 b：b 不再参与统计与评估
+
+	pending, err := s.PendingSignals(ctx, 2, 0)
+	if err != nil || len(pending) != 3 {
+		t.Fatalf("pending = %+v err=%v", pending, err)
+	}
+	f := func(x float64) *float64 { return &x }
+	yes, no := true, false
+	if err := s.SaveSignalOutcomes(ctx, []SignalOutcome{
+		{SignalID: a, Horizon: 5, EntryDate: "2026-11-02", ExitDate: "2026-11-09", Ret: 0.04, Excess: f(0.02), Hit: &yes, MaxDD: -0.01},
+		{SignalID: c, Horizon: 5, EntryDate: "2026-11-04", ExitDate: "2026-11-11", Ret: -0.02, Excess: f(-0.01), Hit: &no, MaxDD: -0.03},
+		{SignalID: fix, Horizon: 5, EntryDate: "2026-11-03", ExitDate: "2026-11-10", Ret: 0.01, MaxDD: -0.02},
+		{SignalID: b, Horizon: 5, EntryDate: "2026-11-03", ExitDate: "2026-11-10", Ret: 0.5, MaxDD: -0.5}, // 被替代，不计入
+		{SignalID: a, Horizon: 20, EntryDate: "2026-11-02", ExitDate: "2026-11-30", Ret: 0.1, MaxDD: -0.02},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	// 重算覆盖，不重复
+	if err := s.SaveSignalOutcomes(ctx, []SignalOutcome{{SignalID: a, Horizon: 5, EntryDate: "2026-11-02", ExitDate: "2026-11-09", Ret: 0.06, Excess: f(0.02), Hit: &yes, MaxDD: -0.01}}, now); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.SignalStats(ctx, SignalAlert, "", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Count != 3 || st.Since != "2026-11-02" || st.N != 3 || st.HitN != 2 {
+		t.Fatalf("stats = %+v", st)
+	}
+	near := func(p *float64, want float64) bool { return p != nil && *p > want-1e-9 && *p < want+1e-9 }
+	if !near(st.AvgRet, (0.06-0.02+0.01)/3) || !near(st.AvgExcess, 0.005) || !near(st.HitRate, 0.5) || !near(st.MaxDD, -0.02) {
+		t.Fatalf("averages = ret %v excess %v hit %v dd %v", *st.AvgRet, *st.AvgExcess, *st.HitRate, *st.MaxDD)
+	}
+	pending, err = s.PendingSignals(ctx, 2, 0)
+	if err != nil || len(pending) != 2 { // a 已有 5、20 两个期限
+		t.Fatalf("pending after eval = %d err=%v", len(pending), err)
+	}
+	done, err := s.EvaluatedHorizons(ctx, []int64{a, c})
+	if err != nil || !done[a][5] || !done[a][20] || !done[c][5] || done[c][20] {
+		t.Fatalf("evaluated = %v err=%v", done, err)
+	}
+	empty, err := s.SignalStats(ctx, SignalNews, "", 5)
+	if err != nil || empty.Count != 0 || empty.AvgRet != nil {
+		t.Fatalf("empty stats = %+v err=%v", empty, err)
+	}
+}
