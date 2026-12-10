@@ -18,6 +18,7 @@ const Robustness = lazy(() => import('./Robustness'))
 import { useConfirm, useToast } from './ui/Feedback'
 import { readBacktestRoute, type Workbench } from './backtestRoute'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
+import { EmptyState } from './ui/StateViews'
 
 type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean }
 type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
@@ -1120,7 +1121,7 @@ export default function Backtest() {
             </button>
           </div>
 
-          {r && r.days === 0 && <div className="panel empty">所选区间暂无行情数据，请先前往「数据同步」同步指标。</div>}
+          {r && r.days === 0 && <EmptyState className="panel" title="所选区间暂无行情数据" hint="大盘温度回测依赖本地的指数与市场指标，同步后回到这里重新运行回测。" action={{ label: '去数据同步', href: '#/data' }} />}
           {res && r && r.days > 0 && <ResearchReportActions report={temperatureReport(r, visibleStrats, res.paramsVersion)} />}
           {res && r && r.days > 0 && <AIBacktestReviewButton kind="temperature" report={temperatureReport(r, visibleStrats, res.paramsVersion)} metrics={{ config: r.config, strategies: Object.fromEntries(r.strategies.map((x) => [x.name, { totalRet: x.totalRet, cagr: x.cagr, maxDD: x.maxDD, exposure: x.exposure, switches: x.switches, sharpe: x.sharpe, turnover: x.turnover }])) }} />}
 

@@ -14,6 +14,8 @@ import { contributionNote } from './portfolioView'
 import HoldingsNews from './HoldingsNews'
 import { benchmarkSourceLabel, industrySourceLabel } from './tdxView'
 import { AIDiagnosePortfolioButton } from './ui/AIWorkflowButtons'
+import { EmptyState } from './ui/StateViews'
+import { Panel } from './ui/Panel'
 
 const KIND_TEXT = SECURITY_KIND_TEXT
 
@@ -21,6 +23,8 @@ const blank = (): PortfolioData => ({ id: 0, name: '', note: '', start: '', item
 
 export default function Portfolio() {
   const [list, setList] = useState<PortfolioData[]>([])
+  // 首次列表返回前不显示“还没有组合”的空状态，避免加载中闪现。
+  const [loaded, setLoaded] = useState(false)
   const [selected, setSelected] = useState(() => Number(new URLSearchParams(location.hash.split('?')[1]).get('id')) || 0)
   const [draft, setDraft] = useState<PortfolioData | null>(null)
   const [analysis, setAnalysis] = useState<PortfolioAnalysis | null>(null)
@@ -36,6 +40,7 @@ export default function Portfolio() {
 
   const load = useCallback(() => api.portfolios().then((l) => {
     setList(l)
+    setLoaded(true)
     setSelected((cur) => (l.some((p) => p.id === cur) ? cur : l[0]?.id ?? 0))
   }, (e) => setError(e.message)), [])
   useEffect(() => { load() }, [load])
@@ -178,6 +183,13 @@ export default function Portfolio() {
               <HoldingsNews codes={current.items.filter((it) => it.kind !== 'ofund').map((it) => it.code)} names={Object.fromEntries(current.items.map((it) => [it.code, it.name ?? '']))} />
               <NotesBox target={`portfolio:${current.id}`} label={current.name} />
             </>
+          ) : loaded && list.length === 0 ? (
+            <EmptyState
+              className="panel"
+              title="还没有组合"
+              hint="新建一个组合，填入股票、ETF 或场外基金及目标权重，即可用本地数据分析收益、回撤、贡献与相关性。"
+              action={{ label: '新建组合', onClick: () => setDraft(blank()) }}
+            />
           ) : null}
         </div>
       </div>
@@ -188,17 +200,27 @@ export default function Portfolio() {
 function IndustryAttributionPanel({ id }: { id: number }) {
   const [data, setData] = useState<IndustryAttribution>()
   const [error, setError] = useState('')
-  useEffect(() => { api.industryAttribution(id).then(setData, (e: Error) => setError(e.message)) }, [id])
-  if (error) return <section className="panel p-4"><p className="error m-0">{error}</p></section>
-  if (!data) return <section className="panel p-4"><p className="muted m-0 text-xs">正在计算行业归因…</p></section>
+  const load = useCallback(() => {
+    setError('')
+    api.industryAttribution(id).then(setData, (e: Error) => setError(e.message))
+  }, [id])
+  useEffect(() => { load() }, [load])
   // T1：行业来源按 holdings[].industrySource（同类别取首个持仓）；基准收益来源按 items[].benchmarkReturnSource。
   const sourceByCategory: Record<string, string> = {}
-  for (const h of data.holdings ?? []) {
+  for (const h of data?.holdings ?? []) {
     if (h.industry && !(h.industry in sourceByCategory)) sourceByCategory[h.industry] = h.industrySource
   }
   return (
-    <section className="panel overflow-hidden">
-      <div className="panel-head"><strong>行业 Brinson 归因</strong><span className="muted text-xs">{data.benchmarkLabel ?? '行业 ETF 等权基准'} · 近 20 日 · 配置 + 选股 + 交互</span></div>
+    <Panel
+      title="行业 Brinson 归因"
+      subtitle={`${data?.benchmarkLabel ?? '行业 ETF 等权基准'} · 近 20 日 · 配置 + 选股 + 交互`}
+      asOf={data?.asOf}
+      loading={!data}
+      loadingLabel="正在计算行业归因…"
+      error={error}
+      onRetry={load}
+    >
+      {data && <>
       {data.warning && <p className="m-0 border-b border-[var(--line)] px-4 py-3 text-xs text-[var(--ink-2)]" role="status">{data.warning}</p>}
       <div className="table-scroll">
         <table className="table static">
@@ -220,7 +242,8 @@ function IndustryAttributionPanel({ id }: { id: number }) {
           </tbody>
         </table>
       </div>
-    </section>
+      </>}
+    </Panel>
   )
 }
 

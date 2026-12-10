@@ -1,5 +1,5 @@
 import { fmtNumber, round, signedPct } from './fmt'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Activity, ArrowDownRight, ArrowUpRight, Flame, Snowflake, TrendingUp } from 'lucide-react'
 import { api, type ScoreSeries } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
@@ -8,6 +8,7 @@ import { useTheme } from './theme'
 import { useJobFinished } from './hooks/useJobFinished'
 import GlobalMarketHistory from './GlobalMarketHistory'
 import StyleCompass from './StyleCompass'
+import { EmptyState, ErrorState } from './ui/StateViews'
 
 const RANGES = [
   { key: '1y', label: '1 年', years: 1 },
@@ -50,13 +51,12 @@ export default function History() {
   const [loadingIdx, setLoadingIdx] = useState<string[]>([])
   const { theme } = useTheme()
 
-  useEffect(() => {
-    api.scores().then(setData, (e) => setError(e.message))
+  const loadScores = useCallback(() => {
+    api.scores().then((next) => { setData(next); setError('') }, (e: Error) => setError(e.message))
   }, [])
+  useEffect(() => { loadScores() }, [loadScores])
   // WP-5 U3：后台同步结束后重新加载温度历史。
-  useJobFinished(() => {
-    api.scores().then((next) => { setData(next); setError('') }, (e) => setError(e.message))
-  })
+  useJobFinished(loadScores)
 
   const toggleIndex = (code: string) => {
     setActiveIndices((prev) => {
@@ -350,7 +350,7 @@ export default function History() {
       <ERPChart />
       <StyleCompass />
 
-      {error && <p className="error" role="alert">温度与估值走势读取失败：{error}</p>}
+      {error && <ErrorState title="温度与估值走势读取失败" error={error} onRetry={loadScores} />}
 
       <GlobalMarketHistory from={sliceInfo?.fromDate ?? '2021-01-01'} hs300={Object.fromEntries((data?.dates ?? []).flatMap((date, index) => {
         const close = data?.series.close[index]
@@ -512,7 +512,7 @@ export default function History() {
           {option ? (
             <EChart option={option} height={600} />
           ) : (
-            data && <div className="empty">还没有打分结果，先到「数据同步」页执行同步。</div>
+            data && <EmptyState title="还没有打分结果" hint="历史温度需要先同步核心指数与市场指标，同步完成后自动生成。" action={{ label: '去数据同步', href: '#/data' }} />
           )}
         </div>
       </section>

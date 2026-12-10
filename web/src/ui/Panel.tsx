@@ -6,7 +6,7 @@ export type PanelProps = {
   title: ReactNode
   /** 标题旁的补充说明（口径、样本区间等）。 */
   subtitle?: ReactNode
-  /** “数据截至”日期；取数可用 useDataAsOf（复用数据健康总览的同一份来源）。 */
+  /** “数据截至”日期：传面板数据本身的截面 / 最新日期（例如接口返回的 asOf）；为空时不显示徽标。 */
   asOf?: string | null
   /** 右侧操作区。 */
   actions?: ReactNode
