@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { readStorage, writeStorage } from './safeStorage.ts'
 
 export type Market = 'cn' | 'us'
 
@@ -14,7 +15,7 @@ export function marketPalette(market: Market) {
 
 const storageKey = 'mt-crypto-palette'
 const changed = 'mt-crypto-palette-changed'
-const readPreference = (): Market => localStorage.getItem(storageKey) === 'cn' ? 'cn' : 'us'
+const readPreference = (): Market => readStorage(storageKey) === 'cn' ? 'cn' : 'us'
 
 function subscribe(listener: () => void) {
   window.addEventListener(changed, listener)
@@ -30,6 +31,6 @@ export function useCryptoPalette() {
 }
 
 export function setCryptoPalette(market: Market) {
-  localStorage.setItem(storageKey, market)
+  writeStorage(storageKey, market)
   window.dispatchEvent(new Event(changed))
 }

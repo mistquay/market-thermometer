@@ -18,6 +18,7 @@ import { newsMarkerDate } from './newsLogic'
 import { StockBoardTags } from './StockBoardTags'
 import { useValuationLink } from './quoteValuationLink'
 import { isDailyOrHigher } from './valuationLink'
+import { readStorage, writeStorage } from './safeStorage'
 
 const KIND_TEXT = SECURITY_KIND_TEXT
 const CORE_ETFS: RecentSec[] = [
@@ -102,7 +103,7 @@ export default function Quote() {
   const [mode, setMode] = useState<'qfq' | 'hfq' | 'none'>('qfq')
   const [valTab, setValTab] = useState<ValTab>('pe')
   const [valWin, setValWin] = useState<ValWin>('5y')
-  const [followKline, setFollowKline] = useState(() => localStorage.getItem('mt-val-follow') !== 'off')
+  const [followKline, setFollowKline] = useState(() => readStorage('mt-val-follow') !== 'off')
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<SecurityHit[]>([])
   const [openHits, setOpenHits] = useState(false)
@@ -110,8 +111,8 @@ export default function Quote() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 767px)').matches)
   const [refreshing, setRefreshing] = useState(false)
-  const [workspaceLeft, setWorkspaceLeft] = useState(() => Number(localStorage.getItem('mt-quote-left') || 220))
-  const [workspaceRight, setWorkspaceRight] = useState(() => Number(localStorage.getItem('mt-quote-right') || 260))
+  const [workspaceLeft, setWorkspaceLeft] = useState(() => Number(readStorage('mt-quote-left') || 220))
+  const [workspaceRight, setWorkspaceRight] = useState(() => Number(readStorage('mt-quote-right') || 260))
   const [mobilePane, setMobilePane] = useState<'left' | 'right' | null>(null)
   const hasMoreRef = useRef(false)
   const loadingMoreRef = useRef(false)
@@ -158,8 +159,8 @@ export default function Quote() {
   }, [target, workspaceItems])
 
   useEffect(() => {
-    localStorage.setItem('mt-quote-left', String(workspaceLeft))
-    localStorage.setItem('mt-quote-right', String(workspaceRight))
+    writeStorage('mt-quote-left', String(workspaceLeft))
+    writeStorage('mt-quote-right', String(workspaceRight))
   }, [workspaceLeft, workspaceRight])
 
   const beginResize = useCallback((side: 'left' | 'right', event: React.PointerEvent<HTMLDivElement>) => {
@@ -800,7 +801,7 @@ export default function Quote() {
   const toggleFollowKline = () => {
     const next = !followKline
     setFollowKline(next)
-    try { localStorage.setItem('mt-val-follow', next ? 'on' : 'off') } catch { /* storage may be unavailable */ }
+    writeStorage('mt-val-follow', next ? 'on' : 'off')
   }
 
   const n = prices.length

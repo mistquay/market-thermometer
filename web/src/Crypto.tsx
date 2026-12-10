@@ -14,6 +14,7 @@ import { CryptoSignals, CryptoTickerStrip } from './CryptoDashboard'
 import { CryptoPerpPanel } from './CryptoPerpPanel'
 import { cryptoHash, rememberPaletteVisit } from './paletteRoutes'
 import { marketPalette, useCryptoPalette } from './marketPalette'
+import { safeLocalStorage } from './safeStorage'
 import {
   applyVenueMarket, backfillDays, backfillVenue, cryptoTopic, fallbackNotice, hashVenueMarketChange, matchesChartSource,
   perpSupported, readStoredVenueMarket, resolveVenueMarket, venueLabel, venueOptions, writeStoredVenueMarket,
@@ -68,7 +69,7 @@ export default function Crypto() {
   const [market, setMarket] = useState('spot')
   const [venueReady, setVenueReady] = useState(false)
   const [venueNotice, setVenueNotice] = useState('')
-  const [stored, setStored] = useState<StoredVenueMarket>(() => readStoredVenueMarket(localStorage))
+  const [stored, setStored] = useState<StoredVenueMarket>(() => readStoredVenueMarket(safeLocalStorage))
   const [meta, setMeta] = useState<CryptoKlineMeta | null>(null)
   const [liveTick, setLiveTick] = useState<CryptoTick | null>(null)
   const [unavailable, setUnavailable] = useState<CryptoUnavailable | null>(null)
@@ -158,7 +159,7 @@ export default function Crypto() {
     setVenue(next.venue)
     setMarket(next.market)
     setStored(next)
-    writeStoredVenueMarket(localStorage, next.venue, next.market)
+    writeStoredVenueMarket(safeLocalStorage, next.venue, next.market)
     setVenueNotice('')
     if (symbol) location.hash = cryptoHashWith(symbol, next.venue, next.market)
   }, [symbol])
@@ -170,7 +171,7 @@ export default function Crypto() {
     setVenue(next.venue)
     setMarket(next.market)
     setStored(next)
-    writeStoredVenueMarket(localStorage, next.venue, next.market)
+    writeStoredVenueMarket(safeLocalStorage, next.venue, next.market)
     setVenueNotice('')
     if (symbol) location.hash = cryptoHashWith(symbol, next.venue, next.market)
   }, [symbol])
