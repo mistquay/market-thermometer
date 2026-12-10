@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"market-thermometer/internal/backtest"
+	"market-thermometer/internal/screen"
 )
 
 // P9-C4 多因子截面回测的本地数据读取与方案存储。
@@ -19,13 +20,14 @@ import (
 
 // MultiFactorSource 实现 backtest.MultiFactorData。
 type MultiFactorSource struct {
-	s      *Store
-	fromD  int
-	toD    int
-	once   sync.Once
-	err    error
-	meta   map[string]mfMeta // 股票（含已退市）→ 简称、行业
-	action *CorpActions
+	s       *Store
+	fromD   int
+	toD     int
+	once    sync.Once
+	err     error
+	meta    map[string]mfMeta // 股票（含已退市）→ 简称、行业
+	primary map[string]Board  // 股票 → 当前通达信主行业（选股筛选的行业条件与行业内分位用）
+	action  *CorpActions
 }
 
 type mfMeta struct {
@@ -67,6 +69,7 @@ func (m *MultiFactorSource) init(ctx context.Context) error {
 			m.err = err
 			return
 		}
+		m.primary = industries
 		for code, b := range industries {
 			if meta, ok := m.meta[code]; ok {
 				meta.industry = b.Name
@@ -178,6 +181,48 @@ func (m *MultiFactorSource) CrossSection(ctx context.Context, date string) ([]ba
 		out = append(out, st)
 	}
 	return out, rows.Err()
+}
+
+// ScreenCodes 在决策日 date 的选股截面上应用筛选条件，返回通过的股票代码（实现 backtest.MultiFactorScreener）。
+// 截面与选股页「历史截面 = date」同一构建（行情 d ≤ date、财报 published_at < date、估值分位窗口止于 date），
+// 过滤与选股页同一份 ScreenerMatcher；行业 / 板块成分与自选清单只有当前值。
+func (m *MultiFactorSource) ScreenCodes(ctx context.Context, date string, f screen.Filter) (map[string]bool, error) {
+	// 空日期会让 BuildScreenerSnapshotAt 返回最新快照（含未来数据），必须拒绝
+	if _, err := time.Parse(time.DateOnly, date); err != nil {
+		return nil, errors.New("选股筛选的决策日无效")
+	}
+	if err := m.init(ctx); err != nil {
+		return nil, err
+	}
+	f.Kind = "stock"
+	var watched map[string]bool
+	if f.Watched {
+		list, err := m.s.StockWatched(ctx)
+		if err != nil {
+			return nil, err
+		}
+		watched = make(map[string]bool, len(list))
+		for _, w := range list {
+			watched[w.Kind+":"+w.Code] = true
+		}
+	}
+	matcher, err := m.s.NewScreenerMatcher(ctx, f, watched)
+	if err != nil {
+		return nil, err
+	}
+	rows, asOf, err := m.s.BuildScreenerSnapshotAt(ctx, date)
+	if err != nil {
+		return nil, err
+	}
+	if asOf > date {
+		return nil, errors.New("选股截面晚于决策日")
+	}
+	matched, _ := matcher.Apply(rows, m.primary)
+	out := make(map[string]bool, len(matched))
+	for _, row := range matched {
+		out[row.Code] = true
+	}
+	return out, nil
 }
 
 // Bars 返回指定股票在 [from, to] 的不复权日线与除权乘数。

@@ -1,11 +1,12 @@
 import { pct, signedPct } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Play, Save, Trash2 } from 'lucide-react'
-import { api, ApiError, type MultiFactorRebalance, type MultiFactorResult, type MultiFactorSpec, type MultiFactorStrategy } from './api'
+import { Play, Save, Trash2, X } from 'lucide-react'
+import { api, ApiError, type MultiFactorRebalance, type MultiFactorResult, type MultiFactorScreen, type MultiFactorSpec, type MultiFactorStrategy } from './api'
 import EChart, { type EChartsOption } from './EChart'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import { MF_FACTORS, carriedFromScreener, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight } from './multiFactor'
+import { describeScreen, screenUsesCurrentState, withoutScreenKeys } from './multiFactorScreen'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { multiFactorReport } from './researchReports'
 
@@ -22,7 +23,7 @@ function blockedText(r: MultiFactorRebalance) {
   ].filter(Boolean)
   return parts.length ? parts.join('；') : '—'
 }
-export default function MultiFactorBacktest({ prefill, screenNotes }: { prefill?: Partial<MultiFactorSpec>; screenNotes?: string[] }) {
+export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<MultiFactorSpec> }) {
   const carried = carriedFromScreener(prefill)
   const [spec, setSpec] = useState<MultiFactorSpec>(() => ({ ...defaultMultiFactorSpec(), ...prefill }))
   const [result, setResult] = useState<MultiFactorResult | null>(null)
@@ -40,6 +41,17 @@ export default function MultiFactorBacktest({ prefill, screenNotes }: { prefill?
   const loadSaved = useCallback(() => api.multiFactorStrategies().then((r) => setSaved(r.items), () => setSaved([])), [])
   useEffect(() => { void loadSaved() }, [loadSaved])
   useEffect(() => () => abort.current?.abort(), [])
+  // 选股条件里的行业 / 板块是代码，展示时换成名称（未同步板块时原样显示代码）
+  const needBoardNames = Boolean(spec.screen?.industry || spec.screen?.board)
+  const [boardNames, setBoardNames] = useState<Record<string, string>>({})
+  useEffect(() => {
+    if (!needBoardNames) return
+    let alive = true
+    api.boards().then((r) => { if (alive) setBoardNames(Object.fromEntries(r.items.map((b) => [b.code, b.name]))) }, () => {})
+    return () => { alive = false }
+  }, [needBoardNames])
+  const screenChips = describeScreen(spec.screen, boardNames)
+  const setScreen = (screen: MultiFactorScreen | undefined) => setSpec((s) => ({ ...s, screen }))
 
   const patch = (p: Partial<MultiFactorSpec>) => setSpec((s) => ({ ...s, ...p }))
   const setWeight = (key: string, value: number) => setSpec((s) => ({ ...s, weights: { ...s.weights, [key]: Math.min(100, Math.max(0, value || 0)) } }))
@@ -115,15 +127,26 @@ export default function MultiFactorBacktest({ prefill, screenNotes }: { prefill?
   const weightSum = totalWeight(cleanWeights(spec.weights))
   return (
     <div className="space-y-4">
-      {screenNotes?.length ? (
-        <section className="panel space-y-1.5 p-3 text-xs" role="note" aria-label="来自选股的条件">
-          <strong className="text-[var(--ink)]">{carried.length ? `来自选股：已带入${carried.join('、')}` : '来自选股：没有可直接带入的参数，因子权重等使用默认值'}</strong>
-          <p className="muted m-0">以下筛选条件依赖当前截面数据，多因子回测无法逐期按当时的数据复现，本次回测<strong>未应用</strong>（股票池为全部 A 股，按下方参数过滤）：</p>
+      {prefill && carried.length > 0 && (
+        <p className="m-0 text-xs text-[var(--ink-2)]" role="note">来自选股：已带入{carried.join('、')}</p>
+      )}
+      {screenChips.length > 0 && (
+        <section className="panel space-y-1.5 p-3 text-xs" aria-label="选股条件">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <strong className="text-[var(--ink)]">选股条件（{screenChips.length} 项，逐期应用）</strong>
+            <button type="button" className="btn" onClick={() => setScreen(undefined)}>清除全部条件</button>
+          </div>
+          <p className="muted m-0">每个调仓日先按这些条件在当日截面上重新筛选股票池（与选股页“历史截面”同口径，只用当日及以前的数据），再按下方参数过滤与打分。{screenUsesCurrentState(spec.screen) ? '行业 / 板块成分、自选清单与名称关键字只有当前值，按当前值筛选，存在后视偏差。' : ''}</p>
           <ul className="m-0 flex flex-wrap gap-1.5 p-0">
-            {screenNotes.map((note) => <li key={note} className="list-none rounded-full border border-[var(--line-strong)] px-2 py-0.5 text-[var(--ink-2)]">{note}</li>)}
+            {screenChips.map((chip) => (
+              <li key={chip.label} className="inline-flex list-none items-center gap-1 rounded-full border border-[var(--line-strong)] px-2 py-0.5 text-[var(--ink-2)]">
+                {chip.label}
+                <button type="button" aria-label={`去掉条件：${chip.label}`} className="cursor-pointer border-0 bg-transparent p-0 text-inherit" onClick={() => setScreen(withoutScreenKeys(spec.screen, chip.keys))}><X size={12} /></button>
+              </li>
+            ))}
           </ul>
         </section>
-      ) : null}
+      )}
       <section className="panel space-y-3 p-3 text-xs" aria-label="多因子方案参数">
         <div className="flex flex-wrap items-end gap-3">
           <label className="field"><span>起始日</span><input type="date" value={spec.from} onChange={(e) => patch({ from: e.target.value })} /></label>
@@ -155,7 +178,7 @@ export default function MultiFactorBacktest({ prefill, screenNotes }: { prefill?
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run()}><Play size={14} />{busy ? '回测中…（逐期截面计算，约 0.3 秒 / 期）' : '运行回测'}</button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run()}><Play size={14} />{busy ? (spec.screen ? '回测中…（每期另建选股截面，较慢）' : '回测中…（逐期截面计算，约 0.3 秒 / 期）') : '运行回测'}</button>
           <input className="input h-8 w-44" placeholder="方案名称" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
           <button type="button" className="btn" onClick={() => void save()}><Save size={14} />{currentId ? '更新方案' : '保存方案'}</button>
           <span className="muted">决策日 T 只用 T 收盘及以前数据（财报须早于 T 发布），T+1 收盘按复权价调仓；股票池含已退市股票。</span>

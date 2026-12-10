@@ -892,10 +892,19 @@ export type TdxTopBoardResp = { available: boolean; reason?: string; type: strin
 export type StockBoards = { code: string; industry: { code: string; name: string } | null; concepts: { code: string; name: string }[]; updatedAt: number }
 
 
+/** 多因子回测的选股条件（与选股页查询参数同名），后端在每个决策日按当日截面逐期过滤股票池。 */
+export type MultiFactorScreen = {
+  q?: string; industry?: string; board?: string
+  peMin?: number; peMax?: number; pbMin?: number; pbMax?: number; pePctMax?: number; pbPctMax?: number
+  mvMin?: number; mvMax?: number; ret20Min?: number; ret20Max?: number
+  roeMin?: number; divYieldMin?: number; profitYoYMin?: number; debtRatioMax?: number; vol20Max?: number
+  industryPePctMax?: number; aboveMa200?: '1' | '0'; watched?: boolean
+}
 export type MultiFactorSpec = {
   from: string; to: string; weights: Record<string, number>
   rebalance: 'monthly' | 'biweekly' | 'weekly'; topN: number; weighting: 'equal' | 'inv_vol'
   excludeST: boolean; minAvgAmount: number; maxPerIndustry: number; costBps: number; stampDutyBps: number
+  screen?: MultiFactorScreen
 }
 export type MultiFactorPick = { code: string; name: string; industry: string; score: number; weight: number; factors: Record<string, number> }
 export type MultiFactorRebalance = { decision: string; exec: string; universe: number; neutral?: string[]; picks: MultiFactorPick[]; turnover: number; cost: number; blockedBuys: string[]; blockedSells: string[]; limitBuys?: string[]; limitSells?: string[] }

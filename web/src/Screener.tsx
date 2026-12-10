@@ -9,7 +9,7 @@ import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFact
 import { multiFactorHref, prefillFromScreener } from './multiFactor'
 import DataTable, { type DataColumn } from './ui/DataTable'
 import { EmptyState } from './ui/StateViews'
-import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, describeUnappliedScreenerConditions, readScreenerSession, writeScreenerSession, type ScreenerFilter } from './screenerFilters'
+import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, readScreenerSession, writeScreenerSession, type ScreenerFilter } from './screenerFilters'
 
 type FilterState = ScreenerFilter
 
@@ -91,7 +91,6 @@ export default function Screener() {
   }, [])
   const industries = useMemo(() => boards.filter((b) => b.kind === 'industry'), [boards])
   const concepts = useMemo(() => boards.filter((b) => b.kind === 'concept'), [boards])
-  const boardNames = useMemo(() => Object.fromEntries(boards.map((b) => [b.code, b.name])), [boards])
   const applyIndustry = useCallback((code: string) => {
     if (!code) return
     setActivePreset('')
@@ -397,7 +396,9 @@ export default function Screener() {
         <div className="actions flex-wrap">
           <SetAlertButton />
           <button type="button" className="btn" aria-pressed={Boolean(f.factorWeights)} onClick={() => patchFilter({ factorWeights: f.factorWeights ? undefined : DEFAULT_FACTOR_WEIGHTS })}>综合打分模式</button>
-          <a className="btn" href={multiFactorHref(prefillFromScreener(f, f.factorWeights ? topN : undefined), describeUnappliedScreenerConditions(f, boardNames))} title="带入当前综合打分权重、成交额下限与 TopN 回测按月调仓的多因子组合；其余筛选条件会在回测页逐条列出（多因子回测无法逐期复现，不应用）">带入多因子回测</a>
+          {f.kind === 'fund'
+            ? <button type="button" className="btn" disabled title="多因子回测只覆盖 A 股，请先把证券类别切到股票">带入多因子回测</button>
+            : <a className="btn" href={multiFactorHref(prefillFromScreener(f, f.factorWeights ? topN : undefined))} title="带入当前综合打分权重、成交额下限、TopN 与全部筛选条件：回测时每个调仓日按当日截面重新筛选股票池（只用当日及以前的数据）">带入多因子回测</a>}
           <button className="btn" disabled={!data?.items?.length} onClick={exportCSV}>
             <Download className="h-3.5 w-3.5" />
             导出 CSV

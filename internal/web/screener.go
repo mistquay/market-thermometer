@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/screen"
 	"market-thermometer/internal/store"
 )
 
@@ -102,162 +104,29 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		wSet[w.Kind+":"+w.Code] = true
 	}
 
-	kind := q.Get("kind")
-	if kind == "" {
-		kind = "stock"
+	// 筛选条件解析与过滤共用 store.ScreenerMatcher（多因子回测的逐期股票池过滤用同一实现）。
+	filter := screen.FromQuery(q)
+	if filter.Kind == "" {
+		filter.Kind = "stock"
 	}
-	keyword := strings.ToLower(strings.TrimSpace(q.Get("q")))
-	peMin, hasPEMin := parseOptFloat(q.Get("peMin"))
-	peMax, hasPEMax := parseOptFloat(q.Get("peMax"))
-	pbMin, hasPBMin := parseOptFloat(q.Get("pbMin"))
-	pbMax, hasPBMax := parseOptFloat(q.Get("pbMax"))
-	pePctMax, hasPEPctMax := parseOptFloat(q.Get("pePctMax"))
-	pbPctMax, hasPBPctMax := parseOptFloat(q.Get("pbPctMax"))
-	mvMin, hasMVMin := parseOptFloat(q.Get("mvMin"))
-	mvMax, hasMVMax := parseOptFloat(q.Get("mvMax"))
-	amtMin, hasAmtMin := parseOptFloat(q.Get("amtMin"))
-	ret20Min, hasRet20Min := parseOptFloat(q.Get("ret20Min"))
-	ret20Max, hasRet20Max := parseOptFloat(q.Get("ret20Max"))
-	type factorFilter struct {
-		value float64
-		upper bool
-		field func(store.ScreenerRow) *float64
-	}
-	var fundamentals []factorFilter
-	for _, filter := range []struct {
-		key   string
-		upper bool
-		field func(store.ScreenerRow) *float64
-	}{
-		{"roeMin", false, func(r store.ScreenerRow) *float64 { return r.ROE }},
-		{"divYieldMin", false, func(r store.ScreenerRow) *float64 { return r.DivYieldTTM }},
-		{"profitYoYMin", false, func(r store.ScreenerRow) *float64 { return r.ProfitYoY }},
-		{"debtRatioMax", true, func(r store.ScreenerRow) *float64 { return r.DebtRatio }},
-		{"vol20Max", true, func(r store.ScreenerRow) *float64 { return r.Vol20 }},
-	} {
-		value, enabled := parseOptFloat(q.Get(filter.key))
-		if enabled {
-			fundamentals = append(fundamentals, factorFilter{value, filter.upper, filter.field})
-		}
-	}
-	aboveMA := q.Get("aboveMa200") // "" | "1" | "0"
-	onlyWatched := q.Get("watched") == "1"
 	// 通达信主行业与行业内估值分位：先在全市场计算再筛选；板块成分只有当前快照，历史截面时在响应中披露。
 	primary, boardErr := s.primaryIndustries(ctx)
-	industryStats := screenerIndustryStats(rows, primary)
-	industryKey := strings.TrimSpace(q.Get("industry"))
-	boardKey := strings.TrimSpace(q.Get("board"))
-	var industryFilter, boardFilter *store.Board
-	var boardMembers map[string]bool
-	if industryKey != "" || boardKey != "" {
-		if boardErr != nil {
-			writeInternal(w, http.StatusInternalServerError, boardErr)
+	if boardErr != nil && (filter.Industry != "" || filter.Board != "") {
+		writeInternal(w, http.StatusInternalServerError, boardErr)
+		return
+	}
+	matcher, err := s.store.NewScreenerMatcher(ctx, filter, wSet)
+	if err != nil {
+		var notFound *store.BoardNotFoundError
+		if errors.As(err, &notFound) {
+			writeErr(w, http.StatusBadRequest, notFound.Error())
 			return
 		}
-		for _, f := range []struct {
-			key, kind string
-			dst       **store.Board
-		}{{industryKey, store.BoardIndustry, &industryFilter}, {boardKey, "", &boardFilter}} {
-			if f.key == "" {
-				continue
-			}
-			b, ok, err := s.store.FindBoard(ctx, f.key, f.kind)
-			if err != nil {
-				writeInternal(w, http.StatusInternalServerError, err)
-				return
-			}
-			if !ok {
-				writeErr(w, http.StatusBadRequest, "未找到板块："+f.key+"（先在数据页同步通达信板块）")
-				return
-			}
-			*f.dst = &b
-		}
-		if boardFilter != nil {
-			members, err := s.store.BoardMembers(ctx, boardFilter.Code)
-			if err != nil {
-				writeInternal(w, http.StatusInternalServerError, err)
-				return
-			}
-			boardMembers = make(map[string]bool, len(members))
-			for _, c := range members {
-				boardMembers[c] = true
-			}
-		}
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
 	}
-	industryPctMax, hasIndustryPctMax := parseOptFloat(q.Get("industryPePctMax"))
-
-	matched := make([]store.ScreenerRow, 0, 256)
-marketRows:
-	for _, row := range rows {
-		row.Watched = wSet[row.Kind+":"+row.Code]
-		if onlyWatched && !row.Watched {
-			continue
-		}
-		if st, ok := industryStats[row.Code]; ok && row.Kind == "stock" {
-			row.Industry, row.IndustryCode, row.IndustryPEPct, row.IndustryPBPct = st.board.Name, st.board.Code, st.pePct, st.pbPct
-		}
-		if industryFilter != nil && (row.Kind != "stock" || row.IndustryCode != industryFilter.Code) {
-			continue
-		}
-		if boardMembers != nil && (row.Kind != "stock" || !boardMembers[row.Code]) {
-			continue
-		}
-		if hasIndustryPctMax && (row.IndustryPEPct == nil || *row.IndustryPEPct > industryPctMax) {
-			continue
-		}
-		if kind != "all" && row.Kind != kind {
-			continue
-		}
-		if keyword != "" && !strings.Contains(strings.ToLower(row.Code), keyword) && !strings.Contains(strings.ToLower(row.Name), keyword) {
-			continue
-		}
-		if hasPEMin && (row.PETTM == nil || *row.PETTM < peMin) {
-			continue
-		}
-		if hasPEMax && (row.PETTM == nil || *row.PETTM > peMax) {
-			continue
-		}
-		if hasPBMin && (row.PB == nil || *row.PB < pbMin) {
-			continue
-		}
-		if hasPBMax && (row.PB == nil || *row.PB > pbMax) {
-			continue
-		}
-		if hasPEPctMax && (row.PEPct5Y == nil || *row.PEPct5Y > pePctMax) {
-			continue
-		}
-		if hasPBPctMax && (row.PBPct5Y == nil || *row.PBPct5Y > pbPctMax) {
-			continue
-		}
-		if hasMVMin && (row.TotalMV == nil || *row.TotalMV < mvMin) {
-			continue
-		}
-		if hasMVMax && (row.TotalMV == nil || *row.TotalMV > mvMax) {
-			continue
-		}
-		if hasAmtMin && (row.Amount == nil || *row.Amount < amtMin) {
-			continue
-		}
-		if hasRet20Min && (row.Ret20 == nil || *row.Ret20*100 < ret20Min) {
-			continue
-		}
-		if hasRet20Max && (row.Ret20 == nil || *row.Ret20*100 > ret20Max) {
-			continue
-		}
-		if aboveMA == "1" && (row.AboveMA200 == nil || !*row.AboveMA200) {
-			continue
-		}
-		if aboveMA == "0" && (row.AboveMA200 == nil || *row.AboveMA200) {
-			continue
-		}
-		for _, filter := range fundamentals {
-			p := filter.field(row)
-			if p == nil || (filter.upper && *p > filter.value) || (!filter.upper && *p < filter.value) {
-				continue marketRows
-			}
-		}
-		matched = append(matched, row)
-	}
+	matched, industryStats := matcher.Apply(rows, primary)
+	industryFilter, boardFilter := matcher.Industry, matcher.Board
 
 	sortKey := q.Get("sort")
 	if sortKey == "" {
@@ -569,13 +438,4 @@ func (s *Server) loadScreener(ctx context.Context, refresh bool) ([]store.Screen
 		return nil, "", 0, err
 	}
 	return built.rows, built.asOf, time.Since(began).Milliseconds(), nil
-}
-
-func parseOptFloat(s string) (float64, bool) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return 0, false
-	}
-	v, err := strconv.ParseFloat(s, 64)
-	return v, err == nil
 }
