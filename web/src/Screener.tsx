@@ -1,7 +1,7 @@
 import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BookmarkPlus, CandlestickChart, ChevronLeft, ChevronRight, Download, Filter, History, RefreshCw, RotateCcw, Star, Wallet, X } from 'lucide-react'
-import { api, ApiError, type FactorResearchResp, type FactorWeights, type ScreenerPreset, type ScreenerResp, type ScreenerRow, type BoardWithCount } from './api'
+import { api, ApiError, type FactorResearchResp, type ScreenerPreset, type ScreenerResp, type ScreenerRow, type BoardWithCount } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
 import { useJobFinished } from './hooks/useJobFinished'
 import { SetAlertButton } from './PriceAlerts'
@@ -9,63 +9,11 @@ import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFact
 import { multiFactorHref, prefillFromScreener } from './multiFactor'
 import DataTable, { type DataColumn } from './ui/DataTable'
 import { EmptyState } from './ui/StateViews'
+import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, describeUnappliedScreenerConditions, readScreenerSession, writeScreenerSession, type ScreenerFilter } from './screenerFilters'
 
-type FilterState = {
-  kind: 'stock' | 'fund' | 'all'
-  q: string
-  asOf: string
-  roeMin: string
-  divYieldMin: string
-  profitYoYMin: string
-  debtRatioMax: string
-  vol20Max: string
-  peMin: string
-  peMax: string
-  pbMin: string
-  pbMax: string
-  pePctMax: string
-  pbPctMax: string
-  mvMin: string
-  mvMax: string
-  amtMin: string
-  aboveMa200: '' | '1' | '0'
-  watched: boolean
-  ret20Min: string
-  ret20Max: string
-  industry: string
-  board: string
-  industryPePctMax: string
-  sort: string
-  desc: '1' | '0'
-  limit: number
-  factorWeights?: FactorWeights
-}
+type FilterState = ScreenerFilter
 
-const INIT: FilterState = {
-  kind: 'stock',
-  q: '',
-  asOf: '',
-  roeMin: '', divYieldMin: '', profitYoYMin: '', debtRatioMax: '', vol20Max: '',
-  peMin: '',
-  peMax: '',
-  pbMin: '',
-  pbMax: '',
-  pePctMax: '',
-  pbPctMax: '',
-  mvMin: '50',
-  mvMax: '',
-  amtMin: '',
-  aboveMa200: '',
-  watched: false,
-  ret20Min: '',
-  ret20Max: '',
-  industry: '',
-  board: '',
-  industryPePctMax: '',
-  sort: 'mv',
-  desc: '1',
-  limit: 200,
-}
+const INIT: FilterState = SCREENER_INIT
 
 const PRESETS: { id: string; label: string; patch: Partial<FilterState> }[] = [
   { id: 'dividend-low-vol', label: '高股息红利低波', patch: { divYieldMin: '3', vol20Max: '25', sort: 'divYieldTtm', desc: '1' } },
@@ -116,8 +64,10 @@ function ValPctCell({ value, factor = false }: { value: number | null; factor?: 
 }
 
 export default function Screener() {
-  const [f, setF] = useState<FilterState>(INIT)
-  const [activePreset, setActivePreset] = useState<string>('')
+  // WP-8 U10：条件、选中的方案与 TopN 存在 sessionStorage，切页或刷新后恢复，“重置条件”回到默认。
+  const [restored] = useState(() => readScreenerSession())
+  const [f, setF] = useState<FilterState>(restored.filter)
+  const [activePreset, setActivePreset] = useState<string>(restored.preset)
   const [customPresets, setCustomPresets] = useState<ScreenerPreset[]>([])
   const [savingOpen, setSavingOpen] = useState(false)
   const [presetName, setPresetName] = useState('')
@@ -132,7 +82,8 @@ export default function Screener() {
   const [researchBusy, setResearchBusy] = useState(false)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
-  const [topN, setTopN] = useState(20)
+  const [topN, setTopN] = useState(restored.topN)
+  useEffect(() => { writeScreenerSession({ filter: f, preset: activePreset, topN }) }, [f, activePreset, topN])
   const [applyingTop, setApplyingTop] = useState(false)
   const [boards, setBoards] = useState<BoardWithCount[]>([])
   useEffect(() => {
@@ -140,6 +91,7 @@ export default function Screener() {
   }, [])
   const industries = useMemo(() => boards.filter((b) => b.kind === 'industry'), [boards])
   const concepts = useMemo(() => boards.filter((b) => b.kind === 'concept'), [boards])
+  const boardNames = useMemo(() => Object.fromEntries(boards.map((b) => [b.code, b.name])), [boards])
   const applyIndustry = useCallback((code: string) => {
     if (!code) return
     setActivePreset('')
@@ -274,6 +226,7 @@ export default function Screener() {
   const resetFilter = () => {
     setActivePreset('')
     setF(INIT)
+    setTopN(SCREENER_DEFAULT_TOP_N)
   }
 
   const loadResearch = async () => {
@@ -444,7 +397,7 @@ export default function Screener() {
         <div className="actions flex-wrap">
           <SetAlertButton />
           <button type="button" className="btn" aria-pressed={Boolean(f.factorWeights)} onClick={() => patchFilter({ factorWeights: f.factorWeights ? undefined : DEFAULT_FACTOR_WEIGHTS })}>综合打分模式</button>
-          <a className="btn" href={multiFactorHref(prefillFromScreener(f.factorWeights, f.amtMin))} title="用当前综合打分权重与成交额下限，回测按月调仓的多因子组合">带入多因子回测</a>
+          <a className="btn" href={multiFactorHref(prefillFromScreener(f, f.factorWeights ? topN : undefined), describeUnappliedScreenerConditions(f, boardNames))} title="带入当前综合打分权重、成交额下限与 TopN 回测按月调仓的多因子组合；其余筛选条件会在回测页逐条列出（多因子回测无法逐期复现，不应用）">带入多因子回测</a>
           <button className="btn" disabled={!data?.items?.length} onClick={exportCSV}>
             <Download className="h-3.5 w-3.5" />
             导出 CSV
@@ -584,9 +537,9 @@ export default function Screener() {
               />
               仅看自选 ({data?.watched ?? 0})
             </label>
-            <button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={resetFilter} title="重置为默认条件">
+            <button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={resetFilter} title="清除本标签页记住的筛选条件，恢复默认">
               <RotateCcw className="h-3 w-3" />
-              重置
+              重置条件
             </button>
           </div>
         </div>

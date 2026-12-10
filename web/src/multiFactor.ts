@@ -31,20 +31,50 @@ export function cleanWeights(weights: Record<string, number> | undefined): Recor
   return out
 }
 
-// 选股器综合打分权重 → 多因子方案（键名一致）；无权重时用默认值。附带选股器的成交额下限（万元）。
-export function prefillFromScreener(factorWeights: Record<string, number> | undefined, amtMin: string | number | undefined): Partial<MultiFactorSpec> {
+// 选股器 → 多因子方案（WP-8 U12）：综合打分权重（键名一致，无权重时用默认值）、成交额下限（万元）与 TopN（夹到 3–50）。
+export function prefillFromScreener(
+  filter: { factorWeights?: Record<string, number>; amtMin?: string | number } | undefined,
+  topN?: number,
+): Partial<MultiFactorSpec> {
   const spec: Partial<MultiFactorSpec> = {}
-  const w = cleanWeights(factorWeights ?? {})
+  const w = cleanWeights(filter?.factorWeights ?? {})
   if (Object.keys(w).length) spec.weights = w
-  const amt = Number(amtMin)
+  const amt = Number(filter?.amtMin)
   if (Number.isFinite(amt) && amt > 0) spec.minAvgAmount = amt
+  const n = Math.trunc(Number(topN))
+  if (Number.isFinite(n) && n > 0) spec.topN = Math.min(50, Math.max(3, n))
   return spec
 }
 
-export function multiFactorHref(prefill?: Partial<MultiFactorSpec>): string {
+/** 预填里实际带入了哪些参数（回测页据此说明，不夸大）。 */
+export function carriedFromScreener(prefill: Partial<MultiFactorSpec> | undefined): string[] {
+  if (!prefill) return []
+  return [
+    prefill.weights ? '综合打分权重' : '',
+    prefill.minAvgAmount != null ? '成交额下限' : '',
+    prefill.topN != null ? `持股数量 ${prefill.topN}` : '',
+  ].filter(Boolean)
+}
+
+const MAX_SCREEN_NOTES = 24
+const MAX_SCREEN_NOTE_LENGTH = 80
+
+// screen 是选股页带过来、但多因子引擎无法应用的条件说明（纯文本，回测页只按文本展示）。
+export function multiFactorHref(prefill?: Partial<MultiFactorSpec>, screen?: string[]): string {
   const q = new URLSearchParams({ workbench: 'multifactor' })
   if (prefill && Object.keys(prefill).length) q.set('mf', JSON.stringify(prefill))
+  const notes = parseScreenNotes(screen?.length ? JSON.stringify(screen) : null)
+  if (notes) q.set('screen', JSON.stringify(notes))
   return `#/backtest?${q.toString()}`
+}
+
+export function parseScreenNotes(raw: string | null | undefined): string[] | undefined {
+  if (!raw) return undefined
+  let arr: unknown
+  try { arr = JSON.parse(raw) } catch { return undefined }
+  if (!Array.isArray(arr)) return undefined
+  const out = arr.filter((x): x is string => typeof x === 'string').map((x) => x.trim().slice(0, MAX_SCREEN_NOTE_LENGTH)).filter(Boolean).slice(0, MAX_SCREEN_NOTES)
+  return out.length ? out : undefined
 }
 
 // 解析 URL 中的预填参数：只接受已知字段与合法取值，其余丢弃。

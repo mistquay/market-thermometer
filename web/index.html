@@ -5,14 +5,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
     <title>脉图投研 · Market Terminal</title>
-    <script>
+    <script id="theme-boot">
+      // 防闪屏：首帧前按主题偏好设好 data-theme。规则与 src/themeMode.ts 一致（themeMode.test.mjs 校验）。
       ;(function () {
+        var pref = 'dark'
         try {
           var t = localStorage.getItem('mt-theme')
-          var theme = t === 'light' || t === 'dark' ? t : 'dark'
-          document.documentElement.dataset.theme = theme
-          document.documentElement.style.colorScheme = theme
+          if (t === 'light' || t === 'dark' || t === 'system') pref = t
         } catch (e) {}
+        var theme = pref
+        if (pref === 'system') {
+          theme = 'dark'
+          try {
+            if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) theme = 'light'
+          } catch (e) {}
+        }
+        document.documentElement.dataset.theme = theme
+        document.documentElement.style.colorScheme = theme
       })()
     </script>
   </head>

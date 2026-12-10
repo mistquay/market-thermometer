@@ -291,12 +291,12 @@ export const api = {
     request<{ version: string }>('POST', '/api/params', { name, params, activate }),
   deleteParams: (version: string) =>
     request<{ ok: boolean }>('DELETE', `/api/params/${encodeURIComponent(version)}`),
-  backtest: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>) =>
-    request<BacktestResp>('POST', '/api/backtest', { params: params ?? undefined, config }),
-  robust: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>) =>
-    request<RobustResp>('POST', '/api/backtest/robust', { params: params ?? undefined, config }),
-  ablation: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>) =>
-    request<AblationResp>('POST', '/api/backtest/ablation', { params: params ?? undefined, config }),
+  backtest: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>, signal?: AbortSignal) =>
+    request<BacktestResp>('POST', '/api/backtest', { params: params ?? undefined, config }, signal),
+  robust: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>, signal?: AbortSignal) =>
+    request<RobustResp>('POST', '/api/backtest/robust', { params: params ?? undefined, config }, signal),
+  ablation: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>, signal?: AbortSignal) =>
+    request<AblationResp>('POST', '/api/backtest/ablation', { params: params ?? undefined, config }, signal),
   temperatureLab: (body: Record<string, unknown>, signal?: AbortSignal) => request<TemperatureLabResp>('POST', '/api/backtest/temperature-lab', body, signal),
   factorResearch: (from = '', to = '') => request<FactorResearchResp>('GET', `/api/screener/factor-research?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   customStrategies: (signal?: AbortSignal) =>

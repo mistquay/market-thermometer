@@ -21,6 +21,8 @@ import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { EmptyState } from './ui/StateViews'
 import { KpiStrip } from './ui/KpiStrip'
 import { toneOf } from './ui/stateViewsModel'
+import { replaceHashQuery } from './hashRoute'
+import { useLatest } from './hooks/useLatest'
 
 type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean }
 type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
@@ -195,7 +197,12 @@ export default function Backtest() {
   const [tab, setTab] = useState<TabKey>('equity')
   const [visualStrategy, setVisualStrategy] = useState('')
   const [launch, setLaunch] = useState(readBacktestRoute)
-  const [workbench, setWorkbench] = useState<Workbench>(launch.workbench)
+  const [workbench, setWorkbenchState] = useState<Workbench>(launch.workbench)
+  // WP-8 U9：切换工作台时写回 #/backtest?workbench=…；策略 id、轮动池与多因子预填只属于进入时的工作台，一并清掉。
+  const setWorkbench = useCallback((next: Workbench) => {
+    setWorkbenchState(next)
+    replaceHashQuery('backtest', { workbench: next === 'thermo' ? null : next, strategy: null, universe: null, mf: null, screen: null })
+  }, [])
   const thermoStarted = useRef(false)
 
   // 支持多选勾选曲线对比 + 可点击展开/再次点击取消单策略检视
@@ -232,18 +239,26 @@ export default function Backtest() {
       if (!/^#\/backtest(?:\?|$)/.test(location.hash)) return
       const next = readBacktestRoute()
       setLaunch(next)
-      setWorkbench(next.workbench)
+      setWorkbenchState(next.workbench)
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
+  // WP-8 U13：主回测与消融可取消；新一次运行会中止上一次，卸载时自动中止。
+  const runRequest = useLatest()
+  const ablationRequest = useLatest()
+  const cancelRun = useCallback(() => { runRequest.cancel(); setBusy(false) }, [runRequest])
+  const cancelAblation = useCallback(() => { ablationRequest.cancel(); setAblationBusy(false) }, [ablationRequest])
+
   const run = useCallback(
     async (p: FullParams | null) => {
+      const task = runRequest.start()
       setBusy(true)
       setError('')
       try {
-        const out = await api.backtest(p, { from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark })
+        const out = await api.backtest(p, { from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark }, task.signal)
+        if (!task.current()) return
         // 空库或区间内没有数据时后端返回空结果（200），按空状态处理而不是报错，并引导去同步。
         const empty = !out.result.dates?.length || !out.result.strategies?.length
         setNoData(empty)
@@ -258,28 +273,31 @@ export default function Backtest() {
           return valid.length > 0 ? valid : allNames
         })
       } catch (e) {
+        if (!task.current()) return
         setNoData(false)
         setError(e instanceof Error ? e.message : String(e))
       } finally {
-        setBusy(false)
+        if (task.current()) setBusy(false)
       }
     },
-    [from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark],
+    [from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark, runRequest],
   )
 
   const runAblation = useCallback(
     async (p: FullParams | null) => {
+      const task = ablationRequest.start()
       setAblationBusy(true)
       setError('')
       try {
-        setAblation(await api.ablation(p, { from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark }))
+        const out = await api.ablation(p, { from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark }, task.signal)
+        if (task.current()) setAblation(out)
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        if (task.current()) setError(e instanceof Error ? e.message : String(e))
       } finally {
-        setAblationBusy(false)
+        if (task.current()) setAblationBusy(false)
       }
     },
-    [from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark],
+    [from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark, ablationRequest],
   )
 
   const loadMeta = useCallback(() => {
@@ -748,7 +766,7 @@ export default function Backtest() {
       ) : workbench === 'combo' ? (
         <ComboWorkbench />
       ) : workbench === 'multifactor' ? (
-        <MultiFactorBacktest key={JSON.stringify(launch.mf ?? {})} prefill={launch.mf} />
+        <MultiFactorBacktest key={JSON.stringify([launch.mf ?? {}, launch.screen ?? []])} prefill={launch.mf} screenNotes={launch.screen} />
       ) : (
         <>
 
@@ -795,6 +813,12 @@ export default function Backtest() {
                   <Play className="h-3 w-3" />
                   {busy ? '计算中…' : '运行回测'}
                 </button>
+                {busy && (
+                  <button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={cancelRun} title="中止本次回测计算">
+                    <X className="h-3 w-3" />
+                    取消
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1394,6 +1418,12 @@ export default function Backtest() {
                   <Play className="h-3.5 w-3.5" />
                   {ablationBusy ? '计算中…' : '重跑拆解'}
                 </button>
+                {ablationBusy && (
+                  <button type="button" className="btn btn-ghost" onClick={cancelAblation} title="中止本次消融计算">
+                    <X className="h-3.5 w-3.5" />
+                    取消
+                  </button>
+                )}
               </div>
               {ablation ? (
                 <>

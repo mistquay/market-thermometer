@@ -2,6 +2,7 @@
 // 新增渲染器 = 实现 KlineProps 组件 + 在 RENDERERS 里登记一行；按需懒加载，不进主包。
 import { lazy, useState, type ComponentType, type LazyExoticComponent } from 'react'
 import type { Market } from '../marketPalette'
+import { readStorage, writeStorage } from '../safeStorage.ts'
 
 export type Num = number | null
 export type KlineLine = { name: string; color: string; data: Num[] }
@@ -74,9 +75,9 @@ const KEY = 'mt.klineRenderer'
 
 /** 当前选用的渲染器（记在浏览器本地，默认第一个）。 */
 export function useKlineRenderer(): [KlineRenderer, (id: string) => void] {
-  const [id, setId] = useState(() => localStorage.getItem(KEY) ?? RENDERERS[0].id)
+  const [id, setId] = useState(() => readStorage(KEY) ?? RENDERERS[0].id)
   const r = RENDERERS.find((x) => x.id === id) ?? RENDERERS[0]
-  return [r, (next: string) => { localStorage.setItem(KEY, next); setId(next) }]
+  return [r, (next: string) => { writeStorage(KEY, next); setId(next) }]
 }
 
 /** A 股习惯：红涨绿跌。 */

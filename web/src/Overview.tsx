@@ -31,6 +31,7 @@ import { OverviewDataContext } from './overviewContext'
 import { NewsList } from './newsStore'
 import TdxMonitorSection from './TdxMonitorCards'
 import { ErrorState } from './ui/StateViews'
+import { replaceHashQuery } from './hashRoute'
 
 type GaugeZone = { from: number; to: number; color: string; label?: string }
 const overviewTabs = [
@@ -269,7 +270,12 @@ export default function Overview() {
   const [syncError, setSyncError] = useState('')
   const [syncNotice, setSyncNotice] = useState('')
   const [route, setRoute] = useState(readOverviewRoute)
-  const [section, setSection] = useState<OverviewTab>(route.tab)
+  const [section, setSectionState] = useState<OverviewTab>(route.tab)
+  // WP-8 U9：切换 tab 时写回 #/overview?tab=…（默认 tab 不写；一次性的 sync 触发参数随之清掉）。
+  const setSection = useCallback((tab: OverviewTab) => {
+    setSectionState(tab)
+    replaceHashQuery('overview', { tab: tab === 'market' ? null : tab, sync: null })
+  }, [])
   const [erpOpen, setERPOpen] = useState(false)
   const [error, setError] = useState('')
   const [modelHealth, setModelHealth] = useState<ModelHealth>()
@@ -285,7 +291,7 @@ export default function Overview() {
       if (!/^#\/overview(?:\?|$)/.test(location.hash)) return
       const next = readOverviewRoute()
       setRoute(next)
-      setSection(next.tab)
+      setSectionState(next.tab)
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
