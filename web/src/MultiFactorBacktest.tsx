@@ -5,7 +5,7 @@ import EChart, { type EChartsOption } from './EChart'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import { pct } from './temperature'
-import { MF_FACTORS, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight } from './multiFactor.mjs'
+import { MF_FACTORS, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight } from './multiFactor'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { multiFactorReport } from './researchReports'
 
