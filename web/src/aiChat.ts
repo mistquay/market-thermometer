@@ -1,14 +1,34 @@
 // P10-C1：AI 副驾前端纯逻辑（可被 node --test 直接导入）：SSE 增量解析、页面上下文感知、工具中文名、
 // 会话导出 Markdown 与研究笔记归属。
 
+export type AIPageContext = {
+  page?: string
+  kind?: string
+  code?: string
+  accountId?: number
+  portfolioId?: number
+  symbol?: string
+}
+
+export type ChatTool = {
+  callId: string
+  step: number
+  tool: string
+  args: string
+  ok?: boolean
+  error?: string
+  durationMs?: number
+  running: boolean
+}
+
 /**
  * 增量解析 text/event-stream。push 可接收任意切分的文本块（含跨块半行、CRLF），
  * 每解析出一个完整事件调用 onEvent(name, data)；data 非法 JSON 时跳过。
  */
-export function createSSEParser(onEvent) {
+export function createSSEParser(onEvent: (name: string, data: Record<string, unknown>) => void): { push(chunk: string): void; end(): void } {
   let buffer = ''
   let name = ''
-  let data = []
+  let data: string[] = []
   const dispatch = () => {
     if (data.length) {
       try {
@@ -20,7 +40,7 @@ export function createSSEParser(onEvent) {
     name = ''
     data = []
   }
-  const line = (raw) => {
+  const line = (raw: string) => {
     const text = raw.endsWith('\r') ? raw.slice(0, -1) : raw
     if (text === '') return dispatch()
     if (text.startsWith(':')) return
@@ -32,7 +52,7 @@ export function createSSEParser(onEvent) {
     else if (field === 'data') data.push(value)
   }
   return {
-    push(chunk) {
+    push(chunk: string) {
       buffer += chunk
       let idx = buffer.indexOf('\n')
       while (idx >= 0) {
@@ -50,10 +70,10 @@ export function createSSEParser(onEvent) {
 }
 
 // 页面主动发布的上下文（如模拟盘当前账户，不在 hash 中）。
-const published = new Map()
+const published = new Map<string, AIPageContext>()
 
 /** 页面发布或清除自身的 AI 上下文（page 为路由首段）。 */
-export function publishAIContext(page, ctx) {
+export function publishAIContext(page: string, ctx: AIPageContext | null | undefined): void {
   if (ctx && Object.keys(ctx).length) published.set(page, { ...ctx })
   else published.delete(page)
 }
@@ -62,18 +82,18 @@ const STOCK_CODE = /^\d{6}$/
 const SYMBOL = /^[A-Za-z0-9]{1,20}(?:[-/_][A-Za-z0-9]{1,12}){0,2}$/
 const QUOTE_KINDS = ['stock', 'fund', 'ofund', 'index']
 
-function positiveId(raw) {
+function positiveId(raw: unknown) {
   const n = Number(raw)
   return Number.isInteger(n) && n > 0 ? n : undefined
 }
 
 /** 从 location.hash（及页面发布的上下文）推导当前页面的 AI 上下文。 */
-export function aiPageContext(hash) {
+export function aiPageContext(hash: string | null | undefined): AIPageContext {
   const [path, query = ''] = String(hash ?? '').replace(/^#\/?/, '').split('?')
   const segments = path.split('/')
   const page = /^[a-z][a-z0-9-]{0,31}$/.test(segments[0]) ? segments[0] : ''
   const params = new URLSearchParams(query)
-  const ctx = {}
+  const ctx: AIPageContext = {}
   if (page) ctx.page = page
   if (page === 'quote') {
     let kind = params.get('kind') ?? ''
@@ -98,9 +118,9 @@ export function aiPageContext(hash) {
 }
 
 /** 上下文的人读说明（用于抽屉顶部提示）。 */
-export function describeAIContext(ctx) {
+export function describeAIContext(ctx: AIPageContext | null | undefined): string {
   if (!ctx) return ''
-  const parts = []
+  const parts: string[] = []
   if (ctx.code) parts.push(`${ctx.kind === 'fund' ? '基金' : ctx.kind === 'ofund' ? '场外基金' : ctx.kind === 'index' ? '指数' : '股票'} ${ctx.code}`)
   if (ctx.accountId) parts.push(`模拟盘账户 #${ctx.accountId}`)
   if (ctx.portfolioId) parts.push(`组合 #${ctx.portfolioId}`)
@@ -109,7 +129,7 @@ export function describeAIContext(ctx) {
 }
 
 /** 按页面给出的快捷提问。 */
-export function quickPrompts(ctx) {
+export function quickPrompts(ctx: AIPageContext | null | undefined): string[] {
   const code = ctx?.code
   if (ctx?.page === 'quote' && code) {
     return [`${code} 当前估值处于历史什么位置？`, `${code} 最近有哪些重要公告、新闻和解禁事件？`, `总结 ${code} 的研报一致预期与互动问答要点`]
@@ -121,7 +141,7 @@ export function quickPrompts(ctx) {
 }
 
 /** 全屏工作台的预设投研卡片。 */
-export const PRESET_CARDS = [
+export const PRESET_CARDS: { title: string; prompt: string }[] = [
   { title: '大盘体温', prompt: '今天大盘温度、宽基估值分位和市场广度如何？给出仓位层面的参考结论。' },
   { title: '低估值高股息', prompt: '用选股器找出 PE 分位较低、股息率较高的 10 只股票，并说明各自的主要风险。' },
   { title: '宏观利率', prompt: '总结最新的社融、PMI、LPR 与中债收益率曲线，说明对 A 股估值的含义。' },
@@ -130,7 +150,7 @@ export const PRESET_CARDS = [
   { title: '多因子试算', prompt: '用低估值 + 动量两个因子做一次多因子截面回测试算，并点评结果是否可信。' },
 ]
 
-export const TOOL_LABELS = {
+export const TOOL_LABELS: Record<string, string> = {
   get_market_overview: '大盘总览',
   get_stock_profile: '个股档案',
   get_stock_news_and_events: '新闻与事件',
@@ -144,12 +164,12 @@ export const TOOL_LABELS = {
   search_research_notes: '研究笔记检索',
 }
 
-export function toolLabel(name) {
+export function toolLabel(name: string): string {
   return TOOL_LABELS[name] ?? name
 }
 
 /** 研究笔记归属：个股 → stock:代码，组合 → portfolio:id，其余 general。 */
-export function noteTarget(ctx) {
+export function noteTarget(ctx: AIPageContext | null | undefined): string {
   if (ctx?.code && (ctx.kind === 'stock' || !ctx.kind)) return `stock:${ctx.code}`
   if (ctx?.code && ctx.kind === 'fund') return `fund:${ctx.code}`
   if (ctx?.portfolioId) return `portfolio:${ctx.portfolioId}`
@@ -157,7 +177,7 @@ export function noteTarget(ctx) {
 }
 
 /** 会话导出为 Markdown 文本。 */
-export function conversationMarkdown(title, messages, exportedAt = '') {
+export function conversationMarkdown(title: string, messages: { role: string; content: string; tools?: { tool: string; ok?: boolean }[] }[], exportedAt = ''): string {
   const out = [`# ${title || 'AI 投研对话'}`, '']
   if (exportedAt) out.push(`> 导出时间：${exportedAt}`, '')
   for (const m of messages ?? []) {
@@ -171,7 +191,7 @@ export function conversationMarkdown(title, messages, exportedAt = '') {
 }
 
 /** 规范化服务端保存的工具轨迹。 */
-export function normalizeToolCalls(raw) {
+export function normalizeToolCalls(raw: unknown): ChatTool[] {
   if (!Array.isArray(raw)) return []
   return raw.filter((t) => t && typeof t.tool === 'string').map((t, i) => ({
     callId: String(t.callId ?? `saved-${i}`),

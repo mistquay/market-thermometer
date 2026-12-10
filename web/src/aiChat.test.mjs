@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { aiPageContext, conversationMarkdown, createSSEParser, describeAIContext, noteTarget, normalizeToolCalls, publishAIContext, quickPrompts, toolLabel } from './aiChat.mjs'
+import { aiPageContext, conversationMarkdown, createSSEParser, describeAIContext, noteTarget, normalizeToolCalls, publishAIContext, quickPrompts, toolLabel } from './aiChat.ts'
 
 const read = (name) => readFile(new URL(`./${name}`, import.meta.url), 'utf8')
 

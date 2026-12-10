@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Maximize2, RotateCcw, Sparkles, X } from 'lucide-react'
 import { api } from '../api'
-import { aiPageContext, describeAIContext, noteTarget, quickPrompts, type AIPageContext } from '../aiChat.mjs'
+import { aiPageContext, describeAIContext, noteTarget, quickPrompts, type AIPageContext } from '../aiChat'
 import { AIComposer, AIMessages, AINotConfiguredHint, saveAINote } from './AIChatView'
 import { useAIChat, type ChatMessage } from './useAIChat'
 import { useToast } from './Feedback'
