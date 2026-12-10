@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 )
 
 type blockedIndexSource struct {
+	mu   sync.Mutex // “只同步核心指标”并发拉取各指标
 	from map[ds.MetricID]time.Time
 }
 
@@ -23,7 +25,9 @@ func (s *blockedIndexSource) Provides() []ds.MetricID {
 }
 
 func (s *blockedIndexSource) Fetch(_ context.Context, id ds.MetricID, from, _ time.Time) ([]ds.Point, error) {
+	s.mu.Lock()
 	s.from[id] = from
+	s.mu.Unlock()
 	return nil, &ds.HTTPError{Status: 403}
 }
 
