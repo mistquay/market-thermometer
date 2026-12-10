@@ -2,7 +2,6 @@ package ext
 
 import (
 	"context"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,12 +9,7 @@ import (
 )
 
 func TestPythonStrategyExample(t *testing.T) {
-	py, err := exec.LookPath("python")
-	if err != nil {
-		if py, err = exec.LookPath("python3"); err != nil {
-			t.Skip("python not found")
-		}
-	}
+	py := requirePython(t)
 	dir, _ := filepath.Abs("../../../examples/plugins/py_strategy")
 	p, err := Install(Spec{Dir: dir, Command: []string{py, "-I", "main.py"}, Timeout: 10 * time.Second})
 	if err != nil {
@@ -31,12 +25,7 @@ func TestPythonStrategyExample(t *testing.T) {
 
 // TestPythonExample 用真实的 Python 运行 examples/plugins/csv_source，验证 SDK 与协议（本机没有 Python 时跳过）。
 func TestPythonExample(t *testing.T) {
-	py, err := exec.LookPath("python")
-	if err != nil {
-		if py, err = exec.LookPath("python3"); err != nil {
-			t.Skip("python not found")
-		}
-	}
+	py := requirePython(t)
 	dir, _ := filepath.Abs("../../../examples/plugins/csv_source")
 	p, err := Load(Spec{Dir: dir, Command: []string{py, "-I", "main.py"}, Timeout: 20 * time.Second})
 	if err != nil {
