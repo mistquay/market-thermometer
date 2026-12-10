@@ -195,7 +195,7 @@ func TestMultiFactorScreenAppliesToBacktestAndSimProposal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first := res.Rebalances[0]; first.Universe != 0 || len(first.Picks) != 0 {
+	if first := res.Rebalances[0]; first.Universe != 0 || first.Picks == nil || len(first.Picks) != 0 {
 		t.Fatalf("首日没有 20 日涨幅数据，按选股器口径不通过条件：%+v", first)
 	}
 	for _, reb := range res.Rebalances {

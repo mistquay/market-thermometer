@@ -387,7 +387,7 @@ func SelectMultiFactor(stocks []MFStock, spec MultiFactorSpec) ([]MFPick, int, [
 		return pool[order[a]].Code < pool[order[b]].Code
 	})
 	perIndustry := map[string]int{}
-	var picks []MFPick
+	picks := []MFPick{} // 空仓期也序列化为 []（前端按数组读取）
 	var vols []float64
 	for _, i := range order {
 		if len(picks) >= spec.TopN {
