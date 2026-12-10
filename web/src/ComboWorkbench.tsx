@@ -1,9 +1,8 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, signedPct } from './fmt'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Play, Plus, X } from 'lucide-react'
 import { api, type ComboMetrics, type ComboResult, type ComboRun, type CustomStrategyItem } from './api'
 import EChart, { cssVar } from './EChart'
-import { pct } from './temperature'
 import { useTheme } from './theme'
 import ResearchReportActions from './ResearchReport'
 import { comboReport } from './researchReports'
@@ -83,11 +82,11 @@ function ComboReport({ result }: { result: ComboResult }) {
   return <>
     <ResearchReportActions report={comboReport(result)} />
     <section className="panel space-y-2 p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2"><strong>净值与回撤</strong><span className="muted small mono">{dates[0]} – {dates.at(-1)} · {dates.length} 个共同交易日 · 再平衡 {result.rebalances} 次{result.costBps ? ` · 累计交易成本 ${pct(-(result.totalCost ?? 0))}（${result.costBps}bp）` : ''}</span></div>
+      <div className="flex flex-wrap items-baseline justify-between gap-2"><strong>净值与回撤</strong><span className="muted small mono">{dates[0]} – {dates.at(-1)} · {dates.length} 个共同交易日 · 再平衡 {result.rebalances} 次{result.costBps ? ` · 累计交易成本 ${signedPct(-(result.totalCost ?? 0))}（${result.costBps}bp）` : ''}</span></div>
       <EChart height={284} option={{ tooltip: { trigger: 'axis' }, legend: { type: 'scroll', top: 2 }, grid: { left: 48, right: 18, top: 34, bottom: 24 },
         xAxis: { type: 'category', data: dates, boundaryGap: false }, yAxis: { type: 'value', scale: true }, series: equity }} />
-      <EChart height={132} option={{ tooltip: { trigger: 'axis', valueFormatter: (value: unknown) => pct(Number(value)) }, grid: { left: 48, right: 18, top: 6, bottom: 22 },
-        xAxis: { type: 'category', data: dates, boundaryGap: false }, yAxis: { type: 'value', axisLabel: { formatter: (value: number) => pct(value, 0) } },
+      <EChart height={132} option={{ tooltip: { trigger: 'axis', valueFormatter: (value: unknown) => signedPct(Number(value)) }, grid: { left: 48, right: 18, top: 6, bottom: 22 },
+        xAxis: { type: 'category', data: dates, boundaryGap: false }, yAxis: { type: 'value', axisLabel: { formatter: (value: number) => signedPct(value, 0) } },
         series: [{ type: 'line', name: '母组合回撤', data: result.drawdown, showSymbol: false, lineStyle: { color: cssVar('--accent') }, areaStyle: { opacity: 0.16 } }] }} />
     </section>
     <section className="panel space-y-2 p-3">
@@ -106,19 +105,19 @@ function ComboReport({ result }: { result: ComboResult }) {
       <div className="flex flex-wrap justify-between gap-2"><strong>子策略日收益相关性</strong><span className="small muted">Pearson · 共同交易日</span></div>
       <div className="table-scroll"><table className="table static corr"><thead><tr><th>子策略</th>{labels.map(label => <th key={label}>{label}</th>)}<th>初始权重</th><th>期末权重</th><th title="逐日（上一日权重 × 当日收益）累计，合计减去交易成本等于母组合累计收益">收益贡献</th></tr></thead>
         <tbody>{labels.map((label, i) => <tr key={label}><th scope="row">{label}</th>{result.correlation[i].map((value, j) => <td key={labels[j]} className="num mono">{metricNumber(value)}</td>)}
-          <td className="num mono">{pct(result.initialWeights[i])}</td><td className="num mono">{pct(result.finalWeights[i])}</td><td className="num mono">{pct(result.contributions?.[i])}</td></tr>)}</tbody>
+          <td className="num mono">{signedPct(result.initialWeights[i])}</td><td className="num mono">{signedPct(result.finalWeights[i])}</td><td className="num mono">{signedPct(result.contributions?.[i])}</td></tr>)}</tbody>
       </table></div>
     </section>
     <section className="panel space-y-2 p-3">
       <div className="flex flex-wrap justify-between gap-2"><strong>分年度收益</strong><span className="small muted">对照 {comparison.benchmarkMember}</span></div>
       <div className="table-scroll"><table className="table static"><thead><tr><th>年份</th><th className="num">母组合</th><th className="num">对照</th><th className="num">超额</th><th className="num">最大回撤</th></tr></thead><tbody>
-        {result.yearly.map(year => <tr key={year.year}><td>{year.year}</td><td className="num mono">{pct(year.return)}</td><td className="num mono">{pct(year.benchmark)}</td><td className="num mono">{pct(year.excess)}</td><td className="num mono">{pct(year.maxDD)}</td></tr>)}
+        {result.yearly.map(year => <tr key={year.year}><td>{year.year}</td><td className="num mono">{signedPct(year.return)}</td><td className="num mono">{signedPct(year.benchmark)}</td><td className="num mono">{signedPct(year.excess)}</td><td className="num mono">{signedPct(year.maxDD)}</td></tr>)}
       </tbody></table></div>
     </section>
   </>
 }
 
 function MetricRow({ label, metrics }: { label: string; metrics?: ComboMetrics }) {
-  return <tr><td>{label}</td><td className="nowrap">{metrics ? `${metrics.from} – ${metrics.to}` : '—'}</td><td className="num mono">{pct(metrics?.totalRet)}</td>
-    <td className="num mono">{pct(metrics?.cagr)}</td><td className="num mono">{metricNumber(metrics?.sharpe ?? null)}</td><td className="num mono">{pct(metrics?.maxDD)}</td></tr>
+  return <tr><td>{label}</td><td className="nowrap">{metrics ? `${metrics.from} – ${metrics.to}` : '—'}</td><td className="num mono">{signedPct(metrics?.totalRet)}</td>
+    <td className="num mono">{signedPct(metrics?.cagr)}</td><td className="num mono">{metricNumber(metrics?.sharpe ?? null)}</td><td className="num mono">{signedPct(metrics?.maxDD)}</td></tr>
 }

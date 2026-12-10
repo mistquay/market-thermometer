@@ -1,16 +1,13 @@
+import { pct, signedPct } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Play, Save, Trash2 } from 'lucide-react'
 import { api, ApiError, type MultiFactorRebalance, type MultiFactorResult, type MultiFactorSpec, type MultiFactorStrategy } from './api'
 import EChart, { type EChartsOption } from './EChart'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
-import { pct } from './temperature'
 import { MF_FACTORS, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight } from './multiFactor'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { multiFactorReport } from './researchReports'
-
-// 无符号百分比（换手、成本、权重）；涨跌类数字仍用带符号的 pct。
-const plainPct = (x: number, digits = 1) => (Number.isFinite(x) ? `${(x * 100).toFixed(digits)}%` : '—')
 
 // P9-C4 多股多因子截面回测工作台：本地全市场复权日线 + 估值 / 财报 / 分红 + 通达信主行业，
 // 决策日 T 选股、T+1 收盘调仓，严格无未来函数；方案可保存并在模拟盘生成当期调仓提案。
@@ -186,7 +183,7 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
           <section className="panel space-y-2 p-3">
             <strong>分年度收益</strong>
             <div className="table-scroll"><table className="table static"><thead><tr><th>年份</th><th className="num">组合</th><th className="num">沪深300</th><th className="num">超额</th><th className="num">最大回撤</th></tr></thead><tbody>
-              {result.yearly.map((y) => <tr key={y.year}><td>{y.year}</td><td className="num mono">{pct(y.return)}</td><td className="num mono">{pct(y.benchmark)}</td><td className="num mono">{pct(y.excess)}</td><td className="num mono">{pct(y.maxDD)}</td></tr>)}
+              {result.yearly.map((y) => <tr key={y.year}><td>{y.year}</td><td className="num mono">{signedPct(y.return)}</td><td className="num mono">{signedPct(y.benchmark)}</td><td className="num mono">{signedPct(y.excess)}</td><td className="num mono">{signedPct(y.maxDD)}</td></tr>)}
             </tbody></table></div>
           </section>
           <section className="panel space-y-2 p-3">
@@ -197,8 +194,8 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
                   <td className="mono nowrap">{r.decision}</td>
                   <td className="mono nowrap">{r.exec}</td>
                   <td className="num mono">{r.universe}</td>
-                  <td className="num mono">{plainPct(r.turnover)}</td>
-                  <td className="num mono">{plainPct(r.cost, 2)}</td>
+                  <td className="num mono">{pct(r.turnover)}</td>
+                  <td className="num mono">{pct(r.cost, 2)}</td>
                   <td className="text-xs">{blockedText(r)}</td>
                   <td className="text-xs">
                     <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-left text-[var(--accent)]" onClick={() => setOpenRebalance((k) => k === r.decision ? '' : r.decision)}>
@@ -206,7 +203,7 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
                     </button>
                     {openRebalance === r.decision && (
                       <ul className="m-0 mt-1 list-none p-0">
-                        {r.picks.map((p) => <li key={p.code}><a className="mono" href={`#/quote/stock/${p.code}`}>{p.code}</a> {p.name} · {p.score.toFixed(1)} · {p.industry || '未分类'} · {plainPct(p.weight)}</li>)}
+                        {r.picks.map((p) => <li key={p.code}><a className="mono" href={`#/quote/stock/${p.code}`}>{p.code}</a> {p.name} · {p.score.toFixed(1)} · {p.industry || '未分类'} · {pct(p.weight)}</li>)}
                       </ul>
                     )}
                   </td>

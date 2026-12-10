@@ -1,9 +1,9 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, signedPct } from './fmt'
 import { useMemo, useState } from 'react'
 import { AlertCircle, ArrowDownRight, ArrowUpRight, Info } from 'lucide-react'
 import type { BtResult } from './api'
 import EChart, { type EChartsOption } from './EChart'
-import { fmt, pct, TIER_TEXT } from './temperature'
+import { fmt, TIER_TEXT } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
 
 const SOURCES = [
@@ -199,11 +199,11 @@ export default function BacktestSignals({ r, split }: { r: BtResult; split: stri
                           <div className="flex items-center justify-between text-xs">
                             <span className="font-medium text-[var(--ink-2)]">{h} 交易日后</span>
                             <div className="flex items-center gap-2 mono">
-                              <span className={`font-semibold ${dirClass(med)}`}>{pct(med)}</span>
+                              <span className={`font-semibold ${dirClass(med)}`}>{signedPct(med)}</span>
                               {edge !== null && (
                                 <span
                                   className={`text-[11px] ${goodEdge ? 'text-[var(--ok)]' : 'text-[var(--ink-3)]'}`}
-                                  title={`同期任意一天买入中位收益 ${pct(baseMed)}`}
+                                  title={`同期任意一天买入中位收益 ${signedPct(baseMed)}`}
                                 >
                                   ({edge > 0 ? '+' : ''}
                                   {fmtNumber(edge * 100,1)}% vs 基准)
@@ -241,7 +241,7 @@ export default function BacktestSignals({ r, split }: { r: BtResult; split: stri
                     <span className="text-[var(--ink-2)]">
                       {side === 1 ? '60日最大浮亏中位 (MAE)' : '60日最大踏空中位 (MAE)'}
                     </span>
-                    <span className={`mono font-semibold ${side === 1 ? 'down' : 'up'}`}>{pct(g.maeMedian)}</span>
+                    <span className={`mono font-semibold ${side === 1 ? 'down' : 'up'}`}>{signedPct(g.maeMedian)}</span>
                   </div>
                 </>
               )}
@@ -259,7 +259,7 @@ export default function BacktestSignals({ r, split }: { r: BtResult; split: stri
             </strong>
             <span className="text-xs text-[var(--ink-2)]">
               基准为任意一天随机买入的同期中位收益：
-              {horizons.map((h, i) => `${h}日 ${pct(r.baseRate[i]?.median)}`).join(' · ')}
+              {horizons.map((h, i) => `${h}日 ${signedPct(r.baseRate[i]?.median)}`).join(' · ')}
             </span>
           </div>
           <div className="p-3">
@@ -334,10 +334,10 @@ export default function BacktestSignals({ r, split }: { r: BtResult; split: stri
                       <td className="nowrap text-xs">{s.tier ? TIER_TEXT[s.tier] : '—'}</td>
                       {s.rets.map((x, k) => (
                         <td key={k} className={`num mono ${dirClass(x)} ${k === refIdx && x !== null ? (hit ? 'font-semibold' : 'opacity-75') : ''}`}>
-                          {pct(x)}
+                          {signedPct(x)}
                         </td>
                       ))}
-                      <td className="num mono text-[var(--ink-2)]">{pct(s.mae)}</td>
+                      <td className="num mono text-[var(--ink-2)]">{signedPct(s.mae)}</td>
                       <td className="max-w-xs truncate text-xs text-[var(--ink-2)]" title={s.reason}>
                         {s.reason || '—'}
                       </td>

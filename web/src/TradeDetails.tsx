@@ -1,8 +1,7 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, signedPct } from './fmt'
 import { useMemo, useState } from 'react'
 import { CandlestickChart, Download } from 'lucide-react'
 import type { CustomTarget, CustomTrade } from './api'
-import { pct } from './temperature'
 
 type Trade = CustomTrade & { code?: string }
 type Filter = 'all' | 'profit' | 'loss' | 'open'
@@ -78,7 +77,7 @@ export default function TradeDetails({ trades, target, filename }: { trades: rea
             <td className="num nowrap">{tr.tranches ?? 1} 批</td><td className="small">{tr.buyWhy}</td>
             <td className="mono small nowrap">{tr.sellDate}{tr.open && <span className="tag tag-cold ml-1">持仓中</span>}</td>
             <td className="num mono small">{fmtNumber(tr.sellPrice,2)}</td><td className="small">{tr.sellWhy}</td>
-            <td className="num mono small nowrap">{tr.holdDays} 天</td><td className={`num mono small font-semibold ${tr.ret >= 0 ? 'up' : 'down'}`}>{pct(tr.ret, 2)}</td>
+            <td className="num mono small nowrap">{tr.holdDays} 天</td><td className={`num mono small font-semibold ${tr.ret >= 0 ? 'up' : 'down'}`}>{signedPct(tr.ret, 2)}</td>
             {target && <td className="nowrap"><a className="btn btn-ghost" href={`#/quote?${new URLSearchParams({
               kind: target.kind, code: target.code, date: tr.buyDate, end: tr.sellDate, ...(tr.open ? { open: '1' } : {}),
             })}`}><CandlestickChart className="h-3.5 w-3.5" aria-hidden />定位 K 线</a></td>}

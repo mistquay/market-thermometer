@@ -1,9 +1,8 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, signedPct } from './fmt'
 import { memo, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { api, type CryptoDirection, type CryptoFunding, type CryptoResonance, type CryptoTick, type CryptoTickerSnapshot } from './api'
 import EChart, { cssVar } from './EChart'
-import { pct } from './temperature'
 import { useTheme } from './theme'
 import { marketPalette, type Market } from './marketPalette'
 import { DerivativesBadges } from './CryptoPerpPanel'
@@ -36,7 +35,7 @@ const TickerCard = memo(function TickerCard({ symbol, active, snapshot, live, on
 
   return <button type="button" onClick={() => onSelect(symbol)} aria-pressed={active} className="panel min-w-36 shrink-0 text-left p-2.5"
     style={active ? { borderColor: 'var(--accent)', backgroundColor: 'var(--accent-soft)' } : undefined}>
-    <span className="flex items-center justify-between gap-2 text-xs"><strong>{symbol}</strong><span className={change == null ? 'muted' : change >= 0 ? colors.upClass : colors.downClass}>{pct(change == null ? null : change / 100, 2)}</span></span>
+    <span className="flex items-center justify-between gap-2 text-xs"><strong>{symbol}</strong><span className={change == null ? 'muted' : change >= 0 ? colors.upClass : colors.downClass}>{signedPct(change == null ? null : change / 100, 2)}</span></span>
     <span className="block text-lg font-semibold mono">{tick?.price ? `$${tick.price.toLocaleString('en-US', { maximumFractionDigits: tick.price >= 100 ? 2 : 6 })}` : '—'}</span>
     {points.length > 1 && <EChart height={36} option={{ animation: false, grid: { left: 1, right: 1, top: 2, bottom: 2 },
       xAxis: { type: 'time', show: false }, yAxis: { type: 'value', show: false, scale: true },
@@ -65,8 +64,8 @@ export function CryptoSignals({ symbol, intervals, syncing, market }: { symbol: 
       </div>)}
     </div>
     {funding && <div className="border-l border-[var(--line)] pl-2 text-xs" title="按当前费率与结算间隔简单年化">
-      <div><strong>资金费率</strong> <span className="mono">{pct(funding.rate, 4)}</span> <span className="muted uppercase">{funding.source}</span></div>
-      <div className="muted">{funding.hours ? `${funding.hours} 小时结算 · ` : ''}简单年化 {pct(funding.annual, 2)}</div>
+      <div><strong>资金费率</strong> <span className="mono">{signedPct(funding.rate, 4)}</span> <span className="muted uppercase">{funding.source}</span></div>
+      <div className="muted">{funding.hours ? `${funding.hours} 小时结算 · ` : ''}简单年化 {signedPct(funding.annual, 2)}</div>
     </div>}
   </section>
 }

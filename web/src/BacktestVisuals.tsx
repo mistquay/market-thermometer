@@ -1,8 +1,7 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, signedPct } from './fmt'
 import { useMemo, useState, type ReactNode } from 'react'
 import EChart, { type EChartsOption } from './EChart'
 import { drawdownSeries, monthlyReturns, relativeEquity, rollingReturns, tradeDistribution, type TradeObservation } from './backtestVisualData'
-import { pct } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
 
 type Mode = 'equity' | 'log' | 'alpha'
@@ -119,7 +118,7 @@ export default function BacktestVisuals({ dates, equity, benchEquity, position, 
         <table className="table static text-xs tabular-nums">
           <thead><tr><th scope="col">年份</th>{Array.from({ length: 12 }, (_, i) => <th key={i} scope="col" className="num">{i + 1}月</th>)}<th scope="col" className="num">全年</th></tr></thead>
           <tbody>{months.map(row => <tr key={row.year}>
-            <th scope="row">{row.year}</th>{[...row.months, row.total].map((v, i) => <td key={i} className={`num whitespace-nowrap ${i === 12 ? 'font-semibold' : ''}`} style={cell(v)}>{pct(v !== null && Math.abs(v) < 0.0005 ? 0 : v)}</td>)}
+            <th scope="row">{row.year}</th>{[...row.months, row.total].map((v, i) => <td key={i} className={`num whitespace-nowrap ${i === 12 ? 'font-semibold' : ''}`} style={cell(v)}>{signedPct(v !== null && Math.abs(v) < 0.0005 ? 0 : v)}</td>)}
           </tr>)}</tbody>
         </table>
       </div>

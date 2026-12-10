@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { bigNum, fmtNumber, money, pct, round, signedPct } from './fmt.ts'
+import { bigNum, fmtNumber, money, pct, round, signedPct, usdMoney } from './fmt.ts'
 
 test('formatters render missing and non-finite values as em dash', () => {
   for (const value of [null, undefined, NaN, Infinity, -Infinity]) assert.equal(fmtNumber(value), '—')
@@ -17,4 +17,24 @@ test('formatters use stable numeric and sign conventions', () => {
   assert.equal(round(1.236, 2), 1.24)
 })
 
+test('pct is unsigned while signedPct marks gains with + and leaves zero bare', () => {
+  assert.equal(pct(0.0123, 2), '1.23%')
+  assert.equal(pct(-0.0123, 2), '-1.23%')
+  assert.equal(signedPct(0.0123, 2), '+1.23%')
+  assert.equal(signedPct(-0.0123, 2), '-1.23%')
+  // 与原 temperature.pct 一致：0 不加正号。
+  assert.equal(signedPct(0), '0.0%')
+  assert.equal(signedPct(NaN), '—')
+  assert.equal(signedPct(0.5), '+50.0%')
+})
 
+test('money keeps CNY grouping and usdMoney keeps the Polymarket dollar style', () => {
+  assert.equal(money(-1234567.891), '-1,234,567.89')
+  assert.equal(money(null), '—')
+  assert.equal(usdMoney(12.5), '$12.50')
+  assert.equal(usdMoney(-12.5), '−$12.50')
+  assert.equal(usdMoney(0), '$0.00')
+  assert.equal(usdMoney(1234.5), '$1234.50')
+  assert.equal(usdMoney(0.123, 3), '$0.123')
+  assert.equal(usdMoney(undefined), '—')
+})
