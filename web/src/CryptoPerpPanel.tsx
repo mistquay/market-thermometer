@@ -8,7 +8,7 @@ import { fmtNumber } from './fmt'
 import {
   PERP_SETTINGS_HREF, basisIncomplete, chartTimeLabel, fmtAnnualPct, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, insufficientSignals,
   liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, panelVenue, signalBadgeLabel, triggeredSignals, type LiqRow,
-} from './cryptoPerp.mjs'
+} from './cryptoPerp'
 import { SetCompositeAlertButton } from './PriceAlerts'
 import { perpAlertPreset } from './compositeConditions'
 

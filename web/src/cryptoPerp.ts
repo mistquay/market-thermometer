@@ -1,9 +1,14 @@
 // X4：合约指标面板纯逻辑——面板交易所默认、信号 status 过滤、强平行文案/5 分钟合计/汇总文案、
 // 基差数据不足判断与数值格式化。UI 组件只消费这些结果。
+import type { DerivativesSignal } from './api'
+
+export type LiqRow =
+  | { kind: 'liq'; time: number; side: 'long' | 'short'; price: number; qty: number | null; qtyUsd: number | null }
+  | { kind: 'summary'; count: number; qtyUsd: number; qtyUsdMissing: number; from: number; to: number }
 
 // panelVenue：面板默认交易所（跟随页面选择）。页面 venue 为 okx/binance 且在 perp.venues 里时用之；
 // 否则（自动或不在列表）用 perp.venues[0]。perp.venues 为空返回 ''。
-export function panelVenue(pageVenue, perpVenues) {
+export function panelVenue(pageVenue: string, perpVenues: string[] | undefined | null): string {
   const list = Array.isArray(perpVenues) ? perpVenues.filter(v => v === 'okx' || v === 'binance') : []
   if (list.length === 0) return ''
   if ((pageVenue === 'okx' || pageVenue === 'binance') && list.includes(pageVenue)) return pageVenue
@@ -11,21 +16,21 @@ export function panelVenue(pageVenue, perpVenues) {
 }
 
 // 只把 status==='triggered' 当信号（RQ4）；insufficient 仅用于「数据不足」说明，不做徽标。
-export function triggeredSignals(signals) {
+export function triggeredSignals(signals: DerivativesSignal[] | undefined | null): DerivativesSignal[] {
   return (Array.isArray(signals) ? signals : []).filter(s => s && s.status === 'triggered')
 }
-export function insufficientSignals(signals) {
+export function insufficientSignals(signals: DerivativesSignal[] | undefined | null): DerivativesSignal[] {
   return (Array.isArray(signals) ? signals : []).filter(s => s && s.status === 'insufficient')
 }
-export function signalBadgeLabel(kind) {
+export function signalBadgeLabel(kind: string): string {
   return kind === 'overheat' ? '杠杆过热' : kind === 'freeze' ? '冰点' : ''
 }
 
 // liqSideLabel：强平行方向短标签（RS3：lg:w-80 窄列下一行显示完整，全称放 title）。
-export function liqSideLabel(side) {
+export function liqSideLabel(side: string): string {
   return side === 'long' ? '多爆' : side === 'short' ? '空爆' : '—'
 }
-export function liqSideTitle(side) {
+export function liqSideTitle(side: string): string {
   return side === 'long' ? '多头爆仓' : side === 'short' ? '空头爆仓' : ''
 }
 
@@ -33,43 +38,43 @@ export function liqSideTitle(side) {
 const shClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
 const shStamp = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 // liqTimeLabel：强平行时间 HH:mm:ss。
-export function liqTimeLabel(ms) {
+export function liqTimeLabel(ms: number): string {
   return shClock.format(new Date(ms))
 }
 // chartTimeLabel：图表 tooltip 时间 MM-DD HH:mm。
-export function chartTimeLabel(ms) {
+export function chartTimeLabel(ms: number): string {
   const p = Object.fromEntries(shStamp.formatToParts(new Date(ms)).map(x => [x.type, x.value]))
   return `${p.month}-${p.day} ${p.hour}:${p.minute}`
 }
 
 // 数值格式化：费率 4 位小数百分比、年化 1 位百分比、金额按万/亿缩写、价格按加密精度。
-export function fmtRatePct(rate) {
+export function fmtRatePct(rate: number | null | undefined): string {
   return rate == null || !Number.isFinite(rate) ? '—' : `${(rate * 100).toFixed(4)}%`
 }
-export function fmtAnnualPct(annual) {
+export function fmtAnnualPct(annual: number | null | undefined): string {
   return annual == null || !Number.isFinite(annual) ? '—' : `${(annual * 100).toFixed(1)}%`
 }
-export function fmtUsdAbbr(value) {
+export function fmtUsdAbbr(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return '—'
   const abs = Math.abs(value)
   if (abs >= 1e8) return `${(value / 1e8).toFixed(1)} 亿`
   if (abs >= 1e4) return `${(value / 1e4).toFixed(1)} 万`
   return value.toLocaleString('en-US', { maximumFractionDigits: 2 })
 }
-export function cryptoPriceDigits(p) {
+export function cryptoPriceDigits(p: number): number {
   return p >= 100 ? 2 : p >= 1 ? 4 : 6
 }
-export function fmtLiqPrice(price) {
+export function fmtLiqPrice(price: number | null | undefined): string {
   return price == null || !Number.isFinite(price) ? '—' : price.toFixed(cryptoPriceDigits(price))
 }
-export function fmtLiqQty(qty) {
+export function fmtLiqQty(qty: number | null | undefined): string {
   if (qty == null || !Number.isFinite(qty)) return '—'
   return qty.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')
 }
 
 // liqTotals：最近 5 分钟多头/空头爆仓金额合计（只累加非空金额；汇总行无方向不计入）。
-export const LIQ_WINDOW_MS = 5 * 60 * 1000
-export function liqTotals(rows, nowMs) {
+export const LIQ_WINDOW_MS: number = 5 * 60 * 1000
+export function liqTotals(rows: LiqRow[] | undefined | null, nowMs: number): { long: number; short: number } {
   const cutoff = nowMs - LIQ_WINDOW_MS
   let long = 0
   let short = 0
@@ -83,7 +88,7 @@ export function liqTotals(rows, nowMs) {
 }
 
 // liqSummaryText：限流汇总行文案（含 qtyUsdMissing）。例「1 秒内 35 笔，合计 $1.2 万，其中 2 笔金额未知」。
-export function liqSummaryText(s) {
+export function liqSummaryText(s: { count: number; qtyUsd: number; qtyUsdMissing: number; from: number; to: number } | null | undefined): string {
   if (!s) return ''
   const secs = Math.max(1, Math.round((s.to - s.from) / 1000))
   let text = `${secs} 秒内 ${s.count} 笔`
@@ -94,10 +99,10 @@ export function liqSummaryText(s) {
 
 // basisIncomplete：已收盘点数少于 days × 24 × 0.8 时提示「该交易所现货数据不足，基差序列不完整」（RS2）。
 // 1 天窗口最多 24 个已收盘 1h 点，固定阈值 24 会必然误报；days 缺省按 7。
-export const BASIS_POINT_RATIO = 0.8
-export function basisIncomplete(basis, days) {
-  const d = Number.isFinite(days) && days > 0 ? days : 7
+export const BASIS_POINT_RATIO: number = 0.8
+export function basisIncomplete(basis: unknown[] | undefined | null, days?: number): boolean {
+  const d = Number.isFinite(days) && days! > 0 ? days! : 7
   return (Array.isArray(basis) ? basis.length : 0) < d * 24 * BASIS_POINT_RATIO
 }
 // P9-B3：永续未启用时的设置页直达链接（系统设置 → 网络代理、密码与存储 → 加密永续合约）。
-export const PERP_SETTINGS_HREF = '#/settings?tab=system'
+export const PERP_SETTINGS_HREF: string = '#/settings?tab=system'
