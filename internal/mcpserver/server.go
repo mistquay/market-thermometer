@@ -82,7 +82,7 @@ type Request struct {
 // IsNotification 表示没有 id（或 id 为 null）的通知，不需要回复。
 func (r Request) IsNotification() bool { return len(r.ID) == 0 || string(r.ID) == "null" }
 
-// ToolName 返回 tools/call 请求的工具名；其他方法或参数无法解析时返回空串。
+// ToolName 返回 tools/call 请求的原始工具名；其他方法或参数无法解析时返回空串。
 func (r Request) ToolName() string {
 	if r.Method != "tools/call" {
 		return ""
@@ -93,7 +93,7 @@ func (r Request) ToolName() string {
 	if json.Unmarshal(r.Params, &p) != nil {
 		return ""
 	}
-	return strings.TrimSpace(p.Name)
+	return p.Name // 与 callTool 分发时使用的名称完全一致（不做裁剪）
 }
 
 // RPCError 是 JSON-RPC 错误对象。

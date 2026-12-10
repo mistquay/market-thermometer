@@ -46,7 +46,10 @@ func TestStatelessHandle(t *testing.T) {
 		t.Fatalf("unknown method = %+v", r)
 	}
 
-	req, _, ok := Parse([]byte(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":" slow_tool ","arguments":{}}}`))
+	if padded, _, _ := Parse([]byte(`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":" slow_tool "}}`)); padded.ToolName() != " slow_tool " {
+		t.Fatalf("ToolName must match the dispatched name exactly: %q", padded.ToolName())
+	}
+	req, _, ok := Parse([]byte(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"slow_tool","arguments":{}}}`))
 	if !ok || req.ToolName() != "slow_tool" {
 		t.Fatalf("ToolName = %q ok=%v", req.ToolName(), ok)
 	}

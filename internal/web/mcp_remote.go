@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"market-thermometer/internal/ai/tools"
 	"market-thermometer/internal/mcpserver"
 	"market-thermometer/internal/store"
 )
@@ -237,6 +238,10 @@ func (s *Server) mcpEndpoint(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tool := req.ToolName()
+	auditTarget := "(unknown)" // 只记录已注册的工具名，避免把客户端任意字符串写进审计
+	if slices.ContainsFunc(s.AIToolRegistry().Infos(), func(i tools.Info) bool { return i.Name == tool }) {
+		auditTarget = tool
+	}
 	started := time.Now()
 	var resp *mcpserver.Response
 	if mcpHeavyTools[tool] {
@@ -254,7 +259,7 @@ func (s *Server) mcpEndpoint(w http.ResponseWriter, r *http.Request) {
 		outcome = "tool_error"
 	}
 	// 审计写失败不影响主流程；客户端断开后仍要落库，故去掉取消。
-	_ = s.store.AddAudit(context.WithoutCancel(r.Context()), "mcp", "mcp.call", tool, map[string]any{
+	_ = s.store.AddAudit(context.WithoutCancel(r.Context()), "mcp", "mcp.call", auditTarget, map[string]any{
 		"tokenId":    tok.ID,
 		"tokenName":  tok.Name,
 		"outcome":    outcome,
