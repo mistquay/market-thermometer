@@ -48,3 +48,71 @@ export function withModuleDefaults(saved: Record<string, boolean> | null | undef
 export function minimalModules(current: Record<string, boolean>): Record<string, boolean> {
   return { ...current, ...Object.fromEntries(MODULE_DEFS.map((def) => [def.key, false])) }
 }
+
+// WP-21：场景工作模式预设。本质是一次性批量设置上面这些模块开关（走现有 PUT /api/modules），
+// 不安装、不启用任何插件；应用后仍可逐项调整或撤销。「今日市场」「选股与看盘」「AI 副驾」「数据同步」等常驻页面不受影响。
+
+export type ModulePreset = {
+  key: string
+  label: string
+  desc: string
+  /** 对 MODULE_DEFS 里每个模块键都给出明确开关：PUT /api/modules 是逐键合并，要关闭的键必须显式写 false。 */
+  modules: Record<string, boolean>
+}
+
+export const MODULE_PRESETS: ModulePreset[] = [
+  {
+    key: 'ashare',
+    label: 'A 股择时与选股',
+    desc: '温度计择时 + 选股看盘：保留策略回测与温度计实验室、模拟交易、研究笔记和首页盘中卡片，隐藏组合定投与加密/预测模块。',
+    modules: { backtest: true, portfolio: false, sim: true, notes: true, crypto: false, predict: false, tdxUnusual: true, tdxTopBoard: true },
+  },
+  {
+    key: 'quant',
+    label: '全市场量化',
+    desc: '全市场多因子与组合研究：开启策略回测、组合与定投（组合优化与归因）、模拟交易跟单和研究笔记，隐藏首页盘中卡片与加密/预测模块。',
+    modules: { backtest: true, portfolio: true, sim: true, notes: true, crypto: false, predict: false, tdxUnusual: false, tdxTopBoard: false },
+  },
+  {
+    key: 'global',
+    label: '加密与预测市场',
+    desc: '7×24 加密行情与 Polymarket 预测市场：开启两者并保留研究笔记，隐藏 A 股回测、组合、模拟交易与首页盘中卡片。',
+    modules: { backtest: false, portfolio: false, sim: false, notes: true, crypto: true, predict: true, tdxUnusual: false, tdxTopBoard: false },
+  },
+]
+
+/** 应用预设：在生效值（含前端默认）之上覆盖全部已知模块键，清单之外的键原样保留；不修改入参。 */
+export function applyModulePreset(current: Record<string, boolean> | null | undefined, preset: ModulePreset): Record<string, boolean> {
+  return { ...withModuleDefaults(current), ...Object.fromEntries(MODULE_DEFS.map((def) => [def.key, preset.modules[def.key] === true])) }
+}
+
+export type ModulePresetDiff = {
+  turnOn: ModuleDef[]
+  turnOff: ModuleDef[]
+  unchanged: ModuleDef[]
+}
+
+/** 应用预设前的变更预览。按生效值比较（与「插件与模块」页显示的勾选状态一致），而不是后端原始返回。 */
+export function modulePresetDiff(current: Record<string, boolean> | null | undefined, preset: ModulePreset): ModulePresetDiff {
+  const effective = withModuleDefaults(current)
+  const diff: ModulePresetDiff = { turnOn: [], turnOff: [], unchanged: [] }
+  for (const def of MODULE_DEFS) {
+    const before = effective[def.key] === true
+    const after = preset.modules[def.key] === true
+    if (before === after) diff.unchanged.push(def)
+    else if (after) diff.turnOn.push(def)
+    else diff.turnOff.push(def)
+  }
+  return diff
+}
+
+/** 当前生效开关与哪个预设完全一致（只比较已知模块键）；都不一致时返回 null。 */
+export function matchModulePreset(current: Record<string, boolean> | null | undefined): ModulePreset | null {
+  const effective = withModuleDefaults(current)
+  return MODULE_PRESETS.find((preset) => MODULE_DEFS.every((def) => (effective[def.key] === true) === (preset.modules[def.key] === true))) ?? null
+}
+
+/** 将要开启的模块里需要配合插件使用的提示（预设本身不安装插件）。 */
+export function modulePresetPluginHints(diff: ModulePresetDiff): string[] {
+  return diff.turnOn.flatMap((def) => (def.pluginHint ? [`${def.label}：${def.pluginHint}`] : []))
+}
