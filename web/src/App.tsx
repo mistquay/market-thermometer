@@ -43,9 +43,10 @@ import JobStatusPill from './JobStatusPill'
 import { rememberPaletteVisit } from './paletteRoutes'
 import { AI_MODEL_SETTINGS_HREF } from './settingsTab'
 import { useToast } from './ui/Feedback'
-import { PAGE_META, activeWorkspaceKey, breadcrumbGroup, breadcrumbLabel, canonicalPath, fallbackPath, isPageEnabled, visibleWorkspaces, type WorkspaceKey } from './navigationModel'
+import { PAGE_META, activeWorkspaceKey, breadcrumbGroup, breadcrumbLabel, canonicalPath, disabledModuleOf, isPageEnabled, visibleWorkspaces, type WorkspaceKey } from './navigationModel'
 import { defaultModules, withModuleDefaults } from './moduleCatalog'
 import { WorkspaceSubnav } from './ui/WorkspaceSubnav'
+import { ModuleDisabled } from './ModuleDisabled'
 import { CriticalNewsBanner, NewsList, NewsProvider, useNews } from './newsStore'
 import { pageTitle } from './pageTitle'
 import { nextThemePreference, THEME_PREFERENCE_LABEL } from './themeMode'
@@ -221,15 +222,6 @@ export default function App() {
   }, [auth, overviewData])
 
   useEffect(() => {
-    if (auth !== 'in' || !modulesLoaded) return
-    if (isPageEnabled(path, modules)) return
-    const selected = ALL_PAGES.find((item) => item.path === path)
-    const next = fallbackPath(path, modules)
-    location.hash = `#/${next}`
-    if (next === 'overview') toast.info(`${selected?.label ?? ''}模块已关闭，已返回首页`)
-  }, [auth, modules, modulesLoaded, path, toast])
-
-  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
@@ -309,6 +301,8 @@ export default function App() {
   if (auth === 'out' || auth === 'setup') return <Login needsSetup={auth === 'setup'} onDone={() => setAuth('in')} />
 
   const page = ALL_PAGES.find((x) => x.path === path) ?? ALL_PAGES[0]
+  // V3：模块关闭时深链就地显示“未启用 → 启用”，不再静默跳回首页；模块设置读完之前先不判断，避免已启用的页面闪一下。
+  const disabledModule = disabledModuleOf(page.path, modules)
   const activeNav = activeWorkspaceKey(page.path)
 
   const renderNav = (compact: boolean, inDrawer = false) => (
@@ -519,7 +513,11 @@ export default function App() {
             <Suspense
               fallback={<SpinnerBlock className="min-h-[260px]" label="正在加载页面" />}
             >
-              {page.el()}
+              {disabledModule
+                ? (modulesLoaded
+                    ? <ModuleDisabled moduleKey={disabledModule} pageLabel={page.label} onEnabled={(next) => setModules(withModuleDefaults(next))} />
+                    : <SpinnerBlock className="min-h-[260px]" label="正在读取功能模块设置" />)
+                : page.el()}
             </Suspense>
           </ErrorBoundary>
         </main>
