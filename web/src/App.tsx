@@ -14,6 +14,7 @@ import {
   Layers,
   LogOut,
   Menu,
+  Monitor,
   Moon,
   NotebookPen,
   PanelLeftClose,
@@ -47,6 +48,7 @@ import { defaultModules, withModuleDefaults } from './moduleCatalog'
 import { WorkspaceSubnav } from './ui/WorkspaceSubnav'
 import { CriticalNewsBanner, NewsList, NewsProvider, useNews } from './newsStore'
 import { pageTitle } from './pageTitle'
+import { nextThemePreference, THEME_PREFERENCE_LABEL } from './themeMode'
 
 const Overview = lazy(() => import('./Overview'))
 const History = lazy(() => import('./History'))
@@ -157,7 +159,8 @@ export default function App() {
   const [overviewData, setOverviewData] = useState<OverviewData>()
   const [modules, setModules] = useState<Record<string, boolean>>(defaultModules)
   const [modulesLoaded, setModulesLoaded] = useState(false)
-  const { theme, toggleTheme } = useTheme()
+  const { preference, cyclePreference } = useTheme()
+  const nextPreference = nextThemePreference(preference)
   const toast = useToast()
 
   const loadModules = useCallback(() => {
@@ -297,7 +300,7 @@ export default function App() {
       link.download = 'market-thermometer-workspace.json'
       link.click()
     } },
-    { key: 'theme', title: theme === 'dark' ? '切换为浅色主题' : '切换为深色主题', search: 'theme dark light 明暗主题 切换暗亮主题', run: toggleTheme },
+    { key: 'theme', title: `主题切换为${THEME_PREFERENCE_LABEL[nextPreference]}`, search: 'theme dark light system 明暗主题 切换暗亮主题 跟随系统 深色 浅色', run: cyclePreference },
   ]
 
   if (auth === 'checking') {
@@ -496,12 +499,12 @@ export default function App() {
 
             <button
               type="button"
-              onClick={toggleTheme}
-              title={theme === 'dark' ? '切换为清爽浅色' : '切换为暗色终端'}
-              aria-label="切换明暗主题"
+              onClick={cyclePreference}
+              title={`主题：${THEME_PREFERENCE_LABEL[preference]}（点击切换为${THEME_PREFERENCE_LABEL[nextPreference]}）`}
+              aria-label={`主题：${THEME_PREFERENCE_LABEL[preference]}，点击切换为${THEME_PREFERENCE_LABEL[nextPreference]}`}
               className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink-2)] transition-colors hover:border-[var(--ink-3)] hover:text-[var(--ink)]"
             >
-              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              {preference === 'system' ? <Monitor className="h-4 w-4" /> : preference === 'dark' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
             </button>
           </div>
         </header>
