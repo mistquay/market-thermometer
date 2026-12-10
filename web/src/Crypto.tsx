@@ -18,7 +18,7 @@ import {
   applyVenueMarket, backfillDays, backfillVenue, cryptoTopic, fallbackNotice, hashVenueMarketChange, matchesChartSource,
   perpSupported, readStoredVenueMarket, resolveVenueMarket, venueLabel, venueOptions, writeStoredVenueMarket,
   type StoredVenueMarket,
-} from './cryptoVenue.mjs'
+} from './cryptoVenue'
 
 const IV_TEXT: Record<string, string> = { '1m': '1 分', '5m': '5 分', '15m': '15 分', '1h': '1 小时', '4h': '4 小时', '1d': '日线' }
 const IV_MS: Record<string, number> = {
