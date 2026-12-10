@@ -155,3 +155,45 @@ func TestApplyOfficialCalendarP10(t *testing.T) {
 		t.Fatal("PrevTradingDay 不应写库")
 	}
 }
+
+func TestMigrateTradeCalendarPurgesPre2026BuiltinRowsOnce(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if done, err := s.Setting(ctx, tradeCalendarPurgeKey); err != nil || done != "1" {
+		t.Fatalf("Open 后应已记录一次性清理标记：%q %v", done, err)
+	}
+	insert := func() {
+		t.Helper()
+		if _, err := s.db.Exec(`INSERT OR REPLACE INTO trade_calendar(trade_date,is_open,source,updated_at) VALUES
+			('2025-10-01',1,'builtin','x'),('2025-10-02',0,'szse','x'),('2026-10-08',1,'builtin','x')`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func() int {
+		t.Helper()
+		var n int
+		if err := s.db.QueryRow(`SELECT count(*) FROM trade_calendar`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	insert()
+	if err := s.migrateTradeCalendar(); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 3 {
+		t.Fatalf("已清理过时稳态 Open 不应再执行 DELETE，剩余 %d 行", n)
+	}
+	if _, err := s.db.Exec(`DELETE FROM meta WHERE key=?`, tradeCalendarPurgeKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.migrateTradeCalendar(); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 2 {
+		t.Fatalf("首次迁移应只删除 2026 年前的内置行，剩余 %d 行", n)
+	}
+	if done, err := s.Setting(ctx, tradeCalendarPurgeKey); err != nil || done != "1" {
+		t.Fatalf("清理后应写回标记：%q %v", done, err)
+	}
+}

@@ -21,8 +21,6 @@ jobs:
   go-portable:
     name: Go · portable (CGO=0)
     runs-on: ubuntu-latest
-    # 已知 CGO=0 下有 SQL 方言用例失败（方案 H1）。WP-2 合入后改为必须通过：删掉下一行。
-    continue-on-error: true
     env:
       CGO_ENABLED: '0'
     steps:
