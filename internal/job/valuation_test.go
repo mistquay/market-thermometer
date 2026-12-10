@@ -24,6 +24,7 @@ type valSource struct {
 	downloads []string
 	shareReqs []string
 	listErr   error
+	failFiles map[string]bool
 	collected map[string][]ds.ShareChange
 }
 
@@ -32,6 +33,9 @@ func (v *valSource) FinReports(_ context.Context, f ds.FinFile) ([]ds.FinReport,
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.downloads = append(v.downloads, f.Name)
+	if v.failFiles[f.Name] {
+		return nil, errors.New("download stalled")
+	}
 	return v.reports[f.Name], nil
 }
 func (v *valSource) ShareChanges(_ context.Context, code string) ([]ds.ShareChange, error) {
@@ -199,5 +203,37 @@ func TestValuationHealthDomain(t *testing.T) {
 	}
 	if d := ValuationHealthDomain(ValuationHealthInput{Expected: "2026-12-10"}); d.Status != HealthDisabled {
 		t.Fatalf("disabled: %+v", d)
+	}
+}
+
+// 某个报告期本地还没有任何版本时不做首次计算（TTM 会错）；已有旧版本的文件更新失败时沿用旧版本照常计算。
+func TestRunValuationWaitsForMissingPeriods(t *testing.T) {
+	ctx := context.Background()
+	r, st, src := newValuationRunner(t)
+	src.failFiles = map[string]bool{"gpcw20231231.zip": true}
+	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "partial" {
+		t.Fatalf("missing period: %+v %v", status, err)
+	}
+	if ext, _ := st.StockExt(ctx, "600519"); ext[2].TotalMV != nil {
+		t.Fatalf("computed without a full set of reports: %+v", ext[2])
+	}
+	src.failFiles = nil
+	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "done" {
+		t.Fatalf("after retry: %+v %v", status, err)
+	}
+	// 已有版本的文件更新失败：照常计算新的交易日
+	src.files[2].Hash = "b2"
+	src.failFiles = map[string]bool{"gpcw20231231.zip": true}
+	if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"600519": {{Date: "2024-11-04", Close: 13, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{"600519": {{Date: "2024-11-04", Open: 13, High: 13, Low: 13, Volume: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "partial" {
+		t.Fatalf("stale file: %+v %v", status, err)
+	}
+	if ext, _ := st.StockExt(ctx, "600519"); len(ext) != 4 || ext[3].TotalMV == nil || *ext[3].TotalMV != 1300 {
+		t.Fatalf("new day with an older file version: %+v", ext)
 	}
 }

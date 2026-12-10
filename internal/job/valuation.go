@@ -183,8 +183,8 @@ func (r *Runner) syncValuation(ctx, saveCtx context.Context, opts valuationOpts)
 	return res, nil
 }
 
-// syncFinFiles 下载哈希变了的报告期文件。返回财报是否齐全（清单可用且没有失败的文件）；
-// 清单不可用、本地也没有任何财报时报错。
+// syncFinFiles 下载哈希变了的报告期文件。返回财报是否齐全：每个报告期本地都有某个版本（更新失败的沿用旧版本；
+// 清单暂时不可用时沿用本地财报）。清单不可用、本地也没有任何财报时报错。
 func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSource, res *valuationResult) (bool, error) {
 	r.update(func(s *Status) { s.Current = "财报文件清单" })
 	files, err := src.FinFiles(ctx)
@@ -196,7 +196,7 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 		if serr == nil && codes > 0 {
 			r.logf("✗ 财报文件清单不可用，沿用本地财报：%v", err)
 			res.filesFailed++
-			return false, nil
+			return true, nil
 		}
 		return false, fmt.Errorf("财报文件清单：%w", err)
 	}
@@ -215,6 +215,7 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 	}
 	r.logf("个股估值：财报文件 %d 个需要下载（%s 至 %s）", len(todo), todo[0].Period, todo[len(todo)-1].Period)
 	r.update(func(s *Status) { s.Total, s.Done = len(todo), 0 })
+	missing := 0
 	for _, f := range todo {
 		if ctx.Err() != nil {
 			return false, nil
@@ -229,6 +230,9 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 				return false, nil
 			}
 			res.filesFailed++
+			if known[f.Name] == "" {
+				missing++ // 这个报告期本地还没有任何版本
+			}
 			r.logf("✗ 财报 %s：%v", f.Period, err)
 			continue
 		}
@@ -238,7 +242,7 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 		res.files++
 		r.update(func(s *Status) { s.Done++ })
 	}
-	return res.filesFailed == 0, nil
+	return missing == 0, nil
 }
 
 // syncShares 补齐还没有股本记录的股票（日常同步拉日线时会顺带更新已有的）。
