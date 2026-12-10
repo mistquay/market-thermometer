@@ -515,6 +515,12 @@ export type StyleGroup = {
 export type FreshnessKey = 'core' | 'stocks' | 'fundamentals' | 'cn-indices' | 'global-indices' | 'crypto'
 export type SourceHealth = { host: string; requests: number; successes: number; failures: number; forbidden: number; notImplemented: number; lastStatus: number; lastMs: number; lastAt: string }
 export type FreshnessSettings = { prewarmIndices: boolean; weeklyFundamentals: boolean; firstBackfill: boolean; fullStocksMode: 'delayed' | 'manual' }
+/** V7 顶栏市场状态（GET /api/market/status），时间以服务端北京时间为准。 */
+export type MarketStatus = {
+  now: string; date: string; tradingDay: boolean
+  phase: 'holiday' | 'pre' | 'auction' | 'preopen' | 'open' | 'lunch' | 'closing' | 'closed'
+  label: string; live: boolean; nextChange: string
+}
 export type FreshnessReport = { settings: FreshnessSettings; domains: {
   key: FreshnessKey; name: string; latest: string; expected: string; covered: number; current: number; total: number
   status: 'missing' | 'lagging' | 'partial' | 'fresh' | 'disabled'; detail?: string

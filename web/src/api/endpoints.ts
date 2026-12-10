@@ -125,6 +125,7 @@ import type {
   StrategyDraft,
   StrategyIndex,
   StyleGroup,
+  MarketStatus,
   StockBoards,
   TemperatureLabResp,
   TdxCapitalFlow,
@@ -381,6 +382,7 @@ export const api = {
   sectorETFs: () => request<Sufficiency & { asOf: string; items: SectorETFRow[]; elapsedMs: number }>('GET', '/api/sector-etfs'),
   marketBreadth: () => request<MarketBreadth>('GET', '/api/market/breadth-detail'),
   styleCompass: () => request<{ groups: StyleGroup[] }>('GET', '/api/market/style-compass'),
+  marketStatus: (signal?: AbortSignal) => request<MarketStatus>('GET', '/api/market/status', undefined, signal),
   dataFreshness: () => request<FreshnessReport>('GET', '/api/data/freshness'),
   sourceHealth: () => request<{ scope: string; items: SourceHealth[] }>('GET', '/api/data/source-health'),
   importWorkspace: (mode: 'preview' | 'merge', workspace: unknown, selection: WorkspaceGroup[], confirm?: string) =>

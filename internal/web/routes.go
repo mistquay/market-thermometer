@@ -41,6 +41,7 @@ func (s *Server) registerResearchRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/indices/history", s.auth(s.indicesHistory))
 	api.HandleFunc("GET /api/market/breadth-detail", s.auth(s.marketBreadthDetail))
 	api.HandleFunc("GET /api/market/style-compass", s.auth(s.styleCompass))
+	api.HandleFunc("GET /api/market/status", s.auth(s.marketStatus))
 	api.HandleFunc("GET /api/data/freshness", s.auth(s.dataFreshness))
 	api.HandleFunc("PUT /api/data/freshness/settings", s.auth(s.saveFreshnessSettings))
 	api.HandleFunc("POST /api/data/freshness/{scope}/sync", s.auth(s.startIndexWarmup))
