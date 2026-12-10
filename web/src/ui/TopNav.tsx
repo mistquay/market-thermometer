@@ -48,7 +48,7 @@ function ResearchMenu({ item, path, active }: { item: TopNavItem; path: string; 
   )
 }
 
-/** 系统 ⚙：数据同步、健康诊断、插件、系统设置，以及退出登录。 */
+/** 系统 ⚙：数据健康、插件、系统设置，以及退出登录。 */
 export function SystemMenu({ path, modules, onLogout }: { path: string; modules: Record<string, boolean>; onLogout: () => void }) {
   const item = topNavItems(modules).find((nav) => nav.key === 'system')!
   const [open, setOpen] = useState(false)
@@ -59,7 +59,7 @@ export function SystemMenu({ path, modules, onLogout }: { path: string; modules:
   return (
     <div ref={box} className="relative">
       <button type="button" className={`topbar-btn w-8 justify-center px-0 ${active ? 'on' : ''}`} aria-haspopup="menu" aria-expanded={open}
-        aria-label="系统：数据同步、健康诊断、插件、系统设置" title="系统" onClick={() => setOpen((value) => !value)}>
+        aria-label="系统：数据健康、插件、系统设置" title="系统" onClick={() => setOpen((value) => !value)}>
         <SettingsIcon className="h-4 w-4" aria-hidden />
       </button>
       {open && (

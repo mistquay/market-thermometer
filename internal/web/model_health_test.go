@@ -1,11 +1,15 @@
 package web
 
 import (
+	"encoding/json"
 	"math"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"market-thermometer/internal/backtest"
+	ds "market-thermometer/internal/datasource"
 )
 
 func TestHealthPeriodUsesLayeredStrategyAndSharpeDifference(t *testing.T) {
@@ -45,5 +49,47 @@ func TestHealthStatusDoesNotMarkLargeFullSampleUnderperformanceGreen(t *testing.
 	status, message := healthStatus(periods)
 	if status == "green" || !strings.Contains(message, "5") {
 		t.Fatalf("large full-sample underperformance should be visible: %s %s", status, message)
+	}
+}
+
+// WP-9 遗留：空库时 /api/model/health 曾返回 500；现在返回 200 + sufficient:false，前端按“数据不足”处理。
+func TestModelHealthEmptyStoreReturnsInsufficient(t *testing.T) {
+	h := newTestServer(t)
+	w := do(h, http.MethodGet, "/api/model/health", "", testAdminCookies(t, h), "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("empty store model health: %d %s", w.Code, w.Body)
+	}
+	var got modelHealthResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Sufficient || got.Status != "insufficient" || got.Reason == "" || got.GeneratedAt == "" || got.Periods == nil || len(got.Periods) != 0 {
+		t.Fatalf("empty store should be insufficient with empty periods: %+v", got)
+	}
+	if !strings.Contains(w.Body.String(), `"periods":[]`) {
+		t.Fatalf("periods must serialize as [] for the frontend: %s", w.Body)
+	}
+}
+
+func TestModelHealthShortHistoryReturnsInsufficient(t *testing.T) {
+	h, st := newTestServerStore(t)
+	var points []ds.Point
+	day := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+	for len(points) < 20 {
+		if day.Weekday() != time.Saturday && day.Weekday() != time.Sunday {
+			points = append(points, ds.Point{Date: day.Format(time.DateOnly), Value: 4000 + float64(len(points))})
+		}
+		day = day.AddDate(0, 0, 1)
+	}
+	if _, err := st.UpsertPoints(t.Context(), ds.CNHS300Close, "csindex", points, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, http.MethodGet, "/api/model/health", "", testAdminCookies(t, h), "")
+	var got modelHealthResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("short history: %d %s (%v)", w.Code, w.Body, err)
+	}
+	if got.Sufficient || got.Status != "insufficient" || !strings.Contains(got.Reason, "交易日") {
+		t.Fatalf("short history should be insufficient: %+v", got)
 	}
 }

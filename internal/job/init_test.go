@@ -213,7 +213,7 @@ func TestInitializerPauseAndResume(t *testing.T) {
 func TestInitStocksSkipsWithoutStockSource(t *testing.T) {
 	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
 	_, r, _, _ := newTestInitializer(t, &clock)
-	for _, res := range []phaseResult{r.initStocks(t.Context(), time.Minute), r.initWatchlist(t.Context()), r.initDerived(t.Context())} {
+	for _, res := range []phaseResult{r.initStocks(t.Context(), time.Minute, nil), r.initWatchlist(t.Context()), r.initDerived(t.Context())} {
 		if res.state != PhaseSkipped || res.detail == "" {
 			t.Fatalf("want skipped: %+v", res)
 		}
@@ -282,7 +282,7 @@ func TestInitStocksSliceKeepsFetchedBars(t *testing.T) {
 	_, r, st, _ := newTestInitializer(t, &clock)
 	src := &slowStockSource{fast: map[string]bool{"600001": true, "600002": true}}
 	r.SetStocks([]ds.StockSource{src}, 1)
-	res := r.initStocks(t.Context(), 300*time.Millisecond)
+	res := r.initStocks(t.Context(), 300*time.Millisecond, nil)
 	if !res.more || res.state != "done" {
 		t.Fatalf("slice result: %+v", res)
 	}
@@ -295,7 +295,7 @@ func TestInitStocksSliceKeepsFetchedBars(t *testing.T) {
 	src.listDown = true
 	src.fast["600003"], src.fast["600004"] = true, true
 	src.mu.Unlock()
-	res = r.initStocks(t.Context(), time.Minute)
+	res = r.initStocks(t.Context(), time.Minute, nil)
 	if res.state != "done" || res.more {
 		t.Fatalf("second slice with the list source down: %+v", res)
 	}
@@ -310,7 +310,7 @@ func TestInitDerivedNeedsMarketCoverage(t *testing.T) {
 	_, r, _, _ := newTestInitializer(t, &clock)
 	src := &slowStockSource{fast: map[string]bool{"600001": true}}
 	r.SetStocks([]ds.StockSource{src}, 1)
-	r.initStocks(t.Context(), 200*time.Millisecond)
+	r.initStocks(t.Context(), 200*time.Millisecond, nil)
 	if res := r.initDerived(t.Context()); res.state != PhaseSkipped || !strings.Contains(res.detail, "1 / 4") {
 		t.Fatalf("derived with 25%% coverage: %+v", res)
 	}
@@ -376,5 +376,29 @@ func TestInitCoreReportsProgress(t *testing.T) {
 	}
 	if res := r.initCore(t.Context()); res.progress {
 		t.Fatalf("nothing new on the second run: %+v", res)
+	}
+}
+
+// V4：一键修复请全市场分片让路——本片提前结束（稍后继续，不算暂停），已拉到的日线照样写入。
+func TestInitStocksYieldEndsSliceEarly(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	in, r, st, _ := newTestInitializer(t, &clock)
+	if in.YieldSlot() {
+		t.Fatal("no stocks slice running: nothing to yield")
+	}
+	src := &slowStockSource{fast: map[string]bool{"600001": true}}
+	r.SetStocks([]ds.StockSource{src}, 1)
+	yield := make(chan struct{}, 1)
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		yield <- struct{}{}
+	}()
+	started := time.Now()
+	res := r.initStocks(t.Context(), time.Minute, yield)
+	if !res.more || res.state != "done" || time.Since(started) > 20*time.Second {
+		t.Fatalf("yield should end the slice early and continue later: %+v after %v", res, time.Since(started))
+	}
+	if stats, _ := st.StockStats(t.Context()); stats.WithBars != 1 {
+		t.Fatalf("bars fetched before yielding must be saved: %+v", stats)
 	}
 }

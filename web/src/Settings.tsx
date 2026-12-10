@@ -330,7 +330,7 @@ export default function Settings() {
       <div className="page-head">
         <div>
           <h1 className="m-0">系统设置</h1>
-          <p className="sub mt-1">按通知、数据与网络、AI、账户四组管理。功能模块开关在「账户」；插件安装在「系统 → 插件」，数据同步与修复在「系统 → 数据同步」。</p>
+          <p className="sub mt-1">按通知、数据与网络、AI、账户四组管理。功能模块开关在「账户」；插件安装在「系统 → 插件」，数据同步与修复在「系统 → 数据健康」。</p>
         </div>
       </div>
 

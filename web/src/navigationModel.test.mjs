@@ -9,8 +9,8 @@ import { MODULE_DEFS, defaultModules, minimalModules, withModuleDefaults } from 
 const allOn = { backtest: true, portfolio: true, sim: true, notes: true, crypto: true, predict: true }
 const allOff = { backtest: false, portfolio: false, sim: false, notes: false, crypto: false, predict: false }
 
-test('every page belongs to exactly one workspace and all 23 routes are declared once', () => {
-  assert.equal(PAGE_META.length, 23)
+test('every page belongs to exactly one workspace and all 22 routes are declared once', () => {
+  assert.equal(PAGE_META.length, 22)
   const declared = WORKSPACES.flatMap((ws) => ws.pages)
   assert.equal(new Set(declared).size, declared.length, 'no page listed twice')
   assert.deepEqual([...declared].sort(), PAGE_META.map((page) => page.path).sort())
@@ -36,7 +36,7 @@ test('top navigation follows plan section 6.1: eight first-level entries in orde
   assert.ok(['portfolio', 'sim', 'calendar'].every((path) => routeOf[path].startsWith('portfolio')))
   assert.equal(routeOf.research, 'research')
   assert.ok(['history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes', 'crypto', 'predict'].every((path) => routeOf[path].startsWith('research/')))
-  assert.ok(['data', 'quality', 'plugins', 'settings'].every((path) => routeOf[path].startsWith('system/')))
+  assert.ok(['data', 'plugins', 'settings'].every((path) => routeOf[path].startsWith('system/')))
 })
 
 test('every canonical route resolves to its own page and stays canonical', () => {
@@ -79,7 +79,8 @@ test('every legacy hash opens the matching new page (old bookmarks keep working)
     '#/sim': ['sim', '#/portfolio/sim'],
     '#/calendar': ['calendar', '#/portfolio/calendar'],
     '#/data': ['data', '#/system/data'],
-    '#/quality': ['quality', '#/system/quality'],
+    '#/quality': ['data', '#/system/data'],
+    '#/system/quality': ['data', '#/system/data'],
     '#/plugins': ['plugins', '#/system/plugins'],
     '#/settings': ['settings', '#/system/settings'],
     '#/system': ['data', '#/system/data'],
@@ -174,7 +175,6 @@ test('breadcrumbs, highlight and subnav share one source', () => {
     funds: ['自选与看盘', 'watch'],
     quote: ['自选与看盘', 'watch'],
     predict: ['研究', 'research'],
-    quality: ['系统', 'system'],
     plugins: ['系统', 'system'],
     settings: ['系统', 'system'],
   }
@@ -197,7 +197,7 @@ test('sub pages filter by module switches', () => {
   assert.deepEqual(paths('research'), ['research', 'history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes', 'crypto', 'predict'])
   assert.deepEqual(paths('research', allOff), ['research', 'history', 'factors', 'ai'], 'research home, valuation history, factors and AI stay with every module off')
   assert.deepEqual(paths('research', defaultModules()).filter((path) => path === 'crypto' || path === 'predict'), [], 'D2: crypto and Polymarket are off by default')
-  assert.deepEqual(paths('system', allOff), ['data', 'quality', 'plugins', 'settings'])
+  assert.deepEqual(paths('system', allOff), ['data', 'plugins', 'settings'])
 })
 
 test('all eight first-level entries stay visible even when their modules are off', () => {
