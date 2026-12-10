@@ -94,9 +94,10 @@ func (s *Source) get(ctx context.Context, query string, v any) error {
 	return nil
 }
 
-// LocalDividends 只探测已运行的本机服务，复权表按单只股票读取。
-func LocalDividends(ctx context.Context, codes []string, from, to string) ([]ds.CashDividend, map[string]bool, error) {
-	const base = "http://127.0.0.1:7899/?json=1&"
+// LocalDividends 读取复权表中的现金分红（按单只股票读取，不发全市场查询）。地址跟随 stocks.options.stockdb.url；
+// 只探测已运行的服务：3 秒短超时、不重试、不跟随重定向，服务没启动时快速失败。
+func (s *Source) LocalDividends(ctx context.Context, codes []string, from, to string) ([]ds.CashDividend, map[string]bool, error) {
+	base := s.base + "/?json=1&"
 	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if _, err := ds.GetBodyOnce(ctx, client, base+"cmd=len&t="+tblDaily, nil); err != nil {
 		return nil, nil, err
