@@ -4,7 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowRight, Check, Database, Download, RefreshCw, Settings2, ShieldCheck } from 'lucide-react'
 import { api, ApiError, type FreshnessReport, type JobStatus, type Metric, type Series, type SourceHealth } from './api'
-import LineChart from './LineChart'
+import EChart from './EChart'
+import { metricLine } from './charts'
+import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import DataFreshness from './DataFreshness'
 
@@ -204,6 +206,12 @@ export default function DataPage() {
 
   const current = metrics.find((m) => m.id === selected)
   const format = useMemo(() => formatter(current?.unit ?? ''), [current?.unit])
+  const chartTheme = useChartTheme()
+  const currentName = current?.name
+  const chartOption = useMemo(
+    () => (series && currentName ? metricLine(series.points, currentName, format, chartTheme.theme) : null),
+    [series, currentName, format, chartTheme],
+  )
   const healthy = domains.filter((domain) => domain.status === 'fresh').length
 
   const currentJobLabel = useMemo(() => {
@@ -435,8 +443,8 @@ export default function DataPage() {
                 : '暂无本地数据'}
             </span>
           </div>
-          {series && series.points.length > 0 ? (
-            <LineChart points={series.points} name={current.name} format={format} />
+          {chartOption && series && series.points.length > 0 ? (
+            <EChart option={chartOption} height={380} />
           ) : (
             <div className="empty">该指标尚未同步数据，点击右上角「同步今日数据」即可拉取。</div>
           )}
