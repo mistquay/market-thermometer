@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -16,8 +15,8 @@ import (
 	"market-thermometer/internal/store"
 )
 
-// T2：通达信资金流 / 盘中异动 / 涨跌排行的按需拉取 + 短缓存层。
-// 只有有人请求接口时才向 TDX 发请求；同一参数组合在缓存有效期内只跑一次拉取（singleflight 防并发重复）。
+// T2：通达信资金流 / 涨跌排行的按需拉取 + 短缓存层；盘中异动由后台采集器维护（V2，见 tdx_unusual.go）。
+// 资金流与排行只有有人请求接口时才向 TDX 发请求；同一参数组合在缓存有效期内只跑一次拉取（singleflight 防并发重复）。
 // 缓存有效期：交易时段内 60 秒，非交易时段 30 分钟；失败结果缓存不超过 60 秒。
 // 单连接串行、接口间隔 ≥350ms（call 统一闸门）。失败返回 available:false（HTTP 200），不阻塞页面。
 
@@ -26,7 +25,6 @@ const (
 	tdxMonitorSessionTTL   = 60 * time.Second       // 交易时段缓存
 	tdxMonitorOffTTL       = 30 * time.Minute       // 非交易时段缓存
 	tdxMonitorFailTTL      = 60 * time.Second       // 失败结果缓存上限
-	tdxMonitorUnusualCount = 200                    // 异动每市场单次拉取条数
 	tdxMonitorTopSize      = 100                    // 排行榜单榜条数
 	tdxMonitorFetchTimeout = 15 * time.Second       // 单次拉取独立超时（不随首个请求方取消）
 	tdxMonitorCacheMax     = 256                    // 缓存条目上限（资金流按个股分键，需防无界增长）
@@ -40,7 +38,7 @@ type monitorEntry struct {
 	data   any
 }
 
-// TDXCapitalFlowResult / TDXUnusualResult / TDXTopBoardResult 是三个接口的结果。
+// TDXCapitalFlowResult / TDXTopBoardResult 是按需接口的结果（异动见 TDXUnusualResult）。
 // Available=false 时 Reason 说明原因；AsOf 为拉取时刻（Unix 毫秒）；Cached 表示是否来自缓存。
 type TDXCapitalFlowResult struct {
 	Available bool
@@ -49,14 +47,6 @@ type TDXCapitalFlowResult struct {
 	Cached    bool
 	Code      string
 	Flow      tdx.CapitalFlow
-}
-
-type TDXUnusualResult struct {
-	Available bool
-	Reason    string
-	AsOf      int64
-	Cached    bool
-	Items     []tdx.Unusual
 }
 
 type TDXTopBoardResult struct {
@@ -81,18 +71,28 @@ type TDXMonitor struct {
 	clientVal tdx.MonitorClient
 	lastCall  time.Time
 
-	mu          sync.Mutex // 保护 cache 与 unusualTail
-	cache       map[string]monitorEntry
-	unusualTail map[uint8]unusualTailHint // RU2：市场+交易日 → 上次尾部偏移
-	flight      singleflight.Group
+	mu     sync.Mutex // 保护 cache
+	cache  map[string]monitorEntry
+	flight singleflight.Group
+
+	// V2 盘中异动采集器（tdx_unusual.go）。
+	collectMu  sync.Mutex // 串行化采集轮次，保护各市场采集状态
+	unusualMu  sync.Mutex // 保护 ustate
+	ustate     unusualState
+	loopMu     sync.Mutex
+	loopCancel context.CancelFunc
+	warmCh     chan struct{} // 首轮采集结束后关闭
+	warmOnce   sync.Once
+	autoStart  bool          // 首次读取时懒启动采集（测试关闭，由用例直接驱动 unusualStep）
+	warmWait   time.Duration // 尚无数据时读取方最多等待多久
 }
 
 func NewTDXMonitor(st *store.Store) *TDXMonitor {
 	m := &TDXMonitor{
 		store: st, newClient: tdx.NewMonitorClient,
 		now: time.Now, gap: tdxMonitorGap, logf: log.Printf,
-		cache:       map[string]monitorEntry{},
-		unusualTail: map[uint8]unusualTailHint{},
+		cache:  map[string]monitorEntry{},
+		warmCh: make(chan struct{}), autoStart: true, warmWait: unusualWarmWait,
 	}
 	m.session = m.defaultSession
 	return m
@@ -198,8 +198,16 @@ func (m *TDXMonitor) pruneCacheLocked(now time.Time) {
 
 // call 串行化一次协议调用：懒建客户端、保证距上次调用 ≥gap，再执行 fn。
 func (m *TDXMonitor) call(ctx context.Context, fn func(tdx.MonitorClient) error) error {
+	return m.callWith(ctx, true, fn)
+}
+
+// callWith 同 call；paced=false 时不等接口间隔（只用于异动冷启动探测）。
+func (m *TDXMonitor) callWith(ctx context.Context, paced bool, fn func(tdx.MonitorClient) error) error {
 	m.fetchMu.Lock()
 	defer m.fetchMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if m.clientVal == nil {
 		c, err := m.newClient()
 		if err != nil {
@@ -207,7 +215,7 @@ func (m *TDXMonitor) call(ctx context.Context, fn func(tdx.MonitorClient) error)
 		}
 		m.clientVal = c
 	}
-	if m.gap > 0 && !m.lastCall.IsZero() {
+	if paced && m.gap > 0 && !m.lastCall.IsZero() {
 		wait := m.gap - m.now().Sub(m.lastCall)
 		if wait > 0 {
 			timer := time.NewTimer(wait)
@@ -239,203 +247,6 @@ func (m *TDXMonitor) CapitalFlow(ctx context.Context, code string) TDXCapitalFlo
 		res.Flow = ent.data.(tdx.CapitalFlow)
 	}
 	return res
-}
-
-// Unusual 盘中异动：沪深两市场各取最新一批（协议正序、最新在尾部，见 latestUnusual），
-// 合并后按时间倒序，截取 limit。任一市场失败则整体失败（available:false），不把半个市场当作完整结果。
-func (m *TDXMonitor) Unusual(ctx context.Context, limit int) TDXUnusualResult {
-	ent, cached := m.load(ctx, "unusual", func(ctx context.Context) (any, error) {
-		var items []tdx.Unusual
-		for _, market := range []uint8{tdx.MarketSZ, tdx.MarketSH} {
-			page, err := m.latestUnusual(ctx, market, tdxMonitorUnusualCount)
-			if err != nil {
-				return nil, err
-			}
-			items = append(items, page...)
-		}
-		sort.SliceStable(items, func(i, j int) bool { return items[i].Time > items[j].Time })
-		return items, nil
-	})
-	res := TDXUnusualResult{Available: ent.ok, Reason: ent.reason, AsOf: ent.at.UnixMilli(), Cached: cached}
-	if ent.ok {
-		items := ent.data.([]tdx.Unusual)
-		if limit > 0 && limit < len(items) {
-			items = items[:limit]
-		}
-		res.Items = items
-	}
-	return res
-}
-
-// 异动协议按时间正序返回（index 0=开盘集合竞价），单次最多 600 条，最新异动在列表尾部。
-const (
-	unusualPageMax  = 600 // 服务端单次返回上限
-	unusualProbeCap = 24  // 尾部定位探测次数上限（指数+二分+取尾，正常 ≤17）
-)
-
-var errUnusualProbeCap = errors.New("异动尾部定位探测超出上限")
-
-// unusualTailHint 记忆某市场最近一次成功定位的尾部起始偏移（RU2）。
-// 按「市场 + 交易日（Asia/Shanghai）」保存：盘中列表只增不减，下次从该偏移直接取尾；
-// 跨日或偏移失效（取到空页）时回退完整指数+二分探测。
-type unusualTailHint struct {
-	day    string
-	offset uint32
-}
-
-// latestUnusual 取某市场最新 want 条个股异动（RV1：过滤板块/指数代码）。首次（或跨日/偏移失效）用指数探测+二分收窄
-// 定位列表尾部；同一交易日再次拉取从记忆的尾部偏移直接向后取页（通常 1 页）。
-// 协议正序且单次上限 600，无法一次取全天（缓存有效期内只跑一次，singleflight 合并并发）。
-// 任一探测失败返回错误（整体 available:false）。
-func (m *TDXMonitor) latestUnusual(ctx context.Context, market uint8, want int) ([]tdx.Unusual, error) {
-	probes := 0
-	page := func(start, count uint32) ([]tdx.Unusual, error) {
-		probes++
-		if probes > unusualProbeCap {
-			return nil, errUnusualProbeCap
-		}
-		var out []tdx.Unusual
-		err := m.call(ctx, func(c tdx.MonitorClient) error {
-			var e error
-			out, e = c.Unusual(market, start, count)
-			return e
-		})
-		return out, err
-	}
-	// 从 lo 向后逐页取到列表末尾（空页或不足一页即止）。
-	fetchTail := func(lo uint32) ([]tdx.Unusual, error) {
-		var tail []tdx.Unusual
-		for start := lo; ; start += unusualPageMax {
-			p, err := page(start, unusualPageMax)
-			if err != nil {
-				return nil, err
-			}
-			if len(p) == 0 {
-				break
-			}
-			tail = append(tail, p...)
-			if len(p) < unusualPageMax {
-				break
-			}
-		}
-		return tail, nil
-	}
-	day := m.now().In(ds.Shanghai).Format("2006-01-02")
-	remember := func(lo uint32) {
-		m.mu.Lock()
-		m.unusualTail[market] = unusualTailHint{day: day, offset: lo}
-		m.mu.Unlock()
-	}
-	// RV1：取尾之后先过滤板块/指数代码，再截取 want 条；尾部个股不足时向前多取一页补齐
-	//（仍受 unusualProbeCap 约束）。REST 与新闻源 tdx_unusual 共用这一过滤。
-	finish := func(lo uint32, tail []tdx.Unusual) ([]tdx.Unusual, error) {
-		stocks := filterUnusualStocks(tail)
-		if want > 0 && len(stocks) < want && lo > 0 {
-			start := uint32(0)
-			if lo > unusualPageMax {
-				start = lo - unusualPageMax
-			}
-			p, err := page(start, lo-start)
-			if err != nil {
-				return nil, err
-			}
-			stocks = filterUnusualStocks(append(p, stocks...))
-		}
-		if want > 0 && len(stocks) > want {
-			stocks = stocks[len(stocks)-want:]
-		}
-		return stocks, nil
-	}
-	// RU2：同一交易日从上次记忆的尾部偏移继续取尾，避免每次重新指数探测。
-	m.mu.Lock()
-	hint, hasHint := m.unusualTail[market]
-	m.mu.Unlock()
-	if hasHint && hint.day == day {
-		tail, err := fetchTail(hint.offset)
-		if err != nil {
-			if errors.Is(err, errUnusualProbeCap) {
-				// 偏移过旧导致页数超上限：丢弃记忆，下次重试走完整探测。
-				m.mu.Lock()
-				delete(m.unusualTail, market)
-				m.mu.Unlock()
-			}
-			return nil, err
-		}
-		if len(tail) > 0 {
-			remember(hint.offset)
-			return finish(hint.offset, tail)
-		}
-		// 偏移失效（列表重置变短）：回退完整探测。
-	}
-	// 指数探测：找第一个空偏移 hi（lo 非空）。
-	lo, hi := uint32(0), uint32(512)
-	for {
-		p, err := page(hi, 1)
-		if err != nil {
-			return nil, err
-		}
-		if len(p) == 0 {
-			break
-		}
-		lo = hi
-		hi *= 2
-	}
-	// 二分收窄到 hi-lo <= unusualPageMax，使 start=lo 的一页覆盖到列表末尾。
-	for hi-lo > unusualPageMax && lo+1 < hi {
-		mid := (lo + hi) / 2
-		p, err := page(mid, 1)
-		if err != nil {
-			return nil, err
-		}
-		if len(p) == 0 {
-			hi = mid
-		} else {
-			lo = mid
-		}
-	}
-	tail, err := fetchTail(lo)
-	if err != nil {
-		return nil, err
-	}
-	remember(lo)
-	return finish(lo, tail)
-}
-
-// unusualStockCode 报告 code 是否为 A 股个股代码（RV1）。
-// 异动协议会混入通达信板块/指数代码（如 880099、881130、399001）：它们没有证券名称，
-// 前端会链接到无效个股页。个股范围依据：沪市主板 60、科创板 68；深市主板 00、创业板 30；
-// 北交所 4/8/92 开头（43/83/87/88/920），其中 880/881 为通达信板块指数、399 为深市指数系列，剔除。
-// B 股（900/200）、ETF/LOF（5x/15x/16x）等不是个股，同样不保留。
-func unusualStockCode(code string) bool {
-	if len(code) != 6 {
-		return false
-	}
-	for _, r := range code {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	if strings.HasPrefix(code, "880") || strings.HasPrefix(code, "881") || strings.HasPrefix(code, "399") {
-		return false
-	}
-	switch {
-	case strings.HasPrefix(code, "60"), strings.HasPrefix(code, "68"),
-		strings.HasPrefix(code, "00"), strings.HasPrefix(code, "30"),
-		strings.HasPrefix(code, "4"), strings.HasPrefix(code, "8"), strings.HasPrefix(code, "92"):
-		return true
-	}
-	return false
-}
-
-// filterUnusualStocks 原地过滤非个股条目（tail 为本轮新取切片，不对外共享，可复用底层数组）。
-func filterUnusualStocks(items []tdx.Unusual) []tdx.Unusual {
-	out := items[:0]
-	for _, it := range items {
-		if unusualStockCode(it.Code) {
-			out = append(out, it)
-		}
-	}
-	return out
 }
 
 // TopBoard 涨跌排行：一次调用取回全部榜单（缓存共享），按 type 取对应榜单并截取 limit。
@@ -492,8 +303,9 @@ func topBoardItems(b tdx.TopBoard, typ string) []tdx.TopBoardItem {
 	return nil
 }
 
-// Close 关闭底层连接（服务退出时调用）。
+// Close 停止异动采集并关闭底层连接（服务退出时调用）。
 func (m *TDXMonitor) Close() {
+	m.stopUnusualCollector()
 	m.fetchMu.Lock()
 	defer m.fetchMu.Unlock()
 	if m.clientVal != nil {

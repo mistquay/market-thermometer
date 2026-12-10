@@ -89,6 +89,8 @@ func newTestMonitor(t *testing.T, f *fakeMonitor, session bool, now *time.Time) 
 	m.now = func() time.Time { return *now }
 	m.session = func(context.Context) bool { return session }
 	m.logf = func(string, ...any) {}
+	m.autoStart = false // 异动采集由用例直接驱动 unusualStep，不起后台协程
+	m.warmWait = 0
 	return m
 }
 
@@ -221,68 +223,6 @@ func TestTDXMonitorFailureTTLOffSession(t *testing.T) {
 	}
 }
 
-func TestTDXMonitorUnusualMergeSortLimit(t *testing.T) {
-	f := &fakeMonitor{unusual: map[uint8][]tdx.Unusual{
-		tdx.MarketSZ: {{Code: "000001", Time: "09:30:00", Desc: "封涨停板"}, {Code: "000002", Time: "10:00:00", Desc: "逼近涨停"}},
-		tdx.MarketSH: {{Code: "600519", Time: "09:45:00", Desc: "大单买入"}, {Code: "600000", Time: "10:30:00", Desc: "封涨停板"}},
-	}}
-	now := time.Unix(1700000000, 0)
-	m := newTestMonitor(t, f, true, &now)
-	ctx := context.Background()
-	r := m.Unusual(ctx, 3)
-	if !r.Available || len(r.Items) != 3 {
-		t.Fatalf("应合并截取 3 条：%+v", r)
-	}
-	// 时间倒序：10:30、10:00、09:45。
-	if r.Items[0].Time != "10:30:00" || r.Items[1].Time != "10:00:00" || r.Items[2].Time != "09:45:00" {
-		t.Fatalf("应按时间倒序：%+v", r.Items)
-	}
-	if _, unusual, _ := f.counts(); unusual != 4 {
-		t.Fatalf("沪深尾部定位共 4 次探测：unusualCalls=%d", unusual)
-	}
-	// 缓存命中（共享同一 unusual 缓存），limit 不同不再请求。
-	r2 := m.Unusual(ctx, 2)
-	if !r2.Cached || len(r2.Items) != 2 {
-		t.Fatalf("limit 不同应共享缓存：%+v", r2)
-	}
-	if _, unusual, _ := f.counts(); unusual != 4 {
-		t.Fatalf("缓存命中不应再请求：unusualCalls=%d", unusual)
-	}
-}
-
-// 协议正序、最新在尾部：大列表应取尾部最新若干条，而非开盘批次。
-func TestTDXMonitorUnusualFetchesLatestTail(t *testing.T) {
-	items := make([]tdx.Unusual, 5000)
-	base := time.Date(2026, 12, 4, 9, 15, 0, 0, time.UTC)
-	for i := range items {
-		items[i] = tdx.Unusual{Code: "000001", Time: base.Add(time.Duration(i) * time.Second).Format("15:04:05"), Desc: "异动", Type: 20}
-	}
-	f := &fakeMonitor{unusual: map[uint8][]tdx.Unusual{tdx.MarketSZ: items}}
-	now := time.Unix(1700000000, 0)
-	m := newTestMonitor(t, f, true, &now)
-	r := m.Unusual(context.Background(), 5)
-	if !r.Available || len(r.Items) != 5 {
-		t.Fatalf("应取最新 5 条：%+v", r)
-	}
-	wantLast := base.Add(4999 * time.Second).Format("15:04:05")
-	if r.Items[0].Time != wantLast {
-		t.Fatalf("应取尾部最新 %s，实得 %s", wantLast, r.Items[0].Time)
-	}
-	if r.Items[0].Time < r.Items[4].Time {
-		t.Fatalf("应时间倒序：%+v", r.Items)
-	}
-}
-
-func TestTDXMonitorUnusualMarketFailureFailsWhole(t *testing.T) {
-	f := &fakeMonitor{unusualErr: errors.New("深市断连")}
-	now := time.Unix(1700000000, 0)
-	m := newTestMonitor(t, f, true, &now)
-	r := m.Unusual(context.Background(), 50)
-	if r.Available || r.Reason == "" {
-		t.Fatalf("任一市场失败应整体 available:false：%+v", r)
-	}
-}
-
 func TestTDXMonitorTopBoardTypeMappingAndSharedCache(t *testing.T) {
 	f := &fakeMonitor{top: tdx.TopBoard{
 		Increase:           []tdx.TopBoardItem{{Code: "600519", Value: 10}},
@@ -311,113 +251,6 @@ func TestTDXMonitorTopBoardTypeMappingAndSharedCache(t *testing.T) {
 	}
 }
 
-// RU2：同一交易日缓存过期后的再次请求应从记忆的尾部偏移继续取尾，只探测少量偏移。
-func TestTDXMonitorUnusualTailHintSameDay(t *testing.T) {
-	items := make([]tdx.Unusual, 5000)
-	base := time.Date(2026, 12, 4, 9, 15, 0, 0, time.UTC)
-	for i := range items {
-		items[i] = tdx.Unusual{Code: "000001", Time: base.Add(time.Duration(i) * time.Second).Format("15:04:05"), Desc: "异动", Type: 20}
-	}
-	f := &fakeMonitor{unusual: map[uint8][]tdx.Unusual{tdx.MarketSZ: items}}
-	now := time.Unix(1700000000, 0)
-	m := newTestMonitor(t, f, true, &now)
-	ctx := context.Background()
-	if r := m.Unusual(ctx, 5); !r.Available {
-		t.Fatalf("首次应成功：%+v", r)
-	}
-	_, first, _ := f.counts()
-	if first < 8 {
-		t.Fatalf("首次应完整指数+二分探测（≥8 次）：%d", first)
-	}
-	// 同一交易日盘中追加 100 条，缓存过期（61 秒）后再次请求。
-	f.mu.Lock()
-	for i := range 100 {
-		items = append(items, tdx.Unusual{Code: "000002", Time: base.Add(time.Duration(5000+i) * time.Second).Format("15:04:05"), Desc: "异动", Type: 20})
-	}
-	f.unusual[tdx.MarketSZ] = items
-	f.mu.Unlock()
-	now = now.Add(61 * time.Second)
-	r2 := m.Unusual(ctx, 5)
-	if !r2.Available || r2.Cached {
-		t.Fatalf("缓存过期应重新拉取成功：%+v", r2)
-	}
-	wantLast := base.Add(5099 * time.Second).Format("15:04:05")
-	if r2.Items[0].Time != wantLast {
-		t.Fatalf("应取追加后的最新 %s，实得 %s", wantLast, r2.Items[0].Time)
-	}
-	_, second, _ := f.counts()
-	if delta := second - first; delta > 4 {
-		t.Fatalf("同一天第二次只应少量探测（≤4 次），实得 %d", delta)
-	}
-}
-
-// RU2：跨日必须重置尾部偏移记忆，重新完整探测（即使旧偏移在新列表里仍非空）。
-func TestTDXMonitorUnusualTailHintCrossDayReset(t *testing.T) {
-	base := time.Date(2026, 12, 4, 9, 15, 0, 0, time.UTC)
-	mk := func(n int, b time.Time) []tdx.Unusual {
-		out := make([]tdx.Unusual, n)
-		for i := range out {
-			out[i] = tdx.Unusual{Code: "000001", Time: b.Add(time.Duration(i) * time.Second).Format("15:04:05"), Desc: "异动", Type: 20}
-		}
-		return out
-	}
-	f := &fakeMonitor{unusual: map[uint8][]tdx.Unusual{tdx.MarketSZ: mk(5000, base)}}
-	now := time.Unix(1700000000, 0)
-	m := newTestMonitor(t, f, true, &now)
-	ctx := context.Background()
-	m.Unusual(ctx, 5)
-	now = now.Add(61 * time.Second)
-	m.Unusual(ctx, 5)
-	_, second, _ := f.counts()
-	// 跨日：新一天列表更长（旧偏移仍非空），必须按「市场+交易日」重置后完整探测。
-	base2 := base.Add(24 * time.Hour)
-	f.mu.Lock()
-	f.unusual[tdx.MarketSZ] = mk(6000, base2)
-	f.mu.Unlock()
-	now = now.Add(24 * time.Hour)
-	r3 := m.Unusual(ctx, 5)
-	if !r3.Available {
-		t.Fatalf("跨日应成功：%+v", r3)
-	}
-	wantLast := base2.Add(5999 * time.Second).Format("15:04:05")
-	if r3.Items[0].Time != wantLast {
-		t.Fatalf("跨日应取新列表最新 %s，实得 %s", wantLast, r3.Items[0].Time)
-	}
-	_, third, _ := f.counts()
-	if delta := third - second; delta < 8 {
-		t.Fatalf("跨日应重新完整探测（≥8 次），实得 %d", delta)
-	}
-}
-
-// RU2：同日偏移失效（服务端列表重置变短）时回退完整探测，仍取到最新尾部。
-func TestTDXMonitorUnusualTailHintInvalidOffsetFallsBack(t *testing.T) {
-	base := time.Date(2026, 12, 4, 9, 15, 0, 0, time.UTC)
-	mk := func(n int) []tdx.Unusual {
-		out := make([]tdx.Unusual, n)
-		for i := range out {
-			out[i] = tdx.Unusual{Code: "000001", Time: base.Add(time.Duration(i) * time.Second).Format("15:04:05"), Desc: "异动", Type: 20}
-		}
-		return out
-	}
-	f := &fakeMonitor{unusual: map[uint8][]tdx.Unusual{tdx.MarketSZ: mk(5000)}}
-	now := time.Unix(1700000000, 0)
-	m := newTestMonitor(t, f, true, &now)
-	ctx := context.Background()
-	m.Unusual(ctx, 5)
-	f.mu.Lock()
-	f.unusual[tdx.MarketSZ] = mk(100)
-	f.mu.Unlock()
-	now = now.Add(61 * time.Second)
-	r := m.Unusual(ctx, 5)
-	if !r.Available {
-		t.Fatalf("偏移失效应回退完整探测成功：%+v", r)
-	}
-	wantLast := base.Add(99 * time.Second).Format("15:04:05")
-	if r.Items[0].Time != wantLast {
-		t.Fatalf("应取重置后列表最新 %s，实得 %s", wantLast, r.Items[0].Time)
-	}
-}
-
 // RV1：异动协议混入板块/指数代码，只保留 A 股个股代码（沪 60/68、深 00/30、北 4/8/92，剔除 880/881/399）。
 func TestUnusualStockCodeFilter(t *testing.T) {
 	keep := []string{"600519", "000001", "300750", "688709", "920001", "430047", "830799", "873169", "601398", "002594"}
@@ -431,67 +264,5 @@ func TestUnusualStockCodeFilter(t *testing.T) {
 		if unusualStockCode(code) {
 			t.Fatalf("板块/指数/非个股代码应过滤：%s", code)
 		}
-	}
-}
-
-// RV1：取尾之后、截取之前过滤板块/指数代码（REST 与新闻源共用同一过滤）。
-func TestTDXMonitorUnusualFiltersBoardCodes(t *testing.T) {
-	f := &fakeMonitor{unusual: map[uint8][]tdx.Unusual{
-		tdx.MarketSZ: {
-			{Code: "000001", Time: "09:30:00", Desc: "封涨停板", Type: 20},
-			{Code: "880099", Time: "10:00:00", Desc: "板块异动", Type: 20},
-			{Code: "399001", Time: "10:01:00", Desc: "指数异动", Type: 20},
-			{Code: "000002", Time: "10:02:00", Desc: "逼近涨停", Type: 20},
-			{Code: "881130", Time: "10:03:00", Desc: "板块异动", Type: 20},
-		},
-		tdx.MarketSH: {
-			{Code: "600519", Time: "09:45:00", Desc: "大单买入", Type: 20},
-			{Code: "688709", Time: "10:04:00", Desc: "封涨停板", Type: 20},
-		},
-	}}
-	now := time.Unix(1700000000, 0)
-	m := newTestMonitor(t, f, true, &now)
-	r := m.Unusual(context.Background(), 10)
-	if !r.Available || len(r.Items) != 4 {
-		t.Fatalf("过滤后应剩 4 条个股：%+v", r)
-	}
-	wantCodes := []string{"688709", "000002", "600519", "000001"} // 时间倒序
-	for i, it := range r.Items {
-		if it.Code != wantCodes[i] {
-			t.Fatalf("第 %d 条应为 %s，实得 %s", i, wantCodes[i], it.Code)
-		}
-	}
-}
-
-// RV1：尾部整页都是板块代码导致个股不足 want 条时，向前多取一页补齐（仍受探测上限约束）。
-func TestTDXMonitorUnusualBackfillPageWhenTailFiltered(t *testing.T) {
-	items := make([]tdx.Unusual, 1200)
-	base := time.Date(2026, 12, 4, 9, 15, 0, 0, time.UTC)
-	for i := range items {
-		code := "000001"
-		if i >= 600 {
-			code = "880099" // 后 600 条全是板块指数
-		}
-		items[i] = tdx.Unusual{Code: code, Time: base.Add(time.Duration(i) * time.Second).Format("15:04:05"), Desc: "异动", Type: 20}
-	}
-	f := &fakeMonitor{unusual: map[uint8][]tdx.Unusual{tdx.MarketSZ: items}}
-	now := time.Unix(1700000000, 0)
-	m := newTestMonitor(t, f, true, &now)
-	r := m.Unusual(context.Background(), 50)
-	if !r.Available || len(r.Items) != 50 {
-		t.Fatalf("向前补页后应取满 50 条个股：%+v", r)
-	}
-	wantLast := base.Add(599 * time.Second).Format("15:04:05") // 最后一条个股（index 599）
-	if r.Items[0].Time != wantLast {
-		t.Fatalf("最新个股应为 %s，实得 %s", wantLast, r.Items[0].Time)
-	}
-	for _, it := range r.Items {
-		if it.Code != "000001" {
-			t.Fatalf("不应混入板块代码：%+v", it)
-		}
-	}
-	// 深市 3 次指数探测 + 1 次二分 + 1 次取尾 + 1 次向前补页 = 6；沪市空列表 2 次。
-	if _, unusual, _ := f.counts(); unusual != 8 {
-		t.Fatalf("应含一次向前补页探测：unusualCalls=%d", unusual)
 	}
 }

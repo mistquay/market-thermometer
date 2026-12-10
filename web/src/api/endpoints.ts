@@ -536,7 +536,7 @@ export const api = {
   macroCN: (signal?: AbortSignal) => request<MacroCN>('GET', '/api/macro/cn', undefined, signal),
   dragonTiger: (date?: string, signal?: AbortSignal) => request<ResearchPart<MarketLHB>>('GET', `/api/market/dragon-tiger${date ? `?date=${encodeURIComponent(date)}` : ''}`, undefined, signal),
   tdxCapitalFlow: (code: string, signal?: AbortSignal) => request<TdxCapitalFlow>('GET', `/api/tdx/capital-flow?code=${encodeURIComponent(code)}`, undefined, signal),
-  tdxUnusual: (limit = 20, signal?: AbortSignal) => request<TdxUnusualResp>('GET', `/api/tdx/unusual?limit=${limit}`, undefined, signal),
+  tdxUnusual: (limit = 20, signal?: AbortSignal, opts: { mineOnly?: boolean } = {}) => request<TdxUnusualResp>('GET', `/api/tdx/unusual?limit=${limit}&mine=1${opts.mineOnly ? '&mineOnly=1' : ''}`, undefined, signal),
   tdxTopBoard: (type: string, limit = 10, signal?: AbortSignal) => request<TdxTopBoardResp>('GET', `/api/tdx/top-board?type=${encodeURIComponent(type)}&limit=${limit}`, undefined, signal),
   stockBoards: (code: string, signal?: AbortSignal) => request<StockBoards>('GET', `/api/stocks/${encodeURIComponent(code)}/boards`, undefined, signal),
 }

@@ -131,16 +131,18 @@ func (b aiToolBackend) MarketOverview(ctx context.Context) (any, error) {
 	if s.tdxMonitor != nil {
 		var unusual, top struct {
 			Available bool             `json:"available"`
+			Warming   bool             `json:"warming"`
+			Stale     bool             `json:"stale"`
 			Reason    string           `json:"reason"`
 			Items     []map[string]any `json:"items"`
 		}
-		if err := s.innerGET(ctx, s.tdxUnusual, "/api/tdx/unusual?limit=8", nil, &unusual); err == nil {
-			// 异动描述来自通达信协议文本：每条压成一行并按不可信文本包裹。
+		if err := s.innerGET(ctx, s.tdxUnusual, "/api/tdx/unusual?limit=8&mine=1", nil, &unusual); err == nil {
+			// 异动描述来自通达信协议文本：每条压成一行并按不可信文本包裹。warming 时列表为空不代表没有异动。
 			lines := []tools.Untrusted{}
 			for _, it := range unusual.Items {
-				lines = append(lines, tools.Untrusted(fmt.Sprintf("%v %v %v：%v %v", it["time"], it["code"], it["name"], it["desc"], it["value"])))
+				lines = append(lines, tools.Untrusted(fmt.Sprintf("%v %v %v：%v", it["time"], it["code"], it["name"], it["text"])))
 			}
-			out["tdxUnusual"] = map[string]any{"available": unusual.Available, "reason": unusual.Reason, "items": lines}
+			out["tdxUnusual"] = map[string]any{"available": unusual.Available, "warming": unusual.Warming, "stale": unusual.Stale, "reason": unusual.Reason, "items": lines}
 		}
 		if err := s.innerGET(ctx, s.tdxTopBoard, "/api/tdx/top-board?type=rise&limit=8", nil, &top); err == nil {
 			lines := []string{}

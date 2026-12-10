@@ -885,8 +885,13 @@ export type TdxCapitalFlow = {
 }
 
 // T2：通达信盘中异动 / 涨跌排行（desc/value 纯文本；金额价格单位元）。
-export type TdxUnusualItem = { code: string; name: string; time: string; desc: string; value: string; type: number }
-export type TdxUnusualResp = { available: boolean; reason?: string; items: TdxUnusualItem[]; source: string; asOf: number; cached: boolean }
+// V2：异动来自后台采集器的内存缓冲。text 为白话描述，desc/value 为协议原文（悬停显示）；dir 1 偏多 / -1 偏空 / 0 中性；
+// mine=与自选或持仓相关。warming=今日列表还在后台定位（elapsedSec 已用秒数）；stale=最近一轮采集失败、数据停在 asOf。
+export type TdxUnusualItem = { code: string; name: string; market?: string; time: string; desc: string; value: string; type: number; text?: string; dir?: number; mine?: boolean }
+export type TdxUnusualResp = {
+  available: boolean; reason?: string; items: TdxUnusualItem[]; source: string; asOf: number; cached: boolean
+  warming?: boolean; elapsedSec?: number; stale?: boolean; day?: string; total?: number; mineCount?: number
+}
 export type TdxTopBoardItem = { code: string; name: string; market: string; price: number; value: number }
 export type TdxTopBoardResp = { available: boolean; reason?: string; type: string; items: TdxTopBoardItem[]; source: string; asOf: number; cached: boolean }
 
