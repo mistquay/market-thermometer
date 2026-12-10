@@ -73,23 +73,13 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		out["phase"] = phase
 	}
 	if evs, err := s.store.Events(r.Context(), market.CN.ID, p.Version()); err == nil {
-		// 最近的择时事件（不含估值档切换和降级记录），同时计算分层持仓的当前信号叠加项
+		// 最近的择时事件（不含估值档切换和降级记录）；仓位建议与回测、模拟盘同一规则（engine.CurrentAdvice）
 		var recent []json.RawMessage
-		overlay := 0.0
-		lastSig := ""
+		var events []engine.Event
 		for _, rawEv := range evs {
-			var e struct {
-				Date    string
-				Type    string
-				Observe bool
-			}
+			var e engine.Event
 			if json.Unmarshal(rawEv, &e) == nil {
-				switch {
-				case e.Type == engine.EvBuyDip && !e.Observe:
-					overlay, lastSig = p.Position.Step, e.Date+" 底部信号"
-				case e.Type == engine.EvSellPeak:
-					overlay, lastSig = -p.Position.Step, e.Date+" 顶部信号"
-				}
+				events = append(events, e)
 			}
 		}
 		for i := len(evs) - 1; i >= 0 && len(recent) < 5; i-- {
@@ -99,11 +89,10 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		out["recentEvents"] = recent
-		if n := len(days); n > 0 && days[n-1].Tier != "" {
-			base := p.Position.Base(days[n-1].Tier)
-			weight := math.Max(0, math.Min(1, base+overlay))
+		if advice, ok := engine.CurrentAdvice(days, events, p.Position); ok {
 			out["position"] = map[string]any{
-				"tier": days[n-1].Tier, "base": jf(base), "overlay": jf(overlay), "weight": jf(weight), "lastSignal": lastSig,
+				"tier": advice.Tier, "base": jf(advice.Base), "overlay": jf(advice.Overlay), "weight": jf(advice.Weight), "lastSignal": advice.LastSignal,
+				"rule": advice.Rule, "ruleLabel": engine.PositionRuleLabel(advice.Rule),
 			}
 		}
 	}

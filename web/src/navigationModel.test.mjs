@@ -64,7 +64,7 @@ test('every legacy hash opens the matching new page (old bookmarks keep working)
     '#/screener': ['screener', '#/screener'],
     '#/backtest': ['backtest', '#/strategy/backtest'],
     '#/signals': ['signals', '#/strategy/signals'],
-    '#/strategy': ['backtest', '#/strategy/backtest'],
+    '#/strategy': ['signals', '#/strategy/signals'],
     '#/history': ['history', '#/research/history'],
     '#/temperature-lab': ['temperature-lab', '#/research/temperature-lab'],
     '#/ai': ['ai', '#/research/ai'],
@@ -112,6 +112,8 @@ test('legacy hashes keep their parameters and sub paths', () => {
     '#/overview?tab=brief&date=2026-01-02': ['overview', '#/today?tab=brief&date=2026-01-02', []],
     '#/overview?sync=12': ['overview', '#/today?sync=12', []],
     '#/backtest?workbench=custom&strategy=7': ['backtest', '#/strategy/backtest?workbench=custom&strategy=7', []],
+    '#/strategy?workbench=custom&strategy=7': ['backtest', '#/strategy/backtest?workbench=custom&strategy=7', []],
+    '#/strategy?workbench=rotation': ['backtest', '#/strategy/backtest?workbench=rotation', []],
     '#/settings?tab=ai': ['settings', '#/system/settings?tab=ai', []],
     '#/crypto?symbol=BTCUSDT&venue=okx': ['crypto', '#/research/crypto?symbol=BTCUSDT&venue=okx', []],
     '#/predict/some-event-slug': ['predict', '#/research/predict/some-event-slug', ['some-event-slug']],
@@ -194,7 +196,7 @@ test('breadcrumbs, highlight and subnav share one source', () => {
 test('sub pages filter by module switches', () => {
   const paths = (key, modules = allOn) => visibleSubpages(key, modules).map((page) => page.path)
   assert.deepEqual(paths('watch'), ['quote', 'funds'])
-  assert.deepEqual(paths('strategy'), ['backtest', 'signals'])
+  assert.deepEqual(paths('strategy'), ['signals', 'backtest'], 'V14: track record overview first')
   assert.deepEqual(paths('strategy', allOff), ['signals'])
   assert.deepEqual(paths('portfolio'), ['sim', 'portfolio', 'calendar'])
   assert.deepEqual(paths('portfolio', { ...allOn, portfolio: false }), ['sim'], 'sim stays reachable when portfolio is off')
@@ -214,9 +216,9 @@ test('all eight first-level entries stay visible even when their modules are off
   const off = Object.fromEntries(topNavItems(allOff).map((item) => [item.key, item]))
   assert.equal(off.portfolio.entry, 'sim', 'all modules off: entry shows the enable notice')
   assert.deepEqual(off.portfolio.items, [])
-  assert.equal(off.strategy.entry, 'signals', 'backtest off: strategy lands on timing signals')
+  assert.equal(off.strategy.entry, 'signals', 'backtest off: strategy still lands on the track record overview')
   const on = Object.fromEntries(topNavItems(allOn).map((item) => [item.key, item]))
-  assert.equal(on.strategy.entry, 'backtest')
+  assert.equal(on.strategy.entry, 'signals')
   assert.equal(on.portfolio.entry, 'sim', 'V15: #/portfolio lands on holdings and the paper account')
   assert.equal(topNavItems({ ...allOn, sim: false }).find((item) => item.key === 'portfolio').entry, 'portfolio')
   assert.equal(topNavItems({ ...allOn, portfolio: false }).find((item) => item.key === 'portfolio').entry, 'sim')
@@ -230,9 +232,9 @@ test('every first-level page is one click away; menus and sub pages two', () => 
   }
   for (const page of PAGE_META) assert.ok(clicksToReach(page.path, allOn) <= 2, `${page.path} needs ${clicksToReach(page.path, allOn)} clicks`)
   for (const page of PAGE_META.filter((item) => !item.moduleKey)) assert.ok(clicksToReach(page.path, allOff) <= 2, `${page.path} always reachable`)
-  for (const path of ['overview', 'quote', 'news', 'screener', 'backtest', 'sim']) assert.equal(clicksToReach(path, allOn), 1, path)
+  for (const path of ['overview', 'quote', 'news', 'screener', 'signals', 'sim']) assert.equal(clicksToReach(path, allOn), 1, path)
   assert.equal(clicksToReach('portfolio', allOn), 2)
-  assert.equal(clicksToReach('signals', allOn), 2)
+  assert.equal(clicksToReach('backtest', allOn), 2)
   assert.equal(clicksToReach('signals', allOff), 1)
   assert.equal(clicksToReach('ai', allOn), 2)
   assert.equal(clicksToReach('research', allOn), 2, 'research home is the first item of the research menu')

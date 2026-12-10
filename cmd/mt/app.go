@@ -150,7 +150,7 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 				return nil, fmt.Errorf("init default config: %w", err)
 			}
 			if sets, serr := st.ListParams(ctx); serr == nil && len(sets) == 0 {
-				_ = st.SaveParams(ctx, "方案C+昂贵卖顶（默认校准）", engine.CalibratedParams(), true, now)
+				_ = st.SaveParams(ctx, job.DefaultPositionRuleName, engine.CalibratedParams(), true, now)
 			}
 			log.Printf("零配置启动：已初始化内置默认配置到 %s", dbPath)
 		}
