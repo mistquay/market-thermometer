@@ -128,6 +128,10 @@ func (r *Runner) refreshNamesFromListers(ctx context.Context) (bool, error) {
 			return false, err
 		}
 		r.logf("✓ 证券名称已从证券清单更新（%d 条，含北交所）", len(names))
+		// 清单已是全量：东财分批游标作废，否则残留游标会让“20 小时内不重复刷新”的判断失效
+		if err := r.store.SetSetting(ctx, SettingNamesCursor, ""); err != nil {
+			return true, err
+		}
 		return true, r.store.SetSetting(ctx, SettingNamesAt, r.now().UTC().Format(time.RFC3339))
 	}
 	return false, lastErr

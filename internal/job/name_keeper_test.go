@@ -60,8 +60,15 @@ func TestRefreshNamesPrefersListerAndRespectsFreshness(t *testing.T) {
 	now := time.Date(2026, 12, 10, 0, 45, 0, 0, time.UTC)
 	lister := &fakeLister{names: map[string]string{"600519": "贵州茅台", "920000": "安徽凤凰"}}
 	r := newNamesRunner(t, st, lister, now)
+	// 之前东财分批拉取留下的游标：清单全量成功后作废
+	if err := st.SetSetting(ctx, SettingNamesCursor, "1:3"); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.refreshNames(ctx, false); err != nil {
 		t.Fatal(err)
+	}
+	if cur, _ := st.Setting(ctx, SettingNamesCursor); cur != "" {
+		t.Fatalf("cursor = %q", cur)
 	}
 	got, _ := st.SecurityNames(ctx, []store.Security{{Kind: store.SecStock, Code: "920000"}})
 	if got["stock:920000"] != "安徽凤凰" || lister.calls != 1 {
