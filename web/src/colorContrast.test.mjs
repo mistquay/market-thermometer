@@ -38,12 +38,20 @@ test('contrast helper matches known WCAG ratios', () => {
   assert.equal(contrast('#b45309', '#ffffff').toFixed(2), '5.02')
 })
 
-// WP-5 U7：浅色主题下语义色（跌 / 成功 / 警告）在面板与页面底色上须达到 WCAG AA 正文对比度。
-// 红色 #dc2626 在 --bg 上为 4.41:1，留待视觉 token 工作包统一处理，这里不纳入。
+// WP-5 U7 / WP-9：浅色主题下语义色（涨 / 跌 / 成功 / 警告 / 错误）在面板与页面底色上须达到 WCAG AA 正文对比度。
 test('light theme semantic colors meet WCAG AA on panel and page background', async () => {
   const tokens = await themeTokens('light')
-  for (const name of ['cn-down', 'ok', 'warn', 'us-up']) {
+  for (const name of ['cn-up', 'cn-down', 'ok', 'warn', 'bad', 'us-up', 'us-down']) {
     for (const bg of ['panel', 'bg']) assertReadable(tokens, name, bg, 'light')
+  }
+})
+
+// WP-9：错误色与 A 股“上涨”色必须是两个不同的颜色，否则“涨”和“出错”无法区分。
+test('error color is distinct from the A-share up color in both themes', async () => {
+  for (const theme of ['dark', 'light']) {
+    const tokens = await themeTokens(theme)
+    assert.ok(tokens.bad && tokens['cn-up'], `${theme} theme defines --bad and --cn-up`)
+    assert.notEqual(tokens.bad.toLowerCase(), tokens['cn-up'].toLowerCase(), `${theme}: --bad must differ from --cn-up`)
   }
 })
 

@@ -142,9 +142,8 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
     const ink = chartTheme.css('--ink-2')
     const inkMain = chartTheme.css('--ink')
     const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
-    const ok = chartTheme.css('--ok')
-    const bad = chartTheme.css('--bad')
-    const color = rep.replay.netPnl >= 0 ? ok : bad
+    // 盈亏方向用 USD 市场涨跌色（绿盈红亏），不借用成功 / 错误色。
+    const color = chartTheme.css(rep.replay.netPnl >= 0 ? '--us-up' : '--us-down')
     const pad = (n: number) => String(n).padStart(2, '0')
     const fmt = (ms: number) => {
       const d = new Date(ms)

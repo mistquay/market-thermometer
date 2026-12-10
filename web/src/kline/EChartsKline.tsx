@@ -6,7 +6,7 @@ import EChart, { cssVar, type EChartsOption } from '../EChart'
 import { echarts } from '../echarts'
 import { useTheme } from '../theme'
 import { marketPalette } from '../marketPalette'
-import { DOWN, klineTooltipPrice, klineTooltipVol, klineVisibleRange, rafThrottle, tradeFocusBounds, type KlineProps } from './kline'
+import { klineTooltipPrice, klineTooltipVol, klineVisibleRange, rafThrottle, tradeFocusBounds, type KlineProps } from './kline'
 
 const replaceSeries = ['series', 'legend']
 
@@ -151,8 +151,8 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
           symbol: m.side === 'buy' ? 'triangle' : 'path://M0,0 L10,0 L5,10 Z',
           symbolSize: 11,
           symbolOffset: [0, m.side === 'buy' ? 12 : -12],
-          itemStyle: { color: m.side === 'buy' ? cssVar('--signal-buy') : DOWN },
-          label: { show: true, formatter: m.text, color: m.side === 'buy' ? cssVar('--signal-buy') : DOWN, fontSize: 10, position: m.side === 'buy' ? 'bottom' : 'top' },
+          itemStyle: { color: m.side === 'buy' ? cssVar('--signal-buy') : cssVar('--cn-down') },
+          label: { show: true, formatter: m.text, color: m.side === 'buy' ? cssVar('--signal-buy') : cssVar('--cn-down'), fontSize: 10, position: m.side === 'buy' ? 'bottom' : 'top' },
           name: m.detail || `${m.date} ${m.text}`,
         }
       })
