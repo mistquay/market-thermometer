@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	ds "market-thermometer/internal/datasource"
 )
 
 // fixture 取自 2026-11 实测响应的结构（数值截取）。
@@ -107,3 +109,23 @@ func rewriteClient(target string) *http.Client {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// V3：中证全指成交额的备用源取 1.000985 日 K 的成交额（元）。
+func TestFetchCSIAllAmountFromKline(t *testing.T) {
+	var secid string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		secid = r.URL.Query().Get("secid")
+		_, _ = w.Write([]byte(klineFixture))
+	}))
+	defer srv.Close()
+	now := time.Date(2026, 11, 25, 18, 0, 0, 0, time.UTC)
+	s := &Source{http: rewriteClient(srv.URL), now: func() time.Time { return now }}
+	provides := false
+	for _, m := range s.Provides() {
+		provides = provides || m == ds.CNCSIAllAmount
+	}
+	pts, err := s.Fetch(context.Background(), ds.CNCSIAllAmount, now.AddDate(0, 0, -5), now)
+	if !provides || err != nil || secid != "1.000985" || len(pts) != 2 || pts[1].Value != 506866000000 {
+		t.Fatalf("provides=%v secid=%s pts=%v err=%v", provides, secid, pts, err)
+	}
+}
