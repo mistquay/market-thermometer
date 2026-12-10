@@ -139,6 +139,7 @@ func cmdServe(args []string) error {
 	// V3 首次初始化：-schedule=true 时发现核心历史为空或不全就自动开始；关闭定时任务时只响应手动开始。
 	initializer := job.NewInitializer(a.runner)
 	initializer.SetAuto(*schedule)
+	names := job.NewNameKeeper(a.runner, a.store)
 	webSrv := web.New(web.Options{
 		PasswordHash:       a.cfg.AdminPasswordHash,
 		TrustProxy:         trust,
@@ -163,6 +164,7 @@ func cmdServe(args []string) error {
 		ConfigSource:       a.cfgSource,
 		News:               a.news,
 		TDXMonitor:         a.tdxMonitor,
+		Names:              names,
 		Events:             eventSyncer,
 		Init:               initializer,
 		Research: job.NewResearchData(a.store, job.LiveResearchSources{
@@ -181,10 +183,17 @@ func cmdServe(args []string) error {
 	a.runner.SetStrategyWatcher(strategyWatcher)
 	a.runner.Go(func(ctx context.Context) { strategyWatcher.Run(ctx, webSrv.PushResearchBriefAfterSync) })
 	a.runner.Go(webSrv.RunPriceAlerts)
+	if *schedule {
+		a.runner.Go(names.Run) // 名称不足时立即拉取、每个交易日盘前刷新，并处理接口发来的补名请求
+	} else {
+		a.runner.Go(names.RunFill)
+	}
 	a.runner.Go(func(ctx context.Context) { job.RunSourceHealthFlush(ctx, a.store, job.SourceHealthFlushInterval) })
 	a.runner.Go(initializer.Run)
 	if *schedule {
 		a.runner.Go(webSrv.RunIndexWarmup)
+		// V2：盘中异动后台采集（交易时段每 20 秒增量；未启用定时任务时由首次请求懒启动）。
+		a.runner.Go(a.tdxMonitor.RunUnusualCollector)
 	}
 	if a.pmBook != nil {
 		a.pmBook.SetLifecycle(life)

@@ -19,9 +19,9 @@ import { useConfirm, useToast } from './ui/Feedback'
 import { onTabListKeyDown } from './ui/tabKeys'
 import { readBacktestRoute, type Workbench } from './backtestRoute'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
-import { EmptyState } from './ui/StateViews'
+import { InsufficientState } from './ui/StateViews'
 import { KpiStrip } from './ui/KpiStrip'
-import { toneOf } from './ui/stateViewsModel'
+import { isInsufficient, toneOf } from './ui/stateViewsModel'
 import { replaceHashQuery } from './hashRoute'
 import { useLatest } from './hooks/useLatest'
 
@@ -1146,7 +1146,19 @@ export default function Backtest() {
             </button>
           </div>
 
-          {!busy && (noData || (r && r.days === 0)) && <EmptyState className="panel" title="所选区间暂无行情数据" hint="大盘温度回测依赖本地的指数与市场指标，同步后回到这里重新运行回测。" action={{ label: '去数据同步', href: '#/data' }} />}
+          {!busy && (noData || (r && r.days === 0)) && <InsufficientState className="panel"
+            title="没有可回测的温度数据"
+            missing={res?.reason || '所选区间没有可回测的温度数据：核心指数与市场指标尚未同步'}
+            impact="算不出温度计策略的收益、回撤和与基线的对比"
+            remedy="在「数据同步」同步核心指数与市场指标（含 2005 年以来的历史），完成后回到这里重新运行"
+            eta="首次同步约 1–2 分钟"
+            action={{ label: '去数据同步', href: '#/data' }} />}
+          {!busy && res && r && r.days > 0 && isInsufficient(res) && <InsufficientState compact
+            title="数据不全，下面的统计不能当结论"
+            missing={res.reason}
+            impact="受影响的策略收益、回撤会显示成 0 或明显失真，不能据此判断策略好坏"
+            remedy="在「数据同步」补齐缺失的指标（或把回测起点往前调），再重新运行回测"
+            action={{ label: '去数据同步', href: '#/data' }} />}
           {res && r && r.days > 0 && <ResearchReportActions report={temperatureReport(r, visibleStrats, res.paramsVersion)} />}
           {res && r && r.days > 0 && <AIBacktestReviewButton kind="temperature" report={temperatureReport(r, visibleStrats, res.paramsVersion)} metrics={{ config: r.config, strategies: Object.fromEntries(r.strategies.map((x) => [x.name, { totalRet: x.totalRet, cagr: x.cagr, maxDD: x.maxDD, exposure: x.exposure, switches: x.switches, sharpe: x.sharpe, turnover: x.turnover }])) }} />}
 

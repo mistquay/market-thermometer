@@ -337,9 +337,9 @@ func (s *Store) SectorETFRadar(ctx context.Context) ([]SectorETFRow, string, err
 		seen[c.Code] = true
 	}
 
-	// 补充本地证券名称（如果用户库里有更准确的名称或自选的场内 ETF）
+	// 补充本地证券名称（如果用户库里有更准确的名称或自选的场内 ETF）。security_name 没有 kind 列，按清单类别过滤
 	nameMap := map[string]string{}
-	if nRows, err := s.db.QueryContext(ctx, `SELECT code, name FROM security_name WHERE kind='fund'`); err == nil {
+	if nRows, err := s.db.QueryContext(ctx, `SELECT n.code, n.name FROM security_name n JOIN stock_list l ON l.code=n.code WHERE l.kind='fund'`); err == nil {
 		for nRows.Next() {
 			var c, n string
 			if nRows.Scan(&c, &n) == nil && n != "" {

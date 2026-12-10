@@ -53,6 +53,7 @@ type Options struct {
 	PMArb              *job.PMArbMonitor           // 后台套利扫描器；为 nil 时按需创建
 	News               *job.NewsHub                // 实时新闻采集与 SSE 发布器
 	TDXMonitor         *job.TDXMonitor             // T2 资金流/异动/涨跌排行按需监控；为 nil 时接口返回 available:false
+	Names              *job.NameKeeper             // V1 证券名称后台补名；为 nil 时缺名称只返回空 name
 	Events             *job.EventSyncer            // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
 	Research           *job.ResearchData           // P10-A3 按需投研深度信源；为 nil 时相关接口返回 503
 	Init               *job.Initializer            // V3 首次初始化；为 nil 时 /api/init 只报告是否需要初始化
@@ -93,6 +94,7 @@ type Server struct {
 	indexWarmup          *job.IndexWarmup
 	intraday             *tdxIntradayPool
 	tdxMonitor           *job.TDXMonitor
+	names                *job.NameKeeper
 	indexHistoryMu       sync.Mutex
 	temperatureLabMu     sync.Mutex // 温度计实验室同一时间只跑一个任务（按实例隔离，测试互不干扰）
 	indexRetryAt         map[string]time.Time
@@ -130,6 +132,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	srv.allowedHosts = allowedHosts(opt.Config)
 	srv.intraday = newTDXIntradayPool()
 	srv.tdxMonitor = opt.TDXMonitor
+	srv.names = opt.Names
 	srv.liveQuotes = job.NewLiveQuoteHub(opt.Crypto, func(ctx context.Context, kind, code string) (any, error) {
 		return srv.loadSecurityQuote(ctx, kind, code)
 	}, func() bool { return isCNTradingSession(srv.now()) })

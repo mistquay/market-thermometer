@@ -4,6 +4,7 @@ import { api, ApiError, type MultiFactorProposal, type MultiFactorStrategy } fro
 import { useConfirm, useToast } from './ui/Feedback'
 import { multiFactorHref } from './multiFactor'
 import { AIScreenButton } from './ui/AIWorkflowButtons'
+import { SecName } from './ui/SecName'
 
 // 从已保存的多因子方案生成当期目标持仓的调仓提案：预览 → 确认下单；确认时后端重新计算并核对确认码，
 // 委托一律经过核心风控 sim.Checkers（含全局熔断、单日限额、持仓占比、黑白名单与 ST）。
@@ -77,7 +78,7 @@ export default function SimMultiFactorPanel({ accountId, onPlaced }: { accountId
               {proposal.plan.orders.map((o, i) => (
                 <tr key={`${o.code}-${i}`}>
                   <td className={o.side === 'buy' ? 'up' : 'down'}>{o.side === 'buy' ? '买入' : '卖出'}</td>
-                  <td><span className="mono">{o.code}</span> {proposal.names[o.code] ?? ''}</td>
+                  <td><SecName code={o.code} name={proposal.names[o.code]} /></td>
                   <td className="num mono">{o.qty.toLocaleString('zh-CN')}</td>
                   <td className="muted">{o.note}</td>
                 </tr>

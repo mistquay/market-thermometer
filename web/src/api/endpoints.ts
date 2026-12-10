@@ -98,6 +98,7 @@ import type {
   ScreenerResp,
   ScreenerRow,
   SectorETFRow,
+  Sufficiency,
   SecurityHit,
   SecuritySeries,
   Series,
@@ -380,7 +381,7 @@ export const api = {
   saveScreenerPreset: (name: string, filtersJson: string) =>
     request<ScreenerPreset>('POST', '/api/screener/presets', { name, filtersJson }),
   deleteScreenerPreset: (id: number) => request<{ ok: boolean }>('DELETE', `/api/screener/presets/${id}`),
-  sectorETFs: () => request<{ asOf: string; items: SectorETFRow[]; elapsedMs: number }>('GET', '/api/sector-etfs'),
+  sectorETFs: () => request<Sufficiency & { asOf: string; items: SectorETFRow[]; elapsedMs: number }>('GET', '/api/sector-etfs'),
   marketBreadth: () => request<MarketBreadth>('GET', '/api/market/breadth-detail'),
   styleCompass: () => request<{ groups: StyleGroup[] }>('GET', '/api/market/style-compass'),
   dataFreshness: () => request<FreshnessReport>('GET', '/api/data/freshness'),
@@ -538,7 +539,7 @@ export const api = {
   macroCN: (signal?: AbortSignal) => request<MacroCN>('GET', '/api/macro/cn', undefined, signal),
   dragonTiger: (date?: string, signal?: AbortSignal) => request<ResearchPart<MarketLHB>>('GET', `/api/market/dragon-tiger${date ? `?date=${encodeURIComponent(date)}` : ''}`, undefined, signal),
   tdxCapitalFlow: (code: string, signal?: AbortSignal) => request<TdxCapitalFlow>('GET', `/api/tdx/capital-flow?code=${encodeURIComponent(code)}`, undefined, signal),
-  tdxUnusual: (limit = 20, signal?: AbortSignal) => request<TdxUnusualResp>('GET', `/api/tdx/unusual?limit=${limit}`, undefined, signal),
+  tdxUnusual: (limit = 20, signal?: AbortSignal, opts: { mineOnly?: boolean } = {}) => request<TdxUnusualResp>('GET', `/api/tdx/unusual?limit=${limit}&mine=1${opts.mineOnly ? '&mineOnly=1' : ''}`, undefined, signal),
   tdxTopBoard: (type: string, limit = 10, signal?: AbortSignal) => request<TdxTopBoardResp>('GET', `/api/tdx/top-board?type=${encodeURIComponent(type)}&limit=${limit}`, undefined, signal),
   stockBoards: (code: string, signal?: AbortSignal) => request<StockBoards>('GET', `/api/stocks/${encodeURIComponent(code)}/boards`, undefined, signal),
 }

@@ -12,10 +12,15 @@ import (
 )
 
 type FactorResearch struct {
-	AsOf    string                 `json:"asOf"`
-	From    string                 `json:"from"`
-	To      string                 `json:"to"`
-	Samples int                    `json:"samples"`
+	AsOf    string `json:"asOf"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Samples int    `json:"samples"`
+	// Stocks 是单月横截面（有下月收益）的最大股票数；EligibleMonths 是横截面达到最低样本的月份数。
+	Stocks         int `json:"stocks"`
+	EligibleMonths int `json:"eligibleMonths"`
+	// 样本不足时 Sufficient=false、Factors 为空数组：不返回全零的因子统计（方案 11.4）。
+	Sufficiency
 	Factors []FactorResearchFactor `json:"factors"`
 }
 type FactorResearchFactor struct {
@@ -54,7 +59,8 @@ var factorResearchSpecs = []struct {
 	{"momentum", "动量", false, false},
 }
 
-const factorResearchCacheVersion = "v4"
+// v5：结果带 sufficient / stocks / eligibleMonths；旧版本缓存缺这些字段，必须失效。
+const factorResearchCacheVersion = "v5"
 
 // FactorResearchMonthly computes monthly cross-sectional Rank IC and quintile portfolios.
 // 价格类因子与未来收益均使用 stock_bar.mult 链式复权价；样本仅含 stock_list.kind='stock' 的个股；
@@ -85,7 +91,7 @@ func (s *Store) FactorResearchMonthly(ctx context.Context, from, to string) (Fac
 	if err != nil {
 		return FactorResearch{}, err
 	}
-	out := aggregateFactorResearch(from, to, rows)
+	out := gateFactorResearch(aggregateFactorResearch(from, to, rows))
 	if encoded, err := json.Marshal(out); err == nil {
 		s.saveFactorResearchCache(ctx, version, key, string(encoded))
 	}
@@ -261,6 +267,15 @@ func (s *Store) loadFactorResearchRows(ctx context.Context, from, to string) ([]
 	return all, nil
 }
 
+// gateFactorResearch 按样本门槛给出 sufficient 标志；样本不足时清空因子统计，不返回全零结构（方案 11.4）。
+func gateFactorResearch(out FactorResearch) FactorResearch {
+	out.Sufficiency = factorResearchSufficiency(out.Stocks, out.EligibleMonths)
+	if !out.Sufficient {
+		out.Factors = []FactorResearchFactor{}
+	}
+	return out
+}
+
 // aggregateFactorResearch 按月做横截面 Rank IC、五分位组合（Q5 恒为多头组）与多头组换手统计。
 func aggregateFactorResearch(from, to string, all []factorResearchRow) FactorResearch {
 	byMonth := map[string][]factorResearchRow{}
@@ -278,6 +293,18 @@ func aggregateFactorResearch(from, to string, all []factorResearchRow) FactorRes
 		months = append(months, month)
 	}
 	sort.Strings(months)
+	for _, month := range months {
+		stocks := 0
+		for _, row := range byMonth[month] {
+			if row.returns[0].Valid {
+				stocks++
+			}
+		}
+		out.Stocks = max(out.Stocks, stocks)
+		if stocks >= factorResearchMinStocks {
+			out.EligibleMonths++
+		}
+	}
 	previousTop := make([]map[string]bool, len(factorResearchSpecs))
 	turnoverPeriods := make([]int, len(factorResearchSpecs))
 	decayMonths := make([][12]int, len(factorResearchSpecs))

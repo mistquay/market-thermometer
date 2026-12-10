@@ -9,6 +9,7 @@ import (
 type HoldingAttribution struct {
 	Code         string   `json:"code"`
 	Kind         string   `json:"kind"`
+	Name         string   `json:"name"` // 由接口层按本地证券名称填写
 	Realized     float64  `json:"realized"`
 	Unrealized   float64  `json:"unrealized"`
 	Commission   float64  `json:"commission"`

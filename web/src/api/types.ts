@@ -142,7 +142,7 @@ export type RadarRow = {
   code: string; name: string; style: string; isTR?: boolean; date: string; close: number
   pe: Num; peDate?: string; peDegraded?: boolean; erp: Num; pePct5Y: Num; pePct10Y: Num; ret20d: Num; ret60d: Num; ret250d: Num; ma200Dist: Num; tier: string; error?: string
 }
-export type RadarResp = { asOf: string; stale: boolean; bondY10: Num; bondDate?: string; trSpread1y?: Num; trSpread5y?: Num; items: RadarRow[] }
+export type RadarResp = Sufficiency & { asOf: string; stale: boolean; bondY10: Num; bondDate?: string; trSpread1y?: Num; trSpread5y?: Num; items: RadarRow[] }
 export type BtResult = {
   config: BtConfig
   from: string
@@ -170,10 +170,12 @@ export type RobustResp = {
   rows: { group: string; label: string; level: number; values: string; skip?: string; outcome?: RobustOutcome }[]
   years: { from: string; to: string; label: string; outcome: RobustOutcome }[]
 }
-export type BacktestResp = { paramsVersion: string; activeVersion: string; params: FullParams; elapsedMs: number; result: BtResult }
+export type BacktestResp = Sufficiency & { paramsVersion: string; activeVersion: string; params: FullParams; elapsedMs: number; result: BtResult }
 export type TemperatureLabCandidate = { params: FullParams; version: string; trainSharpe: number; trainReturn: number; outSharpe: number; outReturn: number; outDrawdown: number; stabilityPenalty: number; score: number; windows?: number; equivalentCount?: number; equivalentParams?: FullParams[]; equivalentVersions?: string[] }
 export type TemperatureLabResp = { activeVersion: string; activeOutSharpe?: number; activeOutReturn?: number; activeOutDrawdown?: number; count: number; windows?: number; trainMonths?: number; testMonths?: number; stepMonths?: number; lastCompleteTestTo?: string; cancelable: boolean; inertDims?: string[]; candidates: TemperatureLabCandidate[]; heatmap?: { x: number; y: number; value: number; version: string }[]; oosCurve?: { dates: string[]; equity: (number | null)[]; benchmark: (number | null)[]; breaks?: number[] } }
-export type FactorResearchResp = { asOf: string; from: string; to: string; samples: number; factors: { key: string; label: string; months: number; rankIc: number; ir: number; turnover: number; quintiles: number[]; decay: number[]; sampleCount: number }[] }
+/** 统计类接口的样本标志（方案 11.4）：后端明确返回 sufficient:false 时 reason 是白话原因（含当前与需要的数量）。 */
+export type Sufficiency = { sufficient?: boolean; reason?: string }
+export type FactorResearchResp = Sufficiency & { asOf: string; from: string; to: string; samples: number; stocks?: number; eligibleMonths?: number; factors: { key: string; label: string; months: number; rankIc: number; ir: number; turnover: number; quintiles: number[]; decay: number[]; sampleCount: number }[] }
 
 export type Overview = {
   market: string
@@ -443,7 +445,7 @@ export type AlertWatchStatus = { topic: string; message: string }
 export type CompositeMetric = 'price' | 'change_pct' | 'ma20' | 'rsi14' | 'valuation_pct' | 'thermo_tier' | 'factor_rank' | 'news_important' | 'funding_annual' | 'oi_growth_24h' | 'basis_pct' | 'perp_signal'
 export type CompositeCondition = { kind: 'stock' | 'fund' | 'crypto' | 'index'; code: string; metric: CompositeMetric; op: 'gte' | 'lte' | 'gt' | 'lt' | 'cross_up' | 'cross_down'; threshold: number; rankN?: number; windowHours?: number; venue?: string }
 export type CompositeAlert = { id: number; name: string; logic: 'and' | 'or'; conditions: CompositeCondition[]; enabled: boolean; cooldownMin: number; muteStart?: string; muteEnd?: string; lastTriggeredAt: number; createdAt: number; dailyNote?: string }
-export type CalendarEvent = { id: string | number; kind?: string; code?: string; type?: string; title: string; series?: string; date?: string; start?: string; end?: string; source?: string; closed?: boolean }
+export type CalendarEvent = { id: string | number; kind?: string; code?: string; name?: string; type?: string; title: string; series?: string; date?: string; start?: string; end?: string; source?: string; closed?: boolean }
 // P10-A3：按需投研扩展（各部分独立 available）
 export type ResearchPart<T = unknown> = { available: boolean; cached?: boolean; error?: string; fetchedAt?: string; data?: T }
 export type CYQBucket = { price: number; weight: number }
@@ -461,7 +463,7 @@ export type MarketLHB = { date: string; source: 'eastmoney' | 'szse'; partial: b
 export type MacroCN = Record<'socialFinancing' | 'pmi' | 'lpr' | 'treasuryCurve', ResearchPart>
 export type EventSyncKindReport = { kind: string; label: string; fetched: number; kept: number; inserted: number; error?: string }
 export type EventSyncReport = { scope: 'watchlist' | 'market'; codes: number; inserted: number; kinds: EventSyncKindReport[]; message?: string; startedAt: string; finishedAt: string }
-export type IndustryAttribution = { asOf: string; benchmark: number; benchmarkLabel?: string; portfolio?: number; warning?: string; items: { category: string; portfolioWeight: number; benchmarkWeight: number; portfolioReturn: number; benchmarkReturn: number; benchmarkReturnSource?: string; allocationEffect: number; selectionEffect: number; interactionEffect: number; activeContribution: number }[]; holdings?: { code: string; kind: string; weight: number; industry: string; industrySource: string }[] }
+export type IndustryAttribution = { asOf: string; benchmark: number; benchmarkLabel?: string; portfolio?: number; warning?: string; items: { category: string; portfolioWeight: number; benchmarkWeight: number; portfolioReturn: number; benchmarkReturn: number; benchmarkReturnSource?: string; allocationEffect: number; selectionEffect: number; interactionEffect: number; activeContribution: number }[]; holdings?: { code: string; kind: string; name?: string; weight: number; industry: string; industrySource: string }[] }
 export type PortfolioItem = { kind: string; code: string; weight: number; name?: string }
 export type PortfolioData = { id: number; name: string; note: string; start: string; items: PortfolioItem[]; updatedAt: string }
 export type PfStats = { totalRet: number; cagr: number; vol: number; maxDD: number; sharpe: number | null }
@@ -516,8 +518,8 @@ export type SectorETFRow = {
   temp: number; status: 'cold' | 'cool' | 'warm' | 'hot'
 }
 
-export type MarketBreadth = {
-  asOf: string; stockCount: number; comparedCount: number
+export type MarketBreadth = Sufficiency & {
+  asOf: string; stockCount: number; comparedCount: number; listedCount?: number
   distribution: { key: string; count: number }[]
   movingAverage: { period: number; above: number; coverage: number }[]
   themes: { code: string; name: string; date: string; ret1d: Num; ret5d: Num; ret20d: Num; distMa20: Num }[]
@@ -726,7 +728,7 @@ export type SimProposal = {
 }
 export type SimAttribution = {
   asOf: string; equity: number; initialCash: number
-  items: { code: string; kind: string; realized: number; unrealized: number; commission: number; stampDuty: number; sales: number; winRate: Num; avgHoldDays: Num; contribution: Num }[]
+  items: { code: string; kind: string; name?: string; realized: number; unrealized: number; commission: number; stampDuty: number; sales: number; winRate: Num; avgHoldDays: Num; contribution: Num }[]
 }
 
 export type Kline = { t: number; o: number; h: number; l: number; c: number; v: number; q: number } // t 为 UTC 毫秒
@@ -902,8 +904,13 @@ export type TdxCapitalFlow = {
 }
 
 // T2：通达信盘中异动 / 涨跌排行（desc/value 纯文本；金额价格单位元）。
-export type TdxUnusualItem = { code: string; name: string; time: string; desc: string; value: string; type: number }
-export type TdxUnusualResp = { available: boolean; reason?: string; items: TdxUnusualItem[]; source: string; asOf: number; cached: boolean }
+// V2：异动来自后台采集器的内存缓冲。text 为白话描述，desc/value 为协议原文（悬停显示）；dir 1 偏多 / -1 偏空 / 0 中性；
+// mine=与自选或持仓相关。warming=今日列表还在后台定位（elapsedSec 已用秒数）；stale=最近一轮采集失败、数据停在 asOf。
+export type TdxUnusualItem = { code: string; name: string; market?: string; time: string; desc: string; value: string; type: number; text?: string; dir?: number; mine?: boolean }
+export type TdxUnusualResp = {
+  available: boolean; reason?: string; items: TdxUnusualItem[]; source: string; asOf: number; cached: boolean
+  warming?: boolean; elapsedSec?: number; stale?: boolean; day?: string; total?: number; mineCount?: number
+}
 export type TdxTopBoardItem = { code: string; name: string; market: string; price: number; value: number }
 export type TdxTopBoardResp = { available: boolean; reason?: string; type: string; items: TdxTopBoardItem[]; source: string; asOf: number; cached: boolean }
 

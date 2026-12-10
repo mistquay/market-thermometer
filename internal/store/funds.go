@@ -37,7 +37,11 @@ func (s *Store) ReplaceFundInfo(ctx context.Context, funds []ds.FundInfo, now ti
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.names.invalidate()
+	return nil
 }
 
 func (s *Store) FundInfoCount(ctx context.Context) (int, error) {

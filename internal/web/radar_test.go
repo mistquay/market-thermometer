@@ -86,6 +86,9 @@ func TestRadarPriceFallbackAndPersistence(t *testing.T) {
 	}
 	resp := requestRadar(t, s, denied, fallback, true)
 	item := resp.Items[2]
+	if !resp.Sufficient || resp.Reason != "" {
+		t.Fatalf("有一个指数取到 PE 时估值雷达应可用：%+v", resp.Sufficiency)
+	}
 	if !resp.Stale || countRadarItems(resp) != 1 || item.Close != 351 || item.MA200Dist == nil || item.Ret250D == nil || item.PE == nil || *item.PE != 15 || item.PEDate != peDate {
 		t.Fatalf("price-only fallback with local PE: %+v", item)
 	}
@@ -118,6 +121,10 @@ func TestRadarDoesNotCacheEmptySnapshot(t *testing.T) {
 	resp := requestRadar(t, s, primary, fallback, true)
 	if !resp.Stale || countRadarItems(resp) != 0 || s.radarState.snapshot != nil {
 		t.Fatalf("empty response was cached: %+v", resp)
+	}
+	// 一个 PE 都没取到：明确告诉前端数据不足，而不是 6 行“暂不可用”。
+	if resp.Sufficient || !strings.Contains(resp.Reason, "市盈率") {
+		t.Fatalf("all-missing radar should be insufficient: %+v", resp.Sufficiency)
 	}
 }
 

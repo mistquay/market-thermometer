@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
-import { EmptyState, ErrorState, LoadingState, type EmptyStateProps } from './StateViews'
-import { cx, panelStatus } from './stateViewsModel'
+import { EmptyState, ErrorState, InsufficientState, LoadingState, StaleState, type EmptyStateProps, type InsufficientStateProps, type StaleStateProps } from './StateViews'
+import { cx, dataState } from './stateViewsModel'
 
 export type PanelProps = {
   title: ReactNode
@@ -15,8 +15,12 @@ export type PanelProps = {
   /** 有值（非空串）时显示错误状态，优先级最高。 */
   error?: unknown
   onRetry?: () => void
-  /** 传入时显示空状态（优先级低于错误与加载）。 */
+  /** 传入时显示空状态（优先级低于错误、加载与数据不足）。 */
   empty?: EmptyStateProps | false | null
+  /** 传入时显示“数据不足”（缺什么 · 影响什么 · 怎么补 · 预计多久），替代 0 / “—” 填满的正文。 */
+  insufficient?: InsufficientStateProps | false | null
+  /** 传入时在正文上方提示数据过期（不阻断正文）。 */
+  stale?: Omit<StaleStateProps, 'children'> | false | null
   className?: string
   /** 正文容器的 class；不传时正文直接放在 section 里。 */
   bodyClassName?: string
@@ -24,16 +28,20 @@ export type PanelProps = {
   children?: ReactNode
 }
 
-/** 统一的面板外壳：标题 + 数据截至徽标 + 操作区，内置加载 / 错误 / 空三种状态。 */
-export function Panel({ title, subtitle, asOf, actions, loading, loadingLabel, error, onRetry, empty, className = '', bodyClassName, children, ...rest }: PanelProps) {
-  const status = panelStatus({ loading, error, empty })
+/** 统一的面板外壳：标题 + 数据截至徽标 + 操作区，内置加载 / 错误 / 数据不足 / 空 / 过期五种状态。 */
+export function Panel({ title, subtitle, asOf, actions, loading, loadingLabel, error, onRetry, empty, insufficient, stale, className = '', bodyClassName, children, ...rest }: PanelProps) {
+  const status = dataState({ loading, error, insufficient, empty, stale })
   const label = rest['aria-label'] ?? (typeof title === 'string' ? title : undefined)
   let body: ReactNode
   switch (status) {
     case 'error': body = <div className="p-4"><ErrorState error={error} onRetry={onRetry} /></div>; break
     case 'loading': body = <LoadingState inline label={loadingLabel} className="px-4 py-5" />; break
+    case 'insufficient': body = insufficient ? <InsufficientState {...insufficient} className={cx('m-3', insufficient.className)} /> : null; break
     case 'empty': body = empty ? <EmptyState {...empty} /> : null; break
-    default: body = bodyClassName ? <div className={bodyClassName}>{children}</div> : children
+    default: {
+      const content = bodyClassName ? <div className={bodyClassName}>{children}</div> : children
+      body = status === 'stale' && stale ? <StaleState {...stale} className={cx('m-3 mb-0', stale.className)}>{content}</StaleState> : content
+    }
   }
   return (
     <section className={cx('panel overflow-hidden', className)} aria-label={label}>

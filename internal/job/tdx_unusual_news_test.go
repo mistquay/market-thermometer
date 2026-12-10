@@ -37,6 +37,7 @@ func TestTDXUnusualNewsFetchStableIDDedup(t *testing.T) {
 	}}
 	now := time.Unix(1700000000, 0)
 	m := newTestMonitor(t, f, true, &now)
+	m.unusualStep(context.Background()) // 后台采集器先采一轮
 	src := NewTDXUnusualNewsSource(nil, m)
 	src.now = func() time.Time { return now }
 	items, _, err := src.Fetch(context.Background(), "")
@@ -53,7 +54,7 @@ func TestTDXUnusualNewsFetchStableIDDedup(t *testing.T) {
 	if items[0].Importance != 1 || items[0].Source != "tdx_unusual" || items[0].Market != "cn" {
 		t.Fatalf("条目元数据错误：%+v", items[0])
 	}
-	// ID 稳定：再次抓取（缓存命中）得到相同 ID。
+	// ID 稳定：再次抓取（读同一缓冲）得到相同 ID。
 	items2, _, _ := src.Fetch(context.Background(), "")
 	if len(items2) != 2 || items2[0].ID != items[0].ID {
 		t.Fatalf("ID 应稳定可重复：%+v", items2)
@@ -117,6 +118,7 @@ func TestTDXUnusualNewsFiltersBoardCodes(t *testing.T) {
 	}}}
 	now := time.Unix(1700000000, 0)
 	m := newTestMonitor(t, f, true, &now)
+	m.unusualStep(context.Background()) // 后台采集器先采一轮
 	src := NewTDXUnusualNewsSource(nil, m)
 	src.now = func() time.Time { return now }
 	items, _, err := src.Fetch(context.Background(), "")
@@ -125,5 +127,18 @@ func TestTDXUnusualNewsFiltersBoardCodes(t *testing.T) {
 	}
 	if len(items) != 1 || items[0].Codes[0] != "000001" || items[0].ID != "tdx_unusual:000001:20:10:01" {
 		t.Fatalf("板块/指数条目应被过滤，只留个股：%+v", items)
+	}
+}
+
+// V2：采集器还在定位今日列表（warming）时，新闻源返回空且不报错。
+func TestTDXUnusualNewsWarmingNoError(t *testing.T) {
+	f := &fakeMonitor{unusual: map[uint8][]tdx.Unusual{tdx.MarketSZ: {{Code: "000001", Time: "10:00:00", Desc: "封涨停板", Type: 20}}}}
+	now := time.Unix(1700000000, 0)
+	m := newTestMonitor(t, f, true, &now)
+	src := NewTDXUnusualNewsSource(nil, m)
+	src.now = func() time.Time { return now }
+	items, _, err := src.Fetch(context.Background(), "")
+	if err != nil || len(items) != 0 {
+		t.Fatalf("warming 时应返回空且不报错：%v err=%v", items, err)
 	}
 }

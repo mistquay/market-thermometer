@@ -5,6 +5,7 @@ import EChart, { type EChartsOption } from './EChart'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import { AIScreenButton } from './ui/AIWorkflowButtons'
+import { SecName } from './ui/SecName'
 
 const modes: Record<SimFollowMode, string> = { off: '关闭', proposal: '提案审批', auto_sim: '自动模拟' }
 const statuses: Record<SimProposal['status'], string> = { pending: '待确认', submitted: '已提交模拟委托', rejected: '风控拦截', superseded: '已失效', dismissed: '已忽略', no_orders: '无需调仓' }
@@ -137,7 +138,7 @@ export function SimAttributionPanel({ view }: { view: SimView }) {
       <div className="table-scroll"><table className="table static text-xs">
         <thead><tr><th>证券</th><th className="num">已实现</th><th className="num">浮动盈亏</th><th className="num">佣金</th><th className="num">印花税</th><th className="num">卖出胜率</th><th className="num">平均持有</th><th className="num">净盈亏贡献</th></tr></thead>
         <tbody>{result.items.map((row) => <tr key={row.code}>
-          <th scope="row" className="nowrap"><a className="mono" href={`#/quote/${row.kind}/${row.code}`}>{row.code}</a> {view.names[row.code]}</th>
+          <th scope="row" className="nowrap"><SecName code={row.code} name={row.name || view.names[row.code]} kind={row.kind} href={`#/quote/${row.kind}/${row.code}`} /></th>
           <td className={`num mono ${tone(row.realized)}`}>{signedMoney(row.realized)}</td><td className={`num mono ${tone(row.unrealized)}`}>{signedMoney(row.unrealized)}</td>
           <td className="num mono">{money(row.commission)}</td><td className="num mono">{money(row.stampDuty)}</td>
           <td className="num mono nowrap">{row.winRate === null ? '—' : `${fmtNumber(row.winRate * 100,1)}%（${row.sales} 笔）`}</td>

@@ -16,6 +16,8 @@ import { isQuoteTarget, quoteHash, readRecentSecurities, rememberSecurity, type 
 import { rememberPaletteVisit } from './paletteRoutes'
 import { newsMarkerDate } from './newsLogic'
 import { StockBoardTags } from './StockBoardTags'
+import { SecName } from './ui/SecName'
+import { cleanSecName, NAME_PENDING, secLabel } from './ui/secNameModel'
 import { useValuationLink } from './quoteValuationLink'
 import { isDailyOrHigher } from './valuationLink'
 import { readStorage, writeStorage } from './safeStorage'
@@ -240,9 +242,9 @@ export default function Quote() {
       hasMoreRef.current = !!res.hasMore
       earliestRef.current = res.dates[0] ?? ''
       if (res.dates.length) {
-        const entry = { kind: res.kind, code: res.code, name: res.name || res.code }
+        const entry = { kind: res.kind, code: res.code, name: cleanSecName(res.code, res.name) }
         setRecent(rememberSecurity(entry))
-        rememberPaletteVisit({ href: quoteHash(entry), title: `${entry.code} ${entry.name}`, detail: 'K 线看盘' })
+        rememberPaletteVisit({ href: quoteHash(entry), title: secLabel(entry.code, entry.name), detail: 'K 线看盘' })
       }
     }
     api.securitySeries(target.kind, target.code, { ...options, local: true }).then(
@@ -831,7 +833,7 @@ export default function Quote() {
     op.then(
       () => {
         setWatched((prev) => isWatched ? (prev ?? []).filter((sec) => !same(sec)) : [item, ...(prev ?? []).filter((sec) => !same(sec))])
-        toast.success(isWatched ? `已将 ${item.code} ${item.name || ''} 移出自选清单` : `已将 ${item.code} ${item.name || ''} 加入自选清单`)
+        toast.success(isWatched ? `已将 ${secLabel(item.code, item.name)} 移出自选清单` : `已将 ${secLabel(item.code, item.name)} 加入自选清单`)
       },
       (e: Error) => toast.error(e.message),
     ).finally(() => setWatchBusy(false))
@@ -895,10 +897,7 @@ export default function Quote() {
                     }}
                     className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-sm text-[var(--ink)] no-underline transition-colors hover:bg-[var(--panel-2)]"
                   >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="mono font-semibold text-[var(--accent)]">{h.code}</span>
-                      <span className="truncate">{h.name || '（无名称）'}</span>
-                    </div>
+                    <SecName className="min-w-0" code={h.code} name={h.name} kind={h.kind} />
                     <div className="flex shrink-0 items-center gap-1.5">
                       <span className="tag tag-muted">{KIND_TEXT[h.kind]}</span>
                       {!h.hasData && <span className="tag tag-warn">无数据</span>}
@@ -921,7 +920,7 @@ export default function Quote() {
           <div className="quote-workspace-list">
             {workspaceItems.slice(0, 12).map((item) => (
               <a key={`${item.kind}:${item.code}`} href={quoteHash(item)} className={target?.kind === item.kind && target.code === item.code ? 'on' : ''}>
-                <span className="mono">{item.code}</span><span className="min-w-0 flex-1 truncate">{item.name || KIND_TEXT[item.kind]}</span>
+                <SecName className="min-w-0 flex-1" code={item.code} name={item.name} kind={item.kind} />
                 {workspaceQuotes[`${item.kind}:${item.code}`] && <span className={`mono text-[11px] ${workspaceQuotes[`${item.kind}:${item.code}`].changePct >= 0 ? 'up' : 'down'}`}>
                   {fmtNumber(workspaceQuotes[`${item.kind}:${item.code}`].price, item.kind === 'fund' ? 3 : 2)} {signedPct(workspaceQuotes[`${item.kind}:${item.code}`].changePct, 1)}
                 </span>}
@@ -933,7 +932,7 @@ export default function Quote() {
         <div className="quote-resizer quote-resizer-left" role="separator" aria-orientation="vertical" aria-label="调整左栏宽度" onPointerDown={(event) => beginResize('left', event)} />
         {!data && <section className="quote-workspace-center" aria-label="当前证券">
           <CandlestickChart className="h-4 w-4 text-[var(--accent)]" />
-          <span>{target ? `${target.code} ${KIND_TEXT[target.kind] ?? ''}` : '选择证券查看 K 线'}</span>
+          <span>{target ? `${secLabel(target.code, workspaceItems.find((item) => item.kind === target.kind && item.code === target.code)?.name)} ${KIND_TEXT[target.kind] ?? ''}` : '选择证券查看 K 线'}</span>
           <span className="muted text-xs">Alt + ↑ / ↓ 切换</span>
         </section>}
         <div className="quote-resizer quote-resizer-right" role="separator" aria-orientation="vertical" aria-label="调整右栏宽度" onPointerDown={(event) => beginResize('right', event)} />
@@ -957,7 +956,7 @@ export default function Quote() {
             <div className="flex flex-wrap items-center gap-4">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-lg font-bold tracking-tight text-[var(--ink)]">{data.name || data.code}</span>
+                  <span className="text-lg font-bold tracking-tight text-[var(--ink)]">{cleanSecName(data.code, data.name) || <span className="muted text-base font-medium">{NAME_PENDING}</span>}</span>
                   <span className="mono rounded bg-[var(--panel-2)] px-1.5 py-0.5 text-xs text-[var(--ink-2)]">
                     {data.code}
                   </span>
@@ -1354,7 +1353,7 @@ export default function Quote() {
 
       {data && (
         <div ref={notesRef}>
-          <NotesBox target={`${data.kind}:${data.code}`} label={`${data.code} ${data.name}`} />
+          <NotesBox target={`${data.kind}:${data.code}`} label={secLabel(data.code, data.name)} />
         </div>
       )}
 

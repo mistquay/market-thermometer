@@ -7,10 +7,13 @@ import { onTabListKeyDown } from './ui/tabKeys'
 import { useJobFinished } from './hooks/useJobFinished'
 import { SetAlertButton } from './PriceAlerts'
 import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFactors'
+import FactorResearchPanel from './FactorResearchPanel'
 import { multiFactorHref, prefillFromScreener } from './multiFactor'
 import DataTable, { type DataColumn } from './ui/DataTable'
 import { EmptyState } from './ui/StateViews'
 import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, readScreenerSession, writeScreenerSession, type ScreenerFilter } from './screenerFilters'
+import { SecName } from './ui/SecName'
+import { secLabel } from './ui/secNameModel'
 
 type FilterState = ScreenerFilter
 
@@ -244,7 +247,7 @@ export default function Screener() {
     const op = r.watched ? api.unwatchStock(r.kind, r.code) : api.watchStock(r.kind, r.code)
     op.then(
       () => {
-        toast.success(r.watched ? `已取消自选 ${r.code} ${r.name || ''}` : `已加入自选 ${r.code} ${r.name || ''}`)
+        toast.success(r.watched ? `已取消自选 ${secLabel(r.code, r.name)}` : `已加入自选 ${secLabel(r.code, r.name)}`)
         setData((cur) =>
           cur
             ? {
@@ -335,8 +338,8 @@ export default function Screener() {
   const isRanked = Boolean(f.factorWeights && data?.factorWeights)
   const screenerColumns = useMemo<DataColumn<ScreenerRow>[]>(() => {
     const columns: DataColumn<ScreenerRow>[] = [
-      { key: 'watch', label: '自选', render: (r) => <button type="button" className="cursor-pointer border-0 bg-transparent p-1 text-[var(--ink-3)] hover:text-[var(--warn)]" title={r.watched ? '取消自选' : '加入自选'} aria-label={`自选 ${r.name || r.code}`} aria-pressed={!!r.watched} onClick={(e) => toggleWatch(r, e)}><Star className={`h-3.5 w-3.5 ${r.watched ? 'fill-[var(--warn)] text-[var(--warn)]' : ''}`} /></button>, sortable: false },
-      { key: 'code', label: '代码 / 名称', render: (r) => <><span className="mono font-medium text-[var(--accent)]">{r.code}</span> <span className="ml-2 font-medium text-[var(--ink)]">{r.name || '—'}</span></>, sortValue: (r) => r.code, sortable: false },
+      { key: 'watch', label: '自选', render: (r) => <button type="button" className="cursor-pointer border-0 bg-transparent p-1 text-[var(--ink-3)] hover:text-[var(--warn)]" title={r.watched ? '取消自选' : '加入自选'} aria-label={`自选 ${secLabel(r.code, r.name)}`} aria-pressed={!!r.watched} onClick={(e) => toggleWatch(r, e)}><Star className={`h-3.5 w-3.5 ${r.watched ? 'fill-[var(--warn)] text-[var(--warn)]' : ''}`} /></button>, sortable: false },
+      { key: 'code', label: '名称 / 代码', render: (r) => <SecName className="font-medium text-[var(--ink)]" code={r.code} name={r.name} kind={r.kind} />, sortValue: (r) => r.code, sortable: false },
     ]
     if (isRanked) {
       columns.push(
@@ -374,7 +377,7 @@ export default function Screener() {
         )
       }
     }
-    columns.push({ key: 'actions', label: '快捷', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线" aria-label={`查看 ${r.name || r.code} K 线`}><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘" aria-label={`${r.name || r.code} 带入模拟盘`}><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
+    columns.push({ key: 'actions', label: '快捷', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线" aria-label={`查看 ${secLabel(r.code, r.name)} K 线`}><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘" aria-label={`${secLabel(r.code, r.name)} 带入模拟盘`}><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
     return columns
   }, [applyIndustry, isBacktest, isFundOnly, isRanked, showFundamentalColumns, toggleWatch])
 
@@ -424,10 +427,7 @@ export default function Screener() {
         <button type="button" className={`tab-btn ${!research ? 'on' : ''}`} role="tab" aria-selected={!research} tabIndex={!research ? 0 : -1} onClick={() => setResearch(null)}>选股筛选</button>
         <button type="button" className={`tab-btn ${research ? 'on' : ''}`} role="tab" aria-selected={!!research} tabIndex={research ? 0 : -1} onClick={loadResearch} disabled={researchBusy}>{researchBusy ? '因子研究计算中…' : '因子研究'}</button>
       </div>
-      {research && <section className="panel overflow-hidden" aria-label="因子研究">
-        <div className="panel-head"><strong>月度因子研究</strong><span className="muted text-xs">{research.from} 至 {research.to} · 样本 {research.samples.toLocaleString()} 行</span></div>
-        <div className="table-scroll"><table className="table static"><thead><tr><th>因子</th><th className="num">月数</th><th className="num">Rank IC</th><th className="num">IR</th><th className="num">换手</th><th>五分位组合净值（累计）</th><th>1–12 月衰减</th><th className="num">样本数</th></tr></thead><tbody>{research.factors.map((factor) => <tr key={factor.key}><th scope="row">{factor.label}</th><td className="num mono">{factor.months}</td><td className="num mono">{fmtNumber(factor.rankIc, 3)}</td><td className="num mono">{fmtNumber(factor.ir, 2)}</td><td className="num mono">{fmtNumber(factor.turnover, 2)}</td><td className="mono text-xs">{factor.quintiles.map((value, index) => <span key={index} className="mr-2">Q{index + 1} {fmtNumber(value * 100, 1)}%</span>)}</td><td className="mono text-xs">{factor.decay.map((value, index) => <span key={index} className="mr-1">{index + 1}M:{fmtNumber(value * 100, 1)}%</span>)}</td><td className="num mono">{factor.sampleCount.toLocaleString()}</td></tr>)}</tbody></table></div>
-      </section>}
+      {research && <FactorResearchPanel research={research} />}
 
       {research && <button type="button" className="btn btn-ghost self-start" onClick={() => setResearch(null)}>返回选股筛选</button>}
       {research && <div className="sr-only" aria-live="polite">因子研究结果已加载</div>}
