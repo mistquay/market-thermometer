@@ -50,8 +50,8 @@ func TestValuationStoreRoundTrip(t *testing.T) {
 	if err := st.SaveFinFile(ctx, f, reports, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if hashes, err := st.FinFileHashes(ctx); err != nil || hashes[f.Name] != "abc" {
-		t.Fatalf("hashes: %v %v", hashes, err)
+	if files, err := st.FinFiles(ctx); err != nil || files[f.Name].Hash != "abc" || time.Since(files[f.Name].SyncedAt) > time.Minute {
+		t.Fatalf("fin files: %v %v", files, err)
 	}
 	if codes, err := st.ShareCodes(ctx); err != nil || !codes["600519"] || len(codes) != 1 {
 		t.Fatalf("share codes: %v %v", codes, err)

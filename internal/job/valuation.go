@@ -200,13 +200,13 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 		}
 		return false, fmt.Errorf("财报文件清单：%w", err)
 	}
-	known, err := r.store.FinFileHashes(saveCtx)
+	known, err := r.store.FinFiles(saveCtx)
 	if err != nil {
 		return false, err
 	}
 	var todo []ds.FinFile
 	for _, f := range files {
-		if f.Period >= valuationFinFrom && known[f.Name] != f.Hash {
+		if f.Period >= valuationFinFrom && finFileDue(f, known[f.Name], r.now()) {
 			todo = append(todo, f)
 		}
 	}
@@ -230,7 +230,7 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 				return false, nil
 			}
 			res.filesFailed++
-			if known[f.Name] == "" {
+			if known[f.Name].Hash == "" {
 				missing++ // 这个报告期本地还没有任何版本
 			}
 			r.logf("✗ 财报 %s：%v", f.Period, err)
@@ -415,4 +415,32 @@ func (r *Runner) saveShares(ctx context.Context, shares map[string][]ds.ShareCha
 		return nil
 	}
 	return r.store.SaveCashDividends(ctx, divs)
+}
+
+const (
+	// finOpenRefresh：还在披露期内的报告期文件，哈希变了时最多隔这么久重下一次（财报季每天都有新公告）。
+	finOpenRefresh = 12 * time.Hour
+	// finClosedRefresh：已过披露期的报告期文件，哈希变了时最多隔这么久重下一次（补登的新股往期、更正）。
+	finClosedRefresh = 30 * 24 * time.Hour
+	// finOpenAfterDeadline：法定披露截止日之后多久仍按“披露期内”对待（补发、延期披露）。
+	finOpenAfterDeadline = 60 * 24 * time.Hour
+)
+
+// finFileDue 判断财报文件要不要下载。通达信每天会重新生成全部文件（实测同一天内 55 个文件的 MD5 全变、
+// 大小差一两个字节），只看哈希会天天重下几百 MB：没下过的一定下；披露期内的哈希变了隔 12 小时重下；
+// 已过披露期的哈希变了每 30 天才重下一次。
+func finFileDue(f ds.FinFile, known store.FinFileState, now time.Time) bool {
+	if known.Hash == "" {
+		return true
+	}
+	if known.Hash == f.Hash {
+		return false
+	}
+	age := now.Sub(known.SyncedAt)
+	deadline := stockval.EffectiveDate(f.Period, "")
+	dl := time.Date(deadline/10000, time.Month(deadline/100%100), deadline%100, 0, 0, 0, 0, ds.Shanghai)
+	if now.Before(dl.Add(finOpenAfterDeadline)) {
+		return age >= finOpenRefresh
+	}
+	return age >= finClosedRefresh
 }

@@ -614,7 +614,7 @@ func ValuationHealthDomain(in ValuationHealthInput) HealthDomain {
 	cov := in.Coverage
 	d := HealthDomain{Domain: HealthDomainValuation, Label: "个股估值", Group: HealthGroupStocks, Latest: cov.Latest, Expected: in.Expected,
 		Affects: []string{"选股（市值、PE/PB 与历史分位）", "预设回测", "因子研究（价值、PB）", "策略战绩", "值得关注"}}
-	fix := &HealthFix{Action: "sync.valuation", Label: "补齐个股估值", Estimate: "首次 20–60 分钟，之后约 1 分钟（后台进行）"}
+	fix := &HealthFix{Action: "sync.valuation", Label: "补齐个股估值", Estimate: "首次约 1–1.5 小时，之后几分钟（后台进行）"}
 	if cov.Stocks > 0 {
 		d.Coverage = ratio(min(cov.MV, cov.PB), cov.Stocks)
 	}

@@ -141,8 +141,13 @@ func TestRunValuationBackfillAndIncremental(t *testing.T) {
 	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "done" || len(src.downloads) != 0 || len(src.shareReqs) != 0 {
 		t.Fatalf("rerun: %+v %v downloads=%v shares=%v", status, err, src.downloads, src.shareReqs)
 	}
-	// 文件哈希变了才重下
+	// 披露期内的文件哈希变了、距上次下载超过 12 小时才重下
 	src.files[3].Hash = "c2"
+	if _, err := r.RunValuation(ctx, false); err != nil || len(src.downloads) != 0 {
+		t.Fatalf("changed within 12h: %v %v", src.downloads, err)
+	}
+	later := r.now().Add(13 * time.Hour)
+	r.now = func() time.Time { return later }
 	if _, err := r.RunValuation(ctx, false); err != nil || !slices.Equal(src.downloads, []string{"gpcw20240930.zip"}) {
 		t.Fatalf("changed file: %v %v", src.downloads, err)
 	}
@@ -221,8 +226,10 @@ func TestRunValuationWaitsForMissingPeriods(t *testing.T) {
 	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "done" {
 		t.Fatalf("after retry: %+v %v", status, err)
 	}
-	// 已有版本的文件更新失败：照常计算新的交易日
+	// 已有版本的文件更新失败：照常计算新的交易日（已过披露期的文件 30 天后才重下）
 	src.files[2].Hash = "b2"
+	later := r.now().Add(31 * 24 * time.Hour)
+	r.now = func() time.Time { return later }
 	src.failFiles = map[string]bool{"gpcw20231231.zip": true}
 	if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"600519": {{Date: "2024-11-04", Close: 13, Mult: 1}}}); err != nil {
 		t.Fatal(err)
@@ -235,5 +242,29 @@ func TestRunValuationWaitsForMissingPeriods(t *testing.T) {
 	}
 	if ext, _ := st.StockExt(ctx, "600519"); len(ext) != 4 || ext[3].TotalMV == nil || *ext[3].TotalMV != 1300 {
 		t.Fatalf("new day with an older file version: %+v", ext)
+	}
+}
+
+// 通达信每天重新生成全部财报文件：只有没下过的、披露期内隔 12 小时、已过披露期隔 30 天的才重下。
+func TestFinFileDue(t *testing.T) {
+	now := time.Date(2026, 12, 10, 20, 0, 0, 0, ds.Shanghai)
+	open := ds.FinFile{Name: "gpcw20260930.zip", Period: "2026-09-30", Hash: "new"}
+	closed := ds.FinFile{Name: "gpcw20231231.zip", Period: "2023-12-31", Hash: "new"}
+	cases := []struct {
+		f     ds.FinFile
+		known store.FinFileState
+		want  bool
+	}{
+		{open, store.FinFileState{}, true},
+		{open, store.FinFileState{Hash: "new", SyncedAt: now.Add(-48 * time.Hour)}, false},
+		{open, store.FinFileState{Hash: "old", SyncedAt: now.Add(-2 * time.Hour)}, false},
+		{open, store.FinFileState{Hash: "old", SyncedAt: now.Add(-13 * time.Hour)}, true},
+		{closed, store.FinFileState{Hash: "old", SyncedAt: now.Add(-10 * 24 * time.Hour)}, false},
+		{closed, store.FinFileState{Hash: "old", SyncedAt: now.Add(-31 * 24 * time.Hour)}, true},
+	}
+	for i, c := range cases {
+		if got := finFileDue(c.f, c.known, now); got != c.want {
+			t.Fatalf("case %d: got %v want %v", i, got, c.want)
+		}
 	}
 }

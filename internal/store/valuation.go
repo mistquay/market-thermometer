@@ -123,20 +123,27 @@ func (s *Store) ShareCodes(ctx context.Context) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-// FinFileHashes 返回已入库的财报文件及其哈希。
-func (s *Store) FinFileHashes(ctx context.Context) (map[string]string, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT name, hash FROM fin_file`)
+// FinFileState 是一个已入库财报文件的哈希与入库时间。
+type FinFileState struct {
+	Hash     string
+	SyncedAt time.Time
+}
+
+// FinFiles 返回已入库的财报文件（文件名 → 哈希与入库时间）。
+func (s *Store) FinFiles(ctx context.Context) (map[string]FinFileState, error) {
+	rows, err := s.duck.QueryContext(ctx, `SELECT name, hash, synced_at FROM fin_file`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]string{}
+	out := map[string]FinFileState{}
 	for rows.Next() {
-		var n, h string
-		if err := rows.Scan(&n, &h); err != nil {
+		var n, h, at string
+		if err := rows.Scan(&n, &h, &at); err != nil {
 			return nil, err
 		}
-		out[n] = h
+		t, _ := time.Parse(time.RFC3339, at)
+		out[n] = FinFileState{Hash: h, SyncedAt: t}
 	}
 	return out, rows.Err()
 }
