@@ -18,13 +18,14 @@ import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, PRESETS, VALUATION_FILL, dataGaps, f
 import { SecName } from './ui/SecName'
 import { secLabel } from './ui/secNameModel'
 import { TrackRecordChip } from './ui/TrackRecordChip'
+import { pageHref } from './navigationModel'
 
 type FilterState = ScreenerFilter
 
 const INIT: FilterState = SCREENER_INIT
 
-/** 因子研究已移到研究区（V13，方案 2.6）；路由由研究区（V16）提供。 */
-const FACTOR_RESEARCH_HREF = '#/research/factors'
+/** 因子研究已移到研究区（V13，方案 2.6）。 */
+const FACTOR_RESEARCH_HREF = pageHref('factors')
 
 const HIST_DATES = [
   { date: '', label: '最新实时截面' },

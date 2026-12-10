@@ -7,7 +7,7 @@ import { pageHref } from '../../navigationModel'
 
 /**
  * V16：研究区“因子研究”（#/research/factors）。进入即计算（服务端有缓存），结果面板复用选股页的 FactorResearchPanel，
- * 样本不足时由面板给出“缺什么 · 怎么补”。V13 会在这里补一句话结论与图表，并把选股页里的因子研究 tab 移过来。
+ * 面板先给一句话结论与强弱图（V13），原表折叠为“明细”；样本不足时给出“缺什么 · 怎么补”。选股页的因子研究 tab 已移到这里。
  */
 export default function FactorsPage() {
   const [research, setResearch] = useState<FactorResearchResp | null>(null)
