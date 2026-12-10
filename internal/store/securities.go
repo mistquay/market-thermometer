@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -34,11 +37,18 @@ func (s *Store) SaveNames(ctx context.Context, names map[string]string, now time
 	}
 	defer st.Close()
 	for c, n := range names {
+		if n = strings.TrimSpace(n); c == "" || n == "" {
+			continue
+		}
 		if _, err := st.ExecContext(ctx, c, n, ts(now)); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.names.invalidate()
+	return nil
 }
 
 func (s *Store) NameCount(ctx context.Context) (int, error) {
@@ -100,17 +110,169 @@ func (s *Store) SearchSecurities(ctx context.Context, q string, limit int) ([]Se
 	return out, rows.Err()
 }
 
+// SecurityNames 批量查证券名称，返回 "kind:code" → 名称（只含查到且非空的）。
+// 场外基金查 fund_info，其余查 security_name（按代码，股票与场内基金代码段不重叠）。
+// 一次 IN 查询（超长时分块），查到的名称放进进程内缓存；SaveNames / ReplaceFundInfo 后整体失效，
+// 另有 TTL 兜底（如备份恢复替换了数据库文件）。
 func (s *Store) SecurityNames(ctx context.Context, items []Security) (map[string]string, error) {
-	out := map[string]string{}
+	out := make(map[string]string, len(items))
+	var stockCodes, fundCodes []string
+	seen := map[string]bool{}
 	for _, it := range items {
-		var name string
-		q := `SELECT name FROM security_name WHERE code=?`
-		if it.Kind == SecOFund {
-			q = `SELECT name FROM fund_info WHERE code=?`
+		key := it.Kind + ":" + it.Code
+		if it.Code == "" || seen[key] {
+			continue
 		}
-		if err := s.db.QueryRowContext(ctx, q, it.Code).Scan(&name); err == nil {
-			out[it.Kind+":"+it.Code] = name
+		seen[key] = true
+		if n, ok := s.names.get(key, time.Now()); ok {
+			out[key] = n
+			continue
+		}
+		if it.Kind == SecOFund {
+			fundCodes = append(fundCodes, it.Code)
+		} else {
+			stockCodes = append(stockCodes, it.Code)
 		}
 	}
+	gen := s.names.generation()
+	found := map[string]string{}
+	if err := s.queryNames(ctx, `SELECT code, name FROM security_name WHERE code IN (%s)`, stockCodes, func(code, name string) {
+		found[code] = name
+	}); err != nil {
+		return out, err
+	}
+	ofound := map[string]string{}
+	if err := s.queryNames(ctx, `SELECT code, name FROM fund_info WHERE code IN (%s)`, fundCodes, func(code, name string) {
+		ofound[code] = name
+	}); err != nil {
+		return out, err
+	}
+	fill := map[string]string{}
+	for _, it := range items {
+		key := it.Kind + ":" + it.Code
+		if _, done := out[key]; done {
+			continue
+		}
+		src := found
+		if it.Kind == SecOFund {
+			src = ofound
+		}
+		if n := src[it.Code]; n != "" {
+			out[key] = n
+			fill[key] = n
+		}
+	}
+	s.names.put(gen, fill, time.Now())
 	return out, nil
+}
+
+// nameQueryChunk 是单条 IN 查询的参数上限（SQLite 默认上限 32766，留足余量）。
+const nameQueryChunk = 500
+
+func (s *Store) queryNames(ctx context.Context, query string, codes []string, each func(code, name string)) error {
+	db := s.readDB
+	if db == nil {
+		db = s.db
+	}
+	for start := 0; start < len(codes); start += nameQueryChunk {
+		chunk := codes[start:min(start+nameQueryChunk, len(codes))]
+		args := make([]any, len(chunk))
+		for i, c := range chunk {
+			args[i] = c
+		}
+		rows, err := db.QueryContext(ctx, fmt.Sprintf(query, strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")), args...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var code, name string
+			if err := rows.Scan(&code, &name); err != nil {
+				rows.Close()
+				return err
+			}
+			if name = strings.TrimSpace(name); name != "" {
+				each(code, name)
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// MissingNameCodes 返回在市清单与自选里还没有名称的场内证券代码（最多 limit 个），供后台补名。
+func (s *Store) MissingNameCodes(ctx context.Context, limit int) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT code FROM (
+			SELECT w.code FROM stock_watch w WHERE w.kind<>'ofund'
+			UNION
+			SELECT l.code FROM stock_list l WHERE l.delisted=0
+		) c WHERE NOT EXISTS (SELECT 1 FROM security_name n WHERE n.code=c.code AND n.name<>'')
+		ORDER BY code LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// nameCacheTTL 是名称缓存的最长有效期（名称很少变化，主动失效之外的兜底）。
+const nameCacheTTL = 10 * time.Minute
+
+// nameCache 缓存 "kind:code" → 名称（只缓存查到的；查不到的每次都查库，补名后立即可见）。
+type nameCache struct {
+	mu  sync.RWMutex
+	m   map[string]string
+	at  time.Time
+	gen uint64
+}
+
+func (c *nameCache) get(key string, now time.Time) (string, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.m == nil || now.Sub(c.at) > nameCacheTTL {
+		return "", false
+	}
+	n, ok := c.m[key]
+	return n, ok
+}
+
+func (c *nameCache) generation() uint64 {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.gen
+}
+
+// put 写入一批查询结果；查询期间缓存被失效过（generation 变了）则丢弃，避免把旧名称写回。
+func (c *nameCache) put(gen uint64, names map[string]string, now time.Time) {
+	if len(names) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if gen != c.gen {
+		return
+	}
+	if c.m == nil || now.Sub(c.at) > nameCacheTTL {
+		c.m, c.at = map[string]string{}, now
+	}
+	maps.Copy(c.m, names)
+}
+
+func (c *nameCache) invalidate() {
+	c.mu.Lock()
+	c.m = nil
+	c.gen++
+	c.mu.Unlock()
 }
