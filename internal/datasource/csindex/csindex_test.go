@@ -214,3 +214,31 @@ func TestFetchPerfSegmentsMergesAndRetriesPerSegment(t *testing.T) {
 		t.Fatalf("calls: %v", calls)
 	}
 }
+
+// V3：同一时刻只有一个中证官网请求在途（不同指数、不同区间也一样）。
+func TestPerfCacheSerializesRequests(t *testing.T) {
+	var cache PerfCache
+	var inFlight, peak atomic.Int32
+	var wg sync.WaitGroup
+	now := time.Now()
+	for i := range 3 {
+		wg.Go(func() {
+			_, _ = cache.Fetch(t.Context(), fmt.Sprintf("00098%d", i), now, now, func(context.Context) ([]Row, error) {
+				n := inFlight.Add(1)
+				for {
+					old := peak.Load()
+					if n <= old || peak.CompareAndSwap(old, n) {
+						break
+					}
+				}
+				time.Sleep(20 * time.Millisecond)
+				inFlight.Add(-1)
+				return []Row{{Date: now.Format(time.DateOnly), Close: new(1.0)}}, nil
+			})
+		})
+	}
+	wg.Wait()
+	if peak.Load() != 1 {
+		t.Fatalf("concurrent csindex requests: %d", peak.Load())
+	}
+}

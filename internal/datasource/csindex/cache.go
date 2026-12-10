@@ -25,6 +25,10 @@ func SharedPerfCache() *PerfCache { return &sharedPerf }
 // 每次尝试都重新经过 PaceCSIndex 限速并各自计时；403/429 等封禁响应立即返回、不重试（也不入缓存）。
 var perfRetryBackoff = []time.Duration{0, 2 * time.Second, 6 * time.Second}
 
+// perfInFlight：进程内同一时刻只允许一个中证官网请求在途（闸门持有到响应读完）。
+// PaceCSIndex 只隔开请求起点，而长历史每段要下载几秒；实测三个指数并发下载时只有一个能拿全，其余在首段就 403。
+var perfInFlight = make(chan struct{}, 1)
+
 // perfAttemptTimeout：单次请求的超时（完整 20 年历史一次返回约 5000 行，官网偶尔要十几秒）。
 const perfAttemptTimeout = 20 * time.Second
 
@@ -98,6 +102,11 @@ func (c *PerfCache) fetchWithRetry(ctx context.Context, fetch func(context.Conte
 			case <-timer.C:
 			}
 		}
+		select {
+		case perfInFlight <- struct{}{}:
+		case <-ctx.Done():
+			return nil, errors.Join(lastErr, ctx.Err())
+		}
 		attemptCtx, cancel := context.WithTimeout(ctx, perfAttemptTimeout)
 		err := ds.PaceCSIndex(attemptCtx)
 		var rows []Row
@@ -105,6 +114,7 @@ func (c *PerfCache) fetchWithRetry(ctx context.Context, fetch func(context.Conte
 			rows, err = fetch(attemptCtx)
 		}
 		cancel()
+		<-perfInFlight
 		if err == nil {
 			return rows, nil
 		}
