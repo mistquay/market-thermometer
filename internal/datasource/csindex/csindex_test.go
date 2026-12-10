@@ -117,3 +117,62 @@ func TestSourceUsesSharedPerfCache(t *testing.T) {
 		t.Fatalf("shared cache miss: %v %v calls=%d", pts, err, calls.Load())
 	}
 }
+
+// V3：临时失败（5xx、超时）按退避重试，每次重试都经过限速；403 立即返回、不重试也不入缓存。
+func TestPerfCacheRetriesTransientFailures(t *testing.T) {
+	cache := PerfCache{backoff: []time.Duration{0, 0, 0}}
+	now := time.Now()
+	calls := 0
+	rows, err := cache.Fetch(t.Context(), "000300", now, now, func(context.Context) ([]Row, error) {
+		calls++
+		if calls < 3 {
+			return nil, &ds.HTTPError{Status: 502}
+		}
+		return []Row{{Date: now.Format(time.DateOnly), Close: new(100.0)}}, nil
+	})
+	if err != nil || len(rows) != 1 || calls != 3 {
+		t.Fatalf("rows=%v err=%v calls=%d", rows, err, calls)
+	}
+
+	blocked := PerfCache{backoff: []time.Duration{0, 0, 0}}
+	calls = 0
+	if _, err := blocked.Fetch(t.Context(), "000300", now, now, func(context.Context) ([]Row, error) {
+		calls++
+		return nil, &ds.HTTPError{Status: 403}
+	}); !ds.IsBlocked(err) || calls != 1 {
+		t.Fatalf("403 must not be retried: err=%v calls=%d", err, calls)
+	}
+
+	failing := PerfCache{backoff: []time.Duration{0, 0}}
+	calls = 0
+	if _, err := failing.Fetch(t.Context(), "000300", now, now, func(context.Context) ([]Row, error) {
+		calls++
+		return nil, context.DeadlineExceeded
+	}); err == nil || calls != 2 {
+		t.Fatalf("persistent timeout: err=%v calls=%d", err, calls)
+	}
+	rows, err = failing.Fetch(t.Context(), "000300", now, now, func(context.Context) ([]Row, error) {
+		return []Row{{Date: now.Format(time.DateOnly), Close: new(101.0)}}, nil
+	})
+	if err != nil || len(rows) != 1 || *rows[0].Close != 101 {
+		t.Fatalf("failures must not be cached: %v %v", rows, err)
+	}
+}
+
+func TestRetryablePerf(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{&ds.HTTPError{Status: 403}, false},
+		{&ds.HTTPError{Status: 429}, false},
+		{&ds.HTTPError{Status: 404}, false},
+		{&ds.HTTPError{Status: 503}, true},
+		{fmt.Errorf("csindex perf 000300: %w", context.DeadlineExceeded), true},
+		{fmt.Errorf("csindex: code 500: 服务器异常"), false},
+	} {
+		if got := retryablePerf(tc.err); got != tc.want {
+			t.Errorf("%v: got %v want %v", tc.err, got, tc.want)
+		}
+	}
+}

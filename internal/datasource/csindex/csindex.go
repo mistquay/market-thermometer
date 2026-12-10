@@ -40,7 +40,8 @@ const perfURL = "https://www.csindex.com.cn/csindex-home/perf/index-perf?indexCo
 // 查询时向后多传 1 天，再由调用方按 [from, to] 与 LatestFinalDate 截断。
 func FetchPerf(ctx context.Context, client *http.Client, code string, from, to time.Time) ([]Row, error) {
 	u := fmt.Sprintf(perfURL, code, from.Format("20060102"), to.AddDate(0, 0, 1).Format("20060102"))
-	body, err := ds.GetBody(ctx, client, u, nil)
+	// 只请求一次：重试与退避由 PerfCache 统一负责，保证每次重试都经过 PaceCSIndex 限速。
+	body, err := ds.GetBodyOnce(ctx, client, u, nil)
 	if err != nil {
 		return nil, fmt.Errorf("csindex perf %s: %w", code, err)
 	}
