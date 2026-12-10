@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -23,7 +24,8 @@ func newHealthServer(t *testing.T, now time.Time) (http.Handler, *store.Store, *
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	hub, err := ds.NewHub(ds.Env{}, []string{}, nil, nil)
+	// 内置数据源照常注册（核心指标有路由），但 HTTP 全部离线：一键修复启动的同步不会真的联网。
+	hub, err := ds.NewHub(ds.Env{HTTP: &http.Client{Transport: healthOfflineTransport{}}}, []string{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,6 +34,12 @@ func newHealthServer(t *testing.T, now time.Time) (http.Handler, *store.Store, *
 	srv := New(Options{PasswordHash: string(hash)}, st, hub, runner)
 	srv.now = func() time.Time { return now }
 	return srv.Handler(), st, runner
+}
+
+type healthOfflineTransport struct{}
+
+func (healthOfflineTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("offline (test)")
 }
 
 func getHealth(t *testing.T, h http.Handler, cookies []*http.Cookie) dataHealthResponse {
@@ -130,6 +138,7 @@ func TestDataHealthStaleCoreMetricAndFix(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &fix); err != nil || fix.Action != "sync.core" || fix.Job == nil || fix.Job.Kind != "sync-core" {
 		t.Fatalf("fix result: %+v %v", fix, err)
 	}
+	_ = runner.Cancel(fix.Job.ID) // 只验证派发；不等离线重试的退避
 	waitJobDone(t, runner)
 }
 
@@ -150,13 +159,13 @@ func TestDataHealthResultIsCachedUntilJobChanges(t *testing.T) {
 	h, st, _ := newHealthServer(t, now)
 	cookies := testAdminCookies(t, h)
 	first := getHealth(t, h, cookies)
-	if healthDomain(t, first, "core.hs300_close").Status != job.HealthDisabled {
-		t.Fatalf("close without source or data is disabled: %+v", first)
+	if healthDomain(t, first, "core.hs300_close").Status != job.HealthMissing || !first.Critical {
+		t.Fatalf("routed close without data is missing and blocks position advice: %+v", first)
 	}
 	if _, err := st.UpsertPoints(t.Context(), ds.CNHS300Close, "csindex", weekdayPoints("2025-06-02", 400, 4000), now); err != nil {
 		t.Fatal(err)
 	}
-	if second := getHealth(t, h, cookies); healthDomain(t, second, "core.hs300_close").Status != job.HealthDisabled {
+	if second := getHealth(t, h, cookies); healthDomain(t, second, "core.hs300_close").Status != job.HealthMissing {
 		t.Fatalf("result should be cached for 60 seconds: %+v", healthDomain(t, second, "core.hs300_close"))
 	}
 }
