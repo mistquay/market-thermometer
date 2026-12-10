@@ -91,6 +91,17 @@ jobs:
       - name: go test (race)
         run: go test -race -count=1 ./...
 
+      # 确认依赖 Python 的插件测试真的跑了，而不是被 requirePython 跳过。
+      - name: Verify python plugin tests ran
+        shell: bash
+        run: |
+          go test -count=1 -v -run '^(TestPythonStrategyExample|TestPythonExample|TestExternalBrokerPlugin|TestStockBatchRPCAndLegacyFallback)$' ./internal/plugin/ext | tee "$RUNNER_TEMP/py.log"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/py.log"; then
+            echo "::error::Python 插件测试被跳过"
+            exit 1
+          fi
+          test "$(grep -c -- '--- PASS' "$RUNNER_TEMP/py.log")" -eq 4
+
   # ─────────────────────────────────────────────────────────────────
   # 前端：typecheck → test → lint → build
   # ─────────────────────────────────────────────────────────────────
@@ -126,7 +137,7 @@ jobs:
         run: |
           pnpm --dir web test 2>&1 | tee "$RUNNER_TEMP/web-test.log"
           echo "──── node --test summary ────"
-          grep -E '^ℹ (tests|suites|pass|fail|cancelled|skipped|todo) ' "$RUNNER_TEMP/web-test.log" || true
+          grep -E '^(ℹ|#) (tests|suites|pass|fail|cancelled|skipped|todo) ' "$RUNNER_TEMP/web-test.log" || true
 
       - name: Lint
         run: pnpm --dir web lint
