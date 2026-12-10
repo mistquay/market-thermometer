@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { eventTypeLabel, eventTypeOptions, filterEvents, sortEvents, syncSummary } from './eventCalendarView.mjs'
+import { eventTypeLabel, eventTypeOptions, filterEvents, sortEvents, syncSummary } from './eventCalendarView.ts'
 import { requestTimeoutMs, LONG_TIMEOUT_MS } from './api/timeouts.ts'
 
 const items = [

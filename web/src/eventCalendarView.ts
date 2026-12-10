@@ -1,6 +1,7 @@
 // P10-A2：事件日历展示用纯函数（无 DOM / 网络依赖），行为测试见 eventCalendarView.test.mjs。
+import type { CalendarEvent, EventSyncReport } from './api'
 
-export const EVENT_TYPE_LABELS = {
+export const EVENT_TYPE_LABELS: Record<string, string> = {
   earnings_forecast: '业绩预告',
   lockup: '限售解禁',
   holder_trade: '股东增减持',
@@ -9,27 +10,27 @@ export const EVENT_TYPE_LABELS = {
   dividend: '除权除息',
 }
 
-export const SYNC_SCOPES = [
+export const SYNC_SCOPES: { value: 'watchlist' | 'market'; label: string }[] = [
   { value: 'watchlist', label: '自选 + 持仓' },
   { value: 'market', label: '全市场近期' },
 ]
 
 // 事件类型中文名；Polymarket 事件（无 type、有 series）归为「预测市场」，CSV 自定义类型原样返回。
-export function eventTypeLabel(item) {
+export function eventTypeLabel(item: CalendarEvent | null | undefined): string {
   if (!item) return '—'
   if (!item.type) return item.series ? '预测市场' : '其他'
   return EVENT_TYPE_LABELS[item.type] ?? item.type
 }
 
 // 筛选键：公司事件用 type，预测市场统一为 'polymarket'。
-export function eventFilterKey(item) {
+export function eventFilterKey(item: CalendarEvent | null | undefined): string {
   if (!item?.type) return item?.series ? 'polymarket' : 'other'
   return item.type
 }
 
 // 由当前事件生成筛选选项（含数量），按固定类型顺序在前、其余按名称排序。
-export function eventTypeOptions(items) {
-  const counts = new Map()
+export function eventTypeOptions(items: CalendarEvent[] | null | undefined): { value: string; label: string }[] {
+  const counts = new Map<string, number>()
   for (const item of items ?? []) {
     const key = eventFilterKey(item)
     counts.set(key, (counts.get(key) ?? 0) + 1)
@@ -46,18 +47,18 @@ export function eventTypeOptions(items) {
   }))]
 }
 
-export function filterEvents(items, filter) {
+export function filterEvents(items: CalendarEvent[] | null | undefined, filter: string): CalendarEvent[] {
   const list = items ?? []
   if (!filter || filter === 'all') return list
   return list.filter((item) => eventFilterKey(item) === filter)
 }
 
-export function sortEvents(items) {
+export function sortEvents(items: CalendarEvent[] | null | undefined): CalendarEvent[] {
   return [...(items ?? [])].sort((a, b) => String(a.date ?? a.start ?? '').localeCompare(String(b.date ?? b.start ?? '')))
 }
 
 // 同步结果摘要：新增条数 + 失败子源（不把失败的子源当成功）。
-export function syncSummary(report) {
+export function syncSummary(report: EventSyncReport | null | undefined): string {
   if (!report) return ''
   if (report.message) return report.message
   const failed = (report.kinds ?? []).filter((k) => k.error)
