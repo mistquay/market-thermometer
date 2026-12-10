@@ -42,7 +42,7 @@ export default function FactorsPage() {
       {error
         ? <ErrorState title="因子研究计算失败" error={error} onRetry={load} />
         : busy && !research
-          ? <section className="panel"><LoadingState inline className="px-4 py-5" label="正在逐月统计全市场股票的因子表现，首次计算约需 10–30 秒；算完会缓存，再打开很快。" /></section>
+          ? <section className="panel"><LoadingState inline className="px-4 py-5" label="正在逐月统计全市场股票的因子表现，全市场数据多时首次计算可能要一两分钟；算完会缓存，再打开很快。" /></section>
           : research && <FactorResearchPanel research={research} />}
     </div>
   )
