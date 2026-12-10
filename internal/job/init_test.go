@@ -336,3 +336,33 @@ func TestInitializerStockFailuresResetOnProgress(t *testing.T) {
 		clock = clock.Add(2 * time.Minute) // 过了第一次重试的等待
 	}
 }
+
+// 服务关停取消了正在执行的阶段：不算用户暂停，重启后接着做。
+func TestInitializerShutdownIsNotPause(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	in, r, st, fake := newTestInitializer(t, &clock)
+	fake.block["core"] = true
+	in.Start(t.Context(), "测试")
+	done := make(chan struct{})
+	go func() { in.step(t.Context()); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if job := r.Current(); job != nil && job.Kind == "init-core" && job.State == "running" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("init-core job did not start")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	shutdownCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := r.Shutdown(shutdownCtx); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	restarted := NewInitializer(NewRunner(st, nil, r.mkt, time.Now()))
+	if s := restarted.Status(t.Context()); s.State != InitRunning || phaseState(s, "core").State != PhasePending {
+		t.Fatalf("after shutdown the initializer must resume on restart: %+v", s)
+	}
+}

@@ -439,6 +439,10 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 	phase = &in.status.Phases[idx]
 	phase.Detail = res.detail
 	switch {
+	case finished.State == "canceled" && (ctx.Err() != nil || in.runner.life.Context().Err() != nil):
+		// 服务关停（重启、升级）取消了任务：保持“进行中”，重启后接着做。
+		phase.State = PhasePending
+		phase.Detail = "服务重启，启动后接着做，已写入的数据保留"
 	case finished.State == "canceled":
 		// 用户在任务进度里取消，或点了暂停：整体暂停，等用户继续。
 		phase.State = PhasePending
