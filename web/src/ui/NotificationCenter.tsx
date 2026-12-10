@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react
 import { X } from 'lucide-react'
 import type { NewsItem } from '../api'
 import { api } from '../api'
+import { newsHeadline } from '../newsLogic'
 import { useNews } from '../newsStore'
 import { readStorageJSON, writeStorageJSON } from '../safeStorage'
 import { hashHref } from './stateViewsModel'
@@ -133,7 +134,14 @@ export function NotificationCenter() {
     if (!notifyReady || restored.current) return
     restored.current = true
     const controller = new AbortController()
-    api.news({ category: 'all', unread: true, minImportance: 1, collapse: 'cluster', limit: 50 }, controller.signal).then(items => {
+    // 与我相关单独取一次：全部资讯每天上千条，一般级别的自选公告会被挤出前 50 条。
+    Promise.all([
+      api.news({ category: 'mine', unread: true, minImportance: 1, collapse: 'cluster', limit: 20 }, controller.signal),
+      api.news({ category: 'all', unread: true, minImportance: 2, collapse: 'cluster', limit: 50 }, controller.signal),
+    ]).then(([mine, important]) => {
+      const byKey = new Map<string, NewsItem>()
+      for (const item of [...mine, ...important]) if (!byKey.has(clusterKey(item))) byKey.set(clusterKey(item), item)
+      const items = [...byKey.values()]
       const seen = new Set(readSeen())
       const since = Date.now() - RESTORE_WINDOW_MS
       const pending = items
@@ -184,12 +192,13 @@ function ToastCard({ toast, onDismiss, onOpen }: { toast: Toast; onDismiss: () =
 
   if (toast.kind !== 'item' || !toast.item) {
     const urgent = toast.items.filter(item => item.importance >= 3).length
-    const label = toast.kind === 'away' ? `离开期间有 ${toast.items.length} 条资讯达到通知级别` : `另有 ${toast.items.length} 条${urgent ? '重要或紧急' : '重要'}资讯`
+    const important = toast.items.some(item => item.importance >= 2)
+    const label = toast.kind === 'away' ? `离开期间有 ${toast.items.length} 条资讯达到通知级别` : `另有 ${toast.items.length} 条${urgent ? '重要或紧急' : important ? '重要' : ''}资讯`
     return (
       <article className={`notify-card ${urgent ? 'notify-urgent' : 'notify-important'}`} data-ux-block="notification" onClick={onCardClick} {...hover}>
         <div className="notify-meta"><span>{toast.kind === 'away' ? '离开期间' : '已合并'}</span><span className="mono">{hm(toast.createdAt)}</span></div>
         <a className="notify-title" href="#/news?unread=1" onClick={event => { event.preventDefault(); onOpen('#/news?unread=1') }}>{label} · 查看</a>
-        <ul className="notify-list">{toast.items.slice(-3).reverse().map(item => <li key={item.id} className="truncate">{importanceLabel(item.importance)} · {item.title}</li>)}</ul>
+        <ul className="notify-list">{toast.items.slice(-3).reverse().map(item => <li key={item.id} className="truncate">{importanceLabel(item.importance)} · {newsHeadline(item).headline}</li>)}</ul>
         <button type="button" className="notify-close" aria-label="关闭通知" onClick={onDismiss}><X className="h-3.5 w-3.5" aria-hidden /></button>
         {!toast.sticky && <span className={`notify-timer ${paused ? 'paused' : ''}`} aria-hidden />}
       </article>
@@ -207,7 +216,7 @@ function ToastCard({ toast, onDismiss, onOpen }: { toast: Toast; onDismiss: () =
         <span className="mono">{hm(item.ts)}</span>
         {count > 1 && <span>{count} 个来源</span>}
       </div>
-      <a className="notify-title" href={target} onClick={event => { event.preventDefault(); onOpen(target) }}>{item.title || item.content}</a>
+      <a className="notify-title" href={target} onClick={event => { event.preventDefault(); onOpen(target) }}>{newsHeadline(item).headline}</a>
       {codes.length > 0 && (
         <div className="notify-secs" onClickCapture={event => {
           const anchor = (event.target as HTMLElement).closest('a')

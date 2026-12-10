@@ -97,7 +97,8 @@ func TestNewsReadStateAndUnreadWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if counts.All.Total != 3 || counts.All.Unread != 3 || counts.All.Important != 2 || counts.All.Urgent != 1 {
+	// 值得提醒：c1（重要）、c4（紧急）、c2（一般但与我相关）。
+	if counts.All.Total != 3 || counts.All.Unread != 3 || counts.All.Important != 2 || counts.All.Urgent != 1 || counts.All.UnreadNotable != 3 {
 		t.Fatalf("all counts=%+v", counts.All)
 	}
 	if counts.Mine.Total != 1 || counts.Mine.Unread != 1 {

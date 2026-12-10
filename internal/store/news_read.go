@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -88,7 +89,9 @@ func (s *Store) migrateNewsCategory() error {
 			return err
 		}
 	}
-	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS news_item_category ON news_item(category, first_seen);
+	// news_code 主键是 (code,id)，按资讯 id 查关联证券（“与我相关”的 EXISTS 子查询）需要单独的 id 索引，否则每行全表扫。
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS news_code_id ON news_code(id);
+CREATE INDEX IF NOT EXISTS news_item_category ON news_item(category, first_seen);
 CREATE TABLE IF NOT EXISTS news_read (cluster_id TEXT PRIMARY KEY, read_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS news_read_at ON news_read(read_at);`); err != nil {
 		return err
@@ -224,6 +227,9 @@ type NewsCount struct {
 	Unread    int `json:"unread"`
 	Important int `json:"important"` // 重要度 ≥2
 	Urgent    int `json:"urgent"`    // 重要度 3
+	// UnreadNotable 未读且值得提醒的事件数（重要度 ≥2 或与我相关），顶栏铃铛显示它：
+	// 全部未读每天上千条，数字恒为 99+ 就失去了提醒作用。
+	UnreadNotable int `json:"unreadNotable"`
 }
 
 // NewsCounts 是 GET /api/news/counts 的结果：全部、与我相关、各分类。口径与资讯页“全部”一致（不含与我无关的 0 级公告）。
@@ -241,21 +247,28 @@ func (s *Store) NewsCounts(ctx context.Context, now time.Time) (NewsCounts, erro
 	for _, c := range NewsCategories {
 		out.Categories[c] = NewsCount{}
 	}
-	sel := `SELECT COUNT(DISTINCT ` + newsClusterKeySQL + `),
- COUNT(DISTINCT CASE WHEN NOT ` + newsReadSQL(readFloor) + ` THEN ` + newsClusterKeySQL + ` END),
- COUNT(DISTINCT CASE WHEN n.importance>=2 THEN ` + newsClusterKeySQL + ` END),
- COUNT(DISTINCT CASE WHEN n.importance>=3 THEN ` + newsClusterKeySQL + ` END)`
-	base := ` FROM news_item n WHERE n.first_seen>? AND NOT ` + newsNoiseSQL
+	// 每行的“与我相关”“已读”只算一次（子查询在 CTE 里），再按需聚合；噪声（与我无关的 0 级公告）不计。
+	base := `WITH base AS (
+ SELECT ` + newsClusterKeySQL + ` AS k, n.importance AS imp, n.category AS cat, n.first_seen AS fs, ` + newsMineSQL + ` AS mine,
+  EXISTS (SELECT 1 FROM news_read r WHERE r.cluster_id=` + newsClusterKeySQL + `) AS marked
+ FROM news_item n WHERE n.first_seen>?
+), f AS (
+ SELECT k, imp, cat, mine, (fs<=` + strconv.FormatInt(readFloor, 10) + ` OR marked) AS rd FROM base WHERE NOT (imp=0 AND cat='announcement' AND NOT mine)
+)
+SELECT %s COUNT(DISTINCT k), COUNT(DISTINCT CASE WHEN NOT rd THEN k END),
+ COUNT(DISTINCT CASE WHEN imp>=2 THEN k END), COUNT(DISTINCT CASE WHEN imp>=3 THEN k END),
+ COUNT(DISTINCT CASE WHEN NOT rd AND (imp>=2 OR mine) THEN k END)
+FROM f %s`
 	scan := func(row interface{ Scan(...any) error }, c *NewsCount) error {
-		return row.Scan(&c.Total, &c.Unread, &c.Important, &c.Urgent)
+		return row.Scan(&c.Total, &c.Unread, &c.Important, &c.Urgent, &c.UnreadNotable)
 	}
-	if err := scan(s.db.QueryRowContext(ctx, sel+base, windowStart), &out.All); err != nil {
+	if err := scan(s.db.QueryRowContext(ctx, fmt.Sprintf(base, "", ""), windowStart), &out.All); err != nil {
 		return out, err
 	}
-	if err := scan(s.db.QueryRowContext(ctx, sel+base+` AND `+newsMineSQL, windowStart), &out.Mine); err != nil {
+	if err := scan(s.db.QueryRowContext(ctx, fmt.Sprintf(base, "", "WHERE mine"), windowStart), &out.Mine); err != nil {
 		return out, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT n.category, `+strings.TrimPrefix(sel, "SELECT ")+base+` GROUP BY n.category`, windowStart)
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(base, "cat,", "GROUP BY cat"), windowStart)
 	if err != nil {
 		return out, err
 	}
@@ -263,14 +276,14 @@ func (s *Store) NewsCounts(ctx context.Context, now time.Time) (NewsCounts, erro
 	for rows.Next() {
 		var cat string
 		var c NewsCount
-		if err := rows.Scan(&cat, &c.Total, &c.Unread, &c.Important, &c.Urgent); err != nil {
+		if err := rows.Scan(&cat, &c.Total, &c.Unread, &c.Important, &c.Urgent, &c.UnreadNotable); err != nil {
 			return out, err
 		}
 		if !IsNewsCategory(cat) {
 			cat = NewsCatMarket
 		}
 		prev := out.Categories[cat]
-		out.Categories[cat] = NewsCount{Total: prev.Total + c.Total, Unread: prev.Unread + c.Unread, Important: prev.Important + c.Important, Urgent: prev.Urgent + c.Urgent}
+		out.Categories[cat] = NewsCount{Total: prev.Total + c.Total, Unread: prev.Unread + c.Unread, Important: prev.Important + c.Important, Urgent: prev.Urgent + c.Urgent, UnreadNotable: prev.UnreadNotable + c.UnreadNotable}
 	}
 	return out, rows.Err()
 }

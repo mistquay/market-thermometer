@@ -252,3 +252,12 @@ test('newsLLMLabel renders sentiment with up to three sectors as plain text', ()
   assert.equal(newsLLMLabel(null), '')
   assert.equal(newsLLMLabel({ llmSentiment: '<b>利好</b>' }), '')
 })
+
+test('newsHeadline splits bracketed headlines and drops repeated text', async () => {
+  const { newsHeadline } = await import('./newsLogic.ts')
+  assert.deepEqual(newsHeadline({ title: '【科强股份：完成首次回购】科强股份12月10日公告，已回购0.06%。', content: '【科强股份：完成首次回购】科强股份12月10日公告，已回购0.06%。' }), { headline: '科强股份：完成首次回购', body: '科强股份12月10日公告，已回购0.06%。' })
+  assert.deepEqual(newsHeadline({ title: 'OPPO将推出独立相机', content: 'OPPO首席产品官刘作虎今日透露……' }), { headline: 'OPPO将推出独立相机', body: 'OPPO首席产品官刘作虎今日透露……' })
+  assert.deepEqual(newsHeadline({ title: '同一句话', content: '同一句话' }), { headline: '同一句话', body: '' })
+  assert.deepEqual(newsHeadline({ title: '', content: '只有正文' }), { headline: '只有正文', body: '' })
+  assert.deepEqual(newsHeadline({ title: '标题', content: '标题。后面是正文' }), { headline: '标题', body: '后面是正文' })
+})

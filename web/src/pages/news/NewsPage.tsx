@@ -3,7 +3,7 @@ import { ExternalLink, Search, Settings2 } from 'lucide-react'
 import { api, type NewsItem } from '../../api'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { resolveHash } from '../../navigationModel'
-import { newsLLMLabel, safeExternalURL } from '../../newsLogic'
+import { newsHeadline, newsLLMLabel, safeExternalURL } from '../../newsLogic'
 import { sourceLabel, useNews } from '../../newsStore'
 import { CATEGORY_FILTERS, CATEGORY_HINT, CATEGORY_LABEL, NEWS_CATEGORIES, categoryLabel, clusterKey, importanceLabel, securityNewsHref, sourceCount, type NewsCategoryFilter } from '../../notifyRules'
 import { Modal } from '../../ui/Modal'
@@ -67,8 +67,10 @@ function QuoteChange({ quote }: { quote?: Quote }) {
   return <span className={`mono text-[11px] ${cls}`} title={quote.time ? `行情时间 ${quote.time}` : undefined}>{changeText(quote.changePct)}</span>
 }
 
+/** 级别标签：普通（0）不打标签，列表里只有紧急、重要、一般三种。 */
 function levelTag(importance: number) {
-  return <span className={`tag ${importance >= 3 ? 'tag-bad' : importance === 2 ? 'tag-warn' : 'tag-muted'}`}>{importanceLabel(importance)}</span>
+  if (importance <= 0) return null
+  return <span className={`tag mr-1.5 ${importance >= 3 ? 'tag-bad' : importance === 2 ? 'tag-warn' : 'tag-muted'}`}>{importanceLabel(importance)}</span>
 }
 
 function hm(ts: number) {
@@ -113,6 +115,14 @@ export default function NewsPage() {
   useEffect(() => { requestRef.current = requestOptions }, [requestOptions])
   const itemCount = useRef(0)
 
+  // 地址里没写分类时，先等计数（决定默认看“与我相关”还是“全部”）再拉列表，避免先拉一遍“全部”再切换；最多等 2.5 秒。
+  const [categoryReady, setCategoryReady] = useState(() => !autoCategory.current)
+  useEffect(() => {
+    if (categoryReady) return
+    if (counts) { setCategoryReady(true); return }
+    const timer = window.setTimeout(() => setCategoryReady(true), 2500)
+    return () => window.clearTimeout(timer)
+  }, [categoryReady, counts])
   const load = useCallback(async () => {
     const gen = ++generation.current
     setLoading(true)
@@ -129,7 +139,7 @@ export default function NewsPage() {
       if (gen === generation.current) setLoading(false)
     }
   }, [requestOptions])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { if (categoryReady) void load() }, [load, categoryReady])
 
   // 已读状态变了（本页、铃铛或通知里标记）：静默刷新当前页的 read 标记，不打断阅读位置。
   const firstRead = useRef(true)
@@ -326,14 +336,15 @@ export default function NewsPage() {
 function NewsRow({ item, selected, quotes, onSelect }: { item: NewsItem; selected: boolean; quotes: Record<string, Quote>; onSelect: () => void }) {
   const codes = item.codes.filter(code => /^\d{6}$/.test(code)).slice(0, 3)
   const count = sourceCount(item.sources, item.source)
+  const text = newsHeadline(item)
   return (
     <article className={`news-row ${selected ? 'on' : ''} ${item.read ? 'read' : ''}`} data-news-id={item.id} data-ux-block="news-item">
       <button type="button" className="news-row-main" aria-current={selected ? 'true' : undefined} onClick={onSelect}>
         <span className={`news-dot ${item.read ? '' : 'on'}`} aria-label={item.read ? '已读' : '未读'} />
         <time className="mono news-time">{hm(item.ts)}</time>
         <span className="news-row-body">
-          <span className="news-title">{levelTag(item.importance)}<span className="ml-1.5">{item.title || item.content}</span></span>
-          {item.content && item.content !== item.title && <span className="news-summary">{item.content}</span>}
+          <span className="news-title">{levelTag(item.importance)}{text.headline}</span>
+          {text.body && <span className="news-summary">{text.body}</span>}
         </span>
       </button>
       <div className="news-row-meta">
@@ -354,6 +365,7 @@ function NewsDetail({ item, quotes, onToggleRead }: { item: NewsItem; quotes: Re
   const codes = item.codes.filter(code => /^\d{6}$/.test(code))
   const firstCode = codes[0]
   const oldItem = Date.now() - (item.firstSeen || item.ts) > 24 * 3600_000
+  const text = newsHeadline(item)
   const sendFeedback = (expected: string) => {
     setFeedback(expected)
     if (!expected || expected === item.category) return
@@ -367,9 +379,9 @@ function NewsDetail({ item, quotes, onToggleRead }: { item: NewsItem; quotes: Re
         <span>{item.mine ? '与我相关 · ' : ''}{categoryLabel(item.category)}</span>
         <span>{sources.length} 个来源</span>
       </div>
-      <h2 className="news-detail-title">{levelTag(item.importance)}<span className="ml-2">{item.title || '（无标题）'}</span></h2>
+      <h2 className="news-detail-title">{levelTag(item.importance)}{text.headline || '（无标题）'}</h2>
       <p className="muted m-0 text-[11px]">来源：{sources.map(sourceLabel).join('、')}{url && <> · <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5">查看原文<ExternalLink className="h-3 w-3" aria-hidden /></a></>}</p>
-      <div className="news-content">{item.content || '这条资讯只有标题，没有正文。'}</div>
+      <div className="news-content">{text.body || '这条资讯只有标题，没有正文。'}</div>
       {codes.length > 0 && (
         <div className="news-detail-secs">
           <span className="muted text-[11px]">关联证券</span>

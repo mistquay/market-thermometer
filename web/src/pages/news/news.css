@@ -87,7 +87,7 @@
   .news-dot.on { background: var(--accent); }
   .news-time { flex: none; width: 38px; margin-top: 1px; color: var(--ink-3); font-size: 11px; }
   .news-row-body { display: grid; min-width: 0; gap: 2px; }
-  .news-title { font-size: 13px; font-weight: 600; line-height: 1.45; }
+  .news-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; font-weight: 600; line-height: 1.45; }
   .news-row.read .news-title { color: var(--ink-2); font-weight: 500; }
   .news-summary {
     display: -webkit-box;

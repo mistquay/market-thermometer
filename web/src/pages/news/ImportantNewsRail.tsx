@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { api, type NewsItem } from '../../api'
 import { pageHref } from '../../navigationModel'
+import { newsHeadline } from '../../newsLogic'
 import { useNews } from '../../newsStore'
 import { categoryLabel, importanceLabel, securityNewsHref } from '../../notifyRules'
 import { readStorage, writeStorage } from '../../safeStorage'
@@ -63,7 +64,7 @@ function RailRow({ item }: { item: NewsItem }) {
       <div className="flex items-start gap-2">
         <time className="mono shrink-0 text-[var(--ink-3)]">{time}</time>
         <span className={`tag shrink-0 ${item.importance >= 3 ? 'tag-bad' : 'tag-warn'}`}>{importanceLabel(item.importance)}</span>
-        <a className="min-w-0 flex-1 text-[var(--ink)] no-underline hover:underline" href={`#/news/${encodeURIComponent(item.id)}?category=all`}>{item.title || item.content}</a>
+        <a className="line-clamp-2 min-w-0 flex-1 text-[var(--ink)] no-underline hover:underline" href={`#/news/${encodeURIComponent(item.id)}?category=all`} title={item.title || item.content}>{newsHeadline(item).headline}</a>
       </div>
       <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 pl-[3.25rem] text-[11px] text-[var(--ink-3)]">
         <span>{item.mine ? '与我相关' : categoryLabel(item.category)}</span>

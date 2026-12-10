@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Bell } from 'lucide-react'
 import { api, type NewsItem } from '../api'
 import { pageHref } from '../navigationModel'
+import { newsHeadline } from '../newsLogic'
 import { useNews, type NotificationRecord } from '../newsStore'
 import { categoryLabel, importanceLabel, notifyTarget, securityNewsHref } from '../notifyRules'
 import { SecName } from './SecName'
@@ -17,7 +18,8 @@ export function NewsBell() {
   const [fallback, setFallback] = useState<NewsItem[] | null>(null)
   const panelRef = useRef<HTMLElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
-  const unread = counts?.all.unread ?? 0
+  // 铃铛只数“值得提醒”的未读（重要及紧急、与我相关）；全部未读每天上千条，在资讯页看。
+  const unread = counts?.all.unreadNotable ?? 0
 
   useEffect(() => {
     if (!open) return
@@ -46,7 +48,7 @@ export function NewsBell() {
     return () => controller.abort()
   }, [open, history.length])
 
-  const label = unread > 0 ? `资讯，${unread} 条未读` : '资讯，没有未读'
+  const label = unread > 0 ? `资讯：${unread} 条未读的重要或与我相关资讯` : '资讯：没有未读的重要资讯'
   const pick = (item?: NewsItem) => { if (item) void markRead([item.id]).catch(() => { /* 标记失败不阻断跳转 */ }) }
   return <>
     <button ref={buttonRef} type="button" className="topbar-btn relative w-8 justify-center px-0" aria-expanded={open} aria-label={label} title={label}
@@ -59,7 +61,7 @@ export function NewsBell() {
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-2">
           <div className="min-w-0">
             <strong className="text-[13px]">通知中心</strong>
-            <span className="muted ml-2 text-[11px]">{counts ? `24 小时内 ${counts.all.unread} 条未读 · 重要 ${counts.all.important} · 紧急 ${counts.all.urgent}` : '正在读取未读数…'}</span>
+            <span className="muted ml-2 text-[11px]">{counts ? `24 小时内重要或与我相关 ${counts.all.unreadNotable} 条未读 · 全部未读 ${counts.all.unread}` : '正在读取未读数…'}</span>
           </div>
           <button type="button" className="btn btn-ghost h-6 px-2 text-[11px]" disabled={unread === 0} onClick={() => { void markAllRead() }}>全部已读</button>
         </header>
@@ -103,7 +105,7 @@ function HistoryRow({ record, onPick }: { record: NotificationRecord; onPick: (i
         <span>{item.mine ? '与我相关' : categoryLabel(item.category)}</span>
         <span className="mono">{time}</span>
       </div>
-      <a className="block text-[var(--ink)] no-underline hover:underline" href={target} onClick={() => onPick(item)}>{item.title || item.content}</a>
+      <a className="block text-[var(--ink)] no-underline hover:underline" href={target} onClick={() => onPick(item)}>{newsHeadline(item).headline}</a>
       {codes.length > 0 && <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1" onClick={() => onPick(item)}>{codes.map(code => <SecName key={code} code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id)} />)}</div>}
     </li>
   )

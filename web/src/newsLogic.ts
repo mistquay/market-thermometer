@@ -130,3 +130,24 @@ export function newsLLMLabel(item: { llmSentiment?: string; llmSectors?: string[
     : []
   return sectors.length > 0 ? `${sentiment} · ${sectors.join(' / ')}` : sentiment
 }
+
+// V11：很多源把整段正文塞进标题（“【要点】正文……”）。列表、通知与详情统一拆成“标题 + 正文”：
+// 标题以【…】开头且括号内 4–60 个字时取括号内文字作标题，其余作正文；否则标题原样、正文为与标题不同的 content。
+// 正文开头与标题重复的部分去掉，避免同一句话显示两遍。
+export function newsHeadline(item: { title?: string; content?: string }): { headline: string; body: string } {
+  const title = (item.title ?? '').trim()
+  const content = (item.content ?? '').trim()
+  const text = title || content
+  const bracket = /^【([^】]{4,60})】\s*([\s\S]*)$/.exec(text)
+  let headline = text
+  let body = title && content !== title ? content : ''
+  if (bracket) {
+    headline = bracket[1].trim()
+    const rest = bracket[2].trim()
+    if (!body || body === text) body = rest
+  }
+  for (const prefix of [`【${headline}】`, headline]) {
+    if (body.startsWith(prefix)) body = body.slice(prefix.length).replace(/^[。，、：:,.;；\s]+/, '').trim()
+  }
+  return { headline, body }
+}
