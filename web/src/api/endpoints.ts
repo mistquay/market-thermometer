@@ -134,8 +134,9 @@ import type {
   WorkspaceImportReport
   ,NewsItem
 } from './types'
-import { newsQuery } from '../newsLogic'
-import { requestTimeoutMs, withTimeout } from './timeouts'
+// 运行时依赖写 .ts 扩展名，让 node --test 可以直接加载本模块（见 endpoints.test.mjs）；tsc 产出时改写为 .js。
+import { newsQuery } from '../newsLogic.ts'
+import { requestTimeoutMs, withTimeout } from './timeouts.ts'
 
 export class ApiError extends Error {
   status: number
