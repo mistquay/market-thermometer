@@ -175,9 +175,12 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 			}
 			key := venue + ":" + market + ":" + sym + ":" + iv
 			done := s.cryptoFetchGroup.DoChan(key, func() (any, error) {
-				bctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				_, _, _ = fetchRange(bctx, fetchFrom, nowMs)
+				// 补拉在响应返回后可能继续落盘：登记到服务生命周期，关停时取消并在关库前等待。
+				s.doBackground(func(life context.Context) {
+					bctx, cancel := context.WithTimeout(life, 30*time.Second)
+					defer cancel()
+					_, _, _ = fetchRange(bctx, fetchFrom, nowMs)
+				})
 				return nil, nil
 			})
 			select {

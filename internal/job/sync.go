@@ -115,6 +115,9 @@ func (r *Runner) Lifecycle() *Lifecycle { return r.life }
 // Go 在 Runner 生命周期内启动后台 goroutine；关停开始后返回 false 且不启动。
 func (r *Runner) Go(fn func(ctx context.Context)) bool { return r.life.Go(fn) }
 
+// Do 在当前 goroutine 同步执行 fn 并登记到 Runner 生命周期；关停开始后返回 false 且不执行。
+func (r *Runner) Do(fn func(ctx context.Context)) bool { return r.life.Do(fn) }
+
 // Shutdown 拒绝新任务，取消正在运行的任务与所有经 Go 启动的 goroutine，并等待它们退出。
 // 返回 nil 之后不会再有经 Runner 发起的写库操作，调用方可以安全关库。
 func (r *Runner) Shutdown(ctx context.Context) error { return r.life.Shutdown(ctx) }

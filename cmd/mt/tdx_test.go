@@ -40,7 +40,9 @@ func TestServeTDXBoardsFollowsSchedule(t *testing.T) {
 	runner := job.NewRunner(st, nil, market.CN, time.Now())
 	// 后注册先执行：先停后台任务，再由上面的 Cleanup 关库。
 	t.Cleanup(func() {
-		if err := runner.Shutdown(context.Background()); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := runner.Shutdown(ctx); err != nil {
 			t.Error(err)
 		}
 	})

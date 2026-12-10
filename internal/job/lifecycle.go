@@ -103,3 +103,18 @@ func (l *Lifecycle) Shutdown(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
+
+// Do 在调用方 goroutine 里同步执行 fn，并登记到生命周期（Shutdown 会等它结束）；
+// 用于由第三方机制（如 singleflight.DoChan）派生、但会写库的后台工作。已开始关停时不执行并返回 false。
+func (l *Lifecycle) Do(fn func(ctx context.Context)) bool {
+	if l == nil {
+		fn(context.Background())
+		return true
+	}
+	if !l.acquire() {
+		return false
+	}
+	defer l.release()
+	fn(l.ctx)
+	return true
+}

@@ -189,6 +189,15 @@ func (s *Server) goBackground(fn func(ctx context.Context)) bool {
 	return s.runner.Go(fn)
 }
 
+// doBackground 在当前 goroutine 同步执行会写库的后台工作，并登记到 Runner 生命周期（关停时取消并等待）。
+func (s *Server) doBackground(fn func(ctx context.Context)) bool {
+	if s.runner == nil {
+		fn(context.Background())
+		return true
+	}
+	return s.runner.Do(fn)
+}
+
 func (s *Server) RunPriceAlerts(ctx context.Context) { s.priceAlerts.Run(ctx) }
 
 func (s *Server) RunIndexWarmup(ctx context.Context) {
