@@ -144,7 +144,7 @@ jobs:
         run: pnpm --dir web build
 
   # ─────────────────────────────────────────────────────────────────
-  # 部署脚本：bash -n、shellcheck、wrapper 与参数校验的离线测试
+  # 部署脚本：bash -n、shellcheck、compose config、wrapper / 参数校验 / 脚本自同步的离线测试
   # ─────────────────────────────────────────────────────────────────
   deploy-scripts:
     name: Deploy scripts · bash -n, shellcheck, tests
@@ -159,5 +159,15 @@ jobs:
       - name: shellcheck
         run: shellcheck -x deploy/*.sh deploy/tests/*.sh .github/scripts/*.sh
 
+      # deploy.sh 同步前也会在服务器上跑同样的检查，这里提前发现。
+      - name: compose config
+        run: |
+          printf 'MT_IMAGE=example.invalid/mt@sha256:%064d\n' 0 > "$RUNNER_TEMP/mt.env"
+          docker compose -f deploy/compose.yaml --env-file "$RUNNER_TEMP/mt.env" config -q
+          MT_IMAGE=example.invalid/mt@sha256:$(printf '%064d' 0) MT_PREVIEW_NAME=mt-pr-1 MT_PREVIEW_PR=1 \
+            MT_HOST_PORT=18181 MT_MEM_LIMIT=1g MT_PREVIEW_DATA=/tmp/mt-pr-1 \
+            docker compose -p mt-pr-1 -f deploy/compose.preview.yaml --env-file /dev/null config -q
+
+      # 含 sync_test.sh（runner 有免密 sudo）。
       - name: Script tests
         run: bash deploy/tests/scripts_test.sh
