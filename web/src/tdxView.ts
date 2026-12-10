@@ -84,10 +84,12 @@ export function beijingDate(ms: number): string {
   return new Date(ms + 8 * 3600 * 1000).toISOString().slice(0, 10)
 }
 
-// 数据时间说明：今天的数据写“HH:mm:ss（N 秒前）”，不是今天的写“MM-DD 收盘数据”。
+// 数据时间说明：盘中写“HH:mm:ss（N 秒前）”；今天收盘后（15:00 起）写“今日收盘数据”；不是今天的写“MM-DD 收盘数据”。
 export function unusualFreshness(asOfMs: number | null | undefined, day: string | null | undefined, nowMs: number): string {
   if (day && /^\d{4}-\d{2}-\d{2}$/.test(day) && day !== beijingDate(nowMs)) return `${day.slice(5)} 收盘数据`
   if (asOfMs == null || !Number.isFinite(asOfMs) || asOfMs <= 0) return '—'
+  const bj = new Date(nowMs + 8 * 3600 * 1000)
+  if (bj.getUTCHours() >= 15 && !inCnTradingSession(nowMs)) return '今日收盘数据'
   const ago = Math.max(0, Math.round((nowMs - asOfMs) / 1000))
   const agoText = ago < 60 ? `${ago} 秒前` : ago < 3600 ? `${Math.floor(ago / 60)} 分钟前` : `${Math.floor(ago / 3600)} 小时前`
   return `${beijingTimeLabel(asOfMs)}（${agoText}）`

@@ -121,7 +121,7 @@ function TDXUnusualCard() {
                           <a className="text-[var(--accent)] hover:underline" href={quoteHash({ kind: 'stock', code: item.code })}>
                             {label.text}{!label.pending && <span className="muted mono ml-1 text-xs">{item.code}</span>}
                           </a>
-                          {item.mine && <span className="tag ml-1">我的</span>}
+                          {item.mine && <span className="tag tag-cold ml-1 px-1.5 py-0 text-[10px]">我的</span>}
                         </td>
                         <td className={unusualDirClass(item.dir)} title={`${item.desc} ${item.value}`.trim()}>{item.text || `${item.desc} ${item.value}`.trim()}</td>
                       </tr>

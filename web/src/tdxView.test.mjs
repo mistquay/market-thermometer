@@ -113,6 +113,8 @@ test('unusualFreshness 今天写时间与几秒前，旧交易日写收盘数据
   assert.equal(unusualFreshness(asOf, '2026-12-10', now + 120_000), '10:00:05（2 分钟前）')
   assert.equal(unusualFreshness(asOf, '2026-12-09', now), '12-09 收盘数据')
   assert.equal(unusualFreshness(0, '', now), '—')
+  const afterClose = Date.UTC(2026, 11, 10, 8, 30, 0) // 北京时间 16:30
+  assert.equal(unusualFreshness(Date.UTC(2026, 11, 10, 7, 40, 0), '2026-12-10', afterClose), '今日收盘数据')
 })
 
 test('unusualCardState 白话状态，原始错误只进 detail', () => {
