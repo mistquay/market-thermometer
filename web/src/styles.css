@@ -611,8 +611,10 @@
     min-width: 0;
   }
   .field-inline input[type=date] { width: 100%; font-size: 12px; padding: 0 6px; }
-  /* 下拉选项（如“沪深300价格指数”）在 120px 列里会被箭头截断：与日期框同为 12px 并占满列宽 */
-  .field-inline select { width: 100%; min-width: 0; font-size: 12px; }
+  /* 下拉选项（如“股债利差（ERP）分位反向”）在 120px 列里会被截断：含下拉的行让标签只占所需宽度，
+     下拉占满剩余列宽、12px 右对齐贴着箭头（与日期框同字号） */
+  .field-inline:has(> select) { grid-template-columns: auto minmax(120px, 1fr); }
+  .field-inline select { width: 100%; min-width: 0; font-size: 12px; text-align: right; text-align-last: right; }
   .field-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink); cursor: pointer; }
   .bt-actions { display: flex; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--line); padding-top: 12px; }
   .bt-save { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; }
