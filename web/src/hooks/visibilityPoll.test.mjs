@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createVisibilityPoller } from './visibilityPoll.mjs'
+import { createVisibilityPoller } from './visibilityPoll.ts'
 
 function fakeEnv() {
   let now = 0

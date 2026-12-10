@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { ShieldAlert, ShieldCheck } from 'lucide-react'
 import { api, ApiError, type SimRiskRules } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
-import { EMPTY_RISK_RULES, formatCodeList, parseCodeList, riskSummary } from './simRisk.mjs'
+import { EMPTY_RISK_RULES, formatCodeList, parseCodeList, riskSummary } from './simRisk'
 
 type Draft = { maxDailyBuy: string; maxPositionPct: string; maxDailyOrders: string; whitelist: string; blacklist: string; rejectST: boolean }
 

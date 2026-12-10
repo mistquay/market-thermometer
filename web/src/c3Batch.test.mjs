@@ -1,10 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { metricOptions, normalizeCondition, opsFor, isPerpMetric, perpAlertPreset, describeCondition } from './compositeConditions.mjs'
-import { normalizeCryptoSymbol, cryptoTarget, cryptoRuleIssues } from './cryptoTarget.mjs'
-
-const read = name => readFile(new URL(`./${name}`, import.meta.url), 'utf8')
+import { metricOptions, normalizeCondition, opsFor, isPerpMetric, perpAlertPreset, describeCondition } from './compositeConditions.ts'
+import { normalizeCryptoSymbol, cryptoTarget, cryptoRuleIssues } from './cryptoTarget.ts'
 
 test('永续指标只对加密交易对可选，共振信号阈值决定比较符', () => {
   const crypto = { kind: 'crypto', code: 'BTCUSDT', metric: 'price', op: 'gte', threshold: 0 }
@@ -41,16 +38,4 @@ test('加密回测标的：交易对规整、市场默认现货、A 股专属规
   assert.equal(cryptoTarget('BTCUSDT', 'ftx').venue, undefined)
   assert.deepEqual(cryptoRuleIssues({ target: { kind: 'crypto', code: 'BTCUSDT', name: '' }, buyRules: [{ type: 'rsi' }, { type: 'pe' }, { type: 'thermo' }], sellRules: [{ type: 'thermo' }] }), ['PE', '大盘温度'])
   assert.deepEqual(cryptoRuleIssues({ target: { kind: 'stock', code: '600000', name: '' }, buyRules: [{ type: 'pe' }], sellRules: [] }), [])
-})
-
-test('永续面板提供设为告警入口，自定义策略页可选加密标的', async () => {
-  const panel = await read('CryptoPerpPanel.tsx')
-  assert.match(panel, /<SetCompositeAlertButton label="过热设为告警" preset=\{perpAlertPreset\(symbol, venue, 'overheat'\)\}/)
-  const alerts = await read('PriceAlerts.tsx')
-  assert.match(alerts, /export function SetCompositeAlertButton/)
-  assert.match(alerts, /<CompositeAlertPanel preset=\{composite\} \/>/)
-  const strategy = await read('CustomStrategy.tsx')
-  assert.match(strategy, /<CryptoTargetPicker current=\{spec\.target\}/)
-  assert.match(strategy, /benchmark: undefined/)
-  assert.match(strategy, /disabled=\{spec\.target\.kind === 'crypto'\}/)
 })

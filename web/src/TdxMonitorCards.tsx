@@ -3,7 +3,7 @@ import { api, type TdxTopBoardResp, type TdxUnusualResp } from './api'
 import { useLatest } from './hooks/useLatest'
 import { quoteHash } from './quoteTargets'
 import { fmtNumber } from './fmt'
-import { beijingTimeLabel, flowSignClass, shouldAutoRefresh, topBoardValueText } from './tdxView.mjs'
+import { beijingTimeLabel, flowSignClass, shouldAutoRefresh, topBoardValueText } from './tdxView'
 
 // T2：首页「今日市场」的盘中异动与涨跌排行卡片（数据源通达信，按需拉取 + 后端短缓存）。
 // 只在卡片进入视口后才请求；交易时段内每 60 秒自动刷新，页面隐藏（document.hidden）时暂停。

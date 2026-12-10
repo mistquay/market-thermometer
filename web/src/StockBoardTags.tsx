@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, type StockBoards } from './api'
 import { useLatest } from './hooks/useLatest'
-import { splitBoardTags } from './tdxView.mjs'
+import { splitBoardTags } from './tdxView'
 
 // T1：个股标题附近的行业/概念标签（GET /api/stocks/{code}/boards，数据来自通达信板块同步）。
 // 主行业 1 个 + 概念最多 5 个，超出显示「+N」（悬停列出全部）；纯文本、不可点击。

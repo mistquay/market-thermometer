@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Download, MessageSquarePlus, NotebookPen, Sparkles, Trash2 } from 'lucide-react'
 import { api, type AISessionInfo } from './api'
-import { PRESET_CARDS, conversationMarkdown, noteTarget } from './aiChat.mjs'
+import { PRESET_CARDS, conversationMarkdown, noteTarget } from './aiChat'
 import { AIComposer, AIMessages, AINotConfiguredHint, saveAINote } from './ui/AIChatView'
 import { useAIChat, type ChatMessage } from './ui/useAIChat'
 import { useConfirm, useToast } from './ui/Feedback'

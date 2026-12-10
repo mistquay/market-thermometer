@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isDailyOrHigher, planValuationFollow, valuationCrosshairIndex, valuationFollowPlan, valuationZoomRange } from './valuationLink.mjs'
+import { isDailyOrHigher, planValuationFollow, valuationCrosshairIndex, valuationFollowPlan, valuationZoomRange } from './valuationLink.ts'
 
 const dates = ['2024-01-02', '2024-01-03', '2024-01-04', '2024-01-05', '2024-01-08']
 
