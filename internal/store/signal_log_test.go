@@ -58,7 +58,7 @@ func TestSignalLogSupersedeAndStats(t *testing.T) {
 	c := add("c", "2026-11-04", 0)
 	fix := add("b-fix", "2026-11-03", b) // 修正 b：b 不再参与统计与评估
 
-	pending, err := s.PendingSignals(ctx, 2, 0)
+	pending, err := s.PendingSignals(ctx, 2, time.Time{}, 0, 0)
 	if err != nil || len(pending) != 3 {
 		t.Fatalf("pending = %+v err=%v", pending, err)
 	}
@@ -77,7 +77,7 @@ func TestSignalLogSupersedeAndStats(t *testing.T) {
 	if err := s.SaveSignalOutcomes(ctx, []SignalOutcome{{SignalID: a, Horizon: 5, EntryDate: "2026-11-02", ExitDate: "2026-11-09", Ret: 0.06, Excess: f(0.02), Hit: &yes, MaxDD: -0.01}}, now); err != nil {
 		t.Fatal(err)
 	}
-	st, err := s.SignalStats(ctx, SignalAlert, "", 5)
+	st, err := s.SignalStats(ctx, SignalAlert, "", "", 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestSignalLogSupersedeAndStats(t *testing.T) {
 	if !near(st.AvgRet, (0.06-0.02+0.01)/3) || !near(st.AvgExcess, 0.005) || !near(st.HitRate, 0.5) || !near(st.MaxDD, -0.02) {
 		t.Fatalf("averages = ret %v excess %v hit %v dd %v", *st.AvgRet, *st.AvgExcess, *st.HitRate, *st.MaxDD)
 	}
-	pending, err = s.PendingSignals(ctx, 2, 0)
+	pending, err = s.PendingSignals(ctx, 2, time.Time{}, 0, 0)
 	if err != nil || len(pending) != 2 { // a 已有 5、20 两个期限
 		t.Fatalf("pending after eval = %d err=%v", len(pending), err)
 	}
@@ -96,8 +96,55 @@ func TestSignalLogSupersedeAndStats(t *testing.T) {
 	if err != nil || !done[a][5] || !done[a][20] || !done[c][5] || done[c][20] {
 		t.Fatalf("evaluated = %v err=%v", done, err)
 	}
-	empty, err := s.SignalStats(ctx, SignalNews, "", 5)
+	empty, err := s.SignalStats(ctx, SignalNews, "", "", 5)
 	if err != nil || empty.Count != 0 || empty.AvgRet != nil {
 		t.Fatalf("empty stats = %+v err=%v", empty, err)
+	}
+}
+
+func TestPendingSignalsPagingAndVersionStats(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	old := time.Date(2025, 1, 2, 2, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC)
+	for i := 0; i < 5; i++ { // 早于截止日、永远评估不了的旧记录
+		if _, _, err := s.AppendSignal(ctx, SignalRecord{Kind: SignalNews, Subject: "600001", EmittedAt: old, TradeDate: "2025-01-02", DedupKey: "old" + string(rune('a'+i))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ids []int64
+	for i, v := range []string{"v1", "v2", "v2"} {
+		id, _, err := s.AppendSignal(ctx, SignalRecord{Kind: SignalPosition, Subject: "CN", EmittedAt: now, TradeDate: "2026-12-0" + string(rune('1'+i)), ParamsVersion: v, DedupKey: "new" + string(rune('a'+i))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	since := now.AddDate(0, 0, -400)
+	page1, err := s.PendingSignals(ctx, 4, since, 0, 2)
+	if err != nil || len(page1) != 2 || page1[0].ID != ids[0] {
+		t.Fatalf("page1 = %+v err=%v", page1, err)
+	}
+	page2, err := s.PendingSignals(ctx, 4, since, page1[1].ID, 2)
+	if err != nil || len(page2) != 1 || page2[0].ID != ids[2] {
+		t.Fatalf("page2 = %+v err=%v", page2, err)
+	}
+	st, err := s.SignalStats(ctx, SignalPosition, "CN", "v2", 20)
+	if err != nil || st.Count != 2 || st.Since != "2026-12-02" {
+		t.Fatalf("v2 stats = %+v err=%v", st, err)
+	}
+	rec, ok, err := s.ActiveSignal(ctx, SignalPosition, "CN", "2026-12-02", "v2")
+	if err != nil || !ok || rec.ID != ids[1] {
+		t.Fatalf("active = %+v ok=%v err=%v", rec, ok, err)
+	}
+	fix, _, err := s.AppendSignal(ctx, SignalRecord{Kind: SignalPosition, Subject: "CN", EmittedAt: now, TradeDate: "2026-12-02", ParamsVersion: "v2", DedupKey: "fix", Supersedes: ids[1]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec, ok, _ := s.ActiveSignal(ctx, SignalPosition, "CN", "2026-12-02", "v2"); !ok || rec.ID != fix {
+		t.Fatalf("active after fix = %+v", rec)
+	}
+	if _, ok, err := s.ActiveSignal(ctx, SignalPosition, "CN", "2026-12-09", "v2"); ok || err != nil {
+		t.Fatalf("missing day: ok=%v err=%v", ok, err)
 	}
 }

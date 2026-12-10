@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS signal_log (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS signal_log_dedup ON signal_log(source, dedup_key);
 CREATE INDEX IF NOT EXISTS signal_log_kind ON signal_log(kind, subject, trade_date);
+CREATE INDEX IF NOT EXISTS signal_log_supersedes ON signal_log(supersedes);
 CREATE TRIGGER IF NOT EXISTS signal_log_no_update BEFORE UPDATE ON signal_log
 BEGIN SELECT RAISE(ABORT, 'signal_log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS signal_log_no_delete BEFORE DELETE ON signal_log
@@ -149,15 +150,16 @@ func scanSignal(row interface{ Scan(...any) error }) (SignalRecord, error) {
 
 const signalColumns = `s.id,s.kind,s.subject,s.emitted_at,s.trade_date,s.params_version,s.source,s.dedup_key,s.supersedes,s.payload`
 
-// PendingSignals 返回上线信号中还缺少某些前瞻期结果的记录（被修正替代的旧记录不再评估）。
-func (s *Store) PendingSignals(ctx context.Context, horizons int, limit int) ([]SignalRecord, error) {
+// PendingSignals 返回 emitted_at ≥ since、id > afterID 的上线信号中还缺少某些前瞻期结果的记录（按 id 升序，最多 limit 条；
+// 被修正替代的旧记录不再评估）。调用方按 afterID 翻页取完，避免永远评估不了的旧记录堵住新记录。
+func (s *Store) PendingSignals(ctx context.Context, horizons int, since time.Time, afterID int64, limit int) ([]SignalRecord, error) {
 	if limit <= 0 {
-		limit = 5000
+		limit = 2000
 	}
 	rows, err := s.readDB.QueryContext(ctx, `SELECT `+signalColumns+` FROM signal_log s
-		WHERE s.source=? AND `+signalActive+`
+		WHERE s.source=? AND s.emitted_at>=? AND s.id>? AND `+signalActive+`
 		AND (SELECT COUNT(*) FROM signal_outcome o WHERE o.signal_id=s.id) < ?
-		ORDER BY s.id LIMIT ?`, SignalSourceLive, horizons, limit)
+		ORDER BY s.id LIMIT ?`, SignalSourceLive, ts(since), afterID, horizons, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -171,6 +173,17 @@ func (s *Store) PendingSignals(ctx context.Context, horizons int, limit int) ([]
 		out = append(out, rec)
 	}
 	return out, rows.Err()
+}
+
+// ActiveSignal 返回某类信号在某交易日、某参数版本下当前有效（未被替代）的最新一条。
+func (s *Store) ActiveSignal(ctx context.Context, kind, subject, tradeDate, version string) (SignalRecord, bool, error) {
+	rec, err := scanSignal(s.db.QueryRowContext(ctx, `SELECT `+signalColumns+` FROM signal_log s
+		WHERE s.source=? AND s.kind=? AND s.subject=? AND s.trade_date=? AND s.params_version=? AND `+signalActive+`
+		ORDER BY s.id DESC LIMIT 1`, SignalSourceLive, kind, subject, tradeDate, version))
+	if errors.Is(err, sql.ErrNoRows) {
+		return SignalRecord{}, false, nil
+	}
+	return rec, err == nil, err
 }
 
 // EvaluatedHorizons 返回各信号已有结果的前瞻期集合。
@@ -258,11 +271,11 @@ type SignalStats struct {
 	MaxDD     *float64 // 平均期间最大回撤
 }
 
-// SignalStats 汇总上线战绩。subject 为空表示该类别全部标的。
-func (s *Store) SignalStats(ctx context.Context, kind, subject string, horizon int) (SignalStats, error) {
+// SignalStats 汇总上线战绩。subject 为空表示该类别全部标的；version 非空时只统计该参数版本发出的信号。
+func (s *Store) SignalStats(ctx context.Context, kind, subject, version string, horizon int) (SignalStats, error) {
 	var st SignalStats
-	where := `s.source=? AND s.kind=? AND (?='' OR s.subject=?) AND ` + signalActive
-	args := []any{SignalSourceLive, kind, subject, subject}
+	where := `s.source=? AND s.kind=? AND (?='' OR s.subject=?) AND (?='' OR s.params_version=?) AND ` + signalActive
+	args := []any{SignalSourceLive, kind, subject, subject, version, version}
 	var since sql.NullString
 	if err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*), MIN(s.trade_date) FROM signal_log s WHERE `+where, args...).Scan(&st.Count, &since); err != nil {
 		return st, err

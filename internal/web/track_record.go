@@ -104,7 +104,16 @@ func (s *Server) trackRecord(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "subject 过长")
 		return
 	}
-	live, sufficient, err := job.LiveTrackRecord(r.Context(), s.store, kind, subject, horizon)
+	version := ""
+	if kind == store.SignalPosition || kind == store.SignalTiming {
+		p, err := s.store.ActiveParams(r.Context(), s.now())
+		if err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
+		version = p.Version() // 上线部分只统计生效参数发出的信号，与回测同一套规则
+	}
+	live, sufficient, err := job.LiveTrackRecord(r.Context(), s.store, kind, subject, version, horizon)
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return

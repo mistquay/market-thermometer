@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"math"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/tdx"
 	"market-thermometer/internal/engine"
+	"market-thermometer/internal/screen"
 	"market-thermometer/internal/store"
 )
 
@@ -184,7 +186,8 @@ func TestRecordScoreSignalsOnlyLatestDayAndIdempotent(t *testing.T) {
 	days := []engine.Day{{Date: "2026-11-11", Tier: engine.TierCheap, TS: 30, Close: 3900}, {Date: "2026-11-12", Tier: engine.TierCheap, TS: 31, Close: 3950}}
 	events := []engine.Event{{Date: "2026-11-11", Type: engine.EvBuyDip}, {Date: "2026-11-12", Type: engine.EvSellPeak, Close: 3950}, {Date: "2026-11-12", Type: engine.EvTierChange}}
 	now := shAt("2026-11-12", "17:40")
-	if n := RecordScoreSignals(ctx, st, "CN", p, days, events, now); n != 2 {
+	// 仓位 1 条 + 近几个交易日的择时事件 2 条（估值档切换不记）
+	if n := RecordScoreSignals(ctx, st, "CN", p, days, events, now); n != 3 {
 		t.Fatalf("recorded = %d", n)
 	}
 	if n := RecordScoreSignals(ctx, st, "CN", p, days, events, now.Add(time.Hour)); n != 0 { // 重复打分
@@ -200,8 +203,20 @@ func TestRecordScoreSignalsOnlyLatestDayAndIdempotent(t *testing.T) {
 		t.Fatalf("payload = %+v", payload)
 	}
 	timing, _ := st.RecentSignals(ctx, store.SignalTiming, "CN", 5)
-	if len(timing) != 1 || !json.Valid(timing[0].Payload) {
+	if len(timing) != 2 || !json.Valid(timing[0].Payload) || timing[1].TradeDate != "2026-11-11" {
 		t.Fatalf("timing = %+v", timing)
+	}
+	// 同一天重算后仓位变了（例如补齐数据后顶部信号消失）：追加修正并引用旧记录，统计只算最新一条
+	if n := RecordScoreSignals(ctx, st, "CN", p, days, events[:1], now.Add(2*time.Hour)); n != 1 {
+		t.Fatalf("correction recorded = %d", n)
+	}
+	pos, _ = st.RecentSignals(ctx, store.SignalPosition, "CN", 5)
+	if len(pos) != 1 || pos[0].Supersedes == 0 {
+		t.Fatalf("after correction = %+v", pos)
+	}
+	_ = json.Unmarshal(pos[0].Payload, &payload)
+	if !near(payload.Weight, min(1, p.Position.BaseCheap+p.Position.Step)) {
+		t.Fatalf("corrected weight = %v", payload.Weight)
 	}
 	// 打分结果停在更早的交易日（例如同步失败后补算）：不补记为上线信号
 	st2 := openTrackStore(t)
@@ -249,7 +264,7 @@ func TestEvaluateTrackRecordEndToEnd(t *testing.T) {
 	if n, err := EvaluateTrackRecord(ctx, st, nil, fetched); err != nil || n != 0 {
 		t.Fatalf("second run = %d, %v", n, err)
 	}
-	live, sufficient, err := LiveTrackRecord(ctx, st, store.SignalAlert, "600519", 1)
+	live, sufficient, err := LiveTrackRecord(ctx, st, store.SignalAlert, "600519", "", 1)
 	if err != nil || sufficient || live.Count != 3 || live.N != 3 || live.AvgRet != nil || live.Since != "2026-11-04" {
 		t.Fatalf("live = %+v sufficient=%v err=%v", live, sufficient, err)
 	}
@@ -299,4 +314,73 @@ func TestSignalHooksFilterAndDedup(t *testing.T) {
 
 func tdxUnusual(code, clock string, typ uint8) tdx.Unusual {
 	return tdx.Unusual{Code: code, Time: clock, Type: typ, Market: tdx.MarketSH}
+}
+
+func TestPresetBacktestSpecsValidateAndFreshness(t *testing.T) {
+	for _, p := range screen.Presets {
+		spec, ok := PresetBacktestSpec(p, "2023-12-01", "2026-12-01")
+		if p.Factor == "" {
+			if ok {
+				t.Fatalf("%s should not be backtested", p.ID)
+			}
+			continue
+		}
+		if !ok {
+			t.Fatalf("%s spec missing", p.ID)
+		}
+		if err := spec.Validate(); err != nil {
+			t.Fatalf("%s spec invalid: %v", p.ID, err)
+		}
+	}
+	now := shAt("2026-12-10", "18:00")
+	recent := now.Add(-24 * time.Hour).UTC().Format(time.RFC3339)
+	stale := now.Add(-8 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	cases := []struct {
+		name   string
+		cached *PresetBacktest
+		want   bool
+	}{
+		{"never computed", nil, false},
+		{"fresh success", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent}, true},
+		{"success but data moved on", &PresetBacktest{From: "2023-12-01", To: "2026-11-20", ComputedAt: recent}, false},
+		{"recent failure waits a week", &PresetBacktest{ComputedAt: recent, Warnings: []string{"超时"}}, true},
+		{"old failure retries", &PresetBacktest{ComputedAt: stale}, false},
+		{"bad timestamp", &PresetBacktest{From: "x", To: "2026-12-09", ComputedAt: "bad"}, false},
+	}
+	for _, c := range cases {
+		if got := presetBacktestFresh(c.cached, "2026-12-10", now); got != c.want {
+			t.Errorf("%s: fresh = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestEvaluateTrackRecordSkipsDeadHead(t *testing.T) {
+	st := openTrackStore(t)
+	ctx := context.Background()
+	fetched := shAt("2026-11-20", "18:00")
+	var pts []ds.Point
+	for i, d := range trackCal {
+		pts = append(pts, ds.Point{Date: d, Value: 100 + float64(i)})
+	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "tencent", pts, fetched); err != nil {
+		t.Fatal(err)
+	}
+	defer func(n int) { trackEvalBatch = n }(trackEvalBatch)
+	trackEvalBatch = 5
+	// 头部超过一页的、永远评估不了的资讯信号（本地没有该代码的日线），后面跟一条仓位信号
+	for i := 0; i < 8; i++ {
+		if _, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalNews, Subject: "600999", EmittedAt: shAt("2026-11-04", "10:00"),
+			TradeDate: "2026-11-04", DedupKey: "dead:" + strconv.Itoa(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, _ := json.Marshal(map[string]any{"weight": 0.6})
+	if _, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalPosition, Subject: "CN", EmittedAt: shAt("2026-11-04", "17:00"),
+		TradeDate: "2026-11-04", DedupKey: "pos", Payload: raw}); err != nil {
+		t.Fatal(err)
+	}
+	n, err := EvaluateTrackRecord(ctx, st, nil, fetched)
+	if err != nil || n != 2 { // 仓位信号的 1 日、5 日期限
+		t.Fatalf("evaluated = %d err=%v", n, err)
+	}
 }

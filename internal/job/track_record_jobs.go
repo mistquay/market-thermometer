@@ -3,7 +3,6 @@ package job
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log"
 	"strconv"
 	"sync"
@@ -248,6 +247,18 @@ func CachedPresetBacktest(ctx context.Context, st *store.Store, presetID string)
 	return &out, nil
 }
 
+// presetBacktestFresh：缓存在有效期内且覆盖到最近一周（成功），或在有效期内失败过（一周后再试），都不重算。
+func presetBacktestFresh(cached *PresetBacktest, last string, now time.Time) bool {
+	if cached == nil {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339, cached.ComputedAt)
+	if err != nil || now.Sub(at) >= trackBacktestMaxAge {
+		return false
+	}
+	return cached.From == "" || cached.To >= shiftDate(last, -7)
+}
+
 // refreshPresetBacktests 每轮最多刷新一个过期（或从未算过）的预设回测：带筛选条件的截面回测较慢，摊到多轮里做。
 // 只在全市场日线覆盖充分时运行。
 func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
@@ -265,23 +276,27 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if cached != nil {
-			if at, err := time.Parse(time.RFC3339, cached.ComputedAt); err == nil && now.Sub(at) < trackBacktestMaxAge && cached.To >= shiftDate(stats.Last, -7) {
-				continue
-			}
+		if presetBacktestFresh(cached, stats.Last, now) {
+			continue
 		}
 		to := stats.Last
 		from := shiftDate(to, -365*trackBacktestYears)
 		spec, _ := PresetBacktestSpec(p, from, to)
 		bctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		res, err := t.runner.RunMultiFactorBacktest(bctx, spec)
+		timedOut := bctx.Err() != nil
 		cancel()
 		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return err
+			if ctx.Err() != nil {
+				return err // 服务关停：下次启动再算
 			}
-			// 数据不足等：写一条空结果，避免每轮重试；一周后再试。
-			res = backtest.MultiFactorResult{Warnings: []string{err.Error()}}
+			// 数据不足、超时等：写一条空结果，一周内不再重试，也不挡住后面的方案。
+			reason := err.Error()
+			if timedOut {
+				reason = "回测超过 10 分钟仍未完成"
+			}
+			res = backtest.MultiFactorResult{Warnings: []string{reason}}
+			t.logf("信号战绩：选股预设 %s 回测失败：%v", p.ID, err)
 		}
 		summary := PresetBacktest{Preset: p.ID, Factor: p.Factor, CAGR: res.Summary.CAGR, BenchCAGR: res.Summary.BenchCAGR,
 			ExcessCAGR: res.Summary.ExcessCAGR, MaxDD: res.Summary.MaxDD, Rebalances: len(res.Rebalances), Warnings: res.Warnings,

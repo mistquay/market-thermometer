@@ -116,8 +116,13 @@ func floatOrNil(x float64) *float64 {
 	return &x
 }
 
-// RecordScoreSignals 在收盘打分后记录当天的仓位建议与择时事件。只记“最近一个已收盘交易日”的信号：
-// 打分会全量重算历史，历史日子不能事后补记成上线信号。按 dedup_key 幂等，重复打分只保留第一次。
+// trackTimingLookback 是择时事件的补记窗口（交易日）：某天首次打分时数据不全（降级日不触发），
+// 补齐后重算才出现的、日期为前几天的事件也要记上（emitted_at 为实际发现的时刻，评估从这之后入场）。
+const trackTimingLookback = 5
+
+// RecordScoreSignals 在收盘打分后记录当天的仓位建议与近几个交易日新出现的择时事件。只在打分结果停在
+// “最近一个已收盘交易日”时记录：打分会全量重算历史，更早的日子不能事后补记成上线信号。
+// 按 dedup_key 幂等；同一天重算后仓位变了（例如补齐数据后触发了择时信号），追加一条修正并引用旧记录。
 func RecordScoreSignals(ctx context.Context, st *store.Store, mktID string, p engine.Params, days []engine.Day, events []engine.Event, now time.Time) int {
 	n := len(days)
 	if st == nil || n == 0 {
@@ -130,17 +135,32 @@ func RecordScoreSignals(ctx context.Context, st *store.Store, mktID string, p en
 	version := p.Version()
 	recorded := 0
 	if pos, ok := CurrentPosition(days, events, p); ok {
-		if appendSignal(ctx, st, store.SignalRecord{Kind: store.SignalPosition, Subject: mktID, EmittedAt: now, TradeDate: last.Date,
-			ParamsVersion: version, DedupKey: "position:" + mktID + ":" + last.Date + ":" + version}, map[string]any{
+		key := "position:" + mktID + ":" + last.Date + ":" + version
+		rec := store.SignalRecord{Kind: store.SignalPosition, Subject: mktID, EmittedAt: now, TradeDate: last.Date, ParamsVersion: version, DedupKey: key}
+		payload := map[string]any{
 			"weight": pos.Weight, "base": pos.Base, "overlay": pos.Overlay, "tier": pos.Tier, "lastSignal": pos.LastSignal,
 			"tS": floatOrNil(last.TS), "v": floatOrNil(last.V), "close": floatOrNil(last.Close),
-		}) {
+		}
+		prev, found, err := st.ActiveSignal(ctx, store.SignalPosition, mktID, last.Date, version)
+		if err != nil {
+			log.Printf("信号战绩：读取 %s 仓位记录失败：%v", last.Date, err)
+		} else if found {
+			var old struct{ Weight *float64 }
+			_ = json.Unmarshal(prev.Payload, &old)
+			if old.Weight == nil || math.Abs(*old.Weight-pos.Weight) > 1e-9 {
+				rec.DedupKey, rec.Supersedes = key+":"+strconv.FormatInt(now.UnixMilli(), 10), prev.ID
+				if appendSignal(ctx, st, rec, payload) {
+					recorded++
+				}
+			}
+		} else if appendSignal(ctx, st, rec, payload) {
 			recorded++
 		}
 	}
+	from := days[max(0, n-trackTimingLookback)].Date
 	for _, e := range events {
 		side, ok := timingSide[e.Type]
-		if !ok || e.Date != last.Date {
+		if !ok || e.Date < from {
 			continue
 		}
 		if appendSignal(ctx, st, store.SignalRecord{Kind: store.SignalTiming, Subject: mktID, EmittedAt: now, TradeDate: e.Date,
@@ -445,20 +465,32 @@ func evaluateHorizon(spec trackSpec, in trackInput, e, x int) (store.SignalOutco
 
 // EvaluateTrackRecord 评估全部未到齐结果的上线信号，返回本次写入的结果条数。可重复执行（结果按信号与期限覆盖）。
 func EvaluateTrackRecord(ctx context.Context, st *store.Store, hub *ds.Hub, now time.Time) (int, error) {
-	pending, err := st.PendingSignals(ctx, len(TrackHorizons), 5000)
-	if err != nil || len(pending) == 0 {
-		return 0, err
+	since := now.AddDate(0, 0, -trackEvalLookback)
+	total := 0
+	var after int64
+	for {
+		pending, err := st.PendingSignals(ctx, len(TrackHorizons), since, after, trackEvalBatch)
+		if err != nil || len(pending) == 0 {
+			return total, err
+		}
+		after = pending[len(pending)-1].ID
+		n, err := evaluateBatch(ctx, st, hub, pending, now)
+		total += n
+		if err != nil || len(pending) < trackEvalBatch {
+			return total, err
+		}
 	}
-	cutoff := now.AddDate(0, 0, -trackEvalLookback)
+}
+
+var trackEvalBatch = 2000 // 每页评估的信号数（测试可调小）
+
+func evaluateBatch(ctx context.Context, st *store.Store, hub *ds.Hub, pending []store.SignalRecord, now time.Time) (int, error) {
 	var recs []store.SignalRecord
 	var specs []trackSpec
 	ids := make([]int64, 0, len(pending))
 	earliest := map[string]string{}
 	minDate := ""
 	for _, rec := range pending {
-		if rec.EmittedAt.Before(cutoff) {
-			continue
-		}
 		spec, ok := specOf(rec)
 		if !ok {
 			continue
@@ -561,8 +593,9 @@ type TrackLive struct {
 }
 
 // LiveTrackRecord 汇总上线战绩。
-func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject string, horizon int) (TrackLive, bool, error) {
-	stats, err := st.SignalStats(ctx, kind, subject, horizon)
+// version 非空时只统计该参数版本发出的信号（仓位与择时按生效参数统计，与回测同一套规则）。
+func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, version string, horizon int) (TrackLive, bool, error) {
+	stats, err := st.SignalStats(ctx, kind, subject, version, horizon)
 	if err != nil {
 		return TrackLive{}, false, err
 	}
