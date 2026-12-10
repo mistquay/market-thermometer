@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { bigNum, fmtNumber, money, pct, round, signedPct, usdMoney } from './fmt.ts'
+import { bigNum, fmtNumber, money, pct, round, signedMoney, signedPct, usdMoney } from './fmt.ts'
 
 test('formatters render missing and non-finite values as em dash', () => {
   for (const value of [null, undefined, NaN, Infinity, -Infinity]) assert.equal(fmtNumber(value), '—')
@@ -26,6 +26,15 @@ test('pct is unsigned while signedPct marks gains with + and leaves zero bare', 
   assert.equal(signedPct(0), '0.0%')
   assert.equal(signedPct(NaN), '—')
   assert.equal(signedPct(0.5), '+50.0%')
+})
+
+test('signedMoney marks profits with + and leaves losses, zero and missing values as money does', () => {
+  assert.equal(signedMoney(1234.5), '+1,234.50')
+  assert.equal(signedMoney(-1234.5), '-1,234.50')
+  assert.equal(signedMoney(0), '0.00')
+  assert.equal(signedMoney(null), '—')
+  assert.equal(signedMoney(NaN), '—')
+  assert.equal(signedMoney(12.345, 1), '+12.3')
 })
 
 test('money keeps CNY grouping and usdMoney keeps the Polymarket dollar style', () => {

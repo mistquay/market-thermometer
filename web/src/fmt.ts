@@ -22,6 +22,11 @@ export function signedPct(value: number | null | undefined, digits = 1): string 
 export function price(value: number | null | undefined, digits = 2): string { return fmtNumber(value, digits) }
 /** 人民币金额：千分位 + 固定小数位（模拟盘、跟单等）。 */
 export function money(value: number | null | undefined, digits = 2): string { return value == null || !Number.isFinite(value) ? '—' : value.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits }) }
+/** 盈亏类人民币金额：正数带 +，0 与负数同 money（色弱用户靠符号而不只靠红绿区分盈亏）。 */
+export function signedMoney(value: number | null | undefined, digits = 2): string {
+  const text = money(value, digits)
+  return value != null && Number.isFinite(value) && value > 0 ? `+${text}` : text
+}
 /** 美元金额（Polymarket 模拟盘 / 评估）：$ 前缀、负数用 − 号、不加千分位，例如 −$12.50。 */
 export function usdMoney(value: number | null | undefined, digits = 2): string {
   if (value == null || !Number.isFinite(value)) return '—'

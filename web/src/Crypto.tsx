@@ -1,4 +1,4 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, signedPct } from './fmt'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowDownRight, ArrowUpRight, RefreshCw, SlidersHorizontal } from 'lucide-react'
@@ -580,7 +580,7 @@ export default function Crypto() {
                       style={{ backgroundColor: `color-mix(in srgb, ${chg >= 0 ? colors.up : colors.down} 14%, transparent)` }}
                     >
                       {chg >= 0 ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
-                      {fmtNumber(chg * 100,2)}%
+                      {signedPct(chg, 2)}
                       <span className="ml-1 font-normal">本根 K 线</span>
                     </span>
                   )}

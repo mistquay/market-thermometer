@@ -1,4 +1,4 @@
-import { fmtNumber, dir, money, pct, signedPct } from './fmt'
+import { fmtNumber, dir, money, pct, signedMoney, signedPct } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Plus, RefreshCw, Search, Trash2, Wallet, X } from 'lucide-react'
 import { api, ApiError, type PortfolioData, type SecurityHit, type SimAccount, type SimOrder, type SimParams, type SimPlan, type SimView } from './api'
@@ -265,7 +265,7 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
     {
       k: '最大回撤 / 费用',
       v: st ? signedPct(st.maxDD, 2) : '—',
-      sub: `已实现 ${money(s.realized)} · 成交 ${st?.filledOrders ?? 0} 笔 · 费 ${money(s.fees)}`,
+      sub: `已实现 ${signedMoney(s.realized)} · 成交 ${st?.filledOrders ?? 0} 笔 · 费 ${money(s.fees)}`,
       cls: st && st.maxDD < -0.0005 ? 'down' : '',
     },
   ]
@@ -320,7 +320,7 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
                   <td className="num mono">{money(p.cost)}</td>
                   <td className="num mono">{fmtNumber(p.price,3)} <span className="muted small">{p.priceDate.slice(5)}</span></td>
                   <td className="num mono">{money(p.value)}</td>
-                  <td className={`num mono ${simDir(p.pnl)}`}>{money(p.pnl)}</td>
+                  <td className={`num mono ${simDir(p.pnl)}`}>{signedMoney(p.pnl)}</td>
                   <td className="num mono">{fmtNumber((p.value / s.equity) * 100,1)}%</td>
                 </tr>
               ))}

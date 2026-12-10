@@ -1,4 +1,4 @@
-import { fmtNumber, pct } from './fmt'
+import { fmtNumber, pct, signedPct } from './fmt'
 import { useMemo, useState, type FormEvent } from 'react'
 import { api, type CustomBacktestResult, type CustomRule, type CustomSpec, type CustomStrategyItem, type DiagnosticsConfig, type RotationSpec, type ScanAxis, type ScanResult, type StrategyDiagnosticsResult, type YearlyStat } from './api'
 import EChart from './EChart'
@@ -10,7 +10,7 @@ export function StrategyYearly({ years }: { years: YearlyStat[] }) {
   return <section className="panel p-4">
     <h2 className="mt-0 text-base font-semibold">分年度收益</h2>
     <div className="table-scroll"><table className="table static"><thead><tr><th>年度</th><th>策略</th><th>基准</th><th>超额</th><th>最大回撤</th></tr></thead><tbody>
-      {years.map((row) => <tr key={row.year}><th scope="row">{row.year}</th><td>{pct(row.return)}</td><td>{pct(row.benchmark)}</td><td>{pct(row.excess)}</td><td>{pct(row.maxDD)}</td></tr>)}
+      {years.map((row) => <tr key={row.year}><th scope="row">{row.year}</th><td>{signedPct(row.return)}</td><td>{signedPct(row.benchmark)}</td><td>{signedPct(row.excess)}</td><td>{pct(row.maxDD)}</td></tr>)}
     </tbody></table></div>
   </section>
 }
@@ -125,7 +125,7 @@ export default function StrategyDiagnostics({ spec, saved }: { spec: CustomSpec;
         const byDate = new Map((result.dates ?? []).map((date, index) => [date, result.equity[index]]))
         return { name, type: 'line', showSymbol: false, data: calendar.map((date) => byDate.get(date) ?? null) }
       }) }} />
-      <div className="table-scroll"><table className="table static"><thead><tr><th>策略</th><th>实际区间</th><th>收益</th><th>夏普</th><th>最大回撤</th></tr></thead><tbody>{compared.map(({ id, name, result }) => <tr key={id}><th scope="row">{name}</th><td>{result.from} 至 {result.to}</td><td>{pct(result.summary.totalRet)}</td><td>{fmtNumber(result.summary.sharpe,2)}</td><td>{pct(result.summary.maxDD)}</td></tr>)}</tbody></table></div>
+      <div className="table-scroll"><table className="table static"><thead><tr><th>策略</th><th>实际区间</th><th>收益</th><th>夏普</th><th>最大回撤</th></tr></thead><tbody>{compared.map(({ id, name, result }) => <tr key={id}><th scope="row">{name}</th><td>{result.from} 至 {result.to}</td><td>{signedPct(result.summary.totalRet)}</td><td>{fmtNumber(result.summary.sharpe,2)}</td><td>{pct(result.summary.maxDD)}</td></tr>)}</tbody></table></div>
     </>}
   </section>
 }
@@ -222,7 +222,7 @@ function WalkForwardDiagnostics({ spec, axis, axisLabel, candidates, isRotation 
           <thead><tr><th>训练窗</th><th>样本外测试窗</th><th className="num">{result.label}</th><th className="num">训练收益</th><th className="num">测试收益</th><th className="num">测试超额</th><th className="num">测试胜率</th></tr></thead>
           <tbody>{result.data.walk.windows.map((w) => <tr key={w.testFrom}>
             <td className="mono nowrap">{w.trainFrom} 至 {w.trainTo}</td><td className="mono nowrap">{w.testFrom} 至 {w.testTo}</td><td className="num mono">{w.selected}</td>
-            <td className="num mono">{pct(w.trainRet)}</td><td className="num mono">{pct(w.testRet)}</td><td className="num mono">{pct(w.excess)}</td><td className="num mono">{w.winRate === null ? '—' : pct(w.winRate)}</td>
+            <td className="num mono">{signedPct(w.trainRet)}</td><td className="num mono">{signedPct(w.testRet)}</td><td className="num mono">{signedPct(w.excess)}</td><td className="num mono">{w.winRate === null ? '—' : pct(w.winRate)}</td>
           </tr>)}</tbody>
         </table></div>
       </div>
