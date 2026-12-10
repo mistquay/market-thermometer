@@ -1,12 +1,14 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/tdx"
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
 )
 
@@ -104,17 +106,32 @@ func (s *Server) tdxCapitalFlow(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, payload)
 }
 
-// tdxUnusual GET /api/tdx/unusual?limit=50（按时间倒序，desc/value 纯文本）
+// tdxUnusual GET /api/tdx/unusual?limit=50&mine=1&mineOnly=1
+// 只读后台采集器的内存缓冲（V2），立即返回。按时间倒序；mine=1 时自选与持仓相关的排在前面（最多占一半），
+// mineOnly=1 只看相关的。warming=true 表示今天的列表还在后台定位；stale=true 表示最近一轮采集失败、
+// 返回的是 asOf 时刻的数据。desc/value 为协议原文，text 为白话描述，均按纯文本处理。
 func (s *Server) tdxUnusual(w http.ResponseWriter, r *http.Request) {
-	limit := tdxLimit(r.URL.Query().Get("limit"), tdxUnusualDefaultLimit, tdxUnusualMaxLimit)
+	q := r.URL.Query()
+	limit := tdxLimit(q.Get("limit"), tdxUnusualDefaultLimit, tdxUnusualMaxLimit)
 	if s.tdxMonitor == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"available": false, "reason": "TDX 监控未启用", "source": "tdx-quote", "asOf": 0, "cached": false, "items": []any{}})
 		return
 	}
-	res := s.tdxMonitor.Unusual(r.Context(), limit)
-	payload := map[string]any{"available": res.Available, "source": "tdx-quote", "asOf": res.AsOf, "cached": res.Cached}
-	if !res.Available {
+	mineOnly := q.Get("mineOnly") == "1"
+	var mine map[string]bool
+	if q.Get("mine") == "1" || mineOnly {
+		mine = s.mineStockCodes(r.Context())
+	}
+	res := s.tdxMonitor.Unusual(r.Context(), limit, mine, mineOnly)
+	payload := map[string]any{
+		"available": res.Available, "source": "tdx-quote", "asOf": res.AsOf, "cached": true,
+		"warming": res.Warming, "elapsedSec": res.ElapsedSec, "stale": res.Stale, "day": res.Day, "total": res.Total,
+		"mineCount": len(mine),
+	}
+	if res.Reason != "" {
 		payload["reason"] = res.Reason
+	}
+	if !res.Available || res.Warming {
 		payload["items"] = []any{}
 		writeJSON(w, http.StatusOK, payload)
 		return
@@ -130,10 +147,61 @@ func (s *Server) tdxUnusual(w http.ResponseWriter, r *http.Request) {
 		if name == "" {
 			name = it.Code
 		}
-		items = append(items, map[string]any{"code": it.Code, "name": name, "time": it.Time, "desc": it.Desc, "value": it.Value, "type": it.Type})
+		items = append(items, map[string]any{
+			"code": it.Code, "name": name, "market": tdxMarketName(it.Market), "time": it.Time,
+			"desc": it.Desc, "value": it.Value, "type": it.Type, "text": it.Text, "dir": it.Dir, "mine": mine[it.Code],
+		})
 	}
 	payload["items"] = items
 	writeJSON(w, http.StatusOK, payload)
+}
+
+// mineStockCodes 返回“与我相关”的个股代码：自选股票、组合持仓里的股票、模拟盘已成交净持有的股票。
+// 读失败的来源跳过（只影响排序，不影响接口可用性）。
+func (s *Server) mineStockCodes(ctx context.Context) map[string]bool {
+	out := map[string]bool{}
+	if watched, err := s.store.StockWatched(ctx); err == nil {
+		for _, w := range watched {
+			if w.Kind == store.SecStock {
+				out[w.Code] = true
+			}
+		}
+	}
+	if portfolios, err := s.store.Portfolios(ctx); err == nil {
+		for _, p := range portfolios {
+			for _, it := range p.Items {
+				if it.Kind == store.SecStock {
+					out[it.Code] = true
+				}
+			}
+		}
+	}
+	if accounts, err := s.store.SimAccounts(ctx); err == nil {
+		for _, a := range accounts {
+			orders, err := s.store.SimOrders(ctx, a.ID)
+			if err != nil {
+				continue
+			}
+			net := map[string]float64{}
+			for _, o := range orders {
+				if o.Status != sim.StatusFilled || o.Kind != store.SecStock {
+					continue
+				}
+				switch o.Side {
+				case sim.Buy:
+					net[o.Code] += o.Qty
+				case sim.Sell:
+					net[o.Code] -= o.Qty
+				}
+			}
+			for code, qty := range net {
+				if qty > 0 {
+					out[code] = true
+				}
+			}
+		}
+	}
+	return out
 }
 
 // tdxTopBoard GET /api/tdx/top-board?type=rise|fall|amplitude|speed|volumeRatio|commissionRatio|turnover&limit=20

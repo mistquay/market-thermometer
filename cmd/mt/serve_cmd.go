@@ -180,6 +180,8 @@ func cmdServe(args []string) error {
 	a.runner.Go(func(ctx context.Context) { job.RunSourceHealthFlush(ctx, a.store, job.SourceHealthFlushInterval) })
 	if *schedule {
 		a.runner.Go(webSrv.RunIndexWarmup)
+		// V2：盘中异动后台采集（交易时段每 20 秒增量；未启用定时任务时由首次请求懒启动）。
+		a.runner.Go(a.tdxMonitor.RunUnusualCollector)
 	}
 	if a.pmBook != nil {
 		a.pmBook.SetLifecycle(life)

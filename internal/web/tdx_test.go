@@ -144,6 +144,59 @@ func TestTDXUnusualREST(t *testing.T) {
 	if item["code"] != "600519" || item["name"] != "贵州茅台" || item["desc"] != "封涨停板" || item["time"] != "10:00:00" {
 		t.Fatalf("异动条目字段错误（名称应解析）：%v", item)
 	}
+	// V2：白话描述、方向与采集状态字段。
+	if item["text"] != "1800.00 元封涨停，封单 100 手" || item["dir"] != float64(1) || item["market"] != "sh" {
+		t.Fatalf("异动条目应带白话描述与方向：%v", item)
+	}
+	if resp["warming"] != false || resp["stale"] != false || resp["day"] == "" || resp["asOf"] == float64(0) {
+		t.Fatalf("首次读取应等到首轮采集完成：%v", resp)
+	}
+}
+
+// V2：mine=1 时自选与持仓相关的异动排在前面并标 mine；mineOnly=1 只返回相关的。
+func TestTDXUnusualRESTMineFirst(t *testing.T) {
+	f := &fakeTDXClient{unusual: []tdx.Unusual{
+		{Code: "000001", Market: tdx.MarketSZ, Time: "09:31:00", Desc: "急速拉升", Value: "1.58%", Type: 0x1d},
+		{Code: "600519", Market: tdx.MarketSH, Time: "10:00:00", Desc: "封涨停板", Value: "1800.00/100", Type: 20},
+		{Code: "300750", Market: tdx.MarketSZ, Time: "10:05:00", Desc: "急速下跌", Value: "-1.56%", Type: 0x1e},
+	}}
+	h, st := newTDXTestServer(t, f)
+	if err := st.WatchStock(t.Context(), store.SecStock, "000001", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cookies := testAdminCookies(t, h)
+	w := do(h, "GET", "/api/tdx/unusual?limit=4&mine=1", "", cookies, "")
+	var resp struct {
+		Available bool             `json:"available"`
+		MineCount int              `json:"mineCount"`
+		Items     []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Available || resp.MineCount != 1 || len(resp.Items) != 4 {
+		t.Fatalf("mine=1 应返回 4 条：%s", w.Body)
+	}
+	// 假客户端两市返回同一列表：相关的 000001 两条在前（最多占一半），其余按时间倒序。
+	if resp.Items[0]["code"] != "000001" || resp.Items[0]["mine"] != true || resp.Items[1]["code"] != "000001" {
+		t.Fatalf("自选相关应排在前面：%v", resp.Items)
+	}
+	if resp.Items[2]["code"] != "300750" || resp.Items[2]["mine"] != false {
+		t.Fatalf("其余应按时间倒序：%v", resp.Items)
+	}
+	w = do(h, "GET", "/api/tdx/unusual?limit=10&mineOnly=1", "", cookies, "")
+	resp.Items = nil
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Items) != 2 {
+		t.Fatalf("mineOnly 只应返回相关的 2 条：%v", resp.Items)
+	}
+	for _, it := range resp.Items {
+		if it["code"] != "000001" {
+			t.Fatalf("mineOnly 不应混入无关条目：%v", resp.Items)
+		}
+	}
 }
 
 func TestTDXTopBoardREST(t *testing.T) {

@@ -36,9 +36,12 @@ func (s *TDXUnusualNewsSource) Fetch(ctx context.Context, cursor string) ([]ds.N
 	if s.monitor == nil || !s.monitor.InSession(ctx) {
 		return nil, cursor, nil
 	}
-	res := s.monitor.Unusual(ctx, tdxUnusualNewsLimit)
+	res := s.monitor.Unusual(ctx, tdxUnusualNewsLimit, nil, false)
 	if !res.Available {
 		return nil, cursor, errors.New(res.Reason)
+	}
+	if res.Warming {
+		return nil, cursor, nil // 后台采集器还在定位今日列表，下轮再取
 	}
 	codes := make([]string, 0, len(res.Items))
 	for _, it := range res.Items {
@@ -85,8 +88,8 @@ func (s *TDXUnusualNewsSource) Fetch(ctx context.Context, cursor string) ([]ds.N
 			ID:         id,
 			Source:     "tdx_unusual",
 			TS:         ts,
-			Title:      name + " " + minute + " " + it.Desc,
-			Content:    it.Desc + " " + it.Value,
+			Title:      name + " " + minute + " " + it.Text,
+			Content:    it.Text,
 			Codes:      []string{it.Code},
 			Importance: 1,
 			Market:     "cn",
