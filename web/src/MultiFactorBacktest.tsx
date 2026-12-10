@@ -1,7 +1,10 @@
 import { pct, signedPct } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Play, Save, Trash2, X } from 'lucide-react'
-import { api, ApiError, type MultiFactorRebalance, type MultiFactorResult, type MultiFactorScreen, type MultiFactorSpec, type MultiFactorStrategy } from './api'
+import { api, ApiError, type MultiFactorRebalance, type MultiFactorResult, type MultiFactorScreen, type MultiFactorSpec, type MultiFactorStrategy, type Sufficiency } from './api'
+import { BacktestSufficiencyNotice } from './BacktestSufficiencyNotice'
+import { FULL_MARKET_BACKFILL } from './insufficientCopy'
+import { useFullMarketBackfill } from './useFullMarketBackfill'
 import EChart, { type EChartsOption } from './EChart'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
@@ -27,6 +30,8 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
   const carried = carriedFromScreener(prefill)
   const [spec, setSpec] = useState<MultiFactorSpec>(() => ({ ...defaultMultiFactorSpec(), ...prefill }))
   const [result, setResult] = useState<MultiFactorResult | null>(null)
+  const [sufficiency, setSufficiency] = useState<Sufficiency>()
+  const backfill = useFullMarketBackfill()
   const [elapsed, setElapsed] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -67,6 +72,7 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
     try {
       const r = await api.multiFactorBacktest({ ...spec, weights }, ctrl.signal)
       setResult(r.result)
+      setSufficiency(r)
       setElapsed(r.elapsedMs)
     } catch (e) {
       if (!ctrl.signal.aborted) setError(e instanceof ApiError ? e.message : String(e))
@@ -199,6 +205,11 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
 
       {result && (
         <>
+          <BacktestSufficiencyNotice value={sufficiency}
+            remedy={`${FULL_MARKET_BACKFILL.remedy}；选股条件很窄时，也可以放宽条件或减少持股数`}
+            eta={FULL_MARKET_BACKFILL.eta}
+            action={backfill.action} />
+          {backfill.notice && <p className="muted m-0 text-xs" role="status">{backfill.notice}</p>}
           <section className="panel space-y-2 p-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <strong>净值对比沪深300</strong>

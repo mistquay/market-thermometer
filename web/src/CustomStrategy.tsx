@@ -13,7 +13,9 @@ import {
   type CustomStrategyTemplate,
   type SecurityHit,
   type StrategyIndex,
+  type Sufficiency,
 } from './api'
+import { BacktestSufficiencyNotice } from './BacktestSufficiencyNotice'
 import EChart, { type EChartsOption } from './EChart'
 import BacktestVisuals from './BacktestVisuals'
 import { useLatest } from './hooks/useLatest'
@@ -39,6 +41,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
   const [plugins, setPlugins] = useState<{name: string; label: string}[]>([])
   const [indices, setIndices] = useState<StrategyIndex[]>([{ code: '000300', name: '沪深300' }])
   const [result, setResult] = useState<CustomBacktestResult | null>(null)
+  const [sufficiency, setSufficiency] = useState<Sufficiency>()
   const [resultTab, setResultTab] = useState<'summary' | 'visuals'>('summary')
   const [elapsedMs, setElapsedMs] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -91,6 +94,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
         return
       }
       setResult(r.result)
+      setSufficiency(r)
       setElapsedMs(r.elapsedMs)
     } catch (e) {
       if (task.current()) setError(e instanceof Error ? e.message : String(e))
@@ -747,6 +751,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
       {/* 第 3 层：全宽回测报告 */}
       {result && (
         <div className="space-y-4">
+          <BacktestSufficiencyNotice value={sufficiency} />
           <ResearchReportActions report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} />
           <AIBacktestReviewButton kind="custom" report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} metrics={{ summary: result.summary, inSample: result.inSample, outSample: result.outSample }} />
           <StrategyRebalance key={JSON.stringify(result.spec)} input={{ spec: result.spec }} />

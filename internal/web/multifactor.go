@@ -33,7 +33,9 @@ func (s *Server) multiFactorBacktest(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"result": result, "elapsedMs": time.Since(began).Milliseconds()})
+	sufficiency := multiFactorSufficiency(result)
+	writeJSON(w, http.StatusOK, map[string]any{"result": result, "elapsedMs": time.Since(began).Milliseconds(),
+		"sufficient": sufficiency.Sufficient, "reason": sufficiency.Reason})
 }
 
 func (s *Server) multiFactorStrategies(w http.ResponseWriter, r *http.Request) {
