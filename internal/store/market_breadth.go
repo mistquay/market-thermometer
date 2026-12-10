@@ -64,21 +64,26 @@ func (s *Store) MarketBreadthDetail(ctx context.Context, cutoff string) (MarketB
 		vars[i] = "?"
 		args = append(args, row.Code)
 	}
-	const stockMatch = `regexp_full_match(code, ` + activeMarketStockCode + `)`
+	// 两种分析引擎通用：QUALIFY 改为子查询内 row_number() 再外层过滤，SEMI JOIN 改为 IN 子查询；
+	// 正则与 isfinite 经方言辅助函数输出（DuckDB 保持原写法）。
+	stockMatch := sqlActiveMarketStock("code")
+	finiteClose := sqlIsFinite("close")
 	query := `WITH market_day AS (
-		SELECT max(d) AS d FROM stock_bar WHERE d<=? AND close>0 AND isfinite(close) AND ` + stockMatch + `
+		SELECT max(d) AS d FROM stock_bar WHERE d<=? AND close>0 AND ` + finiteClose + ` AND ` + stockMatch + `
 	), market_codes AS (
-		SELECT code FROM stock_bar WHERE d=(SELECT d FROM market_day) AND close>0 AND isfinite(close) AND ` + stockMatch + `
+		SELECT code FROM stock_bar WHERE d=(SELECT d FROM market_day) AND close>0 AND ` + finiteClose + ` AND ` + stockMatch + `
 	), selected AS (
-		SELECT code, d, close, mult, true AS is_stock
-		FROM stock_bar SEMI JOIN market_codes USING(code) WHERE d<=(SELECT d FROM market_day) AND close>0 AND isfinite(close)
-		QUALIFY row_number() OVER(PARTITION BY code ORDER BY d DESC)<=200
+		SELECT code, d, close, mult, is_stock FROM (
+			SELECT code, d, close, mult, true AS is_stock, row_number() OVER(PARTITION BY code ORDER BY d DESC) AS pick
+			FROM stock_bar WHERE code IN (SELECT code FROM market_codes) AND d<=(SELECT d FROM market_day) AND close>0 AND ` + finiteClose + `
+		) AS stock_rows WHERE pick<=200
 		UNION ALL
-		SELECT code, d, close, mult, false AS is_stock
-		FROM stock_bar WHERE d<=? AND code IN (` + strings.Join(vars, ",") + `) AND close>0 AND isfinite(close)
-		QUALIFY row_number() OVER(PARTITION BY code ORDER BY d DESC)<=21
+		SELECT code, d, close, mult, is_stock FROM (
+			SELECT code, d, close, mult, false AS is_stock, row_number() OVER(PARTITION BY code ORDER BY d DESC) AS pick
+			FROM stock_bar WHERE d<=? AND code IN (` + strings.Join(vars, ",") + `) AND close>0 AND ` + finiteClose + `
+		) AS theme_rows WHERE pick<=21
 	), adjusted AS (
-		SELECT code, d, is_stock, close * exp(-coalesce(sum(ln(CASE WHEN mult>0 AND isfinite(mult) THEN mult ELSE 1 END))
+		SELECT code, d, is_stock, close * exp(-coalesce(sum(ln(CASE WHEN mult>0 AND ` + sqlIsFinite("mult") + ` THEN mult ELSE 1 END))
 		  OVER seq,0)) AS adjusted, row_number() OVER ordered AS rn
 		FROM selected
 		WINDOW ordered AS (PARTITION BY code ORDER BY d DESC), seq AS (ordered ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)

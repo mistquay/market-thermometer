@@ -110,6 +110,12 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, p := range []string{duckPath, tickPath} {
+		if err := prepareAnalyticalFile(p); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
 	duck, err := openAnalyticalDB(duckPath)
 	if err != nil {
 		db.Close()
