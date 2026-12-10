@@ -23,6 +23,11 @@ func DefaultNewsRetention() NewsRetention {
 type NewsRecord struct {
 	ds.NewsItem
 	Sources []string `json:"sources"`
+	// V11：Read 已读（显式标记、早于“全部已读”水位、超过 24 小时或无关的 0 级公告都算已读）；
+	// Mine 关联自选或持仓；Names 关联证券代码 → 名称（web 层填充）。
+	Read  bool              `json:"read"`
+	Mine  bool              `json:"mine"`
+	Names map[string]string `json:"names,omitempty"`
 }
 
 type NewsQuery struct {
@@ -39,6 +44,14 @@ type NewsQuery struct {
 	Market        string
 	Kind          string
 	Collapse      string
+	// V11 资讯页：Category 为分类或 mine（与我相关）；HideNoise 隐藏与我无关的 0 级公告（“全部”视图）；
+	// Q 搜索标题与正文；Unread 只看未读；Now 计算未读窗口用（0 取当前时间）。
+	Category  string
+	HideNoise bool
+	Q         string
+	Unread    bool
+	Now       int64
+	IDs       []string // 按 id 精确查找（资讯详情深链）
 }
 
 func (s *Store) migrateNews() error {
@@ -154,6 +167,8 @@ func (s *Store) SaveNewsChanges(ctx context.Context, items []ds.NewsItem) ([]ds.
 	if len(items) == 0 {
 		return nil, nil
 	}
+	// 行业板块名必须在开事务之前取：主库是单连接，事务内再查会自锁。
+	industry := s.newsIndustryNames(ctx)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -176,9 +191,9 @@ func (s *Store) SaveNewsChanges(ctx context.Context, items []ds.NewsItem) ([]ds.
 		item.Codes = canonicalNewsCodes(item.Codes)
 		item.Tags = uniqueStrings(item.Tags)
 		var oldTS, oldImportance, oldFirstSeen int64
-		var oldTitle, oldContent, oldURL, oldCodes, oldTags, oldCluster, oldMarket string
-		row := tx.QueryRowContext(ctx, `SELECT ts,title,content,url,codes,tags,importance,cluster_id,market,first_seen FROM news_item WHERE id=?`, item.ID)
-		queryErr := row.Scan(&oldTS, &oldTitle, &oldContent, &oldURL, &oldCodes, &oldTags, &oldImportance, &oldCluster, &oldMarket, &oldFirstSeen)
+		var oldTitle, oldContent, oldURL, oldCodes, oldTags, oldCluster, oldMarket, oldSectors string
+		row := tx.QueryRowContext(ctx, `SELECT ts,title,content,url,codes,tags,importance,cluster_id,market,first_seen,llm_sectors FROM news_item WHERE id=?`, item.ID)
+		queryErr := row.Scan(&oldTS, &oldTitle, &oldContent, &oldURL, &oldCodes, &oldTags, &oldImportance, &oldCluster, &oldMarket, &oldFirstSeen, &oldSectors)
 		isNew := queryErr == sql.ErrNoRows
 		if queryErr != nil && !isNew {
 			return nil, queryErr
@@ -206,12 +221,17 @@ func (s *Store) SaveNewsChanges(ctx context.Context, items []ds.NewsItem) ([]ds.
 			if item.Market == "" {
 				item.Market = oldMarket
 			}
+			if len(item.LLMsectors) == 0 {
+				_ = json.Unmarshal([]byte(oldSectors), &item.LLMsectors)
+			}
 		}
+		// V11：分类在合并标签与代码之后计算（重复抓取补上公告标签时会改判）。
+		item.Category = ClassifyNews(item, industry)
 		codes, _ := json.Marshal(item.Codes)
 		tags, _ := json.Marshal(item.Tags)
-		_, err = tx.ExecContext(ctx, `INSERT INTO news_item(id,source,ts,title,content,url,codes,tags,importance,cluster_id,market,first_seen)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET source=excluded.source,title=excluded.title,content=excluded.content,url=excluded.url,codes=excluded.codes,tags=excluded.tags,importance=excluded.importance,cluster_id=excluded.cluster_id,market=excluded.market`,
-			item.ID, item.Source, item.TS, item.Title, item.Content, item.URL, string(codes), string(tags), clampImportance(item.Importance), item.ClusterID, item.Market, item.FirstSeen)
+		_, err = tx.ExecContext(ctx, `INSERT INTO news_item(id,source,ts,title,content,url,codes,tags,importance,cluster_id,market,first_seen,category)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET source=excluded.source,title=excluded.title,content=excluded.content,url=excluded.url,codes=excluded.codes,tags=excluded.tags,importance=excluded.importance,cluster_id=excluded.cluster_id,market=excluded.market,category=excluded.category`,
+			item.ID, item.Source, item.TS, item.Title, item.Content, item.URL, string(codes), string(tags), clampImportance(item.Importance), item.ClusterID, item.Market, item.FirstSeen, item.Category)
 		if err != nil {
 			return nil, err
 		}
@@ -239,6 +259,8 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 			q.Limit = 500
 		}
 	}
+	// 已读判定的时间下限直接拼进 SQL（服务端算出的整数，不来自请求），避免折叠查询里参数顺序错位。
+	readFloor := s.newsReadFloor(ctx, q.Now)
 	where := []string{"1=1"}
 	args := []any{}
 	if q.Since > 0 {
@@ -262,7 +284,7 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 		args = append(args, q.Market)
 	}
 	if q.Kind == "flash" {
-		where = append(where, `(n.tags NOT LIKE '%"announcement"%' OR n.importance>=2 OR EXISTS (SELECT 1 FROM news_code c JOIN stock_watch w ON w.code=c.code WHERE c.id=n.id) OR EXISTS (SELECT 1 FROM news_code c JOIN portfolio_item p ON p.code=c.code WHERE c.id=n.id))`)
+		where = append(where, `(n.tags NOT LIKE '%"announcement"%' OR n.importance>=2 OR `+newsMineSQL+`)`)
 	} else if q.Kind == "announcement" {
 		where = append(where, `n.tags LIKE '%"announcement"%'`)
 	}
@@ -274,8 +296,27 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 			args = append(args, code)
 		}
 	}
-	if q.Watched {
-		where = append(where, `(EXISTS (SELECT 1 FROM news_code c JOIN stock_watch w ON w.code=c.code WHERE c.id=n.id) OR EXISTS (SELECT 1 FROM news_code c JOIN portfolio_item p ON p.code=c.code WHERE c.id=n.id))`)
+	if ids := cleanNewsIDs(q.IDs); len(ids) > 0 {
+		where = append(where, "n.id IN ("+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+")")
+		for _, id := range ids {
+			args = append(args, id)
+		}
+	}
+	if q.Watched || q.Category == NewsCatMine {
+		where = append(where, newsMineSQL)
+	} else if IsNewsCategory(q.Category) {
+		where = append(where, "n.category=?")
+		args = append(args, q.Category)
+	}
+	if q.HideNoise {
+		where = append(where, "NOT "+newsNoiseSQL)
+	}
+	if term := newsSearchTerm(q.Q); term != "" {
+		where = append(where, `(n.title LIKE ? ESCAPE '\' OR n.content LIKE ? ESCAPE '\')`)
+		args = append(args, term, term)
+	}
+	if q.Unread {
+		where = append(where, "NOT "+newsReadSQL(readFloor))
 	}
 	beforeWhere := ""
 	beforeArgs := []any{}
@@ -295,14 +336,16 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 		order = "n.first_seen ASC,n.id ASC"
 	}
 	collapse := q.Collapse == "cluster" && q.Since == 0 && q.After == 0
-	query := `SELECT n.id,n.source,n.ts,n.title,n.content,n.url,n.codes,n.tags,n.importance,n.cluster_id,n.market,n.first_seen,n.llm_sentiment,n.llm_sectors,n.llm_confidence
+	cols := `n.id,n.source,n.ts,n.title,n.content,n.url,n.codes,n.tags,n.importance,n.cluster_id,n.market,n.first_seen,n.llm_sentiment,n.llm_sectors,n.llm_confidence,n.category,` +
+		newsReadSQL(readFloor) + `,` + newsMineSQL
+	query := `SELECT ` + cols + `
 FROM news_item n WHERE ` + strings.Join(where, " AND ")
 	if collapse {
 		query = `WITH ranked AS (
  SELECT n.*, ROW_NUMBER() OVER (PARTITION BY COALESCE(NULLIF(n.cluster_id,''),n.id) ORDER BY n.ts DESC,n.id DESC) AS rn
  FROM news_item n WHERE ` + strings.Join(where, " AND ") + `
 )
-SELECT n.id,n.source,n.ts,n.title,n.content,n.url,n.codes,n.tags,n.importance,n.cluster_id,n.market,n.first_seen,n.llm_sentiment,n.llm_sectors,n.llm_confidence
+SELECT ` + cols + `
 FROM ranked n WHERE n.rn=1` + beforeWhere
 		args = append(args[:len(args)-len(beforeArgs)-1], beforeArgs...)
 		args = append(args, q.Limit)
@@ -319,13 +362,14 @@ FROM ranked n WHERE n.rn=1` + beforeWhere
 	for rows.Next() {
 		var item ds.NewsItem
 		var codes, tags, llmSectors string
-		if err := rows.Scan(&item.ID, &item.Source, &item.TS, &item.Title, &item.Content, &item.URL, &codes, &tags, &item.Importance, &item.ClusterID, &item.Market, &item.FirstSeen, &item.LLMSentiment, &llmSectors, &item.LLMConfidence); err != nil {
+		var read, mine bool
+		if err := rows.Scan(&item.ID, &item.Source, &item.TS, &item.Title, &item.Content, &item.URL, &codes, &tags, &item.Importance, &item.ClusterID, &item.Market, &item.FirstSeen, &item.LLMSentiment, &llmSectors, &item.LLMConfidence, &item.Category, &read, &mine); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(codes), &item.Codes)
 		_ = json.Unmarshal([]byte(tags), &item.Tags)
 		_ = json.Unmarshal([]byte(llmSectors), &item.LLMsectors)
-		out = append(out, NewsRecord{NewsItem: item})
+		out = append(out, NewsRecord{NewsItem: item, Read: read, Mine: mine})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -334,6 +378,15 @@ FROM ranked n WHERE n.rn=1` + beforeWhere
 		return nil, err
 	}
 	return out, nil
+}
+
+// NewsByIDs 按 id 取资讯（含已读与“与我相关”标记）。
+func (s *Store) NewsByIDs(ctx context.Context, ids []string) ([]NewsRecord, error) {
+	ids = cleanNewsIDs(ids)
+	if len(ids) == 0 {
+		return []NewsRecord{}, nil
+	}
+	return s.News(ctx, NewsQuery{IDs: ids, Limit: len(ids)})
 }
 
 func (s *Store) SecurityNews(ctx context.Context, code string, limit int) ([]NewsRecord, error) {
@@ -425,7 +478,13 @@ func (s *Store) SaveNewsLLMTag(ctx context.Context, id, sentiment string, sector
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE news_item SET llm_sentiment=?, llm_sectors=?, llm_confidence=? WHERE id=?`, sentiment, string(raw), confidence, id)
+	// V11：板块标签晚于入库到达；规则里只有“市场”排在“行业”之后，所以带板块的“市场”条目改判为“行业”。
+	hasSectors := 0
+	if len(sectors) > 0 {
+		hasSectors = 1
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE news_item SET llm_sentiment=?, llm_sectors=?, llm_confidence=?,
+		category=CASE WHEN category=? AND ?=1 THEN ? ELSE category END WHERE id=?`, sentiment, string(raw), confidence, NewsCatMarket, hasSectors, NewsCatIndustry, id)
 	return err
 }
 
@@ -458,6 +517,9 @@ func (s *Store) CleanupNews(ctx context.Context, now time.Time, retention NewsRe
 	}
 	if batch <= 0 {
 		batch = 500
+	}
+	if err := s.cleanupNewsRead(ctx, now); err != nil {
+		return 0, err
 	}
 	cutoff := now.UnixMilli() - int64(retention.DefaultDays)*24*60*60*1000
 	importantCutoff := now.UnixMilli() - int64(maxInt(retention.ImportantDays, retention.DefaultDays))*24*60*60*1000

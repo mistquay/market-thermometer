@@ -21,6 +21,9 @@ type LiveEvent struct {
 type NewsEvent struct {
 	ds.NewsItem
 	Topic string `json:"topic"`
+	// V11：关联证券代码 → 名称、是否关联自选或持仓（分级通知“与我相关降一级”用）。
+	Names map[string]string `json:"names,omitempty"`
+	Mine  bool              `json:"mine"`
 }
 
 type CryptoTick struct {
@@ -89,7 +92,7 @@ type LiveQuoteHub struct {
 	proxy        string
 	stopExchange context.CancelFunc
 	venueGate    ds.VenueGate
-	newsBurst    []ds.NewsItem
+	newsBurst    []NewsEvent
 	newsTimer    *time.Timer
 	liqStates    map[string]*liqState // X4 强平流每主题限流汇总状态（crypto:liq:VENUE:SYM）
 	okxCtVal     map[string]float64   // RQ1：OKX instId → ctVal（每张币数），fetchOKXCtVal 写入、解码读取
@@ -705,13 +708,16 @@ func (h *LiveQuoteHub) fetchOKXCtVal(ctx context.Context, symbols []string) {
 	}
 }
 
-func (h *LiveQuoteHub) PublishNews(item ds.NewsItem) {
+func (h *LiveQuoteHub) PublishNews(item ds.NewsItem) { h.PublishNewsEvent(NewsEvent{NewsItem: item}) }
+
+// PublishNewsEvent 推送带名称与“与我相关”标记的资讯（Topic 由推送时按主题填写）。
+func (h *LiveQuoteHub) PublishNewsEvent(ev NewsEvent) {
 	h.mu.Lock()
 	if h.ctx.Err() != nil { // 已关闭：不再启动合并定时器
 		h.mu.Unlock()
 		return
 	}
-	h.newsBurst = append(h.newsBurst, item)
+	h.newsBurst = append(h.newsBurst, ev)
 	if h.newsTimer == nil {
 		h.newsTimer = time.AfterFunc(50*time.Millisecond, h.flushNewsBurst)
 	}
@@ -767,7 +773,7 @@ func (h *LiveQuoteHub) flushNewsBurst() {
 	h.mu.Unlock()
 }
 
-func (h *LiveQuoteHub) publishNewsItemLocked(item ds.NewsItem, recipients map[chan LiveEvent]struct{}) {
+func (h *LiveQuoteHub) publishNewsItemLocked(item NewsEvent, recipients map[chan LiveEvent]struct{}) {
 	for _, topic := range []string{"news", "news:important"} {
 		if topic == "news:important" && item.Importance < 2 {
 			continue
@@ -776,7 +782,9 @@ func (h *LiveQuoteHub) publishNewsItemLocked(item ds.NewsItem, recipients map[ch
 		if t == nil {
 			continue
 		}
-		event := LiveEvent{Type: "news", Data: NewsEvent{NewsItem: item, Topic: topic}}
+		ev := item
+		ev.Topic = topic
+		event := LiveEvent{Type: "news", Data: ev}
 		for client := range t.clients {
 			if _, seen := recipients[client]; seen {
 				continue

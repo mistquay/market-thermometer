@@ -109,6 +109,7 @@ func cmdServe(args []string) error {
 	a.pusher = pusher
 	newsPush := job.NewNewsPusher(a.store, pusher)
 	newsPush.SetConfig(func() config.NewsPush { return a.currentCfg().News.Push })
+	newsPush.SetNotify(func() config.NewsNotify { return a.currentCfg().News.Notify })
 	a.news.SetPusher(newsPush)
 	newsTagger := job.NewNewsTagger(a.store, a.ai.Complete)
 	newsTagger.SetEnabled(func() bool { return a.currentCfg().News.LLMTags && a.ai.Configured() })

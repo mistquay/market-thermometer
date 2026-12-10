@@ -662,6 +662,14 @@ func (h *NewsHub) interestedCodes(ctx context.Context) map[string]struct{} {
 	return set
 }
 
+// Interested 判断资讯是否关联自选或持仓（复用五分钟缓存），供实时推送标记“与我相关”。
+func (h *NewsHub) Interested(ctx context.Context, item ds.NewsItem) bool {
+	if h == nil || h.store == nil || len(item.Codes) == 0 {
+		return false
+	}
+	return hasNewsInterest(item, h.interestedCodes(ctx))
+}
+
 func hasNewsInterest(item ds.NewsItem, interest map[string]struct{}) bool {
 	for _, code := range item.Codes {
 		if _, ok := interest[code]; ok {

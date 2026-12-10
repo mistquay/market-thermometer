@@ -140,8 +140,9 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		return srv.loadSecurityQuotes(ctx, requests)
 	})
 	if opt.News != nil {
-		opt.News.SetPublisher(func(item ds.NewsItem) {
-			srv.liveQuotes.PublishNews(item)
+		newsHub := opt.News
+		newsHub.SetPublisher(func(item ds.NewsItem) {
+			srv.liveQuotes.PublishNewsEvent(srv.newsEvent(newsHub, item))
 		})
 	}
 	srv.priceAlerts = job.NewAlertEngine(st, srv.liveQuotes, pusher, func() time.Time { return srv.now() })
