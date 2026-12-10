@@ -46,6 +46,16 @@ export function prefillFromScreener(
   return spec
 }
 
+/** 预填里实际带入了哪些参数（回测页据此说明，不夸大）。 */
+export function carriedFromScreener(prefill: Partial<MultiFactorSpec> | undefined): string[] {
+  if (!prefill) return []
+  return [
+    prefill.weights ? '综合打分权重' : '',
+    prefill.minAvgAmount != null ? '成交额下限' : '',
+    prefill.topN != null ? `持股数量 ${prefill.topN}` : '',
+  ].filter(Boolean)
+}
+
 const MAX_SCREEN_NOTES = 24
 const MAX_SCREEN_NOTE_LENGTH = 80
 

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanWeights, defaultMultiFactorSpec, multiFactorHref, parsePrefill, parseScreenNotes, prefillFromScreener, summaryTiles, totalWeight, MF_FACTORS } from './multiFactor.ts'
+import { carriedFromScreener, cleanWeights, defaultMultiFactorSpec, multiFactorHref, parsePrefill, parseScreenNotes, prefillFromScreener, summaryTiles, totalWeight, MF_FACTORS } from './multiFactor.ts'
 import { requestTimeoutMs, LONG_TIMEOUT_MS } from './api/timeouts.ts'
 
 test('多因子默认方案与权重清洗', () => {
@@ -57,4 +57,10 @@ test('结果摘要卡片', () => {
 test('多因子回测与模拟盘多因子建仓走长超时', () => {
   assert.equal(requestTimeoutMs('/api/multifactor/backtest'), LONG_TIMEOUT_MS)
   assert.equal(requestTimeoutMs('/api/sim/accounts/1/from-multifactor'), LONG_TIMEOUT_MS)
+})
+
+test('回测页只说明实际带入的参数', () => {
+  assert.deepEqual(carriedFromScreener(undefined), [])
+  assert.deepEqual(carriedFromScreener({ topN: 20 }), ['持股数量 20'])
+  assert.deepEqual(carriedFromScreener({ weights: { value: 1 }, minAvgAmount: 3000, topN: 8 }), ['综合打分权重', '成交额下限', '持股数量 8'])
 })

@@ -5,7 +5,7 @@ import { api, ApiError, type MultiFactorRebalance, type MultiFactorResult, type 
 import EChart, { type EChartsOption } from './EChart'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
-import { MF_FACTORS, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight } from './multiFactor'
+import { MF_FACTORS, carriedFromScreener, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight } from './multiFactor'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { multiFactorReport } from './researchReports'
 
@@ -23,6 +23,7 @@ function blockedText(r: MultiFactorRebalance) {
   return parts.length ? parts.join('；') : '—'
 }
 export default function MultiFactorBacktest({ prefill, screenNotes }: { prefill?: Partial<MultiFactorSpec>; screenNotes?: string[] }) {
+  const carried = carriedFromScreener(prefill)
   const [spec, setSpec] = useState<MultiFactorSpec>(() => ({ ...defaultMultiFactorSpec(), ...prefill }))
   const [result, setResult] = useState<MultiFactorResult | null>(null)
   const [elapsed, setElapsed] = useState(0)
@@ -116,7 +117,7 @@ export default function MultiFactorBacktest({ prefill, screenNotes }: { prefill?
     <div className="space-y-4">
       {screenNotes?.length ? (
         <section className="panel space-y-1.5 p-3 text-xs" role="note" aria-label="来自选股的条件">
-          <strong className="text-[var(--ink)]">来自选股：已带入综合打分权重、成交额下限与持股数量（TopN）</strong>
+          <strong className="text-[var(--ink)]">{carried.length ? `来自选股：已带入${carried.join('、')}` : '来自选股：没有可直接带入的参数，因子权重等使用默认值'}</strong>
           <p className="muted m-0">以下筛选条件依赖当前截面数据，多因子回测无法逐期按当时的数据复现，本次回测<strong>未应用</strong>（股票池为全部 A 股，按下方参数过滤）：</p>
           <ul className="m-0 flex flex-wrap gap-1.5 p-0">
             {screenNotes.map((note) => <li key={note} className="list-none rounded-full border border-[var(--line-strong)] px-2 py-0.5 text-[var(--ink-2)]">{note}</li>)}

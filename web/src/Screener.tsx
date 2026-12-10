@@ -397,7 +397,7 @@ export default function Screener() {
         <div className="actions flex-wrap">
           <SetAlertButton />
           <button type="button" className="btn" aria-pressed={Boolean(f.factorWeights)} onClick={() => patchFilter({ factorWeights: f.factorWeights ? undefined : DEFAULT_FACTOR_WEIGHTS })}>综合打分模式</button>
-          <a className="btn" href={multiFactorHref(prefillFromScreener(f, topN), describeUnappliedScreenerConditions(f, boardNames))} title="带入当前综合打分权重、成交额下限与 TopN 回测按月调仓的多因子组合；其余筛选条件会在回测页逐条列出（多因子回测无法逐期复现，不应用）">带入多因子回测</a>
+          <a className="btn" href={multiFactorHref(prefillFromScreener(f, f.factorWeights ? topN : undefined), describeUnappliedScreenerConditions(f, boardNames))} title="带入当前综合打分权重、成交额下限与 TopN 回测按月调仓的多因子组合；其余筛选条件会在回测页逐条列出（多因子回测无法逐期复现，不应用）">带入多因子回测</a>
           <button className="btn" disabled={!data?.items?.length} onClick={exportCSV}>
             <Download className="h-3.5 w-3.5" />
             导出 CSV

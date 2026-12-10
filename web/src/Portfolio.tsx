@@ -57,11 +57,13 @@ export default function Portfolio() {
     const onHash = () => {
       if (!/^#\/portfolio(?:\?|$)/.test(location.hash)) return
       const id = readSelectedPortfolio()
+      // 侧栏重新点进 #/portfolio 时没有 id：把当前选中的组合写回去，刷新后不丢。
       if (id > 0) setSelected(id)
+      else if (selected > 0) replaceHashQuery('portfolio', { id: String(selected) })
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
-  }, [])
+  }, [selected])
 
   const analyze = useCallback((id: number, rb = rebalance, monthly = dca, cost = costBps) => {
     const request = ++analysisRequest.current
