@@ -366,3 +366,15 @@ func TestInitializerShutdownIsNotPause(t *testing.T) {
 		t.Fatalf("after shutdown the initializer must resume on restart: %+v", s)
 	}
 }
+
+// 核心阶段有进展（拉到了新数据）时带上 progress，失败计数不累计。
+func TestInitCoreReportsProgress(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	_, r, _, _ := newTestInitializer(t, &clock)
+	if res := r.initCore(t.Context()); !res.progress {
+		t.Fatalf("first core run fetched history, must report progress: %+v", res)
+	}
+	if res := r.initCore(t.Context()); res.progress {
+		t.Fatalf("nothing new on the second run: %+v", res)
+	}
+}

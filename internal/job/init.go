@@ -11,6 +11,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
 )
 
@@ -573,8 +574,20 @@ func (in *Initializer) runPhase(ctx context.Context, key string) phaseResult {
 	return phaseResult{state: "failed", detail: "未知阶段 " + key}
 }
 
+// coreSnapshot 记下各核心指标的条数与最新日期，用来判断一次重试有没有进展。
+func (r *Runner) coreSnapshot(ctx context.Context) map[market.Role]CoreInput {
+	out := map[market.Role]CoreInput{}
+	if inputs, err := CheckCoreInputs(ctx, r.store, r.runtime(ctx).hub, r.mkt, r.now(), r.runtime(ctx).hasStocks()); err == nil {
+		for _, in := range inputs {
+			out[in.Role] = in
+		}
+	}
+	return out
+}
+
 func (r *Runner) initCore(ctx context.Context) phaseResult {
 	r.logf("首次初始化 · 核心指标：拉取完整历史（不套极速同步预算）")
+	before := r.coreSnapshot(ctx)
 	state, detail := r.syncCoreMetrics(ctx, false, coreParallel)
 	r.score(ctx, &state, &detail)
 	if ctx.Err() == nil {
@@ -585,13 +598,20 @@ func (r *Runner) initCore(ctx context.Context) phaseResult {
 			fn() // 估值雷达等首页依赖核心指标的预热
 		}
 	}
+	// 有进展（某项指标条数增加或最新日期前移，例如中证官网续拉了几段）就不累计失败次数。
+	progress := false
+	for role, after := range r.coreSnapshot(ctx) {
+		if old := before[role]; after.Count > old.Count || after.Latest > old.Latest {
+			progress = true
+		}
+	}
 	if inputs, err := CheckCoreInputs(ctx, r.store, r.runtime(ctx).hub, r.mkt, r.now(), r.runtime(ctx).hasStocks()); err == nil && !CoreHistoryReady(inputs) {
 		if state == "done" {
 			state = "partial"
 		}
 		detail = "核心历史仍不完整：" + inputSummary(inputs)
 	}
-	return phaseResult{state: state, detail: detail}
+	return phaseResult{state: state, detail: detail, progress: progress}
 }
 
 func (r *Runner) initNames(ctx context.Context) phaseResult {

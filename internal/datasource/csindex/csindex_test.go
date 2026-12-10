@@ -261,3 +261,15 @@ func TestFetchReturnsPartialHistoryOnBlockedSegment(t *testing.T) {
 		t.Fatalf("partial: %+v err=%v", partial, err)
 	}
 }
+
+func TestPerfCacheFetchOnceDoesNotRetry(t *testing.T) {
+	cache := PerfCache{backoff: []time.Duration{0, 0, 0}}
+	now := time.Now()
+	calls := 0
+	if _, err := cache.FetchOnce(t.Context(), "000922", now, now, func(context.Context) ([]Row, error) {
+		calls++
+		return nil, context.DeadlineExceeded
+	}); err == nil || calls != 1 {
+		t.Fatalf("FetchOnce must try exactly once: err=%v calls=%d", err, calls)
+	}
+}

@@ -142,3 +142,23 @@ func TestTemperatureBlock(t *testing.T) {
 		t.Fatalf("nothing missing: %q %v", reason, missing)
 	}
 }
+
+// 长历史只拉到一半（条数够了但最新日期落后几年）也算历史不全：极速同步要升级为完整同步。
+func TestCoreHistoryNotReadyWhenFarBehind(t *testing.T) {
+	now := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	cov := []store.Coverage{
+		{Metric: ds.CNHS300Close, Source: "csindex", First: "2005-01-04", Last: "2026-12-10", Count: 5300},
+		{Metric: ds.CNHS300PE, Source: "csindex", First: "2005-01-04", Last: "2020-12-31", Count: 3900},
+	}
+	inputs := coreInputs(cov, nil, market.CN, engine.DefaultParams(), now, false)
+	if pe := inputByRole(inputs, market.RolePE); pe.Status != InputStale || pe.Lag <= coreMaxLag {
+		t.Fatalf("pe: %+v", pe)
+	}
+	if CoreHistoryReady(inputs) {
+		t.Fatal("PE six years behind must not count as ready history")
+	}
+	cov[1].Last = "2026-12-04" // 只差几天：正常的增量同步就能补上
+	if !CoreHistoryReady(coreInputs(cov, nil, market.CN, engine.DefaultParams(), now, false)) {
+		t.Fatal("a few days behind is ready history")
+	}
+}

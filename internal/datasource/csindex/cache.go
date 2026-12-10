@@ -47,6 +47,16 @@ type perfCacheItem struct {
 }
 
 func (c *PerfCache) Fetch(ctx context.Context, code string, from, to time.Time, fetch func(context.Context) ([]Row, error)) ([]Row, error) {
+	return c.fetchCached(ctx, code, from, to, fetch, false)
+}
+
+// FetchOnce 与 Fetch 相同但只请求一次、不重试：给估值雷达这类调用方很快放弃、可以稍后再来的场景用，
+// 避免脱离调用方的重试长时间占住中证官网的请求闸门，挡住核心指标。
+func (c *PerfCache) FetchOnce(ctx context.Context, code string, from, to time.Time, fetch func(context.Context) ([]Row, error)) ([]Row, error) {
+	return c.fetchCached(ctx, code, from, to, fetch, true)
+}
+
+func (c *PerfCache) fetchCached(ctx context.Context, code string, from, to time.Time, fetch func(context.Context) ([]Row, error), once bool) ([]Row, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -63,7 +73,14 @@ func (c *PerfCache) Fetch(ctx context.Context, code string, from, to time.Time, 
 		if ok {
 			return item.rows, nil
 		}
-		rows, err := c.fetchWithRetry(context.WithoutCancel(ctx), fetch)
+		backoff := c.backoff
+		if len(backoff) == 0 {
+			backoff = perfRetryBackoff
+		}
+		if once {
+			backoff = backoff[:1]
+		}
+		rows, err := c.fetchWithRetry(context.WithoutCancel(ctx), backoff, fetch)
 		if err == nil && len(rows) > 0 {
 			c.mu.Lock()
 			if c.items == nil {
@@ -86,11 +103,7 @@ func (c *PerfCache) Fetch(ctx context.Context, code string, from, to time.Time, 
 }
 
 // fetchWithRetry 按退避表重试临时失败（超时、网络错误、5xx）；封禁与其他确定性错误直接返回。
-func (c *PerfCache) fetchWithRetry(ctx context.Context, fetch func(context.Context) ([]Row, error)) ([]Row, error) {
-	backoff := c.backoff
-	if len(backoff) == 0 {
-		backoff = perfRetryBackoff
-	}
+func (c *PerfCache) fetchWithRetry(ctx context.Context, backoff []time.Duration, fetch func(context.Context) ([]Row, error)) ([]Row, error) {
 	var lastErr error
 	for i, wait := range backoff {
 		if wait > 0 {

@@ -22,6 +22,10 @@ const (
 	InputDisabled = "disabled" // 没有配置数据源（不算缺失）
 )
 
+// coreMaxLag：最新日期落后应有日期超过这么多个交易日，也算“历史不全”（例如长历史只拉到一半就被封）：
+// 极速同步的 2.5 秒预算补不了几年的缺口，要升级为完整同步。明显长于最长的节假日。
+const coreMaxLag = 60
+
 // coreMinHistory：一项核心指标至少要有这么多个交易日，才算“已有历史”。
 // 少于它时同步从 backfill_start 拉起，而不是只回看最近 10 天（否则零星几天的数据会让历史永远补不全）。
 const coreMinHistory = 250
@@ -38,6 +42,7 @@ type CoreInput struct {
 	Expected string      `json:"expected,omitempty"`
 	Source   string      `json:"source,omitempty"`
 	Affects  string      `json:"affects"`
+	Lag      int         `json:"lag,omitempty"`  // 落后应有日期的交易日数
 	Note     string      `json:"note,omitempty"` // 白话说明：缺什么、为什么
 }
 
@@ -160,6 +165,9 @@ func coreInputs(cov []store.Coverage, hub *ds.Hub, mkt market.Market, p engine.P
 			in.Label = string(metric)
 		}
 		in.Count, in.First, in.Latest, in.Source = metricHistory(cov, metric)
+		if expected != "" && in.Latest != "" {
+			in.Lag = tradingDaysAfter(in.Latest, expected)
+		}
 		configured := hub != nil && len(hub.Route(metric)) > 0
 		if role == market.RoleBreadth {
 			configured = hasStocks
@@ -181,7 +189,7 @@ func coreInputs(cov []store.Coverage, hub *ds.Hub, mkt market.Market, p engine.P
 		case in.Count < coreMinHistory && role != market.RoleBreadth:
 			in.Status = InputShort
 			in.Note = fmt.Sprintf("只有 %d 个交易日，历史不够（至少需要 %d 个）", in.Count, coreMinHistory)
-		case expected != "" && tradingDaysAfter(in.Latest, expected) > inputLag(role, p):
+		case expected != "" && in.Lag > inputLag(role, p):
 			in.Status = InputStale
 			in.Note = fmt.Sprintf("最新 %s，应有 %s", in.Latest, expected)
 		default:
@@ -192,14 +200,14 @@ func coreInputs(cov []store.Coverage, hub *ds.Hub, mkt market.Market, p engine.P
 	return out
 }
 
-// CoreHistoryReady 表示除广度外的每项已配置核心指标都有足够历史（不要求是最新）。
+// CoreHistoryReady 表示除广度外的每项已配置核心指标都有足够历史，且没有落后太久（不要求是最新）。
 // 极速同步只在满足它时使用；否则自动升级为完整同步，首次初始化也据此判断是否需要拉取核心历史。
 func CoreHistoryReady(inputs []CoreInput) bool {
 	for _, in := range inputs {
 		if in.Role == market.RoleBreadth || in.Status == InputDisabled {
 			continue
 		}
-		if in.Status == InputMissing || in.Status == InputShort {
+		if in.Status == InputMissing || in.Status == InputShort || (in.Status == InputStale && in.Lag > coreMaxLag) {
 			return false
 		}
 	}

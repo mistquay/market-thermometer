@@ -38,7 +38,8 @@ type radarPriceFetcher func(context.Context, string, time.Time, time.Time) (stri
 func (s *Server) fetchRadarPerf(ctx context.Context, client *http.Client, code string, from, to time.Time) ([]csindex.Row, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	return csindex.SharedPerfCache().Fetch(ctx, code, from, to, func(ctx context.Context) ([]csindex.Row, error) {
+	// 只请求一次：雷达 8 秒就放弃，脱离调用方的重试会占住中证官网的请求闸门，挡住核心指标（V3）。
+	return csindex.SharedPerfCache().FetchOnce(ctx, code, from, to, func(ctx context.Context) ([]csindex.Row, error) {
 		if p := ext.Get("metric_source/csindex"); p != nil && !p.Status().Disabled {
 			return ext.FetchCSIndexPerf(ctx, p, code, from, to)
 		}
