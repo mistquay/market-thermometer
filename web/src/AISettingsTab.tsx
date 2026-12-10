@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Bot, Copy, PlugZap, RefreshCw, Save, Server, Trash2 } from 'lucide-react'
 import { api, ApiError, type AIConfigResp, type AIProbeResult, type AIToolsResp } from './api'
-import { AI_PRESETS, aiProbeBody, aiSaveBody, aiStatusText, applyPreset, claudeCodeCommand, hostChanged, mcpServersJSON, presetOf, readAIForm, validateAIForm, type AIForm } from './aiSettings.mjs'
+import { AI_PRESETS, aiProbeBody, aiSaveBody, aiStatusText, applyPreset, claudeCodeCommand, hostChanged, mcpServersJSON, presetOf, readAIForm, validateAIForm, type AIForm } from './aiSettings'
 import { useToast } from './ui/Feedback'
 
 // P10-B1：AI 投研配置 Tab。密钥只进不出：输入框永不回填掩码，已设置状态只在提示文字中展示。

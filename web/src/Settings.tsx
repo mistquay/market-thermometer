@@ -4,7 +4,7 @@ import { api, ApiError, type AIConfigResp, type AppConfig, type AppConfigResp, t
 import { PERP_VENUES, mergeConfigSection, readPerpForm, saveResultMessage, validatePerpForm, withCryptoPerp, type PerpForm } from './settingsConfig'
 import { ConfigPanel } from './ConfigPanel'
 import AISettingsTab from './AISettingsTab'
-import { withSavedAI } from './aiSettings.mjs'
+import { withSavedAI } from './aiSettings'
 import { defaultNewsPush, readNewsPush, withNewsPush, type NewsPushSettings } from './newsLogic'
 import { useConfirm, useToast } from './ui/Feedback'
 import WorkspaceTransfer from './WorkspaceTransfer'

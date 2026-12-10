@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFile } from 'node:fs/promises'
-import { AI_PRESETS, aiProbeBody, aiSaveBody, aiStatusText, applyPreset, hostChanged, readAIForm, validateAIForm, withSavedAI } from './aiSettings.mjs'
+import { AI_PRESETS, aiProbeBody, aiSaveBody, aiStatusText, applyPreset, hostChanged, readAIForm, validateAIForm, withSavedAI } from './aiSettings.ts'
 
 const savedResp = () => ({
   config: { enabled: true, provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', timeoutSec: 60, temperature: 0.2, maxToolSteps: 8, dailyLimit: 100, useProxy: false },
@@ -90,7 +90,7 @@ test('AI settings tab is a separate component, never renders the stored key and 
 })
 
 test('MCP snippets carry the executable and db path from /api/ai/tools', async () => {
-  const { mcpServersJSON, claudeCodeCommand } = await import('./aiSettings.mjs')
+  const { mcpServersJSON, claudeCodeCommand } = await import('./aiSettings.ts')
   const exe = String.raw`D:\apps\mt\mt.exe`
   const db = String.raw`D:\data dir\mt.db`
   const resp = { serverName: 'market-thermometer', tools: [], command: exe, args: ['mcp', '-db', db] }

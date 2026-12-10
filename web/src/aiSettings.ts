@@ -1,8 +1,25 @@
 // P10-B1：「AI 投研配置」Tab 的纯逻辑。密钥只进不出：表单里的 apiKey 只保存用户新输入的值，
 // 从不回填掩码；保存请求体只在用户输入新密钥或点击清空时携带密钥字段。
+import type { AIConfig, AIConfigResp, AIConfigSaveBody, AIProbeBody, AIToolsResp, AppConfig } from './api'
+
+export type AIPreset = { id: string; label: string; baseUrl: string; model: string; needsKey: boolean }
+export type AIForm = {
+  enabled: boolean
+  provider: string
+  baseUrl: string
+  model: string
+  apiKey: string
+  clearApiKey: boolean
+  timeoutSec: number
+  temperature: number
+  maxToolSteps: number
+  dailyLimit: number
+  useProxy: boolean
+  newsLlmTags: boolean
+}
 
 /** OpenAI 兼容服务商预设（地址通常以 /v1 结尾）。needsKey=false 表示本地服务无需密钥。 */
-export const AI_PRESETS = [
+export const AI_PRESETS: AIPreset[] = [
   { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', needsKey: true },
   { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', needsKey: true },
   { id: 'dashscope', label: '通义千问（DashScope）', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', needsKey: true },
@@ -11,13 +28,13 @@ export const AI_PRESETS = [
   { id: 'custom', label: '自定义', baseUrl: '', model: '', needsKey: true },
 ]
 
-export const AI_DEFAULTS = { timeoutSec: 60, temperature: 0.2, maxToolSteps: 8, dailyLimit: 100 }
+export const AI_DEFAULTS: { timeoutSec: number; temperature: number; maxToolSteps: number; dailyLimit: number } = { timeoutSec: 60, temperature: 0.2, maxToolSteps: 8, dailyLimit: 100 }
 
-const num = (value, fallback) => (Number.isFinite(Number(value)) && value !== '' && value !== null ? Number(value) : fallback)
+const num = (value: unknown, fallback: number): number => (Number.isFinite(Number(value)) && value !== '' && value !== null ? Number(value) : fallback)
 
 /** 从 GET /api/ai/config 响应读取表单（apiKey 恒为空串，只用于新输入）。 */
-export function readAIForm(resp) {
-  const cfg = resp?.config ?? {}
+export function readAIForm(resp: AIConfigResp | null | undefined): AIForm {
+  const cfg: Partial<AIConfig> = resp?.config ?? {}
   return {
     enabled: cfg.enabled === true,
     provider: cfg.provider || 'custom',
@@ -35,18 +52,18 @@ export function readAIForm(resp) {
 }
 
 /** 套用预设：填地址与模型；custom 保留当前填写。不碰密钥输入。 */
-export function applyPreset(form, presetId) {
+export function applyPreset(form: AIForm, presetId: string): AIForm {
   const preset = AI_PRESETS.find(p => p.id === presetId)
   if (!preset) return form
   if (preset.id === 'custom') return { ...form, provider: 'custom' }
   return { ...form, provider: preset.id, baseUrl: preset.baseUrl, model: preset.model }
 }
 
-export function presetOf(form) {
+export function presetOf(form: AIForm): AIPreset {
   return AI_PRESETS.find(p => p.id === form.provider) ?? AI_PRESETS[AI_PRESETS.length - 1]
 }
 
-const hostOf = (raw) => {
+const hostOf = (raw: string | null | undefined) => {
   try {
     const u = new URL(String(raw ?? '').trim())
     return `${u.protocol}//${u.host}`.toLowerCase()
@@ -56,16 +73,16 @@ const hostOf = (raw) => {
 }
 
 /** 与已保存地址相比是否换了主机（换主机时已存密钥不会沿用，须重新填写或清空）。 */
-export function hostChanged(form, savedBaseUrl) {
+export function hostChanged(form: AIForm, savedBaseUrl: string | null | undefined): boolean {
   if (!savedBaseUrl || !form.baseUrl) return false
   return hostOf(form.baseUrl) !== hostOf(savedBaseUrl)
 }
 
 /** 前端校验：返回错误文本或空串。 */
-export function validateAIForm(form) {
+export function validateAIForm(form: AIForm): string {
   const base = String(form.baseUrl ?? '').trim()
   if (base) {
-    let u
+    let u: URL
     try {
       u = new URL(base)
     } catch {
@@ -85,8 +102,8 @@ export function validateAIForm(form) {
 }
 
 /** PUT /api/ai/config 请求体：密钥只在新输入或清空时携带。 */
-export function aiSaveBody(form) {
-  const body = {
+export function aiSaveBody(form: AIForm): AIConfigSaveBody {
+  const body: AIConfigSaveBody = {
     enabled: !!form.enabled,
     provider: form.provider === 'custom' ? 'custom' : form.provider,
     baseUrl: String(form.baseUrl ?? '').trim(),
@@ -105,23 +122,23 @@ export function aiSaveBody(form) {
 }
 
 /** POST /api/ai/test 请求体：用当前表单（未保存）测试；未输入密钥时由后端按同主机规则复用已存密钥。 */
-export function aiProbeBody(form) {
-  const body = { baseUrl: String(form.baseUrl ?? '').trim(), model: String(form.model ?? '').trim(), useProxy: !!form.useProxy }
+export function aiProbeBody(form: AIForm): AIProbeBody {
+  const body: AIProbeBody = { baseUrl: String(form.baseUrl ?? '').trim(), model: String(form.model ?? '').trim(), useProxy: !!form.useProxy }
   const key = String(form.apiKey ?? '').trim()
   if (key && !form.clearApiKey) body.apiKey = key
   return body
 }
 
 /** 把 AI 保存结果写回设置页共享 AppConfig 快照，避免其他卡片用旧快照整份保存时回滚 AI 设置。 */
-export function withSavedAI(latest, resp) {
+export function withSavedAI(latest: AppConfig, resp: AIConfigResp): AppConfig {
   if (!latest || !resp?.config) return latest
   return { ...latest, ai: { ...resp.config }, news: { ...latest.news, llmTags: resp.newsLlmTags === true } }
 }
 
-const SOURCE_LABEL = { db: '设置页配置', env: '环境变量 MT_RESEARCH_AI_*（回退）', none: '未生效' }
+const SOURCE_LABEL: Record<string, string> = { db: '设置页配置', env: '环境变量 MT_RESEARCH_AI_*（回退）', none: '未生效' }
 
 /** 当前生效状态的一行说明。 */
-export function aiStatusText(resp) {
+export function aiStatusText(resp: AIConfigResp | null | undefined): string {
   const st = resp?.status
   if (!st) return ''
   if (!st.effectiveConfigured) return st.reason ? `未生效：${st.reason}` : '未生效'
@@ -129,16 +146,16 @@ export function aiStatusText(resp) {
 }
 
 /** mcpServers JSON 片段（Antigravity / Cursor / Claude Desktop 通用格式）。 */
-export function mcpServersJSON(resp) {
+export function mcpServersJSON(resp: AIToolsResp | null | undefined): string {
   if (!resp) return ''
   const name = resp.serverName || 'market-thermometer'
   return JSON.stringify({ mcpServers: { [name]: { command: resp.command, args: resp.args ?? [] } } }, null, 2)
 }
 
-const shellQuote = (value) => (/^[A-Za-z0-9_./:\-]+$/.test(value) ? value : `"${String(value).replace(/"/g, '\\"')}"`)
+const shellQuote = (value: string) => (/^[A-Za-z0-9_./:\-]+$/.test(value) ? value : `"${String(value).replace(/"/g, '\\"')}"`)
 
 /** Claude Code 一行添加命令。 */
-export function claudeCodeCommand(resp) {
+export function claudeCodeCommand(resp: AIToolsResp | null | undefined): string {
   if (!resp) return ''
   const name = resp.serverName || 'market-thermometer'
   return ['claude', 'mcp', 'add', name, '--', resp.command, ...(resp.args ?? [])].map(shellQuote).join(' ')
