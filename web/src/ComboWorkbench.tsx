@@ -1,7 +1,8 @@
 import { fmtNumber, signedPct } from './fmt'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Play, Plus, X } from 'lucide-react'
-import { api, type ComboMetrics, type ComboResult, type ComboRun, type CustomStrategyItem } from './api'
+import { api, type ComboMetrics, type ComboResult, type ComboRun, type CustomStrategyItem, type Sufficiency } from './api'
+import { BacktestSufficiencyNotice } from './BacktestSufficiencyNotice'
 import EChart, { cssVar } from './EChart'
 import { useTheme } from './theme'
 import ResearchReportActions from './ResearchReport'
@@ -22,7 +23,7 @@ export default function ComboWorkbench() {
   const [rows, setRows] = useState([{ key: 'temp:layered', weight: 50 }, { key: 'temp:ma200', weight: 50 }])
   const [period, setPeriod] = useState<ComboRun['period']>({ from: '', to: '', split: '2021-01-01', costBps: 0 })
   const [rebalance, setRebalance] = useState<ComboRun['rebalance']>('fixed_monthly')
-  const [result, setResult] = useState<ComboResult>()
+  const [result, setResult] = useState<Sufficiency & ComboResult>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -69,6 +70,7 @@ export default function ComboWorkbench() {
       <p className="muted small">初始权重按比例归一化。逆波动率使用最近 60 个共同交易日收益，至少积累 20 个收益样本后生效。母组合再平衡不另扣费用。</p>
       {error && <div className="error" role="alert">{error}</div>}
     </form>
+    {result && <BacktestSufficiencyNotice value={result} />}
     {result && <ComboReport result={result} />}
   </div>
 }
