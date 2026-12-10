@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Blocks, CheckCircle2, Play, Sparkles, X } from 'lucide-react'
 import { api } from './api'
 import { MODULE_DEFS, minimalModules } from './moduleCatalog'
+import { ModulePresetPicker } from './ModulePresetPicker'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)) || '未知错误'
 
@@ -115,7 +116,7 @@ export function OnboardingModal({
           </button>
         </div>
 
-        <div className="p-6">
+        <div className="max-h-[calc(100dvh-8rem)] overflow-y-auto p-6">
           {step === 1 && (
             <div className="space-y-4">
               <div>
@@ -124,6 +125,13 @@ export function OnboardingModal({
                   「今日市场」和「选股与看盘」始终保留。把暂时用不到的进阶功能关掉，界面会清爽很多：
                 </p>
               </div>
+              <ModulePresetPicker
+                modules={draftMods}
+                onApply={setDraftMods}
+                note="点击「下一步」时保存。"
+                label={(def) => def.guideLabel}
+                className="rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] p-3"
+              />
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 {MODULE_DEFS.map((m) => {
                   const on = !!draftMods[m.key]

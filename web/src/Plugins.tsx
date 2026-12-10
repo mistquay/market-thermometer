@@ -22,6 +22,7 @@ import {
 import { api, ApiError, type PluginInfo, type PluginSource } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
 import { MODULE_DEFS, withModuleDefaults } from './moduleCatalog'
+import { ModulePresetPicker } from './ModulePresetPicker'
 
 type CenterTab = 'market' | 'installed' | 'modules' | 'sources'
 type TestResult = { busy: boolean; text?: string; error?: string }
@@ -159,6 +160,13 @@ export default function Plugins() {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
     }
+  }
+
+  // WP-21：场景预设一次性写入整套模块开关；失败时抛给预设组件在预览里显示原因。
+  const applyModulePreset = async (next: Record<string, boolean>) => {
+    const saved = await api.saveUIModules(next)
+    notifyModulesChanged(saved)
+    toast.success('已更新模块开关，侧栏与首页卡片已同步')
   }
 
   const addSource = async () => {
@@ -525,6 +533,7 @@ export default function Plugins() {
             <strong>自定义侧栏页面与首页卡片</strong>
             <span className="muted text-xs">按需精简界面：关闭不用的模块后，侧栏与二级子导航、首页卡片立即隐藏，数据不会丢失</span>
           </div>
+          <ModulePresetPicker modules={modules} onApply={applyModulePreset} className="border-b border-[var(--line)] px-5 pt-4 pb-4" />
           <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2">
             {MODULE_DEFS.map((m) => {
               const on = !!withModuleDefaults(modules)[m.key]
