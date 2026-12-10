@@ -12,7 +12,7 @@ export type PageMeta = {
   route: string
   label: string
   workspace: WorkspaceKey
-  moduleKey?: string // 对应「插件与模块」开关；未设置表示常驻
+  moduleKey?: string // 对应「系统设置 → 账户 → 功能模块」开关；未设置表示常驻
   crumb?: string // 面包屑末级的简称（缺省用 label）
   /** 只匹配路由本身，不吃后续路径段（研究首页 #/research：#/research/未知 回落首页规范地址）。 */
   exact?: boolean
@@ -57,7 +57,7 @@ export const PAGE_META: PageMeta[] = [
   { path: 'predict', route: 'research/predict', label: 'Polymarket', workspace: 'research', moduleKey: 'predict' },
   { path: 'data', route: 'system/data', label: '数据同步', workspace: 'system' },
   { path: 'quality', route: 'system/quality', label: '健康诊断', workspace: 'system' },
-  { path: 'plugins', route: 'system/plugins', label: '插件与模块', workspace: 'system' },
+  { path: 'plugins', route: 'system/plugins', label: '插件', workspace: 'system' },
   { path: 'settings', route: 'system/settings', label: '系统设置', workspace: 'system' },
 ]
 

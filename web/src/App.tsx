@@ -90,7 +90,7 @@ const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'mod
   data: { keywords: 'system sync metrics 数据 同步', el: () => <DataPage /> },
   quality: { keywords: 'system quality check 诊断 缺口 健康', el: () => <Quality /> },
   plugins: { keywords: 'system plugins store market 插件 商店 模块', el: () => <Plugins /> },
-  settings: { keywords: 'system notify push 设置 推送 密码 代理 ai 模型 model llm key 功能定制 新手向导', el: () => <Settings /> },
+  settings: { keywords: 'system notify push modules 设置 推送 密码 代理 ai 模型 model llm key 功能定制 功能模块 模块开关 新手向导 账户', el: () => <Settings /> },
 }
 
 const ALL_PAGES: PageDef[] = PAGE_META.map((meta) => ({
