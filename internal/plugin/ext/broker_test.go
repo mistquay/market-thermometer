@@ -3,17 +3,13 @@ package ext
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestExternalBrokerPlugin(t *testing.T) {
-	py, err := exec.LookPath("python")
-	if err != nil {
-		t.Skip("python not in PATH")
-	}
+	py := requirePython(t)
 	dir := t.TempDir()
 	manifest := `{"name":"mock_broker","kind":"broker","version":"0.1.0","label":"Mock Broker"}`
 	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o644); err != nil {

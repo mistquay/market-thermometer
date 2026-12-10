@@ -3,7 +3,6 @@ package ext
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,10 +11,7 @@ import (
 )
 
 func TestStockBatchRPCAndLegacyFallback(t *testing.T) {
-	py, err := exec.LookPath("python")
-	if err != nil {
-		t.Skip("python not in PATH")
-	}
+	py := requirePython(t)
 	dir := t.TempDir()
 	manifest := `{"name":"batch_test","kind":"stock_source","version":"1.0.0","label":"Batch Mock"}`
 	script := `import sys, json
