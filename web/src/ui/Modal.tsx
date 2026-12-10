@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { X } from 'lucide-react'
+import { useToastHost } from './Feedback'
 import { FOCUSABLE_SELECTOR, cancelHandler, isBackdropEvent, openModal, trapFocusTarget } from './modalModel'
 
 // WP-10：共享模态弹窗，基于原生 <dialog>（showModal 自带顶层渲染、背景 inert 与 role=dialog）。
@@ -12,6 +13,7 @@ const SIZE_CLASS = {
   md: 'max-w-md',
   lg: 'max-w-lg',
   xl: 'max-w-xl',
+  '3xl': 'max-w-3xl',
 } as const
 
 export type ModalProps = {
@@ -30,24 +32,30 @@ export type ModalProps = {
   bodyClassName?: string
   /** 点遮罩是否关闭；向导这类需要明确完成的流程可关掉（Esc 与关闭按钮仍可用）。 */
   dismissOnBackdrop?: boolean
+  /** 默认整个正文区滚动；传 false 时正文区是不滚动的 flex 列，由内容自己安排滚动区与固定操作区。 */
+  scrollBody?: boolean
 }
 
-export function Modal({ title, onClose, children, description, icon, footer, size = 'md', closeLabel = '关闭', bodyClassName = '', dismissOnBackdrop = true }: ModalProps) {
+export function Modal({ title, onClose, children, description, icon, footer, size = 'md', closeLabel = '关闭', bodyClassName = '', dismissOnBackdrop = true, scrollBody = true }: ModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const mounted = useRef(false)
   const titleId = useId()
   const descriptionId = useId()
+  const registerToastHost = useToastHost()
 
   useEffect(() => {
     const dialog = dialogRef.current
     if (!dialog) return
     mounted.current = true
     const cleanup = openModal(dialog, document.activeElement)
+    // 打开期间 toast 渲染进本弹窗，避免被顶层遮罩压住（见 Feedback.useToastHost）。
+    const unregisterToastHost = registerToastHost(dialog)
     return () => {
       mounted.current = false
+      unregisterToastHost()
       cleanup()
     }
-  }, [])
+  }, [registerToastHost])
 
   const close = () => onClose()
   const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
@@ -88,7 +96,7 @@ export function Modal({ title, onClose, children, description, icon, footer, siz
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
-        <div className={`mt-modal-body min-h-0 flex-1 overflow-y-auto px-5 py-4 ${bodyClassName}`}>{children}</div>
+        <div className={`mt-modal-body min-h-0 flex-1 px-5 py-4 ${scrollBody ? 'overflow-y-auto' : 'flex flex-col'} ${bodyClassName}`}>{children}</div>
         {footer && <div className="mt-modal-footer flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[var(--line)] px-5 py-3">{footer}</div>}
       </div>
     </dialog>
