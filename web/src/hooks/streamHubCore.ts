@@ -2,34 +2,71 @@
 // 所有订阅者的主题按引用计数合并为 1 条 EventSource(/api/stream?mux=1&topics=...)；
 // 服务端 mux 模式把每条事件包装为 { topic, data }，这里按 topic 精确路由给订阅者。
 
-export const DEFAULT_DEBOUNCE_MS = 80
-export const OFFLINE_AFTER_FAILURES = 3
-export const BACKOFF_BASE_MS = 1000
-export const BACKOFF_MAX_MS = 30000
+export type StreamStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'offline'
+export type StreamHandler = (data: unknown, topic: string) => void
+export type StreamSource = {
+  addEventListener(type: string, listener: (message: { data: string; target?: unknown }) => void): void
+  close(): void
+  onopen: ((event?: unknown) => void) | null
+  onerror: ((event?: unknown) => void) | null
+}
+export type StreamHubEnv = {
+  createEventSource: ((url: string) => StreamSource | null) | null
+  setTimeout: (fn: () => void, ms: number) => unknown
+  clearTimeout: (id: unknown) => void
+  isHidden?: () => boolean
+  debounceMs?: number
+}
+export type StreamSubscription = {
+  topics: string | string[]
+  handlers?: Record<string, StreamHandler>
+  onReconnect?: (info: { first: boolean }) => void
+  onResume?: (info: { connected: boolean }) => void
+}
+export type StreamHub = {
+  subscribe(subscription: StreamSubscription): () => void
+  handleVisibility(): void
+  getStatus(): StreamStatus
+  subscribeStatus(listener: (status: StreamStatus) => void): () => void
+  debug(): { topics: string[]; refs: Record<string, number>; opens: number; failures: number; subscribers: number; connections: number }
+  reset(): void
+}
+type Subscriber = {
+  topics: Set<string>
+  handlers: Record<string, StreamHandler>
+  onReconnect?: (info: { first: boolean }) => void
+  onResume?: (info: { connected: boolean }) => void
+  opened: boolean
+}
+
+export const DEFAULT_DEBOUNCE_MS: number = 80
+export const OFFLINE_AFTER_FAILURES: number = 3
+export const BACKOFF_BASE_MS: number = 1000
+export const BACKOFF_MAX_MS: number = 30000
 
 /** 把字符串（可逗号分隔）或数组规整为去重、排序、非空的主题列表。 */
-export function normalizeTopics(input) {
-  const list = Array.isArray(input) ? input : typeof input === 'string' ? input.split(',') : []
+export function normalizeTopics(input: string | string[] | null | undefined): string[] {
+  const list: unknown[] = Array.isArray(input) ? input : typeof input === 'string' ? input.split(',') : []
   return [...new Set(list.map(topic => String(topic).trim()).filter(Boolean))].sort()
 }
 
 /** 合并后的推流地址；mux=1 让服务端为每条事件附带来源主题。 */
-export function buildStreamURL(topics) {
+export function buildStreamURL(topics: string | string[]): string {
   return `/api/stream?mux=1&topics=${encodeURIComponent(normalizeTopics(topics).join(','))}`
 }
 
 /** 第 attempt 次失败后的重连等待（指数退避，封顶 BACKOFF_MAX_MS）。 */
-export function nextBackoff(attempt, base = BACKOFF_BASE_MS, max = BACKOFF_MAX_MS) {
+export function nextBackoff(attempt: number, base: number = BACKOFF_BASE_MS, max: number = BACKOFF_MAX_MS): number {
   return Math.min(base * 2 ** Math.max(0, attempt), max)
 }
 
 /** 连续失败次数到达阈值视为离线（降级轮询），之前为重连中。 */
-export function statusAfterFailure(failures) {
+export function statusAfterFailure(failures: number): StreamStatus {
   return failures >= OFFLINE_AFTER_FAILURES ? 'offline' : 'reconnecting'
 }
 
 /** 解析 mux 事件；兼容无包装的旧格式（topic 为空字符串）。 */
-export function parseEnvelope(raw) {
+export function parseEnvelope(raw: string): { topic: string; data: unknown } {
   const value = JSON.parse(raw)
   if (value && typeof value === 'object' && typeof value.topic === 'string' && 'data' in value) return { topic: value.topic, data: value.data }
   return { topic: '', data: value }
@@ -42,30 +79,30 @@ export function parseEnvelope(raw) {
  * - isHidden() 当前标签页是否在后台
  * - debounceMs 订阅集合变化后重建连接的防抖
  */
-export function createStreamHub(env) {
+export function createStreamHub(env: StreamHubEnv): StreamHub {
   const debounceMs = env.debounceMs ?? DEFAULT_DEBOUNCE_MS
-  const subscribers = new Set()
-  const refs = new Map() // topic -> 引用计数
-  const statusListeners = new Set()
-  let status = 'idle'
-  let source = null
+  const subscribers = new Set<Subscriber>()
+  const refs = new Map<string, number>() // topic -> 引用计数
+  const statusListeners = new Set<(status: StreamStatus) => void>()
+  let status: StreamStatus = 'idle'
+  let source: StreamSource | null = null
   let sourceKey = ''
-  let listened = new Set()
-  let rebuildTimer = null
-  let retryTimer = null
+  let listened = new Set<string>()
+  let rebuildTimer: unknown = null
+  let retryTimer: unknown = null
   let failures = 0
   let opens = 0
 
   const desiredKey = () => [...refs.keys()].sort().join(',')
 
-  const setStatus = next => {
+  const setStatus = (next: StreamStatus) => {
     if (status === next) return
     status = next
     for (const listener of [...statusListeners]) listener(next)
   }
 
-  const dispatch = (type, raw) => {
-    let envelope
+  const dispatch = (type: string, raw: string) => {
+    let envelope: { topic: string; data: unknown }
     try { envelope = parseEnvelope(raw) } catch { return }
     for (const sub of [...subscribers]) {
       if (!subscribers.has(sub)) continue
@@ -76,7 +113,7 @@ export function createStreamHub(env) {
     }
   }
 
-  const listen = type => {
+  const listen = (type: string) => {
     if (!source || listened.has(type)) return
     listened.add(type)
     source.addEventListener(type, message => {
@@ -150,9 +187,9 @@ export function createStreamHub(env) {
      * onReconnect({ first }) 在每次连接（含因订阅集合变化而重建）成功后回调，供增量补拉；
      * onResume({ connected }) 在标签页切回前台时回调。返回退订函数。
      */
-    subscribe({ topics, handlers = {}, onReconnect, onResume }) {
+    subscribe({ topics, handlers = {}, onReconnect, onResume }: StreamSubscription) {
       const list = normalizeTopics(topics)
-      const sub = { topics: new Set(list), handlers, onReconnect, onResume, opened: false }
+      const sub: Subscriber = { topics: new Set(list), handlers, onReconnect, onResume, opened: false }
       subscribers.add(sub)
       let changed = false
       for (const topic of list) {
@@ -193,7 +230,7 @@ export function createStreamHub(env) {
       }
     },
     getStatus: () => status,
-    subscribeStatus(listener) {
+    subscribeStatus(listener: (status: StreamStatus) => void) {
       statusListeners.add(listener)
       return () => { statusListeners.delete(listener) }
     },

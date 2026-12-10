@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
-import { createStreamHub, type StreamSource, type StreamStatus } from './streamHubCore.mjs'
+import { createStreamHub, type StreamSource, type StreamStatus } from './streamHubCore'
 
-export type { StreamStatus, StreamSubscription, StreamHandler } from './streamHubCore.mjs'
+export type { StreamStatus, StreamSubscription, StreamHandler } from './streamHubCore'
 
 // P9-B1：全站唯一的 SSE 总线。任意页面并发 /api/stream 恒 ≤ 1 条。
 export const streamHub = createStreamHub({

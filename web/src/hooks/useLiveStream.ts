@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { normalizeTopics } from './streamHubCore.mjs'
+import { normalizeTopics } from './streamHubCore'
 import { streamHub } from './streamHub'
 
 type Handlers<T> = { [K in keyof T]?: (data: T[K], topic: string) => void }
