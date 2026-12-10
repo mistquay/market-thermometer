@@ -20,7 +20,12 @@ func init() {
 	plugin.MustRegister(plugin.Manifest{Name: Name, Kind: plugin.KindMetric, Label: "中证指数官网",
 		Description: "指数收盘价、市盈率、成交额（perf/index-perf），不受限流影响"})
 	ds.Register(Name, func(env ds.Env) (ds.Source, error) {
-		return &Source{http: env.HTTP, now: env.Now}, nil
+		now := env.Now
+		if now == nil {
+			// 测试与部分命令用空的 ds.Env 建 Hub：请求失败走到出错分支时 s.now() 不能是 nil。
+			now = time.Now
+		}
+		return &Source{http: env.HTTP, now: now}, nil
 	})
 }
 
