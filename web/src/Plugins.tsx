@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import { api, ApiError, type PluginInfo, type PluginSource } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
+import { Modal } from './ui/Modal'
 import { MODULE_DEFS, withModuleDefaults } from './moduleCatalog'
 import { ModulePresetPicker } from './ModulePresetPicker'
 
@@ -317,12 +318,14 @@ export default function Plugins() {
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 placeholder="搜索插件名称或标签…"
+                aria-label="搜索插件"
                 className="h-8.5 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] pr-8 pl-9 text-xs text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:outline-none"
               />
               {q && (
                 <button
                   type="button"
                   onClick={() => setQ('')}
+                  aria-label="清空搜索"
                   className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[var(--ink-3)] hover:text-[var(--ink)]"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -483,6 +486,7 @@ export default function Plugins() {
                                 type="button"
                                 className="btn btn-ghost h-8 px-2 text-xs"
                                 title="查看子进程状态与日志"
+                                aria-label={`查看「${p.label}」子进程状态与日志`}
                                 onClick={() => setLogModal(p)}
                               >
                                 <Terminal className="h-3.5 w-3.5" />
@@ -508,6 +512,7 @@ export default function Plugins() {
                                 className="btn btn-ghost h-8 px-2 text-xs text-[var(--ink-3)] hover:text-[var(--bad)]"
                                 disabled={isBusy}
                                 title="卸载插件"
+                                aria-label={`卸载插件「${p.label}」`}
                                 onClick={() => uninstall(p)}
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -661,35 +666,27 @@ export default function Plugins() {
 
       {/* 插件进程运行状态与日志弹窗 */}
       {logModal && logModal.process && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs" onClick={() => setLogModal(null)}>
-          <div className="w-full max-w-lg rounded-2xl border border-[var(--line-strong)] bg-[var(--panel)] p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-[var(--line)] pb-3">
-              <strong className="text-sm font-semibold">{logModal.label} · 独立进程诊断</strong>
-              <button type="button" onClick={() => setLogModal(null)} className="text-[var(--ink-3)] hover:text-[var(--ink)]">
-                <X className="h-4 w-4" />
-              </button>
+        <Modal title={`${logModal.label} · 独立进程诊断`} closeLabel="关闭进程诊断" size="lg" onClose={() => setLogModal(null)}>
+          <div className="space-y-2 text-xs text-[var(--ink-2)]">
+            <div>
+              运行状态：
+              <strong className="ml-1 text-[var(--ink)]">
+                {logModal.process.running ? `运行中 (PID ${logModal.process.pid})` : '按需唤醒待命（首次请求时自动拉起）'}
+              </strong>
             </div>
-            <div className="mt-3 space-y-2 text-xs text-[var(--ink-2)]">
-              <div>
-                运行状态：
-                <strong className="ml-1 text-[var(--ink)]">
-                  {logModal.process.running ? `运行中 (PID ${logModal.process.pid})` : '按需唤醒待命（首次请求时自动拉起）'}
-                </strong>
-              </div>
-              <div className="break-all">
-                安装目录：<code className="mono text-[11px]">{logModal.process.dir}</code>
-              </div>
-              <div>
-                近 10 分钟拉起次数：<span className="mono">{logModal.process.starts}</span>
-              </div>
-              {logModal.process.stderr.length > 0 ? (
-                <pre className="log mt-2 max-h-60 overflow-auto">{logModal.process.stderr.join('\n')}</pre>
-              ) : (
-                <div className="rounded-lg bg-[var(--bg-subtle)] p-3 text-[var(--ink-3)]">暂无标准错误日志输出。</div>
-              )}
+            <div className="break-all">
+              安装目录：<code className="mono text-[11px]">{logModal.process.dir}</code>
             </div>
+            <div>
+              近 10 分钟拉起次数：<span className="mono">{logModal.process.starts}</span>
+            </div>
+            {logModal.process.stderr.length > 0 ? (
+              <pre className="log mt-2 max-h-60 overflow-auto">{logModal.process.stderr.join('\n')}</pre>
+            ) : (
+              <div className="rounded-lg bg-[var(--bg-subtle)] p-3 text-[var(--ink-3)]">暂无标准错误日志输出。</div>
+            )}
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   )
@@ -773,42 +770,38 @@ function PluginConfigModal({ plugin: p, onClose, onSaved }: { plugin: PluginInfo
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs" onClick={onClose}>
-      <div className="w-full max-w-md rounded-2xl border border-[var(--line-strong)] bg-[var(--panel)] p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-[var(--line)] pb-3">
-          <strong className="text-sm font-semibold">{p.label} · 参数设置</strong>
-          <button type="button" onClick={onClose} className="text-[var(--ink-3)] hover:text-[var(--ink)]">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="mt-4 space-y-3">
-          {(p.config ?? []).map((f) => (
-            <label key={f.key} className="field">
-              <span>
-                {f.label}
-                {f.required && <span className="bad-text"> *</span>}
-              </span>
-              <input
-                type={f.secret ? 'password' : f.type === 'number' ? 'number' : 'text'}
-                autoComplete="off"
-                value={values[f.key] ?? ''}
-                placeholder={f.secret && p.values?.[f.key] ? `已设置（${p.values[f.key]}），留空保持不变` : ''}
-                onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
-              />
-              {f.help && <small className="muted">{f.help}</small>}
-            </label>
-          ))}
-          {err && <div className="error">{err}</div>}
-        </div>
-        <div className="mt-5 flex justify-end gap-2">
-          <button type="button" className="btn" onClick={onClose}>
-            取消
-          </button>
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={submit}>
-            {busy ? '保存中…' : '保存并立即生效'}
-          </button>
-        </div>
+    <Modal
+      title={`${p.label} · 参数设置`}
+      closeLabel="关闭插件参数设置"
+      onClose={onClose}
+      footer={<>
+        <button type="button" className="btn" onClick={onClose}>
+          取消
+        </button>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={submit}>
+          {busy ? '保存中…' : '保存并立即生效'}
+        </button>
+      </>}
+    >
+      <div className="space-y-3">
+        {(p.config ?? []).map((f) => (
+          <label key={f.key} className="field">
+            <span>
+              {f.label}
+              {f.required && <span className="bad-text"> *</span>}
+            </span>
+            <input
+              type={f.secret ? 'password' : f.type === 'number' ? 'number' : 'text'}
+              autoComplete="off"
+              value={values[f.key] ?? ''}
+              placeholder={f.secret && p.values?.[f.key] ? `已设置（${p.values[f.key]}），留空保持不变` : ''}
+              onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
+            />
+            {f.help && <small className="muted">{f.help}</small>}
+          </label>
+        ))}
+        {err && <div className="error" role="alert">{err}</div>}
       </div>
-    </div>
+    </Modal>
   )
 }

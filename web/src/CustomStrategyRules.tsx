@@ -348,6 +348,7 @@ export function RuleRow({
         type="button"
         onClick={onRemove}
         title="删除此条件"
+        aria-label="删除此条件"
         className="ml-auto rounded p-1 text-[var(--ink-3)] hover:bg-[var(--panel-2)] hover:text-[var(--bad)]"
       >
         <X className="h-3.5 w-3.5" />

@@ -561,6 +561,8 @@ export function ConfigPanel({ resp, onConfigSaved, onSaved }: { resp: AppConfigR
                             type="button"
                             className="btn btn-ghost h-7 px-2 text-xs text-[var(--bad)]"
                             disabled={!!govBusy}
+                            aria-label={`删除快照 ${sn.name}`}
+                            title="删除快照"
                             onClick={() => removeSnapshot(sn.name)}
                           >
                             <Trash2 className="h-3 w-3" />

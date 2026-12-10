@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useDensity } from '../density'
 import { DENSITY_ROW_PX } from '../densityMode'
 import { displayColumns, legacyColumnsKey, hiddenColumnsKey, readHiddenColumns, readLegacyVisibleColumns, withLegacyHidden } from './dataTableColumns'
@@ -15,6 +15,18 @@ type Props<T> = {
   sortKey?: string
   sortDir?: SortDirection
   onSortChange?: (key: string) => void
+}
+
+/** 列头的 aria-sort：放在 <th> 上（WAI-ARIA 只认 columnheader 上的 aria-sort）；不可排序的列不带。 */
+export function headerAriaSort(sortable: boolean, active: { key: string; direction: SortDirection } | undefined, key: string): 'ascending' | 'descending' | 'none' | undefined {
+  if (!sortable) return undefined
+  if (active?.key !== key) return 'none'
+  return active.direction === 'asc' ? 'ascending' : 'descending'
+}
+
+/** 可点击行的键盘激活：焦点在行本身时 Enter / 空格等同点击；行内按钮等子元素的按键不拦截。 */
+export function isRowActivation(event: { key: string; target: unknown; currentTarget: unknown }) {
+  return event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')
 }
 
 export default function DataTable<T>({ rows, columns, rowKey, storageKey, empty = '暂无数据', onRowClick, sortKey, sortDir = 'asc', onSortChange }: Props<T>) {
@@ -66,7 +78,13 @@ export default function DataTable<T>({ rows, columns, rowKey, storageKey, empty 
   const virtual = sorted.length > 500
   const first = virtual ? Math.max(0, Math.floor(scrollTop / rowHeight) - 5) : 0
   const shown = sorted.slice(first, virtual ? Math.min(sorted.length, first + 26) : sorted.length)
-  const header = <thead><tr>{visibleColumns.map((column) => <th key={column.key} className={column.className} title={column.title} style={{ width: column.width }}>{column.sortable === false ? <span>{column.label}</span> : <button type="button" className="btn btn-ghost" aria-sort={activeSort?.key === column.key ? activeSort.direction === 'asc' ? 'ascending' : 'descending' : 'none'} onClick={() => sortColumn(column.key)}>{column.label}</button>}</th>)}</tr></thead>
-  const body = <tbody>{shown.map((row, index) => <tr key={rowKey(row, first + index)} onClick={() => onRowClick?.(row)}>{visibleColumns.map((column) => <td key={column.key} className={column.className}>{column.render(row)}</td>)}</tr>)}</tbody>
+  const header = <thead><tr>{visibleColumns.map((column) => <th key={column.key} className={column.className} title={column.title} style={{ width: column.width }} aria-sort={headerAriaSort(column.sortable !== false, activeSort, column.key)}>{column.sortable === false ? <span>{column.label}</span> : <button type="button" className="btn btn-ghost" onClick={() => sortColumn(column.key)}>{column.label}</button>}</th>)}</tr></thead>
+  const rowKeyDown = (row: T) => (event: KeyboardEvent<HTMLTableRowElement>) => {
+    if (!isRowActivation(event)) return
+    event.preventDefault()
+    onRowClick?.(row)
+  }
+  const body = <tbody>{shown.map((row, index) => <tr key={rowKey(row, first + index)} onClick={() => onRowClick?.(row)}
+    {...(onRowClick ? { tabIndex: 0, onKeyDown: rowKeyDown(row), className: 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]' } : {})}>{visibleColumns.map((column) => <td key={column.key} className={column.className}>{column.render(row)}</td>)}</tr>)}</tbody>
   return <div className="grid gap-2"><details className="text-xs"><summary className="cursor-pointer text-[var(--ink-2)]">列显示</summary><div className="mt-1 flex flex-wrap gap-2">{columns.map((column) => <label key={column.key} className="inline-flex items-center gap-1"><input type="checkbox" checked={!hidden.has(column.key)} onChange={() => toggleColumn(column.key)} />{column.label}</label>)}</div></details>{sorted.length === 0 ? <div className="empty">{empty}</div> : <div className="table-scroll" onScroll={virtual ? (event) => setScrollTop(event.currentTarget.scrollTop) : undefined} style={virtual ? { maxHeight: 620, overflowY: 'auto' } : undefined}>{virtual ? <div style={{ height: sorted.length * rowHeight, position: 'relative' }}><table className="table" style={{ position: 'absolute', top: first * rowHeight, left: 0, right: 0 }}>{header}{body}</table></div> : <table className="table">{header}{body}</table>}</div>}</div>
 }

@@ -1,4 +1,4 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, signedPct } from './fmt'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Play, Plus, Save, Trash2 } from 'lucide-react'
 import { api, type CustomStrategyItem, type RotationResult, type RotationSpec } from './api'
@@ -177,13 +177,13 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
           <StrategyRebalance key={JSON.stringify(result.spec)} input={{ spec: { rotation: result.spec } }} />
           <EChart option={chart} height={300} />
           <div className="table-scroll"><table className="table static"><thead><tr><th>区间</th><th>轮动收益</th><th>基准收益</th><th>最大回撤</th><th>夏普</th></tr></thead><tbody>
-            {([['全样本', result.summary], ['样本内', result.inSample], ['样本外', result.outSample]] as const).map(([label, row]) => row && <tr key={label}><th scope="row">{label}</th><td>{percent(row.totalRet)}</td><td>{percent(row.benchRet)}</td><td>{percent(row.maxDD)}</td><td>{fmtNumber(row.sharpe,2)}</td></tr>)}
+            {([['全样本', result.summary], ['样本内', result.inSample], ['样本外', result.outSample]] as const).map(([label, row]) => row && <tr key={label}><th scope="row">{label}</th><td>{signedPct(row.totalRet)}</td><td>{signedPct(row.benchRet)}</td><td>{percent(row.maxDD)}</td><td>{fmtNumber(row.sharpe,2)}</td></tr>)}
           </tbody></table></div>
         </section>
         <section className="panel p-4"><h2 className="mt-0 text-base font-semibold">持仓占比</h2><EChart option={holdings} height={260} /></section>
         <section className="panel p-4"><h2 className="mt-0 text-base font-semibold">分年度收益</h2>
           <div className="table-scroll"><table className="table static"><thead><tr><th>年度</th><th>轮动</th><th>基准</th><th>超额</th><th>最大回撤</th></tr></thead><tbody>
-            {result.yearly.map((row) => <tr key={row.year}><th scope="row">{row.year}</th><td>{percent(row.return)}</td><td>{percent(row.benchmark)}</td><td>{percent(row.excess)}</td><td>{percent(row.maxDD)}</td></tr>)}
+            {result.yearly.map((row) => <tr key={row.year}><th scope="row">{row.year}</th><td>{signedPct(row.return)}</td><td>{signedPct(row.benchmark)}</td><td>{signedPct(row.excess)}</td><td>{percent(row.maxDD)}</td></tr>)}
           </tbody></table></div>
         </section>
         <TradeDetails trades={result.trades ?? []} filename="rotation-trades.csv" />

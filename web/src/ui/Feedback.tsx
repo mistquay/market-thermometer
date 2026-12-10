@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react'
 
 export type ToastKind = 'success' | 'error' | 'warn' | 'info'
@@ -46,8 +47,23 @@ const Ctx = createContext<FeedbackCtx>({
   confirm: () => Promise.resolve(false),
 })
 
+// WP-10：模态 <dialog> 在浏览器顶层渲染，并让页面其余部分 inert（读屏也读不到）。
+// 打开中的模态弹窗把自己登记为 toast 宿主，toast 堆叠就 portal 进最上层的弹窗里，既不被遮罩压住，也仍可读、可关。
+export type RegisterToastHost = (host: HTMLElement) => () => void
+const ToastHostCtx = createContext<RegisterToastHost>(() => () => {})
+
+/** 供模态弹窗在打开期间登记为 toast 宿主；返回注销函数。没有 FeedbackProvider 时为空操作。 */
+export function useToastHost(): RegisterToastHost {
+  return useContext(ToastHostCtx)
+}
+
 export function FeedbackProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([])
+  const [hosts, setHosts] = useState<HTMLElement[]>([])
+  const registerHost = useCallback<RegisterToastHost>((host) => {
+    setHosts((current) => [...current.filter((item) => item !== host), host])
+    return () => setHosts((current) => current.filter((item) => item !== host))
+  }, [])
   const [dialog, setDialog] = useState<ConfirmRequest | null>(null)
   const pending = useRef<ConfirmRequest | null>(null)
   const nextId = useRef(1)
@@ -110,7 +126,8 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     if (!element.open) element.showModal()
     const initial = dialog.danger ? cancelBtnRef : confirmBtnRef
     initial.current?.focus()
-  }, [dialog])
+    return registerHost(element)
+  }, [dialog, registerHost])
 
   useEffect(() => () => {
     pending.current?.resolve(false)
@@ -119,10 +136,11 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
 
   return (
     <Ctx.Provider value={{ toast: toast.current, confirm }}>
+     <ToastHostCtx.Provider value={registerHost}>
       {children}
 
-      {/* 右上角 Toast 轻提示堆叠 */}
-      <div
+      {/* 右上角 Toast 轻提示堆叠；有模态弹窗打开时渲染进最上层弹窗（见 useToastHost） */}
+      {portalInto(hosts.at(-1), <div
         className="pointer-events-none fixed top-16 right-4 left-4 z-[60] flex flex-col gap-2 sm:left-auto sm:w-96 sm:max-w-sm"
         aria-live="polite"
         aria-relevant="additions"
@@ -154,7 +172,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
             </div>
           )
         })}
-      </div>
+      </div>)}
 
       {/* 居中模态确认框 */}
       {dialog && (
@@ -214,8 +232,13 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
           </div>
         </dialog>
       )}
+     </ToastHostCtx.Provider>
     </Ctx.Provider>
   )
+}
+
+function portalInto(host: HTMLElement | undefined, node: ReactNode) {
+  return host ? createPortal(node, host) : node
 }
 
 export function useToast() {

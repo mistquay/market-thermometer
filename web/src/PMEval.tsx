@@ -1,4 +1,4 @@
-import { fmtNumber, pct, usdMoney } from './fmt'
+import { fmtNumber, pct, signedPct, usdMoney } from './fmt'
 import { KpiStrip } from './ui/KpiStrip'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { FlaskConical, Play } from 'lucide-react'
@@ -412,7 +412,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
               { label: '回放净盈亏', value: signedMoney(rep.replay.netPnl), sub: `成交 ${rep.replay.executed} 笔 · 胜率 ${pct(rep.replay.winRate)}` },
               {
                 label: '成交额 ROI / 手续费',
-                value: `${fmtNumber(rep.replay.roiOnVolume * 100,2)}%`,
+                value: signedPct(rep.replay.roiOnVolume, 2),
                 tone: rep.replay.roiOnVolume >= 0 ? 'us-up' : 'us-down',
                 sub: `额 ${usdMoney(rep.replay.totalGross)} · 费 ${usdMoney(rep.replay.totalFees)}`,
               },

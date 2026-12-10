@@ -1,4 +1,4 @@
-import { fmtNumber, dir, money, pct, signedPct } from './fmt'
+import { fmtNumber, dir, money, pct, signedMoney, signedPct } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Plus, RefreshCw, Search, Trash2, Wallet, X } from 'lucide-react'
 import { api, ApiError, type PortfolioData, type SecurityHit, type SimAccount, type SimOrder, type SimParams, type SimPlan, type SimView } from './api'
@@ -265,7 +265,7 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
     {
       k: '最大回撤 / 费用',
       v: st ? signedPct(st.maxDD, 2) : '—',
-      sub: `已实现 ${money(s.realized)} · 成交 ${st?.filledOrders ?? 0} 笔 · 费 ${money(s.fees)}`,
+      sub: `已实现 ${signedMoney(s.realized)} · 成交 ${st?.filledOrders ?? 0} 笔 · 费 ${money(s.fees)}`,
       cls: st && st.maxDD < -0.0005 ? 'down' : '',
     },
   ]
@@ -320,7 +320,7 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
                   <td className="num mono">{money(p.cost)}</td>
                   <td className="num mono">{fmtNumber(p.price,3)} <span className="muted small">{p.priceDate.slice(5)}</span></td>
                   <td className="num mono">{money(p.value)}</td>
-                  <td className={`num mono ${simDir(p.pnl)}`}>{money(p.pnl)}</td>
+                  <td className={`num mono ${simDir(p.pnl)}`}>{signedMoney(p.pnl)}</td>
                   <td className="num mono">{fmtNumber((p.value / s.equity) * 100,1)}%</td>
                 </tr>
               ))}
@@ -417,6 +417,7 @@ function OrderForm({ accountId, onPlaced, onError }: { accountId: number; onPlac
         <div ref={boxRef} className="relative min-w-60 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-3)]" />
           <input
+            aria-label="搜索下单标的"
             placeholder={code ? `已选 ${code}${selectedName ? ' ' + selectedName : ''}，可重新搜索` : '搜索股票或场内基金…'}
             value={q}
             onFocus={() => hits.length > 0 && setOpen(true)}
@@ -424,7 +425,7 @@ function OrderForm({ accountId, onPlaced, onError }: { accountId: number; onPlac
             className="h-8.5 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] pr-8 pl-9 text-sm text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] focus:outline-none"
           />
           {q && (
-            <button type="button" onClick={() => { setQ(''); setHits([]); setOpen(false) }} className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[var(--ink-3)] hover:text-[var(--ink)]">
+            <button type="button" aria-label="清空搜索" onClick={() => { setQ(''); setHits([]); setOpen(false) }} className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[var(--ink-3)] hover:text-[var(--ink)]">
               <X className="h-3.5 w-3.5" />
             </button>
           )}
@@ -445,13 +446,13 @@ function OrderForm({ accountId, onPlaced, onError }: { accountId: number; onPlac
             </ul>
           )}
         </div>
-        <div className="seg">
-          <button className={side === 'buy' ? 'on' : ''} onClick={() => setSide('buy')}>买入</button>
-          <button className={side === 'sell' ? 'on' : ''} onClick={() => setSide('sell')}>卖出</button>
+        <div className="seg" role="group" aria-label="委托方向">
+          <button type="button" className={side === 'buy' ? 'on' : ''} aria-pressed={side === 'buy'} onClick={() => setSide('buy')}>买入</button>
+          <button type="button" className={side === 'sell' ? 'on' : ''} aria-pressed={side === 'sell'} onClick={() => setSide('sell')}>卖出</button>
         </div>
-        <input className="pf-weight" type="number" step={100} min={0} value={qty} onChange={(e) => setQty(e.target.valueAsNumber || 0)} />
-        <input className="sim-note" placeholder="备注（可空）" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
-        <button className="btn btn-primary" disabled={busy || !code || qty <= 0} onClick={submit}>提交委托</button>
+        <input className="pf-weight" type="number" step={100} min={0} value={qty} aria-label="委托股数" title="委托股数（股）" onChange={(e) => setQty(e.target.valueAsNumber || 0)} />
+        <input className="sim-note" placeholder="备注（可空）" aria-label="委托备注" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
+        <button type="button" className="btn btn-primary" disabled={busy || !code || qty <= 0} onClick={submit}>提交委托</button>
       </div>
     </section>
   )
