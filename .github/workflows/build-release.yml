@@ -206,7 +206,8 @@ jobs:
         run: |
           test -z "$(gofmt -l cmd internal)"
           go vet ./...
-          go test ./...
+          # 发布产物是 CGO=0，CGO=0 的测试由 ci.yml 的 go-portable 负责；这里测 DuckDB 路径。
+          CGO_ENABLED=1 go test ./...
 
       - name: Cross-compile multi-arch binaries
         shell: bash
