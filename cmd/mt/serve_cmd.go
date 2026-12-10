@@ -136,6 +136,9 @@ func cmdServe(args []string) error {
 	}
 
 	eventSyncer := job.NewEventSyncer(a.store, events.New(directHTTP(25*time.Second)))
+	// V3 首次初始化：-schedule=true 时发现核心历史为空或不全就自动开始；关闭定时任务时只响应手动开始。
+	initializer := job.NewInitializer(a.runner)
+	initializer.SetAuto(*schedule)
 	webSrv := web.New(web.Options{
 		PasswordHash:       a.cfg.AdminPasswordHash,
 		TrustProxy:         trust,
@@ -161,6 +164,7 @@ func cmdServe(args []string) error {
 		News:               a.news,
 		TDXMonitor:         a.tdxMonitor,
 		Events:             eventSyncer,
+		Init:               initializer,
 		Research: job.NewResearchData(a.store, job.LiveResearchSources{
 			Client: research.New(directHTTP(20 * time.Second)), Cninfo: cninfo.New(directHTTP(20 * time.Second)),
 		}),
@@ -178,6 +182,7 @@ func cmdServe(args []string) error {
 	a.runner.Go(func(ctx context.Context) { strategyWatcher.Run(ctx, webSrv.PushResearchBriefAfterSync) })
 	a.runner.Go(webSrv.RunPriceAlerts)
 	a.runner.Go(func(ctx context.Context) { job.RunSourceHealthFlush(ctx, a.store, job.SourceHealthFlushInterval) })
+	a.runner.Go(initializer.Run)
 	if *schedule {
 		a.runner.Go(webSrv.RunIndexWarmup)
 	}
