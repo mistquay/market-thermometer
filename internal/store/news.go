@@ -52,6 +52,7 @@ type NewsQuery struct {
 	Unread    bool
 	Now       int64
 	IDs       []string // 按 id 精确查找（资讯详情深链）
+	Sources   []string // 只看这些来源
 }
 
 func (s *Store) migrateNews() error {
@@ -294,6 +295,12 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 		where = append(where, "EXISTS (SELECT 1 FROM news_code c WHERE c.id=n.id AND c.code IN ("+ph+"))")
 		for _, code := range q.Codes {
 			args = append(args, code)
+		}
+	}
+	if sources := cleanNewsIDs(q.Sources); len(sources) > 0 {
+		where = append(where, "n.source IN ("+strings.TrimSuffix(strings.Repeat("?,", len(sources)), ",")+")")
+		for _, source := range sources {
+			args = append(args, source)
 		}
 	}
 	if ids := cleanNewsIDs(q.IDs); len(ids) > 0 {

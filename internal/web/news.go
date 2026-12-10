@@ -42,6 +42,9 @@ func (s *Server) news(w http.ResponseWriter, r *http.Request) {
 			query.BeforeID = newsCursorID(parts[1])
 		}
 	}
+	if raw := strings.TrimSpace(q.Get("sources")); raw != "" {
+		query.Sources = strings.FieldsFunc(raw, func(r rune) bool { return r == ',' })
+	}
 	if id := strings.TrimSpace(q.Get("id")); id != "" {
 		query.IDs = []string{newsCursorID(id)}
 	}
@@ -97,6 +100,61 @@ func (s *Server) newsEvent(hub *job.NewsHub, item ds.NewsItem) job.NewsEvent {
 	ev.Names = rec[0].Names
 	ev.Mine = hub.Interested(ctx, item)
 	return ev
+}
+
+// newsQuotes 批量取资讯关联证券的实时涨跌（腾讯快照一次请求，最多 50 只），资讯列表与详情显示“名称 代码 涨跌”用。
+// 只读，不进库；行情源失败时返回 502，前端只隐藏涨跌、不影响资讯本身。
+func (s *Server) newsQuotes(w http.ResponseWriter, r *http.Request) {
+	raw := strings.FieldsFunc(r.URL.Query().Get("codes"), func(r rune) bool { return r == ',' || r == ' ' })
+	if len(raw) > 50 {
+		writeErr(w, http.StatusBadRequest, "一次最多 50 只证券")
+		return
+	}
+	requests := []job.StockQuoteRequest{}
+	seen := map[string]bool{}
+	for _, code := range raw {
+		if !reFundCode.MatchString(code) {
+			writeErr(w, http.StatusBadRequest, "证券代码无效")
+			return
+		}
+		if seen[code] {
+			continue
+		}
+		seen[code] = true
+		requests = append(requests, job.StockQuoteRequest{Kind: newsCodeKind(code), Code: code})
+	}
+	type newsQuote struct {
+		Price     float64 `json:"price"`
+		ChangePct float64 `json:"changePct"`
+		Trading   bool    `json:"trading"`
+		Time      string  `json:"time"`
+	}
+	out := map[string]newsQuote{}
+	if len(requests) == 0 {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	quotes, err := s.intraday.fetchTencentQuotes(r.Context(), requests, s.now())
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "行情源暂时不可用")
+		return
+	}
+	for _, req := range requests {
+		if q, ok := quotes[req.Kind+":"+req.Code]; ok && q.Price > 0 {
+			out[req.Code] = newsQuote{Price: q.Price, ChangePct: q.ChangePct, Trading: q.Trading, Time: q.Time}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// newsCodeKind 与前端 newsCodeKind 一致：场内基金代码段归 fund，其余按股票。
+func newsCodeKind(code string) string {
+	for _, prefix := range []string{"15", "16", "50", "51", "56", "58"} {
+		if strings.HasPrefix(code, prefix) {
+			return store.SecFund
+		}
+	}
+	return store.SecStock
 }
 
 // newsCounts 返回最近 24 小时各分类的事件数与未读数（资讯页左栏、顶栏铃铛共用）。

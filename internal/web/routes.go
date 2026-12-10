@@ -117,6 +117,7 @@ func (s *Server) registerMarketRoutes(api *http.ServeMux) {
 func (s *Server) registerNewsRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/news", s.auth(s.news))
 	api.HandleFunc("GET /api/news/counts", s.auth(s.newsCounts))
+	api.HandleFunc("GET /api/news/quotes", s.auth(s.newsQuotes))
 	api.HandleFunc("POST /api/news/read", s.auth(s.newsRead))
 	api.HandleFunc("POST /api/news/feedback", s.auth(s.newsFeedback))
 }

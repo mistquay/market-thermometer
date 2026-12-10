@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,5 +84,28 @@ func TestNewsV11CategoryCountsAndRead(t *testing.T) {
 	}
 	if w := do(h, http.MethodPost, "/api/news/feedback", `{"id":"cls:1","expected":"bogus"}`, cookies, "http://mt.local"); w.Code != http.StatusBadRequest {
 		t.Fatalf("非法反馈应 400：%d", w.Code)
+	}
+}
+
+func TestNewsV11QuotesValidationAndSources(t *testing.T) {
+	h, st := newTestServerStore(t)
+	now := time.Now().UnixMilli()
+	if _, err := st.SaveNews(context.Background(), []ds.NewsItem{
+		{ID: "cls:1", Source: "cls_telegraph", TS: now, Title: "a", Market: "cn"},
+		{ID: "sina:1", Source: "sina_724", TS: now, Title: "b", Market: "cn"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cookies := testAdminCookies(t, h)
+	if w := do(h, http.MethodGet, "/api/news/quotes?codes=abc", "", cookies, ""); w.Code != http.StatusBadRequest {
+		t.Fatalf("非法代码应 400：%d", w.Code)
+	}
+	if w := do(h, http.MethodGet, "/api/news/quotes", "", cookies, ""); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "{}" {
+		t.Fatalf("空代码应返回空对象：%d %q", w.Code, w.Body.String())
+	}
+	w := do(h, http.MethodGet, "/api/news?sources=sina_724", "", cookies, "")
+	var list []store.NewsRecord
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0].Source != "sina_724" {
+		t.Fatalf("按来源筛选=%+v err=%v", list, err)
 	}
 }
