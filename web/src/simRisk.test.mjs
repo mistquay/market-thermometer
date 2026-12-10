@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { parseCodeList, formatCodeList, riskSummary, EMPTY_RISK_RULES } from './simRisk.mjs'
+import { parseCodeList, formatCodeList, riskSummary, EMPTY_RISK_RULES } from './simRisk.ts'
 
 const read = name => readFile(new URL(`./${name}`, import.meta.url), 'utf8')
 
