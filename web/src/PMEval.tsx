@@ -534,7 +534,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
                       <td className="num mono small">{tr.status === 'filled' ? signedMoney(tr.pnl) : '—'}</td>
                       <td className="small">
                         {tr.status === 'filled' ? (
-                          <span className={`tag ${tr.won ? 'tag-ok' : 'tag-bad'}`}>{tr.won ? '赢' : '输'}</span>
+                          <span className={`tag ${tr.won ? 'tag-us-up' : 'tag-us-down'}`}>{tr.won ? '赢' : '输'}</span>
                         ) : (
                           <span className="tag tag-muted">{SKIP_LABEL[tr.skipReason] ?? tr.skipReason}</span>
                         )}

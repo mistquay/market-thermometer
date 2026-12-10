@@ -259,7 +259,7 @@ export default function History() {
           itemStyle: { color: inkMain },
           areaStyle: hasOverlay
             ? undefined
-            : { color: inkMain, opacity: theme === 'dark' ? 0.1 : 0.08 },
+            : { color: inkMain, opacity: theme === 'dark' ? 0.07 : 0.06 },
         },
         ...extraIndexSeries,
         {

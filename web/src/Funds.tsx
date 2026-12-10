@@ -231,7 +231,7 @@ export default function Funds() {
           data: filteredNavs.map((n) => n.accNav),
           lineStyle: { width: 2.2, color: accent },
           itemStyle: { color: accent },
-          areaStyle: { color: accent, opacity: theme === 'dark' ? 0.22 : 0.14 },
+          areaStyle: { color: accent, opacity: theme === 'dark' ? 0.15 : 0.1 },
         },
         {
           name: '单位净值',

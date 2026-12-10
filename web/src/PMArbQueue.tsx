@@ -509,7 +509,7 @@ export function ArbAndQueuePanel({ accounts }: { accounts: PMAccountView[] }) {
                     )}
                   </td>
                   <td>
-                    <span className={`tag ${tr.side === 'BUY' ? 'tag-ok' : 'tag-bad'}`}>{tr.side}</span>
+                    <span className={`tag ${tr.side === 'BUY' ? 'tag-us-up' : 'tag-us-down'}`}>{tr.side}</span>
                   </td>
                   <td className="max-w-[320px] truncate">
                     {tr.eventSlug ? (

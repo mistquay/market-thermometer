@@ -547,7 +547,7 @@ export default function Overview() {
           data: data.recent.map((r) => r.tS),
           lineStyle: { width: 2.2, color: accent },
           itemStyle: { color: accent },
-          areaStyle: { color: accent, opacity: chartTheme.theme === 'dark' ? 0.24 : 0.16 },
+          areaStyle: { color: accent, opacity: chartTheme.theme === 'dark' ? 0.17 : 0.11 },
           markArea: {
             silent: true,
             data: [

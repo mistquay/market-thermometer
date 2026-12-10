@@ -347,6 +347,9 @@
   /* A 股方向语义（利好 / 上涨 → 红，利空 / 下跌 → 绿），不要用 tag-bad / tag-ok 表达涨跌 */
   .tag-up { color: var(--cn-up); background: color-mix(in srgb, var(--cn-up) 14%, transparent); }
   .tag-down { color: var(--cn-down); background: color-mix(in srgb, var(--cn-down) 14%, transparent); }
+  /* USD 市场（加密、Polymarket）方向：绿盈红亏 */
+  .tag-us-up { color: var(--us-up); background: color-mix(in srgb, var(--us-up) 14%, transparent); }
+  .tag-us-down { color: var(--us-down); background: color-mix(in srgb, var(--us-down) 14%, transparent); }
   .tag-muted { color: var(--ink-2); background: color-mix(in srgb, var(--ink) 7%, transparent); }
 
   .chip {
