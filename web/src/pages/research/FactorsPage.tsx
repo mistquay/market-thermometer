@@ -35,14 +35,14 @@ export default function FactorsPage() {
           <a className="btn btn-ghost no-underline" href={pageHref('screener')}>用因子选股</a>
           <button type="button" className="btn" disabled={busy} onClick={load}>
             <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin motion-reduce:animate-none' : ''}`} aria-hidden />
-            重新计算
+            刷新结果
           </button>
         </div>
       </div>
       {error
         ? <ErrorState title="因子研究计算失败" error={error} onRetry={load} />
         : busy && !research
-          ? <LoadingState label="因子研究计算中…" />
+          ? <section className="panel"><LoadingState inline className="px-4 py-5" label="正在逐月统计全市场股票的因子表现，首次计算约需 10–30 秒；算完会缓存，再打开很快。" /></section>
           : research && <FactorResearchPanel research={research} />}
     </div>
   )
