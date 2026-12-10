@@ -85,6 +85,9 @@ type TDXMonitor struct {
 	warmOnce   sync.Once
 	autoStart  bool          // 首次读取时懒启动采集（测试关闭，由用例直接驱动 unusualStep）
 	warmWait   time.Duration // 尚无数据时读取方最多等待多久
+
+	hookMu      sync.RWMutex
+	unusualHook func(ctx context.Context, day string, items []UnusualItem) // V6：每轮采集后交给信号战绩记录
 }
 
 func NewTDXMonitor(st *store.Store) *TDXMonitor {
