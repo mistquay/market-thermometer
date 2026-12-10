@@ -29,6 +29,9 @@ func TestFactorResearchSufficiencyThreshold(t *testing.T) {
 	if s.Sufficient || !strings.Contains(s.Reason, "300 只股票 × 24 个月") || !strings.Contains(s.Reason, "单月最多 4 只") {
 		t.Fatalf("样本不足的白话原因缺少当前与需要的数量：%+v", s)
 	}
+	if s := factorResearchSufficiency(0, 0); s.Sufficient || !strings.Contains(s.Reason, "本地还没有可用的个股日线") {
+		t.Fatalf("空库的白话原因：%+v", s)
+	}
 }
 
 // 样本不足时不返回全零的因子统计：factors 为空数组（不是 null，也不是 7 行 0）。
@@ -92,6 +95,7 @@ func TestBreadthSufficiencyUsesCoverageAndAbsoluteFloor(t *testing.T) {
 		compared, listed int
 		want             bool
 	}{
+		{0, 0, false},       // 空库
 		{6, 0, false},       // 只有几只自选股
 		{999, 0, false},     // 未同步清单时按绝对下限 1000
 		{1000, 0, true},     // 清单为空时达到下限即可
@@ -101,7 +105,11 @@ func TestBreadthSufficiencyUsesCoverageAndAbsoluteFloor(t *testing.T) {
 	}
 	for _, c := range cases {
 		got := breadthSufficiency(c.compared, c.listed)
-		if got.Sufficient != c.want || (!c.want && !strings.Contains(got.Reason, fmt.Sprintf("只覆盖 %d 只", c.compared))) {
+		wantReason := fmt.Sprintf("只覆盖 %d 只", c.compared)
+		if c.compared == 0 {
+			wantReason = "本地还没有全市场个股日线（至少需要 1000 只）"
+		}
+		if got.Sufficient != c.want || (!c.want && !strings.Contains(got.Reason, wantReason)) {
 			t.Fatalf("breadthSufficiency(%d,%d) = %+v", c.compared, c.listed, got)
 		}
 	}
@@ -113,7 +121,7 @@ func TestMarketBreadthOnEmptyStoreIsInsufficient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Sufficient || !strings.Contains(out.Reason, "只覆盖 0 只") {
+	if out.Sufficient || !strings.Contains(out.Reason, "还没有全市场个股日线") {
 		t.Fatalf("空库广度应为 sufficient:false：%+v", out.Sufficiency)
 	}
 }

@@ -29,6 +29,10 @@ func factorResearchSufficiency(maxStocks, eligibleMonths int) Sufficiency {
 	if eligibleMonths >= factorResearchMinMonths {
 		return Enough()
 	}
+	if maxStocks == 0 {
+		return Lacking("因子研究需要至少 %d 只股票 × %d 个月的复权日线，本地还没有可用的个股日线",
+			factorResearchMinStocks, factorResearchMinMonths)
+	}
 	return Lacking("因子研究需要至少 %d 只股票 × %d 个月的复权日线，当前只有 %d 个月满足（单月最多 %d 只股票）",
 		factorResearchMinStocks, factorResearchMinMonths, eligibleMonths, maxStocks)
 }
@@ -44,6 +48,9 @@ func breadthSufficiency(compared, listed int) Sufficiency {
 	need := max(breadthMinStocks, int(float64(listed)*breadthMinCoverage+0.999))
 	if compared >= need {
 		return Enough()
+	}
+	if compared == 0 {
+		return Lacking("本地还没有全市场个股日线（至少需要 %d 只）", need)
 	}
 	if listed > 0 {
 		return Lacking("全市场个股日线只覆盖 %d 只（在市 %d 只，至少需要 %d 只）", compared, listed, need)

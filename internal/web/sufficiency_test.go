@@ -36,7 +36,7 @@ func TestStatisticsEndpointsReportInsufficientOnEmptyStore(t *testing.T) {
 		method, path, body, reason string
 	}{
 		{"GET", "/api/screener/factor-research", "", "300 只股票"},
-		{"GET", "/api/market/breadth-detail", "", "只覆盖 0 只"},
+		{"GET", "/api/market/breadth-detail", "", "还没有全市场个股日线"},
 		{"GET", "/api/sector-etfs", "", "只有 0 只"},
 		{"POST", "/api/backtest", `{}`, "尚未同步"},
 	} {
