@@ -14,6 +14,8 @@ export type PageMeta = {
   workspace: WorkspaceKey
   moduleKey?: string // 对应「插件与模块」开关；未设置表示常驻
   crumb?: string // 面包屑末级的简称（缺省用 label）
+  /** 只匹配路由本身，不吃后续路径段（研究首页 #/research：#/research/未知 回落首页规范地址）。 */
+  exact?: boolean
 }
 
 /** primary：顶栏直接平铺；menu：顶栏下拉（研究）；icon：顶栏右侧图标菜单（系统）。 */
@@ -27,11 +29,11 @@ export const WORKSPACES: WorkspaceMeta[] = [
   { key: 'screener', label: '选股', pages: ['screener'], display: 'primary' },
   { key: 'strategy', label: '策略与战绩', pages: ['backtest', 'signals'], display: 'primary' },
   { key: 'portfolio', label: '组合与模拟盘', pages: ['portfolio', 'sim', 'calendar'], display: 'primary' },
-  { key: 'research', label: '研究', pages: ['history', 'temperature-lab', 'ai', 'notes', 'crypto', 'predict'], display: 'menu' },
+  { key: 'research', label: '研究', pages: ['research', 'history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes', 'crypto', 'predict'], display: 'menu' },
   { key: 'system', label: '系统', pages: ['data', 'quality', 'plugins', 'settings'], display: 'icon' },
 ]
 
-// 全部 20 个路由页。
+// 全部 23 个路由页。
 export const PAGE_META: PageMeta[] = [
   { path: 'overview', route: 'today', label: '今日', workspace: 'today' },
   { path: 'quote', route: 'watch', label: '自选与看盘', workspace: 'watch', crumb: '看盘' },
@@ -43,8 +45,12 @@ export const PAGE_META: PageMeta[] = [
   { path: 'portfolio', route: 'portfolio', label: '组合与定投', workspace: 'portfolio', moduleKey: 'portfolio' },
   { path: 'sim', route: 'portfolio/sim', label: '模拟交易', workspace: 'portfolio', moduleKey: 'sim' },
   { path: 'calendar', route: 'portfolio/calendar', label: '事件日历', workspace: 'portfolio', moduleKey: 'portfolio' },
+  // V16：研究区首页（方案第 5、6 节），列出全部研究工具与默认关闭的全球市场。
+  { path: 'research', route: 'research', label: '研究首页', workspace: 'research', crumb: '首页', exact: true },
   { path: 'history', route: 'research/history', label: '估值与历史', workspace: 'research' },
   { path: 'temperature-lab', route: 'research/temperature-lab', label: '温度计实验室', workspace: 'research', moduleKey: 'backtest' },
+  { path: 'factors', route: 'research/factors', label: '因子研究', workspace: 'research' },
+  { path: 'combo', route: 'research/combo', label: '多策略母组合', workspace: 'research', moduleKey: 'backtest' },
   { path: 'ai', route: 'research/ai', label: 'AI 工作台', workspace: 'research' }, // P10-C1 常驻（未配置模型时页面内引导）
   { path: 'notes', route: 'research/notes', label: '研究笔记', workspace: 'research', moduleKey: 'notes' },
   { path: 'crypto', route: 'research/crypto', label: '加密行情', workspace: 'research', moduleKey: 'crypto' },
@@ -76,16 +82,27 @@ export const LEGACY_ROUTES: Record<string, string> = {
   crypto: 'research/crypto',
   predict: 'research/predict',
   global: 'research/crypto',
+  factors: 'research/factors',
+  combo: 'research/combo',
   data: 'system/data',
   quality: 'system/quality',
   plugins: 'system/plugins',
   settings: 'system/settings',
 }
 
+/**
+ * 新路由内部的子路径别名（整段替换，之后的路径与查询串保留）。
+ * #/research/valuation：V8 方案里旧首页估值雷达的临时落点，研究区首页上线后指向“估值与历史”。
+ */
+export const SUB_ROUTE_ALIASES: Record<string, string> = {
+  'research/valuation': 'research/history',
+  'research/global': 'research/crypto',
+}
+
 const PAGE_BY_PATH = new Map(PAGE_META.map((page) => [page.path, page]))
 const WORKSPACE_BY_KEY = new Map(WORKSPACES.map((workspace) => [workspace.key, workspace]))
 // 路由按段数从多到少排列，最长前缀优先（watch/funds 先于 watch）。
-const ROUTES = PAGE_META.map((page) => ({ page: page.path, segments: page.route.split('/') }))
+const ROUTES = PAGE_META.map((page) => ({ page: page.path, segments: page.route.split('/'), exact: page.exact === true }))
   .sort((a, b) => b.segments.length - a.segments.length)
 
 export function pageMeta(path: string): PageMeta | undefined {
@@ -211,8 +228,11 @@ export function resolveHash(hash: string): ResolvedRoute {
   let segments = raw
   const legacy = raw.length ? LEGACY_ROUTES[raw[0]] : undefined
   if (legacy) segments = [...legacy.split('/'), ...raw.slice(1)]
+  const sub = segments.length >= 2 ? SUB_ROUTE_ALIASES[`${segments[0]}/${segments[1]}`] : undefined
+  if (sub) segments = [...sub.split('/'), ...segments.slice(2)]
   for (const route of ROUTES) {
     if (route.segments.length > segments.length) continue
+    if (route.exact && route.segments.length !== segments.length) continue
     if (route.segments.every((segment, index) => segments[index] === segment)) {
       const rest = segments.slice(route.segments.length).map(decodeSegment)
       const page = PAGE_BY_PATH.get(route.page)!

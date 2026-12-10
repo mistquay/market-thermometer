@@ -9,8 +9,8 @@ import { MODULE_DEFS, defaultModules, minimalModules, withModuleDefaults } from 
 const allOn = { backtest: true, portfolio: true, sim: true, notes: true, crypto: true, predict: true }
 const allOff = { backtest: false, portfolio: false, sim: false, notes: false, crypto: false, predict: false }
 
-test('every page belongs to exactly one workspace and all 20 routes are declared once', () => {
-  assert.equal(PAGE_META.length, 20)
+test('every page belongs to exactly one workspace and all 23 routes are declared once', () => {
+  assert.equal(PAGE_META.length, 23)
   const declared = WORKSPACES.flatMap((ws) => ws.pages)
   assert.equal(new Set(declared).size, declared.length, 'no page listed twice')
   assert.deepEqual([...declared].sort(), PAGE_META.map((page) => page.path).sort())
@@ -34,7 +34,8 @@ test('top navigation follows plan section 6.1: eight first-level entries in orde
   assert.equal(routeOf.screener, 'screener')
   assert.ok(routeOf.backtest.startsWith('strategy') && routeOf.signals.startsWith('strategy'))
   assert.ok(['portfolio', 'sim', 'calendar'].every((path) => routeOf[path].startsWith('portfolio')))
-  assert.ok(['history', 'temperature-lab', 'ai', 'notes', 'crypto', 'predict'].every((path) => routeOf[path].startsWith('research/')))
+  assert.equal(routeOf.research, 'research')
+  assert.ok(['history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes', 'crypto', 'predict'].every((path) => routeOf[path].startsWith('research/')))
   assert.ok(['data', 'quality', 'plugins', 'settings'].every((path) => routeOf[path].startsWith('system/')))
 })
 
@@ -71,6 +72,9 @@ test('every legacy hash opens the matching new page (old bookmarks keep working)
     '#/crypto': ['crypto', '#/research/crypto'],
     '#/predict': ['predict', '#/research/predict'],
     '#/global': ['crypto', '#/research/crypto'],
+    '#/research': ['research', '#/research'],
+    '#/factors': ['factors', '#/research/factors'],
+    '#/combo': ['combo', '#/research/combo'],
     '#/portfolio': ['portfolio', '#/portfolio'],
     '#/sim': ['sim', '#/portfolio/sim'],
     '#/calendar': ['calendar', '#/portfolio/calendar'],
@@ -89,7 +93,7 @@ test('every legacy hash opens the matching new page (old bookmarks keep working)
   for (const [old, next] of Object.entries(LEGACY_ROUTES)) {
     assert.ok(PAGE_META.some((page) => page.route === next), `${old} → ${next} is a real route`)
   }
-  // 原来的 19 个页面键全部可以作为旧 hash 打开。
+  // 页面键都可以作为 hash 打开（原来的 19 个旧页面键，加上研究首页、因子研究、多策略母组合）。
   for (const page of PAGE_META.filter((item) => item.path !== 'news')) {
     assert.equal(resolveHash(`#/${page.path}`).page, page.path, `#/${page.path}`)
   }
@@ -133,10 +137,15 @@ test('new watch routes accept kind/code and a bare code; funds wins over the cod
 test('unknown routes fall back to Today, unknown sub routes to the workspace default page', () => {
   assert.equal(resolveHash('#/nope').page, 'overview')
   assert.equal(resolveHash('#/nope').canonical, '#/today')
-  assert.equal(resolveHash('#/research/valuation').page, 'history')
-  assert.equal(resolveHash('#/research').page, 'history')
-  assert.ok(resolveHash('#/research').bare)
+  assert.equal(resolveHash('#/research/valuation').page, 'history', 'V8 placeholder for the old home valuation radar opens valuation history')
+  assert.equal(resolveHash('#/research/valuation?tab=radar').canonical, '#/research/history?tab=radar')
+  assert.equal(resolveHash('#/research/global').canonical, '#/research/crypto')
+  assert.equal(resolveHash('#/research').page, 'research', 'V16: the research workspace has its own home page')
+  assert.ok(!resolveHash('#/research').bare)
   assert.ok(!resolveHash('#/research/ai').bare)
+  assert.equal(resolveHash('#/research/nope').page, 'research', 'unknown research sub routes fall back to the research home')
+  assert.equal(resolveHash('#/research/nope?x=1').canonical, '#/research?x=1')
+  assert.deepEqual(resolveHash('#/research/nope').rest, [], 'the exact research home route never swallows trailing segments')
   assert.equal(resolveHash('#/system/unknown?x=1').canonical, '#/system/data?x=1')
 })
 
@@ -159,6 +168,9 @@ test('breadcrumbs, highlight and subnav share one source', () => {
     notes: ['研究', 'research'],
     ai: ['研究', 'research'],
     history: ['研究', 'research'],
+    research: ['研究', 'research'],
+    factors: ['研究', 'research'],
+    combo: ['研究', 'research'],
     funds: ['自选与看盘', 'watch'],
     quote: ['自选与看盘', 'watch'],
     predict: ['研究', 'research'],
@@ -182,8 +194,9 @@ test('sub pages filter by module switches', () => {
   assert.deepEqual(paths('portfolio'), ['portfolio', 'sim', 'calendar'])
   assert.deepEqual(paths('portfolio', { ...allOn, portfolio: false }), ['sim'], 'sim stays reachable when portfolio is off')
   assert.deepEqual(paths('portfolio', allOff), [])
-  assert.deepEqual(paths('research'), ['history', 'temperature-lab', 'ai', 'notes', 'crypto', 'predict'])
-  assert.deepEqual(paths('research', allOff), ['history', 'ai'], 'AI workbench and valuation history stay with every module off')
+  assert.deepEqual(paths('research'), ['research', 'history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes', 'crypto', 'predict'])
+  assert.deepEqual(paths('research', allOff), ['research', 'history', 'factors', 'ai'], 'research home, valuation history, factors and AI stay with every module off')
+  assert.deepEqual(paths('research', defaultModules()).filter((path) => path === 'crypto' || path === 'predict'), [], 'D2: crypto and Polymarket are off by default')
   assert.deepEqual(paths('system', allOff), ['data', 'quality', 'plugins', 'settings'])
 })
 
@@ -215,6 +228,8 @@ test('every first-level page is one click away; menus and sub pages two', () => 
   assert.equal(clicksToReach('signals', allOn), 2)
   assert.equal(clicksToReach('signals', allOff), 1)
   assert.equal(clicksToReach('ai', allOn), 2)
+  assert.equal(clicksToReach('research', allOn), 2, 'research home is the first item of the research menu')
+  assert.equal(clicksToReach('factors', allOff), 2)
   assert.equal(clicksToReach('settings', allOn), 2)
   assert.equal(clicksToReach('sim', allOff), Infinity)
 })
@@ -224,6 +239,10 @@ test('deep links to a disabled module report the module instead of redirecting',
   assert.equal(disabledModuleOf('sim', allOn), null)
   assert.equal(disabledModuleOf('calendar', { portfolio: false }), 'portfolio')
   assert.equal(disabledModuleOf('temperature-lab', { backtest: false }), 'backtest')
+  assert.equal(disabledModuleOf('combo', { backtest: false }), 'backtest')
+  assert.equal(disabledModuleOf('research', {}), null)
+  assert.equal(disabledModuleOf('crypto', defaultModules()), 'crypto', 'D2: crypto deep links show the enable notice by default')
+  assert.equal(disabledModuleOf('predict', defaultModules()), 'predict')
   assert.equal(disabledModuleOf('overview', {}), null, 'always-on pages are never disabled')
   assert.equal(disabledModuleOf('news', {}), null)
   assert.equal(disabledModuleOf('nope', {}), null)
