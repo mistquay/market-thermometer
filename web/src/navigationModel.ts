@@ -244,6 +244,10 @@ export function resolveHash(hash: string): ResolvedRoute {
   const sub = segments.length >= 2 ? SUB_ROUTE_ALIASES[`${segments[0]}/${segments[1]}`] : undefined
   if (sub) segments = [...sub.split('/'), ...segments.slice(2)]
   segments = portfolioCompat(segments, query)
+  // 多策略母组合只在研究区（V14 后续）：回测页旧链接 ?workbench=combo 改去 #/research/combo。
+  if (segments[0] === 'strategy' && (segments.length === 1 || segments[1] === 'backtest') && /(^|&)workbench=combo(&|$)/.test(query)) {
+    return resolveHash('#/research/combo')
+  }
   for (const route of ROUTES) {
     if (route.segments.length > segments.length) continue
     if (route.exact && route.segments.length !== segments.length) continue
