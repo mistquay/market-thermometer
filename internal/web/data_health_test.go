@@ -1,0 +1,183 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/store"
+)
+
+func newHealthServer(t *testing.T, now time.Time) (http.Handler, *store.Store, *job.Runner) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "health.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	hub, err := ds.NewHub(ds.Env{}, []string{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, _ := bcrypt.GenerateFromPassword([]byte("correct-horse"), bcrypt.MinCost)
+	runner := job.NewRunner(st, hub, market.CN, time.Date(2005, 1, 1, 0, 0, 0, 0, time.UTC))
+	srv := New(Options{PasswordHash: string(hash)}, st, hub, runner)
+	srv.now = func() time.Time { return now }
+	return srv.Handler(), st, runner
+}
+
+func getHealth(t *testing.T, h http.Handler, cookies []*http.Cookie) dataHealthResponse {
+	t.Helper()
+	w := do(h, http.MethodGet, "/api/data/health", "", cookies, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("data health: %d %s", w.Code, w.Body)
+	}
+	var res dataHealthResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func healthDomain(t *testing.T, res dataHealthResponse, key string) job.HealthDomain {
+	t.Helper()
+	for _, d := range res.Domains {
+		if d.Domain == key {
+			return d
+		}
+	}
+	t.Fatalf("domain %s missing: %+v", key, res.Domains)
+	return job.HealthDomain{}
+}
+
+func TestDataHealthEmptyStoreReturnsDomains(t *testing.T) {
+	h, _, _ := newHealthServer(t, time.Date(2026, 12, 10, 20, 0, 0, 0, ds.Shanghai))
+	res := getHealth(t, h, testAdminCookies(t, h))
+	if res.Status == job.HealthOK || res.Problems == 0 || res.Expected != "2026-12-10" || res.GeneratedAt == "" {
+		t.Fatalf("empty store should report problems: %+v", res)
+	}
+	stocks := healthDomain(t, res, job.HealthDomainStocks)
+	if stocks.Status != job.HealthDisabled {
+		t.Fatalf("no stock source and no bars: %+v", stocks)
+	}
+	names := healthDomain(t, res, job.HealthDomainNames)
+	if names.Status != job.HealthMissing || names.Fix == nil || names.Fix.Action != "sync.names" {
+		t.Fatalf("names: %+v", names)
+	}
+	for _, d := range res.Domains {
+		if d.Affects == nil {
+			t.Fatalf("affects must be an array: %+v", d)
+		}
+	}
+	if body := do(h, http.MethodGet, "/api/data/health", "", testAdminCookies(t, h), "").Body.String(); strings.Contains(body, `"affects":null`) {
+		t.Fatalf("affects should serialize as arrays: %s", body)
+	}
+}
+
+func weekdayPoints(from string, n int, value float64) []ds.Point {
+	day, _ := time.Parse(time.DateOnly, from)
+	var out []ds.Point
+	for len(out) < n {
+		d := day.Format(time.DateOnly)
+		if day.Weekday() != time.Saturday && day.Weekday() != time.Sunday && !store.IsBuiltInClosure(d) {
+			out = append(out, ds.Point{Date: d, Value: value})
+		}
+		day = day.AddDate(0, 0, 1)
+	}
+	return out
+}
+
+// S8 的数据制造方式：核心指标停在几天前，状态变成 stale（顶栏黄点），并给出“重新拉取”。
+func TestDataHealthStaleCoreMetricAndFix(t *testing.T) {
+	now := time.Date(2026, 12, 10, 20, 0, 0, 0, ds.Shanghai)
+	h, st, runner := newHealthServer(t, now)
+	pts := weekdayPoints("2025-06-02", 360, 4000)
+	if last := pts[len(pts)-1].Date; last >= "2026-12-01" {
+		t.Fatalf("fixture should end well before expected date: %s", last)
+	}
+	if _, err := st.UpsertPoints(t.Context(), ds.CNHS300Close, "csindex", pts, now); err != nil {
+		t.Fatal(err)
+	}
+	cookies := testAdminCookies(t, h)
+	res := getHealth(t, h, cookies)
+	closeDomain := healthDomain(t, res, "core.hs300_close")
+	if closeDomain.Status != job.HealthStale || closeDomain.Fix == nil || closeDomain.Fix.Action != "sync.core" {
+		t.Fatalf("stale close: %+v", closeDomain)
+	}
+
+	if w := do(h, http.MethodPost, "/api/data/health/fix", `{"domain":"nope"}`, cookies, "http://localhost"); w.Code != http.StatusNotFound {
+		t.Fatalf("unknown domain: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, http.MethodPost, "/api/data/health/fix", `{}`, cookies, "http://localhost"); w.Code != http.StatusBadRequest {
+		t.Fatalf("empty domain: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, http.MethodPost, "/api/data/health/fix", `{"domain":"realtime.quotes"}`, cookies, "http://localhost"); w.Code != http.StatusBadRequest {
+		t.Fatalf("domain without fix: %d %s", w.Code, w.Body)
+	}
+	w := do(h, http.MethodPost, "/api/data/health/fix", `{"domain":"core.hs300_close"}`, cookies, "http://localhost")
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("fix: %d %s", w.Code, w.Body)
+	}
+	var fix dataHealthFixResult
+	if err := json.Unmarshal(w.Body.Bytes(), &fix); err != nil || fix.Action != "sync.core" || fix.Job == nil || fix.Job.Kind != "sync-core" {
+		t.Fatalf("fix result: %+v %v", fix, err)
+	}
+	waitJobDone(t, runner)
+}
+
+func waitJobDone(t *testing.T, runner *job.Runner) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if cur := runner.Current(); cur == nil || cur.State != "running" {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("job did not finish")
+}
+
+func TestDataHealthResultIsCachedUntilJobChanges(t *testing.T) {
+	now := time.Date(2026, 12, 10, 20, 0, 0, 0, ds.Shanghai)
+	h, st, _ := newHealthServer(t, now)
+	cookies := testAdminCookies(t, h)
+	first := getHealth(t, h, cookies)
+	if healthDomain(t, first, "core.hs300_close").Status != job.HealthDisabled {
+		t.Fatalf("close without source or data is disabled: %+v", first)
+	}
+	if _, err := st.UpsertPoints(t.Context(), ds.CNHS300Close, "csindex", weekdayPoints("2025-06-02", 400, 4000), now); err != nil {
+		t.Fatal(err)
+	}
+	if second := getHealth(t, h, cookies); healthDomain(t, second, "core.hs300_close").Status != job.HealthDisabled {
+		t.Fatalf("result should be cached for 60 seconds: %+v", healthDomain(t, second, "core.hs300_close"))
+	}
+}
+
+func TestSyncingDomainsCoverInitAndSyncJobs(t *testing.T) {
+	for kind, want := range map[string]string{
+		"sync-core":         "core.hs300_pe",
+		"init-stocks":       job.HealthDomainStocks,
+		"names":             job.HealthDomainNames,
+		"crosscheck-repair": job.HealthDomainStocks,
+		"fundamentals":      job.HealthDomainFundamental,
+	} {
+		found := false
+		for _, key := range syncingDomains(kind) {
+			found = found || key == want
+		}
+		if !found {
+			t.Errorf("%s should mark %s as syncing", kind, want)
+		}
+	}
+	if got := syncingDomains("pm-sync"); got != nil {
+		t.Fatalf("unrelated job: %v", got)
+	}
+}

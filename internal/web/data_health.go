@@ -1,0 +1,720 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/plugin"
+)
+
+// 数据健康中心（V4，方案 11.3）：GET /api/data/health 按数据域返回状态、覆盖率、影响范围、最近错误与修复动作；
+// POST /api/data/health/fix 触发对应任务。结果缓存 60 秒（任务开始或结束时立即失效），不拖慢首页与顶栏。
+
+const dataHealthTTL = 60 * time.Second
+
+type dataHealthResponse struct {
+	GeneratedAt  string             `json:"generatedAt"`
+	Status       string             `json:"status"`   // 总体状态：最严重的问题（ok 表示全部正常）
+	Problems     int                `json:"problems"` // 有问题的数据域数（正在补齐的不算）
+	Critical     bool               `json:"critical"` // 仓位建议依赖的数据缺失（顶栏状态点显示红色）
+	Initializing bool               `json:"initializing"`
+	InitPhase    string             `json:"initPhase,omitempty"`
+	Expected     string             `json:"expected"`
+	Domains      []job.HealthDomain `json:"domains"`
+}
+
+type dataHealthCache struct {
+	mu    sync.Mutex
+	value dataHealthResponse
+	at    time.Time
+	key   string
+	// 覆盖率骤降检查要按日期数全市场日线（SQLite 回退下要扫全表），只在日线有变化时重算。
+	dayKey    string
+	dayCounts map[string]int
+}
+
+func (s *Server) invalidateDataHealth() {
+	s.dataHealth.mu.Lock()
+	s.dataHealth.at = time.Time{}
+	s.dataHealth.mu.Unlock()
+}
+
+// dataHealthKey：后台任务开始、结束或初始化状态变化时缓存立即失效。
+func (s *Server) dataHealthKey(ctx context.Context) string {
+	key := "-"
+	if cur := s.runner.Current(); cur != nil {
+		key = fmt.Sprintf("%d:%s", cur.ID, cur.State)
+	}
+	if s.opt.Init != nil {
+		st := s.opt.Init.Status(ctx)
+		key += "|" + st.State + ":" + st.Current
+	}
+	return key
+}
+
+func (s *Server) cachedDataHealth(ctx context.Context) dataHealthResponse {
+	now := s.now()
+	key := s.dataHealthKey(ctx)
+	s.dataHealth.mu.Lock()
+	if s.dataHealth.key == key && !s.dataHealth.at.IsZero() && now.Sub(s.dataHealth.at) < dataHealthTTL {
+		v := s.dataHealth.value
+		s.dataHealth.mu.Unlock()
+		return v
+	}
+	s.dataHealth.mu.Unlock()
+	v, _, _ := s.dataHealthGroup.Do(key, func() (any, error) {
+		// 与请求无关的计算：请求取消（例如顶栏切页）不应中断它，否则下一次请求还要从头算。
+		res := s.buildDataHealth(context.WithoutCancel(ctx), now)
+		s.dataHealth.mu.Lock()
+		s.dataHealth.value, s.dataHealth.at, s.dataHealth.key = res, now, key
+		s.dataHealth.mu.Unlock()
+		return res, nil
+	})
+	return v.(dataHealthResponse)
+}
+
+func (s *Server) dataHealthGet(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.cachedDataHealth(r.Context()))
+}
+
+// readFailure 把某个数据域的本地读取失败变成一个“部分可用”的数据域，不影响其他数据域。
+func readFailure(domain, label, group string, err error) job.HealthDomain {
+	return job.HealthDomain{Domain: domain, Label: label, Group: group, Status: job.HealthPartial, Affects: []string{},
+		Detail: "读取本地数据失败", LastError: &job.HealthError{Plain: "读取本地数据失败", Raw: job.SanitizeError(err.Error())}}
+}
+
+func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthResponse {
+	expected := job.HealthExpectedDate(now)
+	res := dataHealthResponse{GeneratedAt: now.UTC().Format(time.RFC3339), Expected: expected}
+	hasStocks := s.runner.HasStockSource()
+	var domains []job.HealthDomain
+
+	// 1. 个股日线（先算：广度的修复动作取决于它）
+	stock := s.stockHealth(ctx, expected, hasStocks)
+
+	// 2. 核心指标
+	inputs, err := job.CheckCoreInputs(ctx, s.store, s.hub, market.CN, job.HealthNow(now), hasStocks)
+	if err != nil {
+		domains = append(domains, readFailure("core", "核心指标", job.HealthGroupCore, err))
+	} else {
+		for _, d := range job.CoreHealthDomains(inputs) {
+			s.decorateCore(ctx, &d, inputs, stock)
+			domains = append(domains, d)
+		}
+		res.Critical = criticalMissing(inputs)
+	}
+	if d, ok := s.totalReturnHealth(ctx, expected); ok {
+		domains = append(domains, d)
+	}
+
+	// 3. 证券与日线
+	domains = append(domains, s.nameHealth(ctx), stock, s.fundamentalHealth(ctx, now, hasStocks))
+
+	// 4. 指数、板块
+	domains = append(domains, s.indexHealth(ctx, now, false, expected), s.indexHealth(ctx, now, true, expected), s.boardHealth(ctx, now))
+
+	// 5. 资讯与实时行情
+	domains = append(domains, s.newsHealth(ctx, now), s.quoteHealth())
+	if d, ok := s.cryptoHealth(ctx, now); ok {
+		domains = append(domains, d)
+	}
+
+	s.markSyncing(ctx, &res, domains)
+	for i := range domains {
+		if domains[i].Affects == nil {
+			domains[i].Affects = []string{}
+		}
+	}
+	res.Domains = domains
+	res.Status, res.Problems = job.HealthRollup(domains)
+	return res
+}
+
+// criticalMissing：沪深300 收盘价、市盈率或国债缺失时仓位建议给不出来，顶栏状态点显示红色。
+func criticalMissing(inputs []job.CoreInput) bool {
+	for _, in := range inputs {
+		switch in.Role {
+		case market.RoleClose, market.RolePE, market.RoleBondY10:
+			if in.Status == job.InputMissing || in.Status == job.InputShort {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func metricSourceLabel(name string) string {
+	if name == "" {
+		return ""
+	}
+	return pluginDisplayLabel(plugin.KindMetric, name)
+}
+
+func (s *Server) decorateCore(ctx context.Context, d *job.HealthDomain, inputs []job.CoreInput, stock job.HealthDomain) {
+	var in job.CoreInput
+	for _, item := range inputs {
+		if job.CoreHealthDomainKey(item.Metric) == d.Domain {
+			in = item
+		}
+	}
+	label := metricSourceLabel(d.Source)
+	if in.Role == market.RoleBreadth {
+		label = "本地计算"
+	} else if label == "" && s.hub != nil {
+		if route := s.hub.Route(in.Metric); len(route) > 0 {
+			label = metricSourceLabel(route[0])
+		}
+	}
+	d.Source = label
+	if d.Status != job.HealthOK && d.Status != job.HealthDisabled {
+		d.LastError = job.DomainError(ctx, s.store, d.Domain, label)
+	}
+	if in.Role == market.RoleBreadth && d.Status != job.HealthOK && d.Status != job.HealthDisabled {
+		if stock.Status == job.HealthOK || stock.Status == job.HealthSuspect {
+			d.Fix = &job.HealthFix{Action: "sync.breadth", Label: "重算市场广度", Estimate: "约 1–3 分钟"}
+		} else {
+			d.Fix = stock.Fix
+			d.Detail = strings.TrimSuffix(d.Detail, "。") + "（广度要等全市场日线覆盖 ≥95% 才能计算）"
+		}
+	}
+	// 可疑规则：成交额日环比、PE 单日跳变（只看主来源，避免与估算来源混比）
+	if d.Status == job.HealthOK && (in.Metric == ds.CNCSIAllAmount || in.Metric == ds.CNHS300PE) && in.Source != "" {
+		points, err := s.store.LatestMetricPoints(ctx, in.Metric, in.Source, 2)
+		if err == nil {
+			if reason := job.SeriesJumpCheck(in.Metric, points); reason != "" {
+				job.MarkSuspect(d, reason)
+				d.Fix = &job.HealthFix{Action: "sync.core", Label: "重新拉取核对", Estimate: "约 1 分钟"}
+			}
+		}
+	}
+}
+
+// totalReturnHealth：沪深300 全收益指数不参与打分，但回测的“买入持有”收益依赖它。
+func (s *Server) totalReturnHealth(ctx context.Context, expected string) (job.HealthDomain, bool) {
+	routed := s.hub != nil && len(s.hub.Route(ds.CNHS300TRClose)) > 0
+	cov, err := s.store.Coverage(ctx)
+	if err != nil {
+		return readFailure("core.hs300_tr", "沪深300 全收益指数", job.HealthGroupCore, err), true
+	}
+	var latest, source string
+	count := 0
+	for _, c := range cov {
+		if c.Metric != ds.CNHS300TRClose {
+			continue
+		}
+		count += c.Count
+		if c.Last > latest {
+			latest, source = c.Last, c.Source
+		}
+	}
+	if !routed && count == 0 {
+		return job.HealthDomain{}, false
+	}
+	d := job.HealthDomain{Domain: "core.hs300_tr", Label: "沪深300 全收益指数", Group: job.HealthGroupCore, Latest: latest, Expected: expected,
+		Source: metricSourceLabel(source), Affects: []string{"回测收益（含分红）"}}
+	behind := job.TradingDaysBehind(latest, expected)
+	switch {
+	case count == 0:
+		d.Status, d.Detail = job.HealthMissing, "本地还没有这项数据"
+	case behind > 1:
+		d.Status, d.Detail = job.HealthStale, fmt.Sprintf("最新数据停在 %s，应有 %s（落后 %d 个交易日）", latest, expected, behind)
+	default:
+		d.Status, d.Coverage = job.HealthOK, job.Ratio(1, 1)
+	}
+	if d.Status != job.HealthOK {
+		d.Fix = &job.HealthFix{Action: "sync.core", Label: "重新拉取", Estimate: "约 1 分钟"}
+		d.LastError = job.DomainError(ctx, s.store, d.Domain, d.Source)
+	}
+	return d, true
+}
+
+func (s *Server) stockHealth(ctx context.Context, expected string, hasStocks bool) job.HealthDomain {
+	cov, err := s.store.FreshStockCoverage(ctx, expected)
+	if err != nil {
+		return readFailure(job.HealthDomainStocks, "全市场日线", job.HealthGroupStocks, err)
+	}
+	in := job.StockHealthInput{Expected: expected, Latest: cov.Latest, Listed: cov.Total, Covered: cov.Covered, Current: cov.Current, HasSource: hasStocks}
+	if cov.Covered > 0 {
+		prev := job.PrevTradingDate(expected)
+		dayKey := fmt.Sprintf("%s|%s|%d|%d", expected, cov.Latest, cov.Covered, cov.Current)
+		s.dataHealth.mu.Lock()
+		counts := s.dataHealth.dayCounts
+		if s.dataHealth.dayKey != dayKey {
+			counts = nil
+		}
+		s.dataHealth.mu.Unlock()
+		if counts == nil {
+			if counts, err = s.store.StockDayCounts(ctx, prev, expected); err == nil {
+				s.dataHealth.mu.Lock()
+				s.dataHealth.dayKey, s.dataHealth.dayCounts = dayKey, counts
+				s.dataHealth.mu.Unlock()
+			}
+		}
+		in.PrevCount, in.LastCount = counts[prev], counts[expected]
+		var cc job.CrossCheckResult
+		if ok, err := s.store.LoadJSON(ctx, job.SettingCrossCheck, &cc); err == nil && ok {
+			in.CrossCheck = job.CrossCheckIssues(&cc)
+		}
+	}
+	d := job.StockHealthDomain(in)
+	d.Source = s.stockSource
+	if d.Status != job.HealthOK && d.Status != job.HealthDisabled {
+		d.LastError = job.DomainError(ctx, s.store, d.Domain, "")
+	}
+	return d
+}
+
+func (s *Server) nameHealth(ctx context.Context) job.HealthDomain {
+	listed, named, err := s.store.NameCoverage(ctx)
+	if err != nil {
+		return readFailure(job.HealthDomainNames, "证券清单与名称", job.HealthGroupStocks, err)
+	}
+	refreshed := ""
+	if at, err := s.store.Setting(ctx, job.SettingNamesAt); err == nil && at != "" {
+		if t, err := time.Parse(time.RFC3339, at); err == nil {
+			refreshed = t.In(ds.Shanghai).Format("2006-01-02 15:04")
+		}
+	}
+	d := job.NameHealthDomain(listed, named, refreshed)
+	d.Source = "通达信证券清单"
+	if d.Status != job.HealthOK {
+		d.LastError = job.DomainError(ctx, s.store, d.Domain, "")
+	}
+	return d
+}
+
+func (s *Server) fundamentalHealth(ctx context.Context, now time.Time, hasStocks bool) job.HealthDomain {
+	quarter := latestRequiredReport(now.In(ds.Shanghai))
+	d := job.HealthDomain{Domain: job.HealthDomainFundamental, Label: "财报与现金分红", Group: job.HealthGroupStocks, Expected: quarter,
+		Source: "东方财富数据中心", Affects: []string{"选股（财务因子）", "个股估值", "分红除权"}}
+	reports, err := s.store.FreshFundamentalCoverage(ctx, quarter)
+	if err != nil {
+		return readFailure(d.Domain, d.Label, d.Group, err)
+	}
+	stocks, err := s.store.FreshStockCoverage(ctx, quarter)
+	if err != nil {
+		return readFailure(d.Domain, d.Label, d.Group, err)
+	}
+	universe := max(stocks.Total, job.HealthStockUniverseMin)
+	d.Latest = reports.Report
+	d.Coverage = job.Ratio(reports.Current, universe)
+	fix := &job.HealthFix{Action: "sync.fundamentals", Label: "同步财报", Estimate: "约 10–30 分钟（后台进行）"}
+	switch {
+	case reports.Covered == 0:
+		d.Status, d.Detail, d.Fix = job.HealthMissing, "还没有同步财报与分红", fix
+	case float64(reports.Current) < 0.8*float64(universe):
+		d.Status, d.Fix = job.HealthPartial, fix
+		d.Detail = fmt.Sprintf("已过披露期限的报告期 %s，只有 %d / %d 只股票有这期财报", quarter, reports.Current, universe)
+	default:
+		d.Status = job.HealthOK
+		d.Detail = fmt.Sprintf("%d 只股票已有 %s 报告期财报", reports.Current, quarter)
+	}
+	if failures, _ := s.store.Setting(ctx, job.SettingFirstBackfill+".fundamentals.done.failures"); failures != "" && failures != "0" && d.Status != job.HealthOK {
+		d.LastError = &job.HealthError{Plain: "自动回填连续失败 " + failures + " 次，已暂停自动重试"}
+	}
+	return d
+}
+
+func (s *Server) indexHealth(ctx context.Context, now time.Time, global bool, expected string) job.HealthDomain {
+	d := job.HealthDomain{Domain: job.HealthDomainCNIndices, Label: "境内宽基指数", Group: job.HealthGroupOther, Expected: expected,
+		Affects: []string{"指数走势", "风格罗盘", "估值雷达"}}
+	action := "sync.cn-indices"
+	if global {
+		d = job.HealthDomain{Domain: job.HealthDomainGlobal, Label: "海外与宏观指数", Group: job.HealthGroupOther,
+			Expected: latestWeekday(now.UTC().AddDate(0, 0, -1)).Format(time.DateOnly), Affects: []string{"全球市场走势"}}
+		action = "sync.global-indices"
+	}
+	dates, err := s.store.LatestIndexDates(ctx)
+	if err != nil {
+		return readFailure(d.Domain, d.Label, d.Group, err)
+	}
+	total, covered, current := 0, 0, 0
+	for _, def := range ds.StrategyIndices() {
+		if (def.Global != nil) != global {
+			continue
+		}
+		total++
+		last := dates[def.Code]
+		if last != "" {
+			covered++
+			d.Latest = max(d.Latest, last)
+		}
+		if last != "" && last >= d.Expected {
+			current++
+		}
+	}
+	d.Coverage = job.Ratio(current, total)
+	switch {
+	case total == 0:
+		d.Status = job.HealthDisabled
+	case covered == 0:
+		d.Status, d.Detail = job.HealthMissing, "还没有指数日线"
+	case current == 0:
+		d.Status, d.Detail = job.HealthStale, fmt.Sprintf("%d 个指数的日线都停在 %s 之前", covered, d.Expected)
+	case current < total:
+		d.Status, d.Detail = job.HealthPartial, fmt.Sprintf("%d / %d 个指数已更新到 %s", current, total, d.Expected)
+	default:
+		d.Status = job.HealthOK
+	}
+	if d.Status != job.HealthOK && d.Status != job.HealthDisabled && s.indexWarmup != nil {
+		d.Fix = &job.HealthFix{Action: action, Label: "补齐指数", Estimate: "约 1–3 分钟"}
+	}
+	return d
+}
+
+func (s *Server) boardHealth(ctx context.Context, now time.Time) job.HealthDomain {
+	d := job.HealthDomain{Domain: job.HealthDomainBoards, Label: "行业与概念板块", Group: job.HealthGroupOther, Source: "通达信",
+		Affects: []string{"行业热力", "选股行业筛选", "个股所属行业"}}
+	count, err := s.store.BoardCount(ctx)
+	if err != nil {
+		return readFailure(d.Domain, d.Label, d.Group, err)
+	}
+	var last time.Time
+	if v, err := s.store.Setting(ctx, job.SettingTDXBoardsSync); err == nil && v != "" {
+		if ms, err := strconv.ParseInt(v, 10, 64); err == nil && ms > 0 {
+			last = time.UnixMilli(ms)
+		}
+	}
+	if count == 0 && s.opt.Boards == nil {
+		d.Status, d.Detail = job.HealthDisabled, "板块同步未启用（服务以 -schedule=false 运行）"
+		return d
+	}
+	d = job.DailyRefreshDomain(d, count, last, now, 48*time.Hour)
+	if d.Status == job.HealthMissing {
+		d.Detail = "还没有同步行业与概念板块"
+	}
+	if d.Status != job.HealthOK {
+		if s.opt.Boards != nil {
+			d.Fix = &job.HealthFix{Action: "sync.boards", Label: "重新同步板块", Estimate: "约 10–20 分钟（后台进行）"}
+		}
+		if h := s.hostHealth(ctx, "tdx-mac"); h != nil && !h.Healthy() {
+			e := &job.HealthError{Plain: "通达信板块接口最近一次请求失败", Raw: fmt.Sprintf("tdx-mac 最近状态 %d，耗时 %d ms", h.LastStatus, h.LastMs)}
+			if !h.LastAt.IsZero() {
+				e.At = h.LastAt.UTC().Format(time.RFC3339)
+			}
+			d.LastError = e
+		}
+	}
+	return d
+}
+
+func (s *Server) hostHealth(ctx context.Context, host string) *ds.SourceHealth {
+	items, err := s.store.SourceHealth(ctx)
+	if err != nil {
+		return nil
+	}
+	for _, item := range items {
+		if item.Host == host {
+			return &item
+		}
+	}
+	return nil
+}
+
+// newsStaleAfter：7×24 快讯源正常时几分钟就有新条目；超过这么久没有任何新资讯视为过期。
+const newsStaleAfter = 12 * time.Hour
+
+func (s *Server) newsHealth(ctx context.Context, now time.Time) job.HealthDomain {
+	d := job.HealthDomain{Domain: job.HealthDomainNews, Label: "资讯源", Group: job.HealthGroupFeeds, Affects: []string{"快讯", "重要资讯通知", "个股资讯"}}
+	var sources []string
+	var reports []job.NewsSourceReport
+	if s.opt.News != nil {
+		sources = s.opt.News.ActiveSources()
+		reports = s.opt.News.Reports()
+	}
+	d.Source = strings.Join(sources, "、")
+	if len(sources) == 0 {
+		d.Status, d.Detail = job.HealthDisabled, "没有启用资讯源"
+		return d
+	}
+	latest, count, err := s.store.LatestNewsTime(ctx)
+	if err != nil {
+		return readFailure(d.Domain, d.Label, d.Group, err)
+	}
+	failed := 0
+	var lastErr, failedSource string
+	for _, r := range reports {
+		if r.Error != "" && slices.Contains(sources, r.Source) {
+			failed++
+			lastErr, failedSource = r.Error, r.Source
+		}
+	}
+	if latest > 0 {
+		d.Latest = time.UnixMilli(latest).In(ds.Shanghai).Format("2006-01-02 15:04")
+	}
+	switch {
+	case count == 0:
+		d.Status, d.Detail = job.HealthMissing, "还没有收到任何资讯"
+	case now.Sub(time.UnixMilli(latest)) > newsStaleAfter:
+		d.Status, d.Detail = job.HealthStale, fmt.Sprintf("最新一条资讯在 %s，超过 %d 小时没有新资讯", d.Latest, int(newsStaleAfter.Hours()))
+	case failed*2 > len(sources):
+		d.Status, d.Detail = job.HealthPartial, fmt.Sprintf("%d / %d 个资讯源最近一次拉取失败", failed, len(sources))
+	default:
+		d.Status = job.HealthOK
+		if failed > 0 {
+			d.Detail = fmt.Sprintf("%d 个资讯源最近一次拉取失败，其余正常", failed)
+		}
+	}
+	if d.Status != job.HealthOK {
+		d.Fix = &job.HealthFix{Action: "news.fetch", Label: "立即拉取", Estimate: "约 10 秒"}
+		if lastErr != "" {
+			d.LastError = job.NewHealthError(failedSource, lastErr, time.Time{})
+		}
+	}
+	return d
+}
+
+func (s *Server) quoteHealth() job.HealthDomain {
+	source := "逐只报价"
+	var stats job.QuoteStats
+	if s.liveQuotes != nil {
+		stats = s.liveQuotes.QuoteStats()
+		if s.liveQuotes.HasStockBatch() {
+			source = "腾讯批量报价"
+		}
+	}
+	return job.QuoteHealthDomain(stats, source)
+}
+
+func (s *Server) cryptoHealth(ctx context.Context, now time.Time) (job.HealthDomain, bool) {
+	if !s.opt.Crypto.Configured() {
+		return job.HealthDomain{}, false
+	}
+	f, err := s.cryptoFreshness(ctx, now)
+	d := job.HealthDomain{Domain: job.HealthDomainCrypto, Label: "加密行情", Group: job.HealthGroupOther, Affects: []string{"加密行情", "全球市场"}}
+	if err != nil {
+		return readFailure(d.Domain, d.Label, d.Group, err), true
+	}
+	f.classify()
+	d.Latest, d.Coverage = f.Latest, job.Ratio(f.Current, f.Total)
+	switch f.Status {
+	case "missing":
+		d.Status = job.HealthMissing
+	case "lagging":
+		d.Status = job.HealthStale
+	case "partial":
+		d.Status = job.HealthPartial
+	default:
+		d.Status = job.HealthOK
+	}
+	if d.Status != job.HealthOK {
+		d.Fix = &job.HealthFix{Action: "sync.crypto", Label: "同步加密行情", Estimate: "约 1–5 分钟"}
+	}
+	return d, true
+}
+
+// syncingDomains：后台任务正在补齐的数据域（按任务类型）。
+func syncingDomains(kind string) []string {
+	core := []string{"core.hs300_close", "core.hs300_pe", "core.bond_y10", "core.amount", "core.float_mv", "core.margin_buy", "core.hs300_tr"}
+	switch kind {
+	case "sync", "backfill":
+		return append(core, job.HealthDomainStocks, "core.breadth", job.HealthDomainNames)
+	case "sync-core", "sync-fast", "init-core":
+		return core
+	case "breadth", "breadth-backfill", "init-stocks", "init-derived", "init-watchlist":
+		return []string{job.HealthDomainStocks, "core.breadth"}
+	case "names", "init-names", "daily-maintenance":
+		return []string{job.HealthDomainNames}
+	case "fundamentals":
+		return []string{job.HealthDomainFundamental}
+	case "crosscheck", "gapfill", "crosscheck-repair":
+		return []string{job.HealthDomainStocks}
+	case "cn-index-warmup":
+		return []string{job.HealthDomainCNIndices}
+	case "global-index-warmup":
+		return []string{job.HealthDomainGlobal}
+	}
+	return nil
+}
+
+// markSyncing 标出正在由后台任务（含首次初始化）补齐的数据域：不计入总体状态，修复按钮暂不显示。
+func (s *Server) markSyncing(ctx context.Context, res *dataHealthResponse, domains []job.HealthDomain) {
+	busy := map[string]string{}
+	if cur := s.runner.Current(); cur != nil && cur.State == "running" {
+		for _, key := range syncingDomains(cur.Kind) {
+			busy[key] = "后台正在同步"
+		}
+	}
+	if s.opt.Init != nil {
+		st := s.opt.Init.Status(ctx)
+		if st.State == job.InitRunning {
+			res.Initializing = true
+			for _, p := range st.Phases {
+				if p.Key == st.Current {
+					res.InitPhase = p.Label
+				}
+			}
+			// 初始化会依次补齐核心指标、名称、全市场日线与广度：这些数据域的缺口算“正在补齐”。
+			for _, key := range []string{"core.hs300_close", "core.hs300_pe", "core.bond_y10", "core.amount", "core.float_mv", "core.margin_buy",
+				"core.breadth", job.HealthDomainNames, job.HealthDomainStocks} {
+				if _, ok := busy[key]; !ok {
+					busy[key] = "首次初始化正在补齐"
+				}
+			}
+		}
+	}
+	for i := range domains {
+		reason, ok := busy[domains[i].Domain]
+		if !ok || job.HealthSeverity(domains[i].Status) == 0 {
+			continue
+		}
+		domains[i].Syncing = true
+		domains[i].Fix = nil
+		if !strings.Contains(domains[i].Detail, reason) {
+			domains[i].Detail = strings.TrimSpace(reason + "。" + domains[i].Detail)
+		}
+	}
+}
+
+// ---- 一键修复 ----
+
+type dataHealthFixResult struct {
+	Domain  string      `json:"domain"`
+	Action  string      `json:"action"`
+	Message string      `json:"message"`
+	Job     *job.Status `json:"job,omitempty"`
+}
+
+func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Domain string `json:"domain"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil || req.Domain == "" {
+		writeErr(w, http.StatusBadRequest, "请指定要修复的数据域")
+		return
+	}
+	health := s.cachedDataHealth(r.Context())
+	var domain *job.HealthDomain
+	for i := range health.Domains {
+		if health.Domains[i].Domain == req.Domain {
+			domain = &health.Domains[i]
+		}
+	}
+	switch {
+	case domain == nil:
+		writeErr(w, http.StatusNotFound, "未知的数据域")
+		return
+	case domain.Syncing:
+		writeErr(w, http.StatusConflict, "这项数据正在后台补齐，完成后状态会自动更新")
+		return
+	case domain.Fix == nil:
+		writeErr(w, http.StatusBadRequest, "这项数据目前不需要修复")
+		return
+	}
+	res, err := s.runHealthFix(r.Context(), *domain)
+	switch {
+	case errors.Is(err, job.ErrBusy):
+		writeErr(w, http.StatusConflict, "后台正在运行其他同步任务，等它结束后再点一次“"+domain.Fix.Label+"”")
+		return
+	case errors.Is(err, job.ErrNoStockSource):
+		writeErr(w, http.StatusBadRequest, "没有配置个股数据源，无法补齐")
+		return
+	case errors.Is(err, errFixUnavailable):
+		writeErr(w, http.StatusServiceUnavailable, "这项修复在当前运行模式下不可用")
+		return
+	case err != nil:
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.invalidateDataHealth()
+	s.audit(r.Context(), "data.health.fix", domain.Domain, map[string]any{"action": res.Action})
+	writeJSON(w, http.StatusAccepted, res)
+}
+
+var errFixUnavailable = errors.New("fix unavailable")
+
+func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHealthFixResult, error) {
+	res := dataHealthFixResult{Domain: d.Domain, Action: d.Fix.Action, Message: "已开始" + d.Fix.Label}
+	if d.Fix.Estimate != "" {
+		res.Message += "，" + d.Fix.Estimate
+	}
+	var st *job.Status
+	var err error
+	switch d.Fix.Action {
+	case "sync.core":
+		st, err = s.runner.StartSyncCore(false)
+	case "sync.stocks":
+		st, err = s.runner.StartBreadth(false)
+	case "sync.breadth":
+		st, err = s.runner.StartBreadth(true)
+	case "sync.names":
+		st, err = s.runner.StartNames()
+	case "sync.fundamentals":
+		if err = job.ResetFirstBackfillFailures(ctx, s.store, "fundamentals"); err == nil {
+			st, err = s.runner.StartFundamentalSync("")
+		}
+	case "sync.cn-indices", "sync.global-indices":
+		if s.indexWarmup == nil {
+			return res, errFixUnavailable
+		}
+		global := d.Fix.Action == "sync.global-indices"
+		if global {
+			if err = job.ResetFirstBackfillFailures(ctx, s.store, "global-indices"); err != nil {
+				return res, err
+			}
+		}
+		st, err = s.indexWarmup.Start(global)
+	case "crosscheck", "gapfill":
+		var cc job.CrossCheckResult
+		if ok, lerr := s.store.LoadJSON(ctx, job.SettingCrossCheck, &cc); lerr != nil || !ok {
+			return res, errors.Join(errFixUnavailable, lerr)
+		}
+		issue := job.CrossCheckIssues(&cc)
+		source := ""
+		if d.Fix.Action == "gapfill" {
+			source = issue.GapSource
+		}
+		st, err = s.runner.StartRepairCrossCheck(source, issue.GapCodes, issue.Recheck)
+	case "sync.boards":
+		boards := s.opt.Boards
+		if boards == nil {
+			return res, errFixUnavailable
+		}
+		if !s.goBackground(func(ctx context.Context) {
+			if _, err := boards.SyncOnce(ctx); err == nil {
+				s.invalidateDataHealth()
+			}
+		}) {
+			return res, errFixUnavailable
+		}
+	case "news.fetch":
+		news := s.opt.News
+		if news == nil {
+			return res, errFixUnavailable
+		}
+		if !s.goBackground(func(ctx context.Context) {
+			ctx, cancel := context.WithTimeout(ctx, time.Minute)
+			defer cancel()
+			_, _ = news.FetchOnce(ctx)
+			s.invalidateDataHealth()
+		}) {
+			return res, errFixUnavailable
+		}
+	case "sync.crypto":
+		c := s.opt.Crypto
+		if !c.Configured() {
+			return res, errFixUnavailable
+		}
+		if c.Status().Running {
+			return res, job.ErrBusy
+		}
+		if !s.goBackground(func(ctx context.Context) { _ = c.SyncOnce(ctx); s.invalidateDataHealth() }) {
+			return res, errFixUnavailable
+		}
+	default:
+		return res, fmt.Errorf("未知的修复动作 %q", d.Fix.Action)
+	}
+	res.Job = st
+	return res, err
+}

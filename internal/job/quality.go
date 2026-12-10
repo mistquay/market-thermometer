@@ -330,6 +330,50 @@ func (r *Runner) sampleStocks(ctx context.Context, now time.Time) ([]string, err
 	return append([]string{"600000"}, codes[:min(len(codes), crossSample)]...), nil
 }
 
+// StartRepairCrossCheck 是数据健康中心“多源不一致”的一键修复（V4）：先用 source 补齐 gapCodes 本地缺失的交易日
+// （source 为空时跳过），再重新核对 recheck 这些股票，核对结果覆盖上一次的结果。
+func (r *Runner) StartRepairCrossCheck(source string, gapCodes, recheck []string) (*Status, error) {
+	ctx := r.withRuntime(context.Background())
+	var src ds.StockSource
+	for _, s := range r.runtime(ctx).stocks {
+		if s.Name() == source {
+			src = s
+		}
+	}
+	if len(r.runtime(ctx).stocks) == 0 {
+		return nil, ErrNoStockSource
+	}
+	if len(recheck) == 0 {
+		return nil, errors.New("没有需要重新核对的股票")
+	}
+	ctx, id, err := r.begin(ctx, "crosscheck-repair")
+	if err != nil {
+		return nil, err
+	}
+	initial := r.Current()
+	go func() {
+		state, detail := "done", "已修复并重新核对"
+		if src != nil && len(gapCodes) > 0 {
+			n, err := r.gapFill(ctx, src, gapCodes)
+			if err == nil && n > 0 {
+				err = r.computeDerived(ctx, true)
+			}
+			if err != nil {
+				r.logf("✗ 补缺口：%v", err)
+				state, detail = "partial", "补缺口失败，仍重新核对："+err.Error()
+			}
+		}
+		if err := r.crossCheck(ctx, recheck); err != nil {
+			state, detail = "failed", err.Error()
+			r.logf("✗ %v", err)
+		} else if state == "done" && src != nil && len(gapCodes) > 0 {
+			r.score(ctx, &state, &detail)
+		}
+		r.finish(id, state, detail)
+	}()
+	return initial, nil
+}
+
 // ---- 补缺口（后台任务，会请求数据源）----
 
 // StartGapFill 用指定数据源补齐这些股票在本地首尾日期之间缺失的交易日（已有数据不覆盖）。

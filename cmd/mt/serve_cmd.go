@@ -167,6 +167,7 @@ func cmdServe(args []string) error {
 		Names:              names,
 		Events:             eventSyncer,
 		Init:               initializer,
+		Boards:             a.tdxBoardsIfScheduled(*schedule),
 		Research: job.NewResearchData(a.store, job.LiveResearchSources{
 			Client: research.New(directHTTP(20 * time.Second)), Cninfo: cninfo.New(directHTTP(20 * time.Second)),
 		}),
