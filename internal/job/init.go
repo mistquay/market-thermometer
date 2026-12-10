@@ -638,10 +638,12 @@ func (r *Runner) initStocks(ctx context.Context, slice time.Duration) phaseResul
 	}
 	limited := *cfg
 	limited.stockConc = min(max(1, cfg.stockConc), initStockMaxConc)
-	sliceCtx, cancel := context.WithTimeout(context.WithValue(ctx, runtimeKey{r}, &limited), slice)
+	runCtx := context.WithValue(ctx, runtimeKey{r}, &limited)
+	sliceCtx, cancel := context.WithTimeout(runCtx, slice)
 	defer cancel()
 	r.update(func(s *Status) { s.Phase = "stocks" })
-	err := r.syncStocks(sliceCtx)
+	// 分片到时只停止拉取：落库用任务本身的 ctx，已拉到但未凑满一批的日线照样写入（用户取消时任务 ctx 才会结束）。
+	err := r.syncStocksSaving(sliceCtx, runCtx)
 	stats, _ := r.store.StockStats(ctx)
 	progress := fmt.Sprintf("已有日线 %d / %d 只", stats.WithBars, stats.Stocks)
 	switch {

@@ -243,3 +243,42 @@ func TestStockSliceLimitYieldsToRetriesAndDailySync(t *testing.T) {
 		t.Fatalf("minimum slice: %v", got)
 	}
 }
+
+// slowStockSource：前 fast 只立即返回日线，其余一直等到请求被取消（模拟分片到时）。
+type slowStockSource struct {
+	mu   sync.Mutex
+	fast map[string]bool
+}
+
+func (*slowStockSource) Name() string { return "test-slow-stock" }
+
+func (*slowStockSource) ListStocks(context.Context) ([]ds.Stock, error) {
+	return []ds.Stock{{Code: "600001", Kind: ds.KindStock}, {Code: "600002", Kind: ds.KindStock}, {Code: "600003", Kind: ds.KindStock}, {Code: "600004", Kind: ds.KindStock}}, nil
+}
+
+func (s *slowStockSource) Bars(ctx context.Context, code, _, _ string) ([]ds.StockBar, error) {
+	s.mu.Lock()
+	fast := s.fast[code]
+	s.mu.Unlock()
+	if !fast {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return []ds.StockBar{{Date: "2026-12-09", Close: 10, Mult: 1}, {Date: "2026-12-10", Close: 10.5, Mult: 1}}, nil
+}
+
+// V3：全市场分片到时只停止拉取，已拉到、还没凑满一批（100 只）的日线照样写入，下一片接着做。
+func TestInitStocksSliceKeepsFetchedBars(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	_, r, st, _ := newTestInitializer(t, &clock)
+	src := &slowStockSource{fast: map[string]bool{"600001": true, "600002": true}}
+	r.SetStocks([]ds.StockSource{src}, 1)
+	res := r.initStocks(t.Context(), 300*time.Millisecond)
+	if !res.more || res.state != "done" {
+		t.Fatalf("slice result: %+v", res)
+	}
+	stats, err := st.StockStats(t.Context())
+	if err != nil || stats.Stocks != 4 || stats.WithBars != 2 {
+		t.Fatalf("bars fetched before the slice ended must be saved: %+v %v", stats, err)
+	}
+}

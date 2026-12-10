@@ -183,6 +183,12 @@ func (r *Runner) hasLocalStocks(ctx context.Context) bool {
 // 都不可用时沿用本地清单；每只证券从本地最后日期（含）开始拉取，数据源按顺序回退；
 // 已退市且本地已有数据的跳过。可随时中断，已提交的批次保留。
 func (r *Runner) syncStocks(ctx context.Context) error {
+	return r.syncStocksSaving(ctx, ctx)
+}
+
+// syncStocksSaving 与 syncStocks 相同，但拉取用 ctx、落库用 saveCtx：
+// 首次初始化按时间分片回填时，分片到时只停止拉取，已拉到、还没凑满一批的日线照常写入，下一片接着做。
+func (r *Runner) syncStocksSaving(ctx, saveCtx context.Context) error {
 	ctx = r.withRuntime(ctx)
 	cfg := r.runtime(ctx)
 	changed := false
@@ -260,7 +266,7 @@ func (r *Runner) syncStocks(ctx context.Context) error {
 	if len(tasks) == 0 {
 		return nil
 	}
-	return r.syncStockTasks(ctx, ctx, tasks, &changed, false)
+	return r.syncStockTasks(ctx, saveCtx, tasks, &changed, false)
 }
 
 type stockBarTask struct{ code, kind, from string }
