@@ -1,4 +1,5 @@
 import { fmtNumber } from './fmt'
+import { markPointNameTooltip } from './ui/escapeHtml'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ResearchReportActions from './ResearchReport'
 import { strategyReport } from './researchReports'
@@ -312,7 +313,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
           data: result.close,
           showSymbol: false,
           lineStyle: { width: 1.5, color: inkMain, opacity: 0.85 },
-          markPoint: marks.length ? { data: marks, tooltip: { formatter: (p: { name: string }) => p.name } } : undefined,
+          markPoint: marks.length ? { data: marks, tooltip: { formatter: markPointNameTooltip } } : undefined,
         },
         {
           name: '分批持仓仓位%',

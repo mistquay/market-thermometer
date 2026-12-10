@@ -1,4 +1,5 @@
 import { fmtNumber } from '../fmt'
+import { markPointNameTooltip } from '../ui/escapeHtml'
 // ECharts 渲染器：K 线 + 成交量双网格，或收盘价折线，支持模拟盘买卖点叠加与向左拖动无限加载。
 import { useCallback, useMemo, useRef } from 'react'
 import EChart, { cssVar, type EChartsOption } from '../EChart'
@@ -157,7 +158,7 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       })
       .filter((x): x is NonNullable<typeof x> => x !== null)
 
-    const markPoint = { data: markData, tooltip: { formatter: (p: { name: string }) => p.name } }
+    const markPoint = { data: markData, tooltip: { formatter: markPointNameTooltip } }
     const markArea = { silent: true, itemStyle: { color: cssVar('--accent'), opacity: 0.15 }, label: { show: false },
       data: focus ? [[{ xAxis: data.dates[focus.first] }, { xAxis: data.dates[focus.last] }]] : [] }
 

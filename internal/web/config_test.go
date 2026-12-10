@@ -36,7 +36,7 @@ func TestZeroConfigSetupAndHotReload(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv := New(Options{PMShadow: shadow, Config: def, ConfigSource: "default"}, st, hub, runner)
+	srv := New(Options{PMShadow: shadow, Config: def, ConfigSource: "default", SetupToken: "fixture-setup-token"}, st, hub, runner)
 	h := srv.Handler()
 
 	// 1. 首次启动：initialized=false
@@ -55,7 +55,7 @@ func TestZeroConfigSetupAndHotReload(t *testing.T) {
 	}
 
 	// 2. 通过 /api/auth/setup 初始化管理员口令并自动获得登录 Cookie
-	req := httptest.NewRequest("POST", "http://localhost/api/auth/setup", bytes.NewBufferString(`{"password":"zeroconfig123"}`))
+	req := httptest.NewRequest("POST", "http://localhost/api/auth/setup", bytes.NewBufferString(`{"password":"zeroconfig123","setupToken":"fixture-setup-token"}`))
 	req.Header.Set("Origin", "http://localhost")
 	req.Host = "localhost"
 	rec = httptest.NewRecorder()
@@ -70,7 +70,7 @@ func TestZeroConfigSetupAndHotReload(t *testing.T) {
 	cookie := cookies[0]
 
 	// 二次 setup 必须被拒绝
-	req2 := httptest.NewRequest("POST", "http://localhost/api/auth/setup", bytes.NewBufferString(`{"password":"anotherpass1"}`))
+	req2 := httptest.NewRequest("POST", "http://localhost/api/auth/setup", bytes.NewBufferString(`{"password":"anotherpass1","setupToken":"fixture-setup-token"}`))
 	req2.Header.Set("Origin", "http://localhost")
 	req2.Host = "localhost"
 	rec2 := httptest.NewRecorder()

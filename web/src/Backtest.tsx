@@ -1,4 +1,5 @@
 import { fmtNumber } from './fmt'
+import { markPointDateNameTooltip } from './ui/escapeHtml'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckSquare, ChevronDown, ChevronRight, Eye, EyeOff, FlaskConical, Layers, PanelLeftClose, PanelLeftOpen, Play, Plus, RotateCcw, Save, ShieldCheck, SlidersHorizontal, Square, Trash2, TrendingUp, X } from 'lucide-react'
 import { api, type AblationResp, type BacktestResp, type FullParams, type ParamsResp, type RiskFreeMode, type ValuationMode } from './api'
@@ -634,7 +635,7 @@ export default function Backtest() {
             ? {
                 data: marks,
                 tooltip: {
-                  formatter: (p: { name: string; data: { coord: [string, number] } }) => `${p.data.coord[0]} · ${p.name}`,
+                  formatter: markPointDateNameTooltip(' · '),
                 },
               }
             : undefined,
