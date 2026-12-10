@@ -185,6 +185,11 @@ func (s *Scheduler) tickStocks(ctx context.Context) {
 		return
 	}
 	if !stale && mode != FullStocksManual && done < taskDate {
+		// 首次初始化进行中（或被用户暂停）时，全市场日线由初始化按片回填（可暂停、给核心指标重试让路），
+		// 这里不再启动一个数小时、不可让路的整段同步；初始化结束后的下一次检查照常补跑（届时只剩增量）。
+		if InitInProgress(ctx, st) {
+			return
+		}
 		if !s.tryFullStocks(ctx, taskDate) {
 			return
 		}

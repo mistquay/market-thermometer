@@ -568,3 +568,30 @@ func TestStaleFullMarketTaskStillRunsMaintenance(t *testing.T) {
 		t.Fatalf("maintenance done = %q, %v; want today", done, err)
 	}
 }
+
+// V3：首次初始化进行中时，调度器不启动整段的全市场同步（由初始化分片回填）；初始化结束后照常补跑。
+func TestFullMarketDefersToInitialization(t *testing.T) {
+	ctx := t.Context()
+	clock := at("2026-12-01", "18:00")
+	s, _ := newTestScheduler(t, &clock)
+	var calls int
+	s.syncStocks = func(context.Context) error { calls++; return nil }
+	st := s.runner.store
+	if err := st.SetSetting(ctx, settingFullStocksDue, clock.Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveJSON(ctx, SettingInitState, InitStatus{State: InitRunning}); err != nil {
+		t.Fatal(err)
+	}
+	s.tickStocks(ctx)
+	if done, _ := st.Setting(ctx, settingFullStocksDone); calls != 0 || done != "" {
+		t.Fatalf("full-market sync must wait for initialization: calls=%d done=%q", calls, done)
+	}
+	if err := st.SaveJSON(ctx, SettingInitState, InitStatus{State: InitDone}); err != nil {
+		t.Fatal(err)
+	}
+	s.tickStocks(ctx)
+	if done, _ := st.Setting(ctx, settingFullStocksDone); calls != 1 || done != "2026-12-01" {
+		t.Fatalf("after initialization: calls=%d done=%q", calls, done)
+	}
+}

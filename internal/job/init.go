@@ -189,6 +189,13 @@ func (in *Initializer) signal() {
 	}
 }
 
+// InitInProgress 表示首次初始化正在进行或被暂停（按持久化状态判断，调度器据此把全市场回填交给初始化）。
+func InitInProgress(ctx context.Context, st *store.Store) bool {
+	var saved InitStatus
+	ok, err := st.LoadJSON(ctx, SettingInitState, &saved)
+	return err == nil && ok && (saved.State == InitRunning || saved.State == InitPaused)
+}
+
 // Needed 表示核心历史是否不全（需要初始化核心指标）。
 func (in *Initializer) Needed(ctx context.Context) bool {
 	r := in.runner
