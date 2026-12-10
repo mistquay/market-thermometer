@@ -10,7 +10,7 @@ import {
   liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, panelVenue, signalBadgeLabel, triggeredSignals, type LiqRow,
 } from './cryptoPerp.mjs'
 import { SetCompositeAlertButton } from './PriceAlerts'
-import { perpAlertPreset } from './compositeConditions.mjs'
+import { perpAlertPreset } from './compositeConditions'
 
 const DAYS_OPTIONS = [1, 7, 30]
 const axisTime = { type: 'time' as const, axisLabel: { fontSize: 10 } }

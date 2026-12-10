@@ -5,7 +5,7 @@ import { useLiveStream } from './hooks/useLiveStream'
 import { useToast } from './ui/Feedback'
 import { ErrorBoundary } from './ui/ErrorBoundary'
 import CompositeConditionRow from './CompositeConditionRow'
-import { describeCondition, isCloseMetric, isPerpMetric, PERP_NOTE } from './compositeConditions.mjs'
+import { describeCondition, isCloseMetric, isPerpMetric, PERP_NOTE } from './compositeConditions'
 
 const metrics: Record<AlertMetric, string> = { price: '价格', change_pct: '涨跌幅 (%)', pe_pct: '近 5 年 PE 分位 (%)', rsi14: 'RSI(14)' }
 const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对' }
