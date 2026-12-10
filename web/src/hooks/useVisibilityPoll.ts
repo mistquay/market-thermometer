@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
-import { createVisibilityPoller, type PollContext, type PollEnv, type VisibilityPoller } from './visibilityPoll.mjs'
+import { createVisibilityPoller, type PollContext, type PollEnv, type VisibilityPoller } from './visibilityPoll'
 
-export type { PollContext } from './visibilityPoll.mjs'
+export type { PollContext } from './visibilityPoll'
 
 const browserEnv: PollEnv = {
   setTimeout: (fn, ms) => window.setTimeout(fn, ms),

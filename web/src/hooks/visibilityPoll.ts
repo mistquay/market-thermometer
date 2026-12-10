@@ -4,11 +4,20 @@
 // - 每轮结束后才排下一轮（setTimeout 链），慢请求不会堆积；
 // - run 收到 { active }，停止后 active() 为 false，用于丢弃过期响应。
 
-export function createVisibilityPoller({ run, intervalMs, immediate = false, env }) {
+export type PollContext = { active: () => boolean }
+export type PollEnv = {
+  setTimeout(fn: () => void, ms: number): unknown
+  clearTimeout(id: unknown): void
+  isHidden: () => boolean
+  onVisibilityChange: (fn: () => void) => (() => void) | void
+}
+export type VisibilityPoller = { refresh: () => Promise<void>; stop: () => void; isInFlight: () => boolean }
+
+export function createVisibilityPoller({ run, intervalMs, immediate = false, env }: { run: (ctx: PollContext) => unknown; intervalMs: number; immediate?: boolean; env: PollEnv }): VisibilityPoller {
   let stopped = false
   let inFlight = false
-  let timer = null
-  const ctx = { active: () => !stopped }
+  let timer: unknown = null
+  const ctx: PollContext = { active: () => !stopped }
 
   const clear = () => {
     if (timer !== null) env.clearTimeout(timer)
