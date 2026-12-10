@@ -114,6 +114,8 @@ export function factorConclusion(factors: readonly Factor[]): FactorConclusion {
   const hits = best.hitMonths != null ? `，${best.months} 个月里有 ${best.hitMonths} 个月有效` : ''
   const headline = `${span}「${best.label}」因子最管用：得分前 20% 的股票每年比后 20% 多赚约 ${pct(best.spreadAnnual)}${hits}，${persistText(best)}。`
   const others = effective.slice(1).map((f) => `${f.label}（${tierText(f.tier)}，每年多赚约 ${pct(f.spreadAnnual)}）`)
-  const detail = [others.length ? `另外有效的：${others.join('、')}。` : '其余因子效果较弱。', reverseText].filter(Boolean).join('')
+  // “较弱”只说真算出来、效果不明显的因子；没有数据的因子由面板底部的“缺什么”说明，不能混成“较弱”。
+  const weak = ready.filter((f) => f.tier === 'weak').map((f) => f.label)
+  const detail = [others.length ? `另外有效的：${others.join('、')}。` : '', weak.length ? `${weak.join('、')}效果较弱。` : '', reverseText].filter(Boolean).join('')
   return { headline, detail, best, bars }
 }

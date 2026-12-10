@@ -14,7 +14,7 @@ test('the strongest effective factor leads the one-sentence conclusion with stre
   const out = factorConclusion([dividend, lowVol, factor('growth', '成长', { rankIc: 0.01 })])
   assert.equal(out.best.key, 'lowVol')
   assert.equal(out.headline, '过去 10 年「低波」因子最管用：得分前 20% 的股票每年比后 20% 多赚约 12.0%，120 个月里有 84 个月有效，选出后一年内都还在起作用。')
-  assert.equal(out.detail, '另外有效的：红利（有效，每年多赚约 8.4%）。')
+  assert.equal(out.detail, '另外有效的：红利（有效，每年多赚约 8.4%）。成长效果较弱。')
   assert.deepEqual(out.bars.map((b) => b.key), ['lowVol', 'dividend', 'growth'])
 })
 
@@ -41,6 +41,14 @@ test('missing hitRate (old cache) omits the month count; months without data are
   assert.equal(out.headline, '过去 10 年「价值」因子最管用：得分前 20% 的股票每年比后 20% 多赚约 8.4%，效果主要在选出后的第 1 个月，需要每月换仓。')
   assert.equal(out.bars.length, 1)
   assert.deepEqual(factorConclusion([factor('pb', 'PB', { months: 0 })]), { headline: '', detail: '', best: null, bars: [] })
+})
+
+test('factors without data are not called weak (test machine: only low-vol and momentum have data)', () => {
+  const lowVol = factor('lowVol', '低波', { months: 154, rankIc: 0.092, hitRate: 0.708, quintiles: [0.0086, 0.0153, 0.0192, 0.0197, 0.02], decay: Array(12).fill(0.1) })
+  const momentum = factor('momentum', '动量', { months: 151, rankIc: -0.085, quintiles: [0.0219, 0.0197, 0.018, 0.0153, 0.0055], decay: Array(12).fill(-0.08) })
+  const out = factorConclusion([factor('value', '价值', { months: 0 }), lowVol, momentum])
+  assert.equal(out.headline, '过去 13 年「低波」因子最管用：得分前 20% 的股票每年比后 20% 多赚约 13.7%，154 个月里有 109 个月有效，选出后一年内都还在起作用。')
+  assert.equal(out.detail, '动量要反着看：得分高的股票之后反而跑输（前 20% 每年比后 20% 少赚约 19.7%）。')
 })
 
 test('persistence and span helpers', () => {
