@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { PRESETS, findPreset, fundamentalScope, usesFundamentals } from './screenerPresets.ts'
+import { PRESETS, dataGaps, dataNeeds, findPreset } from './screenerPresets.ts'
 import { SCREENER_INIT } from './screenerFilters.ts'
 
 test('every built-in preset has a plain name and a one-line description', () => {
@@ -14,15 +14,27 @@ test('every built-in preset has a plain name and a one-line description', () => 
   assert.equal(findPreset('nope'), undefined)
 })
 
-test('fundamental scope: dividend yield alone does not need reports; ROE and growth do', () => {
-  const dividend = { ...SCREENER_INIT, ...findPreset('dividend-low-vol').patch }
-  const garp = { ...SCREENER_INIT, ...findPreset('garp').patch }
-  assert.equal(usesFundamentals(dividend), false)
-  assert.equal(usesFundamentals(garp), true)
-  assert.deepEqual(fundamentalScope(dividend, { covered: 0, total: 5200 }), { kind: 'full' })
-  assert.deepEqual(fundamentalScope(garp, { covered: 0, total: 5200 }), { kind: 'missing' })
-  assert.deepEqual(fundamentalScope(garp, { covered: 310, total: 5200 }), { kind: 'partial', covered: 310, total: 5200 })
-  assert.deepEqual(fundamentalScope(garp, { covered: 5000, total: 5200 }), { kind: 'full' })
-  assert.deepEqual(fundamentalScope(garp, undefined), { kind: 'full' })
-  assert.deepEqual(fundamentalScope(garp, { covered: 0, total: 0 }), { kind: 'full' })
+const withPreset = (id) => ({ ...SCREENER_INIT, ...findPreset(id).patch })
+
+test('data needs follow the filter fields: the default view already needs valuation, ETF needs nothing', () => {
+  assert.deepEqual(dataNeeds(SCREENER_INIT), ['valuation'])
+  assert.deepEqual(dataNeeds({ ...SCREENER_INIT, mvMin: '' }), [])
+  assert.deepEqual(dataNeeds(withPreset('garp')), ['valuation', 'fundamentals'])
+  assert.deepEqual(dataNeeds(withPreset('dividend-low-vol')), ['valuation', 'dividends'])
+  assert.deepEqual(dataNeeds(withPreset('ma200-up')), ['valuation'])
+  assert.deepEqual(dataNeeds(withPreset('etf-mom')), [])
+})
+
+test('data gaps: missing before partial, full coverage and unknown coverage are not gaps', () => {
+  const none = { covered: 0, total: 5200 }
+  const some = { covered: 310, total: 5200 }
+  const full = { covered: 5000, total: 5200 }
+  assert.deepEqual(dataGaps(withPreset('garp'), { valuation: none, fundamentals: some }), [
+    { need: 'valuation', kind: 'missing', covered: 0, total: 5200 },
+    { need: 'fundamentals', kind: 'partial', covered: 310, total: 5200 },
+  ])
+  assert.deepEqual(dataGaps(withPreset('garp'), { valuation: full, fundamentals: full }), [])
+  assert.deepEqual(dataGaps(withPreset('dividend-low-vol'), { valuation: full }), [])
+  assert.deepEqual(dataGaps(withPreset('dividend-low-vol'), { valuation: full, dividends: { covered: 0, total: 0 } }), [])
+  assert.deepEqual(dataGaps(withPreset('etf-mom'), { valuation: none }), [])
 })

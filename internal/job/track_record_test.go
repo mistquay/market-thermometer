@@ -343,7 +343,7 @@ func TestPresetBacktestSpecsValidateAndFreshness(t *testing.T) {
 		want   bool
 	}{
 		{"never computed", nil, false},
-		{"fresh success", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Universe: 5000, Version: PresetBacktestVersion}, true},
+		{"fresh success", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Picked: 30, Universe: 5000, Version: PresetBacktestVersion}, true},
 		{"success but data moved on", &PresetBacktest{From: "2023-12-01", To: "2026-11-20", ComputedAt: recent, Universe: 5000, Version: PresetBacktestVersion}, false},
 		{"recent failure waits a week", &PresetBacktest{ComputedAt: recent, Warnings: []string{"超时"}, Universe: 5000, Version: PresetBacktestVersion}, true},
 		{"old failure retries", &PresetBacktest{ComputedAt: stale, Universe: 5000, Version: PresetBacktestVersion}, false},
@@ -351,7 +351,9 @@ func TestPresetBacktestSpecsValidateAndFreshness(t *testing.T) {
 		{"old summary format recomputes", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent}, false},
 		{"computed during backfill recomputes", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Universe: 1500, Version: PresetBacktestVersion}, false},
 		{"failure during backfill recomputes", &PresetBacktest{ComputedAt: recent, Universe: 1500, Version: PresetBacktestVersion}, false},
-		{"small growth keeps cache", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Universe: 4700, Version: PresetBacktestVersion}, true},
+		{"small growth keeps cache", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Picked: 30, Universe: 4700, Version: PresetBacktestVersion}, true},
+		{"empty picks retry after a day", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Universe: 5000, Version: PresetBacktestVersion}, false},
+		{"empty picks keep within a day", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: now.Add(-2 * time.Hour).UTC().Format(time.RFC3339), Universe: 5000, Version: PresetBacktestVersion}, true},
 	}
 	for _, c := range cases {
 		if got := presetBacktestFresh(c.cached, "2026-12-10", 5000, now); got != c.want {

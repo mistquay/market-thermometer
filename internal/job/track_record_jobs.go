@@ -282,6 +282,9 @@ func presetBacktestFresh(cached *PresetBacktest, last string, withBars int, now 
 	if err != nil || now.Sub(at) >= trackBacktestMaxAge {
 		return false
 	}
+	if cached.From != "" && cached.Picked == 0 && now.Sub(at) >= 24*time.Hour {
+		return false // 从头到尾空仓（估值、财报等还没补齐）：每天重试一次，数据补上后自动出战绩
+	}
 	return cached.From == "" || cached.To >= shiftDate(last, -7)
 }
 

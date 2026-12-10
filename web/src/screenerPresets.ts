@@ -27,41 +27,60 @@ export function findPreset(id: string): ScreenerPresetDef | undefined {
   return PRESETS.find((p) => p.id === id)
 }
 
-/** 财报覆盖情况（选股接口的 fundamentalCoverage）。 */
-export type FundamentalCoverage = { covered: number; total: number }
+/** 某类数据的覆盖情况（选股接口的 valuationCoverage / fundamentalCoverage / dividendCoverage）。 */
+export type Coverage = { covered: number; total: number }
 
-export type FundamentalScope =
-  /** 不依赖财报，或财报基本覆盖全市场。 */
-  | { kind: 'full' }
-  /** 一只都没有：结果必然为空，要说清是缺财报而不是条件太严。 */
-  | { kind: 'missing' }
-  /** 只覆盖一部分：结果只在这些股票里筛。 */
-  | { kind: 'partial'; covered: number; total: number }
+/** 选股条件依赖的三类个股数据。 */
+export type DataNeed = 'valuation' | 'fundamentals' | 'dividends'
+
+/** 一类数据的缺口：missing 一只都没有（结果必然为空），partial 只覆盖一部分（结果只在这些股票里筛）。 */
+export type DataGap = { need: DataNeed; kind: 'missing' | 'partial'; covered: number; total: number }
 
 /** 覆盖率达到这个比例就不再提示范围。 */
 const FULL_COVERAGE = 0.9
 
-/**
- * 条件里是否用到了财报字段（ROE、净利润同比、负债率）。
- * 股息率不算：没有财报时由日线除权数据推算现金分红，全市场都有。
- */
-export function usesFundamentals(f: Pick<ScreenerFilter, 'roeMin' | 'profitYoYMin' | 'debtRatioMax'>): boolean {
-  return Boolean(f.roeMin || f.profitYoYMin || f.debtRatioMax)
-}
+type NeedFields = Pick<ScreenerFilter, 'kind' | 'mvMin' | 'mvMax' | 'peMin' | 'peMax' | 'pbMin' | 'pbMax' | 'pePctMax' | 'pbPctMax' | 'industryPePctMax' | 'roeMin' | 'profitYoYMin' | 'debtRatioMax' | 'divYieldMin'>
 
 /**
- * 依赖财报的条件下，结果覆盖的范围。财报默认只同步市值前 300 只与自选、持仓（后台每周一次），
- * 所以“赚钱多、增长快、还不贵”这类方案只在这些股票里筛，要直接写出来。
+ * 条件用到了哪些个股数据（只看筛选条件；只按某列排序不会让结果变空，不算）。按缺失时的严重程度排列：
+ * 估值（市值、PE、PB 及分位，默认条件“市值 ≥50 亿”就要用）→ 财报（ROE、净利润同比、负债率）→ 股息率。只看场内基金时都不需要。
  */
-export function fundamentalScope(f: Parameters<typeof usesFundamentals>[0], coverage: FundamentalCoverage | undefined): FundamentalScope {
-  if (!usesFundamentals(f) || !coverage || coverage.total <= 0) return { kind: 'full' }
-  if (coverage.covered <= 0) return { kind: 'missing' }
-  if (coverage.covered >= coverage.total * FULL_COVERAGE) return { kind: 'full' }
-  return { kind: 'partial', covered: coverage.covered, total: coverage.total }
+export function dataNeeds(f: NeedFields): DataNeed[] {
+  if (f.kind === 'fund') return []
+  const out: DataNeed[] = []
+  if (f.mvMin || f.mvMax || f.peMin || f.peMax || f.pbMin || f.pbMax || f.pePctMax || f.pbPctMax || f.industryPePctMax) out.push('valuation')
+  if (f.roeMin || f.profitYoYMin || f.debtRatioMax) out.push('fundamentals')
+  if (f.divYieldMin) out.push('dividends')
+  return out
 }
 
-/** 财报同步（“数据不足”里的怎么补 · 预计多久）：后台任务只补市值前 300 只与自选、持仓。 */
+/** 条件依赖的数据里，哪些没有或只覆盖一部分（顺序同 dataNeeds）。没有覆盖信息的类别不判。 */
+export function dataGaps(f: NeedFields, coverage: Partial<Record<DataNeed, Coverage | undefined>>): DataGap[] {
+  const gaps: DataGap[] = []
+  for (const need of dataNeeds(f)) {
+    const c = coverage[need]
+    if (!c || c.total <= 0 || c.covered >= c.total * FULL_COVERAGE) continue
+    gaps.push({ need, kind: c.covered <= 0 ? 'missing' : 'partial', covered: c.covered, total: c.total })
+  }
+  return gaps
+}
+
+/** 缺口的白话说明：缺什么、条件里哪些字段用到它。 */
+export const DATA_NEED_TEXT: Record<DataNeed, { label: string; fields: string }> = {
+  valuation: { label: '个股估值（市值、市盈率、市净率）', fields: '市值、市盈率、市净率或估值分位' },
+  fundamentals: { label: '财报', fields: 'ROE、净利润增长或负债率' },
+  dividends: { label: '分红（股息率）', fields: '股息率' },
+}
+
+/** 财报同步（“数据不足”里的怎么补 · 预计多久）：后台任务只补市值前 300 只与自选、持仓。预计时间与数据健康页一致。 */
 export const FUNDAMENTALS_SYNC = {
   remedy: '同步财报与分红（后台运行，覆盖市值前 300 只与自选、持仓；之后每周自动更新）',
-  eta: '通常几分钟；本地有导入的财报时更快',
+  eta: '约 10–30 分钟（后台进行）',
+} as const
+
+/** 估值回填：有估值数据源时一键回填；没有时说明要先接入估值数据源（不写死具体来源）。 */
+export const VALUATION_FILL = {
+  remedy: '回填个股估值（后台运行，可以离开本页；完成后回到这里自动用新数据筛选）',
+  eta: '全市场约几分钟',
+  noSource: '需要一个能提供个股估值的数据源；接入后每日同步会自动补齐，本页随之可用',
 } as const

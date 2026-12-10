@@ -8,12 +8,13 @@ import { SetAlertButton } from './PriceAlerts'
 import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFactors'
 import { multiFactorHref, prefillFromScreener } from './multiFactor'
 import DataTable, { type DataColumn } from './ui/DataTable'
-import { EmptyState, InsufficientState } from './ui/StateViews'
+import { EmptyState, InsufficientState, type InsufficientStateProps } from './ui/StateViews'
 import { FULL_MARKET_BACKFILL } from './insufficientCopy'
 import { useFullMarketBackfill } from './useFullMarketBackfill'
+import { useValuationFill } from './useValuationFill'
 import { screenerPoolTooThin } from './screenerPool'
 import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, customConditionCount, readScreenerSession, writeScreenerSession, type ScreenerFilter } from './screenerFilters'
-import { FUNDAMENTALS_SYNC, PRESETS, findPreset, fundamentalScope } from './screenerPresets'
+import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, PRESETS, VALUATION_FILL, dataGaps, findPreset, type DataGap } from './screenerPresets'
 import { SecName } from './ui/SecName'
 import { secLabel } from './ui/secNameModel'
 import { TrackRecordChip } from './ui/TrackRecordChip'
@@ -79,6 +80,7 @@ export default function Screener() {
   const reportFrom = reportQuarters.includes(fundamentalFrom) ? fundamentalFrom : ''
   const [error, setError] = useState('')
   const backfill = useFullMarketBackfill()
+  const valuationFill = useValuationFill()
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
   const [topN, setTopN] = useState(restored.topN)
@@ -374,7 +376,27 @@ export default function Screener() {
 
   const activeDef = findPreset(activePreset)
   const activeCustom = activePreset.startsWith('custom:') ? customPresets.find((p) => `custom:${p.id}` === activePreset) : undefined
-  const scope = fundamentalScope(f, coverage)
+  const gaps = dataGaps(f, { valuation: data?.valuationCoverage, fundamentals: coverage, dividends: data?.dividendCoverage })
+  const missingGap = gaps.find((g) => g.kind === 'missing')
+  const partialGaps = gaps.filter((g) => g.kind === 'partial')
+  const dropValuationFilters = () => patchFilter({ mvMin: '', mvMax: '', peMin: '', peMax: '', pbMin: '', pbMax: '', pePctMax: '', pbPctMax: '', industryPePctMax: '' })
+  const gapState = (g: DataGap): InsufficientStateProps => {
+    const text = DATA_NEED_TEXT[g.need]
+    const base = {
+      title: `还没有${text.label}，${activeDef || activeCustom ? '这个方案' : '这些条件'}暂时选不出股票`,
+      missing: `条件用到了${text.fields}；本地 ${g.total.toLocaleString()} 只股票里有这项数据的 0 只`,
+      impact: '结果为空不代表没有符合条件的股票，只是还没有数据可比',
+    }
+    if (g.need === 'valuation') {
+      const source = data?.valuationSource === true
+      return { ...base, remedy: source ? VALUATION_FILL.remedy : VALUATION_FILL.noSource, eta: source ? VALUATION_FILL.eta : undefined,
+        action: source ? valuationFill.action : { label: '去掉估值条件再筛', onClick: dropValuationFilters },
+        secondary: source ? { label: '去掉估值条件再筛', onClick: dropValuationFilters } : { label: '查看数据健康', href: '#/data' } }
+    }
+    return { ...base, remedy: FUNDAMENTALS_SYNC.remedy, eta: FUNDAMENTALS_SYNC.eta,
+      action: { label: fundamentalBusy ? '正在启动…' : '同步财报与分红', onClick: () => { void syncFundamentals() }, disabled: fundamentalBusy },
+      secondary: { label: '查看同步进度', href: '#/data' } }
+  }
   const conditionCount = customConditionCount(f)
   // 自定义条件默认收起：选了方案时只看结果；没选方案、又改过条件时展开（刷新后恢复上次的状态）。
   const [customOpen, setCustomOpen] = useState(() => !restored.preset && customConditionCount(restored.filter) > 0)
@@ -724,24 +746,18 @@ export default function Screener() {
               secondary={{ label: '查看同步进度', href: '#/data' }} />
             {backfill.notice && <p className="muted m-0 text-xs" role="status">{backfill.notice}</p>}
           </div>
-        ) : scope.kind === 'missing' && !isFundOnly ? (
+        ) : missingGap ? (
           <div className="grid gap-1.5 p-3">
-            <InsufficientState
-              title="还没有财报数据，这个方案暂时选不出股票"
-              missing={`条件用到了 ROE、净利润增长或负债率，本地财报 0 / ${coverage?.total.toLocaleString() ?? 0} 只`}
-              impact="结果为空不代表没有符合条件的股票，只是还没有财报可比"
-              remedy={FUNDAMENTALS_SYNC.remedy}
-              eta={FUNDAMENTALS_SYNC.eta}
-              action={{ label: fundamentalBusy ? '正在启动…' : '同步财报与分红', onClick: () => { void syncFundamentals() }, disabled: fundamentalBusy }}
-              secondary={{ label: '查看同步进度', href: '#/data' }} />
+            <InsufficientState {...gapState(missingGap)} />
+            {missingGap.need === 'valuation' && valuationFill.notice && <p className="muted m-0 text-xs" role="status">{valuationFill.notice}</p>}
           </div>
         ) : null}
-        {scope.kind === 'partial' && !isFundOnly && !isBacktest && (
-          <p className="m-0 border-b border-[var(--line)] px-4 py-2 text-xs text-[var(--ink-2)]" role="note">
-            财报只覆盖 {scope.covered.toLocaleString()} / {scope.total.toLocaleString()} 只（市值前 300 与自选、持仓），用到 ROE、利润增长、负债率的条件只在这些股票里筛。
+        {!missingGap && partialGaps.map((g) => (
+          <p key={g.need} className="m-0 border-b border-[var(--line)] px-4 py-2 text-xs text-[var(--ink-2)]" role="note">
+            {DATA_NEED_TEXT[g.need].label}只覆盖 {g.covered.toLocaleString()} / {g.total.toLocaleString()} 只{g.need === 'fundamentals' ? '（市值前 300 与自选、持仓）' : ''}，用到{DATA_NEED_TEXT[g.need].fields}的条件只在这些股票里筛。
           </p>
-        )}
-        {((noMarketData || thinPool) && !isBacktest && allItems.length === 0) || (scope.kind === 'missing' && !isFundOnly) ? null : noMarketData ? (
+        ))}
+        {((noMarketData || thinPool) && !isBacktest && allItems.length === 0) || missingGap ? null : noMarketData ? (
           <EmptyState
             title={isBacktest ? `${f.asOf} 没有本地行情截面` : '尚未同步行情'}
             hint={isBacktest ? '换一个交易日，或先同步覆盖该日期的全市场日线。' : '选股基于本地全市场日线与估值截面，首次使用请先同步全市场个股，完成后本页自动刷新。'}

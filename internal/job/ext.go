@@ -78,6 +78,12 @@ func (r *Runner) RunExtBackfill(ctx context.Context, from string) (*Status, erro
 // ErrNoValuationSource 表示没有能提供 PE / PB 的个股数据源，扩展字段回填无法进行。
 var ErrNoValuationSource = errors.New("没有能提供 PE / PB 的个股数据源：请在 stocks.sources 中启用 stockdb，或启用在清单 capabilities 中声明 valuation 的外部插件（tdx 只含开高低收，不用于回填）")
 
+// HasValuationSource 报告当前配置里有没有能提供 PE / PB / 市值的个股数据源（选股页据此说明估值缺失时怎么补）。
+func (r *Runner) HasValuationSource(ctx context.Context) bool {
+	_, err := r.extSource(r.withRuntime(ctx))
+	return err == nil
+}
+
 // extSource 选择第一个能在扩展字段中提供 PE / PB 的个股数据源。
 func (r *Runner) extSource(ctx context.Context) (ds.StockSource, error) {
 	for _, s := range r.runtime(ctx).stocks {

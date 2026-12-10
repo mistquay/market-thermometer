@@ -604,6 +604,10 @@ export type ScreenerResp = {
   factorWeights?: FactorWeights
   neutralFactors?: (keyof FactorWeights)[]
   fundamentalCoverage: { covered: number; total: number }
+  /** V13：估值（市值 / PE / PB）与股息率的覆盖；valuationSource 为当前是否配置了估值数据源。 */
+  valuationCoverage?: { covered: number; total: number }
+  dividendCoverage?: { covered: number; total: number }
+  valuationSource?: boolean
   industryCoverage?: number; boardNote?: string
   industry?: BoardInfo; board?: BoardInfo
 }
