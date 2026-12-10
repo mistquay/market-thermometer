@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="dark" data-density="comfortable">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -22,6 +22,12 @@
         }
         document.documentElement.dataset.theme = theme
         document.documentElement.style.colorScheme = theme
+        // 界面密度（WP-9）：规则与 src/densityMode.ts 一致（densityMode.test.mjs 校验），只有 'compact' 是紧凑，其余按舒适。
+        var density = 'comfortable'
+        try {
+          if (localStorage.getItem('mt-density') === 'compact') density = 'compact'
+        } catch (e) {}
+        document.documentElement.dataset.density = density
       })()
     </script>
   </head>

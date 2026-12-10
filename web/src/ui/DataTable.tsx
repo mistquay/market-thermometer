@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useDensity } from '../density'
+import { DENSITY_ROW_PX } from '../densityMode'
 import { displayColumns, legacyColumnsKey, hiddenColumnsKey, readHiddenColumns, readLegacyVisibleColumns, withLegacyHidden } from './dataTableColumns'
 
 export type DataColumn<T> = { key: string; label: string; render: (row: T) => ReactNode; sortValue?: (row: T) => string | number | null | undefined; className?: string; width?: number; sortable?: boolean; title?: string }
@@ -14,13 +16,14 @@ type Props<T> = {
   sortDir?: SortDirection
   onSortChange?: (key: string) => void
 }
-const rowHeight = 40
 
 export default function DataTable<T>({ rows, columns, rowKey, storageKey, empty = '暂无数据', onRowClick, sortKey, sortDir = 'asc', onSortChange }: Props<T>) {
   const [sort, setSort] = useState<{ key: string; direction: 'asc' | 'desc' }>()
   const legacyVisible = useRef<string[] | undefined>(undefined)
   const [hidden, setHidden] = useState(() => readHiddenColumns(storageKey))
   const [scrollTop, setScrollTop] = useState(0)
+  // 虚拟滚动按当前界面密度估算行高（与 styles.css 的 --density-row 一致）。
+  const rowHeight = DENSITY_ROW_PX[useDensity()]
   const visibleColumns = displayColumns(columns, hidden)
   const controlled = Boolean(onSortChange)
   const activeSort = controlled ? (sortKey ? { key: sortKey, direction: sortDir } : undefined) : sort

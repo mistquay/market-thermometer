@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import vm from 'node:vm'
+import { DEFAULT_DENSITY, DENSITIES, DENSITY_ROW_PX, DENSITY_STORAGE_KEY, parseDensity } from './densityMode.ts'
+
+test('density defaults to comfortable (decision D10); only "compact" switches it', () => {
+  assert.equal(DEFAULT_DENSITY, 'comfortable')
+  assert.equal(DENSITY_STORAGE_KEY, 'mt-density')
+  assert.equal(parseDensity('compact'), 'compact')
+  assert.equal(parseDensity('comfortable'), 'comfortable')
+  assert.equal(parseDensity(null), 'comfortable')
+  assert.equal(parseDensity('dense'), 'comfortable')
+})
+
+const styles = readFileSync(new URL('./styles.css', import.meta.url), 'utf8')
+
+/** 收集选择器满足 predicate 的规则块里的 --density-* 变量。 */
+function densityVars(predicate) {
+  const vars = {}
+  for (const [, selector, body] of styles.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+    if (!predicate(selector.trim())) continue
+    for (const [, name, value] of body.matchAll(/--(density-[\w-]+):\s*([^;]+);/g)) vars[name] = value.trim()
+  }
+  return vars
+}
+
+test('styles.css density tokens match the row heights used by virtual scrolling', () => {
+  const comfortable = densityVars((s) => s.split(',').some((part) => part.trim() === ':root'))
+  const compact = densityVars((s) => s.includes('[data-density="compact"]'))
+  assert.equal(comfortable['density-row'], `${DENSITY_ROW_PX.comfortable}px`)
+  assert.equal(comfortable['density-font'], '13.5px')
+  assert.equal(compact['density-row'], `${DENSITY_ROW_PX.compact}px`)
+  assert.equal(compact['density-font'], '13px')
+  // 表格单元格内边距由密度变量推导，而不是写死像素。
+  assert.match(styles, /\.table td \{[^}]*padding:[^;]*var\(--density-row\)/)
+})
+
+// index.html 的防闪屏脚本在 React 之前执行，必须与 parseDensity 得出同样的密度，否则首帧会跳一下。
+const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
+const bootScript = /<script id="theme-boot">([\s\S]*?)<\/script>/.exec(html)?.[1]
+
+function runBoot({ stored, storageThrows = false }) {
+  const root = { dataset: {}, style: {} }
+  const localStorage = { getItem: (key) => { if (storageThrows) throw new Error('denied'); return key === DENSITY_STORAGE_KEY ? stored : null } }
+  vm.runInNewContext(bootScript, { localStorage, window: {}, document: { documentElement: root } })
+  return root
+}
+
+test('index.html boot script sets data-density the same way as densityMode.ts', () => {
+  assert.ok(bootScript, 'index.html keeps a <script id="theme-boot"> block')
+  for (const stored of [...DENSITIES, null, 'bogus']) {
+    assert.equal(runBoot({ stored }).dataset.density, parseDensity(stored), `stored=${stored}`)
+  }
+  assert.equal(runBoot({ stored: 'compact', storageThrows: true }).dataset.density, 'comfortable')
+})
