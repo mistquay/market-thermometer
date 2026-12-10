@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { escapeHtml, markPointNameTooltip } from './ui/escapeHtml'
 import { startVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowLeft, ExternalLink, Star } from 'lucide-react'
 import { api, type Book, type BookSnap, type PMEvent, type PMMarket, type PMSignal, type PricePoint } from './api'
@@ -228,7 +229,7 @@ export default function EventDetail({ slug }: { slug: string }) {
             ? {
                 data: allMarkPoints,
                 tooltip: {
-                  formatter: (p: { name: string }) => p.name,
+                  formatter: markPointNameTooltip,
                 },
               }
             : undefined,
@@ -306,7 +307,7 @@ export default function EventDetail({ slug }: { slug: string }) {
           const arr = Array.isArray(params) ? params : [params]
           const p = arr[0] as { seriesName: string; value: [number, number] } | undefined
           if (!p) return ''
-          return `${p.seriesName}<br/>价格 <b>${p.value[0]}¢</b> · 累计深度 <b>${p.value[1].toLocaleString()}</b> 份`
+          return `${escapeHtml(p.seriesName)}<br/>价格 <b>${p.value[0]}¢</b> · 累计深度 <b>${p.value[1].toLocaleString()}</b> 份`
         },
       },
       xAxis: {

@@ -607,7 +607,9 @@ func (a *app) newPusher() (*job.Pusher, error) {
 
 func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	trustProxy := fs.Bool("trust-proxy", false, "信任反向代理的 X-Real-IP 头（部署在 Caddy/Nginx 之后时开启）")
+	trustProxy := fs.Bool("trust-proxy", false, "信任反向代理的 X-Real-IP 头（部署在 Caddy/Nginx 之后时开启；仅对 -trusted-proxies 网段内的来源生效）")
+	trustedProxies := fs.String("trusted-proxies", web.DefaultTrustedProxies, "可信反向代理网段（逗号分隔的 CIDR 或 IP）；只有来自这些地址的请求才采信 X-Real-IP")
+	setupLoopback := fs.Bool("setup-loopback", true, "允许本机回环直连（未经反代）免 setup token 初始化管理员口令")
 	schedule := fs.Bool("schedule", true, "启用每日定时同步与推送（交易日 17:30 起，22:00 截止）")
 	newsMode := fs.String("news", "auto", "新闻采集模式：auto 跟随 schedule，on 强制开启，off 强制关闭")
 	logFile := fs.String("log", "", "日志文件路径（自动按 20MB 轮转，保留 5 份；为空输出到 stderr）")
@@ -630,11 +632,12 @@ func cmdServe(args []string) error {
 	}
 	defer a.store.Close()
 	defer ext.CloseAll()
-	if a.cfg.AdminPasswordHash == "" {
-		if h, _ := a.store.LoadAdminPasswordHash(context.Background()); h == "" {
-			log.Printf("首次启动：尚未设置管理员口令，请浏览器访问 http://%s 完成初始化", a.cfg.Listen)
-		}
+	proxies, err := web.ParseTrustedProxies(*trustedProxies)
+	if err != nil {
+		return err
 	}
+	mainPath, _ := a.store.Paths()
+	setupToken, setupTokenFile := prepareSetupToken(context.Background(), a.store, a.cfg.AdminPasswordHash, filepath.Dir(mainPath), a.cfg.Listen)
 	if err := a.store.FailStaleJobs(context.Background(), time.Now()); err != nil {
 		return err
 	}
@@ -678,26 +681,30 @@ func cmdServe(args []string) error {
 
 	eventSyncer := job.NewEventSyncer(a.store, events.New(directHTTP(25*time.Second)))
 	webSrv := web.New(web.Options{
-		PasswordHash:  a.cfg.AdminPasswordHash,
-		TrustProxy:    *trustProxy,
-		Static:        webui.FS(),
-		StockSource:   strings.Join(stockLabels, " → "),
-		PluginManager: a.pmgr,
-		OnReload:      a.Reload,
-		AI:            a.ai,
-		Pusher:        pusher,
-		Crypto:        a.crypto,
-		CryptoSources: activePluginsOfKind(plugin.KindCrypto, a.cfg.Crypto.Sources),
-		PM:            a.pm,
-		PMSim:         pmBroker,
-		PMBook:        a.pmBook,
-		PMShadow:      a.shadow,
-		PMArb:         pmArb,
-		Config:        a.cfg,
-		ConfigSource:  a.cfgSource,
-		News:          a.news,
-		TDXMonitor:    a.tdxMonitor,
-		Events:        eventSyncer,
+		PasswordHash:       a.cfg.AdminPasswordHash,
+		TrustProxy:         *trustProxy,
+		TrustedProxies:     proxies,
+		SetupToken:         setupToken,
+		SetupTokenFile:     setupTokenFile,
+		SetupAllowLoopback: *setupLoopback,
+		Static:             webui.FS(),
+		StockSource:        strings.Join(stockLabels, " → "),
+		PluginManager:      a.pmgr,
+		OnReload:           a.Reload,
+		AI:                 a.ai,
+		Pusher:             pusher,
+		Crypto:             a.crypto,
+		CryptoSources:      activePluginsOfKind(plugin.KindCrypto, a.cfg.Crypto.Sources),
+		PM:                 a.pm,
+		PMSim:              pmBroker,
+		PMBook:             a.pmBook,
+		PMShadow:           a.shadow,
+		PMArb:              pmArb,
+		Config:             a.cfg,
+		ConfigSource:       a.cfgSource,
+		News:               a.news,
+		TDXMonitor:         a.tdxMonitor,
+		Events:             eventSyncer,
 		Research: job.NewResearchData(a.store, job.LiveResearchSources{
 			Client: research.New(directHTTP(20 * time.Second)), Cninfo: cninfo.New(directHTTP(20 * time.Second)),
 		}),
@@ -736,7 +743,11 @@ func cmdServe(args []string) error {
 		Addr:              a.cfg.Listen,
 		Handler:           webSrv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
-		BaseContext:       func(net.Listener) context.Context { return ctx },
+		// ReadTimeout 只约束读取请求头与请求体：net/http 在请求体读完后会清除读截止时间再做后台读，
+		// 因此不影响 SSE 长连接与长耗时处理；SSE 自身的写超时保持不变。
+		ReadTimeout: 30 * time.Second,
+		IdleTimeout: 120 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 
 	a.mu.Lock()

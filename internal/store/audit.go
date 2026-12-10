@@ -4,8 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
-	"net/url"
 	"time"
+
+	"market-thermometer/internal/config"
 )
 
 // 审计日志：记录关键操作（参数生效、熔断开关、模拟/实盘委托与拒单、推送与插件配置变更），只追加不删改。
@@ -71,13 +72,11 @@ func redactAuditURL(action string, detail map[string]any) map[string]any {
 		return detail
 	}
 	detail = maps.Clone(detail)
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
+	if clean, ok := config.RedactURL(raw); ok {
+		detail[key] = clean
+	} else {
 		delete(detail, key)
-		return detail
 	}
-	u.User, u.RawQuery, u.Fragment, u.ForceQuery = nil, "", "", false
-	detail[key] = u.String()
 	return detail
 }
 

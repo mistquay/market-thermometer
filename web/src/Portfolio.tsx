@@ -1,4 +1,5 @@
 import { fmtNumber, dir, SECURITY_KIND_TEXT } from './fmt'
+import { escapeHtml } from './ui/escapeHtml'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { api, ApiError, type IndustryAttribution, type JobStatus, type PortfolioAnalysis, type PortfolioData, type PortfolioItem, type SecurityHit } from './api'
@@ -360,7 +361,7 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
         borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
         borderWidth: 1,
         textStyle: { color: inkMain, fontSize: 12 },
-        formatter: (p: unknown) => { const d = (p as { data: [number, number, number] }).data; return `${names[d[1]]} × ${names[d[0]]}：${d[2]}` },
+        formatter: (p: unknown) => { const d = (p as { data: [number, number, number] }).data; return `${escapeHtml(names[d[1]])} × ${escapeHtml(names[d[0]])}：${escapeHtml(d[2])}` },
       },
       grid: { left: 120, right: 24, top: 8, bottom: 80 },
       xAxis: { type: 'category', data: names, axisLabel: { color: ink, fontSize: 11, rotate: 30 } },

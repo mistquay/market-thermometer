@@ -3,8 +3,10 @@ package web
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -65,52 +67,127 @@ func (a failedAttempts) record(now time.Time) failedAttempts {
 	return a
 }
 
-// Blocked 返回该 IP 是否已被锁定，以及剩余锁定时间。
-func (l *loginLimiter) Blocked(ip string, now time.Time) (bool, time.Duration) {
+// Blocked 返回该来源是否已被锁定，以及剩余锁定时间（只读，不计数）。
+func (l *loginLimiter) Blocked(ip string, exemptGlobal bool, now time.Time) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.sweep(now)
+	left := l.blockedLocked(ip, exemptGlobal, now)
+	return left > 0, left
+}
+
+func (l *loginLimiter) blockedLocked(ip string, exemptGlobal bool, now time.Time) time.Duration {
 	var left time.Duration
 	if a := l.fails[ip]; a.count >= loginMaxFails {
 		left = max(left, a.until.Sub(now))
 	}
-	if !isLoopbackIP(ip) && l.global.count >= loginMaxGlobalFails {
+	if !exemptGlobal && l.global.count >= loginMaxGlobalFails {
 		left = max(left, l.global.until.Sub(now))
 	}
-	return left > 0, left
+	return left
 }
 
-func (l *loginLimiter) Fail(ip string, now time.Time) {
+// Reserve 在校验口令之前原子地「检查是否锁定 + 预记一次失败」，杜绝并发请求同时越过检查；
+// 口令正确后调用 Release 撤销这次预记。exemptGlobal 仅对真实回环直连（非代理转发）为 true。
+func (l *loginLimiter) Reserve(ip string, exemptGlobal bool, now time.Time) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.sweep(now)
+	if left := l.blockedLocked(ip, exemptGlobal, now); left > 0 {
+		return false, left
+	}
 	l.fails[ip] = l.fails[ip].record(now)
-	if !isLoopbackIP(ip) {
+	if !exemptGlobal {
 		l.global = l.global.record(now)
+	}
+	return true, 0
+}
+
+// Release 在口令校验成功后撤销 Reserve 预记的失败：清空该来源计数，并把全局计数退回一次。
+func (l *loginLimiter) Release(ip string, exemptGlobal bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.fails, ip)
+	if !exemptGlobal && l.global.count > 0 {
+		l.global.count--
 	}
 }
 
 func isLoopbackIP(raw string) bool {
-	return net.ParseIP(strings.Trim(raw, "[]")) != nil && net.ParseIP(strings.Trim(raw, "[]")).IsLoopback()
+	ip := net.ParseIP(strings.Trim(raw, "[]"))
+	return ip != nil && ip.IsLoopback()
 }
 
-func (l *loginLimiter) Reset(ip string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.fails, ip)
-}
+// DefaultTrustedProxies 是 -trusted-proxies 的默认值：只信任本机回环上的反向代理。
+const DefaultTrustedProxies = "127.0.0.1/32,::1/128"
 
-func clientIP(r *http.Request, trustProxy bool) string {
-	if trustProxy {
-		if ip := net.ParseIP(r.Header.Get("X-Real-IP")); ip != nil {
-			return ip.String()
+// ParseTrustedProxies 解析逗号分隔的 CIDR 或单个 IP 列表。
+func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
 		}
+		if p, err := netip.ParsePrefix(item); err == nil {
+			out = append(out, p.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(item)
+		if err != nil {
+			return nil, fmt.Errorf("无效的可信代理网段 %q", item)
+		}
+		out = append(out, netip.PrefixFrom(addr.Unmap(), addr.Unmap().BitLen()))
 	}
+	return out, nil
+}
+
+// clientAddr 是用于限速与初始化放行判断的来源地址。
+type clientAddr struct {
+	ip string
+	// loopback 仅当真实 RemoteAddr 为回环、且请求未经任何代理转发头时为 true。
+	loopback bool
+}
+
+func remoteHost(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// forwarded 判断请求是否带有反向代理转发头（同机反代时 RemoteAddr 也是回环，不能据此放行）。
+func forwarded(r *http.Request) bool {
+	return r.Header.Get("X-Real-IP") != "" || r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("Forwarded") != ""
+}
+
+func (s *Server) fromTrustedProxy(host string) bool {
+	if !s.opt.TrustProxy {
+		return false
+	}
+	addr, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	for _, p := range s.trustedProxies {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+// clientAddr 返回请求来源：只有开启 -trust-proxy 且 RemoteAddr 属于可信代理网段时才采信 X-Real-IP。
+func (s *Server) clientAddr(r *http.Request) clientAddr {
+	host := remoteHost(r)
+	if s.fromTrustedProxy(host) {
+		if ip := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); ip != nil {
+			return clientAddr{ip: ip.String()}
+		}
+	}
+	return clientAddr{ip: host, loopback: isLoopbackIP(host) && !forwarded(r)}
 }
 
 // sameOrigin：带 Origin 头的写请求必须与 Host 一致，防 CSRF（配合 SameSite=Lax）。

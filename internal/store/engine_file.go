@@ -1,0 +1,279 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// 分析库（market.duckdb / tick.duckdb）两种引擎的数据文件互不兼容：
+//   - CGO=0 的 SQLite 回退版本写出的 *.duckdb 实际是 SQLite 文件；
+//   - CGO=1 的 DuckDB 版本写出的是 DuckDB 原生文件。
+// 打开前先读文件头：CGO=0 遇到 DuckDB 文件直接拒绝启动；CGO=1 遇到 SQLite 文件则
+// 备份为 *.sqlite-fallback.bak 后逐表转换为 DuckDB 文件。
+
+type analyticalFileFormat int
+
+const (
+	analyticalFileUnknown analyticalFileFormat = iota // 不存在、空文件或无法识别：交给引擎自行处理
+	analyticalFileSQLite
+	analyticalFileDuckDB
+)
+
+func (f analyticalFileFormat) String() string {
+	switch f {
+	case analyticalFileSQLite:
+		return "sqlite"
+	case analyticalFileDuckDB:
+		return "duckdb"
+	default:
+		return "unknown"
+	}
+}
+
+var sqliteFileMagic = []byte("SQLite format 3\x00")
+
+// sqliteFallbackBackupSuffix 是 CGO=1 转换 SQLite 回退分析库前保留原文件的后缀。
+const sqliteFallbackBackupSuffix = ".sqlite-fallback.bak"
+
+// convertingSuffix 是转换过程中 DuckDB 目标文件的临时后缀；转换成功后才改名为正式路径。
+const convertingSuffix = ".converting"
+
+// sniffAnalyticalFile 读取文件头判断格式：SQLite 以 "SQLite format 3\0" 开头，DuckDB 在偏移 8 处为 "DUCK"。
+func sniffAnalyticalFile(path string) (analyticalFileFormat, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return analyticalFileUnknown, nil
+	}
+	if err != nil {
+		return analyticalFileUnknown, err
+	}
+	defer f.Close()
+	head := make([]byte, 16)
+	n, err := io.ReadFull(f, head)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return analyticalFileUnknown, err
+	}
+	head = head[:n]
+	switch {
+	case bytes.HasPrefix(head, sqliteFileMagic):
+		return analyticalFileSQLite, nil
+	case len(head) >= 12 && string(head[8:12]) == "DUCK":
+		return analyticalFileDuckDB, nil
+	}
+	return analyticalFileUnknown, nil
+}
+
+func isMemoryPath(path string) bool {
+	return path == "" || path == ":memory:" || strings.HasPrefix(path, "file::memory:")
+}
+
+func fileExists(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
+}
+
+// prepareAnalyticalFile 在打开分析库前检测文件格式与当前引擎是否匹配，必要时拒绝或转换。
+func prepareAnalyticalFile(path string) error {
+	if isMemoryPath(path) {
+		return nil
+	}
+	format, err := sniffAnalyticalFile(path)
+	if err != nil {
+		return fmt.Errorf("检测分析库文件格式 %s: %w", path, err)
+	}
+	if AnalyticalEngine != "duckdb" {
+		if format == analyticalFileDuckDB {
+			return fmt.Errorf("分析库 %s 由 DuckDB 版本（CGO_ENABLED=1 构建 / DuckDB 镜像）创建，"+
+				"当前是纯 Go SQLite 回退版本（CGO_ENABLED=0），无法读取该文件。处理办法：① 改用 DuckDB 版本启动同一数据目录；"+
+				"② 或先停止服务，把 %s（及同名 .wal 文件）移出数据目录后再启动，本版本会新建空库，需重新同步行情数据", path, filepath.Base(path))
+		}
+		return nil
+	}
+	return convertSQLiteFallbackFile(path, format)
+}
+
+// convertSQLiteFallbackFile 把 SQLite 回退版本留下的分析库转换为 DuckDB 文件（仅 DuckDB 引擎调用）。
+// 过程可重入：原文件先改名为 *.sqlite-fallback.bak，转换写入 *.converting，成功后才改名为正式路径；
+// 中途失败时 .bak 保留、正式路径不存在，下次启动从头重做转换。
+func convertSQLiteFallbackFile(path string, format analyticalFileFormat) error {
+	bak := path + sqliteFallbackBackupSuffix
+	bakExists, err := fileExists(bak)
+	if err != nil {
+		return err
+	}
+	if format == analyticalFileSQLite {
+		if bakExists {
+			return fmt.Errorf("分析库 %s 是 SQLite 回退格式，但备份 %s 已存在，为避免覆盖备份已停止转换。"+
+				"请确认后把其中一个文件移出数据目录再启动", path, filepath.Base(bak))
+		}
+		if err := checkpointSQLiteFile(path); err != nil {
+			return fmt.Errorf("转换前合并 SQLite 回退分析库 WAL（%s）: %w", path, err)
+		}
+		for _, sfx := range []string{"", "-wal", "-shm"} {
+			if err := os.Rename(path+sfx, bak+sfx); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("备份 SQLite 回退分析库 %s: %w", path+sfx, err)
+			}
+		}
+		log.Printf("store/duckdb: 检测到 %s 为 SQLite 回退格式，已备份为 %s，开始转换为 DuckDB …", path, bak)
+		bakExists = true
+	}
+	if !bakExists {
+		return nil
+	}
+	pathExists, err := fileExists(path)
+	if err != nil || pathExists {
+		return err // 正式路径已存在：之前的转换已完成（或用户已自行处理），无需再做
+	}
+	return importSQLiteFallbackBackup(path, bak)
+}
+
+// checkpointSQLiteFile 把 SQLite WAL 中尚未落盘的页合并回主文件，保证单独改名主文件不丢数据。
+func checkpointSQLiteFile(path string) error {
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	_, err = db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	if err != nil {
+		return err
+	}
+	return db.Close()
+}
+
+// sqliteFallbackSkipTables 是转换时跳过的表（可随时重建的缓存）。
+var sqliteFallbackSkipTables = map[string]bool{"factor_research_cache": true}
+
+// importSQLiteFallbackBackup 从 .bak（SQLite）逐表复制到新的 DuckDB 文件。
+// 表结构直接取自源库 sqlite_master：分析库的 DDL 本就是两种引擎共用的同一份文本，
+// 这样连同 analytical_migration 一起搬过去，打开后的迁移步骤看到的就是与数据一致的结构与进度。
+func importSQLiteFallbackBackup(path, bak string) error {
+	ctx := context.Background()
+	began := time.Now()
+	tmp := path + convertingSuffix
+	for _, sfx := range []string{"", ".wal"} {
+		if err := os.Remove(tmp + sfx); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("清理上次未完成的转换文件 %s: %w", tmp+sfx, err)
+		}
+	}
+	src, err := sql.Open("sqlite", "file:"+filepath.ToSlash(bak)+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := openAnalyticalDB(tmp)
+	if err != nil {
+		return err
+	}
+	total, err := copySQLiteFallbackTables(ctx, src, dst, path)
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("SQLite 回退分析库转换失败（原数据保留在 %s，下次启动会重试）: %w", bak, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp+".wal", path+".wal"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	log.Printf("store/duckdb: %s 已由 SQLite 回退格式转换为 DuckDB，共 %d 行，耗时 %v；原文件保留在 %s，确认无误后可自行删除",
+		path, total, time.Since(began).Round(time.Millisecond), bak)
+	return nil
+}
+
+func copySQLiteFallbackTables(ctx context.Context, src, dst *sql.DB, label string) (int, error) {
+	type object struct{ name, ddl string }
+	load := func(kind string) ([]object, error) {
+		rows, err := src.QueryContext(ctx, `SELECT name, sql FROM sqlite_master WHERE type=? AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid`, kind)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []object
+		for rows.Next() {
+			var o object
+			if err := rows.Scan(&o.name, &o.ddl); err != nil {
+				return nil, err
+			}
+			out = append(out, o)
+		}
+		return out, rows.Err()
+	}
+	tables, err := load("table")
+	if err != nil {
+		return 0, err
+	}
+	indexes, err := load("index")
+	if err != nil {
+		return 0, err
+	}
+	total := 0
+	for _, t := range tables {
+		if sqliteFallbackSkipTables[t.name] {
+			continue
+		}
+		if _, err := dst.ExecContext(ctx, t.ddl); err != nil {
+			return total, fmt.Errorf("建表 %s: %w", t.name, err)
+		}
+		cols, err := sqliteTableColumns(ctx, src, t.name)
+		if err != nil {
+			return total, err
+		}
+		if len(cols) == 0 {
+			continue
+		}
+		list := strings.Join(cols, ",")
+		batch := max(1, min(1000, 30000/len(cols)))
+		n, err := copyTableStream(ctx, src, dst, label, quoteIdent(t.name), list,
+			"INSERT INTO "+quoteIdent(t.name)+"("+list+")", len(cols), batch)
+		if err != nil {
+			return total, err
+		}
+		total += n
+	}
+	for _, ix := range indexes {
+		if _, err := dst.ExecContext(ctx, ix.ddl); err != nil {
+			return total, fmt.Errorf("建索引 %s: %w", ix.name, err)
+		}
+	}
+	return total, nil
+}
+
+func sqliteTableColumns(ctx context.Context, db *sql.DB, table string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?) ORDER BY cid`, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var cols []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		cols = append(cols, quoteIdent(name))
+	}
+	return cols, rows.Err()
+}
+
+func quoteIdent(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}

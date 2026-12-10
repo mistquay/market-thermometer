@@ -1,4 +1,5 @@
 import { cssVar, type EChartsOption } from './EChart'
+import { markPointDateNameTooltip } from './ui/escapeHtml'
 import type { SignalEvent } from './api'
 
 type Marker = { date: string; close: number | null; type: string; observe?: boolean }
@@ -64,7 +65,7 @@ export function priceWithSignals(dates: string[], closes: (number | null)[], eve
         markPoint: {
           data: marks,
           tooltip: {
-            formatter: (p: { name: string; data: { coord: [string, number] } }) => `${p.data.coord[0]} ${p.name}`,
+            formatter: markPointDateNameTooltip(' '),
           },
         },
       },

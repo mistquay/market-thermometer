@@ -186,6 +186,33 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   return data as T
 }
 
+// backupMeta 以 POST 下载元数据库备份（需再次输入管理员口令；默认剔除密钥）。返回文件内容与服务端给出的文件名。
+async function downloadMetaBackup(password: string, includeSecrets: boolean): Promise<{ blob: Blob; fileName: string }> {
+  const timeoutMs = requestTimeoutMs('/api/storage/backup-meta')
+  const guard = withTimeout(undefined, timeoutMs)
+  try {
+    const res = await fetch('/api/storage/backup-meta', {
+      method: 'POST',
+      credentials: 'same-origin',
+      signal: guard.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password, includeSecrets }),
+    })
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as { error?: string } | null
+      if (res.status === 401) onUnauthorized()
+      throw new ApiError(res.status, data?.error ?? `HTTP ${res.status}`)
+    }
+    const match = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')
+    return { blob: await res.blob(), fileName: match?.[1] ?? 'maitou-meta.db' }
+  } catch (err) {
+    if (guard.timedOut()) throw new ApiError(408, `请求超时（${Math.round(timeoutMs / 1000)} 秒未响应），请稍后重试`)
+    throw err
+  } finally {
+    guard.dispose()
+  }
+}
+
 async function requestList<T>(path: string, signal?: AbortSignal): Promise<T[]> {
   const data = await request<T[] | null>('GET', path, undefined, signal)
   return data ?? []
@@ -194,8 +221,8 @@ async function requestList<T>(path: string, signal?: AbortSignal): Promise<T[]> 
 // ---- 加密货币与预测市场 ----
 
 export const api = {
-  authStatus: () => request<{ initialized: boolean; authenticated: boolean }>('GET', '/api/auth/status'),
-  authSetup: (password: string) => request<{ ok: boolean }>('POST', '/api/auth/setup', { password }),
+  authStatus: () => request<{ initialized: boolean; authenticated: boolean; setupTokenRequired?: boolean }>('GET', '/api/auth/status'),
+  authSetup: (password: string, setupToken = '') => request<{ ok: boolean }>('POST', '/api/auth/setup', { password, setupToken }),
   changePassword: (oldPassword: string, newPassword: string) =>
     request<{ ok: boolean }>('POST', '/api/auth/password', { oldPassword, newPassword }),
   appConfig: () => request<AppConfigResp>('GET', '/api/config'),
@@ -395,8 +422,8 @@ export const api = {
     request<{ ok: boolean }>('PUT', `/api/plugins/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`, body),
   testPlugin: (kind: string, name: string) =>
     request<{ target: string; count: number; elapsedMs: number; last?: unknown; error?: string }>('POST', `/api/plugins/${kind}/${name}/test`),
-  addPluginSource: (name: string, url: string) =>
-    request<PluginSource>('POST', '/api/plugins/sources', { name, url }),
+  addPluginSource: (name: string, url: string, password: string) =>
+    request<PluginSource>('POST', '/api/plugins/sources', { name, url, password }),
   refreshPluginSources: (id = '') =>
     request<{ ok: boolean }>('POST', '/api/plugins/sources/refresh', { id }),
   removePluginSource: (id: string) =>
@@ -411,6 +438,7 @@ export const api = {
     request<{ results: { id: number; name: string; kind: string; error?: string }[] }>('POST', '/api/notify/daily-test'),
   storageState: () =>
     request<{ engineStats: EngineStats; tickStats: { books: number; tokens: number; spots: number; first: number; last: number }; migrationBackups: { name: string; bytes: number }[] }>('GET', '/api/storage'),
+  backupMeta: downloadMetaBackup,
   cleanupMigrationBackups: (names: string[]) =>
     request<{ deleted: string[]; failed: string[]; bytes: number }>('POST', '/api/storage/cleanup-backups', { names }),
   compactStorage: () =>

@@ -59,6 +59,7 @@ export default function Plugins() {
   // 新增插件源表单
   const [srcName, setSrcName] = useState('')
   const [srcURL, setSrcURL] = useState('')
+  const [srcPassword, setSrcPassword] = useState('')
   const [addingSrc, setAddingSrc] = useState(false)
 
   const confirm = useConfirm()
@@ -161,11 +162,13 @@ export default function Plugins() {
   }
 
   const addSource = async () => {
-    if (!srcURL.trim()) return
+    if (!srcURL.trim() || !srcPassword) return
+    const password = srcPassword
+    setSrcPassword('')
     setAddingSrc(true)
     setError('')
     try {
-      const s = await api.addPluginSource(srcName.trim(), srcURL.trim())
+      const s = await api.addPluginSource(srcName.trim(), srcURL.trim(), password)
       setSrcName('')
       setSrcURL('')
       toast.success(`已添加插件源「${s.name}」`)
@@ -601,7 +604,7 @@ export default function Plugins() {
               <Plus className="h-4 w-4 text-[var(--accent)]" />
               <strong>添加 HTTPS 插件源</strong>
             </div>
-            <div className="grid grid-cols-1 gap-3.5 p-5 md:grid-cols-[220px_1fr_auto] md:items-end">
+            <div className="grid grid-cols-1 gap-3.5 p-5 md:grid-cols-[200px_1fr_200px_auto] md:items-end">
               <label className="field">
                 <span>源名称（可选）</span>
                 <input value={srcName} onChange={(e) => setSrcName(e.target.value)} placeholder="如：社区量化插件源" />
@@ -615,7 +618,11 @@ export default function Plugins() {
                   placeholder="https://github.com/your-org/mt-plugins.git"
                 />
               </label>
-              <button type="button" className="btn btn-primary h-9" disabled={addingSrc || !srcURL.trim()} onClick={addSource}>
+              <label className="field">
+                <span>重新输入管理员口令</span>
+                <input type="password" autoComplete="current-password" value={srcPassword} onChange={(e) => setSrcPassword(e.target.value)} />
+              </label>
+              <button type="button" className="btn btn-primary h-9" disabled={addingSrc || !srcURL.trim() || !srcPassword} onClick={addSource}>
                 <Plus className="h-3.5 w-3.5" />
                 {addingSrc ? '校验拉取中…' : '添加并拉取'}
               </button>

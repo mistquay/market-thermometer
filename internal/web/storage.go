@@ -85,8 +85,20 @@ func (s *Server) storagePruneTick(w http.ResponseWriter, r *http.Request) {
 }
 
 // storageBackupMeta 在线生成并下载个人配置元数据库（mt.db）快照备份。
+// 必须再次输入管理员口令；默认剔除 AI 密钥、推送渠道与会话等密钥数据，显式 includeSecrets 才导出完整库。
 func (s *Server) storageBackupMeta(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	var req struct {
+		Password       string `json:"password"`
+		IncludeSecrets bool   `json:"includeSecrets"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if !s.verifyAdminPassword(w, r, req.Password, reauthPrompt) {
+		return
+	}
 	tmpDir, err := os.MkdirTemp("", "mt-meta-backup-*")
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
@@ -94,15 +106,24 @@ func (s *Server) storageBackupMeta(w http.ResponseWriter, r *http.Request) {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	fileName := fmt.Sprintf("maitou-meta-%s.db", s.now().In(ds.Shanghai).Format("20060102-150405"))
+	suffix := ""
+	if req.IncludeSecrets {
+		suffix = "-full"
+	}
+	fileName := fmt.Sprintf("maitou-meta-%s%s.db", s.now().In(ds.Shanghai).Format("20060102-150405"), suffix)
 	dstFile := filepath.Join(tmpDir, fileName)
-	if err := s.store.BackupMetaTo(ctx, dstFile); err != nil {
+	backup := s.store.BackupMetaRedactedTo
+	if req.IncludeSecrets {
+		backup = s.store.BackupMetaTo
+	}
+	if err := backup(ctx, dstFile); err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.audit(ctx, "storage.backup_meta", fileName, nil)
+	s.audit(ctx, "storage.backup_meta", fileName, map[string]any{"includeSecrets": req.IncludeSecrets})
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fileName))
+	w.Header().Set("Cache-Control", "no-store")
 	http.ServeFile(w, r, dstFile)
 }
 

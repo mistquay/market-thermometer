@@ -9,9 +9,9 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -31,7 +31,7 @@ func (s *Server) passwordHash(ctx context.Context) (string, error) {
 	return s.opt.PasswordHash, nil
 }
 
-// authStatus 无鉴权接口：告知前端是否已初始化管理员口令以及当前浏览器是否已登录。
+// authStatus 无鉴权接口：告知前端是否已初始化管理员口令、初始化是否需要 setup token，以及当前浏览器是否已登录。
 func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 	h, err := s.passwordHash(r.Context())
 	if err != nil {
@@ -45,12 +45,16 @@ func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{
-		"initialized":   h != "",
-		"authenticated": authed,
+		"initialized":        h != "",
+		"authenticated":      authed,
+		"setupTokenRequired": h == "" && !s.setupLoopbackBypass(r),
 	})
 }
 
+const setupTokenRequiredMsg = "初始化令牌缺失或不正确：请查看数据目录下的 setup-token 文件（启动日志会提示其路径）"
+
 // authSetup 首次零配置启动初始化管理员口令（仅当库内尚无口令时允许调用一次）。
+// 必须携带启动时生成的一次性 setup token；本机回环直连（且未经反代）可按配置免令牌。
 func (s *Server) authSetup(w http.ResponseWriter, r *http.Request) {
 	cur, err := s.passwordHash(r.Context())
 	if err != nil {
@@ -62,15 +66,19 @@ func (s *Server) authSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Password string `json:"password"`
+		Password   string `json:"password"`
+		SetupToken string `json:"setupToken"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	pw := strings.TrimSpace(req.Password)
-	if len(pw) < 8 {
-		writeErr(w, http.StatusBadRequest, "口令长度至少 8 位")
+	if !s.setupTokenOK(r, req.SetupToken) {
+		writeErr(w, http.StatusForbidden, setupTokenRequiredMsg)
+		return
+	}
+	pw, ok := newPasswordOK(w, req.Password, "口令长度至少 8 位")
+	if !ok {
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
@@ -87,6 +95,11 @@ func (s *Server) authSetup(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	if s.opt.SetupTokenFile != "" {
+		if err := os.Remove(s.opt.SetupTokenFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("删除 setup-token 文件失败（口令已设置，令牌已失效）：%v", err)
+		}
+	}
 	s.audit(r.Context(), "auth.setup", "admin", map[string]any{"zeroConfig": true})
 	s.setSessionCookie(w, r, token)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -102,29 +115,14 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	// 会话被盗用时，旧口令校验同样可被暴力尝试，与登录共用失败限流。
-	ip, now := clientIP(r, s.opt.TrustProxy), s.now()
-	if blocked, left := s.limiter.Blocked(ip, now); blocked {
-		w.Header().Set("Retry-After", strconv.Itoa(int(left.Seconds())+1))
-		writeErr(w, http.StatusTooManyRequests, "口令尝试次数过多，请稍后再试")
+	np, ok := newPasswordOK(w, req.NewPassword, "新口令长度至少 8 位")
+	if !ok {
 		return
 	}
 	s.authMu.Lock()
 	defer s.authMu.Unlock()
-	cur, err := s.passwordHash(r.Context())
-	if err != nil {
-		writeInternal(w, http.StatusInternalServerError, err)
-		return
-	}
-	if cur == "" || bcrypt.CompareHashAndPassword([]byte(cur), []byte(req.OldPassword)) != nil {
-		s.limiter.Fail(ip, now)
-		writeErr(w, http.StatusForbidden, "当前口令不正确")
-		return
-	}
-	s.limiter.Reset(ip)
-	np := strings.TrimSpace(req.NewPassword)
-	if len(np) < 8 {
-		writeErr(w, http.StatusBadRequest, "新口令长度至少 8 位")
+	// 会话被盗用时，旧口令校验同样可被暴力尝试，与登录共用失败限流。
+	if !s.verifyAdminPassword(w, r, req.OldPassword, reauthText{empty: "请输入当前口令", blocked: reauthPrompt.blocked, wrong: "当前口令不正确", wrongStatus: http.StatusForbidden}) {
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(np), bcrypt.DefaultCost)
@@ -214,7 +212,7 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 	}
 	mainPath, tickPath := s.store.Paths()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"config":          cfg,
+		"config":          cfg.Masked(), // 代理凭据、options 与插件 config 中的密钥字段打掩码，保存时由 RestoreMasked 还原
 		"defaults":        config.Default(),
 		"source":          source,
 		"updatedAt":       updatedAt,
@@ -270,6 +268,8 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 	if !ok && s.opt.Config != nil {
 		prev = s.opt.Config.Clone()
 	}
+	// 前端原样回传的掩码值（代理凭据、options 密钥字段）还原为库内真实值。
+	next.RestoreMasked(prev)
 	// AI 密钥：未提交 ai 分区时整块保留；提交了但密钥为空或掩码时保留原密钥，显式 clearApiKey 才清空。
 	var prevAI config.AI
 	if prev != nil {
@@ -332,7 +332,7 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":              true,
-		"config":          next,
+		"config":          next.Masked(),
 		"hotApplied":      hotApplied,
 		"restartRequired": restartRequired,
 		"restartKeys":     restartChanged,
@@ -366,7 +366,7 @@ func (s *Server) configReset(w http.ResponseWriter, r *http.Request) {
 		warnings = append(warnings, reloadFailedWarning)
 	}
 	s.audit(r.Context(), "config.reset", "app_config", map[string]any{"resetTo": "default", "reloadFailed": len(warnings) > 0})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": def, "restartRequired": restartRequired, "warnings": warnings})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": def.Masked(), "restartRequired": restartRequired, "warnings": warnings})
 }
 
 // configTestProxy 一键检测出站代理连通性。
@@ -377,9 +377,15 @@ func (s *Server) configTestProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	proxyStr := strings.TrimSpace(req.HTTPProxy)
-	if proxyStr == "" {
+	if proxyStr == "" || strings.Contains(proxyStr, config.SecretMask) {
+		stored := ""
 		if cfg, _, _, ok, _ := s.store.LoadAppConfig(r.Context()); ok {
-			proxyStr = strings.TrimSpace(cfg.HTTPProxy)
+			stored = strings.TrimSpace(cfg.HTTPProxy)
+		}
+		if proxyStr == "" {
+			proxyStr = stored
+		} else {
+			proxyStr = config.RestoreMaskedURL(proxyStr, stored)
 		}
 	}
 	if proxyStr == "" {

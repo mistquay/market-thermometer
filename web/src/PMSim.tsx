@@ -1,4 +1,5 @@
 import { fmtNumber } from './fmt'
+import { escapeHtml } from './ui/escapeHtml'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowLeft, Plus, Radio, ShieldAlert, Trash2 } from 'lucide-react'
@@ -658,7 +659,7 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
         textStyle: { color: inkMain, fontSize: 12 },
         formatter: (p: unknown) => {
           const d = p as { seriesName: string; name?: string; value: [number, number] }
-          return `${d.name || d.seriesName}<br/>z = <b>${d.value[0]}</b> · 概率/价格 = <b>${d.value[1]}%</b>`
+          return `${escapeHtml(d.name || d.seriesName)}<br/>z = <b>${escapeHtml(d.value[0])}</b> · 概率/价格 = <b>${escapeHtml(d.value[1])}%</b>`
         },
       },
       legend: { top: 0, left: 0, textStyle: { color: ink, fontSize: 11.5 }, itemWidth: 14, itemHeight: 4 },

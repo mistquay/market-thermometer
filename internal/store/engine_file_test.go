@@ -1,0 +1,236 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// fakeDuckDBFile 构造一个文件头与 DuckDB 原生文件一致（偏移 8 处为 "DUCK"）的文件。
+func fakeDuckDBFile(t *testing.T, path string) []byte {
+	t.Helper()
+	content := make([]byte, 4096)
+	copy(content[8:], "DUCK")
+	if err := os.WriteFile(path, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return content
+}
+
+// writeSQLiteFallbackFile 用纯 Go SQLite 写出一个与 CGO=0 版本相同结构的分析库文件。
+func writeSQLiteFallbackFile(t *testing.T, path, schema string, stmts ...string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	for _, stmt := range append([]string{schema}, stmts...) {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+}
+
+func TestSniffAnalyticalFile(t *testing.T) {
+	dir := t.TempDir()
+	sqlitePath := filepath.Join(dir, "a.duckdb")
+	writeSQLiteFallbackFile(t, sqlitePath, `CREATE TABLE x(a INTEGER)`)
+	duckPath := filepath.Join(dir, "b.duckdb")
+	fakeDuckDBFile(t, duckPath)
+	empty := filepath.Join(dir, "empty.duckdb")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	garbage := filepath.Join(dir, "garbage.duckdb")
+	if err := os.WriteFile(garbage, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]analyticalFileFormat{
+		sqlitePath:                       analyticalFileSQLite,
+		duckPath:                         analyticalFileDuckDB,
+		empty:                            analyticalFileUnknown,
+		garbage:                          analyticalFileUnknown,
+		filepath.Join(dir, "missing.db"): analyticalFileUnknown,
+	} {
+		got, err := sniffAnalyticalFile(path)
+		if err != nil || got != want {
+			t.Fatalf("%s: got %v err=%v, want %v", filepath.Base(path), got, err, want)
+		}
+	}
+}
+
+func TestOpenRejectsDuckDBFileInSQLiteFallback(t *testing.T) {
+	if AnalyticalEngine == "duckdb" {
+		t.Skip("仅 CGO=0 SQLite 回退版本需要拒绝 DuckDB 文件")
+	}
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "mt.db")
+	for _, target := range []string{DefaultDuckPath(mainPath), DefaultTickDuckPath(mainPath)} {
+		t.Run(filepath.Base(target), func(t *testing.T) {
+			content := fakeDuckDBFile(t, target)
+			defer os.Remove(target)
+			st, err := Open(mainPath)
+			if err == nil {
+				st.Close()
+				t.Fatal("SQLite 回退版本打开 DuckDB 文件应拒绝启动")
+			}
+			if !strings.Contains(err.Error(), "DuckDB 版本") || !strings.Contains(err.Error(), "处理办法") {
+				t.Fatalf("错误信息应说明文件由 DuckDB 版本创建并给出处理办法：%v", err)
+			}
+			got, readErr := os.ReadFile(target)
+			if readErr != nil || !bytes.Equal(got, content) {
+				t.Fatalf("被拒绝的 DuckDB 文件不应被改动：err=%v", readErr)
+			}
+		})
+	}
+}
+
+func TestOpenKeepsSQLiteFallbackFileInSQLiteFallback(t *testing.T) {
+	if AnalyticalEngine == "duckdb" {
+		t.Skip("CGO=1 会把 SQLite 回退文件转换为 DuckDB，另有测试覆盖")
+	}
+	mainPath := filepath.Join(t.TempDir(), "mt.db")
+	st, err := Open(mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.duck.Exec(`INSERT INTO stock_bar(code,d,close,mult,source) VALUES ('600000',20260105,10,1,'test')`); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	st, err = Open(mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var n int
+	if err := st.duck.QueryRow(`SELECT count(*) FROM stock_bar`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("重开后 stock_bar=%d err=%v", n, err)
+	}
+	if _, err := os.Stat(DefaultDuckPath(mainPath) + sqliteFallbackBackupSuffix); !os.IsNotExist(err) {
+		t.Fatalf("SQLite 回退版本不应生成转换备份：%v", err)
+	}
+}
+
+func seedSQLiteFallbackFiles(t *testing.T, marketPath, tickPath string) {
+	t.Helper()
+	writeSQLiteFallbackFile(t, marketPath, duckSchema,
+		`INSERT INTO stock_bar(code,d,close,mult,source) VALUES ('600000',20260105,10.5,1,'test'),('600000',20260106,10.8,1.1,'test'),('000001',20260105,12,1,'test')`,
+		`INSERT INTO stock_cash_dividend(code,ex_date,report_date,cash_per_share) VALUES ('600000','2026-06-01','',0.3)`,
+		`INSERT INTO crypto_bar(symbol,interval,t,open,high,low,close,volume,quote,source) VALUES ('BTCUSDT','1d',1700000000000,1,2,0.5,1.5,10,15,'binance')`,
+		`CREATE TABLE IF NOT EXISTS factor_research_cache(cache_key VARCHAR PRIMARY KEY, payload VARCHAR, created_at TIMESTAMP)`,
+		`INSERT INTO factor_research_cache VALUES ('k','{}','2026-01-01 00:00:00')`,
+	)
+	writeSQLiteFallbackFile(t, tickPath, tickSchema,
+		`INSERT INTO pm_book_token(id,token) VALUES (1,'tok')`,
+		`INSERT INTO pm_book(k,t,bids,asks) VALUES (1,1000,'[]','[]'),(1,2000,'[]','[]')`,
+		`INSERT INTO pm_spot(symbol,t,p) VALUES ('BTC',1000,50000)`,
+	)
+}
+
+func assertConvertedAnalyticalData(t *testing.T, st *Store) {
+	t.Helper()
+	ctx := context.Background()
+	for _, c := range []struct {
+		db    *sql.DB
+		query string
+		want  int
+	}{
+		{st.duck, `SELECT count(*) FROM stock_bar`, 3},
+		{st.duck, `SELECT count(*) FROM stock_bar WHERE code='600000' AND d=20260106 AND close=10.8 AND mult=1.1`, 1},
+		{st.duck, `SELECT count(*) FROM stock_cash_dividend`, 1},
+		{st.duck, `SELECT count(*) FROM crypto_bar WHERE venue='binance' AND market='spot'`, 1},
+		{st.tick, `SELECT count(*) FROM pm_book`, 2},
+		{st.tick, `SELECT count(*) FROM pm_spot`, 1},
+	} {
+		var n int
+		if err := c.db.QueryRowContext(ctx, c.query).Scan(&n); err != nil || n != c.want {
+			t.Fatalf("%s = %d err=%v，want %d", c.query, n, err, c.want)
+		}
+	}
+	for _, p := range []string{st.duckPath, st.tickPath} {
+		if format, err := sniffAnalyticalFile(p); err != nil || format != analyticalFileDuckDB {
+			t.Fatalf("%s 转换后应为 DuckDB 文件：%v err=%v", p, format, err)
+		}
+		if format, err := sniffAnalyticalFile(p + sqliteFallbackBackupSuffix); err != nil || format != analyticalFileSQLite {
+			t.Fatalf("%s 应保留 SQLite 备份：%v err=%v", p, format, err)
+		}
+		if _, err := os.Stat(p + convertingSuffix); !os.IsNotExist(err) {
+			t.Fatalf("转换完成后不应残留临时文件：%v", err)
+		}
+	}
+}
+
+func TestOpenConvertsSQLiteFallbackFilesToDuckDB(t *testing.T) {
+	if AnalyticalEngine != "duckdb" {
+		t.Skip("仅 CGO=1 DuckDB 版本执行 SQLite → DuckDB 转换")
+	}
+	mainPath := filepath.Join(t.TempDir(), "mt.db")
+	seedSQLiteFallbackFiles(t, DefaultDuckPath(mainPath), DefaultTickDuckPath(mainPath))
+
+	st, err := Open(mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertConvertedAnalyticalData(t, st)
+	st.Close()
+
+	// 再次打开：不重复转换，数据不变。
+	st, err = Open(mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	assertConvertedAnalyticalData(t, st)
+}
+
+func TestOpenResumesInterruptedSQLiteFallbackConversion(t *testing.T) {
+	if AnalyticalEngine != "duckdb" {
+		t.Skip("仅 CGO=1 DuckDB 版本执行 SQLite → DuckDB 转换")
+	}
+	mainPath := filepath.Join(t.TempDir(), "mt.db")
+	market, tick := DefaultDuckPath(mainPath), DefaultTickDuckPath(mainPath)
+	// 模拟上次转换中途失败：原文件已改名为 .bak，正式路径不存在，残留半成品临时文件。
+	seedSQLiteFallbackFiles(t, market+sqliteFallbackBackupSuffix, tick+sqliteFallbackBackupSuffix)
+	for _, p := range []string{market, tick} {
+		if err := os.WriteFile(p+convertingSuffix, []byte("partial"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := Open(mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	assertConvertedAnalyticalData(t, st)
+}
+
+func TestOpenRefusesToOverwriteSQLiteFallbackBackup(t *testing.T) {
+	if AnalyticalEngine != "duckdb" {
+		t.Skip("仅 CGO=1 DuckDB 版本执行 SQLite → DuckDB 转换")
+	}
+	mainPath := filepath.Join(t.TempDir(), "mt.db")
+	market := DefaultDuckPath(mainPath)
+	writeSQLiteFallbackFile(t, market, duckSchema)
+	backup := []byte("existing backup")
+	if err := os.WriteFile(market+sqliteFallbackBackupSuffix, backup, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(mainPath)
+	if err == nil {
+		st.Close()
+		t.Fatal("备份已存在时不应继续转换")
+	}
+	if got, _ := os.ReadFile(market + sqliteFallbackBackupSuffix); !bytes.Equal(got, backup) {
+		t.Fatal("已有备份被覆盖")
+	}
+	if format, _ := sniffAnalyticalFile(market); format != analyticalFileSQLite {
+		t.Fatalf("原 SQLite 文件不应被改动：%v", format)
+	}
+}

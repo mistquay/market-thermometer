@@ -1,19 +1,40 @@
-import { useState, type FormEvent } from 'react'
-import { Eye, EyeOff, Gauge, Lock, Moon, ShieldCheck, Sun } from 'lucide-react'
+import { useEffect, useState, type FormEvent } from 'react'
+import { Eye, EyeOff, Gauge, KeyRound, Lock, Moon, ShieldCheck, Sun } from 'lucide-react'
 import { api } from './api'
 import { useTheme } from './theme'
 
 export default function Login({ needsSetup = false, onDone }: { needsSetup?: boolean; onDone: () => void }) {
   const [password, setPassword] = useState('')
   const [confirmPwd, setConfirmPwd] = useState('')
+  const [setupToken, setSetupToken] = useState('')
+  const [tokenRequired, setTokenRequired] = useState(needsSetup)
   const [showPwd, setShowPwd] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const { theme, toggleTheme } = useTheme()
 
+  // 本机回环直连可免令牌；其余来源（含 Docker、反向代理）必须填写数据目录下 setup-token 文件中的初始化令牌（令牌不写入日志）。
+  useEffect(() => {
+    if (!needsSetup) return
+    let alive = true
+    api.authStatus().then(
+      (s) => { if (alive) setTokenRequired(s.setupTokenRequired !== false) },
+      () => {},
+    )
+    return () => { alive = false }
+  }, [needsSetup])
+
   async function submit(e: FormEvent) {
     e.preventDefault()
+    if (new TextEncoder().encode(password.trim()).length > 72) {
+      setError('口令不能超过 72 字节（约 24 个汉字）')
+      return
+    }
     if (needsSetup) {
+      if (tokenRequired && !setupToken.trim()) {
+        setError('请填写初始化令牌')
+        return
+      }
       if (password.trim().length < 8) {
         setError('口令长度至少 8 位')
         return
@@ -27,7 +48,7 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
     setError('')
     try {
       if (needsSetup) {
-        await api.authSetup(password)
+        await api.authSetup(password, setupToken.trim())
       } else {
         await api.login(password)
       }
@@ -73,10 +94,29 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
               {needsSetup ? '脉图投研 · 初始化口令' : '脉图投研 · Market Terminal'}
             </h1>
             <p className="mt-1 text-xs text-[var(--ink-2)]">
-              {needsSetup ? '零配置模式已就绪，请设置管理员访问口令（bcrypt 存库）' : '本地多市场量化投研、选股回测与模拟交易终端'}
+              {needsSetup ? (tokenRequired ? '首次初始化需填写初始化令牌：见数据目录下的 setup-token 文件（Docker 部署在宿主机读取挂载目录中的 data/setup-token，启动日志会提示路径）' : '零配置模式已就绪，请设置管理员访问口令（bcrypt 存库）') : '本地多市场量化投研、选股回测与模拟交易终端'}
             </p>
           </div>
         </div>
+
+        {needsSetup && tokenRequired && (
+          <label className="field">
+            <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--ink-2)]">
+              <KeyRound className="h-3.5 w-3.5" />
+              初始化令牌
+            </span>
+            <input
+              type="text"
+              name="setupToken"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="粘贴 setup-token 文件中的令牌"
+              value={setupToken}
+              onChange={(e) => setSetupToken(e.target.value)}
+              className="mono w-full"
+            />
+          </label>
+        )}
 
         <label className="field">
           <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--ink-2)]">
