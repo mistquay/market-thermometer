@@ -93,7 +93,8 @@ func diagnoseAnalyticalFile(role, path string) FileDiagnosis {
 		return d
 	}
 	var notes []string
-	if ok, _ := fileExists(path + sqliteFallbackBackupSuffix); ok {
+	hasBackup, _ := fileExists(path + sqliteFallbackBackupSuffix)
+	if hasBackup {
 		notes = append(notes, "存在转换备份 "+filepath.Base(path+sqliteFallbackBackupSuffix)+"，确认数据无误后可删除")
 	}
 	if ok, _ := fileExists(path + convertingSuffix); ok {
@@ -124,6 +125,8 @@ func diagnoseAnalyticalFile(role, path string) FileDiagnosis {
 	case AnalyticalEngine == "duckdb" && format == analyticalFileDuckDB,
 		AnalyticalEngine != "duckdb" && format == analyticalFileSQLite:
 		return finish(DiagOK, "格式与当前引擎一致")
+	case AnalyticalEngine == "duckdb" && hasBackup:
+		return finish(DiagFail, "SQLite 回退格式，但转换备份已存在：DuckDB 版本会拒绝启动以免覆盖备份，请确认后移走其中一个文件")
 	case AnalyticalEngine == "duckdb":
 		return finish(DiagWarn, "SQLite 回退格式：DuckDB 版本下次启动时会先备份再自动转换")
 	default:

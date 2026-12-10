@@ -84,12 +84,22 @@ func TestDiagnoseFilesFlagsEngineMismatchAndLeftovers(t *testing.T) {
 	items := DiagnoseFiles(mainPath, "")
 	market := diagByRole(t, items, "market")
 	tick := diagByRole(t, items, "tick")
+	if !strings.Contains(tick.Detail, sqliteFallbackBackupSuffix) {
+		t.Fatalf("leftover backup not reported: %+v", tick)
+	}
 	if AnalyticalEngine == "duckdb" {
 		if market.Status != DiagOK {
 			t.Fatalf("DuckDB file under DuckDB engine: %+v", market)
 		}
-		if tick.Status != DiagWarn || !strings.Contains(tick.Detail, "自动转换") {
-			t.Fatalf("SQLite fallback file under DuckDB engine must warn about conversion: %+v", tick)
+		// 与 convertSQLiteFallbackFile 一致：SQLite 文件旁已有 .bak 时 DuckDB 版本拒绝启动。
+		if tick.Status != DiagFail || !strings.Contains(tick.Detail, "拒绝启动") {
+			t.Fatalf("SQLite fallback file with an existing backup must fail under DuckDB: %+v", tick)
+		}
+		if err := os.Remove(tickPath + sqliteFallbackBackupSuffix); err != nil {
+			t.Fatal(err)
+		}
+		if again := diagByRole(t, DiagnoseFiles(mainPath, ""), "tick"); again.Status != DiagWarn || !strings.Contains(again.Detail, "自动转换") {
+			t.Fatalf("SQLite fallback file without backup must warn about conversion: %+v", again)
 		}
 	} else {
 		if market.Status != DiagFail || !strings.Contains(market.Detail, "CGO_ENABLED=0") {
@@ -98,9 +108,6 @@ func TestDiagnoseFilesFlagsEngineMismatchAndLeftovers(t *testing.T) {
 		if tick.Status != DiagWarn {
 			t.Fatalf("leftover backup must downgrade an ok file to warn: %+v", tick)
 		}
-	}
-	if !strings.Contains(tick.Detail, sqliteFallbackBackupSuffix) {
-		t.Fatalf("leftover backup not reported: %+v", tick)
 	}
 }
 

@@ -14,8 +14,8 @@ func (s *Store) migrateSourceHealth() error {
 }
 
 // AccumulateSourceHealth 把一批增量（ds.DrainSourceHealth 的结果）累加进 source_health：
-// 计数相加，最近一次状态只在增量更新时覆盖。累加而非覆盖，进程重启或多个进程（serve、mcp、命令行同步）
-// 同时上报都不会把库里的历史清零。last_at 统一按 UTC、秒精度的 RFC3339 存储，可直接按字符串比较。
+// 计数相加，最近一次状态只在增量更新时覆盖。累加而非覆盖，进程重启或将来多个进程同时上报
+// 都不会把库里的历史清零（目前只有 mt serve 定时写库）。last_at 统一按 UTC、秒精度的 RFC3339 存储，可直接按字符串比较。
 func (s *Store) AccumulateSourceHealth(ctx context.Context, deltas []ds.SourceHealth) error {
 	if len(deltas) == 0 {
 		return nil
