@@ -7,26 +7,32 @@ import (
 	"testing"
 )
 
-// 内置方案的 id 必须与选股页一致：信号战绩按 id 记账，前端卡片按 id 取战绩。
+// 内置方案的 id 与名字必须与选股页一致：信号战绩按 id 记账，前端卡片按 id 取战绩。
 func TestPresetIDsMatchScreenerPage(t *testing.T) {
-	src, err := os.ReadFile("../../web/src/Screener.tsx")
+	src, err := os.ReadFile("../../web/src/screenerPresets.ts")
 	if err != nil {
 		t.Skipf("前端源码不可读：%v", err)
 	}
 	block := regexp.MustCompile(`(?s)const PRESETS[^=]*=\s*\[(.*?)\n\]`).FindSubmatch(src)
 	if block == nil {
-		t.Fatal("Screener.tsx 里找不到 PRESETS")
+		t.Fatal("screenerPresets.ts 里找不到 PRESETS")
 	}
-	var web []string
-	for _, m := range regexp.MustCompile(`id: '([^']+)'`).FindAllSubmatch(block[1], -1) {
+	var web, webNames []string
+	for _, m := range regexp.MustCompile(`id: '([^']+)', name: '([^']+)'`).FindAllSubmatch(block[1], -1) {
 		web = append(web, string(m[1]))
+		webNames = append(webNames, string(m[2]))
 	}
-	var ours []string
+	var ours, names []string
 	for _, p := range Presets {
 		ours = append(ours, p.ID)
+		names = append(names, p.Label)
 	}
 	if !slices.Equal(web, ours) {
-		t.Fatalf("preset ids = %v, Screener.tsx = %v", ours, web)
+		t.Fatalf("preset ids = %v, screenerPresets.ts = %v", ours, web)
+	}
+	// 白话名同样一致：战绩悬停提示里的方案名与卡片标题是同一个。
+	if !slices.Equal(webNames, names) {
+		t.Fatalf("preset labels = %v, screenerPresets.ts names = %v", names, webNames)
 	}
 }
 
