@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -67,9 +68,9 @@ func TestParseDatacenterEmptyAndError(t *testing.T) {
 }
 
 func TestKlineCooldownAfterFailure(t *testing.T) {
-	calls := 0
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
+		calls.Add(1)
 		hj, _ := w.(http.Hijacker)
 		c, _, _ := hj.Hijack()
 		c.Close() // 模拟 push2his 被封时直接断开连接
@@ -84,13 +85,13 @@ func TestKlineCooldownAfterFailure(t *testing.T) {
 	if _, err := s.klines(ctx, "1.000985", now, now); err == nil {
 		t.Fatal("want fast failure during cooldown")
 	}
-	if calls != 1 {
-		t.Fatalf("want exactly 1 request (no retry, then cooldown), got %d", calls)
+	if calls.Load() != 1 {
+		t.Fatalf("want exactly 1 request (no retry, then cooldown), got %d", calls.Load())
 	}
 	now = now.Add(klineCooldown + time.Second)
 	_, _ = s.klines(ctx, "1.000300", now, now)
-	if calls != 2 {
-		t.Fatalf("want request after cooldown, got %d calls", calls)
+	if calls.Load() != 2 {
+		t.Fatalf("want request after cooldown, got %d calls", calls.Load())
 	}
 }
 
