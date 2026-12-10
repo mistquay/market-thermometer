@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { eventTypeLabel, eventTypeOptions, filterEvents, sortEvents, syncSummary } from './eventCalendarView.mjs'
-import { requestTimeoutMs, LONG_TIMEOUT_MS } from './api/timeouts.mjs'
+import { requestTimeoutMs, LONG_TIMEOUT_MS } from './api/timeouts.ts'
 
 const items = [
   { id: 1, code: '600519', type: 'lockup', title: '限售解禁', date: '2027-01-05' },

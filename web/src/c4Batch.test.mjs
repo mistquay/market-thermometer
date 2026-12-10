@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { cleanWeights, defaultMultiFactorSpec, multiFactorHref, parsePrefill, prefillFromScreener, summaryTiles, totalWeight, MF_FACTORS } from './multiFactor.mjs'
-import { requestTimeoutMs, LONG_TIMEOUT_MS } from './api/timeouts.mjs'
+import { requestTimeoutMs, LONG_TIMEOUT_MS } from './api/timeouts.ts'
 
 const read = name => readFile(new URL(`./${name}`, import.meta.url), 'utf8')
 

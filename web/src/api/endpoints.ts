@@ -135,7 +135,7 @@ import type {
   ,NewsItem
 } from './types'
 import { newsQuery } from '../newsLogic.mjs'
-import { requestTimeoutMs, withTimeout } from './timeouts.mjs'
+import { requestTimeoutMs, withTimeout } from './timeouts'
 
 export class ApiError extends Error {
   status: number

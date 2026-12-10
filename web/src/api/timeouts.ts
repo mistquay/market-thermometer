@@ -1,10 +1,10 @@
 // P9-B4：前端请求默认超时。普通请求 30s；回测、实验室、同步、因子研究、选股冷启动、AI、存储治理等
 // 长耗时接口放宽到 180s，避免误杀（后端仍有各自的超时与取消）。
 
-export const DEFAULT_TIMEOUT_MS = 30_000
-export const LONG_TIMEOUT_MS = 180_000
+export const DEFAULT_TIMEOUT_MS: number = 30_000
+export const LONG_TIMEOUT_MS: number = 180_000
 
-export const LONG_REQUEST_PREFIXES = [
+export const LONG_REQUEST_PREFIXES: string[] = [
   '/api/backtest', // 含 temperature-lab / custom / scan / rotation / combo / robust / ablation
   '/api/multifactor/', // P9-C4 多因子截面回测（逐期截面在 DuckDB 中聚合）
   '/api/screener', // 选股冷启动预热与 factor-research
@@ -44,7 +44,7 @@ export const LONG_REQUEST_PREFIXES = [
 ]
 
 /** 按路径（忽略查询串）决定超时。 */
-export function requestTimeoutMs(path) {
+export function requestTimeoutMs(path: string): number {
   const pathname = String(path).split('?')[0]
   return LONG_REQUEST_PREFIXES.some(prefix => pathname.startsWith(prefix)) ? LONG_TIMEOUT_MS : DEFAULT_TIMEOUT_MS
 }
@@ -53,7 +53,9 @@ export function requestTimeoutMs(path) {
  * 组合调用方的取消信号与超时：返回 { signal, timedOut(), dispose() }。
  * 调用方取消时原样传播（AbortError），超时时 timedOut() 为 true，供上层转成明确的超时错误。
  */
-export function withTimeout(callerSignal, ms, env = globalThis) {
+export type TimerEnv = { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(id: unknown): void }
+
+export function withTimeout(callerSignal: AbortSignal | undefined, ms: number, env: TimerEnv = globalThis): { signal: AbortSignal; timedOut: () => boolean; dispose: () => void } {
   const controller = new AbortController()
   let timedOut = false
   const onAbort = () => controller.abort(callerSignal?.reason)
