@@ -6,6 +6,7 @@ import { asMarkers, priceWithSignals } from './charts'
 import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_SHORT } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
 import { ErrorState, LoadingState } from './ui/StateViews'
+import { zeroSignalReason } from './pages/strategy/trackOverviewModel'
 
 const FILTERS = [
   { key: 'signal', label: '正式买卖信号', types: ['BUY_DIP', 'SELL_PEAK'] },
@@ -24,6 +25,10 @@ const TYPE_CLASS: Record<string, string> = {
   DATA_DEGRADED: 'tag-warn',
 }
 
+/**
+ * 择时信号（V14 起并入“策略与战绩”页，作为其中一节，不再是独立页面）。
+ * 正式信号为 0 时说明原因：缺数据的“降级日”状态机不武装、不触发（engine/signal.go），不能让用户以为模型从不发信号。
+ */
 export default function Signals() {
   const [data, setData] = useState<SignalsResp | null>(null)
   const [prices, setPrices] = useState<ScoreSeries | null>(null)
@@ -52,15 +57,16 @@ export default function Signals() {
     return priceWithSignals(prices.dates.slice(idx), prices.series.close.slice(idx), asMarkers(data.events))
   }, [prices, data, chartTheme])
 
-  if (error) return <div className="page"><ErrorState title="择时信号加载失败" error={error} onRetry={load} /></div>
-  if (!data) return <div className="page"><LoadingState rows={2} label="正在加载择时信号…" /></div>
+  if (error) return <section id="timing-signals" aria-label="择时信号"><ErrorState title="择时信号加载失败" error={error} onRetry={load} /></section>
+  if (!data) return <section id="timing-signals" aria-label="择时信号"><LoadingState rows={2} label="正在加载择时信号…" /></section>
   const nSignals = data.events.filter((e) => e.type === 'BUY_DIP' || e.type === 'SELL_PEAK').length
+  const degradedDays = data.events.filter((e) => e.type === 'DATA_DEGRADED').length
 
   return (
-    <div className="page">
+    <section id="timing-signals" aria-label="择时信号" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="m-0">择时信号记录</h1>
+          <h2 className="m-0 text-base font-semibold">择时信号</h2>
           <p className="sub mt-1">
             把左侧「冰点/过热观察」与右侧「企稳/回落确认」分成两步，避免下跌途中过早抄底、上涨途中过早卖飞。
           </p>
@@ -79,6 +85,9 @@ export default function Signals() {
           <p className="m-0 text-xs leading-relaxed text-[var(--ink-2)]">
             {PHASE_HINT[data.phase] ?? PHASE_HINT.IDLE}
           </p>
+          {nSignals === 0 && <p className="m-0 text-xs leading-relaxed text-[var(--warn)]" data-ux-block="timing-zero-reason">
+            {zeroSignalReason(degradedDays)}
+          </p>}
         </div>
         <div className="flex shrink-0 items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--ink-2)]">
           <Info className="h-4 w-4 shrink-0 text-[var(--accent)]" />
@@ -92,7 +101,7 @@ export default function Signals() {
             <strong>历史买卖信号分布</strong>
             <span className="muted">▲ 底部买入信号 · ▼ 顶部减仓信号（空心代表高估区的轻仓观察信号）</span>
           </div>
-          <EChart option={option} height={360} />
+          <EChart option={option} height={320} />
         </section>
       )}
 
@@ -141,6 +150,6 @@ export default function Signals() {
           </div>
         )}
       </section>
-    </div>
+    </section>
   )
 }

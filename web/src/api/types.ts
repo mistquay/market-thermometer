@@ -245,6 +245,22 @@ export type TrackRecord = {
   reason?: string
 }
 
+/** 信号战绩总览（V14 /api/track-record/overview）的一边：回测或上线。比率为 null 表示不适用或样本不足，note 用白话说明。 */
+export type TrackOverviewStats = {
+  samples: number; sampleOf: string
+  hitRate: number | null
+  excess: number | null; excessOf: string
+  maxDD: number | null; maxDDOf: string
+  from?: string; to?: string; note?: string; available: boolean
+}
+export type TrackTier = 'trust' | 'watch' | 'avoid'
+export type TrackOverviewRow = {
+  kind: TrackRecordKind; subject: string; label: string; desc: string; group: 'market' | 'screener' | 'event'
+  backtest: TrackOverviewStats; live: TrackOverviewStats; liveCount: number; since?: string
+  sufficient: boolean; verdict: TrackRecordVerdict; tier: TrackTier; tierReason: string
+}
+export type TrackOverview = { horizon: number; minSamples: number; rows: TrackOverviewRow[]; counts: Record<TrackTier, number> }
+
 export type NewsPushConfig = { enabled: boolean; minImportance: number; watchedMinImportance: number; quietStart: string; quietEnd: string; dryRun?: boolean }
 
 export type AppConfig = {

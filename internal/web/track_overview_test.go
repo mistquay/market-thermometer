@@ -1,0 +1,109 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"market-thermometer/internal/backtest"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/store"
+)
+
+func TestTrackTier(t *testing.T) {
+	lagging, beating := f64(-0.025), f64(0.01)
+	liveUp := job.TrackLive{N: 40, AvgExcess: f64(0.004)}
+	liveDown := job.TrackLive{N: 40, AvgExcess: f64(-0.004)}
+	liveRetOnly := job.TrackLive{N: 40, AvgRet: f64(0.02)}
+	cases := []struct {
+		name       string
+		bt         *float64
+		live       job.TrackLive
+		sufficient bool
+		want       string
+	}{
+		{"backtest lags, no live", lagging, job.TrackLive{}, false, tierAvoid},
+		{"backtest lags even if live beats", lagging, liveUp, true, tierAvoid},
+		{"backtest beats, live insufficient", beating, job.TrackLive{Count: 5}, false, tierWatch},
+		{"backtest beats, live beats", beating, liveUp, true, tierTrust},
+		{"backtest beats, live lags", beating, liveDown, true, tierAvoid},
+		{"no backtest, no samples", nil, job.TrackLive{}, false, tierWatch},
+		{"no backtest, live beats", nil, liveUp, true, tierTrust},
+		{"no backtest, live return only", nil, liveRetOnly, true, tierTrust},
+		{"no backtest, live lags", nil, liveDown, true, tierAvoid},
+	}
+	for _, c := range cases {
+		got, reason := trackTier(c.bt, c.live, c.sufficient)
+		if got != c.want || reason == "" {
+			t.Errorf("%s: tier=%s reason=%q, want %s", c.name, got, reason, c.want)
+		}
+	}
+}
+
+func TestPositionHitRate(t *testing.T) {
+	closes := []float64{10, 11, 12, 11, 10, 9}
+	// 偏多（0.8）后 1 日涨 → 命中；偏空（0.2）后 1 日跌 → 命中；0.5 不计；最后一天没有前瞻收益不计。
+	weights := []float64{0.8, 0.8, 0.2, 0.5, 0.8, 0.8}
+	n, rate := positionHitRate(weights, closes, 1)
+	if n != 4 || rate == nil || !near(*rate, 0.5) {
+		t.Fatalf("n=%d rate=%v", n, rate)
+	}
+	if n, rate := positionHitRate([]float64{0.5, 0.5}, []float64{1, 2}, 1); n != 0 || rate != nil {
+		t.Fatalf("neutral only: n=%d rate=%v", n, rate)
+	}
+}
+
+func TestTimingAdverseMedian(t *testing.T) {
+	signals := []backtest.Signal{
+		{Source: "thermometer", Side: 1, MAE: f64(-0.10)},
+		{Source: "thermometer", Side: -1, MAE: f64(0.04)}, // 看空信号后最多涨了 4%：不利 −4%
+		{Source: "thermometer", Side: 1, MAE: f64(-0.02)},
+		{Source: "valuation", Side: 1, MAE: f64(-0.50)}, // 其他来源不计
+	}
+	got := timingAdverseMedian(signals)
+	if got == nil || !near(*got, -0.04) {
+		t.Fatalf("median = %v", got)
+	}
+	if timingAdverseMedian(nil) != nil {
+		t.Fatal("no signals should be nil")
+	}
+}
+
+func TestTrackOverviewEndpoint(t *testing.T) {
+	h, _ := newTestServerStore(t)
+	ck := testAdminCookies(t, h)
+	if w := do(h, http.MethodGet, "/api/track-record/overview?horizon=7", "", ck, ""); w.Code != http.StatusBadRequest {
+		t.Fatalf("bad horizon: %d", w.Code)
+	}
+	w := do(h, http.MethodGet, "/api/track-record/overview", "", ck, "")
+	var resp trackOverviewResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("overview: %d %s (%v)", w.Code, w.Body, err)
+	}
+	if resp.Horizon != 20 || resp.MinSamples != job.TrackMinSamples || len(resp.Rows) < 5 {
+		t.Fatalf("overview = %+v", resp)
+	}
+	kinds := map[string]bool{}
+	total := 0
+	for _, row := range resp.Rows {
+		kinds[row.Kind] = true
+		// 空库：没有回测也没有上线记录，一律“待观察”，并用白话说明原因，不给比率
+		if row.Tier != tierWatch || row.TierReason == "" || row.Backtest.Available || row.Backtest.Note == "" || row.Live.Note == "" {
+			t.Fatalf("empty row = %+v", row)
+		}
+		if row.Live.HitRate != nil || row.Live.Excess != nil || row.Backtest.Excess != nil {
+			t.Fatalf("empty row must not carry ratios: %+v", row)
+		}
+	}
+	for _, kind := range store.SignalKinds {
+		if !kinds[kind] {
+			t.Fatalf("missing kind %s", kind)
+		}
+	}
+	for _, n := range resp.Counts {
+		total += n
+	}
+	if total != len(resp.Rows) || resp.Counts[tierWatch] != len(resp.Rows) {
+		t.Fatalf("counts = %v rows = %d", resp.Counts, len(resp.Rows))
+	}
+}
