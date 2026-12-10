@@ -555,11 +555,15 @@ func (s *Server) markSyncing(ctx context.Context, res *dataHealthResponse, domai
 					res.InitPhase = p.Label
 				}
 			}
-			// 初始化会依次补齐核心指标、名称、全市场日线与广度：这些数据域的缺口算“正在补齐”。
-			for _, key := range []string{"core.hs300_close", "core.hs300_pe", "core.bond_y10", "core.amount", "core.float_mv", "core.margin_buy",
-				"core.breadth", job.HealthDomainNames, job.HealthDomainStocks} {
-				if _, ok := busy[key]; !ok {
-					busy[key] = "首次初始化正在补齐"
+			// 只有还没完成的阶段才算“正在补齐”：核心阶段已完成后，核心指标过期要照常报出来。
+			for _, p := range st.Phases {
+				if p.State == job.PhaseDone || p.State == job.PhaseSkipped || p.State == job.PhaseFailed {
+					continue
+				}
+				for _, key := range initPhaseDomains(p.Key) {
+					if _, ok := busy[key]; !ok {
+						busy[key] = "首次初始化正在补齐"
+					}
 				}
 			}
 		}
@@ -575,6 +579,19 @@ func (s *Server) markSyncing(ctx context.Context, res *dataHealthResponse, domai
 			domains[i].Detail = strings.TrimSpace(reason + "。" + domains[i].Detail)
 		}
 	}
+}
+
+// initPhaseDomains：首次初始化各阶段负责补齐的数据域。
+func initPhaseDomains(phase string) []string {
+	switch phase {
+	case "core":
+		return []string{"core.hs300_close", "core.hs300_pe", "core.bond_y10", "core.amount", "core.float_mv", "core.margin_buy", "core.hs300_tr"}
+	case "names":
+		return []string{job.HealthDomainNames}
+	case "stocks", "derived":
+		return []string{job.HealthDomainStocks, "core.breadth"}
+	}
+	return nil
 }
 
 // ---- 一键修复 ----

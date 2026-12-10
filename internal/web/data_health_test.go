@@ -190,3 +190,17 @@ func TestSyncingDomainsCoverInitAndSyncJobs(t *testing.T) {
 		t.Fatalf("unrelated job: %v", got)
 	}
 }
+
+func TestInitPhaseDomainsOnlyCoverUnfinishedWork(t *testing.T) {
+	if got := initPhaseDomains("core"); len(got) == 0 || got[0] != "core.hs300_close" {
+		t.Fatalf("core phase: %v", got)
+	}
+	for _, key := range initPhaseDomains("stocks") {
+		if strings.HasPrefix(key, "core.hs300") {
+			t.Fatalf("stocks phase must not hide core metrics: %v", key)
+		}
+	}
+	if initPhaseDomains("watchlist") != nil {
+		t.Fatal("watchlist phase does not own a health domain")
+	}
+}
