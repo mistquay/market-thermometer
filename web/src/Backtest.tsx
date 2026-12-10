@@ -22,6 +22,7 @@ import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { InsufficientState } from './ui/StateViews'
 import { KpiStrip } from './ui/KpiStrip'
 import { isInsufficient, toneOf } from './ui/stateViewsModel'
+import { strategyLacksData } from './backtestRows'
 import { replaceHashQuery } from './hashRoute'
 import { useLatest } from './hooks/useLatest'
 
@@ -337,6 +338,7 @@ export default function Backtest() {
   }
 
   const r = res?.result
+  const runInsufficient = isInsufficient(res)
   const allStratNames = r?.strategies.map((s) => s.name) ?? []
   const allChecked = allStratNames.length > 0 && allStratNames.every((n) => visibleStrats.includes(n))
 
@@ -1087,23 +1089,23 @@ export default function Backtest() {
                 {
                   key: 'total',
                   label: `${focusStrat.label} · 累计收益`,
-                  value: signedPct(focusStrat.totalRet),
-                  tone: toneOf(focusStrat.totalRet),
-                  sub: `年化 ${signedPct(focusStrat.cagr)} · 平均仓位 ${Math.round(focusStrat.exposure * 100)}%`,
+                  value: strategyLacksData(focusStrat, runInsufficient) ? '算不出' : signedPct(focusStrat.totalRet),
+                  tone: strategyLacksData(focusStrat, runInsufficient) ? 'warn' : toneOf(focusStrat.totalRet),
+                  sub: strategyLacksData(focusStrat, runInsufficient) ? '缺数据，整段没有持仓依据' : `年化 ${signedPct(focusStrat.cagr)} · 平均仓位 ${Math.round(focusStrat.exposure * 100)}%`,
                 },
                 {
                   key: 'maxdd',
                   label: `${focusStrat.label} · 最大回撤`,
                   value: signedPct(focusStrat.maxDD),
                   tone: 'down',
-                  sub: `纯估值 ${valBase ? signedPct(valBase.maxDD) : '—'} · 死拿不动 ${holdBase ? signedPct(holdBase.maxDD) : '—'}`,
+                  sub: `纯估值 ${strategyLacksData(valBase, runInsufficient) ? '算不出' : valBase ? signedPct(valBase.maxDD) : '—'} · 死拿不动 ${holdBase ? signedPct(holdBase.maxDD) : '—'}`,
                 },
                 {
                   key: 'valuation',
                   label: '纯估值基线收益',
-                  value: valBase ? signedPct(valBase.totalRet) : '—',
-                  tone: toneOf(valBase?.totalRet),
-                  sub: valBase ? `${focusStrat.totalRet >= valBase.totalRet ? '超额' : '相差'} ${signedPct(focusStrat.totalRet - valBase.totalRet)}` : '',
+                  value: strategyLacksData(valBase, runInsufficient) ? '算不出' : valBase ? signedPct(valBase.totalRet) : '—',
+                  tone: strategyLacksData(valBase, runInsufficient) ? 'warn' : toneOf(valBase?.totalRet),
+                  sub: strategyLacksData(valBase, runInsufficient) ? '缺估值数据，无法对比' : valBase ? `${focusStrat.totalRet >= valBase.totalRet ? '超额' : '相差'} ${signedPct(focusStrat.totalRet - valBase.totalRet)}` : '',
                 },
                 {
                   key: 'benchmark',
@@ -1269,6 +1271,7 @@ export default function Backtest() {
                                 <span className={isSel ? 'font-semibold text-[var(--accent)]' : 'font-medium'}>{s.label}</span>
                               </div>
                             </td>
+                            {strategyLacksData(s, runInsufficient) ? <td colSpan={10} className="text-xs text-[var(--warn)]" title={res?.reason}>缺数据，算不出（整段没有持仓依据，0% 不是真实结果）</td> : <>
                             <td className={`num mono font-semibold ${dirClass(s.totalRet)}`}>{signedPct(s.totalRet)}</td>
                             <td className={`num mono ${dirClass(s.cagr)}`}>{signedPct(s.cagr)}</td>
                             <td className="num mono down">{signedPct(s.maxDD)}</td>
@@ -1279,6 +1282,7 @@ export default function Backtest() {
                             <td className="num mono">{signedPct(s.turnover ?? null)}</td>
                             <td className="num mono">{Math.round(s.exposure * 100)}%</td>
                             <td className="num mono">{s.switches}</td>
+                            </>}
                             <td className="num">
                               <button type="button" className={`inline-flex items-center gap-1 text-xs ${isSel ? 'font-semibold text-[var(--accent)]' : 'text-[var(--ink-2)]'}`}
                                 title={m?.rule} aria-label={`${isSel ? '收起' : '查看'}${s.label}买卖点`} onClick={(e) => { e.stopPropagation(); toggleInspect(s.name) }}>
