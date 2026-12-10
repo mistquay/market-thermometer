@@ -8,7 +8,8 @@ import { sourceLabel, useNews } from '../../newsStore'
 import { CATEGORY_FILTERS, CATEGORY_HINT, CATEGORY_LABEL, NEWS_CATEGORIES, categoryLabel, clusterKey, importanceLabel, securityNewsHref, sourceCount, type NewsCategoryFilter } from '../../notifyRules'
 import { Modal } from '../../ui/Modal'
 import { SecName } from '../../ui/SecName'
-import { EmptyState, ErrorState, InsufficientState, LoadingState } from '../../ui/StateViews'
+import { EmptyState, ErrorState, LoadingState } from '../../ui/StateViews'
+import { TrackRecordChip } from '../../ui/TrackRecordChip'
 import { hashHref } from '../../ui/stateViewsModel'
 import { useToast } from '../../ui/Feedback'
 import { NotifySettings } from './NotifySettings'
@@ -376,7 +377,10 @@ function NewsDetail({ item, quotes, onToggleRead }: { item: NewsItem; quotes: Re
         </div>
       )}
       <div className="news-history" data-ux-block="news-track-record">
-        <InsufficientState compact title="同类事件之后发生了什么：样本还在积累" missing="同类事件发布后的股价表现（信号战绩）" impact="暂时看不到这类资讯发布后 1 日、5 日的平均涨跌和上涨概率，先别只凭一条资讯下单" remedy="信号战绩系统上线后会自动按事件类型统计，回测战绩与上线后真实战绩分开显示" eta="上线后随资讯累计，样本足够（≥30 次）才给结论" />
+        <div className="mb-1 text-[12px] font-semibold">同类事件之后发生了什么</div>
+        <p className="muted m-0 mb-1.5 text-[11px]">口径：重要及紧急、关联个股的资讯，发布后 5 个交易日相关个股的表现（信号战绩，回测与上线后真实跟踪分开）。样本不足时只显示已累计次数，先别只凭一条资讯下单。</p>
+        <TrackRecordChip kind="news" horizon={5} />
+        {firstCode && <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]"><span className="muted">只看 {item.names?.[firstCode] ?? firstCode}：</span><TrackRecordChip kind="news" subject={firstCode} horizon={5} /></div>}
       </div>
       <div className="news-actions">
         <button type="button" className="btn btn-ghost h-7 px-2 text-xs" disabled={oldItem && item.read} title={oldItem ? '24 小时前的资讯自动算已读' : undefined} onClick={onToggleRead}>{item.read ? '标为未读' : '标为已读'}（M）</button>
