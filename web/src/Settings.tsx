@@ -81,10 +81,18 @@ const newsSourceFlags = (sources: string[] | null | undefined): Record<string, b
 export default function Settings() {
   const [tab, setTabState] = useState<SettingsTab>(() => parseSettingsTab(location.hash))
   // WP-5 U1：已在设置页时点击 #/settings?tab=… 链接（如 AI 抽屉、命令面板）也要切换 tab。
+  // V16：旧 tab 名（?tab=system / ?tab=audit）就地改写成新分组名，地址栏与当前分组一致（replaceState，不新增历史）。
   useEffect(() => {
-    const onHash = () => { if (isSettingsHash(location.hash)) setTabState(parseSettingsTab(location.hash)) }
-    window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
+    const canonicalize = () => {
+      if (!isSettingsHash(location.hash)) return
+      const next = parseSettingsTab(location.hash)
+      setTabState(next)
+      const hash = settingsTabHash(location.hash, next)
+      if (hash !== location.hash) history.replaceState(history.state, '', hash)
+    }
+    canonicalize()
+    window.addEventListener('hashchange', canonicalize)
+    return () => window.removeEventListener('hashchange', canonicalize)
   }, [])
   // 切换 tab 时用 replaceState 写回 ?tab=，刷新后保留当前 tab，且不新增历史记录、不触发 hashchange。
   const setTab = (next: SettingsTab) => {
