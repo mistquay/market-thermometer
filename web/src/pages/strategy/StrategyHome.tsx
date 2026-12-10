@@ -54,7 +54,7 @@ function OverviewTable({ data }: { data: TrackOverview }) {
   let lastGroup = ''
   return (
     <div className="table-scroll">
-      <table className="table static track-overview">
+      <table className="table static track-overview min-w-[860px]">
         <thead>
           <tr>
             <th>信号</th>
