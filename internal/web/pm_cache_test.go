@@ -12,7 +12,7 @@ import (
 func TestCurrentPMProposalsSharesShortLivedQuery(t *testing.T) {
 	var calls atomic.Int32
 	s := &Server{}
-	s.pmProposalQuery = func(context.Context, int, time.Time) ([]store.PMProposal, error) {
+	s.pmProposalCache.query = func(context.Context, int, time.Time) ([]store.PMProposal, error) {
 		calls.Add(1)
 		return []store.PMProposal{{ID: 7}}, nil
 	}

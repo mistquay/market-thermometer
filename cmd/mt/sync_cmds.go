@@ -1,0 +1,213 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"time"
+
+	"market-thermometer/internal/importer"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/plugin/ext"
+)
+
+func cmdSync(args []string) error {
+	fs := flag.NewFlagSet("sync", flag.ExitOnError)
+	full := fs.Bool("full", false, "从回填起点全量回填")
+	a, err := setup(fs, args)
+	if err != nil {
+		return err
+	}
+	defer a.store.Close()
+	defer ext.CloseAll()
+	job.RegisterFactorRankSync(a.runner, a.store)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	st, err := a.runner.RunSync(ctx, *full)
+	if err != nil {
+		return err
+	}
+	for _, line := range st.Log {
+		fmt.Println(line)
+	}
+	if st.State != "done" {
+		return fmt.Errorf("同步结束状态：%s", st.State)
+	}
+	return nil
+}
+
+func cmdBreadth(args []string) error {
+	fs := flag.NewFlagSet("breadth", flag.ExitOnError)
+	full := fs.Bool("full", false, "清空后从头回填")
+	local := fs.Bool("local", false, "不同步个股日线，只从本地数据重算派生指标（市场广度）")
+	a, err := setup(fs, args)
+	if err != nil {
+		return err
+	}
+	defer a.store.Close()
+	defer ext.CloseAll()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	done := make(chan struct{})
+	go func() {
+		printed := 0
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				if st := a.runner.Current(); st != nil {
+					for ; printed < len(st.Log); printed++ {
+						fmt.Println(st.Log[printed])
+					}
+				}
+			}
+		}
+	}()
+	run := func() (*job.Status, error) { return a.runner.RunBreadth(ctx, *full) }
+	if *local {
+		run = func() (*job.Status, error) { return a.runner.RunDerivedLocal(ctx) }
+	}
+	st, err := run()
+	close(done)
+	if err != nil {
+		return err
+	}
+	time.Sleep(10 * time.Millisecond)
+	for _, line := range st.Log[max(0, len(st.Log)-3):] {
+		fmt.Println(line)
+	}
+	if st.State != "done" {
+		return fmt.Errorf("结束状态：%s", st.State)
+	}
+	return nil
+}
+
+func cmdImportBars(args []string) error {
+	fs := flag.NewFlagSet("import-bars", flag.ExitOnError)
+	source := fs.String("source", "import", "写入 stock_bar.source 的来源名")
+	a, err := setup(fs, args)
+	if err != nil {
+		return err
+	}
+	defer a.store.Close()
+	defer ext.CloseAll()
+	if fs.NArg() != 1 {
+		return errors.New("用法：mt import-bars [-source 名称] 文件.csv（列：code,date,close[,mult]）")
+	}
+	f, err := os.Open(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	bars, err := importer.ParseBars(f)
+	if err != nil {
+		return err
+	}
+	res, err := importer.ImportBars(context.Background(), a.store, bars, *source, time.Now())
+	if err != nil {
+		return err
+	}
+	fmt.Println(fmt.Sprintf("已导入 %d 只证券、%d 根日线（来源 %s）。", res.Codes, res.Rows, *source),
+		"含股票时运行 mt breadth -local 重算市场广度。")
+	return nil
+}
+
+func cmdExtBackfill(args []string) error {
+	fs := flag.NewFlagSet("ext-backfill", flag.ExitOnError)
+	from := fs.String("from", job.ExtBackfillFrom, "回填起点")
+	a, err := setup(fs, args)
+	if err != nil {
+		return err
+	}
+	defer a.store.Close()
+	defer ext.CloseAll()
+	if _, err := time.Parse("2006-01-02", *from); err != nil {
+		return fmt.Errorf("-from 格式应为 YYYY-MM-DD")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	done := make(chan struct{})
+	go func() {
+		printed := 0
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				if st := a.runner.Current(); st != nil {
+					for ; printed < len(st.Log); printed++ {
+						fmt.Println(st.Log[printed])
+					}
+				}
+			}
+		}
+	}()
+	st, err := a.runner.RunExtBackfill(ctx, *from)
+	close(done)
+	if err != nil {
+		return err
+	}
+	for _, line := range st.Log[max(0, len(st.Log)-2):] {
+		fmt.Println(line)
+	}
+	if st.State != "done" {
+		return fmt.Errorf("结束状态：%s", st.State)
+	}
+	return nil
+}
+
+func cmdGapFill(args []string) error {
+	fs := flag.NewFlagSet("gapfill", flag.ExitOnError)
+	source := fs.String("source", "tencent", "用于补缺口的个股数据源插件名")
+	a, err := setup(fs, args)
+	if err != nil {
+		return err
+	}
+	defer a.store.Close()
+	defer ext.CloseAll()
+	if _, err := a.runner.StartGapFill(*source, fs.Args()); err != nil {
+		return err
+	}
+	printed := 0
+	for {
+		time.Sleep(time.Second)
+		st := a.runner.Current()
+		for ; printed < len(st.Log); printed++ {
+			fmt.Println(st.Log[printed])
+		}
+		if st.State != "running" {
+			if st.State != "done" {
+				return fmt.Errorf("结束状态：%s", st.State)
+			}
+			return nil
+		}
+	}
+}
+
+func cmdScore(args []string) error {
+	a, err := setup(flag.NewFlagSet("score", flag.ExitOnError), args)
+	if err != nil {
+		return err
+	}
+	defer a.store.Close()
+	defer ext.CloseAll()
+	start := time.Now()
+	res, err := job.Score(context.Background(), a.store, a.hub, market.CN, time.Now())
+	if err != nil {
+		return err
+	}
+	d := res.Last
+	fmt.Printf("参数 %s，%d 个交易日，耗时 %v；数据源 %v\n", res.Version, res.Days, time.Since(start).Round(time.Millisecond), res.Sources)
+	fmt.Printf("最新 %s：收盘 %.2f  V=%.1f(%s)  T1=%.1f T2=%.1f T4=%.1f  T_base=%.1f T_pct=%.1f T_s=%.1f  降级=%v\n",
+		d.Date, d.Close, d.V, d.Tier, d.T[0], d.T[1], d.T[3], d.TBase, d.TPct, d.TS, d.Degraded)
+	return nil
+}

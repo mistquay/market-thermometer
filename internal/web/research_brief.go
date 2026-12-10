@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -106,6 +107,12 @@ func (s *Server) generateResearchBrief(ctx context.Context, tradeDate string, mo
 	return out, err
 }
 
+// autoBriefState 串行化盘后简报自动推送，并记住当日是否已生成过简报。
+type autoBriefState struct {
+	mu   sync.Mutex
+	last string
+}
+
 func (s *Server) PushResearchBriefAfterSync(ctx context.Context, date string) {
 	pushCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -127,10 +134,10 @@ func (s *Server) pushResearchBrief(ctx context.Context, date string) error {
 	if err != nil {
 		return err
 	}
-	s.autoBriefMu.Lock()
-	defer s.autoBriefMu.Unlock()
+	s.autoBrief.mu.Lock()
+	defer s.autoBrief.mu.Unlock()
 	var brief store.ResearchBrief
-	if s.lastAutoBrief == date {
+	if s.autoBrief.last == date {
 		brief, err = s.store.ResearchBriefForDate(ctx, date)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -145,7 +152,7 @@ func (s *Server) pushResearchBrief(ctx context.Context, date string) error {
 			log.Printf("盘后投研简报 %s 模型整理失败，使用规则版：%s", date, out.ModelError)
 		}
 		brief = out.ResearchBrief
-		s.lastAutoBrief = date
+		s.autoBrief.last = date
 	}
 	return s.pusher.SendResearchBrief(ctx, date, researchBriefMessage(brief, model == "on"))
 }

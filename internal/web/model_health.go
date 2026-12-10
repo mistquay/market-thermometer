@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"market-thermometer/internal/backtest"
@@ -37,11 +38,21 @@ type modelHealthResponse struct {
 	Periods     []modelHealthPeriod `json:"periods"`
 }
 
+// modelHealthCache 是模型健康度结果的 24 小时缓存；generation 在参数变更时递增，丢弃过期的在途计算结果。
+type modelHealthCache struct {
+	mu         sync.Mutex
+	value      modelHealthResponse
+	at         time.Time
+	key        string
+	generation uint64
+	computing  bool
+}
+
 func (s *Server) invalidateModelHealth() {
-	s.modelHealthMu.Lock()
-	s.modelHealthCacheAt = time.Time{}
-	s.modelHealthGeneration++
-	s.modelHealthMu.Unlock()
+	s.modelHealthCache.mu.Lock()
+	s.modelHealthCache.at = time.Time{}
+	s.modelHealthCache.generation++
+	s.modelHealthCache.mu.Unlock()
 }
 
 func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
@@ -53,16 +64,16 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	latest, _ := s.store.LastDate(r.Context(), ds.CNHS300Close)
 	cacheKey := p.Version() + "|" + latest
-	s.modelHealthMu.Lock()
-	if s.modelHealthCacheKey == cacheKey && !s.modelHealthCacheAt.IsZero() && now.Sub(s.modelHealthCacheAt) < 24*time.Hour {
-		cached := s.modelHealthCache
-		s.modelHealthMu.Unlock()
+	s.modelHealthCache.mu.Lock()
+	if s.modelHealthCache.key == cacheKey && !s.modelHealthCache.at.IsZero() && now.Sub(s.modelHealthCache.at) < 24*time.Hour {
+		cached := s.modelHealthCache.value
+		s.modelHealthCache.mu.Unlock()
 		writeJSON(w, http.StatusOK, cached)
 		return
 	}
-	if s.modelHealthComputing {
-		cached, hasCache := s.modelHealthCache, !s.modelHealthCacheAt.IsZero()
-		s.modelHealthMu.Unlock()
+	if s.modelHealthCache.computing {
+		cached, hasCache := s.modelHealthCache.value, !s.modelHealthCache.at.IsZero()
+		s.modelHealthCache.mu.Unlock()
 		if hasCache {
 			writeJSON(w, http.StatusOK, cached)
 		} else {
@@ -70,13 +81,13 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	s.modelHealthComputing = true
-	generation := s.modelHealthGeneration
-	s.modelHealthMu.Unlock()
+	s.modelHealthCache.computing = true
+	generation := s.modelHealthCache.generation
+	s.modelHealthCache.mu.Unlock()
 	defer func() {
-		s.modelHealthMu.Lock()
-		s.modelHealthComputing = false
-		s.modelHealthMu.Unlock()
+		s.modelHealthCache.mu.Lock()
+		s.modelHealthCache.computing = false
+		s.modelHealthCache.mu.Unlock()
 	}()
 	days, _, err := job.LoadDays(r.Context(), s.store, s.hub, market.CN, p)
 	if err != nil {
@@ -112,11 +123,11 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	result.Status, result.Message = healthStatus(result.Periods)
-	s.modelHealthMu.Lock()
-	if s.modelHealthGeneration == generation {
-		s.modelHealthCache, s.modelHealthCacheAt, s.modelHealthCacheKey = result, now, cacheKey
+	s.modelHealthCache.mu.Lock()
+	if s.modelHealthCache.generation == generation {
+		s.modelHealthCache.value, s.modelHealthCache.at, s.modelHealthCache.key = result, now, cacheKey
 	}
-	s.modelHealthMu.Unlock()
+	s.modelHealthCache.mu.Unlock()
 	writeJSON(w, http.StatusOK, result)
 }
 
