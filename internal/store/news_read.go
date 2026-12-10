@@ -256,7 +256,7 @@ func (s *Store) NewsCounts(ctx context.Context, now time.Time, since int64) (New
   EXISTS (SELECT 1 FROM news_read r WHERE r.cluster_id=` + newsClusterKeySQL + `) AS marked
  FROM news_item n WHERE n.first_seen>?
 ), f AS (
- SELECT k, imp, cat, mine, (fs<=` + strconv.FormatInt(readFloor, 10) + ` OR marked) AS rd FROM base WHERE NOT (imp=0 AND cat='announcement' AND NOT mine)
+ SELECT k, imp, cat, mine, fs, (fs<=` + strconv.FormatInt(readFloor, 10) + ` OR marked) AS rd FROM base WHERE NOT (imp=0 AND cat='announcement' AND NOT mine)
 )
 SELECT %s COUNT(DISTINCT k), COUNT(DISTINCT CASE WHEN NOT rd THEN k END),
  COUNT(DISTINCT CASE WHEN imp>=2 THEN k END), COUNT(DISTINCT CASE WHEN imp>=3 THEN k END),
