@@ -104,15 +104,27 @@ func (s *Store) SaveCashDividends(ctx context.Context, items []ds.CashDividend) 
 			` ON CONFLICT(code,ex_date,report_date) DO UPDATE SET cash_per_share=excluded.cash_per_share`, 4, confirmedRows, duckBulkChunk); err != nil {
 			return err
 		}
-		// 用 CTE 列别名代替派生表列别名 (VALUES …) v(…)，后者 SQLite 不支持，两种分析引擎通用。
-		return bulkUpsert(ctx, tx, `WITH v(code, ex_date, cash) AS (VALUES `,
-			`) INSERT INTO stock_cash_dividend(code,ex_date,report_date,cash_per_share)
-			SELECT v.code, v.ex_date, '', v.cash FROM v WHERE NOT EXISTS (SELECT 1 FROM stock_cash_dividend d WHERE d.code=v.code AND d.ex_date=v.ex_date AND d.report_date <> '')
-			ON CONFLICT(code,ex_date,report_date) DO UPDATE SET cash_per_share=excluded.cash_per_share`, 3, pendingRows, duckBulkChunk)
+		prefix, suffix := pendingDividendUpsertSQL()
+		return bulkUpsert(ctx, tx, prefix, suffix, 3, pendingRows, duckBulkChunk)
 	}); err != nil {
 		return err
 	}
 	return s.bumpScreenerDataVersion(ctx)
+}
+
+// pendingDividendUpsertSQL 返回「未确认分红」批量写入语句的前后缀（中间由 bulkUpsert 填入 VALUES 元组）。
+// DuckDB 保持原有的派生表列别名写法 (VALUES …) v(…)；SQLite 不支持该写法，改用等价的 CTE 列别名。
+func pendingDividendUpsertSQL() (prefix, suffix string) {
+	const body = ` WHERE NOT EXISTS (SELECT 1 FROM stock_cash_dividend d WHERE d.code=v.code AND d.ex_date=v.ex_date AND d.report_date <> '')
+			ON CONFLICT(code,ex_date,report_date) DO UPDATE SET cash_per_share=excluded.cash_per_share`
+	if duckDialect() {
+		return `INSERT INTO stock_cash_dividend(code,ex_date,report_date,cash_per_share)
+			SELECT v.code, v.ex_date, '', v.cash FROM (VALUES `,
+			`) v(code, ex_date, cash)` + body
+	}
+	return `WITH v(code, ex_date, cash) AS (VALUES `,
+		`) INSERT INTO stock_cash_dividend(code,ex_date,report_date,cash_per_share)
+			SELECT v.code, v.ex_date, '', v.cash FROM v` + body
 }
 
 func (s *Store) FundamentalCodes(ctx context.Context, reportDate string) (map[string]bool, error) {
