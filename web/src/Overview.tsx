@@ -276,6 +276,7 @@ export default function Overview() {
   const overviewRequest = useRef(0)
   const radarRequest = useLatest()
   const syncRequest = useLatest()
+  const reloadedSyncJob = useRef(0)
 
   useEffect(() => {
     const onHash = () => {
@@ -318,7 +319,8 @@ export default function Overview() {
   }, [loadOverview, loadRadar])
 
   // WP-5 U3：任何后台同步结束后自动刷新首页，不再依赖 18 秒的本地轮询窗口。
-  useJobFinished(() => reloadAll(false))
+  // 本页「同步今日数据」已自行带雷达刷新重载过的任务跳过，避免普通重载中止进行中的雷达刷新请求。
+  useJobFinished((detail) => { if (detail.id !== reloadedSyncJob.current) reloadAll(false) })
 
   useEffect(() => {
     reloadAll(false)
@@ -371,6 +373,7 @@ export default function Overview() {
         if (j?.id === started.id && j.state === 'partial') setSyncError('部分数据未能更新，请在数据同步页查看任务日志。')
         if (j?.id === started.id && j.state === 'canceled') setSyncError('同步已取消。')
         if (!j || j.id !== started.id || j.state !== 'running') {
+          reloadedSyncJob.current = started.id
           reloadAll(true)
           return
         }
