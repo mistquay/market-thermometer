@@ -70,9 +70,8 @@ func LoadInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Ma
 		raw[role] = pts
 		sources[role] = src
 	}
-	if _, ok := raw[market.RoleBreadth]; !ok {
-		p.Weights[2] = 0
-	}
+	// 缺广度（全市场个股日线未回填）不在这里改权重：这里改的只是参数副本，打分仍会把广度当作已启用、每天降级。
+	// 缺失维度只影响它自己的口径在 engine.Compute 里统一处理（整段没有数据的维度等同于未启用）。
 	inputs := engine.Align(raw, p.MaxFillDays)
 	if mkt.Roles[market.RolePE] == ds.CNHS300PE {
 		fallback, err := readHS300PEFallback(ctx, st, inputs.Dates)
