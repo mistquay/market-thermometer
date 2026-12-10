@@ -92,7 +92,8 @@ flowchart TB
 | 产物 | 构建方式 | 分析引擎 |
 |---|---|---|
 | GitHub Release 二进制（Linux / Windows / macOS） | `CGO_ENABLED=0` | SQLite 回退（`sqlite-fallback`） |
-| GHCR Docker 镜像（`docker-compose.yml`） | `CGO_ENABLED=0` | SQLite 回退（`sqlite-fallback`） |
+| GHCR Docker 镜像 `:latest` / `:vX.Y.Z` / `:nightly`（`docker-compose.yml`） | `CGO_ENABLED=0` | SQLite 回退（`sqlite-fallback`） |
+| GHCR Docker 镜像 `:main` / `:sha-<7位>`（`Dockerfile.duckdb`，测试机自动部署用，见 [deploy/README-deploy.md](deploy/README-deploy.md)） | `CGO_ENABLED=1`，arm64 / amd64 原生构建 | DuckDB |
 | 本机源码构建，`CGO_ENABLED=1` | 需 C 编译器 | DuckDB |
 
 启动日志里的“分析引擎: …”会显示当前实际使用的引擎。两种引擎的差异：
