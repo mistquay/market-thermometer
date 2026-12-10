@@ -165,12 +165,12 @@ export default function MCPRemoteAccess({ copy }: { copy: (text: string, label: 
           <table className="w-full text-xs">
             <thead>
               <tr className="text-left text-[var(--ink-3)]">
-                <th className="py-1 pr-3 font-normal">名称</th>
-                <th className="py-1 pr-3 font-normal">状态</th>
-                <th className="py-1 pr-3 font-normal">签发</th>
-                <th className="py-1 pr-3 font-normal">过期</th>
-                <th className="py-1 pr-3 font-normal">最近使用</th>
-                <th className="py-1 font-normal" />
+                <th className="py-[calc(var(--density-row)/10.5)] pr-3 font-normal">名称</th>
+                <th className="py-[calc(var(--density-row)/10.5)] pr-3 font-normal">状态</th>
+                <th className="py-[calc(var(--density-row)/10.5)] pr-3 font-normal">签发</th>
+                <th className="py-[calc(var(--density-row)/10.5)] pr-3 font-normal">过期</th>
+                <th className="py-[calc(var(--density-row)/10.5)] pr-3 font-normal">最近使用</th>
+                <th className="py-[calc(var(--density-row)/10.5)] font-normal" />
               </tr>
             </thead>
             <tbody>
@@ -178,12 +178,12 @@ export default function MCPRemoteAccess({ copy }: { copy: (text: string, label: 
                 const state = mcpTokenState(t, now)
                 return (
                   <tr key={t.id} className="border-t border-[var(--line)]">
-                    <td className="py-1.5 pr-3">{t.name}</td>
-                    <td className={`py-1.5 pr-3 ${state === 'active' ? '' : 'muted'}`}>{MCP_TOKEN_STATE_TEXT[state]}</td>
-                    <td className="py-1.5 pr-3 tabular-nums">{fmtTime(t.createdAt)}</td>
-                    <td className="py-1.5 pr-3 tabular-nums">{t.expiresAt ? fmtTime(t.expiresAt) : '永不过期'}</td>
-                    <td className="py-1.5 pr-3 tabular-nums">{fmtTime(t.lastUsedAt)}</td>
-                    <td className="py-1.5 text-right">
+                    <td className="py-[calc(var(--density-row)/7)] pr-3">{t.name}</td>
+                    <td className={`py-[calc(var(--density-row)/7)] pr-3 ${state === 'active' ? '' : 'muted'}`}>{MCP_TOKEN_STATE_TEXT[state]}</td>
+                    <td className="py-[calc(var(--density-row)/7)] pr-3 tabular-nums">{fmtTime(t.createdAt)}</td>
+                    <td className="py-[calc(var(--density-row)/7)] pr-3 tabular-nums">{t.expiresAt ? fmtTime(t.expiresAt) : '永不过期'}</td>
+                    <td className="py-[calc(var(--density-row)/7)] pr-3 tabular-nums">{fmtTime(t.lastUsedAt)}</td>
+                    <td className="py-[calc(var(--density-row)/7)] text-right">
                       {state === 'active' && (
                         <button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={() => void revoke(t)}>
                           <Trash2 className="h-3.5 w-3.5" />

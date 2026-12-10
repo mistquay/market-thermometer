@@ -10,6 +10,8 @@ import { useConfirm, useToast } from './ui/Feedback'
 import { onTabListKeyDown } from './ui/tabKeys'
 import WorkspaceTransfer from './WorkspaceTransfer'
 import { setCryptoPalette, useCryptoPalette } from './marketPalette'
+import { setDensity, useDensity } from './density'
+import { DENSITIES, DENSITY_LABEL } from './densityMode'
 import { isSettingsHash, parseSettingsTab, settingsTabHash, type SettingsTab } from './settingsTab'
 
 type Draft = { id: number; kind: string; name: string; config: Record<string, string>; masked: Record<string, string>; enabled: boolean }
@@ -105,6 +107,7 @@ export default function Settings() {
   const confirm = useConfirm()
   const toast = useToast()
   const cryptoPalette = useCryptoPalette()
+  const density = useDensity()
 
   const load = useCallback(() => {
     api.notify().then(
@@ -686,6 +689,19 @@ export default function Settings() {
       )}
 
       {tab === 'system' && <>
+        <section className="panel px-4 py-3">
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <span id="density-label">界面密度</span>
+            <div className="seg" role="radiogroup" aria-labelledby="density-label">
+              {DENSITIES.map((d) => (
+                <button key={d} type="button" role="radio" aria-checked={density === d} className={density === d ? 'on' : ''} onClick={() => setDensity(d)}>
+                  {DENSITY_LABEL[d]}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="muted mt-2 mb-0 text-xs">紧凑档把表格行高从 42px 收到 32px、字号 13px，适合大屏多看几行；只保存在本浏览器。</p>
+        </section>
         <section className="panel px-4 py-3">
           <label className="inline-flex items-center gap-2 text-sm">
             <input type="checkbox" checked={cryptoPalette === 'cn'} onChange={(e) => setCryptoPalette(e.target.checked ? 'cn' : 'us')} />

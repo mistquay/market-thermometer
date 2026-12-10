@@ -608,7 +608,7 @@ function RebalanceForm({ accountId, onPlaced }: { accountId: number; onPlaced: (
               {planOrders.map((o, i) => (
                 <tr key={i}>
                   <td>
-                    <span className={`tag ${o.side === 'buy' ? 'tag-hot' : 'tag-ok'}`}>{o.side === 'buy' ? '买入' : '卖出'}</span>
+                    <span className={`tag ${o.side === 'buy' ? 'tag-up' : 'tag-down'}`}>{o.side === 'buy' ? '买入' : '卖出'}</span>
                   </td>
                   <td>
                     <span className="mono font-medium text-[var(--accent)]">{o.code}</span>{' '}

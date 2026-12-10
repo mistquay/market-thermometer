@@ -80,10 +80,6 @@ export function useKlineRenderer(): [KlineRenderer, (id: string) => void] {
   return [r, (next: string) => { writeStorage(KEY, next); setId(next) }]
 }
 
-/** A 股习惯：红涨绿跌。 */
-export const UP = '#d8453b'
-export const DOWN = '#1f8a4c'
-
 export function tradeFocusBounds(data: KlineData) {
   const focus = data.tradeFocus
   if (!focus) return undefined

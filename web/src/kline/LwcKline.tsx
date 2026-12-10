@@ -9,7 +9,7 @@ import {
 import { cssVar } from '../EChart'
 import { useTheme } from '../theme'
 import { marketPalette } from '../marketPalette'
-import { DOWN, rafThrottle, tradeFocusBounds, type KlineData, type KlineProps, type Num } from './kline'
+import { rafThrottle, tradeFocusBounds, type KlineData, type KlineProps, type Num } from './kline'
 import { priceOverlays } from './priceOverlays'
 
 type Legend = { date: string; o?: number; h?: number; l?: number; c?: number; v?: number; lines: { name: string; color: string; v: Num }[]; pane: { name: string; color: string; v: Num }[] }
@@ -197,7 +197,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
           .map((m) => ({
             time: m.date as Time,
             position: m.side === 'buy' ? 'belowBar' : 'aboveBar',
-            color: m.side === 'buy' ? cssVar('--signal-buy') : DOWN,
+            color: m.side === 'buy' ? cssVar('--signal-buy') : cssVar('--cn-down'),
             shape: m.side === 'buy' ? 'arrowUp' : 'arrowDown',
             text: m.text,
             size: 1.2,

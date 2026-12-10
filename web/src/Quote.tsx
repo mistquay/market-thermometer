@@ -1237,7 +1237,7 @@ export default function Quote() {
                     <td className="mono small nowrap">{fl.fillDate}</td>
                     <td className="small nowrap">{fl.accountName}</td>
                     <td>
-                      <span className={`tag ${fl.side === 'buy' ? 'tag-hot' : 'tag-ok'}`}>{fl.side === 'buy' ? '买入' : '卖出'}</span>
+                      <span className={`tag ${fl.side === 'buy' ? 'tag-up' : 'tag-down'}`}>{fl.side === 'buy' ? '买入' : '卖出'}</span>
                     </td>
                     <td className="num mono small">{fmtNumber(fl.fillPrice,3)}</td>
                     <td className="num mono small">{fl.qty.toLocaleString('zh-CN')}</td>

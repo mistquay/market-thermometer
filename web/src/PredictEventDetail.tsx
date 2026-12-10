@@ -540,7 +540,7 @@ export default function EventDetail({ slug }: { slug: string }) {
                           className={`relative grid grid-cols-2 px-4 py-1.5 ${bid ? 'cursor-pointer hover:bg-[var(--panel-2)]' : ''}`}
                         >
                           <div
-                            className="pointer-events-none absolute inset-y-0 right-0 bg-[#10b981]/14"
+                            className="pointer-events-none absolute inset-y-0 right-0 bg-[var(--us-up)]/14"
                             style={{ width: `${bidW}%` }}
                           />
                           <span className="relative text-right font-medium us-up">{bid ? cents(bid.price) : ''}</span>
@@ -552,7 +552,7 @@ export default function EventDetail({ slug }: { slug: string }) {
                           className={`relative grid grid-cols-2 border-l border-[var(--line)] px-4 py-1.5 ${ask ? 'cursor-pointer hover:bg-[var(--panel-2)]' : ''}`}
                         >
                           <div
-                            className="pointer-events-none absolute inset-y-0 left-0 bg-[#ef4444]/14"
+                            className="pointer-events-none absolute inset-y-0 left-0 bg-[var(--us-down)]/14"
                             style={{ width: `${askW}%` }}
                           />
                           <span className="relative text-right font-medium us-down">{ask ? cents(ask.price) : ''}</span>

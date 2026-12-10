@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useDensity } from '../density'
+import { DENSITY_ROW_PX } from '../densityMode'
 import { displayColumns, legacyColumnsKey, hiddenColumnsKey, readHiddenColumns, readLegacyVisibleColumns, withLegacyHidden } from './dataTableColumns'
 
 export type DataColumn<T> = { key: string; label: string; render: (row: T) => ReactNode; sortValue?: (row: T) => string | number | null | undefined; className?: string; width?: number; sortable?: boolean; title?: string }
@@ -14,7 +16,6 @@ type Props<T> = {
   sortDir?: SortDirection
   onSortChange?: (key: string) => void
 }
-const rowHeight = 40
 
 /** 列头的 aria-sort：放在 <th> 上（WAI-ARIA 只认 columnheader 上的 aria-sort）；不可排序的列不带。 */
 export function headerAriaSort(sortable: boolean, active: { key: string; direction: SortDirection } | undefined, key: string): 'ascending' | 'descending' | 'none' | undefined {
@@ -33,6 +34,8 @@ export default function DataTable<T>({ rows, columns, rowKey, storageKey, empty 
   const legacyVisible = useRef<string[] | undefined>(undefined)
   const [hidden, setHidden] = useState(() => readHiddenColumns(storageKey))
   const [scrollTop, setScrollTop] = useState(0)
+  // 虚拟滚动按当前界面密度估算行高（与 styles.css 的 --density-row 一致）。
+  const rowHeight = DENSITY_ROW_PX[useDensity()]
   const visibleColumns = displayColumns(columns, hidden)
   const controlled = Boolean(onSortChange)
   const activeSort = controlled ? (sortKey ? { key: sortKey, direction: sortDir } : undefined) : sort
