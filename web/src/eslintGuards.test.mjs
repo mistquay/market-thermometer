@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ESLint } from 'eslint'
+
+// 架构守卫由 eslint.config.js 执行（lint 脚本检查 tsc 编译到 .lint-dist 的 JS）。
+// 这里用真实配置对反例代码做 lint，确认守卫仍然生效、且不误伤合法写法。
+// 反例写成编译后的形态：JSX 是 jsx() 调用，`import type` 已被擦除。
+const root = fileURLToPath(new URL('..', import.meta.url))
+const eslint = new ESLint({ cwd: root })
+
+async function lint(file, code) {
+  const [result] = await eslint.lintText(code, { filePath: join(root, '.lint-dist', 'src', file) })
+  return result.messages
+}
+const ruleIds = (messages) => messages.map((m) => m.ruleId)
+async function assertFlags(file, code, ruleId) {
+  const messages = await lint(file, code)
+  assert.ok(ruleIds(messages).includes(ruleId), `${file} should be flagged by ${ruleId}: ${JSON.stringify(messages)}`)
+}
+async function assertClean(file, code) {
+  const messages = await lint(file, code)
+  assert.deepEqual(messages, [], `${file} should pass: ${JSON.stringify(messages)}`)
+}
+
+test('React Hooks rules stay enabled: conditional hooks fail, missing deps warn', async () => {
+  const messages = await lint('Example.js', `
+import { useEffect, useState } from 'react'
+export function Conditional({ on }) { if (on) { const [x] = useState(0); return x } return null }
+export function MissingDeps({ id }) { useEffect(() => { console.log(id) }, []); return null }
+`)
+  const hooks = messages.find((m) => m.ruleId === 'react-hooks/rules-of-hooks')
+  const deps = messages.find((m) => m.ruleId === 'react-hooks/exhaustive-deps')
+  assert.equal(hooks?.severity, 2, 'rules-of-hooks is an error')
+  assert.equal(deps?.severity, 1, 'exhaustive-deps is a warning (warnings also fail lint)')
+})
+
+test('background polling must use useVisibilityPoll instead of setInterval', async () => {
+  const poll = `import { useEffect } from 'react'
+export function Page({ load }) { useEffect(() => { const t = setInterval(load, 5000); return () => clearInterval(t) }, [load]); return null }`
+  for (const file of ['DataPage.js', 'PMArbQueue.js', 'Portfolio.js', 'hooks/useSomething.js']) await assertFlags(file, poll, 'no-restricted-syntax')
+  await assertFlags('Funds.js', 'export const start = (f) => window.setInterval(f, 1000)', 'no-restricted-syntax')
+  // 存量例外与同名变量不受影响。
+  await assertClean('TdxMonitorCards.js', poll)
+  await assertClean('Quote.js', `import { useState } from 'react'
+export function Q() { const [iv, setInterval_] = useState('1d'); setInterval_(iv); return null }`)
+})
+
+test('untrusted content is never injected as HTML', async () => {
+  await assertFlags('HoldingsNews.js', `import { jsx } from 'react/jsx-runtime'
+export const Card = ({ html }) => jsx('div', { dangerouslySetInnerHTML: { __html: html } })`, 'no-restricted-syntax')
+  await assertFlags('ui/SafeMarkdown.js', `export const put = (el, html) => { el.innerHTML = html }`, 'no-restricted-syntax')
+  await assertFlags('QuoteResearchExt.js', `export const put = (el, html) => el.insertAdjacentHTML('beforeend', html)`, 'no-restricted-syntax')
+  // 豁免 setInterval 的文件仍然禁止 HTML 注入。
+  await assertFlags('TdxMonitorCards.js', `export const put = (el, html) => { el.innerHTML = html }`, 'no-restricted-syntax')
+})
+
+test('echarts is only imported through the echarts.ts registry', async () => {
+  await assertFlags('EChart.js', `import * as echarts from 'echarts/core'
+export default echarts`, 'no-restricted-imports')
+  await assertFlags('Overview.js', `import * as echarts from 'echarts'
+export default echarts`, 'no-restricted-imports')
+  await assertClean('echarts.js', `import * as echarts from 'echarts/core'
+import { CanvasRenderer } from 'echarts/renderers'
+echarts.use([CanvasRenderer])
+export default echarts`)
+  await assertClean('EChart.js', `import echarts from './echarts'
+export default echarts`)
+})
+
+test('heavy panels stay lazy-loaded', async () => {
+  for (const [file, source] of [
+    ['App.js', './CommandPalette'], ['App.js', './OnboardingModal'], ['App.js', './AICopilot'], ['App.js', './ui/AIDrawer'],
+    ['Predict.js', './PredictHome'], ['Predict.js', './PredictEventDetail'], ['PredictHome.js', './PMEval'], ['PredictHome.js', './PMArbQueue'],
+    ['Backtest.js', './MultiFactorBacktest'], ['ui/AIWorkflowButtons.js', './AIWorkflowModal'], ['Quote.js', './ui/AIWorkflowModal'],
+    ['PredictHome.js', './PMSim'], ['Predict.js', './PMSim'],
+  ]) {
+    await assertFlags(file, `import Panel from '${source}'
+export default Panel`, 'no-restricted-imports')
+  }
+  // 编译后 \`import { type X } from\` 会留下副作用导入，同样会把模块拉进来。
+  await assertFlags('App.js', `import {} from './CommandPalette'`, 'no-restricted-imports')
+  await assertClean('App.js', `import { lazy } from 'react'
+export const CommandPalette = lazy(() => import('./CommandPalette'))
+export const OnboardingModal = lazy(() => import('./OnboardingModal').then((m) => ({ default: m.OnboardingModal })))`)
+  // 事件详情页本身已懒加载，可以静态引用 PMSim 里的下单票据。
+  await assertClean('PredictEventDetail.js', `import { OrderTicket } from './PMSim'
+export default OrderTicket`)
+})
+
+test('hooks stay out of the ECharts chunk', async () => {
+  await assertFlags('hooks/useChartTheme.js', `import { cssVar } from '../EChart'
+export const useChartTheme = () => cssVar('--ink')`, 'no-restricted-imports')
+  await assertClean('Overview.js', `import EChart from './EChart'
+export default EChart`)
+})
+
+test('AI screens cannot place, resolve or cancel simulated orders', async () => {
+  for (const call of ['api.placeSimOrders(1, "manual", [])', 'api.resolveSimProposal(1, true)', 'api.cancelSimOrder(1, 2)', 'api.placeAnything()']) {
+    await assertFlags('ui/AIWorkflowModal.js', `import { api } from '../api'
+export const run = () => ${call}`, 'no-restricted-syntax')
+  }
+  await assertFlags('AICopilot.js', `import { api } from './api'
+export const run = () => api.placeSimOrders(1, 'manual', [])`, 'no-restricted-syntax')
+  await assertClean('Sim.js', `import { api } from './api'
+export const run = () => api.placeSimOrders(1, 'manual', [])`)
+})
+
+test('perp and prediction panels take colors from theme tokens', async () => {
+  for (const file of ['CryptoPerpPanel.js', 'PredictEventDetail.js']) {
+    await assertFlags(file, `export const color = '#ef4444'`, 'no-restricted-syntax')
+  }
+  await assertClean('CryptoPerpPanel.js', `export const color = (css) => css('--cn-up')`)
+})
