@@ -6,7 +6,7 @@ import { pageHref } from '../../navigationModel'
 import Signals from '../../Signals'
 import { ErrorState, LoadingState } from '../../ui/StateViews'
 import {
-  excessCell, GROUP_LABEL, hitCell, maxDDCell, overviewHeadline, positionVerdictText, samplesCell, sortRows, TIER_META, TIER_ORDER,
+  emptyRowText, excessCell, GROUP_LABEL, hitCell, maxDDCell, overviewHeadline, positionVerdictText, samplesCell, sortRows, TIER_META, TIER_ORDER,
   type OverviewCell,
 } from './trackOverviewModel'
 
@@ -87,10 +87,12 @@ function OverviewTable({ data }: { data: TrackOverview }) {
                   <span className={`tag ${TIER_CLASS[tier.tone]}`} title={tier.hint}>{tier.label}</span>
                   <div className="mt-1 text-[11px] leading-tight text-[var(--ink-3)]">{row.tierReason}</div>
                 </td>
-                <MetricCell row={row} fn={samplesCell} minSamples={data.minSamples} />
-                <MetricCell row={row} fn={hitCell} minSamples={data.minSamples} />
-                <MetricCell row={row} fn={excessCell} minSamples={data.minSamples} />
-                <MetricCell row={row} fn={maxDDCell} minSamples={data.minSamples} />
+                {emptyRowText(row) ? <td colSpan={4} className="align-top text-xs text-[var(--ink-3)]">{emptyRowText(row)}</td> : <>
+                  <MetricCell row={row} fn={samplesCell} minSamples={data.minSamples} />
+                  <MetricCell row={row} fn={hitCell} minSamples={data.minSamples} />
+                  <MetricCell row={row} fn={excessCell} minSamples={data.minSamples} />
+                  <MetricCell row={row} fn={maxDDCell} minSamples={data.minSamples} />
+                </>}
               </tr>,
             )
             return out

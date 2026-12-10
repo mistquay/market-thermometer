@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"market-thermometer/internal/backtest"
+	"market-thermometer/internal/engine"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/screen"
@@ -119,8 +120,11 @@ func (s *Server) trackOverview(w http.ResponseWriter, r *http.Request) {
 	var rows []trackOverviewRow
 
 	// 仓位建议与择时信号：同一次温度计回测。
-	posRow := trackOverviewRow{Kind: store.SignalPosition, Subject: market.CN.ID, Label: "仓位建议", Group: "market",
-		Desc: "首页的建议仓位：估值档定底仓，温度计信号加减仓"}
+	posDesc := "首页的建议仓位：估值档定底仓，温度计信号加减仓"
+	if p.Position.Rule == engine.PositionRuleValuation {
+		posDesc = "首页的建议仓位：只看估值，便宜满仓、昂贵空仓、合理维持"
+	}
+	posRow := trackOverviewRow{Kind: store.SignalPosition, Subject: market.CN.ID, Label: "仓位建议", Group: "market", Desc: posDesc}
 	posRow.Backtest = positionOverviewStats(res, reason, horizon)
 	timRow := trackOverviewRow{Kind: store.SignalTiming, Subject: market.CN.ID, Label: "择时信号", Group: "market",
 		Desc: "温度计的底部 / 顶部信号（设计上每年 1–3 次）"}

@@ -61,6 +61,13 @@ export function maxDDCell(row: TrackOverviewRow, side: 'backtest' | 'live'): Ove
   return { text: pct(stats.maxDD), sub: stats.maxDDOf }
 }
 
+/** 回测和上线都还没有数据时，整行合成一句话说明（不重复四列“无回测 / 未开始”）。不是这种情况返回空串。 */
+export function emptyRowText(row: TrackOverviewRow): string {
+  if (row.backtest.available || row.live.available) return ''
+  const live = row.liveCount === 0 ? '收盘后开始自动记录' : `已累计 ${row.liveCount} 次，样本不足`
+  return `回测：${row.backtest.note ?? '暂无'}。上线：${live}。`
+}
+
 /** 页首一句话结论：先说分档分布，再点名最要紧的一条（首页仓位建议跑输基线时直接说）。 */
 export function overviewHeadline(data: TrackOverview): string {
   const total = data.rows.length

@@ -70,3 +70,11 @@ test('择时信号为 0 次时说明原因：缺数据的降级日不触发', ()
   assert.match(zeroSignalReason(1234), /1,234 个交易日缺数据/)
   assert.match(zeroSignalReason(0), /每年只有 1–3 次/)
 })
+
+test('回测和上线都没有数据时整行一句话说明；有任一边数据时不合并', async () => {
+  const { emptyRowText } = await import('./trackOverviewModel.ts')
+  const empty = row({ backtest: none('回测在后台计算中'), live: none('收盘后开始自动记录'), liveCount: 0 })
+  assert.equal(emptyRowText(empty), '回测：回测在后台计算中。上线：收盘后开始自动记录。')
+  assert.equal(emptyRowText({ ...empty, liveCount: 4 }), '回测：回测在后台计算中。上线：已累计 4 次，样本不足。')
+  assert.equal(emptyRowText(row()), '')
+})
