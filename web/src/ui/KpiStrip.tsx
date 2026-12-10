@@ -35,17 +35,18 @@ export type KpiStripProps = {
 /** 一组关键指标（KPI）：数字等宽（tabular-nums），涨跌带正负号。 */
 export function KpiStrip({ items, className = 'grid-cols-2 gap-3.5 xl:grid-cols-4', card = true, size = 'lg', ...rest }: KpiStripProps) {
   return (
-    <dl className={`m-0 grid ${className}`} aria-label={rest['aria-label']}>
+    // Tailwind preflight 已把 dl/dd 的外边距清零，这里不再写 m-0，免得和调用方的 mt-4 等外边距冲突。
+    <dl className={`grid ${className}`} aria-label={rest['aria-label']}>
       {items.map((item, index) => (
         <div key={item.key ?? (typeof item.label === 'string' ? item.label : index)} className={cx('min-w-0', card && 'panel p-4')} title={item.title}>
           <dt className="text-xs text-[var(--ink-2)]">{item.label}</dt>
-          <dd className={cx('m-0 mt-1 font-bold tracking-tight mono tabular-nums', VALUE_SIZE[size], kpiToneClass(item.tone))}>
+          <dd className={cx('mt-1 font-bold tracking-tight mono tabular-nums', VALUE_SIZE[size], kpiToneClass(item.tone))}>
             {item.value}
             {item.delta != null && Number.isFinite(item.delta) && (
               <span className={cx('ml-1.5 text-xs font-medium', kpiToneClass(toneOf(item.delta)))}>{signedPct(item.delta, item.deltaDigits ?? 2)}</span>
             )}
           </dd>
-          {item.sub != null && item.sub !== '' && <dd className="m-0 mt-1 text-[11.5px] text-[var(--ink-3)] mono tabular-nums">{item.sub}</dd>}
+          {item.sub != null && item.sub !== '' && <dd className="mt-1 text-[11.5px] text-[var(--ink-3)] mono tabular-nums">{item.sub}</dd>}
         </div>
       ))}
     </dl>

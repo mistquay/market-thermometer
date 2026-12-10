@@ -147,7 +147,7 @@ test('KpiStrip renders a definition list with tabular numbers and signed deltas'
       { label: '浮动盈亏', value: '−$3.00', tone: 'us-down', delta: -0.05, deltaDigits: 1, sub: '' },
     ],
   }))
-  assert.match(markup, /^<dl class="m-0 grid grid-cols-2 gap-3.5 xl:grid-cols-4" aria-label="回测结论">/)
+  assert.match(markup, /^<dl class="grid grid-cols-2 gap-3.5 xl:grid-cols-4" aria-label="回测结论">/)
   assert.equal(count(markup, '<dt'), 4)
   assert.equal(count(markup, 'class="min-w-0 panel p-4"'), 4)
   assert.equal(count(markup, 'tabular-nums'), 5, '4 个主数值 + 1 个补充行')
