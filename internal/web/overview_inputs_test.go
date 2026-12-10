@@ -54,6 +54,9 @@ func TestOverviewWithholdsPositionWhenValuationUnknown(t *testing.T) {
 	if body.PositionBlocked == nil || !strings.Contains(body.PositionBlocked.Reason, "沪深300 市盈率") || body.PositionBlocked.Fix.Action != "sync-core" {
 		t.Fatalf("positionBlocked: %+v", body.PositionBlocked)
 	}
+	if !strings.Contains(w.Body.String(), `"temperatureBlocked":{`) {
+		t.Fatalf("temperature is NaN, the overview must say why: %s", w.Body)
+	}
 	statuses := map[string]string{}
 	for _, in := range body.Inputs {
 		statuses[in.Role] = in.Status
@@ -71,7 +74,7 @@ func TestOverviewWithholdsPositionWhenValuationUnknown(t *testing.T) {
 		t.Fatal(err)
 	}
 	w = do(h, "GET", "/api/overview", "", ck, "")
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"position":{`) || strings.Contains(w.Body.String(), "positionBlocked") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"position":{`) || strings.Contains(w.Body.String(), "positionBlocked") || strings.Contains(w.Body.String(), "temperatureBlocked") {
 		t.Fatalf("overview with tier: %d %s", w.Code, w.Body)
 	}
 }

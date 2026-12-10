@@ -654,15 +654,20 @@ func (r *Runner) fallbackMetric(ctx context.Context, id ds.MetricID, from, to ti
 		return src, pts, nil
 	case ds.CNCSIAllAmount:
 		// 先试东财中证全指日 K 的成交额（历史长、测试机实测可达），再试通达信。
+		var emErr error
 		if hub := r.runtime(ctx).hub; hub != nil {
-			pts, emErr := hub.FetchFrom(ctx, "eastmoney", id, from, to)
+			var pts []ds.Point
+			pts, emErr = hub.FetchFrom(ctx, "eastmoney", id, from, to)
 			if emErr == nil && len(pts) > 0 {
 				return "eastmoney", pts, nil
+			}
+			if emErr != nil {
+				emErr = fmt.Errorf("eastmoney: %w", emErr)
 			}
 		}
 		src, bars, err := r.indexFallback(ctx, "000985", true, from, to, now)
 		if err != nil {
-			return "", nil, err
+			return "", nil, errors.Join(emErr, err)
 		}
 		pts := make([]ds.Point, 0, len(bars))
 		for _, b := range bars {

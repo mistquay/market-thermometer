@@ -32,7 +32,7 @@ import { NewsList } from './newsStore'
 import TdxMonitorSection from './TdxMonitorCards'
 import { ErrorState } from './ui/StateViews'
 import { replaceHashQuery } from './hashRoute'
-import { PositionBlockedNotice } from './PositionBlocked'
+import { DataBlockedNotice } from './PositionBlocked'
 import { InitProgress } from './InitProgress'
 
 type GaugeZone = { from: number; to: number; color: string; label?: string }
@@ -647,12 +647,15 @@ export default function Overview() {
 
       <InitProgress variant="compact" onPhaseSettled={() => reloadAll(false)} />
 
-      {data.positionBlocked && <PositionBlockedNotice blocked={data.positionBlocked} />}
+      <DataBlockedNotice items={[
+        ...(data.temperatureBlocked ? [{ blocked: data.temperatureBlocked, affects: '今日温度、择时信号' }] : []),
+        ...(data.positionBlocked ? [{ blocked: data.positionBlocked, affects: '估值、仓位建议' }] : []),
+      ]} />
 
       <section className="panel px-4 py-3.5" aria-label="市场概况">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <dl className="m-0 flex flex-wrap gap-x-8 gap-y-2">
-            <div><dt className="muted text-xs">今日温度</dt><dd className="m-0 font-semibold"><span className="text-xl tabular-nums" style={{ color: zone?.color }}>{fmt(d.tS, 1, '°')}</span> <span className="text-xs">{zone?.label}</span></dd></div>
+            <div><dt className="muted text-xs">今日温度</dt><dd className="m-0 font-semibold">{data.temperatureBlocked ? <span className="text-sm text-[var(--warn)]" title={data.temperatureBlocked.reason}>暂时算不出</span> : <span className="text-xl tabular-nums" style={{ color: zone?.color }}>{fmt(d.tS, 1, '°')}</span>} <span className="text-xs">{zone?.label}</span></dd></div>
             <div><dt className="muted text-xs">模型估值档（V）</dt><dd className="m-0 text-xl font-semibold" style={{ color: tierColor }}>{TIER_SHORT[d.tier] ?? '—'}</dd></div>
             <div><dt className="muted text-xs">模型目标仓位</dt><dd className="m-0 flex items-center gap-2 text-xl font-semibold tabular-nums">{data.position ? `${posFinalPct}%` : data.positionBlocked ? <span className="text-sm text-[var(--warn)]" title={data.positionBlocked.reason}>暂不给出</span> : '—'}{modelHealth && <button type="button" className={`tag tag-${modelHealth.status === 'green' ? 'ok' : modelHealth.status === 'yellow' ? 'warn' : 'bad'}`} onClick={() => setHealthOpen((open) => !open)} aria-expanded={healthOpen}>模型体检</button>}</dd></div>
           </dl>

@@ -186,7 +186,9 @@ export type Overview = {
   raw?: { pe?: number | null; peDate?: string; peDegraded?: boolean; bondY10?: number | null; bondDate?: string }
   /** 估值档未知时为 null（后端不再按“合理”档冒充 50%），原因见 positionBlocked。 */
   position?: { tier: string; base: number; overlay: number; weight: number; lastSignal?: string } | null
-  positionBlocked?: { reason: string; missing: string[]; fix: { action: 'sync-core'; label: string; estimate?: string } }
+  positionBlocked?: DataBlocked
+  /** 最新交易日温度为空时缺了什么（V3）。 */
+  temperatureBlocked?: DataBlocked
   /** V3：打分输入完整性（收盘价、PE、国债、成交额、流通市值、两融、广度）。 */
   inputs?: CoreInput[]
   last?: DayScore
@@ -205,6 +207,7 @@ export type InitStatus = {
   state: 'idle' | 'running' | 'paused' | 'done'; reason?: string; startedAt?: string; finishedAt?: string
   phases: InitPhase[]; current?: string; waiting?: string; etaSec?: number; needed: boolean
 }
+export type DataBlocked = { reason: string; missing: string[]; fix: { action: 'sync-core'; label: string; estimate?: string } }
 export type CoreInputStatus = 'ok' | 'stale' | 'short' | 'missing' | 'disabled'
 export type CoreInput = {
   role: string; metric: string; label: string; status: CoreInputStatus; count: number

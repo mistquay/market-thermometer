@@ -126,3 +126,19 @@ func TestMetricFromRefetchesShortHistory(t *testing.T) {
 		t.Fatalf("full from: %v %v", from, err)
 	}
 }
+
+func TestTemperatureBlock(t *testing.T) {
+	inputs := []CoreInput{
+		{Role: market.RoleClose, Label: "沪深300 收盘价", Status: InputOK},
+		{Role: market.RoleAmount, Label: "全市场成交额", Status: InputMissing},
+		{Role: market.RoleMarginBuy, Label: "融资买入额", Status: InputOK},
+		{Role: market.RoleBreadth, Label: "市场广度", Status: InputMissing}, // 广度缺失时按其余维度计算，不算缺
+	}
+	if reason, missing := TemperatureBlock(inputs); len(missing) != 1 || !strings.Contains(reason, "缺全市场成交额") {
+		t.Fatalf("temperature block: %q %v", reason, missing)
+	}
+	inputs[1].Status = InputOK
+	if reason, missing := TemperatureBlock(inputs); missing != nil || !strings.Contains(reason, "尚未发布") {
+		t.Fatalf("nothing missing: %q %v", reason, missing)
+	}
+}

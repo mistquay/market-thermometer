@@ -237,6 +237,25 @@ func ValuationBlock(inputs []CoreInput, p engine.Params) (reason string, missing
 	return "估值档暂不可用，无法给出仓位建议", nil
 }
 
+// TemperatureBlock 说明最新交易日温度为空时缺了什么（成交额、流通市值、两融、收盘价；广度缺失时引擎按其余维度计算，不算缺）。
+func TemperatureBlock(inputs []CoreInput) (reason string, missing []string) {
+	for _, in := range inputs {
+		switch in.Role {
+		case market.RoleClose, market.RoleAmount, market.RoleFloatMV, market.RoleMarginBuy:
+		default:
+			continue
+		}
+		switch in.Status {
+		case InputMissing, InputShort, InputStale:
+			missing = append(missing, in.Label)
+		}
+	}
+	if len(missing) > 0 {
+		return "缺" + strings.Join(missing, "、") + "，今日温度暂时算不出", missing
+	}
+	return "今日有指标尚未发布，温度暂时算不出（发布后自动补上）", nil
+}
+
 // inputSummary 把不完整的输入写成一行日志。
 func inputSummary(inputs []CoreInput) string {
 	var parts []string

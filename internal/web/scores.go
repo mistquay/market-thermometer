@@ -114,6 +114,16 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	} else {
 		out["inputs"] = inputs
 	}
+	if n := len(days); n > 0 && (math.IsNaN(days[n-1].TS) || math.IsInf(days[n-1].TS, 0)) {
+		reason, missing := job.TemperatureBlock(inputs)
+		if missing == nil {
+			missing = []string{}
+		}
+		out["temperatureBlocked"] = map[string]any{
+			"reason": reason, "missing": missing,
+			"fix": map[string]string{"action": "sync-core", "label": "补齐", "estimate": "约 1–2 分钟"},
+		}
+	}
 	if n := len(days); n > 0 && days[n-1].Tier == "" {
 		out["position"] = nil
 		reason, missing := job.ValuationBlock(inputs, p)
