@@ -80,38 +80,29 @@ type Server struct {
 	startedAt      time.Time
 	allowedHosts   map[string]bool
 
-	pmSim                 *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
-	stockSource           string       // 个股数据源名称，仅用于展示
-	screenerCache         screenerCache
-	boardIndex            boardIndex
-	marketBreadth         marketBreadthCache
-	radarState            radarState
-	liveQuotes            *job.LiveQuoteHub
-	funding               fundingMonitor
-	cryptoFetchGroup      singleflight.Group // RP1：首屏补拉按 venue/market/symbol/interval 去重，后台完成不阻塞响应
-	priceAlerts           *job.AlertEngine
-	indexWarmup           *job.IndexWarmup
-	intraday              *tdxIntradayPool
-	tdxMonitor            *job.TDXMonitor
-	indexHistoryMu        sync.Mutex
-	temperatureLabMu      sync.Mutex // 温度计实验室同一时间只跑一个任务（按实例隔离，测试互不干扰）
-	indexRetryAt          map[string]time.Time
-	modelHealthMu         sync.Mutex
-	modelHealthCache      modelHealthResponse
-	modelHealthCacheAt    time.Time
-	modelHealthCacheKey   string
-	modelHealthGeneration uint64
-	modelHealthComputing  bool
-	sessionCheckInterval  time.Duration
-	streamSlots           streamLimiter // P9-B1：并发 SSE 连接数保护（单会话 / 全局）
-	pmProposalMu          sync.Mutex
-	pmProposalCache       []store.PMProposal
-	pmProposalCacheAt     time.Time
-	pmProposalQuery       func(context.Context, int, time.Time) ([]store.PMProposal, error)
-	now                   func() time.Time
-	autoBriefMu           sync.Mutex
-	lastAutoBrief         string
-	mcp                   mcpRemote // WP-13 远程只读 MCP（/api/mcp）的限流与信号量
+	pmSim                *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
+	stockSource          string       // 个股数据源名称，仅用于展示
+	screenerCache        screenerCache
+	boardIndex           boardIndex
+	marketBreadth        marketBreadthCache
+	radarState           radarState
+	liveQuotes           *job.LiveQuoteHub
+	funding              fundingMonitor
+	cryptoFetchGroup     singleflight.Group // RP1：首屏补拉按 venue/market/symbol/interval 去重，后台完成不阻塞响应
+	priceAlerts          *job.AlertEngine
+	indexWarmup          *job.IndexWarmup
+	intraday             *tdxIntradayPool
+	tdxMonitor           *job.TDXMonitor
+	indexHistoryMu       sync.Mutex
+	temperatureLabMu     sync.Mutex // 温度计实验室同一时间只跑一个任务（按实例隔离，测试互不干扰）
+	indexRetryAt         map[string]time.Time
+	modelHealthCache     modelHealthCache
+	sessionCheckInterval time.Duration
+	streamSlots          streamLimiter // P9-B1：并发 SSE 连接数保护（单会话 / 全局）
+	pmProposalCache      pmProposalCache
+	now                  func() time.Time
+	autoBrief            autoBriefState
+	mcp                  mcpRemote // WP-13 远程只读 MCP（/api/mcp）的限流与信号量
 }
 
 var requestSequence atomic.Uint64
@@ -123,7 +114,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		pusher = job.NewPusher(st, notify.Env{HTTP: c, Proxy: c}, market.CN)
 	}
 	srv := &Server{opt: opt, stockSource: opt.StockSource, store: st, hub: hub, runner: runner, pusher: pusher, limiter: newLoginLimiter(), startedAt: time.Now(), now: time.Now, sessionCheckInterval: 60 * time.Second}
-	srv.pmProposalQuery = st.PMProposals
+	srv.pmProposalCache.query = st.PMProposals
 	srv.trustedProxies = opt.TrustedProxies
 	if len(srv.trustedProxies) == 0 {
 		srv.trustedProxies, _ = ParseTrustedProxies(DefaultTrustedProxies)
