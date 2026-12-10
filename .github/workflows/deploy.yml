@@ -4,7 +4,8 @@ name: Deploy (test server)
 #   - image.yml 在 main 的 push 上成功完成后自动触发（workflow_run），部署它产出的 manifest digest；
 #   - 也可以手动触发（workflow_dispatch），指定 digest（sha256:<64 位十六进制>），用于回滚或重新部署。
 # 连接方式：用专用部署密钥 SSH 到测试机。服务器 authorized_keys 用强制命令把这把密钥限定为只能执行
-# /srv/mt/deploy-wrapper.sh，wrapper 只接受 ghcr.io/<owner>/<repo>@sha256:<digest> 一个参数（见 deploy/README-deploy.md）。
+# /srv/mt/deploy-wrapper.sh，wrapper 只接受 deploy <ref> / preview-up <PR> <ref> / preview-down <PR> 三种严格格式，
+# <ref> 必须是 ghcr.io/<owner>/<repo>@sha256:<digest>（见 deploy/README-deploy.md）。PR 预览见 preview.yml。
 # 需要的 Secrets（只写名字，值在仓库 Settings → Secrets and variables → Actions）：
 #   DEPLOY_SSH_KEY  DEPLOY_HOST  DEPLOY_PORT  DEPLOY_USER  DEPLOY_KNOWN_HOSTS
 on:
@@ -70,8 +71,14 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "部署镜像：$ref"
 
+      # 只取 .github/scripts/deploy-ssh.sh；workflow_run 下签出的是默认分支（main）。
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       - name: Deploy over SSH
-        shell: bash
         env:
           REF: ${{ steps.ref.outputs.ref }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -79,21 +86,7 @@ jobs:
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-        run: |
-          set -euo pipefail
-          for v in DEPLOY_SSH_KEY DEPLOY_HOST DEPLOY_PORT DEPLOY_USER DEPLOY_KNOWN_HOSTS; do
-            [[ -n "${!v}" ]] || { echo "::error::缺少 secret $v"; exit 1; }
-          done
-          dir="$RUNNER_TEMP/ssh"
-          install -d -m 700 "$dir"
-          trap 'rm -rf "$dir"' EXIT
-          ( umask 077; printf '%s\n' "$DEPLOY_SSH_KEY" > "$dir/key"; printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$dir/known_hosts" )
-          # 远端只认强制命令，这里传的命令行就是 wrapper 收到的 SSH_ORIGINAL_COMMAND。
-          ssh -i "$dir/key" -p "$DEPLOY_PORT" \
-            -o BatchMode=yes -o IdentitiesOnly=yes \
-            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" \
-            -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
-            "$DEPLOY_USER@$DEPLOY_HOST" "$REF"
+        run: bash .github/scripts/deploy-ssh.sh deploy "$REF"
 
       - name: Summary
         if: success()

@@ -6,7 +6,8 @@ name: Image (DuckDB)
 #   - merge 用 docker buildx imagetools create 合成多架构 manifest：
 #       push main          → :main、:sha-<7 位>，并上传 deploy-image artifact（manifest digest），供 deploy.yml 部署；
 #       workflow_dispatch  → :sha-<7 位>（在 main 上运行时再加 :main）；
-#       同仓库 PR          → :pr-<编号>（只用于部署前手动验证）；fork PR 只构建和冒烟，不推送。
+#       同仓库 PR          → :pr-<编号>；PR 带 preview 标签时 preview job 把这次的 digest 部署成预览实例 mt-pr-<编号>
+#                            （打标签 / 去标签 / 关闭 PR 由 preview.yml 处理）；fork PR 只构建和冒烟，不推送、不预览。
 # nightly / 正式版的 CGO=0 镜像仍由 build-release.yml 负责（:nightly、:latest、:vX.Y.Z）。
 on:
   push:
@@ -137,6 +138,8 @@ jobs:
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.manifest.outputs.digest }}
     steps:
       - name: Download digests
         uses: actions/download-artifact@v8
@@ -186,6 +189,7 @@ jobs:
           digest="$(docker buildx imagetools inspect "${tags[0]}" --format '{{json .Manifest}}' | jq -r .digest)"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::无法解析 manifest digest: $digest"; exit 1; }
           docker buildx imagetools inspect "$image@$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/deploy-image"
           printf '%s\n' "$digest" > "$RUNNER_TEMP/deploy-image/digest"
           {
@@ -204,3 +208,63 @@ jobs:
           path: ${{ runner.temp }}/deploy-image/digest
           if-no-files-found: error
           retention-days: 30
+
+  # PR 预览：同仓库 PR 的新镜像发布后，若 PR 此刻（实时查询，不用触发时的快照）仍开着、带 preview 标签、
+  # 且头提交没变，就把这次的 manifest digest 部署成 mt-pr-<编号>。与 preview.yml 共用并发组，按顺序执行。
+  preview:
+    name: Update PR preview
+    needs: merge
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    concurrency:
+      group: preview-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Check preview label
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
+          state="$(jq -r .state <<<"$pr")"
+          head="$(jq -r .head.sha <<<"$pr")"
+          labeled="$(jq -r '[.labels[].name] | index("preview") != null' <<<"$pr")"
+          if [[ "$state" == open && "$labeled" == true && "$head" == "$HEAD_SHA" ]]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "跳过预览：state=$state preview 标签=$labeled 头提交一致=$([[ "$head" == "$HEAD_SHA" ]] && echo 是 || echo 否)"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.gate.outputs.deploy == 'true'
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Deploy preview over SSH
+        if: steps.gate.outputs.deploy == 'true'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          DIGEST: ${{ needs.merge.outputs.digest }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::非法 digest: $DIGEST"; exit 1; }
+          ref="ghcr.io/${GITHUB_REPOSITORY,,}@$DIGEST"
+          bash .github/scripts/deploy-ssh.sh preview-up "$PR_NUMBER" "$ref"
+          echo "### PR 预览已更新：mt-pr-$PR_NUMBER" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$ref\`" >> "$GITHUB_STEP_SUMMARY"

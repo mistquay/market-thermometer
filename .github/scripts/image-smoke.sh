@@ -5,7 +5,8 @@
 #   3. 生成了 WP-3 的一次性初始化令牌文件 setup-token；
 #   4. 容器内 mt healthcheck 成功；
 #   5. 另一个独立数据目录上 mt mcp 的 tools/list 返回非空工具列表
-#      （CGO=1 下 mcp 与 serve 争 DuckDB 文件锁，所以不能共用数据目录）。
+#      （CGO=1 下 mcp 与 serve 争 DuckDB 文件锁，所以不能共用数据目录）；
+#   6. /app/deploy 里的服务器脚本与仓库 deploy/ 一致（清单、内容、root 属主与权限）。
 # 用法：image-smoke.sh <image> [expected-engine，默认 duckdb]
 set -euo pipefail
 
@@ -82,3 +83,34 @@ if [[ -z "$tools" || "$tools" -lt 1 ]]; then
 fi
 echo "tools/list: $tools 个工具 ✓"
 jq -r 'select(.id == 2) | .result.tools[].name' "$work/mcp.out" | sed 's/^/  - /'
+
+# 6. 镜像里的 /app/deploy（deploy.sh 部署成功后据此自同步服务器脚本）：
+#    文件清单等于 lib.sh 的 SYNC_FILES，内容与仓库 deploy/ 一致，归 root，权限与白名单一致。
+echo "==> /app/deploy 服务器脚本"
+repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+cid="$(docker create "$image")"
+mkdir -p "$work/deploy"
+docker cp "$cid:/app/deploy/." "$work/deploy"
+perms="$(docker export "$cid" | tar --numeric-owner -tvf - | grep ' app/deploy/' || true)"
+docker rm "$cid" >/dev/null
+mapfile -t sync_files < <(sed -n '/^readonly SYNC_FILES=(/,/^)/p' "$repo_root/deploy/lib.sh" | grep -oE '[A-Za-z0-9._-]+:[0-7]{3}')
+[[ ${#sync_files[@]} -gt 0 ]] || { echo "::error::没能从 lib.sh 解析出 SYNC_FILES"; exit 1; }
+want_list="$(for e in "${sync_files[@]}"; do echo "${e%%:*}"; done | sort)"
+got_list="$(find "$work/deploy" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)"
+if [[ "$want_list" != "$got_list" ]]; then
+	echo "::error::/app/deploy 文件清单与 lib.sh 的 SYNC_FILES 不一致"
+	diff <(echo "$want_list") <(echo "$got_list") || true
+	exit 1
+fi
+for e in "${sync_files[@]}"; do
+	name="${e%%:*}"
+	mode="${e##*:}"
+	cmp -s "$repo_root/deploy/$name" "$work/deploy/$name" || { echo "::error::镜像里的 $name 与仓库不一致"; exit 1; }
+	want_perm='-rw-r--r--'
+	if [[ $mode == 755 ]]; then
+		want_perm='-rwxr-xr-x'
+	fi
+	line="$(grep -E " app/deploy/$name\$" <<<"$perms" || true)"
+	[[ "$line" == "$want_perm 0/0 "* ]] || { echo "::error::镜像里的 $name 权限或属主不对：$line"; exit 1; }
+done
+echo "/app/deploy: ${#sync_files[@]} 个文件 ✓"

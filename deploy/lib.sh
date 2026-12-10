@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# deploy.sh / backup.sh / restore.sh 共用的路径与小工具。由脚本 source，不单独执行。
+# deploy.sh / backup.sh / restore.sh / preview.sh 共用的路径与小工具。由脚本 source，不单独执行。
 # 约定：调用方先设置 MT_HOME（脚本所在目录，测试机上为 /srv/mt）。
 # shellcheck disable=SC2034  # 这里定义的变量由各脚本使用
 
@@ -80,4 +80,124 @@ env_set() {
 	printf '%s=%s\n' "$1" "$2" >>"$tmp"
 	chmod 600 "$tmp"
 	mv -f "$tmp" "$ENV_FILE"
+}
+
+# record <ref> <结果>：追加一行到 deploy/history.log。
+record() {
+	install -d -m 755 "$STATE_DIR"
+	printf '%s\t%s\t%s\n' "$(date '+%F %T %z')" "$1" "$2" >>"$STATE_DIR/history.log"
+}
+
+# 服务器脚本自同步（deploy.sh 部署成功后调用）的白名单：<文件名>:<权限>。
+# 与 Dockerfile.duckdb 复制到 /app/deploy 的清单一致，image-smoke.sh 会核对。只同步这些文件，.env、sudoers、authorized_keys、systemd 单元一律不碰。
+readonly SYNC_FILES=(
+	compose.yaml:644 compose.preview.yaml:644 lib.sh:644
+	deploy.sh:755 backup.sh:755 restore.sh:755 preview.sh:755 deploy-wrapper.sh:755
+)
+
+# sync_scripts <ref>：从镜像 <ref>（刚部署成功的 digest）的 /app/deploy 取出服务器脚本，校验后原子替换 $MT_HOME 下的副本。
+#   - 只在主实例部署成功后调用，绝不从预览镜像（未合入的 PR 代码）同步；
+#   - 从全新 docker create 的容器里取文件，不从运行中的容器复制（运行中的 /app 归应用用户所有）；
+#   - 每个文件必须是普通文件（非符号链接）、非空、小于 1 MiB，脚本先过 bash -n，compose 文件先过 compose config；
+#   - 全部通过后才在 $MT_HOME 内（同一文件系统）逐个 rename 替换，属主固定 root:root、权限按白名单，
+#     正在执行的 deploy.sh 被替换也不影响本次运行（bash 仍读旧 inode）。
+# 返回 0：已同步、无需同步或镜像里没有 /app/deploy；1：失败（校验阶段失败时不替换任何文件）。
+# 调用方写成 `if ! sync_scripts …`，函数内 set -e 不生效，所以每一步都显式 `|| return 1`。
+sync_scripts() {
+	local img="$1" work rc
+	work="$(mktemp -d "$MT_HOME/.sync.XXXXXX")" || return 1
+	sync_scripts_in "$img" "$work"
+	rc=$?
+	rm -rf "$work"
+	return "$rc"
+}
+
+sync_scripts_in() {
+	local img="$1" work="$2" owner mode cid err rc size entry name want src staged dst changed=()
+	owner="$(stat -c '%u' "$MT_HOME")" || return 1
+	mode="$(stat -c '%a' "$MT_HOME")" || return 1
+	if [[ "$owner" != 0 ]] || ((8#$mode & 8#022)); then
+		log "WARN: $MT_HOME 的属主或权限不安全（uid=$owner mode=$mode），跳过脚本同步"
+		return 1
+	fi
+	mkdir -m 700 "$work/src" "$work/stage" || return 1
+	cid="$(docker create --network none "$img" 2>/dev/null)" || {
+		log "WARN: docker create 失败，跳过脚本同步"
+		return 1
+	}
+	err="$(docker cp "$cid:/app/deploy/." "$work/src" 2>&1 >/dev/null)"
+	rc=$?
+	docker rm "$cid" >/dev/null 2>&1 || true
+	if ((rc != 0)); then
+		if [[ "$err" == *"Could not find"* || "$err" == *"No such"* ]]; then
+			log "镜像里没有 /app/deploy（旧版本镜像），保留现有服务器脚本"
+			return 0
+		fi
+		log "WARN: 从镜像取出 /app/deploy 失败：$err"
+		return 1
+	fi
+
+	for entry in "${SYNC_FILES[@]}"; do
+		name="${entry%%:*}"
+		want="${entry##*:}"
+		src="$work/src/$name"
+		staged="$work/stage/$name"
+		dst="$MT_HOME/$name"
+		if [[ ! -e "$src" && ! -L "$src" ]]; then
+			log "镜像里没有 $name，保留现有副本"
+			continue
+		fi
+		if [[ -L "$src" || ! -f "$src" ]]; then
+			log "WARN: 镜像里的 $name 不是普通文件，放弃同步"
+			return 1
+		fi
+		size="$(stat -c '%s' "$src")" || return 1
+		if ((size == 0 || size > 1048576)); then
+			log "WARN: 镜像里的 $name 大小异常（$size 字节），放弃同步"
+			return 1
+		fi
+		case "$name" in
+		*.sh)
+			bash -n "$src" 2>/dev/null || {
+				log "WARN: 镜像里的 $name 语法检查失败，放弃同步"
+				return 1
+			}
+			;;
+		compose.yaml)
+			docker compose --project-directory "$MT_HOME" -f "$src" --env-file "$ENV_FILE" config -q >/dev/null 2>&1 || {
+				log "WARN: 镜像里的 $name 未通过 compose config，放弃同步"
+				return 1
+			}
+			;;
+		compose.preview.yaml)
+			env MT_IMAGE="example.invalid/mt@sha256:$(printf '0%.0s' {1..64})" MT_PREVIEW_NAME=mt-pr-0 MT_PREVIEW_PR=0 \
+				MT_HOST_PORT=1 MT_MEM_LIMIT=1g MT_CPUS=1 MT_PREVIEW_DATA=/nonexistent \
+				docker compose -p mt-pr-0 -f "$src" --env-file /dev/null config -q >/dev/null 2>&1 || {
+				log "WARN: 镜像里的 $name 未通过 compose config，放弃同步"
+				return 1
+			}
+			;;
+		esac
+		install -o root -g root -m "$want" "$src" "$staged" || return 1
+		if [[ -f "$dst" && ! -L "$dst" ]] && cmp -s "$staged" "$dst" &&
+			[[ "$(stat -c '%u:%g:%a' "$dst")" == "0:0:$want" ]]; then
+			rm -f "$staged"
+			continue
+		fi
+		changed+=("$name")
+	done
+
+	if ((${#changed[@]} == 0)); then
+		log "服务器脚本已与镜像一致"
+		return 0
+	fi
+	for name in "${changed[@]}"; do
+		mv -f "$work/stage/$name" "$MT_HOME/$name" || {
+			log "WARN: 替换 $name 失败"
+			return 1
+		}
+	done
+	log "已从镜像同步服务器脚本：${changed[*]}"
+	record "$img" "scripts synced: ${changed[*]}"
+	return 0
 }
