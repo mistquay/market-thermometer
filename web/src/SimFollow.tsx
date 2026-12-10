@@ -125,6 +125,8 @@ export function SimAttributionPanel({ view }: { view: SimView }) {
       series: [{ name: '净盈亏', type: 'bar', data: rows.map((row) => ({ value: net(row), itemStyle: { color: chartTheme.css(net(row) >= 0 ? '--cn-up' : '--cn-down') } })) }],
     }
   }, [result, chartTheme])
+  // 还没有卖出时，已实现、印花税、胜率、持有天数整列都是 0 或空：先不显示这些列，写明什么时候会有。
+  const sold = (result?.items ?? []).some((row) => row.sales > 0)
   return <section className="panel overflow-hidden" aria-label="持仓收益归因">
     <div className="panel-head flex-wrap border-b border-[var(--line)]">
       <h2 className="m-0 text-sm font-semibold">持仓收益归因</h2>
@@ -133,16 +135,17 @@ export function SimAttributionPanel({ view }: { view: SimView }) {
     {error ? <p className="error m-3" role="alert">{error}</p> : result && option ? <>
       <div className="px-3 pt-3">
         {result.items.length > 12 && <p className="muted m-0 text-xs">柱图展示净盈亏绝对值最高的 12 个标的。</p>}
+        {!sold && <p className="muted m-0 text-xs">还没有卖出成交：已实现盈亏、印花税、卖出胜率和平均持有天数在第一笔卖出后出现。</p>}
         <EChart option={option} height={Math.max(120, Math.min(12, result.items.length) * 26 + 36)} />
       </div>
       <div className="table-scroll"><table className="table static text-xs">
-        <thead><tr><th>证券</th><th className="num">已实现</th><th className="num">浮动盈亏</th><th className="num">佣金</th><th className="num">印花税</th><th className="num">卖出胜率</th><th className="num">平均持有</th><th className="num">净盈亏贡献</th></tr></thead>
+        <thead><tr><th>证券</th>{sold && <th className="num">已实现</th>}<th className="num">浮动盈亏</th><th className="num">佣金</th>{sold && <><th className="num">印花税</th><th className="num">卖出胜率</th><th className="num">平均持有</th></>}<th className="num">净盈亏贡献</th></tr></thead>
         <tbody>{result.items.map((row) => <tr key={row.code}>
           <th scope="row" className="nowrap"><SecName code={row.code} name={row.name || view.names[row.code]} kind={row.kind} href={`#/quote/${row.kind}/${row.code}`} /></th>
-          <td className={`num mono ${tone(row.realized)}`}>{signedMoney(row.realized)}</td><td className={`num mono ${tone(row.unrealized)}`}>{signedMoney(row.unrealized)}</td>
-          <td className="num mono">{money(row.commission)}</td><td className="num mono">{money(row.stampDuty)}</td>
+          {sold && <td className={`num mono ${tone(row.realized)}`}>{signedMoney(row.realized)}</td>}<td className={`num mono ${tone(row.unrealized)}`}>{signedMoney(row.unrealized)}</td>
+          <td className="num mono">{money(row.commission)}</td>{sold && <><td className="num mono">{money(row.stampDuty)}</td>
           <td className="num mono nowrap">{row.winRate === null ? '—' : `${fmtNumber(row.winRate * 100,1)}%（${row.sales} 笔）`}</td>
-          <td className="num mono nowrap">{row.avgHoldDays === null ? '—' : `${fmtNumber(row.avgHoldDays,1)} 交易日`}</td>
+          <td className="num mono nowrap">{row.avgHoldDays === null ? '—' : `${fmtNumber(row.avgHoldDays,1)} 交易日`}</td></>}
           <td className="num mono">{row.contribution === null ? '—' : signedPct(row.contribution, 1)}</td>
         </tr>)}</tbody>
       </table></div>

@@ -59,7 +59,7 @@ export function SimJournalPanel({ accountId, orders }: { accountId: number; orde
   return <section className="panel">
     <div className="panel-head"><strong>行为复盘统计</strong><span className="muted small">盈亏以卖出成交的已实现净额计算</span></div>
     {error && <div className="error" role="alert">{error}</div>}
-    {!data ? <div className="empty">{orders.some(o => o.status === 'filled') ? '正在读取成交统计…' : '有成交后即可开始复盘。'}</div> : <div className="grid gap-4 px-4 pb-4">
+    {!data ? <div className="empty">{orders.some(o => o.status === 'filled') ? '正在读取成交统计…' : '有成交后即可开始复盘。'}</div> : !hasSales(data) ? <div className="empty" role="status">还没有卖出成交：复盘统计按卖出的已实现盈亏计算，第一笔卖出成交后出现。</div> : <div className="grid gap-4 px-4 pb-4">
       <div><h3>复盘标签</h3>{data.tags.length ? <JournalTable rows={data.tags} label="标签" /> : <div className="muted">在成交行添加复盘标签后查看统计。</div>}</div>
       <div><h3>持有交易日</h3><JournalTable rows={data.holds} label="交易日" /></div>
       {data.months.length > 0 && <div><h3>月度已实现盈亏（元）</h3><EChart height={210} option={{
@@ -78,4 +78,9 @@ function JournalTable({ rows, label }: { rows: SimJournalGroup[]; label: string 
       <td className="num">{row.sales ? amount(row.pnl) : '—'}</td><td className="num">{row.avgPnl == null ? '—' : amount(row.avgPnl)}</td>
       <td className="num">{signedPct(row.winRate)}</td></tr>)}</tbody>
   </table></div>
+}
+
+// 复盘统计按卖出的已实现盈亏计算：一笔卖出都没有时，各分组全是 0，不画空表。
+function hasSales(data: SimJournalStats): boolean {
+  return [...data.tags, ...data.holds, ...data.months].some((row) => row.sales > 0)
 }

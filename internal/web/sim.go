@@ -85,7 +85,8 @@ func (s *Server) simAccount(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "账户不存在")
 		return
 	}
-	v, _, err := job.LoadSim(r.Context(), s.store, s.hub, market.CN, id, nil, s.now())
+	now := s.now()
+	v, prices, err := job.LoadSim(r.Context(), s.store, s.hub, market.CN, id, nil, now)
 	if s.simErr(w, err) {
 		return
 	}
@@ -94,7 +95,17 @@ func (s *Server) simAccount(w http.ResponseWriter, r *http.Request) {
 			s.names.Request(o.Code)
 		}
 	}
-	writeJSON(w, http.StatusOK, v)
+	rules, err := s.store.SimRiskRules(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	// 风控额度占用随账户视图一起返回：下单后一次刷新同时更新持仓与进度条，数字与提交时的 sim.Checkers 同口径。
+	usage := sim.NewRiskUsage(rules, v.State, v.Orders, now.In(ds.Shanghai).Format("2006-01-02"), prices)
+	writeJSON(w, http.StatusOK, struct {
+		*job.SimView
+		RiskUsage sim.RiskUsage `json:"riskUsage"`
+	}{v, usage})
 }
 
 func (s *Server) simErr(w http.ResponseWriter, err error) bool {
@@ -178,6 +189,8 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 		PortfolioID    int64  `json:"portfolioId"`
 		StrategyCode   string `json:"strategyCode"`
 		UseThermometer bool   `json:"useThermometer"`
+		// FollowAdvice：首页“按建议调仓”。有持仓时把现有持仓等比例缩放到建议总仓位，空仓时用 StrategyCode（默认 510300）承接。
+		FollowAdvice bool `json:"followAdvice"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad request")
@@ -186,7 +199,36 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 	var targets []sim.Target
 	var note string
 	var pos *job.StrategyPosition
+	// 提交时的委托来源：只按组合权重调仓、以及人工预览后确认的“按建议调仓”记为 rebalance，其余跟温度计仓位的记为 strategy。
+	source := "strategy"
 	switch {
+	case req.FollowAdvice:
+		proxy := req.StrategyCode
+		if proxy == "" {
+			proxy = "510300"
+		}
+		if !reFundCode.MatchString(proxy) {
+			writeErr(w, http.StatusBadRequest, "证券代码应为 6 位数字")
+			return
+		}
+		sp, err := job.ThermometerPosition(r.Context(), s.store, s.hub, market.CN, s.now())
+		if err != nil {
+			writeInternal(w, thermometerPositionStatus(err), err)
+			return
+		}
+		pos = &sp
+		v, err := job.PreviewSim(r.Context(), s.store, s.hub, market.CN, id, s.now())
+		if s.simErr(w, err) {
+			return
+		}
+		targets = job.AdviceTargets(v.State, sp.Weight, proxy)
+		pct := strconv.Itoa(int(sp.Weight*100+0.5)) + "%"
+		if len(targets) == 1 && targets[0].Code == proxy && len(v.State.Positions) == 0 {
+			note = "按建议仓位 " + pct + " 买入 " + proxy + "（空仓时由宽基 ETF 承接）"
+		} else {
+			note = "按建议仓位 " + pct + " 等比例调整现有持仓"
+		}
+		source = "rebalance"
 	case req.PortfolioID > 0:
 		p, err := s.store.Portfolio(r.Context(), req.PortfolioID)
 		if err != nil {
@@ -210,6 +252,7 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 			note = "按组合“" + p.Name + "” × 大盘温度目标仓位（" + strconv.Itoa(int(sp.Weight*100+0.5)) + "%）调仓"
 		} else {
 			note = "按组合“" + p.Name + "”的目标权重调仓"
+			source = "rebalance"
 		}
 	case req.StrategyCode != "":
 		if !reFundCode.MatchString(req.StrategyCode) {
@@ -248,7 +291,14 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 			names[o.Code] = n
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"plan": plan, "strategy": pos, "names": names})
+	// 逐笔预检风控（与提交同一套 sim.Checkers），预览里就告诉用户哪笔会被拒、为什么；提交时仍会完整重新校验。
+	checks := []string{}
+	if len(plan.Orders) > 0 {
+		if checks, err = job.PreviewSimOrderChecks(r.Context(), s.store, s.hub, market.CN, id, plan.Orders, source, s.now()); s.simErr(w, err) {
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"plan": plan, "strategy": pos, "names": names, "checks": checks, "source": source})
 }
 
 // simRisk 返回模拟盘全局风控规则（含熔断状态）。

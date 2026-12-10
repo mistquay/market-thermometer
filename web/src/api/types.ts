@@ -763,6 +763,12 @@ export type SimOrder = {
 export type SimJournalGroup = { label: string; fills: number; sales: number; pnl: number; avgPnl: Num; winRate: Num }
 export type SimJournalStats = { tags: SimJournalGroup[]; holds: SimJournalGroup[]; months: SimJournalGroup[] }
 export type SimPosition = { code: string; kind: string; qty: number; cost: number; price: number; priceDate: string; value: number; pnl: number }
+export type SimPositionUsage = { code: string; kind: string; value: number; pct: number }
+export type SimRiskUsage = {
+  date: string; halted: boolean; haltReason?: string
+  dailyBuy: number; maxDailyBuy: number; dailyOrders: number; maxDailyOrders: number; maxPositionPct: number
+  equity: number; positions: SimPositionUsage[]
+}
 export type SimStats = {
   totalRet: number; cagr: Num; vol: Num; maxDD: number; sharpe: Num; benchRet: Num; excessRet: Num; filledOrders: number; tradingDays: number
 }
@@ -774,6 +780,8 @@ export type SimView = {
   bench: number[] | null
   names: Record<string, string>
   cutoff: string
+  /** V15：当日风控额度占用（与提交时 sim.Checkers 同口径）。 */
+  riskUsage?: SimRiskUsage
 }
 export type SimOrderInput = { code: string; side: 'buy' | 'sell'; qty: number; note?: string }
 export type SimStrategyInput = { strategyId: number } | { spec: CustomSpec | { rotation: RotationSpec } }
@@ -782,6 +790,10 @@ export type SimPlan = {
   plan: { targets: { Code: string; Kind: string; Weight: number }[]; orders: SimOrderInput[]; note: string }
   strategy: { date: string; tier: string; base: number; overlay: number; weight: number; lastSignal?: string } | null
   names?: Record<string, string>
+  /** V15：与 orders 对齐的逐笔风控预检结果，通过为空串；提交时仍会完整重新校验。 */
+  checks?: string[]
+  /** V15：确认提交时使用的委托来源。 */
+  source?: 'manual' | 'rebalance' | 'strategy'
 }
 export type SimProposal = {
   id: number; strategyId: number; signalDate: string; mode: SimFollowMode; status: 'pending' | 'submitted' | 'rejected' | 'superseded' | 'dismissed' | 'no_orders'

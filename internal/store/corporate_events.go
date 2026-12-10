@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"time"
 )
 
@@ -126,4 +127,14 @@ func (s *Store) InsertSyncedCorporateEvents(ctx context.Context, events []Corpor
 		return 0, err
 	}
 	return inserted, nil
+}
+
+// CorporateEventsUpdatedAt 返回事件表最近一次写入（联网同步或 CSV 导入）的时间；从未写入过时返回空串。
+// 界面据此区分“还没同步过事件”和“时间窗内确实没有事件”。
+func (s *Store) CorporateEventsUpdatedAt(ctx context.Context) (string, error) {
+	var at sql.NullString
+	if err := s.db.QueryRowContext(ctx, `SELECT MAX(updated_at) FROM corporate_event`).Scan(&at); err != nil {
+		return "", err
+	}
+	return at.String, nil
 }

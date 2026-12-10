@@ -1,0 +1,112 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { holdingEventsView, holdingRows, holdingsSummary, planRejections, rebalancePlacedMessage, rebalanceProblem } from './simHoldings.ts'
+import { quotaBars, quotaTone } from './simRisk.ts'
+
+const positions = [
+  { code: '510300', kind: 'fund', qty: 10000, cost: 40000, price: 4.2, priceDate: '2026-12-11', value: 42000, pnl: 2000 },
+  { code: '000858', kind: 'stock', qty: 600, cost: 78000, price: 125, priceDate: '2026-12-11', value: 75000, pnl: -3000 },
+]
+
+test('holdingRows sorts by value and derives avg cost, pnl% and weight', () => {
+  const rows = holdingRows(positions, 200000, { '000858': '五粮液', '510300': '沪深300ETF' })
+  assert.deepEqual(rows.map((r) => r.code), ['000858', '510300'])
+  assert.equal(rows[0].name, '五粮液')
+  assert.equal(rows[0].avgCost, 130)
+  assert.ok(Math.abs(rows[0].pnlPct - (-3000 / 78000)) < 1e-12)
+  assert.equal(rows[0].weight, 0.375)
+  assert.equal(holdingRows(null, 0).length, 0)
+  const zero = holdingRows([{ ...positions[0], qty: 0, cost: 0 }], 0)
+  assert.equal(zero[0].avgCost, null)
+  assert.equal(zero[0].pnlPct, null)
+  assert.equal(zero[0].weight, null, 'no equity → no fake 0% weight')
+})
+
+test('holdingsSummary totals value, pnl and position vs cash', () => {
+  const s = holdingsSummary(holdingRows(positions, 200000), 200000, 83000)
+  assert.equal(s.count, 2)
+  assert.equal(s.value, 117000)
+  assert.equal(s.pnl, -1000)
+  assert.ok(Math.abs(s.pnlPct - (-1000 / 118000)) < 1e-12)
+  assert.equal(s.positionPct, 0.585)
+  assert.equal(s.cashPct, 0.415)
+  assert.equal(holdingsSummary([], 0, 0).positionPct, null)
+})
+
+test('quotaBars follow the backend usage; limit 0 means unlimited instead of 0/0', () => {
+  const bars = quotaBars({ date: '2026-12-11', halted: false, dailyBuy: 240000, maxDailyBuy: 300000, dailyOrders: 5, maxDailyOrders: 5,
+    maxPositionPct: 30, equity: 1e6, positions: [{ code: '000858', kind: 'stock', value: 150000, pct: 15 }] }, { '000858': '五粮液' })
+  assert.deepEqual(bars.map((b) => b.key), ['dailyBuy', 'position', 'dailyOrders'])
+  assert.equal(bars[0].ratio, 0.8)
+  assert.equal(bars[0].tone, 'warn')
+  assert.equal(bars[0].usedText, '24.00 万元')
+  assert.match(bars[0].remainText, /还能买入约 6\.00 万元/)
+  assert.equal(bars[1].ratio, 0.5)
+  assert.equal(bars[1].tone, 'ok')
+  assert.match(bars[1].remainText, /五粮液 000858 还能加到 30%/)
+  assert.equal(bars[2].tone, 'bad')
+  assert.equal(bars[2].remainText, '今日委托笔数已用完')
+
+  const free = quotaBars({ date: '2026-12-11', halted: false, dailyBuy: 0, maxDailyBuy: 0, dailyOrders: 0, maxDailyOrders: 0, maxPositionPct: 0, equity: 1e6, positions: [] })
+  for (const bar of free) {
+    assert.equal(bar.ratio, null)
+    assert.equal(bar.tone, 'none')
+    assert.equal(bar.limitText, '不限')
+    assert.ok(!/NaN|undefined/.test(bar.usedText + bar.remainText), bar.key)
+  }
+  assert.equal(free[1].usedText, '空仓')
+  assert.deepEqual(quotaBars(null), [])
+  assert.equal(quotaTone(1), 'bad')
+  assert.equal(quotaTone(0.79), 'ok')
+})
+
+test('planRejections lists only the orders the pre-check rejects', () => {
+  assert.deepEqual(planRejections({ checks: ['', '当日累计买入约 0 元，加上本笔 99000 元超过单日上限 5000 元', ''] }), [{ index: 1, reason: '当日累计买入约 0 元，加上本笔 99000 元超过单日上限 5000 元' }])
+  assert.deepEqual(planRejections({ checks: [] }), [])
+  assert.deepEqual(planRejections(null), [])
+})
+
+test('rebalanceProblem turns server reasons into what happened and what to do', () => {
+  assert.equal(rebalanceProblem('还有待成交的委托，等它们成交或撤单后再调仓').kind, 'pending')
+  assert.equal(rebalanceProblem('估值档未知（缺沪深300 市盈率或国债收益率历史），暂不能给出仓位建议，请先补齐核心指标').kind, 'valuation')
+  assert.equal(rebalanceProblem('本地没有 510300 的日线，无法估算调仓数量').kind, 'nodata')
+  const risk = rebalanceProblem('模拟委托未通过风控：第 1 笔（买入 510300 1000）：超过单日上限')
+  assert.equal(risk.kind, 'risk')
+  assert.equal(risk.detail, '第 1 笔（买入 510300 1000）：超过单日上限')
+  assert.equal(rebalanceProblem('boom').detail, 'boom')
+})
+
+test('rebalancePlacedMessage confirms ids, risk pass and when it fills', () => {
+  assert.equal(rebalancePlacedMessage([7, 8], 2), '已提交 2 笔调仓委托（#7、#8），全部通过核心风控 · 状态：待撮合（下一交易日按收盘价成交）')
+  assert.match(rebalancePlacedMessage([], 3), /^已提交 3 笔调仓委托，/)
+})
+
+test('holdingEventsView puts upcoming events first and keeps a little recent history', () => {
+  const now = new Date('2026-12-11T02:00:00Z') // 北京时间 12-11 10:00
+  const items = [
+    { id: 1, code: '000858', date: '2026-12-20', title: '解禁', type: 'lockup' },
+    { id: 2, code: '510300', date: '2026-12-11', title: '今天', type: 'dividend' },
+    { id: 3, code: '000858', date: '2026-12-08', title: '上周', type: 'holder_trade' },
+    { id: 4, code: '000858', date: '2026-11-20', title: '太早', type: 'holder_trade' },
+    { id: 5, series: 'pm', start: '2026-12-12', title: '预测市场' },
+  ]
+  const view = holdingEventsView(items, now)
+  assert.deepEqual(view.rows.map((r) => r.id), [2, 1, 3])
+  assert.deepEqual(view.rows.map((r) => r.past), [false, false, true])
+  assert.equal(view.upcoming.length, 2)
+  assert.deepEqual(holdingEventsView(null, now).rows, [])
+})
+
+test('holdingEventsView falls back to the latest past events when nothing is upcoming', () => {
+  const now = new Date('2026-12-11T02:00:00Z')
+  const items = [
+    { id: 1, code: '000858', date: '2026-11-20', title: 'a', type: 'buyback' },
+    { id: 2, code: '000333', date: '2026-11-25', title: 'b', type: 'institution_survey' },
+    { id: 3, code: '000651', date: '2026-11-15', title: 'c', type: 'institution_survey' },
+    { id: 4, code: '002594', date: '2026-11-12', title: 'd', type: 'institution_survey' },
+  ]
+  const view = holdingEventsView(items, now)
+  assert.deepEqual(view.rows.map((r) => r.id), [2, 1, 3])
+  assert.ok(view.rows.every((r) => r.past))
+  assert.equal(view.upcoming.length, 0)
+})
