@@ -112,6 +112,7 @@ type Initializer struct {
 	rate    stockRate
 	slice   time.Duration // 本次全市场分片的时长上限（step 计算，runPhase 使用）
 	wake    chan struct{}
+	yield   chan struct{} // V4：数据健康中心的一键修复请求全市场分片提前结束、让出任务槽
 
 	// run 执行一个阶段（测试可替换）；默认调用 Runner 上的实现。
 	run func(ctx context.Context, key string) phaseResult
@@ -125,10 +126,24 @@ type stockRate struct {
 }
 
 func NewInitializer(r *Runner) *Initializer {
-	in := &Initializer{runner: r, store: r.store, now: r.now, logf: log.Printf, stockRest: initStockRest, wake: make(chan struct{}, 1)}
+	in := &Initializer{runner: r, store: r.store, now: r.now, logf: log.Printf, stockRest: initStockRest, wake: make(chan struct{}, 1), yield: make(chan struct{}, 1)}
 	in.run = in.runPhase
 	in.scheduleDue = in.dailySyncDue
 	return in
+}
+
+// YieldSlot 请正在运行的全市场日线分片提前结束（算“本片结束、稍后继续”，不算暂停），
+// 让一键修复等短任务在两片之间的间隔里拿到任务槽。当前不是全市场分片时返回 false。
+func (in *Initializer) YieldSlot() bool {
+	cur := in.runner.Current()
+	if cur == nil || cur.State != "running" || cur.Kind != "init-stocks" {
+		return false
+	}
+	select {
+	case in.yield <- struct{}{}:
+	default:
+	}
+	return true
 }
 
 // SetAuto 设置是否在启动时自动开始（-schedule=false 时不主动联网）。
@@ -559,7 +574,11 @@ func (in *Initializer) runPhase(ctx context.Context, key string) phaseResult {
 		if slice <= 0 {
 			slice = initStockSlice
 		}
-		res := r.initStocks(ctx, slice)
+		select { // 丢掉上一片之后才到的让路请求
+		case <-in.yield:
+		default:
+		}
+		res := r.initStocks(ctx, slice, in.yield)
 		if stats, err := in.store.StockStats(ctx); err == nil {
 			in.mu.Lock()
 			if in.rate.at.IsZero() {
@@ -663,7 +682,8 @@ func (r *Runner) initWatchlist(ctx context.Context) phaseResult {
 
 // initStocks 回填一片全市场日线：最多运行 slice，并发不超过 initStockMaxConc。
 // syncStocks 本身按“本地还没有日线的排在最前”断点续传，下一片接着做。
-func (r *Runner) initStocks(ctx context.Context, slice time.Duration) phaseResult {
+// yield 收到信号时本片提前结束（与到时一样，已拉到的照常写入，稍后继续）；nil 表示不接受让路。
+func (r *Runner) initStocks(ctx context.Context, slice time.Duration, yield <-chan struct{}) phaseResult {
 	cfg := r.runtime(ctx)
 	if len(cfg.stocks) == 0 {
 		return phaseResult{state: PhaseSkipped, detail: "未配置个股数据源，选股与广度不可用"}
@@ -677,6 +697,19 @@ func (r *Runner) initStocks(ctx context.Context, slice time.Duration) phaseResul
 	runCtx := context.WithValue(ctx, runtimeKey{r}, &limited)
 	sliceCtx, cancel := context.WithTimeout(runCtx, slice)
 	defer cancel()
+	if yield != nil {
+		stop := make(chan struct{})
+		defer close(stop)
+		go func() {
+			select {
+			case <-yield:
+				r.logf("全市场回填：让出任务槽给一键修复，本片提前结束，稍后继续")
+				cancel()
+			case <-stop:
+			case <-sliceCtx.Done():
+			}
+		}()
+	}
 	r.update(func(s *Status) { s.Phase = "stocks" })
 	// 分片到时只停止拉取：落库用任务本身的 ctx，已拉到但未凑满一批的日线照样写入（用户取消时任务 ctx 才会结束）。
 	// 名称阶段已把证券清单入库：有本地清单就直接用，不再每片请求清单源（实测清单请求是失败的主要来源）。
@@ -687,7 +720,7 @@ func (r *Runner) initStocks(ctx context.Context, slice time.Duration) phaseResul
 	switch {
 	case err == nil:
 		return phaseResult{state: "done", detail: "全市场日线回填完成，" + progress, progress: grew}
-	case ctx.Err() == nil && errors.Is(sliceCtx.Err(), context.DeadlineExceeded):
+	case ctx.Err() == nil && sliceCtx.Err() != nil: // 到时，或让路给一键修复
 		return phaseResult{state: "done", detail: "本片结束，" + progress + "，稍后继续", more: true, progress: grew}
 	default:
 		return phaseResult{state: "partial", detail: fmt.Sprintf("%v（%s）", err, progress), progress: grew}

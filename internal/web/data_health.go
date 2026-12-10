@@ -632,7 +632,11 @@ func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
 	res, err := s.runHealthFix(r.Context(), *domain)
 	switch {
 	case errors.Is(err, job.ErrBusy):
-		writeErr(w, http.StatusConflict, "后台正在运行其他同步任务，等它结束后再点一次“"+domain.Fix.Label+"”")
+		msg := "后台正在运行其他同步任务，等它结束后再点一次“" + domain.Fix.Label + "”"
+		if cur := s.runner.Current(); cur != nil && strings.HasPrefix(cur.Kind, "init-") {
+			msg = "首次初始化正在占用后台任务，几秒后再点一次“" + domain.Fix.Label + "”"
+		}
+		writeErr(w, http.StatusConflict, msg)
 		return
 	case errors.Is(err, job.ErrNoStockSource):
 		writeErr(w, http.StatusBadRequest, "没有配置个股数据源，无法补齐")
@@ -651,6 +655,34 @@ func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
 
 var errFixUnavailable = errors.New("fix unavailable")
 
+// fixYieldWait：首次初始化的全市场分片让路后，最多等这么久拿任务槽（分片收尾写库通常几秒，两片之间留 15 秒）。
+const fixYieldWait = 30 * time.Second
+
+// startYieldingInit 启动一个占用任务槽的修复任务。首次初始化正在回填全市场日线（每片最长 5 分钟、要跑数小时）时，
+// 请它提前结束本片，并在两片之间的间隔里接手任务槽；其他任务在跑时照常返回 ErrBusy。
+func (s *Server) startYieldingInit(ctx context.Context, start func() (*job.Status, error)) (*job.Status, error) {
+	st, err := start()
+	if !errors.Is(err, job.ErrBusy) || s.opt.Init == nil || !s.opt.Init.YieldSlot() {
+		return st, err
+	}
+	deadline := time.NewTimer(fixYieldWait)
+	defer deadline.Stop()
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-deadline.C:
+			return nil, job.ErrBusy
+		case <-tick.C:
+			if st, err = start(); !errors.Is(err, job.ErrBusy) {
+				return st, err
+			}
+		}
+	}
+}
+
 func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHealthFixResult, error) {
 	res := dataHealthFixResult{Domain: d.Domain, Action: d.Fix.Action, Message: "已开始" + d.Fix.Label}
 	if d.Fix.Estimate != "" {
@@ -660,16 +692,16 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 	var err error
 	switch d.Fix.Action {
 	case "sync.core":
-		st, err = s.runner.StartSyncCore(false)
+		st, err = s.startYieldingInit(ctx, func() (*job.Status, error) { return s.runner.StartSyncCore(false) })
 	case "sync.stocks":
-		st, err = s.runner.StartBreadth(false)
+		st, err = s.startYieldingInit(ctx, func() (*job.Status, error) { return s.runner.StartBreadth(false) })
 	case "sync.breadth":
-		st, err = s.runner.StartBreadth(true)
+		st, err = s.startYieldingInit(ctx, func() (*job.Status, error) { return s.runner.StartBreadth(true) })
 	case "sync.names":
-		st, err = s.runner.StartNames()
+		st, err = s.startYieldingInit(ctx, s.runner.StartNames)
 	case "sync.fundamentals":
 		if err = job.ResetFirstBackfillFailures(ctx, s.store, "fundamentals"); err == nil {
-			st, err = s.runner.StartFundamentalSync("")
+			st, err = s.startYieldingInit(ctx, func() (*job.Status, error) { return s.runner.StartFundamentalSync("") })
 		}
 	case "sync.cn-indices", "sync.global-indices":
 		if s.indexWarmup == nil {
@@ -681,7 +713,7 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 				return res, err
 			}
 		}
-		st, err = s.indexWarmup.Start(global)
+		st, err = s.startYieldingInit(ctx, func() (*job.Status, error) { return s.indexWarmup.Start(global) })
 	case "crosscheck", "gapfill":
 		var cc job.CrossCheckResult
 		if ok, lerr := s.store.LoadJSON(ctx, job.SettingCrossCheck, &cc); lerr != nil || !ok {
@@ -692,7 +724,9 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 		if d.Fix.Action == "gapfill" {
 			source = issue.GapSource
 		}
-		st, err = s.runner.StartRepairCrossCheck(source, issue.GapCodes, issue.Recheck)
+		st, err = s.startYieldingInit(ctx, func() (*job.Status, error) {
+			return s.runner.StartRepairCrossCheck(source, issue.GapCodes, issue.Recheck)
+		})
 	case "sync.boards":
 		boards := s.opt.Boards
 		if boards == nil {
