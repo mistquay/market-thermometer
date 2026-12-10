@@ -113,3 +113,50 @@ test('perp and prediction panels take colors from theme tokens', async () => {
   }
   await assertClean('CryptoPerpPanel.js', `export const color = (css) => css('--cn-up')`)
 })
+
+test('external links go through safeExternalURL/safeHref and carry rel="noopener"', async () => {
+  const header = `import { jsx as _jsx } from 'react/jsx-runtime'
+import { safeExternalURL } from './newsLogic'
+import { safeHref } from './researchExtView'
+`
+  const rule = 'local/safe-external-link'
+  // 反例：未过滤的变量 / 成员 / 任意函数、http(s) 字面量、可被重新赋值的 let、缺少 noopener。
+  for (const body of [
+    `export const A = ({ item }) => _jsx('a', { href: item.url, target: '_blank', rel: 'noopener noreferrer' })`,
+    `export const A = ({ url }) => _jsx('a', { href: url, rel: 'noopener' })`,
+    `export const A = ({ raw }) => _jsx('a', { href: encodeURI(raw), rel: 'noopener' })`,
+    `export const A = () => _jsx('a', { href: 'https://example.com', rel: 'noopener' })`,
+    `export const A = ({ slug }) => _jsx('a', { href: \`https://polymarket.com/event/\${slug}\`, rel: 'noopener' })`,
+    `export const A = () => _jsx('a', { href: 'javascript:alert(1)' })`,
+    `export const A = ({ raw }) => { let url = safeExternalURL(raw); url = raw; return _jsx('a', { href: url, rel: 'noopener' }) }`,
+    `export const A = ({ raw, ok }) => _jsx('a', { href: ok ? safeHref(raw) : raw, rel: 'noopener' })`,
+    `export const A = ({ raw }) => { const url = safeExternalURL(raw); return _jsx('a', { href: url, target: '_blank' }) }`,
+    `export const A = ({ raw }) => _jsx('a', { href: safeHref(raw), target: '_blank', rel: 'noreferrer' })`,
+    `export const A = ({ raw, rel }) => _jsx('a', { href: safeHref(raw), rel })`,
+  ]) await assertFlags('NewsCard.js', header + body, rule)
+
+  // 合法：过滤后的外链带 noopener；站内 "#/…" / "/api/…" 字面量与模板、站内链接函数与常量、指向它们的 const。
+  await assertClean('NewsCard.js', `${header}import { quoteHash } from './quoteTargets'
+import { PERP_SETTINGS_HREF } from './cryptoPerp'
+const AI_SETTINGS_HREF = '#/settings?tab=ai'
+function targetLink(target) { return target ? { href: \`#/quote/stock/\${target}\`, label: target } : null }
+export const Links = ({ raw, item, code, sessionId, target }) => {
+  const url = safeExternalURL(raw)
+  const fullHref = sessionId ? \`#/ai?session=\${sessionId}\` : '#/ai'
+  const link = targetLink(target)
+  return [
+    _jsx('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }),
+    _jsx('a', { href: safeHref(raw), target: '_blank', rel: 'noopener noreferrer nofollow' }),
+    _jsx('a', { href: '#/overview' }),
+    _jsx('a', { href: \`#/quote/stock/\${code}\` }),
+    _jsx('a', { href: '/api/workspace/export', download: 'x.json' }),
+    _jsx('a', { href: quoteHash(item) }),
+    _jsx('a', { href: PERP_SETTINGS_HREF }),
+    _jsx('a', { href: AI_SETTINGS_HREF }),
+    _jsx('a', { href: fullHref }),
+    link && _jsx('a', { href: link.href }),
+    _jsx('a', { className: 'btn' }),
+    _jsx('span', { href: raw }),
+  ]
+}`)
+})
