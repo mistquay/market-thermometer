@@ -127,6 +127,17 @@ func (p *tdxIntradayPool) release(c *gotdx.Client, err error) {
 	_ = c.Disconnect()
 }
 
+// recordHealth 把通达信分钟线 / 盘口请求计入数据源健康（主机 tdx）；服务关闭导致的失败不计入。
+func (p *tdxIntradayPool) recordHealth(started time.Time, err error) {
+	p.mu.Lock()
+	closed := p.closed
+	p.mu.Unlock()
+	if closed {
+		return
+	}
+	ds.RecordTCPHealth(context.Background(), ds.TDXHealthHost, started, err)
+}
+
 func (p *tdxIntradayPool) close() {
 	p.mu.Lock()
 	p.closed = true
@@ -247,12 +258,15 @@ func (p *tdxIntradayPool) fetchTDXIntraday(code string, cat uint16, offset, limi
 	if offset > 60000 {
 		return []IntradayBar{}, "tdx", false, nil
 	}
+	started := time.Now()
 	c, err := p.borrow()
 	if err != nil {
+		p.recordHealth(started, err)
 		return nil, "", false, err
 	}
 	reply, err := c.GetKLine(cat, tdxMarket(code), code, uint16(offset), uint16(limit), 1, types.AdjustNone)
 	p.release(c, err)
+	p.recordHealth(started, err)
 	if err != nil {
 		return nil, "", false, err
 	}
@@ -517,12 +531,15 @@ func (s *Server) loadSecurityQuotes(ctx context.Context, requests []job.StockQuo
 }
 
 func (p *tdxIntradayPool) fetchTDXQuote(kind, code string, now time.Time) (LiveQuote, error) {
+	started := time.Now()
 	c, err := p.borrow()
 	if err != nil {
+		p.recordHealth(started, err)
 		return LiveQuote{}, err
 	}
 	reply, err := c.GetSecurityQuotes([]uint8{tdxMarket(code)}, []string{code})
 	p.release(c, err)
+	p.recordHealth(started, err)
 	if err != nil {
 		return LiveQuote{}, err
 	}

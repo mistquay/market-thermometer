@@ -130,6 +130,8 @@ func market(code string) uint8 {
 
 // ListStocks 返回沪深两市在市的 A 股与场内基金（不含已退市），顺带记下名称。
 func (s *Source) ListStocks(ctx context.Context) (out []ds.Stock, err error) {
+	started := time.Now()
+	defer func() { ds.RecordTCPHealth(ctx, ds.TDXHealthHost, started, err) }()
 	c, err := s.client()
 	if err != nil {
 		return nil, err
@@ -200,6 +202,8 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) (bars []ds.Sto
 	if to == "" {
 		to = "9999-12-31"
 	}
+	started := time.Now()
+	defer func() { ds.RecordTCPHealth(ctx, ds.TDXHealthHost, started, err) }()
 	c, err := s.client()
 	if err != nil {
 		return nil, err

@@ -148,6 +148,7 @@ mt news fetch [-db data/mt.db]           # 执行一轮实时快讯抓取
 mt crypto perp-sync [-db data/mt.db]     # 同步加密永续 K 线 / 资金费率 / OI / 多空比
 mt mcp [-db data/mt.db]                  # 以标准 stdio MCP Server 模式运行只读投研工具
 mt mcp -remote https://host/api/mcp -token-file <path>  # 远程只读 MCP：stdio 转发到服务器，不打开本地数据库
+mt doctor [-db data/mt.db] [-json] [-offline]  # 只读诊断：三库文件与引擎格式、代理设置、各免费上游一次轻量探测；全部健康退出码 0
 ```
 
 ### 4. 接入外部 AI 客户端（MCP）
