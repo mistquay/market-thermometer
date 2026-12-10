@@ -1,0 +1,302 @@
+package job
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+	"path/filepath"
+	"testing"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/datasource/tdx"
+	"market-thermometer/internal/engine"
+	"market-thermometer/internal/store"
+)
+
+func shAt(date, clock string) time.Time {
+	t, err := time.ParseInLocation("2006-01-02 15:04", date+" "+clock, ds.Shanghai)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+
+// 交易日历：11-06（周五）与 11-09（周一）之间隔着周末，11-11 假设休市（不在日历里）。
+var trackCal = []string{"2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09", "2026-11-10", "2026-11-12", "2026-11-13"}
+
+func benchSeries(px ...float64) trackSeries {
+	return trackSeries{dates: trackCal[:len(px)], px: px}
+}
+
+func TestEntryIndexIsPointInTime(t *testing.T) {
+	cases := []struct {
+		emitted time.Time
+		want    int
+	}{
+		{shAt("2026-11-05", "10:30"), 1}, // 盘中发出：当日收盘入场
+		{shAt("2026-11-05", "15:00"), 2}, // 收盘后发出：下一交易日收盘
+		{shAt("2026-11-05", "17:45"), 2},
+		{shAt("2026-11-07", "10:00"), 3}, // 周六：下一交易日
+		{shAt("2026-11-11", "10:00"), 5}, // 休市日：跳到下一交易日
+		{shAt("2026-11-13", "16:00"), -1},
+	}
+	for _, c := range cases {
+		if got := entryIndex(trackCal, c.emitted); got != c.want {
+			t.Errorf("entryIndex(%s) = %d, want %d", c.emitted, got, c.want)
+		}
+	}
+}
+
+func TestAdjustedSeriesHandlesExRights(t *testing.T) {
+	// 11-06 十送十：不复权价腰斩，除权乘数 2；复权后价格连续
+	s := adjustedSeries([]ds.StockBar{{Date: "2026-11-04", Close: 20, Mult: 1}, {Date: "2026-11-05", Close: 22, Mult: 1}, {Date: "2026-11-06", Close: 11, Mult: 2}, {Date: "2026-11-09", Close: 12.1, Mult: 1}})
+	want := []float64{20, 22, 22, 24.2}
+	for i, v := range want {
+		if !near(s.px[i], v) {
+			t.Fatalf("adjusted = %v, want %v", s.px, want)
+		}
+	}
+}
+
+func TestEvaluatePositionSignal(t *testing.T) {
+	in := trackInput{cal: trackCal, bench: benchSeries(100, 100, 95, 110, 110, 110, 110)}
+	rec := store.SignalRecord{ID: 7, Kind: store.SignalPosition, EmittedAt: shAt("2026-11-05", "17:45"), Payload: json.RawMessage(`{"weight":0.8}`)}
+	spec, ok := specOf(rec)
+	if !ok {
+		t.Fatal("spec")
+	}
+	got := evaluateSignal(rec, spec, in, []int{1, 5}, nil)
+	if len(got) != 1 { // 入场 11-06（下标 2），5 日期限要到下标 7，尚未到期
+		t.Fatalf("outcomes = %+v", got)
+	}
+	o := got[0]
+	// 入场 11-06 收盘 95，1 日后 11-09 收盘 110：沪深300 +15.79%，八成仓
+	idx := 110.0/95 - 1
+	if o.SignalID != 7 || o.Horizon != 1 || o.EntryDate != "2026-11-06" || o.ExitDate != "2026-11-09" || !near(o.Ret, 0.8*idx) {
+		t.Fatalf("outcome = %+v", o)
+	}
+	if o.Excess == nil || !near(*o.Excess, 0.8*idx-idx) || o.Hit == nil || !*o.Hit || o.MaxDD != 0 {
+		t.Fatalf("excess/hit/dd = %v %v %v", o.Excess, o.Hit, o.MaxDD)
+	}
+	// 已评估过的期限不重算
+	if again := evaluateSignal(rec, spec, in, []int{1}, map[int]bool{1: true}); len(again) != 0 {
+		t.Fatalf("re-evaluated: %+v", again)
+	}
+	// 中性仓位 50%：不计命中
+	neutral := store.SignalRecord{Kind: store.SignalPosition, EmittedAt: shAt("2026-11-05", "17:45"), Payload: json.RawMessage(`{"weight":0.5}`)}
+	ns, _ := specOf(neutral)
+	if o := evaluateSignal(neutral, ns, in, []int{1}, nil); len(o) != 1 || o[0].Hit != nil {
+		t.Fatalf("neutral = %+v", o)
+	}
+}
+
+func TestEvaluateTimingSignalShortSide(t *testing.T) {
+	in := trackInput{cal: trackCal, bench: benchSeries(100, 100, 104, 98, 95, 96, 97)}
+	rec := store.SignalRecord{Kind: store.SignalTiming, EmittedAt: shAt("2026-11-05", "18:00"), Payload: json.RawMessage(`{"side":-1}`)}
+	spec, _ := specOf(rec)
+	got := evaluateSignal(rec, spec, in, []int{2}, nil)
+	if len(got) != 1 {
+		t.Fatalf("outcomes = %+v", got)
+	}
+	o := got[0]
+	// 入场 104（11-06），2 日后 95（11-10）：顶部信号看跌，命中
+	if !near(o.Ret, -(95.0/104-1)) || o.Excess != nil || o.Hit == nil || !*o.Hit || o.MaxDD != 0 {
+		t.Fatalf("outcome = %+v", o)
+	}
+}
+
+func TestEvaluateStockSuspensionDelistAndPending(t *testing.T) {
+	bench := benchSeries(100, 100, 100, 100, 100, 110, 110)
+	stock := trackSeries{dates: []string{"2026-11-04", "2026-11-05", "2026-11-13"}, px: []float64{10, 10, 12}} // 11-06 起停牌，11-13 复牌
+	in := trackInput{cal: trackCal, bench: bench, stocks: map[string]trackSeries{"600001": stock}}
+	rec := store.SignalRecord{Kind: store.SignalAlert, Subject: "600001", EmittedAt: shAt("2026-11-05", "10:00")}
+	spec, ok := specOf(rec)
+	if !ok || spec.directional {
+		t.Fatalf("alert spec = %+v", spec)
+	}
+	got := evaluateSignal(rec, spec, in, []int{1, 4}, nil)
+	if len(got) != 2 {
+		t.Fatalf("outcomes = %+v", got)
+	}
+	// 1 日：停牌中，价格沿用 10，收益 0；4 日（11-12）仍停牌、沪深300 +10%
+	if got[0].Ret != 0 || got[0].Hit != nil || got[1].Ret != 0 || got[1].Excess == nil || !near(*got[1].Excess, -0.1) {
+		t.Fatalf("suspended = %+v / %+v", got[0], got[1])
+	}
+	// 期末日个股行情还没同步：未到期
+	in.stocks["600001"] = trackSeries{dates: []string{"2026-11-04", "2026-11-05"}, px: []float64{10, 10}}
+	if o := evaluateSignal(rec, spec, in, []int{4}, nil); len(o) != 0 {
+		t.Fatalf("pending evaluated: %+v", o)
+	}
+	// 退市：按最后价格结算，不剔除
+	in.delisted = map[string]bool{"600001": true}
+	if o := evaluateSignal(rec, spec, in, []int{4}, nil); len(o) != 1 || o[0].Ret != 0 {
+		t.Fatalf("delisted = %+v", o)
+	}
+}
+
+func TestEvaluateScreenerBasketAndUnusualDirection(t *testing.T) {
+	bench := benchSeries(100, 100, 100, 100, 101, 102, 103)
+	in := trackInput{cal: trackCal, bench: bench, stocks: map[string]trackSeries{
+		"600001": {dates: trackCal, px: []float64{10, 10, 9, 11, 11, 11, 11}},
+		"600002": {dates: trackCal, px: []float64{20, 20, 20, 22, 22, 22, 22}},
+	}}
+	rec := store.SignalRecord{Kind: store.SignalScreener, Subject: "garp", EmittedAt: shAt("2026-11-04", "17:00"),
+		Payload: json.RawMessage(`{"codes":["600001","600002","999999","BTC"]}`)}
+	spec, _ := specOf(rec)
+	if len(spec.codes) != 3 {
+		t.Fatalf("codes = %v", spec.codes)
+	}
+	got := evaluateSignal(rec, spec, in, []int{2}, nil)
+	if len(got) != 1 {
+		t.Fatalf("outcomes = %+v", got)
+	}
+	o := got[0]
+	// 入场 11-05：等权篮子 11-06 为 (0.9+1)/2=0.95，11-09 为 (1.1+1.1)/2=1.1；999999 没有本地行情不计入
+	if !near(o.Ret, 0.1) || !near(*o.Excess, 0.1) || !*o.Hit || !near(o.MaxDD, -0.05) {
+		t.Fatalf("basket = %+v", o)
+	}
+	// 偏空异动：股价上涨即未命中，超额按方向折算
+	un := store.SignalRecord{Kind: store.SignalUnusual, Subject: "600002", EmittedAt: shAt("2026-11-05", "10:00"), Payload: json.RawMessage(`{"dir":-1}`)}
+	us, _ := specOf(un)
+	got = evaluateSignal(un, us, in, []int{2}, nil)
+	if len(got) != 1 || !near(got[0].Ret, -0.1) || *got[0].Hit || !near(*got[0].Excess, -0.1) || !near(got[0].MaxDD, -0.1) {
+		t.Fatalf("unusual = %+v", got)
+	}
+}
+
+func openTrackStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "track.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+func TestRecordScoreSignalsOnlyLatestDayAndIdempotent(t *testing.T) {
+	st := openTrackStore(t)
+	ctx := t.Context()
+	p := engine.DefaultParams()
+	days := []engine.Day{{Date: "2026-11-11", Tier: engine.TierCheap, TS: 30, Close: 3900}, {Date: "2026-11-12", Tier: engine.TierCheap, TS: 31, Close: 3950}}
+	events := []engine.Event{{Date: "2026-11-11", Type: engine.EvBuyDip}, {Date: "2026-11-12", Type: engine.EvSellPeak, Close: 3950}, {Date: "2026-11-12", Type: engine.EvTierChange}}
+	now := shAt("2026-11-12", "17:40")
+	if n := RecordScoreSignals(ctx, st, "CN", p, days, events, now); n != 2 {
+		t.Fatalf("recorded = %d", n)
+	}
+	if n := RecordScoreSignals(ctx, st, "CN", p, days, events, now.Add(time.Hour)); n != 0 { // 重复打分
+		t.Fatalf("duplicate recorded = %d", n)
+	}
+	pos, err := st.RecentSignals(ctx, store.SignalPosition, "CN", 5)
+	if err != nil || len(pos) != 1 || pos[0].TradeDate != "2026-11-12" || pos[0].ParamsVersion != p.Version() {
+		t.Fatalf("position = %+v err=%v", pos, err)
+	}
+	var payload struct{ Weight, Base, Overlay float64 }
+	_ = json.Unmarshal(pos[0].Payload, &payload)
+	if !near(payload.Base, p.Position.BaseCheap) || !near(payload.Overlay, -p.Position.Step) || !near(payload.Weight, p.Position.BaseCheap-p.Position.Step) {
+		t.Fatalf("payload = %+v", payload)
+	}
+	timing, _ := st.RecentSignals(ctx, store.SignalTiming, "CN", 5)
+	if len(timing) != 1 || !json.Valid(timing[0].Payload) {
+		t.Fatalf("timing = %+v", timing)
+	}
+	// 打分结果停在更早的交易日（例如同步失败后补算）：不补记为上线信号
+	st2 := openTrackStore(t)
+	if n := RecordScoreSignals(ctx, st2, "CN", p, days[:1], events[:1], now); n != 0 {
+		t.Fatalf("stale day recorded = %d", n)
+	}
+	// 估值档未知：不记仓位
+	unknown := []engine.Day{{Date: "2026-11-12"}}
+	if n := RecordScoreSignals(ctx, st2, "CN", p, unknown, nil, now); n != 0 {
+		t.Fatalf("unknown tier recorded = %d", n)
+	}
+}
+
+func TestEvaluateTrackRecordEndToEnd(t *testing.T) {
+	st := openTrackStore(t)
+	ctx := context.Background()
+	fetched := shAt("2026-11-20", "18:00")
+	var pts []ds.Point
+	var bars []ds.StockBar
+	for i, d := range trackCal {
+		pts = append(pts, ds.Point{Date: d, Value: 100 + float64(i)})
+		bars = append(bars, ds.StockBar{Date: d, Close: 10 + float64(i), Mult: 1})
+	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "tencent", pts, fetched); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600519": bars}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		raw, _ := json.Marshal(map[string]any{"message": "test"})
+		if _, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalAlert, Subject: "600519", EmittedAt: shAt(trackCal[i], "10:00"),
+			TradeDate: trackCal[i], DedupKey: "alert:" + trackCal[i], Payload: raw}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := EvaluateTrackRecord(ctx, st, nil, fetched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 7 个交易日：1 日期限 3 条、5 日期限 2 条（11-04、11-05 入场），20/60 日未到期
+	if n != 5 {
+		t.Fatalf("evaluated = %d", n)
+	}
+	if n, err := EvaluateTrackRecord(ctx, st, nil, fetched); err != nil || n != 0 {
+		t.Fatalf("second run = %d, %v", n, err)
+	}
+	live, sufficient, err := LiveTrackRecord(ctx, st, store.SignalAlert, "600519", 1)
+	if err != nil || sufficient || live.Count != 3 || live.N != 3 || live.AvgRet != nil || live.Since != "2026-11-04" {
+		t.Fatalf("live = %+v sufficient=%v err=%v", live, sufficient, err)
+	}
+}
+
+func TestSignalHooksFilterAndDedup(t *testing.T) {
+	st := openTrackStore(t)
+	ctx := t.Context()
+	now := shAt("2026-11-12", "10:15")
+	news := []ds.NewsItem{
+		{ID: "n1", ClusterID: "c1", Importance: 2, Codes: []string{"600519", "000858"}},
+		{ID: "n2", ClusterID: "c1", Importance: 3, Codes: []string{"600519"}}, // 同簇、重要度上升：不重复记
+		{ID: "n3", ClusterID: "c2", Importance: 1, Codes: []string{"600000"}}, // 重要度不足
+		{ID: "n4", ClusterID: "c3", Importance: 3},                            // 没有关联证券
+	}
+	RecordNewsSignals(ctx, st, news, now)
+	got, _ := st.RecentSignals(ctx, store.SignalNews, "", 10)
+	if len(got) != 2 {
+		t.Fatalf("news signals = %+v", got)
+	}
+	RecordAlertSignal(ctx, st, store.PriceAlertLog{ID: 1, Kind: "crypto", Code: "BTCUSDT"}, now)
+	RecordAlertSignal(ctx, st, store.PriceAlertLog{ID: 2, Kind: store.SecStock, Code: "600519", Metric: "price", Value: 1500}, now)
+	RecordAlertSignal(ctx, st, store.PriceAlertLog{ID: 2, Kind: store.SecStock, Code: "600519", Metric: "price", Value: 1500}, now)
+	RecordCompositeAlertSignal(ctx, st, store.CompositeAlert{Name: "组合", Conditions: []store.AlertCondition{
+		{Kind: store.SecStock, Code: "600519"}, {Kind: store.SecStock, Code: "600519"}, {Kind: "perp", Code: "BTC"},
+	}}, store.PriceAlertLog{ID: 3, AlertID: -1}, now)
+	alerts, _ := st.RecentSignals(ctx, store.SignalAlert, "", 10)
+	if len(alerts) != 2 || alerts[0].Subject != "600519" || alerts[0].TradeDate != "2026-11-12" {
+		t.Fatalf("alert signals = %+v", alerts)
+	}
+
+	calls := 0
+	rec := NewUnusualSignalRecorder(st, func(context.Context) map[string]bool { calls++; return map[string]bool{"600519": true} })
+	rec.now = func() time.Time { return now }
+	items := []UnusualItem{
+		{Unusual: tdxUnusual("600519", "10:01:05", 0x10), Text: "大买单", Dir: 1},
+		{Unusual: tdxUnusual("600519", "10:01:40", 0x10), Text: "大买单", Dir: 1}, // 同分钟同类型
+		{Unusual: tdxUnusual("600000", "10:02:00", 0x10), Dir: 1},              // 不是自选
+	}
+	rec.Record(ctx, "2026-11-12", items)
+	rec.Record(ctx, "2026-11-12", items) // 下一轮采集再次看到同样的条目
+	unusual, _ := st.RecentSignals(ctx, store.SignalUnusual, "", 10)
+	if len(unusual) != 1 || calls != 1 || !unusual[0].EmittedAt.Equal(shAt("2026-11-12", "10:01").Add(5*time.Second)) {
+		t.Fatalf("unusual = %+v calls=%d", unusual, calls)
+	}
+}
+
+func tdxUnusual(code, clock string, typ uint8) tdx.Unusual {
+	return tdx.Unusual{Code: code, Time: clock, Type: typ, Market: tdx.MarketSH}
+}

@@ -1,0 +1,301 @@
+package job
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"strconv"
+	"sync"
+	"time"
+
+	"market-thermometer/internal/backtest"
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/screen"
+	"market-thermometer/internal/store"
+)
+
+// ---------- 盘中异动 ----------
+
+// UnusualSignalRecorder 把自选与持仓相关的盘中异动记为信号（同股、同类型、同分钟只记一次）。
+// 由 TDXMonitor 每轮采集后回调；“与我相关”的代码由调用方注入，每分钟刷新一次。
+type UnusualSignalRecorder struct {
+	st   *store.Store
+	mine func(context.Context) map[string]bool
+	now  func() time.Time
+
+	mu      sync.Mutex
+	day     string
+	seen    map[string]bool
+	mineSet map[string]bool
+	mineAt  time.Time
+}
+
+func NewUnusualSignalRecorder(st *store.Store, mine func(context.Context) map[string]bool) *UnusualSignalRecorder {
+	return &UnusualSignalRecorder{st: st, mine: mine, now: time.Now, seen: map[string]bool{}}
+}
+
+// Record 处理一轮异动缓冲（时间倒序的当日全量视图）。
+func (r *UnusualSignalRecorder) Record(ctx context.Context, day string, items []UnusualItem) {
+	if r == nil || r.st == nil || r.mine == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now()
+	if r.day != day {
+		r.day, r.seen = day, map[string]bool{}
+	}
+	if r.mineSet == nil || now.Sub(r.mineAt) >= time.Minute {
+		r.mineSet, r.mineAt = r.mine(ctx), now
+	}
+	if len(r.mineSet) == 0 {
+		return
+	}
+	for _, it := range items {
+		if !r.mineSet[it.Code] || !isAShareCode(it.Code) {
+			continue
+		}
+		minute := it.Time
+		if len(minute) >= 5 {
+			minute = minute[:5]
+		}
+		key := it.Code + ":" + strconv.Itoa(int(it.Type)) + ":" + minute
+		if r.seen[key] {
+			continue
+		}
+		r.seen[key] = true
+		emitted, err := time.ParseInLocation("2006-01-02 15:04:05", day+" "+it.Time, ds.Shanghai)
+		if err != nil {
+			emitted = now
+		}
+		appendSignal(ctx, r.st, store.SignalRecord{Kind: store.SignalUnusual, Subject: it.Code, EmittedAt: emitted, TradeDate: day,
+			DedupKey: "unusual:" + day + ":" + key}, map[string]any{
+			"type": it.Type, "dir": it.Dir, "text": it.Text, "desc": it.Desc, "value": it.Value, "time": it.Time,
+		})
+	}
+}
+
+// ---------- 每日任务：选股预设留档、前向评估、预设回测 ----------
+
+const (
+	settingTrackScreenerDone = "track.screener_done" // 最近一次记录选股预设的交易日
+	settingTrackBacktestPre  = "track.backtest."     // + kind + "." + subject：缓存的回测摘要（JSON）
+	trackScreenerTopN        = 10                    // 每个预设每天留档的前 N 只
+	trackScreenerMinUniverse = 1000                  // 当日有行情的股票少于这么多时不记（全市场日线还没同步完）
+	trackBacktestYears       = 3                     // 预设回测区间（年）
+	trackBacktestMaxAge      = 7 * 24 * time.Hour    // 预设回测缓存的有效期
+	trackTickEvery           = 15 * time.Minute
+)
+
+// TrackRecorder 是信号战绩的后台任务：收盘且全市场日线到齐后记录选股预设前 N 只、评估到期信号、按周刷新预设回测。
+type TrackRecorder struct {
+	runner *Runner
+	now    func() time.Time
+	logf   func(string, ...any)
+	every  time.Duration
+}
+
+func NewTrackRecorder(r *Runner) *TrackRecorder {
+	return &TrackRecorder{runner: r, now: time.Now, logf: log.Printf, every: trackTickEvery}
+}
+
+// Run 启动后先跑一次，之后每 15 分钟一次，直到 ctx 结束。
+func (t *TrackRecorder) Run(ctx context.Context) {
+	timer := time.NewTimer(time.Minute) // 让启动时的初始化与打分先跑
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			t.Tick(ctx)
+			timer.Reset(t.every)
+		}
+	}
+}
+
+// Tick 执行一轮：每一步失败只记日志。
+func (t *TrackRecorder) Tick(ctx context.Context) {
+	st := t.runner.store
+	if n, err := t.recordScreener(ctx); err != nil {
+		t.logf("信号战绩：选股预设留档失败：%v", err)
+	} else if n > 0 {
+		t.logf("信号战绩：记录 %d 个选股预设的前 %d 只", n, trackScreenerTopN)
+	}
+	if n, err := EvaluateTrackRecord(ctx, st, t.runner.runtime(ctx).hub, t.now()); err != nil {
+		t.logf("信号战绩：评估失败：%v", err)
+	} else if n > 0 {
+		t.logf("信号战绩：评估 %d 条到期结果", n)
+	}
+	if err := t.refreshPresetBacktests(ctx); err != nil && ctx.Err() == nil {
+		t.logf("信号战绩：选股预设回测失败：%v", err)
+	}
+}
+
+// recordScreener 在最近一个已收盘交易日的全市场截面到齐后，记录每个内置预设的前 N 只（每个交易日一次）。
+func (t *TrackRecorder) recordScreener(ctx context.Context) (int, error) {
+	st := t.runner.store
+	now := t.now()
+	date := latestFinalTradingDay(ctx, st, now)
+	if date == "" {
+		return 0, nil
+	}
+	if done, err := st.Setting(ctx, settingTrackScreenerDone); err != nil || done >= date {
+		return 0, err
+	}
+	stats, err := st.StockStats(ctx)
+	if err != nil || stats.Last < date {
+		return 0, err // 全市场日线还没到当天
+	}
+	rows, asOf, err := st.BuildScreenerSnapshot(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if asOf != date {
+		return 0, nil
+	}
+	fresh := 0
+	for _, r := range rows {
+		if r.Kind == "stock" && r.Date == date {
+			fresh++
+		}
+	}
+	if fresh < trackScreenerMinUniverse {
+		return 0, nil
+	}
+	n := 0
+	for _, p := range screen.Presets {
+		top, err := PresetTop(ctx, st, p, rows, trackScreenerTopN)
+		if err != nil {
+			return n, err
+		}
+		if len(top) == 0 {
+			continue
+		}
+		codes := make([]string, 0, len(top))
+		values := make([]*float64, 0, len(top))
+		key, _ := p.Sort()
+		for _, r := range top {
+			codes = append(codes, r.Code)
+			if v, ok := store.ScreenerSortValue(r, key); ok {
+				values = append(values, &v)
+			} else {
+				values = append(values, nil)
+			}
+		}
+		if appendSignal(ctx, st, store.SignalRecord{Kind: store.SignalScreener, Subject: p.ID, EmittedAt: now, TradeDate: date,
+			DedupKey: "screener:" + p.ID + ":" + date}, map[string]any{
+			"preset": p.ID, "label": p.Label, "codes": codes, "sort": key, "values": values, "asOf": asOf,
+		}) {
+			n++
+		}
+	}
+	return n, st.SetSetting(ctx, settingTrackScreenerDone, date)
+}
+
+// PresetTop 按预设条件筛选并排序，返回前 n 只（与选股页同一份过滤与排序实现）。
+func PresetTop(ctx context.Context, st *store.Store, p screen.Preset, rows []store.ScreenerRow, n int) ([]store.ScreenerRow, error) {
+	matcher, err := st.NewScreenerMatcher(ctx, p.Filter(), nil)
+	if err != nil {
+		return nil, err
+	}
+	matched, _ := matcher.Apply(rows, nil)
+	key, desc := p.Sort()
+	store.SortScreenerRows(matched, key, desc)
+	if len(matched) > n {
+		matched = matched[:n]
+	}
+	return matched, nil
+}
+
+// PresetBacktest 是选股预设回测摘要（多因子截面回测的近似：同一筛选条件，排序键换成最接近的单一因子）。
+type PresetBacktest struct {
+	Preset     string   `json:"preset"`
+	Factor     string   `json:"factor"`
+	From       string   `json:"from"`
+	To         string   `json:"to"`
+	CAGR       float64  `json:"cagr"`
+	BenchCAGR  float64  `json:"benchCAGR"`
+	ExcessCAGR float64  `json:"excessCAGR"`
+	MaxDD      float64  `json:"maxDD"`
+	Rebalances int      `json:"rebalances"`
+	Warnings   []string `json:"warnings,omitempty"`
+	Note       string   `json:"note"`
+	ComputedAt string   `json:"computedAt"`
+}
+
+// PresetBacktestSpec 返回预设对应的多因子截面回测方案；不支持的预设（ETF）返回 false。
+func PresetBacktestSpec(p screen.Preset, from, to string) (backtest.MultiFactorSpec, bool) {
+	if p.Factor == "" {
+		return backtest.MultiFactorSpec{}, false
+	}
+	f := p.Filter()
+	return backtest.MultiFactorSpec{From: from, To: to, Weights: map[string]float64{p.Factor: 100}, Rebalance: "monthly",
+		TopN: trackScreenerTopN, Weighting: "equal", ExcludeST: true, CostBps: 10, StampDutyBps: 5, Screen: &f}, true
+}
+
+// CachedPresetBacktest 读取缓存的预设回测摘要。
+func CachedPresetBacktest(ctx context.Context, st *store.Store, presetID string) (*PresetBacktest, error) {
+	raw, err := st.Setting(ctx, settingTrackBacktestPre+store.SignalScreener+"."+presetID)
+	if err != nil || raw == "" {
+		return nil, err
+	}
+	var out PresetBacktest
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil, nil
+	}
+	return &out, nil
+}
+
+// refreshPresetBacktests 每轮最多刷新一个过期（或从未算过）的预设回测：带筛选条件的截面回测较慢，摊到多轮里做。
+// 只在全市场日线覆盖充分时运行。
+func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
+	st := t.runner.store
+	now := t.now()
+	stats, err := st.StockStats(ctx)
+	if err != nil || stats.WithBars < trackScreenerMinUniverse || stats.Last == "" {
+		return err
+	}
+	for _, p := range screen.Presets {
+		if p.Factor == "" {
+			continue
+		}
+		cached, err := CachedPresetBacktest(ctx, st, p.ID)
+		if err != nil {
+			return err
+		}
+		if cached != nil {
+			if at, err := time.Parse(time.RFC3339, cached.ComputedAt); err == nil && now.Sub(at) < trackBacktestMaxAge && cached.To >= shiftDate(stats.Last, -7) {
+				continue
+			}
+		}
+		to := stats.Last
+		from := shiftDate(to, -365*trackBacktestYears)
+		spec, _ := PresetBacktestSpec(p, from, to)
+		bctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		res, err := t.runner.RunMultiFactorBacktest(bctx, spec)
+		cancel()
+		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+			// 数据不足等：写一条空结果，避免每轮重试；一周后再试。
+			res = backtest.MultiFactorResult{Warnings: []string{err.Error()}}
+		}
+		summary := PresetBacktest{Preset: p.ID, Factor: p.Factor, CAGR: res.Summary.CAGR, BenchCAGR: res.Summary.BenchCAGR,
+			ExcessCAGR: res.Summary.ExcessCAGR, MaxDD: res.Summary.MaxDD, Rebalances: len(res.Rebalances), Warnings: res.Warnings,
+			Note:       "多因子截面回测近似：同一筛选条件，按「" + p.Factor + "」因子取前 " + strconv.Itoa(trackScreenerTopN) + " 只、月度调仓、计佣金滑点 10bp 与印花税 5bp",
+			ComputedAt: now.UTC().Format(time.RFC3339)}
+		if len(res.Dates) > 0 {
+			summary.From, summary.To = res.Dates[0], res.Dates[len(res.Dates)-1]
+		}
+		raw, _ := json.Marshal(summary)
+		if err := st.SetSetting(ctx, settingTrackBacktestPre+store.SignalScreener+"."+p.ID, string(raw)); err != nil {
+			return err
+		}
+		t.logf("信号战绩：选股预设 %s 回测完成（%s ~ %s）", p.ID, summary.From, summary.To)
+		return nil // 每轮只算一个
+	}
+	return nil
+}

@@ -250,6 +250,33 @@ func (m *TDXMonitor) collectUnusual(ctx context.Context, day string, offWindow b
 			m.publishUnusual(markets, nil, false, false)
 		}
 	}
+	m.runUnusualHook(ctx, day)
+}
+
+// SetUnusualHook 设置每轮采集结束后的回调（V6 信号战绩：记录自选与持仓的异动）。
+func (m *TDXMonitor) SetUnusualHook(hook func(ctx context.Context, day string, items []UnusualItem)) {
+	m.hookMu.Lock()
+	m.unusualHook = hook
+	m.hookMu.Unlock()
+}
+
+func (m *TDXMonitor) runUnusualHook(ctx context.Context, day string) {
+	m.hookMu.RLock()
+	hook := m.unusualHook
+	m.hookMu.RUnlock()
+	if hook == nil {
+		return
+	}
+	m.unusualMu.Lock()
+	view := m.ustate.view
+	same := m.ustate.day == day
+	m.unusualMu.Unlock()
+	if same && len(view) > 0 {
+		// 采集轮次的 ctx 可能已到时限：回调用独立的短时限，不影响采集。
+		hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		hook(hctx, day, view)
+	}
 }
 
 func unusualMarketLabel(mk uint8) string {

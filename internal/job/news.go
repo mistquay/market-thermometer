@@ -388,6 +388,8 @@ func (h *NewsHub) saveFetched(ctx context.Context, source string, items []ds.New
 
 // fanoutChanged 把新增或重要度上升的条目分发给 SSE 发布、突发推送与 LLM 标签；两条保存路径共用。
 func (h *NewsHub) fanoutChanged(changed []ds.NewsItem) {
+	// V6：重要度 ≥2 且有关联证券的资讯留档为信号（同一资讯簇对每只证券只记一次）。
+	RecordNewsSignals(context.Background(), h.store, changed, h.now())
 	h.mu.RLock()
 	publish := h.publish
 	push := h.push
