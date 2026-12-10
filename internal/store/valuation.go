@@ -19,7 +19,8 @@ const (
 	shareKindBonus  = 1 // 送转 / 配股除权事件（比例）
 )
 
-// SaveShareChanges 整体替换给定股票的股本记录（数据源每次给出完整记录）。
+// SaveShareChanges 整体替换给定股票的股本记录（数据源每次给出完整记录）：先按主键 upsert，再删掉新记录里没有的旧行。
+// 不用“先删后插”：DuckDB 同一事务里删除后再插入相同主键会报主键冲突。
 func (s *Store) SaveShareChanges(ctx context.Context, shares map[string][]ds.ShareChange) error {
 	if len(shares) == 0 {
 		return nil
@@ -55,18 +56,53 @@ func (s *Store) SaveShareChanges(ctx context.Context, shares map[string][]ds.Sha
 		}
 	}
 	slices.Sort(codes)
+	keep := make(map[shareKey]bool, len(rows))
+	for _, r := range rows {
+		keep[shareKey{r[0].(string), r[1].(int), r[2].(int)}] = true
+	}
 	return s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+		if err := bulkUpsert(ctx, tx, `INSERT INTO stock_share(code,d,kind,total_shares,float_shares,bonus) VALUES `,
+			` ON CONFLICT(code,d,kind) DO UPDATE SET total_shares=excluded.total_shares, float_shares=excluded.float_shares, bonus=excluded.bonus`,
+			6, rows, duckBulkChunk); err != nil {
+			return err
+		}
+		var stale []shareKey
 		for part := range slices.Chunk(codes, 400) {
 			args := make([]any, len(part))
 			for i, c := range part {
 				args[i] = c
 			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM stock_share WHERE code IN (`+placeholders(len(part))+`)`, args...); err != nil {
+			rs, err := tx.QueryContext(ctx, `SELECT code, d, kind FROM stock_share WHERE code IN (`+placeholders(len(part))+`)`, args...)
+			if err != nil {
+				return err
+			}
+			for rs.Next() {
+				var k shareKey
+				if err := rs.Scan(&k.code, &k.d, &k.kind); err != nil {
+					rs.Close()
+					return err
+				}
+				if !keep[k] {
+					stale = append(stale, k)
+				}
+			}
+			rs.Close()
+			if err := rs.Err(); err != nil {
 				return err
 			}
 		}
-		return bulkUpsert(ctx, tx, `INSERT INTO stock_share(code,d,kind,total_shares,float_shares,bonus) VALUES `, ``, 6, rows, duckBulkChunk)
+		for _, k := range stale { // 数据源撤掉的记录，很少见
+			if _, err := tx.ExecContext(ctx, `DELETE FROM stock_share WHERE code=? AND d=? AND kind=?`, k.code, k.d, k.kind); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
+}
+
+type shareKey struct {
+	code    string
+	d, kind int
 }
 
 // ShareCodes 返回已有股本记录的股票。

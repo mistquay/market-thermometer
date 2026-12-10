@@ -91,4 +91,11 @@ func TestValuationStoreRoundTrip(t *testing.T) {
 	if targets, _ := st.ValuationTargets(ctx, "2024-01-01"); targets[0].LastVal != 20240403 {
 		t.Fatalf("progress: %+v", targets)
 	}
+	// 数据源撤掉的记录在下次保存时删除（upsert 后删旧行，不在同一事务里删后重插同一主键）
+	if err := st.SaveShareChanges(ctx, map[string][]ds.ShareChange{"600519": {{Date: "2001-08-27", Total: 100, Float: 80}}}); err != nil {
+		t.Fatal(err)
+	}
+	if in, err := st.LoadValuationInputs(ctx, []string{"600519"}, map[string]int{"600519": 20240403}); err != nil || len(in.Shares["600519"]) != 1 {
+		t.Fatalf("stale shares: %+v %v", in, err)
+	}
 }
