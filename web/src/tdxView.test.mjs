@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { flowAmount, flowSignClass, beijingTimeLabel, inCnTradingSession, shouldAutoRefresh, topBoardValueText, splitBoardTags, industrySourceLabel, benchmarkSourceLabel, secLabel, unusualDirClass, beijingDate, unusualFreshness, unusualCardState, unusualRefreshMs } from './tdxView.ts'
+import { flowAmount, flowSignClass, beijingTimeLabel, inCnTradingSession, shouldAutoRefresh, topBoardValueText, splitBoardTags, industrySourceLabel, benchmarkSourceLabel, unusualDirClass, beijingDate, unusualFreshness, unusualCardState, unusualRefreshMs } from './tdxView.ts'
 
 test('flowAmount 万/亿缩写与符号', () => {
   assert.equal(flowAmount(624425984), '6.2 亿')
@@ -90,13 +90,6 @@ test('行业来源与基准来源中文映射', () => {
   assert.equal(benchmarkSourceLabel(undefined), '—')
 })
 // ---- V2：盘中异动 ----
-
-test('secLabel 缺名时显示“代码（名称同步中）”，不拿代码冒充名称', () => {
-  assert.deepEqual(secLabel('600519', '贵州茅台'), { text: '贵州茅台', pending: false })
-  assert.deepEqual(secLabel('920670', '920670'), { text: '920670（名称同步中）', pending: true })
-  assert.deepEqual(secLabel('920670', ''), { text: '920670（名称同步中）', pending: true })
-  assert.deepEqual(secLabel('920670', undefined), { text: '920670（名称同步中）', pending: true })
-})
 
 test('unusualDirClass 方向着色', () => {
   assert.equal(unusualDirClass(1), 'up')

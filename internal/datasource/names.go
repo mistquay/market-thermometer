@@ -28,3 +28,9 @@ func (h *Hub) NameSources() []NameSource {
 	}
 	return out
 }
+
+// NameLister 是个股数据源的可选能力：一次列出全部证券名称（如通达信深、沪、北三市场证券清单），
+// 不依赖分页游标、不受东财 push2 的日限，优先于 NameSource 使用。
+type NameLister interface {
+	ListNames(ctx context.Context) (map[string]string, error)
+}

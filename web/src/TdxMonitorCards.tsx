@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type TdxTopBoardResp, type TdxUnusualResp } from './api'
 import { useLatest } from './hooks/useLatest'
 import { quoteHash } from './quoteTargets'
+import { SecName } from './ui/SecName'
 import { fmtNumber } from './fmt'
-import { beijingTimeLabel, flowSignClass, secLabel, shouldAutoRefresh, topBoardValueText, unusualCardState, unusualDirClass, unusualFreshness, unusualRefreshMs } from './tdxView'
+import { beijingTimeLabel, flowSignClass, shouldAutoRefresh, topBoardValueText, unusualCardState, unusualDirClass, unusualFreshness, unusualRefreshMs } from './tdxView'
 import { EmptyState, LoadingState } from './ui/StateViews'
 
 // T2：首页「今日市场」的盘中异动与涨跌排行卡片（数据源通达信）。
@@ -112,21 +113,16 @@ function TDXUnusualCard() {
               <table className="table static">
                 <thead><tr><th>时间</th><th>名称</th><th>异动</th></tr></thead>
                 <tbody>
-                  {resp.items.map((item, index) => {
-                    const label = secLabel(item.code, item.name)
-                    return (
-                      <tr key={`${item.market ?? ''}-${item.code}-${item.time}-${index}`}>
-                        <td className="mono whitespace-nowrap">{item.time}</td>
-                        <td className="whitespace-nowrap">
-                          <a className="text-[var(--accent)] hover:underline" href={quoteHash({ kind: 'stock', code: item.code })}>
-                            {label.text}{!label.pending && <span className="muted mono ml-1 text-xs">{item.code}</span>}
-                          </a>
-                          {item.mine && <span className="tag tag-cold ml-1 px-1.5 py-0 text-[10px]">我的</span>}
-                        </td>
-                        <td className={unusualDirClass(item.dir)} title={`${item.desc} ${item.value}`.trim()}>{item.text || `${item.desc} ${item.value}`.trim()}</td>
-                      </tr>
-                    )
-                  })}
+                  {resp.items.map((item, index) => (
+                    <tr key={`${item.market ?? ''}-${item.code}-${item.time}-${index}`}>
+                      <td className="mono whitespace-nowrap">{item.time}</td>
+                      <td className="whitespace-nowrap">
+                        <SecName className="text-[var(--accent)]" code={item.code} name={item.name} href={quoteHash({ kind: 'stock', code: item.code })} />
+                        {item.mine && <span className="tag tag-cold ml-1 px-1.5 py-0 text-[10px]">我的</span>}
+                      </td>
+                      <td className={unusualDirClass(item.dir)} title={`${item.desc} ${item.value}`.trim()}>{item.text || `${item.desc} ${item.value}`.trim()}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -170,7 +166,7 @@ function TDXTopBoardCard() {
             <tbody>
               {resp.items.map((item) => (
                 <tr key={`${item.market}-${item.code}`}>
-                  <td className="whitespace-nowrap"><a className="text-[var(--accent)] hover:underline" href={quoteHash({ kind: 'stock', code: item.code })}>{item.name}</a></td>
+                  <td className="whitespace-nowrap"><SecName className="text-[var(--accent)]" code={item.code} name={item.name} href={quoteHash({ kind: 'stock', code: item.code })} /></td>
                   <td className="num mono">{fmtNumber(item.price, 2)}</td>
                   <td className={`num mono ${flowSignClass(item.value)}`}>{topBoardValueText(type, item.value)}</td>
                 </tr>

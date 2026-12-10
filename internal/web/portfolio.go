@@ -23,6 +23,11 @@ func (s *Server) searchSecurities(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	for _, it := range list {
+		if it.Name == "" && it.Kind != store.SecOFund {
+			s.names.Request(it.Code)
+		}
+	}
 	n, err := s.store.NameCount(r.Context())
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
@@ -49,6 +54,13 @@ func (s *Server) portfolios(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
+	}
+	for _, p := range list {
+		for _, it := range p.Items {
+			if it.Name == "" && it.Kind != store.SecOFund {
+				s.names.Request(it.Code)
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, list)
 }
@@ -278,11 +290,7 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "证券代码应为 6 位数字")
 		return
 	}
-	names, err := s.store.SecurityNames(r.Context(), []store.Security{{Kind: kind, Code: code}})
-	if err != nil {
-		writeInternal(w, http.StatusInternalServerError, err)
-		return
-	}
+	names := s.secNames(r.Context(), []store.Security{{Kind: kind, Code: code}})
 	out := map[string]any{"kind": kind, "code": code, "name": names[kind+":"+code]}
 	switch kind {
 	case store.SecStock, store.SecFund:
@@ -333,7 +341,7 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 					bars = refreshed
 				}
 				if out["name"] == "" {
-					if nn, nerr := s.store.SecurityNames(r.Context(), []store.Security{{Kind: kind, Code: code}}); nerr == nil {
+					if nn := s.secNames(r.Context(), []store.Security{{Kind: kind, Code: code}}); nn != nil {
 						out["name"] = nn[kind+":"+code]
 					}
 				}

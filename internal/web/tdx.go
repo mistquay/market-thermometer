@@ -35,7 +35,7 @@ func tdxMarketName(market uint8) string {
 	}
 }
 
-// tdxSecurityNames 批量取证券名称（失败降级为空 map，名称回退代码，不阻塞接口）。
+// tdxSecurityNames 批量取证券名称（失败降级为空 map；缺名称时 name 为空并在后台补名，不阻塞接口）。
 func (s *Server) tdxSecurityNames(r *http.Request, codes []string) map[string]string {
 	if len(codes) == 0 {
 		return map[string]string{}
@@ -44,10 +44,7 @@ func (s *Server) tdxSecurityNames(r *http.Request, codes []string) map[string]st
 	for _, c := range codes {
 		items = append(items, store.Security{Kind: store.SecStock, Code: c})
 	}
-	names, err := s.store.SecurityNames(r.Context(), items)
-	if err != nil {
-		return map[string]string{}
-	}
+	names := s.secNames(r.Context(), items)
 	out := make(map[string]string, len(codes))
 	for _, c := range codes {
 		if n := names[store.SecStock+":"+c]; n != "" {
@@ -143,12 +140,8 @@ func (s *Server) tdxUnusual(w http.ResponseWriter, r *http.Request) {
 	names := s.tdxSecurityNames(r, codes)
 	items := make([]map[string]any, 0, len(res.Items))
 	for _, it := range res.Items {
-		name := names[it.Code]
-		if name == "" {
-			name = it.Code
-		}
 		items = append(items, map[string]any{
-			"code": it.Code, "name": name, "market": tdxMarketName(it.Market), "time": it.Time,
+			"code": it.Code, "name": names[it.Code], "market": tdxMarketName(it.Market), "time": it.Time,
 			"desc": it.Desc, "value": it.Value, "type": it.Type, "text": it.Text, "dir": it.Dir, "mine": mine[it.Code],
 		})
 	}
@@ -231,11 +224,7 @@ func (s *Server) tdxTopBoard(w http.ResponseWriter, r *http.Request) {
 	names := s.tdxSecurityNames(r, codes)
 	items := make([]map[string]any, 0, len(res.Items))
 	for _, it := range res.Items {
-		name := names[it.Code]
-		if name == "" {
-			name = it.Code
-		}
-		items = append(items, map[string]any{"code": it.Code, "name": name, "market": tdxMarketName(it.Market), "price": it.Price, "value": it.Value})
+		items = append(items, map[string]any{"code": it.Code, "name": names[it.Code], "market": tdxMarketName(it.Market), "price": it.Price, "value": it.Value})
 	}
 	payload["items"] = items
 	writeJSON(w, http.StatusOK, payload)

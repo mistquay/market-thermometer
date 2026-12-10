@@ -128,7 +128,95 @@ func market(code string) uint8 {
 	return types.MarketSZ.Uint8()
 }
 
-// ListStocks 返回沪深两市在市的 A 股与场内基金（不含已退市），顺带记下名称。
+// 证券清单的市场编号（gotdx types.Market*）。实测（2026-12-10，测试机）：深市约 2.5 万条、沪市约 2.8 万条
+// （含债券、指数、板块指数等），北交所约 400 条（920 号段股票 + 899 指数），每页 1600 条，
+// 三个市场全部翻完约 11 秒。最后一页不足 1600 条，再请求一次返回空页。
+var (
+	listMarketSZ = types.MarketSZ.Uint8()
+	listMarketSH = types.MarketSH.Uint8()
+	listMarketBJ = types.MarketBJ.Uint8()
+)
+
+// listMaxPages 防止服务器异常时无限翻页（沪市当前约 18 页）。
+const listMaxPages = 200
+
+// securityRow 是证券清单中的一行（代码、名称）。
+type securityRow struct{ Code, Name string }
+
+// securityPager 取某市场从 start 起的一页证券清单；抽出来便于单测用假数据驱动。
+type securityPager func(market uint8, start uint32) ([]securityRow, error)
+
+func clientPager(c *gotdx.Client) securityPager {
+	return func(m uint8, start uint32) ([]securityRow, error) {
+		r, err := c.GetSecurityListRange(m, start, types.DefaultSecurityListCount)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]securityRow, 0, len(r.List))
+		for _, x := range r.List {
+			out = append(out, securityRow{Code: x.Code, Name: x.Name})
+		}
+		return out, nil
+	}
+}
+
+// listedKind 判断清单中的代码是否为本系统关心的证券（沪深 A 股、沪深场内基金、北交所股票），
+// 返回类别；同一代码段在别的市场里可能是指数或其他品种（如沪市清单里的 000001 是上证指数），
+// 所以代码格式与市场必须对得上，否则会把指数名称写到同代码的股票上。
+func listedKind(m uint8, code string) string {
+	if m == listMarketBJ {
+		if ds.IsBeijingShare(code) {
+			return ds.KindStock
+		}
+		return ""
+	}
+	k := ds.KindOf(code)
+	if k == "" || (ds.MarketPrefix(code) == "sh") != (m == listMarketSH) {
+		return ""
+	}
+	return k
+}
+
+// listMarkets 依次翻完各市场的证券清单，返回关心的证券与名称。翻到空页为止（不以短页判断结束，
+// 避免服务器单页上限变小时漏掉后面的证券）。
+func listMarkets(ctx context.Context, page securityPager, markets []uint8) ([]ds.Stock, map[string]string, error) {
+	var out []ds.Stock
+	names := map[string]string{}
+	for _, m := range markets {
+		start := uint32(0)
+		for pages := 0; ; pages++ {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
+			if pages >= listMaxPages {
+				return nil, nil, fmt.Errorf("tdx 证券清单：市场 %d 超过 %d 页，疑似服务器异常", m, listMaxPages)
+			}
+			rows, err := page(m, start)
+			if err != nil {
+				return nil, nil, fmt.Errorf("tdx 证券清单（市场 %d）：%w", m, err)
+			}
+			if len(rows) == 0 {
+				break
+			}
+			for _, x := range rows {
+				code := strings.TrimSpace(x.Code)
+				k := listedKind(m, code)
+				if k == "" {
+					continue
+				}
+				out = append(out, ds.Stock{Code: code, Kind: k})
+				if n := strings.TrimSpace(strings.TrimRight(x.Name, "\x00")); n != "" {
+					names[code] = n
+				}
+			}
+			start += uint32(len(rows))
+		}
+	}
+	return out, names, nil
+}
+
+// ListStocks 返回沪深两市在市的 A 股与场内基金（不含已退市、不含北交所：日线与除权按沪深市场取），
+// 顺带记下名称。
 func (s *Source) ListStocks(ctx context.Context) (out []ds.Stock, err error) {
 	started := time.Now()
 	defer func() { ds.RecordTCPHealth(ctx, ds.TDXHealthHost, started, err) }()
@@ -137,31 +225,9 @@ func (s *Source) ListStocks(ctx context.Context) (out []ds.Stock, err error) {
 		return nil, err
 	}
 	defer func() { s.release(c, err) }()
-	names := map[string]string{}
-	for _, m := range []uint8{types.MarketSZ.Uint8(), types.MarketSH.Uint8()} {
-		for start := uint32(0); ; {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			r, err := c.GetSecurityListRange(m, start, types.DefaultSecurityListCount)
-			if err != nil {
-				return nil, fmt.Errorf("tdx 证券清单：%w", err)
-			}
-			for _, x := range r.List {
-				code := strings.TrimSpace(x.Code)
-				// 代码格式与市场要对得上（深市列表里也有沪市代码段的其他品种）
-				if k := ds.KindOf(code); k != "" && (ds.MarketPrefix(code) == "sh") == (m == types.MarketSH.Uint8()) {
-					out = append(out, ds.Stock{Code: code, Kind: k})
-					if n := strings.TrimSpace(strings.TrimRight(x.Name, "\x00")); n != "" {
-						names[code] = n
-					}
-				}
-			}
-			if len(r.List) == 0 || len(r.List) < int(types.DefaultSecurityListCount) {
-				break
-			}
-			start += uint32(len(r.List))
-		}
+	out, names, err := listMarkets(ctx, clientPager(c), []uint8{listMarketSZ, listMarketSH})
+	if err != nil {
+		return nil, err
 	}
 	if len(out) < 1000 {
 		return nil, fmt.Errorf("tdx 证券清单只有 %d 只，疑似服务器异常", len(out))
@@ -171,6 +237,25 @@ func (s *Source) ListStocks(ctx context.Context) (out []ds.Stock, err error) {
 	s.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Code < out[j].Code })
 	return out, nil
+}
+
+// ListNames 实现 ds.NameLister：只拉深、沪、北三个市场的证券清单取名称，不碰日线，独立于全市场同步。
+func (s *Source) ListNames(ctx context.Context) (names map[string]string, err error) {
+	started := time.Now()
+	defer func() { ds.RecordTCPHealth(ctx, ds.TDXHealthHost, started, err) }()
+	c, err := s.client()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { s.release(c, err) }()
+	_, names, err = listMarkets(ctx, clientPager(c), []uint8{listMarketSZ, listMarketSH, listMarketBJ})
+	if err != nil {
+		return nil, err
+	}
+	if len(names) < 1000 {
+		return nil, fmt.Errorf("tdx 证券清单只有 %d 个名称，疑似服务器异常", len(names))
+	}
+	return names, nil
 }
 
 // TakeNames 实现 ds.NameCollector。

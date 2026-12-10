@@ -57,8 +57,13 @@ func (s *Server) eventCalendar(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	eventSecs := make([]store.Security, 0, len(corporate))
 	for _, event := range corporate {
-		items = append(items, map[string]any{"id": event.ID, "kind": event.Kind, "code": event.Code, "type": event.Type, "title": event.Title, "date": event.Date, "source": event.Source})
+		eventSecs = append(eventSecs, store.Security{Kind: event.Kind, Code: event.Code})
+	}
+	eventNames := s.secNames(r.Context(), eventSecs)
+	for _, event := range corporate {
+		items = append(items, map[string]any{"id": event.ID, "kind": event.Kind, "code": event.Code, "name": eventNames[event.Kind+":"+event.Code], "type": event.Type, "title": event.Title, "date": event.Date, "source": event.Source})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"from": fromDate, "to": toDate, "source": "local/csv/eastmoney_events", "syncAvailable": s.opt.Events != nil, "fallback": "可点击「同步最新事件」联网拉取业绩预告、解禁、增减持、回购与机构调研，也可导入 CSV（kind,code,type,date,title）", "items": items})
 }
@@ -208,12 +213,17 @@ func (s *Server) industryAttribution(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	holdingOut := make([]map[string]any, 0, len(holdings))
+	holdingSecs := make([]store.Security, 0, len(holdings))
+	for _, holding := range holdings {
+		holdingSecs = append(holdingSecs, store.Security{Kind: holding.Kind, Code: holding.Code})
+	}
+	holdingNames := s.secNames(r.Context(), holdingSecs)
 	for _, holding := range holdings {
 		if holding.Weight <= 0 {
 			continue
 		}
 		category, source, _ := resolveHoldingIndustry(holding, tdxIndustry, byCode)
-		holdingOut = append(holdingOut, map[string]any{"code": holding.Code, "kind": holding.Kind, "weight": holding.Weight, "industry": category, "industrySource": source})
+		holdingOut = append(holdingOut, map[string]any{"code": holding.Code, "kind": holding.Kind, "name": holdingNames[holding.Kind+":"+holding.Code], "weight": holding.Weight, "industry": category, "industrySource": source})
 	}
 	payload := map[string]any{"asOf": asOf, "benchmark": benchmark, "benchmarkLabel": "行业 ETF 等权基准", "portfolio": portfolioID, "items": out, "holdings": holdingOut}
 	if len(warnings) > 0 {

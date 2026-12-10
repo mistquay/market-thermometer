@@ -16,6 +16,7 @@ import HoldingsNews from './HoldingsNews'
 import SimMultiFactorPanel from './SimMultiFactorPanel'
 import { publishAIContext } from './aiChat'
 import { AIDiagnosePortfolioButton, AIScreenButton } from './ui/AIWorkflowButtons'
+import { SecName } from './ui/SecName'
 
 const STATUS: Record<string, [string, string]> = {
   pending: ['待成交', 'tag-warn'],
@@ -315,7 +316,7 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
             <tbody>
               {s.positions.map((p) => (
                 <tr key={p.code}>
-                  <td><a className="mono" href={`#/quote/${p.kind}/${p.code}`}>{p.code}</a> {name(p.code)}</td>
+                  <td><SecName code={p.code} name={name(p.code)} kind={p.kind} href={`#/quote/${p.kind}/${p.code}`} /></td>
                   <td className="num mono">{qtyText(p.qty)}</td>
                   <td className="num mono">{money(p.cost)}</td>
                   <td className="num mono">{fmtNumber(p.price,3)} <span className="muted small">{p.priceDate.slice(5)}</span></td>
@@ -438,7 +439,7 @@ function OrderForm({ accountId, onPlaced, onError }: { accountId: number; onPlac
                     onClick={() => { setCode(h.code); setSelectedName(h.name || ''); setQ(''); setHits([]); setOpen(false) }}
                     className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-[var(--ink)] hover:bg-[var(--panel-2)]"
                   >
-                    <span><span className="mono font-semibold text-[var(--accent)]">{h.code}</span> {h.name || '（无名称）'}</span>
+                    <SecName className="min-w-0" code={h.code} name={h.name} kind={h.kind} />
                     {!h.hasData && <span className="tag tag-warn">本地无数据</span>}
                   </button>
                 </li>
@@ -611,8 +612,7 @@ function RebalanceForm({ accountId, onPlaced }: { accountId: number; onPlaced: (
                     <span className={`tag ${o.side === 'buy' ? 'tag-up' : 'tag-down'}`}>{o.side === 'buy' ? '买入' : '卖出'}</span>
                   </td>
                   <td>
-                    <span className="mono font-medium text-[var(--accent)]">{o.code}</span>{' '}
-                    <span className="text-[var(--ink)]">{plan.names?.[o.code] ?? ''}</span>
+                    <SecName className="text-[var(--ink)]" code={o.code} name={plan.names?.[o.code]} />
                   </td>
                   <td className="num mono font-semibold">{qtyText(o.qty)}</td>
                   <td className="muted small">{o.note}</td>
@@ -647,7 +647,7 @@ function Orders({ orders, name, accountId, onChanged, onError }: { orders: SimOr
   const columns = useMemo<DataColumn<SimOrder>[]>(() => [
     { key: 'id', label: '#', render: (o) => <span className="mono muted">{o.id}</span>, sortValue: (o) => o.id },
     { key: 'placed', label: '提交', render: (o) => <span className="mono nowrap">{o.placedDate}</span>, sortValue: (o) => o.placedDate },
-    { key: 'security', label: '证券', render: (o) => <><span className="mono">{o.code}</span> {name(o.code)}</> },
+    { key: 'security', label: '证券', render: (o) => <SecName code={o.code} name={name(o.code)} kind={o.kind} /> },
     { key: 'side', label: '方向', render: (o) => <span className={o.side === 'buy' ? 'up' : 'down'}>{o.side === 'buy' ? '买入' : '卖出'}</span> },
     { key: 'qty', label: '数量', render: (o) => qtyText(o.qty), sortValue: (o) => o.qty, className: 'num mono' },
     { key: 'status', label: '状态', render: (o) => { const [label, cls] = STATUS[o.status] ?? [o.status, 'tag-muted']; return <><span className={`tag ${cls}`}>{label}</span>{o.reason && <div className="muted small">{o.reason}</div>}</> } },

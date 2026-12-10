@@ -65,13 +65,6 @@ export function benchmarkSourceLabel(source: string | undefined): string {
 }
 // ---- V2：盘中异动（后台采集器）----
 
-// 证券显示名：名称缺失（空或等于代码）时写“代码（名称同步中）”，不拿代码冒充名称。
-export function secLabel(code: string, name: string | null | undefined): { text: string; pending: boolean } {
-  const n = (name ?? '').trim()
-  if (!n || n === code) return { text: `${code}（名称同步中）`, pending: true }
-  return { text: n, pending: false }
-}
-
 // 异动方向着色：1 偏多 → up（红），-1 偏空 → down（绿），其余不着色。
 export function unusualDirClass(dir: number | null | undefined): '' | 'up' | 'down' {
   if (dir === 1) return 'up'

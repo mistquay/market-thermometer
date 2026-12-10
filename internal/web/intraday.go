@@ -196,9 +196,7 @@ func (s *Server) loadSecurityQuote(ctx context.Context, kind, code string) (Live
 		return LiveQuote{}, err
 	}
 	if q.Name == "" {
-		if names, nerr := s.store.SecurityNames(ctx, []store.Security{{Kind: kind, Code: code}}); nerr == nil {
-			q.Name = names[kind+":"+code]
-		}
+		q.Name = s.secName(ctx, kind, code)
 	}
 	return q, nil
 }

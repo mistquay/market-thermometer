@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
 
-const { default: DataTable, headerAriaSort, isRowActivation } = await import('./DataTable.tsx')
+const { default: DataTable, headerAriaSort, isRowActivation, tableLacksData } = await import('./DataTable.tsx')
 const h = React.createElement
 const html = (element) => ReactDOMServer.renderToStaticMarkup(element)
 
@@ -45,4 +45,36 @@ test('Enter or Space on the focused row activates it, but keys inside row contro
   assert.equal(isRowActivation({ key: 'a', target: row, currentTarget: row }), false)
   // 例如选股表里的自选星标按钮：Enter 只切换自选，不应同时跳转到 K 线页。
   assert.equal(isRowActivation({ key: 'Enter', target: {}, currentTarget: row }), false)
+})
+
+const factorRows = [{ key: 'value', label: '价值', ic: 0, months: 0 }, { key: 'pb', label: 'PB', ic: 0, months: null }]
+const factorColumns = [
+  { key: 'label', label: '因子', render: (r) => r.label, sortValue: (r) => r.label },
+  { key: 'ic', label: 'Rank IC', render: (r) => r.ic.toFixed(3), sortValue: (r) => r.ic },
+  { key: 'months', label: '月数', render: (r) => r.months ?? '—', dataValue: (r) => r.months, sortable: false },
+]
+const requireData = { missing: '需要至少 300 只股票 × 24 个月的日线', action: { label: '开始回填', href: '#/data' } }
+
+test('requireData swaps a zero / dash wall for the insufficient state', () => {
+  const markup = html(h(DataTable, { rows: factorRows, columns: factorColumns, rowKey: (r) => r.key, storageKey: 't', requireData }))
+  assert.match(markup, /data-state="insufficient"/)
+  assert.match(markup, /需要至少 300 只股票/)
+  assert.doesNotMatch(markup, /<table/)
+})
+
+test('requireData keeps the table when any numeric cell has data, and keeps Empty for zero rows', () => {
+  const withData = html(h(DataTable, { rows: [...factorRows, { key: 'growth', label: '成长', ic: 0.031, months: 120 }], columns: factorColumns, rowKey: (r) => r.key, storageKey: 't', requireData }))
+  assert.match(withData, /<table/)
+  assert.doesNotMatch(withData, /data-state="insufficient"/)
+  const none = html(h(DataTable, { rows: [], columns: factorColumns, rowKey: (r) => r.key, storageKey: 't', requireData, empty: '还没有因子' }))
+  assert.match(none, /还没有因子/)
+  assert.doesNotMatch(none, /data-state="insufficient"/)
+  // 不传 requireData 时行为不变。
+  assert.match(html(h(DataTable, { rows: factorRows, columns: factorColumns, rowKey: (r) => r.key, storageKey: 't' })), /<table/)
+})
+
+test('tableLacksData prefers dataValue over sortValue and ignores columns without accessors', () => {
+  assert.equal(tableLacksData(factorRows, factorColumns), true)
+  assert.equal(tableLacksData(factorRows, [{ key: 'x', label: 'x', render: () => '1' }]), false)
+  assert.equal(tableLacksData([{ v: 5 }], [{ key: 'v', label: 'v', render: () => '', sortValue: () => 5, dataValue: () => 0 }]), true)
 })

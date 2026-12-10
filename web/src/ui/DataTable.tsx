@@ -2,8 +2,14 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { useDensity } from '../density'
 import { DENSITY_ROW_PX } from '../densityMode'
 import { displayColumns, legacyColumnsKey, hiddenColumnsKey, readHiddenColumns, readLegacyVisibleColumns, withLegacyHidden } from './dataTableColumns'
+import { InsufficientState, type InsufficientStateProps } from './StateViews'
+import { lacksData } from './stateViewsModel'
 
-export type DataColumn<T> = { key: string; label: string; render: (row: T) => ReactNode; sortValue?: (row: T) => string | number | null | undefined; className?: string; width?: number; sortable?: boolean; title?: string }
+export type DataColumn<T> = {
+  key: string; label: string; render: (row: T) => ReactNode; sortValue?: (row: T) => string | number | null | undefined; className?: string; width?: number; sortable?: boolean; title?: string
+  /** requireData 判定用的原始取值；不传时用 sortValue。只有取值全是数字或空的列才参与判定。 */
+  dataValue?: (row: T) => unknown
+}
 type SortDirection = 'asc' | 'desc'
 type Props<T> = {
   rows: readonly T[]
@@ -15,6 +21,20 @@ type Props<T> = {
   sortKey?: string
   sortDir?: SortDirection
   onSortChange?: (key: string) => void
+  /**
+   * 传入后，若表格有行但所有数值列都是 0 或空（“0 墙 / — 墙”），整表换成“数据不足”状态（方案 11.4）。
+   * 这是兜底守卫：后端能给出 sufficient:false 的面板应优先按后端标志显示 InsufficientState。
+   */
+  requireData?: InsufficientStateProps
+}
+
+/** requireData 守卫：每列优先用 dataValue，其次 sortValue 取值；没有取值函数的列不参与。 */
+export function tableLacksData<T>(rows: readonly T[], columns: readonly DataColumn<T>[]): boolean {
+  const accessors = columns.flatMap((column) => {
+    const accessor = column.dataValue ?? column.sortValue
+    return accessor ? [accessor] : []
+  })
+  return lacksData(rows, accessors)
 }
 
 /** 列头的 aria-sort：放在 <th> 上（WAI-ARIA 只认 columnheader 上的 aria-sort）；不可排序的列不带。 */
@@ -29,7 +49,7 @@ export function isRowActivation(event: { key: string; target: unknown; currentTa
   return event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')
 }
 
-export default function DataTable<T>({ rows, columns, rowKey, storageKey, empty = '暂无数据', onRowClick, sortKey, sortDir = 'asc', onSortChange }: Props<T>) {
+export default function DataTable<T>({ rows, columns, rowKey, storageKey, empty = '暂无数据', onRowClick, sortKey, sortDir = 'asc', onSortChange, requireData }: Props<T>) {
   const [sort, setSort] = useState<{ key: string; direction: 'asc' | 'desc' }>()
   const legacyVisible = useRef<string[] | undefined>(undefined)
   const [hidden, setHidden] = useState(() => readHiddenColumns(storageKey))
@@ -75,6 +95,8 @@ export default function DataTable<T>({ rows, columns, rowKey, storageKey, empty 
     }
     setSort((current) => current?.key === key ? { key, direction: current.direction === 'asc' ? 'desc' : 'asc' } : { key, direction: 'asc' })
   }
+  const insufficient = useMemo(() => Boolean(requireData) && tableLacksData(rows, columns), [columns, requireData, rows])
+  if (insufficient && requireData) return <InsufficientState {...requireData} />
   const virtual = sorted.length > 500
   const first = virtual ? Math.max(0, Math.floor(scrollTop / rowHeight) - 5) : 0
   const shown = sorted.slice(first, virtual ? Math.min(sorted.length, first + 26) : sorted.length)
