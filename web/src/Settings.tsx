@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Bell, Bot, Clock, Coins, FileCheck2, Newspaper, Plus, RefreshCw, Save, Send, Shield, Trash2 } from 'lucide-react'
 import { api, ApiError, type AIConfigResp, type AppConfig, type AppConfigResp, type AppConfigSaveResp, type AuditEntry, type NotifyChannel, type NotifyKind, type NotifyState } from './api'
-import { PERP_VENUES, mergeConfigSection, readPerpForm, saveResultMessage, validatePerpForm, withCryptoPerp, type PerpForm } from './settingsConfig.mjs'
+import { PERP_VENUES, mergeConfigSection, readPerpForm, saveResultMessage, validatePerpForm, withCryptoPerp, type PerpForm } from './settingsConfig'
 import { ConfigPanel } from './ConfigPanel'
 import AISettingsTab from './AISettingsTab'
 import { withSavedAI } from './aiSettings.mjs'

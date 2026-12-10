@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFile } from 'node:fs/promises'
-import { mergeConfigSection, parseList, readPerpForm, saveResultMessage, validatePerpForm, withCryptoPerp, withNetworkDraft } from './settingsConfig.mjs'
+import { mergeConfigSection, parseList, readPerpForm, saveResultMessage, validatePerpForm, withCryptoPerp, withNetworkDraft } from './settingsConfig.ts'
 
 const baseConfig = () => ({
   listen: '127.0.0.1:8080', allowedHosts: [], httpProxy: '', backfillStart: '2005-01-01',
