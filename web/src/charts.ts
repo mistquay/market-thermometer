@@ -1,6 +1,7 @@
 import { cssVar, type EChartsOption } from './EChart'
 import { markPointDateNameTooltip } from './ui/escapeHtml'
-import type { SignalEvent } from './api'
+import type { Point, SignalEvent } from './api'
+import type { Theme } from './theme'
 
 type Marker = { date: string; close: number | null; type: string; observe?: boolean }
 
@@ -75,4 +76,66 @@ export function priceWithSignals(dates: string[], closes: (number | null)[], eve
 
 export function asMarkers(evs: SignalEvent[] | null | undefined): Marker[] {
   return (evs ?? []).map((e) => ({ date: e.date, close: e.close, type: e.type, observe: e.observe }))
+}
+
+/** 单指标历史折线（带渐变面积与缩放条），供数据页历史预览使用。 */
+export function metricLine(points: Point[], name: string, format: (v: number) => string, theme: Theme): EChartsOption {
+  const ink = cssVar('--ink-2')
+  const inkMain = cssVar('--ink')
+  const line = cssVar('--chart-grid') || cssVar('--line')
+  const accent = cssVar('--accent')
+  return {
+    animation: false,
+    grid: { left: 60, right: 24, top: 18, bottom: 60 },
+    tooltip: {
+      trigger: 'axis',
+      backgroundColor: cssVar('--tooltip-bg') || cssVar('--panel'),
+      borderColor: cssVar('--tooltip-border') || cssVar('--line-strong'),
+      borderWidth: 1,
+      textStyle: { color: inkMain, fontSize: 12 },
+      valueFormatter: (v: unknown) => (typeof v === 'number' ? format(v) : String(v)),
+    },
+    xAxis: {
+      type: 'category',
+      data: points.map((p) => p.date),
+      boundaryGap: false,
+      axisLine: { lineStyle: { color: line } },
+      axisTick: { show: false },
+      axisLabel: { color: ink, fontSize: 11 },
+    },
+    yAxis: {
+      type: 'value',
+      scale: true,
+      splitLine: { lineStyle: { color: line, type: 'dashed' } },
+      axisLabel: { color: ink, fontSize: 11, formatter: (v: number) => format(v) },
+    },
+    dataZoom: [
+      { type: 'inside' },
+      { type: 'slider', height: 18, bottom: 12, borderColor: cssVar('--line'), textStyle: { color: ink } },
+    ],
+    series: [
+      {
+        name,
+        type: 'line',
+        data: points.map((p) => p.value),
+        showSymbol: false,
+        sampling: 'lttb',
+        lineStyle: { width: 1.8, color: accent },
+        itemStyle: { color: accent },
+        areaStyle: {
+          color: {
+            type: 'linear',
+            x: 0,
+            y: 0,
+            x2: 0,
+            y2: 1,
+            colorStops: [
+              { offset: 0, color: theme === 'dark' ? 'rgba(59, 130, 246, 0.20)' : 'rgba(37, 99, 235, 0.14)' },
+              { offset: 1, color: 'rgba(59, 130, 246, 0.00)' },
+            ],
+          },
+        },
+      },
+    ],
+  }
 }
