@@ -321,7 +321,7 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
           <div className="panel-head">
             <strong>持仓</strong>
             <span className="muted text-xs">{rows.length
-              ? `${rows.length} 只 · 市值 ${bigNum(sum.value, 2)} · 仓位 ${pct(sum.positionPct, 1)} · 现金 ${pct(sum.cashPct, 1)}`
+              ? `${rows.length} 只 · 市值 ${bigNum(sum.value, 2)} · 仓位 ${pct(sum.positionPct, 1)} · 现金 ${pct(sum.cashPct, 1)}${pendingBuys ? ` · ${pendingBuys} 笔买单待成交` : ''}`
               : pendingBuys ? `${pendingBuys} 笔买单待成交` : '空仓'}</span>
             {rows.length > 0 && <span className={`ml-auto mono text-xs ${simDir(sum.pnl)}`}>浮动盈亏 {signedMoney(sum.pnl)}{sum.pnlPct != null && `（${signedPct(sum.pnlPct, 2)}）`}</span>}
           </div>
@@ -489,7 +489,7 @@ function OrderForm({ accountId, onPlaced }: { accountId: number; onPlaced: () =>
         <input className="sim-note" placeholder="备注（可空）" aria-label="委托备注" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
         <button type="button" className="btn btn-primary" disabled={busy || !code || qty <= 0} onClick={submit}>提交委托</button>
       </div>
-      {feedback && <div className={`${feedback.ok ? 'notice' : 'error'} mx-4 mb-3`} role={feedback.ok ? 'status' : 'alert'} data-ux-block="order-feedback">
+      {feedback && <div className={`${feedback.ok ? 'rounded-lg border border-[var(--ok)] bg-[var(--panel-2)] px-3 py-2 text-sm text-[var(--ink)]' : 'error'} mx-4 mb-3`} role={feedback.ok ? 'status' : 'alert'} data-ux-block="order-feedback">
         <strong>{feedback.title}</strong>{feedback.detail && <div className="mt-1 whitespace-pre-line text-xs">{feedback.detail}</div>}
       </div>}
     </section>
@@ -626,7 +626,7 @@ function RebalanceForm({ accountId, onPlaced, adviceRequest, consumeAdvice }: { 
         </button>
       </div>
       <p className="muted m-0 px-4 pb-2 text-xs">{REBALANCE_MODES.find((m) => m.key === mode)?.hint}</p>
-      {placed && <div className="notice mx-4 mb-3" role="status" data-ux-block="order-feedback">{placed}。成交后持仓和风控额度会自动更新；也可在下方“委托”里撤单。</div>}
+      {placed && <div className="mx-4 mb-3 rounded-lg border border-[var(--ok)] bg-[var(--panel-2)] px-3 py-2 text-sm text-[var(--ink)]" role="status" data-ux-block="order-feedback">{placed}。成交后持仓和风控额度会自动更新；也可在下方“委托”里撤单。</div>}
       {problem && <div className={`${problem.kind === 'risk' || problem.kind === 'other' ? 'error' : 'notice'} mx-4 mb-3`} role="alert" data-ux-block="order-feedback">
         <strong>{problem.title}</strong>
         <div className="mt-1 whitespace-pre-line text-xs">{problem.detail}</div>
