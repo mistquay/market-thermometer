@@ -3,6 +3,7 @@
 #   MT_IMAGE      由 deploy.sh 写入，只用 digest（ghcr.io/…@sha256:…），不用 :latest / :main
 #   MT_HOST_PORT  宿主机回环端口，默认 8080
 #   MT_MEM_LIMIT  内存上限，默认 6g，按机器剩余内存调整
+#   MT_TRUST_PROXY / MT_TRUSTED_PROXIES  可选，经 Cloudflare Tunnel 等反代访问时采信访客 IP，留空与不写一致
 name: market-thermometer
 
 services:
@@ -20,6 +21,9 @@ services:
       MT_DB: /app/data/mt.db
       MT_LISTEN: 0.0.0.0:8080
       MT_ALLOWED_HOSTS: ${MT_ALLOWED_HOSTS:-}
+      # 留空时不信任任何代理头（默认只认回环上的反代，容器里等于不生效），见 README-deploy.md 第七节。
+      MT_TRUST_PROXY: ${MT_TRUST_PROXY:-}
+      MT_TRUSTED_PROXIES: ${MT_TRUSTED_PROXIES:-}
     volumes:
       # 归属 65532:65532（distroless nonroot）。DuckDB 镜像写出的数据文件与 CGO=0 镜像互不兼容。
       - ./data:/app/data

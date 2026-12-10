@@ -21,10 +21,10 @@ func TestIsHTTPSOnlyTrustsForwardedProtoBehindProxy(t *testing.T) {
 	forwarded := httptest.NewRequest(http.MethodGet, "http://localhost/", nil)
 	forwarded.Header.Set("X-Forwarded-Proto", "https")
 	if isHTTPS(forwarded, false) {
-		t.Fatal("X-Forwarded-Proto was trusted without TrustProxy")
+		t.Fatal("X-Forwarded-Proto was trusted from a non-proxy source")
 	}
 	if !isHTTPS(forwarded, true) {
-		t.Fatal("X-Forwarded-Proto ignored with TrustProxy")
+		t.Fatal("X-Forwarded-Proto ignored from a trusted proxy")
 	}
 	direct := httptest.NewRequest(http.MethodGet, "https://localhost/", nil)
 	direct.TLS = &tls.ConnectionState{}
@@ -51,7 +51,7 @@ func TestSessionCookieSecureFlagFollowsTrustProxy(t *testing.T) {
 	for _, trust := range []bool{false, true} {
 		h := newSecurityTestServer(t, trust)
 		r := httptest.NewRequest(http.MethodPost, "http://localhost/api/auth/login", strings.NewReader(`{"password":"correct-horse"}`))
-		r.RemoteAddr = "10.0.0.1:1234"
+		r.RemoteAddr = "127.0.0.1:1234" // 默认可信代理网段内的同机反代
 		r.Header.Set("X-Forwarded-Proto", "https")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
