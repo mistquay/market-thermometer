@@ -92,6 +92,10 @@
 | `data-status` | 首页数据状态行或面板 | S1 首屏 |
 | `health-dot` | 顶栏数据状态点；加 `data-status="ok|stale|missing|partial|suspect"` | S8 |
 | `search` / `market-status` | 顶栏全局搜索按钮 / 顶栏市场状态（带 `data-phase`）（V7） | 导航 |
+| `research-home` / `research-summary` | 研究区首页根元素 / 首页一句话结论（V16） | 研究区验收 |
+| `research-group` / `global-markets` / `research-card` | 研究首页的分组面板（带 `data-group`）/ 全球市场分组 / 每个工具卡片（带 `data-path`）（V16） | 研究区验收 |
+| `module-enable` | 研究首页卡片上的“启用”按钮（模块关闭时）（V16） | 研究区验收 |
+| `settings-group` / `module-switches` | 设置页四个分组 tab（带 `data-group`）/ 账户里的功能模块开关面板（V16） | 设置验收 |
 | `health-fix` | 数据状态弹层里的一键修复按钮 | S8 |
 | `unusual` | 盘中异动面板 | S2 |
 | `notification` | 悬浮通知的根元素 | S4 |
