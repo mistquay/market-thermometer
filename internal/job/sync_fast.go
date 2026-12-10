@@ -33,14 +33,37 @@ func (r *Runner) RunSyncFast(ctx context.Context) (*Status, error) {
 	return r.runSyncFast(ctx, id), nil
 }
 
+// 极速同步的预算只适用于“已有历史、只差今天”：核心指标 4.5 秒、自选与核心 ETF 3 秒。
+const (
+	fastCoreBudget  = 4500 * time.Millisecond
+	fastWatchBudget = 3 * time.Second
+)
+
 func (r *Runner) runSyncFast(ctx context.Context, id int64) *Status {
-	coreCtx, cancelCore := context.WithTimeout(ctx, 4500*time.Millisecond)
-	state, detail := r.syncCoreMetrics(coreCtx, false, true)
-	cancelCore()
+	// 空库或核心历史不全时，4.5 秒内不可能拉完 20 年历史：自动升级为完整同步（不设预算、逐项拉取），
+	// 而不是只拿到一两项最近数据就照常打分、报“完成”。
+	upgrade := false
+	if inputs, err := CheckCoreInputs(ctx, r.store, r.runtime(ctx).hub, r.mkt, r.now(), r.runtime(ctx).hasStocks()); err == nil && !CoreHistoryReady(inputs) {
+		upgrade = true
+		r.logf("核心指标历史不完整（%s），本次自动升级为完整同步", inputSummary(inputs))
+	}
+	var state, detail string
+	if upgrade {
+		state, detail = r.syncCoreMetrics(ctx, false, false)
+		detail = "已自动升级为完整同步：" + detail
+	} else {
+		coreCtx, cancelCore := context.WithTimeout(ctx, fastCoreBudget)
+		state, detail = r.syncCoreMetrics(coreCtx, false, true)
+		cancelCore()
+	}
 	r.score(ctx, &state, &detail)
 	if ctx.Err() == nil {
 		r.update(func(s *Status) { s.Phase, s.Current, s.Done, s.Total = "watchlist", "", 0, 0 })
-		watchCtx, cancelWatch := context.WithTimeout(ctx, 3*time.Second)
+		// 新加入、本地还没有日线的自选与持仓要拉完整历史，3 秒预算同样拉不下来：此时不设预算。
+		watchCtx, cancelWatch := ctx, context.CancelFunc(func() {})
+		if !upgrade && !r.watchlistNeedsHistory(ctx) {
+			watchCtx, cancelWatch = context.WithTimeout(ctx, fastWatchBudget)
+		}
 		err := r.syncWatchlist(watchCtx, ctx)
 		cancelWatch()
 		if err != nil {
@@ -150,6 +173,31 @@ func (r *Runner) syncWatchlist(ctx, saveCtx context.Context) error {
 		r.stocksUpdated()
 	}
 	return err
+}
+
+// watchlistNeedsHistory 表示自选、持仓或核心 ETF 中是否有本地还没有任何日线的标的（需要拉完整历史）。
+func (r *Runner) watchlistNeedsHistory(ctx context.Context) bool {
+	if !r.runtime(ctx).hasStocks() {
+		return false
+	}
+	targets, err := r.priorityStockTargets(ctx)
+	if err != nil || len(targets) == 0 {
+		return false
+	}
+	local, err := r.store.StockList(ctx)
+	if err != nil {
+		return false
+	}
+	have := make(map[string]bool, len(local))
+	for _, item := range local {
+		have[item.Code] = item.LastDate != "" || item.Delisted
+	}
+	for code := range targets {
+		if !have[code] {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Runner) priorityStockTargets(ctx context.Context) (map[string]string, error) {
