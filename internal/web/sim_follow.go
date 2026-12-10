@@ -9,6 +9,8 @@ import (
 
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/sim"
+	"market-thermometer/internal/store"
 )
 
 func (s *Server) setSimFollow(w http.ResponseWriter, r *http.Request) {
@@ -96,5 +98,15 @@ func (s *Server) simAttribution(w http.ResponseWriter, r *http.Request) {
 	if s.simErr(w, err) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": v.State.Attribution, "asOf": v.State.AsOf, "equity": v.State.Equity, "initialCash": v.Account.Cash})
+	items := make([]sim.HoldingAttribution, 0, len(v.State.Attribution))
+	secs := make([]store.Security, 0, len(v.State.Attribution))
+	for _, it := range v.State.Attribution {
+		secs = append(secs, store.Security{Kind: it.Kind, Code: it.Code})
+	}
+	names := s.secNames(r.Context(), secs)
+	for _, it := range v.State.Attribution {
+		it.Name = names[it.Kind+":"+it.Code]
+		items = append(items, it)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "asOf": v.State.AsOf, "equity": v.State.Equity, "initialCash": v.Account.Cash})
 }

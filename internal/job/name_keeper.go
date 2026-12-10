@@ -94,6 +94,16 @@ func (k *NameKeeper) Request(codes ...string) {
 	}
 }
 
+// Pending 返回待补名的代码数（诊断与测试用）。
+func (k *NameKeeper) Pending() int {
+	if k == nil {
+		return 0
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return len(k.pending)
+}
+
 func nameFillable(code string) bool {
 	return ds.KindOf(code) != "" || ds.IsBeijingShare(code)
 }

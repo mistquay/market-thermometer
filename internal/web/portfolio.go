@@ -23,6 +23,11 @@ func (s *Server) searchSecurities(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	for _, it := range list {
+		if it.Name == "" && it.Kind != store.SecOFund {
+			s.names.Request(it.Code)
+		}
+	}
 	n, err := s.store.NameCount(r.Context())
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
