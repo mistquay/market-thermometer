@@ -42,10 +42,11 @@ func TestTrackTier(t *testing.T) {
 
 func TestPositionHitRate(t *testing.T) {
 	closes := []float64{10, 11, 12, 11, 10, 9}
-	// 偏多（0.8）后 1 日涨 → 命中；偏空（0.2）后 1 日跌 → 命中；0.5 不计；最后一天没有前瞻收益不计。
+	// 偏多（0.8）后 1 日涨 → 命中（前两天）；偏空（0.2）后 1 日跌 → 命中；0.5 不计；
+	// 第 5 天偏多但之后跌 → 不中；最后一天没有前瞻收益不计。共 4 次，命中 3 次。
 	weights := []float64{0.8, 0.8, 0.2, 0.5, 0.8, 0.8}
 	n, rate := positionHitRate(weights, closes, 1)
-	if n != 4 || rate == nil || !near(*rate, 0.5) {
+	if n != 4 || rate == nil || !near(*rate, 0.75) {
 		t.Fatalf("n=%d rate=%v", n, rate)
 	}
 	if n, rate := positionHitRate([]float64{0.5, 0.5}, []float64{1, 2}, 1); n != 0 || rate != nil {
