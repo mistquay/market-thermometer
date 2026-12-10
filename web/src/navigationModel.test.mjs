@@ -71,8 +71,10 @@ test('every legacy hash opens the matching new page (old bookmarks keep working)
     '#/crypto': ['crypto', '#/research/crypto'],
     '#/predict': ['predict', '#/research/predict'],
     '#/global': ['crypto', '#/research/crypto'],
-    '#/portfolio': ['portfolio', '#/portfolio'],
-    '#/sim': ['sim', '#/portfolio/sim'],
+    '#/portfolio': ['sim', '#/portfolio'],
+    '#/portfolio/sim': ['sim', '#/portfolio'],
+    '#/portfolio/plans': ['portfolio', '#/portfolio/plans'],
+    '#/sim': ['sim', '#/portfolio'],
     '#/calendar': ['calendar', '#/portfolio/calendar'],
     '#/data': ['data', '#/system/data'],
     '#/quality': ['quality', '#/system/quality'],
@@ -89,8 +91,8 @@ test('every legacy hash opens the matching new page (old bookmarks keep working)
   for (const [old, next] of Object.entries(LEGACY_ROUTES)) {
     assert.ok(PAGE_META.some((page) => page.route === next), `${old} → ${next} is a real route`)
   }
-  // 原来的 19 个页面键全部可以作为旧 hash 打开。
-  for (const page of PAGE_META.filter((item) => item.path !== 'news')) {
+  // 原来的页面键全部可以作为旧 hash 打开（#/portfolio 例外：V15 起它就是合并后的“组合与模拟盘”落地页，目标组合带 ?id= 时仍直达）。
+  for (const page of PAGE_META.filter((item) => item.path !== 'news' && item.path !== 'portfolio')) {
     assert.equal(resolveHash(`#/${page.path}`).page, page.path, `#/${page.path}`)
   }
 })
@@ -108,8 +110,10 @@ test('legacy hashes keep their parameters and sub paths', () => {
     '#/crypto?symbol=BTCUSDT&venue=okx': ['crypto', '#/research/crypto?symbol=BTCUSDT&venue=okx', []],
     '#/predict/some-event-slug': ['predict', '#/research/predict/some-event-slug', ['some-event-slug']],
     '#/predict/acct/3': ['predict', '#/research/predict/acct/3', ['acct', '3']],
-    '#/portfolio?id=3': ['portfolio', '#/portfolio?id=3', []],
-    '#/sim?code=600519&name=%E8%8C%85%E5%8F%B0&action=buy': ['sim', '#/portfolio/sim?code=600519&name=%E8%8C%85%E5%8F%B0&action=buy', []],
+    '#/portfolio?id=3': ['portfolio', '#/portfolio/plans?id=3', []],
+    '#/portfolio/sim?action=rebalance': ['sim', '#/portfolio?action=rebalance', []],
+    '#/sim?action=rebalance': ['sim', '#/portfolio?action=rebalance', []],
+    '#/sim?code=600519&name=%E8%8C%85%E5%8F%B0&action=buy': ['sim', '#/portfolio?code=600519&name=%E8%8C%85%E5%8F%B0&action=buy', []],
     '#/ai?session=5': ['ai', '#/research/ai?session=5', []],
     '#/market?tab=trend': ['overview', '#/today?tab=trend', []],
   }
@@ -179,7 +183,7 @@ test('sub pages filter by module switches', () => {
   assert.deepEqual(paths('watch'), ['quote', 'funds'])
   assert.deepEqual(paths('strategy'), ['backtest', 'signals'])
   assert.deepEqual(paths('strategy', allOff), ['signals'])
-  assert.deepEqual(paths('portfolio'), ['portfolio', 'sim', 'calendar'])
+  assert.deepEqual(paths('portfolio'), ['sim', 'portfolio', 'calendar'])
   assert.deepEqual(paths('portfolio', { ...allOn, portfolio: false }), ['sim'], 'sim stays reachable when portfolio is off')
   assert.deepEqual(paths('portfolio', allOff), [])
   assert.deepEqual(paths('research'), ['history', 'temperature-lab', 'ai', 'notes', 'crypto', 'predict'])
@@ -194,12 +198,13 @@ test('all eight first-level entries stay visible even when their modules are off
     for (const item of items) assert.equal(item.href, pageHref(item.entry))
   }
   const off = Object.fromEntries(topNavItems(allOff).map((item) => [item.key, item]))
-  assert.equal(off.portfolio.entry, 'portfolio', 'all modules off: entry shows the enable notice')
+  assert.equal(off.portfolio.entry, 'sim', 'all modules off: entry shows the enable notice')
   assert.deepEqual(off.portfolio.items, [])
   assert.equal(off.strategy.entry, 'signals', 'backtest off: strategy lands on timing signals')
   const on = Object.fromEntries(topNavItems(allOn).map((item) => [item.key, item]))
   assert.equal(on.strategy.entry, 'backtest')
-  assert.equal(on.portfolio.entry, 'portfolio')
+  assert.equal(on.portfolio.entry, 'sim', 'V15: #/portfolio lands on holdings and the paper account')
+  assert.equal(topNavItems({ ...allOn, sim: false }).find((item) => item.key === 'portfolio').entry, 'portfolio')
   assert.equal(topNavItems({ ...allOn, portfolio: false }).find((item) => item.key === 'portfolio').entry, 'sim')
 })
 
@@ -211,7 +216,8 @@ test('every first-level page is one click away; menus and sub pages two', () => 
   }
   for (const page of PAGE_META) assert.ok(clicksToReach(page.path, allOn) <= 2, `${page.path} needs ${clicksToReach(page.path, allOn)} clicks`)
   for (const page of PAGE_META.filter((item) => !item.moduleKey)) assert.ok(clicksToReach(page.path, allOff) <= 2, `${page.path} always reachable`)
-  for (const path of ['overview', 'quote', 'news', 'screener', 'backtest', 'portfolio']) assert.equal(clicksToReach(path, allOn), 1, path)
+  for (const path of ['overview', 'quote', 'news', 'screener', 'backtest', 'sim']) assert.equal(clicksToReach(path, allOn), 1, path)
+  assert.equal(clicksToReach('portfolio', allOn), 2)
   assert.equal(clicksToReach('signals', allOn), 2)
   assert.equal(clicksToReach('signals', allOff), 1)
   assert.equal(clicksToReach('ai', allOn), 2)

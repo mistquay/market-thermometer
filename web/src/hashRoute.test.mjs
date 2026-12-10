@@ -29,8 +29,9 @@ test('backtest workbench switch drops launch-only params', () => {
 })
 
 test('patching a hash of another page starts from an empty query', () => {
-  assert.equal(patchHashQuery('#/screener?x=1', 'portfolio', { id: '3' }), '#/portfolio?id=3')
-  assert.equal(patchHashQuery('#/portfolio?id=2', 'portfolio', { id: '5' }), '#/portfolio?id=5')
+  assert.equal(patchHashQuery('#/screener?x=1', 'portfolio', { id: '3' }), '#/portfolio/plans?id=3')
+  assert.equal(patchHashQuery('#/portfolio?id=2', 'portfolio', { id: '5' }), '#/portfolio/plans?id=5')
+  assert.equal(patchHashQuery('#/portfolio?action=rebalance', 'sim', { action: null }), '#/portfolio')
 })
 
 test('replaceHashQuery only rewrites the current page and never adds history entries', () => {
