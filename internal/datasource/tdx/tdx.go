@@ -27,6 +27,7 @@ import (
 	"github.com/bensema/gotdx/types"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/datasource/tdxfin"
 	"market-thermometer/internal/plugin"
 )
 
@@ -37,14 +38,21 @@ const (
 
 func init() {
 	plugin.MustRegister(plugin.Manifest{Name: Name, Kind: plugin.KindStock, Label: "通达信行情",
-		Description:  "通达信行情协议（TCP 7709）：证券清单与名称、不复权日线、开高低与成交、除权除息（含 ETF 分红）；不含已退市股票",
-		Capabilities: []string{"list", "bars", "ext", "names"},
+		Description:  "通达信行情协议（TCP 7709）：证券清单与名称、不复权日线、开高低与成交、除权除息（含 ETF 分红）、股本变迁；通达信专业财务数据（HTTP）提供估值原料；不含已退市股票",
+		Capabilities: []string{"list", "bars", "ext", "names", "valuation"},
 		Config: []plugin.Field{
 			{Key: "hosts", Label: "服务器", Help: "逗号分隔的 IP:端口，空为内置列表"},
 			{Key: "connections", Label: "连接数", Type: "number", Help: "默认 4"},
+			{Key: "finance_url", Label: "财务数据地址", Help: "专业财务数据文件目录（含 gpcw.txt），空为通达信官方地址"},
 		}})
 	ds.RegisterStock(Name, func(env ds.Env) (ds.StockSource, error) {
-		s := &Source{now: env.Now, hosts: gotdx.MainHostAddresses(), conns: 4}
+		s := &Source{now: env.Now, hosts: gotdx.MainHostAddresses(), conns: 4, fin: tdxfin.New()}
+		if v := strings.TrimSpace(optString(env.Options["finance_url"])); v != "" {
+			if !strings.HasSuffix(v, "/") {
+				v += "/"
+			}
+			s.fin.BaseURL = v
+		}
 		if v := optString(env.Options["hosts"]); v != "" {
 			s.hosts = nil
 			for h := range strings.SplitSeq(v, ",") {
@@ -84,9 +92,12 @@ type Source struct {
 	now   func() time.Time
 	pool  chan *gotdx.Client // 空闲连接；出错的连接直接丢弃
 
-	mu    sync.Mutex
-	names map[string]string
-	ext   map[string][]ds.StockExt
+	fin *tdxfin.Client // 专业财务数据文件（估值原料，见 valuation.go）
+
+	mu     sync.Mutex
+	names  map[string]string
+	ext    map[string][]ds.StockExt
+	shares map[string][]ds.ShareChange
 }
 
 func (s *Source) Name() string { return Name }
@@ -306,6 +317,16 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) (bars []ds.Sto
 		return nil, fmt.Errorf("tdx %s 除权：%w", code, err)
 	}
 	all, ext := build(raw, events(x.List))
+	if ds.KindOf(code) == ds.KindStock {
+		if sc := shareChanges(x.List); len(sc) > 0 {
+			s.mu.Lock()
+			if s.shares == nil {
+				s.shares = map[string][]ds.ShareChange{}
+			}
+			s.shares[code] = sc // 股本变迁顺带记下（估值原料），不额外请求
+			s.mu.Unlock()
+		}
+	}
 	last := ds.LatestFinalDate(s.now())
 	var outExt []ds.StockExt
 	for i, b := range all {
