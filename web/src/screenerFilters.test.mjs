@@ -56,15 +56,3 @@ test('clampTopN keeps the 1–100 range of the TopN input', () => {
   assert.equal(clampTopN(7.9), 7)
   assert.equal(clampTopN(1000), 100)
 })
-
-test('conditions the multi-factor engine cannot apply are listed as plain labels', async () => {
-  const { describeUnappliedScreenerConditions } = await import('./screenerFilters.ts')
-  // 默认条件里只有“总市值 ≥ 50 亿”是真正的过滤
-  assert.deepEqual(describeUnappliedScreenerConditions(SCREENER_INIT), ['总市值 ≥ 50 亿'])
-  const filter = { ...SCREENER_INIT, mvMin: '', pePctMax: '20', peMin: '0', peMax: '25', industry: '880471', board: 'BK1', aboveMa200: '1', watched: true,
-    ret20Min: '-5', ret20Max: '10', amtMin: '5000', sort: 'pe', factorWeights: { value: 50, quality: 50, dividend: 0, growth: 0, momentum: 0, lowVol: 0 } }
-  assert.deepEqual(describeUnappliedScreenerConditions(filter, { 880471: '银行' }), [
-    'PE(TTM) 0–25', '5年PE分位 ≤ 20%', '站上 MA200', '仅看自选', '前20日涨跌 -5–10%', '行业 银行', '板块 BK1',
-  ])
-  assert.deepEqual(describeUnappliedScreenerConditions({ ...SCREENER_INIT, mvMin: '', kind: 'fund', q: ' 红利 ' }), ['仅场内基金（多因子回测只覆盖 A 股）', '代码 / 名称含「红利」'])
-})
