@@ -101,7 +101,8 @@ export const SCENARIOS = [
       const title = newsTitle(await h.itemText(link))
       await h.click(link, '点击资讯里的相关股票')
       await h.shot('target')
-      h.note(`落地页${title && (await h.textVisible(new RegExp(escapeRe(title)))) ? '能' : '不能'}看到这条资讯（「${title}」）`)
+      h.note(`落地页主体${title && (await h.textVisible(new RegExp(escapeRe(title)))) ? '能' : '不能'}看到这条资讯（「${title}」）`)
+      if (panel && (await panel.isVisible().catch(() => false))) h.note('跳转后资讯面板仍盖在落地页上')
     },
   },
   {

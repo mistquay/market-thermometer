@@ -132,9 +132,10 @@ class Session {
     this.steps.push({ type: 'click', text: `第 ${this.clicks} 次点击：${label}（当前 ${landed}）` })
   }
 
+  // 页面主体（main）里是否有匹配的可见元素。只看 main：跨页面不关的抽屉、弹层里的同一条文字不算落地页内容。
   async textVisible(re) {
-    const text = await this.page.locator('main').innerText().catch(() => this.page.locator('body').innerText())
-    return re.test(text)
+    const loc = this.page.locator('main').getByText(re).first()
+    return loc.isVisible().catch(() => false)
   }
 
   // 链接所在条目（表格行、列表项、卡片）的文本，用于点击后在落地页上核对同一条内容。
