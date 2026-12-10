@@ -541,6 +541,9 @@ func syncingDomains(kind string) []string {
 // markSyncing 标出正在由后台任务（含首次初始化）补齐的数据域：不计入总体状态，修复按钮暂不显示。
 func (s *Server) markSyncing(ctx context.Context, res *dataHealthResponse, domains []job.HealthDomain) {
 	busy := map[string]string{}
+	for domain := range s.fixPending() {
+		busy[domain] = "修复已排队，等首次初始化让出后台任务后自动开始"
+	}
 	if cur := s.runner.Current(); cur != nil && cur.State == "running" {
 		for _, key := range syncingDomains(cur.Kind) {
 			busy[key] = "后台正在同步"
@@ -601,6 +604,7 @@ type dataHealthFixResult struct {
 	Action  string      `json:"action"`
 	Message string      `json:"message"`
 	Job     *job.Status `json:"job,omitempty"`
+	Queued  bool        `json:"queued,omitempty"` // 已排队：等首次初始化让出任务槽后自动开始
 }
 
 func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
@@ -655,32 +659,69 @@ func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
 
 var errFixUnavailable = errors.New("fix unavailable")
 
-// fixYieldWait：首次初始化的全市场分片让路后，最多等这么久拿任务槽（分片收尾写库通常几秒，两片之间留 15 秒）。
-const fixYieldWait = 30 * time.Second
+// fixQueueWait：首次初始化的全市场分片让路后，排队的修复最多等这么久拿任务槽。
+// 通达信批量请求不响应取消，分片收尾实测要几十秒到几分钟。
+const fixQueueWait = 15 * time.Minute
 
-// startYieldingInit 启动一个占用任务槽的修复任务。首次初始化正在回填全市场日线（每片最长 5 分钟、要跑数小时）时，
-// 请它提前结束本片，并在两片之间的间隔里接手任务槽；其他任务在跑时照常返回 ErrBusy。
-func (s *Server) startYieldingInit(ctx context.Context, start func() (*job.Status, error)) (*job.Status, error) {
+// errFixQueued 表示修复已排队，等首次初始化让出任务槽后自动开始。
+var errFixQueued = errors.New("fix queued")
+
+// startOrQueue 启动一个占用任务槽的修复任务。首次初始化正在回填全市场日线（每片最长 5 分钟、要跑数小时）时，
+// 请它提前结束本片，修复在后台排队，任务槽一空出来就自动开始；其他任务在跑时照常返回 ErrBusy。
+func (s *Server) startOrQueue(domain string, start func() (*job.Status, error)) (*job.Status, error) {
 	st, err := start()
 	if !errors.Is(err, job.ErrBusy) || s.opt.Init == nil || !s.opt.Init.YieldSlot() {
 		return st, err
 	}
-	deadline := time.NewTimer(fixYieldWait)
-	defer deadline.Stop()
-	tick := time.NewTicker(250 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-deadline.C:
-			return nil, job.ErrBusy
-		case <-tick.C:
-			if st, err = start(); !errors.Is(err, job.ErrBusy) {
-				return st, err
+	s.dataHealthPendingMu.Lock()
+	if s.dataHealthPending == nil {
+		s.dataHealthPending = map[string]time.Time{}
+	}
+	s.dataHealthPending[domain] = time.Now()
+	s.dataHealthPendingMu.Unlock()
+	done := func() {
+		s.dataHealthPendingMu.Lock()
+		delete(s.dataHealthPending, domain)
+		s.dataHealthPendingMu.Unlock()
+		s.invalidateDataHealth()
+	}
+	if !s.goBackground(func(ctx context.Context) {
+		defer done()
+		deadline := time.NewTimer(fixQueueWait)
+		defer deadline.Stop()
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-deadline.C:
+				return
+			case <-tick.C:
+				if _, err := start(); !errors.Is(err, job.ErrBusy) {
+					return
+				}
 			}
 		}
+	}) {
+		done()
+		return nil, errFixUnavailable
 	}
+	s.invalidateDataHealth()
+	return nil, errFixQueued
+}
+
+// fixPending 返回仍在排队的修复（数据域 → 排队时间）。
+func (s *Server) fixPending() map[string]bool {
+	s.dataHealthPendingMu.Lock()
+	defer s.dataHealthPendingMu.Unlock()
+	out := map[string]bool{}
+	for domain, at := range s.dataHealthPending {
+		if time.Since(at) < fixQueueWait {
+			out[domain] = true
+		}
+	}
+	return out
 }
 
 func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHealthFixResult, error) {
@@ -692,16 +733,16 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 	var err error
 	switch d.Fix.Action {
 	case "sync.core":
-		st, err = s.startYieldingInit(ctx, func() (*job.Status, error) { return s.runner.StartSyncCore(false) })
+		st, err = s.startOrQueue(d.Domain, func() (*job.Status, error) { return s.runner.StartSyncCore(false) })
 	case "sync.stocks":
-		st, err = s.startYieldingInit(ctx, func() (*job.Status, error) { return s.runner.StartBreadth(false) })
+		st, err = s.startOrQueue(d.Domain, func() (*job.Status, error) { return s.runner.StartBreadth(false) })
 	case "sync.breadth":
-		st, err = s.startYieldingInit(ctx, func() (*job.Status, error) { return s.runner.StartBreadth(true) })
+		st, err = s.startOrQueue(d.Domain, func() (*job.Status, error) { return s.runner.StartBreadth(true) })
 	case "sync.names":
-		st, err = s.startYieldingInit(ctx, s.runner.StartNames)
+		st, err = s.startOrQueue(d.Domain, s.runner.StartNames)
 	case "sync.fundamentals":
 		if err = job.ResetFirstBackfillFailures(ctx, s.store, "fundamentals"); err == nil {
-			st, err = s.startYieldingInit(ctx, func() (*job.Status, error) { return s.runner.StartFundamentalSync("") })
+			st, err = s.startOrQueue(d.Domain, func() (*job.Status, error) { return s.runner.StartFundamentalSync("") })
 		}
 	case "sync.cn-indices", "sync.global-indices":
 		if s.indexWarmup == nil {
@@ -713,7 +754,7 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 				return res, err
 			}
 		}
-		st, err = s.startYieldingInit(ctx, func() (*job.Status, error) { return s.indexWarmup.Start(global) })
+		st, err = s.startOrQueue(d.Domain, func() (*job.Status, error) { return s.indexWarmup.Start(global) })
 	case "crosscheck", "gapfill":
 		var cc job.CrossCheckResult
 		if ok, lerr := s.store.LoadJSON(ctx, job.SettingCrossCheck, &cc); lerr != nil || !ok {
@@ -724,7 +765,7 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 		if d.Fix.Action == "gapfill" {
 			source = issue.GapSource
 		}
-		st, err = s.startYieldingInit(ctx, func() (*job.Status, error) {
+		st, err = s.startOrQueue(d.Domain, func() (*job.Status, error) {
 			return s.runner.StartRepairCrossCheck(source, issue.GapCodes, issue.Recheck)
 		})
 	case "sync.boards":
@@ -765,6 +806,11 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 		}
 	default:
 		return res, fmt.Errorf("未知的修复动作 %q", d.Fix.Action)
+	}
+	if errors.Is(err, errFixQueued) {
+		res.Queued = true
+		res.Message = "首次初始化正在回填全市场日线，已请它让出后台任务；“" + d.Fix.Label + "”会在它让出后自动开始（通常 1–5 分钟）"
+		return res, nil
 	}
 	res.Job = st
 	return res, err

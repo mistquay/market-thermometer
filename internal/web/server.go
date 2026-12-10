@@ -102,6 +102,8 @@ type Server struct {
 	modelHealthCache     modelHealthCache
 	dataHealth           dataHealthCache    // V4 数据健康中心结果缓存（60 秒）
 	dataHealthGroup      singleflight.Group // V4 同一时刻只算一份数据健康
+	dataHealthPendingMu  sync.Mutex
+	dataHealthPending    map[string]time.Time // V4 等首次初始化让出任务槽的修复（数据域 → 排队时间）
 	trackBacktest        trackBacktestCache
 	sessionCheckInterval time.Duration
 	streamSlots          streamLimiter // P9-B1：并发 SSE 连接数保护（单会话 / 全局）
