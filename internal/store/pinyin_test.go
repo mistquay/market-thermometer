@@ -31,6 +31,8 @@ func TestNameInitialsFromGB2312AndSupplements(t *testing.T) {
 		"鑫科材料":     "[x][k][c][l]", // 二级字走补充表
 		"晟楠科技":     "[s][n][k][j]",
 		"瓴":        "[?]", // 查不到的二级字视为通配
+		"座":        "[z]", // 一级字库最后一个字
+		"睿创微纳":     "[r][c][w][n]",
 	}
 	for name, want := range cases {
 		if got := initialsOf(name); got != want {

@@ -29,7 +29,7 @@ var gb2312Initials = []struct {
 	{0xC8BB, 'r'}, {0xC8F6, 's'}, {0xCBFA, 't'}, {0xCDDA, 'w'}, {0xCEF4, 'x'}, {0xD1B9, 'y'}, {0xD4D1, 'z'},
 }
 
-const gb2312Level1End = 0xD7F9
+const gb2312Level1Last = 0xD7F9 // 一级字最后一个（座）
 
 // pinyinExtra 是证券简称里常见的补充字表，主要是 GB2312 二级字（按部首排序，区位码推不出首字母）。
 var pinyinExtra = map[rune]string{
@@ -43,6 +43,12 @@ var pinyinExtra = map[rune]string{
 	'粤': "y", '闽': "m", '冀': "j", '陇': "l", '黔': "q", '渝': "y", '皖': "w", '浙': "z", '湘': "x", '桂': "g",
 	'娄': "l", '邵': "s", '岱': "d", '嵘': "r", '峪': "y", '隆': "l", '飙': "b", '犇': "b", '骐': "q", '骏': "j",
 	'鹭': "l", '鹏': "p", '麒': "q", '旺': "w", '恺': "k", '悦': "y", '弈': "y", '奕': "y", '戈': "g", '迪': "d",
+	// 以下按测试机 7848 个在市名称里查不到首字母的字的出现次数补充。
+	'睿': "r", '孚': "f", '圳': "z", '麟': "l", '怡': "y", '晖': "h", '宸': "c", '甬': "y", '崧': "s", '曦': "x",
+	'皓': "h", '沐': "m", '迦': "j", '榕': "r", '祺': "q", '泸': "l", '昇': "s", '衢': "q", '钰': "y", '蠡': "l",
+	'胤': "y", '珂': "k", '祯': "z", '馨': "x", '禧': "x", '毓': "y", '兖': "y", '韬': "t", '鳌': "a", '琛': "c",
+	'芸': "y", '楹': "y", '羲': "x", '昀': "y", '茗': "m", '珀': "p", '灏': "h", '濠': "h", '瀛': "y", '昕': "x",
+	'熵': "s", '懋': "m", '翎': "l", '黛': "d", '荃': "q", '邺': "y", '憬': "j", '炀': "y", '琏': "l", '徕': "l",
 }
 
 // pinyinPolyphones 给多音字列出全部常用读音的首字母（GB2312 只按其中一个读音排序）。
@@ -81,7 +87,7 @@ func runeInitials(r rune) string {
 		return ""
 	}
 	code := uint16(b[0])<<8 | uint16(b[1])
-	if code < gb2312Initials[0].from || code >= gb2312Level1End {
+	if code < gb2312Initials[0].from || code > gb2312Level1Last {
 		return ""
 	}
 	idx := sort.Search(len(gb2312Initials), func(i int) bool { return gb2312Initials[i].from > code }) - 1
