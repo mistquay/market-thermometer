@@ -208,6 +208,7 @@ export default function Backtest() {
   )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [noData, setNoData] = useState(false)
   const [notice, setNotice] = useState('')
   const [name, setName] = useState('')
   const [paramsOpen, setParamsOpen] = useState(true)
@@ -243,9 +244,11 @@ export default function Backtest() {
       setError('')
       try {
         const out = await api.backtest(p, { from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark })
-        if (!out.result.dates?.length || !out.result.strategies?.length) {
+        // 空库或区间内没有数据时后端返回空结果（200），按空状态处理而不是报错，并引导去同步。
+        const empty = !out.result.dates?.length || !out.result.strategies?.length
+        setNoData(empty)
+        if (empty) {
           setRes(null)
-          setError('当前区间暂无大盘温度回测数据')
           return
         }
         setRes(out)
@@ -255,6 +258,7 @@ export default function Backtest() {
           return valid.length > 0 ? valid : allNames
         })
       } catch (e) {
+        setNoData(false)
         setError(e instanceof Error ? e.message : String(e))
       } finally {
         setBusy(false)
@@ -1116,7 +1120,7 @@ export default function Backtest() {
             </button>
           </div>
 
-          {r && r.days === 0 && <EmptyState className="panel" title="所选区间暂无行情数据" hint="大盘温度回测依赖本地的指数与市场指标，同步后回到这里重新运行回测。" action={{ label: '去数据同步', href: '#/data' }} />}
+          {!busy && (noData || (r && r.days === 0)) && <EmptyState className="panel" title="所选区间暂无行情数据" hint="大盘温度回测依赖本地的指数与市场指标，同步后回到这里重新运行回测。" action={{ label: '去数据同步', href: '#/data' }} />}
           {res && r && r.days > 0 && <ResearchReportActions report={temperatureReport(r, visibleStrats, res.paramsVersion)} />}
           {res && r && r.days > 0 && <AIBacktestReviewButton kind="temperature" report={temperatureReport(r, visibleStrats, res.paramsVersion)} metrics={{ config: r.config, strategies: Object.fromEntries(r.strategies.map((x) => [x.name, { totalRet: x.totalRet, cagr: x.cagr, maxDD: x.maxDD, exposure: x.exposure, switches: x.switches, sharpe: x.sharpe, turnover: x.turnover }])) }} />}
 
