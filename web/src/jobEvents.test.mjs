@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { readFile } from 'node:fs/promises'
+import { JOB_FINISHED_EVENT, jobFinishedDetail, jobFinishShouldReload, jobFinishToast, jobFinishTransition } from './jobEvents.ts'
+
+const job = (id, state, kind = 'sync-fast') => ({ id, kind, state })
+
+test('first poll never reports a finish, even if the last job is already done', () => {
+  assert.equal(jobFinishTransition(undefined, job(3, 'done')), null)
+  assert.equal(jobFinishTransition(undefined, job(3, 'running')), null)
+  assert.equal(jobFinishTransition(undefined, null), null)
+})
+
+test('running → finished for the same job id is reported once', () => {
+  const finished = job(4, 'done')
+  assert.equal(jobFinishTransition(job(4, 'running'), finished), finished)
+  assert.equal(jobFinishTransition(finished, job(4, 'done')), null, 'already finished stays silent')
+  assert.equal(jobFinishTransition(job(4, 'running'), job(4, 'running')), null)
+  for (const state of ['failed', 'partial', 'canceled']) {
+    assert.equal(jobFinishTransition(job(4, 'running'), job(4, state))?.state, state)
+  }
+})
+
+test('a newer job that started and finished between two polls is reported', () => {
+  assert.equal(jobFinishTransition(job(4, 'done'), job(5, 'done'))?.id, 5)
+  assert.equal(jobFinishTransition(job(4, 'running'), job(5, 'failed'))?.id, 5)
+  assert.equal(jobFinishTransition(null, job(1, 'done'))?.id, 1)
+  assert.equal(jobFinishTransition(job(5, 'done'), job(4, 'done')), null, 'older ids are ignored')
+  assert.equal(jobFinishTransition(job(4, 'running'), null), null)
+})
+
+test('finish toast and event payload describe the outcome', () => {
+  assert.deepEqual(jobFinishToast(job(1, 'done'), '刷新首页与自选'), { kind: 'success', message: '刷新首页与自选已完成' })
+  assert.equal(jobFinishToast(job(1, 'failed'), 'X').kind, 'error')
+  assert.equal(jobFinishToast(job(1, 'partial'), 'X').kind, 'warn')
+  assert.equal(jobFinishToast(job(1, 'canceled'), 'X').kind, 'info')
+  assert.deepEqual(jobFinishedDetail({ ...job(7, 'partial'), log: ['x'] }), { id: 7, kind: 'sync-fast', state: 'partial' })
+  assert.equal(jobFinishedDetail(job(7, 'running')), null)
+  assert.equal(JOB_FINISHED_EVENT, 'mt-job-finished')
+})
+
+test('pages reload after every non-failed finish', () => {
+  assert.equal(jobFinishShouldReload({ state: 'done' }), true)
+  assert.equal(jobFinishShouldReload({ state: 'partial' }), true)
+  assert.equal(jobFinishShouldReload({ state: 'canceled' }), true)
+  assert.equal(jobFinishShouldReload({ state: 'failed' }), false)
+  assert.equal(jobFinishShouldReload(undefined), false)
+})
+
+test('job pill broadcasts the finish event and the data pages subscribe to it', async () => {
+  const pill = await readFile(new URL('./JobStatusPill.tsx', import.meta.url), 'utf8')
+  assert.match(pill, /jobFinishTransition\(previous, next\)/)
+  assert.match(pill, /dispatchEvent\(new CustomEvent\(JOB_FINISHED_EVENT/)
+  for (const page of ['Overview.tsx', 'Screener.tsx', 'History.tsx']) {
+    const source = await readFile(new URL(`./${page}`, import.meta.url), 'utf8')
+    assert.match(source, /useJobFinished\(/, `${page} reloads on mt-job-finished`)
+  }
+})

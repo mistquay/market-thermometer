@@ -25,6 +25,7 @@ import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_COLOR, TI
 import { useChartTheme } from './hooks/useChartTheme'
 import MarketBreadthPanel from './MarketBreadth'
 import { useLatest } from './hooks/useLatest'
+import { useJobFinished } from './hooks/useJobFinished'
 import { OverviewDataContext } from './overviewContext'
 import { NewsList } from './newsStore'
 import TdxMonitorSection from './TdxMonitorCards'
@@ -315,6 +316,9 @@ export default function Overview() {
     api.marketBreadth().then((result) => { setBreadth(result); setBreadthError('') }, (e: Error) => setBreadthError(e.message))
     loadRadar(refreshRadar)
   }, [loadOverview, loadRadar])
+
+  // WP-5 U3：任何后台同步结束后自动刷新首页，不再依赖 18 秒的本地轮询窗口。
+  useJobFinished(() => reloadAll(false))
 
   useEffect(() => {
     reloadAll(false)

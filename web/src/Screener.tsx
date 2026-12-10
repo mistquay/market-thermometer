@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BookmarkPlus, CandlestickChart, ChevronLeft, ChevronRight, Download, Filter, History, RefreshCw, RotateCcw, Star, Wallet, X } from 'lucide-react'
 import { api, ApiError, type FactorResearchResp, type FactorWeights, type ScreenerPreset, type ScreenerResp, type ScreenerRow, type BoardWithCount } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
+import { useJobFinished } from './hooks/useJobFinished'
 import { SetAlertButton } from './PriceAlerts'
 import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFactors'
 import { multiFactorHref, prefillFromScreener } from './multiFactor.mjs'
@@ -216,6 +217,9 @@ export default function Screener() {
     const t = window.setTimeout(() => run(f), 320)
     return () => window.clearTimeout(t)
   }, [f, run])
+
+  // WP-5 U3：后台同步结束后按当前条件重新筛选。
+  useJobFinished(() => run(f))
 
   const syncFundamentals = async () => {
     setFundamentalBusy(true)

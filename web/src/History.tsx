@@ -6,6 +6,7 @@ import EChart, { cssVar, type EChartsOption } from './EChart'
 import ERPChart from './ERPChart'
 import { pct } from './temperature'
 import { useTheme } from './theme'
+import { useJobFinished } from './hooks/useJobFinished'
 import GlobalMarketHistory from './GlobalMarketHistory'
 import StyleCompass from './StyleCompass'
 
@@ -53,6 +54,10 @@ export default function History() {
   useEffect(() => {
     api.scores().then(setData, (e) => setError(e.message))
   }, [])
+  // WP-5 U3：后台同步结束后重新加载温度历史。
+  useJobFinished(() => {
+    api.scores().then((next) => { setData(next); setError('') }, (e) => setError(e.message))
+  })
 
   const toggleIndex = (code: string) => {
     setActiveIndices((prev) => {
