@@ -470,24 +470,13 @@ func ThermometerPosition(ctx context.Context, st *store.Store, hub *ds.Hub, mkt 
 	if len(res.Days) == 0 {
 		return StrategyPosition{}, errors.New("还没有得分数据")
 	}
-	sp := StrategyPosition{}
-	for _, e := range res.Events {
-		switch {
-		case e.Type == engine.EvBuyDip && !e.Observe:
-			sp.Overlay, sp.LastSignal = p.Position.Step, e.Date+" 底部信号"
-		case e.Type == engine.EvSellPeak:
-			sp.Overlay, sp.LastSignal = -p.Position.Step, e.Date+" 顶部信号"
-		}
-	}
-	last := res.Days[len(res.Days)-1]
-	if last.Tier == "" {
-		// 估值档未知时不按“合理”档的底仓驱动调仓（Base 的回测语义保持不变，只在出建议时拦住）。
+	// 与首页仓位建议同一规则（engine.CurrentAdvice）。估值档未知时不按“合理”档的底仓驱动调仓。
+	advice, ok := engine.CurrentAdvice(res.Days, res.Events, p.Position)
+	if !ok {
 		return StrategyPosition{}, ErrValuationUnknown
 	}
-	sp.Date, sp.Tier = last.Date, last.Tier
-	sp.Base = p.Position.Base(last.Tier)
-	sp.Weight = math.Max(0, math.Min(1, sp.Base+sp.Overlay))
-	return sp, nil
+	last := res.Days[len(res.Days)-1]
+	return StrategyPosition{Date: last.Date, Tier: advice.Tier, Base: advice.Base, Overlay: advice.Overlay, Weight: advice.Weight, LastSignal: advice.LastSignal}, nil
 }
 
 func computeSimStats(initCash, equity float64, curve []sim.Point, bench []float64, orders []sim.Order) SimStats {

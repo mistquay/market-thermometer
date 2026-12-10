@@ -16,6 +16,10 @@ import {
   type Sufficiency,
 } from './api'
 import { BacktestSufficiencyNotice } from './BacktestSufficiencyNotice'
+import { backtestConclusion } from './backtestConclusion'
+import { BacktestConclusion } from './ui/BacktestConclusion'
+import { TermLabel } from './ui/Term'
+import { isInsufficient } from './ui/stateViewsModel'
 import EChart, { type EChartsOption } from './EChart'
 import BacktestVisuals from './BacktestVisuals'
 import { useLatest } from './hooks/useLatest'
@@ -751,6 +755,10 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
       {/* 第 3 层：全宽回测报告 */}
       {result && (
         <div className="space-y-4">
+          <BacktestConclusion conclusion={backtestConclusion({
+            from: result.summary.from || result.from, to: result.summary.to || result.to, cagr: result.summary.cagr, maxDD: result.summary.maxDD,
+            base: { label: benchmarkName ? `基准${benchmarkName}` : '买入持有', cagr: result.summary.benchCAGR }, insufficient: isInsufficient(sufficiency),
+          })} />
           <BacktestSufficiencyNotice value={sufficiency} />
           <ResearchReportActions report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} />
           <AIBacktestReviewButton kind="custom" report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} metrics={{ summary: result.summary, inSample: result.inSample, outSample: result.outSample }} />
@@ -766,7 +774,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
               { label: '轮次 / 仓位', val: `${result.summary.trades} 轮`, sub: `平均仓位 ${signedPct(result.summary.exposure, 0)}`, cls: '' },
             ].map((k) => (
               <div key={k.label} className="panel p-3.5">
-                <div className="text-[11px] text-[var(--ink-3)]">{k.label}</div>
+                <div className="text-[11px] text-[var(--ink-3)]"><TermLabel label={k.label} /></div>
                 <div className={`mt-1 text-lg font-bold mono ${k.cls || 'text-[var(--ink)]'}`}>{k.val}</div>
                 <div className="mt-0.5 text-[11px] mono text-[var(--ink-3)]">{k.sub}</div>
               </div>
