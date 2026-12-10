@@ -40,6 +40,7 @@ import { replaceHashQuery } from './hashRoute'
 import { isPageHash } from './navigationModel'
 import { DataBlockedNotice } from './PositionBlocked'
 import { InitProgress } from './InitProgress'
+import { TrackRecordChip } from './ui/TrackRecordChip'
 
 type GaugeZone = { from: number; to: number; color: string; label?: string }
 const overviewTabs = [
@@ -671,7 +672,7 @@ export default function Overview() {
         ...(data.positionBlocked ? [{ blocked: data.positionBlocked, affects: '估值、仓位建议' }] : []),
       ]} />
 
-      <section className="panel px-4 py-3.5" aria-label="市场概况">
+      <section className="panel px-4 py-3.5" aria-label="市场概况" data-ux-block="position">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <dl className="m-0 flex flex-wrap gap-x-8 gap-y-2">
             <div><dt className="muted text-xs">今日温度</dt><dd className="m-0 font-semibold">{data.temperatureBlocked ? <span className="text-sm text-[var(--warn)]" title={data.temperatureBlocked.reason}>暂时算不出</span> : <span className="text-xl tabular-nums" style={{ color: zone?.color }}>{fmt(d.tS, 1, '°')}</span>} <span className="text-xs">{zone?.label}</span></dd></div>
@@ -690,6 +691,7 @@ export default function Overview() {
             <a href="#/sim?action=rebalance" className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline"><Wallet size={13} />模拟盘调仓</a>
           </div>}
         </div>
+        {data.position && <div className="mt-2"><TrackRecordChip kind="position" /></div>}
       </section>
 
       {/* V11：首页只留重要资讯窄栏（重要度 ≥2 的 5 条），完整快讯流在资讯页 */}

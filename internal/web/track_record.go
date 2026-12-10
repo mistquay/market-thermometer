@@ -1,0 +1,310 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"market-thermometer/internal/backtest"
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/engine"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/screen"
+	"market-thermometer/internal/store"
+)
+
+// V6 信号战绩接口：回测战绩与上线后的真实跟踪战绩分开给。
+//
+// verdict 的口径：有回测时以回测为准（与回测页同一参数、同一默认设置的结果一致）；没有回测的信号类别
+// （告警、资讯、异动）在上线样本 ≥30 时按平均超额判断；都没有时为 insufficient。sufficient 只描述上线样本是否充足。
+
+const (
+	verdictBeats        = "beats_baseline"
+	verdictLags         = "lags_baseline"
+	verdictInsufficient = "insufficient"
+)
+
+// trackStrategy 是一条回测净值曲线的摘要。
+type trackStrategy struct {
+	Name     string  `json:"name"`
+	Label    string  `json:"label"`
+	CAGR     float64 `json:"cagr"`
+	TotalRet float64 `json:"totalRet"`
+	MaxDD    float64 `json:"maxDD"`
+}
+
+// trackBacktest 是回测战绩。Kind 区分结构：position（策略对基线）、timing（信号前向收益对无条件收益）、screener（预设对沪深300）。
+type trackBacktest struct {
+	Kind     string         `json:"kind"`
+	From     string         `json:"from"`
+	To       string         `json:"to"`
+	Strategy *trackStrategy `json:"strategy,omitempty"`
+	Baseline *trackStrategy `json:"baseline,omitempty"`
+	Hold     *trackStrategy `json:"hold,omitempty"`
+	// Excess 是相对基线的年化差（position、screener）或方向化前向收益相对无条件收益的差（timing）。
+	Excess float64 `json:"excess"`
+	// timing：信号次数、方向命中率与方向化平均前向收益
+	Signals int      `json:"signals,omitempty"`
+	HitRate *float64 `json:"hitRate,omitempty"`
+	AvgRet  *float64 `json:"avgRet,omitempty"`
+	BaseRet *float64 `json:"baseRet,omitempty"`
+	Horizon int      `json:"horizon,omitempty"`
+	Note    string   `json:"note,omitempty"`
+	Config  any      `json:"config,omitempty"`
+}
+
+type trackRecordResponse struct {
+	Kind       string         `json:"kind"`
+	Subject    string         `json:"subject"`
+	Horizon    int            `json:"horizon"`
+	Backtest   *trackBacktest `json:"backtest"`
+	Live       job.TrackLive  `json:"live"`
+	Sufficient bool           `json:"sufficient"`
+	Verdict    string         `json:"verdict"`
+	MinSamples int            `json:"minSamples"`
+	Reason     string         `json:"reason,omitempty"` // 回测不可用的原因（白话）
+}
+
+// trackBacktestCache 缓存温度计回测（仓位与择时共用一次 backtest.Run），按参数版本与最新收盘日失效。
+type trackBacktestCache struct {
+	mu    sync.Mutex
+	key   string
+	at    time.Time
+	res   backtest.Result
+	err   string
+	flock sync.Mutex // 同一时间只算一次
+}
+
+// trackRecord GET /api/track-record?kind=&subject=&horizon=
+func (s *Server) trackRecord(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	kind := strings.TrimSpace(q.Get("kind"))
+	if !job.ValidTrackKind(kind) {
+		writeErr(w, http.StatusBadRequest, "kind 须为 "+strings.Join(store.SignalKinds, " / "))
+		return
+	}
+	horizon := 20
+	if raw := q.Get("horizon"); raw != "" {
+		h, err := strconv.Atoi(raw)
+		if err != nil || !job.ValidTrackHorizon(h) {
+			writeErr(w, http.StatusBadRequest, "horizon 须为 1 / 5 / 20 / 60")
+			return
+		}
+		horizon = h
+	}
+	subject := strings.TrimSpace(q.Get("subject"))
+	if subject == "" && (kind == store.SignalPosition || kind == store.SignalTiming) {
+		subject = market.CN.ID
+	}
+	if len(subject) > 64 {
+		writeErr(w, http.StatusBadRequest, "subject 过长")
+		return
+	}
+	version := ""
+	if kind == store.SignalPosition || kind == store.SignalTiming {
+		p, err := s.store.ActiveParams(r.Context(), s.now())
+		if err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
+		version = p.Version() // 上线部分只统计生效参数发出的信号，与回测同一套规则
+	}
+	live, sufficient, err := job.LiveTrackRecord(r.Context(), s.store, kind, subject, version, horizon)
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	resp := trackRecordResponse{Kind: kind, Subject: subject, Horizon: horizon, Live: live, Sufficient: sufficient, MinSamples: job.TrackMinSamples}
+	resp.Backtest, resp.Reason = s.trackBacktestFor(r.Context(), kind, subject, horizon)
+	resp.Verdict = trackVerdict(resp.Backtest, live, sufficient)
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func trackVerdict(bt *trackBacktest, live job.TrackLive, sufficient bool) string {
+	if bt != nil {
+		if bt.Excess >= 0 {
+			return verdictBeats
+		}
+		return verdictLags
+	}
+	if sufficient {
+		v := live.AvgExcess
+		if v == nil {
+			v = live.AvgRet
+		}
+		if v != nil {
+			if *v >= 0 {
+				return verdictBeats
+			}
+			return verdictLags
+		}
+	}
+	return verdictInsufficient
+}
+
+func (s *Server) trackBacktestFor(ctx context.Context, kind, subject string, horizon int) (*trackBacktest, string) {
+	switch kind {
+	case store.SignalPosition, store.SignalTiming:
+		if subject != market.CN.ID {
+			return nil, "只有沪深300 温度计有回测"
+		}
+		res, reason := s.thermometerBacktest(ctx)
+		if reason != "" {
+			return nil, reason
+		}
+		if kind == store.SignalPosition {
+			return positionBacktest(res)
+		}
+		return timingBacktest(res, horizon)
+	case store.SignalScreener:
+		p, ok := screen.FindPreset(subject)
+		if !ok {
+			return nil, "只有内置选股方案有回测"
+		}
+		if p.Factor == "" {
+			return nil, "多因子截面回测只覆盖 A 股，ETF 方案没有回测"
+		}
+		cached, err := job.CachedPresetBacktest(ctx, s.store, p.ID)
+		if err != nil || cached == nil {
+			return nil, "回测在后台计算中（收盘后全市场日线到齐时自动开始）"
+		}
+		if cached.From == "" {
+			reason := "回测没有算出结果"
+			if len(cached.Warnings) > 0 {
+				reason += "：" + cached.Warnings[0]
+			}
+			return nil, reason
+		}
+		return &trackBacktest{Kind: store.SignalScreener, From: cached.From, To: cached.To,
+			Strategy: &trackStrategy{Name: p.ID, Label: p.Label, CAGR: cached.CAGR, MaxDD: cached.MaxDD},
+			Baseline: &trackStrategy{Name: "hs300", Label: "沪深300", CAGR: cached.BenchCAGR},
+			Excess:   cached.ExcessCAGR, Note: cached.Note}, ""
+	}
+	return nil, "这类信号没有历史回放，战绩从上线开始累计"
+}
+
+// thermometerBacktest 用生效参数跑一次温度计回测（与回测页默认设置一致：2014-01-01 起、下一交易日收盘成交、单边 5bp）。
+func (s *Server) thermometerBacktest(ctx context.Context) (backtest.Result, string) {
+	p, err := s.store.ActiveParams(ctx, s.now())
+	if err != nil {
+		return backtest.Result{}, "读取生效参数失败"
+	}
+	latest, _ := s.store.LastDate(ctx, ds.CNHS300Close)
+	key := p.Version() + "|" + latest
+	c := &s.trackBacktest
+	read := func() (backtest.Result, string, bool) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.key == key && time.Since(c.at) < 6*time.Hour {
+			return c.res, c.err, true
+		}
+		return backtest.Result{}, "", false
+	}
+	if res, reason, ok := read(); ok {
+		return res, reason
+	}
+	c.flock.Lock()
+	defer c.flock.Unlock()
+	if res, reason, ok := read(); ok {
+		return res, reason
+	}
+	res, reason := runThermometerBacktest(ctx, s, p)
+	if ctx.Err() == nil {
+		c.mu.Lock()
+		c.key, c.at, c.res, c.err = key, time.Now(), res, reason
+		c.mu.Unlock()
+	}
+	return res, reason
+}
+
+// trackBacktestConfig 是仓位与择时回测的设置（与回测页默认值一致）。
+func trackBacktestConfig(p engine.Params) backtest.Config {
+	cfg := backtest.DefaultConfig()
+	cfg.CostBps = 5
+	cfg.Horizons = job.TrackHorizons
+	cfg.Position = p.Position
+	return cfg
+}
+
+func runThermometerBacktest(ctx context.Context, s *Server, p engine.Params) (backtest.Result, string) {
+	days, _, err := job.LoadDays(ctx, s.store, s.hub, market.CN, p)
+	if err != nil || len(days) == 0 {
+		return backtest.Result{}, "核心指标历史还没同步完，暂时没有回测"
+	}
+	_, events := engine.RunSignals(days, p.SignalRules())
+	res := backtest.Run(days, events, trackBacktestConfig(p))
+	if res.Days == 0 {
+		return backtest.Result{}, "回测区间内没有数据"
+	}
+	return res, ""
+}
+
+func findStrategy(res backtest.Result, name string) *trackStrategy {
+	for _, st := range res.Strategies {
+		if st.Name == name {
+			return &trackStrategy{Name: st.Name, Label: st.Label, CAGR: st.CAGR, TotalRet: st.TotalRet, MaxDD: st.MaxDD}
+		}
+	}
+	return nil
+}
+
+// positionBacktest：仓位建议 = 分层持仓（估值底仓 + 温度加减仓），基线 = 只看估值档。
+func positionBacktest(res backtest.Result) (*trackBacktest, string) {
+	strategy, baseline := findStrategy(res, "layered"), findStrategy(res, "valuation")
+	if strategy == nil || baseline == nil {
+		return nil, "回测结果缺少分层持仓或估值基线"
+	}
+	strategy.Label, baseline.Label = "估值底仓 + 温度加减仓", "只看估值"
+	cfg := res.Config
+	return &trackBacktest{Kind: store.SignalPosition, From: res.From, To: res.To, Strategy: strategy, Baseline: baseline,
+		Hold: findStrategy(res, "hold"), Excess: strategy.CAGR - baseline.CAGR,
+		Config: map[string]any{"from": cfg.From, "costBps": cfg.CostBps, "execLag": cfg.ExecLag}}, ""
+}
+
+// timingBacktest：择时信号（底部 / 顶部）在 horizon 日后的方向化收益，对比同期任意一天的无条件收益。
+func timingBacktest(res backtest.Result, horizon int) (*trackBacktest, string) {
+	hi := -1
+	for i, h := range res.Config.Horizons {
+		if h == horizon {
+			hi = i
+		}
+	}
+	if hi < 0 || hi >= len(res.BaseRate) || res.BaseRate[hi].Mean == nil {
+		return nil, "回测区间太短，无法统计该期限"
+	}
+	base := *res.BaseRate[hi].Mean
+	var n, hitN int
+	var edge, ret, hits float64
+	for _, g := range res.Groups {
+		if g.Source != "thermometer" || g.Period != "all" || hi >= len(g.Horizons) {
+			continue
+		}
+		st := g.Horizons[hi]
+		if st.N == 0 || st.Mean == nil {
+			continue
+		}
+		side := float64(g.Side)
+		n += st.N
+		ret += side * *st.Mean * float64(st.N)
+		edge += side * (*st.Mean - base) * float64(st.N)
+		if st.WinRate != nil {
+			hits += *st.WinRate * float64(st.N)
+			hitN += st.N
+		}
+	}
+	if n == 0 {
+		return nil, "回测区间内没有正式择时信号"
+	}
+	avg := ret / float64(n)
+	out := &trackBacktest{Kind: store.SignalTiming, From: res.From, To: res.To, Signals: n, AvgRet: &avg, BaseRet: &base,
+		Excess: edge / float64(n), Horizon: horizon, Note: "方向化收益：底部信号看涨、顶部信号看跌；对比同期任意一天买入的无条件收益"}
+	if hitN > 0 {
+		v := hits / float64(hitN)
+		out.HitRate = &v
+	}
+	return out, ""
+}
