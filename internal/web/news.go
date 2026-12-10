@@ -159,7 +159,7 @@ func newsCodeKind(code string) string {
 
 // newsCounts 返回最近 24 小时各分类的事件数与未读数（资讯页左栏、顶栏铃铛共用）。
 func (s *Server) newsCounts(w http.ResponseWriter, r *http.Request) {
-	counts, err := s.store.NewsCounts(r.Context(), s.now())
+	counts, err := s.store.NewsCounts(r.Context(), s.now(), parseInt(r.URL.Query().Get("since")))
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
@@ -203,7 +203,7 @@ func (s *Server) newsRead(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	counts, err := s.store.NewsCounts(r.Context(), now)
+	counts, err := s.store.NewsCounts(r.Context(), now, parseInt(r.URL.Query().Get("since")))
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return

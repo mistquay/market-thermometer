@@ -93,13 +93,20 @@ func TestNewsReadStateAndUnreadWindow(t *testing.T) {
 	if err := st.MarkNewsUnread(ctx, []string{"cls:1"}); err != nil {
 		t.Fatal(err)
 	}
-	counts, err := st.NewsCounts(ctx, now)
+	counts, err := st.NewsCounts(ctx, now, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// 值得提醒：c1（重要）、c4（紧急）、c2（一般但与我相关）。
 	if counts.All.Total != 3 || counts.All.Unread != 3 || counts.All.Important != 2 || counts.All.Urgent != 1 || counts.All.UnreadNotable != 3 {
 		t.Fatalf("all counts=%+v", counts.All)
+	}
+	if counts.NotableSince != 3 {
+		t.Fatalf("since=0 时 notableSince 应等于全部值得提醒的未读：%d", counts.NotableSince)
+	}
+	// 铃铛只数 since 之后到达的：ws:1（5 分钟前）在 7 分钟前之后，c1（9–10 分钟前）与 c2（20 分钟前）不算。
+	if recent, _ := st.NewsCounts(ctx, now, now.Add(-7*time.Minute).UnixMilli()); recent.NotableSince != 1 || recent.All.UnreadNotable != 3 {
+		t.Fatalf("notableSince=%d unreadNotable=%d", recent.NotableSince, recent.All.UnreadNotable)
 	}
 	if counts.Mine.Total != 1 || counts.Mine.Unread != 1 {
 		t.Fatalf("mine counts=%+v", counts.Mine)
@@ -117,7 +124,7 @@ func TestNewsReadStateAndUnreadWindow(t *testing.T) {
 	if err := st.MarkNewsReadAll(ctx, 0, NewsCatMine, now); err != nil {
 		t.Fatal(err)
 	}
-	counts, _ = st.NewsCounts(ctx, now)
+	counts, _ = st.NewsCounts(ctx, now, 0)
 	if counts.Mine.Unread != 0 || counts.All.Unread != 2 {
 		t.Fatalf("after mine read-all=%+v / %+v", counts.Mine, counts.All)
 	}
@@ -125,7 +132,7 @@ func TestNewsReadStateAndUnreadWindow(t *testing.T) {
 	if err := st.MarkNewsReadAll(ctx, now.UnixMilli(), "", now); err != nil {
 		t.Fatal(err)
 	}
-	counts, _ = st.NewsCounts(ctx, now)
+	counts, _ = st.NewsCounts(ctx, now, 0)
 	if counts.All.Unread != 0 {
 		t.Fatalf("after read-all=%+v", counts.All)
 	}
@@ -133,7 +140,7 @@ func TestNewsReadStateAndUnreadWindow(t *testing.T) {
 	if _, err := st.SaveNews(ctx, []ds.NewsItem{{ID: "cls:2", Source: "cls_telegraph", TS: later.UnixMilli(), FirstSeen: later.UnixMilli(), Title: "国常会召开", Importance: 2, ClusterID: "c6", Market: "cn"}}); err != nil {
 		t.Fatal(err)
 	}
-	counts, _ = st.NewsCounts(ctx, later)
+	counts, _ = st.NewsCounts(ctx, later, 0)
 	if counts.All.Unread != 1 || counts.Categories[NewsCatMacro].Unread != 1 {
 		t.Fatalf("new item after watermark=%+v", counts)
 	}

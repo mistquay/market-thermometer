@@ -362,9 +362,9 @@ export const api = {
   },
   news: (opts: NewsQueryOptions = {}, signal?: AbortSignal) =>
     requestList<NewsItem>(`/api/news?${newsQuery(opts)}`, signal),
-  newsCounts: (signal?: AbortSignal) => request<NewsCounts>('GET', '/api/news/counts', undefined, signal),
+  newsCounts: (since = 0, signal?: AbortSignal) => request<NewsCounts>('GET', `/api/news/counts${since > 0 ? `?since=${Math.floor(since)}` : ''}`, undefined, signal),
   // V11：按 id 标已读（unread=true 撤销），或 all=true 把 before 之前（可限定分类）全部标为已读；返回最新计数。
-  markNewsRead: (body: { ids?: string[]; all?: boolean; before?: number; category?: string; unread?: boolean }) => request<NewsCounts>('POST', '/api/news/read', body),
+  markNewsRead: (body: { ids?: string[]; all?: boolean; before?: number; category?: string; unread?: boolean }, since = 0) => request<NewsCounts>('POST', `/api/news/read${since > 0 ? `?since=${Math.floor(since)}` : ''}`, body),
   newsFeedback: (id: string, expected: string) => request<{ ok: boolean }>('POST', '/api/news/feedback', { id, expected }),
   newsQuotes: (codes: string[], signal?: AbortSignal) =>
     request<Record<string, { price: number; changePct: number; trading: boolean; time: string }>>('GET', `/api/news/quotes?codes=${codes.slice(0, 50).join(',')}`, undefined, signal),

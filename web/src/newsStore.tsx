@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, type NewsCounts, type NewsItem } from './api'
 import { streamHub } from './hooks/streamHub'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
-import { defaultNewsNotify, readNewsNotify, type NewsNotifyConfig } from './notifyRules'
+import { defaultNewsNotify, readNewsNotify, RESTORE_WINDOW_MS, type NewsNotifyConfig } from './notifyRules'
+import { readStorage, writeStorage } from './safeStorage'
 
 /**
  * V11 全局资讯状态（方案第 9 节）：
@@ -24,6 +25,8 @@ type NewsState = {
   markUnread: (ids: string[]) => Promise<void>
   /** 全部标为已读（可限定分类或 mine），以当前时间为界。 */
   markAllRead: (category?: string) => Promise<void>
+  /** 打开通知中心：铃铛数字归零（只推进“看过”的时间点，不改变已读状态）。 */
+  markBellSeen: () => void
   /** 已读状态变化的版本号：资讯页据此重新拉取 read 标记。 */
   readVersion: number
   notify: NewsNotifyConfig
@@ -39,6 +42,7 @@ type NewsState = {
 const NewsContext = createContext<NewsState | null>(null)
 
 export const NEWS_NOTIFY_CHANGED = 'mt-news-notify-changed'
+const BELL_SEEN_KEY = 'mt-news-bell-seen-at'
 
 export function NewsProvider({ children }: { children: ReactNode }) {
   const [counts, setCounts] = useState<NewsCounts | null>(null)
@@ -50,10 +54,17 @@ export function NewsProvider({ children }: { children: ReactNode }) {
   const listeners = useRef(new Set<NewsListener>())
   const countsTimer = useRef<number | null>(null)
   const countsSeq = useRef(0)
+  // 铃铛数字 = 上次打开通知中心之后新到、仍未读、值得提醒的资讯；第一次用时按最近 2 小时算。
+  const bellSeenAt = useRef(Number(readStorage(BELL_SEEN_KEY)) || Date.now() - RESTORE_WINDOW_MS)
 
   const loadCounts = useCallback(() => {
     const seq = ++countsSeq.current
-    return api.newsCounts().then(next => { if (seq === countsSeq.current) setCounts(next) }, () => { /* 计数失败时保留上一次的数字 */ })
+    return api.newsCounts(bellSeenAt.current).then(next => { if (seq === countsSeq.current) setCounts(next) }, () => { /* 计数失败时保留上一次的数字 */ })
+  }, [])
+  const markBellSeen = useCallback(() => {
+    bellSeenAt.current = Date.now()
+    writeStorage(BELL_SEEN_KEY, String(bellSeenAt.current))
+    setCounts(current => current ? { ...current, notableSince: 0 } : current)
   }, [])
   // 新资讯一波一波到：2 秒内合并成一次计数请求。
   const refreshCounts = useCallback(() => {
@@ -106,10 +117,10 @@ export function NewsProvider({ children }: { children: ReactNode }) {
   }, [loadCounts, refreshCounts])
 
   const applyCounts = useCallback((next: NewsCounts) => { countsSeq.current += 1; setCounts(next); setReadVersion(v => v + 1) }, [])
-  const markRead = useCallback(async (ids: string[]) => { if (ids.length) applyCounts(await api.markNewsRead({ ids })) }, [applyCounts])
-  const markUnread = useCallback(async (ids: string[]) => { if (ids.length) applyCounts(await api.markNewsRead({ ids, unread: true })) }, [applyCounts])
+  const markRead = useCallback(async (ids: string[]) => { if (ids.length) applyCounts(await api.markNewsRead({ ids }, bellSeenAt.current)) }, [applyCounts])
+  const markUnread = useCallback(async (ids: string[]) => { if (ids.length) applyCounts(await api.markNewsRead({ ids, unread: true }, bellSeenAt.current)) }, [applyCounts])
   const markAllRead = useCallback(async (category?: string) => {
-    applyCounts(await api.markNewsRead({ all: true, before: Date.now(), category: category && category !== 'all' ? category : undefined }))
+    applyCounts(await api.markNewsRead({ all: true, before: Date.now(), category: category && category !== 'all' ? category : undefined }, bellSeenAt.current))
   }, [applyCounts])
   const setNotify = useCallback((cfg: NewsNotifyConfig) => {
     setNotifyState(cfg)
@@ -120,8 +131,8 @@ export function NewsProvider({ children }: { children: ReactNode }) {
   }, [])
   const subscribe = useCallback((fn: NewsListener) => { listeners.current.add(fn); return () => { listeners.current.delete(fn) } }, [])
 
-  const value = useMemo<NewsState>(() => ({ counts, refreshCounts, markRead, markUnread, markAllRead, readVersion, notify, notifyReady, sources, setNotify, history, addHistory, subscribe }),
-    [counts, refreshCounts, markRead, markUnread, markAllRead, readVersion, notify, notifyReady, sources, setNotify, history, addHistory, subscribe])
+  const value = useMemo<NewsState>(() => ({ counts, refreshCounts, markRead, markUnread, markAllRead, markBellSeen, readVersion, notify, notifyReady, sources, setNotify, history, addHistory, subscribe }),
+    [counts, refreshCounts, markRead, markUnread, markAllRead, markBellSeen, readVersion, notify, notifyReady, sources, setNotify, history, addHistory, subscribe])
   return <NewsContext.Provider value={value}>{children}</NewsContext.Provider>
 }
 

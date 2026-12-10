@@ -13,13 +13,15 @@ import { hashHref } from './stateViewsModel'
  * 点开是“通知中心”：本次会话弹出过的通知；还没有弹过时列出最新的未读重要资讯。点任意一条都会标为已读并收起。
  */
 export function NewsBell() {
-  const { counts, history, markRead, markAllRead } = useNews()
+  const { counts, history, markRead, markAllRead, markBellSeen } = useNews()
   const [open, setOpen] = useState(false)
   const [fallback, setFallback] = useState<NewsItem[] | null>(null)
   const panelRef = useRef<HTMLElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
-  // 铃铛只数“值得提醒”的未读（重要及紧急、与我相关）；全部未读每天上千条，在资讯页看。
-  const unread = counts?.all.unreadNotable ?? 0
+  // 铃铛只数上次打开通知中心之后新到、仍未读的重要及与我相关资讯；全部未读每天上千条，在资讯页看。
+  const unread = counts?.notableSince ?? 0
+  const notable = counts?.all.unreadNotable ?? 0
+  useEffect(() => { if (open) markBellSeen() }, [open, markBellSeen])
 
   useEffect(() => {
     if (!open) return
@@ -48,7 +50,7 @@ export function NewsBell() {
     return () => controller.abort()
   }, [open, history.length])
 
-  const label = unread > 0 ? `资讯：${unread} 条未读的重要或与我相关资讯` : '资讯：没有未读的重要资讯'
+  const label = unread > 0 ? `资讯：${unread} 条新的重要或与我相关资讯` : '资讯：没有新的重要资讯'
   const pick = (item?: NewsItem) => { if (item) void markRead([item.id]).catch(() => { /* 标记失败不阻断跳转 */ }) }
   return <>
     <button ref={buttonRef} type="button" className="topbar-btn relative w-8 justify-center px-0" aria-expanded={open} aria-label={label} title={label}
@@ -63,7 +65,7 @@ export function NewsBell() {
             <strong className="text-[13px]">通知中心</strong>
             <span className="muted ml-2 text-[11px]">{counts ? `24 小时内重要或与我相关 ${counts.all.unreadNotable} 条未读 · 全部未读 ${counts.all.unread}` : '正在读取未读数…'}</span>
           </div>
-          <button type="button" className="btn btn-ghost h-6 px-2 text-[11px]" disabled={unread === 0} onClick={() => { void markAllRead() }}>全部已读</button>
+          <button type="button" className="btn btn-ghost h-6 px-2 text-[11px]" disabled={notable === 0} onClick={() => { void markAllRead() }}>全部已读</button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">
           {history.length > 0

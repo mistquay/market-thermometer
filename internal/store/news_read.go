@@ -238,9 +238,12 @@ type NewsCounts struct {
 	All         NewsCount            `json:"all"`
 	Mine        NewsCount            `json:"mine"`
 	Categories  map[string]NewsCount `json:"categories"`
+	// NotableSince 是 since 之后到达、仍未读且值得提醒（重要度 ≥2 或与我相关）的事件数：顶栏铃铛的数字，
+	// 打开通知中心后由前端推进 since（不改变已读状态）。since 为 0 时等于 All.UnreadNotable。
+	NotableSince int `json:"notableSince"`
 }
 
-func (s *Store) NewsCounts(ctx context.Context, now time.Time) (NewsCounts, error) {
+func (s *Store) NewsCounts(ctx context.Context, now time.Time, since int64) (NewsCounts, error) {
 	windowStart := now.Add(-NewsUnreadWindow).UnixMilli()
 	readFloor := s.newsReadFloor(ctx, now.UnixMilli())
 	out := NewsCounts{WindowStart: windowStart, Categories: map[string]NewsCount{}}
@@ -257,15 +260,17 @@ func (s *Store) NewsCounts(ctx context.Context, now time.Time) (NewsCounts, erro
 )
 SELECT %s COUNT(DISTINCT k), COUNT(DISTINCT CASE WHEN NOT rd THEN k END),
  COUNT(DISTINCT CASE WHEN imp>=2 THEN k END), COUNT(DISTINCT CASE WHEN imp>=3 THEN k END),
- COUNT(DISTINCT CASE WHEN NOT rd AND (imp>=2 OR mine) THEN k END)
+ COUNT(DISTINCT CASE WHEN NOT rd AND (imp>=2 OR mine) THEN k END),
+ COUNT(DISTINCT CASE WHEN NOT rd AND (imp>=2 OR mine) AND fs>` + strconv.FormatInt(max(since, 0), 10) + ` THEN k END)
 FROM f %s`
-	scan := func(row interface{ Scan(...any) error }, c *NewsCount) error {
-		return row.Scan(&c.Total, &c.Unread, &c.Important, &c.Urgent, &c.UnreadNotable)
+	var ignore int
+	scan := func(row interface{ Scan(...any) error }, c *NewsCount, since *int) error {
+		return row.Scan(&c.Total, &c.Unread, &c.Important, &c.Urgent, &c.UnreadNotable, since)
 	}
-	if err := scan(s.db.QueryRowContext(ctx, fmt.Sprintf(base, "", ""), windowStart), &out.All); err != nil {
+	if err := scan(s.db.QueryRowContext(ctx, fmt.Sprintf(base, "", ""), windowStart), &out.All, &out.NotableSince); err != nil {
 		return out, err
 	}
-	if err := scan(s.db.QueryRowContext(ctx, fmt.Sprintf(base, "", "WHERE mine"), windowStart), &out.Mine); err != nil {
+	if err := scan(s.db.QueryRowContext(ctx, fmt.Sprintf(base, "", "WHERE mine"), windowStart), &out.Mine, &ignore); err != nil {
 		return out, err
 	}
 	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(base, "cat,", "GROUP BY cat"), windowStart)
@@ -276,7 +281,7 @@ FROM f %s`
 	for rows.Next() {
 		var cat string
 		var c NewsCount
-		if err := rows.Scan(&cat, &c.Total, &c.Unread, &c.Important, &c.Urgent, &c.UnreadNotable); err != nil {
+		if err := rows.Scan(&cat, &c.Total, &c.Unread, &c.Important, &c.Urgent, &c.UnreadNotable, &ignore); err != nil {
 			return out, err
 		}
 		if !IsNewsCategory(cat) {

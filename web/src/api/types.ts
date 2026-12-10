@@ -704,7 +704,7 @@ export type NewsItem = {
   category?: string; read?: boolean; mine?: boolean; names?: Record<string, string>
 }
 export type NewsCount = { total: number; unread: number; important: number; urgent: number; unreadNotable: number }
-export type NewsCounts = { windowStart: number; all: NewsCount; mine: NewsCount; categories: Record<string, NewsCount> }
+export type NewsCounts = { windowStart: number; all: NewsCount; mine: NewsCount; categories: Record<string, NewsCount>; notableSince: number }
 export type NewsNotifyConfigDTO = { thresholds: Record<string, number>; mineBoost?: boolean | null; perMinute: number; quietStart: string; quietEnd: string }
 
 export type SecuritySeries = {
