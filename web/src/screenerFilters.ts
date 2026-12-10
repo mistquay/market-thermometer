@@ -124,3 +124,17 @@ export function clearScreenerSession(storage: StorageArea | StorageLike = 'sessi
 export function isDefaultScreenerFilter(filter: ScreenerFilter): boolean {
   return JSON.stringify(cleanScreenerFilter(filter)) === JSON.stringify(SCREENER_INIT)
 }
+
+/** 不算“条件”的字段：排序、条数只决定怎么排，不决定选出谁。 */
+const NON_CONDITION_KEYS = new Set<keyof ScreenerFilter>(['sort', 'desc', 'limit', 'factorWeights'])
+
+/** 与默认值不同的筛选条件个数（V13“自定义条件（已设 N 项）”）；综合打分模式算 1 项。 */
+export function customConditionCount(filter: ScreenerFilter): number {
+  let n = filter.factorWeights ? 1 : 0
+  for (const [key, def] of Object.entries(SCREENER_INIT) as [keyof ScreenerFilter, unknown][]) {
+    if (NON_CONDITION_KEYS.has(key)) continue
+    const v = filter[key]
+    if (v !== def && !(typeof v === 'string' && v.trim() === '' && def === '')) n++
+  }
+  return n
+}

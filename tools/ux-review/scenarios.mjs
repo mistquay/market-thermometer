@@ -146,6 +146,8 @@ export const SCENARIOS = [
       await h.page.waitForFunction(() => !/因子研究计算中/.test(document.body.innerText), null, { timeout: 120000 }).catch(() => h.note('因子研究 120 秒内没有算完'))
       await h.settle()
       await h.shot('factor-research')
+      const conclusion = await h.find(['[data-ux-block="factor-conclusion"]'], { timeout: 3000 })
+      h.note(conclusion ? `因子研究结论：${(await conclusion.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 120)}` : '因子研究没有一句话结论（数据不足时应显示缺什么、怎么补）')
       await h.check('因子研究')
     },
   },
