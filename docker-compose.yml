@@ -5,15 +5,19 @@ services:
     container_name: market-thermometer
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      # 只绑定宿主机回环地址：首次初始化管理员口令前，不要把端口暴露到公网。
+      # 对外访问请走 Tailscale 等内网通道，或在宿主机上用 Caddy / Nginx 反代并启用 HTTPS。
+      - "127.0.0.1:8080:8080"
     environment:
       TZ: Asia/Shanghai
       MT_DB: /app/data/mt.db
+      # 容器内监听地址必须是 0.0.0.0，否则端口映射无法转发；对外暴露范围由上面的 ports 控制
       MT_LISTEN: 0.0.0.0:8080
       # 反向代理域名按逗号分隔，IP 字面量会自动允许
       # MT_ALLOWED_HOSTS: research.example.com
     volumes:
-      # 持久化 SQLite 主库（mt.db）、高频盘口库（mt-tick.db）与日志
+      # 持久化主库（mt.db）、分析库（market.duckdb）、高频盘口库（tick.duckdb）与日志
+      # 当前镜像为 CGO_ENABLED=0 构建，market.duckdb / tick.duckdb 实际是 SQLite 格式，与 DuckDB 版本的数据文件互不兼容
       # 镜像以 distroless nonroot (65532:65532) 运行；若宿主机挂载目录无写权限可执行: chown -R 65532:65532 ./data
       - ./data:/app/data
     # 若部署在 Caddy / Nginx 反向代理之后，可取消下方注释启用 -trust-proxy
