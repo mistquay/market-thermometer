@@ -138,8 +138,8 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
               type="button"
               onClick={() => setShowPwd((v) => !v)}
               className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[var(--ink-3)] hover:text-[var(--ink)]"
-              tabIndex={-1}
-              aria-label={showPwd ? '隐藏口令' : '显示口令'}
+              aria-label="显示口令"
+              aria-pressed={showPwd}
             >
               {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
