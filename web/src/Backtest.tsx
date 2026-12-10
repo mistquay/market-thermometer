@@ -26,6 +26,9 @@ import { strategyLacksData } from './backtestRows'
 import { replaceHashQuery } from './hashRoute'
 import { useLatest } from './hooks/useLatest'
 import { isPageHash } from './navigationModel'
+import { backtestConclusion, thermoBaseline } from './backtestConclusion'
+import { BacktestConclusion } from './ui/BacktestConclusion'
+import { Term } from './ui/Term'
 
 type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean }
 type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
@@ -709,6 +712,16 @@ export default function Backtest() {
   const focusStrat = activeStratObj ?? layered ?? thermo
   const strategyForVisuals = r?.strategies.find((strategy) => strategy.name === visualStrategy) ?? focusStrat
   const benchmarkRet = r?.benchmark && r.benchmark.length > 0 ? r.benchmark[r.benchmark.length - 1] - 1 : null
+  // V14：结果第一行是白话结论——选中的策略（默认分层持仓）对照“只看估值”（只看估值本身对照买入持有）。
+  const conclusionBase = focusStrat ? thermoBaseline(focusStrat.name) : null
+  const conclusionBaseStrat = conclusionBase ? stratOf(conclusionBase.name) : undefined
+  const conclusion = r && r.days > 0 && focusStrat && !strategyLacksData(focusStrat, runInsufficient)
+    ? backtestConclusion({
+      subject: `「${STRAT_META[focusStrat.name]?.short ?? focusStrat.label}」`, from: r.from, to: r.to, cagr: focusStrat.cagr, maxDD: focusStrat.maxDD,
+      base: conclusionBase && conclusionBaseStrat && !strategyLacksData(conclusionBaseStrat, runInsufficient) ? { label: conclusionBase.label, cagr: conclusionBaseStrat.cagr } : null,
+      insufficient: runInsufficient,
+    })
+    : null
 
   const shownGroups = SCHEMA.filter((g) => !g.advanced || showAdvanced)
 
@@ -811,6 +824,7 @@ export default function Backtest() {
                 <button
                   type="button"
                   className="btn btn-primary h-7 px-2.5 text-xs"
+                  data-ux-block="run-backtest"
                   disabled={busy || !params}
                   onClick={() => run(params)}
                 >
@@ -1083,6 +1097,7 @@ export default function Backtest() {
 
         {/* 右侧：核心结论 KPI + 工作区 Tab */}
         <div className="flex min-w-0 flex-col gap-4">
+          <BacktestConclusion conclusion={conclusion} />
           {r && r.days > 0 && focusStrat && (
             <KpiStrip
               aria-label="回测核心结论"
@@ -1230,16 +1245,16 @@ export default function Backtest() {
                           </button>
                         </th>
                         <th>策略</th>
-                        <th className="num">总收益</th>
-                        <th className="num">年化收益</th>
-                        <th className="num">最大回撤</th>
-                        <th className="num">夏普</th>
-                        <th className="num">Sortino</th>
-                        <th className="num">Calmar</th>
-                        <th className="num">信息比率</th>
-                        <th className="num">累计换手</th>
-                        <th className="num">平均仓位</th>
-                        <th className="num">调仓次数</th>
+                        <th className="num"><Term k="totalRet">总收益</Term></th>
+                        <th className="num"><Term k="cagr">年化收益</Term></th>
+                        <th className="num"><Term k="maxDD">最大回撤</Term></th>
+                        <th className="num"><Term k="sharpe">夏普</Term></th>
+                        <th className="num"><Term k="sortino">Sortino</Term></th>
+                        <th className="num"><Term k="calmar">Calmar</Term></th>
+                        <th className="num"><Term k="infoRatio">信息比率</Term></th>
+                        <th className="num"><Term k="turnover">累计换手</Term></th>
+                        <th className="num"><Term k="exposure">平均仓位</Term></th>
+                        <th className="num"><Term k="switches">调仓次数</Term></th>
                         <th className="num">买卖点明细</th>
                       </tr>
                     </thead>
