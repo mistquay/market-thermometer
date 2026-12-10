@@ -483,6 +483,12 @@ func (r *Runner) score(ctx context.Context, state, detail *string) {
 		return
 	}
 	r.update(func(s *Status) { s.Current = "score" })
+	// 打分前检查输入完整性：缺什么写进日志，首页与数据页据此说明，而不是只显示“完成”。
+	if inputs, err := CheckCoreInputs(ctx, r.store, r.runtime(ctx).hub, r.mkt, r.now(), r.runtime(ctx).hasStocks()); err == nil {
+		if summary := inputSummary(inputs); summary != "" {
+			r.logf("输入检查：%s", summary)
+		}
+	}
 	res, err := Score(ctx, r.store, r.runtime(ctx).hub, r.mkt, r.now())
 	if err != nil {
 		r.logf("✗ 打分失败：%v", err)
@@ -527,22 +533,26 @@ func (r *Runner) finishHeld(id int64, state, detail string) *Status {
 	return &status
 }
 
+// metricFrom 返回一项指标本次同步的起点：full 或本地历史不足 coreMinHistory 个交易日时从 backfill_start 拉起，
+// 否则从本地最新日期往前 incrementalOverlap 天增量拉取。
 func (r *Runner) metricFrom(ctx context.Context, metric ds.MetricID, full bool) (time.Time, error) {
 	from := r.runtime(ctx).start
-	if !full {
-		last, err := r.store.LastDate(ctx, metric)
-		if err != nil {
-			return time.Time{}, err
-		}
-		if last != "" {
-			t, err := time.Parse("2006-01-02", last)
-			if err != nil {
-				return time.Time{}, err
-			}
-			from = t.AddDate(0, 0, -incrementalOverlap)
-		}
+	if full {
+		return from, nil
 	}
-	return from, nil
+	cov, err := r.store.Coverage(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	count, _, last, _ := metricHistory(cov, metric)
+	if count < coreMinHistory || last == "" {
+		return from, nil
+	}
+	t, err := time.Parse(time.DateOnly, last)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return t.AddDate(0, 0, -incrementalOverlap), nil
 }
 
 func (r *Runner) syncOne(ctx context.Context, m ds.Metric, from, to time.Time, primaryBudget time.Duration) error {

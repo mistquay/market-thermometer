@@ -182,12 +182,21 @@ export type Overview = {
   paramsName?: string
   params: Params
   raw?: { pe?: number | null; peDate?: string; peDegraded?: boolean; bondY10?: number | null; bondDate?: string }
-  position?: { tier: string; base: number; overlay: number; weight: number; lastSignal?: string }
+  /** 估值档未知时为 null（后端不再按“合理”档冒充 50%），原因见 positionBlocked。 */
+  position?: { tier: string; base: number; overlay: number; weight: number; lastSignal?: string } | null
+  positionBlocked?: { reason: string; missing: string[]; fix: { action: 'sync-core'; label: string; estimate?: string } }
+  /** V3：打分输入完整性（收盘价、PE、国债、成交额、流通市值、两融、广度）。 */
+  inputs?: CoreInput[]
   last?: DayScore
   prev?: DayScore
   recent?: { date: string; close: Num; tS: Num; v: Num; erp?: Num }[]
   phase?: string
   recentEvents?: SignalEvent[] | null
+}
+export type CoreInputStatus = 'ok' | 'stale' | 'short' | 'missing' | 'disabled'
+export type CoreInput = {
+  role: string; metric: string; label: string; status: CoreInputStatus; count: number
+  first?: string; latest?: string; expected?: string; source?: string; affects: string; note?: string
 }
 export type ModelHealth = { status: 'green' | 'yellow' | 'red'; message: string; generatedAt: string; periods: { key: string; label: string; from: string; to: string; thermometer: number; layered: number; valuation: number; hold: number; ma200: number; excessValuation: number; excessHold: number; excessMA200: number; maxDDDiff: number; sharpeDiff: number }[] }
 
