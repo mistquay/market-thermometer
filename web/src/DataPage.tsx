@@ -331,7 +331,7 @@ export default function DataPage() {
         <section className="panel overflow-hidden" aria-label="需要处理的数据">
           <div className="panel-head border-b border-[var(--line)]">
             <strong>需要处理</strong>
-            <span className="muted text-xs">按严重程度排列；修复在后台进行，可以离开本页</span>
+            <span className="muted text-xs">核心指标在前，其余按严重程度排列；修复在后台进行，可以离开本页</span>
           </div>
           <div className="grid gap-px bg-[var(--line)] sm:grid-cols-2 xl:grid-cols-3">
             {attention.map((domain) => (

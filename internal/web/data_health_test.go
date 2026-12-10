@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -202,5 +203,49 @@ func TestInitPhaseDomainsOnlyCoverUnfinishedWork(t *testing.T) {
 	}
 	if initPhaseDomains("watchlist") != nil {
 		t.Fatal("watchlist phase does not own a health domain")
+	}
+}
+
+// 可疑规则端到端（两种分析引擎都会跑到 LatestMetricPoints 与 StockDayCounts）：
+// 成交额最后一天是前一天的 6 倍 → core.amount 可疑；当天有日线的证券数比前一交易日少一半 → 全市场日线写明骤降。
+func TestDataHealthSuspectRulesEndToEnd(t *testing.T) {
+	now := time.Date(2026, 12, 10, 20, 0, 0, 0, ds.Shanghai)
+	h, st, _ := newHealthServer(t, now)
+	ctx := t.Context()
+	amount := weekdayPoints("2025-11-03", 400, 1e12)
+	for amount[len(amount)-1].Date > "2026-12-10" {
+		amount = amount[:len(amount)-1]
+	}
+	if amount[len(amount)-1].Date != "2026-12-10" {
+		t.Fatalf("fixture should end on the expected date: %s", amount[len(amount)-1].Date)
+	}
+	amount[len(amount)-1].Value = 6e12
+	if _, err := st.UpsertPoints(ctx, ds.CNCSIAllAmount, "csindex", amount, now); err != nil {
+		t.Fatal(err)
+	}
+	var list []ds.Stock
+	bars := map[string][]ds.StockBar{}
+	for i := range 10 {
+		code := fmt.Sprintf("6000%02d", i)
+		list = append(list, ds.Stock{Code: code, Kind: ds.KindStock})
+		bars[code] = []ds.StockBar{{Date: "2026-12-09", Close: 10, Mult: 1}}
+		if i < 5 {
+			bars[code] = append(bars[code], ds.StockBar{Date: "2026-12-10", Close: 10.1, Mult: 1})
+		}
+	}
+	if err := st.UpsertStockList(ctx, list, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "test", bars); err != nil {
+		t.Fatal(err)
+	}
+	res := getHealth(t, h, testAdminCookies(t, h))
+	amt := healthDomain(t, res, "core.amount")
+	if amt.Status != job.HealthSuspect || !strings.Contains(amt.Detail, "6.0 倍") || amt.Fix == nil {
+		t.Fatalf("amount jump should be suspect: %+v", amt)
+	}
+	stocks := healthDomain(t, res, job.HealthDomainStocks)
+	if stocks.Status == job.HealthOK || !strings.Contains(stocks.Detail, "比前一交易日 10 只少 50%") {
+		t.Fatalf("coverage drop should be described: %+v", stocks)
 	}
 }
