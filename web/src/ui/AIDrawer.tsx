@@ -36,7 +36,7 @@ export default function AIDrawer({ onClose }: { onClose: () => void }) {
   const fullHref = chat.sessionId ? `#/ai?session=${chat.sessionId}` : '#/ai'
 
   return (
-    <div className="flex max-h-[calc(100vh-5.5rem)] min-h-0 flex-col">
+    <div className="flex max-h-[calc(100dvh-7rem)] min-h-0 flex-col">
       <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <Sparkles className="h-4 w-4 text-[var(--accent)]" />
