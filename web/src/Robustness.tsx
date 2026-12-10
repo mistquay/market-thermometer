@@ -1,6 +1,7 @@
 import { dir, signedPct } from './fmt'
 import { Fragment, useState } from 'react'
 import { api, type FullParams, type RobustOutcome, type RobustResp } from './api'
+import { useLatest } from './hooks/useLatest'
 
 const strat = (o: RobustOutcome | undefined, name: string) => o?.strategies.find((s) => s.name === name)
 
@@ -10,15 +11,21 @@ export default function Robustness({ params, from, split }: { params: FullParams
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
+  // WP-8 U13：稳健性检验可取消，卸载时自动中止。
+  const request = useLatest()
+  const cancel = () => { request.cancel(); setBusy(false) }
+
   const run = async () => {
+    const task = request.start()
     setBusy(true)
     setError('')
     try {
-      setRes(await api.robust(params, { from, split }))
+      const out = await api.robust(params, { from, split }, task.signal)
+      if (task.current()) setRes(out)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      if (task.current()) setError(e instanceof Error ? e.message : String(e))
     } finally {
-      setBusy(false)
+      if (task.current()) setBusy(false)
     }
   }
 
@@ -58,6 +65,7 @@ export default function Robustness({ params, from, split }: { params: FullParams
         <button className="btn" style={{ marginLeft: 'auto' }} disabled={busy || !params} onClick={run}>
           {busy ? '计算中…' : res ? '重新计算' : '运行稳健性检验'}
         </button>
+        {busy && <button type="button" className="btn btn-ghost" onClick={cancel} title="中止本次稳健性检验">取消</button>}
       </div>
       {error && <div className="error" role="alert" style={{ margin: '0 16px 12px' }}>{error}</div>}
       {res && base && (

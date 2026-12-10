@@ -43,3 +43,16 @@ test('a request that outlives its default timeout fails with ApiError 408', asyn
   t.mock.timers.tick(DEFAULT_TIMEOUT_MS)
   await assert.rejects(pending, (err) => err instanceof ApiError && err.status === 408)
 })
+
+test('backtest, robustness and ablation runs can be cancelled by the caller (WP-8 U13)', async () => {
+  globalThis.fetch = (_url, init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+  })
+  const config = { from: '2015-01-01', split: '2021-01-01' }
+  for (const call of [api.backtest, api.robust, api.ablation]) {
+    const ctrl = new AbortController()
+    const pending = call(null, config, ctrl.signal)
+    ctrl.abort()
+    await assert.rejects(pending, (err) => err.name === 'AbortError' && !(err instanceof ApiError))
+  }
+})

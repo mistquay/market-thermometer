@@ -22,6 +22,7 @@ import { EmptyState } from './ui/StateViews'
 import { KpiStrip } from './ui/KpiStrip'
 import { toneOf } from './ui/stateViewsModel'
 import { replaceHashQuery } from './hashRoute'
+import { useLatest } from './hooks/useLatest'
 
 type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean }
 type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
@@ -244,12 +245,20 @@ export default function Backtest() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
+  // WP-8 U13：主回测与消融可取消；新一次运行会中止上一次，卸载时自动中止。
+  const runRequest = useLatest()
+  const ablationRequest = useLatest()
+  const cancelRun = useCallback(() => { runRequest.cancel(); setBusy(false) }, [runRequest])
+  const cancelAblation = useCallback(() => { ablationRequest.cancel(); setAblationBusy(false) }, [ablationRequest])
+
   const run = useCallback(
     async (p: FullParams | null) => {
+      const task = runRequest.start()
       setBusy(true)
       setError('')
       try {
-        const out = await api.backtest(p, { from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark })
+        const out = await api.backtest(p, { from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark }, task.signal)
+        if (!task.current()) return
         // 空库或区间内没有数据时后端返回空结果（200），按空状态处理而不是报错，并引导去同步。
         const empty = !out.result.dates?.length || !out.result.strategies?.length
         setNoData(empty)
@@ -264,28 +273,31 @@ export default function Backtest() {
           return valid.length > 0 ? valid : allNames
         })
       } catch (e) {
+        if (!task.current()) return
         setNoData(false)
         setError(e instanceof Error ? e.message : String(e))
       } finally {
-        setBusy(false)
+        if (task.current()) setBusy(false)
       }
     },
-    [from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark],
+    [from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark, runRequest],
   )
 
   const runAblation = useCallback(
     async (p: FullParams | null) => {
+      const task = ablationRequest.start()
       setAblationBusy(true)
       setError('')
       try {
-        setAblation(await api.ablation(p, { from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark }))
+        const out = await api.ablation(p, { from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark }, task.signal)
+        if (task.current()) setAblation(out)
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        if (task.current()) setError(e instanceof Error ? e.message : String(e))
       } finally {
-        setAblationBusy(false)
+        if (task.current()) setAblationBusy(false)
       }
     },
-    [from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark],
+    [from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark, ablationRequest],
   )
 
   const loadMeta = useCallback(() => {
@@ -801,6 +813,12 @@ export default function Backtest() {
                   <Play className="h-3 w-3" />
                   {busy ? '计算中…' : '运行回测'}
                 </button>
+                {busy && (
+                  <button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={cancelRun} title="中止本次回测计算">
+                    <X className="h-3 w-3" />
+                    取消
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1400,6 +1418,12 @@ export default function Backtest() {
                   <Play className="h-3.5 w-3.5" />
                   {ablationBusy ? '计算中…' : '重跑拆解'}
                 </button>
+                {ablationBusy && (
+                  <button type="button" className="btn btn-ghost" onClick={cancelAblation} title="中止本次消融计算">
+                    <X className="h-3.5 w-3.5" />
+                    取消
+                  </button>
+                )}
               </div>
               {ablation ? (
                 <>
