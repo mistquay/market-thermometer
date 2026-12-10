@@ -93,7 +93,7 @@ function HistoryRow({ record, onPick }: { record: NotificationRecord; onPick: (i
     return (
       <li className="border-b border-[var(--line)] px-3 py-2 text-xs last:border-b-0">
         <div className="muted mb-0.5 flex gap-2 text-[11px]"><span className="mono">{time}</span><span>{record.kind === 'away' ? '离开期间汇总' : '已合并'}</span></div>
-        <a className="no-underline" href="#/news?unread=1">另有 {items.length} 条资讯达到通知级别 · 查看</a>
+        <a className="no-underline" href="#/news?category=all&unread=1">另有 {items.length} 条资讯达到通知级别 · 查看</a>
       </li>
     )
   }
