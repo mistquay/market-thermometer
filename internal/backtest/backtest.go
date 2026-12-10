@@ -313,33 +313,25 @@ func strategies(days []engine.Day, events []engine.Event, ma []float64, lo, hi i
 	n := hi - lo
 	pp := cfg.Position
 	thermo := make([]float64, len(days))
-	layered := make([]float64, len(days))
-	pos, overlay := false, 0.0
+	pos := false
 	evAt := map[int][]engine.Event{}
 	for _, e := range events {
 		evAt[e.Idx] = append(evAt[e.Idx], e)
 	}
-	valuation := make([]float64, len(days))
-	vpos := false
 	for i := range days {
 		for _, e := range evAt[i] {
 			switch {
 			case e.Type == engine.EvBuyDip && !e.Observe:
-				pos, overlay = true, pp.Step
+				pos = true
 			case e.Type == engine.EvSellPeak:
-				pos, overlay = false, -pp.Step
+				pos = false
 			}
 		}
 		thermo[i] = b2f(pos)
-		layered[i] = math.Max(0, math.Min(1, pp.Base(days[i].Tier)+overlay))
-		switch days[i].Tier {
-		case engine.TierCheap:
-			vpos = true
-		case engine.TierExpensive:
-			vpos = false
-		}
-		valuation[i] = b2f(vpos)
 	}
+	// 分层持仓与只看估值用 engine 的同一套规则函数：首页仓位建议、模拟盘调仓与这里的回测一致。
+	layered := engine.LayeredWeights(days, events, pp)
+	valuation := engine.ValuationWeights(days)
 	maPos := make([]float64, len(days))
 	for i := range days {
 		maPos[i] = b2f(!math.IsNaN(ma[i]) && days[i].Close > ma[i])

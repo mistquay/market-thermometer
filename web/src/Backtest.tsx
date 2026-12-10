@@ -162,8 +162,8 @@ const SCHEMA: Group[] = [
 
 const STRAT_META: Record<string, { short: string; colorVar: string; rule: string }> = {
   thermometer: { short: '纯温度计', colorVar: '--accent', rule: '仅靠温度计底部信号满仓，顶部信号空仓' },
-  layered: { short: '分层持仓', colorVar: '--t-cold-2', rule: '按估值档设定底仓，再用温度计底部/顶部信号加减仓（核心推荐）' },
-  valuation: { short: '纯估值档', colorVar: '--t-hot-1', rule: '估值进入便宜档满仓，进入昂贵档空仓' },
+  layered: { short: '分层持仓', colorVar: '--t-cold-2', rule: '按估值档设定底仓，再用温度计底部/顶部信号加减仓（V14b 之前的默认仓位规则；走步校准仍跑输纯估值档）' },
+  valuation: { short: '纯估值档', colorVar: '--t-hot-1', rule: '估值进入便宜档满仓，进入昂贵档空仓，合理档维持上一档（V14b 起的默认仓位规则）' },
   ma200: { short: '200日均线', colorVar: '--dim-2', rule: '收盘价站上 200 日均线满仓，跌破空仓' },
   hold: { short: '买入持有', colorVar: '--ink-2', rule: '全程 100% 满仓持有沪深300（基准对照）' },
 }

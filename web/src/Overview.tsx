@@ -41,6 +41,7 @@ import { isPageHash } from './navigationModel'
 import { DataBlockedNotice } from './PositionBlocked'
 import { InitProgress } from './InitProgress'
 import { TrackRecordChip } from './ui/TrackRecordChip'
+import { positionRuleNote } from './ui/trackRecordModel'
 
 type GaugeZone = { from: number; to: number; color: string; label?: string }
 const overviewTabs = [
@@ -691,7 +692,7 @@ export default function Overview() {
             <a href="#/sim?action=rebalance" className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline"><Wallet size={13} />模拟盘调仓</a>
           </div>}
         </div>
-        {data.position && <div className="mt-2"><TrackRecordChip kind="position" /></div>}
+        {data.position && <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1"><TrackRecordChip kind="position" />{positionRuleNote(data.position.rule) && <span className="text-xs text-[var(--ink-2)]" data-ux-block="position-rule">{positionRuleNote(data.position.rule)} <a href="#/strategy">看各信号战绩</a></span>}</div>}
       </section>
 
       <section className="panel mt-4 p-4" aria-label="最新快讯"><div className="panel-head mb-2"><strong>最新快讯</strong><span className="muted text-xs">最多显示 10 条</span></div><NewsList limit={10} compact /></section>

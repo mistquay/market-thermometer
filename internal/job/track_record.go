@@ -60,8 +60,9 @@ func appendSignal(ctx context.Context, st *store.Store, rec store.SignalRecord, 
 	return inserted
 }
 
-// PositionAdvice 是收盘后的仓位建议（与首页 /api/overview 的 position 同一规则：估值底仓 + 最近一次择时信号的加减仓）。
+// PositionAdvice 是收盘后的仓位建议（与首页 /api/overview 的 position 同一规则，见 engine.CurrentAdvice）。
 type PositionAdvice struct {
+	Rule       string  `json:"rule,omitempty"`
 	Tier       string  `json:"tier"`
 	Base       float64 `json:"base"`
 	Overlay    float64 `json:"overlay"`
@@ -71,21 +72,11 @@ type PositionAdvice struct {
 
 // CurrentPosition 按最新一天的估值档与全部择时事件得出仓位建议；估值档未知时不给（V3：不用“合理”档冒充）。
 func CurrentPosition(days []engine.Day, events []engine.Event, p engine.Params) (PositionAdvice, bool) {
-	n := len(days)
-	if n == 0 || days[n-1].Tier == "" {
+	a, ok := engine.CurrentAdvice(days, events, p.Position)
+	if !ok {
 		return PositionAdvice{}, false
 	}
-	overlay, last := 0.0, ""
-	for _, e := range events {
-		switch {
-		case e.Type == engine.EvBuyDip && !e.Observe:
-			overlay, last = p.Position.Step, e.Date+" 底部信号"
-		case e.Type == engine.EvSellPeak:
-			overlay, last = -p.Position.Step, e.Date+" 顶部信号"
-		}
-	}
-	base := p.Position.Base(days[n-1].Tier)
-	return PositionAdvice{Tier: days[n-1].Tier, Base: base, Overlay: overlay, Weight: math.Max(0, math.Min(1, base+overlay)), LastSignal: last}, true
+	return PositionAdvice{Rule: a.Rule, Tier: a.Tier, Base: a.Base, Overlay: a.Overlay, Weight: a.Weight, LastSignal: a.LastSignal}, true
 }
 
 // timingSide 是择时事件的方向；其余事件不记录。

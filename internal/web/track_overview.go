@@ -217,7 +217,7 @@ func positionOverviewStats(res backtest.Result, reason string, horizon int) trac
 		Excess: floatOrNil(bt.Excess), ExcessOf: "年化，对" + bt.Baseline.Label,
 		MaxDD: floatOrNil(bt.Strategy.MaxDD), MaxDDOf: "策略净值最大回撤"}
 	for _, st := range res.Strategies {
-		if st.Name == "layered" {
+		if st.Name == bt.Strategy.Name {
 			out.Samples, out.HitRate = positionHitRate(st.Position, res.Close, horizon)
 		}
 	}

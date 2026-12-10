@@ -53,12 +53,17 @@ func (p Params) SignalRules() SignalParams {
 	return p.Signal
 }
 
-// PositionParams：仓位 = clamp(底仓(估值档) ± Step, 0, 1)。底部信号后 +Step，顶部信号后 −Step，直到反向信号。
+// PositionParams 是仓位建议规则（见 position.go）。
+//
+// Rule 为空（历史参数集的默认值，参数版本哈希不变）时是分层持仓：仓位 = clamp(底仓(估值档) ± Step, 0, 1)，
+// 底部信号后 +Step，顶部信号后 −Step，直到反向信号。Rule = "valuation" 时只看估值：便宜满仓、昂贵空仓、
+// 合理档维持上一档的仓位（V14b：走步校准后分层持仓仍跑输只看估值，按负责人决策 D1 改为默认，见 docs/thermometer-calibration.md）。
 type PositionParams struct {
 	BaseCheap     float64 `json:"baseCheap"`
 	BaseFair      float64 `json:"baseFair"`
 	BaseExpensive float64 `json:"baseExpensive"`
 	Step          float64 `json:"step"`
+	Rule          string  `json:"rule,omitempty"`
 }
 
 // Base 返回估值档对应的底仓；估值未知时按合理处理。
@@ -85,11 +90,20 @@ func DefaultParams() Params {
 	}
 }
 
-// CalibratedParams 返回经维度消融与样本外回测校准的推荐参数（方案 C 去掉二次分位 + 仅估值昂贵时发顶部卖出信号）。
-func CalibratedParams() Params {
+// LegacyCalibratedParams 是 V14b 之前的内置推荐参数（方案 C 去掉二次分位 + 仅估值昂贵时发顶部卖出信号，分层持仓）。
+// 只用于识别“仍在用旧内置默认、从没改过”的实例并迁移到新默认（job.MigrateDefaultPositionRule）。
+func LegacyCalibratedParams() Params {
 	p := DefaultParams()
 	p.SkipTPct = true
 	p.Signal.TopOnlyExpensive = true
+	return p
+}
+
+// CalibratedParams 返回内置推荐参数：温度计仍按方案 C 打分、出择时信号，仓位建议用“只看估值”规则
+// （V14b 走步校准：分层持仓样本外仍跑输只看估值，按负责人决策 D1 换成表现更好的规则）。
+func CalibratedParams() Params {
+	p := LegacyCalibratedParams()
+	p.Position.Rule = PositionRuleValuation
 	return p
 }
 
@@ -141,6 +155,7 @@ func (p Params) Validate() error {
 	for _, v := range []float64{pp.BaseCheap, pp.BaseFair, pp.BaseExpensive, pp.Step} {
 		check(v >= 0 && v <= 1, "仓位参数须在 0–1")
 	}
+	check(pp.Rule == PositionRuleLayered || pp.Rule == PositionRuleValuation, "仓位规则须为分层持仓或只看估值")
 	for _, v := range []float64{sp.ArmLowCheap, sp.ArmLowFair, sp.ArmLowExpensive, sp.ArmHighCheap, sp.ArmHighFair,
 		sp.ArmHighExpensive, sp.DisarmMid, sp.CooldownLowEx, sp.CooldownHighEx, sp.RSIExit} {
 		check(v >= 0 && v <= 100, "温度类阈值须在 0–100")

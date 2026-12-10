@@ -185,7 +185,7 @@ export type Overview = {
   params: Params
   raw?: { pe?: number | null; peDate?: string; peDegraded?: boolean; bondY10?: number | null; bondDate?: string }
   /** 估值档未知时为 null（后端不再按“合理”档冒充 50%），原因见 positionBlocked。 */
-  position?: { tier: string; base: number; overlay: number; weight: number; lastSignal?: string } | null
+  position?: { tier: string; base: number; overlay: number; weight: number; lastSignal?: string; rule?: '' | 'valuation'; ruleLabel?: string } | null
   positionBlocked?: DataBlocked
   /** 最新交易日温度为空时缺了什么（V3）。 */
   temperatureBlocked?: DataBlocked

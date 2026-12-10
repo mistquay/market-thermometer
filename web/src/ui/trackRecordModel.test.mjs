@@ -75,3 +75,19 @@ test('TrackRecordChipView 带 data-ux-block 标记与 verdict', () => {
   assert.match(html, /border-\[var\(--warn\)\]/)
   assert.match(html, /跑输估值基线 2\.5 个百分点/)
 })
+
+test('V14b：默认规则改为只看估值后，仓位战绩对照买入持有，首页说明规则', async () => {
+  const { positionRuleNote } = await import('./trackRecordModel.ts')
+  const data = position({
+    verdict: 'beats_baseline',
+    backtest: {
+      kind: 'position', from: '2014-01-02', to: '2026-12-10', excess: 0.019,
+      strategy: { name: 'valuation', label: '只看估值', cagr: 0.062, totalRet: 1.18, maxDD: -0.297 },
+      baseline: { name: 'hold', label: '买入持有', cagr: 0.043, totalRet: 0.73, maxDD: -0.467 },
+    },
+  })
+  assert.equal(backtestText(data), '回测 2014–2026 年化 +6.2% · 跑赢买入持有 1.9 个百分点')
+  assert.match(positionRuleNote('valuation'), /只看估值/)
+  assert.equal(positionRuleNote(''), '')
+  assert.equal(positionRuleNote(undefined), '')
+})
