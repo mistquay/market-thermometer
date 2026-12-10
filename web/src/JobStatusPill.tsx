@@ -92,13 +92,13 @@ export default function JobStatusPill() {
   }
 
   return <div className="relative shrink-0" ref={box}>
-    <button type="button" aria-label={`后台任务：${phase}${progress ? ` ${progress}` : ''}`} aria-expanded={open} aria-controls="global-job-details"
+    <button type="button" aria-label={`后台任务：${phase}${progress ? ` ${progress}` : ''}`} title={`后台任务：${phase}${progress ? ` ${progress}` : ''}${eta ? `，${eta}` : ''}`} aria-expanded={open} aria-controls="global-job-details"
       onClick={() => { setExpanded(open ? null : job.id); setError('') }}
       className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] px-2 text-xs font-medium text-[var(--ink-2)] hover:text-[var(--ink)]">
       <LoaderCircle size={13} className="animate-spin text-[var(--accent)] motion-reduce:animate-none" aria-hidden />
-      <span className="hidden max-w-40 truncate min-[920px]:inline">{job.cancelRequested ? '正在取消' : phase}</span>
+      <span className="hidden max-w-40 truncate min-[1600px]:inline">{job.cancelRequested ? '正在取消' : phase}</span>
       {progress && <span className="tabular-nums">{progress}</span>}
-      {eta && <span className="hidden min-[1170px]:inline tabular-nums">{eta}</span>}
+      {eta && <span className="hidden min-[1760px]:inline tabular-nums">{eta}</span>}
     </button>
     {open && <section id="global-job-details" aria-label="同步任务进度" className="fixed top-12 right-3 z-50 mt-2 w-[min(22rem,calc(100vw-1.5rem))] rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] p-3 shadow-[var(--shadow-md)] sm:absolute sm:top-full sm:right-0">
       <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs"><strong>{JOB_TEXT[job.kind] ?? phase}</strong><span className="muted tabular-nums">{phase} {progress}</span></div>

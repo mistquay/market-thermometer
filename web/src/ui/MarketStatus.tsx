@@ -41,7 +41,7 @@ export function MarketStatus({ className = '' }: { className?: string }) {
     <div className={`mkt-status ${className}`} role="status" aria-live="off" title={title} data-ux-block="market-status" data-phase={status.phase}>
       <span className={`status-dot ${status.live ? 'live' : 'idle'}`} aria-hidden />
       <span>{status.label}</span>
-      <span className="mono tabular-nums text-[var(--ink-3)]">{clock}</span>
+      <span className="mono hidden tabular-nums text-[var(--ink-3)] xl:inline">{clock}</span>
     </div>
   )
 }
