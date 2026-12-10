@@ -148,6 +148,7 @@ func cmdServe(args []string) error {
 	a.runner.SetStrategyWatcher(strategyWatcher)
 	a.runner.Go(func(ctx context.Context) { strategyWatcher.Run(ctx, webSrv.PushResearchBriefAfterSync) })
 	a.runner.Go(webSrv.RunPriceAlerts)
+	a.runner.Go(func(ctx context.Context) { job.RunSourceHealthFlush(ctx, a.store, job.SourceHealthFlushInterval) })
 	if *schedule {
 		a.runner.Go(webSrv.RunIndexWarmup)
 	}

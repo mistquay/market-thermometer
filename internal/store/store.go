@@ -85,11 +85,7 @@ func Open(path string) (*Store, error) {
 
 // OpenWithTick 打开三库冷热分层存储（tickOverride 为空或旧 .db 后缀时自动推导为独立 tick.duckdb）。
 func OpenWithTick(path, tickOverride string) (*Store, error) {
-	duckPath := DefaultDuckPath(path)
-	tickPath := DefaultTickDuckPath(path)
-	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(tickOverride)), ".duckdb") {
-		tickPath = strings.TrimSpace(tickOverride)
-	}
+	duckPath, tickPath := AnalyticalPaths(path, tickOverride)
 	openSQLite := func(p string, pragmas string) (*sql.DB, error) {
 		if p != ":memory:" && !strings.HasPrefix(p, "file::memory:") {
 			if dir := filepath.Dir(p); dir != "." {

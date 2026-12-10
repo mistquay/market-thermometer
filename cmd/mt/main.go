@@ -8,6 +8,7 @@
 //	mt ext-backfill [-db data/mt.db] [-from 2015-01-01]  回填 A 股 OHLC、成交、估值
 //	mt gapfill [-db data/mt.db] -source tencent 代码…    用数据源补齐个股日线缺口
 //	mt hashpw                            从标准输入读口令，输出 bcrypt 哈希
+//	mt doctor [-db data/mt.db] [-json] [-offline]  只读诊断：三库文件与引擎、代理、各免费上游一次轻量探测
 package main
 
 import (
@@ -75,6 +76,8 @@ func main() {
 		err = cmdHashPW()
 	case "healthcheck":
 		err = cmdHealthcheck(os.Args[2:])
+	case "doctor":
+		err = cmdDoctor(os.Args[2:])
 	case "mcp":
 		err = cmdMCP(os.Args[2:])
 	case "version", "-v", "--version":
@@ -90,7 +93,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "脉图投研 Market Terminal (mt) — 本地多市场量化投研与模拟交易终端")
-	fmt.Fprintln(os.Stderr, "用法: mt serve|sync|breadth|score|config|plugin|crypto|news|tdx|calendar|mcp|polymarket|pmbook|pmeval|gapfill|import-bars|ext-backfill|hashpw|healthcheck|version [-db data/mt.db] [-listen 127.0.0.1:8080]")
+	fmt.Fprintln(os.Stderr, "用法: mt serve|sync|breadth|score|config|plugin|crypto|news|tdx|calendar|mcp|polymarket|pmbook|pmeval|gapfill|import-bars|ext-backfill|hashpw|healthcheck|doctor|version [-db data/mt.db] [-listen 127.0.0.1:8080]")
 	os.Exit(2)
 }
 
