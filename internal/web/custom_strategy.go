@@ -292,9 +292,12 @@ func (s *Server) runCustomBacktest(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
+	sufficiency := seriesSufficiency(res.Days, "标的")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"result":    res,
-		"elapsedMs": time.Since(start).Milliseconds(),
+		"result":     res,
+		"elapsedMs":  time.Since(start).Milliseconds(),
+		"sufficient": sufficiency.Sufficient,
+		"reason":     sufficiency.Reason,
 	})
 }
 
@@ -349,5 +352,9 @@ func (s *Server) writeRotationBacktest(w http.ResponseWriter, r *http.Request, s
 		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	// 嵌入式字段让 sufficient / reason 与结果字段平铺在同一层，前端结构不变。
+	writeJSON(w, http.StatusOK, struct {
+		backtest.RotationResult
+		store.Sufficiency
+	}{res, seriesSufficiency(len(res.Dates), "轮动池")})
 }

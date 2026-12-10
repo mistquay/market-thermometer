@@ -10,7 +10,10 @@ import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFact
 import FactorResearchPanel from './FactorResearchPanel'
 import { multiFactorHref, prefillFromScreener } from './multiFactor'
 import DataTable, { type DataColumn } from './ui/DataTable'
-import { EmptyState } from './ui/StateViews'
+import { EmptyState, InsufficientState } from './ui/StateViews'
+import { FULL_MARKET_BACKFILL } from './insufficientCopy'
+import { useFullMarketBackfill } from './useFullMarketBackfill'
+import { screenerPoolTooThin } from './screenerPool'
 import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, readScreenerSession, writeScreenerSession, type ScreenerFilter } from './screenerFilters'
 import { SecName } from './ui/SecName'
 import { secLabel } from './ui/secNameModel'
@@ -83,6 +86,7 @@ export default function Screener() {
   const reportFrom = reportQuarters.includes(fundamentalFrom) ? fundamentalFrom : ''
   const [error, setError] = useState('')
   const [research, setResearch] = useState<FactorResearchResp | null>(null)
+  const backfill = useFullMarketBackfill()
   const [researchBusy, setResearchBusy] = useState(false)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
@@ -327,6 +331,8 @@ export default function Screener() {
   const isFundOnly = f.kind === 'fund'
   // 样本池为 0 说明本地还没有该截面的行情（universe 是筛选前的全市场截面数），不是筛选条件太严。
   const noMarketData = !!data && data.universe === 0
+  // V5：样本池只有几只（全市场日线没回填）时，“没命中”不代表条件太严，要说清缺数据。
+  const thinPool = !!data && !isBacktest && screenerPoolTooThin(data.universe, isFundOnly)
   const coverage = data?.fundamentalCoverage
   const showFundamentalColumns = !!coverage?.covered
   const totalPages = Math.max(1, Math.ceil(allItems.length / pageSize))
@@ -728,7 +734,20 @@ export default function Screener() {
         </div>
       )}
       <section className="panel overflow-hidden">
-        {noMarketData ? (
+        {(noMarketData || thinPool) && !isBacktest ? (
+          <div className="grid gap-1.5 p-3">
+            <InsufficientState compact={thinPool && allItems.length > 0}
+              title={noMarketData ? '还没有全市场行情，暂时选不了股' : '样本池太小，结果不能代表全市场'}
+              missing={`选股样本池只有 ${data?.universe.toLocaleString() ?? 0} 只（全市场个股约 5000 只）`}
+              impact={allItems.length > 0 ? '下面的结果只在这几只里排序，没命中的不代表不符合条件' : '“没有符合条件的证券”不代表条件太严，而是本地还没有这些股票的日线'}
+              remedy={FULL_MARKET_BACKFILL.remedy}
+              eta={FULL_MARKET_BACKFILL.eta}
+              action={backfill.action}
+              secondary={{ label: '查看同步进度', href: '#/data' }} />
+            {backfill.notice && <p className="muted m-0 text-xs" role="status">{backfill.notice}</p>}
+          </div>
+        ) : null}
+        {(noMarketData || thinPool) && !isBacktest && allItems.length === 0 ? null : noMarketData ? (
           <EmptyState
             title={isBacktest ? `${f.asOf} 没有本地行情截面` : '尚未同步行情'}
             hint={isBacktest ? '换一个交易日，或先同步覆盖该日期的全市场日线。' : '选股基于本地全市场日线与估值截面，首次使用请先同步全市场个股，完成后本页自动刷新。'}

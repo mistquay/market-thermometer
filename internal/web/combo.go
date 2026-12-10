@@ -8,6 +8,7 @@ import (
 
 	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/store"
 )
 
 func (s *Server) runComboBacktest(w http.ResponseWriter, r *http.Request) {
@@ -28,5 +29,8 @@ func (s *Server) runComboBacktest(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, struct {
+		backtest.ComboResult
+		store.Sufficiency
+	}{result, seriesSufficiency(len(result.Dates), "母组合")})
 }

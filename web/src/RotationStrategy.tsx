@@ -1,7 +1,8 @@
 import { fmtNumber, signedPct } from './fmt'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Play, Plus, Save, Trash2 } from 'lucide-react'
-import { api, type CustomStrategyItem, type RotationResult, type RotationSpec } from './api'
+import { api, type CustomStrategyItem, type RotationResult, type RotationSpec, type Sufficiency } from './api'
+import { BacktestSufficiencyNotice } from './BacktestSufficiencyNotice'
 import EChart, { type EChartsOption } from './EChart'
 import BacktestVisuals from './BacktestVisuals'
 import { useChartTheme } from './hooks/useChartTheme'
@@ -30,7 +31,7 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
     ? { ...defaults, universe: initialPool, safeAsset: initialPool.includes(defaults.safeAsset) ? '' : defaults.safeAsset }
     : defaults)
   const [codes, setCodes] = useState(() => spec.universe.join('、'))
-  const [result, setResult] = useState<RotationResult | null>(null)
+  const [result, setResult] = useState<(Sufficiency & RotationResult) | null>(null)
   const [resultTab, setResultTab] = useState<'summary' | 'visuals'>('summary')
   const [rulesOpen, setRulesOpen] = useState(true)
   const [saved, setSaved] = useState<CustomStrategyItem[]>([])
@@ -165,6 +166,7 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
       {error && <div className="error" role="alert">{error}</div>}
       {!result && <div className="panel p-5" aria-live="polite">{busy === 'run' ? '正在读取日线并计算轮动表现…' : '选择一套模板，或填写轮动条件后运行。'}</div>}
       {result && <>
+        <BacktestSufficiencyNotice value={result} />
         <ResearchReportActions report={strategyReport('轮动策略回测报告', `轮动标的 ${result.spec.universe.join('、')}`, result)} />
         <div className="tabs-bar" role="tablist" aria-label="轮动回测结果">
           <button type="button" role="tab" aria-selected={resultTab === 'summary'} className={`tab-btn ${resultTab === 'summary' ? 'on' : ''}`} onClick={() => setResultTab('summary')}>回测明细</button>
