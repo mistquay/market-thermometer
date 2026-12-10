@@ -3,6 +3,8 @@ import { Blocks, CheckCircle2, Play, Sparkles, X } from 'lucide-react'
 import { api } from './api'
 import { MODULE_DEFS, minimalModules } from './moduleCatalog'
 
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)) || '未知错误'
+
 export function OnboardingModal({
   open,
   onClose,
@@ -19,6 +21,7 @@ export function OnboardingModal({
   const [pluginCount, setPluginCount] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [syncStarted, setSyncStarted] = useState(false)
+  const [error, setError] = useState('')
 
   useEffect(() => {
     setDraftMods(modules)
@@ -34,22 +37,34 @@ export function OnboardingModal({
 
   if (!open) return null
 
+  const goStep = (next: 1 | 2 | 3) => {
+    setError('')
+    setStep(next)
+  }
+
   const saveStep1 = async () => {
     setBusy(true)
+    setError('')
     try {
       const saved = await api.saveUIModules(draftMods)
       onModulesChange(saved)
       window.dispatchEvent(new CustomEvent('mt-modules-changed', { detail: saved }))
       setStep(2)
+    } catch (e) {
+      // WP-5 U5：保存失败时留在第 1 步并说明原因，而不是静默无反应。
+      setError(`模块设置保存失败：${errorText(e)}`)
     } finally {
       setBusy(false)
     }
   }
 
+  // WP-5 U2：与首页空状态的「同步今日数据」使用同一个极速同步任务（sync-fast），
+  // 数秒内即可生成今日温度；全市场个股可稍后在数据同步页后台补齐。
   const triggerFirstSync = async () => {
     setBusy(true)
+    setError('')
     try {
-      await api.startSync(false)
+      const job = await api.startSyncFast()
       setSyncStarted(true)
       try {
         localStorage.setItem('mt-onboarded-v1', '1')
@@ -58,11 +73,11 @@ export function OnboardingModal({
       }
       setTimeout(() => {
         onClose()
-        location.hash = '#/data'
+        location.hash = `#/overview?sync=${job.id}`
       }, 900)
-    } catch {
-      onClose()
-      location.hash = '#/data'
+    } catch (e) {
+      // WP-5 U5：同步启动失败时不跳转，留在第 3 步显示原因并允许重试。
+      setError(`同步启动失败：${errorText(e)}`)
     } finally {
       setBusy(false)
     }
@@ -135,6 +150,7 @@ export function OnboardingModal({
                   )
                 })}
               </div>
+              {error && <p className="error m-0" role="alert">{error}</p>}
               <div className="flex items-center justify-between pt-2">
                 <button
                   type="button"
@@ -169,10 +185,10 @@ export function OnboardingModal({
                 </div>
               </div>
               <div className="flex items-center justify-between pt-2">
-                <button type="button" className="btn btn-ghost text-xs" onClick={() => setStep(1)}>
+                <button type="button" className="btn btn-ghost text-xs" onClick={() => goStep(1)}>
                   ← 上一步
                 </button>
-                <button type="button" className="btn btn-primary" onClick={() => setStep(3)}>
+                <button type="button" className="btn btn-primary" onClick={() => goStep(3)}>
                   下一步：同步市场数据 →
                 </button>
               </div>
@@ -190,13 +206,14 @@ export function OnboardingModal({
                   </p>
                 </div>
               </div>
+              {error && <p className="error m-0" role="alert">{error}</p>}
               <div className="flex items-center justify-between pt-2">
                 <button type="button" className="btn btn-ghost text-xs" onClick={finish}>
                   稍后再说
                 </button>
                 <button type="button" className="btn btn-primary" disabled={busy || syncStarted} onClick={triggerFirstSync}>
                   <Play className="h-3.5 w-3.5" />
-                  {syncStarted ? '已启动同步，正在跳转…' : '立即开始同步数据'}
+                  {syncStarted ? '已启动同步，正在返回首页…' : busy ? '正在启动…' : '同步今日数据'}
                 </button>
               </div>
             </div>

@@ -26,6 +26,7 @@ import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_COLOR, TI
 import { useChartTheme } from './hooks/useChartTheme'
 import MarketBreadthPanel from './MarketBreadth'
 import { useLatest } from './hooks/useLatest'
+import { useJobFinished } from './hooks/useJobFinished'
 import { OverviewDataContext } from './overviewContext'
 import { NewsList } from './newsStore'
 import TdxMonitorSection from './TdxMonitorCards'
@@ -276,6 +277,7 @@ export default function Overview() {
   const overviewRequest = useRef(0)
   const radarRequest = useLatest()
   const syncRequest = useLatest()
+  const reloadedSyncJob = useRef(0)
 
   useEffect(() => {
     const onHash = () => {
@@ -316,6 +318,10 @@ export default function Overview() {
     api.marketBreadth().then((result) => { setBreadth(result); setBreadthError('') }, (e: Error) => setBreadthError(e.message))
     loadRadar(refreshRadar)
   }, [loadOverview, loadRadar])
+
+  // WP-5 U3：任何后台同步结束后自动刷新首页，不再依赖 18 秒的本地轮询窗口。
+  // 本页「同步今日数据」已自行带雷达刷新重载过的任务跳过，避免普通重载中止进行中的雷达刷新请求。
+  useJobFinished((detail) => { if (detail.id !== reloadedSyncJob.current) reloadAll(false) })
 
   useEffect(() => {
     reloadAll(false)
@@ -368,6 +374,7 @@ export default function Overview() {
         if (j?.id === started.id && j.state === 'partial') setSyncError('部分数据未能更新，请在数据同步页查看任务日志。')
         if (j?.id === started.id && j.state === 'canceled') setSyncError('同步已取消。')
         if (!j || j.id !== started.id || j.state !== 'running') {
+          reloadedSyncJob.current = started.id
           reloadAll(true)
           return
         }
@@ -601,7 +608,7 @@ export default function Overview() {
             <p className="mt-1 mb-0 text-xs text-[var(--ink-2)]">同步核心指数与市场指标后，首页会显示温度和仓位参考。</p>
           </div>
           <button type="button" className="btn btn-primary" disabled={syncing} onClick={quickSyncToday}>
-            {syncing ? '正在同步…' : '刷新首页与自选（极速）'}
+            {syncing ? '正在同步…' : '同步今日数据'}
           </button>
           {syncError && <p className="error" role="alert">{syncError}</p>}
           {syncNotice && <p className="muted" role="status">{syncNotice}</p>}
@@ -658,7 +665,7 @@ export default function Overview() {
           </dl>
           <button type="button" className="btn btn-primary" disabled={syncing} onClick={quickSyncToday} title="更新大盘温度、自选、模拟盘标的和核心 ETF">
             <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin motion-reduce:animate-none' : ''}`} />
-            {syncing ? '正在同步…' : '刷新首页与自选（极速）'}
+            {syncing ? '正在同步…' : '同步今日数据'}
           </button>
         </div>
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs">

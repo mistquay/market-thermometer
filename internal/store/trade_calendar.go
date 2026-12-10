@@ -11,9 +11,28 @@ func (s *Store) migrateTradeCalendar() error {
 	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS trade_calendar (trade_date TEXT PRIMARY KEY, is_open INTEGER NOT NULL, source TEXT NOT NULL, updated_at TEXT NOT NULL)`); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM trade_calendar WHERE source='builtin' AND trade_date < '2026-01-01'`)
-	return err
+	// 清理早期内置日历留下的 2026 年前懒插入行只需执行一次；稳态下 Open 只读 meta，不再拿 SQLite 写锁。
+	ctx := context.Background()
+	done, err := s.Setting(ctx, tradeCalendarPurgeKey)
+	if err != nil || done == "1" {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM trade_calendar WHERE source='builtin' AND trade_date < '2026-01-01'`); err != nil {
+		return err
+	}
+	if err := setSetting(ctx, tx, tradeCalendarPurgeKey, "1"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
+
+// tradeCalendarPurgeKey 是 meta 表中「2026 年前内置日历行已清理」的一次性标记。
+const tradeCalendarPurgeKey = "trade_calendar.builtin_pre2026_purged_v1"
 
 // TradingDaysBetween reads known open dates without filling or mutating the calendar.
 func (s *Store) TradingDaysBetween(ctx context.Context, from, to string) ([]string, error) {

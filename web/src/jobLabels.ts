@@ -1,7 +1,7 @@
 import type { JobStatus } from './api'
 
 export const JOB_TEXT: Record<string, string> = {
-  'sync-core': '极速同步今日核心指标', 'sync-fast': '刷新首页与自选',
+  'sync-core': '极速同步今日核心指标', 'sync-fast': '同步今日数据',
   'daily-maintenance': '证券名称与基金净值维护', sync: '增量同步核心与全市场', backfill: '全量历史回填',
   breadth: '更新市场广度', 'breadth-backfill': '回填全市场日线与广度', funds: '场外基金净值同步',
   crosscheck: '多源交叉核对', gapfill: '补齐个股日线缺口', names: '更新股票与基金名称',

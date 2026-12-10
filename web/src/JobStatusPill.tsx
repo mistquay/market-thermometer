@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { api, type JobStatus } from './api'
 import { JOB_TEXT, jobETA, jobPhaseLabel } from './jobLabels'
+import { JOB_FINISHED_EVENT, jobFinishedDetail, jobFinishToast, jobFinishTransition } from './jobEvents'
+import { useToast } from './ui/Feedback'
 
 export default function JobStatusPill() {
   const [job, setJob] = useState<JobStatus | null>(null)
@@ -9,12 +11,15 @@ export default function JobStatusPill() {
   const [canceling, setCanceling] = useState(false)
   const [error, setError] = useState('')
   const box = useRef<HTMLDivElement>(null)
+  const toast = useToast()
   const open = job?.state === 'running' && expanded === job.id
 
   useEffect(() => {
     let disposed = false
     let inFlight = false
     let timer: number | undefined
+    // undefined = 尚未完成首次轮询；首次看到的已结束任务属于历史任务，不提示。
+    let previous: JobStatus | null | undefined
     const schedule = (delay: number) => {
       window.clearTimeout(timer)
       if (!disposed && document.visibilityState !== 'hidden') {
@@ -29,6 +34,15 @@ export default function JobStatusPill() {
         next = await api.currentJob()
         if (!disposed) {
           setJob(next)
+          // WP-5 U3：任务从运行变为结束时提示，并广播 mt-job-finished 让各页面重新加载。
+          const finished = jobFinishTransition(previous, next)
+          previous = next
+          const detail = finished && jobFinishedDetail(finished)
+          if (finished && detail) {
+            const notice = jobFinishToast(finished, JOB_TEXT[finished.kind] ?? '后台任务')
+            toast[notice.kind](notice.message)
+            window.dispatchEvent(new CustomEvent(JOB_FINISHED_EVENT, { detail }))
+          }
         }
       } catch { /* retry on the next interval */ }
       finally {
@@ -51,7 +65,7 @@ export default function JobStatusPill() {
       window.clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [])
+  }, [toast])
 
   useEffect(() => {
     if (!open) return

@@ -38,7 +38,11 @@ func (s *Store) LatestStockBarsBefore(ctx context.Context, date string, lookback
 		return nil, err
 	}
 	since := day.AddDate(0, 0, -lookbackDays).Format(time.DateOnly)
-	rows, err := s.duck.QueryContext(ctx, `SELECT code, max(d), arg_max(close, d) FROM stock_bar WHERE d<? AND d>=? GROUP BY code`, dateInt(date), dateInt(since))
+	// (code, d) 为主键，row_number()=1 即每个代码窗口内日期最大的一根，等价于 max(d) + arg_max(close, d)，两种分析引擎通用。
+	rows, err := s.duck.QueryContext(ctx, `SELECT code, d, close FROM (
+		SELECT code, d, close, row_number() OVER (PARTITION BY code ORDER BY d DESC) AS rn
+		FROM stock_bar WHERE d<? AND d>=?
+	) AS latest WHERE rn=1`, dateInt(date), dateInt(since))
 	if err != nil {
 		return nil, err
 	}

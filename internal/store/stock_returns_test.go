@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -134,10 +135,23 @@ func TestBoardEqualWeightReturn20DCapsAt500WithData(t *testing.T) {
 	ctx := context.Background()
 	// 600 只成分全部有数据：只取按代码升序的前 500 只。
 	// close = 10 + 序号*0.001 + 天序*0.01，mult=1 → 每只收益随序号变化。
-	if _, err := st.duck.ExecContext(ctx, `
-		INSERT INTO stock_bar(code,d,close,mult,source)
-		SELECT lpad(cast(i+1 AS VARCHAR),6,'0'), 20260101+j, 10+(i+1)*0.001+j*0.01, 1.0, 'test'
-		FROM range(600) AS t(i) CROSS JOIN range(21) AS u(j)`); err != nil {
+	// 夹具在 Go 里生成，DuckDB 与 SQLite 回退两种分析引擎通用（range()/lpad 为 DuckDB 专有）。
+	tx, err := st.duck.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 600 {
+		args := make([]any, 0, 21*4)
+		for j := range 21 {
+			args = append(args, fmt.Sprintf("%06d", i+1), 20260101+j, 10+float64(i+1)*0.001+float64(j)*0.01, 1.0)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `+
+			strings.TrimSuffix(strings.Repeat("(?,?,?,?,'test'),", 21), ","), args...); err != nil {
+			tx.Rollback()
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	members := make([]string, 600)

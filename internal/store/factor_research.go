@@ -175,9 +175,9 @@ func (s *Store) loadFactorResearchRows(ctx context.Context, from, to string) ([]
 	fromD, toD := dateInt(from)-10000, dateInt(to)
 	query := `WITH base AS (
 		SELECT code, d, close,
-			close * EXP(SUM(CASE WHEN mult>0 AND isfinite(mult) THEN LN(mult) ELSE 0 END)
+			close * EXP(SUM(CASE WHEN mult>0 AND ` + sqlIsFinite("mult") + ` THEN LN(mult) ELSE 0 END)
 				OVER (PARTITION BY code ORDER BY d ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) adj
-		FROM stock_bar WHERE d BETWEEN ? AND ? AND close>0 AND isfinite(close)
+		FROM stock_bar WHERE d BETWEEN ? AND ? AND close>0 AND ` + sqlIsFinite("close") + `
 	), daily0 AS (
 		SELECT code,d,close,adj,
 			LAG(adj,20) OVER w mom20,
@@ -190,8 +190,8 @@ func (s *Store) loadFactorResearchRows(ctx context.Context, from, to string) ([]
 		FROM base WINDOW w AS (PARTITION BY code ORDER BY d)
 	), daily AS (
 		SELECT *,
-			STDDEV_SAMP(CASE WHEN prev_adj>0 THEN adj/prev_adj-1 ELSE NULL END)
-				OVER (PARTITION BY code ORDER BY d ROWS BETWEEN 19 PRECEDING AND CURRENT ROW) * SQRT(252) low_vol
+			` + sqlStddevSampOver("CASE WHEN prev_adj>0 THEN adj/prev_adj-1 ELSE NULL END",
+		"OVER (PARTITION BY code ORDER BY d ROWS BETWEEN 19 PRECEDING AND CURRENT ROW)") + ` * SQRT(252) low_vol
 		FROM daily0
 	), month_end AS (
 		SELECT SUBSTR(CAST(d AS VARCHAR),1,6) month_key, MAX(d) d FROM daily GROUP BY 1

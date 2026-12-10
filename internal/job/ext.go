@@ -80,7 +80,7 @@ func (r *Runner) extSource(ctx context.Context) (ds.StockSource, error) {
 			return s, nil
 		}
 	}
-	return nil, errors.New("没有提供扩展字段（OHLC、估值）的个股数据源，需在 stocks.sources 中启用 stockdb")
+	return nil, errors.New("没有提供扩展字段的个股数据源，需在 stocks.sources 中启用 tdx（只含开高低收，不含 PE/PB）、stockdb（含 PE/PB）或支持扩展字段的外部插件")
 }
 
 func (r *Runner) extBackfill(ctx context.Context, src ds.StockSource, from string) error {

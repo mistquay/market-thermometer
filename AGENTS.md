@@ -20,29 +20,31 @@
 
 ### 架构基线
 
-- **三库冷热分层**（`CGO_ENABLED=1` 启用 DuckDB；`CGO_ENABLED=0` 自动回退纯 Go SQLite）：
+- **三库冷热分层**（`CGO_ENABLED=1` 启用 DuckDB；`CGO_ENABLED=0` 自动回退纯 Go SQLite，文件名不变但实际是 SQLite 格式。当前发布二进制与 Docker 镜像均为 `CGO_ENABLED=0`）：
   - `data/mt.db`（SQLite WAL + 独立只读连接池）：元数据、配置（`app_config`，AI 密钥独立存于 `ai_secret`）、策略与监控、模拟盘与风控、新闻、板块、事件、笔记、AI 会话、审计日志。
   - `data/market.duckdb`（DuckDB）：全市场 A 股/ETF 日线（`stock_bar`、`stock_daily_ext`）、宽基与海外指数日线（`index_bar`）、财报与分红（`stock_fundamental`、`stock_cash_dividend`）、加密现货/永续 K 线与衍生品、因子截面快照。
   - `data/tick.duckdb`（DuckDB）：Polymarket 高频盘口与现货快照（`pm_book`、`pm_book_token`、`pm_spot`）。
 - **外部子进程插件**：`internal/plugin/ext`（支持进程池并发与 `strategy.run` / `news.fetch` 等方法），示例见 `examples/plugins/`。
 - **实时推流底座**：`job.LiveQuoteHub` 经 `GET /api/stream?mux=1&topics=...` 单连接多路复用推送至前端 `StreamHub`。
 - **AI 与 MCP 底座**：`internal/ai`（多轮 Tool Calling + SSE 流式）+ `internal/ai/tools`（11 个严格只读本地投研工具）同时服务 Web 副驾与 `mt mcp`（`internal/mcpserver`）。
-- **前端构建产物**：`web/` 通过 `npm run build` 输出至 `internal/webui/dist/` 并由 Go `embed` 打入单一二进制。
+- **前端构建产物**：`web/` 通过 `pnpm --dir web build` 输出至 `internal/webui/dist/` 并由 Go `embed` 打入单一二进制。
 
 ---
 
 ## 2. Git 分段提交规范
 
+> 开发流程：本地只做编译检查；测试、lint、`-race`、打包与部署交给 GitHub Actions；Agent 推送自己的功能分支并开 PR，合并由负责人决定。前端包管理统一用 **pnpm**（仓库只有 `pnpm-lock.yaml`，不要用 npm 安装依赖）。
+
 1. **一任务 / 一功能边界一提交**：
-   - 每个独立任务完成并通过门禁后立即本地提交，禁止把多个不相关功能攒成一个大提交。
-   - 每个提交都必须能独立编译通过（`go build ./...` 与 `cd web && npm run build`）。
+   - 每个独立任务完成并通过本地门禁后立即本地提交，禁止把多个不相关功能攒成一个大提交。
+   - 每个提交都必须能通过 `go build ./...` 和 `pnpm --dir web typecheck`。
 2. **提交信息格式（Conventional Commits）**：`<type>(<scope>): <concise summary>`（常用 `feat`、`fix`、`refactor`、`perf`、`test`、`docs`、`chore`、`ci`）。
-3. **提交前必跑检查门禁**：
-   - Go：`gofmt -l ./cmd ./internal` 输出为空、`go vet ./...`、`CGO_ENABLED=1 go test -count=1 ./...`（并发改动加 `-race`）；
-   - 前端：`cd web && npm run build && npm test && npm run lint`（0 error / 0 warning；保持 ECharts 单分块，禁止拆散内部 chunk）。
+3. **门禁分两层**：
+   - **本地门禁（提交前必跑，只做编译检查）**：`gofmt -l ./cmd ./internal` 输出为空、`go build ./...`、`go vet ./...`；改动前端时再跑 `pnpm --dir web typecheck`。本地不跑 `go test`、`pnpm test`、`pnpm lint`，但新增或修改功能时必须同时新增或更新对应测试。
+   - **完整门禁（CI）**：由 `.github/workflows/ci.yml` 在 PR 上执行，包括 `CGO_ENABLED=0` 与 `CGO_ENABLED=1` 两种引擎下的 `go test -count=1 ./...`（CGO=1 加 `-race`）、前端 `pnpm --dir web test` / `lint` / `build`（0 error / 0 warning；保持 ECharts 单分块，禁止拆散内部 chunk）以及镜像冒烟。**合并前必须全绿。**
 4. **远端操作纪律**：
-   - 除非用户明确要求，严禁执行 `git push` 或强推重写已推送历史；
-   - 严禁将 `data/`、`config.yaml`、`mt.exe`、API Key、Webhook 或个人密钥加入 Git 跟踪。
+   - Agent 可以 `git push` 自己的功能分支并开 PR；禁止 push `main`，禁止 force push 或改写已有历史，禁止合并 PR，合并由负责人决定；
+   - 严禁将 `data/`、`config.yaml`、`mt.exe`、API Key、Webhook、Token、服务器 IP 或个人密钥加入 Git 跟踪。
 
 ---
 
@@ -65,3 +67,5 @@
 3. **中证官网 `csindex` 接口**：`index-perf` 的 `endDate` 按左闭右开截断，请求须传 `to + 1 天` 并在本地按 `to` 裁剪；高频易触发 403，必须经 `datasource.PaceCSIndex` 限速，403 不入缓存。
 4. **东财与腾讯接口特性**：东财请求统一走进程级限速与 10 分钟冷却短路；腾讯分钟线与实时报价中科创板（`688`/`689`）成交量单位为股、其余板块为手，已统一换算为股。
 5. **`stock_daily_ext` 防御性 OHLC**：读取高低价时保持防御性夹紧（`high = max(high, open, close)`、`low = min(low, open, close)`）。
+6. **SQL 必须两种引擎都能跑**：`CGO_ENABLED=0` 时分析库（`market.duckdb` / `tick.duckdb`）走纯 Go SQLite 回退，DuckDB 专有语法（如 `QUALIFY`、`isfinite`、`VAR_POP`、`arg_max`、`greatest`、派生表列别名）在回退模式下会直接报错。写分析库 SQL 时只用两种引擎都支持的语法，或者按 `store.AnalyticalEngine` 分支（参考 `internal/store/ext.go`）。CI 会在 CGO=0 和 CGO=1 下分别测试。
+7. **两种引擎的数据文件互不兼容**：CGO=0 写出的 `market.duckdb` / `tick.duckdb` 实际是 SQLite 文件，DuckDB 版本无法直接打开，反之亦然。切换构建模式（例如从 CGO=0 镜像换成 DuckDB 镜像）前，必须先备份并转换数据，不能直接复用同一个数据目录。
