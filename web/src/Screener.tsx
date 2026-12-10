@@ -7,6 +7,7 @@ import { onTabListKeyDown } from './ui/tabKeys'
 import { useJobFinished } from './hooks/useJobFinished'
 import { SetAlertButton } from './PriceAlerts'
 import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFactors'
+import FactorResearchPanel from './FactorResearchPanel'
 import { multiFactorHref, prefillFromScreener } from './multiFactor'
 import DataTable, { type DataColumn } from './ui/DataTable'
 import { EmptyState } from './ui/StateViews'
@@ -424,10 +425,7 @@ export default function Screener() {
         <button type="button" className={`tab-btn ${!research ? 'on' : ''}`} role="tab" aria-selected={!research} tabIndex={!research ? 0 : -1} onClick={() => setResearch(null)}>选股筛选</button>
         <button type="button" className={`tab-btn ${research ? 'on' : ''}`} role="tab" aria-selected={!!research} tabIndex={research ? 0 : -1} onClick={loadResearch} disabled={researchBusy}>{researchBusy ? '因子研究计算中…' : '因子研究'}</button>
       </div>
-      {research && <section className="panel overflow-hidden" aria-label="因子研究">
-        <div className="panel-head"><strong>月度因子研究</strong><span className="muted text-xs">{research.from} 至 {research.to} · 样本 {research.samples.toLocaleString()} 行</span></div>
-        <div className="table-scroll"><table className="table static"><thead><tr><th>因子</th><th className="num">月数</th><th className="num">Rank IC</th><th className="num">IR</th><th className="num">换手</th><th>五分位组合净值（累计）</th><th>1–12 月衰减</th><th className="num">样本数</th></tr></thead><tbody>{research.factors.map((factor) => <tr key={factor.key}><th scope="row">{factor.label}</th><td className="num mono">{factor.months}</td><td className="num mono">{fmtNumber(factor.rankIc, 3)}</td><td className="num mono">{fmtNumber(factor.ir, 2)}</td><td className="num mono">{fmtNumber(factor.turnover, 2)}</td><td className="mono text-xs">{factor.quintiles.map((value, index) => <span key={index} className="mr-2">Q{index + 1} {fmtNumber(value * 100, 1)}%</span>)}</td><td className="mono text-xs">{factor.decay.map((value, index) => <span key={index} className="mr-1">{index + 1}M:{fmtNumber(value * 100, 1)}%</span>)}</td><td className="num mono">{factor.sampleCount.toLocaleString()}</td></tr>)}</tbody></table></div>
-      </section>}
+      {research && <FactorResearchPanel research={research} />}
 
       {research && <button type="button" className="btn btn-ghost self-start" onClick={() => setResearch(null)}>返回选股筛选</button>}
       {research && <div className="sr-only" aria-live="polite">因子研究结果已加载</div>}

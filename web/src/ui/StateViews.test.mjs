@@ -5,7 +5,7 @@ import React from 'react'
 import ReactDOMServer from 'react-dom/server'
 
 // .tsx 需在钩子注册后动态导入（见 src/test/registerTsx.mjs）。
-const { EmptyState, ErrorState, LoadingState, Spinner, SpinnerBlock, StateActionButton } = await import('./StateViews.tsx')
+const { EmptyState, ErrorState, InsufficientState, LoadingState, Spinner, SpinnerBlock, StaleState, StateActionButton } = await import('./StateViews.tsx')
 const { Panel } = await import('./Panel.tsx')
 const { KpiStrip } = await import('./KpiStrip.tsx')
 
@@ -164,4 +164,64 @@ test('KpiStrip can sit inside an existing panel with custom columns and size', (
   assert.doesNotMatch(markup, /panel/)
   assert.match(markup, /tabular-nums text-lg"/)
   assert.doesNotMatch(markup, /ml-1.5/)
+})
+
+test('ErrorState shows a plain-language reason and folds the raw error into technical details', () => {
+  const markup = html(h(ErrorState, { error: new Error('tdx: context deadline exceeded'), title: '盘中异动加载失败', onRetry() {} }))
+  assert.match(markup, /data-state="error"/)
+  assert.match(markup, /盘中异动加载失败：<\/strong>数据源响应超时/)
+  assert.match(markup, /<details[^>]*><summary[^>]*>技术细节<\/summary><code[^>]*>tdx: context deadline exceeded<\/code><\/details>/)
+  // 原始串只在折叠区出现一次，不出现在摘要里。
+  assert.equal(count(markup, 'context deadline exceeded'), 1)
+  // 业务文案没有技术细节可折叠。
+  assert.doesNotMatch(html(h(ErrorState, { error: '方案名称须为 1–32 个字符' })), /<details/)
+})
+
+test('InsufficientState says what is missing, the impact, the fix, the ETA and offers a one-click action', () => {
+  const markup = html(h(InsufficientState, {
+    missing: '需要至少 300 只股票 × 24 个月的日线，当前 4 只 × 0 个月',
+    impact: '看不到各因子的有效性结论',
+    remedy: '回填全市场个股日线（后台运行，可随时离开本页）',
+    eta: '约 4–6 小时',
+    action: { label: '开始回填全市场日线', onClick() {} },
+    secondary: { label: '查看同步进度', href: '#/data' },
+  }))
+  assert.match(markup, /role="status"/)
+  assert.match(markup, /data-state="insufficient"/)
+  assert.match(markup, /数据不足，暂时给不出结论/)
+  for (const label of ['缺什么', '影响', '怎么补', '预计']) assert.match(markup, new RegExp(`<dt[^>]*>${label}</dt>`))
+  assert.match(markup, /当前 4 只 × 0 个月/)
+  assert.match(markup, /<button type="button" class="btn btn-primary">开始回填全市场日线<\/button>/)
+  assert.match(markup, /<a class="btn btn-ghost" href="#\/data">查看同步进度<\/a>/)
+  // 不用 0 或“—”冒充数据。
+  assert.doesNotMatch(markup, />—</)
+})
+
+test('InsufficientState omits unknown fields and actions', () => {
+  const markup = html(h(InsufficientState, { title: '广度样本不足', missing: '只有 6 只股票有日线', compact: true }))
+  assert.match(markup, /广度样本不足/)
+  assert.equal(count(markup, '<dt'), 1)
+  assert.equal(count(markup, '<button'), 0)
+  assert.equal(count(markup, '<a '), 0)
+})
+
+test('StaleState shows the data time and reason without blocking the content', () => {
+  const markup = html(h(StaleState, { asOf: '2026-12-09', reason: '中证官网未响应，显示上一次成功的数据', action: { label: '去修复', href: '#/data' } }, h('p', null, '正文')))
+  assert.match(markup, /data-state="stale"/)
+  assert.match(markup, /数据截至 <span class="mono">2026-12-09<\/span>/)
+  assert.match(markup, /中证官网未响应/)
+  assert.match(markup, /<a class="btn btn-ghost" href="#\/data">去修复<\/a>/)
+  assert.match(markup, /<p>正文<\/p>$/)
+})
+
+test('Panel shows insufficient before empty, and keeps the body visible under a stale notice', () => {
+  const insufficient = { missing: '全市场日线只有 6 只' }
+  const blocked = html(h(Panel, { title: 't', insufficient, empty: { title: '暂无数据' } }, '正文'))
+  assert.match(blocked, /data-state="insufficient"/)
+  assert.doesNotMatch(blocked, /正文|暂无数据/)
+  const stale = html(h(Panel, { title: 't', stale: { asOf: '2026-12-09' }, bodyClassName: 'p-4' }, '正文'))
+  assert.match(stale, /data-state="stale"/)
+  assert.match(stale, /<div class="p-4">正文<\/div>/)
+  const ready = html(h(Panel, { title: 't', insufficient: false, stale: null }, '正文'))
+  assert.doesNotMatch(ready, /data-state/)
 })

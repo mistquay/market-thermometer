@@ -119,7 +119,12 @@ func (b aiToolBackend) MarketOverview(ctx context.Context) (any, error) {
 	}
 	out["valuationRadar"] = map[string]any{"bondY10": roundPtr(radar.BondY10), "items": items, "note": "本地缓存序列；PE 分位 0–100，ERP 为百分点，涨跌与 ma200Dist 为小数"}
 	if breadth, err := s.loadMarketBreadth(ctx); err == nil {
-		out["breadth"] = map[string]any{"asOf": breadth.AsOf, "stockCount": breadth.StockCount, "distribution": breadth.Distribution, "movingAverage": breadth.MovingAverage}
+		if breadth.Sufficient {
+			out["breadth"] = map[string]any{"asOf": breadth.AsOf, "stockCount": breadth.StockCount, "distribution": breadth.Distribution, "movingAverage": breadth.MovingAverage}
+		} else {
+			// 样本不足时不给分布数字，避免模型把几只股票的涨跌当成全市场赚钱效应。
+			out["breadth"] = map[string]any{"asOf": breadth.AsOf, "sufficient": false, "reason": breadth.Reason}
+		}
 	} else {
 		out["breadth"] = map[string]any{"error": "市场广度暂不可用"}
 	}

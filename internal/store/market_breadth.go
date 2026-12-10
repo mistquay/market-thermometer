@@ -36,6 +36,10 @@ type MarketBreadth struct {
 	Distribution  []BreadthBucket `json:"distribution"`
 	MovingAverage []MABreadth     `json:"movingAverage"`
 	Themes        []ThemeETF      `json:"themes"`
+	// 样本不足（全市场个股日线覆盖不够）时 Sufficient=false：涨跌家数与站上均线不能代表全市场（方案 11.4）。
+	// ListedCount 是 stock_list 中在市个股数，用作覆盖率分母（未同步证券清单时为 0）。
+	ListedCount int `json:"listedCount"`
+	Sufficiency
 }
 
 var coreThemeETFs = []ThemeETF{
@@ -142,7 +146,22 @@ func (s *Store) MarketBreadthDetail(ctx context.Context, cutoff string) (MarketB
 	if out.AsOf == "" {
 		out.AsOf = latestETF
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return MarketBreadth{}, err
+	}
+	rows.Close()
+	out.ListedCount = s.listedStockCount(ctx)
+	out.Sufficiency = breadthSufficiency(out.ComparedCount, out.ListedCount)
+	return out, nil
+}
+
+// listedStockCount 返回证券清单里在市个股数；查询失败按 0 处理（只影响覆盖率分母，门槛仍有绝对下限）。
+func (s *Store) listedStockCount(ctx context.Context) int {
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM stock_list WHERE kind='stock' AND delisted=0`).Scan(&n); err != nil {
+		return 0
+	}
+	return n
 }
 
 func marketReturn(close float64, baseline sql.NullFloat64) *float64 {

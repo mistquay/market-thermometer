@@ -13,6 +13,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/csindex"
 	"market-thermometer/internal/plugin/ext"
+	"market-thermometer/internal/store"
 )
 
 type radarDef struct {
@@ -74,6 +75,8 @@ type radarResp struct {
 	TRSpread1 *float64   `json:"trSpread1y,omitempty"`
 	TRSpread5 *float64   `json:"trSpread5y,omitempty"`
 	Items     []radarRow `json:"items"`
+	// 写响应时按 Items 现算（见 writeRadar），缓存的快照不保存这个标志。
+	store.Sufficiency
 }
 
 type radarState struct {
@@ -157,12 +160,12 @@ func (s *Server) serveRadar(w http.ResponseWriter, r *http.Request, primary rada
 			resp = *previous
 			resp.Stale = true
 		}
-		writeJSON(w, http.StatusOK, resp)
+		writeRadar(w, resp)
 		return
 	}
 	if !force && previous != nil && now.Before(cache.expires) {
 		cache.mu.Unlock()
-		writeJSON(w, http.StatusOK, previous)
+		writeRadar(w, *previous)
 		return
 	}
 	refresh := cache.refresh
@@ -192,14 +195,34 @@ func (s *Server) serveRadar(w http.ResponseWriter, r *http.Request, primary rada
 	if previous != nil && (!force || !started) {
 		resp := *previous
 		resp.Stale = true
-		writeJSON(w, http.StatusOK, resp)
+		writeRadar(w, resp)
 		return
 	}
 	select {
 	case <-r.Context().Done():
 	case <-refresh.done:
-		writeJSON(w, http.StatusOK, refresh.resp)
+		writeRadar(w, refresh.resp)
 	}
+}
+
+// writeRadar 输出估值雷达，并按当前条目给出 sufficient 标志。
+func writeRadar(w http.ResponseWriter, resp radarResp) {
+	resp.Sufficiency = radarSufficiency(resp.Items)
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// radarSufficiency：没有一个指数取到 PE 时估值雷达给不出结论；只缺部分指数时照常显示，缺的行各自带 error。
+func radarSufficiency(items []radarRow) store.Sufficiency {
+	withPE := 0
+	for _, item := range items {
+		if item.Error == "" && item.PE != nil {
+			withPE++
+		}
+	}
+	if withPE > 0 {
+		return store.Enough()
+	}
+	return store.Lacking("%d 个宽基指数都没有取到市盈率（PE），估值分位与股债利差暂时算不出来；常见原因是中证官网未响应或指数行情尚未同步", len(items))
 }
 
 func (s *Server) refreshRadarSnapshot(ctx context.Context, refresh *radarRefresh, previous *radarResp, now time.Time, force bool, primary radarPerfFetcher, fallback radarPriceFetcher) {

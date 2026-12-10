@@ -1,6 +1,10 @@
 import { fmtNumber } from './fmt'
 import { ArrowUpRight } from 'lucide-react'
 import type { MarketBreadth, Num } from './api'
+import { BREADTH_IMPACT, FULL_MARKET_BACKFILL, missingSummary, splitByData, THEME_ETF_REMEDY } from './insufficientCopy'
+import { InsufficientState } from './ui/StateViews'
+import { isInsufficient } from './ui/stateViewsModel'
+import { useFullMarketBackfill } from './useFullMarketBackfill'
 
 const buckets: Record<string, { text: string; color: string }> = {
   limitUp: { text: '涨停', color: 'var(--cn-up)' },
@@ -21,7 +25,10 @@ function HeatCell({ value }: { value: Num }) {
 }
 
 export default function MarketBreadthPanel({ data, error }: { data?: MarketBreadth; error: string }) {
-  const available = data?.themes.filter((item) => item.date).length ?? 0
+  const backfill = useFullMarketBackfill()
+  // 没有本地日线的主题 ETF 不再逐行显示“—”，合并成一句汇总。
+  const themes = splitByData(data?.themes ?? [], (item) => Boolean(item.date))
+  const breadthInsufficient = isInsufficient(data)
   return <section className="panel overflow-hidden" aria-labelledby="market-breadth-title">
     <div className="panel-head flex-wrap border-b border-[var(--line)]">
       <h2 id="market-breadth-title" className="m-0 text-sm font-semibold">市场赚钱效应与主题 ETF 热度</h2>
@@ -29,7 +36,19 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
     </div>
     {error ? <p className="error mx-4 my-3" role="alert">{error}</p> : !data ? <p className="muted px-4 py-3 text-sm" role="status">正在汇总本地日线…</p> : (
       <div className="grid divide-y divide-[var(--line)] xl:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)] xl:divide-x xl:divide-y-0">
-        <div className="grid content-start gap-5 p-4 text-xs">
+        {breadthInsufficient ? <div className="grid content-start gap-2 p-4">
+          <InsufficientState
+            compact
+            title="全市场样本不足，暂不显示涨跌家数与站上均线"
+            missing={data.reason}
+            impact={BREADTH_IMPACT}
+            remedy={FULL_MARKET_BACKFILL.remedy}
+            eta={FULL_MARKET_BACKFILL.eta}
+            action={backfill.action}
+            secondary={{ label: '查看同步进度', href: '#/data' }}
+          />
+          {backfill.notice && <p className="muted m-0 text-xs" role="status">{backfill.notice}</p>}
+        </div> : <div className="grid content-start gap-5 p-4 text-xs">
           <div>
             <div className="flex flex-wrap items-baseline justify-between gap-1">
               <h3 className="m-0 text-sm font-semibold">涨跌家数</h3>
@@ -59,15 +78,26 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
               </div>)}
             </dl>
           </div>
-        </div>
+        </div>}
         <div className="min-w-0">
           <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 pt-4 pb-2">
             <h3 className="m-0 text-sm font-semibold">核心主题 ETF</h3>
-            <span className="muted text-xs">{available} / {data.themes.length} 只有本地数据</span>
+            <span className="muted text-xs">{themes.ready.length} / {data.themes.length} 只有本地数据</span>
           </div>
+          {themes.ready.length === 0 ? <InsufficientState
+            compact
+            className="mx-4 mb-4"
+            title="核心主题 ETF 还没有本地日线"
+            missing={`${themes.missing.length} 只核心主题 ETF 都没有本地日线（${themes.missing.slice(0, 4).map((item) => item.name).join('、')}${themes.missing.length > 4 ? ' 等' : ''}）`}
+            impact="看不到各主题近 1 / 5 / 20 日的冷热对比"
+            remedy={THEME_ETF_REMEDY}
+            eta={FULL_MARKET_BACKFILL.eta}
+            action={backfill.action}
+            secondary={{ label: '查看同步进度', href: '#/data' }}
+          /> : <>
           <div className="table-scroll"><table className="table static text-xs" aria-label="核心主题 ETF 热度">
             <thead><tr><th>主题</th><th>日线日期</th><th className="num">1 日</th><th className="num">5 日</th><th className="num">20 日</th><th className="num">距 MA20</th></tr></thead>
-            <tbody>{data.themes.map((item) => <tr key={item.code}>
+            <tbody>{themes.ready.map((item) => <tr key={item.code}>
               <th scope="row" className="nowrap"><a className="inline-flex items-center gap-1.5 text-[var(--ink)] hover:text-[var(--accent)]" href={`#/quote/fund/${item.code}`}>
                 {item.name}<span className="mono text-[var(--ink-3)]">{item.code}</span><ArrowUpRight className="h-3 w-3 text-[var(--accent)]" aria-hidden />
               </a></th>
@@ -75,6 +105,8 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
               <HeatCell value={item.ret1d} /><HeatCell value={item.ret5d} /><HeatCell value={item.ret20d} /><HeatCell value={item.distMa20} />
             </tr>)}</tbody>
           </table></div>
+          {themes.missing.length > 0 && <p className="muted m-0 px-4 py-2 text-xs">{missingSummary(themes.missing.map((item) => item.name))}，全市场日线回填完成后会补齐。</p>}
+          </>}
         </div>
       </div>
     )}

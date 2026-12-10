@@ -16,6 +16,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/perf"
+	"market-thermometer/internal/store"
 )
 
 // signals：生效参数下的全部状态机事件 + 当前阶段。
@@ -215,9 +216,11 @@ func (s *Server) runBacktest(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if strings.Contains(err.Error(), "尚未同步") {
 			empty := backtest.Run(nil, nil, cfg)
+			sufficiency := backtestSufficiency(empty.Days, 0)
 			writeJSON(w, http.StatusOK, map[string]any{
 				"paramsVersion": p.Version(), "activeVersion": active.Version(), "params": p,
 				"elapsedMs": time.Since(start).Milliseconds(), "result": empty,
+				"sufficient": sufficiency.Sufficient, "reason": sufficiency.Reason,
 			})
 			return
 		}
@@ -232,10 +235,41 @@ func (s *Server) runBacktest(w http.ResponseWriter, r *http.Request) {
 			res.Benchmark, res.BenchmarkName = alignBenchmark(res.Dates, points)
 		}
 	}
+	sufficiency := backtestSufficiency(res.Days, countTiered(days, res.From, res.To))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"paramsVersion": p.Version(), "activeVersion": active.Version(), "params": p,
 		"elapsedMs": time.Since(start).Milliseconds(), "result": res,
+		"sufficient": sufficiency.Sufficient, "reason": sufficiency.Reason,
 	})
+}
+
+// backtestMinDays：少于约一年的交易日，年化收益、回撤与夏普都只是噪声。
+const backtestMinDays = 250
+
+// countTiered 统计回测区间内估值档已知的交易日数（缺 PE 时估值档为空）。
+func countTiered(days []engine.Day, from, to string) int {
+	n := 0
+	for _, d := range days {
+		if d.Date >= from && d.Date <= to && d.Tier != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// backtestSufficiency 判断温度计回测区间的样本是否足够得出结论（方案 11.4）。
+// tiered 是区间内估值档已知的天数：一天都没有时，估值底仓与纯估值基线全是 0，不能当结论。
+func backtestSufficiency(days, tiered int) store.Sufficiency {
+	switch {
+	case days >= backtestMinDays && tiered > 0:
+		return store.Enough()
+	case days >= backtestMinDays:
+		return store.Lacking("所选区间缺沪深300 市盈率（PE），估值档全部未知：估值底仓、估值基线和温度计信号持仓都算不出来，显示的 0%% 不是真实结果")
+	case days == 0:
+		return store.Lacking("所选区间没有可回测的温度数据：核心指数与市场指标尚未同步")
+	default:
+		return store.Lacking("所选区间只有 %d 个交易日的温度数据，至少需要 %d 个（约 1 年）才能得出可靠的收益与回撤统计", days, backtestMinDays)
+	}
 }
 
 func alignBenchmark(dates []string, points []ds.Point) ([]float64, string) {
