@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react'
-import { AlertTriangle, RotateCw } from 'lucide-react'
-import { cx, errorMessage, hashHref, type HashHref } from './stateViewsModel'
+import { AlertTriangle, Clock, Hourglass, RotateCw } from 'lucide-react'
+import { cx, hashHref, plainError, type HashHref } from './stateViewsModel'
 
-// 全站共享的空 / 错 / 加载状态。外观沿用现有 .empty / .error / 骨架屏样式（token 不变）。
+// 全站统一的 5 种数据状态（方案 11.4）：Loading（加载）、Empty（真的没有内容）、Insufficient（数据不够算出结论）、
+// Stale（有数据但过期，不阻断内容）、Error（请求失败）。外观沿用现有 .empty / .error / .notice / 骨架屏样式（token 不变）。
+// 规范：不要用 0 或“—”冒充数据；样本不足时用 InsufficientState 写清缺什么 · 影响什么 · 怎么补 · 预计多久。
 
 /** 主操作：站内链接（只允许 "#/…"）或按钮回调。 */
 export type StateAction =
@@ -72,11 +74,14 @@ export type ErrorStateProps = {
   className?: string
 }
 
-/** 错误状态：错误摘要 + 重试。 */
+/**
+ * 错误状态：白话原因 + 重试 + 折叠的技术细节。
+ * 能识别的原始错误串（如 context deadline exceeded）换成白话，原文放进“技术细节”，不直接甩给用户。
+ */
 export function ErrorState({ error, onRetry, title, retryLabel = '重试', className = '' }: ErrorStateProps) {
-  const message = errorMessage(error)
+  const { message, detail } = plainError(error)
   return (
-    <div className={cx('error flex flex-wrap items-center gap-x-3 gap-y-2', className)} role="alert">
+    <div className={cx('error flex flex-wrap items-center gap-x-3 gap-y-2', className)} role="alert" data-state="error">
       <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
       <span className="min-w-0 flex-1 break-words">
         {title && <strong className="font-semibold">{title}{message ? '：' : ''}</strong>}
@@ -88,7 +93,88 @@ export function ErrorState({ error, onRetry, title, retryLabel = '重试', class
           {retryLabel}
         </button>
       )}
+      {detail && (
+        <details className="basis-full text-xs opacity-80">
+          <summary className="cursor-pointer select-none">技术细节</summary>
+          <code className="mono mt-1 block break-all whitespace-pre-wrap">{detail}</code>
+        </details>
+      )}
     </div>
+  )
+}
+
+export type InsufficientStateProps = {
+  /** 结论句，默认“数据不足，暂时给不出结论”。 */
+  title?: ReactNode
+  /** 缺什么（通常直接用后端返回的 reason，含当前与需要的数量）。 */
+  missing: ReactNode
+  /** 影响什么：缺了这份数据，哪些结论看不到。 */
+  impact?: ReactNode
+  /** 怎么补：下一步做什么。 */
+  remedy?: ReactNode
+  /** 预计多久。 */
+  eta?: ReactNode
+  /** 一键操作（例如“开始回填全市场日线”）。 */
+  action?: StateAction
+  secondary?: StateAction
+  /** 紧凑模式：放在面板内部或表格上方的一行式提示。 */
+  compact?: boolean
+  className?: string
+}
+
+/** 数据不足：数据不够算出结论时用它替代 0 / “—” 填满的表格与数字。 */
+export function InsufficientState({ title = '数据不足，暂时给不出结论', missing, impact, remedy, eta, action, secondary, compact = false, className = '' }: InsufficientStateProps) {
+  const rows: [string, ReactNode][] = [['缺什么', missing], ['影响', impact], ['怎么补', remedy], ['预计', eta]]
+  return (
+    <div className={cx('notice grid gap-2 text-[var(--ink)]', compact ? 'text-xs' : 'p-4 text-sm', className)} role="status" data-state="insufficient">
+      <strong className="flex items-center gap-2 font-semibold text-[var(--warn)]">
+        <Hourglass className="h-4 w-4 shrink-0" aria-hidden />
+        {title}
+      </strong>
+      <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+        {rows.filter(([, value]) => value != null && value !== false && value !== '').map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="text-[var(--ink-2)]">{label}</dt>
+            <dd className="m-0 min-w-0 break-words">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {(action || secondary) && (
+        <div className="flex flex-wrap gap-2">
+          {action && <StateActionButton action={action} />}
+          {secondary && <StateActionButton action={secondary} primary={false} />}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export type StaleStateProps = {
+  /** 数据时间（例如“2026-12-09 15:00”）。 */
+  asOf?: ReactNode
+  /** 过期原因（例如“中证官网未响应，显示上一次成功的数据”）。 */
+  reason?: ReactNode
+  action?: StateAction
+  className?: string
+  /** 照常显示的内容：过期提示不阻断内容。 */
+  children?: ReactNode
+}
+
+/** 数据过期：有数据但不是最新。在内容上方给出数据时间与原因，内容照常显示。 */
+export function StaleState({ asOf, reason, action, className = '', children }: StaleStateProps) {
+  return (
+    <>
+      <div className={cx('notice flex flex-wrap items-center gap-x-2 gap-y-1 text-xs', className)} role="status" data-state="stale">
+        <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        <span className="min-w-0 flex-1">
+          <strong className="font-semibold">数据不是最新</strong>
+          {asOf && <>{' · '}数据截至 <span className="mono">{asOf}</span></>}
+          {reason && <>{' · '}{reason}</>}
+        </span>
+        {action && <StateActionButton action={action} primary={false} />}
+      </div>
+      {children}
+    </>
   )
 }
 
