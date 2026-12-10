@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanWeights, defaultMultiFactorSpec, multiFactorHref, parsePrefill, prefillFromScreener, summaryTiles, totalWeight, MF_FACTORS } from './multiFactor.ts'
+import { cleanWeights, defaultMultiFactorSpec, multiFactorHref, parsePrefill, parseScreenNotes, prefillFromScreener, summaryTiles, totalWeight, MF_FACTORS } from './multiFactor.ts'
 import { requestTimeoutMs, LONG_TIMEOUT_MS } from './api/timeouts.ts'
 
 test('多因子默认方案与权重清洗', () => {
@@ -14,9 +14,9 @@ test('多因子默认方案与权重清洗', () => {
   assert.equal(MF_FACTORS.length, 7)
 })
 
-test('选股器带入多因子回测：权重与成交额下限经 URL 预填并严格解析', () => {
-  const prefill = prefillFromScreener({ value: 40, quality: 30, dividend: 0, growth: 0, momentum: 30, lowVol: 0 }, '5000')
-  assert.deepEqual(prefill, { weights: { value: 40, quality: 30, momentum: 30 }, minAvgAmount: 5000 })
+test('选股器带入多因子回测：权重、成交额下限与 TopN 经 URL 预填并严格解析', () => {
+  const prefill = prefillFromScreener({ factorWeights: { value: 40, quality: 30, dividend: 0, growth: 0, momentum: 30, lowVol: 0 }, amtMin: '5000' }, 25)
+  assert.deepEqual(prefill, { weights: { value: 40, quality: 30, momentum: 30 }, minAvgAmount: 5000, topN: 25 })
   const href = multiFactorHref(prefill)
   assert.match(href, /^#\/backtest\?workbench=multifactor&mf=/)
   const raw = new URLSearchParams(href.split('?')[1]).get('mf')
@@ -24,7 +24,26 @@ test('选股器带入多因子回测：权重与成交额下限经 URL 预填并
   assert.equal(parsePrefill('{bad'), undefined)
   assert.deepEqual(parsePrefill(JSON.stringify({ weights: { evil: 1 }, topN: 999, minAvgAmount: -1, maxPerIndustry: 2 })), { maxPerIndustry: 2 })
   assert.equal(multiFactorHref(), '#/backtest?workbench=multifactor')
-  assert.deepEqual(prefillFromScreener(undefined, ''), {})
+  assert.deepEqual(prefillFromScreener(undefined), {})
+  assert.deepEqual(prefillFromScreener({ amtMin: '' }, 0), {})
+})
+
+test('选股器 TopN 夹到多因子引擎的 3–50 区间', () => {
+  assert.equal(prefillFromScreener({}, 1).topN, 3)
+  assert.equal(prefillFromScreener({}, 100).topN, 50)
+  assert.equal(prefillFromScreener({}, 12.7).topN, 12)
+})
+
+test('未应用的选股条件以纯文本随链接带到回测页', () => {
+  const notes = ['5年PE分位 ≤ 20%', '行业 银行']
+  const href = multiFactorHref({ topN: 10 }, notes)
+  const query = new URLSearchParams(href.split('?')[1])
+  assert.deepEqual(parseScreenNotes(query.get('screen')), notes)
+  assert.equal(new URLSearchParams(multiFactorHref({ topN: 10 }, []).split('?')[1]).get('screen'), null)
+  assert.equal(parseScreenNotes('{bad'), undefined)
+  assert.equal(parseScreenNotes(JSON.stringify({ a: 1 })), undefined)
+  assert.deepEqual(parseScreenNotes(JSON.stringify([1, ' ok ', '', 'x'.repeat(200)])), ['ok', 'x'.repeat(80)])
+  assert.equal(parseScreenNotes(JSON.stringify(Array.from({ length: 40 }, (_, i) => `c${i}`))).length, 24)
 })
 
 test('结果摘要卡片', () => {

@@ -124,3 +124,39 @@ export function clearScreenerSession(storage: StorageArea | StorageLike = 'sessi
 export function isDefaultScreenerFilter(filter: ScreenerFilter): boolean {
   return JSON.stringify(cleanScreenerFilter(filter)) === JSON.stringify(SCREENER_INIT)
 }
+
+function range(label: string, lo: string, hi: string, unit = ''): string {
+  if (lo && hi) return `${label} ${lo}–${hi}${unit}`
+  if (lo) return `${label} ≥ ${lo}${unit}`
+  if (hi) return `${label} ≤ ${hi}${unit}`
+  return ''
+}
+
+/**
+ * 列出多因子回测引擎无法逐期点时复现的筛选条件（WP-8 U12），供回测页明示“未应用”。
+ * 已经带入回测的因子权重、成交额下限与 TopN，以及排序与条数不在其中。names 把行业 / 板块代码换成名称。
+ */
+export function describeUnappliedScreenerConditions(filter: ScreenerFilter, names: Record<string, string> = {}): string[] {
+  const f = cleanScreenerFilter(filter)
+  return [
+    f.kind === 'fund' ? '仅场内基金（多因子回测只覆盖 A 股）' : '',
+    f.q.trim() ? `代码 / 名称含「${f.q.trim()}」` : '',
+    f.asOf ? `历史截面 ${f.asOf}` : '',
+    range('ROE', f.roeMin, '', '%'),
+    range('股息率', f.divYieldMin, '', '%'),
+    range('净利润同比', f.profitYoYMin, '', '%'),
+    range('负债率', '', f.debtRatioMax, '%'),
+    range('20日年化波动', '', f.vol20Max, '%'),
+    range('PE(TTM)', f.peMin, f.peMax),
+    range('PB', f.pbMin, f.pbMax),
+    range('5年PE分位', '', f.pePctMax, '%'),
+    range('5年PB分位', '', f.pbPctMax, '%'),
+    range('总市值', f.mvMin, f.mvMax, ' 亿'),
+    f.aboveMa200 === '1' ? '站上 MA200' : f.aboveMa200 === '0' ? '位于 MA200 下方' : '',
+    f.watched ? '仅看自选' : '',
+    range('前20日涨跌', f.ret20Min, f.ret20Max, '%'),
+    f.industry ? `行业 ${names[f.industry] ?? f.industry}` : '',
+    f.board ? `板块 ${names[f.board] ?? f.board}` : '',
+    range('行内PE分位', '', f.industryPePctMax, '%'),
+  ].filter(Boolean)
+}

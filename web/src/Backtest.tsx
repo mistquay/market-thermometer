@@ -201,7 +201,7 @@ export default function Backtest() {
   // WP-8 U9：切换工作台时写回 #/backtest?workbench=…；策略 id、轮动池与多因子预填只属于进入时的工作台，一并清掉。
   const setWorkbench = useCallback((next: Workbench) => {
     setWorkbenchState(next)
-    replaceHashQuery('backtest', { workbench: next === 'thermo' ? null : next, strategy: null, universe: null, mf: null })
+    replaceHashQuery('backtest', { workbench: next === 'thermo' ? null : next, strategy: null, universe: null, mf: null, screen: null })
   }, [])
   const thermoStarted = useRef(false)
 
@@ -766,7 +766,7 @@ export default function Backtest() {
       ) : workbench === 'combo' ? (
         <ComboWorkbench />
       ) : workbench === 'multifactor' ? (
-        <MultiFactorBacktest key={JSON.stringify(launch.mf ?? {})} prefill={launch.mf} />
+        <MultiFactorBacktest key={JSON.stringify([launch.mf ?? {}, launch.screen ?? []])} prefill={launch.mf} screenNotes={launch.screen} />
       ) : (
         <>
 

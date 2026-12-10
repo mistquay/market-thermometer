@@ -20,8 +20,8 @@ test('patchHashQuery sets, overrides and deletes params while keeping the rest',
 
 test('backtest workbench switch drops launch-only params', () => {
   const launch = '#/backtest?workbench=custom&strategy=7'
-  assert.equal(patchHashQuery(launch, 'backtest', { workbench: 'rotation', strategy: null, universe: null, mf: null }), '#/backtest?workbench=rotation')
-  assert.equal(patchHashQuery('#/backtest?workbench=multifactor&mf=%7B%7D', 'backtest', { workbench: null, strategy: null, universe: null, mf: null }), '#/backtest')
+  assert.equal(patchHashQuery(launch, 'backtest', { workbench: 'rotation', strategy: null, universe: null, mf: null, screen: null }), '#/backtest?workbench=rotation')
+  assert.equal(patchHashQuery('#/backtest?workbench=multifactor&mf=%7B%7D&screen=%5B%5D', 'backtest', { workbench: null, strategy: null, universe: null, mf: null, screen: null }), '#/backtest')
 })
 
 test('patching a hash of another page starts from an empty query', () => {
