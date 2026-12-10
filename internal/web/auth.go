@@ -159,7 +159,25 @@ func remoteHost(r *http.Request) string {
 
 // forwarded 判断请求是否带有反向代理转发头（同机反代时 RemoteAddr 也是回环，不能据此放行）。
 func forwarded(r *http.Request) bool {
-	return r.Header.Get("X-Real-IP") != "" || r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("Forwarded") != ""
+	for _, h := range []string{"Cf-Connecting-IP", "X-Real-IP", "X-Forwarded-For", "Forwarded"} {
+		if r.Header.Get(h) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// clientIPHeaders 是可信代理来源下按顺序采信的访客 IP 头：Cloudflare Tunnel 发 Cf-Connecting-IP，
+// Caddy/Nginx 按文档配置发 X-Real-IP。X-Forwarded-For 的最左值可由客户端任意追加，不采信。
+var clientIPHeaders = []string{"Cf-Connecting-IP", "X-Real-IP"}
+
+// headerIP 解析单个 IP 头，只接受一个合法 IP（IPv4 映射的 IPv6 归一成 IPv4，与直连来源同桶）。
+func headerIP(r *http.Request, name string) (string, bool) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get(name)))
+	if err != nil || addr.Zone() != "" {
+		return "", false
+	}
+	return addr.Unmap().String(), true
 }
 
 func (s *Server) fromTrustedProxy(host string) bool {
@@ -179,12 +197,16 @@ func (s *Server) fromTrustedProxy(host string) bool {
 	return false
 }
 
-// clientAddr 返回请求来源：只有开启 -trust-proxy 且 RemoteAddr 属于可信代理网段时才采信 X-Real-IP。
+// clientAddr 返回请求来源：只有开启 -trust-proxy 且 RemoteAddr 属于可信代理网段时，
+// 才按 clientIPHeaders 的顺序采信第一个合法的访客 IP；都没有时退回 RemoteAddr。
+// 经代理转发的请求一律不算回环（loopback 只看真实 RemoteAddr 且无转发头）。
 func (s *Server) clientAddr(r *http.Request) clientAddr {
 	host := remoteHost(r)
 	if s.fromTrustedProxy(host) {
-		if ip := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); ip != nil {
-			return clientAddr{ip: ip.String()}
+		for _, h := range clientIPHeaders {
+			if ip, ok := headerIP(r, h); ok {
+				return clientAddr{ip: ip}
+			}
 		}
 	}
 	return clientAddr{ip: host, loopback: isLoopbackIP(host) && !forwarded(r)}
@@ -201,18 +223,23 @@ func sameOrigin(r *http.Request) bool {
 }
 
 // isHTTPS 判断请求是否经 HTTPS 到达。X-Forwarded-Proto 可由客户端任意伪造，
-// 只有显式开启 TrustProxy（部署在反向代理之后）时才采信。
-func isHTTPS(r *http.Request, trustProxy bool) bool {
+// 只有请求确实来自可信代理（开启 TrustProxy 且 RemoteAddr 属于可信网段）时才采信。
+func isHTTPS(r *http.Request, fromTrustedProxy bool) bool {
 	if r.TLS != nil {
 		return true
 	}
-	return trustProxy && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+	return fromTrustedProxy && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+}
+
+// requestIsHTTPS 按真实来源判断是否采信 X-Forwarded-Proto，用于会话 Cookie 的 Secure 标记。
+func (s *Server) requestIsHTTPS(r *http.Request) bool {
+	return isHTTPS(r, s.fromTrustedProxy(remoteHost(r)))
 }
 
 func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: token, Path: "/", MaxAge: int(sessionTTL.Seconds()),
-		HttpOnly: true, Secure: isHTTPS(r, s.opt.TrustProxy), SameSite: http.SameSiteLaxMode,
+		HttpOnly: true, Secure: s.requestIsHTTPS(r), SameSite: http.SameSiteLaxMode,
 	})
 }
 

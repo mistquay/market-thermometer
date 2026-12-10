@@ -35,7 +35,7 @@ import (
 type Options struct {
 	StockSource        string // 个股数据源名称（展示用）
 	PasswordHash       string
-	TrustProxy         bool                        // 是否信任反向代理传入的 X-Real-IP（用于登录限速）；还要求 RemoteAddr 属于 TrustedProxies
+	TrustProxy         bool                        // 是否信任反向代理传入的访客 IP（Cf-Connecting-IP / X-Real-IP，用于登录限速）与 X-Forwarded-Proto；还要求 RemoteAddr 属于 TrustedProxies
 	TrustedProxies     []netip.Prefix              // 可信反向代理网段；为空时默认 127.0.0.1/32 与 ::1/128
 	SetupToken         string                      // 首次初始化口令所需的一次性令牌；为空时只允许回环直连初始化（若开启）
 	SetupTokenFile     string                      // 令牌落盘路径，初始化成功后删除
@@ -327,7 +327,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		_ = s.store.DeleteSession(r.Context(), c.Value)
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, Secure: isHTTPS(r, s.opt.TrustProxy), SameSite: http.SameSiteLaxMode})
+		HttpOnly: true, Secure: s.requestIsHTTPS(r), SameSite: http.SameSiteLaxMode})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
