@@ -213,7 +213,7 @@ export type CoreInput = {
   role: string; metric: string; label: string; status: CoreInputStatus; count: number
   first?: string; latest?: string; expected?: string; source?: string; affects: string; note?: string
 }
-export type ModelHealth = { status: 'green' | 'yellow' | 'red'; message: string; generatedAt: string; periods: { key: string; label: string; from: string; to: string; thermometer: number; layered: number; valuation: number; hold: number; ma200: number; excessValuation: number; excessHold: number; excessMA200: number; maxDDDiff: number; sharpeDiff: number }[] }
+export type ModelHealth = { status: 'green' | 'yellow' | 'red' | 'insufficient'; message: string; generatedAt: string; sufficient?: boolean; reason?: string; periods: { key: string; label: string; from: string; to: string; thermometer: number; layered: number; valuation: number; hold: number; ma200: number; excessValuation: number; excessHold: number; excessMA200: number; maxDDDiff: number; sharpeDiff: number }[] }
 
 export type NewsPushConfig = { enabled: boolean; minImportance: number; watchedMinImportance: number; quietStart: string; quietEnd: string; dryRun?: boolean }
 
