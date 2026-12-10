@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
 
-const { default: FactorResearchPanel, factorResearchInsufficient } = await import('./FactorResearchPanel.tsx')
+const { default: FactorResearchPanel, factorResearchInsufficient, missingFactorSentence } = await import('./FactorResearchPanel.tsx')
 const h = React.createElement
 const html = (element) => ReactDOMServer.renderToStaticMarkup(element)
 
@@ -37,4 +37,15 @@ test('sufficient results keep the factor table', () => {
   assert.match(markup, /<table/)
   assert.match(markup, /样本 480,000 行/)
   assert.doesNotMatch(markup, /data-state="insufficient"/)
+})
+
+test('factors that never had a month of data collapse into one sentence instead of zero rows', () => {
+  const live = (key, label) => ({ ...zeroFactor(key, label), months: 150, rankIc: 0.09, ir: 0.6, sampleCount: 100000 })
+  const research = { ...base, samples: 108128, sufficient: true, factors: [zeroFactor('value', '价值'), zeroFactor('pb', 'PB'), zeroFactor('quality', '质量'), zeroFactor('dividend', '红利'), live('lowVol', '低波'), live('momentum', '动量')] }
+  assert.equal(missingFactorSentence(research.factors), '价值、PB、质量、红利 暂时算不出：缺个股估值（PE/PB）、财报、财报与现金分红')
+  const markup = html(h(FactorResearchPanel, { research }))
+  assert.equal(markup.split('<tbody>')[1].split('<tr').length - 1, 2, '只剩有数据的低波、动量两行')
+  assert.match(markup, /价值、PB、质量、红利 暂时算不出/)
+  assert.match(markup, /href="#\/data">去数据同步<\/a>/)
+  assert.equal(missingFactorSentence([live('lowVol', '低波')]), '')
 })

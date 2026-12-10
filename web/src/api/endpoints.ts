@@ -308,8 +308,8 @@ export const api = {
   factorResearch: (from = '', to = '') => request<FactorResearchResp>('GET', `/api/screener/factor-research?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   customStrategies: (signal?: AbortSignal) =>
     request<{ items: CustomStrategyItem[]; templates: CustomStrategyTemplate[]; plugins: { name: string; label: string }[]; indices: StrategyIndex[] }>('GET', '/api/custom-strategies', undefined, signal),
-  rotationBacktest: (spec: RotationSpec) => request<RotationResult>('POST', '/api/backtest/rotation', spec),
-  comboBacktest: (spec: ComboRun) => request<ComboResult>('POST', '/api/backtest/combo', spec),
+  rotationBacktest: (spec: RotationSpec) => request<Sufficiency & RotationResult>('POST', '/api/backtest/rotation', spec),
+  comboBacktest: (spec: ComboRun) => request<Sufficiency & ComboResult>('POST', '/api/backtest/combo', spec),
   saveCustomStrategy: (body: { id?: number; name: string; description?: string; spec: CustomSpec | { rotation: RotationSpec } }) =>
     body.id
       ? request<{ id: number }>('PUT', `/api/custom-strategies/${body.id}`, body)
@@ -317,7 +317,7 @@ export const api = {
   deleteCustomStrategy: (id: number) => request<{ ok: boolean }>('DELETE', `/api/custom-strategies/${id}`),
   setStrategyWatch: (id: number, enabled: boolean) => request<{ enabled: boolean }>('PATCH', `/api/custom-strategies/${id}/watch`, { enabled }),
   runCustomBacktest: (spec: CustomSpec, signal?: AbortSignal) =>
-    request<{ result: CustomBacktestResult; elapsedMs: number }>('POST', '/api/backtest/custom', spec, signal),
+    request<Sufficiency & { result: CustomBacktestResult; elapsedMs: number }>('POST', '/api/backtest/custom', spec, signal),
   scanCustomBacktest: (spec: CustomSpec, axes: ScanAxis[]) => request<ScanResult>('POST', '/api/backtest/custom/scan', { spec, axes }),
   strategyDiagnostics: (spec: CustomSpec | { rotation: RotationSpec }, config: DiagnosticsConfig) =>
     request<StrategyDiagnosticsResult>('POST', '/api/backtest/custom/diagnostics', { spec, config }),
@@ -414,7 +414,7 @@ export const api = {
   saveNote: (n: { id?: number; target: string; title: string; content: string; tags: string }) =>
     n.id ? request<ResearchNote>('PUT', `/api/notes/${n.id}`, n) : request<ResearchNote>('POST', '/api/notes', n),
   deleteNote: (id: number) => request<{ ok: boolean }>('DELETE', `/api/notes/${id}`),
-  multiFactorBacktest: (spec: MultiFactorSpec, signal?: AbortSignal) => request<{ result: MultiFactorResult; elapsedMs: number }>('POST', '/api/multifactor/backtest', spec, signal),
+  multiFactorBacktest: (spec: MultiFactorSpec, signal?: AbortSignal) => request<Sufficiency & { result: MultiFactorResult; elapsedMs: number }>('POST', '/api/multifactor/backtest', spec, signal),
   multiFactorStrategies: () => request<{ items: MultiFactorStrategy[] }>('GET', '/api/multifactor/strategies'),
   saveMultiFactorStrategy: (item: { id?: number; name: string; spec: MultiFactorSpec }) => request<MultiFactorStrategy>('POST', '/api/multifactor/strategies', item),
   deleteMultiFactorStrategy: (id: number) => request<{ ok: boolean }>('DELETE', `/api/multifactor/strategies/${id}`),
