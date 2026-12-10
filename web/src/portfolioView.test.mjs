@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { contributionNote, attributionGap } from './portfolioView.mjs'
+import { contributionNote, attributionGap } from './portfolioView.ts'
 
 const read = name => readFile(new URL(`./${name}`, import.meta.url), 'utf8')
 
