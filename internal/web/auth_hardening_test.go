@@ -17,9 +17,9 @@ func TestLoopbackLoginFailuresDoNotTripGlobalLimiter(t *testing.T) {
 	l := newLoginLimiter()
 	now := time.Unix(0, 0)
 	for range loginMaxGlobalFails {
-		l.Fail("127.0.0.1", now)
+		l.Reserve("127.0.0.1", true, now)
 	}
-	if blocked, _ := l.Blocked("192.168.1.5", now); blocked {
+	if blocked, _ := l.Blocked("192.168.1.5", false, now); blocked {
 		t.Fatal("loopback login failures exhausted the global limiter")
 	}
 }
@@ -93,14 +93,14 @@ func TestOnlyOneConcurrentSetupSucceeds(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	h := New(Options{}, st, nil, nil).Handler()
+	h := New(Options{SetupToken: "fixture-setup-token"}, st, nil, nil).Handler()
 	const count = 4
 	begin, results := make(chan struct{}), make(chan int, count)
 	for range count {
 		go func() {
 			<-begin
 			w := httptest.NewRecorder()
-			h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "http://localhost/api/auth/setup", strings.NewReader(`{"password":"initial-fixture"}`)))
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "http://localhost/api/auth/setup", strings.NewReader(`{"password":"initial-fixture","setupToken":"fixture-setup-token"}`)))
 			results <- w.Code
 		}()
 	}
