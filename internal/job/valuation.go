@@ -1,0 +1,414 @@
+package job
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
+	stockval "market-thermometer/internal/valuation"
+)
+
+// 个股估值（V-D）：没有 stockdb 时，用本地不复权日线 × 股本变迁算市值，再配上按公告日对齐的财报算 PE(TTM)、PB，
+// 写回 stock_daily_ext 的估值四列，选股、预设回测、因子研究与战绩照旧读取。口径见 docs/valuation.md。
+//
+// 三步都是增量、可中断续做的：
+//  1. 财报文件：按清单哈希只下载变了的报告期（首次约 55 个文件、每个约 6MB；日常只有当季的一两个会变）；
+//  2. 股本变迁：日常同步拉日线时已顺带取得；这里只补还没有记录的股票（首次每只约 0.3 秒）；
+//  3. 计算：每只股票从上次算到的日期（回看 valuationRevisitDays 天）算到最新日线，只读本地数据。
+
+const (
+	// ValuationFrom 是估值回填起点：与扩展字段回填一致，近 10 年，够算 5 年分位。
+	ValuationFrom = ExtBackfillFrom
+	// valuationFinFrom：2015 年初的 TTM 要用 2014 年三季报、2013 年年报与三季报。
+	valuationFinFrom = "2013-03-31"
+	// valuationRevisitDays：增量计算回看的自然日，覆盖晚到的股本记录与财报。
+	valuationRevisitDays = 10
+	valuationBatch       = 100
+	valuationShareConc   = 4
+	// valuationDailyBudget：日常同步后顺带做估值的时间上限（首次回填没做完时分几天做完，不长时间占用任务槽）。
+	valuationDailyBudget = 10 * time.Minute
+)
+
+// ErrNoValuationInputs 表示没有能提供估值原料（股本与财报）的数据源。
+var ErrNoValuationInputs = errors.New("没有能提供估值原料的数据源：请在 stocks.sources 中启用 tdx（通达信，提供股本与财报，由本地日线推算估值），或启用在清单 capabilities 中声明 valuation 的数据源")
+
+// valuationSource 选择第一个提供估值原料的个股数据源（按 stocks.sources 顺序）。
+func (r *Runner) valuationSource(ctx context.Context) ds.ValuationSource {
+	for _, s := range r.runtime(ctx).stocks {
+		if v, ok := s.(ds.ValuationSource); ok {
+			return v
+		}
+	}
+	return nil
+}
+
+// ValuationSourceName 返回估值原料数据源的名称（没有时为空）。
+func (r *Runner) ValuationSourceName() string {
+	if r == nil {
+		return ""
+	}
+	if v := r.valuationSource(r.withRuntime(context.Background())); v != nil {
+		return v.Name()
+	}
+	return ""
+}
+
+// StartValuation 在后台补齐个股估值；full=true 时从 ValuationFrom 起全部重算。
+func (r *Runner) StartValuation(full bool) (*Status, error) {
+	ctx := r.withRuntime(context.Background())
+	if r.valuationSource(ctx) == nil {
+		return nil, ErrNoValuationInputs
+	}
+	ctx, id, err := r.begin(ctx, "valuation")
+	if err != nil {
+		return nil, err
+	}
+	initial := r.Current()
+	go r.runValuationJob(ctx, id, full)
+	return initial, nil
+}
+
+// RunValuation 同步执行（供 CLI 使用）。
+func (r *Runner) RunValuation(ctx context.Context, full bool) (*Status, error) {
+	ctx = r.withRuntime(ctx)
+	if r.valuationSource(ctx) == nil {
+		return nil, ErrNoValuationInputs
+	}
+	ctx, id, err := r.begin(ctx, "valuation")
+	if err != nil {
+		return nil, err
+	}
+	return r.runValuationJob(ctx, id, full), nil
+}
+
+func (r *Runner) runValuationJob(ctx context.Context, id int64, full bool) *Status {
+	r.update(func(s *Status) { s.Phase = "valuation" })
+	state, detail := "done", "个股估值已更新"
+	res, err := r.syncValuation(ctx, ctx, valuationOpts{full: full})
+	switch {
+	case err != nil:
+		state, detail = "failed", err.Error()
+		r.logf("✗ 个股估值：%v", err)
+	case !res.complete:
+		state, detail = "partial", res.summary()
+	default:
+		detail = res.summary()
+	}
+	if ctx.Err() == nil {
+		r.noteDomainResult(ctx, HealthDomainValuation, err)
+	}
+	return r.finish(id, state, detail)
+}
+
+// valuationAfterSync 在日常全市场日线同步之后顺带更新估值（限时；首次回填没做完时下次接着做）。失败只记日志。
+func (r *Runner) valuationAfterSync(ctx context.Context) {
+	if ctx.Err() != nil || r.valuationSource(ctx) == nil {
+		return
+	}
+	r.update(func(s *Status) { s.Phase = "valuation" })
+	budget, cancel := context.WithTimeout(ctx, valuationDailyBudget)
+	defer cancel()
+	res, err := r.syncValuation(budget, ctx, valuationOpts{})
+	switch {
+	case err != nil && ctx.Err() == nil && budget.Err() == nil:
+		r.logf("✗ 个股估值：%v", err)
+		r.noteDomainResult(ctx, HealthDomainValuation, err)
+	case err != nil || !res.complete:
+		r.logf("个股估值本次未做完（%s），下次同步接着做", res.summary())
+	default:
+		r.noteDomainResult(ctx, HealthDomainValuation, nil)
+	}
+}
+
+type valuationOpts struct {
+	full bool
+}
+
+type valuationResult struct {
+	complete             bool
+	files, filesFailed   int
+	shares, sharesFailed int
+	codes                int   // 本次计算的股票数
+	rows                 int64 // 写入的行数
+	pending              int   // 还没算到最新日线的股票数
+}
+
+func (v valuationResult) summary() string {
+	s := fmt.Sprintf("财报文件更新 %d 个、股本补齐 %d 只、估值计算 %d 只（%d 行）", v.files, v.shares, v.codes, v.rows)
+	if v.filesFailed > 0 || v.sharesFailed > 0 {
+		s += fmt.Sprintf("；失败：财报文件 %d 个、股本 %d 只（下次重试）", v.filesFailed, v.sharesFailed)
+	}
+	if v.pending > 0 {
+		s += fmt.Sprintf("；还有 %d 只待算", v.pending)
+	}
+	return s
+}
+
+// syncValuation 执行三步；ctx 结束（分片到时、限时或取消）时停止拉取与计算，已写入的保留。落库用 saveCtx。
+func (r *Runner) syncValuation(ctx, saveCtx context.Context, opts valuationOpts) (res valuationResult, err error) {
+	src := r.valuationSource(ctx)
+	if src == nil {
+		return res, ErrNoValuationInputs
+	}
+	began := r.now()
+	finOK, err := r.syncFinFiles(ctx, saveCtx, src, &res)
+	if err != nil {
+		return res, err
+	}
+	targets, err := r.store.ValuationTargets(saveCtx, ValuationFrom)
+	if err != nil {
+		return res, err
+	}
+	if len(targets) == 0 {
+		r.logf("个股估值：本地还没有 %s 以后的 A 股日线，跳过", ValuationFrom)
+		res.complete = true
+		return res, nil
+	}
+	if err := r.syncShares(ctx, saveCtx, src, targets, &res); err != nil {
+		return res, err
+	}
+	if ctx.Err() != nil {
+		return res, nil
+	}
+	if err := r.computeValuation(ctx, saveCtx, targets, opts.full, finOK, &res); err != nil {
+		return res, err
+	}
+	res.complete = ctx.Err() == nil && res.pending == 0 && res.filesFailed == 0 && res.sharesFailed == 0
+	r.logf("✓ 个股估值：%s，耗时 %v", res.summary(), r.now().Sub(began).Round(time.Second))
+	return res, nil
+}
+
+// syncFinFiles 下载哈希变了的报告期文件。返回财报是否齐全（清单可用且没有失败的文件）；
+// 清单不可用、本地也没有任何财报时报错。
+func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSource, res *valuationResult) (bool, error) {
+	r.update(func(s *Status) { s.Current = "财报文件清单" })
+	files, err := src.FinFiles(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, nil
+		}
+		codes, _, serr := r.store.FinReportStats(saveCtx)
+		if serr == nil && codes > 0 {
+			r.logf("✗ 财报文件清单不可用，沿用本地财报：%v", err)
+			res.filesFailed++
+			return false, nil
+		}
+		return false, fmt.Errorf("财报文件清单：%w", err)
+	}
+	known, err := r.store.FinFileHashes(saveCtx)
+	if err != nil {
+		return false, err
+	}
+	var todo []ds.FinFile
+	for _, f := range files {
+		if f.Period >= valuationFinFrom && known[f.Name] != f.Hash {
+			todo = append(todo, f)
+		}
+	}
+	if len(todo) == 0 {
+		return true, nil
+	}
+	r.logf("个股估值：财报文件 %d 个需要下载（%s 至 %s）", len(todo), todo[0].Period, todo[len(todo)-1].Period)
+	r.update(func(s *Status) { s.Total, s.Done = len(todo), 0 })
+	for _, f := range todo {
+		if ctx.Err() != nil {
+			return false, nil
+		}
+		r.update(func(s *Status) { s.Current = "财报 " + f.Period })
+		reports, err := src.FinReports(ctx, f)
+		if err == nil && len(reports) == 0 {
+			err = errors.New("文件里没有任何股票")
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return false, nil
+			}
+			res.filesFailed++
+			r.logf("✗ 财报 %s：%v", f.Period, err)
+			continue
+		}
+		if err := r.store.SaveFinFile(saveCtx, f, reports, r.now()); err != nil {
+			return false, err
+		}
+		res.files++
+		r.update(func(s *Status) { s.Done++ })
+	}
+	return res.filesFailed == 0, nil
+}
+
+// syncShares 补齐还没有股本记录的股票（日常同步拉日线时会顺带更新已有的）。
+func (r *Runner) syncShares(ctx, saveCtx context.Context, src ds.ValuationSource, targets []store.ValuationTarget, res *valuationResult) error {
+	have, err := r.store.ShareCodes(saveCtx)
+	if err != nil {
+		return err
+	}
+	var codes []string
+	for _, t := range targets {
+		if !have[t.Code] {
+			codes = append(codes, t.Code)
+		}
+	}
+	if len(codes) == 0 {
+		return nil
+	}
+	r.logf("个股估值：%d 只股票还没有股本记录，逐只补齐", len(codes))
+	r.update(func(s *Status) { s.Total, s.Done, s.Current = len(codes), 0, "股本变迁" })
+	conc := min(max(1, r.runtime(ctx).stockConc), valuationShareConc)
+	jobs := make(chan string)
+	var mu sync.Mutex
+	batch := map[string][]ds.ShareChange{}
+	var saveErr error
+	flush := func() {
+		if len(batch) == 0 || saveErr != nil {
+			return
+		}
+		saveErr = r.saveShares(saveCtx, batch)
+		batch = map[string][]ds.ShareChange{}
+	}
+	var wg sync.WaitGroup
+	for range conc {
+		wg.Go(func() {
+			for code := range jobs {
+				list, err := src.ShareChanges(ctx, code)
+				mu.Lock()
+				switch {
+				case err != nil && ctx.Err() == nil:
+					res.sharesFailed++
+					if res.sharesFailed <= 5 {
+						r.logf("✗ %s 股本：%v", code, err)
+					}
+				case err == nil && len(list) > 0:
+					batch[code] = list
+					res.shares++
+					if len(batch) >= 200 {
+						flush()
+					}
+				}
+				mu.Unlock()
+				r.update(func(s *Status) { s.Done++ })
+			}
+		})
+	}
+	for _, code := range codes {
+		if ctx.Err() != nil {
+			break
+		}
+		mu.Lock()
+		failed := saveErr != nil
+		mu.Unlock()
+		if failed {
+			break
+		}
+		jobs <- code
+	}
+	close(jobs)
+	wg.Wait()
+	flush()
+	return saveErr
+}
+
+// computeValuation 逐批计算并写入。finOK=false（财报文件没下全）时不做首次计算，只续算已有估值的股票。
+func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.ValuationTarget, full, finOK bool, res *valuationResult) error {
+	have, err := r.store.ShareCodes(saveCtx)
+	if err != nil {
+		return err
+	}
+	start := dateInt(ValuationFrom)
+	from := map[string]int{}
+	var codes []string
+	for _, t := range targets {
+		if !have[t.Code] {
+			continue // 股本还没取到：下次再算，不用财报期末股本凑数
+		}
+		f := start
+		switch {
+		case full:
+		case t.LastVal == 0:
+			if !finOK {
+				continue
+			}
+		case t.LastVal >= t.LastBar:
+			continue
+		default:
+			f = max(start, addDaysInt(t.LastVal, -valuationRevisitDays))
+		}
+		from[t.Code] = f
+		codes = append(codes, t.Code)
+	}
+	res.pending = len(codes)
+	if len(codes) == 0 {
+		return nil
+	}
+	r.logf("个股估值：%d 只股票需要计算", len(codes))
+	r.update(func(s *Status) { s.Total, s.Done, s.Current = len(codes), 0, "估值计算" })
+	defer func() {
+		if res.rows > 0 {
+			r.stocksUpdated()
+		}
+	}()
+	for part := range slices.Chunk(codes, valuationBatch) {
+		if ctx.Err() != nil {
+			return nil
+		}
+		in, err := r.store.LoadValuationInputs(saveCtx, part, from)
+		if err != nil {
+			return err
+		}
+		out := make(map[string][]stockval.Row, len(part))
+		for _, code := range part {
+			if bars := in.Bars[code]; len(bars) > 0 {
+				out[code] = stockval.Compute(bars, in.Shares[code], in.Reports[code])
+			}
+		}
+		n, err := r.store.SaveValuation(saveCtx, out)
+		if err != nil {
+			return err
+		}
+		res.rows += n
+		res.codes += len(part)
+		res.pending -= len(part)
+		r.update(func(s *Status) { s.Done += len(part) })
+	}
+	return nil
+}
+
+func dateInt(s string) int {
+	t, err := time.Parse(time.DateOnly, s)
+	if err != nil {
+		return 0
+	}
+	return t.Year()*10000 + int(t.Month())*100 + t.Day()
+}
+
+func addDaysInt(d, days int) int {
+	t := time.Date(d/10000, time.Month(d/100%100), d%100, 0, 0, 0, 0, time.UTC).AddDate(0, 0, days)
+	return t.Year()*10000 + int(t.Month())*100 + t.Day()
+}
+
+// dividendFrom：现金分红只记这天以后的（股息率按近一年派现算，估值从 2015 年起）。
+const dividendFrom = "2014-01-01"
+
+// saveShares 保存股本记录，并把除权除息事件里的每股派现记为现金分红（未确认口径：报告期为空，
+// 有财报源给出的已确认记录时以已确认为准），供选股的股息率使用。
+func (r *Runner) saveShares(ctx context.Context, shares map[string][]ds.ShareChange) error {
+	if err := r.store.SaveShareChanges(ctx, shares); err != nil {
+		return err
+	}
+	var divs []ds.CashDividend
+	for code, list := range shares {
+		for _, c := range list {
+			if c.Cash > 0 && c.Date >= dividendFrom {
+				divs = append(divs, ds.CashDividend{Code: code, ExDate: c.Date, CashPerShare: c.Cash})
+			}
+		}
+	}
+	if len(divs) == 0 {
+		return nil
+	}
+	return r.store.SaveCashDividends(ctx, divs)
+}

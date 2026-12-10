@@ -24,6 +24,16 @@ func (r *Runner) collectExt(ctx context.Context) error {
 			}
 		}
 	}
+	// 股本变迁（估值原料）：tdx 拉日线时已顺带查过除权除息表，不额外请求。
+	for _, s := range r.runtime(ctx).stocks {
+		if sc, ok := s.(ds.ShareCollector); ok {
+			if shares := sc.TakeShares(); len(shares) > 0 {
+				if err := r.saveShares(ctx, shares); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	return nil
 }
 
@@ -76,7 +86,7 @@ func (r *Runner) RunExtBackfill(ctx context.Context, from string) (*Status, erro
 }
 
 // ErrNoValuationSource 表示没有能提供 PE / PB 的个股数据源，扩展字段回填无法进行。
-var ErrNoValuationSource = errors.New("没有能提供 PE / PB 的个股数据源：请在 stocks.sources 中启用 stockdb，或启用在清单 capabilities 中声明 valuation 的外部插件（tdx 只含开高低收，不用于回填）")
+var ErrNoValuationSource = errors.New("没有能直接提供 PE / PB 的个股数据源（stockdb，或在清单 capabilities 中声明 valuation 并在扩展字段里带估值的外部插件）；只启用了 tdx 时请改用“个股估值”（mt valuation），由通达信股本与财报按本地日线推算")
 
 // extSource 选择第一个能在扩展字段中提供 PE / PB 的个股数据源。
 func (r *Runner) extSource(ctx context.Context) (ds.StockSource, error) {

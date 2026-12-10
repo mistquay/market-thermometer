@@ -1,0 +1,377 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"slices"
+	"strings"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/valuation"
+)
+
+// 个股估值原料与结果（V-D）：stock_share（股本变迁）、stock_fin_report（按报告期的财报摘要，带公告日）、
+// fin_file（已入库的财报文件及其哈希，用于增量下载）；计算结果只写 stock_daily_ext 的估值四列。
+
+const (
+	shareKindRecord = 0 // 股本记录（变动后的绝对值）
+	shareKindBonus  = 1 // 送转 / 配股除权事件（比例）
+)
+
+// SaveShareChanges 整体替换给定股票的股本记录（数据源每次给出完整记录）。
+func (s *Store) SaveShareChanges(ctx context.Context, shares map[string][]ds.ShareChange) error {
+	if len(shares) == 0 {
+		return nil
+	}
+	codes := make([]string, 0, len(shares))
+	var rows [][]any
+	for code, list := range shares {
+		codes = append(codes, code)
+		pos := map[[2]int]int{}
+		for _, c := range list {
+			d := dateInt(c.Date)
+			if d == 0 {
+				continue
+			}
+			var row []any
+			kind := shareKindRecord
+			switch {
+			case c.Bonus > 0:
+				kind = shareKindBonus
+				row = []any{code, d, kind, nil, nil, c.Bonus}
+			case c.Total > 0:
+				row = []any{code, d, kind, c.Total, c.Float, nil}
+			default:
+				continue
+			}
+			key := [2]int{d, kind}
+			if i, ok := pos[key]; ok { // 同一天同类多条：保留最后一条（变动后的最终值）
+				rows[i] = row
+				continue
+			}
+			pos[key] = len(rows)
+			rows = append(rows, row)
+		}
+	}
+	slices.Sort(codes)
+	return s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+		for part := range slices.Chunk(codes, 400) {
+			args := make([]any, len(part))
+			for i, c := range part {
+				args[i] = c
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM stock_share WHERE code IN (`+placeholders(len(part))+`)`, args...); err != nil {
+				return err
+			}
+		}
+		return bulkUpsert(ctx, tx, `INSERT INTO stock_share(code,d,kind,total_shares,float_shares,bonus) VALUES `, ``, 6, rows, duckBulkChunk)
+	})
+}
+
+// ShareCodes 返回已有股本记录的股票。
+func (s *Store) ShareCodes(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.duck.QueryContext(ctx, `SELECT DISTINCT code FROM stock_share`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		out[c] = true
+	}
+	return out, rows.Err()
+}
+
+// FinFileHashes 返回已入库的财报文件及其哈希。
+func (s *Store) FinFileHashes(ctx context.Context) (map[string]string, error) {
+	rows, err := s.duck.QueryContext(ctx, `SELECT name, hash FROM fin_file`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var n, h string
+		if err := rows.Scan(&n, &h); err != nil {
+			return nil, err
+		}
+		out[n] = h
+	}
+	return out, rows.Err()
+}
+
+// SaveFinFile 写入一个报告期文件的全部财报摘要（同一股票同一报告期覆盖），并记下文件哈希。
+func (s *Store) SaveFinFile(ctx context.Context, f ds.FinFile, reports []ds.FinReport, now time.Time) error {
+	pos := map[[2]any]int{}
+	rows := make([][]any, 0, len(reports))
+	for _, r := range reports {
+		p := dateInt(r.Period)
+		if p == 0 || r.Code == "" {
+			continue
+		}
+		row := []any{r.Code, p, r.Published, np(r.NetProfitParent), np(r.EquityParent), np(r.TotalShares)}
+		key := [2]any{r.Code, p}
+		if i, ok := pos[key]; ok {
+			rows[i] = row
+			continue
+		}
+		pos[key] = len(rows)
+		rows = append(rows, row)
+	}
+	return s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+		if err := bulkUpsert(ctx, tx, `INSERT INTO stock_fin_report(code,period,published,np_parent,equity_parent,total_shares) VALUES `,
+			` ON CONFLICT(code,period) DO UPDATE SET published=excluded.published, np_parent=excluded.np_parent,
+			equity_parent=excluded.equity_parent, total_shares=excluded.total_shares`, 6, rows, duckBulkChunk); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO fin_file(name,period,hash,rows,synced_at) VALUES (?,?,?,?,?)
+			ON CONFLICT(name) DO UPDATE SET period=excluded.period, hash=excluded.hash, rows=excluded.rows, synced_at=excluded.synced_at`,
+			f.Name, f.Period, f.Hash, len(rows), ts(now))
+		return err
+	})
+}
+
+// FinReportStats 返回已入库财报的股票数与最新报告期。
+func (s *Store) FinReportStats(ctx context.Context) (codes int, latest string, err error) {
+	var p sql.NullInt64
+	err = s.duck.QueryRowContext(ctx, `SELECT COUNT(DISTINCT code), MAX(period) FROM stock_fin_report`).Scan(&codes, &p)
+	if p.Valid && p.Int64 > 0 {
+		latest = intDate(int(p.Int64))
+	}
+	return
+}
+
+// ValuationTarget 是一只股票的估值进度：最后一根日线与最后一天有估值（总市值）的日期（YYYYMMDD，0 为没有）。
+type ValuationTarget struct {
+	Code             string
+	LastBar, LastVal int
+}
+
+// ValuationTargets 返回 from 之后有日线的股票（只含 A 股，不含场内基金）及其估值进度，按代码排序。
+func (s *Store) ValuationTargets(ctx context.Context, from string) ([]ValuationTarget, error) {
+	bars := map[string]int{}
+	rows, err := s.duck.QueryContext(ctx, `SELECT code, MAX(d) FROM stock_bar WHERE d >= ? GROUP BY code`, dateInt(from))
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var c string
+		var d int
+		if err := rows.Scan(&c, &d); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if ds.KindOf(c) == ds.KindStock {
+			bars[c] = d
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	vals := map[string]int{}
+	rows, err = s.duck.QueryContext(ctx, `SELECT code, MAX(d) FROM stock_daily_ext WHERE total_mv IS NOT NULL GROUP BY code`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var c string
+		var d int
+		if err := rows.Scan(&c, &d); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		vals[c] = d
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]ValuationTarget, 0, len(bars))
+	for c, d := range bars {
+		out = append(out, ValuationTarget{Code: c, LastBar: d, LastVal: vals[c]})
+	}
+	slices.SortFunc(out, func(a, b ValuationTarget) int { return strings.Compare(a.Code, b.Code) })
+	return out, nil
+}
+
+// ValuationInputs 是一批股票的估值原料。
+type ValuationInputs struct {
+	Bars    map[string][]valuation.Bar
+	Shares  map[string][]ds.ShareChange
+	Reports map[string][]ds.FinReport
+}
+
+// LoadValuationInputs 读取一批股票 from（YYYYMMDD）起的不复权收盘价、全部股本记录与财报摘要。
+func (s *Store) LoadValuationInputs(ctx context.Context, codes []string, from map[string]int) (*ValuationInputs, error) {
+	out := &ValuationInputs{Bars: map[string][]valuation.Bar{}, Shares: map[string][]ds.ShareChange{}, Reports: map[string][]ds.FinReport{}}
+	if len(codes) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(codes))
+	minFrom := 0
+	for i, c := range codes {
+		args[i] = c
+		if f := from[c]; i == 0 || f < minFrom {
+			minFrom = f
+		}
+	}
+	in := `code IN (` + placeholders(len(codes)) + `)`
+	rows, err := s.duck.QueryContext(ctx, `SELECT code, d, close FROM stock_bar WHERE `+in+` AND d >= ? ORDER BY code, d`, append(slices.Clone(args), minFrom)...)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var c string
+		var b valuation.Bar
+		if err := rows.Scan(&c, &b.D, &b.Close); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if b.D >= from[c] {
+			out.Bars[c] = append(out.Bars[c], b)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = s.duck.QueryContext(ctx, `SELECT code, d, kind, total_shares, float_shares, bonus FROM stock_share WHERE `+in+` ORDER BY code, d, kind DESC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var c string
+		var d, kind int
+		var total, float, bonus sql.NullFloat64
+		if err := rows.Scan(&c, &d, &kind, &total, &float, &bonus); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		sc := ds.ShareChange{Date: intDate(d), Total: total.Float64, Float: float.Float64}
+		if kind == shareKindBonus {
+			sc = ds.ShareChange{Date: intDate(d), Bonus: bonus.Float64}
+		}
+		out.Shares[c] = append(out.Shares[c], sc)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = s.duck.QueryContext(ctx, `SELECT code, period, published, np_parent, equity_parent, total_shares FROM stock_fin_report WHERE `+in+` ORDER BY code, period`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var c, pub string
+		var p int
+		var npv, eq, sh sql.NullFloat64
+		if err := rows.Scan(&c, &p, &pub, &npv, &eq, &sh); err != nil {
+			return nil, err
+		}
+		out.Reports[c] = append(out.Reports[c], ds.FinReport{Code: c, Period: intDate(p), Published: pub,
+			NetProfitParent: nptr(npv), EquityParent: nptr(eq), TotalShares: nptr(sh)})
+	}
+	return out, rows.Err()
+}
+
+// SaveValuation 只更新 stock_daily_ext 已有行的估值四列（总市值、流通市值、PE(TTM)、PB），空值照写为 NULL
+// （例如转为亏损后 PE 清空），不动开高低与成交；没有扩展行的日子跳过（扩展行由日线同步写入）。返回更新的行数。
+func (s *Store) SaveValuation(ctx context.Context, rows map[string][]valuation.Row) (int64, error) {
+	values := make([][]any, 0, 1024)
+	for code, list := range rows {
+		for _, r := range list {
+			values = append(values, []any{code, r.D, np(r.PETTM), np(r.PB), np(r.TotalMV), np(r.FloatMV)})
+		}
+	}
+	if len(values) == 0 {
+		return 0, nil
+	}
+	var updated int64
+	err := s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS valuation_stage (code TEXT, d INTEGER, pe DOUBLE, pb DOUBLE, tmv DOUBLE, fmv DOUBLE)`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM valuation_stage`); err != nil {
+			return err
+		}
+		if err := bulkUpsert(ctx, tx, `INSERT INTO valuation_stage(code,d,pe,pb,tmv,fmv) VALUES `, ``, 6, values, duckBulkChunk); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE stock_daily_ext SET pe_ttm=v.pe, pb=v.pb, total_mv=v.tmv, float_mv=v.fmv
+			FROM valuation_stage v WHERE stock_daily_ext.code=v.code AND stock_daily_ext.d=v.d`)
+		if err != nil {
+			return err
+		}
+		updated, _ = res.RowsAffected()
+		_, err = tx.ExecContext(ctx, `DELETE FROM valuation_stage`)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return updated, s.bumpScreenerDataVersion(ctx)
+}
+
+// ValuationCoverage 是某个交易日的估值覆盖：当天有日线的 A 股里，有总市值、有 PB、有 PE 的各多少只。
+type ValuationCoverage struct {
+	Date               string
+	Stocks, MV, PB, PE int
+	Latest             string // 最后一天有估值（总市值）的日期
+	FinCodes           int    // 有财报的股票数
+	FinLatest          string // 最新报告期
+	ShareCodes         int    // 有股本记录的股票数
+}
+
+// ValuationCoverageAt 统计 date 当天的估值覆盖。
+func (s *Store) ValuationCoverageAt(ctx context.Context, date string) (ValuationCoverage, error) {
+	cov := ValuationCoverage{Date: date}
+	rows, err := s.duck.QueryContext(ctx, `SELECT b.code, e.total_mv IS NOT NULL, e.pb IS NOT NULL, e.pe_ttm IS NOT NULL
+		FROM stock_bar b LEFT JOIN stock_daily_ext e ON e.code=b.code AND e.d=b.d WHERE b.d=?`, dateInt(date))
+	if err != nil {
+		return cov, err
+	}
+	for rows.Next() {
+		var c string
+		var mv, pb, pe bool
+		if err := rows.Scan(&c, &mv, &pb, &pe); err != nil {
+			rows.Close()
+			return cov, err
+		}
+		if ds.KindOf(c) != ds.KindStock {
+			continue
+		}
+		cov.Stocks++
+		if mv {
+			cov.MV++
+		}
+		if pb {
+			cov.PB++
+		}
+		if pe {
+			cov.PE++
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return cov, err
+	}
+	var last sql.NullInt64
+	if err := s.duck.QueryRowContext(ctx, `SELECT MAX(d) FROM stock_daily_ext WHERE total_mv IS NOT NULL`).Scan(&last); err != nil {
+		return cov, err
+	}
+	if last.Valid && last.Int64 > 0 {
+		cov.Latest = intDate(int(last.Int64))
+	}
+	if cov.FinCodes, cov.FinLatest, err = s.FinReportStats(ctx); err != nil {
+		return cov, err
+	}
+	err = s.duck.QueryRowContext(ctx, `SELECT COUNT(DISTINCT code) FROM stock_share`).Scan(&cov.ShareCodes)
+	return cov, err
+}

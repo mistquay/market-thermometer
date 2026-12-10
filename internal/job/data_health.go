@@ -94,6 +94,7 @@ const (
 	HealthDomainNews        = "news.sources"
 	HealthDomainQuotes      = "realtime.quotes"
 	HealthDomainCrypto      = "crypto.klines"
+	HealthDomainValuation   = "stocks.valuation"
 )
 
 // 数据域分组（前端按组展示）。
@@ -592,4 +593,57 @@ func DomainError(ctx context.Context, st *store.Store, domain, source string) *H
 		return nil
 	}
 	return NewHealthError(source, rec.Raw, rec.At)
+}
+
+// ---- 个股估值（V-D） ----
+
+// ValuationHealthInput 是个股估值数据域的输入。RefDate 是用来算覆盖率的交易日：
+// 应有日期当天已有日线就用它，否则用本地最新日线日期（日线落后由“全市场日线”数据域报告）。
+type ValuationHealthInput struct {
+	Expected  string
+	RefDate   string
+	Coverage  store.ValuationCoverage
+	HasSource bool
+}
+
+// HealthValuationCoverageOK：当天有日线的 A 股中，有市值与 PB 的比例门槛（PE 因亏损为空是正常的，不计入）。
+const HealthValuationCoverageOK = 0.95
+
+// ValuationHealthDomain 按覆盖率与新鲜度判断个股估值（总市值、流通市值、PE(TTM)、PB）。
+func ValuationHealthDomain(in ValuationHealthInput) HealthDomain {
+	cov := in.Coverage
+	d := HealthDomain{Domain: HealthDomainValuation, Label: "个股估值", Group: HealthGroupStocks, Latest: cov.Latest, Expected: in.Expected,
+		Affects: []string{"选股（市值、PE/PB 与历史分位）", "预设回测", "因子研究（价值、PB）", "策略战绩", "值得关注"}}
+	fix := &HealthFix{Action: "sync.valuation", Label: "补齐个股估值", Estimate: "首次 20–60 分钟，之后约 1 分钟（后台进行）"}
+	if cov.Stocks > 0 {
+		d.Coverage = ratio(min(cov.MV, cov.PB), cov.Stocks)
+	}
+	switch {
+	case !in.HasSource && cov.Latest == "":
+		d.Status, d.Detail = HealthDisabled, "未配置估值数据源（启用通达信 tdx 后由股本与财报推算）"
+		return d
+	case cov.Latest == "":
+		d.Status, d.Detail, d.Fix = HealthMissing, "还没有个股估值：选股的市值、PE/PB 与价值因子都不可用", fix
+		return d
+	case cov.Stocks == 0:
+		d.Status, d.Fix = HealthPartial, fix
+		d.Detail = fmt.Sprintf("%s 没有 A 股日线，无法统计估值覆盖率", in.RefDate)
+		return d
+	}
+	detail := fmt.Sprintf("%s：%d / %d 只股票有市值、%d 只有 PB、%d 只有 PE(TTM)（其余为亏损或财报不足，PE 留空）",
+		in.RefDate, cov.MV, cov.Stocks, cov.PB, cov.PE)
+	if cov.FinLatest != "" {
+		detail += fmt.Sprintf("；财报最新报告期 %s", cov.FinLatest)
+	}
+	switch {
+	case cov.Latest < in.RefDate:
+		d.Status, d.Fix = HealthStale, fix
+		d.Detail = fmt.Sprintf("估值停在 %s，日线已到 %s；", cov.Latest, in.RefDate) + detail
+	case float64(min(cov.MV, cov.PB)) < HealthValuationCoverageOK*float64(cov.Stocks):
+		d.Status, d.Fix = HealthPartial, fix
+		d.Detail = detail + fmt.Sprintf("（需要 ≥%.0f%%）", HealthValuationCoverageOK*100)
+	default:
+		d.Status, d.Detail = HealthOK, detail
+	}
+	return d
 }
