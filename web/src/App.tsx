@@ -46,6 +46,9 @@ const Predict = lazy(() => import('./Predict'))
 const EventCalendar = lazy(() => import('./EventCalendar'))
 const AICopilot = lazy(() => import('./AICopilot'))
 const NewsPage = lazy(() => import('./pages/news/NewsPage'))
+const ResearchHome = lazy(() => import('./pages/research/ResearchHome'))
+const FactorsPage = lazy(() => import('./pages/research/FactorsPage'))
+const ComboPage = lazy(() => import('./pages/research/ComboPage'))
 // P10-C1：AI 副驾抽屉只在打开时加载。
 const AIDrawer = lazy(() => import('./ui/AIDrawer'))
 // P9-B4：命令面板与新手引导只在打开时加载。
@@ -76,15 +79,18 @@ const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'mod
   portfolio: { keywords: 'portfolio 组合 定投', el: () => <Portfolio /> },
   sim: { wide: true, keywords: 'paper trading 模拟盘 模拟交易', el: () => <Sim /> },
   calendar: { keywords: 'calendar event 财报 分红 解禁 事件', el: () => <EventCalendar /> },
+  research: { keywords: 'research home tools global 研究 首页 工具 全球市场', el: () => <ResearchHome /> },
   history: { keywords: 'research history chart valuation 研究 估值 历史', el: () => <History /> },
   'temperature-lab': { wide: true, keywords: 'research temperature lab 参数 热力图 研究', el: () => <TemperatureLab /> },
+  factors: { wide: true, keywords: 'research factor ic 因子 研究 选股', el: () => <FactorsPage /> },
+  combo: { wide: true, keywords: 'research combo multi strategy 多策略 母组合 组合回测 研究', el: () => <ComboPage /> },
   ai: { wide: true, keywords: 'research ai copilot chat llm 副驾 对话 问答 大模型 研究', el: () => <AICopilot /> },
   notes: { keywords: 'research notes 笔记 复盘 研究', el: () => <NotesPage /> },
   crypto: { wide: true, keywords: 'global btc eth binance okx 比特币 全球市场 加密', el: () => <Crypto /> },
   predict: { wide: true, keywords: 'global polymarket prediction market 预测 盘口 套利 全球市场', el: () => <Predict /> },
   data: { keywords: 'system sync metrics quality health 数据 同步 健康 诊断 缺口 修复', el: () => <DataPage /> },
   plugins: { keywords: 'system plugins store market 插件 商店 模块', el: () => <Plugins /> },
-  settings: { keywords: 'system notify push 设置 推送 密码 代理 ai 模型 model llm key 功能定制 新手向导', el: () => <Settings /> },
+  settings: { keywords: 'system notify push modules 设置 推送 密码 代理 ai 模型 model llm key 功能定制 功能模块 模块开关 新手向导 账户', el: () => <Settings /> },
 }
 
 const ALL_PAGES: PageDef[] = PAGE_META.map((meta) => ({

@@ -316,7 +316,7 @@ export default function History() {
         <div>
           <h1 className="m-0">历史走势</h1>
           <p className="sub mt-1">
-            沪深300、择时温度 T_s 与估值 V 三图联动缩放。蓝区代表冰点 / 便宜，红区代表过热 / 昂贵。
+            沪深300、市场温度（T_s，0–100，越低越冷清、越高越过热）与估值（V，0–100，越低越便宜）三图联动缩放。蓝区代表冰点 / 便宜，红区代表过热 / 昂贵。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -371,7 +371,7 @@ export default function History() {
 
           <div className="panel p-4">
             <div className="flex items-center justify-between text-xs text-[var(--ink-2)]">
-              <span>择时温度 T_s</span>
+              <span title="0–100：越低市场越冷清，越高越过热">择时温度 T_s</span>
               <Activity className="h-3.5 w-3.5 text-[var(--accent)]" />
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
