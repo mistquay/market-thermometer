@@ -115,6 +115,13 @@ func (s *Server) deleteParams(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// backtestConfigRequest 是回测请求的 config 字段。ExecLag 用指针区分“未提供”（沿用 DefaultConfig 的 1，
+// 下一交易日收盘成交）与显式传 0（信号日收盘成交）。外层字段优先于内嵌 backtest.Config 的同名字段。
+type backtestConfigRequest struct {
+	backtest.Config
+	ExecLag *int `json:"execLag"`
+}
+
 // backtestRequest 解析回测请求：参数以生效参数为底合并（只提交改动的字段即可），区间设置可选。
 func (s *Server) backtestRequest(w http.ResponseWriter, r *http.Request) (p, active engine.Params, cfg backtest.Config, ok bool) {
 	active, err := s.store.ActiveParams(r.Context(), s.now())
@@ -124,8 +131,8 @@ func (s *Server) backtestRequest(w http.ResponseWriter, r *http.Request) (p, act
 	}
 	p = active
 	req := struct {
-		Params *engine.Params   `json:"params"`
-		Config *backtest.Config `json:"config"`
+		Params *engine.Params         `json:"params"`
+		Config *backtestConfigRequest `json:"config"`
 	}{Params: &p}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad request")
@@ -138,7 +145,9 @@ func (s *Server) backtestRequest(w http.ResponseWriter, r *http.Request) (p, act
 	cfg = backtest.DefaultConfig()
 	if req.Config != nil {
 		cfg.From, cfg.To, cfg.Split = req.Config.From, req.Config.To, req.Config.Split
-		cfg.ExecLag = req.Config.ExecLag
+		if req.Config.ExecLag != nil {
+			cfg.ExecLag = *req.Config.ExecLag
+		}
 		cfg.RiskFree = req.Config.RiskFree
 		cfg.CashYield = req.Config.CashYield
 		cfg.CashRate = req.Config.CashRate
