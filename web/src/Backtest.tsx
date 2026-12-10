@@ -1207,6 +1207,7 @@ export default function Backtest() {
                           <button
                             type="button"
                             title={allChecked ? '仅保留分层持仓' : '勾选全部策略'}
+                            aria-label={allChecked ? '仅保留分层持仓' : '勾选全部策略'}
                             onClick={() => setVisibleStrats(allChecked ? ['layered'] : allStratNames)}
                             className="inline-flex items-center justify-center text-[var(--ink-2)] hover:text-[var(--accent)]"
                           >

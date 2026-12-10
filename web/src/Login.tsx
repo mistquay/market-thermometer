@@ -73,6 +73,7 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
         type="button"
         onClick={toggleTheme}
         title={theme === 'dark' ? '切换浅色模式' : '切换暗色模式'}
+        aria-label={theme === 'dark' ? '切换浅色模式' : '切换暗色模式'}
         className="fixed top-5 right-5 flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink-2)] transition-colors hover:text-[var(--ink)]"
       >
         {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}

@@ -385,6 +385,8 @@ export default function App() {
             type="button"
             onClick={toggleCollapse}
             title={collapsed ? '展开侧边栏' : '收起侧边栏'}
+            aria-label="收起侧边栏"
+            aria-pressed={collapsed}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-2)] transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--ink)]"
           >
             {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
@@ -393,6 +395,7 @@ export default function App() {
             type="button"
             onClick={() => api.logout().finally(() => setAuth('out'))}
             title="退出登录"
+            aria-label="退出登录"
             className={`flex h-8 items-center gap-1.5 rounded-lg text-xs font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--bad)] ${
               collapsed ? 'w-8 justify-center' : 'px-2.5'
             }`}
