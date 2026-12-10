@@ -1,28 +1,410 @@
-import { useEffect } from 'react'
-import { NewsList, useNews } from '../../newsStore'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ExternalLink, Search, Settings2 } from 'lucide-react'
+import { api, type NewsItem } from '../../api'
+import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
+import { resolveHash } from '../../navigationModel'
+import { newsHeadline, newsLLMLabel, safeExternalURL } from '../../newsLogic'
+import { sourceLabel, useNews } from '../../newsStore'
+import { CATEGORY_FILTERS, CATEGORY_HINT, CATEGORY_LABEL, NEWS_CATEGORIES, categoryLabel, clusterKey, importanceLabel, securityNewsHref, sourceCount, type NewsCategoryFilter } from '../../notifyRules'
+import { Modal } from '../../ui/Modal'
+import { SecName } from '../../ui/SecName'
+import { EmptyState, ErrorState, LoadingState } from '../../ui/StateViews'
+import { TrackRecordChip } from '../../ui/TrackRecordChip'
+import { hashHref } from '../../ui/stateViewsModel'
+import { useToast } from '../../ui/Feedback'
+import { NotifySettings } from './NotifySettings'
+import { LEVEL_OPTIONS, changeText, groupByTime, newsRouteHash, parseNewsRoute, stepSelection, type NewsPageState } from './newsPageModel'
+import './news.css'
 
 /**
- * V7 过渡版资讯页（#/news）：一级导航“资讯”的落点，复用顶栏快讯抽屉的列表与筛选。
- * V11 会按方案第 9 节重写为“左筛选、中列表、右详情”的完整资讯页与分级通知。
+ * V11 资讯页（方案 9.1）：左栏筛选（分类、级别、来源、只看未读、搜索），中栏按时间分组的列表，右栏详情。
+ * 快捷键：J / K 上下条，M 标记已读 / 未读，/ 搜索。资讯一律按纯文本渲染，外链只放行 http/https。
  */
-export default function NewsPage() {
-  const { setDrawerOpen } = useNews()
-  // 停留在资讯页期间新到的快讯不累计未读（与抽屉打开时一致）。
+
+type Quote = { price: number; changePct: number; trading: boolean; time: string }
+const PAGE = 50
+
+function useRoute(hasMine: boolean): [NewsPageState, (next: Partial<NewsPageState>) => void] {
+  const read = useCallback(() => {
+    const route = resolveHash(location.hash)
+    return parseNewsRoute(route.rest, route.query, hasMine)
+  }, [hasMine])
+  const [state, setState] = useState(read)
   useEffect(() => {
-    setDrawerOpen(true)
-    return () => setDrawerOpen(false)
-  }, [setDrawerOpen])
+    const onHash = () => { if (resolveHash(location.hash).page === 'news') setState(read()) }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [read])
+  const update = useCallback((next: Partial<NewsPageState>) => {
+    setState(current => {
+      const merged = { ...current, ...next }
+      const hash = newsRouteHash(merged)
+      // 只改地址不新增历史（选中、筛选都是页内状态）；replaceState 不触发 hashchange。
+      try { history.replaceState(history.state, '', hash) } catch { /* 嵌入环境禁止改写历史时照常工作 */ }
+      return merged
+    })
+  }, [])
+  return [state, update]
+}
+
+/** 关联证券的实时涨跌（只取当前列表与详情里出现的代码，30 秒刷新一次，后台暂停）。 */
+function useNewsQuotes(codes: string[]): Record<string, Quote> {
+  const [quotes, setQuotes] = useState<Record<string, Quote>>({})
+  const key = codes.join(',')
+  useVisibilityPoll(async ctx => {
+    if (!key) return
+    try {
+      const next = await api.newsQuotes(key.split(','))
+      if (ctx.active()) setQuotes(current => ({ ...current, ...next }))
+    } catch { /* 行情源失败时只是不显示涨跌 */ }
+  }, 30_000, { immediate: true, key })
+  return quotes
+}
+
+function QuoteChange({ quote }: { quote?: Quote }) {
+  if (!quote) return null
+  const cls = quote.changePct > 0 ? 'text-[var(--cn-up)]' : quote.changePct < 0 ? 'text-[var(--cn-down)]' : 'text-[var(--ink-2)]'
+  return <span className={`mono text-[11px] ${cls}`} title={quote.time ? `行情时间 ${quote.time}` : undefined}>{changeText(quote.changePct)}</span>
+}
+
+/** 级别标签：普通（0）不打标签，列表里只有紧急、重要、一般三种。 */
+function levelTag(importance: number) {
+  if (importance <= 0) return null
+  return <span className={`tag mr-1.5 ${importance >= 3 ? 'tag-bad' : importance === 2 ? 'tag-warn' : 'tag-muted'}`}>{importanceLabel(importance)}</span>
+}
+
+function hm(ts: number) {
+  return new Date(ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+}
+
+export default function NewsPage() {
+  const { counts, markRead, markUnread, markAllRead, readVersion, subscribe, sources: enabledSources, history } = useNews()
+  const hasMine = (counts?.mine.total ?? 0) > 0
+  const [route, setRoute] = useRoute(hasMine)
+  const [items, setItems] = useState<NewsItem[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [fresh, setFresh] = useState(0)
+  const [detailItem, setDetailItem] = useState<NewsItem | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [query, setQuery] = useState(route.q)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const generation = useRef(0)
+  const toast = useToast()
+  const routeRef = useRef(route)
+  useEffect(() => { routeRef.current = route }, [route])
+  // 地址里没写分类时：有自选或持仓相关资讯就默认看“与我相关”（计数读到后切一次，用户选过分类后不再自动切）。
+  const autoCategory = useRef(!new URLSearchParams(resolveHash(location.hash).query).has('category') && !route.id)
+  useEffect(() => {
+    if (!autoCategory.current || !counts) return
+    autoCategory.current = false
+    if (counts.mine.total > 0 && routeRef.current.category === 'all') setRoute({ category: 'mine' })
+  }, [counts, setRoute])
+
+  const { category, level, unread, q } = route
+  const sourcesKey = route.sources.join(',')
+  const requestOptions = useCallback((before?: NewsItem) => ({
+    category, minImportance: level || undefined, unread: unread || undefined, q: q || undefined,
+    collapse: 'cluster' as const, limit: PAGE, before: before ? `${before.ts},${before.id}` : undefined,
+    sources: sourcesKey ? sourcesKey.split(',') : undefined,
+  }), [category, level, unread, q, sourcesKey])
+  const requestRef = useRef(requestOptions)
+  useEffect(() => { requestRef.current = requestOptions }, [requestOptions])
+  const itemCount = useRef(0)
+
+  // 地址里没写分类时，先等计数（决定默认看“与我相关”还是“全部”）再拉列表，避免先拉一遍“全部”再切换；最多等 2.5 秒。
+  const [categoryReady, setCategoryReady] = useState(() => !autoCategory.current)
+  useEffect(() => {
+    if (categoryReady) return
+    if (counts) { setCategoryReady(true); return }
+    const timer = window.setTimeout(() => setCategoryReady(true), 2500)
+    return () => window.clearTimeout(timer)
+  }, [categoryReady, counts])
+  const load = useCallback(async () => {
+    const gen = ++generation.current
+    setLoading(true)
+    setError('')
+    setFresh(0)
+    try {
+      const data = await api.news(requestOptions())
+      if (gen !== generation.current) return
+      setItems(data)
+      setHasMore(data.length >= PAGE)
+    } catch (err) {
+      if (gen === generation.current) setError(err instanceof Error ? err.message : '资讯加载失败')
+    } finally {
+      if (gen === generation.current) setLoading(false)
+    }
+  }, [requestOptions])
+  useEffect(() => { if (categoryReady) void load() }, [load, categoryReady])
+
+  // 已读状态变了（本页、铃铛或通知里标记）：静默刷新当前页的 read 标记，不打断阅读位置。
+  const firstRead = useRef(true)
+  useEffect(() => { itemCount.current = items.length }, [items.length])
+  useEffect(() => {
+    if (firstRead.current) { firstRead.current = false; return }
+    const gen = generation.current
+    api.news({ ...requestRef.current(), limit: Math.min(200, Math.max(PAGE, itemCount.current)) }).then(data => {
+      if (gen !== generation.current) return
+      const read = new Map(data.map(item => [item.id, item.read]))
+      setItems(list => list.map(item => read.has(item.id) ? { ...item, read: read.get(item.id) } : item))
+    }, () => { /* 下次刷新再同步 */ })
+  }, [readVersion])
+
+  const loadMore = async () => {
+    const last = items[items.length - 1]
+    if (!last || loadingMore) return
+    const gen = generation.current
+    setLoadingMore(true)
+    try {
+      const data = await api.news(requestOptions(last))
+      if (gen !== generation.current) return
+      setItems(list => { const seen = new Set(list.map(item => item.id)); return [...list, ...data.filter(item => !seen.has(item.id))] })
+      setHasMore(data.length >= PAGE)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '加载更多失败')
+    } finally { setLoadingMore(false) }
+  }
+
+  // 新到的资讯只提示条数，点一下再刷新（不让列表在阅读时跳动）。
+  useEffect(() => subscribe(item => {
+    const current = routeRef.current
+    if (current.level && item.importance < current.level) return
+    if (current.category === 'mine' && !item.mine) return
+    if (current.category !== 'all' && current.category !== 'mine' && item.category !== current.category) return
+    setFresh(value => value + 1)
+  }), [subscribe])
+
+  const selectedID = route.id
+  const selected = useMemo(() => items.find(item => item.id === selectedID) ?? (detailItem?.id === selectedID ? detailItem : null), [items, selectedID, detailItem])
+  // 深链打开的资讯不在当前列表里：按 id 单独取。
+  useEffect(() => {
+    if (!selectedID || items.some(item => item.id === selectedID) || detailItem?.id === selectedID || loading) return
+    let alive = true
+    api.news({ id: selectedID }).then(list => { if (alive) setDetailItem(list[0] ?? null) }, () => { if (alive) setDetailItem(null) })
+    return () => { alive = false }
+  }, [selectedID, items, detailItem, loading])
+
+  const select = useCallback((item: NewsItem) => {
+    setRoute({ id: item.id })
+    if (!item.read) {
+      setItems(list => list.map(entry => clusterKey(entry) === clusterKey(item) ? { ...entry, read: true } : entry))
+      void markRead([item.id]).catch(() => { /* 下次刷新再同步 */ })
+    }
+  }, [markRead, setRoute])
+
+  const toggleRead = useCallback((item: NewsItem) => {
+    const next = !item.read
+    setItems(list => list.map(entry => clusterKey(entry) === clusterKey(item) ? { ...entry, read: next } : entry))
+    setDetailItem(current => current && clusterKey(current) === clusterKey(item) ? { ...current, read: next } : current)
+    void (next ? markRead([item.id]) : markUnread([item.id])).catch(() => toast.error('标记失败，请稍后再试'))
+  }, [markRead, markUnread, toast])
+
+  // 快捷键：J/K 上下条、M 已读/未读、/ 搜索。输入框与弹窗里不响应。
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('dialog[open]')) return
+      const key = event.key.toLowerCase()
+      if (key === '/') { event.preventDefault(); searchRef.current?.focus(); return }
+      if (key === 'j' || key === 'k') {
+        event.preventDefault()
+        const id = stepSelection(items.map(item => item.id), selectedID, key === 'j' ? 1 : -1)
+        const item = items.find(entry => entry.id === id)
+        if (item) {
+          select(item)
+          listRef.current?.querySelector(`[data-news-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' })
+        }
+        return
+      }
+      if (key === 'm' && selected) { event.preventDefault(); toggleRead(selected) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [items, selectedID, selected, select, toggleRead])
+
+  const codes = useMemo(() => [...new Set([...items.slice(0, 40), ...(selected ? [selected] : [])].flatMap(item => item.codes.filter(code => /^\d{6}$/.test(code))))].slice(0, 50), [items, selected])
+  const quotes = useNewsQuotes(codes)
+  const groups = useMemo(() => groupByTime(items, Date.now()), [items])
+  const unreadOf = (filter: NewsCategoryFilter) => filter === 'all' ? counts?.all : filter === 'mine' ? counts?.mine : counts?.categories[filter]
+  const popped = history.filter(entry => entry.kind === 'pop').length
+  const mergedCount = history.filter(entry => entry.kind !== 'pop').reduce((sum, entry) => sum + (entry.merged?.length ?? 0), 0)
+  const latest = items[0]
+
+  const submitSearch = () => setRoute({ q: query.trim(), id: '' })
+  const toggleSource = (source: string) => {
+    const base = route.sources.length ? route.sources : enabledSources
+    const next = base.includes(source) ? base.filter(s => s !== source) : [...base, source]
+    setRoute({ sources: next.length === enabledSources.length ? [] : next, id: '' })
+  }
+
   return (
-    <div className="page">
+    <div className="page news-page" data-letter-hotkeys>
       <div className="page-head">
         <div>
           <h1 className="m-0">资讯</h1>
-          <p className="muted m-0 mt-1 text-xs">7×24 快讯与公告，重要与突发标红；点标题展开全文，关联证券可直接跳到看盘。</p>
+          <p className="muted m-0 mt-1 text-xs">同一事件多个来源已合并；“与我相关”按自选和持仓求交集。快捷键 J/K 上下条、M 标记已读、/ 搜索。</p>
         </div>
       </div>
-      <section className="panel p-4" aria-label="资讯列表" data-ux-block="news-panel">
-        <NewsList />
-      </section>
+
+      <dl className="news-kpis" data-ux-block="news-kpis" aria-label="资讯概况">
+        <div><dt>24 小时资讯（同一事件已合并）</dt><dd className="mono">{counts ? counts.all.total : '…'}</dd></div>
+        <div><dt>与我相关</dt><dd className="mono">{counts ? <>{counts.mine.total}{counts.mine.unread > 0 && <span className="news-kpi-sub">{counts.mine.unread} 未读</span>}</> : '…'}</dd></div>
+        <div><dt>重要 / 紧急</dt><dd className="mono">{counts ? <>{counts.all.important}<span className="news-kpi-sep">/</span><span className={counts.all.urgent ? 'text-[var(--bad)]' : ''}>{counts.all.urgent}</span></> : '…'}</dd></div>
+        <div><dt>本次已弹出通知</dt><dd className="mono">{popped}{mergedCount > 0 && <span className="news-kpi-sub">合并 {mergedCount} 条</span>}</dd></div>
+        <div><dt>当前列表最新一条</dt><dd className="mono">{latest ? hm(latest.firstSeen || latest.ts) : '—'}{latest && <span className="news-kpi-sub">{sourceLabel(latest.source)}</span>}</dd></div>
+      </dl>
+
+      <div className="news-grid">
+        <aside className="panel news-filters" aria-label="资讯筛选" data-ux-block="news-filters">
+          <form className="news-search" role="search" onSubmit={event => { event.preventDefault(); submitSearch() }}>
+            <Search className="h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden />
+            <input ref={searchRef} className="input h-7 w-full" type="search" placeholder="搜索标题和正文（/）" value={query} onChange={event => setQuery(event.target.value)} onBlur={() => { if (query.trim() !== route.q) submitSearch() }} aria-label="搜索资讯标题和正文" />
+          </form>
+          <div className="news-filter-title">分类</div>
+          <ul className="news-cats" role="list">
+            {CATEGORY_FILTERS.map(filter => {
+              const c = unreadOf(filter)
+              return (
+                <li key={filter}>
+                  <button type="button" className={`news-cat ${route.category === filter ? 'on' : ''}`} aria-pressed={route.category === filter} onClick={() => setRoute({ category: filter, id: '' })} title={filter === 'all' ? '全部资讯（不含与自选持仓无关的普通公告）' : CATEGORY_HINT[filter]}>
+                    <span>{CATEGORY_LABEL[filter]}</span>
+                    {c ? (c.unread > 0 ? <span className="news-unread mono">{c.unread} 未读</span> : <span className="muted mono text-[11px]">{c.total}</span>) : null}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+          <div className="news-filter-title">级别</div>
+          <div className="seg news-levels" role="group" aria-label="级别">
+            {LEVEL_OPTIONS.map(option => <button key={option.value} type="button" className={route.level === option.value ? 'on' : ''} aria-pressed={route.level === option.value} onClick={() => setRoute({ level: option.value, id: '' })}>{option.label}</button>)}
+          </div>
+          {enabledSources.length > 0 && <>
+            <div className="news-filter-title">来源</div>
+            <ul className="news-sources" role="list">
+              {[...new Set(enabledSources.map(sourceLabel))].map(label => {
+                const group = enabledSources.filter(source => sourceLabel(source) === label)
+                const checked = route.sources.length === 0 || group.some(source => route.sources.includes(source))
+                return <li key={label}><label className="flex items-center gap-2"><input type="checkbox" checked={checked} onChange={() => group.forEach(toggleSource)} />{label}</label></li>
+              })}
+            </ul>
+          </>}
+          <label className="mt-3 flex items-center gap-2 text-xs"><input type="checkbox" checked={route.unread} onChange={event => setRoute({ unread: event.target.checked, id: '' })} />只看未读</label>
+          <button type="button" className="btn btn-ghost mt-3 h-7 justify-start px-2 text-xs" onClick={() => setSettingsOpen(true)}><Settings2 className="h-3.5 w-3.5" aria-hidden />通知设置…</button>
+        </aside>
+
+        <section className="panel news-list" aria-label="资讯列表" data-ux-block="news-list">
+          <header className="news-list-head">
+            <strong>{CATEGORY_LABEL[route.category]}</strong>
+            <span className="muted text-[11px]">{route.category === 'all' ? '与自选持仓无关的普通公告不在这里，去“公司公告”看全部' : CATEGORY_HINT[route.category]}{route.q && ` · 搜索“${route.q}”`}</span>
+            <button type="button" className="btn btn-ghost ml-auto h-6 px-2 text-[11px]" disabled={(unreadOf(route.category)?.unread ?? 0) === 0} onClick={() => { void markAllRead(route.category) }}>全部标为已读</button>
+          </header>
+          {fresh > 0 && <button type="button" className="news-fresh" onClick={() => { void load() }}>有 {fresh} 条新资讯 · 点击刷新</button>}
+          <div ref={listRef} className="news-list-body">
+            {loading && items.length === 0 ? <LoadingState rows={6} label="正在加载资讯" className="p-3" />
+              : error && items.length === 0 ? <ErrorState error={error} onRetry={() => { void load() }} className="m-3" />
+                : items.length === 0 ? <EmptyState className="m-3" title={route.unread ? '这里没有未读资讯' : route.q ? '没有找到相关资讯' : '这个分类暂时没有资讯'} hint={route.unread ? '最近 24 小时的资讯都读过了；更早的资讯自动算已读。' : route.q ? '换个关键词，或切到“全部”再搜。' : route.category === 'mine' ? '自选和持仓的公告、资讯会出现在这里；还没有自选时先去“自选与看盘”添加。' : '资讯每 20–120 秒采集一次，稍后再来看看。'} action={route.unread || route.q || route.level ? { label: '清除筛选', onClick: () => { setQuery(''); setRoute({ unread: false, q: '', level: 0, sources: [], id: '' }) } } : undefined} />
+                  : groups.map(group => (
+                    <div key={group.label}>
+                      <div className="news-group">{group.label}</div>
+                      {group.items.map(item => <NewsRow key={item.id} item={item} selected={item.id === selectedID} quotes={quotes} onSelect={() => select(item)} />)}
+                    </div>
+                  ))}
+            {hasMore && items.length > 0 && <div className="p-3"><button type="button" className="btn btn-ghost h-7 text-xs" disabled={loadingMore} onClick={() => { void loadMore() }}>{loadingMore ? '加载中…' : '加载更早的资讯'}</button></div>}
+          </div>
+        </section>
+
+        <section className="panel news-detail" aria-label="资讯详情" data-ux-block="news-detail">
+          {selected ? <NewsDetail item={selected} quotes={quotes} onToggleRead={() => toggleRead(selected)} />
+            : <div className="p-4"><EmptyState title="选一条资讯看详情" hint="点左边列表里的任意一条，或按 J / K 上下切换。详情里有全文、全部来源、关联证券的实时涨跌和同类事件的历史表现。" /></div>}
+        </section>
+      </div>
+
+      {settingsOpen && (
+        <Modal title="通知设置" description="哪些资讯弹出来，其余只进资讯页和铃铛" size="xl" onClose={() => setSettingsOpen(false)}>
+          <NotifySettings onSaved={() => setSettingsOpen(false)} />
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+function NewsRow({ item, selected, quotes, onSelect }: { item: NewsItem; selected: boolean; quotes: Record<string, Quote>; onSelect: () => void }) {
+  const codes = item.codes.filter(code => /^\d{6}$/.test(code)).slice(0, 3)
+  const count = sourceCount(item.sources, item.source)
+  const text = newsHeadline(item)
+  return (
+    <article className={`news-row ${selected ? 'on' : ''} ${item.read ? 'read' : ''}`} data-news-id={item.id} data-ux-block="news-item">
+      <button type="button" className="news-row-main" aria-current={selected ? 'true' : undefined} onClick={onSelect}>
+        <span className={`news-dot ${item.read ? '' : 'on'}`} aria-label={item.read ? '已读' : '未读'} />
+        <time className="mono news-time">{hm(item.ts)}</time>
+        <span className="news-row-body">
+          <span className="news-title">{levelTag(item.importance)}{text.headline}</span>
+          {text.body && <span className="news-summary">{text.body}</span>}
+        </span>
+      </button>
+      <div className="news-row-meta">
+        <span className="tag tag-muted">{item.mine ? '与我相关' : categoryLabel(item.category)}</span>
+        {codes.map(code => <span key={code} className="inline-flex items-baseline gap-1"><SecName code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id)} /><QuoteChange quote={quotes[code]} /></span>)}
+        <span className="muted">{count > 1 ? `${count} 个来源` : sourceLabel(item.source)}</span>
+        {newsLLMLabel(item) && <span className={`tag ${item.llmSentiment === '利好' ? 'tag-up' : 'tag-down'}`}>{newsLLMLabel(item)}</span>}
+      </div>
+    </article>
+  )
+}
+
+function NewsDetail({ item, quotes, onToggleRead }: { item: NewsItem; quotes: Record<string, Quote>; onToggleRead: () => void }) {
+  const toast = useToast()
+  const [feedback, setFeedback] = useState('')
+  const url = safeExternalURL(item.url)
+  const sources = [...new Set([...(item.sources ?? []), item.source].filter(Boolean))]
+  const codes = item.codes.filter(code => /^\d{6}$/.test(code))
+  const firstCode = codes[0]
+  const oldItem = Date.now() - (item.firstSeen || item.ts) > 24 * 3600_000
+  const text = newsHeadline(item)
+  const sendFeedback = (expected: string) => {
+    setFeedback(expected)
+    if (!expected || expected === item.category) return
+    api.newsFeedback(item.id, expected).then(() => toast.success('已记录，谢谢反馈。规则调整后会更准。'), (err: Error) => toast.error(err.message))
+  }
+  return (
+    <div className="news-detail-body">
+      <div className="news-detail-meta">
+        <strong>详情</strong>
+        <span className="mono">{new Date(item.ts).toLocaleString('zh-CN', { hour12: false })}</span>
+        <span>{item.mine ? '与我相关 · ' : ''}{categoryLabel(item.category)}</span>
+        <span>{sources.length} 个来源</span>
+      </div>
+      <h2 className="news-detail-title">{levelTag(item.importance)}{text.headline || '（无标题）'}</h2>
+      <p className="muted m-0 text-[11px]">来源：{sources.map(sourceLabel).join('、')}{url && <> · <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5">查看原文<ExternalLink className="h-3 w-3" aria-hidden /></a></>}</p>
+      <div className="news-content">{text.body || '这条资讯只有标题，没有正文。'}</div>
+      {codes.length > 0 && (
+        <div className="news-detail-secs">
+          <span className="muted text-[11px]">关联证券</span>
+          {codes.map(code => <span key={code} className="inline-flex items-baseline gap-1"><SecName code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id)} /><QuoteChange quote={quotes[code]} /></span>)}
+        </div>
+      )}
+      <div className="news-history" data-ux-block="news-track-record">
+        <div className="mb-1 text-[12px] font-semibold">同类事件之后发生了什么</div>
+        <p className="muted m-0 mb-1.5 text-[11px]">口径：重要及紧急、关联个股的资讯，发布后 5 个交易日相关个股的表现（信号战绩，回测与上线后真实跟踪分开）。样本不足时只显示已累计次数，先别只凭一条资讯下单。</p>
+        <TrackRecordChip kind="news" horizon={5} />
+        {firstCode && <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]"><span className="muted">只看 {item.names?.[firstCode] ?? firstCode}：</span><TrackRecordChip kind="news" subject={firstCode} horizon={5} /></div>}
+      </div>
+      <div className="news-actions">
+        <button type="button" className="btn btn-ghost h-7 px-2 text-xs" disabled={oldItem && item.read} title={oldItem ? '24 小时前的资讯自动算已读' : undefined} onClick={onToggleRead}>{item.read ? '标为未读' : '标为已读'}（M）</button>
+        {firstCode && <a className="btn btn-ghost h-7 px-2 text-xs no-underline" href={hashHref(securityNewsHref(firstCode, item.id))}>去看盘页（设告警、记笔记）</a>}
+        <label className="flex items-center gap-1 text-[11px] text-[var(--ink-2)]">
+          分类不对？
+          <select className="input h-7 text-xs" value={feedback} onChange={event => sendFeedback(event.target.value)} aria-label="这条资讯应该属于哪个分类">
+            <option value="">选正确的分类</option>
+            {NEWS_CATEGORIES.filter(c => c !== item.category).map(c => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
+          </select>
+        </label>
+      </div>
     </div>
   )
 }

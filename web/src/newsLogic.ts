@@ -62,7 +62,9 @@ export function planRefillStep({ stopped, generation, currentGeneration, count }
 
 // RL0a：请求查询串只由 URLSearchParams 编码一次，调用方不得再 encodeURIComponent，
 // 否则后端 URL.Query 解码一次后 id 仍含 %3A，SQL 字节比较使游标永不前进。
-export function newsQuery(opts: { limit?: number; since?: number; after?: string; before?: string; market?: string; minImportance?: number; watched?: boolean; kind?: 'flash' | 'announcement'; collapse?: 'cluster'; codes?: string[] } = {}): string {
+export type NewsQueryOptions = { limit?: number; since?: number; after?: string; before?: string; market?: string; minImportance?: number; watched?: boolean; kind?: 'flash' | 'announcement'; collapse?: 'cluster'; codes?: string[]; category?: string; q?: string; unread?: boolean; id?: string; sources?: string[] }
+
+export function newsQuery(opts: NewsQueryOptions = {}): string {
   const q = new URLSearchParams()
   q.set('limit', String(opts.limit ?? 50))
   if (opts.since) q.set('since', String(opts.since))
@@ -73,6 +75,11 @@ export function newsQuery(opts: { limit?: number; since?: number; after?: string
   if (opts.watched) q.set('watched', '1')
   if (opts.kind) q.set('kind', opts.kind)
   if (opts.collapse) q.set('collapse', opts.collapse)
+  if (opts.category) q.set('category', opts.category)
+  if (opts.q && opts.q.trim()) q.set('q', opts.q.trim())
+  if (opts.unread) q.set('unread', '1')
+  if (opts.id) q.set('id', opts.id)
+  if (opts.sources?.length) q.set('sources', opts.sources.join(','))
   const codes = [...new Set((opts.codes ?? []).filter((code) => /^\d{6}$/.test(code)))].slice(0, 50)
   if (codes.length) q.set('codes', codes.join(','))
   return q.toString()
@@ -122,4 +129,25 @@ export function newsLLMLabel(item: { llmSentiment?: string; llmSectors?: string[
     ? item!.llmSectors.filter(s => typeof s === 'string' && s.trim() !== '').slice(0, 3)
     : []
   return sectors.length > 0 ? `${sentiment} · ${sectors.join(' / ')}` : sentiment
+}
+
+// V11：很多源把整段正文塞进标题（“【要点】正文……”）。列表、通知与详情统一拆成“标题 + 正文”：
+// 标题以【…】开头且括号内 4–60 个字时取括号内文字作标题，其余作正文；否则标题原样、正文为与标题不同的 content。
+// 正文开头与标题重复的部分去掉，避免同一句话显示两遍。
+export function newsHeadline(item: { title?: string; content?: string }): { headline: string; body: string } {
+  const title = (item.title ?? '').trim()
+  const content = (item.content ?? '').trim()
+  const text = title || content
+  const bracket = /^【([^】]{4,60})】\s*([\s\S]*)$/.exec(text)
+  let headline = text
+  let body = title && content !== title ? content : ''
+  if (bracket) {
+    headline = bracket[1].trim()
+    const rest = bracket[2].trim()
+    if (!body || body === text) body = rest
+  }
+  for (const prefix of [`【${headline}】`, headline]) {
+    if (body.startsWith(prefix)) body = body.slice(prefix.length).replace(/^[。，、：:,.;；\s]+/, '').trim()
+  }
+  return { headline, body }
 }

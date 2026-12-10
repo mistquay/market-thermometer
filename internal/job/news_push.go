@@ -52,6 +52,7 @@ type NewsPusher struct {
 	send     func(context.Context, []store.NotifyChannel, notify.Message) []ChannelResult
 	now      func() time.Time
 	cfgFn    func() config.NewsPush
+	notifyFn func() config.NewsNotify
 	interest func(context.Context) map[string]struct{}
 
 	ch        chan ds.NewsItem
@@ -80,6 +81,23 @@ func NewNewsPusher(st *store.Store, p *Pusher) *NewsPusher {
 
 // SetConfig 绑定热配置读取；未绑定时视为关闭。
 func (p *NewsPusher) SetConfig(fn func() config.NewsPush) { p.cfgFn = fn }
+
+// SetNotify 绑定通知偏好（news.notify）读取：机器人推送与网页悬浮通知共用同一套分类阈值与免打扰时段（V11）。
+// 未绑定时按 news.push 推导（全局阈值套到每个分类、自选持仓阈值套到“与我相关”），与 V11 之前的行为一致。
+func (p *NewsPusher) SetNotify(fn func() config.NewsNotify) { p.notifyFn = fn }
+
+func (p *NewsPusher) notify(push config.NewsPush) config.NewsNotify {
+	var n config.NewsNotify
+	if p.notifyFn != nil {
+		n = p.notifyFn()
+	}
+	// 未绑定，或配置还没经过 Normalize（news.notify 缺失）：按 news.push 推导，保持 V11 之前的推送口径。
+	if n.Thresholds == nil {
+		push.Enabled = true
+		return config.DeriveNewsNotify(push).Normalized()
+	}
+	return n.Normalized()
+}
 
 // SetInterest 绑定自选/持仓集合读取（NewsHub 的五分钟缓存）。
 func (p *NewsPusher) SetInterest(fn func(context.Context) map[string]struct{}) { p.interest = fn }
@@ -167,16 +185,21 @@ func (p *NewsPusher) handle(ctx context.Context, item ds.NewsItem) {
 	if !cfg.Enabled {
 		return
 	}
-	watched := false
-	if item.Importance < cfg.MinImportance && item.Importance >= cfg.WatchedMinImportance && p.interest != nil {
-		watched = hasNewsInterest(item, p.interest(ctx))
+	// 盘中异动快讯（tdx_unusual）固定 1 分，“与我相关降一级”也不能把它推到机器人。
+	if item.Source == "tdx_unusual" || item.Importance <= 0 {
+		return
 	}
-	if item.Importance < cfg.MinImportance && !watched {
+	rules := p.notify(cfg)
+	mine := false
+	if p.interest != nil {
+		mine = hasNewsInterest(item, p.interest(ctx))
+	}
+	if !rules.Allows(item.Category, item.Importance, mine) {
 		return
 	}
 	p.addStats(func(s *NewsPushStats) { s.Triggered++ })
 	now := p.now()
-	if newsPushMuted(cfg, now) {
+	if rules.Quiet(now, shanghaiLocation()) {
 		p.addStats(func(s *NewsPushStats) { s.Muted++ })
 		log.Printf("新闻推送处于静默时段，跳过（不补推）：%s", item.Title)
 		return
@@ -306,18 +329,6 @@ func (p *NewsPusher) deliver(ctx context.Context, ch store.NotifyChannel, msg no
 		log.Printf("新闻推送渠道 %s 失败：%s", ch.Name, results[0].Error)
 	}
 	return false
-}
-
-// newsPushMuted 沿用复合告警的静默时段口径（HH:MM，支持跨午夜，按北京时间）。
-func newsPushMuted(cfg config.NewsPush, now time.Time) bool {
-	if cfg.QuietStart == "" || cfg.QuietEnd == "" {
-		return false
-	}
-	clock := now.In(shanghaiLocation()).Format("15:04")
-	if cfg.QuietStart <= cfg.QuietEnd {
-		return clock >= cfg.QuietStart && clock < cfg.QuietEnd
-	}
-	return clock >= cfg.QuietStart || clock < cfg.QuietEnd
 }
 
 var newsSourceLabels = map[string]string{
