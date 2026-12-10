@@ -97,6 +97,7 @@ import type {
   ScreenerResp,
   ScreenerRow,
   SectorETFRow,
+  Sufficiency,
   SecurityHit,
   SecuritySeries,
   Series,
@@ -377,7 +378,7 @@ export const api = {
   saveScreenerPreset: (name: string, filtersJson: string) =>
     request<ScreenerPreset>('POST', '/api/screener/presets', { name, filtersJson }),
   deleteScreenerPreset: (id: number) => request<{ ok: boolean }>('DELETE', `/api/screener/presets/${id}`),
-  sectorETFs: () => request<{ asOf: string; items: SectorETFRow[]; elapsedMs: number }>('GET', '/api/sector-etfs'),
+  sectorETFs: () => request<Sufficiency & { asOf: string; items: SectorETFRow[]; elapsedMs: number }>('GET', '/api/sector-etfs'),
   marketBreadth: () => request<MarketBreadth>('GET', '/api/market/breadth-detail'),
   styleCompass: () => request<{ groups: StyleGroup[] }>('GET', '/api/market/style-compass'),
   dataFreshness: () => request<FreshnessReport>('GET', '/api/data/freshness'),

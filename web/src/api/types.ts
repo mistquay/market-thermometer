@@ -142,7 +142,7 @@ export type RadarRow = {
   code: string; name: string; style: string; isTR?: boolean; date: string; close: number
   pe: Num; peDate?: string; peDegraded?: boolean; erp: Num; pePct5Y: Num; pePct10Y: Num; ret20d: Num; ret60d: Num; ret250d: Num; ma200Dist: Num; tier: string; error?: string
 }
-export type RadarResp = { asOf: string; stale: boolean; bondY10: Num; bondDate?: string; trSpread1y?: Num; trSpread5y?: Num; items: RadarRow[] }
+export type RadarResp = Sufficiency & { asOf: string; stale: boolean; bondY10: Num; bondDate?: string; trSpread1y?: Num; trSpread5y?: Num; items: RadarRow[] }
 export type BtResult = {
   config: BtConfig
   from: string
@@ -170,10 +170,12 @@ export type RobustResp = {
   rows: { group: string; label: string; level: number; values: string; skip?: string; outcome?: RobustOutcome }[]
   years: { from: string; to: string; label: string; outcome: RobustOutcome }[]
 }
-export type BacktestResp = { paramsVersion: string; activeVersion: string; params: FullParams; elapsedMs: number; result: BtResult }
+export type BacktestResp = Sufficiency & { paramsVersion: string; activeVersion: string; params: FullParams; elapsedMs: number; result: BtResult }
 export type TemperatureLabCandidate = { params: FullParams; version: string; trainSharpe: number; trainReturn: number; outSharpe: number; outReturn: number; outDrawdown: number; stabilityPenalty: number; score: number; windows?: number; equivalentCount?: number; equivalentParams?: FullParams[]; equivalentVersions?: string[] }
 export type TemperatureLabResp = { activeVersion: string; activeOutSharpe?: number; activeOutReturn?: number; activeOutDrawdown?: number; count: number; windows?: number; trainMonths?: number; testMonths?: number; stepMonths?: number; lastCompleteTestTo?: string; cancelable: boolean; inertDims?: string[]; candidates: TemperatureLabCandidate[]; heatmap?: { x: number; y: number; value: number; version: string }[]; oosCurve?: { dates: string[]; equity: (number | null)[]; benchmark: (number | null)[]; breaks?: number[] } }
-export type FactorResearchResp = { asOf: string; from: string; to: string; samples: number; factors: { key: string; label: string; months: number; rankIc: number; ir: number; turnover: number; quintiles: number[]; decay: number[]; sampleCount: number }[] }
+/** 统计类接口的样本标志（方案 11.4）：后端明确返回 sufficient:false 时 reason 是白话原因（含当前与需要的数量）。 */
+export type Sufficiency = { sufficient?: boolean; reason?: string }
+export type FactorResearchResp = Sufficiency & { asOf: string; from: string; to: string; samples: number; stocks?: number; eligibleMonths?: number; factors: { key: string; label: string; months: number; rankIc: number; ir: number; turnover: number; quintiles: number[]; decay: number[]; sampleCount: number }[] }
 
 export type Overview = {
   market: string
@@ -497,8 +499,8 @@ export type SectorETFRow = {
   temp: number; status: 'cold' | 'cool' | 'warm' | 'hot'
 }
 
-export type MarketBreadth = {
-  asOf: string; stockCount: number; comparedCount: number
+export type MarketBreadth = Sufficiency & {
+  asOf: string; stockCount: number; comparedCount: number; listedCount?: number
   distribution: { key: string; count: number }[]
   movingAverage: { period: number; above: number; coverage: number }[]
   themes: { code: string; name: string; date: string; ret1d: Num; ret5d: Num; ret20d: Num; distMa20: Num }[]

@@ -1,0 +1,40 @@
+import './test/registerTsx.mjs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import React from 'react'
+import ReactDOMServer from 'react-dom/server'
+
+const { default: FactorResearchPanel, factorResearchInsufficient } = await import('./FactorResearchPanel.tsx')
+const h = React.createElement
+const html = (element) => ReactDOMServer.renderToStaticMarkup(element)
+
+const zeroFactor = (key, label) => ({ key, label, months: 0, rankIc: 0, ir: 0, turnover: 0, quintiles: [0, 0, 0, 0, 0], decay: Array(12).fill(0), sampleCount: 0 })
+const base = { asOf: '', from: '2015-01-01', to: '2026-12-10', samples: 0 }
+
+test('backend sufficient:false shows the insufficient state with next steps instead of a zero wall', () => {
+  const research = { ...base, sufficient: false, reason: '因子研究需要至少 300 只股票 × 24 个月的复权日线，当前只有 0 个月满足（单月最多 4 只股票）', stocks: 4, eligibleMonths: 0, factors: [] }
+  const markup = html(h(FactorResearchPanel, { research }))
+  assert.match(markup, /data-state="insufficient"/)
+  assert.match(markup, /单月最多 4 只股票/)
+  for (const label of ['缺什么', '影响', '怎么补', '预计']) assert.match(markup, new RegExp(`<dt[^>]*>${label}</dt>`))
+  assert.match(markup, /<button type="button" class="btn btn-primary">开始回填全市场日线<\/button>/)
+  assert.match(markup, /href="#\/data">查看同步进度<\/a>/)
+  assert.doesNotMatch(markup, /<table|0\.000|样本 0 行/)
+})
+
+test('a legacy all-zero payload without the flag is still treated as insufficient', () => {
+  const research = { ...base, factors: [zeroFactor('value', '价值'), zeroFactor('pb', 'PB')] }
+  assert.equal(factorResearchInsufficient(research), true)
+  const markup = html(h(FactorResearchPanel, { research }))
+  assert.match(markup, /data-state="insufficient"/)
+  assert.match(markup, /各因子的统计全部为 0/)
+})
+
+test('sufficient results keep the factor table', () => {
+  const research = { ...base, samples: 480000, sufficient: true, factors: [{ ...zeroFactor('dividend', '红利'), months: 130, rankIc: 0.041, ir: 0.52, sampleCount: 480000 }] }
+  assert.equal(factorResearchInsufficient(research), false)
+  const markup = html(h(FactorResearchPanel, { research }))
+  assert.match(markup, /<table/)
+  assert.match(markup, /样本 480,000 行/)
+  assert.doesNotMatch(markup, /data-state="insufficient"/)
+})
