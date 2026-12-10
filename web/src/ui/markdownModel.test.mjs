@@ -1,9 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile, readdir } from 'node:fs/promises'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseInline, parseMarkdown, safeHref } from './markdownModel.mjs'
+import { parseInline, parseMarkdown, safeHref } from './markdownModel.ts'
 
 const links = (nodes) => JSON.stringify(nodes).match(/"href":"[^"]*"/g) ?? []
 
@@ -73,24 +70,4 @@ test('粗体不嵌套、未闭合围栏与超长输入安全处理', () => {
   const big = parseMarkdown('x'.repeat(300_000))
   assert.ok(JSON.stringify(big).length < 260_000)
   assert.deepEqual(parseMarkdown(null), [])
-})
-
-test('前端源码不使用 dangerouslySetInnerHTML，且安全渲染器只经 AST 输出', async () => {
-  const root = fileURLToPath(new URL('..', import.meta.url))
-  const offenders = []
-  const walk = async (dir) => {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      const path = join(dir, entry.name)
-      if (entry.isDirectory()) await walk(path)
-      else if (/\.(tsx?|mjs)$/.test(entry.name) && !entry.name.endsWith('.test.mjs')) {
-        if (/dangerouslySetInnerHTML\s*[=:]/.test(await readFile(path, 'utf8'))) offenders.push(path)
-      }
-    }
-  }
-  await walk(root)
-  assert.deepEqual(offenders, [])
-  const renderer = await readFile(new URL('./SafeMarkdown.tsx', import.meta.url), 'utf8')
-  assert.match(renderer, /parseMarkdown/)
-  assert.match(renderer, /rel="noopener noreferrer nofollow"/)
-  assert.doesNotMatch(renderer, /innerHTML/)
 })

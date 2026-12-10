@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/perf"
 	"market-thermometer/internal/sim"
 )
@@ -18,6 +19,7 @@ import (
 //
 // 点时纪律：决策日 T 只用 T 收盘及以前的数据（行情 d ≤ T、财报 published_at < T、分红除权日 ≤ T）打分选股，
 // 在下一交易日 T+1 收盘按复权价调仓成交；调仓日停牌的标的买不进 / 卖不出（分别计数，卖不出的继续持有到下次调仓）；
+// 成交日收盘涨停的买不进、跌停的卖不出（与自定义回测 custom_execution.go 同口径，按不复权收盘与前收判断，单独计数）；
 // 中途退市的持仓在最后交易日之后按最后可用价格清算为现金。
 // 因子与打分口径与选股器综合打分一致（store.FactorDefinitions：中位秩百分位，缺失或样本不足记 50 分），另加纯 PB 因子。
 // 股票池包含后来退市的股票（由数据源提供）；ST 名称与行业成分只有当前值，结果 warnings 中披露后视风险。
@@ -162,6 +164,8 @@ type MFRebalance struct {
 	Cost         float64  `json:"cost"`     // 本次交易成本（占初始净值）
 	BlockedBuys  []string `json:"blockedBuys"`
 	BlockedSells []string `json:"blockedSells"`
+	LimitBuys    []string `json:"limitBuys"`  // 成交日涨停买不进
+	LimitSells   []string `json:"limitSells"` // 成交日跌停卖不出（顺延持有）
 }
 
 // MFLiquidation 是中途退市按最后价格清算的记录。
@@ -187,6 +191,8 @@ type MultiFactorMetrics struct {
 	ExcessCAGR     float64  `json:"excessCAGR"`
 	BlockedBuys    int      `json:"blockedBuys"`  // 调仓日停牌买不进的次数
 	BlockedSells   int      `json:"blockedSells"` // 调仓日停牌卖不出（顺延持有）的次数
+	LimitBuys      int      `json:"limitBuys"`    // 成交日涨停买不进的次数
+	LimitSells     int      `json:"limitSells"`   // 成交日跌停卖不出（顺延持有）的次数
 	Liquidations   int      `json:"liquidations"` // 退市清算次数
 }
 
@@ -435,6 +441,7 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 	cash := 1.0
 	holdings := map[string]*mfHolding{}
 	bars := map[string]map[string]MFBar{}
+	names := map[string]string{} // 截面中的当前简称，用于 ST 涨跌幅判断
 	var pending []MFPick
 	pendingRebalance := -1
 	turnover := make([]float64, n)
@@ -443,6 +450,14 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 	for i, d := range days {
 		if err := ctx.Err(); err != nil {
 			return MultiFactorResult{}, err
+		}
+		// 成交日的前收：决策日日线（随调仓一起加载），决策日停牌的持仓取更新前的最后收盘
+		var prevClose map[string]float64
+		if _, ok := execAt[i]; ok {
+			prevClose = make(map[string]float64, len(holdings))
+			for code, h := range holdings {
+				prevClose[code] = h.lastClose
+			}
 		}
 		// 1. 按复权涨跌更新持仓市值（停牌日不变）
 		for code, h := range holdings {
@@ -475,6 +490,18 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 				target[p.Code] = p.Weight
 			}
 			tradable := func(code string) bool { b, ok := bars[code][d]; return ok && b.Close > 0 }
+			// atLimit：成交日收盘涨停（买）或跌停（卖）。收盘在涨停价时最高价必然等于收盘，与 custom_execution.go 同口径。
+			atLimit := func(code, side string) bool {
+				if ds.KindOf(code) == "" {
+					return false
+				}
+				prev := prevClose[code]
+				if b, ok := bars[code][days[i-1]]; ok && b.Close > 0 {
+					prev = b.Close
+				}
+				b := bars[code][d]
+				return sim.AtPriceLimit(code, names[code], side, prev, b.Close, b.Mult)
+			}
 			traded, cost := 0.0, 0.0
 			codes := make([]string, 0, len(holdings))
 			for code := range holdings {
@@ -489,6 +516,10 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 				}
 				if !tradable(code) {
 					reb.BlockedSells = append(reb.BlockedSells, code)
+					continue
+				}
+				if atLimit(code, sim.Sell) {
+					reb.LimitSells = append(reb.LimitSells, code)
 					continue
 				}
 				amount := h.value - tv
@@ -524,6 +555,10 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 					reb.BlockedBuys = append(reb.BlockedBuys, p.Code)
 					continue
 				}
+				if atLimit(p.Code, sim.Buy) {
+					reb.LimitBuys = append(reb.LimitBuys, p.Code)
+					continue
+				}
 				needs = append(needs, need{p.Code, amount})
 				totalNeed += amount
 			}
@@ -557,6 +592,8 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 			res.Summary.TotalCost += cost
 			res.Summary.BlockedBuys += len(reb.BlockedBuys)
 			res.Summary.BlockedSells += len(reb.BlockedSells)
+			res.Summary.LimitBuys += len(reb.LimitBuys)
+			res.Summary.LimitSells += len(reb.LimitSells)
 			pendingRebalance = -1
 		}
 		// 4. 净值
@@ -576,9 +613,13 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 			if err != nil {
 				return MultiFactorResult{}, fmt.Errorf("读取 %s 截面：%w", d, err)
 			}
+			for _, s := range cross {
+				names[s.Code] = s.Name
+			}
 			picks, universe, neutral := SelectMultiFactor(cross, spec)
 			pending, pendingRebalance = picks, k
-			res.Rebalances = append(res.Rebalances, MFRebalance{Decision: d, Exec: days[i+1], Universe: universe, Picks: picks, Neutral: neutral, BlockedBuys: []string{}, BlockedSells: []string{}})
+			res.Rebalances = append(res.Rebalances, MFRebalance{Decision: d, Exec: days[i+1], Universe: universe, Picks: picks, Neutral: neutral,
+				BlockedBuys: []string{}, BlockedSells: []string{}, LimitBuys: []string{}, LimitSells: []string{}})
 			need := map[string]bool{}
 			for code := range holdings {
 				need[code] = true
@@ -595,7 +636,8 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 			if k+1 < len(decisions) {
 				end = days[decisions[k+1]+1]
 			}
-			loaded, err := data.Bars(ctx, codes, days[i+1], end)
+			// 从决策日加载：决策日收盘是成交日判断涨跌停的前收
+			loaded, err := data.Bars(ctx, codes, d, end)
 			if err != nil {
 				return MultiFactorResult{}, err
 			}
@@ -645,9 +687,12 @@ func summarizeMultiFactor(res *MultiFactorResult, turnover []float64) {
 	res.Yearly = yearlyStats(res.Dates, res.Equity, res.Bench)
 	res.Warnings = append(res.Warnings,
 		"ST 识别使用当前证券简称、行业使用当前通达信主行业成分，历史区间存在一定后视偏差",
-		"成交按调仓次日收盘价与复权价格计算，未模拟整手、涨跌停与成交量约束")
+		"成交按调仓次日收盘价与复权价格计算，成交日收盘涨停不买、跌停不卖，未模拟整手与成交量约束")
 	if s.BlockedBuys+s.BlockedSells > 0 {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("调仓日停牌：%d 次买不进（资金留作现金）、%d 次卖不出（顺延持有）", s.BlockedBuys, s.BlockedSells))
+	}
+	if s.LimitBuys+s.LimitSells > 0 {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("受涨跌停影响未成交 %d 次：涨停买不进 %d 次（资金留作现金）、跌停卖不出 %d 次（顺延持有）", s.LimitBuys+s.LimitSells, s.LimitBuys, s.LimitSells))
 	}
 	neutralCount := map[string]int{}
 	for _, r := range res.Rebalances {

@@ -31,7 +31,8 @@ func (r *Runner) collectExt(ctx context.Context) error {
 // 实测（2026-11-26）：5,474 只股票、1,161 万行，stockdb 回填 3 分钟，库体积增加约 1.2 GB。
 const ExtBackfillFrom = "2015-01-01"
 
-// StartExtBackfill 在后台从第一个提供扩展字段的个股数据源（stockdb）回填 A 股的扩展字段。
+// StartExtBackfill 在后台从第一个能提供 PE / PB 的个股数据源（通常是 stockdb）回填 A 股的扩展字段。
+// tdx 只有开高低收、不含估值，不参与回填（日常同步仍会顺带记下它的开高低收）。
 // 逐只按代码查询（不发全市场查询），已覆盖到 from 的股票跳过，可中断后续跑。
 func (r *Runner) StartExtBackfill(from string) (*Status, error) {
 	ctx := r.withRuntime(context.Background())
@@ -74,13 +75,17 @@ func (r *Runner) RunExtBackfill(ctx context.Context, from string) (*Status, erro
 	return r.finish(id, state, detail), nil
 }
 
+// ErrNoValuationSource 表示没有能提供 PE / PB 的个股数据源，扩展字段回填无法进行。
+var ErrNoValuationSource = errors.New("没有能提供 PE / PB 的个股数据源：请在 stocks.sources 中启用 stockdb，或启用在清单 capabilities 中声明 valuation 的外部插件（tdx 只含开高低收，不用于回填）")
+
+// extSource 选择第一个能在扩展字段中提供 PE / PB 的个股数据源。
 func (r *Runner) extSource(ctx context.Context) (ds.StockSource, error) {
 	for _, s := range r.runtime(ctx).stocks {
-		if _, ok := s.(ds.ExtCollector); ok {
+		if ds.ProvidesValuation(s) {
 			return s, nil
 		}
 	}
-	return nil, errors.New("没有提供扩展字段的个股数据源，需在 stocks.sources 中启用 tdx（只含开高低收，不含 PE/PB）、stockdb（含 PE/PB）或支持扩展字段的外部插件")
+	return nil, ErrNoValuationSource
 }
 
 func (r *Runner) extBackfill(ctx context.Context, src ds.StockSource, from string) error {

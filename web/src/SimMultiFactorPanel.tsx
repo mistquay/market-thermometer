@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Layers } from 'lucide-react'
 import { api, ApiError, type MultiFactorProposal, type MultiFactorStrategy } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
-import { multiFactorHref } from './multiFactor.mjs'
+import { multiFactorHref } from './multiFactor'
 import { AIScreenButton } from './ui/AIWorkflowButtons'
 
 // 从已保存的多因子方案生成当期目标持仓的调仓提案：预览 → 确认下单；确认时后端重新计算并核对确认码，

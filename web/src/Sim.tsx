@@ -14,7 +14,7 @@ import DataTable, { type DataColumn } from './ui/DataTable'
 import SimRiskPanel from './SimRiskPanel'
 import HoldingsNews from './HoldingsNews'
 import SimMultiFactorPanel from './SimMultiFactorPanel'
-import { publishAIContext } from './aiChat.mjs'
+import { publishAIContext } from './aiChat'
 import { AIDiagnosePortfolioButton, AIScreenButton } from './ui/AIWorkflowButtons'
 
 const STATUS: Record<string, [string, string]> = {

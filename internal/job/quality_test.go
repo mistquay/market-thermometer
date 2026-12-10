@@ -240,13 +240,16 @@ func TestSyncSkipsWhenListSourceDown(t *testing.T) {
 	}
 }
 
-// extStocks 在 Bars 时记下扩展字段（模拟 stockdb）。
+// extStocks 在 Bars 时记下扩展字段（模拟 stockdb）；noValuation 时只有开高低收、不带 PE / PB（模拟 tdx）。
 type extStocks struct {
 	srcStocks
-	mu    sync.Mutex
-	ext   map[string][]ds.StockExt
-	calls []string
+	noValuation bool
+	mu          sync.Mutex
+	ext         map[string][]ds.StockExt
+	calls       []string
 }
+
+func (e *extStocks) ProvidesValuation() bool { return !e.noValuation }
 
 func (e *extStocks) Bars(ctx context.Context, code, from, to string) ([]ds.StockBar, error) {
 	bars, err := e.srcStocks.Bars(ctx, code, from, to)
@@ -257,7 +260,12 @@ func (e *extStocks) Bars(ctx context.Context, code, from, to string) ([]ds.Stock
 		e.ext = map[string][]ds.StockExt{}
 	}
 	for _, b := range bars {
-		e.ext[code] = append(e.ext[code], ds.StockExt{Date: b.Date, Open: b.Close, High: b.Close, Low: b.Close, Volume: 1})
+		row := ds.StockExt{Date: b.Date, Open: b.Close, High: b.Close, Low: b.Close, Volume: 1}
+		if !e.noValuation {
+			pe, pb := 10*b.Close, b.Close
+			row.PETTM, row.PB = &pe, &pb
+		}
+		e.ext[code] = append(e.ext[code], row)
 	}
 	return bars, err
 }
@@ -302,5 +310,57 @@ func TestExtBackfill(t *testing.T) {
 	src.calls = nil
 	if _, err := r.RunExtBackfill(ctx, "2026-01-01"); err != nil || len(src.calls) != 0 {
 		t.Fatalf("rerun calls: %v %v", src.calls, err)
+	}
+}
+
+// tdx 写入的开高低收不含 PE / PB：回填必须跳过 tdx、改用 stockdb，且这些股票不能被判为“已覆盖”。
+func TestExtBackfillUsesValuationSource(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 7, 10, 20, 0, 0, 0, ds.Shanghai)
+	bars := []ds.StockBar{{Date: "2026-01-05", Close: 1, Mult: 1}, {Date: "2026-07-09", Close: 2, Mult: 1}}
+	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600000", Kind: ds.KindStock}, {Code: "600001", Kind: ds.KindStock}}, now); err != nil {
+		t.Fatal(err)
+	}
+	all := map[string][]ds.StockBar{"600000": bars, "600001": bars}
+	if err := st.SaveStockBars(ctx, "tdx", all); err != nil {
+		t.Fatal(err)
+	}
+	// 日常同步已从 tdx 记下 600000 全区间的开高低收（无估值）
+	tdxRows := []ds.StockExt{{Date: "2026-01-05", Open: 1, High: 1, Low: 1, Volume: 1}, {Date: "2026-07-09", Open: 2, High: 2, Low: 2, Volume: 1}}
+	if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{"600000": tdxRows}); err != nil {
+		t.Fatal(err)
+	}
+	tdx := &extStocks{srcStocks: srcStocks{name: "tdx", bars: all}, noValuation: true}
+	sdb := &extStocks{srcStocks: srcStocks{name: "stockdb", bars: all}}
+	r := NewRunner(st, nil, market.CN, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	r.now = func() time.Time { return now }
+
+	r.SetStocks([]ds.StockSource{tdx}, 1)
+	if _, err := r.RunExtBackfill(ctx, "2026-01-01"); !errors.Is(err, ErrNoValuationSource) {
+		t.Fatalf("tdx only: err = %v, want ErrNoValuationSource", err)
+	}
+
+	r.SetStocks([]ds.StockSource{tdx, sdb}, 1)
+	if _, err := r.RunExtBackfill(ctx, "2026-01-01"); err != nil {
+		t.Fatal(err)
+	}
+	if len(tdx.calls) != 0 {
+		t.Fatalf("backfill used tdx: %v", tdx.calls)
+	}
+	if len(sdb.calls) != 2 {
+		t.Fatalf("stockdb calls = %v, want both stocks (OHLC-only rows are not coverage)", sdb.calls)
+	}
+	e, err := st.StockExt(ctx, "600000")
+	if err != nil || len(e) != 2 || e[0].PETTM == nil || e[1].PB == nil {
+		t.Fatalf("600000 ext after backfill: %+v %v", e, err)
+	}
+	sdb.calls = nil
+	if _, err := r.RunExtBackfill(ctx, "2026-01-01"); err != nil || len(sdb.calls) != 0 {
+		t.Fatalf("rerun after valuation backfill: calls=%v err=%v", sdb.calls, err)
 	}
 }

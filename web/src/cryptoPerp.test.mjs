@@ -4,7 +4,7 @@ import {
   LIQ_WINDOW_MS, basisIncomplete, chartTimeLabel, cryptoPriceDigits, fmtAnnualPct, fmtLiqPrice, fmtLiqQty,
   fmtRatePct, fmtUsdAbbr, insufficientSignals, liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, panelVenue,
   signalBadgeLabel, triggeredSignals,
-} from './cryptoPerp.mjs'
+} from './cryptoPerp.ts'
 
 test('panelVenue：页面 venue 与 perp.venues 组合的默认选择', () => {
   // 页面选了 okx/binance 且在列表里 → 用页面选择

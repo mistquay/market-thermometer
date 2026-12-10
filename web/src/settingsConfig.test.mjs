@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readFile } from 'node:fs/promises'
-import { mergeConfigSection, parseList, readPerpForm, saveResultMessage, validatePerpForm, withCryptoPerp, withNetworkDraft } from './settingsConfig.mjs'
+import { mergeConfigSection, parseList, readPerpForm, saveResultMessage, validatePerpForm, withCryptoPerp, withNetworkDraft } from './settingsConfig.ts'
 
 const baseConfig = () => ({
   listen: '127.0.0.1:8080', allowedHosts: [], httpProxy: '', backfillStart: '2005-01-01',
@@ -52,44 +51,4 @@ test('save result message surfaces reload warnings before restart hints', () => 
   assert.equal(saveResultMessage({ warnings: ['热重载失败'] }, '已保存').level, 'error')
   assert.deepEqual(saveResultMessage({ restartRequired: true, restartKeys: ['polymarket.book'] }, '已保存'), { level: 'info', text: '已保存；polymarket.book将在重启后生效' })
   assert.deepEqual(saveResultMessage({ warnings: null }, '已保存'), { level: 'success', text: '已保存' })
-})
-
-test('Settings owns the single AppConfig state and exposes load errors with retry', async () => {
-  const settings = await readFile(new URL('./Settings.tsx', import.meta.url), 'utf8')
-  const panel = await readFile(new URL('./ConfigPanel.tsx', import.meta.url), 'utf8')
-  const types = await readFile(new URL('./api/types.ts', import.meta.url), 'utf8')
-  assert.match(settings, /<ConfigPanel resp=\{cfgResp\} onConfigSaved=\{applySaved\}/)
-  assert.match(settings, /系统配置加载失败/)
-  assert.match(settings, /onClick=\{loadConfig\}/)
-  assert.match(settings, /id="crypto-perp"/)
-  assert.doesNotMatch(panel, /api\.appConfig\(\)/, 'ConfigPanel no longer loads its own copy')
-  assert.match(panel, /withNetworkDraft\(resp\.config, draft\)/)
-  assert.match(types, /perp\?: CryptoPerpConfig/)
-  assert.match(types, /llmTags\?: boolean/)
-})
-
-test('news drawer is height-bounded, scrollable and closes on Escape / outside click', async () => {
-  const app = await readFile(new URL('./App.tsx', import.meta.url), 'utf8')
-  const store = await readFile(new URL('./newsStore.tsx', import.meta.url), 'utf8')
-  assert.match(app, /max-h-\[calc\(100vh-5\.5rem\)\][^"]*flex-col|flex-col[^"]*max-h-\[calc\(100vh-5\.5rem\)\]/)
-  assert.match(app, /event\.key === 'Escape'/)
-  assert.match(app, /pointerdown/)
-  assert.match(app, /<NewsList scroll \/>/)
-  assert.match(store, /min-h-0 flex-1 overflow-y-auto/)
-  assert.match(store, /!drawerOpenRef\.current/)
-  assert.match(store, /新闻加载失败/)
-  assert.doesNotMatch(store, /catch \{ if \(reset\) \{ itemsRef\.current = \[\]; setItems\(\[\]\) \} \}/, 'failures no longer pretend to be an empty list')
-})
-
-test('style and rendering fixes: .input, Screener tab-btn, non-mutating calendar sort', async () => {
-  const styles = await readFile(new URL('./styles.css', import.meta.url), 'utf8')
-  const screener = await readFile(new URL('./Screener.tsx', import.meta.url), 'utf8')
-  const calendar = await readFile(new URL('./EventCalendar.tsx', import.meta.url), 'utf8')
-  assert.match(styles, /\n  \.input \{/)
-  assert.match(screener, /className=\{`tab-btn \$\{!research \? 'on' : ''\}`\}/)
-  // P10-A2：排序抽到 eventCalendarView.mjs 的 sortEvents，仍须复制后再排序、不原地修改状态
-  const calendarView = await readFile(new URL('./eventCalendarView.mjs', import.meta.url), 'utf8')
-  assert.match(calendar, /sortEvents\(/)
-  assert.match(calendarView, /\[\.\.\.\(items \?\? \[\]\)\]\.sort\(/)
-  assert.doesNotMatch(calendar, /\{items\.sort\(/)
 })

@@ -587,7 +587,7 @@ export type RotationSpec = {
 export type YearlyStat = { year: string; return: number; benchmark: number; excess: number; maxDD: number }
 export type RotationResult = {
   spec: RotationSpec; dates: string[]; equity: number[]; benchEquity: number[]; weights: Record<string, number[]>
-  target: Record<string, number>; targetDate: string; turnover: number; rebalances: number
+  target: Record<string, number>; targetDate: string; turnover: number; rebalances: number; limitBlocked?: number
   summary: CustomMetrics; inSample?: CustomMetrics; outSample?: CustomMetrics; yearly: YearlyStat[]
   trades?: (CustomTrade & { code: string })[]
 }
@@ -898,11 +898,11 @@ export type MultiFactorSpec = {
   excludeST: boolean; minAvgAmount: number; maxPerIndustry: number; costBps: number; stampDutyBps: number
 }
 export type MultiFactorPick = { code: string; name: string; industry: string; score: number; weight: number; factors: Record<string, number> }
-export type MultiFactorRebalance = { decision: string; exec: string; universe: number; neutral?: string[]; picks: MultiFactorPick[]; turnover: number; cost: number; blockedBuys: string[]; blockedSells: string[] }
+export type MultiFactorRebalance = { decision: string; exec: string; universe: number; neutral?: string[]; picks: MultiFactorPick[]; turnover: number; cost: number; blockedBuys: string[]; blockedSells: string[]; limitBuys?: string[]; limitSells?: string[] }
 export type MultiFactorSummary = {
   totalRet: number; cagr: number; vol: number; maxDD: number; sharpe: number | null; infoRatio: number | null
   annualTurnover: number; totalCost: number; benchRet: number; benchCAGR: number; excessCAGR: number
-  blockedBuys: number; blockedSells: number; liquidations: number
+  blockedBuys: number; blockedSells: number; limitBuys?: number; limitSells?: number; liquidations: number
 }
 export type MultiFactorResult = {
   spec: MultiFactorSpec; dates: string[]; equity: number[]; bench: number[]; drawdown: number[]

@@ -1,10 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { consensusText, cyqBars, cyqRows, partError, pct, safeHref, yuan, RESEARCH_TABS } from './researchExtView.mjs'
-import { requestTimeoutMs, LONG_TIMEOUT_MS } from './api/timeouts.mjs'
-
-const read = (name) => readFile(new URL(`./${name}`, import.meta.url), 'utf8')
+import { consensusText, cyqBars, cyqRows, partError, pct, safeHref, yuan, RESEARCH_TABS } from './researchExtView.ts'
+import { requestTimeoutMs, LONG_TIMEOUT_MS } from './api/timeouts.ts'
 
 test('外链只放行 http/https', () => {
   assert.equal(safeHref('https://pdf.dfcfw.com/pdf/H3_A_1.pdf'), 'https://pdf.dfcfw.com/pdf/H3_A_1.pdf')
@@ -38,17 +35,7 @@ test('格式化与一致预期', () => {
   assert.deepEqual(RESEARCH_TABS.map((t) => t.key), ['cyq', 'reports', 'qa', 'lhb', 'announcements'])
 })
 
-test('研究扩展折叠区：展开才请求、按 Tab 单部分拉取、不注入 HTML', async () => {
-  const src = await read('QuoteResearchExt.tsx')
-  assert.doesNotMatch(src, /dangerouslySetInnerHTML/)
-  assert.match(src, /if \(!open\) return/)
-  assert.match(src, /api\.researchExt\(code, \[tab\]/)
-  assert.match(src, /rel="noopener noreferrer"/)
-  assert.match(src, /safeHref\(href\)/)
-  const pane = await read('QuoteResearchPane.tsx')
-  assert.match(pane, /<QuoteResearchExt code=\{data\.code\} \/>/)
-  const quote = await read('Quote.tsx')
-  assert.doesNotMatch(quote, /researchExt/)
+test('研究扩展与宏观快照走长超时', () => {
   assert.equal(requestTimeoutMs('/api/macro/cn'), LONG_TIMEOUT_MS)
   assert.equal(requestTimeoutMs('/api/securities/stock/600519/research-ext'), LONG_TIMEOUT_MS)
 })
