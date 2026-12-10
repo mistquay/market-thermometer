@@ -122,8 +122,3 @@ export function humanizeReason(reason?: string | null): string {
     .replace(/冷却解除/g, '结束静默期')
     .replace(/冷却/g, '静默期')
 }
-
-export function pct(x: number | null | undefined, digits = 1) {
-  if (x === null || x === undefined) return '—'
-  return `${x > 0 ? '+' : ''}${(x * 100).toFixed(digits)}%`
-}

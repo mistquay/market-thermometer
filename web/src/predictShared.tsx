@@ -1,5 +1,6 @@
 import { fmtNumber } from './fmt'
 import type { PMEvent, PMMarket, BookSnap, PricePoint } from './api'
+import { SpinnerBlock } from './ui/StateViews'
 
 export const pad = (n: number) => String(n).padStart(2, '0')
 export function when(iso: string | number) {
@@ -24,9 +25,5 @@ export function EventRow({ e }: { e: PMEvent }) {
 
 /** 懒加载面板的占位（Predict 子页 / Tab 面板共用）。 */
 export function PanelFallback() {
-  return (
-    <div className="flex min-h-[200px] items-center justify-center">
-      <div className="h-5 w-5 animate-spin rounded-full border-2 border-[var(--line-strong)] border-t-[var(--accent)]" />
-    </div>
-  )
+  return <SpinnerBlock className="min-h-[200px]" size="sm" />
 }

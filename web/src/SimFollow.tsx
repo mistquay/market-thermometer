@@ -1,15 +1,13 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, money, signedPct } from './fmt'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api, type CustomStrategyItem, type SimAttribution, type SimFollowMode, type SimProposal, type SimView } from './api'
 import EChart, { type EChartsOption } from './EChart'
-import { pct } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import { AIScreenButton } from './ui/AIWorkflowButtons'
 
 const modes: Record<SimFollowMode, string> = { off: '关闭', proposal: '提案审批', auto_sim: '自动模拟' }
 const statuses: Record<SimProposal['status'], string> = { pending: '待确认', submitted: '已提交模拟委托', rejected: '风控拦截', superseded: '已失效', dismissed: '已忽略', no_orders: '无需调仓' }
-const money = (value: number) => value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const tone = (value: number) => Math.abs(value) < .005 ? '' : value > 0 ? 'up' : 'down'
 
 export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => void }) {
@@ -144,7 +142,7 @@ export function SimAttributionPanel({ view }: { view: SimView }) {
           <td className="num mono">{money(row.commission)}</td><td className="num mono">{money(row.stampDuty)}</td>
           <td className="num mono nowrap">{row.winRate === null ? '—' : `${fmtNumber(row.winRate * 100,1)}%（${row.sales} 笔）`}</td>
           <td className="num mono nowrap">{row.avgHoldDays === null ? '—' : `${fmtNumber(row.avgHoldDays,1)} 交易日`}</td>
-          <td className="num mono">{row.contribution === null ? '—' : pct(row.contribution, 1)}</td>
+          <td className="num mono">{row.contribution === null ? '—' : signedPct(row.contribution, 1)}</td>
         </tr>)}</tbody>
       </table></div>
     </> : <p className="muted px-4 text-sm" role="status">{result ? '暂无已成交委托，成交后可查看归因。' : '正在回放账户成交…'}</p>}

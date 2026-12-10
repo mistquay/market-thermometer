@@ -1,0 +1,167 @@
+import '../test/registerTsx.mjs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import React from 'react'
+import ReactDOMServer from 'react-dom/server'
+
+// .tsx 需在钩子注册后动态导入（见 src/test/registerTsx.mjs）。
+const { EmptyState, ErrorState, LoadingState, Spinner, SpinnerBlock, StateActionButton } = await import('./StateViews.tsx')
+const { Panel } = await import('./Panel.tsx')
+const { KpiStrip } = await import('./KpiStrip.tsx')
+
+const h = React.createElement
+const html = (element) => ReactDOMServer.renderToStaticMarkup(element)
+const count = (text, needle) => text.split(needle).length - 1
+
+/** 在组件返回的元素树里找宿主元素（不展开子组件），用于断言事件回调。 */
+function findAll(node, predicate, out = []) {
+  if (Array.isArray(node)) {
+    for (const child of node) findAll(child, predicate, out)
+  } else if (node && typeof node === 'object' && 'props' in node) {
+    if (predicate(node)) out.push(node)
+    findAll(node.props.children, predicate, out)
+  }
+  return out
+}
+
+test('EmptyState explains the empty page and links to the next step', () => {
+  const markup = html(h(EmptyState, { title: '尚未同步行情', hint: '先同步一次全市场日线。', action: { label: '去数据同步', href: '#/data' } }))
+  assert.match(markup, /role="status"/)
+  assert.match(markup, /尚未同步行情/)
+  assert.match(markup, /先同步一次全市场日线。/)
+  assert.match(markup, /<a class="btn btn-primary" href="#\/data">去数据同步<\/a>/)
+})
+
+test('EmptyState renders without hint or action, and supports a secondary ghost action', () => {
+  const bare = html(h(EmptyState, { title: '暂无数据' }))
+  assert.equal(count(bare, '<a '), 0)
+  assert.equal(count(bare, '<button'), 0)
+  assert.equal(count(bare, '<p'), 0)
+  const both = html(h(EmptyState, { title: '还没有组合', action: { label: '新建组合', onClick() {} }, secondary: { label: '看说明', href: '#/help' } }))
+  assert.match(both, /<button type="button" class="btn btn-primary">新建组合<\/button>/)
+  assert.match(both, /<a class="btn btn-ghost" href="#\/help">看说明<\/a>/)
+})
+
+test('state action links only allow in-app hash routes', () => {
+  const markup = html(h(EmptyState, { title: 'x', action: { label: 'go', href: 'javascript:alert(1)' } }))
+  assert.doesNotMatch(markup, /javascript:/)
+  assert.match(markup, /href="#\/"/)
+})
+
+test('callback actions are wired to a real button and respect disabled', () => {
+  const onClick = () => {}
+  const button = StateActionButton({ action: { label: '新建组合', onClick, disabled: true } })
+  assert.equal(button.type, 'button')
+  assert.equal(button.props.onClick, onClick)
+  assert.equal(button.props.disabled, true)
+  assert.equal(button.props.type, 'button')
+})
+
+test('ErrorState shows the error summary and a retry button wired to onRetry', () => {
+  const onRetry = () => {}
+  const markup = html(h(ErrorState, { error: new Error('接口超时'), onRetry, title: '首页数据加载失败' }))
+  assert.match(markup, /role="alert"/)
+  assert.match(markup, /首页数据加载失败：/)
+  assert.match(markup, /接口超时/)
+  assert.match(markup, /重试<\/button>/)
+
+  const buttons = findAll(ErrorState({ error: 'x', onRetry }), (el) => el.type === 'button')
+  assert.equal(buttons.length, 1)
+  assert.equal(buttons[0].props.onClick, onRetry)
+})
+
+test('ErrorState accepts strings and unknown values, and hides retry without onRetry', () => {
+  const markup = html(h(ErrorState, { error: '网络不可用' }))
+  assert.match(markup, /网络不可用/)
+  assert.equal(count(markup, '<button'), 0)
+  assert.match(html(h(ErrorState, { error: 404 })), /404/)
+  assert.match(html(h(ErrorState, { error: 'boom', retryLabel: '再试一次', onRetry() {} })), /再试一次/)
+})
+
+test('LoadingState is an announced skeleton, or an inline spinner row', () => {
+  const skeleton = html(h(LoadingState, { rows: 3, label: '正在加载择时信号…' }))
+  assert.match(skeleton, /role="status"/)
+  assert.match(skeleton, /aria-busy="true"/)
+  assert.match(skeleton, /<span class="sr-only">正在加载择时信号…<\/span>/)
+  assert.match(skeleton, /animate-pulse/)
+  // 1 个标题条 + rows 个内容块。
+  assert.equal(count(skeleton, 'rounded-xl border'), 3)
+  assert.equal(count(skeleton, 'rounded-2xl border'), 1)
+
+  const inline = html(h(LoadingState, { inline: true, label: '正在计算行业归因…' }))
+  assert.match(inline, /正在计算行业归因…/)
+  assert.match(inline, /animate-spin/)
+  assert.doesNotMatch(inline, /animate-pulse/)
+})
+
+test('Spinner is decorative unless it carries a label', () => {
+  const decorative = html(h(Spinner, {}))
+  assert.match(decorative, /aria-hidden="true"/)
+  assert.doesNotMatch(decorative, /role=/)
+  assert.match(decorative, /h-6 w-6 animate-spin/)
+  const labelled = html(h(Spinner, { size: 'sm', label: '加载中' }))
+  assert.match(labelled, /role="status"/)
+  assert.match(labelled, /aria-label="加载中"/)
+  assert.match(labelled, /h-5 w-5/)
+  assert.match(html(h(SpinnerBlock, { className: 'min-h-screen' })), /min-h-screen/)
+})
+
+test('Panel shows title, as-of badge and actions around its content', () => {
+  const markup = html(h(Panel, { title: '行业归因', subtitle: '近 20 日', asOf: '2026-12-08', actions: h('button', { type: 'button' }, '刷新') }, h('p', null, '正文')))
+  assert.match(markup, /<section class="panel overflow-hidden" aria-label="行业归因">/)
+  assert.match(markup, /<strong>行业归因<\/strong>/)
+  assert.match(markup, /近 20 日/)
+  assert.match(markup, /数据截至 2026-12-08/)
+  assert.match(markup, /刷新<\/button>/)
+  assert.match(markup, /<p>正文<\/p>/)
+  assert.doesNotMatch(html(h(Panel, { title: 't' }, 'x')), /数据截至/)
+})
+
+test('Panel state priority: error, then loading, then empty, then content', () => {
+  const empty = { title: '暂无数据', action: { label: '去同步', href: '#/data' } }
+  const errored = html(h(Panel, { title: 't', error: '失败了', loading: true, empty, onRetry() {} }, '正文'))
+  assert.match(errored, /role="alert"/)
+  assert.match(errored, /重试/)
+  assert.doesNotMatch(errored, /正文|暂无数据/)
+
+  const loading = html(h(Panel, { title: 't', loading: true, loadingLabel: '计算中…', empty }, '正文'))
+  assert.match(loading, /计算中…/)
+  assert.doesNotMatch(loading, /正文|暂无数据|role="alert"/)
+
+  const blank = html(h(Panel, { title: 't', error: '', empty }, '正文'))
+  assert.match(blank, /暂无数据/)
+  assert.match(blank, /href="#\/data"/)
+  assert.doesNotMatch(blank, /正文/)
+
+  const ready = html(h(Panel, { title: 't', error: null, empty: false, bodyClassName: 'p-4' }, '正文'))
+  assert.match(ready, /<div class="p-4">正文<\/div>/)
+})
+
+test('KpiStrip renders a definition list with tabular numbers and signed deltas', () => {
+  const markup = html(h(KpiStrip, {
+    'aria-label': '回测结论',
+    items: [
+      { label: '累计收益', value: '+12.3%', tone: 'up', sub: '年化 +4.1%' },
+      { label: '最大回撤', value: '-8.0%', tone: 'down' },
+      { label: '总资产', value: '1,000.00', delta: 0.0123 },
+      { label: '浮动盈亏', value: '−$3.00', tone: 'us-down', delta: -0.05, deltaDigits: 1, sub: '' },
+    ],
+  }))
+  assert.match(markup, /^<dl class="grid grid-cols-2 gap-3.5 xl:grid-cols-4" aria-label="回测结论">/)
+  assert.equal(count(markup, '<dt'), 4)
+  assert.equal(count(markup, 'class="min-w-0 panel p-4"'), 4)
+  assert.equal(count(markup, 'tabular-nums'), 5, '4 个主数值 + 1 个补充行')
+  assert.match(markup, /font-bold tracking-tight mono tabular-nums text-2xl up">\+12\.3%/)
+  assert.match(markup, /tabular-nums text-2xl down">-8\.0%/)
+  assert.match(markup, /年化 \+4\.1%/)
+  assert.match(markup, /<span class="ml-1.5 text-xs font-medium up">\+1\.23%<\/span>/)
+  assert.match(markup, /us-down">−\$3\.00<span class="ml-1.5 text-xs font-medium down">-5\.0%<\/span>/)
+})
+
+test('KpiStrip can sit inside an existing panel with custom columns and size', () => {
+  const markup = html(h(KpiStrip, { card: false, size: 'sm', className: 'grid-cols-2 sm:grid-cols-4', items: [{ label: '近 1 月', value: '—', delta: null }] }))
+  assert.match(markup, /grid-cols-2 sm:grid-cols-4/)
+  assert.doesNotMatch(markup, /panel/)
+  assert.match(markup, /tabular-nums text-lg"/)
+  assert.doesNotMatch(markup, /ml-1.5/)
+})

@@ -137,6 +137,7 @@ import { safeHref } from './researchExtView'
 
   // 合法：过滤后的外链带 noopener；站内 "#/…" / "/api/…" 字面量与模板、站内链接函数与常量、指向它们的 const。
   await assertClean('NewsCard.js', `${header}import { quoteHash } from './quoteTargets'
+import { hashHref } from './ui/stateViewsModel'
 import { PERP_SETTINGS_HREF } from './cryptoPerp'
 const AI_SETTINGS_HREF = '#/settings?tab=ai'
 function targetLink(target) { return target ? { href: \`#/quote/stock/\${target}\`, label: target } : null }
@@ -151,6 +152,7 @@ export const Links = ({ raw, item, code, sessionId, target }) => {
     _jsx('a', { href: \`#/quote/stock/\${code}\` }),
     _jsx('a', { href: '/api/workspace/export', download: 'x.json' }),
     _jsx('a', { href: quoteHash(item) }),
+    _jsx('a', { href: hashHref(item.href) }),
     _jsx('a', { href: PERP_SETTINGS_HREF }),
     _jsx('a', { href: AI_SETTINGS_HREF }),
     _jsx('a', { href: fullHref }),

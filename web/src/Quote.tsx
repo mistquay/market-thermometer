@@ -1,9 +1,8 @@
-import { fmtNumber, SECURITY_KIND_TEXT } from './fmt'
+import { fmtNumber, SECURITY_KIND_TEXT, signedPct } from './fmt'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownRight, ArrowUpRight, CandlestickChart, NotebookPen, RefreshCw, Search, Star, Wallet, X } from 'lucide-react'
 import { api, type IntradayBar, type LiveQuote, type NewsItem, type SecurityHit, type SecuritySeries } from './api'
 import EChart, { type EChartsOption } from './EChart'
-import { pct } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
 import { RENDERERS, useKlineRenderer, type KlineData, type KlineMarker, type KlineTradeFocus } from './kline/kline'
 import { NotesBox } from './NotesBox'
@@ -916,7 +915,7 @@ export default function Quote() {
               <a key={`${item.kind}:${item.code}`} href={quoteHash(item)} className={target?.kind === item.kind && target.code === item.code ? 'on' : ''}>
                 <span className="mono">{item.code}</span><span className="min-w-0 flex-1 truncate">{item.name || KIND_TEXT[item.kind]}</span>
                 {workspaceQuotes[`${item.kind}:${item.code}`] && <span className={`mono text-[11px] ${workspaceQuotes[`${item.kind}:${item.code}`].changePct >= 0 ? 'up' : 'down'}`}>
-                  {fmtNumber(workspaceQuotes[`${item.kind}:${item.code}`].price, item.kind === 'fund' ? 3 : 2)} {pct(workspaceQuotes[`${item.kind}:${item.code}`].changePct, 1)}
+                  {fmtNumber(workspaceQuotes[`${item.kind}:${item.code}`].price, item.kind === 'fund' ? 3 : 2)} {signedPct(workspaceQuotes[`${item.kind}:${item.code}`].changePct, 1)}
                 </span>}
               </a>
             ))}
@@ -988,7 +987,7 @@ export default function Quote() {
                         ) : showChg < 0 ? (
                           <ArrowDownRight className="h-3.5 w-3.5" />
                         ) : null}
-                        {pct(showChg, 2)}
+                        {signedPct(showChg, 2)}
                       </span>
                       <span className="text-xs text-[var(--ink-3)] mono">{showTime}</span>
                       {liveQuote && liveQuote.amount > 0 && (
@@ -1009,7 +1008,7 @@ export default function Quote() {
                         <span className="text-xs text-[var(--ink-2)]">
                           近一年{' '}
                           <strong className={`mono ${stats.y1 > 0 ? 'up' : stats.y1 < 0 ? 'down' : ''}`}>
-                            {pct(stats.y1)}
+                            {signedPct(stats.y1)}
                           </strong>
                         </span>
                       )}

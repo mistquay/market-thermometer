@@ -30,6 +30,7 @@ import { useJobFinished } from './hooks/useJobFinished'
 import { OverviewDataContext } from './overviewContext'
 import { NewsList } from './newsStore'
 import TdxMonitorSection from './TdxMonitorCards'
+import { ErrorState } from './ui/StateViews'
 
 type GaugeZone = { from: number; to: number; color: string; label?: string }
 const overviewTabs = [
@@ -587,7 +588,7 @@ export default function Overview() {
     }
   }, [data, chartTheme])
 
-  if (error) return <div className="error" role="alert">{error}</div>
+  if (error) return <div className="page"><ErrorState title="首页数据加载失败" error={error} onRetry={() => reloadAll(false)} /></div>
   if (!data) return <OverviewSkeleton />
   const d = data.last
   if (!d) {

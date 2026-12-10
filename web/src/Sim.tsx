@@ -1,9 +1,9 @@
-import { fmtNumber, dir } from './fmt'
+import { fmtNumber, dir, money, pct, signedPct } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Plus, RefreshCw, Search, Trash2, Wallet, X } from 'lucide-react'
 import { api, ApiError, type PortfolioData, type SecurityHit, type SimAccount, type SimOrder, type SimParams, type SimPlan, type SimView } from './api'
 import EChart, { type EChartsOption } from './EChart'
-import { pct, TIER_TEXT } from './temperature'
+import { TIER_TEXT } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import { useLatest } from './hooks/useLatest'
@@ -25,7 +25,6 @@ const STATUS: Record<string, [string, string]> = {
   canceled: ['已撤单', 'tag-muted'],
 }
 const SOURCE: Record<string, string> = { manual: '手工', rebalance: '组合调仓', strategy: '策略调仓' }
-const money = (x: number) => x.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const qtyText = (x: number) => x.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
 
 const simDir = (x: number) => dir(x, 0.005)
@@ -248,24 +247,24 @@ function Account({ view, reload, onDelete, onError }: { view: SimView; reload: (
     { k: '总资产', v: money(s.equity), sub: `初始 ${money(a.cash)} · 可用现金 ${money(s.cash)}` },
     {
       k: '总收益 / 超额',
-      v: pct(ret, 2),
+      v: signedPct(ret, 2),
       sub:
         st?.excessRet != null
-          ? `超额 ${pct(st.excessRet, 2)}（沪深300 ${pct(st.benchRet ?? 0, 2)}）`
+          ? `超额 ${signedPct(st.excessRet, 2)}（沪深300 ${signedPct(st.benchRet ?? 0, 2)}）`
           : benchRet === null
             ? ''
-            : `同期沪深300 ${pct(benchRet, 2)}`,
+            : `同期沪深300 ${signedPct(benchRet, 2)}`,
       cls: simDir(ret),
     },
     {
       k: '年化 / 夏普',
-      v: st?.cagr != null ? pct(st.cagr, 1) : '—',
-      sub: st?.sharpe != null ? `夏普 ${fmtNumber(st.sharpe,2)} · 波动 ${pct(st.vol ?? 0, 1).replace('+', '')}` : `交易日 ${st?.tradingDays ?? curve.length} 天`,
+      v: st?.cagr != null ? signedPct(st.cagr, 1) : '—',
+      sub: st?.sharpe != null ? `夏普 ${fmtNumber(st.sharpe,2)} · 波动 ${pct(st.vol ?? 0, 1)}` : `交易日 ${st?.tradingDays ?? curve.length} 天`,
       cls: st?.cagr != null ? simDir(st.cagr) : '',
     },
     {
       k: '最大回撤 / 费用',
-      v: st ? pct(st.maxDD, 2) : '—',
+      v: st ? signedPct(st.maxDD, 2) : '—',
       sub: `已实现 ${money(s.realized)} · 成交 ${st?.filledOrders ?? 0} 笔 · 费 ${money(s.fees)}`,
       cls: st && st.maxDD < -0.0005 ? 'down' : '',
     },
