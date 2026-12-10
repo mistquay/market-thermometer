@@ -36,7 +36,8 @@ ssh -L 8080:127.0.0.1:8080 <user>@<server>
 
 常用参数（写在 compose 的 `command` 里，例如 `command: ["serve", "-trust-proxy", "-log", "/app/data/serve.log"]`）：
 
-- `-trust-proxy`：登录限速按客户端 IP 计数，必须在反代之后才开，并且反代要设置 `X-Real-IP`（见第 2 节）。直接暴露端口时不要开，否则客户端可以伪造 IP 绕过限速。
+- `-trust-proxy`（或环境变量 `MT_TRUST_PROXY=true`）：登录限速按访客 IP 计数，必须在反代之后才开。只有来源属于 `-trusted-proxies` 的请求，才按 `Cf-Connecting-IP` → `X-Real-IP` 的顺序取访客 IP，并采信 `X-Forwarded-Proto`；`X-Forwarded-For` 一律不采信。反代要设置 `X-Real-IP`（见第 2 节）或是 Cloudflare Tunnel（见第 2.1 节）。直接暴露端口时不要开，否则客户端可以伪造 IP 绕过限速。
+- `-trusted-proxies`（或环境变量 `MT_TRUSTED_PROXIES`）：可信反代的来源网段，逗号分隔的 CIDR 或 IP，默认 `127.0.0.1/32,::1/128`（只认同机直接监听回环的反代）。Docker 端口映射进容器的请求来源是 docker 网关，需要填该网络的网段，见第 2.1 节。命令行参数优先于环境变量，环境变量为空视为未设置。
 - `-schedule=false`：关闭内置的每日任务（交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止，完成后推送）。只有在别处负责同步时才关。
 - `-news=auto|on|off`：新闻采集默认跟随 `-schedule`。副本或开发服务使用 `-schedule=false -news=on` 才会轮询新闻源，`-news=off` 强制关闭新闻请求。
 - `-log <path>`：日志写入文件（按 20MB 轮转，保留 5 份），为空时输出到容器标准错误。
@@ -51,15 +52,30 @@ mt.example.com {
 	encode gzip
 	reverse_proxy 127.0.0.1:8080 {
 		header_up X-Real-IP {remote_host}
+		header_up -Cf-Connecting-IP
 	}
 }
 ```
 
+- `header_up -Cf-Connecting-IP` 删掉客户端自带的同名头：程序在可信代理下优先采信它，不经 Cloudflare 的反代不删就能被客户端伪造。Nginx 对应写 `proxy_set_header Cf-Connecting-IP "";` 与 `proxy_set_header X-Real-IP $remote_addr;`。
 - 必须把域名加入允许的 Host：compose 中设置 `MT_ALLOWED_HOSTS: mt.example.com`，并在 `command` 里加 `-trust-proxy`；二进制方式用 `-allowed-hosts mt.example.com -trust-proxy`（见第 7.3 节）。
 - 大陆服务器的域名需要 ICP 备案，80 / 443 端口才能正常访问。
 - 安全组只开放 22、80、443，不要开放 8080。
 - Caddy 默认透传 `Host`，程序的同源校验（写接口检查 `Origin` 与 `Host` 一致）不需要额外配置。
 - 只在内网使用时，也可以不配反代，直接通过 Tailscale 等通道访问 `127.0.0.1:8080` 所在主机。
+
+### 2.1 经 Cloudflare Tunnel 暴露
+
+`cloudflared` 跑在宿主机、转发到回环端口时，程序看到的来源都是 docker 网关，不配置的话所有公网访客共用一个登录限速桶，别人输错口令会把管理员一起锁住。步骤（测试机的完整版本见 `deploy/README-deploy.md` 第七节）：
+
+1. 先经 SSH 隧道或本机设好管理员口令，再开隧道。
+2. cloudflared ingress 的 `service` 指向 `http://127.0.0.1:<宿主机端口>`，不要改写 Host（不设 `httpHostHeader`）。
+3. `MT_ALLOWED_HOSTS=<你的域名>`。
+4. 查出容器所在 docker 网络的网段：`docker network ls` 找到网络名，再 `docker network inspect <网络名> --format '{{range .IPAM.Config}}{{.Subnet}} gw={{.Gateway}}{{"\n"}}{{end}}'`。
+5. compose 环境变量设 `MT_TRUST_PROXY=true`、`MT_TRUSTED_PROXIES=<该网段或网关 IP>`（`deploy/compose.yaml` 已从 `.env` 透传这两项，留空时行为不变），重建容器生效。
+6. 建议在 Cloudflare Zero Trust 给该域名加 Access 应用，只放行自己；若同一域名给远程 MCP 用，`/api/mcp` 需要 Service Token 或单独的放行策略。
+
+Cloudflare 边缘会覆盖 `Cf-Connecting-IP`，所以经隧道到达的值可信；宿主机上能直接连该端口的进程则可以伪造，只在可信的机器上这样配置。网段填错或网络重建后变化时，只是退回到共用一个桶，不会放宽安全性。
 
 ## 3. 数据备份
 

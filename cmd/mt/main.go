@@ -1,6 +1,6 @@
 // mt 市场波段温度计。
 //
-//	mt serve  [-db data/mt.db] [-listen 127.0.0.1:8080] [-trust-proxy] [-schedule=false]  启动 Web 服务与定时任务
+//	mt serve  [-db data/mt.db] [-listen 127.0.0.1:8080] [-trust-proxy] [-trusted-proxies CIDR,…] [-schedule=false]  启动 Web 服务与定时任务（代理参数也可用 MT_TRUST_PROXY / MT_TRUSTED_PROXIES）
 //	mt sync   [-db data/mt.db] [-full]   命令行同步数据
 //	mt breadth [-db data/mt.db] [-full]  计算市场广度
 //	mt score  [-db data/mt.db]           按生效参数重算全部得分
