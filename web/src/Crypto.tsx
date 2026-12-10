@@ -1,11 +1,12 @@
-import { fmtNumber } from './fmt'
+import { fmtNumber, signedPct } from './fmt'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
-import { ArrowDownRight, ArrowUpRight, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, RefreshCw, SlidersHorizontal } from 'lucide-react'
 import { api, ApiError, type CryptoBackfillStatus, type CryptoKlineMeta, type CryptoState, type CryptoTick, type CryptoUnavailable, type Kline } from './api'
 import { useChartTheme } from './hooks/useChartTheme'
 import { RENDERERS, useKlineRenderer, type KlineData } from './kline/kline'
 import { useToast } from './ui/Feedback'
+import { Modal } from './ui/Modal'
 import { useLiveStream } from './hooks/useLiveStream'
 import { STREAM_STATUS_TEXT, useStreamStatus } from './hooks/streamHub'
 import { SetAlertButton } from './PriceAlerts'
@@ -55,6 +56,7 @@ export default function Crypto() {
   const [everyMin, setEveryMin] = useState(15)
   const [useProxy, setUseProxy] = useState(false)
   const [savingCfg, setSavingCfg] = useState(false)
+  const [cfgError, setCfgError] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [renderer, setRenderer] = useKlineRenderer()
@@ -368,6 +370,7 @@ export default function Crypto() {
       setSymbolsText((r.config.crypto.symbols ?? ['BTCUSDT', 'ETHUSDT']).join(', '))
       setEveryMin(r.config.crypto.everyMin || 15)
       setUseProxy(!!r.config.crypto.proxy)
+      setCfgError('')
       setCfgModal(true)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
@@ -376,6 +379,7 @@ export default function Crypto() {
 
   const saveModuleCfg = async () => {
     setSavingCfg(true)
+    setCfgError('')
     try {
       const r = await api.appConfig()
       const syms = symbolsText
@@ -390,7 +394,7 @@ export default function Crypto() {
       setCfgModal(false)
       loadState()
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e))
+      setCfgError(e instanceof Error ? e.message : String(e))
     } finally {
       setSavingCfg(false)
     }
@@ -576,7 +580,7 @@ export default function Crypto() {
                       style={{ backgroundColor: `color-mix(in srgb, ${chg >= 0 ? colors.up : colors.down} 14%, transparent)` }}
                     >
                       {chg >= 0 ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
-                      {fmtNumber(chg * 100,2)}%
+                      {signedPct(chg, 2)}
                       <span className="ml-1 font-normal">本根 K 线</span>
                     </span>
                   )}
@@ -725,38 +729,35 @@ export default function Crypto() {
       )}
 
       {cfgModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs" onClick={() => setCfgModal(false)}>
-          <div className="w-full max-w-md rounded-2xl border border-[var(--line-strong)] bg-[var(--panel)] p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-[var(--line)] pb-3">
-              <strong className="text-sm font-semibold">加密行情品种与同步设置</strong>
-              <button type="button" onClick={() => setCfgModal(false)} className="text-[var(--ink-3)] hover:text-[var(--ink)]">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-4 space-y-3">
-              <label className="field">
-                <span>关注的交易对（逗号分隔）</span>
-                <input className="mono" value={symbolsText} onChange={(e) => setSymbolsText(e.target.value)} placeholder="BTCUSDT, ETHUSDT, SOLUSDT" />
-              </label>
-              <label className="field">
-                <span>自动同步间隔（分钟）</span>
-                <input type="number" min={1} value={everyMin} onChange={(e) => setEveryMin(e.target.valueAsNumber || 15)} />
-              </label>
-              <label className="field-check text-xs">
-                <input type="checkbox" checked={useProxy} onChange={(e) => setUseProxy(e.target.checked)} />
-                <span>通过「系统设置」中配置的海外 HTTP 代理访问交易所</span>
-              </label>
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button type="button" className="btn" onClick={() => setCfgModal(false)}>
-                取消
-              </button>
-              <button type="button" className="btn btn-primary" disabled={savingCfg} onClick={saveModuleCfg}>
-                {savingCfg ? '保存中…' : '保存并立即生效'}
-              </button>
-            </div>
+        <Modal
+          title="加密行情品种与同步设置"
+          closeLabel="关闭加密行情设置"
+          onClose={() => setCfgModal(false)}
+          footer={<>
+            <button type="button" className="btn" onClick={() => setCfgModal(false)}>
+              取消
+            </button>
+            <button type="button" className="btn btn-primary" disabled={savingCfg} onClick={saveModuleCfg}>
+              {savingCfg ? '保存中…' : '保存并立即生效'}
+            </button>
+          </>}
+        >
+          <div className="space-y-3">
+            <label className="field">
+              <span>关注的交易对（逗号分隔）</span>
+              <input className="mono" value={symbolsText} onChange={(e) => setSymbolsText(e.target.value)} placeholder="BTCUSDT, ETHUSDT, SOLUSDT" />
+            </label>
+            <label className="field">
+              <span>自动同步间隔（分钟）</span>
+              <input type="number" min={1} value={everyMin} onChange={(e) => setEveryMin(e.target.valueAsNumber || 15)} />
+            </label>
+            <label className="field-check text-xs">
+              <input type="checkbox" checked={useProxy} onChange={(e) => setUseProxy(e.target.checked)} />
+              <span>通过「系统设置」中配置的海外 HTTP 代理访问交易所</span>
+            </label>
+            {cfgError && <div className="error" role="alert">{cfgError}</div>}
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   )

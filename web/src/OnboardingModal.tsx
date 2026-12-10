@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Blocks, CheckCircle2, Play, Sparkles, X } from 'lucide-react'
+import { Blocks, CheckCircle2, Play, Sparkles } from 'lucide-react'
 import { api } from './api'
 import { MODULE_DEFS, minimalModules } from './moduleCatalog'
 import { ModulePresetPicker } from './ModulePresetPicker'
+import { Modal } from './ui/Modal'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)) || '未知错误'
 
@@ -94,29 +95,17 @@ export function OnboardingModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-      <div className="relative w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--line-strong)] bg-[var(--panel)] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[var(--line)] bg-[var(--bg-subtle)] px-6 py-4">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
-              <Sparkles className="h-4 w-4" />
-            </span>
-            <div>
-              <h2 className="m-0 text-base font-semibold text-[var(--ink)]">欢迎使用脉图投研 · 3 步极简上手</h2>
-              <p className="m-0 text-xs text-[var(--ink-2)]">第 {step} / 3 步 · 随时可在「插件与模块」页面调整</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={finish}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-3)] hover:bg-[var(--panel-2)] hover:text-[var(--ink)]"
-            aria-label="关闭引导"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="max-h-[calc(100dvh_-_8rem)] overflow-y-auto p-6">
+    // 未完成的引导不随点遮罩消失；Esc 与右上角关闭等同「稍后再说」（记为已看过）。
+    <Modal
+      size="xl"
+      icon={<Sparkles className="h-4 w-4" />}
+      title="欢迎使用脉图投研 · 3 步极简上手"
+      description={`第 ${step} / 3 步 · 随时可在「插件与模块」页面调整`}
+      closeLabel="关闭引导"
+      dismissOnBackdrop={false}
+      onClose={finish}
+    >
+      <div>
           {step === 1 && (
             <div className="space-y-4">
               <div>
@@ -226,8 +215,7 @@ export function OnboardingModal({
               </div>
             </div>
           )}
-        </div>
       </div>
-    </div>
+    </Modal>
   )
 }

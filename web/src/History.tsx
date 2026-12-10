@@ -504,7 +504,9 @@ export default function History() {
                 )
               })}
             </div>
-            <span className="text-xs text-[var(--ink-3)]">滚轮缩放 · 拖拽底部滑块</span>
+            {/* 触屏（主指针为粗指针）没有滚轮，提示改为双指缩放 */}
+            <span className="text-xs text-[var(--ink-3)] pointer-coarse:hidden">滚轮缩放 · 拖拽底部滑块</span>
+            <span className="hidden text-xs text-[var(--ink-3)] pointer-coarse:inline">双指缩放 · 拖拽底部滑块</span>
           </div>
         </div>
 

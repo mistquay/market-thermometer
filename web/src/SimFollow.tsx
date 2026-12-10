@@ -1,4 +1,4 @@
-import { fmtNumber, money, signedPct } from './fmt'
+import { fmtNumber, money, signedMoney, signedPct } from './fmt'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api, type CustomStrategyItem, type SimAttribution, type SimFollowMode, type SimProposal, type SimView } from './api'
 import EChart, { type EChartsOption } from './EChart'
@@ -127,7 +127,7 @@ export function SimAttributionPanel({ view }: { view: SimView }) {
   return <section className="panel overflow-hidden" aria-label="持仓收益归因">
     <div className="panel-head flex-wrap border-b border-[var(--line)]">
       <h2 className="m-0 text-sm font-semibold">持仓收益归因</h2>
-      {result?.asOf && <span className="muted text-xs">截至 {result.asOf} · 账户净盈亏 {money(result.equity - result.initialCash)} 元</span>}
+      {result?.asOf && <span className="muted text-xs">截至 {result.asOf} · 账户净盈亏 {signedMoney(result.equity - result.initialCash)} 元</span>}
     </div>
     {error ? <p className="error m-3" role="alert">{error}</p> : result && option ? <>
       <div className="px-3 pt-3">
@@ -138,7 +138,7 @@ export function SimAttributionPanel({ view }: { view: SimView }) {
         <thead><tr><th>证券</th><th className="num">已实现</th><th className="num">浮动盈亏</th><th className="num">佣金</th><th className="num">印花税</th><th className="num">卖出胜率</th><th className="num">平均持有</th><th className="num">净盈亏贡献</th></tr></thead>
         <tbody>{result.items.map((row) => <tr key={row.code}>
           <th scope="row" className="nowrap"><a className="mono" href={`#/quote/${row.kind}/${row.code}`}>{row.code}</a> {view.names[row.code]}</th>
-          <td className={`num mono ${tone(row.realized)}`}>{money(row.realized)}</td><td className={`num mono ${tone(row.unrealized)}`}>{money(row.unrealized)}</td>
+          <td className={`num mono ${tone(row.realized)}`}>{signedMoney(row.realized)}</td><td className={`num mono ${tone(row.unrealized)}`}>{signedMoney(row.unrealized)}</td>
           <td className="num mono">{money(row.commission)}</td><td className="num mono">{money(row.stampDuty)}</td>
           <td className="num mono nowrap">{row.winRate === null ? '—' : `${fmtNumber(row.winRate * 100,1)}%（${row.sales} 笔）`}</td>
           <td className="num mono nowrap">{row.avgHoldDays === null ? '—' : `${fmtNumber(row.avgHoldDays,1)} 交易日`}</td>

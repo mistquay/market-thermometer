@@ -385,6 +385,8 @@ export default function App() {
             type="button"
             onClick={toggleCollapse}
             title={collapsed ? '展开侧边栏' : '收起侧边栏'}
+            aria-label="收起侧边栏"
+            aria-pressed={collapsed}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-2)] transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--ink)]"
           >
             {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
@@ -393,6 +395,7 @@ export default function App() {
             type="button"
             onClick={() => api.logout().finally(() => setAuth('out'))}
             title="退出登录"
+            aria-label="退出登录"
             className={`flex h-8 items-center gap-1.5 rounded-lg text-xs font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--bad)] ${
               collapsed ? 'w-8 justify-center' : 'px-2.5'
             }`}
@@ -601,7 +604,7 @@ function AIButton() {
   }, [open])
   return <>
     <button ref={buttonRef} type="button" className="btn btn-ghost gap-1 text-xs" aria-expanded={open} aria-label="打开 AI 副驾" onClick={() => setOpen(value => !value)}><Bot className="h-3.5 w-3.5 text-[var(--accent)]" /><span className="hidden sm:inline">AI 副驾</span></button>
-    {open && <aside ref={drawerRef} aria-label="AI 副驾" className="fixed right-3 top-16 z-50 flex w-[min(460px,calc(100vw-1.5rem))] flex-col rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl">
+    {open && <aside ref={drawerRef} aria-label="AI 副驾" className="fixed right-3 top-16 z-50 flex max-h-[calc(100dvh-5rem)] w-[min(460px,calc(100vw-1.5rem))] flex-col overflow-y-auto overscroll-contain rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl">
       <Suspense fallback={<SpinnerBlock className="h-24" size="sm" label="正在加载 AI 副驾" />}>
         <AIDrawer onClose={() => setOpen(false)} />
       </Suspense>

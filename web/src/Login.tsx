@@ -73,6 +73,7 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
         type="button"
         onClick={toggleTheme}
         title={theme === 'dark' ? '切换浅色模式' : '切换暗色模式'}
+        aria-label={theme === 'dark' ? '切换浅色模式' : '切换暗色模式'}
         className="fixed top-5 right-5 flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink-2)] transition-colors hover:text-[var(--ink)]"
       >
         {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -138,8 +139,8 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
               type="button"
               onClick={() => setShowPwd((v) => !v)}
               className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[var(--ink-3)] hover:text-[var(--ink)]"
-              tabIndex={-1}
-              aria-label={showPwd ? '隐藏口令' : '显示口令'}
+              aria-label="显示口令"
+              aria-pressed={showPwd}
             >
               {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>

@@ -466,7 +466,7 @@ export function ArbAndQueuePanel({ accounts }: { accounts: PMAccountView[] }) {
               >
                 {w.label}
               </button>
-              <button className="cursor-pointer border-0 bg-transparent p-0 text-[var(--ink-3)] hover:text-[var(--danger)]" title="取消关注" onClick={() => removeWhale(w.address)}>
+              <button className="cursor-pointer border-0 bg-transparent p-0 text-[var(--ink-3)] hover:text-[var(--danger)]" title="取消关注" aria-label={`取消关注 ${w.label}`} onClick={() => removeWhale(w.address)}>
                 <Trash2 className="h-3 w-3" />
               </button>
             </div>

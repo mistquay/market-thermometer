@@ -253,10 +253,10 @@ function IndustryAttributionPanel({ id }: { id: number }) {
                 <td className="num mono">{fmtNumber(item.portfolioWeight * 100, 1)}%</td>
                 <td className="num mono">{fmtNumber(item.benchmarkWeight * 100, 1)}%</td>
                 <td className="whitespace-nowrap">{benchmarkSourceLabel(item.benchmarkReturnSource)}</td>
-                <td className="num mono">{fmtNumber(item.allocationEffect * 100, 2)}%</td>
-                <td className="num mono">{fmtNumber(item.selectionEffect * 100, 2)}%</td>
-                <td className="num mono">{fmtNumber(item.interactionEffect * 100, 2)}%</td>
-                <td className={`num mono ${dir(item.activeContribution)}`}>{fmtNumber(item.activeContribution * 100, 2)}%</td>
+                <td className="num mono">{signedPct(item.allocationEffect, 2)}</td>
+                <td className="num mono">{signedPct(item.selectionEffect, 2)}</td>
+                <td className="num mono">{signedPct(item.interactionEffect, 2)}</td>
+                <td className={`num mono ${dir(item.activeContribution)}`}>{signedPct(item.activeContribution, 2)}</td>
               </tr>
             ))}
           </tbody>

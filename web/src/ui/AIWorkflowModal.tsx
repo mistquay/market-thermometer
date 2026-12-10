@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ExternalLink, NotebookPen, ShieldAlert, Sparkles, Square, X } from 'lucide-react'
+import { ExternalLink, NotebookPen, ShieldAlert, Sparkles, Square } from 'lucide-react'
 import { api, ApiError, type AIScreenResult } from '../api'
 import { reasonKindLabel, screenLevel } from '../aiWorkflow'
 import { safeHref } from './markdownModel'
@@ -7,6 +7,7 @@ import { AIMessages, AINotConfiguredHint, AI_SETTINGS_HREF, saveAINote } from '.
 import { SafeMarkdown } from './SafeMarkdown'
 import { useAIChat } from './useAIChat'
 import { useToast } from './Feedback'
+import { Modal } from './Modal'
 
 // P10-C2：场景工作流弹窗（按需懒加载）。
 //   stream：个股体检 / 复盘医生 / 回测挑刺，流式展示并落会话，可存笔记或在 #/ai 继续追问；
@@ -17,24 +18,19 @@ export type AIWorkflowRequest =
   | { mode: 'screen'; title: string; codes: string[] }
 
 export default function AIWorkflowModal({ request, onClose }: { request: AIWorkflowRequest; onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  // WP-10：改用共享 ui/Modal（原生 <dialog>：Esc / 点遮罩关闭、焦点陷阱、关闭后焦点归还、toast 不被遮罩压住）。
+  // 正文不整体滚动：各 Body 自带滚动区，底部操作区固定。
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-3" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <div role="dialog" aria-modal="true" aria-label={request.title} className="flex max-h-[88vh] w-full max-w-3xl flex-col rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl">
-        <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            {request.mode === 'screen' ? <ShieldAlert className="h-4 w-4 text-[var(--accent)]" /> : <Sparkles className="h-4 w-4 text-[var(--accent)]" />}
-            <strong className="truncate text-[15px]">{request.title}</strong>
-          </div>
-          <button type="button" className="btn btn-ghost h-7 px-2 text-xs" aria-label="关闭" onClick={onClose}><X className="h-4 w-4" /></button>
-        </div>
-        {request.mode === 'stream' ? <StreamBody request={request} onClose={onClose} /> : <ScreenBody codes={request.codes} />}
-      </div>
-    </div>
+    <Modal
+      size="3xl"
+      scrollBody={false}
+      icon={request.mode === 'screen' ? <ShieldAlert className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
+      title={request.title}
+      closeLabel={`关闭「${request.title}」`}
+      onClose={onClose}
+    >
+      {request.mode === 'stream' ? <StreamBody request={request} onClose={onClose} /> : <ScreenBody codes={request.codes} />}
+    </Modal>
   )
 }
 
