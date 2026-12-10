@@ -35,6 +35,7 @@ const SOURCE: Record<string, string> = { manual: '手工', rebalance: '调仓（
 const qtyText = (x: number) => x.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
 
 const simDir = (x: number) => dir(x, 0.005)
+const MIN_ANNUAL_DAYS = 20
 
 export default function Sim() {
   const [accounts, setAccounts] = useState<SimAccount[]>([])
@@ -253,6 +254,8 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
   }, [curve, bench, a.cash, chartTheme])
 
   const st = view.stats
+  // 一两个交易日算出的年化、夏普只是噪声（例如 −0.3%、夏普 −42），样本够了再显示。
+  const annualOk = (st?.tradingDays ?? 0) >= MIN_ANNUAL_DAYS
   const tiles: { k: string; v: string; sub: string; cls?: string }[] = [
     { k: '总资产', v: money(s.equity), sub: `初始 ${money(a.cash)} · 可用现金 ${money(s.cash)}` },
     {
@@ -268,9 +271,9 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
     },
     {
       k: '年化 / 夏普',
-      v: st?.cagr != null ? signedPct(st.cagr, 1) : '待积累',
-      sub: st?.sharpe != null ? `夏普 ${fmtNumber(st.sharpe,2)} · 波动 ${pct(st.vol ?? 0, 1)}` : `已运行 ${st?.tradingDays ?? curve.length} 个交易日，样本够了再算年化`,
-      cls: st?.cagr != null ? simDir(st.cagr) : '',
+      v: annualOk && st?.cagr != null ? signedPct(st.cagr, 1) : '待积累',
+      sub: annualOk && st?.sharpe != null ? `夏普 ${fmtNumber(st.sharpe,2)} · 波动 ${pct(st.vol ?? 0, 1)}` : `已运行 ${st?.tradingDays ?? curve.length} 个交易日，满 ${MIN_ANNUAL_DAYS} 个交易日再算年化`,
+      cls: annualOk && st?.cagr != null ? simDir(st.cagr) : '',
     },
     {
       k: '最大回撤 / 费用',

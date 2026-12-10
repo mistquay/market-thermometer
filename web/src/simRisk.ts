@@ -92,7 +92,7 @@ export function quotaBars(u: SimRiskUsage | null | undefined, names: Record<stri
       hint: '今天提交的待成交与已成交买单，按最新收盘价估算（已撤、已拒不计）',
     },
     {
-      key: 'position', label: '单只最高占比', ratio: posRatio, tone: quotaTone(posRatio), code: top?.code,
+      key: 'position', label: '单只最高占比（含待成交）', ratio: posRatio, tone: quotaTone(posRatio), code: top?.code,
       usedText: top ? `${topPct.toFixed(1)}%` : '空仓', limitText: u.maxPositionPct > 0 ? `${u.maxPositionPct}%` : '不限',
       remainText: !top ? (u.maxPositionPct > 0 ? `每只最多占总资产 ${u.maxPositionPct}%` : '未设上限')
         : u.maxPositionPct > 0 ? `${topName}${topPct >= u.maxPositionPct ? ' 已到上限，不能再买' : ` 还能加到 ${u.maxPositionPct}%`}` : `${topName} · 未设上限`,
