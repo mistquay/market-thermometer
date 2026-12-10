@@ -294,15 +294,17 @@ export default function App() {
 
   const page = ALL_PAGES.find((x) => x.path === path) ?? ALL_PAGES[0]
   // 模块关闭时就地显示“未启用 → 启用”，不再静默跳回首页；模块设置读完之前先不判断，避免已启用的页面闪一下。
-  const disabledModule = disabledModuleOf(page.path, modules)
+  // 前端默认值可能与后端不一致（以后端为准）：带模块开关的页面等模块设置读到再渲染，避免已关闭的页面先露出来。
+  const waitingModules = !modulesLoaded && page.moduleKey !== undefined
+  const disabledModule = modulesLoaded ? disabledModuleOf(page.path, modules) : null
 
-  const brand = (
+  const brand = (full: boolean) => (
     <a href={pageHref('overview')} className="flex shrink-0 items-center gap-2 text-[var(--ink)] no-underline" aria-label="脉图投研 · 今日">
       <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
         style={{ background: 'linear-gradient(135deg, var(--t-cold-2) 0%, var(--accent) 52%, var(--t-hot-2) 100%)' }} aria-hidden>
         <Gauge className="h-3.5 w-3.5 text-white" />
       </span>
-      <span className="hidden text-[14px] font-bold tracking-tight whitespace-nowrap sm:inline">脉图投研</span>
+      <span className={`${full ? '' : 'hidden sm:inline'} text-[14px] font-bold tracking-tight whitespace-nowrap`}>脉图投研</span>
     </a>
   )
 
@@ -321,7 +323,7 @@ export default function App() {
         >
           <Menu className="h-4 w-4" />
         </button>
-        {brand}
+        {brand(false)}
         <TopNavLinks path={page.path} modules={modules} />
 
         <div className="topbar-right">
@@ -364,7 +366,7 @@ export default function App() {
           }}>
           <div className="flex h-full min-h-0 flex-col">
             <div className="flex h-12 items-center justify-between border-b border-[var(--line)] px-4">
-              {brand}
+              {brand(true)}
               <button
                 type="button"
                 autoFocus
@@ -397,11 +399,11 @@ export default function App() {
           <Suspense
             fallback={<SpinnerBlock className="min-h-[260px]" label="正在加载页面" />}
           >
-            {disabledModule
-              ? (modulesLoaded
-                  ? <ModuleDisabled moduleKey={disabledModule} pageLabel={page.label} onEnabled={(next) => setModules(withModuleDefaults(next))} />
-                  : <SpinnerBlock className="min-h-[260px]" label="正在读取功能模块设置" />)
-              : page.el()}
+            {waitingModules
+              ? <SpinnerBlock className="min-h-[260px]" label="正在读取功能模块设置" />
+              : disabledModule
+                ? <ModuleDisabled moduleKey={disabledModule} pageLabel={page.label} onEnabled={(next) => setModules(withModuleDefaults(next))} />
+                : page.el()}
           </Suspense>
         </ErrorBoundary>
       </main>
