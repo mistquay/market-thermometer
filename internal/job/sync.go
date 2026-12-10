@@ -281,7 +281,11 @@ func (r *Runner) Cancel(id int64) error {
 }
 
 func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *Status {
-	state, detail := r.syncCoreMetrics(ctx, full, false)
+	mode := coreSequential
+	if skipStocks {
+		mode = coreParallel // 只同步核心指标（首页“补齐”）：并发拉取，中证三个指数的长历史可以同时下载
+	}
+	state, detail := r.syncCoreMetrics(ctx, full, mode)
 	r.score(ctx, &state, &detail)
 
 	// 完整模式保留原 CLI 与回填行为。
@@ -331,7 +335,17 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *
 	return r.finishDailySync(ctx, id, state, detail, breadthUpdated)
 }
 
-func (r *Runner) syncCoreMetrics(ctx context.Context, full, concurrent bool) (state, detail string) {
+// coreMode 是核心指标的拉取方式。
+type coreMode int
+
+const (
+	coreSequential coreMode = iota // 逐项拉取、不设预算（CLI 与完整同步）
+	coreFast                       // 并发拉取、主源 2.5 秒预算（极速同步，只差今天时）
+	coreParallel                   // 并发拉取、不设预算（首次初始化与历史不全时的升级同步）
+)
+
+func (r *Runner) syncCoreMetrics(ctx context.Context, full bool, mode coreMode) (state, detail string) {
+	concurrent := mode != coreSequential
 	var metrics []ds.Metric
 	for _, m := range ds.Metrics() {
 		if len(r.runtime(ctx).hub.Route(m.ID)) > 0 {
@@ -343,7 +357,7 @@ func (r *Runner) syncCoreMetrics(ctx context.Context, full, concurrent bool) (st
 	to := r.now().In(ds.Shanghai)
 	var failed []string
 	var primaryBudget time.Duration
-	if concurrent {
+	if mode == coreFast {
 		primaryBudget = 2500 * time.Millisecond
 	}
 	var hs300From time.Time

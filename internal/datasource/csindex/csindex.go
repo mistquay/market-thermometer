@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -86,13 +87,54 @@ func (s *Source) Fetch(ctx context.Context, m ds.MetricID, from, to time.Time) (
 	if code == "" {
 		return nil, fmt.Errorf("csindex: unsupported metric %s", m)
 	}
-	rows, err := SharedPerfCache().Fetch(ctx, code, from, to, func(ctx context.Context) ([]Row, error) {
+	rows, err := FetchPerfSegments(ctx, SharedPerfCache(), code, from, to, func(ctx context.Context, from, to time.Time) ([]Row, error) {
 		return FetchPerf(ctx, s.http, code, from, to)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return ds.ClipFinal(Points(rows, pick), s.now()), nil
+}
+
+// perfSegmentYears：长区间按这么多年一段分开请求。实测测试机一次拉 2005 年至今的完整历史（约 1.6–1.9MB）
+// 要 47–60 秒，单次请求必然超时；分段后每段几秒，失败只重试这一段，成功的段各自缓存。
+const perfSegmentYears = 2
+
+// PerfSegments 把 [from, to] 切成首尾相接、互不重叠的若干段（每段不超过 perfSegmentYears 年）。
+// 切分只取决于 from 与 to，收盘价与 PE 共用同一起点时命中同一组缓存。
+func PerfSegments(from, to time.Time) [][2]time.Time {
+	var out [][2]time.Time
+	for start := from; !start.After(to); {
+		end := start.AddDate(perfSegmentYears, 0, -1)
+		if end.After(to) {
+			end = to
+		}
+		out = append(out, [2]time.Time{start, end})
+		start = end.AddDate(0, 0, 1)
+	}
+	return out
+}
+
+// FetchPerfSegments 分段拉取 index-perf 并按日期合并；任何一段失败则整体失败（已成功的段留在缓存里，下次直接复用）。
+func FetchPerfSegments(ctx context.Context, cache *PerfCache, code string, from, to time.Time, fetch func(context.Context, time.Time, time.Time) ([]Row, error)) ([]Row, error) {
+	var out []Row
+	seen := map[string]bool{}
+	for _, seg := range PerfSegments(from, to) {
+		rows, err := cache.Fetch(ctx, code, seg[0], seg[1], func(ctx context.Context) ([]Row, error) {
+			return fetch(ctx, seg[0], seg[1])
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%s ~ %s：%w", seg[0].Format(time.DateOnly), seg[1].Format(time.DateOnly), err)
+		}
+		for _, row := range rows {
+			if !seen[row.Date] {
+				seen[row.Date] = true
+				out = append(out, row)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Date < out[j].Date })
+	return out, nil
 }
 
 // Row 是 index-perf 的一行。字段可能为 null。

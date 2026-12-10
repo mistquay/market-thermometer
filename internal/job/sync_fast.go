@@ -49,11 +49,11 @@ func (r *Runner) runSyncFast(ctx context.Context, id int64) *Status {
 	}
 	var state, detail string
 	if upgrade {
-		state, detail = r.syncCoreMetrics(ctx, false, false)
+		state, detail = r.syncCoreMetrics(ctx, false, coreParallel)
 		detail = "已自动升级为完整同步：" + detail
 	} else {
 		coreCtx, cancelCore := context.WithTimeout(ctx, fastCoreBudget)
-		state, detail = r.syncCoreMetrics(coreCtx, false, true)
+		state, detail = r.syncCoreMetrics(coreCtx, false, coreFast)
 		cancelCore()
 	}
 	r.score(ctx, &state, &detail)

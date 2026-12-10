@@ -176,3 +176,41 @@ func TestRetryablePerf(t *testing.T) {
 		}
 	}
 }
+
+func TestPerfSegmentsSplitLongRanges(t *testing.T) {
+	from := time.Date(2005, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	segs := PerfSegments(from, to)
+	if len(segs) != 11 || !segs[0][0].Equal(from) || !segs[len(segs)-1][1].Equal(to) {
+		t.Fatalf("segments: %v", segs)
+	}
+	for i := 1; i < len(segs); i++ {
+		if !segs[i][0].Equal(segs[i-1][1].AddDate(0, 0, 1)) {
+			t.Fatalf("segments must be contiguous: %v / %v", segs[i-1], segs[i])
+		}
+	}
+	if short := PerfSegments(to.AddDate(0, 0, -10), to); len(short) != 1 {
+		t.Fatalf("daily incremental range must stay one request: %v", short)
+	}
+}
+
+func TestFetchPerfSegmentsMergesAndRetriesPerSegment(t *testing.T) {
+	cache := PerfCache{backoff: []time.Duration{0, 0}}
+	from := time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC)
+	calls := map[string]int{}
+	rows, err := FetchPerfSegments(t.Context(), &cache, "000300", from, to, func(_ context.Context, a, b time.Time) ([]Row, error) {
+		key := a.Format(time.DateOnly)
+		calls[key]++
+		if key == "2023-01-01" && calls[key] == 1 {
+			return nil, &ds.HTTPError{Status: 502} // 中间一段第一次失败，只重试这一段
+		}
+		return []Row{{Date: a.Format(time.DateOnly), Close: new(1.0)}, {Date: b.Format(time.DateOnly), Close: new(2.0)}}, nil
+	})
+	if err != nil || len(rows) != 6 || rows[0].Date != "2021-01-01" || rows[len(rows)-1].Date != "2026-06-30" {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	if calls["2021-01-01"] != 1 || calls["2023-01-01"] != 2 || calls["2025-01-01"] != 1 {
+		t.Fatalf("calls: %v", calls)
+	}
+}
