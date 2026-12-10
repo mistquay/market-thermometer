@@ -107,7 +107,9 @@ func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 // Run 每分钟检查一次，直到 ctx 结束。
 func (s *Scheduler) Run(ctx context.Context) {
 	s.tick(ctx)
-	go s.runStocks(ctx)
+	stocksDone := make(chan struct{})
+	go func() { defer close(stocksDone); s.runStocks(ctx) }()
+	defer func() { <-stocksDone }() // 关停时等全市场循环退出，Run 返回后不再写库
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {

@@ -33,6 +33,7 @@ type PMBookCollector struct {
 	onAlert      func(ctx context.Context, key, title string, lines []string)
 	alerted      bool
 	wsFeed       *PMWSFeed
+	life         *Lifecycle    // 告警 goroutine 登记在此，关停时等待；nil 为不跟踪
 	refreshEvery time.Duration // 目标市场列表多久从本地库刷新一次
 	lastHash     map[string]string
 	keys         map[string]int64
@@ -89,6 +90,12 @@ func (c *PMBookCollector) OnAlert(f func(ctx context.Context, key, title string,
 // WithSpot 设置现货价来源（如加密行情同步器的 Price）。
 func (c *PMBookCollector) WithSpot(f func(ctx context.Context, symbol string) (float64, string, error)) *PMBookCollector {
 	c.spot = f
+	return c
+}
+
+// SetLifecycle 让告警 goroutine 登记到进程生命周期（关停时取消并等待）。须在 Run 之前调用。
+func (c *PMBookCollector) SetLifecycle(l *Lifecycle) *PMBookCollector {
+	c.life = l
 	return c
 }
 
@@ -184,8 +191,10 @@ func (c *PMBookCollector) fail(err error) {
 		c.logf("盘口采集：%v（连续 %d 次）", err, n)
 	}
 	if needAlert && c.onAlert != nil {
-		go c.onAlert(context.Background(), "pmbook-down", "⚠【运维告警 · Polymarket 盘口采集中断】", []string{
-			fmt.Sprintf("连续失败 %d 次，最近错误：%v", n, err),
+		c.life.Go(func(ctx context.Context) {
+			c.onAlert(ctx, "pmbook-down", "⚠【运维告警 · Polymarket 盘口采集中断】", []string{
+				fmt.Sprintf("连续失败 %d 次，最近错误：%v", n, err),
+			})
 		})
 	}
 }
@@ -334,8 +343,10 @@ func (c *PMBookCollector) Tick(ctx context.Context) error {
 	c.lastRun, c.errs, c.alerted = now, 0, false
 	c.mu.Unlock()
 	if recovered && c.onAlert != nil {
-		go c.onAlert(context.Background(), "pmbook-recovered", "✅【运维通知 · Polymarket 盘口采集已恢复】", []string{
-			fmt.Sprintf("盘口采集已恢复正常，当前监控 %d 个市场。", len(targets)),
+		c.life.Go(func(ctx context.Context) {
+			c.onAlert(ctx, "pmbook-recovered", "✅【运维通知 · Polymarket 盘口采集已恢复】", []string{
+				fmt.Sprintf("盘口采集已恢复正常，当前监控 %d 个市场。", len(targets)),
+			})
 		})
 	}
 	for _, f := range c.onTick {

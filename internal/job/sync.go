@@ -59,10 +59,15 @@ type Runner struct {
 	globalIndexFallback func(context.Context, ds.GlobalMarketDef, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 	strategyIndexLoads  singleflight.Group
 
+	// life 管理进程级后台 goroutine 与任务：begin 登记、finish 释放，Shutdown 取消并等待。
+	// 零值 Runner（测试）为 nil，退化为不跟踪。
+	life *Lifecycle
+
 	mu                   sync.Mutex
 	cur                  *Status
 	jobContext           context.Context
 	jobCancel            context.CancelFunc
+	jobStopLife          func() bool // 解除“生命周期结束即取消任务”的挂钩
 	phaseStartedAt       time.Time
 	onStocksUpdated      []func()
 	onStocksSyncComplete []func(string)
@@ -104,6 +109,16 @@ func (r *Runner) OnFastSync(fn func()) {
 	r.onFastSync = append(r.onFastSync, fn)
 }
 
+// Lifecycle 返回进程级后台任务的生命周期；serve 的所有后台循环与 Web 触发的同步都应经它启动。
+func (r *Runner) Lifecycle() *Lifecycle { return r.life }
+
+// Go 在 Runner 生命周期内启动后台 goroutine；关停开始后返回 false 且不启动。
+func (r *Runner) Go(fn func(ctx context.Context)) bool { return r.life.Go(fn) }
+
+// Shutdown 拒绝新任务，取消正在运行的任务与所有经 Go 启动的 goroutine，并等待它们退出。
+// 返回 nil 之后不会再有经 Runner 发起的写库操作，调用方可以安全关库。
+func (r *Runner) Shutdown(ctx context.Context) error { return r.life.Shutdown(ctx) }
+
 func (r *Runner) stocksUpdated() {
 	r.mu.Lock()
 	callbacks := append([]func(){}, r.onStocksUpdated...)
@@ -115,7 +130,7 @@ func (r *Runner) stocksUpdated() {
 
 func NewRunner(st *store.Store, hub *ds.Hub, mkt market.Market, backfillStart time.Time) *Runner {
 	r := &Runner{
-		store: st, mkt: mkt, now: time.Now,
+		store: st, mkt: mkt, now: time.Now, life: NewLifecycle(),
 		peFallback: ds.FetchHS300PEFallback, indexFallback: ds.FetchIndexDailyFallback,
 	}
 	r.ConfigureRuntime(hub, backfillStart, nil, nil, 1, false, nil)
@@ -187,7 +202,7 @@ func appendJobLog(s *Status, line string) {
 
 // StartSync 在后台启动同步任务。full=true 时从 backfill_start 全量拉取，否则从库中最新日期往前 10 天增量拉取。
 func (r *Runner) StartSync(full bool) (*Status, error) {
-	ctx, id, err := r.begin(context.Background(), syncKind(full))
+	ctx, id, err := r.begin(r.life.Context(), syncKind(full))
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +217,7 @@ func (r *Runner) StartSyncCore(full bool) (*Status, error) {
 	if full {
 		kind = "backfill"
 	}
-	ctx, id, err := r.begin(context.Background(), kind)
+	ctx, id, err := r.begin(r.life.Context(), kind)
 	if err != nil {
 		return nil, err
 	}
@@ -227,18 +242,25 @@ func syncKind(full bool) string {
 	return "sync"
 }
 
+// begin 登记一个任务；每个成功的 begin 都必须由 finish（或 finishHeld + life.release）配对结束。
+// 任务 ctx 同时挂在生命周期上：Shutdown 会取消任何 parent 派生的任务（包括 parent 为 Background 的）。
 func (r *Runner) begin(parent context.Context, kind string) (context.Context, int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.cur != nil && r.cur.State == "running" {
 		return nil, 0, ErrBusy
 	}
+	if !r.life.acquire() {
+		return nil, 0, ErrShuttingDown
+	}
 	now := r.now()
 	id, err := r.store.JobStart(parent, kind, now)
 	if err != nil {
+		r.life.release()
 		return nil, 0, err
 	}
 	r.jobContext, r.jobCancel = context.WithCancel(r.withRuntime(parent))
+	r.jobStopLife = context.AfterFunc(r.life.Context(), r.jobCancel)
 	r.phaseStartedAt = now
 	r.cur = &Status{ID: id, Kind: kind, State: "running", StartedAt: now, Cancelable: true}
 	return r.jobContext, id, nil
@@ -403,7 +425,9 @@ func (r *Runner) finishDailySync(ctx context.Context, id int64, state, detail st
 			}
 		}
 	}
-	status := r.finish(id, state, detail)
+	// 结束回调（因子排名等）仍可能写库：回调跑完才释放生命周期登记。
+	status := r.finishHeld(id, state, detail)
+	defer r.life.release()
 	if status.State == "done" || status.State == "partial" {
 		r.mu.Lock()
 		watcher := r.strategyWatcher
@@ -468,9 +492,21 @@ func (r *Runner) score(ctx context.Context, state, detail *string) {
 	r.logf("✓ 打分完成：参数 %s，%d 个交易日，最新 %s", res.Version, res.Days, res.Last.Date)
 }
 
+// finish 写入任务结束状态并释放生命周期登记。
 func (r *Runner) finish(id int64, state, detail string) *Status {
+	status := r.finishHeld(id, state, detail)
+	r.life.release()
+	return status
+}
+
+// finishHeld 与 finish 相同但不释放生命周期登记：调用方在结束回调跑完后自行 r.life.release()。
+func (r *Runner) finishHeld(id int64, state, detail string) *Status {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.jobStopLife != nil {
+		r.jobStopLife()
+		r.jobStopLife = nil
+	}
 	finished := r.now()
 	if r.jobContext.Err() != nil {
 		state, detail = "canceled", "任务已取消，已提交的数据可继续使用"

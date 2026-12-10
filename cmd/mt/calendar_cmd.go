@@ -65,10 +65,10 @@ func cmdCalendar(args []string) error {
 }
 
 // startServeCalendar 只在 -schedule=true 时启动深交所日历每日低频同步（当月 + 下月）。
-func (a *app) startServeCalendar(ctx context.Context, scheduleOn bool) {
+func (a *app) startServeCalendar(scheduleOn bool) {
 	if !scheduleOn {
 		return
 	}
-	go job.NewCalendarSyncer(a.store, szse.New(directHTTP(40*time.Second))).Run(ctx)
+	a.runner.Go(job.NewCalendarSyncer(a.store, szse.New(directHTTP(40*time.Second))).Run)
 	log.Printf("深交所交易日历同步已启用：每天一次（当月 + 下月）")
 }

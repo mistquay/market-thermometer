@@ -10,6 +10,7 @@ import (
 
 	"market-thermometer/internal/datasource/tdx"
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
 )
 
@@ -36,17 +37,22 @@ func TestServeTDXBoardsFollowsSchedule(t *testing.T) {
 	f := &countingMAC{}
 	syncer := job.NewTDXBoardSyncer(st)
 	syncer.SetNewClient(func() (tdx.MACBoardClient, error) { return f, nil })
-	a := &app{store: st, tdxBoards: syncer}
+	runner := job.NewRunner(st, nil, market.CN, time.Now())
+	// 后注册先执行：先停后台任务，再由上面的 Cleanup 关库。
+	t.Cleanup(func() {
+		if err := runner.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	a := &app{store: st, tdxBoards: syncer, runner: runner}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	a.startServeTDXBoards(ctx, false)
+	a.startServeTDXBoards(false)
 	time.Sleep(80 * time.Millisecond)
 	if got := f.calls.Load(); got != 0 {
 		t.Fatalf("-schedule=false 不应请求 MAC：%d 次", got)
 	}
 
-	a.startServeTDXBoards(ctx, true)
+	a.startServeTDXBoards(true)
 	deadline := time.Now().Add(3 * time.Second)
 	for f.calls.Load() == 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)

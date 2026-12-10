@@ -165,8 +165,8 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	srv.pmSim = opt.PMSim
 	// 在服务启动后后台构建一次当前选股与广度快照，首屏直接读取内存结果。
 	if opt.Static != nil {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		srv.goBackground(func(ctx context.Context) {
+			ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()
 			if _, _, _, err := srv.loadScreener(ctx, false); err != nil {
 				log.Printf("选股快照预热失败：%v", err)
@@ -174,9 +174,19 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 			if _, err := srv.loadMarketBreadth(ctx); err != nil {
 				log.Printf("市场广度预热失败：%v", err)
 			}
-		}()
+		})
 	}
 	return srv
+}
+
+// goBackground 在 Runner 生命周期内启动与请求无关的后台工作：关停时取消 ctx，并在关库前等待其退出。
+// 已开始关停时不启动并返回 false。没有 Runner（部分测试）时退化为普通 goroutine。
+func (s *Server) goBackground(fn func(ctx context.Context)) bool {
+	if s.runner == nil {
+		go fn(context.Background())
+		return true
+	}
+	return s.runner.Go(fn)
 }
 
 func (s *Server) RunPriceAlerts(ctx context.Context) { s.priceAlerts.Run(ctx) }
