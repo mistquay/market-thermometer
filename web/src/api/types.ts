@@ -221,7 +221,7 @@ export type CoreInput = {
 }
 export type ModelHealth = { status: 'green' | 'yellow' | 'red' | 'insufficient'; message: string; generatedAt: string; sufficient?: boolean; reason?: string; periods: { key: string; label: string; from: string; to: string; thermometer: number; layered: number; valuation: number; hold: number; ma200: number; excessValuation: number; excessHold: number; excessMA200: number; maxDDDiff: number; sharpeDiff: number }[] }
 
-export type TrackRecordKind = 'position' | 'timing' | 'alert' | 'screener' | 'news' | 'unusual'
+export type TrackRecordKind = 'position' | 'timing' | 'alert' | 'screener' | 'news' | 'unusual' | 'news_ai'
 export type TrackRecordVerdict = 'beats_baseline' | 'lags_baseline' | 'insufficient'
 export type TrackRecordStrategy = { name: string; label: string; cagr: number; totalRet: number; maxDD: number }
 /** 信号战绩（V6 /api/track-record）：回测与上线后的真实跟踪分开；样本不足时上线部分只有次数。 */
@@ -1158,6 +1158,17 @@ export type AIUsage = {
 export type AppConfigPatch = Record<string, unknown>
 export type AppConfigPatchResp = AppConfigSaveResp & { changed: string[] }
 
+// ---- v4 P10：资讯 AI 摘要与影响判断（方案 7.4，决策 D4）----
+export type NewsAIDirection = '利好' | '利空' | '中性' | '不确定'
+export type NewsAITarget = { type: 'stock' | 'industry'; code: string; name: string }
+/** 模型给出、已通过校验的摘要；只有 AI 生效（模型已配置且开关打开）时接口才返回。 */
+export type NewsAIDigest = { summary: string; targets: NewsAITarget[]; direction: NewsAIDirection; evidence: string; newsId: string; at: number }
+export type NewsItemWithAI = NewsItem & { ai?: NewsAIDigest }
+export type NewsAIStatus = { configured: boolean; llmTags: boolean; enabled: boolean; reason?: string }
+export type NewsAIHorizon = { horizon: number; n: number; hitRate: number | null; avgExcess: number | null }
+export type NewsAITrack = { count: number; since?: string; minSamples: number; horizon: number; sufficient: boolean; horizons: NewsAIHorizon[]; text: string; basis: string }
+export type NewsAIResp = NewsAIStatus & { track: NewsAITrack }
+export type NewsTodayTop = { items: NewsItemWithAI[]; total: number; watching: number; since: number; ai: NewsAIStatus }
 // ---- v4 P11：一句话选股与“这组条件过去 3 年回测” ----
 /** 一句话选股里出现的行业 / 板块（kind：industry 二级行业、industry_l1 一级、industry_l3 三级、concept 概念）。 */
 export type ScreenerNLBoard = { code: string; name: string; kind: string; members: number }

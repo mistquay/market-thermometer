@@ -60,6 +60,7 @@ func (s *Server) news(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	gateNewsAI(items, s.newsAIState(r.Context()).Enabled)
 	s.fillNewsNames(r.Context(), items)
 	writeJSON(w, http.StatusOK, items)
 }
@@ -255,6 +256,7 @@ func (s *Server) securityNews(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	gateNewsAI(items, s.newsAIState(r.Context()).Enabled)
 	writeJSON(w, http.StatusOK, items)
 }
 
