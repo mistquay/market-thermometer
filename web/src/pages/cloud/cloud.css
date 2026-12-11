@@ -135,7 +135,8 @@
 .cloud-tip-head { display: flex; align-items: flex-start; gap: 8px; }
 .cloud-tip-bar { display: flex; align-items: center; gap: 4px; margin: -4px -4px 0; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
 .cloud-tip-meta { margin-top: -4px; color: var(--ink-3); font-size: 11px; }
-.cloud-tip-pin { display: inline-flex; align-items: center; gap: 2px; padding: 0 5px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 10px; }
+.cloud-tip-pin { display: inline-flex; height: 22px; width: 22px; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink-3); cursor: pointer; }
+.cloud-tip-pin.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .cloud-tip-note { margin: 0; padding: 4px 6px; border-radius: var(--radius-sm); background: var(--panel-2); color: var(--ink-2); font-size: 11px; }
 .cloud-tip-k { min-height: 0; }
 .cloud-tip-cap { margin-bottom: 2px; color: var(--ink-2); font-size: 11px; }

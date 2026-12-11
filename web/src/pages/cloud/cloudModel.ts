@@ -414,7 +414,8 @@ export function refreshText(data: Pick<MarketCloud, 'phase' | 'asOf' | 'day' | '
   if (data.stale) return `最近刷新 ${t} · 最近一轮扫描失败，显示上一轮`
   if (data.phase === 'trading') return `最近刷新 ${t} · 每分钟一次`
   if (data.phase === 'closed') return `已收盘 · ${t && t < '15:00' ? t : '15:00'} 定格`
-  return `非交易时段 · ${data.day ? `${data.day.slice(5)} ` : ''}收盘定格`
+  // 快照的 day 是扫描时刻所在的日期（周末扫到的是周五收盘），这里不写日期，免得把周六写成交易日。
+  return '非交易时段 · 最近一个交易日收盘定格'
 }
 
 export type CloudStatus =

@@ -53,11 +53,19 @@ export function klineData(k: CloudKline): KlineData | null {
   const from = Math.max(0, n - KLINE_BARS)
   // 列缺失或和日期对不齐时按“只有收盘价”画（渲染器画收盘线），不画半截 K 线。
   const cut = <T,>(xs: T[] | null | undefined) => (xs && xs.length === n ? xs.slice(from) : null)
+  const volume = cut(k.volume)
+  const open = cut(k.open)
+  const close = k.close.slice(from)
+  const up = cssVar('--cn-up')
+  const down = cssVar('--cn-down')
+  // 成交量柱按当天涨跌上色（收 ≥ 开为红，否则绿；没有开盘价时和前一天收盘比）。
+  const volColors = close.map((c, i) => ((open?.[i] ?? close[i - 1] ?? c) <= c ? up : down))
   const ma = (p: number, color: string) => ({ name: `MA${p}`, color, data: sma(k.close, p).slice(from) })
   return {
     dates: k.dates.slice(from), close: k.close.slice(from),
     open: cut(k.open), high: cut(k.high), low: cut(k.low), volume: cut(k.volume),
     lines: [ma(5, cssVar('--ma5')), ma(10, cssVar('--ma10')), ma(30, cssVar('--ma30'))],
+    pane: volume ? { name: 'VOL', lines: [], bars: { name: 'VOL', values: volume, colors: volColors } } : undefined,
     title: '日 K（不复权）', digits: 2,
   }
 }
@@ -85,10 +93,11 @@ export type CloudTooltipProps = {
   /** 交易时段：迷你分时还在长。 */
   live: boolean
   onOpen: (code: string) => void
+  onPin: () => void
   onClose: () => void
 }
 
-export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onOpen, onClose }: CloudTooltipProps) {
+export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onOpen, onPin, onClose }: CloudTooltipProps) {
   const stock = data.stocks.get(code)
   const sector = stock ? data.sectors.get(stock.l2) : undefined
   const group = stock ? data.groups.find((g) => g.code === stock.l1) : undefined
@@ -130,14 +139,15 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
 
   return (
     <section className={`cloud-tip ${pinned ? 'is-pinned' : ''}`} data-ux-block="cloud-tooltip" data-sort={sort} aria-label={`${stock.name} ${stock.code} 浮窗`}>
-      {pinned && (
-        <div className="cloud-tip-bar">
-          <span className="cloud-tip-pin"><Pin size={11} aria-hidden />已固定 · 移开鼠标也不会变</span>
-          <button type="button" className="btn btn-ghost ml-auto h-6 px-2 text-[11px]" onClick={() => onOpen(code)}>进看盘 →</button>
-          <HelpTip helpKey="cloud-tooltip" label="云图浮窗" />
-          <button type="button" className="btn btn-ghost h-6 w-6 justify-center px-0" aria-label="关闭浮窗" onClick={onClose}><X size={14} aria-hidden /></button>
-        </div>
-      )}
+      {/* 工具行固定显示、文字不随固定状态变化（固定与否只看边框和图钉颜色），浮窗内容在固定前后保持一致。 */}
+      <div className="cloud-tip-bar">
+        <button type="button" className={`cloud-tip-pin ${pinned ? 'is-on' : ''}`} aria-pressed={pinned} aria-label={pinned ? '取消固定浮窗（Space）' : '固定浮窗（Space）'} title={pinned ? '已固定：移开鼠标也不会变（Space 取消）' : '按 Space 固定'} onClick={onPin}>
+          <Pin size={12} aria-hidden />
+        </button>
+        <button type="button" className="btn btn-ghost ml-auto h-6 px-2 text-[11px]" onClick={() => onOpen(code)}>进看盘 →</button>
+        <HelpTip helpKey="cloud-tooltip" label="云图浮窗" />
+        <button type="button" className="btn btn-ghost h-6 w-6 justify-center px-0" aria-label="关闭浮窗" onClick={onClose}><X size={14} aria-hidden /></button>
+      </div>
       <header className="cloud-tip-head">
         <div className="min-w-0">
           <div className="flex items-baseline gap-2">
@@ -161,7 +171,9 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
         <div className="cloud-tip-cap">日 K · MA5 / MA10 / MA30 · 成交量{lastDate ? ` · 截至 ${lastDate.slice(5)}` : ''}<span className="text-[var(--ink-3)]"> · 本地日线，不复权</span></div>
         {kd ? (
           <Suspense fallback={<div className="cloud-tip-kph" role="status">正在加载日 K…</div>}>
-            <LwcKline data={kd} height={KLINE_HEIGHT} seriesKey={`cloud:${code}`} />
+            <div style={{ height: KLINE_HEIGHT + 22 }}>
+              <LwcKline data={kd} height={KLINE_HEIGHT} seriesKey={`cloud:${code}`} />
+            </div>
           </Suspense>
         ) : (
           <div className="cloud-tip-kph" role="status">
@@ -198,7 +210,7 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
         </div>
       )}
       <footer className="cloud-tip-foot">
-        {pinned ? 'Space 取消固定' : 'Space 固定'} · S / Shift+S 切排序 · Enter 进看盘 · Esc 关闭
+        Space 固定 / 取消固定 · S / Shift+S 切排序 · Enter 进看盘 · Esc 关闭
         <span className="ml-auto">{!sec ? '迷你分时加载中…' : !sec.available ? '迷你分时暂不可用' : !hasSpark ? '今天的迷你分时还没有记录（服务启动后从下一个交易分钟开始记）' : `迷你分时每分钟一点${live ? '' : '（已收盘）'}`}</span>
       </footer>
     </section>

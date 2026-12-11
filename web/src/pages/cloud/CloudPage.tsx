@@ -333,6 +333,7 @@ export default function CloudPage() {
         <div ref={tipBox} className={`cloud-tip-box ${pinned ? 'is-pinned' : ''}`}>
           <CloudTooltip data={decoded} code={tip} asOf={data?.asOf ?? ''} sort={sort} onSort={setSort} pinned={pinned} live={trading}
             onOpen={(code) => { location.hash = watchHref(code) }}
+            onPin={() => setPinned((p) => !p)}
             onClose={() => { setPinned(false); setTip(null) }} />
         </div>
       )}
