@@ -350,11 +350,15 @@ export const SCENARIOS = [
       const sortAfter = (await tip.getAttribute('data-sort')) ?? (await text())
       h.note(`按 S 切排序：${sortBefore !== sortAfter ? '浮窗排行有变化' : '浮窗没有变化'}`)
       const pinnedText = await text()
+      const pinnedLabel = (await tip.getAttribute('aria-label').catch(() => null)) ?? ''
       await h.page.keyboard.press('Space')
       await h.page.waitForTimeout(300)
       if (box) await h.page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.8, { steps: 4 })
       await h.page.waitForTimeout(500)
-      const stillSame = (await tip.isVisible().catch(() => false)) && (await text()) === pinnedText
+      // v4 P17：优先读浮窗的 data-pinned 与证券名（浮窗里的日 K 异步加载，整段文字会变，只比文字会误判“没有固定”）。
+      const pinnedAttr = await tip.getAttribute('data-pinned').catch(() => null)
+      const label = async () => (await tip.getAttribute('aria-label').catch(() => null)) ?? ''
+      const stillSame = (await tip.isVisible().catch(() => false)) && (pinnedAttr != null ? pinnedAttr === 'true' && (await label()) === pinnedLabel : (await text()) === pinnedText)
       h.note(`按 Space 固定后移开鼠标：浮窗${stillSame ? '保持不变（已固定）' : '跟着变了或消失（没有固定）'}`)
       await h.shot('pinned')
       await h.press('Enter', '进看盘')
@@ -449,13 +453,21 @@ export const SCENARIOS = [
         h.note('只读模式：未改设置，撤销与刷新后生效未验证（UX_ALLOW_WRITE=1 时在临时实例上验证）')
         return
       }
-      const SOURCE_SWITCH = ['[data-setting-key]:has-text("资讯源") [role=switch]', '[data-setting-key]:has-text("新闻源") [role=switch]', '[data-ux-block="setting-row"]:has-text("资讯源") [role=switch]']
+      // v4 P17：上面逐个分组走完停在最后一个分组，先回到资讯源所在分组；P7 起每个来源一行（data-setting-key="news.sources.<来源>"）。
+      await h.goto('#/system/settings?tab=data')
+      const firstSource = await h.find(['[data-setting-key^="news.sources."] [role=switch][aria-checked="true"]'], { timeout: 3000 })
+      const sourceKey = firstSource ? await firstSource.evaluate((el) => el.closest('[data-setting-key]')?.getAttribute('data-setting-key') ?? '') : ''
+      const SOURCE_SWITCH = [
+        ...(sourceKey ? [`[data-setting-key="${sourceKey}"] [role=switch]`] : []),
+        '[data-setting-key]:has-text("资讯源") [role=switch]', '[data-setting-key]:has-text("新闻源") [role=switch]', '[data-ux-block="setting-row"]:has-text("资讯源") [role=switch]',
+      ]
       const sw = await h.find(SOURCE_SWITCH, { timeout: 2000 })
       if (!sw) return h.note('没有找到资讯源开关（P7 的设置行与开关尚未上线）')
       const before = await sw.getAttribute('aria-checked')
-      await h.click(sw, '关掉一个资讯源')
+      await h.click(sw, `关掉一个资讯源${sourceKey ? `（${sourceKey}）` : ''}`)
       const undo = await h.find(['[data-ux-block="undo"]', 'button:has-text("撤销")'], { timeout: 3000 })
       h.note(`改完后撤销入口：${undo ? '有' : '没有'}`)
+      await h.page.waitForTimeout(6000) // 等 5 秒撤销窗口过去，改动才算落定
       await h.page.reload({ waitUntil: 'domcontentloaded' })
       await h.settle()
       const again = await h.find(SOURCE_SWITCH, { timeout: 5000 })
