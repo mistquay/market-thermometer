@@ -215,6 +215,7 @@ export const ITEM_LEVEL_BLOCKS = new Set([
   'module-enable', 'settings-group', 'run-backtest', 'factor-research-tab', 'conclusion', 'panel-conclusion', 'track-record',
   'search', 'market-status', 'health-dot', 'news-bell', 'research-summary', 'rebalance', 'condition-chip', 'cloud-tile',
   'ai-cite', 'undo', 'timing-zero-reason', 'conclusion-overview', 'position-verdict',
+  'ma-periods', // v4 P17：K 线工具栏里的均线周期下拉，是控件不是面板
 ])
 
 /**
