@@ -21,7 +21,8 @@ type Props = {
   /** 当前选股条件（套用时保留它的历史截面日期、排序与条数）。 */
   current: ScreenerFilter
   /** 用户确认后套用：next 是完整的选股条件。 */
-  onApply: (next: ScreenerFilter, chips: ConditionChip[]) => void
+  /** names：条件里行业 / 板块代码 → 名称（一级、三级行业可能不在选股页的下拉里）。 */
+  onApply: (next: ScreenerFilter, chips: ConditionChip[], names: Record<string, string>) => void
 }
 
 function ChipEditor({ chip, draft, alternatives, names, onSave, onCancel }: {
@@ -103,7 +104,7 @@ export default function NLQuery({ current, onApply }: Props) {
 
   const apply = () => {
     if (!draft || !chips.length) return
-    onApply(applyDraft(current, draft), chips)
+    onApply(applyDraft(current, draft), chips, names)
     clear()
   }
 

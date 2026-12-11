@@ -101,7 +101,8 @@ export default function Screener() {
   const industries = useMemo(() => boards.filter((b) => b.kind === 'industry'), [boards])
   const concepts = useMemo(() => boards.filter((b) => b.kind === 'concept'), [boards])
   // 板块代码 → 名称（条件片显示名称；一句话选股可能选中一级、三级行业，它们走“板块”参数）。
-  const boardNames = useMemo(() => Object.fromEntries(boards.map((b) => [b.code, b.name])), [boards])
+  const [nlBoardNames, setNLBoardNames] = useState<Record<string, string>>({})
+  const boardNames = useMemo(() => ({ ...nlBoardNames, ...Object.fromEntries(boards.map((b) => [b.code, b.name])) }), [boards, nlBoardNames])
   const applyIndustry = useCallback((code: string) => {
     if (!code) return
     setActivePreset('')
@@ -418,7 +419,8 @@ export default function Screener() {
   const [customOpen, setCustomOpen] = useState(false)
   const isDefaultConditions = conditionCount === 1 && chips[0].id === 'mv' && f.mvMin === SCREENER_INIT.mvMin && !f.mvMax
   const resultTitle = activeDef ? `「${activeDef.name}」` : activeCustom ? `「${activeCustom.name}」` : !isDefaultConditions && conditionCount ? '按自定义条件' : '全部 A 股（市值 50 亿以上）'
-  const applyNL = (next: FilterState) => {
+  const applyNL = (next: FilterState, _chips: unknown, names: Record<string, string>) => {
+    setNLBoardNames((cur) => ({ ...cur, ...names }))
     setActivePreset('')
     setF(next)
     toast.success('已按这句话的条件重新筛选')
