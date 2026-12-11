@@ -5,6 +5,7 @@
 - 场景脚本与自动检查：`tools/ux-review/`（纯 `.mjs`，运行时从临时目录加载 Playwright，不进仓库依赖）。
 - 评审报告：`docs/ux-review/YYYY-MM-DD-<说明>.md`。截图不进仓库：存放在开发机或 PR 评论里能看到的位置，报告写明存放位置和文件名。
 - 第一份基线：[`2026-12-10-baseline.md`](2026-12-10-baseline.md)（当前 `main`，d859c59）。
+- v3 全量基线：[`2026-12-11-baseline.md`](2026-12-11-baseline.md)（V0–V16 全部合入后，`main` 524c364）。
 
 ---
 
