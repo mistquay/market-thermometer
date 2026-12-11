@@ -1,0 +1,190 @@
+// v4 P11：一句话选股与自定义条件分组的纯函数（node --test 见 nlModel.test.mjs）。
+// 条件片、“已选 N 个条件”、“我理解的是”和发给后端的参数都从同一份 ScreenerFilter 算出来，保证看到的就是要筛的。
+// 注意：本文件需能被 node --test 直接导入（只用可擦除的类型语法，运行时导入写 .ts 扩展名）。
+import type { ScreenerBacktestRequest, ScreenerNLResp } from '../api'
+import { SCREENER_INIT, type ScreenerFilter } from '../screenerFilters.ts'
+
+/** 自定义条件的五个分组（方案 7.5）。 */
+export type ConditionGroup = 'valuation' | 'size' | 'trend' | 'finance' | 'industry'
+
+export const CONDITION_GROUPS: { id: ConditionGroup; label: string; hint: string }[] = [
+  { id: 'valuation', label: '估值', hint: 'PE、PB 与它们在自己近 5 年、在行业里的位置' },
+  { id: 'size', label: '规模', hint: '总市值与当日成交额' },
+  { id: 'trend', label: '走势', hint: '近 20 日涨跌、200 日均线与波动' },
+  { id: 'finance', label: '财务', hint: 'ROE、股息率、净利润同比与负债率（来自财报与分红）' },
+  { id: 'industry', label: '行业', hint: '通达信行业与概念板块' },
+]
+
+/** 条件里的字符串字段（不含排序、条数、历史截面与综合打分）。 */
+export type ConditionKey =
+  | 'peMin' | 'peMax' | 'pbMin' | 'pbMax' | 'pePctMax' | 'pbPctMax' | 'industryPePctMax'
+  | 'mvMin' | 'mvMax' | 'amtMin' | 'ret20Min' | 'ret20Max' | 'vol20Max'
+  | 'roeMin' | 'divYieldMin' | 'profitYoYMin' | 'debtRatioMax'
+  | 'industry' | 'board' | 'aboveMa200' | 'q'
+
+export const NUMBER_KEYS = [
+  'peMin', 'peMax', 'pbMin', 'pbMax', 'pePctMax', 'pbPctMax', 'industryPePctMax', 'mvMin', 'mvMax', 'amtMin',
+  'ret20Min', 'ret20Max', 'vol20Max', 'roeMin', 'divYieldMin', 'profitYoYMin', 'debtRatioMax',
+] as const satisfies readonly ConditionKey[]
+
+/** 一个条件片：一个指标（区间算一个）。keys 是删除这一项时要清空的字段。 */
+export type ConditionChip = {
+  id: string
+  group: ConditionGroup | 'other'
+  label: string
+  keys: (keyof ScreenerFilter)[]
+}
+
+type ChipDef = { id: string; group: ConditionGroup; name: string; lo?: ConditionKey; hi?: ConditionKey; unit: string }
+
+/** 数值条件的定义（顺序即条件片的顺序）。 */
+export const NUMBER_CHIPS: ChipDef[] = [
+  { id: 'pe', group: 'valuation', name: 'PE(TTM)', lo: 'peMin', hi: 'peMax', unit: ' 倍' },
+  { id: 'pb', group: 'valuation', name: 'PB', lo: 'pbMin', hi: 'pbMax', unit: '' },
+  { id: 'pePct', group: 'valuation', name: '5年PE分位', hi: 'pePctMax', unit: '%' },
+  { id: 'pbPct', group: 'valuation', name: '5年PB分位', hi: 'pbPctMax', unit: '%' },
+  { id: 'industryPePct', group: 'valuation', name: '行业内PE分位', hi: 'industryPePctMax', unit: '%' },
+  { id: 'mv', group: 'size', name: '总市值', lo: 'mvMin', hi: 'mvMax', unit: ' 亿' },
+  { id: 'amt', group: 'size', name: '成交额', lo: 'amtMin', unit: ' 万' },
+  { id: 'ret20', group: 'trend', name: '近20日涨跌', lo: 'ret20Min', hi: 'ret20Max', unit: '%' },
+  { id: 'vol20', group: 'trend', name: '20日年化波动', hi: 'vol20Max', unit: '%' },
+  { id: 'roe', group: 'finance', name: 'ROE', lo: 'roeMin', unit: '%' },
+  { id: 'divYield', group: 'finance', name: '股息率', lo: 'divYieldMin', unit: '%' },
+  { id: 'profitYoY', group: 'finance', name: '净利润同比', lo: 'profitYoYMin', unit: '%' },
+  { id: 'debtRatio', group: 'finance', name: '负债率', hi: 'debtRatioMax', unit: '%' },
+]
+
+const filled = (v: unknown) => typeof v === 'string' && v.trim() !== ''
+
+function rangeLabel(name: string, lo: string, hi: string, unit: string): string {
+  if (lo && hi) return `${name} ${lo}–${hi}${unit}`
+  if (lo) return `${name} ≥ ${lo}${unit}`
+  return `${name} ≤ ${hi}${unit}`
+}
+
+/**
+ * 条件片（已设的条件，区间算一项）。names 把行业 / 板块代码换成名称；证券类别只在不是股票时算一项。
+ * 排序、条数、历史截面与综合打分不是“选出谁”的条件，不出现在这里。
+ */
+export function conditionChips(f: Partial<ScreenerFilter>, names: Record<string, string> = {}): ConditionChip[] {
+  const out: ConditionChip[] = []
+  if (f.kind === 'fund') out.push({ id: 'kind', group: 'other', label: '场内基金（ETF/LOF）', keys: ['kind'] })
+  if (f.kind === 'all') out.push({ id: 'kind', group: 'other', label: '股票和场内基金', keys: ['kind'] })
+  if (filled(f.q)) out.push({ id: 'q', group: 'other', label: `代码 / 名称含「${f.q!.trim()}」`, keys: ['q'] })
+  if (filled(f.industry)) out.push({ id: 'industry', group: 'industry', label: `行业：${names[f.industry!] ?? f.industry}`, keys: ['industry'] })
+  if (filled(f.board)) out.push({ id: 'board', group: 'industry', label: `板块：${names[f.board!] ?? f.board}`, keys: ['board'] })
+  for (const d of NUMBER_CHIPS) {
+    const lo = d.lo && filled(f[d.lo]) ? String(f[d.lo]).trim() : ''
+    const hi = d.hi && filled(f[d.hi]) ? String(f[d.hi]).trim() : ''
+    if (!lo && !hi) continue
+    out.push({ id: d.id, group: d.group, label: rangeLabel(d.name, lo, hi, d.unit), keys: [d.lo, d.hi].filter(Boolean) as ConditionKey[] })
+  }
+  if (f.aboveMa200 === '1' || f.aboveMa200 === '0') {
+    out.push({ id: 'ma200', group: 'trend', label: f.aboveMa200 === '1' ? '股价站上 200 日均线' : '股价低于 200 日均线', keys: ['aboveMa200'] })
+  }
+  if (f.watched) out.push({ id: 'watched', group: 'other', label: '只看自选', keys: ['watched'] })
+  return out
+}
+
+/** 每个分组已设几项（“估值 2”）。 */
+export function groupCounts(chips: ConditionChip[]): Record<ConditionGroup, number> {
+  const out: Record<ConditionGroup, number> = { valuation: 0, size: 0, trend: 0, finance: 0, industry: 0 }
+  for (const c of chips) if (c.group !== 'other') out[c.group]++
+  return out
+}
+
+/** 删掉一个条件片：清空它的字段（证券类别回到股票）。 */
+export function removeChip(f: ScreenerFilter, chip: ConditionChip): ScreenerFilter {
+  const next: ScreenerFilter = { ...f }
+  for (const key of chip.keys) {
+    if (key === 'kind') next.kind = 'stock'
+    else if (key === 'watched') next.watched = false
+    else if (key === 'aboveMa200') next.aboveMa200 = ''
+    else (next as Record<string, unknown>)[key] = ''
+  }
+  return next
+}
+
+/** 一句话选股的草稿：只含后端给出的条件，其余字段为空（不带默认的“市值 ≥50 亿”，看到的就是要筛的）。 */
+export function draftFromNL(resp: Pick<ScreenerNLResp, 'filters'>): ScreenerFilter {
+  const draft: ScreenerFilter = { ...SCREENER_INIT, mvMin: '' }
+  const src = resp.filters ?? {}
+  for (const key of NUMBER_KEYS) {
+    const v = src[key]
+    if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) draft[key] = v.trim()
+  }
+  for (const key of ['industry', 'board'] as const) {
+    const v = src[key]
+    if (typeof v === 'string' && v.trim() && [...v.trim()].length <= 64) draft[key] = v.trim()
+  }
+  if (src.kind === 'fund' || src.kind === 'stock' || src.kind === 'all') draft.kind = src.kind
+  if (src.aboveMa200 === '1' || src.aboveMa200 === '0') draft.aboveMa200 = src.aboveMa200
+  if (src.watched === '1') draft.watched = true
+  return draft
+}
+
+/** 把草稿套到当前选股：条件全部换成草稿的，保留历史截面日期与排序、条数；不带综合打分。 */
+export function applyDraft(current: ScreenerFilter, draft: ScreenerFilter): ScreenerFilter {
+  const next: ScreenerFilter = { ...draft, asOf: current.asOf, sort: current.sort, desc: current.desc, limit: current.limit }
+  delete next.factorWeights
+  return next
+}
+
+/** “我理解的是……”：由条件片拼出来（编辑、删除后跟着变）。 */
+export function understoodText(chips: ConditionChip[]): string {
+  if (!chips.length) return '还没有条件。可以说说市值、市盈率、股息率、涨跌、ROE、负债率、行业等。'
+  return `我理解的是：${chips.map((c) => c.label).join('、')}。`
+}
+
+/** 条件片对应的原话说明（模糊说法的取值口径），按条件片顺序，只保留仍在的条件。 */
+export function chipNotes(chips: ConditionChip[], notes: Record<string, string> | undefined): string[] {
+  if (!notes) return []
+  const out: string[] = []
+  for (const c of chips) {
+    for (const k of c.keys) {
+      const n = notes[k as string]
+      if (n && !out.includes(n)) out.push(n)
+    }
+  }
+  return out
+}
+
+/** 条件片来自模型的（任何一个字段来自模型即算）。 */
+export function chipFromAI(chip: ConditionChip, sources: Record<string, string> | undefined): boolean {
+  return !!sources && chip.keys.some((k) => sources[k as string] === 'ai')
+}
+
+/** 编辑一个数值条件片的取值；空串表示不限。非法数字返回 null（界面提示，不改条件）。 */
+export function editChipValue(f: ScreenerFilter, key: ConditionKey, raw: string): ScreenerFilter | null {
+  const v = raw.trim()
+  if (v !== '' && (key as string) !== 'industry' && (key as string) !== 'board' && !Number.isFinite(Number(v))) return null
+  return { ...f, [key]: v }
+}
+
+/** 选股条件 → 条件回测请求（后端按同一白名单解析）。排序列决定按哪个因子挑前 10 只，综合打分模式带权重。 */
+export function backtestRequest(f: ScreenerFilter): ScreenerBacktestRequest {
+  const filters: Record<string, string> = { kind: f.kind }
+  for (const key of NUMBER_KEYS) if (filled(f[key])) filters[key] = f[key].trim()
+  for (const key of ['q', 'industry', 'board'] as const) if (filled(f[key])) filters[key] = f[key].trim()
+  if (f.aboveMa200) filters.aboveMa200 = f.aboveMa200
+  if (f.watched) filters.watched = '1'
+  const req: ScreenerBacktestRequest = { filters, sort: f.sort }
+  if (f.factorWeights) req.factorWeights = { ...f.factorWeights }
+  return req
+}
+
+/** 回测请求的稳定键（相同条件不重复发起）。 */
+export function backtestKey(req: ScreenerBacktestRequest): string {
+  const filters = Object.keys(req.filters).sort().map((k) => `${k}=${req.filters[k]}`).join('&')
+  const weights = req.factorWeights ? Object.keys(req.factorWeights).sort().map((k) => `${k}:${req.factorWeights![k]}`).join(',') : ''
+  return `${filters}|${req.sort}|${weights}`
+}
+
+/** 回测状态的一行文字（结果出来前写“正在回测（约 N 分钟）”，N 由后端按实测给出）。 */
+export function backtestProgressText(state: 'queued' | 'running', position: number, elapsedMs: number, estimateSec: number): string {
+  const est = estimateSec >= 60 ? `约 ${Math.round(estimateSec / 60)} 分钟` : `约 ${estimateSec} 秒`
+  if (state === 'queued') return `正在回测（${est}）· 排队中${position > 0 ? `，前面还有 ${position} 个` : ''}`
+  const sec = Math.max(0, Math.round(elapsedMs / 1000))
+  const used = sec >= 60 ? `${Math.floor(sec / 60)} 分 ${sec % 60} 秒` : `${sec} 秒`
+  return `正在回测（${est}）· 已用 ${used}`
+}
