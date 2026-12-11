@@ -7,6 +7,7 @@ import QuoteResearchExt from '../../QuoteResearchExt'
 import { useLatest } from '../../hooks/useLatest'
 import { beijingTimeLabel, flowAmount, flowSignClass } from '../../tdxView'
 import { safeExternalURL } from '../../newsLogic'
+import { HelpTip } from '../../ui/HelpTip'
 import { liveText } from '../../ui/trackRecordModel'
 import { ValuationTab, type ValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
 import type { Fill } from './ChartPanel'
@@ -14,6 +15,9 @@ import { priceDigits } from './watchModel'
 import type { echarts } from '../../echarts'
 
 export type BottomKey = 'overview' | 'finance' | 'valuation' | 'events' | 'news' | 'flow' | 'chips' | 'research' | 'notes' | 'track'
+
+/** 页签的帮助键（help/watch.ts）。 */
+export const tabHelpKey = (key: BottomKey): string => `watch-tab-${key}`
 
 const TABS: { key: BottomKey; label: string; stockOnly?: boolean }[] = [
   { key: 'overview', label: '概况' }, { key: 'finance', label: '财务', stockOnly: true }, { key: 'valuation', label: '估值' },
@@ -298,12 +302,16 @@ export function BottomTabs(props: {
   }
   return (
     <section className="panel wbottom" aria-label="个股详情" data-ux-block="detail-tabs">
-      <div className="wbottom-tabs" role="tablist" aria-label="个股详情页签">
-        {tabs.map((t) => (
-          <button key={t.key} type="button" role="tab" aria-selected={t.key === active} onClick={() => props.setTab(t.key)}>
-            {t.label}{counts[t.key] ? <span className="cnt">{counts[t.key]}</span> : null}
-          </button>
-        ))}
+      <div className="wbottom-bar">
+        <div className="wbottom-tabs" role="tablist" aria-label="个股详情页签">
+          {tabs.map((t) => (
+            <button key={t.key} type="button" role="tab" aria-selected={t.key === active} onClick={() => props.setTab(t.key)}>
+              {t.label}{counts[t.key] ? <span className="cnt">{counts[t.key]}</span> : null}
+            </button>
+          ))}
+        </div>
+        {/* v4 P9：当前页签的 ⓘ——这个数据怎么帮你买卖（help/watch.ts 的 watch-tab-<页签>） */}
+        <HelpTip helpKey={tabHelpKey(active)} label={`“${tabs.find((t) => t.key === active)?.label ?? ''}”页签`} className="wbottom-help" />
       </div>
       <div className="wbottom-body" role="tabpanel">{body}</div>
     </section>

@@ -1,3 +1,4 @@
+import type { GlossaryKey } from '../../glossary'
 // V10：看盘页的展示口径（纯函数，便于 node --test）。
 // 产品原则 8：交易时段标明数据时间和延迟，做不到实时就写“延迟 N 秒”，不伪装。
 
@@ -105,7 +106,8 @@ export function volumeRatio(todayVol: number, pastVols: (number | null | undefin
   return todayVol / elapsedMin / avgPerMin
 }
 
-export type Metric = { label: string; value: string; tone?: 'up' | 'down' | ''; hint?: string }
+/** term：指标名挂的术语解释（glossary 键），报价头渲染成 <Term>。 */
+export type Metric = { label: string; value: string; tone?: 'up' | 'down' | ''; hint?: string; term?: GlossaryKey }
 
 type MetricQuote = { price: number; preClose: number; open: number; high: number; low: number; volume: number; amount: number; time: string; date: string }
 type MetricExtra = { pastVols?: (number | null)[]; peTtm?: number | null; totalMv?: number | null; floatMv?: number | null }
@@ -124,21 +126,21 @@ export function headerMetrics(q: MetricQuote, kind: string, extra: MetricExtra =
   if (q.open > 0) metrics.push({ label: '今开', value: px(q.open), tone: toneOf(q.open, q.preClose) })
   if (q.high > 0) metrics.push({ label: '最高', value: px(q.high), tone: toneOf(q.high, q.preClose) })
   if (q.low > 0) metrics.push({ label: '最低', value: px(q.low), tone: toneOf(q.low, q.preClose) })
-  if (q.preClose > 0) metrics.push({ label: '昨收', value: px(q.preClose) })
+  if (q.preClose > 0) metrics.push({ label: '昨收', term: 'prevClose', value: px(q.preClose) })
   metrics.push({ label: '成交量', value: lotsText(q.volume) })
-  metrics.push({ label: '成交额', value: yuanText(q.amount) })
-  if (q.high > 0 && q.low > 0 && q.preClose > 0) metrics.push({ label: '振幅', value: `${(((q.high - q.low) / q.preClose) * 100).toFixed(2)}%` })
+  metrics.push({ label: '成交额', term: 'turnoverValue', value: yuanText(q.amount) })
+  if (q.high > 0 && q.low > 0 && q.preClose > 0) metrics.push({ label: '振幅', term: 'amplitude', value: `${(((q.high - q.low) / q.preClose) * 100).toFixed(2)}%` })
   if (kind !== 'index') {
     const ratio = volumeRatio(q.volume, extra.pastVols ?? [], elapsedTradingMinutes(q.time.slice(11, 16)))
-    if (ratio !== null) metrics.push({ label: '量比', value: ratio.toFixed(2), hint: '今天每分钟成交量 ÷ 过去 5 日平均每分钟成交量' })
+    if (ratio !== null) metrics.push({ label: '量比', term: 'volumeRatio', value: ratio.toFixed(2), hint: '今天每分钟成交量 ÷ 过去 5 日平均每分钟成交量' })
     else missing.push('量比')
   }
   if (kind === 'stock') {
     if (extra.floatMv && extra.floatMv > 0 && q.amount > 0) {
-      metrics.push({ label: '换手', value: `${((q.amount / (extra.floatMv * 1e8)) * 100).toFixed(2)}%`, hint: '成交额 ÷ 流通市值（按最近收盘的流通市值估算）' })
+      metrics.push({ label: '换手', term: 'turnoverRate', value: `${((q.amount / (extra.floatMv * 1e8)) * 100).toFixed(2)}%`, hint: '成交额 ÷ 流通市值（按最近收盘的流通市值估算）' })
     } else missing.push('换手')
-    if (extra.peTtm && extra.peTtm > 0) metrics.push({ label: '市盈率 TTM', value: extra.peTtm.toFixed(1), hint: '滚动 12 个月市盈率，来自最近一个交易日收盘' })
-    else if (extra.peTtm !== undefined && extra.peTtm !== null && extra.peTtm <= 0) metrics.push({ label: '市盈率 TTM', value: '亏损', hint: '近 12 个月净利润为负，市盈率没有意义' })
+    if (extra.peTtm && extra.peTtm > 0) metrics.push({ label: '市盈率 TTM', term: 'peTTM', value: extra.peTtm.toFixed(1), hint: '滚动 12 个月市盈率，来自最近一个交易日收盘' })
+    else if (extra.peTtm !== undefined && extra.peTtm !== null && extra.peTtm <= 0) metrics.push({ label: '市盈率 TTM', term: 'peTTM', value: '亏损', hint: '近 12 个月净利润为负，市盈率没有意义' })
     else missing.push('市盈率')
     if (extra.totalMv && extra.totalMv > 0) metrics.push({ label: '总市值', value: yuanText(extra.totalMv * 1e8), hint: '最近一个交易日收盘口径' })
     else missing.push('总市值')
@@ -247,4 +249,37 @@ export function initialPeriod(kind: string, realtime: boolean, remembered: Watch
 export function togglePeriod(current: WatchPeriod, lastKline: WatchPeriod, allowed: WatchPeriod[]): WatchPeriod {
   if (current === 'ts' || current === '5d') return allowed.includes(lastKline) && lastKline !== 'ts' && lastKline !== '5d' ? lastKline : '1d'
   return allowed.includes('ts') ? 'ts' : current
+}
+
+// ---- v4 P9：自选列表汇总行 ----
+
+export type SummaryItem = { kind: string; code: string; name: string; pct: number | null; weight?: number | null }
+export type SummaryTop = { kind: string; code: string; name: string; pct: number; contrib: number }
+export type WatchSummary = {
+  /** 列表里的证券数。 */
+  total: number
+  /** 有今日涨跌（有实时行情）的只数。 */
+  quoted: number
+  /** 当日加权涨跌（小数）；没有任何行情时为 null。 */
+  pct: number | null
+  /** true：按持仓市值加权；false：等权平均（自选没有权重）。 */
+  weighted: boolean
+  /** 对汇总涨跌贡献最大的 3 只（按贡献绝对值），contrib 为贡献（小数，相加等于 pct）。 */
+  top: SummaryTop[]
+}
+
+/**
+ * 当日加权涨跌与贡献最大的 3 只。useWeights=true（持仓）时按 weight（市值）加权，缺权重或权重全为 0 时退回等权；
+ * 没有行情的不参与计算，界面写“M/N 只有行情”。
+ */
+export function watchSummary(items: SummaryItem[], useWeights: boolean): WatchSummary {
+  const live = items.filter((it): it is SummaryItem & { pct: number } => typeof it.pct === 'number' && Number.isFinite(it.pct))
+  const weighted = useWeights && live.length > 0 && live.every((it) => typeof it.weight === 'number' && it.weight > 0)
+  const weights = live.map((it) => (weighted ? (it.weight as number) : 1))
+  const sum = weights.reduce((a, b) => a + b, 0)
+  if (!live.length || !(sum > 0)) return { total: items.length, quoted: live.length, pct: null, weighted, top: [] }
+  const rows = live.map((it, i) => ({ kind: it.kind, code: it.code, name: it.name, pct: it.pct, contrib: (weights[i] / sum) * it.pct }))
+  const pct = rows.reduce((a, r) => a + r.contrib, 0)
+  const top = [...rows].filter((r) => r.contrib !== 0).sort((a, b) => Math.abs(b.contrib) - Math.abs(a.contrib) || a.code.localeCompare(b.code)).slice(0, 3)
+  return { total: items.length, quoted: live.length, pct, weighted, top }
 }

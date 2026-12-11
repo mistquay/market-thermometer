@@ -152,25 +152,34 @@ func TestStockDiagnoseUsesFocusedToolsAndPersistsSession(t *testing.T) {
 		t.Fatalf("diagnose = %d %s", rec.Code, rec.Body)
 	}
 	body := model.body(0)
-	var names []string
-	for _, tool := range body["tools"].([]any) {
-		names = append(names, tool.(map[string]any)["function"].(map[string]any)["name"].(string))
-	}
-	slices.Sort(names)
-	if strings.Join(names, ",") != "get_stock_news_and_events,get_stock_profile,get_stock_research_and_qa,search_research_notes" {
-		t.Fatalf("tools = %v", names)
+	// v4 P9：A 股个股改为服务端先组事实包、一次性交给模型，不再暴露工具（没有本地数据时事实包为空，只发问题本身）。
+	if tools, ok := body["tools"].([]any); ok && len(tools) > 0 {
+		t.Fatalf("stock diagnose should not expose tools: %v", tools)
 	}
 	msgs := body["messages"].([]any)
 	system := msgs[0].(map[string]any)["content"].(string)
-	if !strings.Contains(system, "## 估值位置") || !strings.Contains(system, "当前证券：600519") {
+	if !strings.Contains(system, "## 估值位置") || !strings.Contains(system, "当前证券：600519") || !strings.Contains(system, "[F#]") {
 		t.Fatalf("system = %s", system)
 	}
-	if user := msgs[1].(map[string]any)["content"].(string); user != "请对 600519 贵州茅台 做一次 AI 深度体检。" {
+	if user := msgs[1].(map[string]any)["content"].(string); !strings.HasPrefix(user, "请对 600519 贵州茅台 做一次 AI 深度体检。") {
 		t.Fatalf("user = %q", user)
 	}
 	sessions, _ := st.AISessions(t.Context(), 0)
 	if len(sessions) != 1 || sessions[0].Title != "AI 体检 · 600519 贵州茅台" {
 		t.Fatalf("sessions = %+v", sessions)
+	}
+	// 场内基金仍走原来的只读工具子集。
+	rec = do(h, http.MethodPost, "/api/ai/diagnose/stock", `{"code":"510300"}`, cookies, "http://mt.local")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("fund diagnose = %d %s", rec.Code, rec.Body)
+	}
+	var names []string
+	for _, tool := range model.body(1)["tools"].([]any) {
+		names = append(names, tool.(map[string]any)["function"].(map[string]any)["name"].(string))
+	}
+	slices.Sort(names)
+	if strings.Join(names, ",") != "get_stock_news_and_events,get_stock_profile,get_stock_research_and_qa,search_research_notes" {
+		t.Fatalf("fund tools = %v", names)
 	}
 	if rec := do(h, http.MethodPost, "/api/ai/diagnose/stock", `{"code":"abc"}`, cookies, "http://mt.local"); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad code = %d", rec.Code)

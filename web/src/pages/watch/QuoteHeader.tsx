@@ -1,5 +1,6 @@
 // V10 报价头：名称 代码 市场标签；现价大字与涨跌；状态“交易中 · 10:42:15 · 1.2 秒前 · 通达信”或“已收盘 15:00:03”；
-// 指标网格（没有数据的指标不显示，网格下说明缺什么）；操作：自选 / 告警 / 模拟下单 / 问 AI。
+// 指标网格（没有数据的指标不显示，网格下说明缺什么；量比、换手等挂术语解释）；操作：自选 / 告警 / 模拟下单 / AI 诊断（v4 P9）；
+// 个股在网格下方显示“今天发生了什么”（v4 P9）。
 import { memo, useEffect, useRef } from 'react'
 import { Star } from 'lucide-react'
 import { SECURITY_KIND_TEXT } from '../../fmt'
@@ -8,6 +9,9 @@ import { useStreamStatus } from '../../hooks/streamHub'
 import { SetAlertButton } from '../../PriceAlerts'
 import { StockBoardTags } from '../../StockBoardTags'
 import { AIDiagnoseStockButton } from '../../ui/AIWorkflowButtons'
+import { Term } from '../../ui/Term'
+import { StockDiagnosisButton } from './StockDiagnosis'
+import { StockToday } from './StockToday'
 import { cleanSecName, NAME_PENDING } from '../../ui/secNameModel'
 import { flashDir, headerMetrics, priceDigits, rangePosition, statusView } from './watchModel'
 
@@ -106,14 +110,15 @@ export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch
           )}
           {tradable && <SetAlertButton target={{ kind: sec.kind as 'stock' | 'fund', code: sec.code, name: name || sec.code }} className="btn btn-ghost" />}
           {tradable && onQuickOrder && <button type="button" className="btn btn-ghost" onClick={onQuickOrder} title="右侧快捷下单（只下模拟单，经核心风控校验）">模拟下单</button>}
-          {tradable && <AIDiagnoseStockButton code={sec.code} name={name} kind={sec.kind} className="btn btn-ghost" />}
+          {sec.kind === 'stock' && <StockDiagnosisButton code={sec.code} name={name} className="btn btn-ghost" />}
+          {sec.kind === 'fund' && <AIDiagnoseStockButton code={sec.code} name={name} kind={sec.kind} className="btn btn-ghost" />}
         </div>
       </div>
       {grid ? (
         <>
           <div className="qstats" data-ux-block="quote-stats">
             {grid.metrics.map((m) => (
-              <div key={m.label} title={m.hint}><span className="k">{m.label}</span><span className={`v ${m.tone ?? ''}`}>{m.value}</span></div>
+              <div key={m.label} title={m.hint}><span className="k">{m.term ? <Term k={m.term}>{m.label}</Term> : m.label}</span><span className={`v ${m.tone ?? ''}`}>{m.value}</span></div>
             ))}
             {pos !== null && (
               <div className="r52" title={`52 周区间 ${extra.lo52?.toFixed(d)} – ${extra.hi52?.toFixed(d)}（按本地日线）`}>
@@ -126,6 +131,7 @@ export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch
       ) : extra.lastClose ? (
         <div className="qnote">{SECURITY_KIND_TEXT[sec.kind] ?? ''}只有日线：最近收盘 {extra.lastClose.date}。</div>
       ) : null}
+      {sec.kind === 'stock' && <StockToday code={sec.code} />}
     </>
   )
 }

@@ -268,13 +268,18 @@ export default function WatchPage() {
     if (!v) return []
     return (v.state.positions ?? []).filter((p) => p.qty > 0).map((p) => ({ kind: p.kind || 'stock', code: p.code, name: v.names?.[p.code] ?? v.names?.[`${p.kind}:${p.code}`] ?? '' }))
   }, [sim.view])
+  const holdQty = useMemo<Record<string, number>>(() => {
+    const out: Record<string, number> = {}
+    for (const p of sim.view?.state.positions ?? []) if (p.qty > 0) out[`${p.kind || 'stock'}:${p.code}`] = (out[`${p.kind || 'stock'}:${p.code}`] ?? 0) + p.qty
+    return out
+  }, [sim.view])
   const groups = useMemo<WatchGroup[]>(() => [
     { key: 'watch', label: '自选', items: watched ?? [], empty: watched === null ? '正在读取自选…' : '还没有自选。在上方搜索代码或名称，打开后点“加自选”；也可以从选股结果一键加入。' },
-    { key: 'hold', label: '持仓', items: holdings, empty: sim.status === 'off' ? '模拟盘模块未启用，持仓按模拟盘计算。' : '模拟盘里还没有持仓。' },
+    { key: 'hold', label: '持仓', items: holdings, qty: holdQty, empty: sim.status === 'off' ? '模拟盘模块未启用，持仓按模拟盘计算。' : '模拟盘里还没有持仓。' },
     { key: 'recent', label: '最近', items: recent, empty: '还没有看过的证券。' },
     { key: 'index', label: '指数', items: MAJOR_INDICES, empty: '' },
     { key: 'fund', label: '基金', items: CORE_ETFS, empty: '' },
-  ], [watched, holdings, recent, sim.status])
+  ], [watched, holdings, holdQty, recent, sim.status])
   const group = groups.find((g) => g.key === groupKey) ?? (watched?.length ? groups[0] : groups.find((g) => g.key === 'fund')!)
   const pickGroup = (key: string) => { setGroupKey(key); writeStorage(GROUP_KEY, key) }
 

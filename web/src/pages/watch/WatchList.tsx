@@ -1,12 +1,15 @@
 // V10 左栏：自选 / 持仓 / 最近 / 指数 / 基金。每行名称、代码、现价、涨跌幅；价格变化时整行闪一下（600ms）。
 // ↑↓ 在列表里移动并直接打开（焦点不在输入框时全页生效），回车打开当前高亮行。
+// v4 P9：自选与持仓分组底部加汇总行（当日加权涨跌、贡献最大的 3 只）。
 import { memo, useEffect, useRef, useState } from 'react'
-import { quoteKey, useQuoteSnap } from '../../hooks/quoteStore'
+import { quoteKey, quoteStore, useNow, useQuoteSnap } from '../../hooks/quoteStore'
+import { HelpTip } from '../../ui/HelpTip'
 import { cleanSecName, NAME_PENDING } from '../../ui/secNameModel'
 import { engineCode, hasRealtime } from './liveModel'
-import { flashDir, priceDigits, stepIndex, type SecRef } from './watchModel'
+import { flashDir, priceDigits, stepIndex, watchSummary, type SecRef, type SummaryItem } from './watchModel'
 
-export type WatchGroup = { key: string; label: string; items: SecRef[]; empty: string }
+/** qty：持仓数量（kind:code → 股数），有它时汇总行按持仓市值加权。 */
+export type WatchGroup = { key: string; label: string; items: SecRef[]; empty: string; qty?: Record<string, number> }
 
 const signedPct = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(2)}%`
 
@@ -39,6 +42,41 @@ const Row = memo(function Row({ item, active, onOpen }: { item: SecRef; active: 
     </li>
   )
 })
+
+
+const contribText = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(2)}`
+
+/** v4 P9：列表汇总行——当日加权涨跌（自选等权、持仓按市值加权）与贡献最大的 3 只；每 3 秒按最新快照重算。 */
+function SummaryRow({ group, onOpen }: { group: WatchGroup; onOpen: (item: SecRef) => void }) {
+  useNow(3000)
+  const items: SummaryItem[] = group.items.map((it) => {
+    const snap = hasRealtime(it.kind, it.code) ? quoteStore.get(quoteKey(it.kind, engineCode(it.kind, it.code))) : undefined
+    const pct = snap && snap.preClose > 0 && snap.price > 0 ? snap.price / snap.preClose - 1 : null
+    const qty = group.qty?.[`${it.kind}:${it.code}`]
+    return { kind: it.kind, code: it.code, name: cleanSecName(it.code, snap?.name || it.name), pct, weight: qty && snap && snap.price > 0 ? qty * snap.price : null }
+  })
+  const s = watchSummary(items, !!group.qty)
+  const tone = s.pct === null ? '' : s.pct > 0 ? 'up' : s.pct < 0 ? 'down' : ''
+  return (
+    <div className="wl-sum" data-ux-block="watchlist-summary" aria-label="列表汇总">
+      <div className="wl-sum-main">
+        <span className="k" title={s.weighted ? '按持仓数量 × 现价加权' : '自选没有仓位，按每只同等权重平均'}>{s.weighted ? '今日加权涨跌' : '今日平均涨跌（等权）'}</span>
+        <b className={`mono ${tone}`}>{s.pct === null ? '等待行情' : signedPct(s.pct)}</b>
+        <span className="k">{s.quoted}/{s.total} 只有行情</span>
+      </div>
+      {s.top.length > 0 && (
+        <div className="wl-sum-top" title="对汇总涨跌的贡献（百分点）：权重 × 当日涨跌，几只相加等于汇总涨跌">
+          <span className="k">贡献最大</span>
+          {s.top.map((t) => (
+            <button key={`${t.kind}:${t.code}`} type="button" onClick={() => onOpen({ kind: t.kind, code: t.code, name: t.name })} title={`${t.name || t.code} ${t.code}：今日 ${signedPct(t.pct)}，贡献 ${contribText(t.contrib)} 个百分点`}>
+              <span className="n">{t.name || t.code}</span><span className={`mono ${t.contrib > 0 ? 'up' : 'down'}`}>{contribText(t.contrib)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
 
 export function WatchList({ groups, groupKey, onGroup, current, onOpen }: {
   groups: WatchGroup[]
@@ -79,7 +117,7 @@ export function WatchList({ groups, groupKey, onGroup, current, onOpen }: {
   return (
     <section className="panel wl" aria-label="自选列表" data-ux-block="watchlist">
       <div className="panel-head border-b border-[var(--line)]">
-        <strong>{group?.label ?? '自选'}</strong>
+        <span className="inline-flex items-center gap-1"><strong>{group?.label ?? '自选'}</strong><HelpTip helpKey="watchlist" label="自选列表" /></span>
         <span className="watch-meta">{items.length} 只 · ↑↓ 切换</span>
       </div>
       <div className="wl-groups" role="tablist" aria-label="列表分组">
@@ -94,6 +132,7 @@ export function WatchList({ groups, groupKey, onGroup, current, onOpen }: {
       ) : (
         <div className="wl-empty">{group?.empty ?? '暂无证券'}</div>
       )}
+      {(group?.key === 'watch' || group?.key === 'hold') && items.length > 0 && <SummaryRow group={group} onOpen={onOpen} />}
       {group?.key === 'watch' && items.length > 0 && <div className="wl-foot">点名称打开；顶部搜索框可加任意代码</div>}
     </section>
   )
