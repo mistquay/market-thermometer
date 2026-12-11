@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createStreamHub } from './streamHubCore.ts'
+import { HELLO_WAIT_MS, createStreamHub } from './streamHubCore.ts'
 
 // v4 P1：连接内改订阅（POST /api/stream/topics），订阅变化不再断开重连。
 function fakeEnv(updateTopics) {
@@ -93,6 +93,9 @@ test('without a hello frame (older server) topic changes reconnect as before', a
   connect(hub, fake, ['news'], '')
   hub.subscribe({ topics: 'alerts', handlers: {} })
   fake.advance(80)
+  assert.equal(fake.sources.length, 1, 'waits up to HELLO_WAIT_MS for a hello first')
+  fake.advance(HELLO_WAIT_MS)
+  fake.advance(80)
   await flush()
   assert.equal(called, false)
   assert.equal(fake.sources.length, 2)
@@ -135,4 +138,25 @@ test('dropping every topic still closes the connection', async () => {
   await flush()
   assert.equal(source.closed, true)
   assert.equal(hub.getStatus(), 'idle')
+})
+
+test('topics added while the first connection is still connecting are applied in place once it opens', async () => {
+  const calls = []
+  const fake = fakeEnv(async (id, topics) => { calls.push({ id, topics }); return true })
+  const hub = createStreamHub(fake.env)
+  hub.subscribe({ topics: 'news', handlers: {} })
+  fake.advance(80)
+  const source = fake.sources[0]
+  // 还没连上（HTTP/1.1 下排队）：页面的主题到了，不重连
+  hub.subscribe({ topics: 'quote:stock:600519', handlers: {} })
+  fake.advance(80)
+  assert.equal(fake.sources.length, 1)
+  source.onopen()
+  fake.advance(80)
+  assert.equal(fake.sources.length, 1, 'connected but no hello yet: still waiting')
+  source.emit('hello', '', { id: 'late' })
+  fake.advance(80)
+  await flush()
+  assert.equal(fake.sources.length, 1)
+  assert.deepEqual(calls, [{ id: 'late', topics: ['news', 'quote:stock:600519'] }])
 })

@@ -48,6 +48,8 @@ export const DEFAULT_DEBOUNCE_MS: number = 80
 export const OFFLINE_AFTER_FAILURES: number = 3
 export const BACKOFF_BASE_MS: number = 1000
 export const BACKOFF_MAX_MS: number = 30000
+/** v4 P1：连上后等 hello 的最长时间；超过仍没有（旧服务端）就按旧办法重连改订阅。 */
+export const HELLO_WAIT_MS: number = 1000
 
 /** 把字符串（可逗号分隔）或数组规整为去重、排序、非空的主题列表。 */
 export function normalizeTopics(input: string | string[] | null | undefined): string[] {
@@ -103,6 +105,8 @@ export function createStreamHub(env: StreamHubEnv): StreamHub {
   let connId = '' // 当前连接的 id（服务端 hello 帧给出）；为空表示只能重连改订阅
   let updating = false
   let updates = 0
+  let sourceOpen = false // 当前连接已收到响应头（onopen）
+  let awaitingHello = false // 已连上、还在等 hello：期间的订阅变化先不重连
 
   const desiredKey = () => [...refs.keys()].sort().join(',')
 
@@ -142,6 +146,8 @@ export function createStreamHub(env: StreamHubEnv): StreamHub {
     source = null
     listened = new Set()
     connId = ''
+    sourceOpen = false
+    awaitingHello = false
   }
 
   // v4 P1：连接内改订阅。成功后只给新加入的订阅者回调 onReconnect({ first: true })，已在线的订阅者不受影响（不必补拉）；
@@ -188,13 +194,24 @@ export function createStreamHub(env: StreamHubEnv): StreamHub {
         const id = (parseEnvelope(message.data).data as { id?: unknown } | null)?.id
         if (typeof id === 'string' && id) connId = id
       } catch { /* 无效的 hello 当作不支持，照旧重连 */ }
+      awaitingHello = false
       if (desiredKey() !== sourceKey) scheduleRebuild() // 建连到 hello 之间订阅变了
     })
     es.onopen = () => {
       if (source !== es) return
       failures = 0
       opens += 1
+      sourceOpen = true
       setStatus('connected')
+      // 连上后最多等 HELLO_WAIT_MS 的 hello；等不到（旧服务端）且订阅已变，就按旧办法重连。
+      if (env.updateTopics && !connId) {
+        awaitingHello = true
+        env.setTimeout(() => {
+          if (source !== es || !awaitingHello) return
+          awaitingHello = false
+          if (desiredKey() !== sourceKey) scheduleRebuild()
+        }, HELLO_WAIT_MS)
+      }
       for (const sub of [...subscribers]) {
         if (!subscribers.has(sub)) continue
         const first = !sub.opened
@@ -220,7 +237,11 @@ export function createStreamHub(env: StreamHubEnv): StreamHub {
       if (updating) return // 改订阅完成后会按最新集合再检查
       const key = desiredKey()
       if (key === sourceKey && (source || retryTimer !== null)) return // 主题集合没变（如切页瞬间退订又订阅）
-      if (key && source && status === 'connected' && connId && env.updateTopics) { void updateInPlace(key); return }
+      if (key && source && env.updateTopics) {
+        // 连接还在建立（例如 HTTP/1.1 下排队）或刚连上还没收到 hello：先不重连，连上并收到 hello 后再在连接内改。
+        if (!sourceOpen || awaitingHello) return
+        if (status === 'connected' && connId) { void updateInPlace(key); return }
+      }
       open()
     }, debounceMs)
   }

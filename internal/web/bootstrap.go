@@ -74,7 +74,7 @@ func (s *Server) bootstrapSources(since int64) []bootstrapSource {
 		{"modules", "/api/modules", s.uiModulesGet},
 		{"marketStatus", "/api/market/status", s.marketStatus},
 		{"job", "/api/jobs/current", s.currentJob},
-		{"health", "/api/data/health", s.dataHealthGet},
+		{"health", "/api/data/health", s.bootstrapHealth},
 		{"newsCounts", counts, s.newsCounts},
 		{"newsMine", bootstrapNotifyMine, s.news},
 		{"newsImportant", bootstrapNotifyImportant, s.news},
@@ -213,4 +213,26 @@ func (b *bootstrapRecorder) Write(p []byte) (int, error) {
 		b.status = http.StatusOK
 	}
 	return b.body.Write(p)
+}
+
+// bootstrapHealthStale：bootstrap 里的数据健康最多用多旧的缓存（任务状态没变时）。
+const bootstrapHealthStale = 5 * time.Minute
+
+// bootstrapHealth 先给最近一次算好的数据健康（任务状态未变、不超过 5 分钟），过了 60 秒缓存期就在后台重算；
+// 没有可用缓存时照常现算。冷算一次要几百毫秒，直接现算会超出 bootstrap 每项 300ms 的限时，
+// 顶栏只能再单独请求一次；顶栏状态点每分钟本来就会刷新，先显示稍旧的结果再更新不影响判断。
+func (s *Server) bootstrapHealth(w http.ResponseWriter, r *http.Request) {
+	now := s.now()
+	key := s.dataHealthKey(r.Context())
+	s.dataHealth.mu.Lock()
+	value, at, cachedKey := s.dataHealth.value, s.dataHealth.at, s.dataHealth.key
+	s.dataHealth.mu.Unlock()
+	if at.IsZero() || cachedKey != key || now.Before(at) || now.Sub(at) >= bootstrapHealthStale {
+		s.dataHealthGet(w, r)
+		return
+	}
+	if now.Sub(at) >= dataHealthTTL {
+		s.goBackground(func(ctx context.Context) { s.cachedDataHealth(ctx) })
+	}
+	writeJSON(w, http.StatusOK, value)
 }

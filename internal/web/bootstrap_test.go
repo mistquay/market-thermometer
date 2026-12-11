@@ -12,6 +12,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
 )
 
 func decodeBootstrap(t *testing.T, w *httptest.ResponseRecorder) bootstrapResponse {
@@ -129,3 +130,40 @@ func TestBootstrapItemTimeoutAndPanicDoNotFailTheRest(t *testing.T) {
 }
 
 func itoa64(v int64) string { return strconv.FormatInt(v, 10) }
+
+func TestBootstrapHealthServesRecentCacheAndRefreshes(t *testing.T) {
+	srv, _, _ := newTestServerWithStore(t)
+	r := httptest.NewRequest(http.MethodGet, "/api/bootstrap", nil)
+	now := time.Now()
+	srv.now = func() time.Time { return now }
+	key := srv.dataHealthKey(r.Context())
+	marker := dataHealthResponse{GeneratedAt: "2026-12-11T00:00:00Z", Status: "ok", Expected: "缓存标记", Domains: []job.HealthDomain{}}
+	srv.dataHealth.mu.Lock()
+	srv.dataHealth.value, srv.dataHealth.at, srv.dataHealth.key = marker, now.Add(-90*time.Second), key
+	srv.dataHealth.mu.Unlock()
+	item := srv.bootstrapRun(r, "/api/data/health", srv.bootstrapHealth)
+	if item.Error != "" || !strings.Contains(string(item.Data), "缓存标记") {
+		t.Fatalf("a recent cached health must be served at once: %+v", item)
+	}
+	// 后台重算完成后缓存更新为新结果
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		srv.dataHealth.mu.Lock()
+		refreshed := srv.dataHealth.value.Expected != "缓存标记"
+		srv.dataHealth.mu.Unlock()
+		if refreshed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("stale health must be refreshed in the background")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// 太旧（超过 5 分钟）的缓存不用，现算
+	srv.dataHealth.mu.Lock()
+	srv.dataHealth.value, srv.dataHealth.at = marker, now.Add(-10*time.Minute)
+	srv.dataHealth.mu.Unlock()
+	if item := srv.bootstrapRun(r, "/api/data/health", srv.bootstrapHealth); strings.Contains(string(item.Data), "缓存标记") {
+		t.Fatalf("too old cache must not be served: %s", item.Data)
+	}
+}
