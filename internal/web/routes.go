@@ -290,4 +290,8 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/notes", s.auth(s.noteSave))
 	api.HandleFunc("PUT /api/notes/{id}", s.auth(s.noteSave))
 	api.HandleFunc("DELETE /api/notes/{id}", s.auth(s.noteDelete))
+	// v4 P11：一句话选股（规则解析 + 模型兜底，只生成条件不执行）与“这组条件过去 3 年回测”（后台排队）。
+	api.HandleFunc("POST /api/screener/nl", s.auth(s.screenerNL))
+	api.HandleFunc("POST /api/screener/backtest", s.auth(s.screenerBacktestStart))
+	api.HandleFunc("GET /api/screener/backtest/{id}", s.auth(s.screenerBacktestGet))
 }
