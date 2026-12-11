@@ -1119,3 +1119,8 @@ export type WatchworthyItem = {
   track: { excessCAGR: number; cagr: number; maxDD: number; from: string; to: string; rebalances: number; liveN: number; liveExcess: number | null }
 }
 export type Watchworthy = { sufficient: boolean; reason?: string; items: WatchworthyItem[]; skipped: { preset: string; label: string; reason: string }[]; minSamples: number }
+
+// ---- v4 P3：设置项即时生效（PATCH /api/config）----
+/** JSON Merge Patch：字段名与 AppConfig 一致，只能含白名单路径（见 internal/web/config_patch.go）。 */
+export type AppConfigPatch = Record<string, unknown>
+export type AppConfigPatchResp = AppConfigSaveResp & { changed: string[] }

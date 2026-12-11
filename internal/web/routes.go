@@ -29,6 +29,8 @@ func (s *Server) registerAuthRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/ai/screen/proposal", s.auth(s.aiScreenProposal))
 	// v4 P1：外壳首屏数据一次取齐（无需登录；未登录时只返回 auth，见 bootstrap.go）
 	api.HandleFunc("GET /api/bootstrap", s.bootstrap)
+	// v4 P3：设置项即时生效（JSON Merge Patch，只放行可热生效的白名单路径，见 config_patch.go）
+	api.HandleFunc("PATCH /api/config", s.auth(s.configPatch))
 }
 
 func (s *Server) registerResearchRoutes(api *http.ServeMux) {
