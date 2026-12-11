@@ -53,7 +53,7 @@ export function NotifySettings({ onSaved }: { onSaved?: (r: AppConfigSaveResp) =
         <tbody>
           {NOTIFY_ROWS.map(key => (
             <tr key={key} className="cursor-default">
-              <th scope="row" className="bg-transparent font-semibold text-[var(--ink)]">{CATEGORY_LABEL[key]}</th>
+              <th scope="row" className="font-semibold">{CATEGORY_LABEL[key]}</th>
               <td>
                 <select className="input h-7" value={draft.thresholds[key]} aria-label={`${CATEGORY_LABEL[key]}的弹出阈值`} onChange={event => setThreshold(key, Number(event.target.value))}>
                   {THRESHOLD_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}

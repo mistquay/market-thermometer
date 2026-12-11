@@ -436,6 +436,19 @@
     border-bottom: 1px solid var(--line);
     background: var(--panel-2);
   }
+  /* 行表头（tbody 里的 <th scope="row">）是数据行的一部分：用面板底色（透明，透出行悬停 / 选中色），不用表头底色；
+     字号与数据单元格一致，靠字重和主文字色区分（WP-9 遗留的 13 个表格，方案 12.3） */
+  .table tbody th {
+    padding: var(--cell-py) var(--cell-px);
+    background: transparent;
+    color: var(--ink);
+    font-size: inherit;
+    font-weight: 500;
+    letter-spacing: 0;
+    border-bottom: 1px solid var(--line);
+    vertical-align: middle;
+  }
+  .table tbody tr:last-child th { border-bottom: none; }
   .table td {
     padding: var(--cell-py) var(--cell-px);
     border-bottom: 1px solid var(--line);
