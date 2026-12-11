@@ -72,7 +72,7 @@ func reasonPhrase(r mydayReason) string {
 			if r.Time != "" {
 				when = r.Time + " "
 			}
-			return r.Text + "（最新 " + when + clipRunes(d, 18) + "）"
+			return r.Text + "（最新 " + when + clipRunes(d, 26) + "）"
 		}
 	case "ma":
 		if r.Detail != "" {

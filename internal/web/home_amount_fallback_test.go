@@ -15,14 +15,14 @@ func at(day string, hh, mm int) time.Time {
 
 func fp(v float64) *float64 { return &v }
 
-// 成交额“较上一交易日”兜底：没有上一交易日的分钟曲线时用本地日线的上一交易日全天；周末不给；收盘后标 final。
+// 成交额“较上一交易日”兜底：没有上一交易日的分钟曲线时用本地日线的上一交易日全天；周末扫到的是周五收盘，和周四比；收盘后标 final。
 func TestHomeBreadthPrevDayFallback(t *testing.T) {
 	srv, _, st := newTestServerWithStore(t)
 	row := func(date string, amount float64) ds.StockExt {
 		return ds.StockExt{Date: date, Open: 10, High: 11, Low: 9, Volume: 1e6, Amount: amount}
 	}
 	if err := st.SaveStockExt(t.Context(), map[string][]ds.StockExt{
-		"600000": {row("2026-12-10", 6e11)}, "000001": {row("2026-12-10", 5e11)}, "920000": {row("2026-12-10", 9e11)},
+		"600000": {row("2026-12-10", 6e11), row("2026-12-11", 7e11)}, "000001": {row("2026-12-10", 5e11), row("2026-12-11", 5e11)}, "920000": {row("2026-12-10", 9e11)},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestHomeBreadthPrevDayFallback(t *testing.T) {
 	}
 	weekend := &job.HomeMarketSnapshot{AsOf: at("2026-12-12", 10, 0), Day: "2026-12-12", Breadth: snap.Breadth}
 	srv.now = func() time.Time { return at("2026-12-12", 10, 0) }
-	if amount, _ = srv.homeBreadthView(weekend)["amount"].(map[string]any); amount["prevSource"] != nil {
-		t.Fatalf("周末扫到的就是最近一个交易日，不和它自己比：%v", amount)
+	if amount, _ = srv.homeBreadthView(weekend)["amount"].(map[string]any); amount["prevDay"] != "2026-12-10" || amount["prevTotal"] != 11e11 || amount["final"] != true {
+		t.Fatalf("周六扫到的是周五收盘（已是全天），和周四全天比，不和周五自己比：%v", amount)
 	}
 }

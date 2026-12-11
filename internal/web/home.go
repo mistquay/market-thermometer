@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -135,14 +134,14 @@ func (s *Server) homeBreadthView(snap *job.HomeMarketSnapshot) map[string]any {
 			amount["prevSame"] = same
 			amount["comparable"] = true
 		}
-	} else if total, prevDay := s.prevDayAmount(snap.Day); total > 0 {
-		// v4 P8：还没有上一交易日的分钟成交曲线（部署后第一天）时，用本地日线的上一交易日全天成交额兜底：
+	} else if pa := s.prevDayAmount(snap.Day); pa.total > 0 {
+		// v4 P8：还没有上一交易日的分钟成交曲线（部署后第一天、周末重启）时，用本地日线的上一交易日全天成交额兜底：
 		// 盘中写“上一交易日全天 X”，收盘后再比“较上一交易日全天”；不拿半天的成交和全天比放量缩量。
-		amount["prevDay"] = prevDay
-		amount["prevTotal"] = total
+		amount["prevDay"] = pa.prevDay
+		amount["prevTotal"] = pa.total
 		amount["prevSource"] = "daily"
 	}
-	if scanFinal(snap) {
+	if s.scanFinal(snap) {
 		amount["final"] = true // 这一轮扫描在收盘之后：今天的成交额已是全天
 	}
 	return map[string]any{
@@ -205,46 +204,70 @@ func (s *Server) homeMarket(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, payload)
 }
 
-// scanFinal 报告这一轮扫描是否在收盘之后（今天的成交额已是全天）。
-func scanFinal(snap *job.HomeMarketSnapshot) bool {
+// scanFinal 报告这一轮扫描的成交额是否已是全天：交易日收盘之后，或扫描日休市（扫到的是最近一个交易日的收盘）。
+func (s *Server) scanFinal(snap *job.HomeMarketSnapshot) bool {
 	local := snap.AsOf.In(ds.Shanghai)
-	return local.Format(time.DateOnly) == snap.Day && local.Hour()*60+local.Minute() >= 15*60
+	if local.Format(time.DateOnly) == snap.Day && local.Hour()*60+local.Minute() >= 15*60 {
+		return true
+	}
+	return s.prevDayAmount(snap.Day).holiday
 }
 
-// prevAmountCache 缓存“上一交易日全天成交额”（本地日线兜底），每个扫描日查一次库；查不到时 10 分钟后再试。
-type prevAmountCache struct {
-	mu      sync.Mutex
-	day     string // 扫描日
-	at      time.Time
+// prevAmount 是扫描日的“上一交易日全天成交额”兜底结果。
+type prevAmount struct {
 	total   float64
 	prevDay string
+	dataDay string // 扫描到的数据所属交易日：扫描日是交易日时就是它，休市日是此前最近一个交易日
+	holiday bool   // 扫描日休市
 }
 
-// prevDayAmount 返回扫描日（YYYY-MM-DD）之前最近一个交易日的沪深 A 股全天成交额与日期（本地 stock_daily_ext）。
-func (s *Server) prevDayAmount(scanDay string) (float64, string) {
-	before, err := strconv.Atoi(strings.ReplaceAll(scanDay, "-", ""))
-	if err != nil || before <= 0 {
-		return 0, ""
+// prevAmountCache 缓存兜底结果，每个扫描日查一次库；查不到时 10 分钟后再试。
+type prevAmountCache struct {
+	mu  sync.Mutex
+	day string // 扫描日
+	at  time.Time
+	val prevAmount
+}
+
+// lastTradingDayOnOrBefore 往前找最近一个交易日（最多 15 天；周末直接跳过，交易日历读失败时按工作日）。
+func (s *Server) lastTradingDayOnOrBefore(ctx context.Context, day time.Time) (time.Time, bool) {
+	for i := 0; i < 15; i++ {
+		d := day.AddDate(0, 0, -i)
+		if wd := d.Weekday(); wd == time.Saturday || wd == time.Sunday {
+			continue
+		}
+		if open, err := s.store.IsTradingDay(ctx, d.Format(time.DateOnly)); err != nil || open {
+			return d, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// prevDayAmount：扫描日（YYYY-MM-DD）的数据所属交易日之前最近一个交易日的沪深 A 股全天成交额（本地 stock_daily_ext）。
+// 周末、节假日扫到的是最近一个交易日的收盘，和它前一个交易日比（例如周六看周五较周四）。
+func (s *Server) prevDayAmount(scanDay string) prevAmount {
+	t, err := time.ParseInLocation(time.DateOnly, scanDay, ds.Shanghai)
+	if err != nil {
+		return prevAmount{}
 	}
 	c := &s.home.prevAmt
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.day == scanDay && (c.total > 0 || s.now().Sub(c.at) < 10*time.Minute) {
-		return c.total, c.prevDay
+	if c.day == scanDay && (c.val.total > 0 || s.now().Sub(c.at) < 10*time.Minute) {
+		return c.val
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	c.day, c.at, c.total, c.prevDay = scanDay, s.now(), 0, ""
-	// 周末、节假日扫到的是最近一个交易日的收盘：扫描日不是交易日时“上一交易日”就是数据本身那天，不给对比。
-	if t, err := time.ParseInLocation(time.DateOnly, scanDay, ds.Shanghai); err != nil || t.Weekday() == time.Saturday || t.Weekday() == time.Sunday {
-		return 0, ""
+	c.day, c.at, c.val = scanDay, s.now(), prevAmount{}
+	data, ok := s.lastTradingDayOnOrBefore(ctx, t)
+	if !ok {
+		return c.val
 	}
-	if open, err := s.store.IsTradingDay(ctx, scanDay); err == nil && !open {
-		return 0, ""
-	}
+	c.val.dataDay, c.val.holiday = data.Format(time.DateOnly), !data.Equal(t)
+	before, _ := strconv.Atoi(data.Format("20060102"))
 	total, day, err := s.store.PrevDayStockAmount(ctx, before)
 	if err == nil && total > 0 && day > 0 {
-		c.total, c.prevDay = total, formatDayInt(day)
+		c.val.total, c.val.prevDay = total, formatDayInt(day)
 	}
-	return c.total, c.prevDay
+	return c.val
 }

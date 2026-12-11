@@ -175,6 +175,16 @@ func TestTodayBriefSameTimeAndEdges(t *testing.T) {
 		t.Fatalf("没有情况时明说：\n%s", text)
 	}
 
+	// 休市日（周末）盘后：说“最近一个交易日”，不说“今天”；持仓盈亏只在结论里写一次。
+	in = briefInput(briefPhasePost)
+	in.Holiday, in.Final = true, true
+	p = todayBriefFacts(in)
+	text = todayBriefRule(p)
+	mustCite(t, "休市", p, text)
+	if !strings.HasPrefix(text, "结论：最近一个交易日") || strings.Count(text, "持仓今日盈亏") != 1 {
+		t.Fatalf("休市日回顾最近一个交易日、盈亏不重复：\n%s", text)
+	}
+
 	// 全市场还没扫完，只有我的股票。
 	in = briefInput(briefPhaseLive)
 	in.HasMarket = false

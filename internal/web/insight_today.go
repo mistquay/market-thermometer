@@ -36,6 +36,8 @@ const (
 	briefPhasePost = "post"
 )
 
+const briefHolidayNote = "今天休市，市场数据是最近一个交易日的收盘"
+
 var briefPhaseLabel = map[string]string{briefPhasePre: "盘前", briefPhaseLive: "盘中", briefPhasePost: "盘后"}
 
 // 事实标签（规则模板按标签取数；模型看到的也是这些白话标签）。
@@ -158,6 +160,7 @@ type todayBriefInput struct {
 	PrevTotal float64  // 上一交易日全天（元）
 	PrevDay   string
 	Final     bool // 扫描在收盘之后：今天的成交额已是全天
+	Holiday   bool // 今天休市：市场数据是最近一个交易日的收盘
 	IdxAsOf   string
 	Indices   []briefPct
 	Gainers   []briefPct
@@ -182,7 +185,10 @@ func todayBriefFacts(in todayBriefInput) *facts.Pack {
 	p.AsOf = in.AsOf
 	p.Note("时段：" + briefPhaseLabel[in.Phase])
 	if in.HasMarket {
-		if in.NoTrades || in.Phase == briefPhasePre {
+		switch {
+		case in.Holiday:
+			p.Note(briefHolidayNote)
+		case in.NoTrades || in.Phase == briefPhasePre:
 			p.Note("今天还没开盘，市场数据是上一交易日收盘")
 		}
 		p.Add(tbUp, float64(in.Up), facts.UnitCount, in.AsOf, briefScanSrc)
@@ -406,7 +412,7 @@ func (b briefFacts) stockList() string {
 }
 
 // minePoint：“我的股票：自选和持仓 12 只[F7]里有 2 只今天有情况[F8]：…”。
-func (b briefFacts) minePoint(phase string) string {
+func (b briefFacts) minePoint(phase string, withPnL bool) string {
 	total, ok := b.find(tbMine)
 	if !ok {
 		return ""
@@ -426,7 +432,7 @@ func (b briefFacts) minePoint(phase string) string {
 			out += "：" + list
 		}
 	}
-	if pnl, ok := b.find(tbPnL); ok {
+	if pnl, ok := b.find(tbPnL); ok && withPnL {
 		sign := ""
 		if pnl.Value > 0 {
 			sign = "+"
@@ -500,17 +506,23 @@ func todayBriefRule(p *facts.Pack) string {
 		if flagged, ok := b.find(tbFlagged); ok && flagged.Value > 0 {
 			head += "；今天先看你的 " + facts.Count(flagged.Value) + " 只自选和持仓" + cite(flagged)
 		}
-		points = nonEmpty(b.minePoint(phase), b.eventPoint(), b.positionPoint(), b.industryPoint(), b.indexPoint())
+		points = nonEmpty(b.minePoint(phase, true), b.eventPoint(), b.positionPoint(), b.industryPoint(), b.indexPoint())
 	case briefPhaseLive:
 		if market != "" {
 			head = "现在" + market
 		} else {
 			head = "盘中：全市场行情还在扫描"
 		}
-		points = nonEmpty(b.industryPoint(), b.minePoint(phase), b.indexPoint(), b.positionPoint())
+		points = nonEmpty(b.industryPoint(), b.minePoint(phase, true), b.indexPoint(), b.positionPoint())
 	default:
+		day := "今天"
+		for _, n := range p.Notes {
+			if n == briefHolidayNote {
+				day = "最近一个交易日"
+			}
+		}
 		if market != "" {
-			head = "今天" + market
+			head = day + market
 		} else {
 			head = "收盘后：全市场行情还在扫描"
 		}
@@ -521,7 +533,7 @@ func todayBriefRule(p *facts.Pack) string {
 			}
 			head += "；你的模拟盘持仓今日盈亏 " + sign + facts.Money(pnl.Value) + cite(pnl)
 		}
-		points = nonEmpty(b.minePoint(phase), b.positionPoint(), b.industryPoint(), b.indexPoint())
+		points = nonEmpty(b.minePoint(phase, false), b.positionPoint(), b.industryPoint(), b.indexPoint())
 	}
 	if len(points) > 3 {
 		points = points[:3]
@@ -566,11 +578,13 @@ func (s *Server) todayBriefPack(ctx context.Context, phase string) (*facts.Pack,
 			v := math.Round((in.Amount/same-1)*1e4) / 100
 			in.SameChg = &v
 		}
+		pa := s.prevDayAmount(snap.Day)
 		if day == "" {
-			total, day = s.prevDayAmount(snap.Day)
+			total, day = pa.total, pa.prevDay
 		}
 		in.PrevTotal, in.PrevDay = total, day
-		in.Final = scanFinal(snap)
+		in.Final = s.scanFinal(snap)
+		in.Holiday = pa.holiday
 	} else {
 		s.home.market.Kick()
 	}
