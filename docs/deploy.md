@@ -77,6 +77,13 @@ mt.example.com {
 
 Cloudflare 边缘会覆盖 `Cf-Connecting-IP`，所以经隧道到达的值可信；宿主机上能直接连该端口的进程则可以伪造，只在可信的机器上这样配置。网段填错或网络重建后变化时，只是退回到共用一个桶，不会放宽安全性。
 
+### 2.2 首页与静态分块的缓存（v4 P1）
+
+- `assets/` 下的分块文件名带内容哈希，返回 `Cache-Control: public, max-age=31536000, immutable`，Cloudflare 默认按扩展名缓存。
+- 首页 `index.html` 返回 `Cache-Control: public, max-age=0, must-revalidate` 与内容哈希 `ETag`：浏览器每次带 `If-None-Match` 再校验，未变时 304。另带 `Cloudflare-CDN-Cache-Control: public, max-age=0, stale-while-revalidate=60`，只对 Cloudflare 生效。Cloudflare 默认不缓存 HTML，想让边缘先回首页、后台再校验，要为该域名的 `/`（URI 路径等于 `/`）加一条 Cache Rule：Eligible for cache，Edge TTL 选“Use cache-control header if present”。不加这条规则也能正常使用，只是首页每次回源（有 304 时很小）。
+- 首页里没有任何个人数据（登录状态、配置都由 `/api/*` 取，`/api/*` 一律 `no-store`），可以被边缘共享缓存。
+- 部署切换时边缘可能在 60 秒内仍回旧首页，而新二进制里已经没有旧分块：缺失的 `assets/*` 返回 404（不再回落为首页 HTML），前端 boot 脚本捕获分块加载失败后带 `?r=` 参数整页刷新一次（换一个边缘缓存键），拿到新首页后去掉这个参数；30 秒内只自动刷新一次，不会循环。
+
 ## 3. 数据备份
 
 数据目录下有三个库：
