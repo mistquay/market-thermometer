@@ -1,0 +1,148 @@
+// 加密与预测（加密行情、永续与资金费率、Polymarket）的帮助条目与“这页怎么用”（v4 P15）。
+// 键与 data-ux-block 一致，见 ./registry.ts。
+import type { HelpEntry, PageHelpEntry } from './registry'
+
+export const MARKETS_HELP: Record<string, HelpEntry> = {
+  'crypto-setup': {
+    title: '开启加密行情',
+    what: '加密行情还没开启时的说明与“一键开启”：用内置的币安、OKX 公共行情同步 BTC、ETH 的 K 线。',
+    aim: 'time',
+    helps: '想顺带看看加密市场时一键打开，不用装插件、不用账户或 API Key。',
+    source: '币安、OKX 公共行情接口；开启后按同步间隔（默认 15 分钟）归档到本地。',
+    track: '只是开关，不涉及信号，没有战绩。',
+  },
+  'crypto-drawer-open': {
+    title: '交易所与代理',
+    what: '加密页右上角的按钮，打开“交易所与代理”抽屉。',
+    aim: 'time',
+    helps: '换默认交易所、开永续合约、改关注品种或代理，都在这里，不用去系统设置里找。',
+    source: '本机配置。',
+    track: '不涉及信号，没有战绩。',
+  },
+  'crypto-drawer': {
+    title: '交易所与代理',
+    what: '加密行情与 Polymarket 的数据设置：默认交易所、永续合约、关注的交易对、同步间隔、是否经海外出站代理访问。',
+    aim: 'time',
+    helps: '境内服务器连不上币安或 Polymarket 时，在这里让它们经代理访问；开关类设置改了立即生效，品种与代理要点保存。',
+    source: '本机配置；代理地址在系统设置“网络”里填写。',
+    track: '不涉及信号，没有战绩。',
+  },
+  'crypto-perp-link': {
+    title: '去永续与资金费率',
+    what: '加密行情页上的一行入口，跳到同一个币种的“永续与资金费率”页。',
+    aim: 'risk',
+    helps: '追涨之前先看一眼资金费率与多空比：多头太拥挤时追进去容易被反向波动伤到。',
+    source: '交易所永续合约公共行情。',
+    track: '不涉及信号，没有战绩。',
+    terms: ['fundingRate'],
+  },
+  'crypto-archive': {
+    title: '本地后台归档状态',
+    what: '当前币种各周期 K 线在本地存了多少根、从什么时候到什么时候、来自哪家交易所。',
+    aim: 'time',
+    helps: '图表空或缺一段时先看这里：没有数据就点“立即同步”，最早时间不够就“回填更早历史”。',
+    source: '本地时序库；后台按同步间隔（默认 15 分钟）归档。',
+    track: '不涉及信号，没有战绩。',
+  },
+  'crypto-perp-setup': {
+    title: '开启永续合约行情',
+    what: '永续合约行情还没开启（或当前币种不在永续品种里）时的说明与一键开启。',
+    aim: 'risk',
+    helps: '开了才能看到资金费率、持仓量与多空比，判断多空双方哪边更拥挤，避免在过热时追高。',
+    source: '默认用 OKX 永续公共行情（境内可直连）；开启后立即同步一轮。',
+    track: '只是开关，不涉及信号，没有战绩。',
+    terms: ['fundingRate', 'openInterest'],
+  },
+  'crypto-perp-panel': {
+    title: '合约指标',
+    what: '永续合约的资金费率、持仓量与价格、基差、多空账户比四张图，右侧是实时强平推送。',
+    aim: 'risk',
+    helps: '资金费率高、持仓量猛增、基差走阔同时出现时是“杠杆过热”，追多风险大；费率转负且很低是“冰点”。',
+    source: '交易所永续公共行情，后台同步到本地；强平为实时推送。',
+    track: '过热 / 冰点是规则信号，可以设为告警；目前没有单独的战绩统计。',
+    terms: ['fundingRate', 'openInterest'],
+  },
+  'predict-setup': {
+    title: '启用 Polymarket',
+    what: 'Polymarket 还没启用时的说明与“一键启用”：改用内置的只读公共行情，不需要钱包或 API Key。',
+    aim: 'time',
+    helps: '想看预测市场对 BTC、ETH 短期涨跌的定价时一键打开，1 分钟内出现事件列表。',
+    source: 'Polymarket 公共接口（境外，境内服务器通常需要海外出站代理）。',
+    track: '只是开关，不涉及信号，没有战绩。',
+  },
+  'predict-sync-problem': {
+    title: 'Polymarket 同步问题',
+    what: '第一次同步连不上 Polymarket 时的说明：多半是境内网络访问境外接口的问题，以及下一步怎么做。',
+    aim: 'time',
+    helps: '按提示让 Polymarket 经代理访问，或去“网络”填写海外出站代理，再点“再试一次”。',
+    source: '同步任务的结果；原始日志折叠在“技术细节”里。',
+    track: '不涉及信号，没有战绩。',
+  },
+  'predict-series': {
+    title: '涨跌盘系列',
+    what: 'BTC、ETH 的 5 分钟、15 分钟、1 小时涨跌盘系列：本地有多少事件、多少已结算、Up 赢的比例。',
+    aim: 'buy',
+    helps: '看市场长期给 Up 的定价是否偏高或偏低；点一行切换下方的事件列表。',
+    source: 'Polymarket 公共接口，后台每 10 分钟同步一次。',
+    track: '这里是历史结算统计，不是信号；影子策略的信号战绩在“信号评估与回放”。',
+  },
+  'predict-events': {
+    title: '进行中 / 即将开始',
+    what: '当前系列里还没结束的事件：计价区间、Up 的价格（即市场给出的上涨概率）与成交额。',
+    aim: 'buy',
+    helps: 'Up 价格就是市场认为上涨的概率；点一行看盘口与价格走势。',
+    source: 'Polymarket 公共接口，同步后存在本地。',
+    track: '不涉及信号；影子策略的信号战绩在“信号评估与回放”。',
+  },
+  'predict-recent': {
+    title: '最近结算',
+    what: '当前系列最近结束的事件与结果（Up 或 Down）。',
+    aim: 'buy',
+    helps: '对照结算结果和当时的价格，看市场定价准不准。',
+    source: 'Polymarket 公共接口，同步后存在本地。',
+    track: '不涉及信号，没有战绩。',
+  },
+  'predict-event': {
+    title: '预测事件',
+    what: '一个预测事件：计价区间、结果或当前价格、成交额。',
+    aim: 'buy',
+    helps: '点开看价格走势与盘口深度。',
+    source: 'Polymarket 公共接口。',
+    track: '不涉及信号，没有战绩。',
+  },
+}
+
+export const MARKETS_PAGES: Record<string, PageHelpEntry> = {
+  crypto: {
+    title: '加密行情',
+    summary: '主流加密货币的 K 线与实时现价，7×24 小时。',
+    steps: [
+      '上方卡片点选币种，看 24 小时涨跌。',
+      '选交易所、现货或永续、周期看 K 线；图表左拖加载更早的数据。',
+      '想看资金费率与多空比，点“去永续与资金费率”。',
+      '换交易所、改关注的币种或代理，点右上角“交易所与代理”。',
+    ],
+    blocks: ['crypto-drawer-open', 'crypto-perp-link', 'crypto-archive'],
+  },
+  perp: {
+    title: '永续与资金费率',
+    summary: '永续合约的资金费率、持仓量、多空账户比与基差：看清多空双方谁在付费、哪边更拥挤。',
+    steps: [
+      '没开永续时点“开启永续合约行情”，几分钟后就有数据。',
+      '先读“资金费率与多空比说明了什么”：一句话结论，每个数字都能悬停看原值。',
+      '资金费率持续为正说明做多的人更多、要付钱给做空的人；持仓量和价格一起涨说明有新资金在追。',
+      '“杠杆过热”“冰点”可以一键设为告警。',
+    ],
+    blocks: ['crypto-perp-setup', 'ai-insight', 'crypto-perp-panel', 'crypto-drawer-open'],
+  },
+  predict: {
+    title: 'Polymarket',
+    summary: '全球预测市场对 BTC、ETH 短期涨跌的定价：事件、价格、结算结果与盘口。',
+    steps: [
+      '没启用时点“一键启用”，1 分钟内出现事件列表；连不上时按提示让它经海外出站代理访问。',
+      '“涨跌盘系列”里点一行，下方列出进行中与最近结算的事件。',
+      '点事件看价格走势与盘口深度；可以用模拟账户练习，不涉及真实资金。',
+    ],
+    blocks: ['predict-setup', 'predict-sync-problem', 'predict-series', 'predict-events', 'predict-recent'],
+  },
+}

@@ -35,11 +35,13 @@ func (s *Server) pmReady(w http.ResponseWriter) bool {
 
 func (s *Server) pmState(w http.ResponseWriter, r *http.Request) {
 	p := s.opt.PM
+	ctx := r.Context()
 	if !p.Configured() {
-		writeJSON(w, http.StatusOK, map[string]any{"configured": false})
+		// v4 P15：说清缺什么、能不能一键启用（见 polymarket_builtin.go）；读配置失败时仍按“未配置”返回。
+		cfg, _ := s.currentConfig(ctx)
+		writeJSON(w, http.StatusOK, pmSetupState(cfg))
 		return
 	}
-	ctx := r.Context()
 	all, err := s.store.PMSeriesStatsAll(ctx)
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
@@ -76,8 +78,15 @@ func (s *Server) pmState(w http.ResponseWriter, r *http.Request) {
 		}
 		book["status"], book["stats"] = s.opt.PMBook.Status(), bs
 	}
+	status := p.Status()
 	out := map[string]any{"configured": true, "source": p.Source().Name(), "series": p.Series(),
-		"status": p.Status(), "stats": stats, "watched": watched, "book": book}
+		"status": status, "stats": stats, "watched": watched, "book": book}
+	if status.Errors > 0 {
+		// v4 P15：同步失败时页面要说清是不是网络问题、能不能改走海外出站代理（只给开关状态，不给代理地址）。
+		if cfg, err := s.currentConfig(ctx); err == nil {
+			out["proxy"], out["proxySet"] = cfg.Polymarket.Proxy, cfg.HTTPProxy != ""
+		}
+	}
 	if s.opt.PMShadow != nil {
 		out["shadow"] = s.opt.PMShadow.Status()
 	}
@@ -481,7 +490,8 @@ func (s *Server) startPMSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.opt.PM.Status().Running {
-		writeErr(w, http.StatusConflict, "Polymarket 同步正在进行")
+		// v4 P15：正在同步的这一轮就能满足请求（例如一键启用后热重建已自动开始同步），不按错误返回，页面不出现 409。
+		writeJSON(w, http.StatusAccepted, map[string]bool{"ok": true, "running": true})
 		return
 	}
 	// 与请求无关，不能用 r.Context()；登记到服务生命周期，关停时取消并等待。

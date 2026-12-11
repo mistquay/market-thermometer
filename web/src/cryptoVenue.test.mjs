@@ -42,7 +42,7 @@ test('resolveVenueMarket：URL 优先于本地设置，缺省 auto/spot', () => 
 test('resolveVenueMarket：URL 永续不支持时退回现货并提示；本地设置永续不支持静默退回', () => {
   const urlPerp = resolveVenueMarket({ hash: '#/crypto?market=perp', symbol: 'ETHUSDT', perpEnabled: true, perpSymbols: ['BTCUSDT'] })
   assert.equal(urlPerp.market, 'spot')
-  assert.ok(urlPerp.notice.includes('设置 → 加密'))
+  assert.ok(urlPerp.notice.includes('交易所与代理'))
   const disabled = resolveVenueMarket({ hash: '#/crypto?market=perp', symbol: 'BTCUSDT', perpEnabled: false, perpSymbols: ['BTCUSDT'] })
   assert.equal(disabled.market, 'spot')
   assert.ok(disabled.notice.length > 0)

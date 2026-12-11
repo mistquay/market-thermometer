@@ -20,7 +20,7 @@ export function Outcome({ m }: { m: PMMarket }) {
 }
 export function EventRow({ e }: { e: PMEvent }) {
   const m = e.markets[0]
-  return <tr onClick={() => { location.hash = `#/predict/${e.slug}` }}><td className="mono nowrap text-xs">{m ? `${when(m.start)} → ${when(m.end).slice(6)}` : when(e.end)}</td><td>{m ? <Outcome m={m} /> : '—'}</td><td className="num mono text-xs text-[var(--ink-2)]">{usd(e.volume)}</td></tr>
+  return <tr data-ux-block="predict-event" onClick={() => { location.hash = `#/predict/${e.slug}` }}><td className="mono nowrap text-xs">{m ? `${when(m.start)} → ${when(m.end).slice(6)}` : when(e.end)}</td><td>{m ? <Outcome m={m} /> : '—'}</td><td className="num mono text-xs text-[var(--ink-2)]">{usd(e.volume)}</td></tr>
 }
 
 /** 懒加载面板的占位（Predict 子页 / Tab 面板共用）。 */

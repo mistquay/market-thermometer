@@ -42,11 +42,21 @@ func TestEventsBookHistory(t *testing.T) {
 			w.Write([]byte(`[{"asset_id":"333","timestamp":"1795673391930","hash":"h3","bids":[],"asks":[{"price":"0.2","size":"1"}]},
 				{"asset_id":"111","timestamp":"1795673391930","hash":"h1","bids":[{"price":"0.4","size":"2"}],"asks":[]}]`))
 		case r.URL.Path == "/prices-history":
-			w.Write([]byte(`{"history":[{"t":20,"p":0.6},{"t":10,"p":0.5}]}`))
+			http.Error(w, `{"error":"CLOB price history has been retired"}`, http.StatusGone) // 旧接口已下线，不应再被请求
+		case r.URL.Path == "/v2/prices-history":
+			q := r.URL.Query()
+			if q.Get("token_id") != "111" || q.Get("start") != "0" || q.Get("end") != "30" || q.Get("bucket_seconds") != "60" {
+				t.Errorf("prices-history query %s", r.URL.RawQuery)
+			}
+			if q.Get("cursor") == "" {
+				w.Write([]byte(`{"data":[{"timestamp":20,"price":0.6,"resolution_seconds":60}],"pagination":{"limit":1,"has_more":true,"next_cursor":"c2"}}`))
+			} else {
+				w.Write([]byte(`{"data":[{"timestamp":10,"price":0.5,"resolution_seconds":60}],"pagination":{"limit":1,"has_more":false,"next_cursor":null}}`))
+			}
 		}
 	}))
 	defer srv.Close()
-	s := &Source{gamma: srv.URL, clob: srv.URL, http: srv.Client()}
+	s := &Source{gamma: srv.URL, clob: srv.URL, data: srv.URL, http: srv.Client()}
 	closed := true
 	evs, err := s.Events(context.Background(), ds.PMEventQuery{Series: "btc-up-or-down-15m", Closed: &closed})
 	if err != nil || len(evs) != 1 {
@@ -72,7 +82,7 @@ func TestEventsBookHistory(t *testing.T) {
 		t.Fatalf("books %+v %v", bs, err)
 	}
 	h, err := s.PriceHistory(context.Background(), "111", 0, 30, 1)
-	if err != nil || len(h) != 2 || h[0].T != 10 {
+	if err != nil || len(h) != 2 || h[0].T != 10 || h[1].P != 0.6 {
 		t.Fatalf("history %v %v", h, err)
 	}
 }
@@ -82,7 +92,7 @@ func TestLive(t *testing.T) {
 	if os.Getenv("POLYMARKET_LIVE") != "1" {
 		t.Skip("set POLYMARKET_LIVE=1")
 	}
-	s := &Source{gamma: "https://gamma-api.polymarket.com", clob: "https://clob.polymarket.com", http: &http.Client{Timeout: 20 * time.Second}}
+	s := &Source{gamma: "https://gamma-api.polymarket.com", clob: "https://clob.polymarket.com", data: "https://data-api.polymarket.com", http: &http.Client{Timeout: 20 * time.Second}}
 	ctx := context.Background()
 	closed := true
 	evs, err := s.Events(ctx, ds.PMEventQuery{Series: "btc-up-or-down-15m", Closed: &closed, Order: "endDate", Limit: 100})

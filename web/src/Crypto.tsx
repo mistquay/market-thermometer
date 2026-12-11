@@ -1,18 +1,21 @@
 import { fmtNumber, signedPct } from './fmt'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
-import { ArrowDownRight, ArrowUpRight, RefreshCw, SlidersHorizontal } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, Power, RefreshCw, SlidersHorizontal } from 'lucide-react'
 import { api, ApiError, type CryptoBackfillStatus, type CryptoKlineMeta, type CryptoState, type CryptoTick, type CryptoUnavailable, type Kline } from './api'
 import { useChartTheme } from './hooks/useChartTheme'
 import { RENDERERS, useKlineRenderer, type KlineData } from './kline/kline'
 import { useToast } from './ui/Feedback'
-import { Modal } from './ui/Modal'
 import { useLiveStream } from './hooks/useLiveStream'
 import { STREAM_STATUS_TEXT, useStreamStatus } from './hooks/streamHub'
 import { SetAlertButton } from './PriceAlerts'
 import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from './kline/TechnicalControls'
 import { CryptoSignals, CryptoTickerStrip } from './CryptoDashboard'
-import { CryptoPerpPanel } from './CryptoPerpPanel'
+import { CryptoPerpView, requestCryptoSync } from './CryptoPerpView'
+import { CryptoDrawer } from './CryptoDrawer'
+import { useConfigPatch } from './hooks/useConfigPatch'
+import { HelpTip } from './ui/HelpTip'
+import { PageHelp } from './ui/PageHelp'
 import { cryptoHash, rememberPaletteVisit } from './paletteRoutes'
 import { marketPalette, useCryptoPalette } from './marketPalette'
 import { safeLocalStorage } from './safeStorage'
@@ -22,7 +25,6 @@ import {
   type StoredVenueMarket,
 } from './cryptoVenue'
 import { isPageHash, pageHref } from './navigationModel'
-import { ErrorState } from './ui/StateViews'
 
 const IV_TEXT: Record<string, string> = { '1m': '1 分', '5m': '5 分', '15m': '15 分', '1h': '1 小时', '4h': '4 小时', '1d': '日线' }
 const IV_MS: Record<string, number> = {
@@ -46,7 +48,18 @@ const hashSymbol = () => new URLSearchParams(location.hash.split('?')[1]).get('s
 const cryptoHashWith = (sym: string, v: string, m: string) =>
   pageHref(m === 'perp' && isPageHash(location.hash, 'perp') ? 'perp' : 'crypto', { symbol: sym, venue: v, market: m })
 
+// v4 P15：同一个组件服务“加密行情”（#/markets/crypto）与“永续与资金费率”（#/markets/perp）两个页签。
+const viewOfHash = (): 'spot' | 'perp' => (isPageHash(location.hash, 'perp') ? 'perp' : 'spot')
+
+/** 加密行情一键开启（数据源或品种为空时）：内置币安、OKX，默认 BTC、ETH。 */
+const CRYPTO_ENABLE = { sources: ['binance', 'okx'], symbols: ['BTCUSDT', 'ETHUSDT'] }
+
 export default function Crypto() {
+  const [view, setView] = useState(viewOfHash)
+  useEffect(() => { const on = () => setView(viewOfHash()); window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on) }, [])
+  const [drawer, setDrawer] = useState(false)
+  const applyConfig = useConfigPatch()
+  const [enabling, setEnabling] = useState(false)
   const [state, setState] = useState<CryptoState | null>(null)
   const [symbol, setSymbol] = useState('')
   const [interval, setInterval_] = useState('1h')
@@ -55,12 +68,6 @@ export default function Crypto() {
   const [ticks, setTicks] = useState<Record<string, CryptoTick>>({})
   const [liveOn, setLiveOn] = useState(true)
   const streamStatus = useStreamStatus()
-  const [cfgModal, setCfgModal] = useState(false)
-  const [symbolsText, setSymbolsText] = useState('BTCUSDT, ETHUSDT')
-  const [everyMin, setEveryMin] = useState(15)
-  const [useProxy, setUseProxy] = useState(false)
-  const [savingCfg, setSavingCfg] = useState(false)
-  const [cfgError, setCfgError] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [renderer, setRenderer] = useKlineRenderer()
@@ -368,39 +375,22 @@ export default function Crypto() {
     }
   }
 
-  const openModuleCfg = async () => {
+  const enableCrypto = async () => {
+    setEnabling(true)
     try {
-      const r = await api.appConfig()
-      setSymbolsText((r.config.crypto.symbols ?? ['BTCUSDT', 'ETHUSDT']).join(', '))
-      setEveryMin(r.config.crypto.everyMin || 15)
-      setUseProxy(!!r.config.crypto.proxy)
-      setCfgError('')
-      setCfgModal(true)
+      const cfg = (await api.appConfig()).config.crypto
+      const value = {
+        sources: cfg?.sources?.length ? cfg.sources : CRYPTO_ENABLE.sources,
+        symbols: cfg?.symbols?.length ? cfg.symbols : CRYPTO_ENABLE.symbols,
+      }
+      if (await applyConfig({ path: 'crypto', value, previous: { sources: cfg?.sources ?? [], symbols: cfg?.symbols ?? [] }, label: '加密行情', valueText: value.symbols.join('、') })) {
+        await requestCryptoSync() // 刚开启时热重建已自动开始第一轮同步，不重复请求
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
-    }
-  }
-
-  const saveModuleCfg = async () => {
-    setSavingCfg(true)
-    setCfgError('')
-    try {
-      const r = await api.appConfig()
-      const syms = symbolsText
-        .split(/[,，\s]+/)
-        .map((x) => x.trim().toUpperCase())
-        .filter(Boolean)
-      await api.saveAppConfig({
-        ...r.config,
-        crypto: { ...r.config.crypto, symbols: syms, everyMin, proxy: useProxy },
-      })
-      toast.success('加密行情设置已更新并立即生效')
-      setCfgModal(false)
-      loadState()
-    } catch (e) {
-      setCfgError(e instanceof Error ? e.message : String(e))
     } finally {
-      setSavingCfg(false)
+      setEnabling(false)
+      loadState()
     }
   }
 
@@ -473,24 +463,35 @@ export default function Crypto() {
       .finally(() => setBusy(false))
   }
 
+  const pageTitle = view === 'perp' ? '永续与资金费率' : '加密行情'
+  const drawerEl = drawer && <CryptoDrawer onClose={() => setDrawer(false)} onSaved={loadState} />
+
   if (state && !state.configured) {
     return (
       <div className="page">
         <div className="page-head">
           <div>
-            <h1>加密行情</h1>
-            <p className="sub">7×24 小时本地数字资产 K 线与实时现价监控。</p>
+            <h1 className="flex items-center gap-2">{pageTitle} <PageHelp page={view === 'perp' ? 'perp' : 'crypto'} /></h1>
+            <p className="sub">7×24 小时主流数字资产的 K 线、实时现价与永续合约指标，只做行情分析，不下单。</p>
           </div>
         </div>
-        <div className="panel flex flex-col items-center justify-center gap-4 py-16 text-center">
-          <div className="text-sm font-semibold text-[var(--ink)]">尚未安装或启用加密行情数据源插件</div>
+        <section className="panel flex flex-col items-center justify-center gap-4 py-16 text-center" data-ux-block="crypto-setup" aria-label="开启加密行情">
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">加密行情还没开启 <HelpTip helpKey="crypto-setup" label="开启加密行情" /></div>
           <p className="m-0 max-w-md text-xs leading-relaxed text-[var(--ink-2)]">
-            前往「系统 → 插件」页面点击一键安装「币安 Binance」或「欧易 OKX」插件后，无需重启服务即可自动开始同步 BTC / ETH 行情。
+            开启后用内置的币安、OKX 公共行情同步 BTC、ETH 的 K 线（不需要账户或 API Key），几分钟内就能看到图表。境内服务器连不上币安时，会自动改用 OKX。
           </p>
-          <a href="#/plugins" className="btn btn-primary no-underline">
-            前往插件商店一键安装 →
-          </a>
-        </div>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button type="button" className="btn btn-primary" disabled={enabling} onClick={() => { void enableCrypto() }}>
+              <Power className="h-3.5 w-3.5" />
+              {enabling ? '正在开启…' : '一键开启加密行情'}
+            </button>
+            <button type="button" className="btn" onClick={() => setDrawer(true)}>
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              交易所与代理
+            </button>
+          </div>
+        </section>
+        {drawerEl}
       </div>
     )
   }
@@ -505,14 +506,16 @@ export default function Crypto() {
     <div className="page">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="m-0">加密行情</h1>
-          <p className="sub mt-1">7×24 本地 K 线与实时现价监控（存储于本地 DuckDB 时序库）。</p>
+          <h1 className="m-0 flex items-center gap-2">{pageTitle} <PageHelp page={view === 'perp' ? 'perp' : 'crypto'} /></h1>
+          <p className="sub mt-1">{view === 'perp'
+            ? '永续合约的资金费率、持仓量、多空账户比与基差：看清多空双方谁在付费、哪边更拥挤。只做行情分析，不下单。'
+            : '7×24 本地 K 线与实时现价监控（存储于本地时序库）。'}</p>
         </div>
         <div className="actions flex-wrap">
           {state?.configured && symbol && <SetAlertButton target={{ kind: 'crypto', code: symbol, name: '' }} />}
-          <button type="button" className="btn" onClick={openModuleCfg}>
+          <button type="button" className="btn" onClick={() => setDrawer(true)} data-ux-block="crypto-drawer-open">
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            交易对与代理设置
+            交易所与代理
           </button>
         </div>
       </div>
@@ -522,14 +525,19 @@ export default function Crypto() {
           {error}
         </div>
       )}
-      {venueNotice && (
+      {/* v4 P15：永续页在永续没开时由下方“开启永续合约行情”卡片说明，不再重复提示已退回现货。 */}
+      {venueNotice && !(view === 'perp' && !state?.perpEnabled) && (
         <div className="rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--ink-2)]" role="status">
           {venueNotice}
         </div>
       )}
 
       {state?.configured && <CryptoTickerStrip symbols={state.symbols} symbol={symbol} ticks={ticks} onSelect={selectSymbol} market={palette} />}
-      {state?.configured && symbol && <CryptoSignals key={symbol} symbol={symbol} intervals={IV_TEXT} syncing={!!running} market={palette} />}
+      {view === 'spot' && state?.configured && symbol && <CryptoSignals key={symbol} symbol={symbol} intervals={IV_TEXT} syncing={!!running} market={palette} />}
+      {view === 'perp' && state?.configured && symbol && (
+        <CryptoPerpView symbol={symbol} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []} perpVenues={state.perpVenues ?? []}
+          pageVenue={venue} market={palette} onChanged={loadState} onOpenDrawer={() => setDrawer(true)} />
+      )}
 
       {state?.configured && (
         <section className="panel overflow-hidden">
@@ -547,7 +555,7 @@ export default function Crypto() {
                 <button
                   className={market === 'perp' ? 'on' : ''}
                   disabled={!perpOk}
-                  title={perpOk ? undefined : '未启用永续或该品种未配置：前往「系统设置 → 加密永续合约」开启'}
+                  title={perpOk ? undefined : '未启用永续或该品种未配置：点右上角“交易所与代理”开启'}
                   onClick={() => selectMarket('perp')}
                 >
                   永续
@@ -662,22 +670,19 @@ export default function Crypto() {
         </section>
       )}
 
-      {state?.configured && symbol && (
-        <CryptoPerpPanel
-          symbol={symbol}
-          perpEnabled={!!state.perpEnabled}
-          perpSymbols={state.perpSymbols ?? []}
-          perpVenues={state.perpVenues ?? []}
-          pageVenue={venue}
-          market={palette}
-        />
+      {view === 'spot' && state?.configured && symbol && (
+        <a href={pageHref('perp', { symbol })} className="panel flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm no-underline hover:border-[var(--line-strong)]" data-ux-block="crypto-perp-link" data-help-key="crypto-perp-link">
+          <span className="text-[var(--ink)]">资金费率、持仓量与多空比：看多空双方谁在付费、哪边更拥挤</span>
+          <span className="text-xs text-[var(--accent)]">去“永续与资金费率” →</span>
+        </a>
       )}
 
-      {state?.configured && (
-        <section className="panel overflow-hidden">
+      {view === 'spot' && state?.configured && (
+        <section className="panel overflow-hidden" data-ux-block="crypto-archive" aria-label="本地后台归档状态">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-5 py-3.5">
             <div className="flex flex-wrap items-center gap-2.5">
               <strong className="text-sm font-semibold">本地后台归档状态</strong>
+              <HelpTip helpKey="crypto-archive" label="本地后台归档状态" />
               <span className={`tag ${state.status.running ? 'tag-cold' : 'tag-ok'}`}>
                 {state.status.running ? '归档同步中' : `后台每 ${state.status.every} 全量归档`}
               </span>
@@ -732,37 +737,7 @@ export default function Crypto() {
         </section>
       )}
 
-      {cfgModal && (
-        <Modal
-          title="加密行情品种与同步设置"
-          closeLabel="关闭加密行情设置"
-          onClose={() => setCfgModal(false)}
-          footer={<>
-            <button type="button" className="btn" onClick={() => setCfgModal(false)}>
-              取消
-            </button>
-            <button type="button" className="btn btn-primary" disabled={savingCfg} onClick={saveModuleCfg}>
-              {savingCfg ? '保存中…' : '保存并立即生效'}
-            </button>
-          </>}
-        >
-          <div className="space-y-3">
-            <label className="field">
-              <span>关注的交易对（逗号分隔）</span>
-              <input className="mono" value={symbolsText} onChange={(e) => setSymbolsText(e.target.value)} placeholder="BTCUSDT, ETHUSDT, SOLUSDT" />
-            </label>
-            <label className="field">
-              <span>自动同步间隔（分钟）</span>
-              <input type="number" min={1} value={everyMin} onChange={(e) => setEveryMin(e.target.valueAsNumber || 15)} />
-            </label>
-            <label className="field-check text-xs">
-              <input type="checkbox" checked={useProxy} onChange={(e) => setUseProxy(e.target.checked)} />
-              <span>通过「系统设置」中配置的海外 HTTP 代理访问交易所</span>
-            </label>
-            {cfgError && <ErrorState error={cfgError} />}
-          </div>
-        </Modal>
-      )}
+      {drawerEl}
     </div>
   )
 }

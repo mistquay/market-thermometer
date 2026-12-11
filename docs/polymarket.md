@@ -18,11 +18,11 @@
 | 加密 K 线插件 | `internal/datasource/{binance,okx}` | 币安 `/api/v3/klines`，OKX 备用。只取已收盘的 K 线，时间为 UTC 毫秒 |
 | 加密 K 线存储与同步 | `store/crypto.go`、`job/crypto.go` | 表 `crypto_bar`。7×24 每 15 分钟同步一次，首次按 `crypto.history` 回填，之后从最后一根往回重拉 2 根 |
 | 预测市场插件接口 | `internal/datasource/prediction.go` | 事件 → 市场 → 结果代币。只读：`Events` / `EventsAfter`（游标）/ `Search` / `PriceHistory` / `Book` |
-| Polymarket 插件 | `internal/datasource/polymarket` | Gamma（元数据、搜索）+ CLOB（订单簿、价格历史）公共接口，不需要钱包 |
+| Polymarket 数据源 | `internal/datasource/polymarket` | Gamma（元数据、搜索）+ CLOB（订单簿）+ Data API（价格历史）公共接口，不需要钱包。v4 P15 起作为内置数据源链接进核心（`internal/web/polymarket_builtin.go`），插件市场有同名插件时按“内置优先”跳过 |
 | 存储 | `store/polymarket.go`、`store/pmbook.go` | `pm_event`（含起始价 `price_to_beat`）、`pm_market`（完整字段存 JSON，含费率）、`pm_price`、`pm_watch`、`pm_series_sync`（系列水位）；盘口 `pm_book` / `pm_book_token`、现货价 `pm_spot` |
 | 同步 | `job/polymarket.go` | 7×24 每 10 分钟同步一次，详见 §3 |
 | 盘口采集 | `job/pmbook.go` | 每 2.5 秒一次，详见 §3.1 |
-| Web | 加密页、预测页 | 接口 `/api/crypto*`、`/api/pm*` |
+| Web | 加密与预测（加密行情、永续与资金费率、Polymarket） | 接口 `/api/crypto*`、`/api/pm*`。`polymarket.source` 为空时 Polymarket 页内“一键启用”（PATCH /api/config 写入内置数据源与默认系列，热重建后立即同步一轮）；首次同步连不上时提示改走海外出站代理 |
 | CLI | `mt crypto`、`mt polymarket`、`mt pmbook -d 60s` | 前两个各手动同步一轮，`pmbook` 前台采集指定时长，`-sync` 同时刷新市场与结算结果 |
 
 ## 2. 接口实测要点
@@ -47,7 +47,7 @@
   - **手续费**（官方文档与市场 `feeSchedule`）：吃单手续费（USDC）= 股数 × rate × p × (1 − p)，挂单不收。BTC 5m / 15m 的 rate 为 0.05，其他加密盘 0.01。50¢ 时是成交额的 2.5%（rate × (1 − p)），90¢ 时是 0.5%。费率按市场存（`PMMarket.FeeRate` / `FeeExp`，`TakerFee()` 计算）。
   - 下单参数：tick 0.01（临近结束可能变为 0.001），最小下单 5。
 - **成交额**（2026-11-26 的 24 小时）：btc 5m 约 1,220 万美元，btc 15m 约 230 万，eth 5m 约 110 万，btc hourly 约 48 万。
-- **CLOB `/prices-history`**：fidelity 以分钟为单位，每次请求约 0.5 秒，同步时 4 路并发，约 7 个市场 / 秒。
+- **价格历史**：CLOB `/prices-history` 已下线（2026-12 实测返回 410，提示迁移到 Data API）；现用 `data-api.polymarket.com/v2/prices-history?token_id=&start=&end=&bucket_seconds=`（Unix 秒，按 `pagination.next_cursor` 分页，每页最多 1 万个点）。同步时 4 路并发。
 - **CLOB 订单簿**：`POST /books`（body 为 `[{"token_id": …}]`）一次取多个；每本带 `hash`。**二元市场两个代币的盘口互为镜像**：Up 的卖价 = 1 − Down 的买价，数量相同（实测逐档一致），所以只存 Up 的。
 
 ## 3. 同步策略（`job.PMSyncer`）

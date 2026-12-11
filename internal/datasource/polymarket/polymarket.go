@@ -3,7 +3,9 @@
 // 接口：
 //   - Gamma（gamma-api.polymarket.com）：事件与市场元数据，/events 每页最多 100 条（超过 50 条只返回 gzip，Go 自动处理），
 //     支持 series_slug、closed、order、offset；/public-search 全文搜索。
-//   - CLOB（clob.polymarket.com）：/book 订单簿、/prices-history 价格历史（fidelity 为分钟）。
+//   - CLOB（clob.polymarket.com）：/book、/books 订单簿；
+//   - Data API（data-api.polymarket.com）：/v2/prices-history 价格历史。CLOB 的 /prices-history 已下线（2026-12 实测返回
+//     410 “CLOB price history has been retired”），参数改为 token_id、start、end（Unix 秒）、bucket_seconds，按游标分页。
 //
 // 实测（2026-11-26）：BTC 等短期涨跌盘的事件 slug 形如 btc-updown-15m-<开始 Unix 秒>，系列为 btc-up-or-down-{5m,15m,hourly,4h,daily}，
 // 按 Chainlink 60 秒 TWAP 结算（不是币安价）；已结算市场 outcomePrices 为 ["1","0"] 或 ["0","1"]。
@@ -35,13 +37,13 @@ func init() {
 		Description:  "Polymarket 公共行情（只读）：事件与市场、搜索、订单簿、价格历史；无需钱包",
 		Capabilities: []string{"events", "search", "book", "history"}})
 	ds.RegisterPrediction(Name, func(env ds.Env) (ds.PredictionSource, error) {
-		return &Source{gamma: "https://gamma-api.polymarket.com", clob: "https://clob.polymarket.com", http: env.HTTP}, nil
+		return &Source{gamma: "https://gamma-api.polymarket.com", clob: "https://clob.polymarket.com", data: "https://data-api.polymarket.com", http: env.HTTP}, nil
 	})
 }
 
 type Source struct {
-	gamma, clob string
-	http        *http.Client
+	gamma, clob, data string
+	http              *http.Client
 
 	mu   sync.Mutex
 	next time.Time
@@ -319,15 +321,37 @@ func (s *Source) PriceHistory(ctx context.Context, token string, from, to int64,
 	if fidelity <= 0 {
 		fidelity = 1
 	}
-	var r struct {
-		History []ds.PricePoint `json:"history"`
+	var out []ds.PricePoint
+	cursor := ""
+	for page := 0; page < 50; page++ { // 每页最多 1 万个点：1 分钟粒度约一周，50 页足够任何回溯窗口
+		q := url.Values{"token_id": {token}, "start": {strconv.FormatInt(from, 10)}, "end": {strconv.FormatInt(to, 10)},
+			"bucket_seconds": {strconv.Itoa(fidelity * 60)}}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		var r struct {
+			Data []struct {
+				Timestamp int64   `json:"timestamp"`
+				Price     float64 `json:"price"`
+			} `json:"data"`
+			Pagination struct {
+				HasMore    bool    `json:"has_more"`
+				NextCursor *string `json:"next_cursor"`
+			} `json:"pagination"`
+		}
+		if err := s.get(ctx, s.data+"/v2/prices-history?"+q.Encode(), &r); err != nil {
+			return nil, err
+		}
+		for _, p := range r.Data {
+			out = append(out, ds.PricePoint{T: p.Timestamp, P: p.Price})
+		}
+		if !r.Pagination.HasMore || r.Pagination.NextCursor == nil || *r.Pagination.NextCursor == "" || *r.Pagination.NextCursor == cursor {
+			break
+		}
+		cursor = *r.Pagination.NextCursor
 	}
-	u := fmt.Sprintf("%s/prices-history?market=%s&startTs=%d&endTs=%d&fidelity=%d", s.clob, url.QueryEscape(token), from, to, fidelity)
-	if err := s.get(ctx, u, &r); err != nil {
-		return nil, err
-	}
-	sort.Slice(r.History, func(i, j int) bool { return r.History[i].T < r.History[j].T })
-	return r.History, nil
+	sort.Slice(out, func(i, j int) bool { return out[i].T < out[j].T })
+	return out, nil
 }
 
 func (s *Source) post(ctx context.Context, u string, payload any) ([]byte, error) {
