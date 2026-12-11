@@ -22,7 +22,7 @@ import { api, ApiError, type PluginInfo, type PluginSource } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
 import { Modal } from './ui/Modal'
 import { pageHref } from './navigationModel'
-import { ErrorState } from './ui/StateViews'
+import { EmptyState, ErrorState } from './ui/StateViews'
 
 type CenterTab = 'market' | 'installed' | 'sources'
 type TestResult = { busy: boolean; text?: string; error?: string }
@@ -319,7 +319,9 @@ export default function Plugins() {
               ))}
             </div>
           ) : filteredItems.length === 0 ? (
-            <div className="panel empty">没有匹配的插件。</div>
+            items.length === 0
+              ? <EmptyState className="panel" title="插件市场里还没有插件" hint="A 股核心数据源已内置，不装插件也能用；添加插件源后，这里会列出可安装的插件。" action={null} />
+              : <EmptyState className="panel" title="没有匹配的插件" hint="换个关键词，或看全部分类。" action={{ label: '清除筛选', onClick: () => { setQ(''); setCat('all') } }} />
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
               {filteredItems.map((p) => {

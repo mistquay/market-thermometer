@@ -297,4 +297,8 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/screener/nl", s.auth(s.screenerNL))
 	api.HandleFunc("POST /api/screener/backtest", s.auth(s.screenerBacktestStart))
 	api.HandleFunc("GET /api/screener/backtest/{id}", s.auth(s.screenerBacktestGet))
+	// v4 P14：上手清单（服务端进度、按真实行为自动打勾）、“新功能”已读版本与粘贴代码批量加自选的预览（见 onboarding.go）。
+	api.HandleFunc("GET /api/onboarding", s.auth(s.onboardingGet))
+	api.HandleFunc("PUT /api/onboarding", s.auth(s.onboardingPut))
+	api.HandleFunc("POST /api/onboarding/watch-preview", s.auth(s.onboardingWatchPreview))
 }

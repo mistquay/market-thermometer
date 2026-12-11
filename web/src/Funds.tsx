@@ -1,7 +1,7 @@
 import { fmtNumber, signedPct } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
-import { ArrowDownRight, ArrowUpRight, Layers, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import { api, ApiError, type FundInfo, type FundNAV, type JobStatus, type WatchedFund } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { useTheme } from './theme'
@@ -343,13 +343,8 @@ export default function Funds() {
       {job && job.kind === 'funds' && job.log && job.log.length > 0 && <pre className="log panel">{job.log.join('\n')}</pre>}
 
       {watched.length === 0 ? (
-        <div className="panel flex flex-col items-center justify-center gap-3 py-20 text-center">
-          <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--panel-2)] text-[var(--ink-3)]">
-            <Layers className="h-6 w-6" />
-          </span>
-          <div className="text-sm font-medium text-[var(--ink)]">还没有自选基金</div>
-          <p className="m-0 text-xs text-[var(--ink-2)]">在右上角搜索基金代码或名称添加，然后点击「同步净值」获取历史曲线。</p>
-        </div>
+        <EmptyState className="panel py-16" title="还没有自选基金" hint="搜索基金代码或名称添加（场外基金也行），再点「同步净值」获取历史曲线，就能和指数、ETF 一起比较收益与回撤。"
+          action={{ label: '搜索基金添加', onClick: () => searchRef.current?.querySelector('input')?.focus() }} />
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[310px_1fr] lg:items-start">
           {/* 左侧自选基金卡片列表 */}
@@ -471,7 +466,7 @@ export default function Funds() {
                     {option ? (
                       <EChart option={option} height={400} />
                     ) : (
-                      <EmptyState title="尚无净值数据，请点击右上角「同步净值」。" />
+                      <EmptyState title="尚无净值数据" hint="同步后显示这只基金的历史净值曲线。" action={{ label: running ? '同步中…' : '同步净值', onClick: sync, disabled: running || !configured }} />
                     )}
                   </div>
                 </section>

@@ -43,13 +43,17 @@ export function SpinnerBlock({ className = 'min-h-[200px]', size = 'md', label =
 export type EmptyStateProps = {
   title: ReactNode
   hint?: ReactNode
-  action?: StateAction
+  /**
+   * 下一步（v4 P14，方案第 9 节③：每个空状态都带下一步）：按钮或站内链接。必填；
+   * 确实没有可做的事（例如筛选结果为空、不用调仓）时写 null，让“没有下一步”是有意的决定。lint 规则 local/empty-state-action 兜底。
+   */
+  action: StateAction | null
   /** 次要操作（ghost 按钮），例如“查看说明”。 */
   secondary?: StateAction
   className?: string
 }
 
-/** 空状态：说明为什么是空的，并给出下一步（例如“去数据同步”）。 */
+/** 空状态：说明为什么是空的，并给出下一步（例如“去数据同步”）；action 必填，没有下一步时传 null。 */
 export function EmptyState({ title, hint, action, secondary, className = '' }: EmptyStateProps) {
   return (
     <div className={cx('empty grid justify-items-center gap-2', className)} role="status">
