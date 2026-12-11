@@ -1,6 +1,6 @@
 // V8 首页“今日”的纯逻辑（可被 node --test 直接导入）：状态判定、数字格式、每个面板第一行的一句结论。
 // 原则（方案第 4 节）：结论先行；不用 0 和“—”冒充数据；真实的 0 要配时间戳。
-import type { HeatGroup, HomeAmount, HomeBreadth, HomeMarket, MarketStatus, MyDay, MyDayQuote, MyDayRow, Watchworthy } from '../../api/types'
+import type { DataBlocked, DayScore, HeatGroup, HomeAmount, HomeBreadth, HomeMarket, MarketStatus, MyDay, MyDayQuote, MyDayRow, Watchworthy } from '../../api/types'
 
 export type TodayPhase = 'init' | 'pre' | 'live' | 'lunch' | 'post' | 'holiday'
 
@@ -209,4 +209,28 @@ export function clockText(at: string | null | undefined, today?: string): string
   const m = /(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)/.exec(at)
   if (!m) return ''
   return today && m[1] !== today ? `${m[1].slice(5)} ${m[2].slice(0, 5)}` : m[2]
+}
+
+/** “暂不给出”卡片的“怎么补”：写明最近一次为什么失败、点“补齐”立即重试、否则什么时候自动重试（不用含糊的“时好时坏”）。 */
+export function blockedRemedy(blocked: DataBlocked | undefined, now: Date = new Date()): string {
+  const parts: string[] = []
+  // 白话错误常以“稍后会自动重试”结尾，后面已写明何时重试，去掉免得说两遍
+  const cause = blocked?.cause?.replace(/[，,。]?\s*稍后会?自动重试[。.]?$/, '')
+  if (cause) parts.push(`最近一次失败：${cause}`)
+  const at = blocked?.retryAt ? new Date(blocked.retryAt) : null
+  const when = at && Number.isFinite(at.getTime()) && at.getTime() > now.getTime()
+    ? `${at.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Shanghai' })} 自动重试`
+    : '每个交易日 17:30 收盘同步时自动重试'
+  parts.push(`点“${blocked?.fix.label ?? '补齐'}”立即重试，否则${when}`)
+  return parts.join('；')
+}
+
+/**
+ * 今日温度还算不出来（常见于收盘后、中证或东财当天数据还没发布）时，显示上一交易日的温度并注明日期和原因，
+ * 不只写“暂时算不出”。上一交易日也没有温度时返回 null，由调用方显示原因。
+ */
+export function temperatureFallback(prev: DayScore | undefined, blocked: DataBlocked | undefined): { text: string; title: string } | null {
+  const reason = blocked?.missing?.length ? `今日缺${blocked.missing.join('、')}` : '今日有指标尚未发布'
+  if (prev?.tS == null || !prev.date) return null
+  return { text: `温度 ${prev.tS.toFixed(1)}°（${prev.date.slice(5)}）`, title: `${reason}，先显示上一交易日 ${prev.date} 的温度；数据到齐后自动更新` }
 }

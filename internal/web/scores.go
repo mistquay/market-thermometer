@@ -15,6 +15,27 @@ import (
 	"market-thermometer/internal/market"
 )
 
+// blockedDetail 给首页“暂不给出”卡片补上为什么缺（这几项指标最近一次同步失败的白话原因，例如中证官网 403）
+// 和下次自动重试的时间（首次初始化核心阶段的重试时间；没有初始化在跑时为空，由每日 17:30 同步重试）。
+func (s *Server) blockedDetail(ctx context.Context, metrics ...datasource.MetricID) (cause, retryAt string) {
+	for _, m := range metrics {
+		if e := job.DomainError(ctx, s.store, job.CoreHealthDomainKey(m), ""); e != nil {
+			cause = e.Plain
+			break
+		}
+	}
+	if s.opt.Init != nil {
+		if st := s.opt.Init.Status(ctx); st.State == job.InitRunning {
+			for _, phase := range st.Phases {
+				if phase.Key == "core" && phase.State == job.PhasePartial {
+					retryAt = phase.RetryAt
+				}
+			}
+		}
+	}
+	return cause, retryAt
+}
+
 // jf 把 NaN 转成 JSON null（encoding/json 无法编码 NaN）。
 func jf(x float64) any {
 	if math.IsNaN(x) || math.IsInf(x, 0) {
@@ -108,8 +129,9 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		if missing == nil {
 			missing = []string{}
 		}
+		cause, retryAt := s.blockedDetail(r.Context(), datasource.CNCSIAllAmount, datasource.CNHS300Close)
 		out["temperatureBlocked"] = map[string]any{
-			"reason": reason, "missing": missing,
+			"reason": reason, "missing": missing, "cause": cause, "retryAt": retryAt,
 			"fix": map[string]string{"action": "sync-core", "label": "补齐", "estimate": "约 1–2 分钟"},
 		}
 	}
@@ -119,8 +141,9 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		if missing == nil {
 			missing = []string{}
 		}
+		cause, retryAt := s.blockedDetail(r.Context(), datasource.CNHS300PE, datasource.CNBondY10)
 		out["positionBlocked"] = map[string]any{
-			"reason": reason, "missing": missing,
+			"reason": reason, "missing": missing, "cause": cause, "retryAt": retryAt,
 			"fix": map[string]string{"action": "sync-core", "label": "补齐", "estimate": "约 1–2 分钟"},
 		}
 	}
