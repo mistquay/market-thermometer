@@ -58,7 +58,8 @@ test('switching group writes ?tab= back, keeps other params and controls ?item='
   assert.equal(settingsTabHash('#/today?tab=brief', 'ai'), '#/system/settings?tab=ai')
   // ?item=：传键时写入，传 null 时去掉，不传保持原样。
   assert.equal(settingsTabHash('', 'data', 'news.sources'), '#/system/settings?tab=data&item=news.sources')
-  assert.equal(settingsTabHash('#/system/settings?tab=data&item=news.sources', 'notify', null), '#/system/settings?tab=notify')
+  assert.equal(settingsTabHash('#/system/settings?tab=data&item=news.sources', 'ai', null), '#/system/settings?tab=ai')
+  assert.equal(settingsTabHash('#/system/settings?tab=data&item=news.sources', DEFAULT_SETTINGS_TAB, null), '#/system/settings')
   assert.equal(settingsTabHash('#/system/settings?tab=data&item=news.sources', 'data'), '#/system/settings?tab=data&item=news.sources')
   assert.equal(parseSettingsItem('#/system/settings?tab=data&item=news.sources'), 'news.sources')
   assert.equal(parseSettingsItem('#/system/settings?tab=data'), '')
