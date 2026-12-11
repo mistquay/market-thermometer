@@ -225,3 +225,15 @@ test('Panel shows insufficient before empty, and keeps the body visible under a 
   const ready = html(h(Panel, { title: 't', insufficient: false, stale: null }, '正文'))
   assert.doesNotMatch(ready, /data-state/)
 })
+
+// V12（Panel v3，方案 12.3）：面板头下可选一行结论，只在有正文（正常或过期）时显示；评审标记透传到根元素。
+test('Panel renders a conclusion row only with content, and passes data-ux-block through', () => {
+  const ready = html(h(Panel, { title: '仓位', conclusion: h('b', null, '建议 80%'), 'data-ux-block': 'position' }, '正文'))
+  assert.match(ready, /<section class="panel overflow-hidden" aria-label="仓位" data-ux-block="position">/)
+  assert.match(ready, /<p class="panel-concl"[^>]*><b>建议 80%<\/b><\/p>正文/)
+  const stale = html(h(Panel, { title: 't', conclusion: '结论', stale: { asOf: '2026-12-09' } }, '正文'))
+  assert.match(stale, /panel-concl/)
+  for (const state of [{ loading: true }, { error: '失败了' }, { empty: { title: '暂无数据' } }, { insufficient: { missing: '缺日线' } }]) {
+    assert.doesNotMatch(html(h(Panel, { title: 't', conclusion: '结论', ...state }, '正文')), /panel-concl|结论/)
+  }
+})
