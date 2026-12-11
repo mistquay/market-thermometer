@@ -113,7 +113,7 @@ export default function ERPChart({ id, modelERP }: { id?: string; modelERP?: { p
             </dl>
             <div className="px-2 py-2"><EChart option={option} height={335} /></div>
             <p className="m-0 px-4 pb-3 text-xs text-[var(--ink-2)]">专题按自然年窗口统计同日利差，国债遇休市或延迟公布时沿用近 5 个交易日内前值。{code === '000300' && modelERP && '模型使用上一交易日和模型设定的交易日窗口，估值水位 V = 100 − 模型 ERP 分位。'}</p>
-          </> : <EmptyState title="当前区间暂无可对齐的股债利差数据。可扩大区间，或在数据页补齐宽基估值与国债收益率。" />}
+          </> : <EmptyState title="当前区间暂无可对齐的股债利差数据" hint="可扩大区间，或在数据健康页补齐宽基估值与国债收益率。" action={{ label: '去数据健康', href: '#/system/data' }} />}
     </section>
   )
 }

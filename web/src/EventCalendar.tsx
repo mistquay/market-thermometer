@@ -57,7 +57,7 @@ export default function EventCalendar() {
       actions={items.length > 0 && <><label className="muted text-xs" htmlFor="event-type-filter">事件类型</label><select id="event-type-filter" className="input" value={filter} onChange={(e) => setFilter(e.target.value)}>{options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select></>}
       empty={visible.length === 0 && (items.length === 0
         ? { title: '当前范围没有事件', hint: '在自选或组合里加入 A 股标的后点「同步最新事件」，或导入 CSV。', action: { label: '去自选与看盘', href: '#/watch' } }
-        : { title: '当前筛选下没有事件', hint: '换一个事件类型，或选「全部」。' })}>
+        : { title: '当前筛选下没有事件', hint: '换一个事件类型，或看全部类型。', action: { label: '看全部类型', onClick: () => setFilter('all') } })}>
       <div className="table-scroll"><table className="table"><thead><tr><th>日期</th><th>标的</th><th>类型</th><th>事件</th><th>来源</th></tr></thead><tbody>{visible.map((item, index) => <tr key={`${item.id}-${index}`}><td className="mono whitespace-nowrap">{item.date ?? item.start?.slice(0, 10)}</td><td className="whitespace-nowrap">{item.code ? <SecName code={item.code} name={item.name} kind={item.kind} /> : <span className="mono">{item.series ?? '—'}</span>}</td><td className="whitespace-nowrap">{eventTypeLabel(item)}</td><td>{item.title}</td><td className="muted">{item.source ?? 'Polymarket'}</td></tr>)}</tbody></table></div>
     </Panel>
   </div>

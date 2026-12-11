@@ -30,6 +30,10 @@ import { NotificationCenter } from './ui/NotificationCenter'
 import { pageTitle } from './pageTitle'
 import { nextThemePreference, THEME_PREFERENCE_LABEL } from './themeMode'
 import { spriteKey } from './topBarModel'
+// v4 P14：上手清单（顶栏“上手 n/m”、首页上手条）与顶栏 ?（帮助与新功能）。
+import { OnboardingTopbar } from './onboarding/OnboardingTopbar'
+import { OnboardingStrip } from './onboarding/OnboardingStrip'
+import { OPEN_HELP_EVENT, OPEN_ONBOARDING_EVENT } from './onboarding/useOnboarding'
 
 const TodayPage = lazy(() => import('./pages/today/TodayPage'))
 const CloudPage = lazy(() => import('./pages/cloud/CloudPage')) // v4 P6
@@ -57,9 +61,8 @@ const FactorsPage = lazy(() => import('./pages/research/FactorsPage'))
 const ComboPage = lazy(() => import('./pages/research/ComboPage'))
 // P10-C1：AI 副驾抽屉只在打开时加载。
 const AIDrawer = lazy(() => import('./ui/AIDrawer'))
-// P9-B4：命令面板与新手引导只在打开时加载。
+// P9-B4：命令面板只在打开时加载。
 const CommandPalette = lazy(() => import('./CommandPalette'))
-const OnboardingModal = lazy(() => import('./OnboardingModal').then((m) => ({ default: m.OnboardingModal })))
 
 type Auth = 'checking' | 'setup' | 'in' | 'out'
 
@@ -151,7 +154,6 @@ export default function App() {
   const paletteSeed = useRef<string | null>(null)
   // v4 P13：⌘K“设价格告警”可预填对象（target 为空时是空白表单）。
   const [newAlert, setNewAlert] = useState<{ target?: AlertTarget } | null>(null)
-  const [guideOpen, setGuideOpen] = useState(false)
   const [overviewData, setOverviewData] = useState<OverviewData>()
   const { preference, cyclePreference } = useTheme()
   const nextPreference = nextThemePreference(preference)
@@ -178,14 +180,9 @@ export default function App() {
       })
       setMobileOpen(false)
     }
-    // 设置页“新手向导与功能定制”按钮（V7 起顶栏不再放“功能定制”）。
-    const onGuide = () => setGuideOpen(true)
+    // v4 P14：设置页“新手向导”按钮（mt-open-guide）改由顶栏的上手清单接管（onboarding/OnboardingTopbar）。
     window.addEventListener('hashchange', onHash)
-    window.addEventListener('mt-open-guide', onGuide)
-    return () => {
-      window.removeEventListener('hashchange', onHash)
-      window.removeEventListener('mt-open-guide', onGuide)
-    }
+    return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
   // 模块开关读到后重新解析一次：#/strategy 等一级地址在默认页关闭时改去第一个启用的子页。
@@ -195,18 +192,6 @@ export default function App() {
 
   // WP-8 U14：标签页标题跟随当前页面。
   useEffect(() => { document.title = pageTitle(path, auth === 'in') }, [auth, path])
-
-  // 登录后检查是否需要弹出新手 3 步引导
-  useEffect(() => {
-    if (auth !== 'in') return
-    try {
-      if (localStorage.getItem('mt-onboarded-v1') === '1') return
-    } catch {
-      return
-    }
-    if (overviewData === undefined || overviewData.last) return
-    setGuideOpen(true)
-  }, [auth, overviewData])
 
   useEffect(() => {
     if (auth !== 'in') return
@@ -281,7 +266,9 @@ export default function App() {
         location.hash = pageHref('valuation', { tab: 'brief', date: report.date, revision: String(Date.now()) })
       }, (err: Error) => toast.error(err.message))
     } },
-    { key: 'guide', title: '新手向导与功能定制', search: 'guide onboarding modules 新手 向导 功能定制 模块', run: () => setGuideOpen(true) },
+    // v4 P14：旧的 3 步新手向导换成上手清单（每天看哪里 + 7 件事）；功能模块开关在⌘K“设置项”里。
+    { key: 'guide', title: '上手清单：每天看哪里', search: 'guide onboarding checklist 新手 向导 上手 清单 入门 怎么用 每天看哪里', run: () => { window.dispatchEvent(new CustomEvent(OPEN_ONBOARDING_EVENT)) } },
+    { key: 'help', title: '帮助与新功能（快捷键、这页怎么用）', search: 'help whats new shortcuts 帮助 新功能 更新 快捷键 这页怎么用 说明', run: () => { window.dispatchEvent(new CustomEvent(OPEN_HELP_EVENT)) } },
     { key: 'workspace', title: '导出投研工作区 JSON', search: 'export workspace 备份 下载', run: () => {
       const link = document.createElement('a')
       link.href = '/api/workspace/export'
@@ -349,6 +336,7 @@ export default function App() {
           <AIButton />
           <JobStatusPill />
           <AlertCenter createOpen={newAlert !== null} createTarget={newAlert?.target} onCreateClose={() => setNewAlert(null)} />
+          <OnboardingTopbar path={page.path} />
           <button
             type="button"
             onClick={cyclePreference}
@@ -399,6 +387,7 @@ export default function App() {
       {/* V12：所有页面同一内容宽度，切换页面时左右边缘不跳（专业终端一屏铺满） */}
       <main className="mx-auto w-full max-w-[1680px] flex-1 px-4 py-4 lg:px-6 lg:py-5">
         <WorkspaceSubnav path={page.path} modules={modules} className="mb-3" />
+        {page.path === 'overview' && !disabledModule && <OnboardingStrip />}
         <ErrorBoundary resetKey={path}>
           <Suspense
             fallback={<SpinnerBlock className="min-h-[260px]" label="正在加载页面" />}
@@ -415,16 +404,6 @@ export default function App() {
       <NotificationCenter />
       {cmdOpen && <Suspense fallback={null}><CommandPalette onClose={closePalette} items={cmdItems} actions={actions} seed={paletteSeed} onAlert={(target) => setNewAlert({ target })} /></Suspense>}
 
-      {guideOpen && (
-        <Suspense fallback={null}>
-          <OnboardingModal
-            open={guideOpen}
-            onClose={() => setGuideOpen(false)}
-            modules={modules}
-            onModulesChange={setModules}
-          />
-        </Suspense>
-      )}
     </div>
     </OverviewDataContext.Provider>
     </NewsProvider>

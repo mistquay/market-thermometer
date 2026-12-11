@@ -1274,3 +1274,9 @@ export type PMSetupState = {
   proxySet?: boolean
   reason?: 'off' | 'source' | 'proxy' | 'pending'
 }
+
+// ---- v4 P14：上手清单、“新功能”已读版本与粘贴代码加自选预览（GET/PUT /api/onboarding）----
+export type OnboardingResp = import('../onboarding/onboardingModel').OnboardingState & { updatedAt?: string }
+export type OnboardingUpdate = { mark?: string[]; collapsed?: boolean; dismissed?: boolean; whatsNewSeen?: string }
+export type WatchPreviewItem = { kind: 'stock' | 'fund'; code: string; name: string; watched?: boolean }
+export type WatchPreviewResp = { items: WatchPreviewItem[]; skipped: { token: string; reason: string }[]; truncated: boolean }

@@ -60,7 +60,7 @@ export function SimJournalPanel({ accountId, orders }: { accountId: number; orde
   return <section className="panel">
     <div className="panel-head"><strong>行为复盘统计</strong><span className="muted small">盈亏以卖出成交的已实现净额计算</span></div>
     {error && <ErrorState error={error} />}
-    {!data ? <div className="empty">{orders.some(o => o.status === 'filled') ? '正在读取成交统计…' : '有成交后即可开始复盘。'}</div> : !hasSales(data) ? <EmptyState title="还没有卖出成交：复盘统计按卖出的已实现盈亏计算，第一笔卖出成交后出现。" /> : <div className="grid gap-4 px-4 pb-4">
+    {!data ? <div className="empty">{orders.some(o => o.status === 'filled') ? '正在读取成交统计…' : '有成交后即可开始复盘。'}</div> : !hasSales(data) ? <EmptyState title="还没有卖出成交" hint="复盘统计按卖出的已实现盈亏计算，第一笔卖出成交后出现。" action={null} /> : <div className="grid gap-4 px-4 pb-4">
       <div><h3>复盘标签</h3>{data.tags.length ? <JournalTable rows={data.tags} label="标签" /> : <div className="muted">在成交行添加复盘标签后查看统计。</div>}</div>
       <div><h3>持有交易日</h3><JournalTable rows={data.holds} label="交易日" /></div>
       {data.months.length > 0 && <div><h3>月度已实现盈亏（元）</h3><EChart height={210} option={{

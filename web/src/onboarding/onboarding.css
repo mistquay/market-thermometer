@@ -1,0 +1,89 @@
+/* v4 P14：上手清单（顶栏“上手 n/m”、首页上手条、清单面板）与顶栏 ? 的新功能小点。
+   主题 token 统一在 styles.css；这里只放布局，选择器都以 onb- 开头，避免影响其它页面。 */
+@layer components {
+  .onb-chip { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong)); }
+  .onb-chip .onb-chip-count { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .onb-dot {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--bad);
+    box-shadow: 0 0 0 2px var(--panel);
+  }
+
+  .onb-bar { position: relative; height: 4px; border-radius: 999px; background: var(--bg-subtle); overflow: hidden; }
+  .onb-bar > i { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--accent); }
+
+  /* 首页上手条：一行，不挡首页首屏四块（高约 36px，可收起到顶栏） */
+  .onb-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    margin-bottom: 10px;
+    padding: 6px 10px;
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .onb-strip strong { color: var(--ink); font-weight: 600; }
+  .onb-strip .onb-bar { width: 72px; }
+  .onb-strip-next { display: inline-flex; min-width: 0; flex: 1 1 260px; align-items: center; gap: 6px; }
+  .onb-strip-next span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .onb-strip-actions { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; margin-left: auto; }
+  .onb-strip .btn { height: 26px; padding: 0 8px; font-size: 12px; }
+
+  /* 清单面板：顶栏下方右侧的非模态浮层（与 AI 副驾抽屉同一位置规则） */
+  .onb-panel {
+    position: fixed;
+    top: 56px;
+    right: 12px;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: min(440px, calc(100vw - 24px));
+    max-height: calc(100dvh - 72px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 14px 16px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-lg, 12px);
+    background: var(--panel);
+    box-shadow: 0 12px 32px color-mix(in srgb, #000 22%, transparent);
+    color: var(--ink);
+    font-size: 13px;
+  }
+  .onb-panel h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .onb-panel h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+  .onb-routine { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .onb-routine li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 2px 8px; padding: 8px; border-radius: var(--radius-sm); background: var(--bg-subtle); }
+  .onb-routine .onb-when { grid-row: span 2; align-self: start; padding: 1px 0; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 600; text-align: center; }
+  .onb-routine p { margin: 0; color: var(--ink-2); font-size: 12px; line-height: 1.55; }
+  .onb-items { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+  .onb-items li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px 8px; padding: 8px 4px; border-top: 1px solid var(--line); }
+  .onb-items li:first-child { border-top: 0; }
+  .onb-items .onb-check { margin-top: 1px; color: var(--ink-3); }
+  .onb-items li[data-done='true'] .onb-check { color: var(--ok); }
+  .onb-items li[data-done='true'] .onb-title { color: var(--ink-2); text-decoration: line-through; text-decoration-color: var(--ink-3); }
+  .onb-items .onb-why { margin: 2px 0 0; color: var(--ink-2); font-size: 12px; line-height: 1.55; }
+  .onb-items .onb-detail { margin-left: 6px; color: var(--ink-3); font-size: 11px; }
+  .onb-items .onb-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .onb-items .onb-actions .btn { height: 26px; padding: 0 8px; font-size: 12px; }
+  .onb-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 11px; }
+
+  /* 帮助与新功能 */
+  .onb-news { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+  .onb-news li { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+  .onb-news li p { margin: 2px 0 4px; color: var(--ink-2); font-size: 12px; line-height: 1.55; }
+
+  /* 粘贴代码加自选 */
+  .onb-paste textarea { width: 100%; min-height: 120px; padding: 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); font: 12px/1.5 var(--font-mono, ui-monospace, monospace); resize: vertical; }
+  .onb-paste ul { margin: 0; padding: 0; list-style: none; max-height: 220px; overflow-y: auto; }
+  .onb-paste li { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; font-size: 12px; }
+}

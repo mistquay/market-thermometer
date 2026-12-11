@@ -540,7 +540,7 @@ export default function DataPage() {
           {chartOption && series && series.points.length > 0 ? (
             <EChart option={chartOption} height={380} />
           ) : (
-            <EmptyState title="该指标尚未同步数据，在「同步与回填工具」里点「同步今日数据」即可拉取。" />
+            <EmptyState title="该指标尚未同步数据" hint="同步今日核心指标后这里会出现历史曲线。" action={{ label: '同步今日数据', onClick: () => void startSync(), disabled: running }} />
           )}
         </section>
       )}
