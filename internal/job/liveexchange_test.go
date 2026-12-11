@@ -268,7 +268,11 @@ func TestLiveExchangeBinanceRealFixturesPublish(t *testing.T) {
 
 // RO2：连接正常但消息全部不可解析（只有订阅回执）时，watchdog 超时推送一次
 // crypto_unavailable（reason=已连接但无可解析行情）并记入源健康；不断开连接。
+//
+// 不依赖墙钟节奏（-race 下调度慢、曾偶发失败）：服务端持续发回执直到测试结束，
+// 等待上限放宽到 10 秒；源健康在推送之后才记录，轮询等它落地而不是立即断言。
 func TestLiveExchangeWatchdogPublishesUnavailable(t *testing.T) {
+	done := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rw, closeConn := hijackHandshake(t, w, r)
 		defer closeConn()
@@ -276,13 +280,22 @@ func TestLiveExchangeWatchdogPublishesUnavailable(t *testing.T) {
 			return
 		}
 		ack := []byte(`{"result":null,"id":1}`)
-		for range 300 {
-			writeWSText(rw, ack)
-			time.Sleep(5 * time.Millisecond)
+		ticker := time.NewTicker(5 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				writeWSText(rw, ack)
+				if rw.Flush() != nil {
+					return
+				}
+			}
 		}
-		io.Copy(io.Discard, rw)
 	}))
 	defer srv.Close()
+	defer close(done)
 	h := NewLiveQuoteHub(nil, nil, func() bool { return false })
 	defer h.Close()
 	h.parseWatchdog = 100 * time.Millisecond
@@ -290,7 +303,7 @@ func TestLiveExchangeWatchdogPublishesUnavailable(t *testing.T) {
 	defer stop()
 	feed := exchangeFeed{source: "binance", market: "spot", symbols: []string{"BTCUSDT"},
 		urls: []string{"ws" + strings.TrimPrefix(srv.URL, "http")}, args: map[string]any{}, decode: decodeBinanceLive}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	go h.runExchange(ctx, feed, "")
 	select {
@@ -308,9 +321,14 @@ func TestLiveExchangeWatchdogPublishesUnavailable(t *testing.T) {
 	// 源健康：该地址记录一次失败（HTTP 200 但无可解析行情）。
 	host := strings.TrimPrefix(srv.URL, "http://")
 	found := false
-	for _, item := range ds.SourceHealthSnapshot() {
-		if item.Host == host && item.Failures > 0 && item.LastStatus == http.StatusOK {
-			found = true
+	for deadline := time.Now().Add(5 * time.Second); !found && time.Now().Before(deadline); {
+		for _, item := range ds.SourceHealthSnapshot() {
+			if item.Host == host && item.Failures > 0 && item.LastStatus == http.StatusOK {
+				found = true
+			}
+		}
+		if !found {
+			time.Sleep(10 * time.Millisecond)
 		}
 	}
 	if !found {
