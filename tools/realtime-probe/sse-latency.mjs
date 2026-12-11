@@ -146,11 +146,11 @@ try {
     distinctSnapshotToBrowserMs: summary(firstLag),
     receiveToPaintMs: summary(paint),
     interArrivalMs: summary(gaps),
-    sample: quotes.slice(0, 40),
+    quotes,
     video: video ? await video.path() : null,
   }
   writeFileSync(join(OUT, 'samples.json'), JSON.stringify(out, null, 2))
-  console.log(JSON.stringify({ ...out, sample: undefined }, null, 2))
+  console.log(JSON.stringify({ ...out, quotes: undefined }, null, 2))
   console.log(`输出目录：${OUT}`)
 } finally {
   await browser.close()

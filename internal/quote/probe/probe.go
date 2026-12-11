@@ -56,7 +56,7 @@ type Config struct {
 	Skip       map[string]bool
 }
 
-// DefaultConfig 是默认参数：一轮约 4–5 分钟，对通达信每秒不超过约 2.5 次调用、对腾讯每秒不超过 1 次。
+// DefaultConfig 是默认参数：一轮约 6 分钟，对通达信每秒不超过约 2.5 次调用、对腾讯每秒不超过 1 次。
 func DefaultConfig() Config {
 	return Config{
 		Focus:      Sec{1, "600519"},
