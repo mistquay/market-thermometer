@@ -28,6 +28,8 @@ type NewsRecord struct {
 	Read  bool              `json:"read"`
 	Mine  bool              `json:"mine"`
 	Names map[string]string `json:"names,omitempty"`
+	// v4 P10：AI 摘要与影响判断（同簇任意来源已有的摘要）；没有摘要为 nil。是否展示由 web 层按 AI 开关决定。
+	AI *NewsAIDigest `json:"ai,omitempty"`
 }
 
 type NewsQuery struct {
@@ -75,6 +77,9 @@ CREATE INDEX IF NOT EXISTS news_code_ts ON news_code(code,ts);`)
 		return err
 	}
 	if err := s.migrateNewsLLMColumns(); err != nil {
+		return err
+	}
+	if err := s.migrateNewsAIColumns(); err != nil {
 		return err
 	}
 	rows, err := s.db.Query(`PRAGMA table_info(news_code)`)
@@ -344,7 +349,7 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 	}
 	collapse := q.Collapse == "cluster" && q.Since == 0 && q.After == 0
 	cols := `n.id,n.source,n.ts,n.title,n.content,n.url,n.codes,n.tags,n.importance,n.cluster_id,n.market,n.first_seen,n.llm_sentiment,n.llm_sectors,n.llm_confidence,n.category,` +
-		newsReadSQL(readFloor) + `,` + newsMineSQL
+		newsReadSQL(readFloor) + `,` + newsMineSQL + `,` + newsDigestSQL
 	query := `SELECT ` + cols + `
 FROM news_item n WHERE ` + strings.Join(where, " AND ")
 	if collapse {
@@ -368,15 +373,15 @@ FROM ranked n WHERE n.rn=1` + beforeWhere
 	out := []NewsRecord{}
 	for rows.Next() {
 		var item ds.NewsItem
-		var codes, tags, llmSectors string
+		var codes, tags, llmSectors, digest string
 		var read, mine bool
-		if err := rows.Scan(&item.ID, &item.Source, &item.TS, &item.Title, &item.Content, &item.URL, &codes, &tags, &item.Importance, &item.ClusterID, &item.Market, &item.FirstSeen, &item.LLMSentiment, &llmSectors, &item.LLMConfidence, &item.Category, &read, &mine); err != nil {
+		if err := rows.Scan(&item.ID, &item.Source, &item.TS, &item.Title, &item.Content, &item.URL, &codes, &tags, &item.Importance, &item.ClusterID, &item.Market, &item.FirstSeen, &item.LLMSentiment, &llmSectors, &item.LLMConfidence, &item.Category, &read, &mine, &digest); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(codes), &item.Codes)
 		_ = json.Unmarshal([]byte(tags), &item.Tags)
 		_ = json.Unmarshal([]byte(llmSectors), &item.LLMsectors)
-		out = append(out, NewsRecord{NewsItem: item, Read: read, Mine: mine})
+		out = append(out, NewsRecord{NewsItem: item, Read: read, Mine: mine, AI: parseNewsDigest(digest)})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

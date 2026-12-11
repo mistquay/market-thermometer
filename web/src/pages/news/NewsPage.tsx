@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalLink, Search, Settings2 } from 'lucide-react'
-import { api, type NewsItem } from '../../api'
+import { api, type NewsAIResp, type NewsItemWithAI } from '../../api'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
+import { useQuery } from '../../hooks/useQuery'
 import { resolveHash } from '../../navigationModel'
 import { newsHeadline, newsLLMLabel, safeExternalURL } from '../../newsLogic'
 import { sourceLabel, useNews } from '../../newsStore'
@@ -14,6 +15,10 @@ import { hashHref } from '../../ui/stateViewsModel'
 import { useToast } from '../../ui/Feedback'
 import { NotifySettings } from './NotifySettings'
 import { NewsActions } from './NewsActions'
+import { NewsAIDigest } from './NewsAIDigest'
+import { TodayTopStrip } from './TodayTopStrip'
+import { HelpTip } from '../../ui/HelpTip'
+import { trackShort } from './newsAIModel'
 import { LEVEL_OPTIONS, changeText, groupByTime, newsRouteHash, parseNewsRoute, stepSelection, type NewsPageState } from './newsPageModel'
 import './news.css'
 
@@ -82,13 +87,16 @@ export default function NewsPage() {
   const { counts, markRead, markUnread, markAllRead, readVersion, subscribe, sources: enabledSources, history } = useNews()
   const hasMine = (counts?.mine.total ?? 0) > 0
   const [route, setRoute] = useRoute(hasMine)
-  const [items, setItems] = useState<NewsItem[]>([])
+  const [items, setItems] = useState<NewsItemWithAI[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [hasMore, setHasMore] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [fresh, setFresh] = useState(0)
-  const [detailItem, setDetailItem] = useState<NewsItem | null>(null)
+  const [detailItem, setDetailItem] = useState<NewsItemWithAI | null>(null)
+  // v4 P10：资讯 AI 是否生效与方向判断战绩（摘要位、3 件事、列表方向标签共用，进页读一次）。
+  // 读不到时摘要位按规则版显示。
+  const aiState: NewsAIResp | null = useQuery('news-ai', () => api.newsAI(), { staleMs: 60_000 }).data ?? null
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [query, setQuery] = useState(route.q)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -107,7 +115,7 @@ export default function NewsPage() {
 
   const { category, level, unread, q } = route
   const sourcesKey = route.sources.join(',')
-  const requestOptions = useCallback((before?: NewsItem) => ({
+  const requestOptions = useCallback((before?: NewsItemWithAI) => ({
     category, minImportance: level || undefined, unread: unread || undefined, q: q || undefined,
     collapse: 'cluster' as const, limit: PAGE, before: before ? `${before.ts},${before.id}` : undefined,
     sources: sourcesKey ? sourcesKey.split(',') : undefined,
@@ -189,7 +197,7 @@ export default function NewsPage() {
     return () => { alive = false }
   }, [selectedID, items, detailItem, loading])
 
-  const select = useCallback((item: NewsItem) => {
+  const select = useCallback((item: NewsItemWithAI) => {
     setRoute({ id: item.id })
     if (!item.read) {
       setItems(list => list.map(entry => clusterKey(entry) === clusterKey(item) ? { ...entry, read: true } : entry))
@@ -197,7 +205,7 @@ export default function NewsPage() {
     }
   }, [markRead, setRoute])
 
-  const toggleRead = useCallback((item: NewsItem) => {
+  const toggleRead = useCallback((item: NewsItemWithAI) => {
     const next = !item.read
     setItems(list => list.map(entry => clusterKey(entry) === clusterKey(item) ? { ...entry, read: next } : entry))
     setDetailItem(current => current && clusterKey(current) === clusterKey(item) ? { ...current, read: next } : current)
@@ -252,7 +260,9 @@ export default function NewsPage() {
         </div>
       </div>
 
-      <dl className="news-kpis" data-ux-block="news-kpis" aria-label="资讯概况">
+      <TodayTopStrip ai={aiState} onOpen={item => { setDetailItem(item); select(item) }} />
+
+      <dl className="news-kpis" data-ux-block="news-kpis" data-help-key="news-kpis" aria-label="资讯概况">
         <div><dt>24 小时资讯（同一事件已合并）</dt><dd className="mono">{counts ? counts.all.total : '…'}</dd></div>
         <div><dt>与我相关</dt><dd className="mono">{counts ? <>{counts.mine.total}{counts.mine.unread > 0 && <span className="news-kpi-sub">{counts.mine.unread} 未读</span>}</> : '…'}</dd></div>
         <div><dt>重要 / 紧急</dt><dd className="mono">{counts ? <>{counts.all.important}<span className="news-kpi-sep">/</span><span className={counts.all.urgent ? 'text-[var(--bad)]' : ''}>{counts.all.urgent}</span></> : '…'}</dd></div>
@@ -261,7 +271,8 @@ export default function NewsPage() {
       </dl>
 
       <div className="news-grid">
-        <aside className="panel news-filters" aria-label="资讯筛选" data-ux-block="news-filters">
+        <aside className="panel news-filters" aria-label="资讯筛选" data-ux-block="news-filters" data-help-key="news-filters">
+          <div className="news-filters-head"><span>筛选</span><HelpTip helpKey="news-filters" label="资讯筛选" /></div>
           <form className="news-search" role="search" onSubmit={event => { event.preventDefault(); submitSearch() }}>
             <Search className="h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden />
             <input ref={searchRef} className="input h-7 w-full" type="search" placeholder="搜索标题和正文（/）" value={query} onChange={event => setQuery(event.target.value)} onBlur={() => { if (query.trim() !== route.q) submitSearch() }} aria-label="搜索资讯标题和正文" />
@@ -298,11 +309,12 @@ export default function NewsPage() {
           <button type="button" className="btn btn-ghost mt-3 h-7 justify-start px-2 text-xs" onClick={() => setSettingsOpen(true)}><Settings2 className="h-3.5 w-3.5" aria-hidden />通知设置…</button>
         </aside>
 
-        <section className="panel news-list" aria-label="资讯列表" data-ux-block="news-list">
+        <section className="panel news-list" aria-label="资讯列表" data-ux-block="news-list" data-help-key="news-list">
           <header className="news-list-head">
             <strong>{CATEGORY_LABEL[route.category]}</strong>
             <span className="muted text-[11px]">{route.category === 'all' ? '与自选持仓无关的普通公告不在这里，去“公司公告”看全部' : CATEGORY_HINT[route.category]}{route.q && ` · 搜索“${route.q}”`}</span>
             <button type="button" className="btn btn-ghost ml-auto h-6 px-2 text-[11px]" disabled={(unreadOf(route.category)?.unread ?? 0) === 0} onClick={() => { void markAllRead(route.category) }}>全部标为已读</button>
+            <HelpTip helpKey="news-list" label="资讯列表" />
           </header>
           {fresh > 0 && <button type="button" className="news-fresh" onClick={() => { void load() }}>有 {fresh} 条新资讯 · 点击刷新</button>}
           <div ref={listRef} className="news-list-body">
@@ -312,15 +324,15 @@ export default function NewsPage() {
                   : groups.map(group => (
                     <div key={group.label}>
                       <div className="news-group">{group.label}</div>
-                      {group.items.map(item => <NewsRow key={item.id} item={item} selected={item.id === selectedID} quotes={quotes} onSelect={() => select(item)} />)}
+                      {group.items.map(item => <NewsRow key={item.id} item={item} selected={item.id === selectedID} quotes={quotes} ai={aiState} onSelect={() => select(item)} />)}
                     </div>
                   ))}
             {hasMore && items.length > 0 && <div className="p-3"><button type="button" className="btn btn-ghost h-7 text-xs" disabled={loadingMore} onClick={() => { void loadMore() }}>{loadingMore ? '加载中…' : '加载更早的资讯'}</button></div>}
           </div>
         </section>
 
-        <section className="panel news-detail" aria-label="资讯详情" data-ux-block="news-detail">
-          {selected ? <NewsDetail item={selected} quotes={quotes} onToggleRead={() => toggleRead(selected)} />
+        <section className="panel news-detail" aria-label="资讯详情" data-ux-block="news-detail" data-help-key="news-detail">
+          {selected ? <NewsDetail item={selected} quotes={quotes} ai={aiState} onToggleRead={() => toggleRead(selected)} />
             : <div className="p-4"><EmptyState title="选一条资讯看详情" hint="点左边列表里的任意一条，或按 J / K 上下切换。详情里有全文、全部来源、关联证券的实时涨跌和同类事件的历史表现。" /></div>}
         </section>
       </div>
@@ -334,7 +346,7 @@ export default function NewsPage() {
   )
 }
 
-function NewsRow({ item, selected, quotes, onSelect }: { item: NewsItem; selected: boolean; quotes: Record<string, Quote>; onSelect: () => void }) {
+function NewsRow({ item, selected, quotes, ai, onSelect }: { item: NewsItemWithAI; selected: boolean; quotes: Record<string, Quote>; ai: NewsAIResp | null; onSelect: () => void }) {
   const codes = item.codes.filter(code => /^\d{6}$/.test(code)).slice(0, 3)
   const count = sourceCount(item.sources, item.source)
   const text = newsHeadline(item)
@@ -352,13 +364,16 @@ function NewsRow({ item, selected, quotes, onSelect }: { item: NewsItem; selecte
         <span className="tag tag-muted">{item.mine ? '与我相关' : categoryLabel(item.category)}</span>
         {codes.map(code => <span key={code} className="inline-flex items-baseline gap-1"><SecName code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id)} /><QuoteChange quote={quotes[code]} /></span>)}
         <span className="muted">{count > 1 ? `${count} 个来源` : sourceLabel(item.source)}</span>
-        {newsLLMLabel(item) && <span className={`tag ${item.llmSentiment === '利好' ? 'tag-up' : 'tag-down'}`}>{newsLLMLabel(item)}</span>}
+        {/* v4 P10：方向判断不配色（方案 8.5），旁边紧跟战绩或“尚无战绩” */}
+        {item.ai && (item.ai.direction === '利好' || item.ai.direction === '利空')
+          ? <span className="tag tag-muted" title={ai?.track.text}>AI 判断：{item.ai.direction} · {trackShort(ai?.track)}</span>
+          : !item.ai && newsLLMLabel(item) && <span className="tag tag-muted">{newsLLMLabel(item)}</span>}
       </div>
     </article>
   )
 }
 
-function NewsDetail({ item, quotes, onToggleRead }: { item: NewsItem; quotes: Record<string, Quote>; onToggleRead: () => void }) {
+function NewsDetail({ item, quotes, ai, onToggleRead }: { item: NewsItemWithAI; quotes: Record<string, Quote>; ai: NewsAIResp | null; onToggleRead: () => void }) {
   const toast = useToast()
   const [feedback, setFeedback] = useState('')
   const url = safeExternalURL(item.url)
@@ -379,9 +394,11 @@ function NewsDetail({ item, quotes, onToggleRead }: { item: NewsItem; quotes: Re
         <span className="mono">{new Date(item.ts).toLocaleString('zh-CN', { hour12: false })}</span>
         <span>{item.mine ? '与我相关 · ' : ''}{categoryLabel(item.category)}</span>
         <span>{sources.length} 个来源</span>
+        <HelpTip helpKey="news-detail" label="资讯详情" className="ml-auto" />
       </div>
       <h2 className="news-detail-title">{levelTag(item.importance)}{text.headline || '（无标题）'}</h2>
       <p className="muted m-0 text-[11px]">来源：{sources.map(sourceLabel).join('、')}{url && <> · <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5">查看原文<ExternalLink className="h-3 w-3" aria-hidden /></a></>}</p>
+      <NewsAIDigest item={item} ai={ai} />
       <div className="news-content">{text.body || '这条资讯只有标题，没有正文。'}</div>
       {codes.length > 0 && (
         <div className="news-detail-secs">
@@ -389,8 +406,8 @@ function NewsDetail({ item, quotes, onToggleRead }: { item: NewsItem; quotes: Re
           {codes.map(code => <span key={code} className="inline-flex items-baseline gap-1"><SecName code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id)} /><QuoteChange quote={quotes[code]} /></span>)}
         </div>
       )}
-      <div className="news-history" data-ux-block="news-track-record">
-        <div className="mb-1 text-sm font-semibold">同类事件之后发生了什么</div>
+      <div className="news-history" data-ux-block="news-track-record" data-help-key="news-track-record">
+        <div className="mb-1 flex items-center gap-1 text-sm font-semibold">同类事件之后发生了什么<HelpTip helpKey="news-track-record" label="同类事件之后发生了什么" /></div>
         <p className="muted m-0 mb-1.5 text-[11px]">口径：重要及紧急、关联个股的资讯，发布后 5 个交易日相关个股的表现（信号战绩，回测与上线后真实跟踪分开）。样本不足时只显示已累计次数，先别只凭一条资讯下单。</p>
         <TrackRecordChip kind="news" horizon={5} />
         {firstCode && <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]"><span className="muted">只看 {item.names?.[firstCode] ?? firstCode}：</span><TrackRecordChip kind="news" subject={firstCode} horizon={5} /></div>}

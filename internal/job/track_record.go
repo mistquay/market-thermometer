@@ -227,6 +227,48 @@ func RecordNewsSignals(ctx context.Context, st *store.Store, items []ds.NewsItem
 	}
 }
 
+// RecordNewsAISignals 记录资讯 AI 的方向判断（v4 P10，决策 D4）：利好 / 利空的摘要按影响对象各记一条，
+// 同一资讯簇对同一对象只记一次。个股的评估基准是它发出时所属的主行业（等权成分），行业对象的基准是沪深300；
+// 对象类型写进 payload（通达信行业板块代码同样是六位数字，不能靠代码形状区分）。返回新写入的条数。
+func RecordNewsAISignals(ctx context.Context, st *store.Store, item ds.NewsItem, d store.NewsAIDigest, now time.Time) int {
+	if st == nil || !d.Directional() {
+		return 0
+	}
+	dir := 1
+	if d.Direction == store.NewsDirDown {
+		dir = -1
+	}
+	cluster := item.ClusterID
+	if cluster == "" {
+		cluster = item.ID
+	}
+	n := 0
+	for _, t := range d.Targets {
+		payload := map[string]any{"dir": dir, "direction": d.Direction, "targetType": t.Type, "name": t.Name,
+			"newsId": item.ID, "clusterId": cluster, "importance": item.Importance}
+		switch t.Type {
+		case store.NewsTargetStock:
+			if !isAShareCode(t.Code) {
+				continue
+			}
+			if b, ok, err := st.StockPrimaryIndustry(ctx, t.Code); err == nil && ok {
+				payload["bench"], payload["benchName"] = b.Code, b.Name
+			}
+		case store.NewsTargetIndustry:
+			if t.Code == "" {
+				continue
+			}
+		default:
+			continue
+		}
+		if appendSignal(ctx, st, store.SignalRecord{Kind: store.SignalNewsAI, Subject: t.Code, EmittedAt: now, TradeDate: shanghaiDate(now),
+			DedupKey: "news_ai:" + cluster + ":" + t.Type + ":" + t.Code}, payload) {
+			n++
+		}
+	}
+	return n
+}
+
 // ---------- 评估侧 ----------
 
 // trackSeries 是按日期升序的价格序列（复权价，基准任意）。
@@ -282,17 +324,43 @@ type trackSpec struct {
 	directional bool     // 是否计命中率
 	excess      bool     // 是否有超额
 	vsHold      bool     // 超额 = 收益 − 满仓沪深300（仓位建议）
+
+	// v4 P10 资讯 AI 方向判断（news_ai）用：
+	board       string   // 标的是这个行业板块的等权成分（codes 由 evaluateBatch 按成分抽样填入）
+	benchBoard  string   // 超额基准是这个行业板块的等权成分（benchCodes 由 evaluateBatch 填入）；空为沪深300
+	benchCodes  []string // 行业基准篮子
+	lenient     bool     // 篮子标的：个别成分期末没行情时跳过它，而不是整条等待
+	hitOnExcess bool     // 命中按“方向 × 超额 > 0”判，而不是标的自身涨跌
 }
 
 func specOf(rec store.SignalRecord) (trackSpec, bool) {
 	var p struct {
-		Weight *float64 `json:"weight"`
-		Side   int      `json:"side"`
-		Dir    int      `json:"dir"`
-		Codes  []string `json:"codes"`
+		Weight     *float64 `json:"weight"`
+		Side       int      `json:"side"`
+		Dir        int      `json:"dir"`
+		Codes      []string `json:"codes"`
+		TargetType string   `json:"targetType"`
+		Bench      string   `json:"bench"`
 	}
 	_ = json.Unmarshal(rec.Payload, &p)
 	switch rec.Kind {
+	case store.SignalNewsAI:
+		if p.Dir != 1 && p.Dir != -1 {
+			return trackSpec{}, false
+		}
+		switch p.TargetType {
+		case store.NewsTargetStock:
+			if !isAShareCode(rec.Subject) {
+				return trackSpec{}, false
+			}
+			return trackSpec{codes: []string{rec.Subject}, exposure: float64(p.Dir), directional: true, excess: true, hitOnExcess: true, benchBoard: p.Bench}, true
+		case store.NewsTargetIndustry:
+			if rec.Subject == "" {
+				return trackSpec{}, false
+			}
+			return trackSpec{board: rec.Subject, exposure: float64(p.Dir), directional: true, excess: true, hitOnExcess: true, lenient: true}, true
+		}
+		return trackSpec{}, false
 	case store.SignalPosition:
 		if p.Weight == nil {
 			return trackSpec{}, false
@@ -372,6 +440,50 @@ func evaluateSignal(rec store.SignalRecord, spec trackSpec, in trackInput, horiz
 	return out
 }
 
+type trackLeg struct {
+	s  trackSeries
+	p0 float64
+}
+
+// trackBasketMin 是宽松篮子（行业成分）至少要有的有效成分数。
+const trackBasketMin = 5
+
+// basketLegs 取篮子里能评估的成分（入场价有效）。严格模式（选股篮子、单只个股）：任何一只期末行情还没同步就整条等待；
+// 宽松模式（行业成分）：期末没行情的成分跳过，有效成分不足 trackBasketMin（或不足篮子大小）时等待；
+// 期末之后市场又过了 trackStaleDays 个交易日仍无行情的按最后价格结算（不剔除，避免幸存者偏差）。
+func basketLegs(codes []string, lenient bool, in trackInput, e, x int) ([]trackLeg, bool) {
+	entry, exit := in.cal[e], in.cal[x]
+	stale := len(in.cal)-1-x >= trackStaleDays
+	var legs []trackLeg
+	for _, code := range codes {
+		s, ok := in.stocks[code]
+		if !ok {
+			if len(codes) == 1 {
+				return nil, false
+			}
+			continue // 篮子里本地没有行情的代码（如当时新上市）不计入
+		}
+		if s.last() < exit && !in.delisted[code] && !stale {
+			if lenient {
+				continue
+			}
+			return nil, false // 期末行情还没同步：未到期
+		}
+		p0, ok := s.asOf(entry)
+		if !ok || p0 <= 0 {
+			continue
+		}
+		legs = append(legs, trackLeg{s, p0})
+	}
+	if len(legs) == 0 {
+		return nil, false
+	}
+	if lenient && !stale && len(legs) < min(trackBasketMin, len(codes)) {
+		return nil, false
+	}
+	return legs, true
+}
+
 func evaluateHorizon(spec trackSpec, in trackInput, e, x int) (store.SignalOutcome, bool) {
 	entry, exit := in.cal[e], in.cal[x]
 	b0, ok := in.bench.asOf(entry)
@@ -386,29 +498,8 @@ func evaluateHorizon(spec trackSpec, in trackInput, e, x int) (store.SignalOutco
 			path = append(path, b/b0)
 		}
 	} else {
-		type leg struct {
-			s  trackSeries
-			p0 float64
-		}
-		var legs []leg
-		for _, code := range spec.codes {
-			s, ok := in.stocks[code]
-			if !ok {
-				if len(spec.codes) == 1 {
-					return store.SignalOutcome{}, false
-				}
-				continue // 选股篮子里本地没有行情的代码（如当时新上市）不计入
-			}
-			if s.last() < exit && !in.delisted[code] && len(in.cal)-1-x < trackStaleDays {
-				return store.SignalOutcome{}, false // 期末行情还没同步：未到期
-			}
-			p0, ok := s.asOf(entry)
-			if !ok || p0 <= 0 {
-				continue
-			}
-			legs = append(legs, leg{s, p0})
-		}
-		if len(legs) == 0 {
+		legs, ok := basketLegs(spec.codes, spec.lenient, in, e, x)
+		if !ok {
 			return store.SignalOutcome{}, false
 		}
 		for i := e; i <= x; i++ {
@@ -422,6 +513,19 @@ func evaluateHorizon(spec trackSpec, in trackInput, e, x int) (store.SignalOutco
 	}
 	bx, _ := in.bench.asOf(exit)
 	benchRet := bx/b0 - 1
+	if len(spec.benchCodes) > 0 {
+		// 行业基准（等权成分）；成分期末行情没到齐时等一等，过了陈旧期仍凑不齐就退回沪深300。
+		if legs, ok := basketLegs(spec.benchCodes, true, in, e, x); ok {
+			sum := 0.0
+			for _, l := range legs {
+				p, _ := l.s.asOf(exit)
+				sum += p / l.p0
+			}
+			benchRet = sum/float64(len(legs)) - 1
+		} else if len(in.cal)-1-x < trackStaleDays {
+			return store.SignalOutcome{}, false
+		}
+	}
 	subjectRet := path[len(path)-1] - 1
 
 	o := store.SignalOutcome{EntryDate: entry, ExitDate: exit, Ret: spec.exposure * subjectRet}
@@ -433,7 +537,13 @@ func evaluateHorizon(spec trackSpec, in trackInput, e, x int) (store.SignalOutco
 		v := spec.exposure * (subjectRet - benchRet)
 		o.Excess = &v
 	}
-	if spec.directional {
+	switch {
+	case spec.directional && spec.hitOnExcess:
+		if o.Excess != nil && *o.Excess != 0 {
+			hit := *o.Excess > 0
+			o.Hit = &hit
+		}
+	case spec.directional:
 		lean := spec.exposure - spec.neutral
 		if lean != 0 && subjectRet != 0 {
 			hit := lean*subjectRet > 0
@@ -475,25 +585,81 @@ func EvaluateTrackRecord(ctx context.Context, st *store.Store, hub *ds.Hub, now 
 
 var trackEvalBatch = 2000 // 每页评估的信号数（测试可调小）
 
+// trackBasketCap 是行业等权篮子的成分上限：成分更多时按代码顺序等距抽样（沪深两市都能抽到），控制读取量。
+const trackBasketCap = 60
+
+// sampleBasket 从按代码升序的成分里等距抽取至多 n 只（确定性，便于复算）。
+func sampleBasket(codes []string, n int) []string {
+	var valid []string
+	for _, c := range codes {
+		if isAShareCode(c) {
+			valid = append(valid, c)
+		}
+	}
+	if len(valid) <= n {
+		return valid
+	}
+	out := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		out = append(out, valid[i*len(valid)/n])
+	}
+	return out
+}
+
 func evaluateBatch(ctx context.Context, st *store.Store, hub *ds.Hub, pending []store.SignalRecord, now time.Time) (int, error) {
 	var recs []store.SignalRecord
 	var specs []trackSpec
 	ids := make([]int64, 0, len(pending))
 	earliest := map[string]string{}
 	minDate := ""
+	members := map[string][]string{} // 行业板块 → 抽样成分（同一批里只读一次）
+	boardBasket := func(board string) ([]string, error) {
+		if v, ok := members[board]; ok {
+			return v, nil
+		}
+		all, err := st.BoardMembers(ctx, board)
+		if err != nil {
+			return nil, err
+		}
+		members[board] = sampleBasket(all, trackBasketCap)
+		return members[board], nil
+	}
 	for _, rec := range pending {
 		spec, ok := specOf(rec)
 		if !ok {
 			continue
+		}
+		if spec.board != "" {
+			codes, err := boardBasket(spec.board)
+			if err != nil {
+				return 0, err
+			}
+			if len(codes) == 0 {
+				continue // 板块成分已不在库里：没法评估
+			}
+			spec.codes = codes
+		}
+		if spec.benchBoard != "" {
+			codes, err := boardBasket(spec.benchBoard)
+			if err != nil {
+				return 0, err
+			}
+			for _, c := range codes {
+				if c != rec.Subject { // 基准不含标的自己
+					spec.benchCodes = append(spec.benchCodes, c)
+				}
+			}
 		}
 		recs, specs, ids = append(recs, rec), append(specs, spec), append(ids, rec.ID)
 		d := shanghaiDate(rec.EmittedAt)
 		if minDate == "" || d < minDate {
 			minDate = d
 		}
-		for _, c := range spec.codes {
-			if v, ok := earliest[c]; !ok || d < v {
-				earliest[c] = d
+		for _, list := range [][]string{spec.codes, spec.benchCodes} {
+			for _, c := range list {
+				if v, ok := earliest[c]; !ok || d < v {
+					earliest[c] = d
+				}
 			}
 		}
 	}
