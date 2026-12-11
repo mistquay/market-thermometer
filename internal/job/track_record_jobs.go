@@ -241,8 +241,10 @@ const PresetBacktestVersion = 3
 // Usable 判断摘要能否作为方案战绩展示；不能时给出白话原因。
 func (b *PresetBacktest) Usable() (bool, string) {
 	switch {
-	case b == nil || b.Version < PresetBacktestVersion:
+	case b == nil:
 		return false, "回测在后台计算中（收盘后全市场日线到齐时自动开始）"
+	case b.Version < PresetBacktestVersion:
+		return false, "回测口径已更新，后台正在重算（每 15 分钟算一个方案，约 1.5 小时内全部出结果）"
 	case b.From == "":
 		reason := "回测没有算出结果"
 		if len(b.Warnings) > 0 {
