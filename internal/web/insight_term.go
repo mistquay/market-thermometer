@@ -257,7 +257,7 @@ func termExampleRule(p *facts.Pack) string {
 		subjectTerm = k
 	}
 
-	head := "结论：以 " + name + " 为例，"
+	head := "结论：以 " + name + "为例，"
 	var lines []string
 	missing := "暂无数据，换一只有估值数据的股票再看。"
 	switch subjectTerm {

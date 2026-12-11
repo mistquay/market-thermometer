@@ -84,7 +84,7 @@ func (c aiChatContext) empty() bool { return c == aiChatContext{} }
 // aiPageNames 是页面键（前端 navigationModel.ts 的 PAGE_META.path）到用户可读页面名的映射。
 // v4 P13：补全全部页面（含 v4 新增的云图、永续与资金费率）；没登记的页面不把原始键写进提示词（单测与前端页面表对齐）。
 var aiPageNames = map[string]string{
-	"overview": "今日市场", "cloud": "大盘云图", "quote": "自选与看盘（K 线）", "funds": "场外基金", "news": "资讯",
+	"overview": "今日市场", "cloud": "大盘云图", "quote": "自选与看盘 · K 线看盘", "funds": "场外基金", "news": "资讯",
 	"screener": "选股", "backtest": "策略回测", "signals": "信号战绩", "sim": "持仓与模拟盘", "portfolio": "目标组合与定投",
 	"calendar": "事件日历", "research": "研究首页", "valuation": "估值与温度计", "history": "估值与历史",
 	"temperature-lab": "温度计实验室", "factors": "因子研究", "combo": "多策略母组合", "ai": "AI 工作台", "notes": "研究笔记",
