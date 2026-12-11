@@ -119,6 +119,7 @@ type Server struct {
 	mcp                  mcpRemote // WP-13 远程只读 MCP（/api/mcp）的限流与信号量
 	home                 homeState // V8 首页“今日”：全市场扫描、指数报价、我的今天的缓存与推送
 	homeIdx              homeIndexState
+	newsCountsCache      newsCountsCache // v4 P1：news/counts 10 秒结果缓存（入库、已读时失效）
 }
 
 var requestSequence atomic.Uint64
@@ -165,6 +166,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	if opt.News != nil {
 		newsHub := opt.News
 		newsHub.SetPublisher(func(item ds.NewsItem) {
+			srv.newsCountsCache.invalidate() // v4 P1：新增或升级的资讯会改变计数
 			srv.liveQuotes.PublishNewsEvent(srv.newsEvent(newsHub, item))
 		})
 	}
