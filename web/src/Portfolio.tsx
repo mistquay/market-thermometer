@@ -16,6 +16,7 @@ import { benchmarkSourceLabel, industrySourceLabel } from './tdxView'
 import { AIDiagnosePortfolioButton } from './ui/AIWorkflowButtons'
 import { EmptyState, ErrorState } from './ui/StateViews'
 import { Panel } from './ui/Panel'
+import { HelpTip } from './ui/HelpTip'
 import { KpiStrip } from './ui/KpiStrip'
 import { replaceHashQuery } from './hashRoute'
 import { SecName } from './ui/SecName'
@@ -145,9 +146,10 @@ export default function Portfolio() {
             <Editor draft={draft} setDraft={setDraft} onSave={save} onCancel={() => setDraft(null)} />
           ) : current ? (
             <>
-              <section className="panel">
+              <section className="panel" data-ux-block="plan-settings">
                 <div className="panel-head">
                   <strong>{current.name}</strong>
+                  <HelpTip helpKey="plan-settings" label="组合设置" />
                   <span className="muted">{current.note}</span>
                   <span style={{ flex: 1 }} />
                   <label className="flex items-center gap-1.5 text-xs text-[var(--ink-2)]">
@@ -457,9 +459,10 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
           </div>
         </section>
       )}
-      <section className="panel chart-panel">
+      <section className="panel chart-panel" data-ux-block="plan-nav">
         <div className="panel-head">
           <strong>净值与回撤</strong>
+          <HelpTip helpKey="plan-nav" label="净值与回撤" />
           <span className="muted">
             {r.from} ~ {r.to}，{r.dates.length} 个交易日
             {r.rebalances ? `，再平衡 ${r.rebalances} 次` : ''}
@@ -469,8 +472,8 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
         </div>
         {navOption && <EChart option={navOption} height={420} />}
       </section>
-      <section className="panel">
-        <div className="panel-head"><strong>持仓</strong><span className="muted">{contributionNote(r)}</span></div>
+      <section className="panel" data-ux-block="plan-holdings">
+        <div className="panel-head"><strong>持仓</strong><HelpTip helpKey="plan-holdings" label="组合持仓与贡献" /><span className="muted">{contributionNote(r)}</span></div>
         <div className="table-scroll"><table className="table static">
           <thead><tr><th>证券</th><th className="num">初始权重</th><th className="num">期末权重</th><th className="num">区间收益</th><th className="num">贡献</th><th className="num">年化波动</th><th className="num">最大回撤</th><th>本地数据</th></tr></thead>
           <tbody>

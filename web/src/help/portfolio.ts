@@ -67,6 +67,31 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
     track: '不涉及信号，没有战绩。',
     terms: ['riskQuota'],
   },
+  // v4 P16：目标组合与定投的面板 ⓘ。
+  'plan-settings': {
+    title: '组合设置',
+    what: '当前目标组合的再平衡方式（不平衡、按月、按季、按年）、月定投金额与交易成本，改了立即重新分析。',
+    aim: 'time',
+    helps: '用不同的再平衡与定投设置对比同一组合的收益和回撤，找到自己执行得了的方式。',
+    source: '本地日线（前复权）按目标权重回放，基准为沪深300；不连接任何真实账户。',
+    track: '不涉及信号，没有战绩。',
+  },
+  'plan-nav': {
+    title: '净值与回撤',
+    what: '组合与沪深300 的净值曲线、回撤曲线；标题里写着区间、交易日数、再平衡次数与累计交易成本。',
+    aim: 'risk',
+    helps: '看最大回撤有多深、多久才修复，判断自己拿不拿得住这个组合。',
+    source: '本地日线（前复权）按目标权重回放；区间内缺数据的证券在“数据截断提示”里写明。',
+    track: '不涉及信号，没有战绩。',
+  },
+  'plan-holdings': {
+    title: '组合持仓与贡献',
+    what: '每个成分的初始与期末权重、区间收益、对组合收益的贡献、波动与最大回撤。',
+    aim: 'sell',
+    helps: '看清收益主要来自谁、风险主要来自谁；贡献小但回撤大的成分值得重新考虑。',
+    source: '本地日线（前复权）按目标权重回放。',
+    track: '不涉及信号，没有战绩。',
+  },
   'calendar-events': {
     title: '事件列表',
     what: '自选和组合持仓的财报、除权除息、业绩预告、限售解禁、股东增减持、回购、机构调研等事件，按日期排序。',
@@ -99,7 +124,7 @@ export const PORTFOLIO_PAGES: Record<string, PageHelpEntry> = {
       '看组合相对沪深300 的收益与回撤，以及每个成分贡献了多少。',
       '行业 Brinson 归因告诉你超额收益来自“选对了行业”还是“行业里选对了股票”。',
     ],
-    blocks: [],
+    blocks: ['plan-settings', 'plan-nav', 'plan-holdings'],
   },
   calendar: {
     title: '事件日历',

@@ -290,6 +290,7 @@ export default function Plugins() {
       {(tab === 'market' || tab === 'installed') && (
         <div className="space-y-4" data-ux-block="plugin-market">
           <div className="flex flex-wrap items-center justify-between gap-3">
+            <HelpTip helpKey="plugin-market" label="插件市场" />
             <div className="seg flex-wrap">
               {CATEGORY_FILTER.map((c) => (
                 <button key={c.key} type="button" className={cat === c.key ? 'on' : ''} onClick={() => setCat(c.key)}>

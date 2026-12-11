@@ -155,6 +155,7 @@ export default function Sim() {
 
       {accounts.length === 0 && defaults ? <section className="panel flex min-h-[320px] flex-col items-center justify-center gap-4 p-8 text-center" data-ux-block="sim-empty">
         <Wallet className="h-10 w-10 text-[var(--accent)]" />
+        <HelpTip helpKey="sim-empty" label="模拟盘" />
         <div><h2 className="m-0 text-lg">{adviceRequest ? '先开一个模拟账户，再按建议调仓' : '开始你的模拟盘'}</h2><p className="muted m-0 mt-2 text-sm">用本地行情按下一交易日收盘撮合，检查仓位建议、风控和调仓计划，不涉及真实资金。</p></div>
         <button type="button" className="btn btn-primary" onClick={createQuickDefault}>{adviceRequest ? '一键开启 100 万模拟盘并测算调仓' : '一键开启 100 万模拟盘'}</button>
       </section> : creating && defaults ? (
