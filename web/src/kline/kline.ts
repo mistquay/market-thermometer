@@ -135,3 +135,20 @@ export function klineTooltipVol(value: unknown, unit?: string): string {
   if (unit) return `${value >= 1e4 ? value.toFixed(0) : value.toPrecision(4)} ${unit}`
   return value >= 1e8 ? `${(value / 1e8).toFixed(2)} 亿股` : `${(value / 1e4).toFixed(0)} 万股`
 }
+
+/** V10：渲染器上一次写入的序列形状（用于判断能否原地更新）。 */
+export type KlineShape = { n: number; first: string; last: string; beforeLast: string; extra: string }
+
+/**
+ * V10：数据变化时怎么写入图表。
+ *   - last：只有最后一根变了（当前这根实时跳动）→ series.update(最后一根)；
+ *   - append：右侧多了一根（换根）→ series.update(新的一根)；
+ *   - full：其余情况（换标的、加载更早历史、叠加线或标记变化）→ setData。
+ * extra 是叠加线名称、标记等结构签名，变化时一律 full。
+ */
+export function klineUpdateMode(prev: KlineShape | null, next: KlineShape): 'last' | 'append' | 'full' {
+  if (!prev || prev.n === 0 || next.n === 0 || prev.first !== next.first || prev.extra !== next.extra) return 'full'
+  if (next.n === prev.n && next.last === prev.last && next.beforeLast === prev.beforeLast) return 'last'
+  if (next.n === prev.n + 1 && next.beforeLast === prev.last) return 'append'
+  return 'full'
+}

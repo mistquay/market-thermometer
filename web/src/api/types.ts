@@ -750,7 +750,7 @@ export type SecuritySeries = {
   hasMore?: boolean; needsRefresh?: boolean
   // 扩展字段（只有股票、且回填过时才有），与 dates 对齐
   open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[]; volume?: (number | null)[]
-  peTtm?: (number | null)[]; pb?: (number | null)[]; totalMv?: (number | null)[]; extFrom?: string
+  peTtm?: (number | null)[]; pb?: (number | null)[]; totalMv?: (number | null)[]; floatMv?: (number | null)[]; extFrom?: string
 }
 
 export type QuoteLevel = { price: number; vol: number }
@@ -760,6 +760,24 @@ export type LiveQuote = {
   change: number; changePct: number; volume: number; amount: number
   date: string; time: string; trading: boolean; source: string
   bids?: QuoteLevel[]; asks?: QuoteLevel[]
+  /** V9b 行情引擎字段：服务端收到快照的 Unix 毫秒、供数状态（live/backup/slow/closed）、序号。旧链路没有。 */
+  recvAt?: number; feed?: string; seq?: number
+}
+/** V9b /minute：当日分时全量（第 i 个交易分钟，t 为该分钟结束时刻 Unix 秒；vol 为股）。 */
+export type MinuteResp = {
+  kind: string; code: string; date: string; preClose: number; seq: number; synthetic: boolean; trading: boolean
+  points: { i: number; t: number; label: string; price: number; avg: number; vol: number }[]
+}
+/** V9b /ticks：逐笔成交（lots 为手；id 当日单调递增；focus=false 时 id 只在本次响应内有效）。 */
+export type TicksResp = {
+  kind: string; code: string; available: boolean; reason?: string; focus?: boolean; last?: number; truncated?: boolean
+  ticks: { id: number; time: string; price: number; lots: number; num: number; side: string }[]
+}
+/** V10 /fundamentals：最近几期财报（百分数口径）与现金分红。 */
+export type StockFundamentals = {
+  code: string
+  reports: { reportDate: string; published: string; roe: Num; profitYoY: Num; revenueYoY: Num; divYieldTtm: Num; debtRatio: Num }[]
+  dividends: { exDate: string; cashPerShare: number }[]
 }
 export type IntradayBar = { t: number; label: string; o: number; h: number; l: number; c: number; v: number }
 export type IntradayResp = {

@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  ageText, bookStats, closeTab, elapsedTradingMinutes, flashDir, headerMetrics, initialPeriod, lotsText, openTab, parsePeriod,
+  parseTabs, periodsFor, quickQty, quoteAgeMs, rangePosition, statusView, stepIndex, togglePeriod, volumeRatio, yuanText,
+} from './watchModel.ts'
+
+const q = (over = {}) => ({
+  recvAt: 10_000, arrivedAt: 10_300, time: '2026-12-10 10:42:15', date: '2026-12-10', trading: true, feed: 'live', source: 'tdx', ...over,
+})
+
+test('age uses the server receive time, falling back to arrival time when clocks disagree', () => {
+  assert.equal(quoteAgeMs({ recvAt: 10_000, arrivedAt: 10_300 }, 11_200), 1200)
+  // 浏览器时钟比服务器慢 5 秒：推送“早到”，改用浏览器收到的时间
+  assert.equal(quoteAgeMs({ recvAt: 10_000, arrivedAt: 5_000 }, 5_800), 800)
+  // 浏览器时钟快 2 分钟
+  assert.equal(quoteAgeMs({ recvAt: 10_000, arrivedAt: 130_000 }, 131_000), 1000)
+  assert.equal(quoteAgeMs({ recvAt: 0, arrivedAt: 4_000 }, 4_500), 500)
+  assert.equal(quoteAgeMs({ recvAt: 10_000, arrivedAt: 10_000 }, 9_000), 0, 'never negative')
+  assert.equal(ageText(1234), '1.2 秒前')
+  assert.equal(ageText(400), '0.4 秒前')
+  assert.equal(ageText(125_000), '2 分钟前')
+  assert.equal(ageText(7_300_000), '2 小时前')
+})
+
+test('status line while trading: clock, age and source; warns past 5 seconds', () => {
+  const live = statusView(q(), 'connected', 11_500, '2026-12-10')
+  assert.equal(live.tone, 'live')
+  assert.equal(live.text, '交易中 · 10:42:15 · 1.5 秒前 · 通达信')
+  const late = statusView(q(), 'connected', 18_200, '2026-12-10')
+  assert.equal(late.tone, 'warn')
+  assert.equal(late.text, '延迟 8 秒')
+  const backup = statusView(q({ feed: 'backup', source: 'tencent' }), 'connected', 11_000, '2026-12-10')
+  assert.equal(backup.tone, 'live')
+  assert.match(backup.text, /腾讯/)
+  assert.match(backup.detail, /备用源/)
+  assert.match(statusView(q({ feed: 'slow' }), 'connected', 21_000, '2026-12-10').text, /^行情源异常 · 延迟 11 秒$/)
+})
+
+test('status line when the push stream is down: polling is called out', () => {
+  const down = statusView(q(), 'reconnecting', 11_000, '2026-12-10')
+  assert.equal(down.tone, 'warn')
+  assert.equal(down.text, '推送中断 · 轮询中')
+  assert.match(down.detail, /10:42:15/)
+  assert.equal(statusView(undefined, 'offline', 0, '2026-12-10').text, '推送中断 · 轮询中')
+  assert.equal(statusView(undefined, 'connecting', 0, '2026-12-10').tone, 'pending')
+})
+
+test('status line outside trading hours: closed, lunch break, before open, previous day', () => {
+  const closed = statusView(q({ trading: false, feed: 'closed', time: '2026-12-10 15:00:03', source: 'tencent' }), 'connected', 0, '2026-12-10')
+  assert.equal(closed.tone, 'closed')
+  assert.equal(closed.text, '已收盘 · 15:00:03')
+  assert.equal(closed.detail, '最后快照 · 腾讯')
+  assert.equal(statusView(q({ trading: false, feed: 'closed', time: '2026-12-10 11:30:01' }), 'connected', 0, '2026-12-10').text, '午间休市 · 11:30:01')
+  assert.equal(statusView(q({ trading: false, feed: 'closed', time: '2026-12-10 09:25:03' }), 'connected', 0, '2026-12-10').text, '未开盘 · 09:25:03')
+  assert.equal(statusView(q({ trading: false, feed: 'closed', date: '2026-12-10', time: '2026-12-10 15:00:03' }), 'connected', 0, '2026-12-11').text, '已收盘 · 12-10 15:00:03')
+  // 旧链路没有 feed 字段，只看 trading
+  assert.equal(statusView(q({ trading: false, feed: '', time: '2026-12-10 15:00:03' }), 'connected', 0, '2026-12-10').tone, 'closed')
+})
+
+test('volume, money and trading-minute formatting', () => {
+  assert.equal(lotsText(2_840_000), '2.84 万手')
+  assert.equal(lotsText(12_300), '123 手')
+  assert.equal(lotsText(0), '0 手')
+  assert.equal(yuanText(4.41e9), '44.1 亿')
+  assert.equal(yuanText(1.97e12), '1.97 万亿')
+  assert.equal(yuanText(5.32e7), '5,320 万')
+  assert.equal(yuanText(3.2e10), '320 亿')
+  assert.equal(elapsedTradingMinutes('09:20'), 0)
+  assert.equal(elapsedTradingMinutes('10:00'), 30)
+  assert.equal(elapsedTradingMinutes('12:10'), 120)
+  assert.equal(elapsedTradingMinutes('13:30'), 150)
+  assert.equal(elapsedTradingMinutes('15:03'), 240)
+  assert.equal(elapsedTradingMinutes('bad'), 0)
+})
+
+test('volume ratio needs five past sessions', () => {
+  // 过去 5 日平均 2400 万股/天 = 10 万股/分钟；开盘 30 分钟成交 600 万股 = 20 万股/分钟 → 量比 2
+  assert.equal(volumeRatio(6e6, [2.4e7, 2.4e7, 2.4e7, 2.4e7, 2.4e7], 30), 2)
+  assert.equal(volumeRatio(6e6, [2.4e7, 2.4e7, null, 2.4e7], 30), null)
+  assert.equal(volumeRatio(6e6, [2.4e7, 2.4e7, 2.4e7, 2.4e7, 2.4e7], 0), null)
+})
+
+test('header metrics: hide what is missing instead of printing dashes', () => {
+  const quote = { price: 1566.14, preClose: 1525.4, open: 1530, high: 1571.88, low: 1526.1, volume: 2_840_000, amount: 4.41e9, time: '2026-12-10 10:00:00', date: '2026-12-10' }
+  const full = headerMetrics(quote, 'stock', { pastVols: [2.4e6, 2.4e6, 2.4e6, 2.4e6, 2.4e6], peTtm: 22.6, totalMv: 19700, floatMv: 19700 })
+  const byLabel = Object.fromEntries(full.metrics.map((m) => [m.label, m.value]))
+  assert.deepEqual(full.missing, [])
+  assert.equal(byLabel['今开'], '1530.00')
+  assert.equal(byLabel['昨收'], '1525.40')
+  assert.equal(byLabel['成交量'], '2.84 万手')
+  assert.equal(byLabel['成交额'], '44.1 亿')
+  assert.equal(byLabel['振幅'], '3.00%')
+  assert.equal(byLabel['市盈率 TTM'], '22.6')
+  assert.equal(byLabel['总市值'], '1.97 万亿')
+  assert.equal(byLabel['换手'], '0.22%')
+  assert.equal(full.metrics.find((m) => m.label === '最高').tone, 'up')
+  const bare = headerMetrics(quote, 'stock', {})
+  assert.deepEqual(bare.missing, ['量比', '换手', '市盈率', '总市值'])
+  assert.ok(bare.metrics.every((m) => m.value !== '—' && m.value !== ''))
+  assert.equal(headerMetrics(quote, 'stock', { peTtm: -5 }).metrics.find((m) => m.label === '市盈率 TTM').value, '亏损')
+  const fund = headerMetrics({ ...quote, open: 4.1, high: 4.2, low: 4.0, preClose: 4.1 }, 'fund', {})
+  assert.equal(fund.metrics.find((m) => m.label === '今开').value, '4.100')
+  assert.deepEqual(fund.missing, ['量比'])
+  assert.deepEqual(headerMetrics(quote, 'index', {}).missing, [])
+})
+
+test('52-week range position and order book stats', () => {
+  assert.equal(rangePosition(15, 10, 20), 50)
+  assert.equal(rangePosition(25, 10, 20), 100)
+  assert.equal(rangePosition(15, 20, 20), null)
+  assert.deepEqual(bookStats([{ vol: 30 }, { vol: 10 }], [{ vol: 10 }]), { ratio: 0.6, diff: 30 })
+  assert.equal(bookStats([], []), null)
+})
+
+test('flash direction, list stepping and quick order quantity', () => {
+  assert.equal(flashDir(undefined, 10), '')
+  assert.equal(flashDir(10, 10.1), 'up')
+  assert.equal(flashDir(10, 9.9), 'down')
+  assert.equal(flashDir(10, 10), '')
+  assert.equal(stepIndex(5, 4, 1), 0)
+  assert.equal(stepIndex(5, 0, -1), 4)
+  assert.equal(stepIndex(5, -1, 1), 0)
+  assert.equal(stepIndex(0, 0, 1), -1)
+  assert.equal(quickQty({ side: 'buy', fraction: 0.5, cash: 100_000, price: 15.3, position: 0, lot: 100 }), 3200)
+  assert.equal(quickQty({ side: 'buy', fraction: 1, cash: 1000, price: 15.3, position: 0, lot: 100 }), 0)
+  assert.equal(quickQty({ side: 'sell', fraction: 0.25, cash: 0, price: 15, position: 1050, lot: 100 }), 200)
+  assert.equal(quickQty({ side: 'sell', fraction: 1, cash: 0, price: 15, position: 1050, lot: 100 }), 1050, 'selling all may include odd lots')
+  assert.equal(quickQty({ side: 'sell', fraction: 0.5, cash: 0, price: 15, position: 0, lot: 100 }), 0)
+})
+
+test('tabs: open keeps order and caps, close picks a neighbour', () => {
+  const a = { kind: 'stock', code: '600519', name: '贵州茅台' }
+  const b = { kind: 'stock', code: '300750', name: '宁德时代' }
+  const c = { kind: 'index', code: '000300', name: '沪深300' }
+  let tabs = openTab(openTab(openTab([], a), b), c)
+  assert.deepEqual(tabs.map((t) => t.code), ['600519', '300750', '000300'])
+  assert.equal(openTab(tabs, b), tabs, 'reopening an open tab is a no-op')
+  assert.equal(openTab(tabs, { ...b, name: '宁德' })[1].name, '宁德')
+  assert.deepEqual(openTab(tabs, { kind: 'stock', code: '000001', name: '平安银行' }, 3).map((t) => t.code), ['300750', '000300', '000001'])
+  let closed = closeTab(tabs, 'stock:300750', 'stock:300750')
+  assert.deepEqual(closed.tabs.map((t) => t.code), ['600519', '000300'])
+  assert.equal(closed.next.code, '000300')
+  closed = closeTab(tabs, 'index:000300', 'index:000300')
+  assert.equal(closed.next.code, '300750')
+  closed = closeTab(tabs, 'stock:600519', 'index:000300')
+  assert.equal(closed.next.code, '000300')
+  assert.equal(closeTab([a], 'stock:600519', 'stock:600519').next, null)
+  assert.deepEqual(parseTabs([a, { kind: 1 }, null, b]), [a, b])
+  assert.deepEqual(parseTabs('x'), [])
+})
+
+test('periods by kind, remembered period fallback and F5 toggle', () => {
+  assert.deepEqual(periodsFor('ofund', false), ['1d', '1w', '1M'])
+  assert.deepEqual(periodsFor('index', true), ['ts', '1d', '1w', '1M'])
+  assert.equal(periodsFor('stock', true).length, 10)
+  assert.equal(parsePeriod('5m'), '5m')
+  assert.equal(parsePeriod('nope'), 'ts')
+  assert.equal(initialPeriod('index', true, '5m'), 'ts')
+  assert.equal(initialPeriod('ofund', false, 'ts'), '1d')
+  assert.equal(initialPeriod('stock', true, '15m'), '15m')
+  assert.equal(initialPeriod('stock', true, '15m', true), '1d')
+  assert.equal(togglePeriod('ts', '15m', periodsFor('stock', true)), '15m')
+  assert.equal(togglePeriod('ts', 'ts', periodsFor('stock', true)), '1d')
+  assert.equal(togglePeriod('1w', '1w', periodsFor('stock', true)), 'ts')
+  assert.equal(togglePeriod('1d', '1d', periodsFor('ofund', false)), '1d')
+})

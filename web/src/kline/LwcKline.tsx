@@ -1,6 +1,7 @@
 import { fmtNumber } from '../fmt'
-// TradingView Lightweight Charts 渲染器（Apache-2.0）。按许可要求保留图上的 TradingView 归属标志
-// （库的类型说明：保留 attributionLogo 即满足链接要求）。
+// TradingView Lightweight Charts 渲染器（Apache-2.0）。V10：图上的 TradingView 标志会遮挡左下角的 K 线与成交量，
+// 改为关掉标志、在图表下方用一行小字给出 NOTICE 署名与链接（库的类型说明：二者满足其一即可）。
+// 实时场景：当前这根变化时只 series.update() 最后一根，换根时 update 新的一根，其余情况才 setData。
 import { useEffect, useRef, useState } from 'react'
 import {
   CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
@@ -9,7 +10,8 @@ import {
 import { cssVar } from '../EChart'
 import { useTheme } from '../theme'
 import { marketPalette } from '../marketPalette'
-import { rafThrottle, tradeFocusBounds, type KlineData, type KlineProps, type Num } from './kline'
+import { klineUpdateMode, rafThrottle, tradeFocusBounds, type KlineData, type KlineProps, type KlineShape, type Num } from './kline'
+import { ChartAttribution } from '../charts/ChartAttribution'
 import { priceOverlays } from './priceOverlays'
 
 type Legend = { date: string; o?: number; h?: number; l?: number; c?: number; v?: number; lines: { name: string; color: string; v: Num }[]; pane: { name: string; color: string; v: Num }[] }
@@ -55,6 +57,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
   const prevLenRef = useRef(0)
   const lastLegendTime = useRef<string | null>(null)
   const reachFrameRef = useRef(0)
+  const shapeRef = useRef<KlineShape | null>(null)
 
   onReachLeftRef.current = onReachLeft
   const onVisibleRangeRef = useRef(onVisibleRange)
@@ -80,6 +83,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
         textColor: ink,
         fontSize: 12,
         panes: { separatorColor: line, separatorHoverColor: line },
+        attributionLogo: false,
       },
       grid: { vertLines: { color: line }, horzLines: { color: line } },
       crosshair: { mode: CrosshairMode.Normal },
@@ -114,6 +118,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
     prevFirstKeyRef.current = ''
     prevLenRef.current = 0
     lastLegendTime.current = null
+    shapeRef.current = null
 
     const crosshairThrottle = rafThrottle<string | null>((date) => onCrosshairDateRef.current?.(date))
     // 日线及以上才对外报告可见区间（分时/分钟线带 times，不联动）。
@@ -168,6 +173,42 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
     const { times, open, high, low, pane } = data
     const t = (i: number) => timeAt(data, i)
     const n = data.dates.length
+    const shape: KlineShape = {
+      n, first: timeKey(t(0)), last: timeKey(t(n - 1)), beforeLast: n > 1 ? timeKey(t(n - 2)) : '',
+      extra: [digits, data.lines.map((l) => l.name).join(','), pane?.name ?? '', pane?.lines.map((l) => l.name).join(',') ?? '',
+        (pane?.levels ?? []).join(','), (data.markers ?? []).map((m) => `${m.date}${m.side}${m.text}`).join(',')].join('|'),
+    }
+    const mode = klineUpdateMode(shapeRef.current, shape)
+    if (mode !== 'full') {
+      try {
+        dataRef.current = data
+        const i = n - 1
+        const o = open?.[i], h = high?.[i], l = low?.[i]
+        if (open && high && low) {
+          ;(mainSeries as ISeriesApi<'Candlestick'>).update(o == null || h == null || l == null ? { time: t(i) } : { time: t(i), open: o, high: h, low: l, close: data.close[i] })
+        } else {
+          ;(mainSeries as ISeriesApi<'Line'>).update({ time: t(i), value: data.close[i] })
+        }
+        const updateLine = (panel: number, name: string, values: Num[]) => {
+          const v = values[i]
+          lineRefs.current.get(`${panel}:${name}`)?.update(v === null || v === undefined ? { time: t(i) } : { time: t(i), value: v })
+        }
+        data.lines.forEach((x) => updateLine(0, x.name, x.data))
+        pane?.lines.forEach((x) => updateLine(1, x.name, x.data))
+        pane?.levels?.forEach((level) => lineRefs.current.get(`1:${level}`)?.update({ time: t(i), value: level }))
+        if (pane?.bars && volRef.current) {
+          const v = pane.bars.values[i]
+          volRef.current.update(v === null ? { time: t(i) } : { time: t(i), value: v, color: pane.bars.colors[i] })
+        }
+        if (mode === 'append') indexRef.current.set(shape.last, i)
+        shapeRef.current = shape
+        prevLenRef.current = n
+        setLegend(legendAt(data, (lastLegendTime.current ? indexRef.current.get(lastLegendTime.current) : undefined) ?? i))
+        return
+      } catch {
+        // 原地更新失败（时间倒退等）：退回整体重设
+      }
+    }
     const newFirstKey = timeKey(t(0))
     const prevFirstKey = prevFirstKeyRef.current
     const prevLen = prevLenRef.current
@@ -271,6 +312,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
 
       prevFirstKeyRef.current = newFirstKey
       prevLenRef.current = n
+      shapeRef.current = shape
       setLegend(legendAt(data, (lastLegendTime.current ? idxMap.get(lastLegendTime.current) : undefined) ?? n - 1))
     } finally {
       // 延迟一帧释放，避免 setVisibleLogicalRange 触发的回调误判为用户拖动
@@ -317,6 +359,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
         )}
         <div ref={box} className="absolute inset-0 px-2 pb-1" />
       </div>
+      <ChartAttribution />
     </div>
   )
 }
