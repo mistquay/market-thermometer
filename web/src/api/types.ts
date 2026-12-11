@@ -1157,3 +1157,9 @@ export type AIUsage = {
 /** JSON Merge Patch：字段名与 AppConfig 一致，只能含白名单路径（见 internal/web/config_patch.go）。 */
 export type AppConfigPatch = Record<string, unknown>
 export type AppConfigPatchResp = AppConfigSaveResp & { changed: string[] }
+
+// ---- v4 P12：回测收益拆解（POST /api/backtest 的 breakdown，按策略名）----
+export type BtYearReturn = { year: string; ret: number; bench: number | null; days: number; partial: boolean }
+export type BtRebalance = { date: string; until: string; from: number; to: number; ret: number; bench: number | null }
+export type BtBreakdown = { benchName?: string; years: BtYearReturn[]; rebalances: number; top: BtRebalance[]; worst: BtRebalance | null }
+export type BacktestRespWithBreakdown = BacktestResp & { breakdown?: Record<string, BtBreakdown> }
