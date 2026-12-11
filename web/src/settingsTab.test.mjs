@@ -4,13 +4,14 @@ import { AI_MODEL_SETTINGS_HREF, DEFAULT_SETTINGS_TAB, LEGACY_SETTINGS_TABS, MOD
 import { PERP_SETTINGS_HREF } from './cryptoPerp.ts'
 import { pageHref } from './navigationModel.ts'
 
-test('settings tab is parsed from the hash query and falls back to the general group', () => {
+test('settings tab is parsed from the hash query and falls back to the notify group (the most used one)', () => {
   assert.equal(parseSettingsTab('#/settings?tab=ai'), 'ai')
   assert.equal(parseSettingsTab('#/settings?tab=data'), 'data')
   assert.equal(parseSettingsTab('#/settings?foo=1&tab=security'), 'security')
   assert.equal(parseSettingsTab('#/settings'), DEFAULT_SETTINGS_TAB)
   assert.equal(parseSettingsTab('#/settings?tab=bogus'), DEFAULT_SETTINGS_TAB)
   assert.equal(parseSettingsTab(''), DEFAULT_SETTINGS_TAB)
+  assert.equal(DEFAULT_SETTINGS_TAB, 'notify')
   assert.equal(parseSettingsTab(AI_MODEL_SETTINGS_HREF), 'ai')
   assert.equal(parseSettingsTab('#/system/settings?tab=network'), 'network')
   assert.equal(AI_MODEL_SETTINGS_HREF, '#/system/settings?tab=ai')

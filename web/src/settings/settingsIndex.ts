@@ -112,7 +112,7 @@ export function settingsOfGroup(group: SettingsTab): SettingItem[] {
 /** 跳到某个设置项的链接：#/system/settings?tab=<分组>&item=<键>（⌘K 的设置项组也用它）。 */
 export function settingHref(key: string): string {
   const item = BY_KEY.get(key)
-  if (!item) return settingsTabHash('', 'general')
+  if (!item) return settingsTabHash('', 'notify')
   return settingsTabHash('', item.group, key)
 }
 

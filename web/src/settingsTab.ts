@@ -7,8 +7,8 @@ export type SettingsTab = 'general' | 'notify' | 'data' | 'network' | 'ai' | 'mo
 
 export const SETTINGS_TABS: readonly SettingsTab[] = ['general', 'notify', 'data', 'network', 'ai', 'modules', 'storage', 'security', 'audit']
 
-/** 打开设置页、没有 ?tab= 时显示的分组。 */
-export const DEFAULT_SETTINGS_TAB: SettingsTab = 'general'
+/** 打开设置页、没有 ?tab= 时显示的分组：最常改的“通知”（资讯阈值、推送开关），从顶栏进来少点一次。 */
+export const DEFAULT_SETTINGS_TAB: SettingsTab = 'notify'
 
 export const SETTINGS_TAB_LABEL: Record<SettingsTab, string> = {
   general: '通用',
