@@ -103,3 +103,69 @@ func TestValuationStoreRoundTrip(t *testing.T) {
 		t.Fatalf("stale shares: %+v %v", in, err)
 	}
 }
+
+// 财报文件里的财务指标写入 stock_fundamental（来源 tdx）：东财已有的报告期不覆盖；东财后到时覆盖通达信的；
+// 公告日缺失时用法定披露截止日。
+func TestSaveFinFileWritesFundamentals(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	em := vf(20)
+	if err := st.SaveFundamentals(ctx, []ds.Fundamental{{Code: "000001", ReportDate: "2023-12-31", Published: "2024-03-15", ROE: em, DivYieldTTM: vf(5)}}, now); err != nil {
+		t.Fatal(err)
+	}
+	f := ds.FinFile{Name: "gpcw20231231.zip", Period: "2023-12-31", Hash: "v2:x"}
+	reports := []ds.FinReport{
+		{Code: "600519", Period: "2023-12-31", Published: "2024-04-03", NetProfitParent: vf(1), ROE: vf(34.19), ProfitYoY: vf(19.16), RevenueYoY: vf(18.04), DebtRatio: vf(17.98)},
+		{Code: "000001", Period: "2023-12-31", Published: "2024-03-15", NetProfitParent: vf(1), ROE: vf(11.38), DebtRatio: vf(91.3)},
+		{Code: "300001", Period: "2023-12-31", NetProfitParent: vf(1), ROE: vf(5)}, // 没有公告日：按 2024-04-30
+		{Code: "300002", Period: "2023-12-31", NetProfitParent: vf(1)},             // 没有财务指标：不写
+	}
+	if err := st.SaveFinFile(ctx, f, reports, now); err != nil {
+		t.Fatal(err)
+	}
+	get := func(code string) []ds.Fundamental {
+		rows, err := st.FundamentalsForStock(ctx, code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	if mt := get("600519"); len(mt) != 1 || mt[0].Published != "2024-04-03" || *mt[0].ROE != 34.19 || *mt[0].ProfitYoY != 19.16 || *mt[0].RevenueYoY != 18.04 || *mt[0].DebtRatio != 17.98 || mt[0].DivYieldTTM != nil {
+		t.Fatalf("600519: %+v", mt)
+	}
+	if pa := get("000001"); len(pa) != 1 || *pa[0].ROE != 20 || *pa[0].DivYieldTTM != 5 || pa[0].DebtRatio != nil {
+		t.Fatalf("eastmoney row must win: %+v", pa)
+	}
+	if x := get("300001"); len(x) != 1 || x[0].Published != "2024-04-30" {
+		t.Fatalf("deadline fallback: %+v", x)
+	}
+	if x := get("300002"); len(x) != 0 {
+		t.Fatalf("no ratios, no row: %+v", x)
+	}
+	// 点时：公告日当天不可用
+	if at, _ := st.fundamentalsAt(ctx, "2024-04-03"); at["600519"].ROE != nil {
+		t.Fatalf("not yet published: %+v", at["600519"])
+	}
+	if at, _ := st.fundamentalsAt(ctx, "2024-04-04"); at["600519"].ROE == nil {
+		t.Fatal("published the day before")
+	}
+	// 东财后到：覆盖通达信的行，之后通达信文件更新不再改它
+	if err := st.SaveFundamentals(ctx, []ds.Fundamental{{Code: "600519", ReportDate: "2023-12-31", Published: "2024-04-03", ROE: vf(34.2)}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveFinFile(ctx, f, reports, now); err != nil {
+		t.Fatal(err)
+	}
+	if mt := get("600519"); *mt[0].ROE != 34.2 {
+		t.Fatalf("eastmoney overwrite must stick: %+v", mt)
+	}
+	cov, err := st.FreshFundamentalCoverage(ctx, "2023-12-31")
+	if err != nil || cov.Covered != 3 || cov.First != "2023-12-31" {
+		t.Fatalf("coverage: %+v %v", cov, err)
+	}
+}

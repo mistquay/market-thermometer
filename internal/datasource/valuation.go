@@ -25,6 +25,9 @@ type FinReport struct {
 	NetProfitParent *float64 // 归属于母公司所有者的净利润（元，累计）
 	EquityParent    *float64 // 归属于母公司普通股股东的权益（元）：归母股东权益 − 其他权益工具（优先股、永续债）
 	TotalShares     *float64 // 报告期末总股本（股），股本记录缺失时备用
+	// 以下为财务指标（百分点，口径与东财数据中心一致：加权 ROE、归母净利润同比、营业收入同比、资产负债率），
+	// 写入 stock_fundamental 供选股的财务因子与预设使用；缺失时为空。
+	ROE, ProfitYoY, RevenueYoY, DebtRatio *float64
 }
 
 // FinFile 是一个报告期的财报文件（全市场）。Hash 变了才需要重新下载。

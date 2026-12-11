@@ -178,6 +178,8 @@ func TestSyncingDomainsCoverInitAndSyncJobs(t *testing.T) {
 		"names":             job.HealthDomainNames,
 		"crosscheck-repair": job.HealthDomainStocks,
 		"fundamentals":      job.HealthDomainFundamental,
+		"init-fundamentals": job.HealthDomainFundamental,
+		"init-valuation":    job.HealthDomainFundamental, // 通达信财务文件同时写入财报历史
 	} {
 		found := false
 		for _, key := range syncingDomains(kind) {

@@ -28,7 +28,7 @@ func (s *Store) SaveFundamentals(ctx context.Context, items []ds.Fundamental, no
 		return bulkUpsert(ctx, tx, `INSERT INTO stock_fundamental(code,report_date,published_at,roe,net_profit_yoy,rev_yoy,div_yield_ttm,debt_ratio,updated_at) VALUES `,
 			` ON CONFLICT(code,report_date) DO UPDATE SET published_at=excluded.published_at,
 			roe=excluded.roe,net_profit_yoy=excluded.net_profit_yoy,rev_yoy=excluded.rev_yoy,
-			div_yield_ttm=excluded.div_yield_ttm,debt_ratio=excluded.debt_ratio, updated_at=excluded.updated_at`, 9, values, duckBulkChunk)
+			div_yield_ttm=excluded.div_yield_ttm,debt_ratio=excluded.debt_ratio, updated_at=excluded.updated_at, source=''`, 9, values, duckBulkChunk)
 	}); err != nil {
 		return err
 	}
@@ -205,4 +205,18 @@ func (s *Store) CashDividendsForStock(ctx context.Context, code string) ([]ds.Ca
 		items = append(items, row)
 	}
 	return items, rows.Err()
+}
+
+// migrateFundamentalSource 给 stock_fundamental 加来源列：” 为东财 / 导入（以它为准），'tdx' 为通达信专业财务数据推算
+// （只补东财没有的报告期，东财同步到同一报告期时覆盖）。两种分析库引擎都支持 pragma_table_info 与 ADD COLUMN。
+func (s *Store) migrateFundamentalSource() error {
+	var count int
+	if err := s.duck.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('stock_fundamental') WHERE name='source'`).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	_, err := s.duck.Exec(`ALTER TABLE stock_fundamental ADD COLUMN source TEXT DEFAULT ''`) // DuckDB 不支持 ADD COLUMN 带 NOT NULL
+	return err
 }
