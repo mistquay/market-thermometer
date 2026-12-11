@@ -27,6 +27,11 @@ func (s *Server) registerAuthRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/ai/diagnose/portfolio", s.auth(s.aiDiagnosePortfolio))
 	api.HandleFunc("POST /api/ai/review/backtest", s.auth(s.aiReviewBacktest))
 	api.HandleFunc("POST /api/ai/screen/proposal", s.auth(s.aiScreenProposal))
+	// v4 P2：AI 解读（事实包 + 引用核对 + 缓存 + 预算）与用量
+	api.HandleFunc("GET /api/ai/insight", s.auth(s.aiInsightGet))
+	api.HandleFunc("POST /api/ai/insight", s.auth(s.aiInsightPost))
+	api.HandleFunc("GET /api/ai/usage", s.auth(s.aiUsageGet))
+	api.HandleFunc("PUT /api/ai/usage/limits", s.auth(s.aiUsageLimitsSave))
 }
 
 func (s *Server) registerResearchRoutes(api *http.ServeMux) {
