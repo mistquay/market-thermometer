@@ -1,7 +1,6 @@
-import { useState } from 'react'
 import { api } from '../../api'
 import type { NewsAIResp, NewsItemWithAI, NewsTodayTop } from '../../api/types'
-import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
+import { useQuery } from '../../hooks/useQuery'
 import { importanceLabel } from '../../notifyRules'
 import { pageHref } from '../../navigationModel'
 import { HelpTip } from '../../ui/HelpTip'
@@ -14,16 +13,9 @@ import { isDirectional, todayTopLine, trackShort } from './newsAIModel'
  * 每条一句话（有 AI 摘要用摘要，没有用标题）。排序不调用模型；方向旁紧跟战绩或“尚无战绩”，不配色。
  */
 export function TodayTopStrip({ ai, onOpen }: { ai: NewsAIResp | null; onOpen: (item: NewsItemWithAI) => void }) {
-  const [data, setData] = useState<NewsTodayTop | null>(null)
-  const [failed, setFailed] = useState(false)
-  useVisibilityPoll(async ctx => {
-    try {
-      const next = await api.newsTodayTop()
-      if (ctx.active()) { setData(next); setFailed(false) }
-    } catch {
-      if (ctx.active()) setFailed(true)
-    }
-  }, 120_000, { immediate: true })
+  const query = useQuery<NewsTodayTop>('news-today-top', () => api.newsTodayTop(), { intervalMs: 120_000, staleMs: 30_000 })
+  const data = query.data ?? null
+  const failed = !data && !!query.error
 
   const status = ai ?? data?.ai ?? null
   return (

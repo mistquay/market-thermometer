@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalLink, Search, Settings2 } from 'lucide-react'
 import { api, type NewsAIResp, type NewsItemWithAI } from '../../api'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
+import { useQuery } from '../../hooks/useQuery'
 import { resolveHash } from '../../navigationModel'
 import { newsHeadline, newsLLMLabel, safeExternalURL } from '../../newsLogic'
 import { sourceLabel, useNews } from '../../newsStore'
@@ -94,12 +95,8 @@ export default function NewsPage() {
   const [fresh, setFresh] = useState(0)
   const [detailItem, setDetailItem] = useState<NewsItemWithAI | null>(null)
   // v4 P10：资讯 AI 是否生效与方向判断战绩（摘要位、3 件事、列表方向标签共用，进页读一次）。
-  const [aiState, setAIState] = useState<NewsAIResp | null>(null)
-  useEffect(() => {
-    let alive = true
-    api.newsAI().then(data => { if (alive) setAIState(data) }, () => { /* 读不到时摘要位按规则版显示 */ })
-    return () => { alive = false }
-  }, [])
+  // 读不到时摘要位按规则版显示。
+  const aiState: NewsAIResp | null = useQuery('news-ai', () => api.newsAI(), { staleMs: 60_000 }).data ?? null
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [query, setQuery] = useState(route.q)
   const searchRef = useRef<HTMLInputElement>(null)
