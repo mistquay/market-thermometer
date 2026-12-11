@@ -7,13 +7,15 @@ import { createLinkPlanner, idleCandidates, PAGE_FIRST_API, pageFiles, pageFromH
  *
  * - 悬停或键盘聚焦到顶栏、子导航、窄屏菜单里的页面链接（停留 80ms，避免划过就算）：预取那一页的分块（modulepreload）
  *   和它的首个接口（结果放进请求层，点进去后页面直接取用，见 ../api/prefetch.ts）；
- * - 浏览器空闲时（首屏加载完 2.5 秒后、requestIdleCallback）：只预取顶栏各入口页的分块（rel=prefetch，低优先级，
+ * - 浏览器空闲时（首屏加载完 10 秒后、requestIdleCallback，最多 5 个入口页）：只预取顶栏各入口页的分块（rel=prefetch，低优先级，
  *   只进 HTTP 缓存），不预取接口，不和首屏抢带宽，也不增加首屏接口数；省流量模式下不做。
  * 分块清单来自构建时注入的预加载表（开发服务器没有这张表，此时只预取接口）。
  */
 
 const HOVER_INTENT_MS = 80
-const IDLE_DELAY_MS = 2500
+// 空闲预取等首屏彻底安静之后再做：隧道 / 慢网下首屏接口要 4–5 秒，太早开始会和首屏抢连接（实测 2.5 秒时冷加载变慢）。
+const IDLE_DELAY_MS = 10_000
+const IDLE_PAGES = 5
 
 const planner = createLinkPlanner()
 let idleDone = false
@@ -100,7 +102,7 @@ export function usePrefetch({ enabled, path, pages }: { enabled: boolean; path: 
       if (idleDone) return
       idleDone = true
       const table = preloadTable()
-      for (const page of idleCandidates(candidates.current, current.current)) insertLinks(pageFiles(table, page), 'prefetch')
+      for (const page of idleCandidates(candidates.current, current.current, IDLE_PAGES)) insertLinks(pageFiles(table, page), 'prefetch')
     }
     const schedule = () => {
       timer = window.setTimeout(() => {
