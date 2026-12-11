@@ -82,13 +82,24 @@ export const SCENARIOS = [
     pass: '1 次点击到看盘页，并显示该公告',
     async run(h) {
       await h.goto('#/today')
-      const toast = await h.find(['[data-ux-block="notification"]'], { timeout: 3000 })
+      let toast = await h.find(['[data-ux-block="notification"]'], { timeout: 3000 })
       if (toast) {
+        // 同时弹出多条时，优先点带相关股票的那条（“未读汇总”没有关联证券，点了只会去资讯页，测不到本场景）
+        const all = h.page.locator('[data-ux-block="notification"]')
+        for (let i = 0, n = await all.count(); i < n; i++) {
+          if (await all.nth(i).locator(SEC_LINK).count()) {
+            if (i > 0) h.note(`共 ${n} 条通知，选第 ${i + 1} 条带相关股票的通知`)
+            toast = all.nth(i)
+            break
+          }
+        }
         await h.shot('notification')
         const link = toast.locator(SEC_LINK).first()
         if (await link.count()) await h.click(link, '点击通知里的相关股票')
         else await h.click(toast, '点击通知')
         await h.shot('target')
+        const focused = await h.find(['[data-ux-block="focused-news"]'], { timeout: 5000 })
+        h.note(`落地页${focused ? '显示' : '没有显示'}这条资讯（data-ux-block=focused-news）`)
         return
       }
       h.note('评审期间没有弹出通知；改从资讯入口找一条带相关股票的资讯')
