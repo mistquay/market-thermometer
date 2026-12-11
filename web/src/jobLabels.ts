@@ -45,7 +45,7 @@ const LOG_ERRORS: { test: RegExp; text: string }[] = [
 ]
 
 // 行内的“英文错误尾巴”：冒号或 ✗ 之后、第一个出现英文错误关键字的位置。
-const RAW_TAIL = /(context deadline exceeded|deadline exceeded|context canceled|connection refused|connection reset|no such host|unexpected EOF|\bEOF\b|i\/o timeout|\btimeout\b|timed? ?out|dial tcp|Get "|Post "|x509|tls:|status \d{3}|HTTP \d{3}|too many requests|forbidden|unauthorized)/i
+const RAW_TAIL = /(context deadline exceeded|deadline exceeded|context canceled|connection refused|connection reset|no such host|unexpected EOF|\bEOF\b|i\/o timeout|\btimeout\b|timed? ?out|dial tcp|Get "|Post "|x509|tls:|status [45]\d{2}|HTTP [45]\d{2}|too many requests|forbidden|unauthorized)/i
 
 /**
  * 把任务日志的一行换成白话（方案 2.7：数据健康页不显示 context deadline exceeded 原文）。

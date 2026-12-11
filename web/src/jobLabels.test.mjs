@@ -42,3 +42,7 @@ test('jobLogView：至少一行被改写时才给原始日志', () => {
   assert.equal(mixed.raw, '开始同步\n20:45:01 ✗ 请求失败：deadline exceeded')
   assert.deepEqual(jobLogView(undefined), { lines: [], raw: '' })
 })
+
+test('jobLogLine：成功的 HTTP 状态不当作错误', () => {
+  for (const line of ['✓ 东财：HTTP 200，120 条', '✓ 中证官网 status 200']) assert.deepEqual(jobLogLine(line), { text: line })
+})
