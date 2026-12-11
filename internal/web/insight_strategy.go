@@ -409,7 +409,7 @@ func backtestExplainFacts(res backtest.Result, br map[string]backtest.Breakdown,
 	p.Add(btMaxDD, pct2(st.MaxDD), facts.UnitPct, res.To, src)
 	p.Add(btExposure, pct2(st.Exposure), facts.UnitPct, res.To, src)
 	b := br[name]
-	p.Add(btSwitches, float64(b.Rebalances), facts.UnitTimes, res.To, src+"，含首日建仓；与对比表的“调仓次数”（开平仓）口径不同")
+	p.Add(btSwitches, float64(b.Rebalances), facts.UnitTimes, res.To, src+"，目标仓位相对上次调仓变动 ≥5 个百分点才算，含首日建仓；与对比表的“调仓次数”（开平仓）口径不同")
 	if baseName := backtestBaseline(name); baseName != "" {
 		if base := find(baseName); base != nil {
 			p.AddText("对照", "「"+backtestShortName[baseName]+"」"+base.Label, res.To, src)
@@ -461,7 +461,7 @@ func backtestExplainFacts(res backtest.Result, br map[string]backtest.Breakdown,
 	if b.Worst != nil {
 		addReb(btWorst, *b.Worst)
 	}
-	p.Note("口径：线上生效参数、回测页默认设置（交易费率 5 个基点、下一交易日收盘成交、空仓不计息、基准为" + benchName + "）；调仓指目标仓位变化，“之后策略收益”是到下一次调仓为止这段持有期的净值涨跌")
+	p.Note("口径：线上生效参数、回测页默认设置（交易费率 5 个基点、下一交易日收盘成交、空仓不计息、基准为" + benchName + "）；调仓指目标仓位相对上次调仓变动 ≥5 个百分点，“之后策略收益”是到下一次调仓为止这段持有期的净值涨跌")
 	return p
 }
 

@@ -125,3 +125,22 @@ func TestDecomposeEmptyAndMismatched(t *testing.T) {
 		t.Fatalf("mismatched equity should give nothing: %+v", b)
 	}
 }
+
+func TestDecomposeIgnoresSmallDrift(t *testing.T) {
+	dates := []string{"d1", "d2", "d3", "d4", "d5", "d6"}
+	// 仓位每天微调（不到 5 个百分点）不算调仓；累计漂移到 5 个百分点以上才算一次，调整前仓位按上一次调仓后的值。
+	position := []float64{0.70, 0.71, 0.73, 0.76, 0.80, 0}
+	equity := []float64{1, 1.01, 1.02, 1.03, 1.04, 1.05}
+	b := Decompose(dates, equity, position, nil, 0)
+	if b.Rebalances != 3 {
+		t.Fatalf("rebalances = %d (%+v)", b.Rebalances, b)
+	}
+	if len(b.Top) == 0 || b.Top[0].Date != "d1" || b.Top[0].From != 0 || b.Top[0].To != 0.70 || b.Top[0].Until != "d4" {
+		t.Fatalf("top = %+v", b.Top)
+	}
+	for _, s := range b.Top {
+		if s.Date == "d4" && (s.From != 0.70 || s.To != 0.76) {
+			t.Fatalf("drift rebalance = %+v", s)
+		}
+	}
+}

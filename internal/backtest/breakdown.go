@@ -39,8 +39,12 @@ type Breakdown struct {
 // 交易日少于这个数的首末年标“不满一年”。
 const fullYearDays = 220
 
-// posEps：仓位变化小于它不算调仓（浮点误差）。
-const posEps = 1e-6
+// minStep：目标仓位相对上一次调仓变动不到 5 个百分点不算调仓（分层持仓的仓位随温度每天微调，逐日都算会切出上千段）；
+// 从空仓建仓、清仓到空仓总算调仓。posEps 是浮点误差。
+const (
+	minStep = 0.05
+	posEps  = 1e-6
+)
 
 // Decompose 把策略净值按年拆收益，并找出贡献最大的 3 次调仓与拖累最大的 1 次。
 // position[i] 是第 i 个交易日收盘后的目标仓位，lag 为成交滞后（0：当日收盘；1：下一交易日收盘），
@@ -97,12 +101,16 @@ func Decompose(dates []string, equity, position, bench []float64, lag int) Break
 		return out
 	}
 	var changes []int
-	prev := 0.0
+	last := 0.0 // 上一次调仓后的目标仓位
+	from := make([]float64, 0)
 	for i := 0; i < n; i++ {
-		if math.Abs(position[i]-prev) > posEps {
+		p := position[i]
+		d := math.Abs(p - last)
+		if d >= minStep-posEps || (d > posEps && (p <= posEps || last <= posEps)) {
 			changes = append(changes, i)
+			from = append(from, last)
+			last = p
 		}
-		prev = position[i]
 	}
 	out.Rebalances = len(changes)
 	segs := make([]Rebalance, 0, len(changes))
@@ -119,11 +127,7 @@ func Decompose(dates []string, equity, position, bench []float64, lag int) Break
 		if !ok {
 			continue
 		}
-		from := 0.0
-		if i > 0 {
-			from = position[i-1]
-		}
-		seg := Rebalance{Date: dates[i], Until: dates[b], From: from, To: position[i], Ret: ret}
+		seg := Rebalance{Date: dates[i], Until: dates[b], From: from[k], To: position[i], Ret: ret}
 		if r, ok := ratio(bench, a, b); ok {
 			seg.Bench = &r
 		}
