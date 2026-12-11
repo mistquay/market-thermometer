@@ -98,7 +98,7 @@ func TestTrackOverviewEndpoint(t *testing.T) {
 			t.Fatalf("empty row must not carry ratios: %+v", row)
 		}
 	}
-	for _, kind := range store.SignalKinds {
+	for _, kind := range append(store.SignalKinds, store.SignalNewsAI) {
 		if !kinds[kind] {
 			t.Fatalf("missing kind %s", kind)
 		}

@@ -64,6 +64,8 @@ export function maxDDCell(row: TrackOverviewRow, side: 'backtest' | 'live'): Ove
 /** 回测和上线都还没有数据时，整行合成一句话说明（不重复四列“无回测 / 未开始”）。不是这种情况返回空串。 */
 export function emptyRowText(row: TrackOverviewRow): string {
   if (row.backtest.available || row.live.available) return ''
+  // v4 P10 / 决策 D4：AI 方向判断样本不足时明说“尚无战绩”，不给 0 或空的比率。
+  if (row.kind === 'news_ai') return row.liveCount === 0 ? '方向判断，尚无战绩（收盘后开始自动记录）。' : `方向判断，尚无战绩（已累计 ${group(row.liveCount)} 次，样本不足）。`
   const live = row.liveCount === 0 ? '收盘后开始自动记录' : `已累计 ${row.liveCount} 次，样本不足`
   return `回测：${row.backtest.note ?? '暂无'}。上线：${live}。`
 }
