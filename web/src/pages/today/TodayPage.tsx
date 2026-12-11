@@ -3,6 +3,7 @@ import { api } from '../../api'
 import type { DataHealth, DataHealthDomain, HomeBreadthEvent, HomeIndicesEvent, HomeMarket, MarketStatus, MyDay, MyDayQuote, Overview } from '../../api/types'
 import { useJobFinished } from '../../hooks/useJobFinished'
 import { useLiveStream } from '../../hooks/useLiveStream'
+import { useUIModules } from '../../hooks/useUIModules'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { InitProgress } from '../../InitProgress'
 import { OverviewDataContext } from '../../overviewContext'
@@ -52,6 +53,8 @@ export default function TodayPage() {
   const coreFix = useCoreSyncFix()
   const toast = useToast()
   const mydayTimer = useRef<number | undefined>(undefined)
+  // 涨跌榜与盘中异动可在设置里隐藏（模块键 tdxTopBoard / tdxUnusual，默认显示）。
+  const { modules } = useUIModules()
 
   const loadStatus = useCallback(() => api.marketStatus().then(setStatus, () => {}), [])
   const loadMarket = useCallback(() => api.homeMarket().then(setMarket, () => {}), [])
@@ -141,8 +144,8 @@ export default function TodayPage() {
         </div>
       </div>
       <div className="today-r3">
-        <RankPanel breadth={market?.sufficient ? market.breadth : undefined} live={live} />
-        <UnusualPanel live={live} />
+        {modules?.tdxTopBoard !== false && <RankPanel breadth={market?.sufficient ? market.breadth : undefined} live={live} />}
+        {modules?.tdxUnusual !== false && <UnusualPanel live={live} />}
         <WatchworthyPanel />
         <ImportantNewsRail />
       </div>
