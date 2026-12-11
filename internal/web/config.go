@@ -289,33 +289,11 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "更改为非回环监听地址需要确认")
 		return
 	}
-	// 安全边界：config.Plugins 中的手工命令不能经由 /api/config 篡改
-	if prev != nil {
-		next.Plugins = prev.Plugins
-		next.DBPath = prev.DBPath
-		next.TickDBPath = prev.TickDBPath
-	} else {
-		next.Plugins = nil
-	}
-
-	if err := s.store.SaveAppConfigWithAIKey(r.Context(), &next, "db", s.now()); err != nil {
+	pinProtectedConfig(&next, prev)
+	hotApplied, warnings, err := s.commitConfig(r.Context(), &next, "config.save", true)
+	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
-	}
-	s.ai.Apply(next.AI, next.HTTPProxy)
-
-	var hotApplied []string
-	if s.opt.PMShadow != nil {
-		s.opt.PMShadow.UpdateParams(next.Polymarket.Strategy.MinEdge, next.Polymarket.Strategy.DF)
-		hotApplied = append(hotApplied, "polymarket.strategy.minEdge", "polymarket.strategy.df")
-	}
-	var warnings []string
-	if s.opt.OnReload != nil {
-		if rerr := s.reloadRuntime(r.Context(), "config.save"); rerr == nil {
-			hotApplied = append(hotApplied, "runtime")
-		} else {
-			warnings = append(warnings, reloadFailedWarning)
-		}
 	}
 
 	restartChanged := restartKeysChanged(prev, &next)
@@ -338,6 +316,48 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 		"restartKeys":     restartChanged,
 		"warnings":        warnings,
 	})
+}
+
+// pinProtectedConfig 是 PUT 与 PATCH /api/config 共用的安全边界：config.Plugins 中的手工命令与库路径
+// 不能经由 Web 篡改，一律沿用库内旧值（没有旧配置时清空插件）。
+func pinProtectedConfig(next, prev *config.Config) {
+	if prev != nil {
+		next.Plugins = prev.Plugins
+		next.DBPath = prev.DBPath
+		next.TickDBPath = prev.TickDBPath
+	} else {
+		next.Plugins = nil
+	}
+}
+
+// commitConfig 是 PUT 与 PATCH /api/config 共用的落库与热生效：写库（含 AI 密钥）、应用 AI 配置、
+// 热更新 Polymarket 影子策略参数并触发运行时热重载。返回已热生效的部分与热重载失败时的提示。
+// 调用方须持有 configSaveMu，且 next 已通过 Normalize 与 pinProtectedConfig。
+// aiTouched 为 true（PUT）时按 next.AI.APIKey 精确写入密钥（为空即删除）并重新应用 AI 配置；
+// 为 false（PATCH，白名单不含 ai 与 httpProxy）时空密钥保留库内已有值、不重建 AI 客户端，避免读取密钥失败时误删。
+func (s *Server) commitConfig(ctx context.Context, next *config.Config, reason string, aiTouched bool) (hotApplied, warnings []string, err error) {
+	save := s.store.SaveAppConfig
+	if aiTouched {
+		save = s.store.SaveAppConfigWithAIKey
+	}
+	if err := save(ctx, next, "db", s.now()); err != nil {
+		return nil, nil, err
+	}
+	if aiTouched {
+		s.ai.Apply(next.AI, next.HTTPProxy)
+	}
+	if s.opt.PMShadow != nil {
+		s.opt.PMShadow.UpdateParams(next.Polymarket.Strategy.MinEdge, next.Polymarket.Strategy.DF)
+		hotApplied = append(hotApplied, "polymarket.strategy.minEdge", "polymarket.strategy.df")
+	}
+	if s.opt.OnReload != nil {
+		if rerr := s.reloadRuntime(ctx, reason); rerr == nil {
+			hotApplied = append(hotApplied, "runtime")
+		} else {
+			warnings = append(warnings, reloadFailedWarning)
+		}
+	}
+	return hotApplied, warnings, nil
 }
 
 // configReset 将数据库配置重置为内置零配置默认值并热更新。
