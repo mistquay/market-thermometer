@@ -91,7 +91,7 @@ export default function TodayPage() {
   // 推送：指数 3 秒一跳、每轮全市场扫描后的家数；断线时每 12 秒兜底拉一次。
   useLiveStream<HomeEvents>('home', {
     home_indices: (ev) => setMarket((m) => (m ? { ...m, indices: ev.indices, indicesAsOf: ev.asOf, indicesError: ev.error } : m)),
-    home_breadth: (ev) => setMarket((m) => (m ? { ...m, ...ev, sufficient: true, reason: undefined, stale: false } : m)),
+    home_breadth: (ev) => setMarket((m) => (m ? { ...m, ...ev, sufficient: true, reason: undefined, stale: false, note: undefined } : m)),
   }, async () => { await loadMarket(); return {} })
   useLiveStream<MyDayEvents>('myday', {
     myday_quotes: (ev) => setMyDay((d) => (d ? applyQuotes(d, ev.items ?? []) : d)),

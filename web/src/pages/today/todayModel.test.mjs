@@ -54,8 +54,8 @@ test('my-day conclusion never leaves the panel blank', () => {
   const quiet = { counts: { mine: 3 }, rows: [row('600519', '贵州茅台', 0, [], 'hold'), row('600036', '招商银行', 0, []), row('000001', '平安银行', 0, [])] }
   assert.equal(myDayConclusion(quiet), '自选 2 只、持仓 1 只今天都没有需要注意的情况。')
   const busy = { counts: { mine: 3 }, rows: [row('300750', '宁德时代', 3, ['告警：跌破 250', '跌破 60 日线'], 'hold'), row('600519', '贵州茅台', 2, ['异动 ×3']), row('000001', '平安银行', 0, [])] }
-  assert.equal(myDayConclusion(busy), '2 只有情况，1 只需要马上看（宁德时代 告警：跌破 250）。')
-  assert.equal(myDayConclusion(busy, 'watch'), '1 只有情况，先看贵州茅台 异动 ×3。')
+  assert.equal(myDayConclusion(busy), '1 只需要马上看（宁德时代 告警：跌破 250）；另有 1 只有小变化。')
+  assert.equal(myDayConclusion(busy, 'watch'), '1 只需要看（贵州茅台 异动 ×3）。')
 })
 
 test('position gap', () => {
@@ -83,5 +83,15 @@ test('watchworthy track text and clock text', () => {
 
 test('rows the server marks as not flagged (only routine big-order activity) count as quiet', () => {
   const d = { counts: { mine: 2 }, rows: [{ ...row('600519', '贵州茅台', 1, ['异动 ×4']), flagged: false }, { ...row('300750', '宁德时代', 2, ['大跌 5.4%']), flagged: true }] }
-  assert.equal(myDayConclusion(d), '1 只有情况，先看宁德时代 大跌 5.4%。')
+  assert.equal(myDayConclusion(d), '1 只需要看（宁德时代 大跌 5.4%）。')
+})
+
+test('holding totals follow live quotes (cash unchanged)', () => {
+  const r = (code, qty, price, preClose) => ({ kind: 'stock', code, name: code, group: 'hold', qty, price, preClose, pct: price / preClose - 1, value: qty * price, dayPnL: qty * (price - preClose), sev: 0, reasons: [] })
+  const d = { counts: { mine: 2 }, rows: [r('600519', 100, 1500, 1500), r('000333', 1000, 90, 90)], holdings: { available: true, count: 2, accounts: 1, value: 240000, dayPnL: 0, dayPnLPct: 0, equity: 1000000, stockWeight: 0.24 } }
+  const next = applyQuotes(d, [{ kind: 'stock', code: '600519', price: 1530, preClose: 1500, time: '' }])
+  assert.equal(next.holdings.value, 243000)
+  assert.equal(next.holdings.dayPnL, 3000)
+  assert.equal(next.holdings.equity, 1003000)
+  assert.ok(Math.abs(next.holdings.stockWeight - 243000 / 1003000) < 1e-12)
 })

@@ -131,6 +131,13 @@ func TestMyDayReasonRules(t *testing.T) {
 	if got := dayStartMS(time.Date(2026, 12, 14, 9, 0, 0, 0, ds.Shanghai)); got != time.Date(2026, 12, 11, 15, 0, 0, 0, ds.Shanghai).UnixMilli() {
 		t.Fatal("周一盘前的“今天的消息”从上周五收盘算起")
 	}
+	thu := time.Date(2026, 12, 10, 15, 0, 0, 0, ds.Shanghai).UnixMilli()
+	if dayStartMS(time.Date(2026, 12, 11, 15, 30, 0, 0, ds.Shanghai)) != thu {
+		t.Fatal("周五收盘后仍保留周五全天的消息（从周四收盘算起）")
+	}
+	if dayStartMS(time.Date(2026, 12, 12, 16, 0, 0, 0, ds.Shanghai)) != thu {
+		t.Fatal("周六看到的是周五这个交易日的消息")
+	}
 	if mydayFlagged(mydayRow{Sev: 1, Reasons: []mydayReason{{Kind: "unusual", Sev: 1}}}) || !mydayFlagged(mydayRow{Sev: 1, Reasons: []mydayReason{{Kind: "ma", Sev: 1}}}) {
 		t.Fatal("只有零星异动不算有情况，均线等其他原因算")
 	}

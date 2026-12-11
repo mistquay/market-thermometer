@@ -139,15 +139,16 @@ export function myDayConclusion(d: MyDay | null | undefined, filter: 'all' | 'ho
     const parts = [watch ? `自选 ${watch} 只` : '', hold ? `持仓 ${hold} 只` : ''].filter(Boolean).join('、')
     return `${parts}今天都没有需要注意的情况。`
   }
+  // 先说要紧的：严重度 3 的“需要马上看”，其次严重度 2 的“需要看”；其余算小变化，只报只数。
   const urgent = flagged.filter((r) => r.sev >= 3)
-  const lead = (urgent.length ? urgent : flagged.filter((r) => r.sev >= 2)).slice(0, 2)
+  const important = urgent.length ? urgent : flagged.filter((r) => r.sev >= 2)
   // 结论里每只只写最要紧的一条原因，并截短（资讯标题等细节在列表与悬停里）。
   const short = (t: string) => (t.length > 12 ? `${t.slice(0, 12)}…` : t)
-  const detail = lead.map((r) => `${r.name || r.code} ${short(r.reasons[0]?.text ?? '')}`).join('；')
-  const head = `${flagged.length} 只有情况`
-  if (urgent.length) return `${head}，${urgent.length} 只需要马上看（${detail}）。`
-  if (lead.length) return `${head}，先看${detail}。`
-  return `${head}，都是需要留意的小变化。`
+  const detail = (rows: MyDayRow[]) => rows.slice(0, 2).map((r) => `${r.name || r.code} ${short(r.reasons[0]?.text ?? '')}`).join('；')
+  if (!important.length) return `${flagged.length} 只有小变化（${detail(flagged)}），没有需要马上看的。`
+  const head = `${important.length} 只${urgent.length ? '需要马上看' : '需要看'}（${detail(important)}）`
+  const rest = flagged.length - important.length
+  return rest > 0 ? `${head}；另有 ${rest} 只有小变化。` : `${head}。`
 }
 
 /** 今天“有情况”：后端的 flagged（零星大单异动不算），没有时按有无原因。 */
@@ -181,7 +182,17 @@ export function applyQuotes(d: MyDay, quotes: MyDayQuote[]): MyDay {
     const value = r.group === 'hold' && r.qty ? r.qty * q.price : r.value
     return { ...r, price: q.price, preClose: q.preClose || r.preClose, pct, quoteTime: q.time || r.quoteTime, dayPnL, value }
   })
-  return changed ? { ...d, rows } : d
+  if (!changed) return d
+  // 持仓三项跟着报价一起动：每只持仓都有报价时重算市值与今日盈亏，现金不变。
+  const held = rows.filter((r) => r.group === 'hold')
+  const h = d.holdings
+  if (!h?.available || !held.length || held.some((r) => r.value == null || r.dayPnL == null || r.preClose == null || !r.qty)) return { ...d, rows }
+  const value = held.reduce((s, r) => s + (r.value ?? 0), 0)
+  const dayPnL = held.reduce((s, r) => s + (r.dayPnL ?? 0), 0)
+  const prev = held.reduce((s, r) => s + (r.qty ?? 0) * (r.preClose ?? 0), 0)
+  const cash = h.equity != null && h.value != null ? h.equity - h.value : null
+  const equity = cash != null ? cash + value : null
+  return { ...d, rows, holdings: { ...h, value, dayPnL, dayPnLPct: prev > 0 ? dayPnL / prev : h.dayPnLPct, equity, stockWeight: equity && equity > 0 ? value / equity : h.stockWeight } }
 }
 
 /** 值得关注的战绩一句话：“方案回测年化超额 +4.1%（2014–2026，148 次调仓）”。 */

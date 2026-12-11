@@ -391,14 +391,17 @@ func floatPtr(x float64) *float64 {
 	return &x
 }
 
-// dayStartMS 是“今天的消息”的起点：上一交易日收盘（15:00）之后的都算今天（盘前看昨晚到今晨的公告）。
+// dayStartMS 是“今天的消息”的起点：当前（或最近一个）交易日的前一个交易日收盘（15:00）。盘前看昨晚到今晨的公告，
+// 收盘后与周末仍保留这个交易日的全部资讯与告警（当日总结），不在 15:00 一刀切掉。只按工作日推算，节假日按工作日处理。
 func dayStartMS(local time.Time) int64 {
-	start := time.Date(local.Year(), local.Month(), local.Day(), 15, 0, 0, 0, ds.Shanghai)
-	if local.Before(start) {
+	weekend := func(t time.Time) bool { return t.Weekday() == time.Saturday || t.Weekday() == time.Sunday }
+	anchor := time.Date(local.Year(), local.Month(), local.Day(), 15, 0, 0, 0, ds.Shanghai)
+	for weekend(anchor) {
+		anchor = anchor.AddDate(0, 0, -1)
+	}
+	start := anchor.AddDate(0, 0, -1)
+	for weekend(start) {
 		start = start.AddDate(0, 0, -1)
-		for start.Weekday() == time.Saturday || start.Weekday() == time.Sunday {
-			start = start.AddDate(0, 0, -1)
-		}
 	}
 	return start.UnixMilli()
 }
