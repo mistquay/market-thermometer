@@ -77,3 +77,26 @@ func apiWriteIgnored(path string) bool {
 	}
 	return false
 }
+
+// briefPositionCache：今日一句话里“仓位”这一段（briefPositionInput），按与 overview 相同的数据版本缓存。
+type briefPositionCache struct {
+	mu      sync.Mutex
+	version string
+	value   *briefPosition
+	ok      bool
+}
+
+func (c *briefPositionCache) get(version string) (*briefPosition, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.ok || c.version != version {
+		return nil, false
+	}
+	return c.value, true
+}
+
+func (c *briefPositionCache) put(version string, v *briefPosition) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.version, c.value, c.ok = version, v, true
+}

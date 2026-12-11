@@ -719,6 +719,17 @@ func (s *Server) briefPositionInput(ctx context.Context) *briefPosition {
 	if err != nil {
 		return nil
 	}
+	// v4 P18（复评 P2-4）：仓位这一段只取决于日线级数据，与 /api/overview 同一个数据版本缓存（首页 bundle 里它曾是最慢的一项）。
+	version := s.overviewVersion(p.Version(), ds.LatestFinalDate(s.now()))
+	if v, ok := s.briefPosCache.get(version); ok {
+		return v
+	}
+	out := s.computeBriefPosition(ctx, p)
+	s.briefPosCache.put(version, out)
+	return out
+}
+
+func (s *Server) computeBriefPosition(ctx context.Context, p engine.Params) *briefPosition {
 	days, err := s.store.Scores(ctx, market.CN.ID, p.Version(), "", "")
 	if err != nil || len(days) == 0 {
 		return nil

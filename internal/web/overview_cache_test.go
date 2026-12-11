@@ -94,3 +94,22 @@ func TestAPIWriteIgnoredPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestBriefPositionCacheFollowsVersion(t *testing.T) {
+	var c briefPositionCache
+	if _, ok := c.get("v1"); ok {
+		t.Fatal("empty cache must miss")
+	}
+	w := &briefPosition{Weight: 1}
+	c.put("v1", w)
+	if got, ok := c.get("v1"); !ok || got != w {
+		t.Fatal("same version must hit")
+	}
+	if _, ok := c.get("v2"); ok {
+		t.Fatal("new data version must miss")
+	}
+	c.put("v2", nil) // 算不出仓位（缺数据）也缓存，版本变了再算
+	if got, ok := c.get("v2"); !ok || got != nil {
+		t.Fatal("nil result is cached for its version")
+	}
+}
