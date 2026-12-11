@@ -37,7 +37,7 @@ export const OrderBook = memo(function OrderBook({ kind, ecode, ticks }: { kind:
         ) : <span className="watch-meta">单位：手</span>}
       </div>
       {has ? (
-        <table className="ob">
+        <table className="ob" style={{ ['--ob-row' as string]: 'calc(var(--density-row) * 0.66)' }}>
           <tbody>
             {[4, 3, 2, 1, 0].map((i) => row(`卖${i + 1}`, asks[i], 'ask'))}
             <tr className="sep"><td colSpan={3} /></tr>

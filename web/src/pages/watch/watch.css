@@ -132,7 +132,7 @@
 
   /* 右：五档 */
   .ob { width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
-  .ob td { position: relative; height: 21px; padding: 0 10px; }
+  .ob td { position: relative; height: var(--ob-row, 21px); padding: 0 10px; } /* 跟随界面密度：紧凑约 21px，舒适约 28px */
   .ob td.l { width: 34px; color: var(--ink-3); font-family: var(--font-sans); white-space: nowrap; }
   .ob td.v { text-align: right; }
   .ob td.v s { position: absolute; top: 3px; right: 0; bottom: 3px; background: var(--up-soft); text-decoration: none; }
