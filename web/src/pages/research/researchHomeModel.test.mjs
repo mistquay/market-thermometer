@@ -11,8 +11,9 @@ test('research home lists every research tool exactly once (plan section 6.1)', 
   const listed = RESEARCH_GROUPS.flatMap((group) => group.tools.map((tool) => tool.path))
   assert.equal(new Set(listed).size, listed.length, 'no tool listed twice')
   assert.deepEqual([...listed].sort(), researchToolPaths().sort())
-  for (const path of ['history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes', 'crypto', 'predict']) assert.ok(listed.includes(path), path)
+  for (const path of ['valuation', 'history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes']) assert.ok(listed.includes(path), path)
   assert.ok(!listed.includes('research'), 'the home does not link to itself')
+  for (const path of ['crypto', 'perp', 'predict']) assert.ok(!listed.includes(path), `v4 P5: ${path} moved to the markets entry`)
 })
 
 test('every card says which of the four questions it helps with, in plain words', () => {
@@ -28,16 +29,11 @@ test('every card says which of the four questions it helps with, in plain words'
   assert.equal(factors.term.name, 'Rank IC', 'jargon on the factor card is explained')
 })
 
-test('D2: global markets (crypto, Polymarket) are grouped together and off by default with a one-click enable', () => {
-  const global = researchGroups(defaultModules()).find((group) => group.key === 'global')
-  assert.deepEqual(global.cards.map((card) => card.path), ['crypto', 'predict'])
-  for (const card of global.cards) {
-    assert.equal(card.disabledModule, card.path, `${card.path} is off by default`)
-    assert.match(card.enableLabel, /^启用/)
-    assert.ok(card.pluginHint, `${card.path} tells which plugin to install`)
+test('v4 P5: the research home no longer has a global markets group', () => {
+  assert.deepEqual(RESEARCH_GROUPS.map((group) => group.key), ['valuation', 'model', 'tools'])
+  for (const modules of [allOn, allOff, defaultModules()]) {
+    assert.ok(!researchGroups(modules).some((group) => group.key === 'global' || group.title === '全球市场'))
   }
-  const on = researchGroups(allOn).find((group) => group.key === 'global')
-  assert.ok(on.cards.every((card) => card.disabledModule === null && card.enableLabel === undefined))
 })
 
 test('cards carry canonical links and labels from the navigation model', () => {
@@ -54,14 +50,17 @@ test('disabled modules stay visible on the research home instead of disappearing
   const cards = researchGroups(allOff).flatMap((group) => group.cards)
   assert.equal(cards.length, researchToolPaths().length)
   const off = cards.filter((card) => card.disabledModule).map((card) => card.path).sort()
-  assert.deepEqual(off, ['combo', 'crypto', 'notes', 'predict', 'temperature-lab'])
+  assert.deepEqual(off, ['combo', 'notes', 'temperature-lab'])
+  const notes = cards.find((card) => card.path === 'notes')
+  assert.match(notes.enableLabel, /^启用/, 'disabled tools still offer a one-click enable')
   assert.ok(cards.filter((card) => !card.disabledModule).every((card) => ['valuation', 'history', 'factors', 'ai'].includes(card.path)))
 })
 
 test('summary line states how many tools are usable and names the ones that are off', () => {
-  assert.equal(researchSummary(allOn), '9 个研究工具全部可用。')
+  assert.equal(researchSummary(allOn), '7 个研究工具全部可用。')
   const text = researchSummary(defaultModules())
   assert.match(text, /^6 个研究工具可用；/)
-  assert.match(text, /研究笔记、加密行情、Polymarket未启用/)
+  assert.match(text, /研究笔记未启用/)
+  assert.doesNotMatch(text, /加密|Polymarket/)
   assert.doesNotMatch(text, /undefined|NaN/)
 })
