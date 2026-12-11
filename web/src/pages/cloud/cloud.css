@@ -204,11 +204,14 @@
 
 /* ---- 窄屏：左栏在上、云图在下，页面可以滚动；浮窗点开后做成底部抽屉 ---- */
 @media (max-width: 1023px) {
-  .cloud-page { grid-template-columns: minmax(0, 1fr); height: auto; }
-  .cloud-side { max-height: none; overflow: visible; }
+  /* 左栏拆开：范围与面积在图上面，涨跌汇总、领涨领跌与云图一句话在图下面。 */
+  .cloud-page { grid-template-columns: minmax(0, 1fr); height: auto; gap: 10px; }
+  .cloud-side { display: contents; }
   .cloud-scopes { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
-  .cloud-main { height: 70dvh; min-height: 420px; }
-  .cloud-side-ai { order: 10; }
+  .cloud-side-block { padding-top: 0; border-top: 0; }
+  .cloud-main { order: 5; height: 70dvh; min-height: 420px; }
+  .cloud-breadth, .cloud-leaders, .cloud-side-ai { order: 6; }
+  .cloud-side-ai { padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 }
 @media (max-width: 639px) {
   .cloud-tip-box.is-pinned { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: 100%; max-width: none; }
