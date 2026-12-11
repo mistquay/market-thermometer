@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"errors"
 	ds "market-thermometer/internal/datasource"
 	"strconv"
 	"sync"
@@ -285,5 +286,33 @@ func TestDecodeLiveExchangeMessages(t *testing.T) {
 	bar, ok := message.Data.(CryptoBar)
 	if !ok || symbol != "BTCUSDT" || !bar.Closed || bar.Bar.Close != 11 || bar.Bar.Quote != 40 {
 		t.Fatalf("OKX candle: %+v", message)
+	}
+}
+
+// 批量报价返回错误（包括 web 层“HTTP 成功但解析出 0 条”）时，实时行情源健康必须记为失败、且不推送。
+func TestLiveQuoteHubBatchErrorCountsAsFailure(t *testing.T) {
+	h := NewLiveQuoteHub(nil, nil, func() bool { return true })
+	h.SetStockBatch(func(_ context.Context, _ []StockQuoteRequest) (map[string]any, error) {
+		return nil, errors.New("腾讯批量报价解析出 0 条（请求 1 只）")
+	})
+	h.stockEvery = 20 * time.Millisecond
+	t.Cleanup(h.Close)
+	ch, stop := h.Subscribe("quote:stock:600519")
+	deadline := time.Now().Add(2 * time.Second)
+	for h.QuoteStats().Samples < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("batch never sampled")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	stop()
+	h.wg.Wait()
+	for ev := range ch {
+		if ev.Type == "stock_quote" {
+			t.Fatalf("failed batch must not publish: %+v", ev)
+		}
+	}
+	if s := h.QuoteStats(); s.Successes != 0 || s.LastErr == "" {
+		t.Fatalf("failed batches must count as failures: %+v", s)
 	}
 }

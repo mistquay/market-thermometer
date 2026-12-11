@@ -76,3 +76,16 @@ func TestRecordTCPHealthSkipsCancellation(t *testing.T) {
 		t.Fatalf("tdx health: %+v", snap)
 	}
 }
+
+func TestRecordSourceEmptyTurnsSuccessIntoFailure(t *testing.T) {
+	resetSourceHealthForTest(t)
+	RecordSourceHealth("https://q.example/q=sh600519", 200, time.Millisecond, false)
+	RecordSourceEmpty("https://q.example/q=sh600519")
+	snap := SourceHealthSnapshot()
+	if len(snap) != 1 || snap[0].Requests != 1 || snap[0].Successes != 0 || snap[0].Failures != 1 || snap[0].LastStatus != 200 {
+		t.Fatalf("snapshot after empty result: %+v", snap)
+	}
+	if d := DrainSourceHealth(); len(d) != 1 || d[0].Requests != 1 || d[0].Successes != 0 || d[0].Failures != 1 {
+		t.Fatalf("pending delta after empty result: %+v", d)
+	}
+}
