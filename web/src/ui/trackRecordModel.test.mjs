@@ -109,6 +109,7 @@ test('选股方案战绩带“复算”链接：原样方案带进多因子回�
   assert.equal(mf.maxPerIndustry, 0)
   assert.deepEqual(mf.weights, { value: 100 })
   assert.equal(mf.screen.peMax, 15)
+  assert.equal(mf.screen.peMin, 0, '下限 0（剔除亏损股）不能在链接里丢掉')
   const html = ReactDOMServer.renderToStaticMarkup(React.createElement(TrackRecordChipView, { data, now: NOW }))
   assert.match(html, />复算 ›</)
   const noSpec = position({ kind: 'screener', backtest: { kind: 'screener', from: '2023-12-01', to: '2026-12-09', excess: 0.031 } })
