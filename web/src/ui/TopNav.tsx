@@ -15,7 +15,8 @@ let predictReadyInflight: Promise<boolean> | null = null
 
 function loadPredictReady(): Promise<boolean> {
   predictReadyInflight ??= api.pm().then(
-    (state) => { predictReadyCache = state.configured; return state.configured },
+    // v4 P15：内置数据源可用（未启用时页面内一键启用）也算可用，Polymarket 子页不再因为没启用而从导航里消失。
+    (state) => { const ready = state.configured || state.available === true; predictReadyCache = ready; return ready },
     () => false, // 查询失败不缓存，下次挂载再查；这次先按不可用处理
   ).finally(() => { predictReadyInflight = null })
   return predictReadyInflight

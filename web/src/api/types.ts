@@ -904,8 +904,8 @@ export type PMEvent = {
 }
 export type PMSeriesStats = { series: string; events: number; closed: number; first: number; last: number; withHistory: number; resolved: number; firstWins: number }
 export type PMState =
-  | { configured: false }
-  | { configured: true; source: string; series: string[]; status: SyncStatus; stats: PMSeriesStats[]; watched: PMEvent[]; book: PMBookState; shadow?: PMShadowStatus }
+  | PMSetupState
+  | { configured: true; source: string; series: string[]; status: SyncStatus; proxy?: boolean; proxySet?: boolean; stats: PMSeriesStats[]; watched: PMEvent[]; book: PMBookState; shadow?: PMShadowStatus }
 export type PMBookTarget = { series: string; slug: string; token: string; symbol?: string; start: string; end: string; conditionId: string; feeRate?: number }
 export type PMBookState =
   | { configured: false }
@@ -1216,3 +1216,20 @@ export type BtYearReturn = { year: string; ret: number; bench: number | null; da
 export type BtRebalance = { date: string; until: string; from: number; to: number; ret: number; bench: number | null }
 export type BtBreakdown = { benchName?: string; years: BtYearReturn[]; rebalances: number; top: BtRebalance[]; worst: BtRebalance | null }
 export type BacktestRespWithBreakdown = BacktestResp & { breakdown?: Record<string, BtBreakdown> }
+
+// ---- v4 P15：Polymarket 未配置时 GET /api/pm 的说明（internal/web/polymarket_builtin.go）----
+/**
+ * reason：off = polymarket.source 为空，可一键启用；source = 配置的数据源名不存在，一键启用改回内置数据源；
+ * proxy = 设为经海外出站代理访问而代理地址无效；pending = 配置刚写入、运行时还在重建。
+ * 旧版后端只返回 { configured: false }，其余字段可能缺省。
+ */
+export type PMSetupState = {
+  configured: false
+  available?: boolean
+  builtin?: string
+  defaultSeries?: string[]
+  source?: string
+  proxy?: boolean
+  proxySet?: boolean
+  reason?: 'off' | 'source' | 'proxy' | 'pending'
+}

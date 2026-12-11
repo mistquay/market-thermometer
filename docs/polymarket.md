@@ -18,11 +18,11 @@
 | 加密 K 线插件 | `internal/datasource/{binance,okx}` | 币安 `/api/v3/klines`，OKX 备用。只取已收盘的 K 线，时间为 UTC 毫秒 |
 | 加密 K 线存储与同步 | `store/crypto.go`、`job/crypto.go` | 表 `crypto_bar`。7×24 每 15 分钟同步一次，首次按 `crypto.history` 回填，之后从最后一根往回重拉 2 根 |
 | 预测市场插件接口 | `internal/datasource/prediction.go` | 事件 → 市场 → 结果代币。只读：`Events` / `EventsAfter`（游标）/ `Search` / `PriceHistory` / `Book` |
-| Polymarket 插件 | `internal/datasource/polymarket` | Gamma（元数据、搜索）+ CLOB（订单簿、价格历史）公共接口，不需要钱包 |
+| Polymarket 数据源 | `internal/datasource/polymarket` | Gamma（元数据、搜索）+ CLOB（订单簿、价格历史）公共接口，不需要钱包。v4 P15 起作为内置数据源链接进核心（`internal/web/polymarket_builtin.go`），插件市场有同名插件时按“内置优先”跳过 |
 | 存储 | `store/polymarket.go`、`store/pmbook.go` | `pm_event`（含起始价 `price_to_beat`）、`pm_market`（完整字段存 JSON，含费率）、`pm_price`、`pm_watch`、`pm_series_sync`（系列水位）；盘口 `pm_book` / `pm_book_token`、现货价 `pm_spot` |
 | 同步 | `job/polymarket.go` | 7×24 每 10 分钟同步一次，详见 §3 |
 | 盘口采集 | `job/pmbook.go` | 每 2.5 秒一次，详见 §3.1 |
-| Web | 加密页、预测页 | 接口 `/api/crypto*`、`/api/pm*` |
+| Web | 加密与预测（加密行情、永续与资金费率、Polymarket） | 接口 `/api/crypto*`、`/api/pm*`。`polymarket.source` 为空时 Polymarket 页内“一键启用”（PATCH /api/config 写入内置数据源与默认系列，热重建后立即同步一轮）；首次同步连不上时提示改走海外出站代理 |
 | CLI | `mt crypto`、`mt polymarket`、`mt pmbook -d 60s` | 前两个各手动同步一轮，`pmbook` 前台采集指定时长，`-sync` 同时刷新市场与结算结果 |
 
 ## 2. 接口实测要点
