@@ -1,0 +1,577 @@
+package quote
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeClock 是可手动推进的时钟；引擎测试都按时间切片手动调用 step，不依赖真实定时器。
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) now() time.Time  { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *fakeClock) set(t time.Time) { c.mu.Lock(); c.t = t; c.mu.Unlock() }
+
+// fakeSource 按当前“盘面”返回报价；fail 为 true 时返回错误；only 非空时只返回其中的代码。
+type fakeSource struct {
+	mu      sync.Mutex
+	name    string
+	stamped bool
+	fail    bool
+	only    map[Key]bool
+	board   map[Key]Quote
+	calls   int
+	clock   *fakeClock
+}
+
+func (s *fakeSource) Name() string  { return s.name }
+func (s *fakeSource) Label() string { return s.name + "批量报价" }
+func (s *fakeSource) MaxBatch() int { return 80 }
+func (s *fakeSource) Stamped() bool { return s.stamped }
+func (s *fakeSource) Close()        {}
+func (s *fakeSource) Quotes(_ context.Context, _ Lane, keys []Key) (map[Key]Quote, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls++
+	if s.fail {
+		return nil, errors.New(s.name + " 连接失败")
+	}
+	out := map[Key]Quote{}
+	for _, k := range keys {
+		if s.only != nil && !s.only[k] {
+			continue
+		}
+		if q, ok := s.board[k]; ok {
+			q.Source = s.name
+			at := s.clock.now().In(Shanghai)
+			q.Date, q.Time = at.Format("2006-01-02"), at.Format("2006-01-02 15:04:05")
+			out[k] = q
+		}
+	}
+	if len(out) == 0 {
+		return nil, errEmpty
+	}
+	return out, nil
+}
+
+func (s *fakeSource) set(k Key, price, vol float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.board == nil {
+		s.board = map[Key]Quote{}
+	}
+	s.board[k] = Quote{Kind: k.Kind, Code: k.Code, Price: price, PreClose: 100, Open: 100, High: max(price, 100), Low: min(price, 100), Volume: vol, Amount: vol * price}
+}
+
+// fakeDetail 是假的分时、逐笔、分钟 K 源。
+type fakeDetail struct {
+	mu      sync.Mutex
+	minute  []RawMinute
+	ticks   []RawTick // 当日全部逐笔（升序）
+	bars    map[string][]Bar
+	fail    bool
+	minuteN int
+	tickN   int
+}
+
+func (d *fakeDetail) Minute(context.Context, Key) ([]RawMinute, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.minuteN++
+	if d.fail {
+		return nil, errors.New("tdx down")
+	}
+	return append([]RawMinute(nil), d.minute...), nil
+}
+
+func (d *fakeDetail) Ticks(_ context.Context, _ Key, start, count int) ([]RawTick, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.tickN++
+	if d.fail {
+		return nil, errors.New("tdx down")
+	}
+	end := len(d.ticks) - start
+	if end <= 0 {
+		return nil, nil
+	}
+	from := max(0, end-count)
+	return append([]RawTick(nil), d.ticks[from:end]...), nil
+}
+
+func (d *fakeDetail) Bars(_ context.Context, _ Key, period string, _ int) ([]Bar, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.bars[period], nil
+}
+
+// recorder 收集引擎推送的事件。
+type recorder struct {
+	mu     sync.Mutex
+	events []recorded
+}
+
+type recorded struct {
+	topic, event string
+	data         any
+}
+
+func (r *recorder) publish(topic, event string, data any) {
+	r.mu.Lock()
+	r.events = append(r.events, recorded{topic, event, data})
+	r.mu.Unlock()
+}
+
+func (r *recorder) take() []recorded {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := r.events
+	r.events = nil
+	return out
+}
+
+func (r *recorder) quotes(evs []recorded) []Quote {
+	var out []Quote
+	for _, ev := range evs {
+		if q, ok := ev.data.(Quote); ok {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+type harness struct {
+	clock   *fakeClock
+	tdx     *fakeSource
+	tencent *fakeSource
+	detail  *fakeDetail
+	rec     *recorder
+	engine  *Engine
+	trading bool
+}
+
+func newHarness(t *testing.T, at string) *harness {
+	t.Helper()
+	h := &harness{clock: &fakeClock{t: sh(at)}, rec: &recorder{}, detail: &fakeDetail{bars: map[string][]Bar{}}, trading: true}
+	h.tdx = &fakeSource{name: "tdx", clock: h.clock}
+	h.tencent = &fakeSource{name: "tencent", stamped: true, clock: h.clock}
+	h.engine = New(Options{
+		Sources: []Source{h.tdx, h.tencent}, Detail: h.detail, Now: h.clock.now,
+		Trading: func(time.Time) bool { return h.trading },
+	})
+	h.engine.SetPublisher(h.rec.publish)
+	return h
+}
+
+var (
+	moutai = Key{KindStock, "600519"}
+	pingan = Key{KindStock, "000001"}
+	shIdx  = Key{KindIndex, "sh000001"}
+)
+
+func (h *harness) both(k Key, price, vol float64) {
+	h.tdx.set(k, price, vol)
+	h.tencent.set(k, price, vol)
+}
+
+func (h *harness) pollFocus() time.Duration {
+	return h.engine.stepFocus(context.Background())
+}
+
+func (h *harness) pollList() time.Duration {
+	return h.engine.stepList(context.Background())
+}
+
+// 主源连续失败 3 次切到备源（3 秒）；都失败 10 秒；降级 30 秒后试主源，恢复即切回。
+func TestEngineFailoverAndRecovery(t *testing.T) {
+	h := newHarness(t, "10:00:00")
+	h.both(pingan, 10, 1000)
+	h.engine.SetInterest([]Key{pingan}, nil)
+
+	if wait := h.pollList(); wait != 3*time.Second {
+		t.Fatalf("live list wait %v", wait)
+	}
+	qs := h.rec.quotes(h.rec.take())
+	if len(qs) != 1 || qs[0].Source != "tdx" || qs[0].Feed != "live" || qs[0].RecvAt == 0 || qs[0].Seq == 0 {
+		t.Fatalf("live quote: %+v", qs)
+	}
+
+	h.tdx.fail = true
+	for i := range 3 {
+		h.clock.set(h.clock.now().Add(3 * time.Second))
+		h.both(pingan, 10+float64(i+1)/100, 1000+float64(i+1)*100)
+		h.tdx.fail = true
+		h.pollList()
+		qs = h.rec.quotes(h.rec.take())
+		if len(qs) != 1 || qs[0].Source != "tencent" || qs[0].Feed != "backup" {
+			t.Fatalf("round %d: backup quote: %+v", i, qs)
+		}
+	}
+	// 主源降级期内排到后面：备源拿全了就不再请求主源
+	tdxCalls := h.tdx.calls
+	h.clock.set(h.clock.now().Add(3 * time.Second))
+	h.tencent.set(pingan, 10.5, 2000)
+	h.pollList()
+	h.rec.take()
+	if h.tdx.calls != tdxCalls {
+		t.Fatalf("down primary should not be asked first: %d -> %d", tdxCalls, h.tdx.calls)
+	}
+
+	h.tencent.fail = true
+	h.clock.set(h.clock.now().Add(3 * time.Second))
+	if wait := h.pollList(); wait != 10*time.Second {
+		t.Fatalf("both down wait %v want 10s", wait)
+	}
+	if st := h.engine.Stats(); st.LastErr == "" || st.Successes == st.Samples {
+		t.Fatalf("stats must record failure: %+v", st)
+	}
+
+	// 30 秒后主源恢复：重新排到前面
+	h.tdx.fail, h.tencent.fail = false, false
+	h.clock.set(h.clock.now().Add(31 * time.Second))
+	h.both(pingan, 10.6, 2100)
+	if wait := h.pollList(); wait != 3*time.Second {
+		t.Fatalf("recovered wait %v", wait)
+	}
+	qs = h.rec.quotes(h.rec.take())
+	if len(qs) != 1 || qs[0].Source != "tdx" || qs[0].Feed != "live" {
+		t.Fatalf("recovered quote: %+v", qs)
+	}
+}
+
+// 主源缺的代码（截断或查无）交给备源补；返回不到一半记为失败。
+func TestEnginePartialFilledByBackup(t *testing.T) {
+	h := newHarness(t, "10:00:00")
+	h.both(pingan, 10, 1000)
+	h.both(moutai, 1500, 500)
+	h.tdx.only = map[Key]bool{pingan: true}
+	h.engine.SetInterest([]Key{pingan, moutai}, nil)
+	h.pollList()
+	got := map[Key]string{}
+	for _, q := range h.rec.quotes(h.rec.take()) {
+		got[q.Key()] = q.Source
+	}
+	if got[pingan] != "tdx" || got[moutai] != "tencent" {
+		t.Fatalf("partial merge: %v", got)
+	}
+}
+
+// 行情没变就不推（去重）；超过保活间隔补推一次；五档变化也算变化。
+func TestEngineDedupe(t *testing.T) {
+	h := newHarness(t, "10:00:00")
+	h.both(pingan, 10, 1000)
+	h.engine.SetInterest([]Key{pingan}, nil)
+	h.pollList()
+	h.rec.take()
+	h.clock.set(h.clock.now().Add(3 * time.Second))
+	h.pollList()
+	if evs := h.rec.take(); len(evs) != 0 {
+		t.Fatalf("unchanged snapshot must not publish: %+v", evs)
+	}
+	h.tdx.mu.Lock()
+	q := h.tdx.board[pingan]
+	q.Bids = []Level{{Price: 9.99, Vol: 10}}
+	h.tdx.board[pingan] = q
+	h.tdx.mu.Unlock()
+	h.clock.set(h.clock.now().Add(3 * time.Second))
+	h.pollList()
+	if evs := h.rec.take(); len(evs) != 1 {
+		t.Fatalf("order book change must publish: %d", len(evs))
+	}
+	h.clock.set(h.clock.now().Add(11 * time.Second))
+	h.pollList()
+	if evs := h.rec.take(); len(evs) != 1 {
+		t.Fatalf("keepalive after 10s: %d", len(evs))
+	}
+}
+
+// 非交易时段：只取首帧，优先带交易所时间的源；失败按 1、3、10 秒退避，成功后不再请求。
+func TestEngineClosedFirstFrameBackoff(t *testing.T) {
+	h := newHarness(t, "20:00:00")
+	h.trading = false
+	h.both(pingan, 10, 1000)
+	h.tdx.fail, h.tencent.fail = true, true
+	h.engine.SetInterest([]Key{pingan}, nil)
+	waits := []time.Duration{}
+	for range 4 {
+		waits = append(waits, h.pollList())
+		h.clock.set(h.clock.now().Add(waits[len(waits)-1]))
+	}
+	want := []time.Duration{time.Second, 3 * time.Second, 10 * time.Second, 10 * time.Second}
+	for i := range want {
+		if waits[i] != want[i] {
+			t.Fatalf("backoff %v want %v", waits, want)
+		}
+	}
+	h.tdx.fail, h.tencent.fail = false, false
+	h.pollList()
+	qs := h.rec.quotes(h.rec.take())
+	if len(qs) != 1 || qs[0].Source != "tencent" || qs[0].Feed != "closed" || qs[0].Trading {
+		t.Fatalf("closed first frame should come from stamped source: %+v", qs)
+	}
+	calls := h.tdx.calls + h.tencent.calls
+	if wait := h.pollList(); wait != idleWait || h.tdx.calls+h.tencent.calls != calls {
+		t.Fatalf("after first frame no more requests: wait %v calls %d->%d", wait, calls, h.tdx.calls+h.tencent.calls)
+	}
+}
+
+// 焦点证券按焦点频率轮询；超过上限的焦点只做列表快照。
+func TestEngineFocusCadenceAndCap(t *testing.T) {
+	h := newHarness(t, "10:00:00")
+	keys := []Key{{KindStock, "600000"}, {KindStock, "600001"}, {KindStock, "600002"}, {KindStock, "600003"}, {KindStock, "600004"}}
+	for _, k := range keys {
+		h.both(k, 10, 100)
+	}
+	h.engine.SetInterest(nil, keys)
+	focus, list := h.engine.snapshotInterest()
+	if len(focus) != 4 || len(list) != 1 {
+		t.Fatalf("focus cap: focus %v list %v", focus, list)
+	}
+	if wait := h.pollFocus(); wait != 1500*time.Millisecond {
+		t.Fatalf("focus wait %v", wait)
+	}
+	h.tdx.fail = true
+	for range 3 {
+		h.clock.set(h.clock.now().Add(1500 * time.Millisecond))
+		h.pollFocus()
+	}
+	if wait := h.pollFocus(); wait != 3*time.Second {
+		t.Fatalf("focus on backup should slow to 3s, got %v", wait)
+	}
+}
+
+// 时间切片：换根、午休、收盘。分时按分钟累计量，当前 K 换根时带上一根的最终值。
+func TestEngineSynthesisTimeSlices(t *testing.T) {
+	h := newHarness(t, "10:00:01")
+	h.engine.SetInterest(nil, []Key{moutai})
+	step := func(at string, price, vol float64) []recorded {
+		h.clock.set(sh(at))
+		h.both(moutai, price, vol)
+		h.pollFocus()
+		return h.rec.take()
+	}
+	bar := func(evs []recorded, period string) (BarEvent, bool) {
+		for _, ev := range evs {
+			if b, ok := ev.data.(BarEvent); ok && b.Period == period {
+				return b, true
+			}
+		}
+		return BarEvent{}, false
+	}
+	step("10:00:01", 1500, 10000)
+	evs := step("10:00:31", 1502, 10300)
+	b, ok := bar(evs, "1m")
+	if !ok || b.Bar.Label != "2026-12-11 10:01" || b.Bar.O != 1500 || b.Bar.H != 1502 || b.Bar.C != 1502 || b.Bar.V != 300 || b.Closed != nil {
+		t.Fatalf("1m bar in progress: %+v", b)
+	}
+	evs = step("10:01:02", 1499, 10500)
+	b, _ = bar(evs, "1m")
+	if b.Closed == nil || b.Closed.Label != "2026-12-11 10:01" || b.Closed.C != 1502 || b.Bar.Label != "2026-12-11 10:02" || b.Bar.V != 200 {
+		t.Fatalf("1m rollover: %+v closed %+v", b, b.Closed)
+	}
+	if b5, _ := bar(evs, "5m"); b5.Closed != nil || b5.Bar.Label != "2026-12-11 10:05" || b5.Bar.V != 500 {
+		t.Fatalf("5m bar must not roll: %+v", b5)
+	}
+	var minute MinuteEvent
+	for _, ev := range evs {
+		if m, ok := ev.data.(MinuteEvent); ok {
+			minute = m
+		}
+	}
+	if len(minute.Points) != 1 || minute.Points[0].Label != "10:02" || minute.Points[0].Vol != 200 || minute.Full {
+		t.Fatalf("minute increment: %+v", minute)
+	}
+
+	// 午休：11:30 之后的快照归入 11:30 那根，不产生午休的 K
+	step("11:29:58", 1510, 20000)
+	evs = step("11:30:03", 1511, 20100)
+	if b, _ := bar(evs, "1m"); b.Bar.Label != "2026-12-11 11:30" || b.Closed != nil {
+		t.Fatalf("11:30 print must fold into 11:30 bar: %+v", b)
+	}
+	if b60, _ := bar(evs, "60m"); b60.Bar.Label != "2026-12-11 11:30" {
+		t.Fatalf("60m morning bar: %+v", b60)
+	}
+	h.trading = false // 午休不在交易时段：不轮询，不合成
+	step("12:00:00", 1511, 20100)
+	h.trading = true
+	evs = step("13:00:04", 1512, 20300)
+	if b, _ := bar(evs, "1m"); b.Bar.Label != "2026-12-11 13:01" || b.Closed == nil || b.Closed.Label != "2026-12-11 11:30" {
+		t.Fatalf("afternoon first bar: %+v closed %+v", b, b.Closed)
+	}
+	if b60, _ := bar(evs, "60m"); b60.Bar.Label != "2026-12-11 14:00" || b60.Closed == nil || b60.Closed.Label != "2026-12-11 11:30" {
+		t.Fatalf("60m afternoon bar: %+v", b60)
+	}
+
+	// 收盘：15:00:03 的收盘集合竞价并入 15:00
+	step("14:59:58", 1520, 30000)
+	evs = step("15:00:03", 1521, 31000)
+	if b, _ := bar(evs, "1m"); b.Bar.Label != "2026-12-11 15:00" || b.Bar.C != 1521 || b.Closed != nil {
+		t.Fatalf("closing auction folds into 15:00: %+v", b)
+	}
+	if d, _ := bar(evs, "1d"); d.Bar.Label != "2026-12-11" || d.Bar.C != 1521 || d.Bar.V != 31000 {
+		t.Fatalf("daily bar: %+v", d)
+	}
+}
+
+// 换源时两边累计量差 1 手：负增量按 0 处理，不出现负量或巨量。
+func TestEngineVolumeRebaseOnSourceSwitch(t *testing.T) {
+	h := newHarness(t, "10:00:01")
+	h.engine.SetInterest(nil, []Key{moutai})
+	h.both(moutai, 1500, 10000)
+	h.pollFocus()
+	h.tdx.fail = true
+	h.tencent.set(moutai, 1501, 9900) // 腾讯少 1 手
+	h.clock.set(sh("10:00:04"))
+	h.pollFocus()
+	evs := h.rec.take()
+	for _, ev := range evs {
+		if b, ok := ev.data.(BarEvent); ok && b.Period == "1m" && b.Bar.V < 0 {
+			t.Fatalf("negative volume: %+v", b)
+		}
+	}
+}
+
+// 分时校准：用通达信分时替换合成值，当前 K 的量按分钟量重算；焦点开始于这根中途时用分钟 K 补开高低。
+func TestEngineCalibrationAndSeed(t *testing.T) {
+	h := newHarness(t, "09:33:20")
+	h.detail.minute = []RawMinute{{Price: 1500, Avg: 1500, Lots: 100}, {Price: 1501, Avg: 1500.5, Lots: 50}, {Price: 1503, Avg: 1501, Lots: 20}, {Price: 1504, Avg: 1501.5, Lots: 5}}
+	h.detail.bars["5m"] = []Bar{{T: sh("09:35:00").Unix(), O: 1499, H: 1506, L: 1498, C: 1504, V: 17500}}
+	h.engine.SetInterest(nil, []Key{moutai})
+	h.both(moutai, 1504, 17500)
+	h.pollFocus()
+	h.rec.take()
+	h.engine.detailOne(context.Background(), moutai) // 校准 + 首次逐笔
+	evs := h.rec.take()
+	var full MinuteEvent
+	for _, ev := range evs {
+		if m, ok := ev.data.(MinuteEvent); ok && m.Full {
+			full = m
+		}
+	}
+	if len(full.Points) != 4 || full.Points[0].Label != "09:31" || full.Points[3].Vol != 500 || full.Synthetic {
+		t.Fatalf("calibrated minute: %+v", full)
+	}
+	h.engine.detailOne(context.Background(), moutai) // 第二次：补当前 K 的开高低
+	var seeded BarEvent
+	for _, ev := range h.rec.take() {
+		if b, ok := ev.data.(BarEvent); ok && b.Period == "5m" {
+			seeded = b
+		}
+	}
+	if seeded.Bar.O != 1499 || seeded.Bar.H != 1506 || seeded.Bar.L != 1498 {
+		t.Fatalf("5m bar should be seeded from TDX kline: %+v", seeded)
+	}
+	snap, ok := h.engine.MinuteSnapshot(moutai)
+	if !ok || len(snap.Points) != 4 || snap.PreClose != 100 {
+		t.Fatalf("REST minute snapshot: %+v", snap)
+	}
+
+	// 校准失败：保留合成值并标“合成”，按 1 秒退避重试
+	h.detail.fail = true
+	h.clock.set(h.clock.now().Add(61 * time.Second))
+	if wait := h.engine.detailOne(context.Background(), moutai); wait != time.Second {
+		t.Fatalf("detail retry wait %v", wait)
+	}
+}
+
+// 逐笔：首次加载当日；之后按末尾对齐取增量；新增超过一页时翻页补齐；断线后按 since 补齐。
+func TestEngineTicksIncrementalAndSince(t *testing.T) {
+	h := newHarness(t, "10:00:00")
+	for i := range 150 {
+		h.detail.ticks = append(h.detail.ticks, RawTick{Time: "09:3" + string(rune('0'+i%10)), Price: 1500 + float64(i), Lots: i + 1, Num: 1, Side: "buy"})
+	}
+	h.engine.SetInterest(nil, []Key{moutai})
+	h.both(moutai, 1500, 1000)
+	h.pollFocus()
+	h.engine.detailOne(context.Background(), moutai)
+	first := lastTickEvent(h.rec.take())
+	if len(first.Ticks) != 150 || first.Last != 150 {
+		t.Fatalf("first load: %d last %d", len(first.Ticks), first.Last)
+	}
+
+	add := func(n int) {
+		for i := range n {
+			h.detail.ticks = append(h.detail.ticks, RawTick{Time: "10:00", Price: 2000 + float64(len(h.detail.ticks)), Lots: i + 1, Num: 2, Side: "sell"})
+		}
+	}
+	add(2)
+	h.clock.set(h.clock.now().Add(3 * time.Second))
+	h.engine.detailOne(context.Background(), moutai)
+	inc := lastTickEvent(h.rec.take())
+	if len(inc.Ticks) != 2 || inc.Ticks[0].ID != 151 || inc.Last != 152 || inc.Gap {
+		t.Fatalf("increment: %+v", inc)
+	}
+
+	add(300) // 3 秒内新增超过一页（100 条）：再取 500 条对齐
+	h.clock.set(h.clock.now().Add(3 * time.Second))
+	h.engine.detailOne(context.Background(), moutai)
+	catch := lastTickEvent(h.rec.take())
+	if len(catch.Ticks) != 300 || catch.Gap || catch.Last != 452 {
+		t.Fatalf("catch-up: %d gap %v last %d", len(catch.Ticks), catch.Gap, catch.Last)
+	}
+
+	// 断线补齐：客户端最后收到 151，按 since 取回其后的全部
+	ticks, last, truncated, ok := h.engine.TicksSince(moutai, 151, 1000)
+	if !ok || len(ticks) != 301 || ticks[0].ID != 152 || last != 452 || truncated {
+		t.Fatalf("since replay: %d first %d last %d truncated %v", len(ticks), ticks[0].ID, last, truncated)
+	}
+	if _, _, truncated, _ := h.engine.TicksSince(moutai, 0, 10); !truncated {
+		t.Fatal("limit must mark truncated")
+	}
+}
+
+func lastTickEvent(evs []recorded) TickEvent {
+	var out TickEvent
+	for _, ev := range evs {
+		if t, ok := ev.data.(TickEvent); ok {
+			out = t
+		}
+	}
+	return out
+}
+
+// 名称：个股查名称表，指数用内置名称；查不到时 1 分钟后再查。
+func TestEngineNames(t *testing.T) {
+	h := newHarness(t, "10:00:00")
+	calls := make(chan []Key, 4)
+	h.engine.SetNames(func(_ context.Context, keys []Key) map[Key]string {
+		calls <- keys
+		return map[Key]string{moutai: "贵州茅台"}
+	})
+	h.both(moutai, 1500, 1000)
+	h.both(shIdx, 3300, 1e9)
+	h.engine.SetInterest([]Key{moutai, shIdx}, nil)
+	select {
+	case keys := <-calls:
+		if len(keys) != 1 || keys[0] != moutai {
+			t.Fatalf("index must not be resolved via store: %v", keys)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("names not resolved")
+	}
+	h.engine.wg.Wait()
+	h.pollList()
+	names := map[Key]string{}
+	for _, q := range h.rec.quotes(h.rec.take()) {
+		names[q.Key()] = q.Name
+	}
+	if names[moutai] != "贵州茅台" || names[shIdx] != "上证指数" {
+		t.Fatalf("names: %v", names)
+	}
+	h.engine.Close()
+}
+
+func TestConfigNormalizedClamps(t *testing.T) {
+	c := Config{FocusEvery: 100 * time.Millisecond, ListEvery: time.Hour, MaxFocus: 99, TickEvery: time.Millisecond}.Normalized()
+	if c.FocusEvery != time.Second || c.ListEvery != 30*time.Second || c.MaxFocus != 8 || c.TickEvery != 2*time.Second || c.CalibrateEvery != time.Minute {
+		t.Fatalf("clamped: %+v", c)
+	}
+	if d := (Config{}).Normalized(); d != DefaultConfig() {
+		t.Fatalf("defaults: %+v", d)
+	}
+}

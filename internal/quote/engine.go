@@ -405,16 +405,21 @@ func (e *Engine) dueFirstFrames(keys []Key, now time.Time) []Key {
 func (e *Engine) nextRetryWait(now time.Time) time.Duration {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	wait := idleWait
+	wait := time.Duration(-1)
 	for k := range e.want {
 		if e.firstOK[k] {
 			continue
 		}
 		r := e.retry[k]
 		if r == nil {
-			return 0
+			return 50 * time.Millisecond
 		}
-		wait = min(wait, max(0, r.next.Sub(now)))
+		if d := max(0, r.next.Sub(now)); wait < 0 || d < wait {
+			wait = d
+		}
+	}
+	if wait < 0 {
+		return idleWait // 都已取到首帧：空转等新订阅
 	}
 	return max(wait, 50*time.Millisecond)
 }

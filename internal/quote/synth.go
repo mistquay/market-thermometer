@@ -190,7 +190,13 @@ func (s *series) calibrate(raw []RawMinute, at time.Time) []BarEvent {
 // minuteEvent 返回全量分时事件。
 func (s *series) minuteEvent(full bool, points []MinutePoint) MinuteEvent {
 	if full {
-		points = append([]MinutePoint(nil), s.points...)
+		// 引擎中途开始合成、尚未校准时，前面的分钟只是占位（价格为 0），全量里不带，等校准补齐。
+		points = make([]MinutePoint, 0, len(s.points))
+		for _, p := range s.points {
+			if p.Price > 0 {
+				points = append(points, p)
+			}
+		}
 	}
 	return MinuteEvent{Kind: s.key.Kind, Code: s.key.Code, Date: s.date, PreClose: s.preClose, Seq: s.minuteSeq, Full: full, Synthetic: !s.calibrated, Points: points}
 }
