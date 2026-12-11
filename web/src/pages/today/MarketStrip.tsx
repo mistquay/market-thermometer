@@ -8,7 +8,7 @@ import { Term } from '../../ui/Term'
  * 市场一行带（方案 7.1 第 1 行）：6 个指数的点位与涨跌、沪深成交额与较上一交易日同时、涨平跌家数、涨停跌停与炸板率。
  * 指数经 SSE home 主题 3 秒一跳；家数每轮全市场扫描（60 秒）更新。没扫完时写“正在扫描”，不显示 0。
  */
-export function MarketStrip({ data, today }: { data: HomeMarket | null; today: string }) {
+export function MarketStrip({ data, today, snapshot }: { data: HomeMarket | null; today: string; snapshot?: string }) {
   const indices = data?.indices ?? []
   const b = data?.sufficient ? data.breadth : undefined
   const cmp = amountCompare(data?.amount)
@@ -16,7 +16,9 @@ export function MarketStrip({ data, today }: { data: HomeMarket | null; today: s
   const rate = b ? brokenRate(b) : null
   const traded = b ? b.up + b.flat + b.down : 0
   return (
-    <section className="today-strip" aria-label="市场概况" data-ux-block="market-strip">
+    <section className="today-strip" aria-label="市场概况" data-ux-block="market-strip" data-snapshot={snapshot ? '' : undefined}>
+      {/* v4 P16：先显示上一次的市场带并标清多旧，新数据到达后替换（DOM 在前、order 排到最后一行，不打乱各列的边框规则）。 */}
+      {snapshot && <p className="today-strip-snap" role="status">{snapshot}</p>}
       <HelpTip helpKey="market-strip" label="市场概况" className="today-strip-help" />
       {indices.map((q) => {
         const has = q.price > 0

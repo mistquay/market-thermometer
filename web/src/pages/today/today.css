@@ -19,6 +19,9 @@
   }
   /* ⓘ 放在市场带右上角（不占网格的一格） */
   .today-strip > .today-strip-help { position: absolute; top: 3px; right: 4px; z-index: 1; padding: 0; border: 0; }
+  /* v4 P16 首屏快照：上一次的数据先显示，标清多旧；数字稍淡，新数据到达后恢复 */
+  .today-strip > .today-strip-snap { order: 99; grid-column: 1 / -1; margin: 0; padding: 3px 10px; border-top: 1px dashed var(--line); background: var(--bg-subtle); color: var(--ink-3); font-size: 11px; }
+  .today-strip[data-snapshot] .idx-val, .today-strip[data-snapshot] .idx-chg { opacity: 0.72; }
   .today-strip > div:last-child { padding-right: 26px; }
   .today-strip > div { min-width: 0; padding: 7px 10px 6px; border-left: 1px solid var(--line); }
   .today-strip > div:first-of-type { border-left: 0; }
