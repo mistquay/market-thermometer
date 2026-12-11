@@ -78,3 +78,28 @@ test('回测和上线都没有数据时整行一句话说明；有任一边数�
   assert.equal(emptyRowText({ ...empty, liveCount: 4 }), '回测：回测在后台计算中。上线：已累计 4 次，样本不足。')
   assert.equal(emptyRowText(row()), '')
 })
+
+test('“为什么这样分档”：先写这一行的证据，再写命中的规则（v4 P12）', async () => {
+  const { tierExplain } = await import('./trackOverviewModel.ts')
+  const [evidence, rule] = tierExplain(row())
+  assert.equal(evidence, '回测超额 −2.6%（年化，对只看估值）；上线：还没有记录。')
+  assert.match(rule, /回测跑输基线 → 不建议参考/)
+
+  const watch = tierExplain(row({ tier: 'watch', liveCount: 6,
+    backtest: { ...row().backtest, excess: 0.031, excessOf: '年化，对沪深300' } }), 30)
+  assert.equal(watch[0], '回测超额 +3.1%（年化，对沪深300）；上线：已累计 6 次，满 30 次到期才算数。')
+  assert.match(watch[1], /只有回测跑赢、上线不满 30 次时最多“待观察”/)
+
+  const liveAvoid = tierExplain(row({ tier: 'avoid', backtest: none('没有历史回放，战绩从上线开始累计'), liveCount: 240, sufficient: true,
+    live: { samples: 230, sampleOf: '次已到期', hitRate: 0.48, excess: -0.004, excessOf: '20 日平均超额', maxDD: null, maxDDOf: '', available: true } }))
+  assert.equal(liveAvoid[0], '回测：没有历史回放，战绩从上线开始累计；上线：230 次已到期，20 日平均超额 −0.4%。')
+  assert.match(liveAvoid[1], /上线满 30 次到期后平均跑输/)
+
+  const trust = tierExplain(row({ tier: 'trust', backtest: { ...row().backtest, excess: 0.01 }, liveCount: 40, sufficient: true,
+    live: { samples: 35, sampleOf: '次已到期', hitRate: 0.6, excess: 0.012, excessOf: '20 日平均超额', maxDD: null, maxDDOf: '', available: true } }))
+  assert.match(trust[1], /上线满 30 次到期且平均跑赢、回测也跑赢 → 值得信/)
+
+  const empty = tierExplain(row({ tier: 'watch', backtest: none('还没算过') }))
+  assert.equal(empty[0], '回测：还没算过；上线：还没有记录。')
+  assert.match(empty[1], /没有跑输的证据/)
+})

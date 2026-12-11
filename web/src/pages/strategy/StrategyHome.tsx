@@ -5,9 +5,13 @@ import type { TrackOverview, TrackOverviewRow } from '../../api/types'
 import { pageHref } from '../../navigationModel'
 import Signals from '../../Signals'
 import { ErrorState, LoadingState } from '../../ui/StateViews'
+import { AIInsightCard } from '../../ui/AIInsight'
+import { HelpTip } from '../../ui/HelpTip'
+import { Term } from '../../ui/Term'
+import { TRACK_HOWTO } from '../../help/strategy'
 import {
   emptyRowText, excessCell, GROUP_LABEL, hitCell, maxDDCell, overviewHeadline, positionVerdictText, samplesCell, sortRows, TIER_META, TIER_ORDER,
-  type OverviewCell,
+  tierExplain, type OverviewCell,
 } from './trackOverviewModel'
 
 const HORIZONS = [5, 20, 60] as const
@@ -50,6 +54,7 @@ function MetricCell({ row, fn, minSamples }: { row: TrackOverviewRow; fn: (row: 
 
 function OverviewTable({ data }: { data: TrackOverview }) {
   const rows = sortRows(data.rows)
+  const minSamples = data.minSamples
   let lastGroup = ''
   return (
     <div className="table-scroll">
@@ -58,10 +63,10 @@ function OverviewTable({ data }: { data: TrackOverview }) {
           <tr>
             <th>信号</th>
             <th>分档</th>
-            <th title="回测：区间内的样本；上线：发出后已经累计的次数">样本数</th>
-            <th title="方向对不对：看多之后涨了、看空之后跌了，算命中">命中率</th>
-            <th title="比基线多赚多少：回测按年化，上线按每次信号之后的平均">平均超额</th>
-            <th title="最坏的时候跌了多少">最大回撤</th>
+            <th><Term k="sampleSize">样本数</Term></th>
+            <th><Term k="hitRate">命中率</Term></th>
+            <th><Term k="excess">平均超额</Term></th>
+            <th><Term k="maxDD">最大回撤</Term></th>
           </tr>
         </thead>
         <tbody>
@@ -84,7 +89,13 @@ function OverviewTable({ data }: { data: TrackOverview }) {
                 </td>
                 <td className="align-top">
                   <span className={`tag ${TIER_CLASS[tier.tone]}`} title={tier.hint}>{tier.label}</span>
-                  <div className="mt-1 text-[11px] leading-tight text-[var(--ink-3)]">{row.tierReason}</div>
+                  {/* v4 P12：分档原因可展开，写证据和命中的规则（来自固定分档规则，不是 AI） */}
+                  <details className="tier-why mt-1 max-w-[15rem] text-[11px] leading-snug text-[var(--ink-3)]">
+                    <summary className="cursor-pointer select-none hover:text-[var(--accent)]">{row.tierReason}<span className="ml-1 text-[var(--accent)]">为什么</span></summary>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[var(--ink-2)]">
+                      {tierExplain(row, minSamples).map((line) => <li key={line}>{line}</li>)}
+                    </ul>
+                  </details>
                 </td>
                 {emptyRowText(row) ? <td colSpan={4} className="align-top text-xs text-[var(--ink-3)]">{emptyRowText(row)}</td> : <>
                   <MetricCell row={row} fn={samplesCell} minSamples={data.minSamples} />
@@ -106,7 +117,7 @@ function BacktestEntry() {
   return (
     <section className="panel" aria-label="回测入口" data-ux-block="backtest-entry">
       <div className="panel-head flex-wrap gap-2">
-        <strong className="flex items-center gap-1.5"><FlaskConical className="h-4 w-4 text-[var(--accent)]" />回测一个策略</strong>
+        <strong className="flex items-center gap-1.5"><FlaskConical className="h-4 w-4 text-[var(--accent)]" />回测一个策略<HelpTip helpKey="backtest-entry" label="回测入口" /></strong>
         <span className="muted text-xs">用历史数据验证规则；结果第一行会用一句话告诉你它比基准多赚还是少赚</span>
         <a className="btn btn-primary ml-auto no-underline" data-ux-block="run-backtest" href={pageHref('backtest')}>
           <Play className="h-4 w-4" />运行回测
@@ -160,18 +171,30 @@ export default function StrategyHome() {
         </div>
       </div>
 
+      {/* v4 P12：第一行下“怎么用这张表”（静态三句）+ “AI 解读这张表”（没配模型时是规则摘要） */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
+        <section className="panel p-3" aria-label="怎么用这张表" data-ux-block="track-howto" data-help-key="track-howto">
+          <h3 className="m-0 flex items-center gap-1 text-[13px] font-semibold text-[var(--ink)]">怎么用这张表<HelpTip helpKey="track-howto" label="怎么用这张表" /></h3>
+          <ol className="mt-1.5 mb-0 list-decimal space-y-1 pl-5 text-[13px] leading-relaxed text-[var(--ink-2)]">
+            {TRACK_HOWTO.map((line) => <li key={line}>{line}</li>)}
+          </ol>
+        </section>
+        <AIInsightCard kind="track_overview" subject={String(horizon)} title="AI 解读这张表" />
+      </div>
+
       {positionText && (
         <div role="note" data-ux-block="position-verdict"
           className={`rounded-md border px-3 py-2 text-sm ${position?.tier === 'avoid' ? 'border-[var(--warn)] text-[var(--warn)]' : 'border-[var(--line)] text-[var(--ink-2)]'}`}>
           {positionText}
+          <HelpTip helpKey="position-verdict" label="仓位建议靠不靠谱" className="ml-1 align-middle" />
           {position?.backtest.available && <a className="ml-2 text-xs no-underline" href={pageHref('backtest')}>看回测明细 →</a>}
         </div>
       )}
 
-      <section className="panel overflow-hidden" aria-label="信号战绩总览" data-ux-block="track-overview">
+      <section className="panel overflow-hidden" aria-label="信号战绩总览" data-ux-block="track-overview" data-help-key="track-overview">
         <div className="panel-head flex-wrap gap-2 border-b border-[var(--line)]">
-          <strong>信号战绩总览</strong>
-          <span className="muted text-xs">回测是过去的成绩；上线是从开始记录那天起的真实跟踪，满 {data?.minSamples ?? 30} 次到期才给比率</span>
+          <strong className="flex items-center gap-1">信号战绩总览<HelpTip helpKey="track-overview" label="信号战绩总览" /></strong>
+          <span className="muted text-xs">回测是过去的成绩；<Term k="liveTrack">上线</Term>是从开始记录那天起的真实跟踪，满 {data?.minSamples ?? 30} 次到期才给比率</span>
           <span className="ml-auto flex flex-wrap gap-1.5 text-xs">
             {TIER_ORDER.map((tier) => (
               <span key={tier} className={`tag ${TIER_CLASS[TIER_META[tier].tone]}`} title={TIER_META[tier].hint}>{TIER_META[tier].label}</span>
