@@ -122,7 +122,7 @@ func TestFetchTencentQuotesEmptyCountsAsFailure(t *testing.T) {
 func TestLoadSecurityQuotesSkipsEmptyChunk(t *testing.T) {
 	pool := &tdxIntradayPool{http: &http.Client{Transport: tencentRoundTrip(func(r *http.Request) (*http.Response, error) {
 		body := "v_pv_none_match=\"1\";\n"
-		if strings.Contains(r.URL.RawQuery, "sh600519") {
+		if strings.Contains(r.URL.String(), "sh600519") {
 			body = tencentBatchSample
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
