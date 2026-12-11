@@ -141,3 +141,17 @@ func TestTDXBoardDueWhenLevelsMissing(t *testing.T) {
 		t.Fatal("本进程试过一次后按每天一次")
 	}
 }
+
+// 只取到一级、三级列表（二级与概念都失败）：整轮按失败处理，不落空结果、不更新同步时间。
+func TestTDXBoardSyncOnlyOuterLevelsFails(t *testing.T) {
+	f := levelFake()
+	f.listErr = map[uint16]error{tdx.BoardTypeIndustry: errors.New("超时"), tdx.BoardTypeConcept: errors.New("超时")}
+	s, st := newBoardSyncer(t, f, 3000)
+	stats, err := s.SyncOnce(context.Background())
+	if err == nil || stats.Persisted {
+		t.Fatalf("应按失败处理：stats=%+v err=%v", stats, err)
+	}
+	if v, _ := st.Setting(context.Background(), SettingTDXBoardsSync); v != "" {
+		t.Fatalf("失败轮不应写同步时间：%q", v)
+	}
+}
