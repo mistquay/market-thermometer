@@ -55,6 +55,7 @@ type Runner struct {
 	runtimeCfg          atomic.Pointer[runtimeCfg]
 	fallbacks           atomic.Int64 // 本次同步回退到次级数据源的次数
 	peFallback          func(context.Context, time.Time, time.Time, time.Time) ([]ds.Point, error)
+	fullNames           func(context.Context, []string) (map[string]string, error) // 通达信清单名称被截断时取全称（腾讯报价）
 	indexFallback       func(context.Context, string, bool, time.Time, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 	globalIndexFallback func(context.Context, ds.GlobalMarketDef, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 	strategyIndexLoads  singleflight.Group
@@ -692,6 +693,16 @@ func (r *Runner) fallbackMetric(ctx context.Context, id ds.MetricID, from, to ti
 		}
 		src, bars, err := r.indexFallback(ctx, "000985", true, from, to, now)
 		if err != nil {
+			// 通达信没有中证全指：本地成交额缺得太多时，用国证A指的成交额（按接缝日比例对齐）先让温度算出来。
+			pts, ok, proxyErr := r.amountProxy(ctx, from, to, now)
+			if ok {
+				return ds.CSIAllAmountProxySource, pts, nil
+			}
+			if proxyErr != nil {
+				err = errors.Join(err, proxyErr)
+			}
+		}
+		if err != nil {
 			return "", nil, errors.Join(emErr, err)
 		}
 		pts := make([]ds.Point, 0, len(bars))
@@ -704,6 +715,59 @@ func (r *Runner) fallbackMetric(ctx context.Context, id ds.MetricID, from, to ti
 	default:
 		return "", nil, errors.New("无备用源")
 	}
+}
+
+// amountProxyStale：其他来源的全市场成交额停在这么多天以前（中证官网长期 403、历史只拉到一半）时才启用国证A指代用。
+// 只差几天时不拼接代用值，由每日同步和中证恢复后补齐。
+const amountProxyStale = 90 * 24 * time.Hour
+
+// amountProxy 用通达信国证A指（399317）的成交额代替中证全指成交额。两者都覆盖几乎全部 A 股，但比例随年份漂移
+// （实测 2010 年约 1.17、2016 年约 1.07、2026 年约 1.02），所以本地已有中证等来源的历史时，按接缝日两者之比缩放，
+// 只补接缝日之后的部分，避免序列出现台阶；本地完全没有时原样使用。返回 ok=false 表示不该用代用值（或取不到）。
+func (r *Runner) amountProxy(ctx context.Context, from, to, now time.Time) ([]ds.Point, bool, error) {
+	cov, err := r.store.Coverage(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	anchorDate, anchorSource := "", ""
+	for _, c := range cov {
+		if c.Metric == ds.CNCSIAllAmount && c.Source != ds.CSIAllAmountProxySource && c.Count > 0 && c.Last > anchorDate {
+			anchorDate, anchorSource = c.Last, c.Source
+		}
+	}
+	fetchFrom := from
+	if anchorDate != "" {
+		at, err := time.ParseInLocation(time.DateOnly, anchorDate, ds.Shanghai)
+		if err != nil || now.Sub(at) < amountProxyStale {
+			return nil, false, nil
+		}
+		if at.Before(fetchFrom) {
+			fetchFrom = at
+		}
+	}
+	_, bars, err := r.indexFallback(ctx, ds.CSIAllAmountProxyCode, true, fetchFrom, to, now)
+	if err != nil {
+		return nil, false, err
+	}
+	scale := 1.0
+	if anchorDate != "" {
+		anchor, err := r.store.Series(ctx, ds.CNCSIAllAmount, anchorSource, anchorDate, anchorDate)
+		if err != nil || len(anchor) == 0 {
+			return nil, false, err
+		}
+		i := slices.IndexFunc(bars, func(b ds.IndexDailyBar) bool { return b.Date == anchorDate })
+		if i < 0 || bars[i].Amount <= 0 {
+			return nil, false, fmt.Errorf("国证A指在 %s 没有成交额，无法与本地成交额对齐", anchorDate)
+		}
+		scale = anchor[0].Value / bars[i].Amount
+	}
+	pts := make([]ds.Point, 0, len(bars))
+	for _, b := range bars {
+		if b.Amount > 0 && b.Date > anchorDate {
+			pts = append(pts, ds.Point{Date: b.Date, Value: b.Amount * scale})
+		}
+	}
+	return pts, len(pts) > 0, nil
 }
 
 // TestStockSource 直接从指定个股数据源取一只证券的日线（插件管理页的测试调用）。

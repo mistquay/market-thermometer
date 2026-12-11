@@ -3,7 +3,9 @@ package job
 import (
 	"context"
 	"errors"
+	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -192,5 +194,45 @@ func TestSyncSavesPartialHistory(t *testing.T) {
 	}
 	if rows, err := st.Series(t.Context(), ds.CNHS300PE, src.name, "", ""); err != nil || len(rows) != 2 {
 		t.Fatalf("partial history must be saved: %v %v", rows, err)
+	}
+}
+
+// 中证全指成交额：中证官网、东财、通达信 000985 都拿不到时，用国证A指代用：本地没有成交额时原样使用；
+// 本地成交额是最近的就不拼接；本地成交额停在很久以前时按接缝日比例缩放、只补接缝日之后。
+func TestAmountFallbackUsesScaledGuozhengA(t *testing.T) {
+	now := time.Date(2026, 12, 11, 21, 0, 0, 0, ds.Shanghai)
+	r, st, _ := newFastSyncRunner(t, now, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC))
+	var asked []string
+	r.indexFallback = func(_ context.Context, code string, amount bool, from, _ time.Time, _ time.Time) (string, []ds.IndexDailyBar, error) {
+		asked = append(asked, code+"@"+from.Format(time.DateOnly))
+		if code == ds.CSIAllAmountProxyCode && amount {
+			return "tdx", []ds.IndexDailyBar{
+				{Date: "2016-12-30", Close: 1, Amount: 1.07e11}, {Date: "2017-01-03", Close: 1, Amount: 2.14e11},
+				{Date: "2026-12-10", Close: 1, Amount: 1.6e12}, {Date: "2026-12-11", Close: 1, Amount: 1.67e12},
+			}, nil
+		}
+		return "", nil, errors.New("无可用成交额备用源: []")
+	}
+	from := time.Date(2026, 12, 1, 0, 0, 0, 0, ds.Shanghai)
+	// 1. 本地没有任何成交额：原样使用
+	src, pts, err := r.fallbackMetric(t.Context(), ds.CNCSIAllAmount, from, now)
+	if err != nil || src != ds.CSIAllAmountProxySource || len(pts) != 4 || pts[3].Value != 1.67e12 {
+		t.Fatalf("empty store: src=%q pts=%v err=%v", src, pts, err)
+	}
+	// 2. 中证成交额停在 2016 年：从接缝日取，按 1.0e11 / 1.07e11 缩放，只补之后的日子
+	if _, err := st.UpsertPoints(t.Context(), ds.CNCSIAllAmount, "csindex", []ds.Point{{Date: "2016-12-29", Value: 0.9e11}, {Date: "2016-12-30", Value: 1.0e11}}, now); err != nil {
+		t.Fatal(err)
+	}
+	asked = nil
+	src, pts, err = r.fallbackMetric(t.Context(), ds.CNCSIAllAmount, from, now)
+	if err != nil || src != ds.CSIAllAmountProxySource || len(pts) != 3 || pts[0].Date != "2017-01-03" || math.Abs(pts[0].Value-2.0e11) > 1 || !slices.Contains(asked, ds.CSIAllAmountProxyCode+"@2016-12-30") {
+		t.Fatalf("stale csindex: src=%q pts=%v err=%v asked=%v", src, pts, err, asked)
+	}
+	// 3. 中证成交额是最近的：不拼接代用值
+	if _, err := st.UpsertPoints(t.Context(), ds.CNCSIAllAmount, "csindex", []ds.Point{{Date: "2026-12-09", Value: 1.5e12}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if src, _, err := r.fallbackMetric(t.Context(), ds.CNCSIAllAmount, from, now); err == nil || src != "" {
+		t.Fatalf("recent csindex must not be spliced: src=%q err=%v", src, err)
 	}
 }

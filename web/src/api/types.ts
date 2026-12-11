@@ -207,7 +207,13 @@ export type InitStatus = {
   state: 'idle' | 'running' | 'paused' | 'done'; reason?: string; startedAt?: string; finishedAt?: string
   phases: InitPhase[]; current?: string; waiting?: string; etaSec?: number; needed: boolean
 }
-export type DataBlocked = { reason: string; missing: string[]; fix: { action: 'sync-core'; label: string; estimate?: string } }
+export type DataBlocked = {
+  reason: string; missing: string[]; fix: { action: 'sync-core'; label: string; estimate?: string }
+  /** 这几项指标最近一次同步失败的白话原因（例如“中证官网拒绝访问”）；没有记录时为空 */
+  cause?: string
+  /** 首次初始化核心阶段的下次自动重试时间（RFC3339）；为空时由每个交易日 17:30 的收盘同步重试 */
+  retryAt?: string
+}
 export type CoreInputStatus = 'ok' | 'stale' | 'short' | 'missing' | 'disabled'
 export type CoreInput = {
   role: string; metric: string; label: string; status: CoreInputStatus; count: number
@@ -1146,3 +1152,8 @@ export type AIUsage = {
   pricing: { inputPerMillion: number; outputPerMillion: number; currency: string }
   note: string
 }
+
+// ---- v4 P3：设置项即时生效（PATCH /api/config）----
+/** JSON Merge Patch：字段名与 AppConfig 一致，只能含白名单路径（见 internal/web/config_patch.go）。 */
+export type AppConfigPatch = Record<string, unknown>
+export type AppConfigPatchResp = AppConfigSaveResp & { changed: string[] }
