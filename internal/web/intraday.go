@@ -528,6 +528,7 @@ func tencentQuoteKey(raw string) string {
 
 func (s *Server) loadSecurityQuotes(ctx context.Context, requests []job.StockQuoteRequest) (map[string]any, error) {
 	result := make(map[string]any, len(requests))
+	var emptyErr error
 	for start := 0; start < len(requests); start += 50 {
 		if start > 0 {
 			timer := time.NewTimer(3 * time.Second)
@@ -540,12 +541,20 @@ func (s *Server) loadSecurityQuotes(ctx context.Context, requests []job.StockQuo
 		}
 		end := min(start+50, len(requests))
 		quotes, err := s.intraday.fetchTencentQuotes(ctx, requests[start:end], s.now())
+		if errors.Is(err, errTencentQuotesEmpty) {
+			// 某一片全部查无（如只剩退市代码）不影响其他分片推送；所有分片都为空时才作为失败返回。
+			emptyErr = err
+			continue
+		}
 		if err != nil {
 			return result, err
 		}
 		for key, quote := range quotes {
 			result[key] = quote
 		}
+	}
+	if len(result) == 0 && emptyErr != nil {
+		return result, emptyErr
 	}
 	return result, nil
 }

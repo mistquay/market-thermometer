@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -114,5 +115,30 @@ func TestFetchTencentQuotesEmptyCountsAsFailure(t *testing.T) {
 	}
 	if h := tencentHostHealth(); h.Requests != after.Requests {
 		t.Fatalf("no request expected without valid codes: %+v", h)
+	}
+}
+
+// 多分片时某一片全部查无，不能让整轮报价作废：其他分片的报价照常返回。
+func TestLoadSecurityQuotesSkipsEmptyChunk(t *testing.T) {
+	pool := &tdxIntradayPool{http: &http.Client{Transport: tencentRoundTrip(func(r *http.Request) (*http.Response, error) {
+		body := "v_pv_none_match=\"1\";\n"
+		if strings.Contains(r.URL.RawQuery, "sh600519") {
+			body = tencentBatchSample
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
+	})}}
+	s := &Server{intraday: pool, now: func() time.Time { return time.Date(2026, 12, 11, 2, 10, 30, 0, time.UTC) }}
+	requests := []job.StockQuoteRequest{{Kind: "stock", Code: "600519"}}
+	for i := 1; len(requests) < 50; i++ {
+		requests = append(requests, job.StockQuoteRequest{Kind: "stock", Code: fmt.Sprintf("6000%02d", i)})
+	}
+	requests = append(requests, job.StockQuoteRequest{Kind: "stock", Code: "699999"}) // 第二片只有一只查无此代码
+	got, err := s.loadSecurityQuotes(context.Background(), requests)
+	if err != nil || len(got) != 1 || got["stock:600519"] == nil {
+		t.Fatalf("empty second chunk must not drop the first: %d quotes, %v", len(got), err)
+	}
+	// 所有分片都为空时才作为失败返回。
+	if _, err := s.loadSecurityQuotes(context.Background(), requests[50:]); !errors.Is(err, errTencentQuotesEmpty) {
+		t.Fatalf("all-empty batch must fail: %v", err)
 	}
 }
