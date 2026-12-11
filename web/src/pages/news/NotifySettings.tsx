@@ -37,7 +37,8 @@ export function NotifySettings({ config, onConfig }: {
       setQuiet({ start: next.quietStart, end: next.quietEnd })
       return
     }
-    if (fetched.current) return
+    // 设置页传了 config（加载中为 null）就等它，不再自己多发一次 /api/config。
+    if (config === null || fetched.current) return
     fetched.current = true
     let alive = true
     // 资讯页弹窗里单独打开时以服务端为准（别的标签页可能改过）。
@@ -90,7 +91,7 @@ export function NotifySettings({ config, onConfig }: {
   const quietText = settingText('news.notify.quiet')
 
   return (
-    <div data-ux-block="notify-settings">
+    <div data-ux-block="notify-settings" data-help-key="notify-settings">
       <SettingRow settingKey="news.notify.thresholds" title={thresholds.title} description={thresholds.desc}>
         <div className="setting-sublist">
           {NOTIFY_ROWS.map((key) => (

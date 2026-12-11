@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { api, type AuditEntry } from '../api'
+import { HelpTip } from '../ui/HelpTip'
 import { SettingGroup } from '../ui/SettingGroup'
 import { EmptyState, ErrorState, LoadingState } from '../ui/StateViews'
 import { AUDIT_FILTERS, auditSentence, auditTime } from './auditText'
@@ -19,7 +20,7 @@ export function AuditGroup({ reloadKey }: { reloadKey: number }) {
   useEffect(load, [load, reloadKey])
 
   return (
-    <SettingGroup title="最近 100 条" description="设置修改、数据修复、插件与令牌等关键操作，时间按北京时间。"
+    <SettingGroup title={<span className="inline-flex items-center gap-1">最近 100 条<HelpTip helpKey="audit-log" label="操作记录" /></span>} description="设置修改、数据修复、插件与令牌等关键操作，时间按北京时间。"
       actions={<>
         <label className="sr-only" htmlFor="audit-filter">按类别筛选</label>
         <select id="audit-filter" className="setting-input h-8 text-xs" value={filter} onChange={(e) => setFilter(e.target.value)}>
@@ -27,7 +28,7 @@ export function AuditGroup({ reloadKey }: { reloadKey: number }) {
         </select>
         <button type="button" className="btn btn-ghost h-8 px-2 text-xs" onClick={load} aria-label="刷新操作记录"><RefreshCw className="h-3.5 w-3.5" aria-hidden />刷新</button>
       </>}>
-      <div data-setting-key="audit.log" data-ux-block="audit-log">
+      <div data-setting-key="audit.log" data-ux-block="audit-log" data-help-key="audit-log">
         {error ? <div className="p-4"><ErrorState title="读取操作记录失败" error={error} onRetry={load} /></div>
           : !items ? <LoadingState inline label="正在读取操作记录" className="px-4 py-3" />
           : items.length === 0 ? <EmptyState title={filter ? '这一类还没有记录' : '还没有操作记录'} hint="改设置、修复数据、安装插件或签发令牌后会记在这里。" />

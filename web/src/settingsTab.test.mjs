@@ -17,9 +17,10 @@ test('settings tab is parsed from the hash query and falls back to the notify gr
   assert.equal(AI_MODEL_SETTINGS_HREF, '#/system/settings?tab=ai')
 })
 
-test('v4 P7: nine groups in the order of plan section 7.10, each with a one-line hint', () => {
-  assert.deepEqual(SETTINGS_TABS.map((tab) => SETTINGS_TAB_LABEL[tab]), ['通用', '通知', '数据与同步', '网络', 'AI', '功能模块', '存储与备份', '账户与安全', '操作记录'])
+test('v4 P7: nine groups (plan section 7.10), the default one first, each with a one-line hint', () => {
+  assert.deepEqual(SETTINGS_TABS.map((tab) => SETTINGS_TAB_LABEL[tab]), ['通知', '通用', '数据与同步', '网络', 'AI', '功能模块', '存储与备份', '账户与安全', '操作记录'])
   for (const tab of SETTINGS_TABS) assert.ok(SETTINGS_TAB_HINT[tab].length > 8, `${tab} needs a hint`)
+  assert.equal(SETTINGS_TABS[0], DEFAULT_SETTINGS_TAB, 'the group shown on entry is the first one in the nav')
   assert.equal(parseSettingsTab(MODULE_SETTINGS_HREF), 'modules')
   assert.equal(parseSettingsTab(PERP_SETTINGS_HREF), 'data', 'the crypto perp link still lands on the group that holds the perp settings')
   assert.ok(isSettingsHash(PERP_SETTINGS_HREF))

@@ -5,7 +5,8 @@ import { pageHref, resolveHash } from './navigationModel.ts'
 
 export type SettingsTab = 'general' | 'notify' | 'data' | 'network' | 'ai' | 'modules' | 'storage' | 'security' | 'audit'
 
-export const SETTINGS_TABS: readonly SettingsTab[] = ['general', 'notify', 'data', 'network', 'ai', 'modules', 'storage', 'security', 'audit']
+// 通知放第一个：它也是打开设置时的默认分组（最常改）。
+export const SETTINGS_TABS: readonly SettingsTab[] = ['notify', 'general', 'data', 'network', 'ai', 'modules', 'storage', 'security', 'audit']
 
 /** 打开设置页、没有 ?tab= 时显示的分组：最常改的“通知”（资讯阈值、推送开关），从顶栏进来少点一次。 */
 export const DEFAULT_SETTINGS_TAB: SettingsTab = 'notify'

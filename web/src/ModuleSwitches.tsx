@@ -5,6 +5,7 @@ import { useUIModules } from './hooks/useUIModules'
 import { settingText } from './settings/settingsIndex'
 import { useInstant } from './settings/useInstant'
 import { useToast } from './ui/Feedback'
+import { HelpTip } from './ui/HelpTip'
 import { SettingGroup } from './ui/SettingGroup'
 import { SwitchRow } from './ui/SettingRow'
 import { ErrorState, LoadingState } from './ui/StateViews'
@@ -48,8 +49,8 @@ export function ModuleSwitches({ onChanged }: { onChanged?: () => void } = {}) {
   const preset = settingText('modules.preset')
 
   return (
-    <div className="grid gap-[22px]" data-ux-block="module-switches">
-      <SettingGroup title="按场景一键切换" description={preset.desc}
+    <div className="grid gap-[22px]" data-ux-block="module-switches" data-help-key="module-switches">
+      <SettingGroup title={<span className="inline-flex items-center gap-1">按场景一键切换<HelpTip helpKey="module-switches" label="功能模块" /></span>} description={preset.desc}
         actions={<button type="button" className="btn btn-ghost h-7 px-2.5 text-xs" onClick={() => window.dispatchEvent(new CustomEvent('mt-open-guide'))}>打开新手向导</button>}>
         <div className="px-4 py-3" data-setting-key="modules.preset">
           <ModulePresetPicker modules={modules} onApply={applyPreset} />

@@ -7,6 +7,7 @@ import { ModuleSwitches } from '../ModuleSwitches'
 import { isSettingsHash, parseSettingsItem, parseSettingsTab, settingsTabHash, SETTINGS_TAB_HINT, SETTINGS_TAB_LABEL, SETTINGS_TABS, type SettingsTab } from '../settingsTab'
 import { onTabListKeyDown } from '../ui/tabKeys'
 import { LoadingState } from '../ui/StateViews'
+import { PageHelp } from '../ui/PageHelp'
 import { AuditGroup } from './AuditGroup'
 import { DataSyncGroup } from './DataSyncGroup'
 import { GeneralSettings } from './GeneralSettings'
@@ -103,7 +104,7 @@ export default function SettingsPage() {
     <div className="page settings-page">
       <div className="settings-head">
         <div>
-          <h1 className="m-0">系统设置</h1>
+          <h1 className="m-0 flex items-center gap-2">系统设置<PageHelp page="settings" /></h1>
           <p className="sub mt-1">开关和选项改了就生效，提示里 5 秒内可以撤销；只有网络、AI 密钥和登录密码需要点“保存”。</p>
         </div>
         <SettingsSearch onPick={(item) => goTo(item.group, item.key)} />
@@ -126,7 +127,7 @@ export default function SettingsPage() {
             const Icon = TAB_ICON[key]
             return (
               <button key={key} type="button" role="tab" id={`settings-tab-${key}`} aria-controls="settings-panel" aria-selected={tab === key} tabIndex={tab === key ? 0 : -1}
-                title={SETTINGS_TAB_HINT[key]} data-ux-block="settings-group" data-group={key} onClick={() => goTo(key)}>
+                title={SETTINGS_TAB_HINT[key]} data-ux-block="settings-group" data-help-key="settings-group" data-group={key} onClick={() => goTo(key)}>
                 <Icon aria-hidden />{SETTINGS_TAB_LABEL[key]}
               </button>
             )
@@ -172,7 +173,7 @@ function SettingsSearch({ onPick }: { onPick: (item: SettingItem) => void }) {
   }
   const showList = open && query.trim().length > 0
   return (
-    <div className="settings-search" data-ux-block="settings-search">
+    <div className="settings-search" data-ux-block="settings-search" data-help-key="settings-search">
       <Search size={14} aria-hidden />
       <input type="search" role="combobox" aria-expanded={showList} aria-controls="settings-search-results" aria-autocomplete="list"
         aria-activedescendant={showList && results[active] ? `settings-hit-${active}` : undefined}

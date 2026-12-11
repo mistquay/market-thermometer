@@ -5,6 +5,7 @@ import { useConfigPatch } from '../hooks/useConfigPatch'
 import { readNewsPush } from '../newsLogic'
 import { NotifySettings } from '../pages/news/NotifySettings'
 import { useConfirm, useToast } from '../ui/Feedback'
+import { HelpTip } from '../ui/HelpTip'
 import { SettingGroup } from '../ui/SettingGroup'
 import { SettingRow, SwitchRow } from '../ui/SettingRow'
 import { Switch } from '../ui/Switch'
@@ -157,7 +158,7 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
         {auto('opsAlerts')}
       </SettingGroup>
 
-      <SettingGroup title="资讯弹出" description="哪些资讯在右下角弹出。改了立即生效，提示里 5 秒内可以撤销。" id="news-notify">
+      <SettingGroup title={<span className="inline-flex items-center gap-1">资讯弹出<HelpTip helpKey="notify-settings" label="资讯弹出" /></span>} description="哪些资讯在右下角弹出。改了立即生效，提示里 5 秒内可以撤销。" id="news-notify">
         <NotifySettings config={config} onConfig={(c) => { onConfig(c); onAudit() }} />
       </SettingGroup>
 
