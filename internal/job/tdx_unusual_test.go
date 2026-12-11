@@ -509,3 +509,68 @@ func TestUnusualLazyStartWaitsForWarm(t *testing.T) {
 		t.Fatalf("首次读取应在 2 秒内返回：%v", time.Since(start))
 	}
 }
+
+// flakyMonitor 让接下来的 fail 次 Unusual 调用失败，之后恢复。
+type flakyMonitor struct {
+	*fakeMonitor
+	fail *int
+}
+
+func (f *flakyMonitor) Unusual(market uint8, start, count uint32) ([]tdx.Unusual, error) {
+	if *f.fail > 0 {
+		*f.fail--
+		return nil, errors.New("read tcp: i/o timeout")
+	}
+	return f.fakeMonitor.Unusual(market, start, count)
+}
+
+// 2026-12-11 下午实测：一次请求失败要等下一个 20 秒周期，asOf 年龄涨到 47 秒。
+// 本轮内立即重试一次：偶发失败不标 stale、asOf 照常前移。
+func TestUnusualTransientFailureRetriedInRound(t *testing.T) {
+	base := unusualBase(unusualTradingNow)
+	f := &fakeMonitor{}
+	setUnusual(f, tdx.MarketSZ, mkUnusual(800, base, "000001"))
+	setUnusual(f, tdx.MarketSH, mkUnusual(700, base, "600000"))
+	now := unusualTradingNow
+	m := newTestMonitor(t, f, true, &now)
+	fail := 0
+	m.newClient = func() (tdx.MonitorClient, error) { return &flakyMonitor{fakeMonitor: f, fail: &fail}, nil }
+	ctx := context.Background()
+	m.unusualStep(ctx)
+	fail = 1 // 下一轮深市第一次请求失败
+	now = now.Add(20 * time.Second)
+	if wait := m.unusualStep(ctx); wait != unusualCollectEvery {
+		t.Fatalf("重试成功后仍按 20 秒采集：%v", wait)
+	}
+	r := m.Unusual(ctx, 1, nil, false)
+	if r.Stale || r.Reason != "" || r.AsOf != now.UnixMilli() {
+		t.Fatalf("偶发失败应在本轮重试成功：%+v", r)
+	}
+}
+
+// 本轮重试仍失败：标 stale，下一轮 5 秒后再试（而不是 20 秒）。
+func TestUnusualPersistentFailureRetriesSooner(t *testing.T) {
+	f := &fakeMonitor{}
+	setUnusual(f, tdx.MarketSZ, mkUnusual(800, unusualBase(unusualTradingNow), "000001"))
+	now := unusualTradingNow
+	m := newTestMonitor(t, f, true, &now)
+	ctx := context.Background()
+	m.unusualStep(ctx)
+	f.mu.Lock()
+	f.unusualErr = errors.New("read tcp: i/o timeout")
+	f.mu.Unlock()
+	now = now.Add(20 * time.Second)
+	if wait := m.unusualStep(ctx); wait != unusualRetryEvery {
+		t.Fatalf("整轮失败后应 5 秒后重试：%v", wait)
+	}
+	if r := m.Unusual(ctx, 1, nil, false); !r.Stale {
+		t.Fatalf("整轮失败应标 stale：%+v", r)
+	}
+	f.mu.Lock()
+	f.unusualErr = nil
+	f.mu.Unlock()
+	now = now.Add(unusualRetryEvery)
+	if wait := m.unusualStep(ctx); wait != unusualCollectEvery {
+		t.Fatalf("恢复后回到 20 秒：%v", wait)
+	}
+}
