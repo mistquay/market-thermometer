@@ -32,7 +32,7 @@ func TestHomeBundle(t *testing.T) {
 		"status": "/api/market/status", "market": "/api/home/market", "myday": "/api/home/my-day",
 		"overview": "/api/overview?recent=60", "track": "/api/track-record?horizon=20&kind=position&subject=",
 		"health": "/api/data/health", "cloud": "/api/market/cloud?scope=all&size=mv",
-		"brief": "/api/ai/insight?kind=today_brief&subject=auto", "watchworthy": "/api/home/watchworthy",
+		"brief": "/api/ai/insight?kind=today_brief&subject=auto",
 	}
 	if len(items) != len(want) {
 		t.Fatalf("首屏各项：%v", items)
@@ -60,6 +60,20 @@ func TestHomeBundle(t *testing.T) {
 	brief, _ := items["brief"].(map[string]any)["data"].(map[string]any)
 	if brief["kind"] != todayBriefKind || brief["configured"] != false || brief["mode"] != "rule" {
 		t.Fatalf("没配模型时今日一句话是规则版：%v", brief)
+	}
+	// 第三行：涨跌榜、异动、值得关注（测试里通达信不可用时这两项写原因或报错，值得关注照常返回）。
+	lower := getJSON(t, h, cookies, "/api/home/bundle?part=lower").(map[string]any)
+	litems, _ := lower["items"].(map[string]any)
+	if len(litems) != 3 {
+		t.Fatalf("第三行三项：%v", litems)
+	}
+	for name, path := range map[string]string{"rank": "/api/tdx/top-board?type=rise&limit=8", "unusual": "/api/tdx/unusual?limit=8&mine=1", "watchworthy": "/api/home/watchworthy"} {
+		if it, _ := litems[name].(map[string]any); it["path"] != path {
+			t.Fatalf("%s 的 path：%v", name, it)
+		}
+	}
+	if ww, _ := litems["watchworthy"].(map[string]any); ww["data"] == nil {
+		t.Fatalf("值得关注：%v", ww)
 	}
 	if code := do(h, http.MethodGet, "/api/home/bundle", "", nil, "").Code; code != http.StatusUnauthorized {
 		t.Fatalf("未登录应 401：%d", code)

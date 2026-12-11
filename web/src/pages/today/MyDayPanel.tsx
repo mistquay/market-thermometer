@@ -80,8 +80,9 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
 
 function MyDayItem({ row }: { row: MyDayRowV4 }) {
   const tone = toneOf(row.pct)
-  const reasons = row.reasons.slice(0, 3)
   const why = rowSummary(row)
+  // 有一句原因时标签只留前两个、不带异动细节（细节都在下面那句里），行不至于太高。
+  const reasons = row.reasons.slice(0, why ? 2 : 3)
   return (
     <li>
       <span className={`sev s${Math.min(3, row.sev)}`} aria-label={row.sev >= 3 ? '需要马上看' : row.sev >= 2 ? '需要看' : '留意'} />
@@ -94,8 +95,8 @@ function MyDayItem({ row }: { row: MyDayRowV4 }) {
       <div className="reasons" title={row.reasons.map((r) => [r.time, r.text, r.detail].filter(Boolean).join(' ')).join('；')}>
         {reasons.map((r, i) => r.href
           ? <a key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'} no-underline`} href={hashHref(r.href)}>{r.text}</a>
-          : <span key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'}`}>{r.text}{r.detail && r.kind === 'unusual' ? ` · ${r.detail}` : ''}</span>)}
-        {row.reasons.length > 3 && <span className="tag tag-muted">+{row.reasons.length - 3}</span>}
+          : <span key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'}`}>{r.text}{r.detail && r.kind === 'unusual' && !why ? ` · ${r.detail}` : ''}</span>)}
+        {row.reasons.length > reasons.length && <span className="tag tag-muted">+{row.reasons.length - reasons.length}</span>}
       </div>
       {why && <p className="myday-why" title="规则合成：原因标签就是依据">{why}</p>}
     </li>

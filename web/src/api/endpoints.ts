@@ -623,6 +623,7 @@ export const api = {
   screenerBacktest: (id: string, signal?: AbortSignal) => request<ScreenerBacktestJob>('GET', `/api/screener/backtest/${encodeURIComponent(id)}`, undefined, signal),
   // ---- v4 P8：首页首屏一次取齐；仓位卡只要近 60 个交易日 ----
   homeBundle: (signal?: AbortSignal) => request<HomeBundle>('GET', '/api/home/bundle', undefined, signal),
+  homeBundleLower: (signal?: AbortSignal) => request<HomeBundle>('GET', '/api/home/bundle?part=lower', undefined, signal),
   overviewRecent: (days = 60) => request<Overview>('GET', `/api/overview?recent=${days}`),
   // ---- v4 P14：上手清单（服务端进度、自动打勾）、“新功能”已读版本、粘贴代码加自选的预览 ----
   onboarding: (signal?: AbortSignal) => request<OnboardingResp>('GET', '/api/onboarding', undefined, signal),

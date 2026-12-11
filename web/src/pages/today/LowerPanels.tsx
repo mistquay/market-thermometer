@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
 import type { CalendarEvent, HomeBreadth, TdxTopBoardResp, TdxUnusualResp, Watchworthy } from '../../api/types'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
@@ -21,9 +21,11 @@ const RANKS = [
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** 涨跌榜：先一句结论（涨停、跌停、炸板率），再前 8 名；全部是“名称 + 代码”。 */
-export function RankPanel({ breadth, live }: { breadth: HomeBreadth | undefined; live: boolean }) {
+export function RankPanel({ breadth, live, initial }: { breadth: HomeBreadth | undefined; live: boolean; initial?: TdxTopBoardResp }) {
   const [type, setType] = useState<(typeof RANKS)[number]['type']>('rise')
-  const [data, setData] = useState<TdxTopBoardResp | null>(null)
+  // v4 P8：首页第三行的 bundle 已取到涨幅榜时直接用（切换榜单后照常请求）。
+  const [data, setData] = useState<TdxTopBoardResp | null>(initial ?? null)
+  const primed = useRef(!!initial)
   const [error, setError] = useState('')
   const load = useCallback(async () => {
     try {
@@ -33,7 +35,10 @@ export function RankPanel({ breadth, live }: { breadth: HomeBreadth | undefined;
       setError(errText(e))
     }
   }, [type])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (primed.current) { primed.current = false; return }
+    void load()
+  }, [load])
   useVisibilityPoll(() => load(), live ? 30_000 : null, { key: type })
   const unit = RANKS.find((r) => r.type === type)?.unit
   const items = data?.available ? data.items : []
@@ -69,9 +74,10 @@ export function RankPanel({ breadth, live }: { breadth: HomeBreadth | undefined;
 }
 
 /** 盘中异动：白话描述，自选与持仓相关的排在前面并标“我的”；采集中写“采集中”，不把超时原文给用户看。 */
-export function UnusualPanel({ live }: { live: boolean }) {
+export function UnusualPanel({ live, initial }: { live: boolean; initial?: TdxUnusualResp }) {
   const [mineOnly, setMineOnly] = useState(false)
-  const [data, setData] = useState<TdxUnusualResp | null>(null)
+  const [data, setData] = useState<TdxUnusualResp | null>(initial ?? null)
+  const primed = useRef(!!initial)
   const [error, setError] = useState('')
   const load = useCallback(async () => {
     try {
@@ -81,7 +87,10 @@ export function UnusualPanel({ live }: { live: boolean }) {
       setError(errText(e))
     }
   }, [mineOnly])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (primed.current) { primed.current = false; return }
+    void load()
+  }, [load])
   useVisibilityPoll(() => load(), data?.warming ? 3_000 : live ? 20_000 : null, { key: mineOnly ? 1 : 0 })
   const state = data ? unusualCardState(data, mineOnly) : null
   const mineN = (data?.items ?? []).filter((it) => it.mine).length

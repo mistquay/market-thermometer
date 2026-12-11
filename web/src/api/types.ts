@@ -1276,6 +1276,9 @@ export type HomeBundle = {
     health: HomeBundleItem<DataHealth>
     cloud: HomeBundleItem<MarketCloud>
     brief: HomeBundleItem<AIInsight>
+    // ?part=lower：第三行
+    rank: HomeBundleItem<TdxTopBoardResp>
+    unusual: HomeBundleItem<TdxUnusualResp>
     watchworthy: HomeBundleItem<Watchworthy>
   }>
 }

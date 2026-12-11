@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
-import type { AIInsight, DataHealth, DataHealthDomain, HomeBreadthEvent, HomeIndicesEvent, HomeMarket, MarketStatus, MyDay, MyDayQuote, Overview, TrackRecord, Watchworthy } from '../../api/types'
+import type { AIInsight, DataHealth, DataHealthDomain, HomeBreadthEvent, HomeIndicesEvent, HomeMarket, MarketStatus, MyDay, MyDayQuote, Overview, TdxTopBoardResp, TdxUnusualResp, TrackRecord, Watchworthy } from '../../api/types'
 import { queryCache } from '../../hooks/useQuery'
 import { useJobFinished } from '../../hooks/useJobFinished'
 import { useLiveStream } from '../../hooks/useLiveStream'
@@ -40,13 +40,15 @@ const PHASE_NOTE: Record<string, string> = {
 }
 
 /** 首屏 bundle 取到的、只在挂载时用一次的数据（之后各面板自己刷新）。 */
-type Primed = { brief?: AIInsight | null; track?: TrackRecord; watch?: Watchworthy }
+type Primed = { brief?: AIInsight | null; track?: TrackRecord }
+/** 第三行 bundle（?part=lower）取到的首屏数据。 */
+type LowerPrimed = { rank?: TdxTopBoardResp; unusual?: TdxUnusualResp; watch?: Watchworthy }
 
 /**
  * V8 首页“今日”（方案第 7 节）+ v4 P8（方案 7.2）：一进来就知道今天市场怎么样、我的股票有没有事、该加仓还是减仓（这个建议靠不靠谱）、
  * 还有哪些值得看、哪些数据不对。每个面板第一行是一句结论；数据不足时写缺什么、怎么补，不用 0 和“—”冒充。
  * v4：首屏一个请求（/api/home/bundle）取齐市场带、今日一句话、我的今天、云图小图、仓位与战绩、数据状态；
- * 第三行起（涨跌榜、异动、值得关注、资讯、本周事件、今日复盘）在首屏数据回来、滚到附近时再加载。
+ * 第三行（涨跌榜、异动、值得关注）进入视口后再一个请求取齐；资讯、本周事件、今日复盘进入视口时各自加载。
  */
 export default function TodayPage() {
   const { setData: publishOverview } = useContext(OverviewDataContext)
@@ -60,6 +62,7 @@ export default function TodayPage() {
   const [healthError, setHealthError] = useState('')
   const [fixing, setFixing] = useState('')
   const [primed, setPrimed] = useState<Primed | null>(null)
+  const [lower, setLower] = useState<LowerPrimed | null>(null)
   const coreFix = useCoreSyncFix()
   const toast = useToast()
   const mydayTimer = useRef<number | undefined>(undefined)
@@ -109,7 +112,7 @@ export default function TodayPage() {
       // 云图小图与云图页共用同一个缓存 key（同一接口、同一参数的完整数据），挂载时不再取一次。
       const cloud = bundleData(it.cloud)
       if (cloud) queryCache.set(cloudQueryKey('all', 'mv'), cloud)
-      setPrimed({ brief: bundleData(it.brief) ?? null, track: bundleData(it.track), watch: bundleData(it.watchworthy) })
+      setPrimed({ brief: bundleData(it.brief) ?? null, track: bundleData(it.track) })
     }, () => {
       if (!alive) return
       void loadStatus()
@@ -156,9 +159,19 @@ export default function TodayPage() {
     }
   }, [toast, loadHealth])
 
-  // 第三行起：首屏数据回来之后、滚到附近才加载（首屏只发 bundle 一个请求）。
-  const showR3 = useNearViewport(r3, primed !== null)
-  const showR4 = useNearViewport(r4, primed !== null)
+  // 第三行起：首屏数据回来之后、进入视口才加载。第三行（涨跌榜、异动、值得关注）用 /api/home/bundle?part=lower
+  // 一次取齐，失败时各面板自己取；资讯、本周事件、今日复盘进入视口时各自加载。
+  const showR3 = useNearViewport(r3, primed !== null, '0px')
+  const showR4 = useNearViewport(r4, primed !== null, '0px')
+  useEffect(() => {
+    if (!showR3) return
+    const ctrl = new AbortController()
+    let alive = true
+    api.homeBundleLower(ctrl.signal).then((b) => {
+      if (alive) setLower({ rank: bundleData(b.items?.rank), unusual: bundleData(b.items?.unusual), watch: bundleData(b.items?.watchworthy) })
+    }, () => { if (alive) setLower({}) })
+    return () => { alive = false; ctrl.abort() }
+  }, [showR3])
 
   const phase = todayPhase(status, !!health?.initializing)
   const today = status?.date ?? ''
@@ -183,10 +196,10 @@ export default function TodayPage() {
         </div>
       </div>
       <div className="today-r3" ref={r3}>
-        {showR3 && primed ? <>
-          {modules?.tdxTopBoard !== false && <RankPanel breadth={market?.sufficient ? market.breadth : undefined} live={live} />}
-          {modules?.tdxUnusual !== false && <UnusualPanel live={live} />}
-          <WatchworthyPanel initial={primed.watch} />
+        {showR3 && lower ? <>
+          {modules?.tdxTopBoard !== false && <RankPanel breadth={market?.sufficient ? market.breadth : undefined} live={live} initial={lower.rank} />}
+          {modules?.tdxUnusual !== false && <UnusualPanel live={live} initial={lower.unusual} />}
+          <WatchworthyPanel initial={lower.watch} />
           <ImportantNewsRail />
         </> : <>
           <section className="panel today-lazy" aria-hidden="true" />

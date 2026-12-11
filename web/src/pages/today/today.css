@@ -19,8 +19,9 @@
   }
   /* ⓘ 放在市场带右上角（不占网格的一格） */
   .today-strip > .today-strip-help { position: absolute; top: 3px; right: 4px; z-index: 1; padding: 0; border: 0; }
+  .today-strip > div:last-child { padding-right: 26px; }
   .today-strip > div { min-width: 0; padding: 7px 10px 6px; border-left: 1px solid var(--line); }
-  .today-strip > div:first-child { border-left: 0; }
+  .today-strip > div:first-of-type { border-left: 0; }
   .today-strip .idx-name { display: flex; justify-content: space-between; gap: 6px; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
   .today-strip .idx-val { margin-top: 1px; font-family: var(--font-mono); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .today-strip .idx-chg { font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
