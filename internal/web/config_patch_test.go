@@ -191,6 +191,39 @@ func TestConfigPatchRejectsWithoutWriting(t *testing.T) {
 	}
 }
 
+// 重复键不能绕过白名单：校验用的 map 里后者覆盖前者，写配置时也只能用校验过的那份。
+func TestConfigPatchDuplicateKeysCannotBypassWhitelist(t *testing.T) {
+	h, cookie, st := newConfigTestServer(t, nil)
+	before, _, _, _, _ := st.LoadAppConfig(t.Context())
+	cases := []string{
+		`{"news":{"llmTags":true},"ai":{"baseUrl":"https://evil.example/v1"},"ai":{}}`,
+		`{"news":{"llmTags":true},"polymarket":{"book":{"everyMs":100},"strategy":{"shadow":false}},"polymarket":{"everyMin":12}}`,
+		`{"news":{"proxy":true,"llmTags":true},"news":{"llmTags":true}}`,
+	}
+	for _, body := range cases {
+		code, resp := patchConfig(t, h, cookie, body)
+		if code != http.StatusOK {
+			t.Fatalf("%s: status=%d resp=%+v", body, code, resp)
+		}
+		if resp.RestartRequired || len(resp.RestartKeys) != 0 {
+			t.Fatalf("%s: restart-only keys leaked through duplicate keys: %+v", body, resp.RestartKeys)
+		}
+	}
+	after, _, _, _, _ := st.LoadAppConfig(t.Context())
+	if after.AI.BaseURL != before.AI.BaseURL {
+		t.Fatalf("ai.baseUrl changed through a duplicate key: %q", after.AI.BaseURL)
+	}
+	if after.Polymarket.Book.EveryMs != before.Polymarket.Book.EveryMs || after.Polymarket.Strategy.Shadow != before.Polymarket.Strategy.Shadow {
+		t.Fatalf("polymarket.book / shadow changed through a duplicate key: %+v %+v", after.Polymarket.Book, after.Polymarket.Strategy)
+	}
+	if after.News.Proxy != before.News.Proxy {
+		t.Fatal("news.proxy changed through a duplicate key")
+	}
+	if !after.News.LLMTags || after.Polymarket.EveryMin != 12 {
+		t.Fatalf("the validated (last) values should be applied: llmTags=%v everyMin=%d", after.News.LLMTags, after.Polymarket.EveryMin)
+	}
+}
+
 func TestConfigPatchRequiresLogin(t *testing.T) {
 	h, _, _ := newConfigTestServer(t, nil)
 	if rec := do(h, http.MethodPatch, "/api/config", `{"news":{"enabled":false}}`, nil, "http://localhost"); rec.Code != http.StatusUnauthorized {

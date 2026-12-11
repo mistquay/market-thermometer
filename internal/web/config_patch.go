@@ -167,8 +167,15 @@ func (s *Server) configPatch(w http.ResponseWriter, r *http.Request) {
 			prev = config.Default()
 		}
 	}
+	// 只应用校验过的那份数据：原始 body 里的重复键（{"ai":{"baseUrl":…},"ai":{}}）在 map 里后者覆盖前者、
+	// 能骗过白名单，在结构体里却会逐个写入；所以把校验后的 map 重新编码再写进配置，不再碰原始 body。
+	validated, err := json.Marshal(patch)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
 	next := prev.Clone()
-	if err := json.Unmarshal(body, next); err != nil {
+	if err := json.Unmarshal(validated, next); err != nil {
 		writeErr(w, http.StatusBadRequest, "设置值的类型不正确："+strings.Join(paths, "、"))
 		return
 	}
