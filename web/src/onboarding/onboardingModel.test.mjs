@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readFile } from 'node:fs/promises'
 import {
   AI_SETTINGS_HREF, CLIENT_MARKS, DAILY_ROUTINE, NOTIFY_SETTINGS_HREF, ONBOARDING_ITEMS, POSITION_HELP_KEYS,
-  RETURN_REFRESH_MS, itemDetail, markForClick, marksForRoute, onboardingPlacement, onboardingProgress, pendingMarks, shouldRefreshOnReturn, visibleItems, withMarks,
+  RETURN_REFRESH_MS, itemDetail, markForClick, marksForRoute, onboardingPlacement, onboardingProgress, pendingMarks, QUOTE_MARK_RETRIES, shouldRefreshOnReturn, shouldRetryRouteMark, visibleItems, withMarks,
 } from './onboardingModel.ts'
 
 const state = (done = {}, extra = {}) => ({ done, ready: true, facts: { watchCount: 0, alertCount: 0, notifyTuned: false, aiConfigured: false }, ...extra })
@@ -102,4 +102,12 @@ test('回到首页重取进度：有缓存且超过 10 秒才重取，第一次�
   assert.equal(shouldRefreshOnReturn(0, 1_000_000), false)
   assert.equal(shouldRefreshOnReturn(1_000_000, 1_000_000 + RETURN_REFRESH_MS), false)
   assert.equal(shouldRefreshOnReturn(1_000_000, 1_000_000 + RETURN_REFRESH_MS + 1), true)
+})
+
+test('看盘页停留到点时还没有代码：每秒重看，最多 5 次；别的页面不重看', () => {
+  assert.deepEqual(marksForRoute('quote', '#/watch'), [])
+  assert.equal(shouldRetryRouteMark('quote', 0), true)
+  assert.equal(shouldRetryRouteMark('quote', QUOTE_MARK_RETRIES), false)
+  assert.equal(shouldRetryRouteMark('cloud', 0), false)
+  assert.deepEqual(marksForRoute('quote', '#/watch?kind=stock&code=002594'), ['quote'])
 })

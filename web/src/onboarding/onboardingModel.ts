@@ -185,3 +185,12 @@ export const RETURN_REFRESH_MS = 10_000
 export function shouldRefreshOnReturn(updatedAt: number, now: number): boolean {
   return updatedAt > 0 && now - updatedAt > RETURN_REFRESH_MS
 }
+
+/**
+ * v4 P17：停留计时到点时地址里还没有证券代码，要不要再等一会儿。看盘页从 #/watch 打开时，取到自选后才用
+ * replaceState 把默认证券写进地址（不触发 hashchange），所以只在看盘页每秒重看一次，最多 5 次。
+ */
+export const QUOTE_MARK_RETRIES = 5
+export function shouldRetryRouteMark(page: string, retries: number): boolean {
+  return page === 'quote' && retries < QUOTE_MARK_RETRIES
+}

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { OnboardingUpdate } from '../api/types'
 import { queryCache, useQuery } from '../hooks/useQuery'
-import { markForClick, marksForRoute, pendingMarks, shouldRefreshOnReturn, withMarks, type OnboardingKey, type OnboardingState } from './onboardingModel'
+import { markForClick, marksForRoute, pendingMarks, shouldRefreshOnReturn, shouldRetryRouteMark, withMarks, type OnboardingKey, type OnboardingState } from './onboardingModel'
 
 // v4 P14：上手清单的数据与自动打勾。进度在共享缓存里（外壳的顶栏“上手 n/m”、首页上手条、清单面板看同一份）。
 
@@ -108,11 +108,22 @@ const DWELL_MS = 2000
 export function useOnboardingTracker(path: string, enabled: boolean) {
   useEffect(() => {
     if (!enabled) return
-    const timer = window.setTimeout(() => {
-      const keys = marksForRoute(path, location.hash)
-      if (keys.length) markOnboarding(keys)
-    }, DWELL_MS)
-    return () => window.clearTimeout(timer)
+    let timer = 0
+    let retries = 0
+    const arm = (delay = DWELL_MS) => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        const keys = marksForRoute(path, location.hash)
+        if (keys.length) markOnboarding(keys)
+        // v4 P17：看盘页从 #/watch 打开时，取到自选后才用 replaceState 把默认证券写进地址（不触发 hashchange）；
+        // 到点时地址里还没有代码就每秒再看一次（最多 5 次），否则第一次“去看盘”不打勾。
+        else if (shouldRetryRouteMark(path, retries)) { retries += 1; arm(1000) }
+      }, delay)
+    }
+    const onHash = () => { retries = 0; arm() }
+    arm()
+    window.addEventListener('hashchange', onHash)
+    return () => { window.clearTimeout(timer); window.removeEventListener('hashchange', onHash) }
   }, [path, enabled])
 
   useEffect(() => {
