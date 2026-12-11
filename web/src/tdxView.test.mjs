@@ -127,12 +127,12 @@ test('unusualCardState 白话状态，原始错误只进 detail', () => {
   assert.deepEqual(unusualCardState({ ...base, items: [{}] }, false), { kind: 'ok', staleNote: '', staleDetail: '' })
 })
 
-test('unusualRefreshMs 采集中 2 秒、交易时段 15 秒、其余不刷新', () => {
+test('unusualRefreshMs 采集中 2 秒、交易时段 10 秒、其余不刷新', () => {
   const session = Date.UTC(2026, 11, 10, 2, 0, 0) // 周四 10:00
   const closed = Date.UTC(2026, 11, 10, 8, 0, 0) // 周四 16:00
   assert.equal(unusualRefreshMs({ available: true, warming: true }, closed, false), 2000)
-  assert.equal(unusualRefreshMs({ available: true }, session, false), 15000)
-  assert.equal(unusualRefreshMs(null, session, false), 15000)
+  assert.equal(unusualRefreshMs({ available: true }, session, false), 10000)
+  assert.equal(unusualRefreshMs(null, session, false), 10000)
   assert.equal(unusualRefreshMs({ available: true }, closed, false), null)
   assert.equal(unusualRefreshMs({ available: true, warming: true }, session, true), null)
 })

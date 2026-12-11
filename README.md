@@ -144,6 +144,7 @@ mt sync [-db data/mt.db]                 # 一次性同步核心指标与行情
 mt calendar sync [-db data/mt.db]        # 同步深交所官方交易日历
 mt tdx boards-sync [-db data/mt.db]      # 同步通达信行业/概念板块
 mt tdx pack-sync [-db data/mt.db]        # 拉取通达信官网盘后全市场日线包
+mt valuation [-db data/mt.db] [-full]    # 补齐个股估值（通达信股本与专业财务数据 × 本地日线，见 docs/valuation.md）
 mt news fetch [-db data/mt.db]           # 执行一轮实时快讯抓取
 mt crypto perp-sync [-db data/mt.db]     # 同步加密永续 K 线 / 资金费率 / OI / 多空比
 mt mcp [-db data/mt.db]                  # 以标准 stdio MCP Server 模式运行只读投研工具
@@ -199,6 +200,7 @@ pnpm --dir web build
 - [架构与温度计模型设计](docs/design.md) — 估值层 ERP、四维择时模型与历史回测基线
 - [部署与运维指南](docs/deploy.md) — Docker Compose（推荐）、Caddy HTTPS 反代、备份与二进制 + systemd 备选方式
 - [A 股模拟盘口径说明](docs/sim.md) — 撮合规则、除权折算、成本与核心风控
+- [个股估值口径](docs/valuation.md) — 总市值、PE(TTM)、PB、股息率的免费数据来源、点时口径与实测误差
 - [外部插件协议规范](docs/plugin-protocol.md) — stdio JSON-RPC 2.0 插件协议与 Python 示例（见 `examples/plugins/`）
 - [外部数据导入格式](docs/import.md) — 自定义 CSV 日线与事件导入说明
 - [Polymarket 模块文档](docs/polymarket.md) — 盘口采集、公允定价、评估回放与套利监控

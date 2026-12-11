@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -226,28 +227,88 @@ func TestUnusualCrossDayReset(t *testing.T) {
 	}
 }
 
-// 偏移失效：同一交易日服务端列表被重置（变短、内容不同）时丢弃该市场缓冲并重新定位。
-func TestUnusualListResetSameDay(t *testing.T) {
+// mkPairs 生成 n 条正序异动，每两条同一秒（第 1、2 条一秒，第 3、4 条一秒……，第 599/600 条跨页边界），代码各不相同。
+func mkPairs(n int, base time.Time) []tdx.Unusual {
+	out := make([]tdx.Unusual, n)
+	for i := range out {
+		out[i] = tdx.Unusual{Code: fmt.Sprintf("60%04d", i%10000), Time: base.Add(time.Duration((i+1)/2) * time.Second).Format("15:04:05"), Desc: "急速拉升", Value: "1.58%", Type: 0x1d}
+	}
+	return out
+}
+
+// swapPairs 模拟另一台主站：内容相同，同一秒内两条的先后对调。
+func swapPairs(in []tdx.Unusual) []tdx.Unusual {
+	out := append([]tdx.Unusual(nil), in...)
+	for i := 1; i+1 < len(out); i += 2 {
+		out[i], out[i+1] = out[i+1], out[i]
+	}
+	return out
+}
+
+// 换主站（2026-12-11 盘中实测：gotdx 每分钟按测速换主站，同一秒内顺序不同）：按内容合并，
+// 不丢、不重复，也不整市场重新定位和回补。
+func TestUnusualHostSwitchReorderMerges(t *testing.T) {
 	base := unusualBase(unusualTradingNow)
 	f := &fakeMonitor{}
-	setUnusual(f, tdx.MarketSZ, mkUnusual(5000, base, "000001"))
+	setUnusual(f, tdx.MarketSH, mkPairs(1300, base))
 	now := unusualTradingNow
 	m := newTestMonitor(t, f, true, &now)
 	ctx := context.Background()
 	m.unusualStep(ctx)
-	setUnusual(f, tdx.MarketSZ, mkUnusual(100, base.Add(time.Hour), "000002"))
+	setUnusual(f, tdx.MarketSH, swapPairs(mkPairs(1350, base)))
+	before := unusualCalls(f)
 	now = now.Add(20 * time.Second)
 	m.unusualStep(ctx)
-	r := m.Unusual(ctx, 0, nil, false)
-	if r.Total != 100 || r.Items[0].Code != "000002" || r.Stale {
-		t.Fatalf("列表重置后应重新定位：total=%d stale=%v", r.Total, r.Stale)
+	if delta := unusualCalls(f) - before; delta > 3 {
+		t.Fatalf("换主站只应重取尾页与前一页（沪 2 + 深 1），实得 %d 次", delta)
 	}
-	// 同样长度但内容被替换（尾页前缀对不上）也要重新定位。
-	setUnusual(f, tdx.MarketSZ, mkUnusual(100, base.Add(2*time.Hour), "000003"))
+	r := m.Unusual(ctx, 0, nil, false)
+	if r.Total != 1350 || r.Stale {
+		t.Fatalf("合并后应恰好 1350 条且不标 stale：total=%d stale=%v", r.Total, r.Stale)
+	}
+	seen := map[string]bool{}
+	for _, it := range r.Items {
+		key := it.Code + it.Time
+		if seen[key] {
+			t.Fatalf("不应重复：%+v", it)
+		}
+		seen[key] = true
+	}
+	for _, it := range mkPairs(1350, base) {
+		if !seen[it.Code+it.Time] {
+			t.Fatalf("不应丢条目：%+v", it)
+		}
+	}
+	// 再换回原主站继续追加，仍然不丢不重。
+	setUnusual(f, tdx.MarketSH, mkPairs(1400, base))
 	now = now.Add(20 * time.Second)
 	m.unusualStep(ctx)
-	if r := m.Unusual(ctx, 1, nil, false); r.Total != 100 || r.Items[0].Code != "000003" {
-		t.Fatalf("尾页内容对不上应重新定位：total=%d %+v", r.Total, r.Items)
+	if r := m.Unusual(ctx, 0, nil, false); r.Total != 1400 {
+		t.Fatalf("换回后应恰好 1400 条：%d", r.Total)
+	}
+}
+
+// 当前主站暂时比已采的短（落后）：保留已采内容；连续 3 轮尾页为空才视为列表被重置、重新定位。
+func TestUnusualShorterListKeepsThenResets(t *testing.T) {
+	base := unusualBase(unusualTradingNow)
+	f := &fakeMonitor{}
+	setUnusual(f, tdx.MarketSZ, mkUnusual(1300, base, "000001"))
+	now := unusualTradingNow
+	m := newTestMonitor(t, f, true, &now)
+	ctx := context.Background()
+	m.unusualStep(ctx)
+	setUnusual(f, tdx.MarketSZ, mkUnusual(1150, base, "000001"))
+	for round := 1; round <= 2; round++ {
+		now = now.Add(20 * time.Second)
+		m.unusualStep(ctx)
+		if r := m.Unusual(ctx, 0, nil, false); r.Total != 1300 || r.Stale {
+			t.Fatalf("第 %d 轮落后时应保留已采的 1300 条：total=%d stale=%v", round, r.Total, r.Stale)
+		}
+	}
+	now = now.Add(20 * time.Second)
+	m.unusualStep(ctx)
+	if r := m.Unusual(ctx, 0, nil, false); r.Total != 1150 {
+		t.Fatalf("连续 3 轮变短应视为重置并重新定位：total=%d", r.Total)
 	}
 }
 

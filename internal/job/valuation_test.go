@@ -1,0 +1,270 @@
+package job
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/store"
+)
+
+// valSource 是带估值原料的假个股数据源（像 tdx：拉日线时顺带记下股本）。
+type valSource struct {
+	srcStocks
+	mu        sync.Mutex
+	files     []ds.FinFile
+	reports   map[string][]ds.FinReport // 文件名 → 财报
+	shares    map[string][]ds.ShareChange
+	downloads []string
+	shareReqs []string
+	listErr   error
+	failFiles map[string]bool
+	collected map[string][]ds.ShareChange
+}
+
+func (v *valSource) FinFiles(context.Context) ([]ds.FinFile, error) { return v.files, v.listErr }
+func (v *valSource) FinReports(_ context.Context, f ds.FinFile) ([]ds.FinReport, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.downloads = append(v.downloads, f.Name)
+	if v.failFiles[f.Name] {
+		return nil, errors.New("download stalled")
+	}
+	return v.reports[f.Name], nil
+}
+func (v *valSource) ShareChanges(_ context.Context, code string) ([]ds.ShareChange, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.shareReqs = append(v.shareReqs, code)
+	return v.shares[code], nil
+}
+func (v *valSource) TakeShares() map[string][]ds.ShareChange {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	out := v.collected
+	v.collected = nil
+	return out
+}
+
+func newValuationRunner(t *testing.T) (*Runner, *store.Store, *valSource) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	now := time.Date(2024, 11, 5, 20, 0, 0, 0, ds.Shanghai)
+	bars := map[string][]ds.StockBar{
+		"600519": {{Date: "2024-10-30", Close: 10, Mult: 1}, {Date: "2024-10-31", Close: 10, Mult: 1}, {Date: "2024-11-01", Close: 12, Mult: 1}},
+		"000001": {{Date: "2024-10-31", Close: 5, Mult: 1}, {Date: "2024-11-01", Close: 5, Mult: 1}},
+	}
+	if err := st.SaveStockBars(ctx, "tdx", bars); err != nil {
+		t.Fatal(err)
+	}
+	ext := map[string][]ds.StockExt{}
+	for code, list := range bars {
+		for _, b := range list {
+			ext[code] = append(ext[code], ds.StockExt{Date: b.Date, Open: b.Close, High: b.Close, Low: b.Close, Volume: 1})
+		}
+	}
+	if err := st.SaveStockExt(ctx, ext); err != nil {
+		t.Fatal(err)
+	}
+	f := func(v float64) *float64 { return &v }
+	src := &valSource{
+		srcStocks: srcStocks{name: "tdx", bars: bars},
+		files: []ds.FinFile{
+			{Name: "gpcw20120331.zip", Period: "2012-03-31", Hash: "old"}, // 早于 2013：不下载
+			{Name: "gpcw20230930.zip", Period: "2023-09-30", Hash: "a"},
+			{Name: "gpcw20231231.zip", Period: "2023-12-31", Hash: "b"},
+			{Name: "gpcw20240930.zip", Period: "2024-09-30", Hash: "c"},
+		},
+		reports: map[string][]ds.FinReport{
+			"gpcw20230930.zip": {{Code: "600519", Period: "2023-09-30", Published: "2023-10-20", NetProfitParent: f(30), EquityParent: f(400)},
+				{Code: "000001", Period: "2023-09-30", Published: "2023-10-20", NetProfitParent: f(10), EquityParent: f(100)}},
+			"gpcw20231231.zip": {{Code: "600519", Period: "2023-12-31", Published: "2024-03-30", NetProfitParent: f(40), EquityParent: f(420)},
+				{Code: "000001", Period: "2023-12-31", Published: "2024-03-30", NetProfitParent: f(-8), EquityParent: f(90)}},
+			"gpcw20240930.zip": {{Code: "600519", Period: "2024-09-30", Published: "2024-10-31", NetProfitParent: f(36), EquityParent: f(500)},
+				{Code: "000001", Period: "2024-09-30", Published: "2024-10-31", NetProfitParent: f(-6), EquityParent: f(80)}},
+		},
+		shares: map[string][]ds.ShareChange{
+			"600519": {{Date: "2001-08-27", Total: 100, Float: 100}, {Date: "2010-07-05", Cash: 1.185}, {Date: "2024-06-19", Cash: 30.876}},
+			"000001": {{Date: "1991-04-03", Total: 20, Float: 10}},
+		},
+	}
+	r := NewRunner(st, nil, market.CN, time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC))
+	r.now = func() time.Time { return now }
+	r.SetStocks([]ds.StockSource{src}, 2)
+	return r, st, src
+}
+
+// 首次：下载 2013 年起的财报文件、补齐股本、按公告日次日起算估值；再跑一次什么都不重下。
+func TestRunValuationBackfillAndIncremental(t *testing.T) {
+	ctx := context.Background()
+	r, st, src := newValuationRunner(t)
+	status, err := r.RunValuation(ctx, false)
+	if err != nil || status.State != "done" {
+		t.Fatalf("run: %+v %v", status, err)
+	}
+	slices.Sort(src.downloads)
+	if !slices.Equal(src.downloads, []string{"gpcw20230930.zip", "gpcw20231231.zip", "gpcw20240930.zip"}) {
+		t.Fatalf("downloads: %v", src.downloads)
+	}
+	ext, err := st.StockExt(ctx, "600519")
+	if err != nil || len(ext) != 3 {
+		t.Fatalf("ext: %+v %v", ext, err)
+	}
+	// 10-31 是三季报公告日：当天仍用年报 TTM=40；11-01 起 TTM = 36 + 40 − 30 = 46
+	if ext[1].PETTM == nil || *ext[1].PETTM != 1000.0/40 || *ext[1].PB != 1000.0/420 || *ext[1].TotalMV != 1000 {
+		t.Fatalf("10-31: %+v", ext[1])
+	}
+	if *ext[2].PETTM != 1200.0/46 || *ext[2].PB != 1200.0/500 {
+		t.Fatalf("11-01: pe=%v pb=%v", *ext[2].PETTM, *ext[2].PB)
+	}
+	loss, _ := st.StockExt(ctx, "000001")
+	if loss[1].PETTM != nil || loss[1].PB == nil || *loss[1].TotalMV != 100 || *loss[1].FloatMV != 50 {
+		t.Fatalf("loss-making stock: %+v", loss[1])
+	}
+	// 除权除息里的派现记为现金分红（2014 年以前的不记）
+	if divs, err := st.CashDividendsForStock(ctx, "600519"); err != nil || len(divs) != 1 || divs[0].ExDate != "2024-06-19" || divs[0].CashPerShare != 30.876 || divs[0].ReportDate != "" {
+		t.Fatalf("dividends: %+v %v", divs, err)
+	}
+
+	src.downloads, src.shareReqs = nil, nil
+	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "done" || len(src.downloads) != 0 || len(src.shareReqs) != 0 {
+		t.Fatalf("rerun: %+v %v downloads=%v shares=%v", status, err, src.downloads, src.shareReqs)
+	}
+	// 披露期内的文件哈希变了、距上次下载超过 12 小时才重下
+	src.files[3].Hash = "c2"
+	if _, err := r.RunValuation(ctx, false); err != nil || len(src.downloads) != 0 {
+		t.Fatalf("changed within 12h: %v %v", src.downloads, err)
+	}
+	later := r.now().Add(13 * time.Hour)
+	r.now = func() time.Time { return later }
+	if _, err := r.RunValuation(ctx, false); err != nil || !slices.Equal(src.downloads, []string{"gpcw20240930.zip"}) {
+		t.Fatalf("changed file: %v %v", src.downloads, err)
+	}
+}
+
+// 日常同步拉日线时顺带记下的股本被保存，估值不再逐只查询股本。
+func TestCollectExtSavesShares(t *testing.T) {
+	ctx := context.Background()
+	r, st, src := newValuationRunner(t)
+	src.collected = map[string][]ds.ShareChange{"600519": {{Date: "2001-08-27", Total: 100, Float: 100}}}
+	if err := r.collectExt(r.withRuntime(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	if codes, err := st.ShareCodes(ctx); err != nil || !codes["600519"] || codes["000001"] {
+		t.Fatalf("collected shares: %v %v", codes, err)
+	}
+	if _, err := r.RunValuation(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(src.shareReqs, []string{"000001"}) {
+		t.Fatalf("share requests: %v", src.shareReqs)
+	}
+}
+
+// 没有估值原料数据源时报 ErrNoValuationInputs；财报清单不可用且本地没有财报时报错。
+func TestRunValuationErrors(t *testing.T) {
+	ctx := context.Background()
+	r, _, src := newValuationRunner(t)
+	src.listErr = errors.New("connection reset")
+	if _, err := r.RunValuation(ctx, false); err != nil {
+		t.Fatal(err) // 任务本身已启动：失败写在任务状态里
+	}
+	if cur := r.Current(); cur == nil || cur.State != "failed" {
+		t.Fatalf("list failure: %+v", cur)
+	}
+	r.SetStocks([]ds.StockSource{&srcStocks{name: "tencent"}}, 1)
+	if _, err := r.RunValuation(ctx, false); !errors.Is(err, ErrNoValuationInputs) {
+		t.Fatalf("no source: %v", err)
+	}
+}
+
+func TestValuationHealthDomain(t *testing.T) {
+	cov := store.ValuationCoverage{Stocks: 5000, MV: 4990, PB: 4900, PE: 4000, Latest: "2026-12-10", FinLatest: "2026-09-30"}
+	d := ValuationHealthDomain(ValuationHealthInput{Expected: "2026-12-10", RefDate: "2026-12-10", Coverage: cov, HasSource: true})
+	if d.Status != HealthOK || d.Coverage == nil || *d.Coverage != 0.98 || d.Fix != nil {
+		t.Fatalf("ok: %+v", d)
+	}
+	cov.Latest = "2026-12-09"
+	if d := ValuationHealthDomain(ValuationHealthInput{Expected: "2026-12-10", RefDate: "2026-12-10", Coverage: cov, HasSource: true}); d.Status != HealthStale || d.Fix == nil {
+		t.Fatalf("stale: %+v", d)
+	}
+	cov.Latest, cov.PB = "2026-12-10", 3000
+	if d := ValuationHealthDomain(ValuationHealthInput{Expected: "2026-12-10", RefDate: "2026-12-10", Coverage: cov, HasSource: true}); d.Status != HealthPartial {
+		t.Fatalf("partial: %+v", d)
+	}
+	if d := ValuationHealthDomain(ValuationHealthInput{Expected: "2026-12-10", RefDate: "2026-12-10", HasSource: true}); d.Status != HealthMissing || d.Fix.Action != "sync.valuation" {
+		t.Fatalf("missing: %+v", d)
+	}
+	if d := ValuationHealthDomain(ValuationHealthInput{Expected: "2026-12-10"}); d.Status != HealthDisabled {
+		t.Fatalf("disabled: %+v", d)
+	}
+}
+
+// 某个报告期本地还没有任何版本时不做首次计算（TTM 会错）；已有旧版本的文件更新失败时沿用旧版本照常计算。
+func TestRunValuationWaitsForMissingPeriods(t *testing.T) {
+	ctx := context.Background()
+	r, st, src := newValuationRunner(t)
+	src.failFiles = map[string]bool{"gpcw20231231.zip": true}
+	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "partial" {
+		t.Fatalf("missing period: %+v %v", status, err)
+	}
+	if ext, _ := st.StockExt(ctx, "600519"); ext[2].TotalMV != nil {
+		t.Fatalf("computed without a full set of reports: %+v", ext[2])
+	}
+	src.failFiles = nil
+	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "done" {
+		t.Fatalf("after retry: %+v %v", status, err)
+	}
+	// 已有版本的文件更新失败：照常计算新的交易日（已过披露期的文件 30 天后才重下）
+	src.files[2].Hash = "b2"
+	later := r.now().Add(31 * 24 * time.Hour)
+	r.now = func() time.Time { return later }
+	src.failFiles = map[string]bool{"gpcw20231231.zip": true}
+	if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"600519": {{Date: "2024-11-04", Close: 13, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{"600519": {{Date: "2024-11-04", Open: 13, High: 13, Low: 13, Volume: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "partial" {
+		t.Fatalf("stale file: %+v %v", status, err)
+	}
+	if ext, _ := st.StockExt(ctx, "600519"); len(ext) != 4 || ext[3].TotalMV == nil || *ext[3].TotalMV != 1300 {
+		t.Fatalf("new day with an older file version: %+v", ext)
+	}
+}
+
+// 通达信每天重新生成全部财报文件：只有没下过的、披露期内隔 12 小时、已过披露期隔 30 天的才重下。
+func TestFinFileDue(t *testing.T) {
+	now := time.Date(2026, 12, 10, 20, 0, 0, 0, ds.Shanghai)
+	open := ds.FinFile{Name: "gpcw20260930.zip", Period: "2026-09-30", Hash: "new"}
+	closed := ds.FinFile{Name: "gpcw20231231.zip", Period: "2023-12-31", Hash: "new"}
+	cases := []struct {
+		f     ds.FinFile
+		known store.FinFileState
+		want  bool
+	}{
+		{open, store.FinFileState{}, true},
+		{open, store.FinFileState{Hash: "new", SyncedAt: now.Add(-48 * time.Hour)}, false},
+		{open, store.FinFileState{Hash: "old", SyncedAt: now.Add(-2 * time.Hour)}, false},
+		{open, store.FinFileState{Hash: "old", SyncedAt: now.Add(-13 * time.Hour)}, true},
+		{closed, store.FinFileState{Hash: "old", SyncedAt: now.Add(-10 * 24 * time.Hour)}, false},
+		{closed, store.FinFileState{Hash: "old", SyncedAt: now.Add(-31 * 24 * time.Hour)}, true},
+	}
+	for i, c := range cases {
+		if got := finFileDue(c.f, c.known, now); got != c.want {
+			t.Fatalf("case %d: got %v want %v", i, got, c.want)
+		}
+	}
+}

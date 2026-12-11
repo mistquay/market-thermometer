@@ -17,6 +17,7 @@
 5. `docs/sim.md`：A 股模拟盘撮合与风控口径。
 6. `docs/deploy.md`：部署、反向代理与运行参数说明。
 7. `docs/polymarket.md` / `docs/import.md`：预测市场模块与外部 CSV 导入规范。
+8. `docs/valuation.md`：个股估值（市值、PE(TTM)、PB、股息率）的数据来源与点时口径。
 
 ### 架构基线
 
