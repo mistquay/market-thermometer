@@ -5,6 +5,7 @@ import type { BtResult } from './api'
 import EChart, { type EChartsOption } from './EChart'
 import { fmt, TIER_TEXT } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
+import { EmptyState } from './ui/StateViews'
 
 const SOURCES = [
   { key: 'thermometer', label: '温度计信号', desc: '择时温度状态机触发（不含观察级）', colorVar: '--accent' },
@@ -288,7 +289,7 @@ export default function BacktestSignals({ r, split }: { r: BtResult; split: stri
         </div>
 
         {detailSignals.length === 0 ? (
-          <div className="empty">当前筛选条件下没有信号记录。</div>
+          <EmptyState title="当前筛选条件下没有信号记录。" />
         ) : (
           <div className="table-scroll scroll-y">
             <table className="table static">

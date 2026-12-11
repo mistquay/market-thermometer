@@ -5,7 +5,7 @@ import EChart from './EChart'
 import { asMarkers, priceWithSignals } from './charts'
 import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_SHORT } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
-import { ErrorState, LoadingState } from './ui/StateViews'
+import { ErrorState, LoadingState, EmptyState } from './ui/StateViews'
 import { zeroSignalReason } from './pages/strategy/trackOverviewModel'
 
 const FILTERS = [
@@ -117,7 +117,7 @@ export default function Signals() {
           </div>
         </div>
         {shown.length === 0 ? (
-          <div className="empty">没有符合筛选条件的记录。</div>
+          <EmptyState title="没有符合筛选条件的记录。" />
         ) : (
           <div className="table-scroll">
             <table className="table static">

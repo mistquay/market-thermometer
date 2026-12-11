@@ -4,7 +4,7 @@ import { ArrowUpRight } from 'lucide-react'
 import { api, type StyleGroup } from './api'
 import EChart, { cssVar } from './EChart'
 import { useTheme } from './theme'
-import { ErrorState } from './ui/StateViews'
+import { ErrorState, LoadingState } from './ui/StateViews'
 
 export default function StyleCompass() {
   const [groups, setGroups] = useState<StyleGroup[]>()
@@ -20,7 +20,7 @@ export default function StyleCompass() {
       <h2 id="style-compass-title" className="text-lg font-semibold">市场风格罗盘</h2>
       <span className="muted small">同日收盘比价</span>
     </div>
-    {error ? <ErrorState error={error} /> : !groups ? <div className="empty" role="status">正在读取本地风格比价…</div>
+    {error ? <ErrorState error={error} /> : !groups ? <LoadingState inline label="正在读取本地风格比价…" className="px-3 py-3" />
       : groups.length === 0 ? <div className="panel empty">暂无可对齐的指数与 ETF 日线。</div> : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
           {groups.map(group => <StyleCard key={group.id} group={group} />)}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, type FreshnessSettings } from './api'
-import { ErrorState } from './ui/StateViews'
+import { ErrorState, LoadingState } from './ui/StateViews'
 
 /** 数据维护开关（原数据同步页底部）：收盘预热、周末财报检查、首次回填、全市场同步模式。 */
 export function DataMaintenance() {
@@ -26,7 +26,7 @@ export function DataMaintenance() {
     }
   }
 
-  if (!settings) return error ? <ErrorState error={error} className="m-0" /> : <p className="muted m-0 text-xs" role="status">正在读取维护设置…</p>
+  if (!settings) return error ? <ErrorState error={error} className="m-0" /> : <LoadingState inline label="正在读取维护设置…" className="px-3 py-3" />
   return (
     <div className="grid gap-2">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">

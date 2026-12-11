@@ -9,7 +9,7 @@ import { metricLine } from './charts'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import { Modal } from './ui/Modal'
-import { ErrorState, LoadingState } from './ui/StateViews'
+import { ErrorState, LoadingState, EmptyState } from './ui/StateViews'
 import { DATA_HEALTH_EVENT, notifyDataHealthChanged, startHealthFix } from './ui/HealthDot'
 import { HEALTH_STATUS_TEXT, coverageText, domainReason, groupDomains, healthSummary, healthTone } from './dataHealthModel'
 import { DataMaintenance } from './DataMaintenance'
@@ -539,7 +539,7 @@ export default function DataPage() {
           {chartOption && series && series.points.length > 0 ? (
             <EChart option={chartOption} height={380} />
           ) : (
-            <div className="empty">该指标尚未同步数据，在「同步与回填工具」里点「同步今日数据」即可拉取。</div>
+            <EmptyState title="该指标尚未同步数据，在「同步与回填工具」里点「同步今日数据」即可拉取。" />
           )}
         </section>
       )}

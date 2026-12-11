@@ -2,7 +2,7 @@ import { fmtNumber } from './fmt'
 import { ArrowUpRight } from 'lucide-react'
 import type { MarketBreadth, Num } from './api'
 import { BREADTH_IMPACT, FULL_MARKET_BACKFILL, missingSummary, splitByData, THEME_ETF_REMEDY } from './insufficientCopy'
-import { InsufficientState, ErrorState } from './ui/StateViews'
+import { InsufficientState, ErrorState, LoadingState } from './ui/StateViews'
 import { isInsufficient } from './ui/stateViewsModel'
 import { useFullMarketBackfill } from './useFullMarketBackfill'
 
@@ -34,7 +34,7 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
       <h2 id="market-breadth-title" className="m-0 text-sm font-semibold">市场赚钱效应与主题 ETF 热度</h2>
       {data?.asOf && <span className="muted ml-auto text-xs">本地收盘日线 · 截至 <time dateTime={data.asOf}>{data.asOf}</time></span>}
     </div>
-    {error ? <ErrorState error={error} className="mx-4 my-3" /> : !data ? <p className="muted px-4 py-3 text-sm" role="status">正在汇总本地日线…</p> : (
+    {error ? <ErrorState error={error} className="mx-4 my-3" /> : !data ? <LoadingState inline label="正在汇总本地日线…" className="px-3 py-3" /> : (
       <div className="grid divide-y divide-[var(--line)] xl:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)] xl:divide-x xl:divide-y-0">
         {breadthInsufficient ? <div className="grid content-start gap-2 p-4">
           <InsufficientState

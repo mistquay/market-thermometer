@@ -7,7 +7,7 @@ import { ErrorBoundary } from './ui/ErrorBoundary'
 import CompositeConditionRow from './CompositeConditionRow'
 import { describeCondition, isCloseMetric, isPerpMetric, PERP_NOTE } from './compositeConditions'
 import { mergeWatchSnapshot, missedAlertLogs, watchSnapshot } from './priceAlertsModel'
-import { ErrorState } from './ui/StateViews'
+import { ErrorState, LoadingState } from './ui/StateViews'
 
 const metrics: Record<AlertMetric, string> = { price: '价格', change_pct: '涨跌幅 (%)', pe_pct: '近 5 年 PE 分位 (%)', rsi14: 'RSI(14)' }
 const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对' }
@@ -160,7 +160,7 @@ function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithFor
           </div>
           <button type="button" className="btn" disabled={loading} onClick={() => startEdit(null)}><BellPlus className="h-4 w-4" /> 新建告警</button>
         </div>
-        {loading ? <p className="muted text-sm" role="status">正在读取告警…</p> : section === 'rules' ? (
+        {loading ? <LoadingState inline label="正在读取告警…" className="px-3 py-3" /> : section === 'rules' ? (
           items.length === 0 ? <p className="muted text-sm">还没有盯盘告警。</p> : <ul className="m-0 grid list-none divide-y divide-[var(--line)] p-0">
             {items.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
               <div className="min-w-0 break-words">

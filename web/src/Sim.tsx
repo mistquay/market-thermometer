@@ -714,7 +714,7 @@ function Orders({ orders, name, accountId, onChanged, onError }: { orders: SimOr
   return (
     <section className="panel">
       <div className="panel-head"><strong>委托</strong><span className="muted">{orders.length} 笔；委托只新增、不删除</span></div>
-      {list.length === 0 ? <div className="empty">还没有委托。</div> : (<>
+      {list.length === 0 ? <EmptyState title="还没有委托。" /> : (<>
         <DataTable rows={list} columns={columns} rowKey={(o) => o.id} storageKey="sim-orders" />
       </>)}
     </section>

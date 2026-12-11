@@ -130,7 +130,7 @@ export default function Portfolio() {
 
       <div className="pf-layout">
         <aside className="panel pf-list">
-          {list.length === 0 && <div className="empty">还没有组合。</div>}
+          {list.length === 0 && <EmptyState title="还没有组合。" />}
           {list.map((p) => (
             <button key={p.id} className={`pf-item ${p.id === selected ? 'on' : ''}`} onClick={() => { setDraft(null); setSelected(p.id) }}>
               <strong>{p.name}</strong>

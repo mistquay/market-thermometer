@@ -7,6 +7,7 @@ import EChart, { cssVar, type EChartsOption } from './EChart'
 import { useTheme } from './theme'
 import { useLatest } from './hooks/useLatest'
 import { KpiStrip, type KpiTone } from './ui/KpiStrip'
+import { EmptyState } from './ui/StateViews'
 
 const RANGES = [
   { key: '3m', label: '3 月', days: 90 },
@@ -470,7 +471,7 @@ export default function Funds() {
                     {option ? (
                       <EChart option={option} height={400} />
                     ) : (
-                      <div className="empty">尚无净值数据，请点击右上角「同步净值」。</div>
+                      <EmptyState title="尚无净值数据，请点击右上角「同步净值」。" />
                     )}
                   </div>
                 </section>
