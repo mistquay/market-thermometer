@@ -133,3 +133,12 @@ export function changeMessage(label: string, value: unknown, valueText?: string)
 
 /** 撤销窗口（毫秒），方案 7.10 / 决策 D5：5 秒。 */
 export const UNDO_WINDOW_MS = 5000
+
+/**
+ * 列表类设置的开关（例如资讯源）：on 为 true 时加入（保持原顺序、不重复），false 时移除。
+ * 撤销时用“当时的最新列表”再调一次（useConfigPatch 的 undoValue），只恢复这一项。
+ */
+export function toggleInList<T>(list: readonly T[] | null | undefined, item: T, on: boolean): T[] {
+  const base = (list ?? []).filter((x) => x !== item)
+  return on ? [...base, item] : base
+}

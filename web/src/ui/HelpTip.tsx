@@ -56,6 +56,8 @@ export function HelpTip({ helpKey, label, defaultOpen = false, className }: Help
   const [open, setOpen] = useState(defaultOpen)
   const [registry, failed] = useHelpRegistry(open)
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
+  // 浮层挂载点：按钮在打开的 <dialog> 里时挂进这个弹窗（否则会被顶层弹窗盖住、点不到），否则挂在 body。
+  const [host, setHost] = useState<HTMLElement | null>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const popRef = useRef<HTMLDivElement>(null)
   const focusOnReady = useRef(false)
@@ -90,6 +92,8 @@ export function HelpTip({ helpKey, label, defaultOpen = false, className }: Help
     }
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
+      // 只关浮层：不让 Esc 继续关掉浮层所在的弹窗（dialog 的 cancel 是 keydown 的默认动作）。
+      event.preventDefault()
       event.stopPropagation()
       setOpen(false)
       buttonRef.current?.focus()
@@ -112,6 +116,7 @@ export function HelpTip({ helpKey, label, defaultOpen = false, className }: Help
   const toggle = () => {
     focusOnReady.current = !open
     setPos(null)
+    setHost(buttonRef.current?.closest<HTMLElement>('dialog[open]') ?? null)
     setOpen((value) => !value)
   }
 
@@ -135,7 +140,7 @@ export function HelpTip({ helpKey, label, defaultOpen = false, className }: Help
           className="help-pop" style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999, visibility: pos ? 'visible' : 'hidden' }}>
           {body}
         </div>,
-        document.body,
+        host ?? document.body,
       )}
     </>
   )

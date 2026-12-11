@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  acceptsFile, changeMessage, fileSizeText, fileSummary, isHelpHotkey, mergePatchFor, nextEnabledIndex, placePopover, readPath,
+  acceptsFile, changeMessage, fileSizeText, fileSummary, isHelpHotkey, mergePatchFor, nextEnabledIndex, placePopover, readPath, toggleInList,
   rejectReason, segKeyDelta, segTabStop, UNDO_WINDOW_MS,
 } from './controlsModel.ts'
 
@@ -87,4 +87,16 @@ test('instant settings build a one-path JSON Merge Patch and readable toasts', (
   assert.equal(changeMessage('每分钟弹窗上限', 4, '4 条'), '每分钟弹窗上限已改为 4 条')
   assert.equal(changeMessage('资讯源', ['a', 'b']), '资讯源已改为 2 项')
   assert.equal(UNDO_WINDOW_MS, 5000)
+})
+
+test('list toggles add or remove one item so undo only restores that item', () => {
+  assert.deepEqual(toggleInList(['a', 'b', 'c'], 'b', false), ['a', 'c'])
+  assert.deepEqual(toggleInList(['a', 'c'], 'b', true), ['a', 'c', 'b'])
+  assert.deepEqual(toggleInList(['a', 'b'], 'b', true), ['a', 'b'], 'no duplicates')
+  assert.deepEqual(toggleInList(null, 'x', true), ['x'])
+  // 连关 a、b，再撤销 a：只恢复 a，b 仍是关的。
+  let list = ['a', 'b', 'c']
+  list = toggleInList(list, 'a', false)
+  list = toggleInList(list, 'b', false)
+  assert.deepEqual(toggleInList(list, 'a', true), ['c', 'a'])
 })

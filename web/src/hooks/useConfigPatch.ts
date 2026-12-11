@@ -10,6 +10,11 @@ export type SettingChange = {
   value: unknown
   /** 改之前的值：撤销时原样写回。 */
   previous: unknown
+  /**
+   * 列表类设置（例如资讯源）撤销时按“当时的最新值”算出要写回的值，而不是整份旧列表：
+   * 5 秒内连关两个源再撤销第一个，只应恢复第一个。传了就优先于 previous。
+   */
+  undoValue?: () => unknown
   /** 设置项名称（提示里用），例如“资讯自动打标”。 */
   label: string
   /** 非布尔值的显示文字，例如“每分钟 4 条”。 */
@@ -35,7 +40,7 @@ export function useConfigPatch(onApplied?: (config: AppConfig) => void) {
   return useCallback(async (change: SettingChange): Promise<boolean> => {
     const undo = async () => {
       try {
-        const resp = await api.patchAppConfig(mergePatchFor(change.path, change.previous))
+        const resp = await api.patchAppConfig(mergePatchFor(change.path, change.undoValue ? change.undoValue() : change.previous))
         appliedRef.current?.(resp.config)
         toast.info(`已撤销：${change.label}`)
       } catch (error) {
