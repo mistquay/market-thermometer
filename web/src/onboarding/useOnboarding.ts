@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { OnboardingUpdate } from '../api/types'
 import { queryCache, useQuery } from '../hooks/useQuery'
@@ -20,8 +20,33 @@ export function fetchOnboarding(): Promise<OnboardingState> {
   return api.onboarding()
 }
 
+// 首屏不等上手进度：浏览器空闲后（最迟 2 秒）才取，不占首页首屏的请求预算（方案 10.4）。
+let idlePassed = false
+const idleWaiters = new Set<() => void>()
+function armAfterIdle() {
+  if (typeof window === 'undefined') return
+  const done = () => { idlePassed = true; for (const wake of idleWaiters) wake(); idleWaiters.clear() }
+  const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
+  if (ric) ric(done, { timeout: 2000 })
+  else window.setTimeout(done, 1200)
+}
+let armed = false
+
+function useAfterIdle(): boolean {
+  const [passed, setPassed] = useState(idlePassed)
+  useEffect(() => {
+    if (passed) return
+    const wake = () => setPassed(true)
+    idleWaiters.add(wake)
+    if (!armed) { armed = true; armAfterIdle() }
+    return () => { idleWaiters.delete(wake) }
+  }, [passed])
+  return passed
+}
+
 export function useOnboarding(enabled: boolean) {
-  return useQuery<OnboardingState>(enabled ? ONBOARDING_QUERY_KEY : null, fetchOnboarding, { staleMs: STALE_MS })
+  const ready = useAfterIdle()
+  return useQuery<OnboardingState>(enabled && ready ? ONBOARDING_QUERY_KEY : null, fetchOnboarding, { staleMs: STALE_MS })
 }
 
 function current(): OnboardingState | undefined {

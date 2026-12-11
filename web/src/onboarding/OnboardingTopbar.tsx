@@ -74,7 +74,7 @@ export function OnboardingTopbar({ path }: { path: string }) {
           aria-label={`上手清单：已完成 ${progress.done}/${progress.total}`} aria-expanded={panel !== null}
           title="上手清单：每天看哪里、每个功能怎么帮你买卖" onClick={() => (panel ? setPanel(null) : openPanel())}>
           <ListChecks className="h-3.5 w-3.5" aria-hidden />
-          <span className="hidden sm:inline">上手</span>
+          <span className="hidden min-[1440px]:inline">上手</span>
           <span className="onb-chip-count">{progress.done}/{progress.total}</span>
         </button>
       )}
