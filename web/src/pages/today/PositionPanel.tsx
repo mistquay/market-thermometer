@@ -7,6 +7,7 @@ import { InsufficientState, LoadingState } from '../../ui/StateViews'
 import { TrackRecordChip } from '../../ui/TrackRecordChip'
 import { positionRuleNote } from '../../ui/trackRecordModel'
 import { Sparkline } from './Sparkline'
+import { blockedRemedy, temperatureFallback } from './todayModel'
 
 /**
  * 仓位建议（方案 7.1 第 2 行右、2.4 节）：一个结论数字 + 估值档，紧挨着战绩条（回测与上线分开，跑输基线用黄色写出来）。
@@ -20,6 +21,7 @@ export function PositionPanel({ data, error, onFix, fixBusy, fixMessage }: {
   fixMessage: string
 }) {
   const d = data?.last
+  const tempFallback = d && d.tS == null ? temperatureFallback(data?.prev, data?.temperatureBlocked) : null
   const pos = data?.position
   const p = data?.params
   const mode = p?.valuationMode ?? 'erp'
@@ -49,7 +51,9 @@ export function PositionPanel({ data, error, onFix, fixBusy, fixMessage }: {
                   {d.tier && <span className="tag" style={{ color: TIER_COLOR[d.tier], background: `color-mix(in srgb, ${TIER_COLOR[d.tier]} 14%, transparent)` }}>估值{TIER_SHORT[d.tier] ?? d.tier}</span>}
                   {d.tS != null
                     ? <span className="text-xs text-[var(--ink-2)]" title="市场情绪温度：≤20° 冰点，≥80° 过热">温度 {d.tS.toFixed(1)}° {zone?.label ?? ''}</span>
-                    : <span className="text-xs text-[var(--warn)]" title={data.temperatureBlocked?.reason}>温度暂时算不出</span>}
+                    : tempFallback
+                      ? <span className="text-xs text-[var(--ink-2)]" title={tempFallback.title}>{tempFallback.text}</span>
+                      : <span className="text-xs text-[var(--warn)]" title={data.temperatureBlocked?.reason}>温度暂时算不出（{data.temperatureBlocked?.missing?.length ? `缺${data.temperatureBlocked.missing.join('、')}` : '今日数据未发布'}）</span>}
                 </div>
                 <div className="alloc" aria-hidden="true">
                   <span style={{ width: `${Math.max(0, Math.min(100, pct))}%`, background: 'var(--accent)' }} />
@@ -68,7 +72,7 @@ export function PositionPanel({ data, error, onFix, fixBusy, fixMessage }: {
                 <InsufficientState compact title="仓位建议暂不给出"
                   missing={data.positionBlocked?.reason ?? '估值输入不全，估值档还没算出来'}
                   impact="仓位建议（不会按“合理”档冒充 50%）"
-                  remedy={`${data.positionBlocked?.fix.label ?? '补齐核心指标'}（中证官网时好时坏，失败会自动重试）`}
+                  remedy={blockedRemedy(data.positionBlocked)}
                   eta={data.positionBlocked?.fix.estimate}
                   action={{ label: fixBusy ? '正在开始…' : data.positionBlocked?.fix.label ?? '补齐核心指标', onClick: onFix, disabled: fixBusy }} />
                 {d.tS != null && <p className="m-0 text-xs text-[var(--ink-2)]">温度 {d.tS.toFixed(1)}° {zone?.label ?? ''}（只作参考）</p>}

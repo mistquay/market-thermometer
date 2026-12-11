@@ -3,7 +3,7 @@
 // App / TopNav / WorkspaceSubnav / CommandPalette / 各页面的 hash 解析不再各自维护映射表。
 // 注意：本文件需能被 node --test 直接导入（只用可擦除的类型语法，不 import 任何 TSX）。
 
-export type WorkspaceKey = 'today' | 'watch' | 'news' | 'screener' | 'strategy' | 'portfolio' | 'research' | 'system'
+export type WorkspaceKey = 'today' | 'watch' | 'news' | 'screener' | 'strategy' | 'portfolio' | 'markets' | 'research' | 'system'
 
 export type PageMeta = {
   /** 页面键：组件、AI 上下文、模块开关都按它识别；与 hash 无关，改路由不改它。 */
@@ -16,10 +16,23 @@ export type PageMeta = {
   crumb?: string // 面包屑末级的简称（缺省用 label）
   /** 只匹配路由本身，不吃后续路径段（研究首页 #/research：#/research/未知 回落首页规范地址）。 */
   exact?: boolean
+  /** 规范地址缺省带上的查询参数（地址里没写这些键时补上），例如永续页先复用加密页的永续视图（market=perp）。 */
+  defaultQuery?: Record<string, string>
 }
 
-/** primary：顶栏直接平铺；menu：顶栏下拉（研究）；icon：顶栏右侧图标菜单（系统）。 */
-export type WorkspaceMeta = { key: WorkspaceKey; label: string; pages: string[]; display: 'primary' | 'menu' | 'icon' }
+/**
+ * primary：顶栏直接平铺；menu：顶栏下拉（研究）；icon：顶栏右侧图标菜单（系统）。
+ * optional：可选能力的一级入口（v4 P5：加密与预测），子页全部关闭或不可用时整个入口不显示；其余一级入口始终显示。
+ * foldable：窄桌面宽度放不下全部文字时折进“更多 ▾”的一级入口（研究、加密与预测，方案 6.1，见 TopNav）。
+ */
+export type WorkspaceMeta = {
+  key: WorkspaceKey
+  label: string
+  pages: string[]
+  display: 'primary' | 'menu' | 'icon'
+  optional?: boolean
+  foldable?: boolean
+}
 
 // 一级导航（顺序即顶栏顺序），pages 为二级子页顺序，第一个是该工作区的默认页。
 export const WORKSPACES: WorkspaceMeta[] = [
@@ -29,11 +42,13 @@ export const WORKSPACES: WorkspaceMeta[] = [
   { key: 'screener', label: '选股', pages: ['screener'], display: 'primary' },
   { key: 'strategy', label: '策略与战绩', pages: ['signals', 'backtest'], display: 'primary' },
   { key: 'portfolio', label: '组合与模拟盘', pages: ['sim', 'portfolio', 'calendar'], display: 'primary' },
-  { key: 'research', label: '研究', pages: ['research', 'valuation', 'history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes', 'crypto', 'predict'], display: 'menu' },
+  // v4 P5（决策 D2）：加密与 Polymarket 从研究菜单独立成一级入口；模块都关闭时不显示。
+  { key: 'markets', label: '加密与预测', pages: ['crypto', 'perp', 'predict'], display: 'primary', optional: true, foldable: true },
+  { key: 'research', label: '研究', pages: ['research', 'valuation', 'history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes'], display: 'menu', foldable: true },
   { key: 'system', label: '系统', pages: ['data', 'plugins', 'settings'], display: 'icon' },
 ]
 
-// 全部 23 个路由页（V4 把“数据同步”与“健康诊断”合并为“数据健康”；V16 新增研究首页、因子研究、多策略母组合）。
+// 全部 24 个路由页（V4 把“数据同步”与“健康诊断”合并为“数据健康”；V16 新增研究首页、因子研究、多策略母组合；v4 P5 新增永续与资金费率）。
 export const PAGE_META: PageMeta[] = [
   { path: 'overview', route: 'today', label: '今日', workspace: 'today' },
   { path: 'quote', route: 'watch', label: '自选与看盘', workspace: 'watch', crumb: '看盘' },
@@ -47,7 +62,7 @@ export const PAGE_META: PageMeta[] = [
   { path: 'sim', route: 'portfolio', label: '持仓与模拟盘', workspace: 'portfolio', moduleKey: 'sim' },
   { path: 'portfolio', route: 'portfolio/plans', label: '目标组合与定投', workspace: 'portfolio', moduleKey: 'portfolio' },
   { path: 'calendar', route: 'portfolio/calendar', label: '事件日历', workspace: 'portfolio', moduleKey: 'portfolio' },
-  // V16：研究区首页（方案第 5、6 节），列出全部研究工具与默认关闭的全球市场。
+  // V16：研究区首页（方案第 5、6 节），列出全部研究工具（v4 P5 起加密与 Polymarket 移到一级入口“加密与预测”）。
   { path: 'research', route: 'research', label: '研究首页', workspace: 'research', crumb: '首页', exact: true },
   // V8：旧首页的估值雷达、市场广度、温度计四维、ETF 温度榜、算法推导与盘后简报移到这里，首页只留结论。
   { path: 'valuation', route: 'research/valuation', label: '估值与温度计', workspace: 'research' },
@@ -57,8 +72,10 @@ export const PAGE_META: PageMeta[] = [
   { path: 'combo', route: 'research/combo', label: '多策略母组合', workspace: 'research', moduleKey: 'backtest' },
   { path: 'ai', route: 'research/ai', label: 'AI 工作台', workspace: 'research' }, // P10-C1 常驻（未配置模型时页面内引导）
   { path: 'notes', route: 'research/notes', label: '研究笔记', workspace: 'research', moduleKey: 'notes' },
-  { path: 'crypto', route: 'research/crypto', label: '加密行情', workspace: 'research', moduleKey: 'crypto' },
-  { path: 'predict', route: 'research/predict', label: 'Polymarket', workspace: 'research', moduleKey: 'predict' },
+  // v4 P5：加密与预测（#/markets/*）。永续页先指向加密页的永续视图（market=perp），页面 tab 化在 P15。
+  { path: 'crypto', route: 'markets/crypto', label: '加密行情', workspace: 'markets', moduleKey: 'crypto' },
+  { path: 'perp', route: 'markets/perp', label: '永续与资金费率', workspace: 'markets', moduleKey: 'crypto', crumb: '永续', defaultQuery: { market: 'perp' } },
+  { path: 'predict', route: 'markets/predict', label: 'Polymarket', workspace: 'markets', moduleKey: 'predict' },
   { path: 'data', route: 'system/data', label: '数据健康', workspace: 'system' },
   { path: 'plugins', route: 'system/plugins', label: '插件', workspace: 'system' },
   { path: 'settings', route: 'system/settings', label: '系统设置', workspace: 'system' },
@@ -66,7 +83,7 @@ export const PAGE_META: PageMeta[] = [
 
 /**
  * 旧路由首段 → 新路由前缀。首段之后的路径与查询串原样保留（#/quote/stock/600519 → #/watch/stock/600519，
- * #/predict/<slug> → #/research/predict/<slug>，#/quote?code=… → #/watch?code=…）。
+ * #/predict/<slug> → #/markets/predict/<slug>，#/quote?code=… → #/watch?code=…）。
  * watch / strategy / portfolio / screener / system 新旧同名，按新路由解析。旧 #/strategy 指回测：带回测参数（workbench、strategy）
  * 的 #/strategy?… 仍去回测页，只写 #/strategy 的去 V14 的信号战绩总览。
  */
@@ -84,9 +101,10 @@ export const LEGACY_ROUTES: Record<string, string> = {
   'temperature-lab': 'research/temperature-lab',
   ai: 'research/ai',
   notes: 'research/notes',
-  crypto: 'research/crypto',
-  predict: 'research/predict',
-  global: 'research/crypto',
+  crypto: 'markets/crypto',
+  perp: 'markets/perp',
+  predict: 'markets/predict',
+  global: 'markets/crypto',
   factors: 'research/factors',
   combo: 'research/combo',
   data: 'system/data',
@@ -96,10 +114,13 @@ export const LEGACY_ROUTES: Record<string, string> = {
 }
 
 /**
- * 新路由内部的子路径别名（整段替换，之后的路径与查询串保留）。
+ * 新路由内部的子路径别名（整段替换，之后的路径与查询串保留）。只替换一次、不链式解析，每条都直接写最终路由。
+ * v4 P5：研究区的加密与 Polymarket 地址（V7 到 v3 的规范地址）反转到 #/markets/*，旧书签照常可用。
  */
 export const SUB_ROUTE_ALIASES: Record<string, string> = {
-  'research/global': 'research/crypto',
+  'research/global': 'markets/crypto',
+  'research/crypto': 'markets/crypto',
+  'research/predict': 'markets/predict',
 }
 
 const PAGE_BY_PATH = new Map(PAGE_META.map((page) => [page.path, page]))
@@ -126,6 +147,16 @@ export function breadcrumbGroup(path: string): string {
 export function breadcrumbLabel(path: string): string {
   const page = PAGE_BY_PATH.get(path)
   return page?.crumb ?? page?.label ?? path
+}
+
+/**
+ * v4 P5：导航用的模块开关。Polymarket 模块开着、但数据源未配置（GET /api/pm 返回 configured: false）时，
+ * 只在导航（顶栏、子页胶囊、命令面板）里当作关闭；深链照常打开页面，由页面说明缺什么（真正修复在 P15）。
+ * predictReady 为 undefined 表示还没查到，先按不可用处理，避免入口先出现又消失。
+ */
+export function navModules(modules: Record<string, boolean>, predictReady: boolean | undefined): Record<string, boolean> {
+  if (modules.predict !== true || predictReady === true) return modules
+  return { ...modules, predict: false }
 }
 
 export function isPageEnabled(path: string, modules: Record<string, boolean>): boolean {
@@ -159,13 +190,24 @@ export type TopNavItem = WorkspaceMeta & {
 /**
  * 顶栏一级导航。今日、自选与看盘、资讯、选股、策略与战绩、组合与模拟盘、研究、系统 8 项始终显示：
  * 模块全部关闭的一级页（例如组合与模拟盘）点进去显示启用提示，而不是从导航里消失、让用户找不到。
+ * 例外是可选能力“加密与预测”（optional，v4 P5）：子页全部关闭或不可用时整个入口不显示，在系统设置里打开模块后出现。
  */
 export function topNavItems(modules: Record<string, boolean>): TopNavItem[] {
-  return WORKSPACES.map((workspace) => {
+  return WORKSPACES.flatMap((workspace) => {
     const items = visibleSubpages(workspace.key, modules)
+    if (workspace.optional && !items.length) return []
     const entry = items[0]?.path ?? workspace.pages[0]
-    return { ...workspace, entry, href: pageHref(entry), items }
+    return [{ ...workspace, entry, href: pageHref(entry), items }]
   })
+}
+
+/**
+ * 窄桌面宽度下折进“更多 ▾”的一级入口（v4 P5，方案 6.1）：研究、加密与预测。
+ * 只有一个可折叠入口时不折（不为一个“研究”再套一层“更多”），返回空数组。
+ */
+export function foldedNavItems(items: TopNavItem[]): TopNavItem[] {
+  const folded = items.filter((item) => item.foldable)
+  return folded.length > 1 ? folded : []
 }
 
 /** 当前路由高亮的一级导航 key。 */
@@ -255,7 +297,7 @@ export function resolveHash(hash: string): ResolvedRoute {
     if (route.segments.every((segment, index) => segments[index] === segment)) {
       const rest = segments.slice(route.segments.length).map(decodeSegment)
       const page = PAGE_BY_PATH.get(route.page)!
-      return { page: page.path, rest, query, canonical: buildHash(page.route, rest, query), bare: false }
+      return { page: page.path, rest, query, canonical: buildHash(page.route, rest, withDefaultQuery(page, query)), bare: false }
     }
   }
   const workspace = segments.length ? WORKSPACE_BY_KEY.get(segments[0] as WorkspaceKey) : undefined
@@ -264,11 +306,22 @@ export function resolveHash(hash: string): ResolvedRoute {
   return { page: page.path, rest: [], query, canonical: buildHash(page.route, [], query), bare: true }
 }
 
+/** 补上页面的缺省查询参数：地址里已有的键不覆盖，原有参数原样保留。 */
+function withDefaultQuery(page: PageMeta | undefined, query: string): string {
+  if (!page?.defaultQuery) return query
+  const params = new URLSearchParams(query)
+  const missing = Object.entries(page.defaultQuery).filter(([key]) => !params.has(key))
+  if (!missing.length) return query
+  for (const [key, value] of missing) params.set(key, value)
+  return params.toString()
+}
+
 /** 页面的规范链接：pageHref('backtest', 'workbench=custom') → #/strategy/backtest?workbench=custom。 */
 export function pageHref(path: string, query?: string | URLSearchParams | Record<string, string>): string {
-  const route = PAGE_BY_PATH.get(path)?.route ?? 'today'
-  const search = query == null ? '' : typeof query === 'string' ? query.replace(/^\?/, '') : new URLSearchParams(query).toString()
-  return `#/${route}${search ? `?${search}` : ''}`
+  const page = PAGE_BY_PATH.get(path)
+  const raw = query == null ? '' : typeof query === 'string' ? query.replace(/^\?/, '') : new URLSearchParams(query).toString()
+  const search = withDefaultQuery(page, raw)
+  return `#/${page?.route ?? 'today'}${search ? `?${search}` : ''}`
 }
 
 /** hash 是否指向某个页面（新旧路由都认）。 */

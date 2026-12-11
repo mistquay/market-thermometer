@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -26,6 +25,8 @@ type freshnessDomain struct {
 	Total    int    `json:"total"`
 	Status   string `json:"status"`
 	Detail   string `json:"detail,omitempty"`
+	// Lagging 列出没有数据或落后的项（加密行情为“交易对 周期”），数据健康据此写明缺的是哪几项。
+	Lagging []string `json:"lagging,omitempty"`
 }
 
 type freshnessSettings struct {
@@ -321,15 +322,23 @@ func (s *Server) cryptoFreshness(ctx context.Context, now time.Time) (freshnessD
 		}
 		latest[key] = max(latest[key], item.Last)
 	}
-	for key, last := range latest {
-		_ = key
-		m.Covered++
-		interval := strings.Split(key, "\x00")[1]
-		duration := ds.KlineIntervals[interval]
-		closed := time.UnixMilli(last).Add(duration)
-		m.Latest = max(m.Latest, closed.In(ds.Shanghai).Format("2006-01-02 15:04"))
-		if !closed.After(now) && now.Sub(closed) <= max(duration, 30*time.Minute) {
-			m.Current++
+	for _, symbol := range symbols {
+		for _, interval := range intervals {
+			last, ok := latest[symbol+"\x00"+interval]
+			if !ok {
+				m.Lagging = append(m.Lagging, symbol+" "+interval+" 没有数据")
+				continue
+			}
+			m.Covered++
+			duration := ds.KlineIntervals[interval]
+			closed := time.UnixMilli(last).Add(duration)
+			at := closed.In(ds.Shanghai).Format("2006-01-02 15:04")
+			m.Latest = max(m.Latest, at)
+			if !closed.After(now) && now.Sub(closed) <= max(duration, 30*time.Minute) {
+				m.Current++
+			} else {
+				m.Lagging = append(m.Lagging, symbol+" "+interval+" 停在 "+at)
+			}
 		}
 	}
 	return m, nil
