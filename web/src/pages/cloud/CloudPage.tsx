@@ -297,7 +297,7 @@ export default function CloudPage() {
         </header>
         {data?.note && <p className="cloud-banner" role="status">{data.note}</p>}
         {data?.stale && <p className="cloud-banner" role="status">{data.staleReason}</p>}
-        {partial && <p className="cloud-banner" role="status" data-cloud-partial="true">先画出每个行业市值最大的 12 只，全部个股正在加载…</p>}
+        {partial && <p className="cloud-banner" role="status" data-cloud-partial="true">先画出每个行业市值最大的 12 只，其余个股几秒内补上</p>}
 
         <div className="cloud-stage">
           {error && !data ? (
