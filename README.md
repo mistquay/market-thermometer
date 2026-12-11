@@ -38,12 +38,13 @@
 
 ### 6. Web AI 投研副驾 & 标准 MCP 只读服务端
 - **网页一站式配置（告别环境变量）**：在「系统设置 → AI 投研配置」内直接管理 OpenAI / DeepSeek / 通义千问 / 智谱 / 本地 Ollama 或任意 OpenAI 兼容接口；API Key 独立持久化并全程脱敏（只进不出、换主机须重填、保存即热生效），支持连通性测试与每日配额限制。
-- **统一 11 个只读本地投研工具**：多轮 Tool Calling + SSE 流式编排，外部文本统一隔离包裹防 Prompt Injection，绝不暴露下单或写配置权限：
+- **统一 16 个只读本地投研工具**：多轮 Tool Calling + SSE 流式编排，外部文本统一隔离包裹防 Prompt Injection，绝不暴露下单或写配置权限：
   - `get_market_overview` / `get_stock_profile` / `get_stock_news_and_events` / `get_stock_research_and_qa`
   - `query_screener` / `get_portfolio_and_sim` / `get_crypto_derivatives` / `get_macro_snapshot`
   - `run_custom_backtest_preview` / `run_multifactor_preview` / `search_research_notes`
+  - `get_track_record` / `get_market_cloud_summary` / `get_unusual_moves` / `get_market_news` / `get_data_health`（v4：信号战绩、行业云图摘要、盘中异动、全市场重要资讯、数据健康）
 - **全站副驾与四大场景**：独立 `#/research/ai` 对话工作台（研究 → AI 工作台）（会话持久化、工具轨迹折叠、安全无 HTML 注入渲染、导出与一键存研究笔记）+ 顶栏上下文抽屉 + 四大业务场景一键入口（看盘**AI 深度体检**、模拟盘/组合**AI 复盘医生**、回测**AI 过拟合挑刺**、调仓提案**规则+AI 排雷检查**）。
-- **标准 MCP Server（`mt mcp`）**：直接复用同一套 11 个只读工具，通过 stdio JSON-RPC 2.0 供 Claude Code、Antigravity、Cursor 等外部 AI 客户端接入。
+- **标准 MCP Server（`mt mcp`）**：直接复用同一套 16 个只读工具，通过 stdio JSON-RPC 2.0 供 Claude Code、Antigravity、Cursor 等外部 AI 客户端接入。
 
 ---
 
@@ -56,7 +57,7 @@ flowchart TB
 
     subgraph Core["mt 单一 Go 二进制"]
         API["Web Server & Auth<br/>(Cookie 会话 / 限流 / 审计)"]
-        AI["AI Agent & MCP Server<br/>(多轮 Tool Calling · 11 个只读工具)"]
+        AI["AI Agent & MCP Server<br/>(多轮 Tool Calling · 16 个只读工具)"]
         Engine["投研计算核心<br/>(温度计 / 选股 / CYQ / 四大回测 / 组合 / 核心风控)"]
         Jobs["调度与实时总线<br/>(LiveQuoteHub / NewsHub / AlertEngine / Sync)"]
         PluginHost["插件宿主<br/>(内置 Go 源 + stdio JSON-RPC 2.0 外部插件池)"]
