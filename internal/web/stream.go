@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/quote"
 	"market-thermometer/internal/store"
 )
 
@@ -19,7 +20,9 @@ import (
 const (
 	maxStreamsPerSession = 8  // 单会话并发 SSE 上限（容纳切页重建时旧连接尚未被服务端感知断开的短暂重叠）
 	maxStreamsTotal      = 64 // 全局并发 SSE 上限，防止重连风暴拖垮鉴权与上游
-	maxQuoteTopics       = 16 // A 股/场内基金行情主题上限（任意代码，每个都会触发上游轮询）
+	maxQuoteTopics       = 16 // A 股/场内基金行情主题上限（任意代码，每个都会触发上游轮询；旧逐只轮询链路）
+	maxEngineQuoteKeys   = 80 // V9b 行情引擎：单连接快照证券上限（一次批量请求 80 只）
+	maxEngineFocusKeys   = 4  // V9b 行情引擎：单连接焦点证券上限（bar / minute / tick 主题，1.5 秒快照 + 逐笔）
 	maxDynamicTopics     = 64 // 行情 + 加密动态主题总上限（加密主题已受配置白名单约束）
 	pmTickInterval       = 2500 * time.Millisecond
 )
@@ -191,8 +194,17 @@ type taggedLiveEvent struct {
 }
 
 // validStreamTopic 校验单个动态主题；固定主题由调用方先行放行。
-func (s *Server) validStreamTopic(topic string, cryptoConfigured bool, symbols []string) (quote bool, ok bool) {
+func (s *Server) validStreamTopic(topic string, cryptoConfigured bool, symbols []string) (isQuote bool, ok bool) {
 	parts := strings.Split(topic, ":")
+	if s.quoteEngine != nil {
+		// V9b：quote:{stock|fund|index}:{code}、bar:…:{period}、minute:…、tick:… 由行情引擎供数。
+		if _, engine := quote.ParseTopic(topic); engine {
+			return true, true
+		}
+		if len(parts) > 0 && (parts[0] == quote.TopicQuote || parts[0] == quote.TopicBar || parts[0] == quote.TopicMinute || parts[0] == quote.TopicTick) {
+			return false, false
+		}
+	}
 	if len(parts) == 2 && parts[0] == "crypto" {
 		return false, cryptoConfigured && slices.Contains(symbols, parts[1])
 	}
@@ -227,6 +239,7 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, 
 	symbols := s.opt.Crypto.Symbols()
 	cryptoConfigured := s.opt.Crypto.Configured()
 	quoteCount, dynamicCount, withPM := 0, 0, false
+	quoteKeys, focusKeys := map[quote.Key]bool{}, map[quote.Key]bool{}
 	hubTopics := make([]string, 0, len(topics))
 	for _, topic := range topics {
 		if isFixedStreamTopic(topic) {
@@ -240,22 +253,42 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, 
 			}
 			continue
 		}
-		quote, ok := s.validStreamTopic(topic, cryptoConfigured, symbols)
+		isQuote, ok := s.validStreamTopic(topic, cryptoConfigured, symbols)
 		if !ok {
 			writeErr(w, http.StatusBadRequest, "无效的行情主题")
 			return
 		}
 		dynamicCount++
-		if quote {
+		if isQuote {
 			quoteCount++
+			if t, engine := quote.ParseTopic(topic); engine {
+				quoteKeys[t.Key] = true
+				if t.Focus() {
+					focusKeys[t.Key] = true
+				}
+			}
 		}
 		hubTopics = append(hubTopics, topic)
 	}
-	if quoteCount > maxQuoteTopics {
+	if s.quoteEngine != nil {
+		if len(quoteKeys) > maxEngineQuoteKeys {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("最多同时订阅 %d 只证券的行情", maxEngineQuoteKeys))
+			return
+		}
+		if len(focusKeys) > maxEngineFocusKeys {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("最多同时看 %d 只证券的分时、K 线与逐笔", maxEngineFocusKeys))
+			return
+		}
+	} else if quoteCount > maxQuoteTopics {
 		writeErr(w, http.StatusBadRequest, fmt.Sprintf("最多订阅 %d 个 A 股行情主题", maxQuoteTopics))
 		return
 	}
-	if dynamicCount > maxDynamicTopics {
+	// 行情引擎的主题已按证券数限额（一只焦点证券最多 9 个主题）；其余动态主题（加密）仍受总数限制。
+	limited := dynamicCount
+	if s.quoteEngine != nil {
+		limited -= quoteCount
+	}
+	if limited > maxDynamicTopics {
 		writeErr(w, http.StatusBadRequest, fmt.Sprintf("最多订阅 %d 个动态行情主题", maxDynamicTopics))
 		return
 	}
@@ -353,6 +386,36 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, 
 		defer ticker.Stop()
 		pmTick = ticker.C
 	}
+	// V9b：行情引擎事件按连接做 250ms 合并节流（前沿触发：距上次写出满 250ms 立即写），
+	// delta=1 时快照只推变化的字段（事件名 quote）。只在 mux 模式下合并（旧模式没有来源主题，不能区分标的）。
+	delta := mux && r.URL.Query().Get("delta") == "1"
+	var (
+		coalescer  quote.Coalescer
+		deltaState quote.DeltaState
+		flushC     <-chan time.Time
+		flushTimer *time.Timer
+	)
+	defer func() {
+		if flushTimer != nil {
+			flushTimer.Stop()
+		}
+	}()
+	flush := func() bool {
+		for _, o := range coalescer.Drain(time.Now()) {
+			event, data := o.Event, o.Data
+			q, isQuote := data.(quote.Quote)
+			if isQuote && delta {
+				event, data = quote.EventDelta, deltaState.Encode(o.Topic, q)
+			}
+			if !sendEvent(o.Topic, event, data) {
+				return false
+			}
+			if isQuote && s.quoteEngine != nil {
+				s.quoteEngine.ObservePush(q.RecvAt, time.Now())
+			}
+		}
+		return true
+	}
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
 	sessionCheck := time.NewTicker(s.sessionCheckInterval)
@@ -376,10 +439,32 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, 
 			if !sendEvent("pm", "tick", s.pmTickPayload(r.Context(), false)) {
 				return
 			}
-		case tagged := <-merged:
-			if !sendEvent(tagged.topic, tagged.event.Type, tagged.event.Data) {
+		case <-flushC:
+			if !flush() {
 				return
 			}
+		case tagged := <-merged:
+			if !mux || !quote.IsEngineEvent(tagged.event.Type) {
+				if !sendEvent(tagged.topic, tagged.event.Type, tagged.event.Data) {
+					return
+				}
+				continue
+			}
+			coalescer.Add(quote.Outgoing{Topic: tagged.topic, Event: tagged.event.Type, Data: tagged.event.Data}, time.Now())
+			if !flush() {
+				return
+			}
+		}
+		// 还有在节流窗口内等待的事件：按最早到期的那条重设定时器（Go 1.23 起 Reset 不会收到旧的到期信号）。
+		if wait := coalescer.Wait(time.Now()); wait >= 0 {
+			if flushTimer == nil {
+				flushTimer = time.NewTimer(wait)
+			} else {
+				flushTimer.Reset(wait)
+			}
+			flushC = flushTimer.C
+		} else {
+			flushC = nil
 		}
 	}
 }

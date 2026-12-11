@@ -29,6 +29,7 @@ import (
 	"market-thermometer/internal/plugin"
 	pmarket "market-thermometer/internal/plugin/market"
 	"market-thermometer/internal/pmtrade"
+	"market-thermometer/internal/quote"
 	"market-thermometer/internal/store"
 )
 
@@ -54,13 +55,15 @@ type Options struct {
 	News               *job.NewsHub                // 实时新闻采集与 SSE 发布器
 	TDXMonitor         *job.TDXMonitor             // T2 资金流/异动/涨跌排行按需监控；为 nil 时接口返回 available:false
 	Names              *job.NameKeeper             // V1 证券名称后台补名；为 nil 时缺名称只返回空 name
-	Events             *job.EventSyncer            // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
-	Research           *job.ResearchData           // P10-A3 按需投研深度信源；为 nil 时相关接口返回 503
-	Init               *job.Initializer            // V3 首次初始化；为 nil 时 /api/init 只报告是否需要初始化
-	Boards             *job.TDXBoardSyncer         // V4 行业板块同步（数据健康中心一键修复）；为 nil 时板块只读、不提供修复
-	AI                 *ai.Runtime                 // P10-B1 投研模型运行时配置；为 nil 时按 Config 新建（单测）
-	Config             *config.Config              // 启动时生效的完整配置（只读回退）
-	ConfigSource       string                      // 配置来源：db | default | imported
+	// Quote 是 V9b 行情引擎（通达信主、腾讯备）；为 nil 时沿用旧的腾讯批量轮询。Server 负责关闭它。
+	Quote        *quote.Engine
+	Events       *job.EventSyncer    // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
+	Research     *job.ResearchData   // P10-A3 按需投研深度信源；为 nil 时相关接口返回 503
+	Init         *job.Initializer    // V3 首次初始化；为 nil 时 /api/init 只报告是否需要初始化
+	Boards       *job.TDXBoardSyncer // V4 行业板块同步（数据健康中心一键修复）；为 nil 时板块只读、不提供修复
+	AI           *ai.Runtime         // P10-B1 投研模型运行时配置；为 nil 时按 Config 新建（单测）
+	Config       *config.Config      // 启动时生效的完整配置（只读回退）
+	ConfigSource string              // 配置来源：db | default | imported
 }
 
 type Server struct {
@@ -94,6 +97,7 @@ type Server struct {
 	priceAlerts          *job.AlertEngine
 	indexWarmup          *job.IndexWarmup
 	intraday             *tdxIntradayPool
+	quoteEngine          *quote.Engine // V9b 行情引擎（可为 nil）
 	tdxMonitor           *job.TDXMonitor
 	names                *job.NameKeeper
 	indexHistoryMu       sync.Mutex
@@ -151,6 +155,11 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	srv.liveQuotes.SetStockBatch(func(ctx context.Context, requests []job.StockQuoteRequest) (map[string]any, error) {
 		return srv.loadSecurityQuotes(ctx, requests)
 	})
+	if opt.Quote != nil {
+		srv.quoteEngine = opt.Quote
+		opt.Quote.SetNames(srv.quoteNames)
+		srv.liveQuotes.SetQuoteEngine(opt.Quote)
+	}
 	if opt.News != nil {
 		newsHub := opt.News
 		newsHub.SetPublisher(func(item ds.NewsItem) {
@@ -222,6 +231,9 @@ func (s *Server) ConfigureLiveCrypto(sources []string, proxy string) {
 
 // Close 停止行情推流并回收盘中行情连接。
 func (s *Server) Close() {
+	if s.quoteEngine != nil {
+		s.quoteEngine.Close()
+	}
 	s.liveQuotes.Close()
 	s.funding.configure(nil, "")
 	s.intraday.close()

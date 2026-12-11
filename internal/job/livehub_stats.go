@@ -69,11 +69,19 @@ func (q *quoteStatsRing) snapshot(now time.Time) QuoteStats {
 }
 
 // QuoteStats 返回 A 股实时行情最近 10 分钟的请求统计。
-func (h *LiveQuoteHub) QuoteStats() QuoteStats { return h.quoteStats.snapshot(time.Now()) }
+func (h *LiveQuoteHub) QuoteStats() QuoteStats {
+	h.mu.Lock()
+	e := h.engine
+	h.mu.Unlock()
+	if e != nil {
+		return engineStats(e.Stats())
+	}
+	return h.quoteStats.snapshot(time.Now())
+}
 
 // HasStockBatch 表示 A 股实时行情走批量报价（腾讯批量快照）。
 func (h *LiveQuoteHub) HasStockBatch() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.stockBatch != nil
+	return h.stockBatch != nil || h.engine != nil
 }

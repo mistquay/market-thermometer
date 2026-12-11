@@ -32,11 +32,13 @@ type Config struct {
 	Stocks        Stocks  `yaml:"stocks" json:"stocks"`
 	Funds         Funds   `yaml:"funds" json:"funds"`
 	// Plugins 是外部进程插件。可执行文件与参数只能由本机导入或 CLI 配置（Web 只读，防止任意命令执行）。
-	Plugins        []Plugin   `yaml:"plugins" json:"plugins"`
-	Crypto         Crypto     `yaml:"crypto" json:"crypto"`
-	News           News       `yaml:"news" json:"news"`
-	Polymarket     Polymarket `yaml:"polymarket" json:"polymarket"`
-	AI             AI         `yaml:"ai" json:"ai"`
+	Plugins    []Plugin   `yaml:"plugins" json:"plugins"`
+	Crypto     Crypto     `yaml:"crypto" json:"crypto"`
+	News       News       `yaml:"news" json:"news"`
+	Polymarket Polymarket `yaml:"polymarket" json:"polymarket"`
+	AI         AI         `yaml:"ai" json:"ai"`
+	// Realtime 是 A 股盘中行情引擎（V9b）的频率与上限；零值用默认值。
+	Realtime       Realtime `yaml:"realtime" json:"realtime"`
 	newsConfigured bool
 }
 
@@ -518,4 +520,35 @@ func Load(path string) (*Config, error) {
 func (c *Config) BackfillStartTime() time.Time {
 	t, _ := time.Parse("2006-01-02", c.BackfillStart)
 	return t
+}
+
+// Realtime 是 A 股盘中行情引擎（V9b）的频率、上限与源顺序。零值用默认值：焦点个股 1.5 秒、
+// 自选与指数 3 秒（每批 ≤80 只）、逐笔 3 秒、分时校准 60 秒、焦点上限 4 只、通达信主腾讯备。
+// 越界值由引擎夹到上下限（焦点 1–10 秒、列表 2–30 秒、逐笔 2–30 秒、校准 30–300 秒、焦点 1–8 只）。
+type Realtime struct {
+	Disabled     bool     `yaml:"disabled" json:"disabled"` // true：回到旧的腾讯 3 秒批量轮询（不合成分时与 K，不拉逐笔）
+	FocusMs      int      `yaml:"focus_ms" json:"focusMs"`
+	ListMs       int      `yaml:"list_ms" json:"listMs"`
+	TickMs       int      `yaml:"tick_ms" json:"tickMs"`
+	CalibrateSec int      `yaml:"calibrate_sec" json:"calibrateSec"`
+	MaxFocus     int      `yaml:"max_focus" json:"maxFocus"`
+	Sources      []string `yaml:"sources" json:"sources"`    // 偏好顺序，可选 tdx、tencent；空为 tdx、tencent
+	TDXHosts     []string `yaml:"tdx_hosts" json:"tdxHosts"` // 通达信行情主站（IP:端口）；空为内置列表
+}
+
+// RealtimeSources 返回去重、只含已知源的偏好顺序；为空时返回默认顺序。
+func (r Realtime) RealtimeSources() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, s := range r.Sources {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if (s == "tdx" || s == "tencent") && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	if len(out) == 0 {
+		return []string{"tdx", "tencent"}
+	}
+	return out
 }

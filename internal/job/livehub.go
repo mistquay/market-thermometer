@@ -100,6 +100,9 @@ type LiveQuoteHub struct {
 	ctValRetryEvery time.Duration
 	// quoteStats：A 股批量报价最近 10 分钟的成功率与延迟（V4 数据健康中心）。
 	quoteStats quoteStatsRing
+	// engine：V9b 行情引擎；设置后 A 股主题（quote / bar / minute / tick）全部委托给它。
+	engine          QuoteEngine
+	engineSyncTimer *time.Timer
 }
 
 func (h *LiveQuoteHub) SetStockBatch(batch func(context.Context, []StockQuoteRequest) (map[string]any, error)) {
@@ -127,13 +130,17 @@ func (h *LiveQuoteHub) Subscribe(topics ...string) (<-chan LiveEvent, func()) {
 	}
 	subscribed := make([]*liveTopic, len(topics))
 	var snapshots []LiveEvent
+	engineChanged := false
 	for i, topic := range topics {
 		t := h.topics[topic]
 		if t == nil {
 			ctx, cancel := context.WithCancel(h.ctx)
 			t = &liveTopic{clients: map[chan LiveEvent]struct{}{}, cancel: cancel, latest: map[string]liveSnapshot{}}
 			h.topics[topic] = t
-			if !isQuoteTopic(topic) {
+			if h.engine != nil && isEngineTopic(topic) {
+				engineChanged = true
+				h.seedEngineTopicLocked(topic, t)
+			} else if !isQuoteTopic(topic) {
 				h.wg.Go(func() { h.pollTopic(ctx, topic, t) })
 			} else {
 				h.ensureQuotePollerLocked()
@@ -143,6 +150,13 @@ func (h *LiveQuoteHub) Subscribe(topics ...string) (<-chan LiveEvent, func()) {
 		for _, last := range t.latest {
 			snapshots = append(snapshots, last.event)
 		}
+	}
+	if engineChanged {
+		if h.engineSyncTimer != nil { // 宽限期内有新订阅：立即按当前主题同步，取消挂起的延迟同步
+			h.engineSyncTimer.Stop()
+			h.engineSyncTimer = nil
+		}
+		h.syncEngineLocked()
 	}
 	client := make(chan LiveEvent, 32+2*len(topics)+len(snapshots))
 	for _, t := range subscribed {
@@ -187,7 +201,9 @@ func (h *LiveQuoteHub) unsubscribe(topics []string, client chan LiveEvent) {
 			delete(h.topics, topic)
 			delete(h.liqStates, topic) // X4 强平限流状态随主题一起释放
 
-			if isQuoteTopic(topic) && h.noQuoteTopicsLocked() && h.quoteCancel != nil {
+			if h.engine != nil && isEngineTopic(topic) {
+				h.scheduleEngineSyncLocked()
+			} else if isQuoteTopic(topic) && h.noQuoteTopicsLocked() && h.quoteCancel != nil {
 				h.scheduleQuoteIdleStopLocked()
 			}
 		}
@@ -253,6 +269,10 @@ func (h *LiveQuoteHub) Close() {
 	if h.quoteIdleTimer != nil {
 		h.quoteIdleTimer.Stop()
 		h.quoteIdleTimer = nil
+	}
+	if h.engineSyncTimer != nil {
+		h.engineSyncTimer.Stop()
+		h.engineSyncTimer = nil
 	}
 	if h.newsTimer != nil {
 		h.newsTimer.Stop()

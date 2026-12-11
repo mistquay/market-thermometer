@@ -1,0 +1,294 @@
+package quote
+
+import "time"
+
+// series 是一只焦点证券当日的服务端合成状态：分时、各周期当前这根 K、逐笔缓冲。
+// 只由引擎在持有 Engine.mu 时访问。
+type series struct {
+	key      Key
+	date     string
+	preClose float64
+
+	points     []MinutePoint // 下标即交易分钟序号
+	minuteSeq  uint64
+	calibrated bool // 至少用通达信分时校准过一次
+	calibAt    time.Time
+
+	bars    map[string]*Bar
+	seeded  map[string]bool // 当前这根是否已用通达信分钟 K 补过开高低
+	noTrade map[string]bool // 当前这根确定还没有成交（建出时增量已知为 0）
+
+	lastVol  float64 // 上一笔快照的累计成交量（算本笔增量）
+	haveLast bool
+
+	ticks    []Tick
+	tickNext uint64 // 下一笔逐笔的 ID（从 1 开始）
+	tickAt   time.Time
+}
+
+const maxTicks = 6000 // 每只焦点证券当日逐笔缓冲上限（超出丢最早的）
+
+func newSeries(key Key, date string) *series {
+	return &series{key: key, date: date, bars: map[string]*Bar{}, seeded: map[string]bool{}, noTrade: map[string]bool{}, tickNext: 1}
+}
+
+// applyResult 是一次快照合成的产出：需要推送的分时点与 K 线事件。
+type applyResult struct {
+	points []MinutePoint
+	bars   []BarEvent
+}
+
+// apply 用一笔快照更新分时与当前 K。at 是快照时间（腾讯为交易所时间，通达信为收到时间）。
+// 集合竞价撮合（9:25）之前的虚拟价不进分时与 K 线。
+func (s *series) apply(q Quote, at time.Time) applyResult {
+	var res applyResult
+	if q.PreClose > 0 {
+		s.preClose = q.PreClose
+	}
+	// 量额增量：换源时两边累计量可能差 1 手，负增量按 0 处理并重设基线。
+	known := s.haveLast // 第一笔快照的增量未知（不是 0）
+	dv := 0.0
+	if s.haveLast {
+		dv = max(0, q.Volume-s.lastVol)
+	}
+	s.lastVol, s.haveLast = q.Volume, true
+	if beforeAuctionMatch(at) || q.Volume <= 0 {
+		return res
+	}
+	idx := MinuteIndex(at)
+	avg := 0.0
+	if q.Volume > 0 && q.Kind != KindIndex {
+		avg = q.Amount / q.Volume
+	}
+	if p := s.touchPoint(idx, at, q.Price, avg, dv); p != nil {
+		res.points = append(res.points, *p)
+	}
+	for _, period := range Periods {
+		if ev, ok := s.applyBar(period, q, at, dv, known); ok {
+			res.bars = append(res.bars, ev)
+		}
+	}
+	return res
+}
+
+// touchPoint 更新第 idx 分钟的点；中间缺的分钟（例如引擎刚启动、尚未校准）不补，等校准。
+func (s *series) touchPoint(idx int, at time.Time, price, avg, dv float64) *MinutePoint {
+	for len(s.points) <= idx {
+		i := len(s.points)
+		end := minuteEnd(at, i+1)
+		s.points = append(s.points, MinutePoint{I: i, T: end.Unix(), Label: end.Format("15:04")})
+	}
+	p := &s.points[idx]
+	p.Price = price
+	if avg > 0 {
+		p.Avg = avg
+	} else if p.Avg == 0 {
+		p.Avg = price
+	}
+	p.Vol += dv
+	s.minuteSeq++
+	return p
+}
+
+func (s *series) applyBar(period string, q Quote, at time.Time, dv float64, known bool) (BarEvent, bool) {
+	ev := BarEvent{Kind: s.key.Kind, Code: s.key.Code, Period: period, Synthetic: !s.calibrated, RecvAt: q.RecvAt}
+	if period == "1d" {
+		end := BarEnd(at, period)
+		b := &Bar{T: end.Unix(), Label: barLabel(end, period), O: q.Open, H: q.High, L: q.Low, C: q.Price, V: q.Volume}
+		if b.O <= 0 {
+			b.O = q.Price
+		}
+		if b.H < b.C {
+			b.H = max(b.C, b.O)
+		}
+		if b.L <= 0 || b.L > b.C {
+			b.L = min(b.C, b.O)
+		}
+		s.bars[period] = b
+		ev.Bar = *b
+		ev.Synthetic = false
+		return ev, true
+	}
+	end := BarEnd(at, period)
+	cur := s.bars[period]
+	if cur == nil || cur.T != end.Unix() {
+		if cur != nil && cur.T < end.Unix() {
+			closed := *cur
+			ev.Closed = &closed
+		} else if cur != nil && cur.T > end.Unix() {
+			return ev, false // 乱序的旧快照
+		}
+		// 引擎看到的第一根是从中途开始的，需要用通达信分钟 K 补开高低；之后换出的新根从头看到，不用补。
+		s.seeded[period] = cur != nil
+		cur = &Bar{T: end.Unix(), Label: barLabel(end, period), O: q.Price, H: q.Price, L: q.Price, C: q.Price}
+		s.bars[period] = cur
+		s.noTrade[period] = known && dv == 0
+	}
+	// 这根还没有成交（例如收盘集合竞价 14:57–15:00 期间建出的 15:00 那根，价格只是停在最后成交价），
+	// 第一笔成交到来时开高低从这笔重新算，与通达信分钟 K 一致（实测 15:00 那根开盘应是集合竞价成交价）。
+	if s.noTrade[period] && dv > 0 {
+		cur.O, cur.H, cur.L = q.Price, q.Price, q.Price
+		s.noTrade[period] = false
+	}
+	cur.C = q.Price
+	cur.H = max(cur.H, q.Price)
+	cur.L = min(cur.L, q.Price)
+	cur.V += dv
+	ev.Bar = *cur
+	return ev, true
+}
+
+// seedBar 用通达信分钟 K 的同一根补齐开高低量（焦点开始于这根中途时，合成值只从当时开始）。
+func (s *series) seedBar(period string, b Bar) (BarEvent, bool) {
+	cur := s.bars[period]
+	if cur == nil || cur.T != b.T || s.seeded[period] {
+		return BarEvent{}, false
+	}
+	cur.O = b.O
+	cur.H = max(cur.H, b.H)
+	cur.L = min(cur.L, b.L)
+	cur.V = max(cur.V, b.V)
+	s.seeded[period] = true
+	if b.V > 0 {
+		s.noTrade[period] = false
+	}
+	return BarEvent{Kind: s.key.Kind, Code: s.key.Code, Period: period, Bar: *cur, Synthetic: !s.calibrated}, true
+}
+
+// calibrate 用通达信当日分时替换合成分时（第 i 点对应第 i 个交易分钟，最后一点是正在走的这一分钟），
+// 并用分钟量校准各周期当前这根 K 的量与高低。返回需要推送的 K 线事件。
+func (s *series) calibrate(raw []RawMinute, at time.Time) []BarEvent {
+	if len(raw) == 0 {
+		return nil
+	}
+	n := min(len(raw), sessionMinutes)
+	points := make([]MinutePoint, n, max(n, len(s.points)))
+	for i := range n {
+		end := minuteEnd(at, i+1)
+		points[i] = MinutePoint{I: i, T: end.Unix(), Label: end.Format("15:04"), Price: raw[i].Price, Avg: raw[i].Avg, Vol: float64(raw[i].Lots) * 100}
+	}
+	// 合成侧已走到更后面的分钟（校准请求期间又来了快照）就保留这些点。
+	if len(s.points) > n {
+		points = append(points, s.points[n:]...)
+	}
+	s.points = points
+	s.calibrated, s.calibAt = true, at
+	s.minuteSeq++
+	var out []BarEvent
+	for _, period := range Periods {
+		cur := s.bars[period]
+		if cur == nil || period == "1d" {
+			continue
+		}
+		from, to := minuteRange(time.Unix(cur.T, 0), period)
+		if from >= len(s.points) {
+			continue
+		}
+		vol := 0.0
+		for i := from; i < min(to, len(s.points)); i++ {
+			p := s.points[i]
+			vol += p.Vol
+			if p.Price > 0 {
+				cur.H = max(cur.H, p.Price)
+				cur.L = min(cur.L, p.Price)
+			}
+		}
+		cur.V = vol
+		out = append(out, BarEvent{Kind: s.key.Kind, Code: s.key.Code, Period: period, Bar: *cur})
+	}
+	return out
+}
+
+// minuteEvent 返回全量分时事件。
+func (s *series) minuteEvent(full bool, points []MinutePoint) MinuteEvent {
+	if full {
+		// 引擎中途开始合成、尚未校准时，前面的分钟只是占位（价格为 0），全量里不带，等校准补齐。
+		points = make([]MinutePoint, 0, len(s.points))
+		for _, p := range s.points {
+			if p.Price > 0 {
+				points = append(points, p)
+			}
+		}
+	}
+	return MinuteEvent{Kind: s.key.Kind, Code: s.key.Code, Date: s.date, PreClose: s.preClose, Seq: s.minuteSeq, Full: full, Synthetic: !s.calibrated, Points: points}
+}
+
+// mergeTicks 把一次逐笔拉取（升序）并入缓冲：在新页里找缓冲末尾 k 条（k≤3）按序出现的最后位置，
+// 其后为新增。缓冲为空时整页都是新增。对不齐返回 aligned=false（新增超过一页，需要翻页）。
+func (s *series) mergeTicks(page []RawTick) (added []Tick, aligned bool) {
+	if len(page) == 0 {
+		return nil, true
+	}
+	start := 0
+	if n := len(s.ticks); n > 0 {
+		k := min(3, n)
+		tail := s.ticks[n-k:]
+		start = -1
+		for i := len(page) - k; i >= 0; i-- {
+			match := true
+			for j := range k {
+				if !tickEqual(page[i+j], tail[j]) {
+					match = false
+					break
+				}
+			}
+			if match {
+				start = i + k
+				break
+			}
+		}
+		if start < 0 {
+			return nil, false
+		}
+	}
+	for _, r := range page[start:] {
+		t := Tick{ID: s.tickNext, Time: r.Time, Price: r.Price, Lots: r.Lots, Num: r.Num, Side: r.Side}
+		s.tickNext++
+		s.ticks = append(s.ticks, t)
+		added = append(added, t)
+	}
+	if len(s.ticks) > maxTicks {
+		s.ticks = append([]Tick(nil), s.ticks[len(s.ticks)-maxTicks:]...)
+	}
+	return added, true
+}
+
+// appendGap 对不齐（翻页后仍对不齐）时整页作为新增追加，并标记可能有缺口。
+func (s *series) appendGap(page []RawTick) []Tick {
+	var added []Tick
+	for _, r := range page {
+		t := Tick{ID: s.tickNext, Time: r.Time, Price: r.Price, Lots: r.Lots, Num: r.Num, Side: r.Side}
+		s.tickNext++
+		s.ticks = append(s.ticks, t)
+		added = append(added, t)
+	}
+	if len(s.ticks) > maxTicks {
+		s.ticks = append([]Tick(nil), s.ticks[len(s.ticks)-maxTicks:]...)
+	}
+	return added
+}
+
+func tickEqual(r RawTick, t Tick) bool {
+	return r.Time == t.Time && r.Price == t.Price && r.Lots == t.Lots && r.Num == t.Num && r.Side == t.Side
+}
+
+// ticksSince 返回 ID 大于 since 的逐笔；since 早于缓冲最早一笔时 truncated 为 true。
+func (s *series) ticksSince(since uint64, limit int) (out []Tick, truncated bool) {
+	if len(s.ticks) > 0 && since+1 < s.ticks[0].ID && since > 0 {
+		truncated = true
+	}
+	for i := len(s.ticks) - 1; i >= 0; i-- {
+		if s.ticks[i].ID <= since {
+			out = append([]Tick(nil), s.ticks[i+1:]...)
+			break
+		}
+		if i == 0 {
+			out = append([]Tick(nil), s.ticks...)
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+		truncated = true
+	}
+	return out, truncated
+}
