@@ -1,0 +1,294 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  BAND_LABELS, SCOPE_ORDER, SORT_ORDER, amountCompareText, bandOf, cloudKey, cloudStatus, decodeCloud, fitName, headText, hitTest,
+  layoutCloud, leaders, moneyText, pctText, refreshText, rowReader, scopeChange, scopeUnavailableText, searchStocks, sectorMembers,
+  sizeNote, sortMembers, sparkPaths, tileLabel, tileOf, tooltipPosition,
+} from './cloudModel.ts'
+
+const FIELDS = ['code', 'name', 'pct', 'price', 'amount', 'mv', 'floatMv', 'amp']
+const node = (code, name, pct, extra = {}) => ({ code, name, pct, est: false, amount: 0, size: 0, count: 0, up: 0, flat: 0, down: 0, halted: 0, ...extra })
+
+/** 两个一级行业：电子（半导体、元件）与银行；北交所两只缺市值，一只停牌又缺市值。 */
+function sample(size = 'mv') {
+  return {
+    size,
+    fields: FIELDS,
+    groups: [
+      node('881318', '电子', -0.0298, {
+        up: 1, down: 3, count: 5, amount: 90e8,
+        children: [
+          node('881319', '半导体', -0.0381, { up: 1, down: 2, count: 3, amount: 70e8, stocks: [
+            ['688981', '中芯国际', -0.0603, 100, 40e8, 8e11, 2e11, 0.07],
+            ['300661', '圣邦股份', 0.0223, 66.61, 20e8, 3e11, 2.5e11, 0.04],
+            ['920001', '北交一号', -0.01, 10, 10e8, null, null, 0.02],
+          ] }),
+          node('881320', '元件', -0.0201, { up: 0, down: 1, count: 2, amount: 20e8, stocks: [
+            ['002463', '沪电股份', -0.019, 40, 20e8, 7e11, 7e11, 0.03],
+            ['920002', '北交停牌', null, 8, 0, null, null, null],
+          ] }),
+        ],
+      }),
+      node('881385', '银行', 0.0018, {
+        up: 2, down: 0, count: 2, amount: 30e8,
+        children: [node('881386', '全国性银行', 0.0029, { up: 2, count: 2, amount: 30e8, stocks: [
+          ['601398', '工商银行', 0.0011, 7.7, 10e8, 2.7e12, 2e12, 0.01],
+          ['601939', '建设银行', 0.005, 9, 20e8, 2.2e12, 9e10, 0.012],
+        ] })],
+      }),
+      node('other', '其他', 0, { children: [node('other', '其他', 0, { stocks: [['920003', '北交三号', 0.03, 5, 1e8, null, null, 0.05]] })] }),
+    ],
+  }
+}
+
+test('rowReader reads columns by name, tolerates reordering and missing values', () => {
+  const read = rowReader(['name', 'code', 'pct', 'amount'])
+  assert.deepEqual(read(['工商银行', '601398', 0.01, 5e8]), { code: '601398', name: '工商银行', pct: 0.01, price: null, amount: 5e8, mv: null, floatMv: null, amp: null })
+  assert.equal(rowReader(undefined)(['600000', '浦发', null, 9, 1e8, 2e11, 1e11, 0.02]).pct, null, 'null pct stays null (halted), never 0')
+})
+
+test('decodeCloud: stocks missing the size value get an amount-based area and are counted, not dropped', () => {
+  const d = decodeCloud(sample('mv'))
+  assert.equal(d.stocks.size, 8)
+  assert.equal(d.approx, 2, 'two Beijing stocks lack market value but traded')
+  assert.equal(d.hidden, 1, 'halted and no market value: cannot be drawn')
+  const bj = d.stocks.get('920001')
+  assert.ok(bj.approx && bj.weight > 0)
+  // 折算系数 = 本范围“市值 / 成交额”的中位数
+  const ratios = [8e11 / 40e8, 3e11 / 20e8, 7e11 / 20e8, 2.7e12 / 10e8, 2.2e12 / 20e8].sort((a, b) => a - b)
+  assert.equal(bj.weight, 10e8 * ratios[2])
+  assert.equal(d.stocks.get('920002').weight, 0)
+  assert.equal(d.groups.at(-1).code, 'other', '“其他” stays last')
+  assert.equal(d.groups[0].code, '881385', 'groups re-sorted by drawn weight (banks are bigger by market value)')
+  assert.equal(d.sectors.get('881319').stocks[0].code, '688981', 'stocks sorted by weight')
+})
+
+test('decodeCloud: a scope where nobody has the size value falls back to plain amount', () => {
+  const d = decodeCloud({ size: 'mv', fields: FIELDS, groups: [node('x', 'X', 0, { children: [node('y', 'Y', 0, { stocks: [['920001', 'A', 0.01, 1, 3e8, null, null, 0.01], ['920002', 'B', 0.01, 1, 1e8, null, null, 0.01]] })] })] })
+  assert.equal(d.approx, 2)
+  assert.deepEqual([...d.stocks.values()].map((s) => s.weight), [3e8, 1e8])
+  assert.match(sizeNote(d), /2 只缺总市值.*按成交额折算/)
+})
+
+test('decodeCloud: the amount size never needs a fallback', () => {
+  const d = decodeCloud(sample('amount'))
+  assert.equal(d.approx, 0)
+  assert.equal(d.hidden, 1, 'a halted stock has no amount')
+  assert.equal(sizeNote(d), '1 只停牌且缺成交额，没有画出')
+})
+
+test('bandOf splits into the 7 bands of plan 7.1 and greys out halted stocks', () => {
+  const cases = [[-0.05, 0], [-0.04, 0], [-0.0399, 1], [-0.02, 1], [-0.0199, 2], [-0.005, 3], [0, 3], [0.005, 3], [0.0051, 4], [0.0199, 4], [0.02, 5], [0.0399, 5], [0.04, 6], [0.1, 6]]
+  for (const [pct, band] of cases) assert.equal(bandOf(pct), band, String(pct))
+  assert.equal(bandOf(null), -1)
+  assert.equal(bandOf(Number.NaN), -1)
+  assert.equal(BAND_LABELS.length, 7)
+})
+
+test('layoutCloud tiles every drawable stock inside its sector and keeps areas proportional', () => {
+  const d = decodeCloud(sample('mv'))
+  const L = layoutCloud(d, 1000, 600, { gap: 0, groupHead: 0, sectorHead: 0 })
+  assert.equal(L.cells, 7, 'the halted stock without area is not drawn')
+  let area = 0
+  for (const g of L.groups) {
+    for (const s of g.sectors) {
+      for (const c of s.stocks) {
+        area += c.w * c.h
+        assert.ok(c.x >= s.x - 1e-6 && c.y >= s.y - 1e-6 && c.x + c.w <= s.x + s.w + 1e-6 && c.y + c.h <= s.y + s.h + 1e-6, `${c.code} inside ${s.code}`)
+      }
+    }
+  }
+  assert.ok(Math.abs(area - 600000) < 1, 'cells fill the canvas without gaps or headers')
+  const total = [...d.stocks.values()].reduce((s, x) => s + x.weight, 0)
+  const icbc = tileOf(L, '601398')
+  assert.ok(Math.abs((icbc.w * icbc.h) / 600000 - d.stocks.get('601398').weight / total) < 1e-6)
+})
+
+test('layoutCloud: zoom keeps one group, compact caps stocks per sector, headers only on big blocks', () => {
+  const d = decodeCloud(sample('mv'))
+  const zoom = layoutCloud(d, 800, 500, { zoom: '881318' })
+  assert.deepEqual(zoom.groups.map((g) => g.code), ['881318'])
+  assert.ok(zoom.groups[0].head, 'big block gets a title row')
+  const compact = layoutCloud(d, 800, 500, { maxPerSector: 1 })
+  assert.equal(compact.cells, 4, 'one per sector: 半导体, 元件, 全国性银行, 其他')
+  const tiny = layoutCloud(d, 60, 30)
+  assert.ok(tiny.groups.every((g) => g.head === null), 'no title rows when blocks are tiny')
+  assert.deepEqual(layoutCloud(d, 0, 300).groups, [])
+})
+
+test('hitTest walks group → sector → stock and reports headers and gaps', () => {
+  const d = decodeCloud(sample('mv'))
+  const L = layoutCloud(d, 1000, 600, { gap: 2 })
+  const icbc = tileOf(L, '601398')
+  const hit = hitTest(L, icbc.x + icbc.w / 2, icbc.y + icbc.h / 2)
+  assert.deepEqual({ kind: hit.kind, code: hit.code, sector: hit.sector, group: hit.group }, { kind: 'stock', code: '601398', sector: '881386', group: '881385' })
+  const bank = L.groups.find((g) => g.code === '881385')
+  assert.equal(hitTest(L, bank.head.x + 5, bank.head.y + 5).kind, 'group-head')
+  const semi = L.groups.find((g) => g.code === '881318').sectors.find((s) => s.code === '881319')
+  assert.deepEqual(hitTest(L, semi.head.x + 3, semi.head.y + 3), { kind: 'sector-head', code: '881319', group: '881318', rect: semi.head })
+  assert.equal(hitTest(L, -5, -5), null)
+  assert.equal(hitTest(L, bank.x + bank.w + 1, bank.y + 30), null, 'the gap between two groups hits nothing')
+})
+
+test('hitTest stays fast on a 5,000-cell map', () => {
+  const groups = []
+  for (let g = 0; g < 30; g++) {
+    const children = []
+    for (let s = 0; s < 4; s++) {
+      const stocks = []
+      for (let i = 0; i < 42; i++) stocks.push([String(g * 1000 + s * 100 + i).padStart(6, '0'), `股${i}`, ((i % 9) - 4) / 100, 10, 1e8 * (1 + i), 1e9 * (1 + (i * 7) % 13), 5e8, 0.03])
+      children.push(node(`g${g}s${s}`, `二级${s}`, 0, { stocks }))
+    }
+    groups.push(node(`g${g}`, `一级${g}`, 0, { children }))
+  }
+  const d = decodeCloud({ size: 'mv', fields: FIELDS, groups })
+  const L = layoutCloud(d, 1240, 820)
+  assert.ok(L.cells >= 5000)
+  const t0 = performance.now()
+  for (let i = 0; i < 2000; i++) hitTest(L, (i * 37) % 1240, (i * 53) % 820)
+  assert.ok(performance.now() - t0 < 500, '2,000 hit tests well under a frame each')
+})
+
+test('tileLabel: big tiles show name, change and price; small ones only colour', () => {
+  assert.deepEqual(tileLabel(200, 140, '长鑫科技', -0.0474, 39.77).lines, ['长鑫科技', '−4.74%', '39.77'])
+  assert.deepEqual(tileLabel(70, 34, '海光信息', -0.0438, 200).lines.length, 2)
+  const small = tileLabel(30, 16, '中科曙光', 0.01, 50)
+  assert.ok(small === null || small.lines.length === 1)
+  assert.equal(tileLabel(12, 10, '平安银行', 0, 10), null)
+  assert.ok(tileLabel(400, 300, '工商银行', 0.001, 7.7).size <= 40)
+  assert.equal(fitName('中国平安保险', 30, 12), '中国')
+  assert.equal(fitName('中', 2, 12), '')
+})
+
+test('formatters: signs, halted, money units', () => {
+  assert.equal(pctText(0.0209), '+2.09%')
+  assert.equal(pctText(-0.033), '−3.30%')
+  assert.equal(pctText(0.00001), '0.00%')
+  assert.equal(pctText(null), '停牌')
+  assert.equal(moneyText(1.72e12), '1.72 万亿')
+  assert.equal(moneyText(4.61e10), '461 亿')
+  assert.equal(moneyText(-3.2e9), '−32.0 亿')
+  assert.equal(headText({ name: '电子', up: 102, down: 405, pct: -0.0298, est: false }, true), '电子 涨102 跌405 −2.98%')
+  assert.equal(headText({ name: '银行', up: 1, down: 1, pct: 0.01, est: true }, false), '银行 ≈+1.00%')
+})
+
+test('sortMembers: every key, nulls last, current stock pinned to the top', () => {
+  const rows = [
+    { code: 'a', pct: 0.02, amp: 0.05, amount: 1, mv: 3, floatMv: null },
+    { code: 'b', pct: -0.03, amp: 0.01, amount: 3, mv: null, floatMv: 2 },
+    { code: 'c', pct: null, amp: null, amount: 0, mv: 1, floatMv: 1 },
+    { code: 'd', pct: 0.05, amp: 0.02, amount: 2, mv: 2, floatMv: 3 },
+  ]
+  const codes = (key, cur) => sortMembers(rows, key, cur).map((r) => r.code).join('')
+  assert.equal(codes('pct'), 'dabc')
+  assert.equal(codes('pctAsc'), 'badc')
+  assert.equal(codes('amp'), 'adbc')
+  assert.equal(codes('amount'), 'bdac')
+  assert.equal(codes('mv'), 'adcb')
+  assert.equal(codes('float'), 'dbca')
+  assert.equal(codes('pct', 'b'), 'bdac', 'current stock first, others keep order')
+  assert.equal(codes('pct', 'zzz'), 'dabc')
+  assert.deepEqual(SORT_ORDER, ['pct', 'pctAsc', 'amp', 'amount', 'mv', 'float'])
+})
+
+test('cloudKey state machine: pin, sort cycling both ways, size, scopes skipping unavailable, enter, esc order, search', () => {
+  const s0 = { pinned: false, sort: 'pct', size: 'mv', scope: 'all', zoom: null, searching: false }
+  assert.equal(cloudKey(s0, { key: ' ', hasTarget: false }), null, 'Space without a hovered stock is not ours (page scroll)')
+  const pinned = cloudKey(s0, { key: ' ', hasTarget: true }).state
+  assert.equal(pinned.pinned, true)
+  assert.equal(cloudKey(pinned, { key: ' ', hasTarget: false }).state.pinned, false, 'unpin works even after the mouse left')
+  assert.equal(cloudKey(s0, { key: 's', hasTarget: true }).state.sort, 'pctAsc')
+  assert.equal(cloudKey(s0, { key: 'S', shift: true, hasTarget: true }).state.sort, 'float', 'Shift+S goes backwards and wraps')
+  assert.equal(cloudKey(s0, { key: 's', hasTarget: false }), null)
+  let st = s0
+  for (const want of ['float', 'amount', 'mv']) {
+    st = cloudKey(st, { key: 'a', hasTarget: false }).state
+    assert.equal(st.size, want)
+  }
+  const avail = ['all', 'sh', 'sz', 'cyb', 'kcb', 'bj']
+  assert.equal(cloudKey(s0, { key: ']', hasTarget: false, available: avail }).state.scope, 'sh')
+  assert.equal(cloudKey({ ...s0, scope: 'sz' }, { key: ']', hasTarget: false, available: avail }).state.scope, 'cyb', 'skips 沪深300 / 中证A500 when unavailable')
+  assert.equal(cloudKey(s0, { key: '[', hasTarget: false, available: avail }).state.scope, 'bj', 'wraps backwards, skipping 自选 when empty')
+  const scoped = cloudKey({ ...s0, pinned: true, zoom: '881318' }, { key: ']', hasTarget: false })
+  assert.equal(scoped.state.zoom, null, 'changing scope leaves zoom')
+  assert.equal(scoped.state.pinned, false)
+  assert.equal(cloudKey(s0, { key: 'Enter', hasTarget: true }).effect, 'open-watch')
+  assert.equal(cloudKey(s0, { key: 'Enter', hasTarget: false }), null)
+  const zoomedPinned = { ...s0, pinned: true, zoom: '881318' }
+  const e1 = cloudKey(zoomedPinned, { key: 'Escape', hasTarget: true })
+  assert.deepEqual([e1.state.pinned, e1.state.zoom, e1.effect], [false, '881318', 'close-tooltip'], 'Esc first closes the pinned tooltip')
+  const e2 = cloudKey(e1.state, { key: 'Escape', hasTarget: false })
+  assert.equal(e2.state.zoom, null, 'then leaves the zoom')
+  assert.equal(cloudKey(e2.state, { key: 'Escape', hasTarget: false }), null)
+  const search = cloudKey(s0, { key: '/', hasTarget: false })
+  assert.deepEqual([search.state.searching, search.effect], [true, 'focus-search'])
+  assert.equal(cloudKey(search.state, { key: 'Escape', hasTarget: false }).state.searching, false)
+  assert.equal(cloudKey(s0, { key: 'x', hasTarget: true }), null)
+  assert.equal(SCOPE_ORDER.length, 9)
+})
+
+test('scope copy: index change when quoted, weighted otherwise, honest reasons when unavailable', () => {
+  const idx = new Map([['000300', { pct: -0.0068, name: '沪深300' }]])
+  assert.deepEqual(scopeChange({ key: 'hs300', name: '沪深300', indexCode: '000300', available: true, count: 300, pct: -0.007 }, idx), { pct: -0.0068, basis: '沪深300' })
+  assert.deepEqual(scopeChange({ key: 'a500', name: '中证A500', indexCode: '000510', available: true, count: 500, pct: -0.0085 }, idx), { pct: -0.0085, basis: '成分按流通市值加权' })
+  assert.deepEqual(scopeChange({ key: 'a500', name: '中证A500', available: false, count: 0, pct: 0 }, idx), { pct: null, basis: '' })
+  assert.equal(scopeUnavailableText({ key: 'a500', name: '中证A500', available: false, reason: '成分数据暂时取不到（中证官网超时），其余范围照常' }), '成分数据暂时取不到（中证官网超时），其余范围照常')
+  assert.match(scopeUnavailableText({ key: 'hs300', name: '沪深300', available: false }), /沪深300成分数据暂时取不到/)
+  assert.match(scopeUnavailableText({ key: 'mine', name: '自选与持仓', available: false }), /先在看盘页加自选/)
+  assert.equal(scopeUnavailableText({ key: 'sh', name: '上证A股', available: true }), '')
+})
+
+test('status, refresh and amount-compare copy never invent numbers', () => {
+  assert.equal(cloudStatus(null).kind, 'scanning')
+  assert.deepEqual(cloudStatus({ available: false, groups: [], fix: 'sync.boards', reason: '缺行业分类' }), { kind: 'fix', text: '缺行业分类', fix: 'sync.boards' })
+  assert.equal(cloudStatus({ available: false, groups: [], fix: '', reason: '正在扫描全市场，约 1 分钟' }).kind, 'scanning')
+  assert.equal(cloudStatus({ available: false, groups: [], fix: '', asOf: '2026-12-11T14:32:00+08:00', reason: '还没有自选' }).text, '还没有自选')
+  assert.equal(cloudStatus({ available: true, groups: [{}], fix: '' }).kind, 'ok')
+  assert.equal(refreshText({ phase: 'trading', asOf: '2026-12-11T14:32:05+08:00' }), '最近刷新 14:32 · 每分钟一次')
+  assert.equal(refreshText({ phase: 'closed', asOf: '2026-12-11T15:05:00+08:00' }), '已收盘 · 15:05 定格')
+  assert.equal(refreshText({ phase: 'offhours', asOf: '2026-12-10T15:01:00+08:00', day: '2026-12-10' }), '非交易时段 · 12-10 15:01 收盘定格')
+  assert.match(refreshText({ phase: 'trading', asOf: '2026-12-11T14:32:05+08:00', stale: true }), /扫描失败/)
+  assert.deepEqual(amountCompareText({ basis: '沪深两市', today: 1.7e12, comparable: true, delta: 4.61e10 }), { text: '较昨日同时 +461 亿 放量', tone: 'up' })
+  assert.equal(amountCompareText({ basis: '沪深两市', today: 1.7e12, comparable: true, delta: -2e10 }).text, '较昨日同时 −200 亿 缩量')
+  assert.match(amountCompareText({ basis: '沪深两市', today: 1e12, comparable: false, prevDay: '2026-12-10' }).text, /还没攒够/)
+  assert.match(amountCompareText(undefined).text, /只有全市场口径/)
+})
+
+test('searchStocks ranks exact code, code prefix, name prefix, then name contains', () => {
+  const d = decodeCloud(sample('mv'))
+  assert.equal(searchStocks(d, '601398')[0].code, '601398')
+  assert.deepEqual(searchStocks(d, '6019').map((s) => s.code), ['601939'])
+  assert.equal(searchStocks(d, '工商')[0].name, '工商银行')
+  assert.deepEqual(searchStocks(d, '银行').map((s) => s.code).sort(), ['601398', '601939'])
+  assert.deepEqual(searchStocks(d, '  '), [])
+})
+
+test('leaders answers “where is the money going” in 10 seconds (S11)', () => {
+  const d = decodeCloud(sample('mv'))
+  const l = leaders(d)
+  assert.deepEqual(l.up.map((g) => g.name), ['银行'])
+  assert.deepEqual(l.down.map((g) => g.name), ['电子'])
+  assert.equal(l.busiest[0].name, '半导体')
+})
+
+test('sectorMembers pairs rows with their minute sparkline; sparkPaths breaks at gaps', () => {
+  const rows = sectorMembers({ fields: FIELDS, stocks: [['600000', '浦发银行', 0.01, 10, 1e8, 3e11, 3e11, 0.02]], spark: [[0, 5, null, 12]] })
+  assert.equal(rows[0].name, '浦发银行')
+  assert.deepEqual(rows[0].spark, [0, 5, null, 12])
+  const p = sparkPaths([0, 5, null, 12], 4, 30, 10)
+  assert.equal(p.segments.length, 2)
+  assert.equal(p.last, 12)
+  assert.equal(sparkPaths([], 240, 60, 16).segments.length, 0)
+})
+
+test('tooltipPosition flips near the right and bottom edges and stays on screen', () => {
+  const vp = { w: 1440, h: 900 }
+  const size = { w: 420, h: 560 }
+  assert.deepEqual(tooltipPosition({ x: 100, y: 100 }, size, vp), { left: 116, top: 116 })
+  const right = tooltipPosition({ x: 1300, y: 100 }, size, vp)
+  assert.equal(right.left, 1300 - 16 - 420)
+  const bottom = tooltipPosition({ x: 100, y: 800 }, size, vp)
+  assert.equal(bottom.top, 800 - 16 - 560)
+  const huge = tooltipPosition({ x: 10, y: 10 }, { w: 2000, h: 2000 }, vp)
+  assert.deepEqual(huge, { left: 8, top: 8 })
+})

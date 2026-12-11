@@ -157,6 +157,7 @@ import type { MCPToken, MCPTokenIssued, MCPTokenList } from '../mcpRemote'
 import { newsQuery, type NewsQueryOptions } from '../newsLogic.ts'
 import { requestTimeoutMs, withTimeout } from './timeouts.ts'
 import type { AppConfigPatch, AppConfigPatchResp } from './types' // v4 P3
+import type { CloudKline, CloudScopeKey, CloudSizeKey, MarketCloud, MarketCloudSector } from './types' // v4 P6
 
 export class ApiError extends Error {
   status: number
@@ -592,4 +593,11 @@ export const api = {
   saveAIInsightLimits: (limits: Record<string, number>) => request<AIUsage>('PUT', '/api/ai/usage/limits', { limits }),
   // ---- v4 P3：设置项即时生效（JSON Merge Patch，只放行可热生效的白名单路径；被拒时 400 写明原因）----
   patchAppConfig: (patch: AppConfigPatch) => request<AppConfigPatchResp>('PATCH', '/api/config', patch),
+  // ---- v4 P6：云图页（数据接口在 P4）----
+  marketCloud: (scope: CloudScopeKey, size: CloudSizeKey, signal?: AbortSignal) =>
+    request<MarketCloud>('GET', `/api/market/cloud?scope=${encodeURIComponent(scope)}&size=${encodeURIComponent(size)}`, undefined, signal),
+  marketCloudSector: (code: string, signal?: AbortSignal) =>
+    request<MarketCloudSector>('GET', `/api/market/cloud/sector?code=${encodeURIComponent(code)}`, undefined, signal),
+  marketCloudKline: (code: string, signal?: AbortSignal) =>
+    request<CloudKline>('GET', `/api/market/cloud/kline?code=${encodeURIComponent(code)}`, undefined, signal),
 }

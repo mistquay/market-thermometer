@@ -1157,3 +1157,44 @@ export type AIUsage = {
 /** JSON Merge Patch：字段名与 AppConfig 一致，只能含白名单路径（见 internal/web/config_patch.go）。 */
 export type AppConfigPatch = Record<string, unknown>
 export type AppConfigPatchResp = AppConfigSaveResp & { changed: string[] }
+
+// ---- v4 P4 / P6：云图（GET /api/market/cloud、/api/market/cloud/sector）----
+/** 个股数组，列含义见 fields：[代码, 名称, 涨跌(小数，停牌 null), 现价, 成交额(元), 总市值(元|null), 流通市值(元|null), 振幅(小数|null)]。 */
+export type CloudStockRow = (string | number | null)[]
+export type CloudNode = {
+  code: string; name: string; pct: number; est: boolean; amount: number; size: number; count: number
+  up: number; flat: number; down: number; halted: number
+  children?: CloudNode[]; stocks?: CloudStockRow[]
+}
+export type CloudScopeKey = 'all' | 'sh' | 'sz' | 'hs300' | 'a500' | 'cyb' | 'kcb' | 'bj' | 'mine'
+export type CloudSizeKey = 'mv' | 'float' | 'amount'
+export type CloudScopeView = {
+  key: CloudScopeKey; name: string; indexCode?: string; available: boolean; reason?: string
+  count: number; pct: number; source?: string; updatedAt?: string
+}
+export type CloudAmountCompare = { basis: string; today: number; comparable: boolean; prevDay?: string; prevTotal?: number; prevSame?: number; delta?: number }
+export type CloudSummary = {
+  count: number; up: number; flat: number; down: number; halted: number; amount: number; pct: number; noSize: number
+  amountCompare?: CloudAmountCompare
+}
+export type MarketCloud = {
+  scope: CloudScopeKey; size: CloudSizeKey; fields: string[]; groups: CloudNode[]; scanning: boolean; fix: string
+  available: boolean; reason?: string; asOf?: string; day?: string; phase?: 'trading' | 'closed' | 'offhours'
+  boardsLive?: boolean; l1Live?: boolean; capsDay?: string; stale?: boolean; staleReason?: string; note?: string
+  scopes?: CloudScopeView[]; summary?: CloudSummary; counts?: { l1: number; l2: number; stocks: number }
+}
+export type MarketCloudSector = {
+  code: string; name: string; level: number; fields: string[]; stocks: CloudStockRow[]
+  /** 与 stocks 对齐：当天每分钟一点，相对昨收的万分比整数，缺口为 null。 */
+  spark: (number | null)[][]
+  parent?: { code: string; name: string }
+  available: boolean; reason?: string; pct?: number; est?: boolean
+  up?: number; down?: number; flat?: number; halted?: number; amount?: number; count?: number
+  minutes?: { day: string; slots: number; unit: string; live: boolean }; asOf?: string; day?: string
+}
+/** v4 P6：云图浮窗的迷你日 K（最近 n 根，本地日线库，不复权）。 */
+export type CloudKline = {
+  code: string; name: string; needsRefresh: boolean; source: string
+  dates: string[]; close: number[]
+  open: (number | null)[] | null; high: (number | null)[] | null; low: (number | null)[] | null; volume: (number | null)[] | null
+}

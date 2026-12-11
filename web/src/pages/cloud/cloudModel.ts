@@ -1,0 +1,600 @@
+// v4 P6 云图页的纯函数模型（方案 7.1）：解析接口数据、面积兜底、颜色分档、三层布局、命中测试、成分排序、
+// 快捷键状态机与各种给人看的文案。不碰 DOM，便于 node --test 直接单测（只用可擦除的类型语法，运行时导入写 .ts 扩展名）。
+import { squarify } from '../today/squarify.ts'
+import type { CloudAmountCompare, CloudScopeKey, CloudScopeView, CloudSizeKey, CloudStockRow, MarketCloud, MarketCloudSector } from '../../api/types'
+
+// ---------- 数据 ----------
+
+export type CloudStock = {
+  code: string
+  name: string
+  /** 涨跌（小数）；停牌或今天没成交为 null。 */
+  pct: number | null
+  price: number | null
+  amount: number
+  mv: number | null
+  floatMv: number | null
+  amp: number | null
+  /** 画图用的面积权重（按所选口径；缺值时按成交额折算，见 approx）。 */
+  weight: number
+  /** true：这只股票缺所选口径的数值（例如北交所缺估值），面积按成交额折算。 */
+  approx: boolean
+  l1: string
+  l2: string
+}
+
+export type CloudSector = {
+  code: string
+  name: string
+  pct: number
+  est: boolean
+  amount: number
+  count: number
+  up: number
+  flat: number
+  down: number
+  halted: number
+  weight: number
+  l1: string
+  stocks: CloudStock[]
+}
+
+export type CloudGroup = Omit<CloudSector, 'l1' | 'stocks'> & { sectors: CloudSector[] }
+
+export type CloudData = {
+  groups: CloudGroup[]
+  stocks: Map<string, CloudStock>
+  sectors: Map<string, CloudSector>
+  /** 面积按成交额折算的只数（缺所选口径）。 */
+  approx: number
+  /** 缺所选口径且没有成交额（停牌）、没法画出的只数。 */
+  hidden: number
+  size: CloudSizeKey
+}
+
+const DEFAULT_FIELDS = ['code', 'name', 'pct', 'price', 'amount', 'mv', 'floatMv', 'amp']
+
+const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+
+/** 按 fields 列名取个股数组的列（接口改列顺序时不会读错）。 */
+export function rowReader(fields: string[] | undefined) {
+  const list = fields?.length ? fields : DEFAULT_FIELDS
+  const at = (name: string) => list.indexOf(name)
+  const idx = { code: at('code'), name: at('name'), pct: at('pct'), price: at('price'), amount: at('amount'), mv: at('mv'), floatMv: at('floatMv'), amp: at('amp') }
+  return (row: CloudStockRow) => ({
+    code: String(row[idx.code] ?? ''),
+    name: String((idx.name >= 0 ? row[idx.name] : '') ?? ''),
+    pct: idx.pct >= 0 ? numOrNull(row[idx.pct]) : null,
+    price: idx.price >= 0 ? numOrNull(row[idx.price]) : null,
+    amount: (idx.amount >= 0 ? numOrNull(row[idx.amount]) : null) ?? 0,
+    mv: idx.mv >= 0 ? numOrNull(row[idx.mv]) : null,
+    floatMv: idx.floatMv >= 0 ? numOrNull(row[idx.floatMv]) : null,
+    amp: idx.amp >= 0 ? numOrNull(row[idx.amp]) : null,
+  })
+}
+
+function sizeValue(size: CloudSizeKey, s: { amount: number; mv: number | null; floatMv: number | null }): number | null {
+  const v = size === 'amount' ? s.amount : size === 'float' ? s.floatMv : s.mv
+  return v != null && v > 0 ? v : null
+}
+
+function median(values: number[]): number {
+  if (!values.length) return 0
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = sorted.length >> 1
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+/**
+ * 把接口数据解析成可画的三层结构，并算每只股票的面积权重。
+ * 缺所选口径数值的股票（P4 遗留：北交所约 359 只缺估值）不能悄悄消失：按“成交额 × 本范围市值 / 成交额的中位数”折算面积并标 approx；
+ * 整个范围都缺时（例如北交所视图按市值）中位数取不到，直接按成交额画。停牌又缺值的没法画，计入 hidden 并在页面上说明。
+ */
+export function decodeCloud(data: Pick<MarketCloud, 'groups' | 'fields' | 'size'>): CloudData {
+  const read = rowReader(data.fields)
+  const codeAt = Math.max(0, (data.fields?.length ? data.fields : DEFAULT_FIELDS).indexOf('code'))
+  const size = data.size ?? 'mv'
+  const raw: { s: ReturnType<typeof read>; l1: string; l2: string }[] = []
+  for (const g of data.groups ?? []) {
+    for (const c of g.children ?? []) {
+      for (const row of c.stocks ?? []) raw.push({ s: read(row), l1: g.code, l2: c.code })
+    }
+  }
+  const ratios: number[] = []
+  if (size !== 'amount') {
+    for (const { s } of raw) {
+      const v = sizeValue(size, s)
+      if (v != null && s.amount > 0) ratios.push(v / s.amount)
+    }
+  }
+  const ratio = median(ratios) || 1
+  const stocks = new Map<string, CloudStock>()
+  let approx = 0
+  let hidden = 0
+  for (const { s, l1, l2 } of raw) {
+    const v = sizeValue(size, s)
+    let weight = v ?? 0
+    let isApprox = false
+    if (v == null) {
+      if (s.amount > 0) {
+        weight = s.amount * ratio
+        isApprox = true
+        approx++
+      } else {
+        hidden++
+      }
+    }
+    stocks.set(s.code, { ...s, weight, approx: isApprox, l1, l2 })
+  }
+  const sectors = new Map<string, CloudSector>()
+  const groups: CloudGroup[] = []
+  for (const g of data.groups ?? []) {
+    const children: CloudSector[] = []
+    for (const c of g.children ?? []) {
+      const list: CloudStock[] = []
+      for (const row of c.stocks ?? []) {
+        const st = stocks.get(String(row[codeAt] ?? ''))
+        if (st) list.push(st)
+      }
+      list.sort((a, b) => b.weight - a.weight || a.code.localeCompare(b.code))
+      const sector: CloudSector = {
+        code: c.code, name: c.name, pct: c.pct, est: c.est, amount: c.amount, count: c.count,
+        up: c.up, flat: c.flat, down: c.down, halted: c.halted, l1: g.code, stocks: list,
+        weight: list.reduce((sum, st) => sum + st.weight, 0),
+      }
+      sectors.set(sector.code, sector)
+      children.push(sector)
+    }
+    children.sort((a, b) => b.weight - a.weight)
+    groups.push({
+      code: g.code, name: g.name, pct: g.pct, est: g.est, amount: g.amount, count: g.count,
+      up: g.up, flat: g.flat, down: g.down, halted: g.halted, sectors: children,
+      weight: children.reduce((sum, c) => sum + c.weight, 0),
+    })
+  }
+  groups.sort((a, b) => (a.code === 'other') !== (b.code === 'other') ? (a.code === 'other' ? 1 : -1) : b.weight - a.weight)
+  return { groups, stocks, sectors, approx, hidden, size }
+}
+
+/** 一级 / 二级行业（含“其他”）的节点，按代码找。 */
+export function findGroup(data: CloudData, code: string): CloudGroup | undefined {
+  return data.groups.find((g) => g.code === code)
+}
+
+// ---------- 颜色分档 ----------
+
+/** 7 档（百分数）：≤−4、−4~−2、−2~−0.5、±0.5、0.5~2、2~4、≥4；停牌为 −1（中性灰）。与 styles.css 的 --cloud-b0…b6 对应。 */
+export const BAND_EDGES = [-4, -2, -0.5, 0.5, 2, 4]
+export const BAND_LABELS = ['≤−4%', '−4~−2%', '−2~−0.5%', '±0.5%', '0.5~2%', '2~4%', '≥4%']
+
+export function bandOf(pct: number | null | undefined): number {
+  if (pct == null || !Number.isFinite(pct)) return -1
+  const p = Math.round(pct * 1e6) / 1e4 // 小数 → 百分数，消掉浮点尾差
+  if (p <= -4) return 0
+  if (p <= -2) return 1
+  if (p < -0.5) return 2
+  if (p <= 0.5) return 3
+  if (p < 2) return 4
+  if (p < 4) return 5
+  return 6
+}
+
+// ---------- 布局 ----------
+
+export type Rect = { x: number; y: number; w: number; h: number }
+export type CloudTile =
+  | (Rect & { kind: 'group'; code: string; head: Rect | null })
+  | (Rect & { kind: 'sector'; code: string; group: string; head: Rect | null })
+  | (Rect & { kind: 'stock'; code: string; sector: string; group: string })
+
+export type CloudLayout = {
+  width: number
+  height: number
+  groups: (Rect & { code: string; head: Rect | null; sectors: (Rect & { code: string; head: Rect | null; stocks: (Rect & { code: string })[] })[] })[]
+  /** 画出的个股格数。 */
+  cells: number
+}
+
+export type LayoutOptions = {
+  /** 只画这个一级行业（放大）；空表示全图。 */
+  zoom?: string | null
+  /** 每个二级行业最多画几只（首页小图 12）；不限为 Infinity。 */
+  maxPerSector?: number
+  /** 一级 / 二级标题行高（px）。 */
+  groupHead?: number
+  sectorHead?: number
+  /** 块与块之间的缝（px）。 */
+  gap?: number
+}
+
+const inset = (r: Rect, d: number): Rect => ({ x: r.x + d, y: r.y + d, w: Math.max(0, r.w - 2 * d), h: Math.max(0, r.h - 2 * d) })
+
+/** 标题行只在块足够大时出现（否则整块都给格子）。 */
+function headOf(r: Rect, height: number): Rect | null {
+  if (height <= 0 || r.h < height * 2.2 || r.w < 48) return null
+  return { x: r.x, y: r.y, w: r.w, h: height }
+}
+
+/**
+ * 三层 squarified 布局：一级行业 → 二级行业 → 个股。一级、二级块顶部留标题行（块太小时省略），块之间留 gap 的缝。
+ * 面积只与权重成正比；权重 ≤0 的格子不画（decodeCloud 已给缺值股票折算了权重）。
+ */
+export function layoutCloud(data: CloudData, width: number, height: number, opts: LayoutOptions = {}): CloudLayout {
+  const gap = opts.gap ?? 1
+  const groupHead = opts.groupHead ?? 18
+  const sectorHead = opts.sectorHead ?? 16
+  const maxPer = opts.maxPerSector ?? Infinity
+  const out: CloudLayout = { width, height, groups: [], cells: 0 }
+  const groups = opts.zoom ? data.groups.filter((g) => g.code === opts.zoom) : data.groups
+  const visible = (sector: CloudSector) => (Number.isFinite(maxPer) ? sector.stocks.slice(0, maxPer) : sector.stocks).filter((st) => st.weight > 0)
+  const gTiles = squarify(groups.map((g) => ({ weight: g.sectors.reduce((s, c) => s + visible(c).reduce((a, st) => a + st.weight, 0), 0), item: g })), width, height)
+  for (const gt of gTiles) {
+    const box = inset(gt, gap)
+    const head = headOf(box, groupHead)
+    const body: Rect = head ? { x: box.x, y: box.y + head.h, w: box.w, h: box.h - head.h } : box
+    const gOut: CloudLayout['groups'][number] = { x: box.x, y: box.y, w: box.w, h: box.h, code: gt.item.code, head, sectors: [] }
+    const sTiles = squarify(gt.item.sectors.map((c) => ({ weight: visible(c).reduce((a, st) => a + st.weight, 0), item: c })), body.w, body.h)
+    for (const st of sTiles) {
+      const sbox = inset({ x: body.x + st.x, y: body.y + st.y, w: st.w, h: st.h }, gap)
+      const shead = headOf(sbox, sectorHead)
+      const sbody: Rect = shead ? { x: sbox.x, y: sbox.y + shead.h, w: sbox.w, h: sbox.h - shead.h } : sbox
+      const cells = squarify(visible(st.item).map((s) => ({ weight: s.weight, item: s })), sbody.w, sbody.h)
+      gOut.sectors.push({
+        x: sbox.x, y: sbox.y, w: sbox.w, h: sbox.h, code: st.item.code, head: shead,
+        stocks: cells.map((c) => ({ x: sbody.x + c.x, y: sbody.y + c.y, w: c.w, h: c.h, code: c.item.code })),
+      })
+      out.cells += cells.length
+    }
+    out.groups.push(gOut)
+  }
+  return out
+}
+
+const inside = (r: Rect, x: number, y: number) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+
+export type CloudHit =
+  | { kind: 'stock'; code: string; sector: string; group: string; rect: Rect }
+  | { kind: 'sector-head'; code: string; group: string; rect: Rect }
+  | { kind: 'group-head'; code: string; rect: Rect }
+
+/**
+ * 命中测试：按层级逐级缩小范围（一级 ≤30 块 → 该块的二级 → 该二级的个股），比逐格扫描 5,000 格快得多，
+ * 也不需要额外的离屏画布。缝与空白处返回 null。
+ */
+export function hitTest(layout: CloudLayout, x: number, y: number): CloudHit | null {
+  for (const g of layout.groups) {
+    if (!inside(g, x, y)) continue
+    if (g.head && inside(g.head, x, y)) return { kind: 'group-head', code: g.code, rect: g.head }
+    for (const s of g.sectors) {
+      if (!inside(s, x, y)) continue
+      if (s.head && inside(s.head, x, y)) return { kind: 'sector-head', code: s.code, group: g.code, rect: s.head }
+      for (const c of s.stocks) if (inside(c, x, y)) return { kind: 'stock', code: c.code, sector: s.code, group: g.code, rect: c }
+      return null
+    }
+    return null
+  }
+  return null
+}
+
+/** 某只股票在布局里的格子（搜索定位、键盘焦点用）。 */
+export function tileOf(layout: CloudLayout, code: string): (Rect & { sector: string; group: string }) | null {
+  for (const g of layout.groups) {
+    for (const s of g.sectors) {
+      for (const c of s.stocks) if (c.code === code) return { ...c, sector: s.code, group: g.code }
+    }
+  }
+  return null
+}
+
+// ---------- 格子上的文字 ----------
+
+export type TileLabel = { lines: string[]; size: number }
+
+/**
+ * 个股格写什么：大格“名称 / 涨跌 / 现价”，中格“名称 / 涨跌”，小格只写名称，再小只上色不写字。
+ * 字号随格子大小变化（10–40px），名称按宽度截断，不写半个字。
+ */
+export function tileLabel(w: number, h: number, name: string, pct: number | null, price: number | null): TileLabel | null {
+  const len = Math.max(2, [...name].length)
+  const size = Math.max(10, Math.min(40, Math.floor(Math.min((w - 4) / (len * 1.05), h / 3.4))))
+  if (w < 22 || h < 13) return null
+  const pctLine = pctText(pct)
+  if (size >= 13 && h >= size * 3.4 && w >= 56 && price != null) return { lines: [name, pctLine, priceText(price)], size }
+  if (h >= size * 2.3 && w >= 36) return { lines: [fitName(name, w, size), pctLine], size }
+  const small = Math.max(10, Math.min(size, Math.floor(h * 0.7)))
+  const fitted = fitName(name, w, small)
+  return fitted ? { lines: [fitted], size: small } : null
+}
+
+/** 按宽度截断名称（每个汉字约 1 个字号宽）；一个字都放不下返回空串。 */
+export function fitName(name: string, w: number, size: number): string {
+  const chars = [...name]
+  const room = Math.floor((w - 4) / (size * 1.02))
+  if (room <= 0) return ''
+  return chars.length <= room ? name : chars.slice(0, room).join('')
+}
+
+// ---------- 格式化 ----------
+
+/** +2.09% / −3.30% / 0.00%；null 为“停牌”。 */
+export function pctText(pct: number | null | undefined, digits = 2): string {
+  if (pct == null || !Number.isFinite(pct)) return '停牌'
+  const v = pct * 100
+  if (Math.abs(v) < 0.5 * 10 ** -digits) return `${(0).toFixed(digits)}%`
+  return `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(digits)}%`
+}
+
+export function priceText(price: number | null | undefined): string {
+  if (price == null || !Number.isFinite(price) || price <= 0) return '—'
+  return price >= 1000 ? price.toFixed(1) : price.toFixed(2)
+}
+
+/** 1.72 万亿 / 461 亿 / 3,200 万。 */
+export function moneyText(yuan: number | null | undefined): string {
+  if (yuan == null || !Number.isFinite(yuan)) return '—'
+  const abs = Math.abs(yuan)
+  const sign = yuan < 0 ? '−' : ''
+  if (abs >= 1e12) return `${sign}${(abs / 1e12).toFixed(2)} 万亿`
+  if (abs >= 1e8) return `${sign}${abs >= 1e10 ? Math.round(abs / 1e8).toLocaleString('zh-CN') : (abs / 1e8).toFixed(1)} 亿`
+  if (abs >= 1e4) return `${sign}${Math.round(abs / 1e4).toLocaleString('zh-CN')} 万`
+  return `${sign}${Math.round(abs).toLocaleString('zh-CN')} 元`
+}
+
+export function countText(n: number): string {
+  return Number.isFinite(n) ? Math.round(n).toLocaleString('zh-CN') : '—'
+}
+
+export function toneOf(pct: number | null | undefined): '' | 'up' | 'down' {
+  if (pct == null || !Number.isFinite(pct) || Math.abs(pct) < 5e-5) return ''
+  return pct > 0 ? 'up' : 'down'
+}
+
+/** 一级 / 二级标题行：“电子 涨102 跌405 −2.98%”（估算的涨跌加“≈”）。 */
+export function headText(node: { name: string; up: number; down: number; pct: number; est: boolean }, withBreadth: boolean): string {
+  const pct = `${node.est ? '≈' : ''}${pctText(node.pct)}`
+  return withBreadth ? `${node.name} 涨${node.up} 跌${node.down} ${pct}` : `${node.name} ${pct}`
+}
+
+// ---------- 左栏与状态文案 ----------
+
+export const SIZE_LABEL: Record<CloudSizeKey, string> = { mv: '总市值', float: '流通市值', amount: '成交额' }
+export const SIZE_ORDER: CloudSizeKey[] = ['mv', 'float', 'amount']
+export const SCOPE_ORDER: CloudScopeKey[] = ['all', 'sh', 'sz', 'hs300', 'a500', 'cyb', 'kcb', 'bj', 'mine']
+
+/** 左栏每个范围的涨跌：有实时指数的用指数（标指数名），否则用成分按流通市值加权（标“成分加权”）。 */
+export function scopeChange(view: CloudScopeView, indexPct: Map<string, { pct: number; name: string }>): { pct: number | null; basis: string } {
+  if (!view.available) return { pct: null, basis: '' }
+  const idx = view.indexCode ? indexPct.get(view.indexCode) : undefined
+  if (idx && Number.isFinite(idx.pct)) return { pct: idx.pct, basis: idx.name }
+  if (!view.count) return { pct: null, basis: '' }
+  return { pct: view.pct, basis: '成分按流通市值加权' }
+}
+
+/** 范围不可用时给人看的原因（接口给了就用接口的，没给按范围补一句）。 */
+export function scopeUnavailableText(view: Pick<CloudScopeView, 'key' | 'name' | 'available' | 'reason'>): string {
+  if (view.available) return ''
+  if (view.reason) return view.reason
+  if (view.key === 'mine') return '还没有自选或持仓：先在看盘页加自选'
+  if (view.key === 'hs300' || view.key === 'a500') return `${view.name}成分数据暂时取不到，其余范围照常`
+  return `${view.name}暂时没有数据`
+}
+
+/** “较昨日同时 +461 亿 放量”；不可比时说明原因，不编数。 */
+export function amountCompareText(cmp: CloudAmountCompare | undefined): { text: string; tone: '' | 'up' | 'down' } {
+  if (!cmp) return { text: '较昨日同时：只有全市场口径', tone: '' }
+  if (!cmp.comparable || cmp.delta == null) return { text: cmp.prevDay ? '较昨日同时：上一交易日同一时刻的数据还没攒够' : '较昨日同时：暂无上一交易日数据', tone: '' }
+  const word = cmp.delta >= 0 ? '放量' : '缩量'
+  return { text: `较昨日同时 ${cmp.delta >= 0 ? '+' : ''}${moneyText(cmp.delta)} ${word}`, tone: cmp.delta >= 0 ? 'up' : 'down' }
+}
+
+const hhmm = (iso: string | undefined) => (iso ? /T(\d{2}:\d{2})/.exec(iso)?.[1] ?? '' : '')
+
+/** 刷新状态：盘中“最近刷新 14:32 · 每分钟一次”；收盘后“已收盘 · 15:05 定格”；非交易时段写清是哪天的收盘。 */
+export function refreshText(data: Pick<MarketCloud, 'phase' | 'asOf' | 'day' | 'stale' | 'note'> | null | undefined): string {
+  if (!data?.asOf) return ''
+  const t = hhmm(data.asOf)
+  if (data.stale) return `最近刷新 ${t} · 最近一轮扫描失败，显示上一轮`
+  if (data.phase === 'trading') return `最近刷新 ${t} · 每分钟一次`
+  if (data.phase === 'closed') return `已收盘 · ${t} 定格`
+  return `非交易时段 · ${data.day ? `${data.day.slice(5)} ` : ''}${t} 收盘定格`
+}
+
+export type CloudStatus =
+  | { kind: 'ok' }
+  | { kind: 'scanning'; text: string }
+  | { kind: 'fix'; text: string; fix: string }
+  | { kind: 'unavailable'; text: string }
+
+/** 页面主体显示什么：扫描中、缺行业分类（给修复动作）、范围不可用、正常。 */
+export function cloudStatus(data: MarketCloud | null | undefined): CloudStatus {
+  if (!data) return { kind: 'scanning', text: '正在加载云图…' }
+  if (data.available && data.groups?.length) return { kind: 'ok' }
+  if (data.fix) return { kind: 'fix', text: data.reason || '缺行业分类', fix: data.fix }
+  if (!data.asOf) return { kind: 'scanning', text: data.reason || '正在扫描全市场，约 1 分钟' }
+  return { kind: 'unavailable', text: data.reason || '这个范围暂时没有数据' }
+}
+
+/** 面积口径的说明：有折算或画不出的股票时写清只数（P4 遗留：北交所缺估值）。 */
+export function sizeNote(data: Pick<CloudData, 'approx' | 'hidden' | 'size'>): string {
+  const parts: string[] = []
+  if (data.approx > 0) parts.push(`${countText(data.approx)} 只缺${SIZE_LABEL[data.size]}（多为北交所），面积按成交额折算，格子带斜纹`)
+  if (data.hidden > 0) parts.push(`${countText(data.hidden)} 只停牌且缺${SIZE_LABEL[data.size]}，没有画出`)
+  return parts.join('；')
+}
+
+// ---------- 浮窗：子行业成分排序 ----------
+
+export type SortKey = 'pct' | 'pctAsc' | 'amp' | 'amount' | 'mv' | 'float'
+export const SORT_ORDER: SortKey[] = ['pct', 'pctAsc', 'amp', 'amount', 'mv', 'float']
+export const SORT_LABEL: Record<SortKey, string> = { pct: '涨幅', pctAsc: '跌幅', amp: '振幅', amount: '成交额', mv: '总市值', float: '流通市值' }
+
+type Sortable = { code: string; pct: number | null; amp: number | null; amount: number; mv: number | null; floatMv: number | null }
+
+function sortValue(s: Sortable, key: SortKey): number | null {
+  switch (key) {
+    case 'pct':
+    case 'pctAsc':
+      return s.pct
+    case 'amp':
+      return s.amp
+    case 'amount':
+      return s.amount
+    case 'mv':
+      return s.mv
+    case 'float':
+      return s.floatMv
+  }
+}
+
+/** 成分排行：按所选字段排序（跌幅为升序，其余降序），没有数值的（停牌、缺估值）排最后；当前个股置顶。 */
+export function sortMembers<T extends Sortable>(rows: T[], key: SortKey, current?: string | null): T[] {
+  const asc = key === 'pctAsc'
+  const sorted = [...rows].sort((a, b) => {
+    const va = sortValue(a, key)
+    const vb = sortValue(b, key)
+    if (va == null || vb == null) return va == null && vb == null ? a.code.localeCompare(b.code) : va == null ? 1 : -1
+    return (asc ? va - vb : vb - va) || a.code.localeCompare(b.code)
+  })
+  if (!current) return sorted
+  const i = sorted.findIndex((r) => r.code === current)
+  if (i > 0) sorted.unshift(...sorted.splice(i, 1))
+  return sorted
+}
+
+/** 子行业接口的成分（带迷你分时），解析成排行行。 */
+export function sectorMembers(sector: MarketCloudSector): (Sortable & { name: string; price: number | null; spark: (number | null)[] })[] {
+  const read = rowReader(sector.fields)
+  return (sector.stocks ?? []).map((row, i) => ({ ...read(row), spark: sector.spark?.[i] ?? [] }))
+}
+
+/** 迷你分时：万分比序列 → 折线点（缺口断开）。返回若干段，每段是 [x, y] 点列。 */
+export function sparkPaths(series: (number | null)[], slots: number, w: number, h: number): { segments: [number, number][][]; last: number | null } {
+  let lo = 0
+  let hi = 0
+  let last: number | null = null
+  for (const v of series) {
+    if (v == null) continue
+    lo = Math.min(lo, v)
+    hi = Math.max(hi, v)
+    last = v
+  }
+  const span = Math.max(hi - lo, 20) // 至少 ±0.1% 的纵向范围，平盘股不被放大成锯齿
+  const mid = (hi + lo) / 2
+  const y = (v: number) => h / 2 - ((v - mid) / span) * (h - 2)
+  const step = slots > 1 ? w / (slots - 1) : w
+  const segments: [number, number][][] = []
+  let cur: [number, number][] = []
+  series.forEach((v, i) => {
+    if (v == null) {
+      if (cur.length) segments.push(cur)
+      cur = []
+      return
+    }
+    cur.push([i * step, y(v)])
+  })
+  if (cur.length) segments.push(cur)
+  return { segments, last }
+}
+
+// ---------- 快捷键状态机 ----------
+
+export type KeyState = {
+  pinned: boolean
+  sort: SortKey
+  size: CloudSizeKey
+  scope: CloudScopeKey
+  zoom: string | null
+  searching: boolean
+}
+
+export type KeyEffect = 'open-watch' | 'focus-search' | 'close-tooltip' | null
+
+export type KeyInput = { key: string; shift?: boolean; hasTarget: boolean; available?: CloudScopeKey[] }
+
+function cycle<T>(list: T[], cur: T, dir: 1 | -1): T {
+  if (!list.length) return cur
+  const i = list.indexOf(cur)
+  return list[(i < 0 ? 0 : i + dir + list.length) % list.length]
+}
+
+/**
+ * 云图快捷键（方案 7.1）：Space 固定 / 取消固定浮窗；S / Shift+S 正反切换排序；A 切面积口径；[ ] 切左栏范围（跳过不可用的）；
+ * Enter 进看盘；Esc 先关固定的浮窗、再退出放大；/ 搜索。返回新状态与副作用；不认识的键返回 null（不拦截，交给浏览器）。
+ */
+export function cloudKey(state: KeyState, input: KeyInput): { state: KeyState; effect: KeyEffect } | null {
+  const k = input.key
+  switch (k) {
+    case ' ':
+    case 'Spacebar':
+      if (!input.hasTarget && !state.pinned) return null
+      return { state: { ...state, pinned: !state.pinned }, effect: null }
+    case 's':
+    case 'S':
+      if (!input.hasTarget) return null
+      return { state: { ...state, sort: cycle(SORT_ORDER, state.sort, input.shift || k === 'S' ? -1 : 1) }, effect: null }
+    case 'a':
+    case 'A':
+      return { state: { ...state, size: cycle(SIZE_ORDER, state.size, input.shift || k === 'A' ? -1 : 1) }, effect: null }
+    case '[':
+    case ']': {
+      const list = input.available?.length ? SCOPE_ORDER.filter((s) => input.available!.includes(s) || s === state.scope) : SCOPE_ORDER
+      return { state: { ...state, scope: cycle(list, state.scope, k === ']' ? 1 : -1), zoom: null, pinned: false }, effect: null }
+    }
+    case 'Enter':
+      return input.hasTarget ? { state, effect: 'open-watch' } : null
+    case 'Escape':
+      if (state.searching) return { state: { ...state, searching: false }, effect: null }
+      if (state.pinned) return { state: { ...state, pinned: false }, effect: 'close-tooltip' }
+      if (state.zoom) return { state: { ...state, zoom: null }, effect: null }
+      return null
+    case '/':
+      return { state: { ...state, searching: true }, effect: 'focus-search' }
+  }
+  return null
+}
+
+// ---------- 搜索定位 ----------
+
+/** 按代码前缀、名称包含搜股票（代码精确命中排第一），最多 limit 条。 */
+export function searchStocks(data: CloudData, query: string, limit = 8): CloudStock[] {
+  const q = query.trim().toLowerCase()
+  if (!q) return []
+  const hits: { s: CloudStock; score: number }[] = []
+  for (const s of data.stocks.values()) {
+    const score = s.code === q ? 0 : s.code.startsWith(q) ? 1 : s.name.toLowerCase().startsWith(q) ? 2 : s.name.toLowerCase().includes(q) ? 3 : -1
+    if (score >= 0) hits.push({ s, score })
+  }
+  return hits.sort((a, b) => a.score - b.score || b.s.weight - a.s.weight).slice(0, limit).map((h) => h.s)
+}
+
+// ---------- 浮窗位置 ----------
+
+/** 浮窗跟随鼠标，靠近右 / 下边缘时翻到左 / 上，始终留 margin 在视口内。 */
+export function tooltipPosition(mouse: { x: number; y: number }, size: { w: number; h: number }, viewport: { w: number; h: number }, offset = 16, margin = 8): { left: number; top: number } {
+  let left = mouse.x + offset
+  if (left + size.w > viewport.w - margin) left = mouse.x - offset - size.w
+  let top = mouse.y + offset
+  if (top + size.h > viewport.h - margin) top = mouse.y - offset - size.h
+  left = Math.max(margin, Math.min(left, viewport.w - size.w - margin))
+  top = Math.max(margin, Math.min(top, viewport.h - size.h - margin))
+  return { left, top }
+}
+
+// ---------- 领涨 / 领跌（S11：10 秒答出钱往哪去） ----------
+
+export function leaders(data: CloudData, n = 3): { up: CloudGroup[]; down: CloudGroup[]; busiest: CloudSector[] } {
+  const groups = data.groups.filter((g) => g.code !== 'other' && g.count > 0)
+  const byPct = [...groups].sort((a, b) => b.pct - a.pct)
+  const sectors = [...data.sectors.values()].filter((s) => s.code !== 'other').sort((a, b) => b.amount - a.amount)
+  return {
+    up: byPct.filter((g) => g.pct > 0).slice(0, n),
+    down: byPct.filter((g) => g.pct < 0).reverse().slice(0, n),
+    busiest: sectors.slice(0, n),
+  }
+}
+
+/** 一级行业成分里的二级行业（浮窗与放大视图用）。 */
+export function sectorsOf(data: CloudData, groupCode: string): CloudSector[] {
+  return findGroup(data, groupCode)?.sectors ?? []
+}
+
