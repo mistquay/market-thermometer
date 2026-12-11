@@ -341,8 +341,6 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 			beforeArgs = []any{q.Before}
 		}
 	}
-	args = append(args, beforeArgs...)
-	args = append(args, q.Limit)
 	order := "n.ts DESC,n.id DESC"
 	if q.Since > 0 || q.After > 0 {
 		order = "n.first_seen ASC,n.id ASC"
@@ -353,18 +351,23 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 	query := `SELECT ` + cols + `
 FROM news_item n WHERE ` + strings.Join(where, " AND ")
 	if collapse {
-		query = `WITH ranked AS (
- SELECT n.*, ROW_NUMBER() OVER (PARTITION BY COALESCE(NULLIF(n.cluster_id,''),n.id) ORDER BY n.ts DESC,n.id DESC) AS rn
- FROM news_item n WHERE ` + strings.Join(where, " AND ") + `
-)
-SELECT ` + cols + `
-FROM ranked n WHERE n.rn=1` + beforeWhere
-		args = append(args[:len(args)-len(beforeArgs)-1], beforeArgs...)
-		args = append(args, q.Limit)
+		// v4 P18（复评 P2-4）：以前用窗口函数给整张表的每个簇排名再取前 N（每次都扫全表，50 条要 100ms 以上）。
+		// 现在按时间倒序分批扫，每个簇第一次出现的那条就是它的最新一条（与原来 rn=1 同一口径），凑够 N 个簇就停。
+		ids, err := s.newsCollapsedIDs(ctx, strings.Join(where, " AND "), args, q)
+		if err != nil {
+			return nil, err
+		}
+		if len(ids) == 0 {
+			return []NewsRecord{}, nil
+		}
+		query += ` AND n.id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + `)`
+		args = append(args, ids...)
 	} else {
 		query += beforeWhere
+		args = append(args, beforeArgs...)
 	}
 	query += ` ORDER BY ` + order + ` LIMIT ?`
+	args = append(args, q.Limit)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -729,4 +732,62 @@ func (s *Store) MaxNewsImportance(ctx context.Context, code string, fromMS, toMS
 	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(n.importance),0) FROM news_code c JOIN news_item n ON n.id=c.id
 		WHERE c.code=? AND c.ts>=? AND c.ts<=?`, codes[0], fromMS, toMS).Scan(&v)
 	return v, err
+}
+
+// newsCollapseBatch 是按簇合并时每批扫的行数下限（簇的平均条数不大，一两批就够）。
+const newsCollapseBatch = 200
+
+// newsCollapsedIDs 按 ts、id 倒序扫满足 where 的资讯，每个簇（cluster_id，没有就按自身 id）只留第一次遇到的那条——
+// 也就是簇里最新的一条，与 ROW_NUMBER() OVER (PARTITION BY 簇 ORDER BY ts DESC,id DESC)=1 同一口径；
+// 翻页游标（before）比的是这条代表的时间：簇里更新的一条在游标之前已经出现过，这个簇就不再出现。凑够 q.Limit 个就停。
+func (s *Store) newsCollapsedIDs(ctx context.Context, where string, whereArgs []any, q NewsQuery) ([]any, error) {
+	batch := max(newsCollapseBatch, q.Limit*3)
+	seen := map[string]bool{}
+	ids := make([]any, 0, q.Limit)
+	var lastTS int64
+	lastID := ""
+	for {
+		query := `SELECT n.id, n.ts, COALESCE(NULLIF(n.cluster_id,''),n.id) FROM news_item n WHERE ` + where
+		args := append([]any(nil), whereArgs...)
+		if lastID != "" {
+			// 等价于 ts<T OR (ts=T AND id<ID)，写成 ts<=T 打头让 ts 索引可以按范围扫
+			query += ` AND n.ts<=? AND (n.ts<? OR n.id<?)`
+			args = append(args, lastTS, lastTS, lastID)
+		}
+		query += ` ORDER BY n.ts DESC,n.id DESC LIMIT ?`
+		args = append(args, batch)
+		rows, err := s.db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, err
+		}
+		n := 0
+		for rows.Next() {
+			var id, key string
+			var ts int64
+			if err := rows.Scan(&id, &ts, &key); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			n++
+			lastTS, lastID = ts, id
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if q.Before > 0 && !(ts < q.Before || (q.BeforeID != "" && ts == q.Before && id < q.BeforeID)) {
+				continue
+			}
+			if len(ids) < q.Limit {
+				ids = append(ids, id)
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+		if len(ids) >= q.Limit || n < batch {
+			return ids, nil
+		}
+	}
 }
