@@ -153,6 +153,9 @@ func (r *Runner) runBreadthJob(ctx context.Context, id int64) *Status {
 	if err == nil {
 		err = r.computeDerived(ctx, true) // 近期日线可能被修正，总是从本地全量重算（约 20 秒）
 	}
+	if err == nil {
+		r.valuationAfterSync(ctx) // 个股估值：在因子排名等回调之前，让它们读到当天的 PE / PB
+	}
 	if err != nil {
 		state, detail = "failed", err.Error()
 		r.logf("✗ %v", err)

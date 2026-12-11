@@ -23,9 +23,16 @@ func (s *Server) quality(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rep)
 }
 
-// startExtBackfill 从 stockdb 回填 A 股扩展字段（OHLC、成交、估值），默认 2015 年起。
+// startExtBackfill 回填 A 股估值：有估值原料数据源（tdx）时由股本与财报按本地日线推算（不依赖 stockdb）；
+// 否则从直接提供估值的数据源（stockdb）回填扩展字段（OHLC、成交、估值），默认 2015 年起。
 func (s *Server) startExtBackfill(w http.ResponseWriter, r *http.Request) {
-	st, err := s.runner.StartExtBackfill(job.ExtBackfillFrom)
+	var st *job.Status
+	var err error
+	if s.runner.ValuationSourceName() != "" {
+		st, err = s.runner.StartValuation(false)
+	} else {
+		st, err = s.runner.StartExtBackfill(job.ExtBackfillFrom)
+	}
 	switch {
 	case errors.Is(err, job.ErrBusy):
 		writeInternal(w, http.StatusConflict, err)

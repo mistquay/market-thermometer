@@ -211,3 +211,47 @@ func cmdScore(args []string) error {
 		d.Date, d.Close, d.V, d.Tier, d.T[0], d.T[1], d.T[3], d.TBase, d.TPct, d.TS, d.Degraded)
 	return nil
 }
+
+// cmdValuation 补齐个股估值（V-D）：通达信股本与专业财务数据 × 本地日线推算总市值、流通市值、PE(TTM)、PB。
+func cmdValuation(args []string) error {
+	fs := flag.NewFlagSet("valuation", flag.ExitOnError)
+	full := fs.Bool("full", false, "从 "+job.ValuationFrom+" 起全部重算（默认只补没算过的与最近几天）")
+	a, err := setup(fs, args)
+	if err != nil {
+		return err
+	}
+	defer a.store.Close()
+	defer ext.CloseAll()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	done := make(chan struct{})
+	go func() {
+		printed := 0
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				if st := a.runner.Current(); st != nil {
+					for ; printed < len(st.Log); printed++ {
+						fmt.Println(st.Log[printed])
+					}
+				}
+			}
+		}
+	}()
+	st, err := a.runner.RunValuation(ctx, *full)
+	close(done)
+	if err != nil {
+		return err
+	}
+	for _, line := range st.Log[max(0, len(st.Log)-2):] {
+		fmt.Println(line)
+	}
+	if st.State != "done" {
+		return fmt.Errorf("结束状态：%s", st.State)
+	}
+	return nil
+}

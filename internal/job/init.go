@@ -15,14 +15,15 @@ import (
 	"market-thermometer/internal/store"
 )
 
-// 首次初始化（V3）：mt serve 启动时发现核心历史为空或不全，就自动分五个阶段补齐数据，不需要用户点任何按钮。
+// 首次初始化（V3）：mt serve 启动时发现核心历史为空或不全，就自动分六个阶段补齐数据，不需要用户点任何按钮。
 // 每个阶段是一个独立的后台任务（kind=init-<阶段>），完成即解锁对应功能；状态落在 settings，重启后接着做。
 //
 //	1 core      核心指标完整历史（不套极速同步的 4.5 秒预算）→ 温度、估值、仓位建议
 //	2 names     证券清单与名称                             → 名称、搜索
 //	3 watchlist 自选、持仓与核心 ETF 日线                   → 看盘、我的今天
 //	4 stocks    全市场日线（分片执行、可暂停、可续传、限并发）→ 选股、广度、因子
-//	5 derived   广度、温度重算与因子快照                     → 温度第四维、选股方案
+//	5 valuation 个股估值（股本 × 本地日线、按公告日对齐的财报，分片执行、可暂停）→ 选股市值与 PE/PB、价值因子
+//	6 derived   广度、温度重算与因子快照                     → 温度第四维、选股方案
 const (
 	SettingInitState = "init.state"
 
@@ -84,6 +85,7 @@ var initPhaseDefs = []InitPhase{
 	{Key: "names", Label: "证券清单与名称", Unlocks: "证券名称、搜索", Estimate: "约 1 分钟"},
 	{Key: "watchlist", Label: "自选、持仓与核心 ETF", Unlocks: "看盘、我的今天", Estimate: "1–2 分钟"},
 	{Key: "stocks", Label: "全市场日线", Unlocks: "选股、市场广度、因子", Estimate: "数小时（后台进行）"},
+	{Key: "valuation", Label: "个股估值", Unlocks: "选股市值与 PE/PB、价值因子、预设回测", Estimate: "约 1–1.5 小时（后台进行）"},
 	{Key: "derived", Label: "广度与因子快照", Unlocks: "温度第四维、选股方案", Estimate: "几分钟"},
 }
 
@@ -136,7 +138,7 @@ func NewInitializer(r *Runner) *Initializer {
 // 让一键修复等短任务在两片之间的间隔里拿到任务槽。当前不是全市场分片时返回 false。
 func (in *Initializer) YieldSlot() bool {
 	cur := in.runner.Current()
-	if cur == nil || cur.State != "running" || cur.Kind != "init-stocks" {
+	if cur == nil || cur.State != "running" || (cur.Kind != "init-stocks" && cur.Kind != "init-valuation") {
 		return false
 	}
 	select {
@@ -365,8 +367,8 @@ func (in *Initializer) next() (idx int, ok bool) {
 			continue
 		}
 		open = true
-		if phase.Key == "derived" && !in.phaseSettled("stocks") {
-			continue // 广度与因子要等全市场日线结束
+		if (phase.Key == "derived" || phase.Key == "valuation") && !in.phaseSettled("stocks") {
+			continue // 估值、广度与因子要等全市场日线结束
 		}
 		if phase.RetryAt != "" {
 			if at, err := time.Parse(time.RFC3339, phase.RetryAt); err == nil && now.Before(at) {
@@ -413,11 +415,12 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 	key := in.status.Phases[idx].Key
 	in.mu.Unlock()
 
-	if key == "stocks" && in.scheduleDue(ctx) {
+	sliced := key == "stocks" || key == "valuation"
+	if sliced && in.scheduleDue(ctx) {
 		in.setWaiting("每日同步正在进行，全市场回填稍后继续")
 		return 0
 	}
-	if key == "stocks" {
+	if sliced {
 		in.mu.Lock()
 		in.slice = in.stockSliceLimit(ctx, idx)
 		in.mu.Unlock()
@@ -587,6 +590,18 @@ func (in *Initializer) runPhase(ctx context.Context, key string) phaseResult {
 			in.mu.Unlock()
 		}
 		return res
+	case "valuation":
+		in.mu.Lock()
+		slice := in.slice
+		in.mu.Unlock()
+		if slice <= 0 {
+			slice = initStockSlice
+		}
+		select {
+		case <-in.yield:
+		default:
+		}
+		return r.initValuation(ctx, slice, in.yield)
 	case "derived":
 		return r.initDerived(ctx)
 	}
@@ -725,6 +740,58 @@ func (r *Runner) initStocks(ctx context.Context, slice time.Duration, yield <-ch
 	default:
 		return phaseResult{state: "partial", detail: fmt.Sprintf("%v（%s）", err, progress), progress: grew}
 	}
+}
+
+// initValuation 做一片个股估值（财报文件 → 股本 → 计算，都可续做）：最多运行 slice，yield 收到信号时提前结束。
+func (r *Runner) initValuation(ctx context.Context, slice time.Duration, yield <-chan struct{}) phaseResult {
+	if r.valuationSource(ctx) == nil {
+		return phaseResult{state: PhaseSkipped, detail: "未配置估值原料数据源（通达信 tdx），选股的市值与 PE/PB 不可用"}
+	}
+	if !r.hasLocalStocks(ctx) {
+		return phaseResult{state: PhaseSkipped, detail: "没有个股日线，跳过个股估值"}
+	}
+	before, _ := r.store.ValuationTargets(ctx, ValuationFrom)
+	sliceCtx, cancel := context.WithTimeout(ctx, slice)
+	defer cancel()
+	if yield != nil {
+		stop := make(chan struct{})
+		defer close(stop)
+		go func() {
+			select {
+			case <-yield:
+				r.logf("个股估值：让出任务槽给一键修复，本片提前结束，稍后继续")
+				cancel()
+			case <-stop:
+			case <-sliceCtx.Done():
+			}
+		}()
+	}
+	r.update(func(s *Status) { s.Phase = "valuation" })
+	res, err := r.syncValuation(sliceCtx, ctx, valuationOpts{})
+	after, _ := r.store.ValuationTargets(ctx, ValuationFrom)
+	progress := valuedCount(after) > valuedCount(before) || res.files > 0 || res.shares > 0
+	detail := fmt.Sprintf("已有估值 %d / %d 只；%s", valuedCount(after), len(after), res.summary())
+	r.noteDomainResult(ctx, HealthDomainValuation, err)
+	switch {
+	case err == nil && res.complete:
+		return phaseResult{state: "done", detail: "个股估值已完成，" + detail, progress: progress}
+	case ctx.Err() == nil && sliceCtx.Err() != nil: // 到时，或让路给一键修复
+		return phaseResult{state: "done", detail: "本片结束，" + detail + "，稍后继续", more: true, progress: progress}
+	case err != nil:
+		return phaseResult{state: "partial", detail: fmt.Sprintf("%v（%s）", err, detail), progress: progress}
+	default:
+		return phaseResult{state: "partial", detail: detail, progress: progress}
+	}
+}
+
+func valuedCount(targets []store.ValuationTarget) int {
+	n := 0
+	for _, t := range targets {
+		if t.LastVal > 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // initDerivedMinCoverage：全市场日线覆盖率达到这个比例才计算广度，避免用几十只股票算出“全市场广度”写进温度。

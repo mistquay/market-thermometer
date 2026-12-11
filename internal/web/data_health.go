@@ -119,7 +119,7 @@ func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthR
 	}
 
 	// 3. 证券与日线
-	domains = append(domains, s.nameHealth(ctx), stock, s.fundamentalHealth(ctx, now, hasStocks))
+	domains = append(domains, s.nameHealth(ctx), stock, s.fundamentalHealth(ctx, now, hasStocks), s.valuationHealth(ctx, expected, stock))
 
 	// 4. 指数、板块
 	domains = append(domains, s.indexHealth(ctx, now, false, expected), s.indexHealth(ctx, now, true, expected), s.boardHealth(ctx, now))
@@ -528,6 +528,8 @@ func syncingDomains(kind string) []string {
 		return []string{job.HealthDomainNames}
 	case "fundamentals":
 		return []string{job.HealthDomainFundamental}
+	case "valuation", "init-valuation":
+		return []string{job.HealthDomainValuation}
 	case "crosscheck", "gapfill", "crosscheck-repair":
 		return []string{job.HealthDomainStocks}
 	case "cn-index-warmup":
@@ -593,6 +595,8 @@ func initPhaseDomains(phase string) []string {
 		return []string{job.HealthDomainNames}
 	case "stocks", "derived":
 		return []string{job.HealthDomainStocks, "core.breadth"}
+	case "valuation":
+		return []string{job.HealthDomainValuation}
 	}
 	return nil
 }
@@ -644,6 +648,9 @@ func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, job.ErrNoStockSource):
 		writeErr(w, http.StatusBadRequest, "没有配置个股数据源，无法补齐")
+		return
+	case errors.Is(err, job.ErrNoValuationInputs):
+		writeErr(w, http.StatusBadRequest, "没有配置估值数据源（通达信 tdx），无法补齐")
 		return
 	case errors.Is(err, errFixUnavailable):
 		writeErr(w, http.StatusServiceUnavailable, "这项修复在当前运行模式下不可用")
@@ -740,6 +747,8 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 		st, err = s.startOrQueue(d.Domain, func() (*job.Status, error) { return s.runner.StartBreadth(true) })
 	case "sync.names":
 		st, err = s.startOrQueue(d.Domain, s.runner.StartNames)
+	case "sync.valuation":
+		st, err = s.startOrQueue(d.Domain, func() (*job.Status, error) { return s.runner.StartValuation(false) })
 	case "sync.fundamentals":
 		if err = job.ResetFirstBackfillFailures(ctx, s.store, "fundamentals"); err == nil {
 			st, err = s.startOrQueue(d.Domain, func() (*job.Status, error) { return s.runner.StartFundamentalSync("") })
@@ -814,4 +823,29 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 	}
 	res.Job = st
 	return res, err
+}
+
+// valuationHealth：个股估值（V-D）按“当天有日线的 A 股里有市值与 PB 的比例”与估值最新日期判断。
+func (s *Server) valuationHealth(ctx context.Context, expected string, stock job.HealthDomain) job.HealthDomain {
+	ref := expected
+	if stock.Latest != "" && stock.Latest < expected {
+		ref = stock.Latest
+	}
+	cov, err := s.store.ValuationCoverageAt(ctx, ref)
+	if err != nil {
+		return readFailure(job.HealthDomainValuation, "个股估值", job.HealthGroupStocks, err)
+	}
+	name := s.runner.ValuationSourceName()
+	d := job.ValuationHealthDomain(job.ValuationHealthInput{Expected: expected, RefDate: ref, Coverage: cov, HasSource: name != ""})
+	switch name {
+	case "":
+	case "tdx":
+		d.Source = "通达信股本与专业财务数据（本地推算）"
+	default:
+		d.Source = name
+	}
+	if d.Status != job.HealthOK && d.Status != job.HealthDisabled {
+		d.LastError = job.DomainError(ctx, s.store, d.Domain, "")
+	}
+	return d
 }
