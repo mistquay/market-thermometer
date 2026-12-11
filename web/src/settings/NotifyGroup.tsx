@@ -164,7 +164,7 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
 
       <SettingGroup title="资讯推送到机器人">
         <SwitchRow settingKey="news.push.enabled" title={pushText.title} description={`${pushText.desc}同一事件只推一次，每个机器人 10 分钟最多 5 条，超出合并成一条摘要。`}
-          badge="出厂默认：关" checked={pushOn} disabled={!config} onChange={(next) => { void togglePush(next) }} />
+          badge="出厂默认：关" checked={pushOn} disabled={!config} busy={!config} onChange={(next) => { void togglePush(next) }} />
       </SettingGroup>
 
       <SettingGroup title={channelsText.title} description={channelsText.desc} id="notify-channels"

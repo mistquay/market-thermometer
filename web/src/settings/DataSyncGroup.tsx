@@ -4,6 +4,7 @@ import { DataMaintenance } from '../DataMaintenance'
 import { useConfigPatch } from '../hooks/useConfigPatch'
 import { SettingGroup } from '../ui/SettingGroup'
 import { SettingRow, SwitchRow } from '../ui/SettingRow'
+import { LoadingState } from '../ui/StateViews'
 import { CryptoSettings } from './CryptoSettings'
 import { errorText } from './instantChange'
 import { effectiveNewsSources, NEWS_SOURCE_CHOICES, newsSourceLabel, toggleNewsSource } from './newsSources'
@@ -100,14 +101,15 @@ export function DataSyncGroup({ config, onConfig, onAudit }: { config: AppConfig
       </SettingGroup>
 
       <SettingGroup title="资讯采集" description="打开的来源参与快讯与公告采集；关掉一个源立即生效，提示里 5 秒内可以撤销。">
-        <SettingRow settingKey="news.sources" title={src.title} description={`${src.desc}现在打开 ${enabled.size} 个。`}>
-          <div className="setting-sublist">
+        <SettingRow settingKey="news.sources" title={src.title} description={config ? `${src.desc}现在打开 ${enabled.size} 个。` : src.desc}>
+          {/* 配置读回来之前不画开关：否则会先显示默认集合，看起来像“关掉的源又开了”。 */}
+          {!config ? <LoadingState inline label="正在读取资讯源" /> : <div className="setting-sublist">
             {NEWS_SOURCE_CHOICES.map((s) => (
               <SwitchRow key={s.key} settingKey={`news.sources.${s.key}`} title={s.label} description={s.desc}
                 badge={s.defaultOn ? undefined : <span className="setting-factory">出厂默认：关</span>}
-                checked={enabled.has(s.key)} disabled={!config} busy={busy === `src.${s.key}`} onChange={(on) => toggleSource(s.key, on)} />
+                checked={enabled.has(s.key)} busy={busy === `src.${s.key}`} onChange={(on) => toggleSource(s.key, on)} />
             ))}
-          </div>
+          </div>}
         </SettingRow>
       </SettingGroup>
 
