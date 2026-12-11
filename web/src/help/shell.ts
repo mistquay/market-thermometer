@@ -4,7 +4,7 @@ import type { HelpEntry } from './registry'
 export const SHELL_HELP: Record<string, HelpEntry> = {
   search: {
     title: '搜索',
-    what: '顶栏的搜索框：输入股票或基金的代码、名称、拼音首字母，回车直接打开看盘。',
+    what: '顶栏的搜索框：输入代码、名称或拼音首字母搜证券并打开看盘，也可以执行指令。',
     aim: 'time',
     helps: '想到一只股票就能一步打开它的分时、五档和资讯，不用先找页面再找股票。',
     source: '本地证券名录，每天收盘后随日线同步更新。',
@@ -20,7 +20,7 @@ export const SHELL_HELP: Record<string, HelpEntry> = {
   },
   'health-dot': {
     title: '数据状态',
-    what: '顶栏的圆点：绿色表示各项数据都新鲜，黄色有数据过期，红色有数据缺失或同步失败。点开看是哪一项。',
+    what: '顶栏的圆点：绿色表示数据都正常，黄色有数据过期，红色是仓位建议依赖的数据缺失，蓝色是首次初始化中。点开看是哪一项。',
     aim: 'risk',
     helps: '数据旧了或缺了，建议和信号就可能不准。圆点不是绿色时先修数据再看结论。',
     source: '数据健康检查，随每次同步更新，顶栏每分钟刷新一次。',

@@ -15,9 +15,9 @@ export const STRATEGY_HELP: Record<string, HelpEntry> = {
   },
   'position-verdict': {
     title: '仓位建议靠不靠谱',
-    what: '仓位建议这个信号的结论：上线后命中率、超额收益，以及和“只看估值”等简单基线的对比。',
+    what: '首页仓位建议这条规则的回测结论：年化跑赢还是跑输对照（例如买入持有）、差多少个百分点。',
     aim: 'risk',
-    helps: '决定首页的仓位建议要不要照做之前，先看它过去真实表现如何。跑输基线时会直接写出来。',
+    helps: '决定首页的仓位建议要不要照做之前，先看它过去的表现。跑输对照时会直接写“不建议照着加减仓”。',
     source: TRACK_SOURCE,
     track: '就在这页；回测细节在策略回测。',
     trackPage: 'backtest',
@@ -25,7 +25,7 @@ export const STRATEGY_HELP: Record<string, HelpEntry> = {
   },
   'track-overview': {
     title: '信号战绩总览',
-    what: '全部信号（仓位建议、择时、选股方案、资讯提醒等）的战绩表：回测成绩、上线后表现、样本数。',
+    what: '全部信号（仓位建议、择时、价格告警、选股方案、资讯、盘中异动）的战绩表：回测成绩、上线后表现、样本数，可切换看几个交易日后的表现。',
     aim: 'risk',
     helps: '把所有“系统告诉你的话”放在一张表里比较，信得过的多参考，样本不足或跑输基线的少参考。',
     source: TRACK_SOURCE,
@@ -71,7 +71,7 @@ export const STRATEGY_HELP: Record<string, HelpEntry> = {
   },
   'rule-note': {
     title: '规则说明',
-    what: '回测结果下的一行：这次用的是哪条规则、和首页仓位建议是不是同一条。',
+    what: '回测结果下的一行：首页仓位建议实际用的是“纯估值档”，这里补一句那条规则同期的回测表现。',
     aim: 'risk',
     helps: '确认你回测的就是首页在用的那条规则，避免拿 A 的回测去相信 B 的建议。',
     source: '与回测结果同时生成。',

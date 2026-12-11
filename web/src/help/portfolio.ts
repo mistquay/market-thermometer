@@ -1,7 +1,7 @@
 // 组合与模拟盘（持仓与模拟盘、目标组合与定投、事件日历）的帮助条目与“这页怎么用”。键与 data-ux-block 一致，见 ./registry.ts。
 import type { HelpEntry, PageHelpEntry } from './registry'
 
-const SIM_SOURCE = '模拟盘撮合按实时行情成交，手续费、T+1 与一手规则按真实交易计算；所有委托先经模拟盘风控检查。'
+const SIM_SOURCE = '委托在下一个交易日按收盘价撮合（含 5 个基点滑点、佣金与卖出印花税），当日买入的数量当日不可卖（T+1）；所有委托先经核心风控检查。'
 
 export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
   'sim-empty': {
@@ -15,7 +15,7 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
   },
   holdings: {
     title: '持仓',
-    what: '模拟盘当前持有的股票：数量、成本、现价、盈亏和仓位占比，可用数量考虑了 T+1。',
+    what: '模拟盘当前持有的股票：数量、成本价、现价、市值和占比。',
     aim: 'sell',
     helps: '看清每只赚了多少、亏了多少、占比是不是过重，决定该止盈、止损还是继续拿。',
     source: SIM_SOURCE,
@@ -33,10 +33,10 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
   },
   'rebalance-panel': {
     title: '按建议调仓',
-    what: '把首页的建议仓位换算成调仓清单：要买卖哪些、各多少股，逐条经风控预检。',
+    what: '把首页的建议仓位换算成调仓清单：先卖后买、数量取整手、预留 0.5% 现金，逐条经风控预检。',
     aim: 'time',
     helps: '照着建议调仓时不用自己算；预检不通过的条目会标出来，确认无误再提交。',
-    source: '模拟盘持仓、实时价格与首页仓位建议。',
+    source: '模拟盘持仓、最新收盘价与首页仓位建议。',
     track: '仓位建议的战绩在信号战绩页。',
     trackPage: 'signals',
     terms: ['positionAdvice', 'riskQuota', 'boardLot'],
@@ -60,7 +60,7 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
   },
   'risk-quota': {
     title: '风控额度',
-    what: '每项风控限制的已用和剩余：单只股票仓位、单个行业仓位、单日亏损、单日委托次数等。',
+    what: '每项风控限制的已用比例：今日买入额度、单只股票最高占比（含待成交委托）、今日委托笔数。',
     aim: 'risk',
     helps: '额度快用完时就该停手；超过上限的委托会被直接拒绝，防止冲动交易。',
     source: '模拟盘风控参数与当前持仓、当日委托，实时计算。',
@@ -69,10 +69,10 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
   },
   'calendar-events': {
     title: '事件列表',
-    what: '按日期排列的事件：分红、解禁、财报披露、股东大会、宏观数据发布等，可只看自选持仓。',
+    what: '自选和组合持仓的财报、除权除息、业绩预告、限售解禁、股东增减持、回购、机构调研等事件，按日期排序。',
     aim: 'risk',
     helps: '把下周要发生的事提前排在日历上，重仓股有解禁或财报时提前做准备。',
-    source: '免费公开事件数据，每天收盘后同步。',
+    source: '免费公开事件数据，按全市场近期时间窗限速同步后按范围过滤；也可以导入 CSV。',
     track: '不涉及信号，没有战绩。',
   },
 }
@@ -80,7 +80,7 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
 export const PORTFOLIO_PAGES: Record<string, PageHelpEntry> = {
   sim: {
     title: '持仓与模拟盘',
-    summary: '用虚拟资金按真实规则交易：看持仓与风控额度，照首页建议一键调仓。',
+    summary: '用虚拟资金练习：委托在下一个交易日按收盘价撮合，费用与 T+1 按真实规则；看持仓与风控额度，照首页建议一键调仓。',
     steps: [
       '没有账户先新建一个，设定初始资金和风控参数。',
       '看持仓的盈亏和仓位占比，以及上方账户的整体收益与回撤。',
@@ -102,9 +102,9 @@ export const PORTFOLIO_PAGES: Record<string, PageHelpEntry> = {
   },
   calendar: {
     title: '事件日历',
-    summary: '把分红、解禁、财报、宏观数据发布等事件按日期排好，提前为持仓做准备。',
+    summary: '把自选和持仓的财报、除权除息、解禁等事件按日期排好，提前为持仓做准备。',
     steps: [
-      '默认按日期列出近期事件，可切换只看自选与持仓。',
+      '这里只列自选和组合持仓的标的；没有事件时点“同步最新事件”或导入 CSV。',
       '重点看解禁和财报：大比例解禁前后股价常有波动。',
       '点股票名称直接去看盘页。',
     ],
