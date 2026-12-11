@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   amountCompare, applyQuotes, brokenRate, clockText, heatConclusion, limitConclusion, marketConclusion, moneyText,
-  myDayConclusion, pctText, positionGap, signedMoney, todayPhase, watchTrackText,
+  myDayConclusion, pctText, positionGap, rowSummary, signedMoney, temperatureDimsNote, temperatureMissingDims, todayPhase, watchTrackText, bundleData,
 } from './todayModel.ts'
 
 const breadth = (over = {}) => ({ total: 5336, up: 3308, flat: 196, down: 1832, halted: 0, limitUp: 68, limitDown: 7, broken: 15, amountSH: 3e11, amountSZ: 3.284e11, amountBJ: 1e9, ...over })
@@ -32,6 +32,10 @@ test('amount comparison only claims "same time" when there is a comparable curve
   assert.equal(amountCompare({ today: 6.284e11, comparable: true, prevSame: 5.786e11 }).text, '比上一交易日同时 多 8.6%')
   assert.equal(amountCompare({ today: 6e11, comparable: false, prevTotal: 1.1e12 }).text, '上一交易日全天 1.10 万亿')
   assert.equal(amountCompare({ today: 6e11, comparable: false }).text, '')
+  // v4 P8：本地日线兜底的上一交易日全天：盘中只给全天，收盘后（final）才比全天。
+  assert.equal(amountCompare({ today: 6e11, comparable: false, prevTotal: 1.1e12, prevSource: 'daily' }).text, '上一交易日全天 1.10 万亿')
+  assert.deepEqual(amountCompare({ today: 1.21e12, comparable: false, prevTotal: 1.1e12, prevSource: 'daily', final: true }), { text: '比上一交易日全天 多 10.0%', tone: 'up' })
+  assert.equal(amountCompare({ today: 1.21e12, comparable: true, prevSame: 1.0e12, prevTotal: 1.1e12, final: true }).text, '比上一交易日同时 多 21.0%')
 })
 
 test('market and limit conclusions', () => {
@@ -59,9 +63,9 @@ test('my-day conclusion never leaves the panel blank', () => {
 })
 
 test('position gap', () => {
-  assert.deepEqual(positionGap(0.62, 0.8), { text: '建议 80%，低 18 个百分点', warn: true })
-  assert.deepEqual(positionGap(0.78, 0.8), { text: '建议 80%，基本一致', warn: false })
-  assert.deepEqual(positionGap(null, 0.8), { text: '', warn: false })
+  assert.deepEqual(positionGap(0.62, 0.8), { text: '建议 80%，低 18 个百分点', short: '低 18 个百分点', warn: true })
+  assert.deepEqual(positionGap(0.78, 0.8), { text: '建议 80%，基本一致', short: '与建议基本一致', warn: false })
+  assert.deepEqual(positionGap(null, 0.8), { text: '', short: '', warn: false })
 })
 
 test('SSE quotes update price, change and holding P&L in place', () => {
@@ -115,4 +119,27 @@ test('temperature falls back to the previous trading day with date and reason', 
   assert.deepEqual(temperatureFallback(prev, blocked), { text: '温度 37.6°（12-10）', title: '今日缺全市场成交额，先显示上一交易日 2026-12-10 的温度；数据到齐后自动更新' })
   assert.equal(temperatureFallback({ date: '2026-12-10', tS: null }, blocked), null)
   assert.equal(temperatureFallback(undefined, undefined), null)
+})
+
+test('v4 P8: temperature computed without a dimension says so (empty-db breadth gap)', () => {
+  const day = (t, tS = 46.9) => ({ date: '2026-12-11', tS, t })
+  const w = [0.25, 0.25, 0.25, 0.25]
+  assert.deepEqual(temperatureMissingDims(day([40, 50, null, 60]), w), ['市场广度'])
+  assert.equal(temperatureDimsNote(temperatureMissingDims(day([40, 50, null, 60]), w)), '按三维计算（缺市场广度）')
+  assert.deepEqual(temperatureMissingDims(day([40, 50, 55, 60]), w), [])
+  // 权重为 0 的维度没启用，缺了也不算缺。
+  assert.deepEqual(temperatureMissingDims(day([40, null, 55, 60]), [0.4, 0, 0.3, 0.3]), [])
+  // 温度本身没算出来时不注明（由“暂时算不出”说明缺什么）。
+  assert.deepEqual(temperatureMissingDims(day([40, 50, null, 60], null), w), [])
+  assert.equal(temperatureDimsNote([]), '')
+  assert.equal(temperatureDimsNote(['两融杠杆', '市场广度']), '按二维计算（缺两融杠杆、市场广度）')
+})
+
+test('v4 P8: bundle items fall back when missing or failed; row summary', () => {
+  assert.deepEqual(bundleData({ path: '/api/home/market', data: { a: 1 } }), { a: 1 })
+  assert.equal(bundleData({ path: '/api/home/market', error: '读取超时，稍后单独重试', status: 504 }), undefined)
+  assert.equal(bundleData(undefined), undefined)
+  assert.equal(bundleData({ path: '/x', data: null }), undefined)
+  assert.equal(rowSummary({ reasons: [], summary: ' 大跌 6.1%：同行业半导体也跌 3.3% ' }), '大跌 6.1%：同行业半导体也跌 3.3%')
+  assert.equal(rowSummary({ reasons: [{ text: '异动' }] }), '')
 })

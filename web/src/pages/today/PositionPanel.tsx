@@ -1,20 +1,24 @@
 import { Wallet } from 'lucide-react'
-import type { DataHealth, DataHealthDomain, Overview } from '../../api/types'
+import type { DataHealth, DataHealthDomain, Overview, TrackRecord } from '../../api/types'
 import { groupDomains, coverageText, domainReason, healthSummary, HEALTH_STATUS_TEXT } from '../../dataHealthModel'
 import { pageHref } from '../../navigationModel'
 import { TIER_COLOR, TIER_SHORT, VALUATION_ANCHORS, valuationWindowLabel, zoneOf } from '../../temperature'
 import { InsufficientState, LoadingState } from '../../ui/StateViews'
-import { TrackRecordChip } from '../../ui/TrackRecordChip'
+import { HelpTip } from '../../ui/HelpTip'
+import { Term } from '../../ui/Term'
+import { TrackRecordChip, TrackRecordChipView } from '../../ui/TrackRecordChip'
 import { positionRuleNote } from '../../ui/trackRecordModel'
 import { Sparkline } from './Sparkline'
-import { blockedRemedy, temperatureFallback } from './todayModel'
+import { blockedRemedy, temperatureDimsNote, temperatureFallback, temperatureMissingDims } from './todayModel'
 
 /**
  * 仓位建议（方案 7.1 第 2 行右、2.4 节）：一个结论数字 + 估值档，紧挨着战绩条（回测与上线分开，跑输基线用黄色写出来）。
  * 估值缺失时不给仓位（不按“合理”档冒充 50%），写清缺什么、一键补齐。
  */
-export function PositionPanel({ data, error, onFix, fixBusy, fixMessage }: {
+export function PositionPanel({ data, error, onFix, fixBusy, fixMessage, track }: {
   data: Overview | undefined
+  /** v4 P8：首页 bundle 里已取到的仓位战绩（有就直接画，不再单独请求）。 */
+  track?: TrackRecord
   error: string
   onFix: () => void
   fixBusy: boolean
@@ -30,15 +34,18 @@ export function PositionPanel({ data, error, onFix, fixBusy, fixMessage }: {
   const base = pos ? Math.round(pos.base * 100) : 0
   const overlay = pos ? Math.round(pos.overlay * 100) : 0
   const ruleNote = positionRuleNote(pos?.rule)
+  // 空库初期缺全市场日线时广度算不出，温度按其余三维算：注明，不让人以为四维都在。
+  const dimsNote = temperatureDimsNote(temperatureMissingDims(d, p?.weights))
   const win = valuationWindowLabel(Number(p?.valuationWindow ?? 2520))
   const erpSeries = (data?.recent ?? []).slice(-60).map((r) => (r.erp == null ? Number.NaN : r.erp * 100))
   const basis = d && d.v != null && mode === 'erp' && d.erp != null
-    ? `股债利差 ${(d.erp * 100).toFixed(2)}%，高于${win} ${Math.round(100 - d.v)}% 的时间（越高越便宜）`
+    ? `${(d.erp * 100).toFixed(2)}%，高于${win} ${Math.round(100 - d.v)}% 的时间（越高越便宜）`
     : d && d.v != null && mode !== 'neutral' ? `${win}${VALUATION_ANCHORS[mode]}` : ''
   return (
     <section className="panel" aria-label="仓位建议" data-ux-block="position">
       <div className="panel-head border-b border-[var(--line)]">
-        <h2 className="m-0 text-base font-semibold">仓位建议</h2>
+        <h2 className="m-0 text-base font-semibold"><Term k="positionAdvice">仓位建议</Term></h2>
+        <HelpTip helpKey="position" label="仓位建议" />
         <span className="muted text-xs">{data?.index ?? '沪深300'} · 收盘后更新{d?.date ? ` · ${d.date.slice(5)}` : ''}</span>
       </div>
       <div className="px-3 py-2">
@@ -50,7 +57,7 @@ export function PositionPanel({ data, error, onFix, fixBusy, fixMessage }: {
                   <span><span className="text-xs text-[var(--ink-2)]">建议仓位 </span><b className="advice-num">{pct}%</b></span>
                   {d.tier && <span className="tag" style={{ color: TIER_COLOR[d.tier], background: `color-mix(in srgb, ${TIER_COLOR[d.tier]} 14%, transparent)` }}>估值{TIER_SHORT[d.tier] ?? d.tier}</span>}
                   {d.tS != null
-                    ? <span className="text-xs text-[var(--ink-2)]" title="市场情绪温度：≤20° 冰点，≥80° 过热">温度 {d.tS.toFixed(1)}° {zone?.label ?? ''}</span>
+                    ? <span className="text-xs text-[var(--ink-2)]" title="市场情绪温度：≤20° 冰点，≥80° 过热"><Term k="temperature">温度</Term> {d.tS.toFixed(1)}° {zone?.label ?? ''}{dimsNote && <span className="text-[var(--warn)]" title="温度计有四个维度；缺数的维度不参与，数据补齐后自动按四维重算"> · {dimsNote}</span>}</span>
                     : tempFallback
                       ? <span className="text-xs text-[var(--ink-2)]" title={tempFallback.title}>{tempFallback.text}</span>
                       : <span className="text-xs text-[var(--warn)]" title={data.temperatureBlocked?.reason}>温度暂时算不出（{data.temperatureBlocked?.missing?.length ? `缺${data.temperatureBlocked.missing.join('、')}` : '今日数据未发布'}）</span>}
@@ -59,9 +66,9 @@ export function PositionPanel({ data, error, onFix, fixBusy, fixMessage }: {
                   <span style={{ width: `${Math.max(0, Math.min(100, pct))}%`, background: 'var(--accent)' }} />
                 </div>
                 <div className="text-[11px] text-[var(--ink-2)]">{ruleNote ? `股票 ${pct}% · 现金 ${Math.max(0, 100 - pct)}%（只看估值）` : `底仓 ${base}% · 择时 ${overlay > 0 ? '+' : ''}${overlay}% · 现金 ${Math.max(0, 100 - pct)}%`}</div>
-                {basis && <div className="mt-1.5 text-xs"><span className="text-[var(--ink-3)]">估值依据 </span>{basis}</div>}
+                {basis && <div className="mt-1.5 text-xs"><span className="text-[var(--ink-3)]">估值依据 </span>{mode === 'erp' && d.erp != null ? <><Term k="erp">股债利差</Term> {basis}</> : <Term k="valuationPct">{basis}</Term>}</div>}
                 <Sparkline points={erpSeries} tone="accent" label="近 60 个交易日股债利差" />
-                <div className="mt-1.5"><TrackRecordChip kind="position" /></div>
+                <div className="mt-1.5">{track ? <TrackRecordChipView data={track} /> : <TrackRecordChip kind="position" />}</div>
                 {ruleNote && <p className="m-0 mt-1 text-[11px] leading-snug text-[var(--ink-2)]" data-ux-block="position-rule">{ruleNote}</p>}
                 <div className="mt-2 flex flex-wrap gap-2">
                   <a className="btn h-7 no-underline" href={pageHref('valuation')} title="估值雷达、温度计四维、算法推导">为什么是 {pct}%？</a>
@@ -104,6 +111,7 @@ export function DataStatusPanel({ health, error, fixing, onFix }: {
     <section className="panel" aria-label="数据状态" data-ux-block="data-status">
       <div className="panel-head border-b border-[var(--line)]">
         <h2 className="m-0 text-base font-semibold">数据状态</h2>
+        <HelpTip helpKey="data-status" label="数据状态" />
         <span className="muted text-xs">{health ? (groups.problems.length ? `${groups.problems.length} 项需要处理` : health.initializing ? '首次初始化中' : '全部正常') : ''}</span>
         <a className="ml-auto text-xs" href={pageHref('data')}>健康中心 →</a>
       </div>

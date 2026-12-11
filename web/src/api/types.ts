@@ -1258,6 +1258,32 @@ export type BtRebalance = { date: string; until: string; from: number; to: numbe
 export type BtBreakdown = { benchName?: string; years: BtYearReturn[]; rebalances: number; top: BtRebalance[]; worst: BtRebalance | null }
 export type BacktestRespWithBreakdown = BacktestResp & { breakdown?: Record<string, BtBreakdown> }
 
+// ---- v4 P8：首页（GET /api/home/bundle 首屏一次取齐；市场带成交额兜底与“我的今天”每行一句原因）----
+/** 成交额：prevSource=daily 表示上一交易日全天来自本地日线（还没有分钟曲线）；final 表示这一轮扫描在收盘之后。 */
+export type HomeAmountV4 = HomeAmount & { prevSource?: 'daily'; final?: boolean }
+/** summary：规则合成的一句原因（最要紧的原因 + 同行业涨跌 + 其余原因），没有情况时为空。 */
+export type MyDayRowV4 = MyDayRow & { summary?: string }
+/** 与单独接口同一路径；失败时只有 error 与 status，前端对这一项回落单独请求。 */
+export type HomeBundleItem<T> = { path?: string; data?: T; error?: string; status?: number }
+export type HomeBundle = {
+  at: string
+  items: Partial<{
+    status: HomeBundleItem<MarketStatus>
+    market: HomeBundleItem<HomeMarket>
+    myday: HomeBundleItem<MyDay>
+    overview: HomeBundleItem<Overview>
+    track: HomeBundleItem<TrackRecord>
+    health: HomeBundleItem<DataHealth>
+    cloud: HomeBundleItem<MarketCloud>
+    brief: HomeBundleItem<AIInsight>
+    // ?part=lower：第三行
+    rank: HomeBundleItem<TdxTopBoardResp>
+    unusual: HomeBundleItem<TdxUnusualResp>
+    watchworthy: HomeBundleItem<Watchworthy>
+    news: HomeBundleItem<NewsItem[]>
+  }>
+}
+
 // ---- v4 P15：Polymarket 未配置时 GET /api/pm 的说明（internal/web/polymarket_builtin.go）----
 /**
  * reason：off = polymarket.source 为空，可一键启用；source = 配置的数据源名不存在，一键启用改回内置数据源；

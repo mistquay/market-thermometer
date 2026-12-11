@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
 import type { CalendarEvent, HomeBreadth, TdxTopBoardResp, TdxUnusualResp, Watchworthy } from '../../api/types'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { pageHref } from '../../navigationModel'
 import { quoteHash } from '../../quoteTargets'
 import { unusualCardState, unusualDirClass } from '../../tdxView'
+import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
+import { Term } from '../../ui/Term'
 import { InsufficientState, LoadingState } from '../../ui/StateViews'
 import { limitConclusion, pctText, priceText, toneOf, watchTrackText } from './todayModel'
 
@@ -19,9 +21,11 @@ const RANKS = [
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** 涨跌榜：先一句结论（涨停、跌停、炸板率），再前 8 名；全部是“名称 + 代码”。 */
-export function RankPanel({ breadth, live }: { breadth: HomeBreadth | undefined; live: boolean }) {
+export function RankPanel({ breadth, live, initial }: { breadth: HomeBreadth | undefined; live: boolean; initial?: TdxTopBoardResp }) {
   const [type, setType] = useState<(typeof RANKS)[number]['type']>('rise')
-  const [data, setData] = useState<TdxTopBoardResp | null>(null)
+  // v4 P8：首页第三行的 bundle 已取到涨幅榜时直接用（切换榜单后照常请求）。
+  const [data, setData] = useState<TdxTopBoardResp | null>(initial ?? null)
+  const primed = useRef(!!initial)
   const [error, setError] = useState('')
   const load = useCallback(async () => {
     try {
@@ -31,7 +35,10 @@ export function RankPanel({ breadth, live }: { breadth: HomeBreadth | undefined;
       setError(errText(e))
     }
   }, [type])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (primed.current) { primed.current = false; return }
+    void load()
+  }, [load])
   useVisibilityPoll(() => load(), live ? 30_000 : null, { key: type })
   const unit = RANKS.find((r) => r.type === type)?.unit
   const items = data?.available ? data.items : []
@@ -39,6 +46,7 @@ export function RankPanel({ breadth, live }: { breadth: HomeBreadth | undefined;
     <section className="panel" aria-label="涨跌榜" data-ux-block="rank">
       <div className="panel-head border-b border-[var(--line)]">
         <h2 className="m-0 text-base font-semibold">涨跌榜</h2>
+        <HelpTip helpKey="rank" label="涨跌榜" />
         <div className="ml-auto seg" role="group" aria-label="榜单">
           {RANKS.map((r) => <button key={r.type} type="button" aria-pressed={type === r.type} onClick={() => setType(r.type)}>{r.label}</button>)}
         </div>
@@ -66,9 +74,10 @@ export function RankPanel({ breadth, live }: { breadth: HomeBreadth | undefined;
 }
 
 /** 盘中异动：白话描述，自选与持仓相关的排在前面并标“我的”；采集中写“采集中”，不把超时原文给用户看。 */
-export function UnusualPanel({ live }: { live: boolean }) {
+export function UnusualPanel({ live, initial }: { live: boolean; initial?: TdxUnusualResp }) {
   const [mineOnly, setMineOnly] = useState(false)
-  const [data, setData] = useState<TdxUnusualResp | null>(null)
+  const [data, setData] = useState<TdxUnusualResp | null>(initial ?? null)
+  const primed = useRef(!!initial)
   const [error, setError] = useState('')
   const load = useCallback(async () => {
     try {
@@ -78,14 +87,18 @@ export function UnusualPanel({ live }: { live: boolean }) {
       setError(errText(e))
     }
   }, [mineOnly])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (primed.current) { primed.current = false; return }
+    void load()
+  }, [load])
   useVisibilityPoll(() => load(), data?.warming ? 3_000 : live ? 20_000 : null, { key: mineOnly ? 1 : 0 })
   const state = data ? unusualCardState(data, mineOnly) : null
   const mineN = (data?.items ?? []).filter((it) => it.mine).length
   return (
     <section className="panel" aria-label="盘中异动" data-ux-block="unusual">
       <div className="panel-head border-b border-[var(--line)]">
-        <h2 className="m-0 text-base font-semibold">盘中异动</h2>
+        <h2 className="m-0 text-base font-semibold"><Term k="unusualMove">盘中异动</Term></h2>
+        <HelpTip helpKey="unusual" label="盘中异动" />
         <span className="muted text-xs">每 20 秒</span>
         <div className="ml-auto seg" role="group" aria-label="异动范围">
           <button type="button" aria-pressed={!mineOnly} onClick={() => setMineOnly(false)}>全部</button>
@@ -113,8 +126,9 @@ export function UnusualPanel({ live }: { live: boolean }) {
 }
 
 /** 值得关注：自选之外、按同类信号（选股方案）过去的表现排序，样本不足的不推荐。 */
-export function WatchworthyPanel() {
-  const [data, setData] = useState<Watchworthy | null>(null)
+export function WatchworthyPanel({ initial }: { initial?: Watchworthy } = {}) {
+  // v4 P8：首页 bundle 里已取到时直接用，不再单独请求。
+  const [data, setData] = useState<Watchworthy | null>(initial ?? null)
   const [error, setError] = useState('')
   const load = useCallback(async () => {
     try {
@@ -124,12 +138,14 @@ export function WatchworthyPanel() {
       setError(errText(e))
     }
   }, [])
-  useEffect(() => { void load() }, [load])
+  const primed = !!initial
+  useEffect(() => { if (!primed) void load() }, [load, primed])
   const skipped = data?.skipped ?? []
   return (
     <section className="panel" aria-label="值得关注" data-ux-block="watchworthy">
       <div className="panel-head border-b border-[var(--line)]">
         <h2 className="m-0 text-base font-semibold">值得关注</h2>
+        <HelpTip helpKey="watchworthy" label="值得关注" />
         <span className="muted text-xs">不在自选里 · 带历史战绩</span>
         <a className="ml-auto text-xs" href={pageHref('screener')}>选股 →</a>
       </div>
@@ -181,6 +197,7 @@ export function WeekEventsPanel({ codes, names }: { codes: string[]; names: Reco
     <section className="panel" aria-label="本周与我相关的事件" data-ux-block="week-events">
       <div className="panel-head border-b border-[var(--line)]">
         <h2 className="m-0 text-base font-semibold">本周与我相关的事件</h2>
+        <HelpTip helpKey="week-events" label="本周与我相关的事件" />
         <span className="muted text-xs">持仓与自选 · 7 天内</span>
         <a className="ml-auto text-xs" href={pageHref('calendar')}>事件日历 →</a>
       </div>

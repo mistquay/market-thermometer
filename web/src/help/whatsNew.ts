@@ -10,6 +10,18 @@ export type WhatsNewRelease = { id: string; date: string; title: string; items: 
 
 export const WHATS_NEW: readonly WhatsNewRelease[] = [
   {
+    id: '2026.12-v4-today',
+    date: '2026-12-12',
+    title: '今日页：一进来就知道先看什么',
+    items: [
+      {
+        title: '今日一句话与“我的今天”每行一句原因',
+        detail: '市场带下面一行说清今天：盘前回顾昨天并列出今天要先看的事，盘中说市场在做什么，盘后说今天发生了什么、仓位建议有没有变，数字都能悬停看出处。“我的今天”里有情况的股票每只一句原因，例如同行业也在跌、有没有公告；中间换成行业云图小图。',
+        href: pageHref('overview'), linkLabel: '去今日',
+      },
+    ],
+  },
+  {
     id: '2026.12-v4',
     date: '2026-12-11',
     title: 'v4：好用、会用、信得过',

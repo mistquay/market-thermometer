@@ -1,6 +1,6 @@
 // V8 首页“今日”的纯逻辑（可被 node --test 直接导入）：状态判定、数字格式、每个面板第一行的一句结论。
 // 原则（方案第 4 节）：结论先行；不用 0 和“—”冒充数据；真实的 0 要配时间戳。
-import type { DataBlocked, DayScore, HeatGroup, HomeAmount, HomeBreadth, HomeMarket, MarketStatus, MyDay, MyDayQuote, MyDayRow, Watchworthy } from '../../api/types'
+import type { DataBlocked, DayScore, HeatGroup, HomeAmountV4, HomeBreadth, HomeBundleItem, HomeMarket, MarketStatus, MyDay, MyDayQuote, MyDayRow, MyDayRowV4, Watchworthy } from '../../api/types'
 
 export type TodayPhase = 'init' | 'pre' | 'live' | 'lunch' | 'post' | 'holiday'
 
@@ -69,14 +69,23 @@ export function countText(n: number): string {
   return n.toLocaleString('zh-CN')
 }
 
-/** 成交额与上一交易日的对比（同一时刻优先；没有可比曲线时只给上一交易日全天，不编造“同时”）。 */
-export function amountCompare(amount: HomeAmount | null | undefined): { text: string; tone: Tone } {
+/**
+ * 成交额与上一交易日的对比：同一时刻优先；没有可比曲线时，收盘后（final）比上一交易日全天，盘中只给上一交易日全天
+ * （不拿半天的成交和全天比放量缩量，也不编造“同时”）。上一交易日全天可能来自本地日线（部署后第一天还没有分钟曲线）。
+ */
+export function amountCompare(amount: HomeAmountV4 | null | undefined): { text: string; tone: Tone } {
   if (!amount) return { text: '', tone: 'flat' }
   if (amount.comparable && amount.prevSame && amount.prevSame > 0) {
     const r = amount.today / amount.prevSame - 1
     return { text: `比上一交易日同时 ${r >= 0 ? '多' : '少'} ${Math.abs(r * 100).toFixed(1)}%`, tone: toneOf(r) }
   }
-  if (amount.prevTotal && amount.prevTotal > 0) return { text: `上一交易日全天 ${moneyText(amount.prevTotal)}`, tone: 'flat' }
+  if (amount.prevTotal && amount.prevTotal > 0) {
+    if (amount.final && amount.today > 0) {
+      const r = amount.today / amount.prevTotal - 1
+      return { text: `比上一交易日全天 ${r >= 0 ? '多' : '少'} ${Math.abs(r * 100).toFixed(1)}%`, tone: toneOf(r) }
+    }
+    return { text: `上一交易日全天 ${moneyText(amount.prevTotal)}`, tone: 'flat' }
+  }
   return { text: '', tone: 'flat' }
 }
 
@@ -161,11 +170,12 @@ export function filterRows(rows: MyDayRow[], filter: 'all' | 'hold' | 'watch'): 
 }
 
 /** 持仓股票仓位与建议仓位的差距。 */
-export function positionGap(stockWeight: number | null | undefined, suggested: number | null | undefined): { text: string; warn: boolean } {
-  if (stockWeight == null || suggested == null || !Number.isFinite(stockWeight) || !Number.isFinite(suggested)) return { text: '', warn: false }
+export function positionGap(stockWeight: number | null | undefined, suggested: number | null | undefined): { text: string; short: string; warn: boolean } {
+  if (stockWeight == null || suggested == null || !Number.isFinite(stockWeight) || !Number.isFinite(suggested)) return { text: '', short: '', warn: false }
   const diff = Math.round((stockWeight - suggested) * 100)
-  if (Math.abs(diff) < 5) return { text: `建议 ${Math.round(suggested * 100)}%，基本一致`, warn: false }
-  return { text: `建议 ${Math.round(suggested * 100)}%，${diff < 0 ? '低' : '高'} ${Math.abs(diff)} 个百分点`, warn: Math.abs(diff) >= 10 }
+  if (Math.abs(diff) < 5) return { text: `建议 ${Math.round(suggested * 100)}%，基本一致`, short: '与建议基本一致', warn: false }
+  const short = `${diff < 0 ? '低' : '高'} ${Math.abs(diff)} 个百分点`
+  return { text: `建议 ${Math.round(suggested * 100)}%，${short}`, short, warn: Math.abs(diff) >= 10 }
 }
 
 /** 把 SSE 推来的报价并入“我的今天”的行（只改价格与涨跌，原因等下一次重取）。 */
@@ -233,4 +243,39 @@ export function temperatureFallback(prev: DayScore | undefined, blocked: DataBlo
   const reason = blocked?.missing?.length ? `今日缺${blocked.missing.join('、')}` : '今日有指标尚未发布'
   if (prev?.tS == null || !prev.date) return null
   return { text: `温度 ${prev.tS.toFixed(1)}°（${prev.date.slice(5)}）`, title: `${reason}，先显示上一交易日 ${prev.date} 的温度；数据到齐后自动更新` }
+}
+
+// ---- v4 P8 ----
+
+/** 首页“今日一句话”的解读类型（后端 internal/web/insight_today.go）。 */
+export const TODAY_BRIEF_KIND = 'today_brief'
+
+/** bundle 里一项的数据：失败或缺失时 undefined（调用方对这一项回落单独请求）。 */
+export function bundleData<T>(item: HomeBundleItem<T> | undefined): T | undefined {
+  return item && !item.error && item.data !== undefined && item.data !== null ? item.data : undefined
+}
+
+/** 温度四个维度（与估值页“温度计四维”同序）。 */
+export const TEMPERATURE_DIMS = ['交投热度', '两融杠杆', '市场广度', '指数趋势'] as const
+
+/**
+ * 温度算出来了但有启用的维度缺数（常见于空库初期还没有全市场日线、算不出广度）时，返回缺的维度名，
+ * 首页注明“按三维计算（缺市场广度）”，不让人以为四维都在。温度没算出来或四维齐全时返回空数组。
+ */
+export function temperatureMissingDims(d: DayScore | undefined, weights: readonly number[] | undefined): string[] {
+  if (!d || d.tS == null || !Number.isFinite(d.tS)) return []
+  return (d.t ?? []).flatMap((v, i) => ((weights?.[i] ?? 0) > 0 && (v == null || !Number.isFinite(v)) ? [TEMPERATURE_DIMS[i]] : []))
+}
+
+/** “按三维计算（缺市场广度）”；不缺时为空串。 */
+export function temperatureDimsNote(missing: string[]): string {
+  if (!missing.length) return ''
+  const used = TEMPERATURE_DIMS.length - missing.length
+  const n = ['零', '一', '二', '三', '四'][used] ?? String(used)
+  return `按${n}维计算（缺${missing.join('、')}）`
+}
+
+/** “我的今天”一行的原因句（后端规则合成）；没有时为空，只显示原因标签。 */
+export function rowSummary(row: MyDayRowV4): string {
+  return row.summary?.trim() ?? ''
 }

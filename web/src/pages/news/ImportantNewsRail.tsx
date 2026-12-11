@@ -6,6 +6,7 @@ import { newsHeadline } from '../../newsLogic'
 import { useNews } from '../../newsStore'
 import { categoryLabel, importanceLabel, securityNewsHref } from '../../notifyRules'
 import { readStorage, writeStorage } from '../../safeStorage'
+import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
 import { ErrorState, LoadingState } from '../../ui/StateViews'
 
@@ -15,16 +16,21 @@ const COLLAPSE_KEY = 'mt-home-news-collapsed'
  * V11 首页“重要资讯”窄栏（方案 0.2 / 5 节）：只显示重要度 ≥2 的最新 5 条（同一事件合并），可收起；
  * 完整的快讯流在资讯页。新的重要资讯经 SSE 到达时自动刷新。
  */
-export function ImportantNewsRail() {
+export function ImportantNewsRail({ initial }: { initial?: NewsItem[] } = {}) {
   const { subscribe, readVersion } = useNews()
-  const [items, setItems] = useState<NewsItem[] | null>(null)
+  // v4 P8：首页第三行的 bundle 已取到同一查询的结果时直接用，第一次不再请求（之后照常随已读与新资讯刷新）。
+  const [items, setItems] = useState<NewsItem[] | null>(initial ?? null)
+  const primed = useRef(!!initial)
   const [error, setError] = useState('')
   const [collapsed, setCollapsed] = useState(() => readStorage(COLLAPSE_KEY) === '1')
   const timer = useRef<number | null>(null)
   const load = useCallback(() => {
     api.news({ category: 'all', minImportance: 2, collapse: 'cluster', limit: 5 }).then(data => { setItems(data); setError('') }, (err: Error) => setError(err.message || '资讯加载失败'))
   }, [])
-  useEffect(() => { load() }, [load, readVersion])
+  useEffect(() => {
+    if (primed.current) { primed.current = false; return }
+    load()
+  }, [load, readVersion])
   useEffect(() => subscribe(item => {
     if (item.importance < 2 || timer.current !== null) return
     timer.current = window.setTimeout(() => { timer.current = null; load() }, 1500)
@@ -36,6 +42,7 @@ export function ImportantNewsRail() {
     <section className="panel news-rail" aria-label="重要资讯" data-ux-block="important-news">
       <div className="panel-head">
         <strong>重要资讯</strong>
+        <HelpTip helpKey="important-news" label="重要资讯" />
         <span className="muted text-xs">{items ? (items.length ? `重要及紧急 · 最新 ${items.length} 条${unreadCount ? ` · ${unreadCount} 条未读` : ''}` : '最近没有重要资讯') : '重要度 ≥2 的最新 5 条'}</span>
         <span className="ml-auto flex items-center gap-1">
           <a className="btn btn-ghost h-6 px-2 text-[11px] no-underline" href={pageHref('news', { category: 'all' })}>全部资讯 →</a>

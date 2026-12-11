@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -152,7 +153,12 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		if n > 1 {
 			out["prev"] = dayJSON(days[n-2])
 		}
-		from := max(0, n-250)
+		// v4 P8：首页只要近 60 个交易日（recent=60，股债利差小图），研究页取默认的近 250 个交易日。
+		keep := 250
+		if v, err := strconv.Atoi(r.URL.Query().Get("recent")); err == nil && v > 0 && v < keep {
+			keep = v
+		}
+		from := max(0, n-keep)
 		recent := make([]map[string]any, 0, n-from)
 		for _, d := range days[from:] {
 			recent = append(recent, map[string]any{"date": d.Date, "close": jf(d.Close), "tS": jf(d.TS), "v": jf(d.V), "erp": jf(d.ERP)})
