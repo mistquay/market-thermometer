@@ -1113,3 +1113,36 @@ export type WatchworthyItem = {
   track: { excessCAGR: number; cagr: number; maxDD: number; from: string; to: string; rebalances: number; liveN: number; liveExcess: number | null }
 }
 export type Watchworthy = { sufficient: boolean; reason?: string; items: WatchworthyItem[]; skipped: { preset: string; label: string; reason: string }[]; minSamples: number }
+
+// ---- v4 P2：AI 解读（事实包 + 引用核对 + 规则回退）与用量 ----
+export type AIInsightFact = { id: string; label: string; value: number; unit: string; text?: string; asOf?: string; source?: string }
+export type AIInsight = {
+  kind: string; subject: string; label: string
+  /** ai：核对过的 AI 解读；rule：规则摘要（没配模型、超额度、核对作废或生成中）。 */
+  mode: 'ai' | 'rule'
+  headline: string; points: string[]; text: string
+  /** 正文里引用到的事实编号（F1、F2…），按出现顺序。 */
+  cites: string[]
+  /** 生成时使用的事实包（AI 版为生成当时的快照）。 */
+  facts: AIInsightFact[]; notes: string[]; external: string[]
+  asOf?: string; model?: string; createdAt?: string
+  /** 为什么是规则版。 */
+  fallback?: string
+  /** 后台正在生成 AI 版，稍后再读。 */
+  pending: boolean
+  configured: boolean
+  factsChanged?: boolean
+  /** 数据还没准备好：只显示 reason。 */
+  empty?: boolean; reason?: string
+  tokensIn?: number; tokensOut?: number; removed?: number; factsHash: string
+}
+export type AIInsightUsageStat = { calls: number; tokensIn: number; tokensOut: number; estimated: boolean }
+export type AIUsageKind = AIInsightUsageStat & { kind: string; label: string; used: number; limit: number; defaultLimit: number }
+export type AIUsage = {
+  day: string; month: string; configured: boolean; model?: string
+  chat: { used: number; limit: number }
+  kinds: AIUsageKind[]
+  monthTotal: AIInsightUsageStat & { costYuan: number }
+  pricing: { inputPerMillion: number; outputPerMillion: number; currency: string }
+  note: string
+}

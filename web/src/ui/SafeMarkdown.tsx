@@ -1,5 +1,5 @@
 import { Fragment, memo, useMemo, type ReactNode } from 'react'
-import { parseMarkdown, safeHref, type MdBlock, type MdInline } from './markdownModel'
+import { parseInline, parseMarkdown, safeHref, type MdBlock, type MdInline } from './markdownModel'
 
 // P10-C1：安全 Markdown 渲染。AST 来自 markdownModel.ts，所有文本都作为 React 子节点输出（自动转义），
 // 不使用 dangerouslySetInnerHTML；链接已在解析阶段限定为 http/https，并以新窗口 + noopener noreferrer 打开。
@@ -74,3 +74,9 @@ export const SafeMarkdown = memo(function SafeMarkdown({ text, className = '' }:
 })
 
 export default SafeMarkdown
+
+/** v4 P2：安全渲染一段行内 Markdown（AI 解读的结论与要点；粗体、代码、http/https 链接），同样不使用 dangerouslySetInnerHTML。 */
+export const SafeInline = memo(function SafeInline({ text }: { text: string }) {
+  const nodes = useMemo(() => parseInline(text), [text])
+  return <Inline nodes={nodes} />
+})
