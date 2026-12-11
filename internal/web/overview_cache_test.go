@@ -61,7 +61,7 @@ func TestOverviewCacheInvalidatesOnDataConfigAndTime(t *testing.T) {
 		t.Fatal("UpsertPoints must change the data version")
 	}
 	// 非 GET 的 API 请求（改配置、加自选……）：配置写入次数变
-	do(h, http.MethodPost, "/api/auth/logout-nope", "{}", ck, "http://mt.local")
+	do(h, http.MethodPost, "/api/watchlist-nope", "{}", ck, "http://mt.local")
 	v2 := version()
 	if v2 == v1 {
 		t.Fatal("a non-GET API request must change the version")
@@ -81,5 +81,16 @@ func TestOverviewCacheInvalidatesOnDataConfigAndTime(t *testing.T) {
 	}
 	if !strings.Contains(first, "paramsVersion") {
 		t.Fatalf("overview body: %s", first)
+	}
+}
+
+func TestAPIWriteIgnoredPaths(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/api/stream/topics": true, "/api/auth/login": true, "/api/news/read": true, "/api/ai/chat": true,
+		"/api/config": false, "/api/params": false, "/api/stocks/watch": false, "/api/jobs/sync": false,
+	} {
+		if got := apiWriteIgnored(path); got != want {
+			t.Errorf("apiWriteIgnored(%q) = %v, want %v", path, got, want)
+		}
 	}
 }

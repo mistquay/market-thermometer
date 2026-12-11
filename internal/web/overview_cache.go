@@ -51,7 +51,7 @@ func (s *Server) overviewVersion(paramsVersion, finalDate string) string {
 // 在请求处理完之后计数，处理过程中并发的读请求不会把写之前的结果当成新版本缓存下来。
 func (s *Server) countAPIWrites(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions || apiWriteIgnored(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -65,4 +65,15 @@ func writeJSONBytes(w http.ResponseWriter, body []byte) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
+}
+
+// apiWriteIgnored：不改数据与配置的 POST（推送改订阅、登录退出、标记已读、AI 对话与解读），不算写入。
+// 换页时推送会改订阅，若也算写入，按数据版本缓存的接口每换一页就失效一次。
+func apiWriteIgnored(path string) bool {
+	for _, prefix := range []string{"/api/stream/", "/api/auth/", "/api/news/read", "/api/ai/"} {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
 }
