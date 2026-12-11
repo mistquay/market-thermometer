@@ -4,6 +4,7 @@ import type { NewsItem } from '../api'
 import { api } from '../api'
 import { newsHeadline } from '../newsLogic'
 import { useNews } from '../newsStore'
+import { useVisibilityPoll } from '../hooks/useVisibilityPoll'
 import { readStorageJSON, writeStorageJSON } from '../safeStorage'
 import { hashHref } from './stateViewsModel'
 import {
@@ -249,15 +250,15 @@ export function NotificationCenter() {
     window.addEventListener('resize', schedule)
     window.addEventListener('scroll', schedule, { capture: true, passive: true })
     window.addEventListener('hashchange', schedule)
-    const timer = window.setInterval(schedule, 1000)
     return () => {
       window.removeEventListener('resize', schedule)
       window.removeEventListener('scroll', schedule, { capture: true })
       window.removeEventListener('hashchange', schedule)
-      window.clearInterval(timer)
       if (frame) window.cancelAnimationFrame(frame)
     }
   }, [toasts.length, checkDock])
+  // 页面数据是异步画出来的（例如首页第三行），有通知时每秒再看一次。
+  useVisibilityPoll(() => checkDock(), toasts.length > 0 ? 1000 : null)
 
   const { expanded: shown, overflow } = pickExpanded(toasts.filter(toast => !hidden.has(toast.key)), expandAll ? MAX_TOASTS : 1,
     toast => (toast.item?.codes ?? []).some(code => /^\d{6}$/.test(code)))
