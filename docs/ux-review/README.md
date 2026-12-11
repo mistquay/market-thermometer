@@ -114,6 +114,8 @@
 | `run-backtest` / `conclusion` | 运行回测按钮 / 回测结果第一行白话结论 | S9 |
 | `risk-quota` | 模拟盘风控额度进度条（每条一个） | S10 |
 | `rebalance` | “按建议调仓”入口 | S10 |
+| `panel-conclusion` | `Panel` 面板头下的一行结论（V12，Panel v3 的 `conclusion`） | 视觉层级 |
+| `style-compass` / `calendar-events` | 估值与历史页的市场风格罗盘 / 事件日历的事件列表（V12 迁到 Panel v3） | 研究区、S10 |
 
 证券一律通过链接到 `#/quote/...` 或 `#/watch/...` 的元素展示；裸代码检查会扫描这些链接。
 
