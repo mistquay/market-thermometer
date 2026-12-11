@@ -221,7 +221,7 @@ export type CoreInput = {
 }
 export type ModelHealth = { status: 'green' | 'yellow' | 'red' | 'insufficient'; message: string; generatedAt: string; sufficient?: boolean; reason?: string; periods: { key: string; label: string; from: string; to: string; thermometer: number; layered: number; valuation: number; hold: number; ma200: number; excessValuation: number; excessHold: number; excessMA200: number; maxDDDiff: number; sharpeDiff: number }[] }
 
-export type TrackRecordKind = 'position' | 'timing' | 'alert' | 'screener' | 'news' | 'unusual'
+export type TrackRecordKind = 'position' | 'timing' | 'alert' | 'screener' | 'news' | 'unusual' | 'news_ai'
 export type TrackRecordVerdict = 'beats_baseline' | 'lags_baseline' | 'insufficient'
 export type TrackRecordStrategy = { name: string; label: string; cagr: number; totalRet: number; maxDD: number }
 /** 信号战绩（V6 /api/track-record）：回测与上线后的真实跟踪分开；样本不足时上线部分只有次数。 */
