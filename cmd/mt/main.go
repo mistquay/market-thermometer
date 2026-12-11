@@ -80,6 +80,8 @@ func main() {
 		err = cmdDoctor(os.Args[2:])
 	case "mcp":
 		err = cmdMCP(os.Args[2:])
+	case "probe":
+		err = cmdProbe(os.Args[2:])
 	case "version", "-v", "--version":
 		fmt.Printf("mt %s (commit %s, built %s)\n", version, commit, buildDate)
 		return
@@ -93,7 +95,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "脉图投研 Market Terminal (mt) — 本地多市场量化投研与模拟交易终端")
-	fmt.Fprintln(os.Stderr, "用法: mt serve|sync|breadth|score|config|plugin|crypto|news|tdx|calendar|mcp|polymarket|pmbook|pmeval|gapfill|import-bars|ext-backfill|hashpw|healthcheck|doctor|version [-db data/mt.db] [-listen 127.0.0.1:8080]")
+	fmt.Fprintln(os.Stderr, "用法: mt serve|sync|breadth|score|config|plugin|crypto|news|tdx|calendar|mcp|polymarket|pmbook|pmeval|gapfill|import-bars|ext-backfill|hashpw|healthcheck|doctor|probe|version [-db data/mt.db] [-listen 127.0.0.1:8080]")
 	os.Exit(2)
 }
 
