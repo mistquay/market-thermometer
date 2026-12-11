@@ -95,7 +95,10 @@ export function CryptoPerpView({ symbol, perpEnabled, perpSymbols, perpVenues, p
   const venue = panelVenue(pageVenue, perpVenues)
   return (
     <>
-      <AIInsightCard kind="crypto_derivatives" subject={perpInsightSubject(symbol, venue)} title="资金费率与多空比说明了什么" />
+      {/* 引用悬停浮层是隐藏的绝对定位元素，靠右的引用会把窄屏页面撑出横向滚动；横向裁掉（ui/AIInsight 的问题已报给 P2）。 */}
+      <div className="overflow-x-clip">
+        <AIInsightCard kind="crypto_derivatives" subject={perpInsightSubject(symbol, venue)} title="资金费率与多空比说明了什么" />
+      </div>
       <CryptoPerpPanel symbol={symbol} perpEnabled={perpEnabled} perpSymbols={perpSymbols} perpVenues={perpVenues} pageVenue={pageVenue} market={market} />
     </>
   )
