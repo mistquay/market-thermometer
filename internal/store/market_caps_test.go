@@ -1,0 +1,48 @@
+package store
+
+import (
+	"context"
+	"math"
+	"testing"
+)
+
+// v4 P4：市值换算基数取扫描日之前最近一个有估值的交易日（两种分析库引擎同一 SQL）。
+func TestMarketCapBases(t *testing.T) {
+	st := openBoardsStore(t)
+	ctx := context.Background()
+	for _, q := range []string{
+		`INSERT INTO stock_bar(code,d,close,mult,source) VALUES ('600519',20261209,1500,1,'t'),('600519',20261210,1520,1,'t'),('600519',20261211,1530,1,'t'),('000001',20261210,12,1,'t')`,
+		`INSERT INTO stock_daily_ext(code,d,total_mv,float_mv) VALUES ('600519',20261209,1.5e12,1.5e12),('600519',20261210,1.52e12,1.52e12),('600519',20261211,1.53e12,1.53e12),('000001',20261210,2.4e11,NULL),('000002',20261001,1e10,1e10)`,
+	} {
+		if _, err := st.duck.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bases, err := st.MarketCapBases(ctx, "2026-12-11")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := bases["600519"]; b.Day != 20261210 || b.TotalMV != 1.52e12 || b.Close != 1520 {
+		t.Fatalf("应取扫描日之前最近一天：%+v", b)
+	}
+	if b := bases["000001"]; b.Day != 20261210 || b.FloatMV != 0 {
+		t.Fatalf("流通市值缺失应为 0：%+v", b)
+	}
+	if _, ok := bases["000002"]; ok {
+		t.Fatal("超过 30 天没更新的估值不应给市值")
+	}
+	total, float := IntradayCaps(bases["600519"], 1550.4, 1520)
+	if math.Abs(total-1.52e12*1550.4/1520) > 1 || math.Abs(float-total) > 1 {
+		t.Fatalf("市值换算：%v %v", total, float)
+	}
+	// 停牌（现价 0）按昨收；基数日收盘缺失时退回按昨收比例。
+	if total, _ := IntradayCaps(MarketCapBase{TotalMV: 100, Close: 10}, 0, 10); total != 100 {
+		t.Fatalf("停牌按昨收：%v", total)
+	}
+	if total, _ := IntradayCaps(MarketCapBase{TotalMV: 100}, 11, 10); math.Abs(total-110) > 1e-9 {
+		t.Fatalf("无基数收盘价：%v", total)
+	}
+	if total, _ := IntradayCaps(MarketCapBase{TotalMV: 100}, 0, 0); total != 0 {
+		t.Fatalf("没有价格不给市值：%v", total)
+	}
+}
