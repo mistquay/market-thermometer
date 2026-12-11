@@ -33,11 +33,11 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
     <section className="panel" aria-label="我的今天" data-ux-block="my-day">
       <div className="panel-head border-b border-[var(--line)]">
         <h2 className="m-0 text-sm font-semibold">我的今天</h2>
-        {data && <span className="muted text-xs">自选 {counts.watch ?? 0} · 持仓 {counts.hold ?? 0}</span>}
+        {data && (counts.mine ?? 0) > 0 && <span className="muted text-xs">自选 {counts.watch ?? 0} · 持仓 {counts.hold ?? 0}</span>}
         <div className="ml-auto seg" role="group" aria-label="筛选">
           {([['all', '全部'], ['hold', '持仓'], ['watch', '自选']] as const).map(([key, label]) => {
             const n = data ? filterRows(data.rows, key).filter((r) => r.reasons.length > 0).length : 0
-            return <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}{data ? ` ${n}` : ''}</button>
+            return <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}{data && (counts.mine ?? 0) > 0 ? ` ${n}` : ''}</button>
           })}
         </div>
       </div>
