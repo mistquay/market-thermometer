@@ -132,10 +132,10 @@ type cloudNode struct {
 	Stocks   [][]any      `json:"stocks,omitempty"`
 
 	weighted, weight float64 // 加权涨跌的分子、分母（流通市值，缺时成交额）
-	rows             []cloudRow
+	rows             []cloudSecurityRow
 }
 
-type cloudRow struct {
+type cloudSecurityRow struct {
 	code string
 	st   job.HomeStock
 	size float64
@@ -200,7 +200,7 @@ func buildCloudModel(in cloudModelInput) cloudModel {
 			m.NoSize++
 			size = 0
 		}
-		n.rows = append(n.rows, cloudRow{code: code, st: st, size: size})
+		n.rows = append(n.rows, cloudSecurityRow{code: code, st: st, size: size})
 		n.Count++
 		n.Amount += st.Amount
 		n.Size += size
