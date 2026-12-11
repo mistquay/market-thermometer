@@ -100,8 +100,8 @@ test('选股方案战绩带“复算”链接：原样方案带进多因子回�
       strategy: { name: 'big-value', label: '便宜的大公司', cagr: 0.08, totalRet: 0.26, maxDD: -0.21 }, baseline: { name: 'hs300', label: '沪深300', cagr: 0.055, totalRet: 0.17, maxDD: 0 } } })
   const view = trackRecordView(data, NOW)
   assert.match(view.title, /37 次调仓，其中 35 次选出股票/)
-  assert.ok(view.replay?.startsWith('#/backtest?'))
-  const mf = JSON.parse(new URLSearchParams(view.replay.split('?')[1]).get('mf'))
+  const mf = view.replay
+  assert.ok(mf)
   // 默认值（成交额下限 3000 万、单行业 3 只）与方案不同的字段必须显式带上，回测页才会与卡片同口径
   assert.equal(mf.from, '2023-12-11')
   assert.equal(mf.to, '2026-12-10')

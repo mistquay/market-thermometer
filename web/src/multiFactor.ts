@@ -69,10 +69,10 @@ export function multiFactorHref(prefill?: Partial<MultiFactorSpec>): string {
   return `#/backtest?${q.toString()}`
 }
 
-/** 选股方案战绩的复算链接：把后台回测原样方案带进多因子回测页（字段经 parsePrefill 同一套校验）。 */
-export function replayHref(spec: Partial<MultiFactorSpec> | undefined): string | undefined {
+/** 选股方案战绩的复算预填：后台回测的原样方案经 parsePrefill 同一套校验，交给 multiFactorHref 生成站内链接。 */
+export function replayPrefill(spec: Partial<MultiFactorSpec> | undefined): Partial<MultiFactorSpec> | undefined {
   const prefill = spec ? parsePrefill(JSON.stringify(spec)) : undefined
-  return prefill?.weights ? multiFactorHref(prefill) : undefined
+  return prefill?.weights ? prefill : undefined
 }
 
 // 解析 URL 中的预填参数：只接受已知字段与合法取值，其余丢弃。
