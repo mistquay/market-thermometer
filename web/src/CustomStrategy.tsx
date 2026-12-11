@@ -31,12 +31,13 @@ import StrategyDiagnostics, { StrategyYearly } from './StrategyDiagnostics'
 import StrategyDraft from './StrategyDraft'
 import TradeDetails from './TradeDetails'
 
+import type { BacktestTarget } from './backtestRoute'
 import { copySpec, DEFAULT_SPEC, describeRules, IndexOptions, RULE_DEFS, RuleRow } from './CustomStrategyRules'
 import CryptoTargetPicker from './CryptoTargetPicker'
 import { CRYPTO_BACKTEST_NOTE, cryptoRuleIssues } from './cryptoTarget'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { ErrorState } from './ui/StateViews'
-export default function CustomStrategy({ initialStrategyId }: { initialStrategyId?: number }) {
+export default function CustomStrategy({ initialStrategyId, initialTarget }: { initialStrategyId?: number; initialTarget?: BacktestTarget }) {
   const [spec, setSpec] = useState<CustomSpec>(DEFAULT_SPEC)
   const [editingId, setEditingId] = useState<number | undefined>(undefined)
   const [stratName, setStratName] = useState('越跌越买 · 分批建仓')
@@ -120,7 +121,20 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
   useEffect(() => {
     let active = true
     const library = loadLibrary()
-    if (!initialStrategyId) void run(DEFAULT_SPEC)
+    if (!initialStrategyId && initialTarget) {
+      // v4 P12：?target=stock:600519 预填标的（P13 命令面板“回测这只”）；先查名称，查不到就用代码，照常回测。
+      const { kind, code } = initialTarget
+      const withTarget = (name: string) => {
+        if (!active) return
+        const next: CustomSpec = { ...copySpec(DEFAULT_SPEC), target: { kind, code, name } }
+        setSpec(next)
+        void run(next)
+      }
+      api.searchSecurities(code).then(
+        (r) => withTarget(r.items.find((x) => x.code === code && x.kind === kind)?.name || code),
+        () => withTarget(code),
+      )
+    } else if (!initialStrategyId) void run(DEFAULT_SPEC)
     else void library.then(items => {
       if (!active || items === null) return
       const item = items.find(row => row.id === initialStrategyId)
@@ -128,7 +142,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
       else setError('该自定义策略已不存在。')
     })
     return () => { active = false }
-  }, [applySaved, initialStrategyId, loadLibrary, run])
+  }, [applySaved, initialStrategyId, initialTarget, loadLibrary, run])
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {

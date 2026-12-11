@@ -224,7 +224,7 @@ export default function Backtest() {
   // WP-8 U9：切换工作台时写回 #/backtest?workbench=…；策略 id、轮动池与多因子预填只属于进入时的工作台，一并清掉。
   const setWorkbench = useCallback((next: Workbench) => {
     setWorkbenchState(next)
-    replaceHashQuery('backtest', { workbench: next === 'thermo' ? null : next, strategy: null, universe: null, mf: null, screen: null })
+    replaceHashQuery('backtest', { workbench: next === 'thermo' ? null : next, strategy: null, universe: null, mf: null, screen: null, target: null })
   }, [])
   const thermoStarted = useRef(false)
 
@@ -850,7 +850,7 @@ export default function Backtest() {
 
       <Suspense fallback={<div className="panel muted">正在加载策略工作台…</div>}>
       {workbench === 'custom' ? (
-        <CustomStrategy key={launch.strategyId ?? 'custom'} initialStrategyId={launch.workbench === 'custom' ? launch.strategyId : undefined} />
+        <CustomStrategy key={launch.strategyId ?? (launch.target ? `${launch.target.kind}:${launch.target.code}` : 'custom')} initialStrategyId={launch.workbench === 'custom' ? launch.strategyId : undefined} initialTarget={launch.target} />
       ) : workbench === 'rotation' ? (
         <RotationStrategy key={`${launch.strategyId ?? ''}:${launch.pool?.join(',') ?? ''}`} initialPool={launch.pool} initialStrategyId={launch.workbench === 'rotation' ? launch.strategyId : undefined} />
       ) : workbench === 'multifactor' ? (
