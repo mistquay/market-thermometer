@@ -87,29 +87,66 @@ export const STRATEGY_HELP: Record<string, HelpEntry> = {
     track: '按样本外成绩排序；保存的参数集需要确认后才生效。',
     terms: ['outSample', 'sharpe', 'maxDD'],
   },
+  // v4 P12：战绩页“怎么用这张表”、择时信号、回测“收益从哪来”。
+  'track-howto': {
+    title: '怎么用这张表',
+    what: '信号战绩页第一行下的三句用法，旁边是“AI 解读这张表”：没配模型时是规则摘要（分档统计、谁跑赢基线、上线样本够不够）。',
+    aim: 'risk',
+    helps: '不用逐行读表，先知道哪类信号可以多参考、哪类先别依赖；每个数字都能悬停看原值。',
+    source: '信号战绩总览（与下面的表同一份数据）；规则摘要按固定模板生成，AI 解读只复述分档、不改分档。',
+    track: '就在这页；每行的“为什么这样分档”写着命中的规则。',
+    terms: ['baseline', 'liveTrack', 'sampleSize', 'excess'],
+  },
+  'timing-signals': {
+    title: '择时信号',
+    what: '温度计的底部 / 顶部信号流程（先进入观察或警戒区，再等企稳或拐头确认），以及当前所处阶段和历史上每一次信号。',
+    aim: 'risk',
+    helps: '知道现在离“正式信号”还有几步，避免下跌途中过早抄底、上涨途中过早卖飞；信号次数少是设计如此（每年 1–3 次）。',
+    source: '温度计每日收盘后计算；按线上生效参数。',
+    track: '择时信号的战绩在本页上面的总览表。',
+    trackPage: 'signals',
+    terms: ['signal', 'temperature', 'hitRate'],
+  },
+  'backtest-breakdown': {
+    title: '收益从哪来',
+    what: '回测结论下的规则拆解：每年的收益和基准比、贡献最大的 3 次调仓（调到多少仓位、之后到下一次调仓赚了多少）、拖累最大的一次。旁边是 AI 在同一份拆解上的解释。',
+    aim: 'risk',
+    helps: '看清收益是不是集中在一两年或一两次调仓：靠一次碰巧躲过大跌撑起来的成绩，换个年份很可能不灵。',
+    source: '由本次回测结果计算（调仓指目标仓位相对上次调仓变动 ≥5 个百分点，持有期按成交口径顺延）；AI 解释只针对线上生效参数 + 默认设置的回测，数字都能核对。',
+    track: '这条规则上线后的表现在信号战绩。',
+    trackPage: 'signals',
+    terms: ['cagr', 'excess', 'benchmark', 'rebalanceDay'],
+  },
 }
+
+/** 信号战绩页第一行下的“怎么用这张表”（三句话）。 */
+export const TRACK_HOWTO: string[] = [
+  '先看分档：值得信的多参考，待观察的先看着、别重仓依赖，不建议参考的照着做大概率不如简单办法。',
+  '回测是过去的成绩，上线是开始记录以来的真实跟踪；两者冲突时以上线为准，上线满 30 次到期才给比率。',
+  '右上角切换 5 / 20 / 60 日，看信号发出后多久见效；点每行的分档原因，看它命中了哪条规则。',
+]
 
 export const STRATEGY_PAGES: Record<string, PageHelpEntry> = {
   signals: {
     title: '信号战绩',
     summary: '系统给出的每一种提示（仓位、择时、选股、资讯），过去和上线后到底准不准。',
     steps: [
-      '先读最上面的一句话：哪些信号跑赢了基线、哪些样本不够。',
+      '先读最上面的一句话和“AI 解读这张表”：哪些信号跑赢了基线、哪些样本不够（没配模型时是规则摘要）。',
       '看“仓位建议靠不靠谱”，决定首页的建议仓位要不要照做。',
-      '在总览表里按信号比较回测与上线后表现，样本不足的先观察。',
+      '在总览表里按信号比较回测与上线后表现，样本不足的先观察；点分档原因看命中了哪条规则。',
       '想改规则就去策略回测验证，别直接改了就用。',
     ],
-    blocks: ['conclusion-overview', 'position-verdict', 'track-overview', 'backtest-entry'],
+    blocks: ['conclusion-overview', 'track-howto', 'position-verdict', 'track-overview', 'backtest-entry', 'timing-signals'],
   },
   backtest: {
     title: '策略回测',
     summary: '把一套买卖规则放到历史里跑一遍，看收益、回撤，以及有没有跑赢基准和简单基线。',
     steps: [
-      '选择策略类型（温度计、自定义因子、ETF 轮动、多因子）并调整参数。',
+      '选择策略类型（温度计、自定义因子、ETF 轮动、多因子），在左栏“常用”里调起点、费率和仓位；样本外、成交口径等在“高级设置”里。',
       '设置起始日期、样本外分割点、交易成本，点“运行回测”。',
-      '先读第一行白话结论，再看净值曲线、回撤和交易明细。',
+      '先读第一行白话结论，再看“收益从哪来”（按年、贡献最大的调仓）和 AI 解释；需要时点结论右上角的“AI 挑刺评审”。',
       '重点看样本外：样本外也好，才说明规则不是事后拟合出来的。',
     ],
-    blocks: ['run-backtest', 'conclusion', 'rule-note'],
+    blocks: ['run-backtest', 'conclusion', 'rule-note', 'backtest-breakdown'],
   },
 }

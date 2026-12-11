@@ -7,6 +7,7 @@ import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_SHORT } f
 import { useChartTheme } from './hooks/useChartTheme'
 import { ErrorState, LoadingState, EmptyState } from './ui/StateViews'
 import { zeroSignalReason } from './pages/strategy/trackOverviewModel'
+import { HelpTip } from './ui/HelpTip'
 
 const FILTERS = [
   { key: 'signal', label: '正式买卖信号', types: ['BUY_DIP', 'SELL_PEAK'] },
@@ -63,10 +64,10 @@ export default function Signals() {
   const degradedDays = data.events.filter((e) => e.type === 'DATA_DEGRADED').length
 
   return (
-    <section id="timing-signals" aria-label="择时信号" className="flex flex-col gap-3">
+    <section id="timing-signals" aria-label="择时信号" className="flex flex-col gap-3" data-ux-block="timing-signals" data-help-key="timing-signals">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="m-0 text-base font-semibold">择时信号</h2>
+          <h2 className="m-0 flex items-center gap-1 text-base font-semibold">择时信号<HelpTip helpKey="timing-signals" label="择时信号" /></h2>
           <p className="sub mt-1">
             把左侧「冰点/过热观察」与右侧「企稳/回落确认」分成两步，避免下跌途中过早抄底、上涨途中过早卖飞。
           </p>

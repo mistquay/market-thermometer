@@ -1169,3 +1169,9 @@ export type NewsAIHorizon = { horizon: number; n: number; hitRate: number | null
 export type NewsAITrack = { count: number; since?: string; minSamples: number; horizon: number; sufficient: boolean; horizons: NewsAIHorizon[]; text: string; basis: string }
 export type NewsAIResp = NewsAIStatus & { track: NewsAITrack }
 export type NewsTodayTop = { items: NewsItemWithAI[]; total: number; watching: number; since: number; ai: NewsAIStatus }
+
+// ---- v4 P12：回测收益拆解（POST /api/backtest 的 breakdown，按策略名）----
+export type BtYearReturn = { year: string; ret: number; bench: number | null; days: number; partial: boolean }
+export type BtRebalance = { date: string; until: string; from: number; to: number; ret: number; bench: number | null }
+export type BtBreakdown = { benchName?: string; years: BtYearReturn[]; rebalances: number; top: BtRebalance[]; worst: BtRebalance | null }
+export type BacktestRespWithBreakdown = BacktestResp & { breakdown?: Record<string, BtBreakdown> }

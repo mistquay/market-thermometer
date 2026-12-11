@@ -109,11 +109,19 @@ func (s *Server) trackOverview(w http.ResponseWriter, r *http.Request) {
 		}
 		horizon = h
 	}
-	ctx := r.Context()
-	p, err := s.store.ActiveParams(ctx, s.now())
+	resp, err := s.buildTrackOverview(r.Context(), horizon)
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// buildTrackOverview 汇总信号战绩总览（只读）；v4 P12 的“AI 解读这张表”事实包也用它。
+func (s *Server) buildTrackOverview(ctx context.Context, horizon int) (trackOverviewResponse, error) {
+	p, err := s.store.ActiveParams(ctx, s.now())
+	if err != nil {
+		return trackOverviewResponse{}, err
 	}
 	version := p.Version()
 	res, reason := s.thermometerBacktest(ctx)
@@ -131,8 +139,7 @@ func (s *Server) trackOverview(w http.ResponseWriter, r *http.Request) {
 	timRow.Backtest = timingOverviewStats(res, reason, horizon)
 	for _, row := range []*trackOverviewRow{&posRow, &timRow} {
 		if err := s.fillTrackLive(ctx, row, version, horizon); err != nil {
-			writeInternal(w, http.StatusInternalServerError, err)
-			return
+			return trackOverviewResponse{}, err
 		}
 		rows = append(rows, *row)
 	}
@@ -146,8 +153,7 @@ func (s *Server) trackOverview(w http.ResponseWriter, r *http.Request) {
 			Desc: "每天收盘后按这个方案选出的前几只"}
 		row.Backtest = s.presetOverviewStats(ctx, preset)
 		if err := s.fillTrackLive(ctx, &row, "", horizon); err != nil {
-			writeInternal(w, http.StatusInternalServerError, err)
-			return
+			return trackOverviewResponse{}, err
 		}
 		rows = append(rows, row)
 	}
@@ -157,8 +163,7 @@ func (s *Server) trackOverview(w http.ResponseWriter, r *http.Request) {
 		row := trackOverviewRow{Kind: ev.kind, Label: ev.label, Desc: ev.desc, Group: "event",
 			Backtest: trackOverviewStats{Note: "没有历史回放，战绩从上线开始累计"}}
 		if err := s.fillTrackLive(ctx, &row, "", horizon); err != nil {
-			writeInternal(w, http.StatusInternalServerError, err)
-			return
+			return trackOverviewResponse{}, err
 		}
 		rows = append(rows, row)
 	}
@@ -167,7 +172,7 @@ func (s *Server) trackOverview(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		counts[row.Tier]++
 	}
-	writeJSON(w, http.StatusOK, trackOverviewResponse{Horizon: horizon, MinSamples: job.TrackMinSamples, Rows: rows, Counts: counts})
+	return trackOverviewResponse{Horizon: horizon, MinSamples: job.TrackMinSamples, Rows: rows, Counts: counts}, nil
 }
 
 // fillTrackLive 补上线战绩、verdict 与分档。
