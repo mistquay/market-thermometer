@@ -200,6 +200,7 @@ pnpm --dir web build
 - [部署与运维指南](docs/deploy.md) — Docker Compose（推荐）、Caddy HTTPS 反代、备份与二进制 + systemd 备选方式
 - [A 股模拟盘口径说明](docs/sim.md) — 撮合规则、除权折算、成本与核心风控
 - [个股估值口径](docs/valuation.md) — 总市值、PE(TTM)、PB、股息率的免费数据来源、点时口径与实测误差
+- [A 股盘中行情引擎](docs/quote-engine.md) — 通达信主腾讯备、焦点 1.5 秒、分时与当前 K 服务端合成、逐笔增量、SSE 主题与节流、配置与实测
 - [外部插件协议规范](docs/plugin-protocol.md) — stdio JSON-RPC 2.0 插件协议与 Python 示例（见 `examples/plugins/`）
 - [外部数据导入格式](docs/import.md) — 自定义 CSV 日线与事件导入说明
 - [Polymarket 模块文档](docs/polymarket.md) — 盘口采集、公允定价、评估回放与套利监控
