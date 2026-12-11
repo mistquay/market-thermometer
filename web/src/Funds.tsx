@@ -8,6 +8,7 @@ import { useTheme } from './theme'
 import { useLatest } from './hooks/useLatest'
 import { KpiStrip, type KpiTone } from './ui/KpiStrip'
 import { EmptyState } from './ui/StateViews'
+import { jobLogView } from './jobLabels'
 
 const RANGES = [
   { key: '3m', label: '3 月', days: 90 },
@@ -340,7 +341,7 @@ export default function Funds() {
           {error}
         </div>
       )}
-      {job && job.kind === 'funds' && job.log && job.log.length > 0 && <pre className="log panel">{job.log.join('\n')}</pre>}
+      {job && job.kind === 'funds' && job.log && job.log.length > 0 && <pre className="log panel">{jobLogView(job.log).lines.join('\n')}</pre>}
 
       {watched.length === 0 ? (
         <EmptyState className="panel py-16" title="还没有自选基金" hint="搜索基金代码或名称添加（场外基金也行），再点「同步净值」获取历史曲线，就能和指数、ETF 一起比较收益与回撤。"
