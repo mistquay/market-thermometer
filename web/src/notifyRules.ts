@@ -270,3 +270,13 @@ export function notifyStackBox(viewport: { width: number; height: number }, heig
 export function shouldDockNotices(stack: Box, avoid: Box[], viewport: { width: number; height: number }): boolean {
   return avoid.some(b => b.bottom > 0 && b.top < viewport.height && b.right > 0 && b.left < viewport.width && b.right > b.left && b.bottom > b.top && boxesOverlap(stack, b))
 }
+
+/**
+ * v4 P18 补充：悬浮通知放在哪。不挡内容时照常在右下角浮出（float）；首页宽屏会挡住首屏四块时，改在右上角顶栏下方
+ * 以一行紧凑提示出现（top：标题加级别，点一下直达；30 秒后和其他页面一样收进铃铛）；其他页面会挡内容时收进铃铛（bell）。
+ */
+export type NoticePlacement = 'float' | 'top' | 'bell'
+export function noticePlacement(docked: boolean, page: string, viewportWidth: number): NoticePlacement {
+  if (!docked) return 'float'
+  return page === 'overview' && viewportWidth >= NOTIFY_WIDE_PX ? 'top' : 'bell'
+}

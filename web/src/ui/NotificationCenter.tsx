@@ -5,12 +5,13 @@ import { api } from '../api'
 import { newsHeadline } from '../newsLogic'
 import { useNews } from '../newsStore'
 import { useVisibilityPoll } from '../hooks/useVisibilityPoll'
+import { resolveHash } from '../navigationModel'
 import { readStorageJSON, writeStorageJSON } from '../safeStorage'
 import { hashHref } from './stateViewsModel'
 import {
   RESTORE_WINDOW_MS, foldAfterOpen, revealOnPush, TOAST_AUTO_HIDE_MS, categoryLabel, clusterKey, createLimiter, importanceLabel, inQuietHours, notifyAllows, notifyTarget,
   pickExpanded, planNotify, rememberSeen, securityNewsHref, sourceCount, toastSticky,
-  NOTIFY_AVOID_SELECTORS, NOTIFY_AVOID_WIDE_SELECTORS, NOTIFY_WIDE_PX, URGENT_FOLD_MS, notifyStackBox, shouldDockNotices, type Box,
+  NOTIFY_AVOID_SELECTORS, NOTIFY_AVOID_WIDE_SELECTORS, NOTIFY_WIDE_PX, URGENT_FOLD_MS, noticePlacement, notifyStackBox, shouldDockNotices, type Box,
 } from '../notifyRules'
 import { SecName } from './SecName'
 import './notify.css'
@@ -226,10 +227,20 @@ export function NotificationCenter() {
   const stackRef = useRef<HTMLElement>(null)
   const lastHeight = useRef(0)
   const [docked, setDocked] = useState(false)
+  // 首页宽屏会挡住时改在右上角出一行（noticePlacement）：要知道当前页面与视口宽度。
+  const [page, setPage] = useState(() => (typeof location === 'undefined' ? '' : resolveHash(location.hash).page))
+  const [viewportWidth, setViewportWidth] = useState(() => (typeof window === 'undefined' ? 0 : window.innerWidth))
+  useEffect(() => {
+    const onHash = () => setPage(resolveHash(location.hash).page)
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
   // count：当前通知条数（布局阶段 toastsRef 还没更新，由调用方传入）。
   const checkDock = useCallback((count: number) => {
     if (typeof window === 'undefined' || count === 0) { setDocked(false); return }
     const viewport = { width: window.innerWidth, height: window.innerHeight }
+    setViewportWidth(viewport.width)
+    // 只量右下角的那一组（右上角的紧凑提示不参与判断，否则会在两处之间来回跳）。
     const el = stackRef.current
     let stack: Box
     if (el && el.childElementCount > 0) {
@@ -264,7 +275,8 @@ export function NotificationCenter() {
 
   const { expanded: shown, overflow } = pickExpanded(toasts.filter(toast => !hidden.has(toast.key)), expandAll ? MAX_TOASTS : 1,
     toast => (toast.item?.codes ?? []).some(code => /^\d{6}$/.test(code)))
-  const folded = docked ? toasts : [...toasts.filter(toast => hidden.has(toast.key)), ...overflow]
+  const placement = noticePlacement(docked, page, viewportWidth)
+  const folded = placement === 'bell' ? toasts : [...toasts.filter(toast => hidden.has(toast.key)), ...overflow]
   const urgent = folded.filter(toast => toast.sticky && toast.items.some(item => item.importance >= 3)).length
   // 顶栏铃铛：收起（或没浮出来）的通知条数与紧急条数，紧急的给出最新一条的标题（铃铛的提示文字）。
   const urgentHeadline = (() => {
@@ -278,7 +290,7 @@ export function NotificationCenter() {
   useEffect(() => {
     if (foldedAck === ackSeen.current) return
     ackSeen.current = foldedAck
-    const gone = new Set(docked ? toastsRef.current.map(toast => toast.key) : [...hiddenRef.current])
+    const gone = new Set(placement === 'bell' ? toastsRef.current.map(toast => toast.key) : [...hiddenRef.current])
     for (const toast of toastsRef.current) {
       if (!gone.has(toast.key)) continue
       if (toast.kind === 'item') remember(toast.key)
@@ -288,9 +300,19 @@ export function NotificationCenter() {
     hiddenRef.current = new Set([...hiddenRef.current].filter(key => !gone.has(key)))
     setHidden(hiddenRef.current)
     setToasts(list => list.filter(toast => !gone.has(toast.key)))
-  }, [foldedAck, docked, remember])
+  }, [foldedAck, placement, remember])
 
-  if (toasts.length === 0 || docked) return null
+  if (toasts.length === 0 || placement === 'bell') return null
+  if (placement === 'top') {
+    // 首页宽屏：右上角顶栏下方一行（级别 + 标题），宽度只压住市场带最右一格的标题栏一角；点一下直达，30 秒后收进铃铛。
+    // 收起的不在这里出小条（铃铛上有红点和条数）。
+    if (shown.length === 0) return null
+    return (
+      <section className="notify-stack notify-top" aria-label="资讯通知" aria-live="polite" data-notify-placement="top">
+        {shown.slice(0, 1).map(toast => <ToastCard key={toast.key} toast={toast} onDismiss={() => dismiss(toast.key)} onFold={() => fold(toast.key)} onOpen={href => open(toast, href)} />)}
+      </section>
+    )
+  }
   return (
     <section ref={stackRef} className="notify-stack" aria-label="资讯通知" aria-live="polite">
       {folded.length > 0 && (

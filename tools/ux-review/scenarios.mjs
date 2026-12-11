@@ -102,7 +102,7 @@ export const SCENARIOS = [
         // 同时弹出多条时，优先点带相关股票的那条（“未读汇总”没有关联证券，点了只会去资讯页，测不到本场景）
         const all = h.page.locator('[data-ux-block="notification"]')
         for (let i = 0, n = await all.count(); i < n; i++) {
-          if (await all.nth(i).locator(SEC_LINK).count()) {
+          if (await all.nth(i).locator(SEC_LINK).first().isVisible().catch(() => false)) {
             if (i > 0) h.note(`共 ${n} 条通知，选第 ${i + 1} 条带相关股票的通知`)
             toast = all.nth(i)
             break
@@ -110,7 +110,8 @@ export const SCENARIOS = [
         }
         await h.shot('notification')
         const link = toast.locator(SEC_LINK).first()
-        if (await link.count()) await h.click(link, '点击通知里的相关股票')
+        // 一行的紧凑通知（窄屏、首页右上角）不显示关联证券，点通知本身直达
+        if (await link.isVisible().catch(() => false)) await h.click(link, '点击通知里的相关股票')
         else await h.click(toast, '点击通知')
         await h.shot('target')
         const focused = await h.find(['[data-ux-block="focused-news"]'], { timeout: 5000 })

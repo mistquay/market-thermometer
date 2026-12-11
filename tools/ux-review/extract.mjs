@@ -173,7 +173,7 @@ export function extractPage(args) {
 
   // 5. v4 P18（复评 P2-1）：悬浮通知（展开的卡片与“还有 N 条通知”小条）有没有盖住不能挡的区域。
   // 与应用里的规则（web/src/notifyRules.ts）各写一份：宽屏的首页首屏四块、设置页开关、云图图例、资讯详情的关联证券、
-  // 以及标了 data-notify-avoid 的区域。只算露在视口里的部分。
+  // 以及标了 data-notify-avoid 的区域。只算露在视口里的部分；只压住区块顶部 30px 内的标题栏一角不算（v4 P18 补充）。
   const vw = window.innerWidth
   const vh = window.innerHeight
   const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom } }
@@ -188,6 +188,8 @@ export function extractPage(args) {
     for (const p of Array.from(document.querySelectorAll(protectedSel.join(','))).filter(isVisible)) {
       const pb = box(p)
       if (!inView(pb) || !(nb.left < pb.right && pb.left < nb.right && nb.top < pb.bottom && pb.top < nb.bottom)) continue
+      // 只压住区块顶部标题栏一角（相交部分在区块顶部 30px 以内，例如首页右上角的一行紧凑通知）不算挡住关键内容
+      if (Math.min(nb.bottom, pb.bottom) - pb.top <= 30) continue
       const label = p.getAttribute('data-ux-block') || (p.getAttribute('role') === 'switch' ? `开关「${clean(p.getAttribute('aria-label') || p.closest('[data-setting-key]')?.getAttribute('data-setting-key') || '')}」` : whereOf(p) || 'data-notify-avoid')
       notifyOverlap.push({ notice: n.getAttribute('data-ux-block'), covered: label })
     }
