@@ -53,7 +53,7 @@ test('validation rejects unsafe urls, masks and out-of-range numbers', () => {
   assert.match(validateAIForm({ ...form, baseUrl: 'ftp://x' }), /http/)
   assert.match(validateAIForm({ ...form, baseUrl: 'https://u:p@x.example.com/v1' }), /账号口令/)
   assert.match(validateAIForm({ ...form, baseUrl: 'https://x.example.com/v1?k=1' }), /查询参数/)
-  assert.match(validateAIForm({ ...form, model: '' }), /模型名/)
+  assert.match(validateAIForm({ ...form, model: '' }), /模型 id/)
   assert.match(validateAIForm({ ...form, temperature: 3 }), /温度/)
   assert.match(validateAIForm({ ...form, maxToolSteps: 50 }), /工具步数/)
   assert.match(validateAIForm({ ...form, apiKey: 'sk-***1234' }), /掩码/)
