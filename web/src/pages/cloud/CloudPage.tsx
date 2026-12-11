@@ -3,7 +3,7 @@ import { ChevronLeft, Search } from 'lucide-react'
 import { api } from '../../api'
 import type { CloudScopeKey, CloudSizeKey, HomeIndexQuote, HomeMarket, MarketCloud } from '../../api/types'
 import { useQuery } from '../../hooks/useQuery'
-import { pageHref } from '../../navigationModel'
+import { pageHref, resolveHash } from '../../navigationModel'
 import { readStorage, writeStorage } from '../../safeStorage'
 import { readScreenerSession, writeScreenerSession } from '../../screenerFilters'
 import { useToast } from '../../ui/Feedback'
@@ -14,7 +14,7 @@ import { CloudMap } from './CloudMap'
 import { CloudSidebar } from './CloudSidebar'
 import { CloudTooltip, prefetchCloudTooltip } from './CloudTooltip'
 import {
-  BAND_LABELS, SCOPE_ORDER, SIZE_ORDER, cloudKey, cloudPollMs, cloudQueryKey, cloudStatus, decodeCloud, headText, pctText, searchStocks, tooltipPosition,
+  BAND_LABELS, SCOPE_ORDER, SIZE_ORDER, cloudCodeParam, cloudKey, cloudPollMs, cloudQueryKey, locateTarget, cloudStatus, decodeCloud, headText, pctText, searchStocks, tooltipPosition,
   type CloudHit, type KeyState, type SortKey,
 } from './cloudModel'
 import './cloud.css'
@@ -159,14 +159,38 @@ export default function CloudPage() {
     setTip(null)
   }, [])
 
+  const scopeName = data?.scopes?.find((s) => s.key === scope)?.name ?? 'A股全图'
   const locate = useCallback((code: string) => {
-    const st = decoded?.stocks.get(code)
-    if (!st) return
-    if (zoom && st.l1 !== zoom) setZoom(null)
-    setFlash({ code, key: Date.now() })
+    if (!decoded) return
+    const t = locateTarget(decoded, code, zoom, scopeName)
     setSearching(false)
     setQuery('')
-  }, [decoded, zoom])
+    if (!t.found) {
+      toast.info(t.reason)
+      return
+    }
+    if (t.leaveZoom) setZoom(null)
+    setFlash({ code, key: Date.now() })
+  }, [decoded, zoom, scopeName, toast])
+
+  // 深链 #/cloud?code=600519（P13 命令面板“在云图中定位”）：加载时与 hash 变化时读取，数据到了再定位一次。
+  const [linked, setLinked] = useState<{ code: string; key: number } | null>(() => {
+    const code = cloudCodeParam(resolveHash(location.hash).query)
+    return code ? { code, key: Date.now() } : null
+  })
+  useEffect(() => {
+    const onHash = () => {
+      const code = cloudCodeParam(resolveHash(location.hash).query)
+      if (code) setLinked({ code, key: Date.now() })
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  useEffect(() => {
+    if (!linked || !decoded) return
+    locate(linked.code)
+    setLinked(null)
+  }, [linked, decoded, locate])
 
   // 快捷键（页面根节点带 data-letter-hotkeys：字母键不再唤起全局搜索精灵）。
   useEffect(() => {

@@ -585,6 +585,24 @@ export function searchStocks(data: CloudData, query: string, limit = 8): CloudSt
   return hits.sort((a, b) => a.score - b.score || b.s.weight - a.s.weight).slice(0, limit).map((h) => h.s)
 }
 
+/** 深链 #/cloud?code=600519（⌘K“在云图中定位”）：取查询串里的 6 位代码；没有或格式不对返回 null。 */
+export function cloudCodeParam(query: string | null | undefined): string | null {
+  const code = new URLSearchParams(query ?? '').get('code')?.trim() ?? ''
+  return /^\d{6}$/.test(code) ? code : null
+}
+
+/**
+ * 定位一只股票：在当前范围里找到就返回它所在的一级行业（放大到别的一级行业时要先退出放大）；
+ * 找不到返回给人看的原因（不在当前范围、缺行业分类时它在“其他”里也算找到）。
+ */
+export function locateTarget(data: CloudData, code: string, zoom: string | null, scopeName: string):
+  { found: true; group: string; leaveZoom: boolean } | { found: false; reason: string } {
+  const st = data.stocks.get(code)
+  if (!st) return { found: false, reason: `${code} 不在当前范围（${scopeName}）里，可以切到“A股全图”再找` }
+  if (st.weight <= 0) return { found: false, reason: `${st.name} ${code} 停牌且缺${SIZE_LABEL[data.size]}，图上没有画出` }
+  return { found: true, group: st.l1, leaveZoom: zoom != null && zoom !== st.l1 }
+}
+
 // ---------- 浮窗位置 ----------
 
 /** 浮窗跟随鼠标，靠近右 / 下边缘时翻到左 / 上，始终留 margin 在视口内。 */
