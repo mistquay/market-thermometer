@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { GLOSSARY, LABEL_TERMS, TERM_LABELS, glossary, termLabel } from './glossary.ts'
+
+// v4 方案第 9 节：术语表从 17 条回测指标扩到约 60 条，覆盖首页、看盘、选股、云图、战绩。
+test('glossary covers about 60 terms across the product', () => {
+  const n = Object.keys(GLOSSARY).length
+  assert.ok(n >= 55 && n <= 80, `glossary has ${n} terms`)
+  for (const k of ['erp', 'valuationPct', 'temperature', 'volumeRatio', 'turnoverRate', 'outerInner', 'orderRatio', 'peTTM', 'pb', 'pct5y', 'roe', 'dividendYield', 'floatMv', 'amplitude', 'hitRate', 'excess', 'outSample']) {
+    assert.ok(k in GLOSSARY, `missing ${k}`)
+  }
+})
+
+test('the original backtest terms are unchanged', () => {
+  for (const k of ['totalRet', 'cagr', 'maxDD', 'sharpe', 'sortino', 'calmar', 'infoRatio', 'turnover', 'exposure', 'switches', 'excess', 'hitRate', 'winRate', 'profitFactor', 'vol', 'outSample', 'baseline']) {
+    assert.ok(k in GLOSSARY, `original term ${k} was removed`)
+  }
+  assert.equal(glossary('maxDD'), '从最高点跌到之后最低点的最大跌幅：拿着它最难受的时候会亏多少。')
+})
+
+test('every term has a plain-language explanation and a display label', () => {
+  for (const [k, text] of Object.entries(GLOSSARY)) {
+    assert.ok(text.length >= 8 && text.length <= 120, `${k}: explanation length ${text.length}`)
+    assert.match(text, /[。）]$/, `${k}: end the explanation with a full stop`)
+    assert.ok(TERM_LABELS[k], `${k} has no display label`)
+    assert.equal(termLabel(k), TERM_LABELS[k])
+  }
+})
+
+test('label → term mapping only points at existing terms', () => {
+  for (const [label, k] of Object.entries(LABEL_TERMS)) assert.ok(k in GLOSSARY, `${label} → ${k}`)
+  assert.equal(LABEL_TERMS['量比'], 'volumeRatio')
+  assert.equal(LABEL_TERMS['PE(TTM)'], 'peTTM')
+})

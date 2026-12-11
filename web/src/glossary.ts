@@ -1,7 +1,9 @@
-// 回测与战绩页面的术语白话解释（方案第 4 节：专业术语第一次出现时给一句白话解释）。
-// 用法：<Term k="sharpe">夏普</Term>，悬停或长按看解释；纯数据，可在 Node 里测试。
+// 全站术语的白话解释（方案第 4 节“专业术语第一次出现时给一句白话解释”、v4 第 9 节“术语表扩到全站”）。
+// 用法：<Term k="sharpe">夏普</Term>，悬停或键盘聚焦看解释；HelpTip 的“相关术语”也从这里取。纯数据，可在 Node 里测试。
+// 其他包需要新术语时在 PR 里追加条目，不改已有条目（v4 方案 12.2）。
 
 export const GLOSSARY = {
+  // ---- 回测与战绩 ----
   totalRet: '整段时间一共赚了（或亏了）多少。',
   cagr: '把总收益摊到每一年，相当于每年稳定赚多少。不同长度的回测比较时看它。',
   maxDD: '从最高点跌到之后最低点的最大跌幅：拿着它最难受的时候会亏多少。',
@@ -19,6 +21,58 @@ export const GLOSSARY = {
   vol: '年化波动：净值每年大概上下晃动多少，越大越颠簸。',
   outSample: '样本外：参数定下来之后才发生的那段行情。只有样本外也好，才说明不是“事后诸葛亮”。',
   baseline: '基线：一个简单到不用动脑的办法（例如只看估值、买入持有）。复杂规则跑不赢它，就不值得用。',
+  benchmark: '基准：拿来比较的对照指数，例如沪深300。跑赢基准才说明选得好，而不只是赶上了大盘。',
+  sampleSize: '样本量：这个信号一共出现过多少次。次数太少时命中率和收益都不可靠，界面会写“样本不足”。',
+  liveTrack: '上线后跟踪：信号上线之后真实发生的表现，和回测分开统计。回测好看、上线后变差，要以上线后为准。',
+  signal: '信号：系统按固定规则给出的提示（例如“偏贵，降仓”）。每条信号都会记下来，之后统计它准不准。',
+  // ---- 今日与大盘 ----
+  temperature: '市场温度：把估值、情绪、资金等几项指标合成 0–100 的一个数。越高越“热”（偏贵），越低越“冷”（偏便宜）。',
+  erp: '股债利差：股票的盈利收益率（1 ÷ 市盈率）减去十年期国债收益率。越高说明股票相对债券越便宜。',
+  valuationPct: '估值分位：现在的估值在过去若干年里排第几。20% 表示比过去 80% 的时候都便宜。',
+  breadth: '市场广度：上涨和下跌的股票各有多少。指数涨但多数股票跌，说明只是少数大票在撑。',
+  turnoverValue: '成交额：当天全部成交的金额。放量（比平时多）说明参与的人多，缩量说明观望的人多。',
+  limitUp: '涨停 / 跌停：A 股单日涨跌幅有上限（主板 10%，创业板与科创板 20%，北交所 30%），到顶就叫涨停或跌停。',
+  positionAdvice: '仓位建议：按温度等规则算出“股票占总资金多少比例合适”。它只是规则的结论，旁边的战绩条告诉你它过去靠不靠谱。',
+  unusualMove: '盘中异动：短时间内急涨、急跌、放量或大单的股票。只是提醒你去看，不代表该买该卖。',
+  industryHeat: '行业热力：按行业汇总的涨跌幅，红色越深涨得越多、绿色越深跌得越多。',
+  // ---- 看盘 ----
+  volumeRatio: '量比：今天到现在的成交量 ÷ 过去 5 日同一时段的平均成交量。大于 1 是放量，小于 1 是缩量。',
+  turnoverRate: '换手率：今天成交的股数占流通股的比例。越高说明买卖越活跃，也越容易大起大落。',
+  amplitude: '振幅：今天最高价和最低价之差占昨收的比例，看当天上下波动有多大。',
+  outerInner: '外盘 / 内盘：外盘是主动买入（按卖价成交）的量，内盘是主动卖出（按买价成交）的量。外盘大说明买的人更急。',
+  orderRatio: '委比：五档买单和卖单的差 ÷ 两者之和。正数说明买单多，负数说明卖单多；挂单可以随时撤，仅供参考。',
+  orderBook: '五档盘口：当前排在最前面的 5 档买价、卖价和挂单量，看一眼就知道买卖双方在哪里僵持。',
+  ticks: '逐笔成交：每一笔真实成交的时间、价格和数量，比 K 线更细，能看出大单是在买还是在卖。',
+  avgPrice: '均价线：分时图上的黄线，是今天所有成交的平均价格。价格在均价线上方说明今天买入的人多数赚钱。',
+  movingAverage: '均线（MA）：最近 N 天收盘价的平均值连成的线，例如 MA5、MA20。价格站上均线通常表示趋势转强。',
+  candlestick: 'K 线：一根柱子表示一段时间的开盘、收盘、最高、最低价。红色收盘高于开盘，绿色收盘低于开盘。',
+  prevClose: '昨收：上一个交易日的收盘价。今天的涨跌幅都是和它比。',
+  dataDelay: '行情延迟：界面上的价格比交易所实际成交晚了多少秒。免费行情一般有几秒延迟，界面会如实标出。',
+  // ---- 选股与估值 ----
+  peTTM: '市盈率 PE(TTM)：股价 ÷ 最近四个季度的每股盈利。表示按现在的利润多少年能回本，越低越便宜（亏损公司没有意义）。',
+  pb: '市净率 PB：股价 ÷ 每股净资产。银行、地产这类重资产公司常用，低于 1 表示股价低于账面价值。',
+  pct5y: '5 年分位：现在的估值在过去 5 年里所处的位置。10% 表示比过去 5 年里 90% 的时候都便宜。',
+  roe: '净资产收益率 ROE：公司用股东的钱一年能赚多少。长期 15% 以上通常算好生意。',
+  dividendYield: '股息率：过去一年每股分红 ÷ 股价。相当于“持有一年能收到多少现金利息”。',
+  totalMv: '总市值：股价 × 总股本，即整家公司在股市上值多少钱。',
+  floatMv: '流通市值：股价 × 可以在市场上买卖的股数。限售股不算在内，所以通常比总市值小。',
+  industry: '行业分类：按通达信行业划分。行业内比较估值（行内分位）比全市场比较更公平。',
+  factor: '因子：用来给股票打分的一项特征，例如便宜（低 PE）、赚钱能力（高 ROE）、动量（近期涨得多）。',
+  screenerPreset: '选股方案：一组保存好的筛选条件。每个方案都会回测并跟踪上线后的表现，方便你判断信不信它。',
+  rebalanceDay: '调仓日：按方案重新挑选股票、调整持仓的日子。两次调仓之间持仓不动。',
+  // ---- 组合与模拟盘 ----
+  simAccount: '模拟盘：用虚拟资金按真实行情下单，成交、手续费、T+1 都按真实规则算，不动真钱。',
+  riskQuota: '风控额度：模拟盘对单只股票、单个行业、单日亏损等设的上限。下单前会先检查，超了就拒单。',
+  tPlusOne: 'T+1：A 股今天买入的股票，最早明天才能卖出。',
+  boardLot: '一手：A 股买入的最小单位是 100 股（科创板 200 股起），卖出时零股可以一次卖完。',
+  slippage: '滑点：下单时看到的价格和真正成交的价格之间的差，行情跳得快或成交量小时更明显。',
+  brinson: 'Brinson 归因：把组合的超额收益拆成“选对了行业”（配置）和“行业里选对了股票”（选股）两部分。',
+  // ---- 资讯 ----
+  newsImportance: '重要度：系统按来源、关键词和是否与你的自选持仓相关给资讯打的等级：一般、重要、紧急。',
+  mineRelated: '与我相关：资讯里提到了你的自选股或持仓。这类资讯默认排在前面，弹窗阈值也更低。',
+  // ---- 加密与预测 ----
+  fundingRate: '资金费率：永续合约多空双方定期互付的费用。为正时做多的人付钱给做空的人，说明看多的人更多。',
+  openInterest: '持仓量：还没有平仓的合约总量。价格涨同时持仓量增加，说明有新资金在追。',
 } as const
 
 export type GlossaryKey = keyof typeof GLOSSARY
@@ -27,8 +81,33 @@ export function glossary(k: GlossaryKey): string {
   return GLOSSARY[k]
 }
 
-/** 页面上常见的指标标签 → 术语键，用于给已有的 KPI 标签补解释。 */
+/** 术语的显示名（HelpTip“相关术语”与帮助面板列表用）；没有列出的术语用键名兜底。 */
+export const TERM_LABELS: Partial<Record<GlossaryKey, string>> = {
+  totalRet: '累计收益', cagr: '年化收益', maxDD: '最大回撤', sharpe: '夏普比率', sortino: 'Sortino 比率', calmar: 'Calmar 比率',
+  infoRatio: '信息比率', turnover: '累计换手', exposure: '平均仓位', switches: '调仓次数', excess: '超额', hitRate: '命中率',
+  winRate: '胜率', profitFactor: '盈亏比', vol: '年化波动', outSample: '样本外', baseline: '基线', benchmark: '基准',
+  sampleSize: '样本量', liveTrack: '上线后跟踪', signal: '信号',
+  temperature: '市场温度', erp: '股债利差', valuationPct: '估值分位', breadth: '市场广度', turnoverValue: '成交额', limitUp: '涨停 / 跌停',
+  positionAdvice: '仓位建议', unusualMove: '盘中异动', industryHeat: '行业热力',
+  volumeRatio: '量比', turnoverRate: '换手率', amplitude: '振幅', outerInner: '外盘 / 内盘', orderRatio: '委比', orderBook: '五档盘口',
+  ticks: '逐笔成交', avgPrice: '均价线', movingAverage: '均线', candlestick: 'K 线', prevClose: '昨收', dataDelay: '行情延迟',
+  peTTM: 'PE(TTM)', pb: 'PB', pct5y: '5 年分位', roe: 'ROE', dividendYield: '股息率', totalMv: '总市值', floatMv: '流通市值',
+  industry: '行业分类', factor: '因子', screenerPreset: '选股方案', rebalanceDay: '调仓日',
+  simAccount: '模拟盘', riskQuota: '风控额度', tPlusOne: 'T+1', boardLot: '一手', slippage: '滑点', brinson: 'Brinson 归因',
+  newsImportance: '重要度', mineRelated: '与我相关', fundingRate: '资金费率', openInterest: '持仓量',
+}
+
+export function termLabel(k: GlossaryKey): string {
+  return TERM_LABELS[k] ?? k
+}
+
+/** 页面上常见的指标标签 → 术语键，用于给已有的 KPI 标签与表头补解释（<TermLabel label="量比" />）。 */
 export const LABEL_TERMS: Record<string, GlossaryKey> = {
   累计收益: 'totalRet', 总收益: 'totalRet', 年化收益: 'cagr', 最大回撤: 'maxDD', 夏普: 'sharpe', 夏普比率: 'sharpe',
   信息比率: 'infoRatio', 年化超额: 'excess', 年化波动: 'vol', 交易胜率: 'winRate', 年化单边换手: 'turnover',
+  命中率: 'hitRate', 超额: 'excess', 样本外: 'outSample', 基线: 'baseline', 基准: 'benchmark',
+  温度: 'temperature', 市场温度: 'temperature', 股债利差: 'erp', 估值分位: 'valuationPct', 成交额: 'turnoverValue',
+  量比: 'volumeRatio', 换手: 'turnoverRate', 换手率: 'turnoverRate', 振幅: 'amplitude', 外盘: 'outerInner', 内盘: 'outerInner', 委比: 'orderRatio', 昨收: 'prevClose',
+  'PE(TTM)': 'peTTM', 市盈率: 'peTTM', PB: 'pb', 市净率: 'pb', '5年分位': 'pct5y', '5 年分位': 'pct5y', ROE: 'roe', 股息率: 'dividendYield',
+  总市值: 'totalMv', 流通市值: 'floatMv', 资金费率: 'fundingRate', 持仓量: 'openInterest',
 }
