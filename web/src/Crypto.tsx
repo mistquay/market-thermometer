@@ -671,7 +671,7 @@ export default function Crypto() {
       )}
 
       {view === 'spot' && state?.configured && symbol && (
-        <a href={pageHref('perp', { symbol })} className="panel flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm no-underline hover:border-[var(--line-strong)]" data-ux-block="crypto-perp-link">
+        <a href={pageHref('perp', { symbol })} className="panel flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm no-underline hover:border-[var(--line-strong)]" data-ux-block="crypto-perp-link" data-help-key="crypto-perp-link">
           <span className="text-[var(--ink)]">资金费率、持仓量与多空比：看多空双方谁在付费、哪边更拥挤</span>
           <span className="text-xs text-[var(--accent)]">去“永续与资金费率” →</span>
         </a>
