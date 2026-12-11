@@ -1157,3 +1157,45 @@ export type AIUsage = {
 /** JSON Merge Patch：字段名与 AppConfig 一致，只能含白名单路径（见 internal/web/config_patch.go）。 */
 export type AppConfigPatch = Record<string, unknown>
 export type AppConfigPatchResp = AppConfigSaveResp & { changed: string[] }
+
+// ---- v4 P11：一句话选股与“这组条件过去 3 年回测” ----
+/** 一句话选股里出现的行业 / 板块（kind：industry 二级行业、industry_l1 一级、industry_l3 三级、concept 概念）。 */
+export type ScreenerNLBoard = { code: string; name: string; kind: string; members: number }
+/** POST /api/screener/nl：只生成条件，不执行筛选。filters 的键与选股页查询参数一致（watched 为 "1"）。 */
+export type ScreenerNLResp = {
+  text: string
+  filters: Record<string, string>
+  /** 每个条件来自规则还是模型。 */
+  sources: Record<string, 'rule' | 'ai'>
+  /** 每个条件对应的原话片段（模型给的片段在原话里找不到时为空）。 */
+  phrases: Record<string, string>
+  /** 模糊说法的取值口径（例如“没怎么跌”按跌幅不超过 5% 理解）。 */
+  notes: Record<string, string>
+  boards: Record<string, ScreenerNLBoard>
+  /** 行业有多个候选时的其他选项（条件片里可以切换）。 */
+  alternatives?: ScreenerNLBoard[]
+  understood: string
+  ignored: { text: string; reason: string }[]
+  mode: 'rule' | 'ai'
+  model?: string
+  /** 有没解析的说法却没交给模型的原因。 */
+  fallback?: string
+  configured: boolean
+}
+export type ScreenerConditionBacktest = {
+  from: string; to: string; cagr: number; benchCAGR: number; excessCAGR: number; maxDD: number
+  rebalances: number; picked: number; eligible: number
+  usable: boolean; reason?: string; ranking: string; note: string; warnings?: string[]
+  spec: MultiFactorSpec
+}
+export type ScreenerBacktestJob = {
+  id: string
+  state: 'queued' | 'running' | 'done' | 'failed'
+  /** 排队时前面还有几个任务（含正在跑的）。 */
+  position: number
+  elapsedMs: number
+  estimateSec: number
+  error?: string
+  result?: ScreenerConditionBacktest
+}
+export type ScreenerBacktestRequest = { filters: Record<string, string>; sort: string; factorWeights?: Record<string, number>; replaces?: string }
