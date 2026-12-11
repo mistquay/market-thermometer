@@ -221,7 +221,7 @@ export default function Home() {
               {book?.configured ? `${book.stats.books.toLocaleString()}` : '未启用'}
               {book?.configured && <span className="ml-1 text-xs font-normal text-[var(--ink-2)]">快照</span>}
             </div>
-            <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
+            <div className="mt-1 text-xs text-[var(--ink-3)] mono">
               {book?.configured
                 ? `每 ${book.status.every} · ${book.status.targets.length} 目标 · ${book.stats.spots.toLocaleString()} 现货${
                     book.status.wsEnabled ? (book.status.wsSpotOk && book.status.wsBookOk ? ' · WS在线' : ' · REST回退') : ''
@@ -243,7 +243,7 @@ export default function Home() {
               {shadow ? shadow.signals : 0}
               <span className="ml-1 text-xs font-normal text-[var(--ink-2)]">条信号</span>
             </div>
-            <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
+            <div className="mt-1 text-xs text-[var(--ink-3)] mono">
               {shadow ? `实时监控 ${activeEvals} 个盘口 · 阈值 ≥${fmtNumber(shadow.minEdge * 100,0)}¢` : '未启用'}
             </div>
           </button>
@@ -269,7 +269,7 @@ export default function Home() {
                 </span>
               )}
             </div>
-            <div className="mt-1 text-[11.5px] text-[var(--ink-3)]">
+            <div className="mt-1 text-xs text-[var(--ink-3)]">
               {simSummary ? `${simSummary.accounts.length} 个模拟账户 · 点击管理` : '加载中…'}
             </div>
           </button>
@@ -285,7 +285,7 @@ export default function Home() {
               {totalEvents.toLocaleString()}
               <span className="ml-1 text-xs font-normal text-[var(--ink-2)]">事件</span>
             </div>
-            <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
+            <div className="mt-1 text-xs text-[var(--ink-3)] mono">
               已结算 {totalClosed.toLocaleString()} · {state.stats.length} 个系列
             </div>
           </div>

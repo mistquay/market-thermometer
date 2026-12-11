@@ -166,7 +166,7 @@ function GaugeMeter({
       </svg>
 
       <div className="-mt-[68px] flex flex-col items-center">
-        <span className="text-[42px] leading-none font-bold tracking-tight mono" style={{ color }}>
+        <span className="text-3xl leading-none font-bold tracking-tight mono" style={{ color }}>
           {fmt(value)}°
         </span>
         <div className="mt-1.5">
@@ -200,7 +200,7 @@ function Delta({ cur, prev }: { cur: Num; prev: Num }) {
       {up ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
       {up ? '+' : ''}
       {fmtNumber(d,1)}
-      <span className="ml-0.5 text-[10px] opacity-80">较前日</span>
+      <span className="ml-0.5 text-[11px] opacity-80">较前日</span>
     </span>
   )
 }

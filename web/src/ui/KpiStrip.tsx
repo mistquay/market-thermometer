@@ -46,7 +46,7 @@ export function KpiStrip({ items, className = 'grid-cols-2 gap-3.5 xl:grid-cols-
               <span className={cx('ml-1.5 text-xs font-medium', kpiToneClass(toneOf(item.delta)))}>{signedPct(item.delta, item.deltaDigits ?? 2)}</span>
             )}
           </dd>
-          {item.sub != null && item.sub !== '' && <dd className="mt-1 text-[11.5px] text-[var(--ink-3)] mono tabular-nums">{item.sub}</dd>}
+          {item.sub != null && item.sub !== '' && <dd className="mt-1 text-xs text-[var(--ink-3)] mono tabular-nums">{item.sub}</dd>}
         </div>
       ))}
     </dl>

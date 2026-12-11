@@ -167,7 +167,7 @@ export default function BacktestSignals({ r, split }: { r: BtResult; split: stri
                     <span className="h-2.5 w-2.5 rounded-full" style={{ background: color }} />
                     <strong className="text-sm font-semibold text-[var(--ink)]">{src.label}</strong>
                   </div>
-                  <div className="mt-0.5 text-[11.5px] text-[var(--ink-3)]">{src.desc}</div>
+                  <div className="mt-0.5 text-xs text-[var(--ink-3)]">{src.desc}</div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <span className="tag tag-muted mono">{g?.n ?? 0} 次</span>

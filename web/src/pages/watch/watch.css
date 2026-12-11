@@ -2,25 +2,7 @@
    1440×900 一屏放下核心内容；≤1100px 单列，图表固定高度。 */
 @layer theme, base, components, utilities;
 
-:root,
-:root[data-theme="dark"] {
-  --avg-line: #d28e05;
-  --up-soft: rgba(240, 68, 75, 0.22);
-  --down-soft: rgba(22, 179, 107, 0.22);
-}
-:root[data-theme="light"] {
-  --avg-line: #b07400;
-  --up-soft: rgba(212, 32, 42, 0.14);
-  --down-soft: rgba(4, 120, 87, 0.14);
-}
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme]) {
-    --avg-line: #b07400;
-    --up-soft: rgba(212, 32, 42, 0.14);
-    --down-soft: rgba(4, 120, 87, 0.14);
-  }
-}
-
+/* 主题 token（--avg-line、--up-soft、--down-soft）统一放在 styles.css。 */
 @layer components {
   .watch {
     display: grid;
@@ -29,8 +11,6 @@
     height: max(640px, calc(100vh - var(--watch-top, 150px)));
   }
   .watch-col { display: flex; min-width: 0; min-height: 0; flex-direction: column; gap: 10px; }
-  .watch .panel-head { min-height: 32px; padding-top: 5px; padding-bottom: 5px; }
-  .watch .panel-head strong { font-size: 13px; }
   .watch-meta { color: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
 
   /* 价格闪烁（600ms）；尊重减少动态效果 */
@@ -76,11 +56,11 @@
   /* 中：报价头 */
   .qhead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 20px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
   .qhead-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
-  .qhead-name .nm { font-size: 18px; font-weight: 700; }
+  .qhead-name .nm { font-size: 16px; font-weight: 600; }
   .qhead-name .cd { color: var(--ink-3); font-family: var(--font-mono); font-size: 12px; }
   .qhead-px { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 2px; }
   .qprice { padding: 0 4px; border-radius: 4px; font-family: var(--font-mono); font-size: 28px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
-  .qchg { font-family: var(--font-mono); font-size: 14px; font-variant-numeric: tabular-nums; }
+  .qchg { font-family: var(--font-mono); font-size: 16px; font-variant-numeric: tabular-nums; }
   .qstatus { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
   .qstatus .dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--ink-3); }
   .qstatus[data-tone="live"] .dot { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }

@@ -29,9 +29,9 @@ test('styles.css density tokens match the row heights used by virtual scrolling'
   const comfortable = densityVars((s) => s.split(',').some((part) => part.trim() === ':root'))
   const compact = densityVars((s) => s.includes('[data-density="compact"]'))
   assert.equal(comfortable['density-row'], `${DENSITY_ROW_PX.comfortable}px`)
-  assert.equal(comfortable['density-font'], '13.5px')
+  assert.equal(comfortable['density-font'], '13px')
   assert.equal(compact['density-row'], `${DENSITY_ROW_PX.compact}px`)
-  assert.equal(compact['density-font'], '13px')
+  assert.equal(compact['density-font'], '12px')
   // 表格单元格内边距由密度变量推导，而不是写死像素。
   assert.match(styles, /\.table \{[^}]*--cell-py:[^;]*var\(--density-row\)[^;]*var\(--density-font\)/)
   assert.match(styles, /\.table \{[^}]*font-size: var\(--density-font\)/)

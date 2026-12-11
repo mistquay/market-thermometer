@@ -55,7 +55,50 @@ test('error color is distinct from the A-share up color in both themes', async (
   }
 })
 
-// 原 historyRegression：三级文字（坐标轴、注释）在两种主题的页面底色上都须可读。
-test('tertiary text stays readable on the page background in both themes', async () => {
-  for (const theme of ['dark', 'light']) assertReadable(await themeTokens(theme), 'ink-3', 'bg', theme)
+// 原 historyRegression / V12：三级文字（坐标轴、注释、面板元信息）在两种主题的页面底色、面板与表头底色上都须可读。
+// 方案 12.1 的 --ink-3 目标值（深 #687286 / 浅 #7b8699）达不到 4.5:1，V12 取了同色相里最接近且达标的值。
+test('text tokens stay readable on page, panel and table-header backgrounds in both themes', async () => {
+  for (const theme of ['dark', 'light']) {
+    const tokens = await themeTokens(theme)
+    for (const fg of ['ink', 'ink-2', 'ink-3']) {
+      for (const bg of ['bg', 'panel', 'panel-2']) assertReadable(tokens, fg, bg, theme)
+    }
+  }
+})
+
+// V12：深色主题下语义色（涨 / 跌 / 成功 / 警告 / 错误）与交互色在页面底色和面板上同样达到 AA 正文对比度。
+test('dark theme semantic and accent colors meet WCAG AA on panel and page background', async () => {
+  const tokens = await themeTokens('dark')
+  for (const name of ['cn-up', 'cn-down', 'ok', 'warn', 'bad', 'us-up', 'us-down', 'accent']) {
+    for (const bg of ['panel', 'bg']) assertReadable(tokens, name, bg, 'dark')
+  }
+})
+
+// V12（方案 12.1）：“正常”色与 A 股“下跌”色也必须分开，否则“数据正常”和“下跌”会看成一回事；
+// 两组语义色不仅色值不同，在 RGB 空间里也要拉开一段距离（≥ 25，方案 12.1 取值：品红 vs 红、青 vs 绿），避免只差一两个色阶。
+const rgbDistance = (a, b) => {
+  const [x, y] = [a, b].map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)))
+  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2])
+}
+test('ok/down and bad/up colors are clearly different in both themes', async () => {
+  for (const theme of ['dark', 'light']) {
+    const tokens = await themeTokens(theme)
+    for (const [a, b] of [['ok', 'cn-down'], ['bad', 'cn-up']]) {
+      assert.ok(tokens[a] && tokens[b], `${theme} theme defines --${a} and --${b}`)
+      const distance = rgbDistance(tokens[a], tokens[b])
+      assert.ok(distance >= 25, `${theme}: --${a} ${tokens[a]} vs --${b} ${tokens[b]} distance ${distance.toFixed(0)}`)
+    }
+  }
+})
+
+// V12（方案 12.4）：三条默认均线的固定配色在两种主题都有定义，且彼此明显可区分（RGB 距离 ≥ 80）。
+test('moving-average palette is defined per theme and pairwise distinct', async () => {
+  for (const theme of ['dark', 'light']) {
+    const tokens = await themeTokens(theme)
+    const colors = ['ma5', 'ma20', 'ma60'].map((name) => tokens[name])
+    assert.ok(colors.every(Boolean), `${theme} theme defines --ma5 / --ma20 / --ma60`)
+    for (let i = 0; i < colors.length; i++) {
+      for (let j = i + 1; j < colors.length; j++) assert.ok(rgbDistance(colors[i], colors[j]) >= 80, `${theme}: ${colors[i]} vs ${colors[j]}`)
+    }
+  }
 })

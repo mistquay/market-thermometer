@@ -32,7 +32,7 @@ function ToolBadges({ tools }: { tools: ChatTool[] }) {
   if (!tools.length) return null
   const running = tools.some((t) => t.running)
   return (
-    <details className="mb-2 rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[12px]">
+    <details className="mb-2 rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-sm">
       <summary className="flex cursor-pointer list-none flex-wrap items-center gap-1.5 text-[var(--ink-2)]">
         <Wrench className="h-3.5 w-3.5 text-[var(--ink-3)]" />
         <span>{running ? '正在查询本地数据…' : `查询了 ${tools.length} 次本地数据`}</span>
@@ -82,7 +82,7 @@ export function AIMessages({ messages, onSaveNote }: { messages: ChatMessage[]; 
       {messages.map((m, i) =>
         m.role === 'user' ? (
           <div key={m.key} className="flex justify-end gap-2">
-            <div className="max-w-[85%] rounded-xl rounded-tr-sm bg-[var(--accent-soft)] px-3 py-2 text-[13.5px] whitespace-pre-wrap break-words text-[var(--ink)]">{m.content}</div>
+            <div className="max-w-[85%] rounded-xl rounded-tr-sm bg-[var(--accent-soft)] px-3 py-2 text-[13px] whitespace-pre-wrap break-words text-[var(--ink)]">{m.content}</div>
             <User className="mt-1 h-4 w-4 shrink-0 text-[var(--ink-3)]" aria-hidden />
           </div>
         ) : (
@@ -133,7 +133,7 @@ export function AIComposer({ busy, onSend, onStop, placeholder = '向 AI 副驾�
   return (
     <div className="flex items-end gap-2">
       <textarea
-        className="input min-h-[42px] flex-1 resize-y py-2 text-[13.5px]"
+        className="input min-h-[42px] flex-1 resize-y py-2 text-[13px]"
         rows={2}
         maxLength={4000}
         value={text}

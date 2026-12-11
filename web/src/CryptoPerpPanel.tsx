@@ -43,7 +43,7 @@ function ChartCard({ title, note, empty, footer, children }: { title: string; no
   return <div className="rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] p-2">
     <div className="mb-1 flex flex-wrap items-baseline gap-x-2 px-1 text-xs">
       <strong className="text-[var(--ink)]">{title}</strong>
-      {note && <span className="text-[10px] text-[var(--ink-3)]">{note}</span>}
+      {note && <span className="text-[11px] text-[var(--ink-3)]">{note}</span>}
     </div>
     {empty ? <div className="empty flex items-center justify-center text-xs" style={{ height: 200 }}>暂无数据</div> : children}
     {footer}
@@ -230,7 +230,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
           <EChart option={oiOption} height={200} />
         </ChartCard>
         <ChartCard title="基差" note="永续 − 现货，同一交易所，不年化" empty={basis.length === 0}
-          footer={basisIncomplete(basis, days) ? <div className="px-1 text-[10px] text-[var(--ink-3)]">该交易所现货数据不足，基差序列不完整</div> : undefined}>
+          footer={basisIncomplete(basis, days) ? <div className="px-1 text-[11px] text-[var(--ink-3)]">该交易所现货数据不足，基差序列不完整</div> : undefined}>
           <EChart option={basisOption} height={200} />
         </ChartCard>
         <ChartCard title="多空账户比" note="多头账户 / 空头账户" empty={lsr.length === 0}>

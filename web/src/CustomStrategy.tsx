@@ -431,7 +431,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
                           <span className="mono mr-1.5 text-[var(--accent)]">{h.code}</span>
                           {h.name}
                         </span>
-                        <span className="text-[10px] text-[var(--ink-3)]">{h.kind === 'fund' ? 'ETF' : '股票'}</span>
+                        <span className="text-[11px] text-[var(--ink-3)]">{h.kind === 'fund' ? 'ETF' : '股票'}</span>
                       </button>
                     </li>
                   ))}

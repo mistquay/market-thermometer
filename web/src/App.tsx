@@ -308,7 +308,7 @@ export default function App() {
         style={{ background: 'linear-gradient(135deg, var(--t-cold-2) 0%, var(--accent) 52%, var(--t-hot-2) 100%)' }} aria-hidden>
         <Gauge className="h-3.5 w-3.5 text-white" />
       </span>
-      <span className={`${full ? '' : 'hidden sm:inline'} text-[14px] font-bold tracking-tight whitespace-nowrap`}>脉图投研</span>
+      <span className={`${full ? '' : 'hidden sm:inline'} text-[13px] font-bold tracking-tight whitespace-nowrap`}>脉图投研</span>
     </a>
   )
 
@@ -341,7 +341,7 @@ export default function App() {
           >
             <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ink-3)]" aria-hidden />
             <span className="hidden truncate xl:inline">代码 / 名称 / 拼音</span>
-            <kbd className="mono hidden shrink-0 rounded border border-[var(--line)] bg-[var(--bg-subtle)] px-1 text-[10px] text-[var(--ink-3)] xl:inline">Ctrl K</kbd>
+            <kbd className="mono hidden shrink-0 rounded border border-[var(--line)] bg-[var(--bg-subtle)] px-1 text-[11px] text-[var(--ink-3)] xl:inline">Ctrl K</kbd>
           </button>
           <MarketStatus className="hidden md:flex" />
           <HealthDot />

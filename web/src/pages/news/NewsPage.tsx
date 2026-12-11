@@ -390,7 +390,7 @@ function NewsDetail({ item, quotes, onToggleRead }: { item: NewsItem; quotes: Re
         </div>
       )}
       <div className="news-history" data-ux-block="news-track-record">
-        <div className="mb-1 text-[12px] font-semibold">同类事件之后发生了什么</div>
+        <div className="mb-1 text-sm font-semibold">同类事件之后发生了什么</div>
         <p className="muted m-0 mb-1.5 text-[11px]">口径：重要及紧急、关联个股的资讯，发布后 5 个交易日相关个股的表现（信号战绩，回测与上线后真实跟踪分开）。样本不足时只显示已累计次数，先别只凭一条资讯下单。</p>
         <TrackRecordChip kind="news" horizon={5} />
         {firstCode && <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]"><span className="muted">只看 {item.names?.[firstCode] ?? firstCode}：</span><TrackRecordChip kind="news" subject={firstCode} horizon={5} /></div>}

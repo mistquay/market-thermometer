@@ -31,7 +31,7 @@ export function TechnicalControls({ settings, onChange, relative }: {
 }) {
   return <div className="flex flex-wrap items-center gap-2">
     <div className="seg" aria-label="主图叠加">
-      <button type="button" className={settings.ma ? 'on' : ''} aria-pressed={settings.ma} onClick={() => onChange({ ...settings, ma: !settings.ma })} title="MA 5 / 20 / 60 / 250">MA</button>
+      <button type="button" className={settings.ma ? 'on' : ''} aria-pressed={settings.ma} onClick={() => onChange({ ...settings, ma: !settings.ma })} title="MA 5 / 20 / 60（黄 / 蓝 / 品红，图例带数值）">MA</button>
       <button type="button" className={settings.boll ? 'on' : ''} aria-pressed={settings.boll} onClick={() => onChange({ ...settings, boll: !settings.boll })} title="布林通道 20 / 2">BOLL</button>
       {relative && <button type="button" className={settings.relative ? 'on' : ''} aria-pressed={settings.relative} onClick={() => onChange({ ...settings, relative: !settings.relative })} title="将沪深300收盘价与标的按首个共同交易日归一化">对比沪深300</button>}
     </div>
@@ -42,15 +42,18 @@ export function TechnicalControls({ settings, onChange, relative }: {
   </div>
 }
 
+/** 默认均线周期（方案 12.4）：MA5 黄、MA20 蓝、MA60 品红，颜色取 styles.css 的 --ma5 / --ma20 / --ma60。 */
+const MA_PERIODS = [5, 20, 60] as const
+
 export function withTechnicalIndicators(data: Omit<KlineData, 'lines'>, settings: Preferences, benchmark?: Record<string, number>, market: Market = 'cn'): KlineData {
   const { close, high, low, open, volume } = data
   const { up, down } = marketPalette(market)
-  const [first, second, third, fourth] = ['--t-hot-1', '--t-cold-2', '--dim-2', '--warn'].map(cssVar)
+  const [first, second, third] = ['--t-hot-1', '--t-cold-2', '--dim-2'].map(cssVar)
   const lines: KlineLine[] = []
   if (settings.ma) {
-    const colors = [first, second, third, fourth]
-    for (const [i, period] of [5, 20, 60, 250].entries()) {
-      lines.push({ name: `MA${period}`, color: colors[i], data: sma(close, period) })
+    // 方案 12.4：默认 3 条均线、固定配色（深浅两种底色都做过色盲全配对校验）；图例里始终带数值，不只靠颜色区分。
+    for (const period of MA_PERIODS) {
+      lines.push({ name: `MA${period}`, color: cssVar(`--ma${period}`), data: sma(close, period) })
     }
   }
   let band: KlineData['band']
