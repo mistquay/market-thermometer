@@ -78,6 +78,8 @@ type HomeMarketStatus struct {
 	LastError string
 	LastTry   time.Time
 	Scanning  bool
+	// NoTrades：最近一轮扫描时全市场都还没有成交（开盘前），Snapshot 仍是上一轮（上一交易日收盘）的数据。
+	NoTrades bool
 }
 
 // AmountPoint 是成交额曲线的一点：当天分钟数（北京时间）与截至该时刻的累计成交额（元，沪深两市）。
@@ -115,6 +117,7 @@ type HomeMarket struct {
 	lastErr  string
 	lastTry  time.Time
 	scanning bool
+	noTrades bool // 最近一轮扫到的全市场都还没有成交（开盘前）
 	curves   amountCurves
 	loaded   bool
 	onSnap   []func(*HomeMarketSnapshot)
@@ -139,7 +142,7 @@ func (h *HomeMarket) OnSnapshot(fn func(*HomeMarketSnapshot)) {
 func (h *HomeMarket) Status() HomeMarketStatus {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return HomeMarketStatus{Snapshot: h.snap, LastError: h.lastErr, LastTry: h.lastTry, Scanning: h.scanning}
+	return HomeMarketStatus{Snapshot: h.snap, LastError: h.lastErr, LastTry: h.lastTry, Scanning: h.scanning, NoTrades: h.noTrades}
 }
 
 // AmountCompare 返回今天截至 asOf 的沪深成交额与上一交易日同一时刻的成交额（没有可比曲线时 ok=false）。
@@ -266,6 +269,14 @@ func (h *HomeMarket) scanOnce(ctx context.Context) {
 		return
 	}
 	h.lastErr = ""
+	// 开盘前（集合竞价没撮合之前）列表里每只股票都还没有成交：这一轮不算数，保留上一轮（上一交易日收盘）的快照，
+	// 不用一屏 0 冒充今天的数据。
+	if b := snap.Breadth; b.Total > 0 && b.Up+b.Down+b.Flat == 0 {
+		h.noTrades = true
+		h.mu.Unlock()
+		return
+	}
+	h.noTrades = false
 	h.snap = snap
 	persist := h.recordCurveLocked(snap)
 	curves := h.curves

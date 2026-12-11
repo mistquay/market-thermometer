@@ -5,7 +5,7 @@ import { quoteHash } from '../../quoteTargets'
 import { SecName } from '../../ui/SecName'
 import { hashHref } from '../../ui/stateViewsModel'
 import { ErrorState, LoadingState } from '../../ui/StateViews'
-import { REASON_TONE_CLASS, clockText, filterRows, myDayConclusion, pctText, positionGap, priceText, signedMoney, moneyText, toneOf } from './todayModel'
+import { REASON_TONE_CLASS, clockText, filterRows, isFlagged, myDayConclusion, pctText, positionGap, priceText, signedMoney, moneyText, toneOf } from './todayModel'
 
 type Filter = 'all' | 'hold' | 'watch'
 
@@ -23,7 +23,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
 }) {
   const [filter, setFilter] = useState<Filter>('all')
   const rows = data ? filterRows(data.rows, filter) : []
-  const flagged = rows.filter((r) => r.reasons.length > 0)
+  const flagged = rows.filter(isFlagged)
   const quiet = rows.length - flagged.length
   const h = data?.holdings
   const gap = positionGap(h?.stockWeight, suggested)
@@ -36,7 +36,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
         {data && (counts.mine ?? 0) > 0 && <span className="muted text-xs">自选 {counts.watch ?? 0} · 持仓 {counts.hold ?? 0}</span>}
         <div className="ml-auto seg" role="group" aria-label="筛选">
           {([['all', '全部'], ['hold', '持仓'], ['watch', '自选']] as const).map(([key, label]) => {
-            const n = data ? filterRows(data.rows, key).filter((r) => r.reasons.length > 0).length : 0
+            const n = data ? filterRows(data.rows, key).filter(isFlagged).length : 0
             return <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}{data && (counts.mine ?? 0) > 0 ? ` ${n}` : ''}</button>
           })}
         </div>
@@ -68,7 +68,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
               <a className="btn no-underline" href={pageHref('quote')}>去看盘页加自选</a>
             </div> : <ul className="myday-list">{flagged.map((row) => <MyDayItem key={`${row.kind}:${row.code}`} row={row} />)}</ul>}
             <div className="myday-foot">
-              {quiet > 0 && <>另有 {quiet} 只今天无异常 · </>}数据截至 <span className="mono">{clockText(data.asOf, today)}</span>
+              {quiet > 0 && <>另有 {quiet} 只今天没什么情况 · </>}数据截至 <span className="mono">{clockText(data.asOf, today)}</span>
               {sourceNotes.length > 0 && <> · {sourceNotes.join('；')}</>}
             </div>
           </>}

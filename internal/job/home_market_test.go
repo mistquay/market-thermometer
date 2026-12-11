@@ -182,3 +182,33 @@ func TestAmountCurveCompare(t *testing.T) {
 		t.Fatal("14:00 离上一交易日最近的点（10:00）太远，不应给出同时对比")
 	}
 }
+
+// 开盘前（集合竞价没撮合之前）全市场都没有成交：这一轮不替换快照，不用一屏 0 冒充今天。
+func TestHomeMarketScanBeforeOpenKeepsPreviousSnapshot(t *testing.T) {
+	noTrades := []tdx.ListQuote{
+		{Market: tdx.MarketSH, Code: "600000", Price: 10, PreClose: 10, Amount: 0},
+		{Market: tdx.MarketSZ, Code: "000001", Price: 0, PreClose: 12, Amount: 0},
+	}
+	h := NewHomeMarket(nil)
+	h.gap = 0
+	h.logf = func(string, ...any) {}
+	h.SetNewClient(func() tdx.MarketScanClient { return &fakeScanClient{pages: [][]tdx.ListQuote{noTrades}} })
+	h.ScanNow(context.Background())
+	if st := h.Status(); st.Snapshot != nil || !st.NoTrades || st.LastError != "" {
+		t.Fatalf("没有成交时不应生成快照：%+v", st)
+	}
+	prev := &HomeMarketSnapshot{Day: "2026-12-10"}
+	h.snap = prev
+	h.ScanNow(context.Background())
+	if st := h.Status(); st.Snapshot != prev || !st.NoTrades {
+		t.Fatalf("开盘前保留上一交易日收盘的快照：%+v", st)
+	}
+	h.closeClient()
+	h.SetNewClient(func() tdx.MarketScanClient {
+		return &fakeScanClient{pages: [][]tdx.ListQuote{{{Market: tdx.MarketSH, Code: "600000", Price: 10.1, PreClose: 10, Amount: 1e6}}}}
+	})
+	h.ScanNow(context.Background())
+	if st := h.Status(); st.Snapshot == prev || st.NoTrades || st.Snapshot.Breadth.Up != 1 {
+		t.Fatalf("有成交后换成新快照：%+v", st)
+	}
+}

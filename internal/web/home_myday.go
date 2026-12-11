@@ -51,6 +51,8 @@ type mydayRow struct {
 	DayPnL    *float64      `json:"dayPnL,omitempty"`
 	Sev       int           `json:"sev"`
 	Reasons   []mydayReason `json:"reasons"`
+	// Flagged：今天“有情况”。只有零星大单异动（大盘股天天都有）不算，严重度 ≥2 或有异动以外的原因才算。
+	Flagged bool `json:"flagged"`
 }
 
 type mydayHoldings struct {
@@ -329,9 +331,10 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 		for _, rs := range row.Reasons {
 			row.Sev = max(row.Sev, rs.Sev)
 		}
+		row.Flagged = mydayFlagged(row)
 		resp.Rows = append(resp.Rows, row)
 		resp.Counts[m.Group]++
-		if len(row.Reasons) > 0 {
+		if row.Flagged {
 			resp.Counts["flagged"]++
 		}
 	}
@@ -783,4 +786,17 @@ func (s *Server) mydaySignature(ctx context.Context) string {
 		fmt.Fprintf(&b, "|a%d", logs[0].ID)
 	}
 	return b.String()
+}
+
+// mydayFlagged：严重度 ≥2，或有异动以外的原因（涨跌、资讯、告警、均线、放量、事件）。
+func mydayFlagged(row mydayRow) bool {
+	if row.Sev >= 2 {
+		return true
+	}
+	for _, r := range row.Reasons {
+		if r.Kind != "unusual" {
+			return true
+		}
+	}
+	return false
 }

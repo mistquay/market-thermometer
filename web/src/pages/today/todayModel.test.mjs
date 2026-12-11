@@ -52,7 +52,7 @@ const row = (code, name, sev, reasons, group = 'watch') => ({ kind: 'stock', cod
 test('my-day conclusion never leaves the panel blank', () => {
   assert.match(myDayConclusion({ counts: { mine: 0 }, rows: [] }), /还没有自选和持仓/)
   const quiet = { counts: { mine: 3 }, rows: [row('600519', '贵州茅台', 0, [], 'hold'), row('600036', '招商银行', 0, []), row('000001', '平安银行', 0, [])] }
-  assert.equal(myDayConclusion(quiet), '自选 2 只、持仓 1 只今天都没有异常。')
+  assert.equal(myDayConclusion(quiet), '自选 2 只、持仓 1 只今天都没有需要注意的情况。')
   const busy = { counts: { mine: 3 }, rows: [row('300750', '宁德时代', 3, ['告警：跌破 250', '跌破 60 日线'], 'hold'), row('600519', '贵州茅台', 2, ['异动 ×3']), row('000001', '平安银行', 0, [])] }
   assert.equal(myDayConclusion(busy), '2 只有情况，1 只需要马上看（宁德时代 告警：跌破 250）。')
   assert.equal(myDayConclusion(busy, 'watch'), '1 只有情况，先看贵州茅台 异动 ×3。')
@@ -79,4 +79,9 @@ test('watchworthy track text and clock text', () => {
   assert.equal(watchTrackText(item), '方案回测年化超额 +4.1%（2014–2026，155 次调仓）')
   assert.equal(clockText('2026-12-11T10:42:15+08:00', '2026-12-11'), '10:42:15')
   assert.equal(clockText('2026-12-10 15:00:03', '2026-12-11'), '12-10 15:00')
+})
+
+test('rows the server marks as not flagged (only routine big-order activity) count as quiet', () => {
+  const d = { counts: { mine: 2 }, rows: [{ ...row('600519', '贵州茅台', 1, ['异动 ×4']), flagged: false }, { ...row('300750', '宁德时代', 2, ['大跌 5.4%']), flagged: true }] }
+  assert.equal(myDayConclusion(d), '1 只有情况，先看宁德时代 大跌 5.4%。')
 })

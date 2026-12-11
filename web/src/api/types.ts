@@ -1055,6 +1055,8 @@ export type HomeMarket = {
   phase: MarketStatus
   indices: HomeIndexQuote[]; indicesAsOf: string; indicesError: string
   sufficient: boolean; reason?: string; detail?: string; scanning?: boolean; stale?: boolean; staleReason?: string
+  /** 开盘前：下面是上一交易日收盘的数据。 */
+  note?: string
   breadth?: HomeBreadth; amount?: HomeAmount; asOf?: string; day?: string; pages?: number
 }
 export type HomeBreadthEvent = { breadth: HomeBreadth; amount: HomeAmount; asOf: string; day: string; pages: number }
@@ -1071,6 +1073,8 @@ export type MyDayRow = {
   kind: 'stock' | 'fund'; code: string; name: string; group: 'hold' | 'watch'
   price: number | null; preClose: number | null; pct: number | null; quoteTime?: string
   qty?: number; value?: number | null; dayPnL?: number | null; sev: number; reasons: MyDayReason[]
+  /** 今天“有情况”（零星大单异动不算）；旧接口没有该字段时按“有原因”判断。 */
+  flagged?: boolean
 }
 export type MyDayHoldings = {
   available: boolean; count: number; accounts: number

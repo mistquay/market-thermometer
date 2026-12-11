@@ -159,6 +159,9 @@ func (s *Server) homeMarket(w http.ResponseWriter, r *http.Request) {
 		s.home.market.Kick()
 		payload["sufficient"] = false
 		reason := "正在扫描全市场行情（约 1 分钟），扫完就显示涨跌家数和成交额"
+		if st.NoTrades {
+			reason = "今天还没有成交，集合竞价撮合（9:25）后显示涨跌家数和成交额"
+		}
 		if st.LastError != "" {
 			reason = "全市场行情暂时取不到（通达信排序行情），稍后自动重试"
 		}
@@ -173,6 +176,9 @@ func (s *Server) homeMarket(w http.ResponseWriter, r *http.Request) {
 		payload[k] = v
 	}
 	payload["sufficient"] = true
+	if st.NoTrades {
+		payload["note"] = "今天还没开盘，下面是上一交易日收盘的数据"
+	}
 	if st.LastError != "" {
 		payload["stale"] = true
 		payload["staleReason"] = "最近一轮扫描失败，显示的是上一轮的数据"

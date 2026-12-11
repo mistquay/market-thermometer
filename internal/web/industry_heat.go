@@ -155,9 +155,12 @@ func (s *Server) industryHeat(w http.ResponseWriter, r *http.Request) {
 	}
 	mine := s.mineStockCodes(ctx)
 	groups := buildIndustryHeat(st.Snapshot.Stocks, primary, st.Snapshot.Boards, mine, mineOnly, heatMaxGroups, heatStocksPer)
-	if mineOnly && len(groups) == 0 {
+	if len(groups) == 0 {
 		payload["available"] = false
-		payload["reason"] = "自选和持仓里还没有能归到行业的股票"
+		payload["reason"] = "今天还没有成交，开盘后画出行业热力"
+		if mineOnly {
+			payload["reason"] = "自选和持仓里还没有能归到行业、今天有成交的股票"
+		}
 		writeJSON(w, http.StatusOK, payload)
 		return
 	}

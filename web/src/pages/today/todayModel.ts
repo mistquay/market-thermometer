@@ -132,12 +132,12 @@ export function myDayConclusion(d: MyDay | null | undefined, filter: 'all' | 'ho
   const rows = filterRows(d.rows, filter)
   const mine = rows.length
   if ((d.counts.mine ?? 0) === 0) return '还没有自选和持仓。先从选股方案挑几只加进自选，或看看下面的“值得关注”。'
-  const flagged = rows.filter((r) => r.reasons.length > 0)
+  const flagged = rows.filter(isFlagged)
   if (flagged.length === 0) {
     const hold = rows.filter((r) => r.group === 'hold').length
     const watch = mine - hold
     const parts = [watch ? `自选 ${watch} 只` : '', hold ? `持仓 ${hold} 只` : ''].filter(Boolean).join('、')
-    return `${parts}今天都没有异常。`
+    return `${parts}今天都没有需要注意的情况。`
   }
   const urgent = flagged.filter((r) => r.sev >= 3)
   const lead = (urgent.length ? urgent : flagged.filter((r) => r.sev >= 2)).slice(0, 2)
@@ -148,6 +148,11 @@ export function myDayConclusion(d: MyDay | null | undefined, filter: 'all' | 'ho
   if (urgent.length) return `${head}，${urgent.length} 只需要马上看（${detail}）。`
   if (lead.length) return `${head}，先看${detail}。`
   return `${head}，都是需要留意的小变化。`
+}
+
+/** 今天“有情况”：后端的 flagged（零星大单异动不算），没有时按有无原因。 */
+export function isFlagged(r: MyDayRow): boolean {
+  return r.flagged ?? r.reasons.length > 0
 }
 
 export function filterRows(rows: MyDayRow[], filter: 'all' | 'hold' | 'watch'): MyDayRow[] {

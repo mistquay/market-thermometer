@@ -6,6 +6,7 @@ import { useLiveStream } from '../../hooks/useLiveStream'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { InitProgress } from '../../InitProgress'
 import { OverviewDataContext } from '../../overviewContext'
+import { pageHref } from '../../navigationModel'
 import { ImportantNewsRail } from '../news/ImportantNewsRail'
 import ResearchBrief from '../../ResearchBrief'
 import { useCoreSyncFix } from '../../useCoreSyncFix'
@@ -64,6 +65,11 @@ export default function TodayPage() {
     void loadHealth()
   }, [loadMarket, loadMyDay, loadOverview, loadHealth])
 
+  // 旧首页的 tab 书签（#/today?tab=brief 等）现在在研究区“估值与温度计”。
+  useEffect(() => {
+    const query = new URLSearchParams(location.hash.split('?')[1] ?? '')
+    if (['market', 'trend', 'brief', 'model'].includes(query.get('tab') ?? '')) location.replace(pageHref('valuation', Object.fromEntries(query)))
+  }, [])
   useEffect(() => {
     void loadStatus()
     reloadAll()
@@ -124,7 +130,7 @@ export default function TodayPage() {
       <MarketStrip data={market} today={today} />
       {(conclusion || PHASE_NOTE[phase]) && <p className="m-0 -mt-1 text-xs text-[var(--ink-2)]" role="status">
         {status && <span className="tag tag-muted mr-2">{PHASE_TITLE[phase]}</span>}
-        {conclusion && <b className="text-[var(--ink)]">{conclusion}。</b>}{PHASE_NOTE[phase] ? ` ${PHASE_NOTE[phase]}` : ''}
+        {conclusion && <b className="text-[var(--ink)]">{conclusion}。</b>}{market?.note ? ` ${market.note}。` : ''}{PHASE_NOTE[phase] ? ` ${PHASE_NOTE[phase]}` : ''}
       </p>}
       <div className="today-r2">
         <MyDayPanel data={myday} error={mydayError} onRetry={() => void loadMyDay()} suggested={suggested} today={today} />
