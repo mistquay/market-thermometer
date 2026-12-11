@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -286,5 +287,65 @@ func TestScreenerNLEndpointRuleModeWithoutModel(t *testing.T) {
 	w = do(h, http.MethodGet, "/api/ai/usage", "", cookies, "")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"kind":"screener_nl"`) {
 		t.Fatalf("usage %d %s", w.Code, w.Body)
+	}
+}
+
+// 配了模型：规则解析不了的片段交给模型；同一句话再问命中缓存不再调用；额度用完与输出不是 JSON 时退回规则版并说明。
+func TestScreenerNLModelPathBudgetAndCache(t *testing.T) {
+	var model *chatModel
+	model = &chatModel{respond: func(n int, w http.ResponseWriter, _ *http.Request) {
+		reply := "我觉得应该选银行"
+		if n == 1 {
+			reply = "```json\n" + `{"conditions":[{"phrase":"换手活跃","key":"amtMin","value":50000},{"phrase":"换手活跃","key":"turnoverMin","value":3}],
+				"unsupported":[{"phrase":"管理层靠谱","reason":"没有管理层数据"}]}` + "\n```"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"model": "chat-model", "choices": []any{map[string]any{"message": map[string]any{"content": reply}}},
+			"usage": map[string]any{"prompt_tokens": 300, "completion_tokens": 40}})
+	}}
+	ts := model.start(t)
+	h, cookies, _, _ := newChatServer(t, ts.URL, nil)
+	ask := func(text string) screenerNLResult {
+		t.Helper()
+		w := do(h, http.MethodPost, "/api/screener/nl", `{"text":"`+text+`"}`, cookies, "http://mt.local")
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", text, w.Code, w.Body)
+		}
+		var res screenerNLResult
+		if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	const s1 = "市值100亿以上，换手活跃，管理层靠谱"
+	res := ask(s1)
+	if res.Mode != "ai" || res.Model != "chat-model" || !res.Configured || res.Filters["amtMin"] != "50000" || res.Sources["amtMin"] != "ai" ||
+		res.Filters["mvMin"] != "100" || res.Sources["mvMin"] != "rule" || res.Fallback != "" {
+		t.Fatalf("model result %+v", res)
+	}
+	if _, ok := res.Filters["turnoverMin"]; ok {
+		t.Fatal("unknown key from the model must be dropped")
+	}
+	if !strings.Contains(fmt.Sprint(res.Ignored), "没有管理层数据") {
+		t.Fatalf("ignored %+v", res.Ignored)
+	}
+	user, _ := model.body(0)["messages"].([]any)[1].(map[string]any)["content"].(string)
+	if !strings.Contains(user, "<<<UNTRUSTED") || !strings.Contains(user, "管理层靠谱") || strings.Contains(user, "市值100亿") {
+		t.Fatalf("only the unparsed segments go to the model, inside an untrusted block: %s", user)
+	}
+	if again := ask(s1); model.count() != 1 || again.Filters["amtMin"] != "50000" || again.Mode != "ai" {
+		t.Fatalf("same sentence must hit the cache: %d calls, %+v", model.count(), again)
+	}
+	// 输出不是 JSON：退回规则版，片段提示已忽略，不报错。
+	bad := ask("股息率3%以上，护城河深")
+	if bad.Mode != "rule" || !strings.Contains(bad.Fallback, "格式不对") || bad.Filters["divYieldMin"] != "3" || model.count() != 2 {
+		t.Fatalf("bad output: %+v (%d calls)", bad, model.count())
+	}
+	// 额度用完：不再调用模型。
+	if w := do(h, http.MethodPut, "/api/ai/usage/limits", `{"limits":{"screener_nl":2}}`, cookies, "http://mt.local"); w.Code != http.StatusOK {
+		t.Fatalf("limits %d %s", w.Code, w.Body)
+	}
+	over := ask("ROE大于15%，老板靠谱")
+	if over.Mode != "rule" || !strings.Contains(over.Fallback, "额度") || model.count() != 2 || over.Filters["roeMin"] != "15" {
+		t.Fatalf("budget: %+v (%d calls)", over, model.count())
 	}
 }
