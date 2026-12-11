@@ -595,3 +595,22 @@ func TestFullMarketDefersToInitialization(t *testing.T) {
 		t.Fatalf("after initialization: calls=%d done=%q", calls, done)
 	}
 }
+
+// 首次初始化补核心指标期间，每日同步不抢任务槽；放行后照常同步。
+func TestSchedulerWaitsForInitCorePhase(t *testing.T) {
+	clock := at("2026-12-01", "18:00")
+	s, pr := newTestScheduler(t, &clock)
+	pending := true
+	s.SetInitGate(func(context.Context) bool { return pending })
+	pr.have = true
+	s.tick(t.Context())
+	if pr.syncs != 0 {
+		t.Fatalf("daily sync ran while init core was pending: %d", pr.syncs)
+	}
+	pending = false
+	clock = clock.Add(time.Minute)
+	s.tick(t.Context())
+	if pr.syncs != 1 {
+		t.Fatalf("daily sync after the gate opened: %d", pr.syncs)
+	}
+}

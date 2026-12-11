@@ -263,7 +263,9 @@ func cmdServe(args []string) error {
 		}
 	}
 	if *schedule {
-		a.runner.Go(job.NewScheduler(a.runner, pusher).Run)
+		scheduler := job.NewScheduler(a.runner, pusher)
+		scheduler.SetInitGate(initializer.CorePending)
+		a.runner.Go(scheduler.Run)
 		a.runner.Go(job.NewTrackRecorder(a.runner).Run) // V6 信号战绩：选股预设留档、到期评估、预设回测
 		log.Printf("定时任务已启用：交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止")
 		if a.crypto.Configured() || a.crypto.PerpConfigured() {

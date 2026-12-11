@@ -225,6 +225,30 @@ func (in *Initializer) Needed(ctx context.Context) bool {
 	return err == nil && !CoreHistoryReady(inputs)
 }
 
+// CorePending 报告首次初始化的“核心指标”阶段是否还没开始做或正在做（含即将自动开始的空库）。
+// 每日同步在这段时间里让路：空库上它会自动升级成完整同步，和初始化的核心阶段重复，还会占住任务槽
+// 让核心阶段多等几分钟（全新部署在 17:30 后启动时，首页 5 分钟内出不了温度和仓位）。
+// 核心阶段做过一轮（部分完成、失败、完成）后不再拦，每日同步照常插队。
+func (in *Initializer) CorePending(ctx context.Context) bool {
+	in.mu.Lock()
+	in.load(ctx)
+	state, auto := in.status.State, in.auto
+	core := ""
+	for _, phase := range in.status.Phases {
+		if phase.Key == "core" {
+			core = phase.State
+		}
+	}
+	in.mu.Unlock()
+	switch state {
+	case InitIdle:
+		return auto && in.Needed(ctx) // 启动时与自动开始的竞争：空库马上就会开始初始化
+	case InitRunning:
+		return core == PhasePending || core == PhaseRunning
+	}
+	return false
+}
+
 // Status 返回当前状态快照。
 func (in *Initializer) Status(ctx context.Context) InitStatus {
 	in.mu.Lock()
