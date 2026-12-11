@@ -128,16 +128,17 @@ export default function Portfolio() {
       </div>
       {error && <ErrorState error={error} />}
 
-      <div className="pf-layout">
-        <aside className="panel pf-list">
-          {list.length === 0 && <EmptyState title="还没有组合。" />}
+      {/* 还没有组合时右侧已有带“新建组合”的空状态，左侧列表不再重复一块“还没有组合” */}
+      <div className={list.length > 0 || draft ? 'pf-layout' : 'grid'}>
+        {(list.length > 0 || draft) && <aside className="panel pf-list">
+          {list.length === 0 && <p className="muted m-0 px-3 py-2 text-xs">新组合保存后出现在这里。</p>}
           {list.map((p) => (
             <button key={p.id} className={`pf-item ${p.id === selected ? 'on' : ''}`} onClick={() => { setDraft(null); setSelected(p.id) }}>
               <strong>{p.name}</strong>
               <span className="muted small">{p.items.length} 个持仓{p.start && ` · ${p.start} 起`}</span>
             </button>
           ))}
-        </aside>
+        </aside>}
 
         <div className="pf-main">
           {draft ? (
