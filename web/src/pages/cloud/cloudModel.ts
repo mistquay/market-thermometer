@@ -603,6 +603,11 @@ export function locateTarget(data: CloudData, code: string, zoom: string | null,
   return { found: true, group: st.l1, leaveZoom: zoom != null && zoom !== st.l1 }
 }
 
+/** 深链定位要做什么：当前范围里没有这只股票、且不在全图时，先切到“A股全图”再定位；其余直接定位（找不到时由 locateTarget 说明原因）。 */
+export function deepLinkAction(data: CloudData, code: string, scope: CloudScopeKey): 'locate' | 'switch-all' {
+  return !data.stocks.has(code) && scope !== 'all' ? 'switch-all' : 'locate'
+}
+
 // ---------- 浮窗位置 ----------
 
 /** 浮窗跟随鼠标，靠近右 / 下边缘时翻到左 / 上，始终留 margin 在视口内。 */

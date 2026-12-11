@@ -321,3 +321,12 @@ test('deep link #/cloud?code= is parsed strictly and located honestly', async ()
   assert.match(missing.reason, /不在当前范围（沪深300）/)
   assert.match(locateTarget(d, '920002', null, 'A股全图').reason, /停牌且缺总市值/)
 })
+
+test('deep link outside the current scope switches to the whole market first', async () => {
+  const { deepLinkAction } = await import('./cloudModel.ts')
+  const d = decodeCloud(sample('mv'))
+  assert.equal(deepLinkAction(d, '601398', 'hs300'), 'locate')
+  assert.equal(deepLinkAction(d, '000001', 'hs300'), 'switch-all')
+  assert.equal(deepLinkAction(d, '000001', 'all'), 'locate', 'already the whole market: locate reports why it is missing')
+  assert.equal(deepLinkAction(d, '920002', 'bj'), 'locate', 'present but without area: say why, do not switch')
+})
