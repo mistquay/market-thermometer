@@ -1,0 +1,351 @@
+package web
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"reflect"
+	"strings"
+	"testing"
+
+	"market-thermometer/internal/screen"
+	"market-thermometer/internal/store"
+)
+
+// nlTestBoards 是解析用的板块表：含一级行业“银行”（v4 P4 之后才有）、二级行业与概念。
+func nlTestBoards(withL1 bool) []store.BoardWithCount {
+	b := func(code, name, kind string, n int) store.BoardWithCount {
+		return store.BoardWithCount{Board: store.Board{Code: code, Name: name, Kind: kind}, Members: n}
+	}
+	out := []store.BoardWithCount{
+		b("881386", "全国性银行", store.BoardIndustry, 15),
+		b("881389", "地方性银行", store.BoardIndustry, 27),
+		b("881394", "证券", store.BoardIndustry, 48),
+		b("881395", "保险", store.BoardIndustry, 5),
+		b("881319", "半导体", store.BoardIndustry, 188),
+		b("881130", "酿酒", store.BoardIndustry, 36),
+		b("881459", "电力", store.BoardIndustry, 102),
+		b("880901", "白酒概念", store.BoardConcept, 20),
+		b("880902", "芯片", store.BoardConcept, 300),
+		b("880903", "高股息", store.BoardConcept, 80),
+	}
+	if withL1 {
+		out = append(out, b("881385", "银行", nlBoardIndustryL1, 42))
+	}
+	return out
+}
+
+func TestNLRulesParseCommonSentences(t *testing.T) {
+	cases := []struct {
+		text string
+		want map[string]string // 期望的条件（kind=stock 默认带上，不用写）
+	}{
+		{"市值 100 亿以上、股息率 3% 以上、近 20 天没怎么跌的银行股", map[string]string{"mvMin": "100", "divYieldMin": "3", "ret20Min": "-5", "board": "881385"}},
+		{"PE小于20倍", map[string]string{"peMax": "20"}},
+		{"市盈率 10 到 30 倍之间", map[string]string{"peMin": "10", "peMax": "30"}},
+		{"市净率低于1", map[string]string{"pbMax": "1"}},
+		{"破净的银行股", map[string]string{"pbMin": "0", "pbMax": "1", "board": "881385"}},
+		{"股息率不低于4个点", map[string]string{"divYieldMin": "4"}},
+		{"ROE大于15%", map[string]string{"roeMin": "15"}},
+		{"净资产收益率 20% 以上", map[string]string{"roeMin": "20"}},
+		{"负债率低于60%", map[string]string{"debtRatioMax": "60"}},
+		{"资产负债率不超过五成", map[string]string{"debtRatioMax": "50"}},
+		{"净利润增速超过30%", map[string]string{"profitYoYMin": "30"}},
+		{"业绩增长的公司", map[string]string{"profitYoYMin": "0"}},
+		{"总市值一千亿以上", map[string]string{"mvMin": "1000"}},
+		{"市值在50亿到200亿之间", map[string]string{"mvMin": "50", "mvMax": "200"}},
+		{"市值超过1万亿", map[string]string{"mvMin": "10000"}},
+		{"小盘股", map[string]string{"mvMax": "100"}},
+		{"近20日涨幅超过10%", map[string]string{"ret20Min": "10"}},
+		{"近一个月跌幅超过15%", map[string]string{"ret20Max": "-15"}},
+		{"近20天跌幅不超过5%", map[string]string{"ret20Min": "-5"}},
+		{"涨幅不超过5%", map[string]string{"ret20Max": "5"}},
+		{"近20天没跌", map[string]string{"ret20Min": "0"}},
+		{"超跌股", map[string]string{"ret20Max": "-10"}},
+		{"站上年线的大盘股", map[string]string{"aboveMa200": "1", "mvMin": "200"}},
+		{"跌破200日均线", map[string]string{"aboveMa200": "0"}},
+		{"PE分位低于20%", map[string]string{"pePctMax": "20"}},
+		{"估值处于历史低位", map[string]string{"pePctMax": "20"}},
+		{"行业内PE分位30%以下", map[string]string{"industryPePctMax": "30"}},
+		{"成交额大于5亿", map[string]string{"amtMin": "50000"}},
+		{"低波动高股息", map[string]string{"vol20Max": "25", "divYieldMin": "3"}},
+		{"我的自选里市盈率低于15倍的", map[string]string{"watched": "1", "peMax": "15"}},
+		{"半导体行业，PE(TTM) 50 倍以内", map[string]string{"industry": "881319", "peMax": "50"}},
+		{"券商股", map[string]string{"industry": "881394"}},
+		{"白酒", map[string]string{"board": "880901"}},
+		{"百分之三以上股息率", map[string]string{"divYieldMin": "3"}},
+		{"ROE 15% 以上、负债率低于 50%、PB 小于 2 的电力股", map[string]string{"roeMin": "15", "debtRatioMax": "50", "pbMax": "2", "industry": "881459"}},
+		{"市盈率低、股息率5%以上", map[string]string{"peMin": "0", "peMax": "15", "divYieldMin": "5"}},
+	}
+	boards := nlTestBoards(true)
+	for _, c := range cases {
+		res, left := nlParseRules(c.text, boards)
+		want := map[string]string{"kind": "stock"}
+		for k, v := range c.want {
+			want[k] = v
+		}
+		if !reflect.DeepEqual(res.Filters, want) {
+			t.Errorf("%q\n got  %v\n want %v (leftover %q, ignored %+v)", c.text, res.Filters, want, left, res.Ignored)
+			continue
+		}
+		if len(left) != 0 {
+			t.Errorf("%q: unexpected leftover %q", c.text, left)
+		}
+		if !nlFiltersValid(res.Filters) {
+			t.Errorf("%q: filters %v fail screen.FromQuery/Validate", c.text, res.Filters)
+		}
+		for k := range c.want {
+			if res.Sources[k] != "rule" || res.Phrases[k] == "" {
+				t.Errorf("%q: key %s source=%q phrase=%q", c.text, k, res.Sources[k], res.Phrases[k])
+			}
+		}
+	}
+}
+
+func TestNLRulesS15WithoutLevel1Industry(t *testing.T) {
+	// P4 的一级行业没同步前：“银行”对应两个二级行业，先按成分多的筛，另一个作为可切换的候选，并说明。
+	res, left := nlParseRules("市值 100 亿以上、股息率 3% 以上、近 20 天没怎么跌的银行股", nlTestBoards(false))
+	if len(left) != 0 || res.Filters["industry"] != "881389" || res.Filters["board"] != "" {
+		t.Fatalf("filters=%v leftover=%q", res.Filters, left)
+	}
+	if len(res.Alternatives) != 1 || res.Alternatives[0].Code != "881386" || !strings.Contains(res.Notes["industry"], "全国性银行") {
+		t.Fatalf("alternatives=%+v notes=%v", res.Alternatives, res.Notes)
+	}
+	if !strings.Contains(res.Notes["ret20Min"], "没怎么跌") || !strings.Contains(res.Notes["ret20Min"], "5%") {
+		t.Fatalf("vague note missing: %v", res.Notes)
+	}
+	u := nlUnderstood(res)
+	for _, part := range []string{"行业：地方性银行", "总市值 ≥ 100 亿", "股息率 ≥ 3%", "近20日涨跌 ≥ -5%"} {
+		if !strings.Contains(u, part) {
+			t.Errorf("understood %q missing %q", u, part)
+		}
+	}
+}
+
+func TestNLRulesReportUnsupportedAndLeftovers(t *testing.T) {
+	boards := nlTestBoards(true)
+	res, left := nlParseRules("近60日涨幅超过20%，换手率大于5%，剔除ST", boards)
+	if _, ok := res.Filters["ret20Min"]; ok {
+		t.Fatalf("60-day window must not become ret20: %v", res.Filters)
+	}
+	if len(res.Ignored) != 3 || len(left) != 0 {
+		t.Fatalf("ignored=%+v leftover=%q", res.Ignored, left)
+	}
+	for _, ig := range res.Ignored {
+		if !strings.Contains(ig.Reason, "已忽略") {
+			t.Errorf("reason should say ignored: %+v", ig)
+		}
+	}
+	res, left = nlParseRules("市值100亿以上，管理层靠谱", boards)
+	if res.Filters["mvMin"] != "100" || len(left) != 1 || left[0] != "管理层靠谱" {
+		t.Fatalf("filters=%v leftover=%q", res.Filters, left)
+	}
+	if res, _ := nlParseRules("周期股", boards); len(res.Ignored) != 0 {
+		t.Fatalf("“周期”不是时间窗口：%+v", res.Ignored)
+	}
+	if res, _ := nlParseRules("ETF", boards); res.Filters["kind"] != "fund" {
+		t.Fatalf("ETF → kind=fund, got %v", res.Filters)
+	}
+	if res, _ := nlParseRules("帮我找一下", boards); !strings.HasPrefix(nlUnderstood(res), "没有识别出") {
+		t.Fatalf("empty understood: %q", nlUnderstood(res))
+	}
+}
+
+func TestNLChineseNumerals(t *testing.T) {
+	for in, want := range map[string]string{"一百亿": "100亿", "近二十天": "近20天", "两千亿": "2000亿", "三个点": "3个点", "十五倍": "15倍", "筛一下": "筛一下", "一些": "一些"} {
+		if got := nlNormalize(in); got != want {
+			t.Errorf("nlNormalize(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := nlNormalize("ＰＥ＜２０，股息率≥３％"); got != "pe<20，股息率≥3%" {
+		t.Errorf("full width: %q", got)
+	}
+}
+
+// 白名单与选股页参数解析（screen.FromQuery）不能漂移：白名单里每个键都要被识别，Filter 里每个条件键也都要在白名单里。
+func TestNLWhitelistMatchesScreenFromQuery(t *testing.T) {
+	q := url.Values{}
+	for k := range nlNumberKeys {
+		q.Set(k, "1")
+	}
+	q.Set("aboveMa200", "1")
+	q.Set("watched", "1")
+	q.Set("industry", "银行")
+	q.Set("board", "芯片")
+	q.Set("kind", "stock")
+	f := screen.FromQuery(q)
+	raw, _ := json.Marshal(f)
+	var parsed map[string]any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	for k := range q {
+		if _, ok := parsed[k]; !ok {
+			t.Errorf("whitelist key %q is not recognised by screen.FromQuery", k)
+		}
+	}
+	for k := range parsed {
+		if _, ok := nlNumberKeys[k]; !ok && !nlTextKeys[k] {
+			t.Errorf("screen.Filter key %q is missing from the NL whitelist", k)
+		}
+	}
+	for k := range nlNumberKeys {
+		if nlKeyLabel[k] == "" {
+			t.Errorf("missing label for %s", k)
+		}
+	}
+	if nlFiltersValid(map[string]string{"turnoverMin": "5"}) {
+		t.Fatal("unknown key must be rejected")
+	}
+}
+
+func TestNLModelOutputIsValidatedAndClipped(t *testing.T) {
+	boards := nlTestBoards(true)
+	res, left := nlParseRules("市值100亿以上，管理层靠谱，换手活跃，市净率小于2", boards)
+	if len(left) != 2 {
+		t.Fatalf("leftover %q", left)
+	}
+	out, err := nlParseModelOutput("```json\n" + `{"conditions":[
+		{"phrase":"换手活跃","key":"turnoverMin","value":3},
+		{"phrase":"换手活跃","key":"divYieldMin","value":500},
+		{"phrase":"市净率小于2","key":"pbMax","value":5},
+		{"phrase":"编造的片段","key":"roeMin","value":"12"},
+		{"phrase":"x","key":"industry","value":"不存在的行业"}],
+		"industry":{"phrase":"银行","name":"银行"},
+		"unsupported":[{"phrase":"管理层靠谱","reason":"没有管理层数据"}]}` + "\n```")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &nlParser{res: res, boards: boards}
+	p.applyModel(out, left)
+	if res.Filters["pbMax"] != "2" || res.Sources["pbMax"] != "rule" {
+		t.Fatalf("model must not overwrite rule result: %v", res.Filters)
+	}
+	if res.Filters["roeMin"] != "12" || res.Sources["roeMin"] != "ai" || res.Phrases["roeMin"] != "" {
+		t.Fatalf("valid model condition with a made-up phrase: %v %v", res.Filters, res.Phrases)
+	}
+	if _, ok := res.Filters["divYieldMin"]; ok {
+		t.Fatal("out-of-range value must be dropped")
+	}
+	if _, ok := res.Filters["turnoverMin"]; ok {
+		t.Fatal("unknown key must be dropped")
+	}
+	if res.Filters["board"] != "881385" || res.Sources["board"] != "ai" {
+		t.Fatalf("industry from model resolved against boards: %v", res.Filters)
+	}
+	reasons := map[string]string{}
+	for _, ig := range p.ignored {
+		reasons[ig.Text] += ig.Reason + ";"
+	}
+	if !strings.Contains(reasons["换手活跃"], "暂不支持") || !strings.Contains(reasons["换手活跃"], "合理范围") ||
+		!strings.Contains(reasons["管理层靠谱"], "没有管理层数据") || !strings.Contains(reasons["行业"], "不存在的行业") ||
+		!strings.Contains(reasons["市净率小于2"], "已按前面的说法设置") {
+		t.Fatalf("ignored reasons: %v", reasons)
+	}
+	if !nlFiltersValid(res.Filters) {
+		t.Fatalf("merged filters invalid: %v", res.Filters)
+	}
+	if _, err := nlParseModelOutput("我觉得应该选银行"); err == nil {
+		t.Fatal("non-JSON output must fail")
+	}
+}
+
+func TestScreenerNLEndpointRuleModeWithoutModel(t *testing.T) {
+	h, st := newTestServerStore(t)
+	if err := st.ReplaceBoardSync(t.Context(), store.BoardSyncResult{
+		Boards:  []store.Board{{Code: "881386", Name: "全国性银行", Kind: store.BoardIndustry}, {Code: "881389", Name: "地方性银行", Kind: store.BoardIndustry}},
+		Members: map[string][]string{"881386": {"601398"}, "881389": {"601838", "600015"}}, SyncedBoards: []string{"881386", "881389"},
+		CompleteKinds: []string{store.BoardIndustry}, UpdatedAt: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cookies := do(h, http.MethodPost, "/api/auth/login", `{"password":"correct-horse"}`, nil, "").Result().Cookies()
+	w := do(h, http.MethodPost, "/api/screener/nl", `{"text":"市值 100 亿以上、股息率 3% 以上、近 20 天没怎么跌的银行股，管理层靠谱"}`, cookies, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d %s", w.Code, w.Body)
+	}
+	var res screenerNLResult
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Mode != "rule" || res.Configured || res.Filters["mvMin"] != "100" || res.Filters["industry"] != "881389" || res.Boards["881389"].Name != "地方性银行" {
+		t.Fatalf("result %+v", res)
+	}
+	if !strings.Contains(res.Fallback, "还没有配置 AI 模型") || len(res.Ignored) != 1 || res.Ignored[0].Text != "管理层靠谱" {
+		t.Fatalf("fallback %q ignored %+v", res.Fallback, res.Ignored)
+	}
+	if !strings.HasPrefix(res.Understood, "我理解的是：") {
+		t.Fatalf("understood %q", res.Understood)
+	}
+	for body, code := range map[string]int{`{"text":""}`: 400, `{"text":"` + strings.Repeat("市", nlMaxText+1) + `"}`: 400, `not json`: 400} {
+		if w := do(h, http.MethodPost, "/api/screener/nl", body, cookies, ""); w.Code != code {
+			t.Errorf("body %.20q: status %d, want %d", body, w.Code, code)
+		}
+	}
+	// 一句话选股出现在 AI 用量里（设置页可调每日上限）。
+	w = do(h, http.MethodGet, "/api/ai/usage", "", cookies, "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"kind":"screener_nl"`) {
+		t.Fatalf("usage %d %s", w.Code, w.Body)
+	}
+}
+
+// 配了模型：规则解析不了的片段交给模型；同一句话再问命中缓存不再调用；额度用完与输出不是 JSON 时退回规则版并说明。
+func TestScreenerNLModelPathBudgetAndCache(t *testing.T) {
+	var model *chatModel
+	model = &chatModel{respond: func(n int, w http.ResponseWriter, _ *http.Request) {
+		reply := "我觉得应该选银行"
+		if n == 1 {
+			reply = "```json\n" + `{"conditions":[{"phrase":"换手活跃","key":"amtMin","value":50000},{"phrase":"换手活跃","key":"turnoverMin","value":3}],
+				"unsupported":[{"phrase":"管理层靠谱","reason":"没有管理层数据"}]}` + "\n```"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"model": "chat-model", "choices": []any{map[string]any{"message": map[string]any{"content": reply}}},
+			"usage": map[string]any{"prompt_tokens": 300, "completion_tokens": 40}})
+	}}
+	ts := model.start(t)
+	h, cookies, _, _ := newChatServer(t, ts.URL, nil)
+	ask := func(text string) screenerNLResult {
+		t.Helper()
+		w := do(h, http.MethodPost, "/api/screener/nl", `{"text":"`+text+`"}`, cookies, "http://mt.local")
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", text, w.Code, w.Body)
+		}
+		var res screenerNLResult
+		if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	const s1 = "市值100亿以上，换手活跃，管理层靠谱"
+	res := ask(s1)
+	if res.Mode != "ai" || res.Model != "chat-model" || !res.Configured || res.Filters["amtMin"] != "50000" || res.Sources["amtMin"] != "ai" ||
+		res.Filters["mvMin"] != "100" || res.Sources["mvMin"] != "rule" || res.Fallback != "" {
+		t.Fatalf("model result %+v", res)
+	}
+	if _, ok := res.Filters["turnoverMin"]; ok {
+		t.Fatal("unknown key from the model must be dropped")
+	}
+	if !strings.Contains(fmt.Sprint(res.Ignored), "没有管理层数据") {
+		t.Fatalf("ignored %+v", res.Ignored)
+	}
+	user, _ := model.body(0)["messages"].([]any)[1].(map[string]any)["content"].(string)
+	if !strings.Contains(user, "<<<UNTRUSTED") || !strings.Contains(user, "管理层靠谱") || strings.Contains(user, "市值100亿") {
+		t.Fatalf("only the unparsed segments go to the model, inside an untrusted block: %s", user)
+	}
+	if again := ask(s1); model.count() != 1 || again.Filters["amtMin"] != "50000" || again.Mode != "ai" {
+		t.Fatalf("same sentence must hit the cache: %d calls, %+v", model.count(), again)
+	}
+	// 输出不是 JSON：退回规则版，片段提示已忽略，不报错。
+	bad := ask("股息率3%以上，护城河深")
+	if bad.Mode != "rule" || !strings.Contains(bad.Fallback, "格式不对") || bad.Filters["divYieldMin"] != "3" || model.count() != 2 {
+		t.Fatalf("bad output: %+v (%d calls)", bad, model.count())
+	}
+	// 额度用完：不再调用模型。
+	if w := do(h, http.MethodPut, "/api/ai/usage/limits", `{"limits":{"screener_nl":2}}`, cookies, "http://mt.local"); w.Code != http.StatusOK {
+		t.Fatalf("limits %d %s", w.Code, w.Body)
+	}
+	over := ask("ROE大于15%，老板靠谱")
+	if over.Mode != "rule" || !strings.Contains(over.Fallback, "额度") || model.count() != 2 || over.Filters["roeMin"] != "15" {
+		t.Fatalf("budget: %+v (%d calls)", over, model.count())
+	}
+}
