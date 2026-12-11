@@ -289,7 +289,7 @@ export default function BacktestSignals({ r, split }: { r: BtResult; split: stri
         </div>
 
         {detailSignals.length === 0 ? (
-          <EmptyState title="当前筛选条件下没有信号记录。" />
+          <EmptyState title="当前筛选条件下没有信号记录。" action={period !== 'all' ? { label: '看全部时间段', onClick: () => setPeriod('all') } : null} />
         ) : (
           <div className="table-scroll scroll-y">
             <table className="table static">

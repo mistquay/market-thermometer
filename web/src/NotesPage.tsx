@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ExternalLink, NotebookPen, Plus, Search, Trash2 } from 'lucide-react'
+import { ExternalLink, Plus, Search, Trash2 } from 'lucide-react'
 import { api, type ResearchNote } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
+import { EmptyState } from './ui/StateViews'
 import { targetCategory, targetLink, type NoteCategory } from './notesTargets'
 
 type Category = NoteCategory
@@ -202,10 +203,9 @@ export default function NotesPage() {
       {/* 笔记列表 */}
       <section className="panel overflow-hidden">
         {filtered.length === 0 ? (
-          <div className="empty">
-            <NotebookPen className="mx-auto mb-2 h-6 w-6 text-[var(--ink-3)]" />
-            {notes.length === 0 ? '还没有研究笔记，点击右上角“新建笔记”或前往行情/Polymarket 详情页记录。' : '没有符合条件的笔记。'}
-          </div>
+          notes.length === 0
+            ? <EmptyState title="还没有研究笔记" hint="记下买入理由、要盯的指标和卖出条件，复盘时对照着看；也可以在看盘页、Polymarket 详情页边看边记。" action={{ label: '写第一条笔记', onClick: () => setEditing({ id: 0, target: 'general', title: '', content: '', tags: '' }) }} />
+            : <EmptyState title="没有符合条件的笔记" hint="换个关键词或标签，或看全部分类。" action={{ label: '清除筛选', onClick: () => { setQ(''); setCat('all'); setTag('') } }} />
         ) : (
           <div className="divide-y divide-[var(--line)]">
             {filtered.map((n) => {

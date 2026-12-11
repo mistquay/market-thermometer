@@ -1,0 +1,226 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"reflect"
+	"testing"
+	"time"
+
+	"market-thermometer/internal/config"
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/store"
+)
+
+type onboardingResp struct {
+	FirstSeenAt  string            `json:"firstSeenAt"`
+	Done         map[string]string `json:"done"`
+	Collapsed    bool              `json:"collapsed"`
+	Dismissed    bool              `json:"dismissed"`
+	WhatsNewSeen string            `json:"whatsNewSeen"`
+	Ready        bool              `json:"ready"`
+	First        bool              `json:"first"`
+	Facts        onboardingFacts   `json:"facts"`
+}
+
+func decodeOnboarding(t *testing.T, code int, body []byte) onboardingResp {
+	t.Helper()
+	var out onboardingResp
+	if code != http.StatusOK {
+		t.Fatalf("status %d: %s", code, body)
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("decode: %v %s", err, body)
+	}
+	return out
+}
+
+// 已有数据的实例第一次打开：清单出现（first=true），已完成的项（自选 ≥3、设过告警）直接打勾；
+// 打过的勾只增不减，自选删到 2 只也不会消失。
+func TestOnboardingAutoTicksFromRealState(t *testing.T) {
+	h, st := newTestServerStore(t)
+	cookies := testAdminCookies(t, h)
+	ctx := t.Context()
+	now := time.Now()
+
+	w := do(h, "GET", "/api/onboarding", "", cookies, "")
+	first := decodeOnboarding(t, w.Code, w.Body.Bytes())
+	if !first.First || first.FirstSeenAt == "" || len(first.Done) != 0 || !first.Ready {
+		t.Fatalf("fresh instance: %+v", first)
+	}
+	if w := do(h, "GET", "/api/onboarding", "", cookies, ""); decodeOnboarding(t, w.Code, w.Body.Bytes()).First {
+		t.Fatal("second read must not be first")
+	}
+
+	for _, code := range []string{"600519", "000001", "510300"} {
+		kind := store.SecStock
+		if code == "510300" {
+			kind = store.SecFund
+		}
+		if err := st.WatchStock(ctx, kind, code, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.SavePriceAlert(ctx, store.PriceAlert{Kind: "stock", Code: "600519", Name: "贵州茅台", Metric: "pe_pct", Op: "lte", Threshold: 20, Enabled: true, CooldownMin: 60}, now); err != nil {
+		t.Fatal(err)
+	}
+	w = do(h, "GET", "/api/onboarding", "", cookies, "")
+	got := decodeOnboarding(t, w.Code, w.Body.Bytes())
+	if got.Done[onboardWatchlist] == "" || got.Done[onboardNotify] == "" || got.Done[onboardAI] != "" {
+		t.Fatalf("derived ticks: %+v", got.Done)
+	}
+	if got.Facts.WatchCount != 3 || got.Facts.AlertCount != 1 {
+		t.Fatalf("facts: %+v", got.Facts)
+	}
+
+	if err := st.UnwatchStock(ctx, store.SecStock, "000001"); err != nil {
+		t.Fatal(err)
+	}
+	w = do(h, "GET", "/api/onboarding", "", cookies, "")
+	if got := decodeOnboarding(t, w.Code, w.Body.Bytes()); got.Done[onboardWatchlist] == "" || got.Facts.WatchCount != 2 {
+		t.Fatalf("ticks must be sticky: %+v", got)
+	}
+}
+
+func TestOnboardingPutMarksCollapseAndWhatsNew(t *testing.T) {
+	h := newTestServer(t)
+	cookies := testAdminCookies(t, h)
+	const origin = "http://mt.local"
+
+	for _, body := range []string{
+		`{"mark":["watchlist"]}`, // 服务端现算的项不接受上报
+		`{"mark":["nope"]}`,
+		`{"whatsNewSeen":"<script>"}`,
+		`{"unknown":true}`,
+	} {
+		if w := do(h, "PUT", "/api/onboarding", body, cookies, origin); w.Code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body)
+		}
+	}
+
+	w := do(h, "PUT", "/api/onboarding", `{"mark":["quote","position"],"collapsed":true,"whatsNewSeen":"2026.12-v4"}`, cookies, origin)
+	got := decodeOnboarding(t, w.Code, w.Body.Bytes())
+	if got.Done[onboardQuote] == "" || got.Done[onboardPosition] == "" || !got.Collapsed || got.WhatsNewSeen != "2026.12-v4" {
+		t.Fatalf("put: %+v", got)
+	}
+	// 再标一次不改时间。
+	stamp := got.Done[onboardQuote]
+	w = do(h, "PUT", "/api/onboarding", `{"mark":["quote"],"dismissed":true}`, cookies, origin)
+	got = decodeOnboarding(t, w.Code, w.Body.Bytes())
+	if got.Done[onboardQuote] != stamp || !got.Dismissed || !got.Collapsed {
+		t.Fatalf("re-mark / dismiss: %+v", got)
+	}
+	// 重新打开清单（dismissed=false）同时展开首页上手条。
+	w = do(h, "PUT", "/api/onboarding", `{"dismissed":false}`, cookies, origin)
+	if got = decodeOnboarding(t, w.Code, w.Body.Bytes()); got.Dismissed || got.Collapsed || got.WhatsNewSeen != "2026.12-v4" {
+		t.Fatalf("reopen: %+v", got)
+	}
+	// 未登录不可读写。
+	if w := do(h, "GET", "/api/onboarding", "", nil, ""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated: %d", w.Code)
+	}
+}
+
+func TestOnboardingReadyWaitsForCorePhasesOnly(t *testing.T) {
+	phases := func(core, names, watch, stocks string) []job.InitPhase {
+		return []job.InitPhase{{Key: "core", State: core}, {Key: "names", State: names}, {Key: "watchlist", State: watch}, {Key: "stocks", State: stocks}}
+	}
+	for _, tc := range []struct {
+		st   job.InitStatus
+		want bool
+	}{
+		{job.InitStatus{State: job.InitIdle}, true},
+		{job.InitStatus{State: job.InitDone}, true},
+		{job.InitStatus{State: job.InitPaused, Phases: phases(job.PhasePending, job.PhasePending, job.PhasePending, job.PhasePending)}, true},
+		{job.InitStatus{State: job.InitRunning, Phases: phases(job.PhaseRunning, job.PhasePending, job.PhasePending, job.PhasePending)}, false},
+		{job.InitStatus{State: job.InitRunning, Phases: phases(job.PhaseDone, job.PhaseDone, job.PhaseRunning, job.PhasePending)}, false},
+		// 全市场日线要跑数小时：核心三步完成（含失败、跳过）就出清单。
+		{job.InitStatus{State: job.InitRunning, Phases: phases(job.PhaseDone, job.PhaseFailed, job.PhaseSkipped, job.PhaseRunning)}, true},
+	} {
+		if got := onboardingReady(tc.st); got != tc.want {
+			t.Fatalf("%+v: got %v", tc.st, got)
+		}
+	}
+}
+
+func TestOnboardingNotifyTuned(t *testing.T) {
+	cfg := config.Default()
+	if notifyTuned(cfg) {
+		t.Fatal("default config is not tuned")
+	}
+	cfg.News.Notify.Thresholds["crypto"] = config.NotifyUrgent
+	if !notifyTuned(cfg) {
+		t.Fatal("changed threshold counts as tuned")
+	}
+	cfg = config.Default()
+	cfg.News.Push.Enabled = true
+	if !notifyTuned(cfg) {
+		t.Fatal("bot push enabled counts as tuned")
+	}
+	if !reflect.DeepEqual(derivedOnboardingDone(onboardingFacts{WatchCount: 2}), []string(nil)) {
+		t.Fatal("2 watched is not enough")
+	}
+	if got := derivedOnboardingDone(onboardingFacts{WatchCount: 3, NotifyTuned: true, AIConfigured: true}); !reflect.DeepEqual(got, []string{onboardWatchlist, onboardNotify, onboardAI}) {
+		t.Fatalf("derived: %v", got)
+	}
+}
+
+func TestParsePastedCodes(t *testing.T) {
+	text := "代码\t名称\nSH600519 贵州茅台\nsz000001,平安银行；300750.SZ\n1601318\n0000858\n2830799\n600519\n20261211 202612\n159915、(510300)"
+	var got []string
+	for _, c := range parsePastedCodes(text) {
+		got = append(got, c.Code+"/"+c.Market)
+	}
+	want := []string{"600519/sh", "000001/sz", "300750/sz", "601318/sh", "000858/sz", "830799/bj", "202612/", "159915/", "510300/"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
+	}
+	for code, market := range map[string]string{"600519": "sh", "510300": "sh", "000001": "sz", "159915": "sz", "300750": "sz", "830799": "bj", "430047": "bj", "920001": "bj", "900901": "sh"} {
+		if got := codeMarket(code); got != market {
+			t.Fatalf("%s: %s", code, got)
+		}
+	}
+}
+
+func TestOnboardingWatchPreview(t *testing.T) {
+	h, st := newTestServerStore(t)
+	cookies := testAdminCookies(t, h)
+	ctx := t.Context()
+	now := time.Now()
+	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600519", Kind: "stock"}, {Code: "000001", Kind: "stock"}, {Code: "510300", Kind: "fund"}, {Code: "600087", Kind: "stock", Delisted: true}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveNames(ctx, map[string]string{"600519": "贵州茅台", "000001": "平安银行", "510300": "沪深300ETF"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WatchStock(ctx, store.SecStock, "600519", now); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"text":"SH600519 贵州茅台\n000001\n510300.SH\nSH000001\n202612\n600087"}`
+	w := do(h, "POST", "/api/onboarding/watch-preview", body, cookies, "http://mt.local")
+	var got struct {
+		Items     []watchPreviewItem `json:"items"`
+		Skipped   []watchPreviewSkip `json:"skipped"`
+		Truncated bool               `json:"truncated"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("preview: %d %s %v", w.Code, w.Body, err)
+	}
+	wantItems := []watchPreviewItem{
+		{Kind: "stock", Code: "600519", Name: "贵州茅台", Watched: true},
+		{Kind: "stock", Code: "000001", Name: "平安银行"},
+		{Kind: "fund", Code: "510300", Name: "沪深300ETF"},
+	}
+	if !reflect.DeepEqual(got.Items, wantItems) || got.Truncated {
+		t.Fatalf("items: %+v", got.Items)
+	}
+	// SH000001 在 000001 之后出现，按同一代码去重，所以只剩 202612（不在清单）与 600087（退市）。
+	if len(got.Skipped) != 2 || got.Skipped[0].Token != "202612" || got.Skipped[1].Reason != "已退市" {
+		t.Fatalf("skipped: %+v", got.Skipped)
+	}
+	w = do(h, "POST", "/api/onboarding/watch-preview", `{"text":"SH000001"}`, cookies, "http://mt.local")
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Items) != 0 || len(got.Skipped) != 1 || got.Skipped[0].Reason != "指数或其他市场的代码，暂不支持加自选" {
+		t.Fatalf("index code: %s", w.Body)
+	}
+}

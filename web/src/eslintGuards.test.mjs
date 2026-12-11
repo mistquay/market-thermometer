@@ -71,7 +71,9 @@ export default echarts`)
 
 test('heavy panels stay lazy-loaded', async () => {
   for (const [file, source] of [
-    ['App.js', './CommandPalette'], ['App.js', './OnboardingModal'], ['App.js', './AICopilot'], ['App.js', './ui/AIDrawer'],
+    ['App.js', './CommandPalette'], ['App.js', './AICopilot'], ['App.js', './ui/AIDrawer'],
+    // v4 P14：上手清单面板、帮助与新功能、粘贴代码加自选都只在打开时加载（旧 OnboardingModal 已删除）。
+    ['onboarding/OnboardingTopbar.js', './OnboardingPanel'], ['onboarding/OnboardingTopbar.js', './HelpCenter'], ['onboarding/OnboardingPanel.js', './PasteWatchDialog'],
     ['Predict.js', './PredictHome'], ['Predict.js', './PredictEventDetail'], ['PredictHome.js', './PMEval'], ['PredictHome.js', './PMArbQueue'],
     ['Backtest.js', './MultiFactorBacktest'], ['ui/AIWorkflowButtons.js', './AIWorkflowModal'], ['Quote.js', './ui/AIWorkflowModal'],
     ['PredictHome.js', './PMSim'], ['Predict.js', './PMSim'],
@@ -83,7 +85,7 @@ export default Panel`, 'no-restricted-imports')
   await assertFlags('App.js', `import {} from './CommandPalette'`, 'no-restricted-imports')
   await assertClean('App.js', `import { lazy } from 'react'
 export const CommandPalette = lazy(() => import('./CommandPalette'))
-export const OnboardingModal = lazy(() => import('./OnboardingModal').then((m) => ({ default: m.OnboardingModal })))`)
+export const OnboardingPanel = lazy(() => import('./onboarding/OnboardingPanel'))`)
   // 事件详情页本身已懒加载，可以静态引用 PMSim 里的下单票据。
   await assertClean('PredictEventDetail.js', `import { OrderTicket } from './PMSim'
 export default OrderTicket`)
@@ -161,4 +163,29 @@ export const Links = ({ raw, item, code, sessionId, target }) => {
     _jsx('span', { href: raw }),
   ]
 }`)
+})
+
+// v4 P14（方案第 9 节③）：每个空状态都要给下一步；没有下一步时显式写 action={null}。
+test('every EmptyState states its next step', async () => {
+  const header = `import { jsx as _jsx } from 'react/jsx-runtime'
+import { EmptyState } from './ui/StateViews'
+import * as SV from './ui/StateViews'
+`
+  const rule = 'local/empty-state-action'
+  for (const body of [
+    `export const A = () => _jsx(EmptyState, { title: '暂无数据' })`,
+    `export const A = () => _jsx(EmptyState, { title: '暂无数据', hint: 'x', secondary: { label: 'y', href: '#/data' } })`,
+    `export const A = () => _jsx(SV.EmptyState, { title: '暂无数据' })`,
+    `export const A = () => _jsx(EmptyState, { title: '暂无数据', action: undefined })`,
+    // 嵌套在别的属性里的 action 不算。
+    `export const A = () => _jsx(EmptyState, { title: '暂无数据', hint: _jsx('a', { action: 'x' }) })`,
+  ]) await assertFlags('Example.js', header + body, rule)
+
+  await assertClean('Example.js', `${header}export const A = ({ ok, props, reset }) => [
+  _jsx(EmptyState, { title: '还没有组合', action: { label: '新建组合', onClick: reset } }),
+  _jsx(EmptyState, { title: '不用调仓', action: null }),
+  _jsx(EmptyState, { title: '没有符合条件的记录', action: ok ? { label: '清除筛选', onClick: reset } : null }),
+  _jsx(EmptyState, { ...props }),
+  _jsx('div', { className: 'empty', children: '别的组件不受影响' }),
+]`)
 })

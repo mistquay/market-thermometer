@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { readFile } from 'node:fs/promises'
+import {
+  AI_SETTINGS_HREF, CLIENT_MARKS, DAILY_ROUTINE, NOTIFY_SETTINGS_HREF, ONBOARDING_ITEMS, POSITION_HELP_KEYS,
+  itemDetail, markForClick, marksForRoute, onboardingPlacement, onboardingProgress, pendingMarks, visibleItems, withMarks,
+} from './onboardingModel.ts'
+
+const state = (done = {}, extra = {}) => ({ done, ready: true, facts: { watchCount: 0, alertCount: 0, notifyTuned: false, aiConfigured: false }, ...extra })
+
+test('checklist has the 7 items of plan section 9 in order, AI optional', () => {
+  assert.deepEqual(ONBOARDING_ITEMS.map((item) => item.key), ['watchlist', 'quote', 'position', 'cloud', 'screener', 'notify', 'ai'])
+  assert.deepEqual(ONBOARDING_ITEMS.filter((item) => item.optional).map((item) => item.key), ['ai'])
+  for (const item of ONBOARDING_ITEMS) {
+    assert.ok(item.why.length >= 20, `${item.key} explains how it helps buy/sell decisions`)
+    assert.match(item.href, /^#\//, `${item.key} links inside the app`)
+  }
+  // 设置项深链（P7 的 settingHref）：直接定位到那一行。
+  assert.match(NOTIFY_SETTINGS_HREF, /item=news\.notify\.thresholds/)
+  assert.match(AI_SETTINGS_HREF, /item=ai\.provider/)
+})
+
+test('items for pages that are not live yet (cloud) are hidden', () => {
+  const withoutCloud = visibleItems(new Set(['overview', 'quote', 'screener', 'settings']))
+  assert.ok(!withoutCloud.some((item) => item.key === 'cloud'))
+  assert.equal(withoutCloud.length, 6)
+  assert.equal(visibleItems(new Set(['cloud'])).length, 7)
+})
+
+test('progress counts required items only and points at the next one', () => {
+  const items = visibleItems(new Set(['cloud']))
+  let p = onboardingProgress(state(), items)
+  assert.deepEqual([p.done, p.total, p.next?.key, p.complete], [0, 6, 'watchlist', false])
+  p = onboardingProgress(state({ watchlist: 't', quote: 't', ai: 't' }), items)
+  assert.deepEqual([p.done, p.total, p.next?.key], [2, 6, 'position'])
+  p = onboardingProgress(state({ watchlist: 't', quote: 't', position: 't', cloud: 't', screener: 't', notify: 't' }), items)
+  assert.deepEqual([p.done, p.complete, p.next?.key], [6, true, 'ai'], 'after the required ones, suggest the optional AI step')
+  p = onboardingProgress(state({ watchlist: 't', quote: 't', position: 't', cloud: 't', screener: 't', notify: 't', ai: 't' }), items)
+  assert.deepEqual([p.complete, p.next], [true, null])
+  // done 为 null（旧响应）也不报错。
+  assert.equal(onboardingProgress({ done: null }, items).done, 0)
+})
+
+test('placement: hidden while init runs or after dismissing, chip when collapsed, strip otherwise', () => {
+  assert.equal(onboardingPlacement(undefined), 'hidden')
+  assert.equal(onboardingPlacement(state({}, { ready: false })), 'hidden')
+  assert.equal(onboardingPlacement(state({}, { dismissed: true })), 'hidden')
+  assert.equal(onboardingPlacement(state({}, { collapsed: true })), 'chip')
+  assert.equal(onboardingPlacement(state()), 'strip')
+})
+
+test('route marks: a concrete security on the watch page, any visit to the cloud page', () => {
+  assert.deepEqual(marksForRoute('quote', '#/watch?kind=stock&code=600519'), ['quote'])
+  assert.deepEqual(marksForRoute('quote', '#/watch'), [])
+  assert.deepEqual(marksForRoute('quote', '#/watch?code=abc'), [])
+  assert.deepEqual(marksForRoute('cloud', '#/cloud'), ['cloud'])
+  assert.deepEqual(marksForRoute('overview', '#/today?code=600519'), [])
+})
+
+test('click marks: only the position help buttons and preset cards on the screener page', () => {
+  for (const key of POSITION_HELP_KEYS) assert.equal(markForClick({ helpKey: key, page: 'overview' }), 'position')
+  assert.equal(markForClick({ helpKey: 'market-strip', page: 'overview' }), null)
+  assert.equal(markForClick({ preset: 'value', page: 'screener' }), 'screener')
+  assert.equal(markForClick({ preset: 'value', page: 'overview' }), null)
+  assert.equal(markForClick({ page: 'screener' }), null)
+})
+
+test('pending marks skip done, server-derived and duplicate keys; withMarks keeps existing stamps', () => {
+  const s = state({ quote: '2026-12-01T00:00:00Z' })
+  assert.deepEqual(pendingMarks(s, ['quote', 'cloud', 'cloud', 'watchlist', 'ai']), ['cloud'])
+  assert.deepEqual([...CLIENT_MARKS].sort(), ['cloud', 'position', 'quote', 'screener'])
+  const next = withMarks(s, ['quote', 'cloud'], 'now')
+  assert.equal(next.done.quote, '2026-12-01T00:00:00Z')
+  assert.equal(next.done.cloud, 'now')
+  assert.equal(s.done.cloud, undefined, 'does not mutate the input')
+})
+
+test('item details come from server facts', () => {
+  const facts = { watchCount: 2, alertCount: 0, notifyTuned: true, aiConfigured: false }
+  assert.equal(itemDetail('watchlist', facts), '已有 2 只')
+  assert.equal(itemDetail('notify', facts), '已调过通知阈值')
+  assert.equal(itemDetail('notify', { ...facts, alertCount: 3 }), '已有 3 条告警')
+  assert.equal(itemDetail('ai', facts), '没配置时各页显示规则摘要')
+  assert.equal(itemDetail('quote', facts), '')
+  assert.equal(itemDetail('watchlist', undefined), '')
+})
+
+test('daily routine covers before open, intraday and after close', () => {
+  assert.deepEqual(DAILY_ROUTINE.map((step) => step.when), ['开盘前', '盘中', '收盘后'])
+  for (const step of DAILY_ROUTINE) assert.match(step.href, /^#\//)
+})
+
+test('client marks match the server whitelist in internal/web/onboarding.go', async () => {
+  const go = await readFile(new URL('../../../internal/web/onboarding.go', import.meta.url), 'utf8')
+  const line = go.match(/onboardingClientMarks = map\[string\]bool\{([^}]*)\}/)
+  assert.ok(line, 'whitelist found')
+  const keys = [...line[1].matchAll(/onboard(\w+):/g)].map((m) => m[1].toLowerCase())
+  assert.deepEqual(keys.sort(), [...CLIENT_MARKS].sort())
+})

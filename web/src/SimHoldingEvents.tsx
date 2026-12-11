@@ -53,11 +53,11 @@ export default function SimHoldingEvents({ codes, names }: { codes: string[]; na
       </div>
       {notice && <p className="muted m-0 px-3 pt-2 text-xs" role="status">{notice}</p>}
       {error ? <ErrorState error={error} onRetry={load} /> : !data ? <LoadingState rows={2} label="正在读取持仓事件…" /> : !key ? (
-        <EmptyState className="py-4" title="空仓，没有需要盯的公司事件" hint="买入后，这里会列出持仓的财报、分红、解禁和增减持。" />
+        <EmptyState className="py-4" title="空仓，没有需要盯的公司事件" hint="买入后，这里会列出持仓的财报、分红、解禁和增减持。" action={{ label: '看全部事件', href: '#/portfolio/calendar' }} />
       ) : view.rows.length === 0 ? (
         data.syncedAt
-          ? <EmptyState className="py-4" title={`持仓 ${key.split(',').length} 只近期没有公司事件`} hint={`已查最近 30 天到未来 90 天；事件库更新于 ${data.syncedAt.slice(0, 16).replace('T', ' ')}。`} action={syncButton} />
-          : <EmptyState className="py-4" title="还没有同步过公司事件" hint="同步后会列出持仓的业绩预告、解禁、增减持、回购与机构调研（分红按本地数据显示）。" action={syncButton} />
+          ? <EmptyState className="py-4" title={`持仓 ${key.split(',').length} 只近期没有公司事件`} hint={`已查最近 30 天到未来 90 天；事件库更新于 ${data.syncedAt.slice(0, 16).replace('T', ' ')}。`} action={syncButton ?? null} />
+          : <EmptyState className="py-4" title="还没有同步过公司事件" hint="同步后会列出持仓的业绩预告、解禁、增减持、回购与机构调研（分红按本地数据显示）。" action={syncButton ?? null} />
       ) : (
         <ul className="m-0 list-none divide-y divide-[var(--line)] p-0">
           {view.rows.map((item, index) => (

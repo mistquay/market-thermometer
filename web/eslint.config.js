@@ -1,5 +1,6 @@
 import reactHooks from 'eslint-plugin-react-hooks'
 import safeExternalLink from './eslint-rules/safe-external-link.js'
+import emptyStateAction from './eslint-rules/empty-state-action.js'
 
 // 说明：lint 脚本（scripts/lint-hooks.mjs）先用 tsc 把 src 编译到 .lint-dist，再对产出的 .js 跑 ESLint。
 // 因此下面的规则匹配的是编译后的 JS：JSX 已变成 jsx() 调用（属性是对象字面量的键），
@@ -48,7 +49,7 @@ const ECHARTS_ONLY_VIA_REGISTRY = {
   message: 'ECharts 只能经 src/echarts.ts 按需注册后使用（页面用 ./EChart 组件），避免破坏单分块与构造顺序。',
 }
 // 这些模块只能被 lazy() 动态加载，静态 import 会把它们拉进主包或父页面分块。
-const LAZY_ONLY_MODULES = ['CommandPalette', 'OnboardingModal', 'AICopilot', 'AIDrawer', 'AIWorkflowModal', 'MultiFactorBacktest', 'PredictHome', 'PredictEventDetail', 'PMEval', 'PMArbQueue']
+const LAZY_ONLY_MODULES = ['CommandPalette', 'OnboardingPanel', 'HelpCenter', 'PasteWatchDialog', 'AICopilot', 'AIDrawer', 'AIWorkflowModal', 'MultiFactorBacktest', 'PredictHome', 'PredictEventDetail', 'PMEval', 'PMArbQueue']
 const LAZY_ONLY = {
   regex: `(^|/)(${LAZY_ONLY_MODULES.join('|')})(\\.[jt]sx?)?$`,
   caseSensitive: true,
@@ -62,12 +63,14 @@ const imports = (...extra) => ['error', { patterns: [...GLOBAL_IMPORT_PATTERNS, 
 export default [
   {
     files: ['**/*.js'],
-    plugins: { 'react-hooks': reactHooks, local: { rules: { 'safe-external-link': safeExternalLink } } },
+    plugins: { 'react-hooks': reactHooks, local: { rules: { 'safe-external-link': safeExternalLink, 'empty-state-action': emptyStateAction } } },
     rules: {
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'warn',
       // 外链 href 必须经 safeExternalURL / safeHref 且 rel 含 noopener；"#/…" 等站内链接放行（见 eslint-rules/safe-external-link.js）。
       'local/safe-external-link': 'error',
+      // v4 P14：每个 EmptyState 都要写 action（下一步）；没有下一步时写 action={null}（见 eslint-rules/empty-state-action.js）。
+      'local/empty-state-action': 'error',
       'no-restricted-syntax': syntax(),
       'no-restricted-imports': imports(),
     },

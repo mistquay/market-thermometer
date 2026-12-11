@@ -127,7 +127,7 @@ export default function BacktestVisuals({ dates, equity, benchEquity, position, 
 
     <section className="panel min-w-0" aria-label="滚动 250 日收益与超额">
       <div className="panel-head border-b border-[var(--line)]"><h2 className="m-0 text-base font-semibold">滚动 250 日收益与超额</h2></div>
-      {rolling ? <div className="px-2 py-2"><EChart option={rolling} height={260} /></div> : <EmptyState title="首个滚动收益需要覆盖 250 个交易日的变化。" />}
+      {rolling ? <div className="px-2 py-2"><EChart option={rolling} height={260} /></div> : <EmptyState title="首个滚动收益需要覆盖 250 个交易日的变化。" action={null} />}
     </section>
 
     {distribution && <section className="panel min-w-0" aria-label="交易盈亏分布">
@@ -135,7 +135,7 @@ export default function BacktestVisuals({ dates, equity, benchEquity, position, 
       {tradeOptions ? <div className="grid gap-1 p-3 lg:grid-cols-2">
         <div className="min-w-0"><h3 className="m-0 pl-2 text-xs font-medium">已平仓交易的收益区间</h3><EChart option={tradeOptions.hist} height={205} /></div>
         <div className="min-w-0"><h3 className="m-0 pl-2 text-xs font-medium">持仓天数与单笔收益率</h3><EChart option={tradeOptions.scatter} height={205} /></div>
-      </div> : <EmptyState title="暂无已平仓交易。" />}
+      </div> : <EmptyState title="暂无已平仓交易。" action={null} />}
     </section>}
   </div>
 }

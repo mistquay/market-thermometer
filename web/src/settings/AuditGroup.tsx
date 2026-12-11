@@ -31,7 +31,7 @@ export function AuditGroup({ reloadKey }: { reloadKey: number }) {
       <div data-setting-key="audit.log" data-ux-block="audit-log" data-help-key="audit-log">
         {error ? <div className="p-4"><ErrorState title="读取操作记录失败" error={error} onRetry={load} /></div>
           : !items ? <LoadingState inline label="正在读取操作记录" className="px-4 py-3" />
-          : items.length === 0 ? <EmptyState title={filter ? '这一类还没有记录' : '还没有操作记录'} hint="改设置、修复数据、安装插件或签发令牌后会记在这里。" />
+          : items.length === 0 ? <EmptyState title={filter ? '这一类还没有记录' : '还没有操作记录'} hint="改设置、修复数据、安装插件或签发令牌后会记在这里。" action={filter ? { label: '看全部类别', onClick: () => setFilter('') } : null} />
           : (
             <ul className="audit-list">
               {items.map((a) => (

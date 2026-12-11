@@ -37,7 +37,7 @@
 - **Polymarket 工具箱**：盘口与现货实时采集、Student-t 肥尾定价评估、时间聚类延迟回放（Taker/Maker）、二元与 NegRisk 套利监控、鲸鱼成交流及模拟盘分级执行（`shadow` → `hitl` → `auto_sim`）。
 
 ### 6. Web AI 投研副驾 & 标准 MCP 只读服务端
-- **网页一站式配置（告别环境变量）**：在「系统设置 → AI 投研配置」内直接管理 OpenAI / DeepSeek / 通义千问 / 智谱 / 本地 Ollama 或任意 OpenAI 兼容接口；API Key 独立持久化并全程脱敏（只进不出、换主机须重填、保存即热生效），支持连通性测试与每日配额限制。
+- **网页一站式配置（告别环境变量）**：在「系统设置 → AI」里填写任意 OpenAI 兼容接口的接口地址（通常以 /v1 结尾）、模型 id 和 API Key，不预置任何厂商；没配置模型时各处显示规则摘要，照常可用；API Key 独立持久化并全程脱敏（只进不出、换主机须重填、保存即热生效），支持连通性测试与每日配额限制。
 - **统一 16 个只读本地投研工具**：多轮 Tool Calling + SSE 流式编排，外部文本统一隔离包裹防 Prompt Injection，绝不暴露下单或写配置权限：
   - `get_market_overview` / `get_stock_profile` / `get_stock_news_and_events` / `get_stock_research_and_qa`
   - `query_screener` / `get_portfolio_and_sim` / `get_crypto_derivatives` / `get_macro_snapshot`

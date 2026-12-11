@@ -32,8 +32,8 @@ test('EmptyState explains the empty page and links to the next step', () => {
   assert.match(markup, /<a class="btn btn-primary" href="#\/data">去数据同步<\/a>/)
 })
 
-test('EmptyState renders without hint or action, and supports a secondary ghost action', () => {
-  const bare = html(h(EmptyState, { title: '暂无数据' }))
+test('EmptyState renders without hint or with action null, and supports a secondary ghost action', () => {
+  const bare = html(h(EmptyState, { title: '暂无数据', action: null }))
   assert.equal(count(bare, '<a '), 0)
   assert.equal(count(bare, '<button'), 0)
   assert.equal(count(bare, '<p'), 0)

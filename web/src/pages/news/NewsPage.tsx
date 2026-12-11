@@ -320,7 +320,7 @@ export default function NewsPage() {
           <div ref={listRef} className="news-list-body">
             {loading && items.length === 0 ? <LoadingState rows={6} label="正在加载资讯" className="p-3" />
               : error && items.length === 0 ? <ErrorState error={error} onRetry={() => { void load() }} className="m-3" />
-                : items.length === 0 ? <EmptyState className="m-3" title={route.unread ? '这里没有未读资讯' : route.q ? '没有找到相关资讯' : '这个分类暂时没有资讯'} hint={route.unread ? '最近 24 小时的资讯都读过了；更早的资讯自动算已读。' : route.q ? '换个关键词，或切到“全部”再搜。' : route.category === 'mine' ? '自选和持仓的公告、资讯会出现在这里；还没有自选时先去“自选与看盘”添加。' : '资讯每 20–120 秒采集一次，稍后再来看看。'} action={route.unread || route.q || route.level ? { label: '清除筛选', onClick: () => { setQuery(''); setRoute({ unread: false, q: '', level: 0, sources: [], id: '' }) } } : undefined} />
+                : items.length === 0 ? <EmptyState className="m-3" title={route.unread ? '这里没有未读资讯' : route.q ? '没有找到相关资讯' : '这个分类暂时没有资讯'} hint={route.unread ? '最近 24 小时的资讯都读过了；更早的资讯自动算已读。' : route.q ? '换个关键词，或切到“全部”再搜。' : route.category === 'mine' ? '自选和持仓的公告、资讯会出现在这里；还没有自选时先去“自选与看盘”添加。' : '资讯每 20–120 秒采集一次，稍后再来看看。'} action={route.unread || route.q || route.level ? { label: '清除筛选', onClick: () => { setQuery(''); setRoute({ unread: false, q: '', level: 0, sources: [], id: '' }) } } : null} />
                   : groups.map(group => (
                     <div key={group.label}>
                       <div className="news-group">{group.label}</div>
@@ -333,7 +333,7 @@ export default function NewsPage() {
 
         <section className="panel news-detail" aria-label="资讯详情" data-ux-block="news-detail" data-help-key="news-detail">
           {selected ? <NewsDetail item={selected} quotes={quotes} ai={aiState} onToggleRead={() => toggleRead(selected)} />
-            : <div className="p-4"><EmptyState title="选一条资讯看详情" hint="点左边列表里的任意一条，或按 J / K 上下切换。详情里有全文、全部来源、关联证券的实时涨跌和同类事件的历史表现。" /></div>}
+            : <div className="p-4"><EmptyState title="选一条资讯看详情" hint="点左边列表里的任意一条，或按 J / K 上下切换。详情里有全文、全部来源、关联证券的实时涨跌和同类事件的历史表现。" action={null} /></div>}
         </section>
       </div>
 

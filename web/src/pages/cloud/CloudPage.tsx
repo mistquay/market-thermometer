@@ -307,7 +307,7 @@ export default function CloudPage() {
               secondary={{ label: '去数据健康', href: '#/system/data' }} />
           ) : status?.kind === 'unavailable' ? (
             <EmptyState title={status.text} hint="其余范围照常，可以在左栏换一个范围"
-              action={scope !== 'all' ? { label: '回到 A股全图', onClick: () => changeScope('all') } : undefined} />
+              action={scope !== 'all' ? { label: '回到 A股全图', onClick: () => changeScope('all') } : null} />
           ) : decoded ? (
             <CloudMap data={decoded} zoom={zoom} band={band} active={pinned ? tip : null} flash={flash}
               onHover={onHover} onMove={onMove} onPick={onPick}

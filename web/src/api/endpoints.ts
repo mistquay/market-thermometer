@@ -162,6 +162,7 @@ import type { CloudKline, CloudScopeKey, CloudSizeKey, MarketCloud, MarketCloudS
 import type { NewsAIResp, NewsTodayTop } from './types' // v4 P10
 import type { ScreenerBacktestJob, ScreenerBacktestRequest, ScreenerNLResp } from './types' // v4 P11
 import type { HomeBundle } from './types' // v4 P8
+import type { OnboardingResp, OnboardingUpdate, WatchPreviewResp } from './types' // v4 P14
 
 export class ApiError extends Error {
   status: number
@@ -623,4 +624,8 @@ export const api = {
   // ---- v4 P8：首页首屏一次取齐；仓位卡只要近 60 个交易日 ----
   homeBundle: (signal?: AbortSignal) => request<HomeBundle>('GET', '/api/home/bundle', undefined, signal),
   overviewRecent: (days = 60) => request<Overview>('GET', `/api/overview?recent=${days}`),
+  // ---- v4 P14：上手清单（服务端进度、自动打勾）、“新功能”已读版本、粘贴代码加自选的预览 ----
+  onboarding: (signal?: AbortSignal) => request<OnboardingResp>('GET', '/api/onboarding', undefined, signal),
+  updateOnboarding: (body: OnboardingUpdate) => request<OnboardingResp>('PUT', '/api/onboarding', body),
+  watchPreview: (text: string) => request<WatchPreviewResp>('POST', '/api/onboarding/watch-preview', { text }),
 }
