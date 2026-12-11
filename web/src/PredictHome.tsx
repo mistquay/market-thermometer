@@ -6,6 +6,10 @@ import { EventRow, PanelFallback, usd, when } from './predictShared'
 import { fmtNumber } from './fmt'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useStreamStatus } from './hooks/streamHub'
+import { PredictSetup, PredictSyncProblem } from './PredictSetup'
+import { PM_FIRST_SYNC_REFRESH_MS, pmFirstSyncing, pmSyncProblem } from './predictSetupModel'
+import { HelpTip } from './ui/HelpTip'
+import { PageHelp } from './ui/PageHelp'
 
 // P9-B4：各 Tab 的重量级面板按需懒加载。
 const ShadowPanel = lazy(() => import('./PMSim').then((m) => ({ default: m.ShadowPanel })))
@@ -38,10 +42,14 @@ export default function Home() {
   const searchRef = useRef<HTMLDivElement>(null)
   const lastCompletedSync = useRef<string | undefined>(undefined)
 
+  // v4 P15：模拟盘接口在数据源未配置时返回 400（未配置预测市场数据源），先确认已配置再取，页面不再出现 400。
   const load = useCallback(() => {
-    api.pm().then(setState, (e: Error) => setError(e.message))
-    api.pmSim().then(setSimSummary, () => {})
+    api.pm().then((next) => {
+      setState(next)
+      if (next.configured) api.pmSim().then(setSimSummary, () => {})
+    }, (e: Error) => setError(e.message))
   }, [])
+  const [refreshTick, setRefreshTick] = useState(0)
   useEffect(() => {
     load()
   }, [load])
@@ -74,12 +82,16 @@ export default function Home() {
     lastCompletedSync.current = lastRun
     if (sseLive && previous && previous !== lastRun) load()
   }, [lastRun, running, load, sseLive])
-  useVisibilityPoll(load, running && !sseLive ? 3000 : null)
+  const totalEvents = state?.configured ? state.stats.reduce((a, s) => a + s.events, 0) : 0
+  const firstSyncing = pmFirstSyncing(state, totalEvents)
+  useVisibilityPoll(load, running && !sseLive && !firstSyncing ? 3000 : null)
+  // v4 P15：首次同步时事件按页落库，边同步边刷新统计与列表（一键启用后 1 分钟内就能看到事件），不等整轮结束。
+  useVisibilityPoll(() => { load(); setRefreshTick((n) => n + 1) }, firstSyncing ? PM_FIRST_SYNC_REFRESH_MS : null)
   useEffect(() => {
     if (!series) return
     api.pmEvents(series, 'upcoming', 10).then(setUpcoming, (e: Error) => setError(e.message))
     api.pmEvents(series, 'closed', 40).then(setRecent, (e: Error) => setError(e.message))
-  }, [series, lastRun])
+  }, [series, lastRun, refreshTick])
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -99,24 +111,16 @@ export default function Home() {
       <div className="page">
         <div className="page-head">
           <div>
-            <h1>Polymarket 预测市场</h1>
-            <p className="sub">全球预测事件概率跟踪、盘口深度采集与模拟盘。</p>
+            <h1 className="flex items-center gap-2">Polymarket 预测市场 <PageHelp page="predict" /></h1>
+            <p className="sub">全球预测事件的概率跟踪：BTC、ETH 短期涨跌盘的价格与结算结果，只读公共行情。</p>
           </div>
         </div>
-        <div className="panel flex flex-col items-center justify-center gap-4 py-16 text-center">
-          <div className="text-sm font-semibold text-[var(--ink)]">尚未安装或启用 Polymarket 数据源插件</div>
-          <p className="m-0 max-w-md text-xs leading-relaxed text-[var(--ink-2)]">
-            前往「系统 → 插件」页面点击一键安装「Polymarket」插件后，无需重启服务即可立即开始拉取事件与盘口。
-          </p>
-          <a href="#/plugins" className="btn btn-primary no-underline">
-            前往插件商店一键安装 →
-          </a>
-        </div>
+        <PredictSetup state={state} onChanged={load} />
       </div>
     )
   }
 
-  const totalEvents = state?.configured ? state.stats.reduce((a, s) => a + s.events, 0) : 0
+  const syncProblem = state?.configured ? pmSyncProblem(state, totalEvents) : null
   const totalClosed = state?.configured ? state.stats.reduce((a, s) => a + s.closed, 0) : 0
   const simEquity = simSummary ? simSummary.accounts.reduce((a, x) => a + x.equity, 0) : 0
   const simCashInit = simSummary ? simSummary.accounts.reduce((a, x) => a + x.account.cash, 0) : 0
@@ -130,7 +134,7 @@ export default function Home() {
       {/* 顶部标题 + 悬浮搜索 + 同步按钮 */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="m-0">Polymarket 预测市场</h1>
+          <h1 className="m-0 flex items-center gap-2">Polymarket 预测市场 <PageHelp page="predict" /></h1>
           <p className="sub mt-1">短期涨跌盘行情、盘口快照采集、公允概率影子策略与二元结果模拟盘。</p>
         </div>
 
@@ -200,6 +204,8 @@ export default function Home() {
         </div>
       )}
 
+      {syncProblem && state?.configured && <PredictSyncProblem problem={syncProblem} state={state} onChanged={load} />}
+
       {/* 顶部 4 卡实时遥测条 */}
       {state?.configured && (
         <div className="grid grid-cols-2 gap-3.5 xl:grid-cols-4">
@@ -226,7 +232,7 @@ export default function Home() {
                 ? `每 ${book.status.every} · ${book.status.targets.length} 目标 · ${book.stats.spots.toLocaleString()} 现货${
                     book.status.wsEnabled ? (book.status.wsSpotOk && book.status.wsBookOk ? ' · WS在线' : ' · REST回退') : ''
                   }`
-                : '配置 polymarket.book 启用'}
+                : '高级功能：在配置文件里开启盘口采集后重启服务'}
             </div>
           </div>
 
@@ -389,9 +395,10 @@ export default function Home() {
           )}
 
           {/* 涨跌盘系列统计表（点击任意行切换下方进行中/已结算事件列表） */}
-          <section className="panel overflow-hidden">
+          <section className="panel overflow-hidden" data-ux-block="predict-series" aria-label="涨跌盘系列">
             <div className="panel-head border-b border-[var(--line)]">
               <strong className="text-sm font-semibold">涨跌盘系列</strong>
+              <HelpTip helpKey="predict-series" label="涨跌盘系列" />
               <span className="text-xs text-[var(--ink-2)]">点击任意系列行筛选下方事件列表</span>
               {state.status.lastRun && (
                 <span className="mono ml-auto text-xs text-[var(--ink-3)]">
@@ -430,18 +437,23 @@ export default function Home() {
                 </tbody>
               </table>
             </div>
-            {state.status.log.length > 0 && (
-              <div className="border-t border-[var(--line)] p-4">
-                <pre className="log">{state.status.log.join('\n')}</pre>
-              </div>
+            {state.stats.length === 0 && (
+              <div className="muted px-4 py-3 text-xs">{firstSyncing ? '正在做第一次同步：事件按页写入本地，几秒后这里就会出现系列统计。' : '本地还没有事件，等下一轮同步或点右上角“立即同步”。'}</div>
+            )}
+            {state.status.log.length > 0 && !syncProblem && (
+              <details className="border-t border-[var(--line)] px-4 py-2 text-xs text-[var(--ink-3)]">
+                <summary className="cursor-pointer">上次同步记录{state.status.errors > 0 ? `（${state.status.errors} 项失败，下一轮自动重试）` : ''}</summary>
+                <pre className="log mt-2">{state.status.log.join('\n')}</pre>
+              </details>
             )}
           </section>
 
           {series && (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
-              <section className="panel overflow-hidden">
+              <section className="panel overflow-hidden" data-ux-block="predict-events" aria-label="进行中 / 即将开始">
                 <div className="panel-head border-b border-[var(--line)]">
                   <strong>进行中 / 即将开始</strong>
+                  <HelpTip helpKey="predict-events" label="进行中 / 即将开始" />
                   <span className="tag tag-ok">{upcoming.length}</span>
                   <span className="tag tag-muted mono ml-auto">{series.replace('-up-or-down-', ' ').toUpperCase()}</span>
                 </div>
@@ -460,7 +472,7 @@ export default function Home() {
                     {upcoming.length === 0 && (
                       <tr>
                         <td colSpan={3} className="muted">
-                          本地暂无，等下一轮同步。
+                          {firstSyncing ? '正在同步，几秒后出现…' : '本地暂无，等下一轮同步。'}
                         </td>
                       </tr>
                     )}
@@ -468,9 +480,10 @@ export default function Home() {
                 </table>
               </section>
 
-              <section className="panel overflow-hidden">
+              <section className="panel overflow-hidden" data-ux-block="predict-recent" aria-label="最近结算">
                 <div className="panel-head border-b border-[var(--line)]">
                   <strong>最近结算</strong>
+                  <HelpTip helpKey="predict-recent" label="最近结算" />
                   <span className="tag tag-muted">{recent.length}</span>
                   <span className="tag tag-muted mono ml-auto">{series.replace('-up-or-down-', ' ').toUpperCase()}</span>
                 </div>

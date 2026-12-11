@@ -106,3 +106,34 @@ export function basisIncomplete(basis: unknown[] | undefined | null, days?: numb
 }
 // P9-B3：永续未启用时的设置页直达链接（V16 起：系统设置 → 数据与网络 → 加密永续合约）。
 export const PERP_SETTINGS_HREF: string = '#/system/settings?tab=data'
+
+// ---- v4 P15：加密与预测页的“行情 / 永续与资金费率”两个视图与永续一键开启 ----
+
+/** 默认开启的永续品种（与 settingsConfig.DEFAULT_PERP_SYMBOLS 一致；这里单列，保持本文件可被 node --test 直接导入）。 */
+export const PERP_ENABLE_SYMBOLS: string[] = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT']
+
+/**
+ * 一键开启永续合约行情写入的 crypto.perp（PATCH /api/config）：第一次开启时补上默认交易所（OKX，境内直连可用）
+ * 与默认品种，否则后端没有可拉的对象；已经配过的交易所与品种原样保留。
+ */
+export function perpEnableValue(perp: { venues?: string[] | null; symbols?: string[] | null } | null | undefined): { enabled: true; venues?: string[]; symbols?: string[] } {
+  const venues = perp?.venues ?? []
+  const symbols = perp?.symbols ?? []
+  if (venues.length && symbols.length) return { enabled: true }
+  return { enabled: true, venues: venues.length ? [...venues] : ['okx'], symbols: symbols.length ? [...symbols] : [...PERP_ENABLE_SYMBOLS] }
+}
+
+/**
+ * 永续视图要显示什么：off = 永续没开（给“一键开启”）；symbol = 当前品种不在永续监控里（给“加到永续品种”与抽屉）；
+ * ready = 资金费率解读 + 合约指标面板。
+ */
+export function perpViewState(symbol: string, perpEnabled: boolean, perpSymbols: string[] | undefined | null): 'off' | 'symbol' | 'ready' {
+  if (!perpEnabled) return 'off'
+  if (!symbol || !(perpSymbols ?? []).includes(symbol)) return 'symbol'
+  return 'ready'
+}
+
+/** 资金费率解读的对象：交易对:交易所（交易所跟合约面板一致；面板还没选时不带，由后端取永续配置的第一个）。 */
+export function perpInsightSubject(symbol: string, venue: string): string {
+  return venue === 'okx' || venue === 'binance' ? `${symbol}:${venue}` : symbol
+}
