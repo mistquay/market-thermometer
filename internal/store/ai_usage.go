@@ -50,3 +50,23 @@ func (s *Store) AIUsage(ctx context.Context, day, kind string) (int, error) {
 	}
 	return used, err
 }
+
+// AIUsageSince 汇总 fromDay（含）以来各用途的次数（day 为北京时间 YYYY-MM-DD，按字典序比较）。
+// v4 P2：AI 解读的用途记为 insight:<kind>，对话仍为 chat。
+func (s *Store) AIUsageSince(ctx context.Context, fromDay string) (map[string]int, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT kind, SUM(count) FROM ai_usage_daily WHERE day >= ? GROUP BY kind`, fromDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var kind string
+		var n int
+		if err := rows.Scan(&kind, &n); err != nil {
+			return nil, err
+		}
+		out[kind] = n
+	}
+	return out, rows.Err()
+}

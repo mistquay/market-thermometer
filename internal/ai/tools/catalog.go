@@ -26,6 +26,12 @@ type Backend interface {
 	CustomBacktestPreview(ctx context.Context, spec backtest.CustomSpec) (any, error)
 	MultiFactorPreview(ctx context.Context, spec backtest.MultiFactorSpec) (any, error)
 	SearchNotes(ctx context.Context, keyword, target string, limit int) (any, error)
+	// v4 P2 新增（见 catalog_v4.go）。
+	TrackRecord(ctx context.Context, kind string, horizon int) (any, error)
+	MarketCloudSummary(ctx context.Context, top int) (any, error)
+	UnusualMoves(ctx context.Context, mineOnly bool, limit int) (any, error)
+	MarketNews(ctx context.Context, minImportance, hours, limit int, mineOnly bool) (any, error)
+	DataHealth(ctx context.Context) (any, error)
 }
 
 // ScreenerQuery 是 query_screener 的已校验条件。
@@ -67,6 +73,8 @@ var ReadOnlyToolNames = []string{
 	"get_market_overview", "get_stock_profile", "get_stock_news_and_events", "get_stock_research_and_qa",
 	"query_screener", "get_portfolio_and_sim", "get_crypto_derivatives", "get_macro_snapshot",
 	"run_custom_backtest_preview", "run_multifactor_preview", "search_research_notes",
+	// v4 P2
+	"get_track_record", "get_market_cloud_summary", "get_unusual_moves", "get_market_news", "get_data_health",
 }
 
 const (
@@ -104,7 +112,7 @@ func clampInt(v, def, lo, hi int) int {
 	return min(max(v, lo), hi)
 }
 
-// NewReadOnlyRegistry 构建 11 个只读投研工具。
+// NewReadOnlyRegistry 构建 16 个只读投研工具（v3 的 11 个 + v4 P2 的 5 个）。
 func NewReadOnlyRegistry(b Backend) *Registry {
 	return NewRegistry(
 		Tool{
@@ -309,6 +317,7 @@ func NewReadOnlyRegistry(b Backend) *Registry {
 				return b.SearchNotes(ctx, in.Keyword, in.Target, clampInt(in.Limit, 10, 1, 20))
 			},
 		},
+		trackRecordTool(b), marketCloudTool(b), unusualMovesTool(b), marketNewsTool(b), dataHealthTool(b),
 	)
 }
 

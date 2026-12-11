@@ -178,6 +178,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"appconfig", st.migrateAppConfig},
 		{"ai-usage", st.migrateAIUsage},
 		{"ai-chat", st.migrateAIChat},
+		{"ai-insight", st.migrateAIInsight}, // v4 P2 AI 解读缓存与按位置的每日上限
 		{"plugins", st.migratePlugins},
 		{"trade-calendar", st.migrateTradeCalendar},
 		{"source-health", st.migrateSourceHealth},
