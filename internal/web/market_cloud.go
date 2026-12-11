@@ -691,12 +691,7 @@ func (s *Server) writeCloudJSON(w http.ResponseWriter, r *http.Request, cs *clou
 	}
 	p := &cloudPayload{raw: append(raw, '\n')}
 	if key != "" {
-		var buf bytes.Buffer
-		zw, _ := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
-		_, _ = zw.Write(p.raw)
-		if zw.Close() == nil {
-			p.gz = buf.Bytes()
-		}
+		p.gz = gzipBytes(p.raw)
 		prefix, _, _ := strings.Cut(key, "|")
 		cs.mu.Lock()
 		for k := range cs.payloads {
@@ -829,7 +824,17 @@ func (s *Server) marketCloudSector(w http.ResponseWriter, r *http.Request) {
 	payload["stocks"], payload["spark"] = rows, spark
 	payload["minutes"] = map[string]any{"day": minutes.Day(), "slots": job.MinuteSlots, "unit": "每分钟一点，相对昨收的万分比", "live": isCNTradingSession(s.now())}
 	payload["asOf"], payload["day"] = rfc3339OrEmpty(snap.AsOf), snap.Day
-	writeJSON(w, http.StatusOK, payload)
+	// 盘中带分时时一个大行业可达几百 KB：客户端接受 gzip 就压缩后再写（不缓存，每次按当前快照现算）。
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	p := &cloudPayload{raw: append(raw, '\n')}
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		p.gz = gzipBytes(p.raw)
+	}
+	writeCloudPayload(w, r, p)
 }
 
 // sparkBasisPoints 把分时价格换成相对昨收的万分比整数（缺口为 nil），压缩浮窗数据体积。
@@ -845,4 +850,15 @@ func sparkBasisPoints(series []float32, preClose float64) []any {
 		out[i] = int(math.Round((float64(v)/preClose - 1) * 10000))
 	}
 	return out
+}
+
+// gzipBytes 用最快档压缩；失败返回 nil（调用方退回写原文）。
+func gzipBytes(raw []byte) []byte {
+	var buf bytes.Buffer
+	zw, _ := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	_, _ = zw.Write(raw)
+	if zw.Close() != nil {
+		return nil
+	}
+	return buf.Bytes()
 }
