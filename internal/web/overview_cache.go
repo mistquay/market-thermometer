@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // v4 P18（复评 P2-4）：GET /api/overview（首页仓位卡、研究页走势）按数据版本缓存。
@@ -12,19 +13,31 @@ import (
 // 它读的是日线级的数据：指标原始值、打分与择时事件、参数集（store.DataGeneration 在这些表每次写入后都会变），
 // 加上配置（数据源路由、个股数据源，改配置都走非 GET 的 API 请求，apiWrites 计数），以及“截至现在应有的最近交易日”
 // （datasource.LatestFinalDate，随时间跨过收盘后的切换点而变）。三者都没变时直接回放上一次的响应字节，
-// 任何一项变了就重算。温度或仓位被挡住（缺数据、在重试）时不缓存：原因与重试时间来自数据源健康状态。
+// 任何一项变了就重算（另有 dataVersionMaxAge 的上限）。温度或仓位被挡住（缺数据、在重试）时不缓存：原因与重试时间来自数据源健康状态。
 // 盘中实时数据（指数报价、全市场扫描）不在这个接口里，实时性不受影响。
+
+// dataVersionMaxAge：按数据版本缓存的结果最多用这么久。版本覆盖了本进程里的全部写入；万一有本进程以外的写入
+// （例如另一个进程对同一数据目录跑同步），最多晚这么久看到。
+const dataVersionMaxAge = time.Minute
+
+type overviewEntry struct {
+	body []byte
+	at   time.Time
+}
 
 type overviewCache struct {
 	mu      sync.Mutex
-	entries map[string][]byte // 缓存键（版本 + recent 参数）→ 响应体
+	entries map[string]overviewEntry // 缓存键（版本 + recent 参数）→ 响应体
 }
 
 func (c *overviewCache) get(key string) ([]byte, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	body, ok := c.entries[key]
-	return body, ok
+	e, ok := c.entries[key]
+	if !ok || time.Since(e.at) >= dataVersionMaxAge {
+		return nil, false
+	}
+	return e.body, true
 }
 
 // put 只保留同一版本的条目（recent=60 与默认各一份）；版本变了旧的全部丢掉。
@@ -32,14 +45,14 @@ func (c *overviewCache) put(version, key string, body []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.entries == nil || len(c.entries) >= 4 {
-		c.entries = map[string][]byte{}
+		c.entries = map[string]overviewEntry{}
 	}
 	for k := range c.entries {
 		if !strings.HasPrefix(k, version+"#") {
 			delete(c.entries, k)
 		}
 	}
-	c.entries[key] = body
+	c.entries[key] = overviewEntry{body: body, at: time.Now()}
 }
 
 // overviewVersion 是 overview 的数据版本：参数集版本、库写入版本、配置写入次数、应有的最近交易日、个股数据源。
@@ -84,12 +97,13 @@ type briefPositionCache struct {
 	version string
 	value   *briefPosition
 	ok      bool
+	at      time.Time
 }
 
 func (c *briefPositionCache) get(version string) (*briefPosition, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.ok || c.version != version {
+	if !c.ok || c.version != version || time.Since(c.at) >= dataVersionMaxAge {
 		return nil, false
 	}
 	return c.value, true
@@ -98,5 +112,5 @@ func (c *briefPositionCache) get(version string) (*briefPosition, bool) {
 func (c *briefPositionCache) put(version string, v *briefPosition) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.version, c.value, c.ok = version, v, true
+	c.version, c.value, c.ok, c.at = version, v, true, time.Now()
 }

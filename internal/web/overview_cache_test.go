@@ -113,3 +113,23 @@ func TestBriefPositionCacheFollowsVersion(t *testing.T) {
 		t.Fatal("nil result is cached for its version")
 	}
 }
+
+func TestDataVersionCachesExpire(t *testing.T) {
+	var c overviewCache
+	c.put("v1", "v1#60", []byte("x"))
+	if _, ok := c.get("v1#60"); !ok {
+		t.Fatal("fresh entry must hit")
+	}
+	e := c.entries["v1#60"]
+	e.at = time.Now().Add(-dataVersionMaxAge)
+	c.entries["v1#60"] = e
+	if _, ok := c.get("v1#60"); ok {
+		t.Fatal("entry older than dataVersionMaxAge must miss")
+	}
+	var b briefPositionCache
+	b.put("v1", &briefPosition{Weight: 1})
+	b.at = time.Now().Add(-dataVersionMaxAge)
+	if _, ok := b.get("v1"); ok {
+		t.Fatal("brief position older than dataVersionMaxAge must miss")
+	}
+}
