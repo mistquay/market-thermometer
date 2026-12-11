@@ -68,7 +68,7 @@
           w.__MT_BOOTSTRAP__ = {
             since: since,
             promise: fetch('/api/bootstrap?since=' + since, { credentials: 'same-origin' }).then(
-              function (r) { return r.ok ? r.json() : null },
+              function (r) { return r.ok ? r.json() : r.text().then(function () { return null }) },
               function () { return null }
             )
           }

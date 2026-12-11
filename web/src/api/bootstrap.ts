@@ -167,7 +167,7 @@ export function startBootstrap(options: { force?: boolean } = {}): Promise<Boots
   } else {
     startedSince = bellSince(readBellStorage(), Date.now())
     promise = typeof fetch === 'function'
-      ? fetch(`/api/bootstrap?since=${startedSince}`, { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null), () => null)
+      ? fetch(`/api/bootstrap?since=${startedSince}`, { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : r.text().then(() => null)), () => null)
       : Promise.resolve(null)
   }
   started = bootstrapPrimer.adopt(promise)

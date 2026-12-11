@@ -18,6 +18,8 @@ export const streamHub = createStreamHub({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, topics }),
     })
+    // 读完响应体：不读的话 HTTP/1.1 下这条连接一直被占着，请求也一直算“进行中”（页面永远到不了网络空闲）。
+    await res.text().catch(() => '')
     return res.ok
   },
 })
