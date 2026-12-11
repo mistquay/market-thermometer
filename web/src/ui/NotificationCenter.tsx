@@ -214,8 +214,8 @@ export function NotificationCenter() {
     const toast = toastsRef.current.find(entry => entry.key === key)
     if (toast?.kind === 'item') remember(key)
     else for (const item of toast?.items ?? []) remember(clusterKey(item))
-    const next = new Set(hiddenRef.current)
-    next.add(key)
+    // 收起时“还有 N 条”里原来没展开的也一起留在小条里，不接着展开下一张（否则每条紧急都要再挡 30 秒）；之后新到的照常展开。
+    const next = new Set([...hiddenRef.current, ...toastsRef.current.map(entry => entry.key), key])
     hiddenRef.current = next
     setHidden(next)
     setExpandAll(false)
