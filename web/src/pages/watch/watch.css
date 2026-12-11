@@ -176,7 +176,7 @@
   .wbottom-help { flex: none; margin-right: 6px; }
   .wl-sum { display: flex; flex-direction: column; gap: 3px; padding: 6px 10px; border-top: 1px solid var(--line); font-size: 12px; }
   .wl-sum .k { color: var(--ink-3); font-size: 11px; white-space: nowrap; }
-  .wl-sum-main { display: flex; align-items: baseline; gap: 8px; }
+  .wl-sum-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
   .wl-sum-main b { font-size: 13px; }
   .wl-sum-top { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
   .wl-sum-top button { display: inline-flex; min-width: 0; max-width: 100%; align-items: baseline; gap: 4px; padding: 0; border: 0; background: transparent; color: var(--ink-2); font-size: 12px; cursor: pointer; }
