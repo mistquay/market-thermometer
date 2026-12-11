@@ -55,6 +55,10 @@ type trackBacktest struct {
 	Horizon int      `json:"horizon,omitempty"`
 	Note    string   `json:"note,omitempty"`
 	Config  any      `json:"config,omitempty"`
+	// screener：调仓次数、其中选出股票的次数，以及可在多因子回测页复算的原样方案。
+	Periods int                       `json:"periods,omitempty"`
+	Picked  int                       `json:"picked,omitempty"`
+	Spec    *backtest.MultiFactorSpec `json:"spec,omitempty"`
 }
 
 type trackRecordResponse struct {
@@ -178,7 +182,7 @@ func (s *Server) trackBacktestFor(ctx context.Context, kind, subject string, hor
 		return &trackBacktest{Kind: store.SignalScreener, From: cached.From, To: cached.To,
 			Strategy: &trackStrategy{Name: p.ID, Label: p.Label, CAGR: cached.CAGR, MaxDD: cached.MaxDD},
 			Baseline: &trackStrategy{Name: "hs300", Label: "沪深300", CAGR: cached.BenchCAGR},
-			Excess:   cached.ExcessCAGR, Note: cached.Note}, ""
+			Excess:   cached.ExcessCAGR, Note: cached.Note, Periods: cached.Rebalances, Picked: cached.Picked, Spec: cached.Spec}, ""
 	}
 	return nil, "这类信号没有历史回放，战绩从上线开始累计"
 }

@@ -353,6 +353,8 @@ func TestPresetBacktestSpecsValidateAndFreshness(t *testing.T) {
 		{"failure during backfill recomputes", &PresetBacktest{ComputedAt: recent, Universe: 1500, Version: PresetBacktestVersion}, false},
 		{"small growth keeps cache", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Picked: 30, Universe: 4700, Version: PresetBacktestVersion}, true},
 		{"empty picks retry after a day", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Universe: 5000, Version: PresetBacktestVersion}, false},
+		{"few picks retry after a day", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Picked: PresetMinPicked - 1, Rebalances: 37, Universe: 5000, Version: PresetBacktestVersion}, false},
+		{"v2 cache from the backfill recomputes at once", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: now.Add(-2 * time.Hour).UTC().Format(time.RFC3339), Rebalances: 37, Universe: 5000, Version: 2}, false},
 		{"empty picks keep within a day", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: now.Add(-2 * time.Hour).UTC().Format(time.RFC3339), Universe: 5000, Version: PresetBacktestVersion}, true},
 	}
 	for _, c := range cases {
@@ -374,6 +376,8 @@ func TestPresetBacktestUsable(t *testing.T) {
 		{"old version", &PresetBacktest{From: "2023-12-01", Picked: 30}, false, "回测在后台计算中"},
 		{"failed", &PresetBacktest{Version: PresetBacktestVersion, Warnings: []string{"超时"}}, false, "回测没有算出结果：超时"},
 		{"never picked", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Version: PresetBacktestVersion}, false, "一只股票也没选出"},
+		{"too few picked periods", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 37, Picked: 5, Version: PresetBacktestVersion}, false, "37 次调仓里只有 5 次选出股票"},
+		{"just enough", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 37, Picked: PresetMinPicked, Version: PresetBacktestVersion}, true, ""},
 		{"ok", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Picked: 36, Version: PresetBacktestVersion}, true, ""},
 	}
 	for _, c := range cases {

@@ -237,6 +237,10 @@ export type TrackRecord = {
     baseRet?: number | null
     horizon?: number
     note?: string
+    /** screener：调仓次数、其中选出股票的次数、后台回测原样方案（用于复算） */
+    periods?: number
+    picked?: number
+    spec?: Partial<MultiFactorSpec>
   } | null
   live: { count: number; n: number; since?: string; horizon: number; hitRate: number | null; avgRet: number | null; avgExcess: number | null; maxDD: number | null }
   sufficient: boolean

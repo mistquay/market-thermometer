@@ -1,6 +1,7 @@
 // 信号战绩条（TrackRecordChip）的文案逻辑：纯函数，可在 Node 里直接测试。
 // 规则（方案第 10 节）：回测与上线分开写；跑输基线要直接说；样本不足只写累计次数，不用 0 或“—”冒充比率。
 import type { TrackRecord } from '../api/types'
+import { replayHref } from '../multiFactor.ts'
 
 export type TrackTone = 'warn' | 'ok' | 'muted'
 
@@ -9,6 +10,8 @@ export type TrackRecordView = {
   backtest: string
   live: string
   title: string
+  /** 选股方案：在多因子回测页用同一方案复算的链接（没有原样方案时为空） */
+  replay?: string
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -84,9 +87,11 @@ export function trackRecordView(data: TrackRecord, now: Date): TrackRecordView {
     lines.push(`${bt.baseline.label}：年化 ${signedPct(bt.baseline.cagr)}${bt.baseline.maxDD ? `，最大回撤 ${signedPct(bt.baseline.maxDD)}` : ''}`)
     if (bt.hold) lines.push(`买入持有：年化 ${signedPct(bt.hold.cagr)}`)
   }
+  if (bt?.periods) lines.push(`${bt.periods} 次调仓，其中 ${bt.picked ?? 0} 次选出股票（其余期空仓，按现金计）`)
   if (bt?.note) lines.push(bt.note)
   if (data.live.since) lines.push(`上线记录自 ${data.live.since} 起；满 ${data.minSamples} 次到期样本后给出命中率与平均收益`)
-  return { tone, backtest: backtestText(data), live: liveText(data, now), title: lines.join('\n') }
+  const replay = bt?.kind === 'screener' ? replayHref(bt.spec) : undefined
+  return { tone, backtest: backtestText(data), live: liveText(data, now), title: lines.join('\n'), replay }
 }
 
 /**

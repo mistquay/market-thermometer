@@ -33,6 +33,10 @@ export function TrackRecordChipView({ data, now = new Date(), className = '' }: 
       <span className={view.tone === 'warn' ? 'font-medium' : ''}>{view.backtest}</span>
       <span aria-hidden="true" className="text-[var(--ink-3)]">｜</span>
       <span className={view.tone === 'warn' ? 'text-[var(--ink-2)]' : ''}>{view.live}</span>
+      {view.replay && (
+        <a href={view.replay} className="text-[var(--accent)] hover:underline" onClick={(e) => e.stopPropagation()}
+          title="用同一方案（区间、因子、筛选条件、成本）在多因子回测里重算一遍，可逐期查看选出的股票">复算 ›</a>
+      )}
     </div>
   )
 }
