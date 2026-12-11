@@ -389,14 +389,17 @@ export function amountCompareText(cmp: CloudAmountCompare | undefined): { text: 
 
 const hhmm = (iso: string | undefined) => (iso ? /T(\d{2}:\d{2})/.exec(iso)?.[1] ?? '' : '')
 
-/** 刷新状态：盘中“最近刷新 14:32 · 每分钟一次”；收盘后“已收盘 · 15:05 定格”；非交易时段写清是哪天的收盘。 */
+/**
+ * 刷新状态：盘中“最近刷新 14:32 · 每分钟一次”；收盘后“已收盘 · 15:00 定格”（收盘后再扫到的仍是收盘价，时刻写 15:00，
+ * 收盘前最后一轮更早时写那一轮的时刻）；非交易时段写清是哪天的收盘。
+ */
 export function refreshText(data: Pick<MarketCloud, 'phase' | 'asOf' | 'day' | 'stale' | 'note'> | null | undefined): string {
   if (!data?.asOf) return ''
   const t = hhmm(data.asOf)
   if (data.stale) return `最近刷新 ${t} · 最近一轮扫描失败，显示上一轮`
   if (data.phase === 'trading') return `最近刷新 ${t} · 每分钟一次`
-  if (data.phase === 'closed') return `已收盘 · ${t} 定格`
-  return `非交易时段 · ${data.day ? `${data.day.slice(5)} ` : ''}${t} 收盘定格`
+  if (data.phase === 'closed') return `已收盘 · ${t && t < '15:00' ? t : '15:00'} 定格`
+  return `非交易时段 · ${data.day ? `${data.day.slice(5)} ` : ''}收盘定格`
 }
 
 export type CloudStatus =
