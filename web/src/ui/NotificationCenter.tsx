@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { X } from 'lucide-react'
 import type { NewsItem } from '../api'
 import { api } from '../api'
@@ -9,18 +9,22 @@ import { hashHref } from './stateViewsModel'
 import {
   RESTORE_WINDOW_MS, foldAfterOpen, revealOnPush, TOAST_AUTO_HIDE_MS, categoryLabel, clusterKey, createLimiter, importanceLabel, inQuietHours, notifyAllows, notifyTarget,
   pickExpanded, planNotify, rememberSeen, securityNewsHref, sourceCount, toastSticky,
+  NOTIFY_AVOID_SELECTORS, NOTIFY_AVOID_WIDE_SELECTORS, NOTIFY_WIDE_PX, URGENT_FOLD_MS, notifyStackBox, shouldDockNotices, type Box,
 } from '../notifyRules'
 import { SecName } from './SecName'
 import './notify.css'
 
 /**
  * V11 分级悬浮通知（方案 9.2）：右下角弹出，不遮挡顶部市场带。
- * - 紧急常驻直到点掉；重要（以及与我相关降级后达到阈值的一般）8 秒后自动收起，悬停时暂停计时；
+ * - 紧急展开 30 秒后收进“还有 N 条通知”（v4 P18，复评 P2-1；悬停时暂停计时），收起后顶栏铃铛有红点；
+ *   重要（以及与我相关降级后达到阈值的一般）8 秒后自动收起，悬停时暂停计时；
+ * - 右下角会盖住“不能挡”的区域（首页首屏四块、设置页开关、云图图例、资讯详情的关联证券）时不浮出来，改由顶栏铃铛提示；
+ * - 窄屏只占一行；
  * - 同一事件只弹一次，后续来源只更新“N 个来源”；同分类 60 秒 1 条、全局每分钟上限，超出合并成“另有 N 条”；
  * - 免打扰时段不弹；页面在后台时不弹，回到前台后汇总成一条；
  * - 点击：有关联证券去看盘页该股票，否则打开资讯页这一条，并标为已读；
  * - 打开页面时，恢复最近 2 小时内还没读、达到阈值、在本浏览器没弹过的资讯（与我相关优先）；
- *   紧急通知常驻直到点掉：没关掉就刷新，下次打开还会出现，关掉或点开后不再出现。
+ *   紧急通知在展开期间没关掉就刷新，下次打开还会出现；关掉、点开或 30 秒后收起后不再出现（仍是未读）。
  */
 
 type Toast = {
@@ -57,7 +61,7 @@ function hm(ts: number) {
 }
 
 export function NotificationCenter() {
-  const { notify, notifyReady, subscribe, markRead, addHistory } = useNews()
+  const { notify, notifyReady, subscribe, markRead, addHistory, setFolded, foldedAck } = useNews()
   const [toasts, setToasts] = useState<Toast[]>([])
   // 收起的通知：从通知跳到看盘页或资讯页后，其余通知收成右下角一个小条，不挡落地页。
   // 之后再到新通知时只展开新的这一条，已收起的仍留在小条里（盘中复测发现：原来会把收起的紧急通知全部重新展开）。
@@ -93,7 +97,7 @@ export function NotificationCenter() {
 
   const showItem = useCallback((item: NewsItem) => {
     const key = clusterKey(item)
-    // 紧急通知常驻直到点掉：没关掉就刷新页面，下次打开还会出现；其余弹出即记为“弹过”（自动收起后进铃铛）。
+    // 紧急通知展开期间没关掉就刷新页面，下次打开还会出现（收起时才记为“弹过”）；其余弹出即记为“弹过”（自动收起后进铃铛）。
     if (!toastSticky(item.importance)) remember(key)
     addHistory({ key, at: Date.now(), item, kind: 'pop' })
     pushToast({ key, kind: 'item', item, sources: new Set([...(item.sources ?? []), item.source]), items: [item], sticky: toastSticky(item.importance), createdAt: Date.now() })
@@ -204,33 +208,116 @@ export function NotificationCenter() {
     if (location.hash !== target) location.hash = target
   }, [dismiss, markRead])
 
-  if (toasts.length === 0) return null
+  // v4 P18（复评 P2-1）：紧急通知展开 30 秒后自动收进小条。记为“弹过”：刷新后不再弹，仍是未读（铃铛、资讯页里有）。
+  const fold = useCallback((key: string) => {
+    const toast = toastsRef.current.find(entry => entry.key === key)
+    if (toast?.kind === 'item') remember(key)
+    else for (const item of toast?.items ?? []) remember(clusterKey(item))
+    const next = new Set(hiddenRef.current)
+    next.add(key)
+    hiddenRef.current = next
+    setHidden(next)
+    setExpandAll(false)
+  }, [remember])
+
+  // 会盖住“不能挡”的区域时不浮出来（dock），由顶栏铃铛提示。每次通知变化、窗口大小变化、滚动、换页时，以及有通知时每秒看一次
+  // （页面数据是异步画出来的）。浮着的时候按实际占的区域算；没浮出来时按上次的高度估算。
+  const stackRef = useRef<HTMLElement>(null)
+  const lastHeight = useRef(0)
+  const [docked, setDocked] = useState(false)
+  const checkDock = useCallback(() => {
+    if (typeof window === 'undefined' || toastsRef.current.length === 0) { setDocked(false); return }
+    const viewport = { width: window.innerWidth, height: window.innerHeight }
+    const el = stackRef.current
+    let stack: Box
+    if (el && el.childElementCount > 0) {
+      const rects = Array.from(el.children).map(child => child.getBoundingClientRect())
+      stack = { left: Math.min(...rects.map(r => r.left)), top: Math.min(...rects.map(r => r.top)), right: Math.max(...rects.map(r => r.right)), bottom: Math.max(...rects.map(r => r.bottom)) }
+      lastHeight.current = stack.bottom - stack.top
+    } else {
+      stack = notifyStackBox(viewport, Math.max(lastHeight.current, 40))
+    }
+    const selectors = viewport.width >= NOTIFY_WIDE_PX ? [...NOTIFY_AVOID_SELECTORS, ...NOTIFY_AVOID_WIDE_SELECTORS] : NOTIFY_AVOID_SELECTORS
+    const avoid = Array.from(document.querySelectorAll(selectors.join(','))).map(node => node.getBoundingClientRect())
+    setDocked(shouldDockNotices(stack, avoid, viewport))
+  }, [])
+  useLayoutEffect(() => { checkDock() }, [toasts, hidden, expandAll, checkDock])
+  useEffect(() => {
+    if (toasts.length === 0) return
+    let frame = 0
+    const schedule = () => { if (!frame) frame = window.requestAnimationFrame(() => { frame = 0; checkDock() }) }
+    window.addEventListener('resize', schedule)
+    window.addEventListener('scroll', schedule, { capture: true, passive: true })
+    window.addEventListener('hashchange', schedule)
+    const timer = window.setInterval(schedule, 1000)
+    return () => {
+      window.removeEventListener('resize', schedule)
+      window.removeEventListener('scroll', schedule, { capture: true })
+      window.removeEventListener('hashchange', schedule)
+      window.clearInterval(timer)
+      if (frame) window.cancelAnimationFrame(frame)
+    }
+  }, [toasts.length, checkDock])
+
   const { expanded: shown, overflow } = pickExpanded(toasts.filter(toast => !hidden.has(toast.key)), expandAll ? MAX_TOASTS : 1,
     toast => (toast.item?.codes ?? []).some(code => /^\d{6}$/.test(code)))
-  const folded = [...toasts.filter(toast => hidden.has(toast.key)), ...overflow]
+  const folded = docked ? toasts : [...toasts.filter(toast => hidden.has(toast.key)), ...overflow]
   const urgent = folded.filter(toast => toast.sticky && toast.items.some(item => item.importance >= 3)).length
+  // 顶栏铃铛：收起（或没浮出来）的通知条数与紧急条数，紧急的给出最新一条的标题（铃铛的提示文字）。
+  const urgentHeadline = (() => {
+    const items = folded.flatMap(toast => toast.items).filter(item => item.importance >= 3).sort((a, b) => b.ts - a.ts)
+    return items.length ? newsHeadline(items[0]).headline : ''
+  })()
+  useEffect(() => { setFolded({ count: folded.length, urgent, headline: urgentHeadline }) }, [folded.length, urgent, urgentHeadline, setFolded])
+
+  // 打开通知中心 = 看过了：收起的（没浮出来时是全部）悬浮通知清掉，仍是未读。
+  const ackSeen = useRef(foldedAck)
+  useEffect(() => {
+    if (foldedAck === ackSeen.current) return
+    ackSeen.current = foldedAck
+    const gone = new Set(docked ? toastsRef.current.map(toast => toast.key) : [...hiddenRef.current])
+    for (const toast of toastsRef.current) {
+      if (!gone.has(toast.key)) continue
+      if (toast.kind === 'item') remember(toast.key)
+      else for (const item of toast.items) remember(clusterKey(item))
+    }
+    if (gone.has('merged')) merged.current = { items: [], at: 0 }
+    hiddenRef.current = new Set([...hiddenRef.current].filter(key => !gone.has(key)))
+    setHidden(hiddenRef.current)
+    setToasts(list => list.filter(toast => !gone.has(toast.key)))
+  }, [foldedAck, docked, remember])
+
+  if (toasts.length === 0 || docked) return null
   return (
-    <section className="notify-stack" aria-label="资讯通知" aria-live="polite">
+    <section ref={stackRef} className="notify-stack" aria-label="资讯通知" aria-live="polite">
       {folded.length > 0 && (
         <button type="button" className={`notify-pill ${urgent ? 'notify-urgent' : 'notify-important'}`} data-ux-block="notification-collapsed" onClick={() => { hiddenRef.current = new Set(); setHidden(hiddenRef.current); setExpandAll(true) }}>
           还有 {folded.length} 条通知{urgent ? `（${urgent} 条紧急）` : ''} · 展开
         </button>
       )}
-      {shown.map(toast => <ToastCard key={toast.key} toast={toast} onDismiss={() => dismiss(toast.key)} onOpen={href => open(toast, href)} />)}
+      {shown.map(toast => <ToastCard key={toast.key} toast={toast} onDismiss={() => dismiss(toast.key)} onFold={() => fold(toast.key)} onOpen={href => open(toast, href)} />)}
     </section>
   )
 }
 
-function ToastCard({ toast, onDismiss, onOpen }: { toast: Toast; onDismiss: () => void; onOpen: (href?: string) => void }) {
+function ToastCard({ toast, onDismiss, onFold, onOpen }: { toast: Toast; onDismiss: () => void; onFold: () => void; onOpen: (href?: string) => void }) {
   const [paused, setPaused] = useState(false)
-  const remaining = useRef(TOAST_AUTO_HIDE_MS)
+  // 标签页在后台时不计时（回来后接着算），免得紧急通知在没人看的时候就收起了。
+  const [visible, setVisible] = useState(() => typeof document === 'undefined' || document.visibilityState !== 'hidden')
+  useEffect(() => {
+    const onVisibility = () => setVisible(document.visibilityState !== 'hidden')
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [])
+  const remaining = useRef(toast.sticky ? URGENT_FOLD_MS : TOAST_AUTO_HIDE_MS)
   const startedAt = useRef(0)
   useEffect(() => {
-    if (toast.sticky || paused) return
+    if (paused || !visible) return
     startedAt.current = Date.now()
-    const timer = window.setTimeout(onDismiss, remaining.current)
+    // 非紧急：到点收掉（仍在铃铛里）；紧急：到点收进“还有 N 条通知”。
+    const timer = window.setTimeout(toast.sticky ? onFold : onDismiss, remaining.current)
     return () => { window.clearTimeout(timer); remaining.current -= Date.now() - startedAt.current }
-  }, [toast.sticky, paused, onDismiss])
+  }, [toast.sticky, paused, visible, onDismiss, onFold])
 
   // 点卡片空白处等同点标题；按钮与链接各自处理。
   const onCardClick = (event: MouseEvent<HTMLElement>) => {
@@ -252,7 +339,7 @@ function ToastCard({ toast, onDismiss, onOpen }: { toast: Toast; onDismiss: () =
         <a className="notify-title" href="#/news?category=all&unread=1" onClick={event => { event.preventDefault(); onOpen('#/news?category=all&unread=1') }}>{label} · 查看</a>
         <ul className="notify-list">{toast.items.slice(-3).reverse().map(item => <li key={item.id} className="truncate">{importanceLabel(item.importance)} · {newsHeadline(item).headline}</li>)}</ul>
         <button type="button" className="notify-close" aria-label="关闭通知" onClick={onDismiss}><X className="h-3.5 w-3.5" aria-hidden /></button>
-        {!toast.sticky && <span className={`notify-timer ${paused ? 'paused' : ''}`} aria-hidden />}
+        <span className={`notify-timer ${toast.sticky ? 'notify-timer-urgent' : ''} ${paused || !visible ? 'paused' : ''}`} aria-hidden />
       </article>
     )
   }
@@ -268,7 +355,7 @@ function ToastCard({ toast, onDismiss, onOpen }: { toast: Toast; onDismiss: () =
         <span className="mono">{hm(item.ts)}</span>
         {count > 1 && <span>{count} 个来源</span>}
       </div>
-      <a className="notify-title" href={target} onClick={event => { event.preventDefault(); onOpen(target) }}>{newsHeadline(item).headline}</a>
+      <a className="notify-title" href={target} onClick={event => { event.preventDefault(); onOpen(target) }}><span className="notify-inline-tag">{importanceLabel(item.importance)} · </span>{newsHeadline(item).headline}</a>
       {codes.length > 0 && (
         <div className="notify-secs" onClickCapture={event => {
           const anchor = (event.target as HTMLElement).closest('a')
@@ -280,7 +367,7 @@ function ToastCard({ toast, onDismiss, onOpen }: { toast: Toast; onDismiss: () =
         </div>
       )}
       <button type="button" className="notify-close" aria-label="关闭通知" onClick={onDismiss}><X className="h-3.5 w-3.5" aria-hidden /></button>
-      {!toast.sticky && <span className={`notify-timer ${paused ? 'paused' : ''}`} aria-hidden />}
+      <span className={`notify-timer ${toast.sticky ? 'notify-timer-urgent' : ''} ${paused || !visible ? 'paused' : ''}`} aria-hidden />
     </article>
   )
 }

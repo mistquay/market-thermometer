@@ -38,7 +38,16 @@ type NewsState = {
   history: NotificationRecord[]
   addHistory: (record: NotificationRecord) => void
   subscribe: (fn: NewsListener) => () => void
+  /** v4 P18（复评 P2-1）：收起来的悬浮通知（自动收起、或为了不挡内容没弹出来）的条数，顶栏铃铛据此提示。 */
+  folded: FoldedNotices
+  setFolded: (next: FoldedNotices) => void
+  /** 打开通知中心时调用：收起的通知算看过了（悬浮通知清掉，仍是未读）。foldedAck 每次加 1。 */
+  ackFolded: () => void
+  foldedAck: number
 }
+
+export type FoldedNotices = { count: number; urgent: number; headline: string }
+const NO_FOLDED: FoldedNotices = { count: 0, urgent: 0, headline: '' }
 
 const NewsContext = createContext<NewsState | null>(null)
 
@@ -69,6 +78,12 @@ export function NewsProvider({ children }: { children: ReactNode }) {
   const [notifyReady, setNotifyReady] = useState(false)
   const [sources, setSources] = useState<string[]>([])
   const [history, setHistory] = useState<NotificationRecord[]>([])
+  const [folded, setFoldedState] = useState<FoldedNotices>(NO_FOLDED)
+  const [foldedAck, setFoldedAck] = useState(0)
+  const setFolded = useCallback((next: FoldedNotices) => {
+    setFoldedState(cur => cur.count === next.count && cur.urgent === next.urgent && cur.headline === next.headline ? cur : next)
+  }, [])
+  const ackFolded = useCallback(() => setFoldedAck(v => v + 1), [])
   const listeners = useRef(new Set<NewsListener>())
   const countsTimer = useRef<number | null>(null)
   const countsSeq = useRef(0)
@@ -152,8 +167,8 @@ export function NewsProvider({ children }: { children: ReactNode }) {
   }, [])
   const subscribe = useCallback((fn: NewsListener) => { listeners.current.add(fn); return () => { listeners.current.delete(fn) } }, [])
 
-  const value = useMemo<NewsState>(() => ({ counts, refreshCounts, markRead, markUnread, markAllRead, markBellSeen, readVersion, notify, notifyReady, sources, setNotify, history, addHistory, subscribe }),
-    [counts, refreshCounts, markRead, markUnread, markAllRead, markBellSeen, readVersion, notify, notifyReady, sources, setNotify, history, addHistory, subscribe])
+  const value = useMemo<NewsState>(() => ({ counts, refreshCounts, markRead, markUnread, markAllRead, markBellSeen, readVersion, notify, notifyReady, sources, setNotify, history, addHistory, subscribe, folded, setFolded, ackFolded, foldedAck }),
+    [counts, refreshCounts, markRead, markUnread, markAllRead, markBellSeen, readVersion, notify, notifyReady, sources, setNotify, history, addHistory, subscribe, folded, setFolded, ackFolded, foldedAck])
   return <NewsContext.Provider value={value}>{children}</NewsContext.Provider>
 }
 

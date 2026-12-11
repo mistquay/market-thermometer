@@ -112,7 +112,7 @@ export function clusterKey(item: { id: string; clusterId?: string }): string {
   return item.clusterId || item.id
 }
 
-/** 紧急常驻直到点掉；其余 8 秒后自动收起。 */
+/** 重要（及达到阈值的一般）8 秒后自动收起；紧急的展开 URGENT_FOLD_MS 后收进“还有 N 条通知”。 */
 export const TOAST_AUTO_HIDE_MS = 8_000
 export function toastSticky(importance: number): boolean {
   return importance >= 3
@@ -162,7 +162,7 @@ export function planNotify(limiter: NotifyLimiter, item: NotifyItem, now: number
   return { action: 'pop', key }
 }
 
-/** 页面加载时恢复的时间窗：最近 2 小时内、还未读、达到阈值、且在本浏览器没弹过的资讯（紧急常驻直到点掉）。 */
+/** 页面加载时恢复的时间窗：最近 2 小时内、还未读、达到阈值、且在本浏览器没弹过的资讯。 */
 export const RESTORE_WINDOW_MS = 2 * 3600_000
 
 /** 本浏览器已弹过或已点掉的事件（localStorage，最多保留 300 个）。 */
@@ -231,4 +231,42 @@ export function pickExpanded<T extends FoldToast & { kind?: string }>(shown: T[]
   const preferred = [...shown].reverse().sort((x, y) => rank(x) - rank(y)) // 稳定排序：同档里新的在前
   const keep = new Set(preferred.slice(0, max).map(toast => toast.key))
   return { expanded: shown.filter(toast => keep.has(toast.key)), overflow: shown.filter(toast => !keep.has(toast.key)) }
+}
+
+// ---- v4 P18（复评 P2-1）：紧急通知不再一直盖着内容 ----
+
+/** 紧急通知展开 30 秒后自动收进“还有 N 条通知”小条（悬停、聚焦或标签页在后台时暂停计时）；收起后顶栏铃铛有红点提示。 */
+export const URGENT_FOLD_MS = 30_000
+
+/** 窄屏：通知只占一行。 */
+export const NOTIFY_NARROW_PX = 640
+/** 宽屏才有“首屏四块”的排版（窄屏单列滚动，不适用）。 */
+export const NOTIFY_WIDE_PX = 1024
+
+/** 悬浮通知不能盖住的东西：设置页开关、云图图例、资讯详情的关联证券，以及任何标了 data-notify-avoid 的区域。 */
+export const NOTIFY_AVOID_SELECTORS = ['[data-notify-avoid]', '[data-ux-block="cloud-legend"]', 'main [role="switch"]']
+/** 宽屏时另外不能盖住首页首屏四块。 */
+export const NOTIFY_AVOID_WIDE_SELECTORS = ['[data-ux-block="market-strip"]', '[data-ux-block="my-day"]', '[data-ux-block="position"]', '[data-ux-block="data-status"]']
+
+export type Box = { left: number; top: number; right: number; bottom: number }
+
+/** 两个矩形是否相交（各自外扩 margin 像素，贴边也算挡住）。 */
+export function boxesOverlap(a: Box, b: Box, margin = 4): boolean {
+  return a.left - margin < b.right && b.left - margin < a.right && a.top - margin < b.bottom && b.top - margin < a.bottom
+}
+
+/** 悬浮通知在右下角占的区域（宽 min(360, 视口宽 − 32)，离右、下边各 16px；窄屏两边各 8px）。 */
+export function notifyStackBox(viewport: { width: number; height: number }, height: number): Box {
+  const narrow = viewport.width < NOTIFY_NARROW_PX
+  const gap = narrow ? 8 : 16
+  const width = narrow ? viewport.width - 2 * gap : Math.min(360, viewport.width - 32)
+  return { left: viewport.width - gap - width, top: viewport.height - gap - height, right: viewport.width - gap, bottom: viewport.height - gap }
+}
+
+/**
+ * 悬浮通知要不要改为收进顶栏（不在右下角浮出来）：通知所在的区域盖住任何一个“不能挡”的区域（只算露在视口里的）。
+ * 收进顶栏时铃铛有红点和条数，点开通知中心能看到全部内容，不会漏掉。
+ */
+export function shouldDockNotices(stack: Box, avoid: Box[], viewport: { width: number; height: number }): boolean {
+  return avoid.some(b => b.bottom > 0 && b.top < viewport.height && b.right > 0 && b.left < viewport.width && b.right > b.left && b.bottom > b.top && boxesOverlap(stack, b))
 }

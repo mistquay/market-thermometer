@@ -417,7 +417,7 @@ function NewsDetail({ item, quotes, ai, onToggleRead }: { item: NewsItemWithAI; 
       <NewsAIDigest item={item} ai={ai} />
       <div className="news-content">{text.body || '这条资讯只有标题，没有正文。'}</div>
       {codes.length > 0 && (
-        <div className="news-detail-secs">
+        <div className="news-detail-secs" data-notify-avoid>
           <span className="muted text-[11px]">关联证券</span>
           {codes.map(code => <span key={code} className="inline-flex items-baseline gap-1"><SecName code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id)} /><QuoteChange quote={quotes[code]} /></span>)}
         </div>

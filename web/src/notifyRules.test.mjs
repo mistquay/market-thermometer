@@ -130,3 +130,39 @@ test('only one notification card is expanded at a time; single items win over di
   r = pickExpanded([older, newer], 1, (t) => t.key === 'a')
   assert.deepEqual(r.expanded.map(t => t.key), ['a'])
 })
+
+// v4 P18（复评 P2-1）：紧急通知 30 秒后收起；会盖住“不能挡”的区域时不浮出来，由顶栏铃铛提示。
+test('urgent notices fold after 30s and dock when they would cover protected areas', async () => {
+  const { URGENT_FOLD_MS, NOTIFY_AVOID_SELECTORS, NOTIFY_AVOID_WIDE_SELECTORS, boxesOverlap, notifyStackBox, shouldDockNotices } = await import('./notifyRules.ts')
+  assert.equal(URGENT_FOLD_MS, 30_000)
+  // 1280×800 首页：右栏“数据状态”一直到视口底部，右下角的通知会盖住它 → 收进顶栏
+  const vp = { width: 1280, height: 800 }
+  const stack = notifyStackBox(vp, 110)
+  assert.deepEqual(stack, { left: 904, top: 674, right: 1264, bottom: 784 })
+  const dataStatus = { left: 928, top: 628, right: 1258, bottom: 800 }
+  assert.equal(shouldDockNotices(stack, [dataStatus], vp), true)
+  // 1440×900：首屏四块都在通知上方 → 照常浮出来
+  const wide = { width: 1440, height: 900 }
+  assert.equal(shouldDockNotices(notifyStackBox(wide, 110), [{ left: 1080, top: 520, right: 1420, bottom: 760 }], wide), false)
+  // 滚出视口的区域不算；没有尺寸的不算
+  assert.equal(shouldDockNotices(stack, [{ left: 900, top: 900, right: 1200, bottom: 1000 }, { left: 1000, top: 700, right: 1000, bottom: 700 }], vp), false)
+  // 贴边（4px 以内）也算挡住
+  assert.equal(boxesOverlap({ left: 0, top: 0, right: 10, bottom: 10 }, { left: 12, top: 0, right: 20, bottom: 10 }), true)
+  assert.equal(boxesOverlap({ left: 0, top: 0, right: 10, bottom: 10 }, { left: 20, top: 0, right: 30, bottom: 10 }), false)
+  // 窄屏：两边各 8px、整宽
+  assert.deepEqual(notifyStackBox({ width: 390, height: 844 }, 36), { left: 8, top: 800, right: 382, bottom: 836 })
+  // 要避开的东西：设置页开关、云图图例、资讯详情关联证券（data-notify-avoid）；宽屏另加首页首屏四块
+  assert.ok(NOTIFY_AVOID_SELECTORS.some((s) => s.includes('role="switch"')))
+  assert.ok(NOTIFY_AVOID_SELECTORS.includes('[data-ux-block="cloud-legend"]'))
+  assert.ok(NOTIFY_AVOID_SELECTORS.includes('[data-notify-avoid]'))
+  assert.deepEqual(NOTIFY_AVOID_WIDE_SELECTORS.map((s) => s.match(/"(.+)"/)[1]), ['market-strip', 'my-day', 'position', 'data-status'])
+})
+
+test('news detail marks its related securities as an area notices must not cover', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('./pages/news/NewsPage.tsx', import.meta.url), 'utf8')
+  assert.match(src, /className="news-detail-secs" data-notify-avoid/)
+  const center = readFileSync(new URL('./ui/NotificationCenter.tsx', import.meta.url), 'utf8')
+  assert.match(center, /URGENT_FOLD_MS/)
+  assert.match(center, /shouldDockNotices/)
+})

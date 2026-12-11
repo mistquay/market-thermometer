@@ -94,10 +94,38 @@
   }
   .notify-general .notify-timer { color: var(--accent); }
   .notify-timer.paused { animation-play-state: paused; }
+  /* v4 P18（复评 P2-1）：紧急通知 30 秒后收进“还有 N 条通知”，底边的进度条按 30 秒走。 */
+  .notify-timer.notify-timer-urgent { color: var(--bad); animation-duration: 30s; }
+  .notify-inline-tag { display: none; }
+  /* 顶栏铃铛：收起（或为了不挡内容没浮出来）的紧急通知 */
+  .notify-bell-urgent {
+    position: absolute;
+    left: 3px;
+    top: 3px;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--bad);
+    box-shadow: 0 0 0 2px var(--panel);
+    animation: notify-pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes notify-pulse { 50% { opacity: 0.35; } }
+  /* 窄屏：通知只占一行（级别 + 标题），点它进详情；关联证券、来源等在详情里看。 */
+  @media (max-width: 639px) {
+    .notify-stack { right: 8px; bottom: 8px; width: calc(100vw - 16px); gap: 4px; }
+    .notify-card { padding: 7px 28px 7px 10px; }
+    .notify-card .notify-meta, .notify-card .notify-secs, .notify-card .notify-list { display: none; }
+    .notify-title { -webkit-line-clamp: 1; font-size: 12px; line-height: 1.4; }
+    .notify-inline-tag { display: inline; color: var(--ink-2); font-weight: 600; }
+    .notify-urgent .notify-inline-tag { color: var(--bad); }
+    .notify-close { top: 4px; }
+    .notify-pill { padding: 4px 10px; font-size: 11px; }
+  }
   @keyframes notify-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
   @keyframes notify-timer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
   @media (prefers-reduced-motion: reduce) {
     .notify-card { animation: none; }
     .notify-timer { animation: none; }
+    .notify-bell-urgent { animation: none; }
   }
 }

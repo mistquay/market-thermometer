@@ -505,14 +505,31 @@ export function runPageChecks(snapshot, options = {}) {
   const settings = options.settingsGroup != null
     ? evaluateSettingsGroup({ group: options.settingsGroup, saveButtons: ux.saveButtons, fileInputs: ux.fileInputs })
     : evaluateSettingsGroup({ fileInputs: ux.fileInputs }) // 原生文件框在任何页面都算
-  return { bareCodes: bare, pendingNames: pending, zeroWalls, zeroRows, rawErrors, rawJson, help, aiCards, aiUnmarked, settings, saveButtons: (ux.saveButtons ?? []).length }
+  const notifyOverlap = findNotifyOverlap(ux.notifyOverlap)
+  return { bareCodes: bare, pendingNames: pending, zeroWalls, zeroRows, rawErrors, rawJson, help, aiCards, aiUnmarked, settings, notifyOverlap, saveButtons: (ux.saveButtons ?? []).length }
+}
+
+/**
+ * v4 P18（复评 P2-1）：悬浮通知盖住了不能挡的区域（extract.mjs 第 5 步的原始记录）。同一个通知盖住同一个区域只记一次。
+ * 返回 [{ notice, covered }]。
+ */
+export function findNotifyOverlap(list) {
+  const seen = new Set()
+  const out = []
+  for (const item of list ?? []) {
+    const key = `${item?.notice}|${item?.covered}`
+    if (!item?.covered || seen.has(key)) continue
+    seen.add(key)
+    out.push({ notice: item.notice || 'notification', covered: item.covered })
+  }
+  return out
 }
 
 /** 自动检查发现对应的问题级别（README 第 5 节）。 */
 export function autoFindingSeverity(kind) {
   return {
     rawError: 'P1', bareCode: 'P1', zeroWall: 'P1', firstScreen: 'P0', pendingName: 'P2', zeroRow: 'P2',
-    aiUnmarked: 'P1', rawJson: 'P2', helpMissing: 'P2', multiSave: 'P2', nativeFile: 'P2', shellRequests: 'P2', firstScreenApi: 'P2',
+    aiUnmarked: 'P1', rawJson: 'P2', helpMissing: 'P2', multiSave: 'P2', nativeFile: 'P2', shellRequests: 'P2', firstScreenApi: 'P2', notifyOverlap: 'P2',
   }[kind] ?? 'P2'
 }
 
