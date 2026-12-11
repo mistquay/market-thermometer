@@ -696,12 +696,16 @@ func (s *Server) recentJobs(w http.ResponseWriter, r *http.Request) {
 
 func spaHandler(static fs.FS) http.Handler {
 	files := http.FileServerFS(static)
+	gz := newStaticGzip(static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(r.URL.Path, "/")
 		if p != "" {
 			if fi, err := fs.Stat(static, p); err == nil && !fi.IsDir() {
 				if strings.HasPrefix(p, "assets/") {
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				}
+				if (r.Method == http.MethodGet || r.Method == http.MethodHead) && gz.serve(w, r, p) {
+					return
 				}
 				files.ServeHTTP(w, r)
 				return
