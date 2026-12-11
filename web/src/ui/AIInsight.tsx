@@ -8,7 +8,7 @@ import { SafeInline } from './SafeMarkdown'
 import { ErrorState } from './StateViews'
 import { HelpTip } from './HelpTip'
 import { placePopover } from './controlsModel'
-import { factMap, factValue, fallbackNote, insightBadge, shouldPoll, splitCites } from './aiInsightModel'
+import { factMap, factValue, fallbackNote, insightBadge, shouldPoll, splitCites, insightTitle } from './aiInsightModel'
 
 // v4 P2：统一的 AI 解读卡（方案 8.3）。结论 + 要点；每个 [F#] 引用渲染成可聚焦的小标，悬停或点按显示原值、日期与来源；
 // “规则摘要 / AI 解读 · 模型 · 生成于 14:32”；“依据”展开整份事实包；“重新生成”（计入当日额度）；没配模型时给“去配置”。
@@ -135,6 +135,8 @@ export function Basis({ insight }: { insight: AIInsight }) {
 
 export type AIInsightViewProps = {
   title: string
+  /** 没配模型（规则摘要）时的标题；标题里写了“AI”的卡片要给（复评 P2-11）。 */
+  ruleTitle?: string
   insight: AIInsight | null
   error?: unknown
   busy?: boolean
@@ -148,9 +150,10 @@ export type AIInsightViewProps = {
 }
 
 /** 纯展示（单测直接渲染）。 */
-export function AIInsightView({ title, insight, error, busy = false, basisOpen = false, onToggleBasis, onRegenerate, onRetry, now, className = 'panel p-4' }: AIInsightViewProps) {
+export function AIInsightView({ title: aiTitle, ruleTitle, insight, error, busy = false, basisOpen = false, onToggleBasis, onRegenerate, onRetry, now, className = 'panel p-4' }: AIInsightViewProps) {
   const facts = factMap(insight?.facts ?? [])
   const note = insight ? fallbackNote(insight) : ''
+  const title = insightTitle(aiTitle, ruleTitle, insight)
   return (
     <section className={className} data-ux-block="ai-insight" aria-busy={!insight && !error} aria-label={title}>
       <header className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -212,7 +215,7 @@ export function AIInsightView({ title, insight, error, busy = false, basisOpen =
 }
 
 /** 带数据加载的解读卡：GET 读缓存（没有就先给规则摘要，后台生成时自动轮询）；“重新生成”走 POST。 */
-export function AIInsightCard({ kind, subject, title, className }: { kind: string; subject: string; title: string; className?: string }) {
+export function AIInsightCard({ kind, subject, title, ruleTitle, className }: { kind: string; subject: string; title: string; ruleTitle?: string; className?: string }) {
   const [insight, setInsight] = useState<AIInsight | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
@@ -255,7 +258,7 @@ export function AIInsightCard({ kind, subject, title, className }: { kind: strin
   }
 
   return (
-    <AIInsightView title={title} insight={insight} error={error} busy={busy} basisOpen={basisOpen} className={className}
+    <AIInsightView title={title} ruleTitle={ruleTitle} insight={insight} error={error} busy={busy} basisOpen={basisOpen} className={className}
       onToggleBasis={() => setBasisOpen((v) => !v)} onRegenerate={() => void regenerate()} onRetry={() => void load()} />
   )
 }

@@ -116,7 +116,7 @@ function StockDiagnosisDialog({ code, name, onClose, onFollowUp }: { code: strin
   const { insight, error, busy, load, regenerate } = useStockDiagnosis(code)
   const [basisOpen, setBasisOpen] = useState(false)
   return (
-    <Modal title={`AI 诊断 · ${[name, code].filter(Boolean).join(' ')}`} onClose={onClose} size="3xl" icon={<Stethoscope className="h-4 w-4 text-[var(--accent)]" aria-hidden />}
+    <Modal title={`${insight?.configured ? 'AI 诊断' : '个股诊断'} · ${[name, code].filter(Boolean).join(' ')}`} onClose={onClose} size="3xl" icon={<Stethoscope className="h-4 w-4 text-[var(--accent)]" aria-hidden />}
       description="把估值、财报、资金筹码与近期事件放在一张卡里；每个数字都能悬停看原值与来源。不构成投资建议。">
       <StockDiagnosisView insight={insight} error={error} busy={busy} basisOpen={basisOpen} onToggleBasis={() => setBasisOpen((v) => !v)}
         onRegenerate={() => void regenerate()} onRetry={() => void load()} onFollowUp={onFollowUp} />
