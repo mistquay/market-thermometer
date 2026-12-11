@@ -4,10 +4,17 @@ import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react'
 
 export type ToastKind = 'success' | 'error' | 'warn' | 'info'
 
+/** v4 P3：toast 可带一个动作按钮（例如设置即时生效后的“撤销”）与自定义停留时长。 */
+export type ToastOptions = {
+  action?: { label: string; onClick: () => void }
+  durationMs?: number
+}
+
 type ToastItem = {
   id: number
   kind: ToastKind
   message: string
+  action?: ToastOptions['action']
 }
 
 export type ConfirmOptions = {
@@ -19,11 +26,11 @@ export type ConfirmOptions = {
 }
 
 type ToastApi = {
-  show: (kind: ToastKind, message: string) => void
-  success: (message: string) => void
-  error: (message: string) => void
-  warn: (message: string) => void
-  info: (message: string) => void
+  show: (kind: ToastKind, message: string, options?: ToastOptions) => void
+  success: (message: string, options?: ToastOptions) => void
+  error: (message: string, options?: ToastOptions) => void
+  warn: (message: string, options?: ToastOptions) => void
+  info: (message: string, options?: ToastOptions) => void
 }
 
 type ConfirmFn = (opts: string | ConfirmOptions) => Promise<boolean>
@@ -76,27 +83,27 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const show = useCallback(
-    (kind: ToastKind, message: string) => {
+    (kind: ToastKind, message: string, options?: ToastOptions) => {
       if (!message) return
       const id = nextId.current++
-      setToasts((cur) => [...cur.slice(-3), { id, kind, message }])
-      window.setTimeout(() => dismiss(id), kind === 'error' ? 5200 : 3400)
+      setToasts((cur) => [...cur.slice(-3), { id, kind, message, action: options?.action }])
+      window.setTimeout(() => dismiss(id), options?.durationMs ?? (kind === 'error' ? 5200 : 3400))
     },
     [dismiss],
   )
 
   const toast = useRef<ToastApi>({
     show,
-    success: (m) => show('success', m),
-    error: (m) => show('error', m),
-    warn: (m) => show('warn', m),
-    info: (m) => show('info', m),
+    success: (m, o) => show('success', m, o),
+    error: (m, o) => show('error', m, o),
+    warn: (m, o) => show('warn', m, o),
+    info: (m, o) => show('info', m, o),
   })
   toast.current.show = show
-  toast.current.success = (m) => show('success', m)
-  toast.current.error = (m) => show('error', m)
-  toast.current.warn = (m) => show('warn', m)
-  toast.current.info = (m) => show('info', m)
+  toast.current.success = (m, o) => show('success', m, o)
+  toast.current.error = (m, o) => show('error', m, o)
+  toast.current.warn = (m, o) => show('warn', m, o)
+  toast.current.info = (m, o) => show('info', m, o)
 
   const confirm = useCallback<ConfirmFn>((opts) => {
     const cfg: ConfirmOptions = typeof opts === 'string' ? { message: opts } : opts
@@ -161,6 +168,15 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
             >
               <Icon className="mt-0.5 h-4 w-4 shrink-0" />
               <span className="min-w-0 flex-1 leading-relaxed text-[var(--ink)]">{t.message}</span>
+              {t.action && (
+                <button
+                  type="button"
+                  onClick={() => { const action = t.action; dismiss(t.id); action?.onClick() }}
+                  className="shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold text-[var(--ink)] underline underline-offset-2 hover:bg-[var(--panel-2)]"
+                >
+                  {t.action.label}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => dismiss(t.id)}
