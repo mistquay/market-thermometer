@@ -17,7 +17,7 @@ import { useCoreSyncFix } from '../../useCoreSyncFix'
 import { useToast } from '../../ui/Feedback'
 import { DATA_HEALTH_EVENT, startHealthFix } from '../../ui/HealthDot'
 import { HelpTip } from '../../ui/HelpTip'
-import { LoadingState } from '../../ui/StateViews'
+import { InsufficientState, LoadingState } from '../../ui/StateViews'
 import { RankPanel, UnusualPanel, WatchworthyPanel, WeekEventsPanel } from './LowerPanels'
 import { MarketStrip } from './MarketStrip'
 import { MyDayPanel } from './MyDayPanel'
@@ -63,6 +63,8 @@ export default function TodayPage() {
   const [fixing, setFixing] = useState('')
   const [primed, setPrimed] = useState<Primed | null>(null)
   const [lower, setLower] = useState<LowerPrimed | null>(null)
+  // 云图画不出、需要先同步行业板块时（首次初始化），首页写清缺什么并给“同步”按钮，而不是空白骨架。
+  const [cloudFix, setCloudFix] = useState('')
   const coreFix = useCoreSyncFix()
   const toast = useToast()
   const mydayTimer = useRef<number | undefined>(undefined)
@@ -112,6 +114,7 @@ export default function TodayPage() {
       // 云图小图与云图页共用同一个缓存 key（同一接口、同一参数的完整数据），挂载时不再取一次。
       const cloud = bundleData(it.cloud)
       if (cloud) queryCache.set(cloudQueryKey('all', 'mv'), cloud)
+      setCloudFix(cloud && !cloud.available && cloud.fix ? cloud.reason || '还没有同步通达信行业板块' : '')
       setPrimed({ brief: bundleData(it.brief) ?? null, track: bundleData(it.track) })
     }, () => {
       if (!alive) return
@@ -122,8 +125,15 @@ export default function TodayPage() {
     return () => { alive = false; ctrl.abort() }
   }, [loadStatus, loadMarket, loadMyDay, loadOverview, loadHealth, reloadAll, publishOverview])
   useEffect(() => () => window.clearTimeout(mydayTimer.current), [])
-  // 任何后台同步结束（初始化阶段、修复、收盘同步）都刷新首页。
-  useJobFinished(() => reloadAll())
+  // 任何后台同步结束（初始化阶段、修复、收盘同步）都刷新首页；云图原来缺行业板块时看看现在能不能画了。
+  useJobFinished(() => {
+    reloadAll()
+    if (cloudFix) {
+      void api.marketCloud('all', 'mv').then((c) => {
+        if (c.available || !c.fix) { queryCache.set(cloudQueryKey('all', 'mv'), c); setCloudFix('') }
+      }, () => {})
+    }
+  })
   useEffect(() => {
     const onHealth = () => { void loadHealth() }
     window.addEventListener(DATA_HEALTH_EVENT, onHealth)
@@ -158,6 +168,11 @@ export default function TodayPage() {
       setFixing('')
     }
   }, [toast, loadHealth])
+  const fixByKey = useCallback((key: string) => {
+    const domain = health?.domains.find((d) => d.domain === key)
+    if (domain) void fixDomain(domain)
+    else location.hash = pageHref('data')
+  }, [health, fixDomain])
 
   // 第三行起：首屏数据回来之后、进入视口才加载。第三行（涨跌榜、异动、值得关注）用 /api/home/bundle?part=lower
   // 一次取齐，失败时各面板自己取；资讯、本周事件、今日复盘进入视口时各自加载。
@@ -188,7 +203,21 @@ export default function TodayPage() {
       <TodayBrief initial={primed ? primed.brief : undefined} phaseTitle={status ? PHASE_TITLE[phase] : '今日'} fallback={conclusion} note={note || undefined} />
       <div className="today-r2">
         <MyDayPanel data={myday} error={mydayError} onRetry={() => void loadMyDay()} suggested={suggested} today={today} />
-        {primed ? <CloudMapCompact className="today-cloud" height={392} />
+        {primed && cloudFix ? <section className="panel today-cloud" aria-label="行业云图" data-ux-block="cloud-compact">
+          <div className="panel-head border-b border-[var(--line)]">
+            <h2 className="m-0 text-base font-semibold">行业云图</h2>
+            <HelpTip helpKey="cloud-compact" label="行业云图" />
+            <a className="ml-auto text-xs text-[var(--accent)]" href={pageHref('cloud')}>全屏云图 →</a>
+          </div>
+          <div className="p-3">
+            <InsufficientState compact title="行业云图暂时画不出" missing={cloudFix}
+              impact="看不到今天钱往哪些行业走、哪个行业拖累最大"
+              remedy="同步通达信行业板块成分（后台进行，约 3 分钟），同步完自动画出"
+              eta="约 3 分钟"
+              action={{ label: fixing === 'boards.industry' ? '正在开始…' : '同步行业板块', onClick: () => fixByKey('boards.industry'), disabled: !!fixing }} />
+          </div>
+        </section>
+          : primed ? <CloudMapCompact className="today-cloud" height={392} />
           : <section className="panel today-cloud" aria-label="行业云图" aria-busy="true"><LoadingState rows={4} label="正在加载行业云图…" className="p-3" /></section>}
         <div className="today-side">
           <PositionPanel data={overview} error={overviewError} track={primed?.track} onFix={() => { void coreFix.start().then(() => loadHealth()) }} fixBusy={coreFix.busy} fixMessage={coreFix.message} />
