@@ -10,6 +10,7 @@ import (
 	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
 )
 
@@ -29,6 +30,10 @@ func TestTrackRecordEndpoint(t *testing.T) {
 	}
 	if resp.Subject != "CN" || resp.Horizon != 20 || resp.Backtest != nil || resp.Reason == "" || resp.Verdict != verdictInsufficient || resp.Sufficient || resp.Live.Count != 0 || resp.MinSamples != job.TrackMinSamples {
 		t.Fatalf("empty position = %+v", resp)
+	}
+	// 复评 P2-10：核心历史没补齐时不出回测数字，写“历史数据补齐后计算”
+	if resp.Reason != trackHistoryPending {
+		t.Fatalf("empty position reason = %q", resp.Reason)
 	}
 	// 上线记录只有次数（样本不足不出比率）
 	now := time.Date(2026, 11, 20, 2, 0, 0, 0, time.UTC)
@@ -125,5 +130,32 @@ func TestTimingBacktestDirectionalEdge(t *testing.T) {
 	}
 	if _, reason := timingBacktest(res, 60); reason == "" {
 		t.Fatal("missing base rate should explain")
+	}
+}
+
+// v4 P18（复评 P2-10）：核心历史没覆盖回测区间（空库初始化时只先拿到近几天）时不出回测数字。
+func TestCoreHistoryCovers(t *testing.T) {
+	in := func(role market.Role, status, first string) job.CoreInput {
+		return job.CoreInput{Role: role, Status: status, First: first}
+	}
+	full := []job.CoreInput{
+		in(market.RoleClose, job.InputOK, "2005-01-04"), in(market.RolePE, job.InputOK, "2011-06-28"), in(market.RoleBondY10, job.InputStale, "2005-01-04"),
+		in(market.RoleBreadth, job.InputMissing, ""), in(market.RoleMarginBuy, job.InputDisabled, ""),
+	}
+	if !coreHistoryCovers(full, "2014-01-01") {
+		t.Fatal("full history (stale latest is fine) must cover the backtest window")
+	}
+	for name, bad := range map[string]job.CoreInput{
+		"short":   in(market.RolePE, job.InputShort, "2026-12-01"),
+		"missing": in(market.RoleBondY10, job.InputMissing, ""),
+		"late":    in(market.RolePE, job.InputOK, "2019-03-01"),
+	} {
+		list := append(append([]job.CoreInput(nil), full[:1]...), bad)
+		if coreHistoryCovers(list, "2014-01-01") {
+			t.Fatalf("%s history must not count as covered", name)
+		}
+	}
+	if coreHistoryCovers(nil, "2014-01-01") {
+		t.Fatal("no inputs must not count as covered")
 	}
 }
