@@ -9,6 +9,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/quote"
 	"market-thermometer/internal/store"
 )
 
@@ -153,7 +154,7 @@ func (s *Server) indexQuotes(ctx context.Context, maxAge time.Duration) ([]homeI
 		cancel()
 		st.mu.Lock()
 		if err != nil {
-			st.err = "指数报价暂时取不到（腾讯行情）：" + err.Error()
+			st.err = "指数报价暂时取不到（实时行情）：" + err.Error()
 		} else {
 			st.err = ""
 			st.at = now
@@ -241,4 +242,59 @@ func (s *Server) liveQuotesFor(ctx context.Context, secs []store.Security) (map[
 		}
 	}
 	return out, nil
+}
+
+// homeKeyedHold：首页指数与“我的今天”的证券在引擎里持有多久（首页每 3 秒续期，没人看首页 1 分钟后停止轮询）。
+const homeKeyedHold = time.Minute
+
+// engineKeyed 经 V9b 行情引擎取报价：把这些证券并入引擎的列表快照（与看盘页订阅合成同一批请求，通达信主、腾讯备），
+// 交易时段用 6 秒内的快照，非交易时段用引擎取到的首帧（带交易所时间）。返回 腾讯键 → 报价，与腾讯直取同口径。
+func (s *Server) engineKeyed(ctx context.Context, items []keyedQuote, now time.Time) (map[string]LiveQuote, error) {
+	indexKey := make(map[string]bool, len(homeIndices))
+	for _, idx := range homeIndices {
+		indexKey[idx.Key] = true
+	}
+	keys := make([]quote.Key, 0, len(items))
+	byKey := make(map[quote.Key]string, len(items))
+	for _, it := range items {
+		k, ok := quote.ParseKey(it.Kind, it.Code)
+		if indexKey[it.Key] {
+			k, ok = quote.ParseKey(quote.KindIndex, it.Key)
+		}
+		if !ok {
+			continue
+		}
+		keys = append(keys, k)
+		byKey[k] = it.Key
+	}
+	if len(keys) == 0 {
+		return map[string]LiveQuote{}, nil
+	}
+	s.quoteEngine.Hold(keys, homeKeyedHold)
+	maxAge := time.Duration(0)
+	if isCNTradingSession(now) {
+		maxAge = 6 * time.Second
+	}
+	got, err := s.quoteEngine.Quotes(ctx, keys, maxAge)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]LiveQuote, len(got))
+	for k, q := range got {
+		out[byKey[k]] = liveQuoteFromEngine(q)
+	}
+	return out, nil
+}
+
+// liveQuoteFromEngine 把引擎快照转成 LiveQuote（字段同名同口径）。
+func liveQuoteFromEngine(q quote.Quote) LiveQuote {
+	out := LiveQuote{Kind: q.Kind, Code: q.Code, Name: q.Name, Price: q.Price, PreClose: q.PreClose, Open: q.Open, High: q.High, Low: q.Low,
+		Change: q.Change, ChangePct: q.ChangePct, Volume: q.Volume, Amount: q.Amount, Date: q.Date, Time: q.Time, Trading: q.Trading, Source: q.Source}
+	for _, l := range q.Bids {
+		out.Bids = append(out.Bids, QuoteLevel{Price: l.Price, Vol: l.Vol})
+	}
+	for _, l := range q.Asks {
+		out.Asks = append(out.Asks, QuoteLevel{Price: l.Price, Vol: l.Vol})
+	}
+	return out
 }

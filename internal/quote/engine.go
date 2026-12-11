@@ -90,8 +90,10 @@ type Engine struct {
 
 	mu        sync.Mutex
 	publish   Publisher
-	want      map[Key]bool // 需要快照的证券
-	focus     []Key        // 焦点证券（按开始时间排序）
+	want      map[Key]bool // 需要快照的证券（推送中心订阅 ∪ 焦点 ∪ 首页持有）
+	hubQuotes []Key
+	holds     map[Key]time.Time // Hold 持有到期时间
+	focus     []Key             // 焦点证券（按开始时间排序）
 	focusAt   map[Key]time.Time
 	last      map[Key]Quote
 	lastPub   map[Key]time.Time
@@ -119,7 +121,7 @@ func New(opt Options) *Engine {
 	e := &Engine{
 		cfg: opt.Config.Normalized(), sel: newSelector(opt.Sources), sources: opt.Sources, detail: opt.Detail, names: opt.Names,
 		trading: opt.Trading, now: opt.Now,
-		want: map[Key]bool{}, focusAt: map[Key]time.Time{}, last: map[Key]Quote{}, lastPub: map[Key]time.Time{},
+		want: map[Key]bool{}, holds: map[Key]time.Time{}, focusAt: map[Key]time.Time{}, last: map[Key]Quote{}, lastPub: map[Key]time.Time{},
 		firstOK: map[Key]bool{}, retry: map[Key]*retryState{}, series: map[Key]*series{}, detailTry: map[Key]*retryState{},
 		nameCache: map[Key]string{}, nameMiss: map[Key]time.Time{}, feeds: map[Lane]string{},
 		wake: [3]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)},
@@ -197,14 +199,10 @@ func (e *Engine) poke() {
 func (e *Engine) SetInterest(quotes, focus []Key) {
 	e.mu.Lock()
 	now := e.now()
-	want := make(map[Key]bool, len(quotes)+len(focus))
-	for _, k := range quotes {
-		want[k] = true
-	}
+	e.hubQuotes = slices.Clone(quotes)
 	added := false
 	focusSet := map[Key]bool{}
 	for _, k := range focus {
-		want[k] = true
 		focusSet[k] = true
 		if _, ok := e.focusAt[k]; !ok {
 			e.focusAt[k] = now
@@ -218,20 +216,9 @@ func (e *Engine) SetInterest(quotes, focus []Key) {
 			delete(e.detailTry, k)
 		}
 	}
-	for k := range want {
-		if !e.want[k] {
-			added = true
-		}
+	if e.rebuildWantLocked(now) {
+		added = true
 	}
-	for k := range e.want {
-		if !want[k] {
-			delete(e.last, k)
-			delete(e.lastPub, k)
-			delete(e.firstOK, k)
-			delete(e.retry, k)
-		}
-	}
-	e.want = want
 	e.focus = e.focus[:0]
 	for k := range e.focusAt {
 		e.focus = append(e.focus, k)
@@ -259,6 +246,96 @@ func (e *Engine) SetInterest(quotes, focus []Key) {
 	if added {
 		e.poke()
 	}
+}
+
+// rebuildWantLocked 按推送中心的订阅、焦点证券与首页持有的证券重算需要快照的证券；返回是否新增了证券。
+// 移出的证券清掉缓存的快照与首帧状态。
+func (e *Engine) rebuildWantLocked(now time.Time) bool {
+	want := make(map[Key]bool, len(e.hubQuotes)+len(e.focusAt)+len(e.holds))
+	for _, k := range e.hubQuotes {
+		want[k] = true
+	}
+	for k := range e.focusAt {
+		want[k] = true
+	}
+	for k, until := range e.holds {
+		if now.Before(until) {
+			want[k] = true
+		} else {
+			delete(e.holds, k)
+		}
+	}
+	added := false
+	for k := range want {
+		if !e.want[k] {
+			added = true
+		}
+	}
+	for k := range e.want {
+		if !want[k] {
+			delete(e.last, k)
+			delete(e.lastPub, k)
+			delete(e.firstOK, k)
+			delete(e.retry, k)
+		}
+	}
+	e.want = want
+	return added
+}
+
+// Hold 让引擎在 ttl 内把这些证券并入列表快照（首页一行带的指数、“我的今天”的自选与持仓）：
+// 与看盘页订阅的证券合成同一批请求，不再各自轮询上游。调用方在用到时续期，没人用了自然过期。
+func (e *Engine) Hold(keys []Key, ttl time.Duration) {
+	e.mu.Lock()
+	now := e.now()
+	until := now.Add(ttl)
+	for _, k := range keys {
+		if e.holds[k].Before(until) {
+			e.holds[k] = until
+		}
+	}
+	added := e.rebuildWantLocked(now)
+	needNames, resolver := e.missingNamesLocked(), e.names
+	e.mu.Unlock()
+	if len(needNames) > 0 {
+		e.resolveNames(resolver, needNames)
+	}
+	if added {
+		e.poke()
+	}
+}
+
+// Quotes 返回一组证券的最新快照：引擎里 maxAge 内的直接用；没有的（刚开始持有、引擎还没轮到）
+// 立即经同样的主备源取一次并入缓存。调用方应先 Hold，取到的快照才会被缓存与后续轮询。
+func (e *Engine) Quotes(ctx context.Context, keys []Key, maxAge time.Duration) (map[Key]Quote, error) {
+	now := e.now()
+	out := make(map[Key]Quote, len(keys))
+	var missing []Key
+	e.mu.Lock()
+	for _, k := range keys {
+		if q, ok := e.last[k]; ok && (maxAge <= 0 || now.Sub(time.UnixMilli(q.RecvAt)) <= maxAge) {
+			out[k] = q
+		} else {
+			missing = append(missing, k)
+		}
+	}
+	e.mu.Unlock()
+	if len(missing) > 0 {
+		trading := e.trading(now)
+		got, _ := e.fetch(ctx, LaneList, missing, !trading, func(chunk map[Key]Quote) { e.ingest(chunk, trading) })
+		e.mu.Lock()
+		for k, q := range got {
+			if last, ok := e.last[k]; ok {
+				q = last // 带上名称、feed 与 seq
+			}
+			out[k] = q
+		}
+		e.mu.Unlock()
+	}
+	if len(out) == 0 && len(keys) > 0 {
+		return nil, errEmpty
+	}
+	return out, nil
 }
 
 func (e *Engine) missingNamesLocked() []Key {
@@ -319,6 +396,12 @@ var indexNames = map[string]string{
 func (e *Engine) snapshotInterest() (focus, list []Key) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	for _, until := range e.holds {
+		if !e.now().Before(until) {
+			e.rebuildWantLocked(e.now()) // 有持有到期：移出不再用到的证券
+			break
+		}
+	}
 	focus = slices.Clone(e.focus)
 	inFocus := map[Key]bool{}
 	for _, k := range focus {

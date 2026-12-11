@@ -30,6 +30,9 @@ func (s *Server) fetchKeyed(ctx context.Context, items []keyedQuote, now time.Ti
 	if s.home.quotes != nil {
 		return s.home.quotes(ctx, items, now)
 	}
+	if s.quoteEngine != nil {
+		return s.engineKeyed(ctx, items, now)
+	}
 	return s.intraday.fetchTencentKeyed(ctx, items, now)
 }
 

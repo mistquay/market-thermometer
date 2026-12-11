@@ -625,3 +625,30 @@ func TestEngineClosingAuctionBar(t *testing.T) {
 		t.Fatalf("closing auction bar: %+v", b)
 	}
 }
+
+// 首页持有：Hold 的证券并入列表快照；Quotes 先读缓存、缺的立即取一次；持有到期后移出，不再轮询。
+func TestEngineHoldAndQuotes(t *testing.T) {
+	h := newHarness(t, "10:00:00")
+	h.both(shIdx, 3300, 1e9)
+	h.both(pingan, 10, 1000)
+	h.engine.SetInterest([]Key{pingan}, nil)
+	h.engine.Hold([]Key{shIdx}, time.Minute)
+	if _, list := h.engine.snapshotInterest(); len(list) != 2 {
+		t.Fatalf("held key must join the list batch: %v", list)
+	}
+	got, err := h.engine.Quotes(context.Background(), []Key{shIdx}, 6*time.Second)
+	if err != nil || got[shIdx].Price != 3300 || got[shIdx].Name != "上证指数" {
+		t.Fatalf("cold quotes: %+v %v", got, err)
+	}
+	calls := h.tdx.calls
+	if got, _ := h.engine.Quotes(context.Background(), []Key{shIdx}, 6*time.Second); got[shIdx].Price != 3300 || h.tdx.calls != calls {
+		t.Fatalf("fresh quote must come from cache: calls %d -> %d", calls, h.tdx.calls)
+	}
+	h.clock.set(h.clock.now().Add(61 * time.Second))
+	if _, list := h.engine.snapshotInterest(); len(list) != 1 || list[0] != pingan {
+		t.Fatalf("expired hold must leave the batch: %v", list)
+	}
+	if _, err := h.engine.Quotes(context.Background(), []Key{{KindStock, "600999"}}, time.Second); err == nil {
+		t.Fatal("nothing returned must be an error")
+	}
+}
