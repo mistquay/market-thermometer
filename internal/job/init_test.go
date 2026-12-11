@@ -452,4 +452,12 @@ func TestInitializerCorePendingGatesDailySync(t *testing.T) {
 	if in.CorePending(t.Context()) {
 		t.Fatal("after one core attempt the daily sync may cut in again")
 	}
+
+	// 启动时 autoStart 已决定不开始（例如关了自动初始化），之后核心历史缺了也不能一直拦每日同步。
+	idle, _, _, _ := newTestInitializer(t, &clock)
+	idle.autoStart(t.Context()) // auto 关：决定不开始
+	idle.SetAuto(true)
+	if !idle.Needed(t.Context()) || idle.CorePending(t.Context()) {
+		t.Fatal("idle after autoStart decided must not gate the daily sync")
+	}
 }
