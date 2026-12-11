@@ -13,7 +13,7 @@ export const SCREENER_HELP: Record<string, HelpEntry> = {
     terms: ['screenerPreset', 'peTTM', 'pb', 'roe', 'dividendYield', 'pct5y', 'excess', 'liveTrack'],
   },
   // v4 P11：一句话选股、自定义条件分组、条件回测与结果表。
-  'nl-query': {
+  'nl-screener': {
     title: '一句话选股',
     what: '用一句大白话说出想找的股票（例如“市值 100 亿以上、股息率 3% 以上、近 20 天没怎么跌的银行股”），系统先把它变成一组条件片给你确认，你点“按这些条件筛选”才会筛。',
     aim: 'time',
@@ -21,6 +21,22 @@ export const SCREENER_HELP: Record<string, HelpEntry> = {
     source: '先用规则解析（市值、PE、PB、股息率、涨跌、ROE、负债率、净利润增速、估值分位、均线、行业等常见说法）；规则解析不了的片段，配置了 AI 模型（OpenAI 兼容接口）时才交给模型，模型给的条件标“AI”。没配模型时这些说法会提示“暂不支持，已忽略”。',
     track: '这里只生成条件、不给买卖建议，所以没有战绩；按条件选出来的结果看下方“这组条件过去 3 年回测”。',
     terms: ['peTTM', 'pb', 'dividendYield', 'roe', 'pct5y'],
+  },
+  'condition-chip': {
+    title: '条件片',
+    what: '一句话解析出的一个条件（区间算一个），例如“总市值 ≥ 100 亿”。标“AI”的是模型理解的，请核对。',
+    aim: 'time',
+    helps: '点铅笔改数值或换行业，点叉删掉；上面“我理解的是”跟着变。点“按这些条件筛选”时只用这些条件。',
+    source: '来自一句话选股的解析结果（规则或模型），取值单位：市值为亿元、成交额为万元、涨跌与比率为 %。',
+    track: '条件片只是筛选条件，没有战绩；这组条件的历史表现看结果表上方的“过去 3 年回测”。',
+  },
+  'nl-unsupported': {
+    title: '没有用上的说法',
+    what: '这句话里系统没法变成条件的部分，以及原因（例如还没有这项数据、只支持近 20 个交易日的涨跌）。',
+    aim: 'time',
+    helps: '这些说法不会参与筛选；需要时换个说法，或在“自定义条件”里手动设置相近的条件。',
+    source: '规则解析与（配置了模型时的）AI 解析都没能对应到选股参数的片段；没配模型时规则解析不了的说法都在这里。',
+    track: '不涉及：这里只是解析提示，没有信号或建议。',
   },
   'custom-conditions': {
     title: '自定义条件',
@@ -64,6 +80,6 @@ export const SCREENER_PAGES: Record<string, PageHelpEntry> = {
       '需要时展开“自定义条件”（按估值、规模、走势、财务、行业分组）缩小范围，并看结果表上方“这组条件过去 3 年回测”。',
       '把感兴趣的候选加入自选，到看盘页结合分时、资讯再判断。',
     ],
-    blocks: ['nl-query', 'preset', 'custom-conditions', 'condition-backtest', 'screener-results'],
+    blocks: ['nl-screener', 'preset', 'custom-conditions', 'condition-backtest', 'screener-results'],
   },
 }

@@ -79,6 +79,12 @@ export default function NLQuery({ current, onApply }: Props) {
   const names = useMemo(() => Object.fromEntries(Object.entries(resp?.boards ?? {}).map(([code, b]) => [code, b.name])), [resp])
   const chips = useMemo(() => (draft ? conditionChips(draft, names) : []), [draft, names])
   const notes = useMemo(() => chipNotes(chips, resp?.notes), [chips, resp])
+  // 行业有多个候选时，切换器始终列出全部候选（含最初选中的那个）。
+  const industryCandidates = useMemo(() => {
+    const first = resp?.filters.industry
+    const all = [...(first && resp?.boards[first] ? [resp.boards[first]] : []), ...(resp?.alternatives ?? [])]
+    return all.filter((b, i) => all.findIndex((x) => x.code === b.code) === i)
+  }, [resp])
 
   const parse = (e?: FormEvent, value = text) => {
     e?.preventDefault()
@@ -104,7 +110,7 @@ export default function NLQuery({ current, onApply }: Props) {
   const badge = resp ? (resp.mode === 'ai' ? `AI 解析${resp.model ? ` · ${resp.model}` : ''}` : '规则解析') : ''
 
   return (
-    <Panel title="一句话选股" helpKey="nl-query" data-ux-block="nl-query" aria-label="一句话选股"
+    <Panel title="一句话选股" helpKey="nl-screener" data-ux-block="nl-screener" aria-label="一句话选股"
       subtitle="说出你想找什么样的股票，先变成条件给你确认，再筛选">
       <form className="flex flex-wrap items-center gap-2 px-4 py-3" onSubmit={parse}>
         <label className="sr-only" htmlFor="screener-nl-input">用一句话描述你想找的股票</label>
@@ -129,15 +135,15 @@ export default function NLQuery({ current, onApply }: Props) {
           {chips.length > 0 && (
             <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0" aria-label="解析出的条件（可修改、可删除）">
               {chips.map((chip) => (
-                <li key={chip.id} className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--panel)] py-0.5 pr-1 pl-2.5 text-xs text-[var(--ink)]">
+                <li key={chip.id} data-ux-block="condition-chip" data-help-key="condition-chip" className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--panel)] py-0.5 pr-1 pl-2.5 text-xs text-[var(--ink)]">
                   {editing === chip.id ? (
-                    <ChipEditor chip={chip} draft={draft} names={names} alternatives={chip.id === 'industry' ? (resp.alternatives ?? []) : []}
+                    <ChipEditor chip={chip} draft={draft} names={names} alternatives={chip.id === 'industry' ? industryCandidates : []}
                       onSave={(next) => { setDraft(next); setEditing('') }} onCancel={() => setEditing('')} />
                   ) : (
                     <>
                       <span>{chip.label}</span>
                       {chipFromAI(chip, resp.sources) && <span className="tag tag-cold px-1 text-[10px]" title="这一项是 AI 理解的，请核对">AI</span>}
-                      {(NUMBER_CHIPS.some((d) => d.id === chip.id) || (chip.id === 'industry' && (resp.alternatives?.length ?? 0) > 0)) && (
+                      {(NUMBER_CHIPS.some((d) => d.id === chip.id) || (chip.id === 'industry' && industryCandidates.length > 1)) && (
                         <button type="button" className="rounded-full p-1 text-[var(--ink-3)] hover:text-[var(--accent)]" aria-label={`修改：${chip.label}`} title={chip.id === 'industry' ? '换一个行业' : '修改取值'} onClick={() => setEditing(chip.id)}>
                           <Pencil className="h-3 w-3" />
                         </button>
@@ -158,7 +164,7 @@ export default function NLQuery({ current, onApply }: Props) {
             </ul>
           )}
           {resp.ignored.length > 0 && (
-            <ul className="m-0 grid list-none gap-0.5 p-0 text-xs text-[var(--warn)]" aria-label="没有用上的说法">
+            <ul className="m-0 grid list-none gap-0.5 p-0 text-xs text-[var(--warn)]" aria-label="没有用上的说法" data-ux-block="nl-unsupported" data-help-key="nl-unsupported">
               {resp.ignored.map((ig, i) => <li key={`${ig.text}-${i}`}>“{ig.text}”{ig.reason.startsWith('暂不支持') ? '' : '：'}{ig.reason}</li>)}
             </ul>
           )}

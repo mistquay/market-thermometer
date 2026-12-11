@@ -566,6 +566,8 @@ export default function Screener() {
           {f.factorWeights && <span className="tag tag-muted">综合打分</span>}
           {f.asOf && <span className="tag tag-warn">历史截面 {f.asOf}</span>}
         </summary>
+        {/* 收起时不渲染面板内容：首屏少几十个输入框（展开后按五组排列） */}
+        {customOpen && <>
         <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] px-4 py-2.5">
           <HelpTip helpKey="custom-conditions" label="自定义条件" />
           <label className="inline-flex items-center gap-1.5 text-xs text-[var(--ink-2)]">
@@ -741,6 +743,7 @@ export default function Screener() {
             </span>
           )}
         </div>
+        </>}
       </details>
 
       {/* 历史截面后验收益统计卡片 */}
