@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"market-thermometer/internal/store"
 )
 
 // 通达信清单名称最多 16 个 GBK 字节：“沪深300ETF华泰柏瑞”会被截成“沪深300ETF华泰柏”。
@@ -35,7 +37,18 @@ func TestExpandTruncatedNames(t *testing.T) {
 	if slices.Contains(asked, "159915") || slices.Contains(asked, "600519") || !slices.Contains(asked, "510300") {
 		t.Fatalf("asked tencent for %v", asked)
 	}
-	if gbkLen("沪深300ETF华泰柏") != 16 || gbkLen("贵州茅台") != 8 {
-		t.Fatal("gbkLen")
+	// 之后通达信日线顺带的截断名称再写入，也不能把全称冲掉
+	if err := st.SaveNames(t.Context(), names, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveNames(t.Context(), map[string]string{"510300": "沪深300ETF华泰柏", "600519": "贵州茅台"}, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.SecurityNames(t.Context(), []store.Security{{Kind: store.SecFund, Code: "510300"}})
+	if err != nil || got[store.SecFund+":510300"] != "沪深300ETF华泰柏瑞" {
+		t.Fatalf("full name overwritten by truncated one: %v %v", got, err)
+	}
+	if !store.LooksTruncated("沪深300ETF华泰柏") || store.LooksTruncated("贵州茅台") {
+		t.Fatal("LooksTruncated")
 	}
 }

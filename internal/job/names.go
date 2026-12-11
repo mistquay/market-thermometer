@@ -160,27 +160,12 @@ func (r *Runner) refreshNamesFromListers(ctx context.Context) (bool, error) {
 	return false, lastErr
 }
 
-// tdxNameBytes 是通达信证券清单名称字段的长度（GBK 字节）；正好占满时名称多半被截断（如“沪深300ETF华泰柏”）。
-const tdxNameBytes = 16
-
-func gbkLen(s string) int {
-	n := 0
-	for _, r := range s {
-		if r < 0x80 {
-			n++
-		} else {
-			n += 2
-		}
-	}
-	return n
-}
-
 // expandTruncatedNames 把清单里占满 16 字节、可能被截断的名称换成全称：库里已有以它开头的更长名称就沿用，
 // 否则用腾讯报价批量查（每批 60 只，失败只记日志，保留清单名称）。返回换成全称的个数。
 func (r *Runner) expandTruncatedNames(ctx context.Context, names map[string]string) int {
 	var codes []string
 	for code, name := range names {
-		if gbkLen(name) == tdxNameBytes {
+		if store.LooksTruncated(name) {
 			codes = append(codes, code)
 		}
 	}

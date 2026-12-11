@@ -24,6 +24,24 @@ const (
 	SecOFund = "ofund"
 )
 
+// truncatedNameBytes 是通达信证券名称字段的长度（GBK 字节）：名称正好占满时多半被截断（如“沪深300ETF华泰柏瑞”→“沪深300ETF华泰柏”）。
+const truncatedNameBytes = 16
+
+// LooksTruncated 判断名称是否正好占满通达信名称字段（GBK 计：ASCII 1 字节、汉字 2 字节）。
+func LooksTruncated(name string) bool {
+	n := 0
+	for _, r := range name {
+		if r < 0x80 {
+			n++
+		} else {
+			n += 2
+		}
+	}
+	return n == truncatedNameBytes
+}
+
+// SaveNames 写入证券名称。可能被截断的名称（LooksTruncated）不会覆盖库里以它开头的更长全称：
+// 通达信清单与日线顺带的名称都会截断，全称来自腾讯报价补名。
 func (s *Store) SaveNames(ctx context.Context, names map[string]string, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -36,11 +54,23 @@ func (s *Store) SaveNames(ctx context.Context, names map[string]string, now time
 		return err
 	}
 	defer st.Close()
+	keepLonger, err := tx.PrepareContext(ctx, `INSERT INTO security_name(code,name,updated_at) VALUES(?,?,?)
+		ON CONFLICT(code) DO UPDATE SET name=CASE
+			WHEN length(security_name.name) > length(excluded.name) AND substr(security_name.name, 1, length(excluded.name)) = excluded.name
+			THEN security_name.name ELSE excluded.name END, updated_at=excluded.updated_at`)
+	if err != nil {
+		return err
+	}
+	defer keepLonger.Close()
 	for c, n := range names {
 		if n = strings.TrimSpace(n); c == "" || n == "" {
 			continue
 		}
-		if _, err := st.ExecContext(ctx, c, n, ts(now)); err != nil {
+		stmt := st
+		if LooksTruncated(n) {
+			stmt = keepLonger
+		}
+		if _, err := stmt.ExecContext(ctx, c, n, ts(now)); err != nil {
 			return err
 		}
 	}
