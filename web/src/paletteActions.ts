@@ -3,6 +3,8 @@
 // 这里只描述“选中后做什么”（PaletteEffect），真正执行（跳转、二次确认、写接口）在 CommandPalette 里。
 import type { AIConfigState } from './aiChat.ts'
 import { pageHref, pageMeta } from './navigationModel.ts'
+import { SETTING_ITEMS, settingHref, type SettingItem } from './settings/settingsIndex.ts'
+import { SETTINGS_TAB_LABEL } from './settingsTab.ts'
 
 export type PaletteSection = '最近访问' | '证券' | '动作' | '页面' | '设置项' | '问 AI'
 
@@ -170,42 +172,23 @@ export function actionEntries(query: string, env: ActionEnv, target?: PaletteTar
 // ---- 设置项 ----
 
 /**
- * 设置项（与 v4 P7 settings/settingsIndex.ts 同一套键与 ?item= 定位参数；P7 合入后改用它的注册表）。
- * tab 写成新旧设置页都认的分组名：旧页面停在对应 tab，新页面滚到那一行并高亮。
+ * 设置项直接用 v4 P7 的设置项注册表（settings/settingsIndex.ts）：与设置页每一行的 data-setting-key 同一套键，
+ * 跳转链接 #/system/settings?tab=<分组>&item=<键> 打开分组并滚到那一行高亮。这里只按命令面板的 matchScore 排序。
  */
-export type PaletteSetting = { key: string; tab: string; title: string; desc: string; keywords?: string }
+export type PaletteSetting = SettingItem
 
-export const SETTING_ENTRIES: readonly PaletteSetting[] = [
-  { key: 'news.notify.thresholds', tab: 'notify', title: '资讯弹出阈值', desc: '每类资讯达到什么级别才弹出、推送', keywords: '通知阈值 资讯通知 弹窗 弹出 行业 宏观 公告 海外 级别 重要 紧急' },
-  { key: 'news.notify.quiet', tab: 'notify', title: '免打扰时段', desc: '这段时间内资讯不弹出也不推送', keywords: '勿扰 夜间 静音 通知' },
-  { key: 'news.push.enabled', tab: 'notify', title: '资讯推送到机器人', desc: '达到阈值的资讯同时推送到机器人', keywords: '推送 机器人 钉钉 飞书 通知' },
-  { key: 'notify.channels', tab: 'notify', title: '接收推送的机器人', desc: '钉钉、飞书、企业微信、Telegram', keywords: '机器人 渠道 webhook 钉钉 飞书 企业微信 telegram 添加机器人 通知' },
-  { key: 'news.sources', tab: 'data', title: '资讯源', desc: '打开的来源参与快讯与公告采集', keywords: '新闻源 资讯源 采集 来源 关掉资讯源' },
-  { key: 'sync.schedule', tab: 'data', title: '每日自动同步时间', desc: '交易日收盘后几点开始同步', keywords: '同步 时间 调度 定时 收盘' },
-  { key: 'crypto.perp.enabled', tab: 'data', title: '加密永续合约行情', desc: '资金费率、持仓量、基差', keywords: '永续 合约 资金费率 持仓量 perp 加密' },
-  { key: 'crypto.primary', tab: 'data', title: '加密默认交易所', desc: '优先从哪个交易所取价', keywords: '加密 交易所 okx 币安 binance' },
-  { key: 'httpProxy', tab: 'system', title: '海外出站代理', desc: '只用于海外推送、资讯与插件', keywords: '代理 proxy 网络 海外' },
-  { key: 'ai.provider', tab: 'ai', title: 'AI 模型（接口地址与模型 id）', desc: '任意 OpenAI 兼容接口', keywords: 'ai 模型 大模型 model llm openai 接口地址 base url 副驾 配置 ai' },
-  { key: 'ai.apiKey', tab: 'ai', title: 'AI 密钥（API Key）', desc: '只保存在本机数据库', keywords: 'key 密钥 api key 测试连接 ai' },
-  { key: 'ai.usage', tab: 'ai', title: 'AI 用量与费用', desc: '今天调用次数与本月估算费用', keywords: '用量 费用 次数 额度 成本 ai' },
-  { key: 'news.llmTags', tab: 'ai', title: '资讯自动打标', desc: '用 AI 给资讯补充板块与情绪标签', keywords: '打标 标签 情绪 资讯 ai' },
-  { key: 'modules.preset', tab: 'account', title: '功能模块开关', desc: '用不上的功能可以关掉', keywords: '模块 开关 功能定制 预设 模拟交易 回测 加密 预测' },
-  { key: 'security.password', tab: 'account', title: '修改登录密码', desc: '至少 8 位', keywords: '密码 口令 登录 password 账户' },
-  { key: 'audit.log', tab: 'account', title: '操作记录', desc: '设置修改、数据修复等关键操作', keywords: '审计 日志 记录 audit 谁改了' },
-]
-
-/** 设置项的跳转链接：#/system/settings?tab=<分组>&item=<键>。 */
-export function settingEntryHref(item: Pick<PaletteSetting, 'key' | 'tab'>): string {
-  return pageHref('settings', { tab: item.tab, item: item.key })
+/** 设置项的跳转链接（默认分组“通知”不写 ?tab=）。 */
+export function settingEntryHref(item: Pick<SettingItem, 'key'>): string {
+  return settingHref(item.key)
 }
 
-export function settingEntries(query: string, items: readonly PaletteSetting[] = SETTING_ENTRIES, limit = 6): PaletteEntry[] {
+export function settingEntries(query: string, items: readonly SettingItem[] = SETTING_ITEMS, limit = 6): PaletteEntry[] {
   if (!normalizeQuery(query)) return []
   const out: PaletteEntry[] = []
   items.forEach((item) => {
-    const score = matchScore(query, item.title, `${item.keywords ?? ''} ${item.desc} 设置`)
+    const score = matchScore(query, item.title, `${item.keywords ?? ''} ${item.desc} ${SETTINGS_TAB_LABEL[item.group]} 设置`)
     if (score === null) return
-    out.push({ key: `setting:${item.key}`, section: '设置项', title: item.title, detail: item.desc, effect: { type: 'href', href: settingEntryHref(item) }, score })
+    out.push({ key: `setting:${item.key}`, section: '设置项', title: item.title, detail: `${SETTINGS_TAB_LABEL[item.group]} · ${item.desc}`, effect: { type: 'href', href: settingEntryHref(item) }, score })
   })
   return out.sort((a, b) => a.score - b.score).slice(0, limit)
 }

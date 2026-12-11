@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { AI_PRESETS, aiProbeBody, aiSaveBody, aiStatusText, apiKeyInputProps, applyPreset, hostChanged, readAIForm, validateAIForm, withSavedAI } from './aiSettings.ts'
+import * as aiSettings from './aiSettings.ts'
+import { AI_PROVIDER, aiEnabledBody, aiProbeBody, aiSaveBody, aiStatusText, apiKeyInputProps, hostChanged, readAIForm, validateAIForm, withSavedAI } from './aiSettings.ts'
 
 const savedResp = () => ({
   config: { enabled: true, provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', timeoutSec: 60, temperature: 0.2, maxToolSteps: 8, dailyLimit: 100, useProxy: false },
@@ -22,20 +23,28 @@ test('form never prefills the key and save body omits it unless typed or cleared
   assert.equal('apiKey' in cleared, false)
 })
 
-test('presets fill url and model, custom keeps typed values, ollama needs no key', () => {
+test('v4 D3: generic OpenAI-compatible only — no vendor presets, provider is always custom', () => {
   const form = readAIForm(savedResp())
-  assert.deepEqual(AI_PRESETS.map(p => p.id), ['openai', 'deepseek', 'dashscope', 'zhipu', 'ollama', 'custom'])
-  const qwen = applyPreset(form, 'dashscope')
-  assert.equal(qwen.baseUrl, 'https://dashscope.aliyuncs.com/compatible-mode/v1')
-  assert.equal(qwen.provider, 'dashscope')
-  assert.equal(qwen.apiKey, '')
-  const custom = applyPreset(qwen, 'custom')
-  assert.equal(custom.baseUrl, qwen.baseUrl)
-  assert.equal(custom.provider, 'custom')
-  assert.equal(AI_PRESETS.find(p => p.id === 'ollama').needsKey, false)
-  assert.equal(hostChanged(qwen, savedResp().config.baseUrl), true)
+  assert.equal('AI_PRESETS' in aiSettings, false, 'no vendor preset list is exported')
+  assert.equal('applyPreset' in aiSettings, false)
+  assert.equal(AI_PROVIDER, 'custom')
+  assert.equal(aiSaveBody(form).provider, 'custom', 'a config saved under an old vendor preset is re-saved as custom')
+  const other = { ...form, baseUrl: 'https://llm.example.org/v1' }
+  assert.equal(hostChanged(other, savedResp().config.baseUrl), true)
   assert.equal(hostChanged({ ...form, baseUrl: 'https://API.deepseek.com/beta' }, savedResp().config.baseUrl), false)
   assert.equal(hostChanged(form, ''), false)
+})
+
+test('v4 P7: the instant enable switch sends only saved values and never a key or an unsaved draft', () => {
+  const resp = savedResp()
+  const off = aiEnabledBody(resp, false)
+  assert.equal(off.enabled, false)
+  assert.equal(off.baseUrl, resp.config.baseUrl)
+  assert.equal(off.model, resp.config.model)
+  assert.equal(off.newsLlmTags, true, 'news auto-tagging keeps the server value')
+  assert.equal('apiKey' in off, false)
+  assert.equal('clearApiKey' in off, false)
+  assert.equal(aiEnabledBody({ ...resp, newsLlmTags: false }, true).newsLlmTags, false)
 })
 
 test('validation rejects unsafe urls, masks and out-of-range numbers', () => {
@@ -44,7 +53,7 @@ test('validation rejects unsafe urls, masks and out-of-range numbers', () => {
   assert.match(validateAIForm({ ...form, baseUrl: 'ftp://x' }), /http/)
   assert.match(validateAIForm({ ...form, baseUrl: 'https://u:p@x.example.com/v1' }), /账号口令/)
   assert.match(validateAIForm({ ...form, baseUrl: 'https://x.example.com/v1?k=1' }), /查询参数/)
-  assert.match(validateAIForm({ ...form, model: '' }), /模型名/)
+  assert.match(validateAIForm({ ...form, model: '' }), /模型 id/)
   assert.match(validateAIForm({ ...form, temperature: 3 }), /温度/)
   assert.match(validateAIForm({ ...form, maxToolSteps: 50 }), /工具步数/)
   assert.match(validateAIForm({ ...form, apiKey: 'sk-***1234' }), /掩码/)
@@ -52,8 +61,8 @@ test('validation rejects unsafe urls, masks and out-of-range numbers', () => {
 })
 
 test('probe body uses the unsaved form and only sends a typed key', () => {
-  const form = applyPreset(readAIForm(savedResp()), 'ollama')
-  assert.deepEqual(aiProbeBody(form), { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b', useProxy: false })
+  const form = { ...readAIForm(savedResp()), baseUrl: 'http://127.0.0.1:11434/v1', model: 'local-model' }
+  assert.deepEqual(aiProbeBody(form), { baseUrl: 'http://127.0.0.1:11434/v1', model: 'local-model', useProxy: false })
   assert.equal(aiProbeBody({ ...form, apiKey: 'sk-typed' }).apiKey, 'sk-typed')
   assert.equal('apiKey' in aiProbeBody({ ...form, apiKey: 'sk-typed', clearApiKey: true }), false)
 })
@@ -98,8 +107,8 @@ test('the stored key mask never becomes the API key input value', () => {
   assert.equal(input.value, '')
   assert.equal(input.disabled, false)
   assert.ok(input.placeholder.includes(mask), 'the mask is only shown as placeholder text')
-  // 切换预设、清空密钥后输入框的值仍然不是掩码。
-  for (const preset of AI_PRESETS) assert.equal(apiKeyInputProps(resp, applyPreset(form, preset.id), preset.needsKey).value, '', preset.id)
+  // 换了接口地址、清空密钥后输入框的值仍然不是掩码。
+  assert.equal(apiKeyInputProps(resp, { ...form, baseUrl: 'https://llm.example.org/v1' }, true).value, '')
   const cleared = apiKeyInputProps(resp, { ...form, clearApiKey: true, apiKey: '' }, true)
   assert.equal(cleared.value, '')
   assert.equal(cleared.disabled, true)
