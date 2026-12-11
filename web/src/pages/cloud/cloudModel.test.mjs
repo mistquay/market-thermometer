@@ -333,3 +333,20 @@ test('deep link outside the current scope switches to the whole market first', a
   assert.equal(deepLinkAction(d, '000001', 'all'), 'locate', 'already the whole market: locate reports why it is missing')
   assert.equal(deepLinkAction(d, '920002', 'bj'), 'locate', 'present but without area: say why, do not switch')
 })
+
+// v4 P18（复评 P2-9）：格子里去掉交易所临时前缀（XD 除息、XR、DR、N、C），浮窗里保留交易所写法并解释。
+test('cloud tiles drop exchange name prefixes and keep them for the tooltip', async () => {
+  const { splitExchangeName, exchangePrefixNote } = await import('./cloudModel.ts')
+  assert.deepEqual(splitExchangeName('XD中国银', '中国银行'), { name: '中国银行', exName: 'XD中国银', prefix: 'XD' })
+  assert.deepEqual(splitExchangeName('XD交通银'), { name: '交通银', exName: 'XD交通银', prefix: 'XD' })
+  assert.deepEqual(splitExchangeName('C猎奇'), { name: '猎奇', exName: 'C猎奇', prefix: 'C' })
+  for (const name of ['TCL科技', 'ST海王', '*ST天山', '中国银行', 'N']) assert.deepEqual(splitExchangeName(name), { name, prefix: '' })
+  const d = decodeCloud({
+    size: 'mv', fields: FIELDS, plainNames: { '601988': '中国银行' },
+    groups: [node('x', 'X', 0, { children: [node('y', 'Y', 0, { stocks: [['601988', 'XD中国银', 0, 5, 1e9, 1e12, 1e12, 0.01], ['601328', 'XD交通银', 0, 7, 1e9, 5e11, 5e11, 0.01]] })] })],
+  })
+  assert.equal(d.stocks.get('601988').name, '中国银行')
+  assert.equal(d.stocks.get('601328').name, '交通银')
+  assert.match(exchangePrefixNote(d.stocks.get('601988')), /XD中国银.*除息日/)
+  assert.equal(exchangePrefixNote({ name: '中国银行' }), '')
+})

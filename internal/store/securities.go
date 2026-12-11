@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const securitySchema = `
@@ -14,8 +16,32 @@ CREATE TABLE IF NOT EXISTS security_name (code TEXT PRIMARY KEY, name TEXT NOT N
 `
 
 func (s *Store) migrateSecurities() error {
-	_, err := s.db.Exec(securitySchema)
-	return err
+	if _, err := s.db.Exec(securitySchema); err != nil {
+		return err
+	}
+	// v4 P18：plain_name 记住交易所给简称临时加前缀（XD、XR、DR、N、C）之前的写法（见 SaveNames）。
+	var has int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('security_name') WHERE name='plain_name'`).Scan(&has); err != nil {
+		return err
+	}
+	if has == 0 {
+		if _, err := s.db.Exec(`ALTER TABLE security_name ADD COLUMN plain_name TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("security_name 加列 plain_name: %w", err)
+		}
+	}
+	return nil
+}
+
+// exchangeNamePrefix 是交易所在简称前临时加的标记：XD 除息、XR 除权、DR 除权除息（都只在当天），N 上市首日、C 上市初期。
+// 后面紧跟汉字才算（TCL科技、ST海王之类不是临时标记）。
+var exchangeNamePrefix = regexp.MustCompile(`^(XD|XR|DR|N|C)(\p{Han}.*)$`)
+
+// SplitExchangeNamePrefix 拆出临时前缀：“XD中国银” → ("XD", "中国银")；没有临时前缀时 prefix 为空、base 为原名。
+func SplitExchangeNamePrefix(name string) (prefix, base string) {
+	if m := exchangeNamePrefix.FindStringSubmatch(name); m != nil {
+		return m[1], m[2]
+	}
+	return "", name
 }
 
 const (
@@ -49,7 +75,7 @@ func (s *Store) SaveNames(ctx context.Context, names map[string]string, now time
 	}
 	defer tx.Rollback()
 	st, err := tx.PrepareContext(ctx, `INSERT INTO security_name(code,name,updated_at) VALUES(?,?,?)
-		ON CONFLICT(code) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at`)
+		ON CONFLICT(code) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at, plain_name=''`)
 	if err != nil {
 		return err
 	}
@@ -57,13 +83,31 @@ func (s *Store) SaveNames(ctx context.Context, names map[string]string, now time
 	keepLonger, err := tx.PrepareContext(ctx, `INSERT INTO security_name(code,name,updated_at) VALUES(?,?,?)
 		ON CONFLICT(code) DO UPDATE SET name=CASE
 			WHEN length(security_name.name) > length(excluded.name) AND substr(security_name.name, 1, length(excluded.name)) = excluded.name
-			THEN security_name.name ELSE excluded.name END, updated_at=excluded.updated_at`)
+			THEN security_name.name ELSE excluded.name END, updated_at=excluded.updated_at, plain_name=''`)
 	if err != nil {
 		return err
 	}
 	defer keepLonger.Close()
+	// v4 P18（复评 P2-9）：除息日等交易所给简称临时加前缀，还会截掉末尾（“中国银行”→“XD中国银”）。名称照存交易所的写法，
+	// 另把加前缀之前的简称记进 plain_name（库里原来的简称以去掉前缀的部分开头才算同一个名字），云图格子显示它，浮窗再写出前缀。
+	prefixed, err := tx.PrepareContext(ctx, `INSERT INTO security_name(code,name,updated_at) VALUES(?,?,?)
+		ON CONFLICT(code) DO UPDATE SET plain_name=CASE
+			WHEN security_name.plain_name<>'' AND substr(security_name.plain_name, 1, ?)=? THEN security_name.plain_name
+			WHEN security_name.name<>excluded.name AND substr(security_name.name, 1, ?)=? THEN security_name.name
+			ELSE '' END, name=excluded.name, updated_at=excluded.updated_at`)
+	if err != nil {
+		return err
+	}
+	defer prefixed.Close()
 	for c, n := range names {
 		if n = strings.TrimSpace(n); c == "" || n == "" {
+			continue
+		}
+		if p, base := SplitExchangeNamePrefix(n); p != "" {
+			k := utf8.RuneCountInString(base)
+			if _, err := prefixed.ExecContext(ctx, c, n, ts(now), k, base, k, base); err != nil {
+				return err
+			}
 			continue
 		}
 		stmt := st
@@ -79,6 +123,13 @@ func (s *Store) SaveNames(ctx context.Context, names map[string]string, now time
 	}
 	s.names.invalidate()
 	return nil
+}
+
+// PlainNames 返回简称带交易所临时前缀的证券在加前缀之前的简称（code → 简称，只含记得的）。
+func (s *Store) PlainNames(ctx context.Context, codes []string) (map[string]string, error) {
+	out := map[string]string{}
+	err := s.queryNames(ctx, `SELECT code, plain_name FROM security_name WHERE plain_name<>'' AND code IN (%s)`, codes, func(code, name string) { out[code] = name })
+	return out, err
 }
 
 func (s *Store) NameCount(ctx context.Context) (int, error) {

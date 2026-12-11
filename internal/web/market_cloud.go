@@ -428,6 +428,25 @@ func (s *Server) cloudNames(ctx context.Context, cs *cloudState, snap *job.HomeM
 	return names
 }
 
+// cloudPlainNames：简称带交易所临时前缀（XD 除息等）的股票，在加前缀之前的简称（v4 P18，复评 P2-9）。
+// 格子里显示它（没有就由前端去掉前缀显示），浮窗再写出交易所的写法并解释前缀。
+func (s *Server) cloudPlainNames(ctx context.Context, names map[string]string) map[string]string {
+	var codes []string
+	for code, name := range names {
+		if p, _ := store.SplitExchangeNamePrefix(name); p != "" {
+			codes = append(codes, code)
+		}
+	}
+	if len(codes) == 0 {
+		return nil
+	}
+	plain, err := s.store.PlainNames(ctx, codes)
+	if err != nil {
+		return nil
+	}
+	return plain
+}
+
 func boardPctMap(quotes []tdx.BoardQuote) map[string]float64 {
 	out := map[string]float64{}
 	for _, b := range quotes {
@@ -601,6 +620,9 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 		scopeList = append(scopeList, v)
 	}
 	payload["scopes"] = scopeList
+	if plain := s.cloudPlainNames(ctx, names); len(plain) > 0 {
+		payload["plainNames"] = plain
+	}
 	view := views[scopeKey]
 	if !view.Available {
 		payload["available"] = false
@@ -833,6 +855,9 @@ func (s *Server) marketCloudSector(w http.ResponseWriter, r *http.Request) {
 		rows = [][]any{}
 	}
 	payload["stocks"], payload["spark"] = rows, spark
+	if plain := s.cloudPlainNames(ctx, names); len(plain) > 0 {
+		payload["plainNames"] = plain
+	}
 	payload["minutes"] = map[string]any{"day": minutes.Day(), "slots": job.MinuteSlots, "unit": "每分钟一点，相对昨收的万分比", "live": isCNTradingSession(s.now())}
 	payload["asOf"], payload["day"] = rfc3339OrEmpty(snap.AsOf), snap.Day
 	// 盘中带分时时一个大行业可达几百 KB：客户端接受 gzip 就压缩后再写（不缓存，每次按当前快照现算）。

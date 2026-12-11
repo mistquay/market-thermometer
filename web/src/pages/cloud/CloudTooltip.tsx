@@ -6,7 +6,7 @@ import { sma } from '../../kline/indicators'
 import type { KlineData } from '../../kline/kline'
 import { HelpTip } from '../../ui/HelpTip'
 import {
-  SORT_LABEL, SORT_ORDER, headText, moneyText, pctText, priceText, sectorMembers, sortMembers, sparkPaths, toneOf,
+  SORT_LABEL, SORT_ORDER, exchangePrefixNote, headText, moneyText, pctText, priceText, sectorMembers, sortMembers, sparkPaths, toneOf,
   type CloudData, type SortKey,
 } from './cloudModel'
 
@@ -157,6 +157,7 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
           <div className="mt-0.5 text-[11px] text-[var(--ink-3)]">
             {group?.name ?? ''}{sector && sector.code !== 'other' ? ` · ${sector.name}` : ''}
           </div>
+          {stock.prefix && <div className="mt-0.5 text-[11px] text-[var(--ink-2)]" data-exchange-prefix={stock.prefix}>{exchangePrefixNote(stock)}</div>}
         </div>
         <div className="ml-auto text-right">
           <div className={`mono whitespace-nowrap text-[17px] font-semibold ${toneOf(stock.pct)}`}>{priceText(stock.price)} <span className="text-[13px]">{pctText(stock.pct)}</span></div>
