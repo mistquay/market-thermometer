@@ -132,6 +132,21 @@ func Compute(in Inputs, p Params) []Day {
 		indicator.RollingPct(rmix, p.TimingWindow, p.TimingMinW),
 	}
 
+	// 维度从原始序列第一次有值起才算“已开始”（设计文档 §3.5：未启用的维度不算降级）。整段都没有数据的维度
+	// （例如全市场个股日线还没回填，算不出广度）等同于权重为 0；开始之前的日子也不因它降级，缺失只影响它自己。
+	// 开始之后某天缺数（例如当日广度尚未算出）仍按“已启用但当日缺数”降级。
+	raw := [4][]float64{heat, lev, breadth, rmix}
+	var started [4]int
+	enabled := 0
+	for k := range 4 {
+		started[k] = firstValid(raw[k])
+		if p.Weights[k] > 0 {
+			enabled++
+		}
+	}
+	// 至少要有两个维度有值才算 T（只启用一个维度的参数除外），避免历史早期只有一个维度开始时，用单一维度冒充温度。
+	minValued := min(2, enabled)
+
 	days := make([]Day, n)
 	tbase := make([]float64, n)
 	prevTier := ""
@@ -145,16 +160,17 @@ func Compute(in Inputs, p Params) []Day {
 		}
 		prevTier = d.Tier
 		var sumW, sum float64
-		missing := 0
+		missing, valued := 0, 0
 		for k := range 4 {
 			d.T[k] = sub[k][t]
-			if p.Weights[k] <= 0 {
+			if p.Weights[k] <= 0 || t < started[k] {
 				continue
 			}
 			if math.IsNaN(d.T[k]) {
 				missing++
 				continue
 			}
+			valued++
 			sumW += p.Weights[k]
 			sum += p.Weights[k] * d.T[k]
 			if d.T[k] <= p.Extreme {
@@ -165,7 +181,7 @@ func Compute(in Inputs, p Params) []Day {
 			}
 		}
 		tbase[t] = math.NaN()
-		if sumW > 0 && missing < 2 {
+		if sumW > 0 && missing < 2 && valued >= minValued {
 			tbase[t] = sum / sumW
 			d.Degraded = missing == 1
 		}
@@ -219,4 +235,14 @@ func nanSlice(n int) []float64 {
 		out[i] = math.NaN()
 	}
 	return out
+}
+
+// firstValid 返回序列第一个有限值的下标；没有时返回 len(xs)。
+func firstValid(xs []float64) int {
+	for i, x := range xs {
+		if !math.IsNaN(x) && !math.IsInf(x, 0) {
+			return i
+		}
+	}
+	return len(xs)
 }

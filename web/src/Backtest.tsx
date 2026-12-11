@@ -10,7 +10,6 @@ import BacktestSignals from './BacktestSignals'
 import BacktestVisuals from './BacktestVisuals'
 const CustomStrategy = lazy(() => import('./CustomStrategy'))
 const RotationStrategy = lazy(() => import('./RotationStrategy'))
-const ComboWorkbench = lazy(() => import('./ComboWorkbench'))
 const MultiFactorBacktest = lazy(() => import('./MultiFactorBacktest'))
 import ResearchReportActions from './ResearchReport'
 import { temperatureReport } from './researchReports'
@@ -761,7 +760,6 @@ export default function Backtest() {
               <button className={workbench === 'rotation' ? 'on' : ''} onClick={() => setWorkbench('rotation')}>
                 多标的轮动策略
               </button>
-              <button className={workbench === 'combo' ? 'on' : ''} onClick={() => setWorkbench('combo')}>多策略组合</button>
               <button className={workbench === 'multifactor' ? 'on' : ''} onClick={() => setWorkbench('multifactor')}>多因子截面</button>
             </div>
             {workbench === 'thermo' && res && (
@@ -778,8 +776,6 @@ export default function Backtest() {
               </>
             ) : workbench === 'rotation' ? (
               '按动量对 ETF 或宽基指数排序，比较组合净值、持仓与样本外表现。'
-            ) : workbench === 'combo' ? (
-              '在共同交易日对齐子策略净值，比较固定权重与逆波动率配置。'
             ) : workbench === 'multifactor' ? (
               '全市场多因子打分选股、按周 / 月调仓的组合回测，对照沪深300；可保存方案并在模拟盘生成当期调仓提案。'
             ) : (
@@ -800,8 +796,6 @@ export default function Backtest() {
         <CustomStrategy key={launch.strategyId ?? 'custom'} initialStrategyId={launch.workbench === 'custom' ? launch.strategyId : undefined} />
       ) : workbench === 'rotation' ? (
         <RotationStrategy key={`${launch.strategyId ?? ''}:${launch.pool?.join(',') ?? ''}`} initialPool={launch.pool} initialStrategyId={launch.workbench === 'rotation' ? launch.strategyId : undefined} />
-      ) : workbench === 'combo' ? (
-        <ComboWorkbench />
       ) : workbench === 'multifactor' ? (
         <MultiFactorBacktest key={JSON.stringify(launch.mf ?? {})} prefill={launch.mf} />
       ) : (
