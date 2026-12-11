@@ -53,7 +53,18 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     ...readPaletteVisits(),
     ...readRecentSecurities().map(s => ({ href: quoteHash(s), title: `${s.code} ${s.name}`.trim(), detail: kinds[s.kind] ?? s.kind })),
   ])
-  const [target] = useState(pageTarget)
+  const [target, setTarget] = useState(pageTarget)
+  // 当前证券没在“最近看过”里留名称时，按代码补一次名称（动作标题写“代码 名称”）。
+  const targetCode = target && !target.name && target.kind !== 'crypto' ? target.code : ''
+  useEffect(() => {
+    if (!targetCode) return
+    const request = new AbortController()
+    api.searchSecurities(targetCode, request.signal).then(({ items }) => {
+      const hit = (items ?? []).find((item) => item.code === targetCode)
+      if (hit?.name && !request.signal.aborted) setTarget((t) => (t && t.code === targetCode ? { ...t, name: hit.name } : t))
+    }, () => {})
+    return () => request.abort()
+  }, [targetCode])
   const [activeKey, setActiveKey] = useState('')
   const config = useAIConfigState()
   const confirm = useConfirm()
