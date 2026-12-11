@@ -1,0 +1,100 @@
+// 就地帮助注册表（v4 方案第 9 节②）：键与页面上的 data-ux-block 一致，一份内容同时给
+// 面板标题的 ⓘ（ui/HelpTip）、页面标题旁的“这页怎么用”（ui/PageHelp）、? 快捷键面板（ui/ShortcutsHelp）、
+// ⌘K 搜索（P13）和 AI 的“页面说明”用。条目按页面拆在 help/<页面>.ts，各页面包只改自己页面的文件。
+// 帮助注册表覆盖率由 help/registry.test.mjs 兜底：代码里每个 data-ux-block 都必须有条目。
+// 注意：本文件需能被 node --test 直接导入（只用可擦除的类型语法，运行时导入写 .ts 扩展名）。
+import type { GlossaryKey } from '../glossary'
+import { SHELL_HELP } from './shell.ts'
+import { TODAY_HELP, TODAY_PAGES } from './today.ts'
+import { WATCH_HELP, WATCH_PAGES } from './watch.ts'
+import { NEWS_HELP, NEWS_PAGES } from './news.ts'
+import { SCREENER_HELP, SCREENER_PAGES } from './screener.ts'
+import { STRATEGY_HELP, STRATEGY_PAGES } from './strategy.ts'
+import { PORTFOLIO_HELP, PORTFOLIO_PAGES } from './portfolio.ts'
+import { RESEARCH_HELP, RESEARCH_PAGES } from './research.ts'
+import { SYSTEM_HELP, SYSTEM_PAGES } from './system.ts'
+
+import type { HelpAim } from './aims'
+export type { HelpAim } from './aims'
+export { AIM_LABEL } from './aims.ts'
+
+export type HelpEntry = {
+  /** 面板名（与页面上的标题一致）。 */
+  title: string
+  /** 这块是什么：一两句白话。 */
+  what: string
+  /** 四问之一。 */
+  aim: HelpAim
+  /** 怎么帮你买卖：具体到“看到什么 → 该怎么想”。 */
+  helps: string
+  /** 数据从哪来、多久更新一次。 */
+  source: string
+  /** 战绩在哪看：没有信号或建议的区块写“不涉及”的理由；有页面时给 trackPage（页面键，经 pageHref 生成链接）。 */
+  track: string
+  trackPage?: string
+  /** 相关术语（glossary 键）。 */
+  terms?: GlossaryKey[]
+}
+
+export type Shortcut = { keys: string[]; desc: string }
+
+export type PageHelpEntry = {
+  title: string
+  /** 这一页用来做什么（一句话）。 */
+  summary: string
+  /** 怎么用：3–5 步，按一次典型使用的顺序。 */
+  steps: string[]
+  /** 本页主要区块（HELP 键），帮助面板按这个顺序列出“每块是什么”。 */
+  blocks: string[]
+  /** 本页专属快捷键（? 面板显示在“这一页”下）。 */
+  shortcuts?: Shortcut[]
+}
+
+/** 每个页面文件导出的分组，便于覆盖率测试检查键是否重复。 */
+export const HELP_GROUPS: Record<string, Record<string, HelpEntry>> = {
+  shell: SHELL_HELP,
+  today: TODAY_HELP,
+  watch: WATCH_HELP,
+  news: NEWS_HELP,
+  screener: SCREENER_HELP,
+  strategy: STRATEGY_HELP,
+  portfolio: PORTFOLIO_HELP,
+  research: RESEARCH_HELP,
+  system: SYSTEM_HELP,
+}
+
+export const HELP: Record<string, HelpEntry> = Object.assign({}, ...Object.values(HELP_GROUPS))
+
+/** 页面键（navigationModel 的 PAGE_META.path）→ “这页怎么用”。 */
+export const PAGE_HELP: Record<string, PageHelpEntry> = {
+  ...TODAY_PAGES, ...WATCH_PAGES, ...NEWS_PAGES, ...SCREENER_PAGES, ...STRATEGY_PAGES, ...PORTFOLIO_PAGES, ...RESEARCH_PAGES, ...SYSTEM_PAGES,
+}
+
+/** 任何页面都能用的快捷键（? 面板第一组）。 */
+export const GLOBAL_SHORTCUTS: Shortcut[] = [
+  { keys: ['Ctrl', 'K'], desc: '打开命令面板：跳到任意页面（Mac 用 ⌘K）' },
+  { keys: ['直接输入'], desc: '在页面空白处直接敲代码、拼音或名称，打开搜索并带上已输入的字' },
+  { keys: ['?'], desc: '打开这张快捷键与帮助面板' },
+  { keys: ['Esc'], desc: '关闭弹窗、浮层与面板' },
+  { keys: ['Tab'], desc: '在按钮、开关和输入框之间移动；Enter 或空格触发' },
+]
+
+export function helpFor(key: string | null | undefined): HelpEntry | undefined {
+  return key ? HELP[key] : undefined
+}
+
+export function pageHelpFor(path: string | null | undefined): PageHelpEntry | undefined {
+  return path ? PAGE_HELP[path] : undefined
+}
+
+/** 按关键字搜帮助条目（标题、说明、怎么帮你），给 ⌘K 与帮助面板搜索用；空关键字返回空。 */
+export function searchHelp(query: string, limit = 20): { key: string; entry: HelpEntry }[] {
+  const q = query.trim().toLowerCase()
+  if (!q) return []
+  const hits: { key: string; entry: HelpEntry; score: number }[] = []
+  for (const [key, entry] of Object.entries(HELP)) {
+    const score = entry.title.toLowerCase().includes(q) ? 0 : (entry.what + entry.helps).toLowerCase().includes(q) ? 1 : -1
+    if (score >= 0) hits.push({ key, entry, score })
+  }
+  return hits.sort((a, b) => a.score - b.score).slice(0, limit).map(({ key, entry }) => ({ key, entry }))
+}

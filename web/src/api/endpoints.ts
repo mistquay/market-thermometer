@@ -154,6 +154,7 @@ import type { MCPToken, MCPTokenIssued, MCPTokenList } from '../mcpRemote'
 // 运行时依赖写 .ts 扩展名，让 node --test 可以直接加载本模块（见 endpoints.test.mjs）；tsc 产出时改写为 .js。
 import { newsQuery, type NewsQueryOptions } from '../newsLogic.ts'
 import { requestTimeoutMs, withTimeout } from './timeouts.ts'
+import type { AppConfigPatch, AppConfigPatchResp } from './types' // v4 P3
 
 export class ApiError extends Error {
   status: number
@@ -581,4 +582,6 @@ export const api = {
   tdxUnusual: (limit = 20, signal?: AbortSignal, opts: { mineOnly?: boolean } = {}) => request<TdxUnusualResp>('GET', `/api/tdx/unusual?limit=${limit}&mine=1${opts.mineOnly ? '&mineOnly=1' : ''}`, undefined, signal),
   tdxTopBoard: (type: string, limit = 10, signal?: AbortSignal) => request<TdxTopBoardResp>('GET', `/api/tdx/top-board?type=${encodeURIComponent(type)}&limit=${limit}`, undefined, signal),
   stockBoards: (code: string, signal?: AbortSignal) => request<StockBoards>('GET', `/api/stocks/${encodeURIComponent(code)}/boards`, undefined, signal),
+  // ---- v4 P3：设置项即时生效（JSON Merge Patch，只放行可热生效的白名单路径；被拒时 400 写明原因）----
+  patchAppConfig: (patch: AppConfigPatch) => request<AppConfigPatchResp>('PATCH', '/api/config', patch),
 }
