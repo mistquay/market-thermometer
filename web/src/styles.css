@@ -455,6 +455,9 @@
     vertical-align: middle;
   }
   .table tbody tr:last-child td { border-bottom: none; }
+  /* 可排序表头里的按钮（DataTable）：不要按钮的高度与内边距，表头行高跟数据行一致 */
+  .table th > .btn { height: auto; min-height: 0; padding: 0; border: 0; background: transparent; color: inherit; font-size: inherit; font-weight: inherit; }
+  .table th > .btn:hover:not(:disabled) { background: transparent; color: var(--ink); }
   .table tbody tr { cursor: pointer; transition: background-color 0.12s ease; }
   .table tbody tr:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
   .table tbody tr.selected { background: color-mix(in srgb, var(--accent) 12%, transparent); }
