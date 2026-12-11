@@ -1,6 +1,7 @@
 // V10 右栏：五档盘口（常驻，带挂单量条、委比、委差、外盘内盘）与逐笔成交（自动滚动，主动买红、主动卖绿）。
 import { memo, useEffect, useRef } from 'react'
 import { quoteKey, useQuoteSnap } from '../../hooks/quoteStore'
+import { Term } from '../../ui/Term'
 import { tickSideTotals, type Tick } from './liveModel'
 import type { TickFeed } from './feeds'
 import { bookStats, priceDigits } from './watchModel'
@@ -31,7 +32,7 @@ export const OrderBook = memo(function OrderBook({ kind, ecode, ticks }: { kind:
         <strong>五档盘口</strong>
         {stats ? (
           <span className="watch-meta" title="委比 =（买盘量 − 卖盘量）÷（买盘量 + 卖盘量）；委差 = 买盘量 − 卖盘量">
-            委比 <span className={stats.ratio > 0 ? 'up' : stats.ratio < 0 ? 'down' : ''}>{stats.ratio > 0 ? '+' : ''}{(stats.ratio * 100).toFixed(1)}%</span>
+            <Term k="orderRatio">委比</Term> <span className={stats.ratio > 0 ? 'up' : stats.ratio < 0 ? 'down' : ''}>{stats.ratio > 0 ? '+' : ''}{(stats.ratio * 100).toFixed(1)}%</span>
             {' · '}委差 <span className={stats.diff > 0 ? 'up' : stats.diff < 0 ? 'down' : ''}>{stats.diff > 0 ? '+' : ''}{stats.diff.toLocaleString('zh-CN')} 手</span>
           </span>
         ) : <span className="watch-meta">单位：手</span>}
@@ -50,7 +51,7 @@ export const OrderBook = memo(function OrderBook({ kind, ecode, ticks }: { kind:
       {side.n > 0 && (side.buy > 0 || side.sell > 0) && (
         <div className="ob-foot" title={`按已载入的最近 ${side.n} 笔逐笔成交统计（主动买为外盘、主动卖为内盘）`}>
           <div className="ob-bar" aria-hidden><span style={{ width: `${(side.buy / (side.buy + side.sell)) * 100}%`, background: 'var(--cn-up)' }} /><span style={{ flex: 1, background: 'var(--cn-down)' }} /></div>
-          <div className="flex justify-between mono"><span className="up">外盘 {lots(side.buy)}</span><span className="muted">近 {side.n} 笔</span><span className="down">内盘 {lots(side.sell)}</span></div>
+          <div className="flex justify-between mono"><span className="up"><Term k="outerInner">外盘</Term> {lots(side.buy)}</span><span className="muted">近 {side.n} 笔</span><span className="down"><Term k="outerInner">内盘</Term> {lots(side.sell)}</span></div>
         </div>
       )}
     </section>

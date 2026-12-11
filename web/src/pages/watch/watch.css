@@ -145,6 +145,44 @@
   .qo .use > span { display: block; height: 100%; }
   .qo .submit { justify-content: center; height: 30px; border: 0; color: #fff; font-weight: 600; }
 
+
+  /* v4 P9：今天发生了什么（报价头下方一行，可展开）与 AI 诊断卡 */
+  .qtoday { border-bottom: 1px solid var(--line); font-size: 12px; }
+  .qtoday-line { display: flex; min-width: 0; align-items: center; gap: 8px; padding: 5px 12px; }
+  .qtoday-line strong { color: var(--ink); font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .qtoday-text { min-width: 0; flex: 1; overflow: hidden; color: var(--ink-2); line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
+  .qtoday-badge { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--panel-2); color: var(--ink-3); font-size: 11px; white-space: nowrap; }
+  .qtoday-badge.ai { background: var(--accent-soft); color: var(--accent); }
+  .qtoday-more { display: inline-flex; flex: none; align-items: center; gap: 2px; padding: 2px 4px; border: 0; border-radius: 4px; background: transparent; color: var(--accent); font-size: 12px; cursor: pointer; }
+  .qtoday-more:hover { background: var(--panel-2); }
+  .qtoday-card { margin: 0 12px 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+  .sdiag { display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+  .sdiag-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: var(--ink-3); font-size: 12px; }
+  .sdiag-head { display: flex; gap: 10px; padding: 10px 12px; border-radius: 8px; background: var(--accent-soft); color: var(--ink); font-size: 14px; font-weight: 500; line-height: 1.6; }
+  .sdiag-head .k { flex: none; color: var(--accent); font-weight: 600; }
+  .sdiag-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .sdiag-sec { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  .sdiag-sec:last-child { grid-column: 1 / -1; }
+  .sdiag-sec h4 { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; margin: 0 0 4px; color: var(--ink); font-size: 13px; font-weight: 600; }
+  .sdiag-sec h4 .d { color: var(--ink-3); font-size: 11px; font-weight: 400; }
+  .sdiag-sec p { margin: 0; color: var(--ink-2); line-height: 1.65; }
+  .sdiag-extra { margin: 0; padding-left: 18px; color: var(--ink-2); list-style: disc; }
+  .sdiag-note { margin: 0; color: var(--ink-3); font-size: 11px; }
+  .sdiag-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--ink-3); font-size: 12px; }
+
+  /* v4 P9：底部页签的 ⓘ 与列表汇总行 */
+  .wbottom-bar { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+  .wbottom-bar .wbottom-tabs { min-width: 0; flex: 1; border-bottom: 0; }
+  .wbottom-help { flex: none; margin-right: 6px; }
+  .wl-sum { display: flex; flex-direction: column; gap: 3px; padding: 6px 10px; border-top: 1px solid var(--line); font-size: 12px; }
+  .wl-sum .k { color: var(--ink-3); font-size: 11px; white-space: nowrap; }
+  .wl-sum-main { display: flex; align-items: baseline; gap: 8px; }
+  .wl-sum-main b { font-size: 13px; }
+  .wl-sum-top { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+  .wl-sum-top button { display: inline-flex; min-width: 0; max-width: 100%; align-items: baseline; gap: 4px; padding: 0; border: 0; background: transparent; color: var(--ink-2); font-size: 12px; cursor: pointer; }
+  .wl-sum-top button:hover .n { color: var(--accent); text-decoration: underline; }
+  .wl-sum-top .n { overflow: hidden; max-width: 6.5em; text-overflow: ellipsis; white-space: nowrap; }
+
   @media (max-width: 1279px) {
     .watch { grid-template-columns: 220px minmax(0, 1fr) 260px; }
     .qstats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -155,6 +193,8 @@
     .wchart { height: 400px; flex: none; }
     .qstats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .qhead-act { margin-left: 0; }
+    .sdiag-grid { grid-template-columns: minmax(0, 1fr); }
+    .qtoday-text { white-space: normal; }
     .wbottom { height: auto; min-height: 220px; }
     .wbottom-body { max-height: 420px; }
     .ticks { max-height: 260px; }

@@ -7,21 +7,28 @@ import type { AIWorkflowRequest } from './AIWorkflowModal'
 // P10-C2：各业务页的一键 AI 入口（按钮本身很轻，弹窗按需懒加载）。
 const AIWorkflowModal = lazy(() => import('./AIWorkflowModal'))
 
-function useWorkflow(): [(request: AIWorkflowRequest) => void, ReactNode] {
+/** 打开一键 AI 工作流弹窗（流式对话或排雷检查）；返回 [打开函数, 需要渲染的弹窗节点]。 */
+export function useAIWorkflow(): [(request: AIWorkflowRequest) => void, ReactNode] {
   const [request, setRequest] = useState<AIWorkflowRequest | null>(null)
   const node = request ? <Suspense fallback={null}><AIWorkflowModal request={request} onClose={() => setRequest(null)} /></Suspense> : null
   return [setRequest, node]
 }
+const useWorkflow = useAIWorkflow
 
 const BTN = 'btn inline-flex items-center gap-1'
 
-/** 看盘页「AI 深度体检」。 */
+/** 个股体检的对话版请求（会话落库，可在 AI 工作台继续追问）。v4 P9：A 股个股由服务端先组事实包、一次性交给模型。 */
+export function stockDiagnoseRequest(code: string, name?: string, kind = 'stock'): AIWorkflowRequest {
+  const label = [code, name].filter(Boolean).join(' ')
+  return { mode: 'stream', title: `AI 深度体检 · ${label}`, path: '/api/ai/diagnose/stock', body: { code }, prompt: `请对 ${label} 做一次 AI 深度体检。`, noteTarget: `${kind === 'fund' ? 'fund' : 'stock'}:${code}` }
+}
+
+/** 场内基金的「AI 深度体检」（A 股个股在看盘页用结构化的“AI 诊断”卡，见 pages/watch/StockDiagnosis）。 */
 export function AIDiagnoseStockButton({ code, name, kind = 'stock', className = '' }: { code: string; name?: string; kind?: string; className?: string }) {
   const [open, modal] = useWorkflow()
-  const label = [code, name].filter(Boolean).join(' ')
   return <>
-    <button type="button" className={`${BTN} ${className}`} title="调用估值、财报、资金流、筹码、公告、研报与互动问答等只读工具生成体检报告"
-      onClick={() => open({ mode: 'stream', title: `AI 深度体检 · ${label}`, path: '/api/ai/diagnose/stock', body: { code }, prompt: `请对 ${label} 做一次 AI 深度体检。`, noteTarget: `${kind === 'fund' ? 'fund' : 'stock'}:${code}` })}>
+    <button type="button" className={`${BTN} ${className}`} title="调用估值、资金流、公告、研报与互动问答等只读工具生成体检报告"
+      onClick={() => open(stockDiagnoseRequest(code, name, kind))}>
       <Stethoscope className="h-3.5 w-3.5" />AI 深度体检
     </button>
     {modal}

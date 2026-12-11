@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   ageText, bookStats, closeTab, elapsedTradingMinutes, flashDir, headerMetrics, initialPeriod, lotsText, openTab, parsePeriod,
-  parseTabs, periodsFor, quickQty, quoteAgeMs, rangePosition, statusView, stepIndex, togglePeriod, volumeRatio, yuanText,
+  parseTabs, periodsFor, quickQty, quoteAgeMs, rangePosition, statusView, stepIndex, togglePeriod, volumeRatio, watchSummary, yuanText,
 } from './watchModel.ts'
 
 const q = (over = {}) => ({
@@ -164,4 +164,38 @@ test('periods by kind, remembered period fallback and F5 toggle', () => {
   assert.equal(togglePeriod('ts', 'ts', periodsFor('stock', true)), '1d')
   assert.equal(togglePeriod('1w', '1w', periodsFor('stock', true)), 'ts')
   assert.equal(togglePeriod('1d', '1d', periodsFor('ofund', false)), '1d')
+})
+
+test('header metrics carry glossary terms for the jargon labels (v4 P9)', () => {
+  const quote = { price: 1550, preClose: 1525.4, open: 1530, high: 1560, low: 1514.24, volume: 2.84e6, amount: 4.41e9, time: '2026-12-10 10:42:15', date: '2026-12-10' }
+  const { metrics } = headerMetrics(quote, 'stock', { pastVols: [2.4e6, 2.4e6, 2.4e6, 2.4e6, 2.4e6], peTtm: 22.6, totalMv: 19700, floatMv: 19700 })
+  const terms = Object.fromEntries(metrics.filter((m) => m.term).map((m) => [m.label, m.term]))
+  assert.deepEqual(terms, { 昨收: 'prevClose', 成交额: 'turnoverValue', 振幅: 'amplitude', 量比: 'volumeRatio', 换手: 'turnoverRate', '市盈率 TTM': 'peTTM' })
+})
+
+test('watch list summary: equal weight for watchlist, market-value weight for holdings, top 3 contributors', () => {
+  const items = [
+    { kind: 'stock', code: '600519', name: '贵州茅台', pct: -0.06 },
+    { kind: 'stock', code: '000001', name: '平安银行', pct: 0.01 },
+    { kind: 'stock', code: '300750', name: '宁德时代', pct: 0.03 },
+    { kind: 'fund', code: '510300', name: '沪深300ETF', pct: 0.002 },
+    { kind: 'stock', code: '688981', name: '中芯国际', pct: null }, // 没有行情：不参与
+  ]
+  const eq = watchSummary(items, false)
+  assert.equal(eq.total, 5)
+  assert.equal(eq.quoted, 4)
+  assert.equal(eq.weighted, false)
+  assert.ok(Math.abs(eq.pct - (-0.06 + 0.01 + 0.03 + 0.002) / 4) < 1e-12)
+  assert.deepEqual(eq.top.map((t) => t.code), ['600519', '300750', '000001'])
+  assert.ok(Math.abs(eq.top.reduce((a, t) => a + t.contrib, 0) + 0.002 / 4 - eq.pct) < 1e-12) // 贡献相加等于汇总
+  const held = watchSummary([
+    { kind: 'stock', code: '600519', name: '贵州茅台', pct: -0.06, weight: 100_000 },
+    { kind: 'stock', code: '000001', name: '平安银行', pct: 0.01, weight: 300_000 },
+  ], true)
+  assert.equal(held.weighted, true)
+  assert.ok(Math.abs(held.pct - (-0.06 * 0.25 + 0.01 * 0.75)) < 1e-12)
+  assert.equal(held.top[0].code, '600519')
+  // 持仓缺权重时退回等权；全部没有行情时汇总为 null
+  assert.equal(watchSummary([{ kind: 'stock', code: '600519', name: '', pct: 0.01, weight: null }], true).weighted, false)
+  assert.deepEqual(watchSummary([{ kind: 'stock', code: '600519', name: '', pct: null }], false), { total: 1, quoted: 0, pct: null, weighted: false, top: [] })
 })
