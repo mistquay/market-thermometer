@@ -1,0 +1,221 @@
+/* v4 P6 云图页样式（页面目录自己的 css，沿用 today.css 的做法；颜色只用 styles.css 的 token）。
+   一屏不滚动（≥1024px）：页面高 = 视口 − 顶栏 48px − main 上下内边距。 */
+
+.cloud-page {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  gap: 12px;
+  height: calc(100dvh - 48px - 32px);
+  min-height: 520px;
+}
+@media (min-width: 1024px) {
+  .cloud-page { height: calc(100dvh - 48px - 40px); }
+}
+
+/* ---- 左栏 ---- */
+.cloud-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  font-size: 12px;
+}
+.cloud-side-head { display: flex; align-items: center; gap: 6px; }
+.cloud-scopes { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.cloud-scope {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.cloud-scope:hover { background: var(--panel-2); }
+.cloud-scope.is-on { border-color: var(--line-strong); background: var(--panel-2); font-weight: 600; }
+.cloud-scope.is-off { color: var(--ink-3); }
+.cloud-scope:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cloud-scope-why { margin: 2px 8px 4px; color: var(--ink-2); font-size: 11px; line-height: 1.45; }
+.cloud-side-block { padding-top: 8px; border-top: 1px solid var(--line); }
+.cloud-side-label { margin-bottom: 4px; color: var(--ink-3); font-size: 11px; }
+.cloud-side-note { margin: 4px 0 0; color: var(--ink-3); font-size: 11px; line-height: 1.45; }
+.cloud-breadth-row { display: flex; justify-content: space-between; gap: 4px; font-size: 12px; }
+.cloud-breadth-row b { display: block; font-size: 16px; font-weight: 600; }
+.cloud-leaders p { margin: 0 0 4px; line-height: 1.5; }
+.cloud-link { padding: 0; border: 0; background: none; color: var(--ink); text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; }
+.cloud-link:hover { color: var(--accent); }
+.cloud-side-ai { padding: 10px 0 0; border-top: 1px solid var(--line); }
+
+/* ---- 主体 ---- */
+.cloud-main {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: hidden;
+}
+.cloud-main-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 4px 8px 4px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.cloud-title { margin: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cloud-crumb { display: flex; min-width: 0; align-items: center; gap: 4px; color: var(--ink-3); }
+.cloud-banner { margin: 0; padding: 4px 12px; border-bottom: 1px solid var(--line); background: var(--panel-2); color: var(--ink-2); font-size: 12px; }
+.cloud-stage { position: relative; flex: 1 1 auto; min-height: 0; }
+.cloud-state { display: flex; height: 100%; align-items: center; justify-content: center; gap: 8px; color: var(--ink-2); font-size: 13px; }
+.cloud-stage > .notice, .cloud-stage > .empty, .cloud-stage > .error { margin: 24px auto; max-width: 560px; }
+
+.cloud-canvas { position: absolute; inset: 0; touch-action: manipulation; }
+.cloud-canvas canvas { position: absolute; inset: 0; display: block; }
+.cloud-canvas-over { pointer-events: none; }
+
+.cloud-search { position: relative; display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-subtle); color: var(--ink-3); }
+.cloud-search input { width: 132px; border: 0; background: transparent; color: var(--ink); font-size: 12px; outline: none; }
+.cloud-search.is-open { border-color: var(--accent); }
+.cloud-search-list { position: absolute; top: calc(100% + 4px); right: 0; z-index: 40; width: 240px; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow-md); }
+.cloud-search-list button { display: flex; width: 100%; gap: 6px; padding: 5px 6px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font-size: 12px; text-align: left; cursor: pointer; }
+.cloud-search-list button:hover { background: var(--panel-2); }
+
+/* ---- 图例 ---- */
+.cloud-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--line); }
+.cloud-chip { min-width: 52px; padding: 2px 6px; border: 1px solid transparent; border-radius: 4px; font-size: 11px; line-height: 16px; text-align: center; cursor: pointer; }
+.cloud-chip[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.cloud-chip.b0 { background: var(--cloud-b0); color: var(--cloud-i0); }
+.cloud-chip.b1 { background: var(--cloud-b1); color: var(--cloud-i1); }
+.cloud-chip.b2 { background: var(--cloud-b2); color: var(--cloud-i2); }
+.cloud-chip.b3 { background: var(--cloud-b3); color: var(--cloud-i3); }
+.cloud-chip.b4 { background: var(--cloud-b4); color: var(--cloud-i4); }
+.cloud-chip.b5 { background: var(--cloud-b5); color: var(--cloud-i5); }
+.cloud-chip.b6 { background: var(--cloud-b6); color: var(--cloud-i6); }
+.cloud-chip.halt { background: var(--cloud-halt); color: var(--cloud-halt-ink); cursor: default; }
+.cloud-chip.hatch {
+  background: repeating-linear-gradient(135deg, var(--cloud-b3) 0 4px, color-mix(in srgb, var(--cloud-i3) 22%, var(--cloud-b3)) 4px 5px);
+  color: var(--cloud-i3);
+  cursor: default;
+}
+
+/* ---- 浮窗 ---- */
+.cloud-tip-box { position: fixed; z-index: 45; left: -9999px; top: 0; width: 440px; max-width: calc(100vw - 16px); pointer-events: none; }
+.cloud-tip-box.is-pinned { pointer-events: auto; }
+.cloud-tip {
+  display: flex;
+  max-height: calc(100dvh - 24px);
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  overflow-y: auto;
+  border: 1px solid var(--tooltip-border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--shadow-md);
+  color: var(--ink);
+  font-size: 12px;
+}
+.cloud-tip.is-pinned { border-color: var(--accent); }
+.cloud-tip-head { display: flex; align-items: flex-start; gap: 8px; }
+.cloud-tip-bar { display: flex; align-items: center; gap: 4px; margin: -4px -4px 0; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.cloud-tip-meta { margin-top: -4px; color: var(--ink-3); font-size: 11px; }
+.cloud-tip-pin { display: inline-flex; height: 22px; width: 22px; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink-3); cursor: pointer; }
+.cloud-tip-pin.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.cloud-tip-note { margin: 0; padding: 4px 6px; border-radius: var(--radius-sm); background: var(--panel-2); color: var(--ink-2); font-size: 11px; }
+.cloud-tip-k { min-height: 0; }
+.cloud-tip-cap { margin-bottom: 2px; color: var(--ink-2); font-size: 11px; }
+.cloud-tip-k { flex-shrink: 0; }
+.cloud-tip-kph { display: flex; height: 250px; align-items: center; justify-content: center; border: 1px dashed var(--line); border-radius: var(--radius-sm); color: var(--ink-3); font-size: 12px; }
+.cloud-tip-sector { display: flex; min-height: 0; flex-direction: column; gap: 4px; }
+.cloud-tip-sorts { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+.cloud-tip-sorts button { padding: 1px 7px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink-2); font-size: 11px; cursor: pointer; }
+.cloud-tip-sorts button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.cloud-tip-list { max-height: 172px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.cloud-tip-list button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) 64px 58px 66px;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ink);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.cloud-tip-list button:hover { background: var(--panel-2); }
+.cloud-tip-list li.is-current button { background: var(--accent-soft); font-weight: 600; }
+.cloud-spark polyline { fill: none; stroke: var(--ink-2); stroke-width: 1.2; }
+.cloud-spark.up polyline { stroke: var(--cn-up); }
+.cloud-spark.down polyline { stroke: var(--cn-down); }
+.cloud-spark-base { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 2 2; }
+.cloud-tip-foot { display: flex; gap: 8px; padding-top: 4px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 10.5px; }
+
+/* ---- 无障碍表格视图：平时视觉隐藏，Tab 进入时浮出 ---- */
+.cloud-a11y {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.cloud-a11y:focus-within {
+  inset: 48px 8px 44px;
+  z-index: 20;
+  width: auto;
+  height: auto;
+  padding: 12px;
+  overflow: auto;
+  clip-path: none;
+  white-space: normal;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  font-size: 12px;
+}
+.cloud-a11y summary, .cloud-a11y button { padding: 2px 0; cursor: pointer; }
+.cloud-a11y button { border: 0; background: none; color: var(--ink); }
+.cloud-a11y table { margin: 4px 0 8px 16px; border-collapse: collapse; }
+.cloud-a11y td, .cloud-a11y th { padding: 1px 8px; text-align: left; }
+
+/* ---- 首页小图（compact） ---- */
+.cloud-compact { display: flex; flex-direction: column; }
+.cloud-compact-stage { position: relative; height: 280px; }
+.cloud-compact-hint { min-height: 18px; padding: 2px 12px; color: var(--ink-2); font-size: 12px; }
+
+/* ---- 窄屏：左栏在上、云图在下，页面可以滚动；浮窗点开后做成底部抽屉 ---- */
+@media (max-width: 1023px) {
+  /* 左栏拆开：范围与面积在图上面，涨跌汇总、领涨领跌与云图一句话在图下面。 */
+  .cloud-page { grid-template-columns: minmax(0, 1fr); height: auto; gap: 10px; }
+  .cloud-side { display: contents; }
+  .cloud-scopes { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  .cloud-side-block { padding-top: 0; border-top: 0; }
+  .cloud-main { order: 5; height: 70dvh; min-height: 420px; }
+  .cloud-breadth, .cloud-leaders, .cloud-side-ai { order: 6; }
+  .cloud-side-ai { padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+}
+@media (max-width: 639px) {
+  .cloud-tip-box.is-pinned { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: 100%; max-width: none; }
+  .cloud-tip-box.is-pinned .cloud-tip { max-height: 75dvh; overflow-y: auto; border-radius: var(--radius) var(--radius) 0 0; }
+  .cloud-search input { width: 96px; }
+}

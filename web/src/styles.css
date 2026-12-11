@@ -61,6 +61,25 @@
   --chart-grid: #1e2531;
   --tooltip-bg: rgba(17, 21, 29, 0.96);
   --tooltip-border: #2a3342;
+  /* v4 P6 云图涨跌 7 档（≤−4、−4~−2、−2~−0.5、±0.5、0.5~2、2~4、≥4，红涨绿跌）：底色 --cloud-bN，格内文字 --cloud-iN，
+     每档文字对底色 ≥4.5:1、相邻两档 RGB 距离 ≥20（colorContrast.test.mjs）；停牌 / 无成交为中性灰 --cloud-halt。 */
+  --cloud-b0: #0a8040;
+  --cloud-b1: #1d6a46;
+  --cloud-b2: #2a5649;
+  --cloud-b3: #3b414d;
+  --cloud-b4: #713c43;
+  --cloud-b5: #a12f38;
+  --cloud-b6: #cc1f2a;
+  --cloud-i0: #ffffff;
+  --cloud-i1: #ffffff;
+  --cloud-i2: #ffffff;
+  --cloud-i3: #ffffff;
+  --cloud-i4: #ffffff;
+  --cloud-i5: #ffffff;
+  --cloud-i6: #ffffff;
+  --cloud-halt: #262b34;
+  --cloud-halt-ink: #c9ced8;
+  --cloud-gap: #0b0e14;
 }
 
 :root[data-theme="light"] {
@@ -116,6 +135,24 @@
   --chart-grid: #e5e9f0;
   --tooltip-bg: rgba(255, 255, 255, 0.97);
   --tooltip-border: #d3d9e3;
+  /* v4 P6 云图 7 档（浅色）：中间三档用浅底深字，两端用深底白字。 */
+  --cloud-b0: #08773a;
+  --cloud-b1: #2f8455;
+  --cloud-b2: #a8d5b8;
+  --cloud-b3: #dde1e7;
+  --cloud-b4: #f2b8b8;
+  --cloud-b5: #c8424b;
+  --cloud-b6: #b3121d;
+  --cloud-i0: #ffffff;
+  --cloud-i1: #ffffff;
+  --cloud-i2: #0f2a1a;
+  --cloud-i3: #1f2633;
+  --cloud-i4: #3a1013;
+  --cloud-i5: #ffffff;
+  --cloud-i6: #ffffff;
+  --cloud-halt: #b4bac4;
+  --cloud-halt-ink: #1f2633;
+  --cloud-gap: #f4f6f9;
 }
 
 /* 字号只用 6 级（方案 12.2）：11 辅助 · 12 表格与标签 · 13 正文与面板标题 · 16 KPI 带数值 · 20 关键数字 · 28 看盘现价。

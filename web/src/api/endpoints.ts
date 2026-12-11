@@ -158,6 +158,7 @@ import { newsQuery, type NewsQueryOptions } from '../newsLogic.ts'
 import { requestTimeoutMs, withTimeout } from './timeouts.ts'
 import { bootstrapPrimer } from './bootstrap.ts'
 import type { AppConfigPatch, AppConfigPatchResp } from './types' // v4 P3
+import type { CloudKline, CloudScopeKey, CloudSizeKey, MarketCloud, MarketCloudSector } from './types' // v4 P6
 import type { NewsAIResp, NewsTodayTop } from './types' // v4 P10
 import type { ScreenerBacktestJob, ScreenerBacktestRequest, ScreenerNLResp } from './types' // v4 P11
 import type { OnboardingResp, OnboardingUpdate, WatchPreviewResp } from './types' // v4 P14
@@ -605,6 +606,13 @@ export const api = {
   saveAIInsightLimits: (limits: Record<string, number>) => request<AIUsage>('PUT', '/api/ai/usage/limits', { limits }),
   // ---- v4 P3：设置项即时生效（JSON Merge Patch，只放行可热生效的白名单路径；被拒时 400 写明原因）----
   patchAppConfig: (patch: AppConfigPatch) => request<AppConfigPatchResp>('PATCH', '/api/config', patch),
+  // ---- v4 P6：云图页（数据接口在 P4）----
+  marketCloud: (scope: CloudScopeKey, size: CloudSizeKey, signal?: AbortSignal) =>
+    request<MarketCloud>('GET', `/api/market/cloud?scope=${encodeURIComponent(scope)}&size=${encodeURIComponent(size)}`, undefined, signal),
+  marketCloudSector: (code: string, signal?: AbortSignal) =>
+    request<MarketCloudSector>('GET', `/api/market/cloud/sector?code=${encodeURIComponent(code)}`, undefined, signal),
+  marketCloudKline: (code: string, signal?: AbortSignal) =>
+    request<CloudKline>('GET', `/api/market/cloud/kline?code=${encodeURIComponent(code)}`, undefined, signal),
   // ---- v4 P10：资讯 AI 状态与方向判断战绩、“今天与你有关的 3 件事” ----
   newsAI: (signal?: AbortSignal) => request<NewsAIResp>('GET', '/api/news/ai', undefined, signal),
   newsTodayTop: (signal?: AbortSignal) => request<NewsTodayTop>('GET', '/api/news/today-top', undefined, signal),
