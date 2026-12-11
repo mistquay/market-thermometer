@@ -1,0 +1,131 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+)
+
+func decodeBootstrap(t *testing.T, w *httptest.ResponseRecorder) bootstrapResponse {
+	t.Helper()
+	var resp bootstrapResponse
+	if w.Code != http.StatusOK {
+		t.Fatalf("bootstrap: %d %s", w.Code, w.Body)
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("bootstrap json: %v %s", err, w.Body)
+	}
+	return resp
+}
+
+func TestBootstrapUnauthenticatedReturnsOnlyAuth(t *testing.T) {
+	h := newTestServer(t)
+	resp := decodeBootstrap(t, do(h, http.MethodGet, "/api/bootstrap", "", nil, ""))
+	var auth struct {
+		Initialized   bool `json:"initialized"`
+		Authenticated bool `json:"authenticated"`
+	}
+	if err := json.Unmarshal(resp.Auth, &auth); err != nil || !auth.Initialized || auth.Authenticated {
+		t.Fatalf("auth=%s err=%v", resp.Auth, err)
+	}
+	if len(resp.Items) != 0 {
+		t.Fatalf("unauthenticated bootstrap must not leak shell data: %v", resp.Items)
+	}
+}
+
+func TestBootstrapMatchesIndividualEndpoints(t *testing.T) {
+	h, st := newTestServerStore(t)
+	ctx := context.Background()
+	now := time.Now().UnixMilli()
+	if _, err := st.SaveNews(ctx, []ds.NewsItem{{ID: "cls:1", Source: "cls_telegraph", TS: now - 60_000, FirstSeen: now - 60_000, Title: "央行降准", Importance: 2, ClusterID: "c1", Market: "cn"}}); err != nil {
+		t.Fatal(err)
+	}
+	cookies := testAdminCookies(t, h)
+	since := now - 3_600_000
+	resp := decodeBootstrap(t, do(h, http.MethodGet, "/api/bootstrap?since="+itoa64(since), "", cookies, ""))
+	if resp.Since != since {
+		t.Fatalf("since echo: %d", resp.Since)
+	}
+	var auth struct {
+		Authenticated bool `json:"authenticated"`
+	}
+	if err := json.Unmarshal(resp.Auth, &auth); err != nil || !auth.Authenticated {
+		t.Fatalf("auth=%s", resp.Auth)
+	}
+	for _, name := range []string{"modules", "marketStatus", "job", "health", "newsCounts", "newsMine", "newsImportant", "alertWatch", "alertLast", "config"} {
+		item, ok := resp.Items[name]
+		if !ok || item.Error != "" || len(item.Data) == 0 {
+			t.Fatalf("item %s: %+v", name, item)
+		}
+	}
+	if got := resp.Items["newsCounts"].Path; got != "/api/news/counts?since="+itoa64(since) {
+		t.Fatalf("counts path: %q", got)
+	}
+	// 预置到前端请求层的数据必须与单独请求逐字节一致（时间相关的 marketStatus / health 不比）。
+	for _, name := range []string{"modules", "newsCounts", "newsMine", "newsImportant", "alertWatch", "alertLast", "job"} {
+		item := resp.Items[name]
+		w := do(h, http.MethodGet, item.Path, "", cookies, "")
+		if w.Code != http.StatusOK || !bytes.Equal(bytes.TrimSpace(w.Body.Bytes()), []byte(item.Data)) {
+			t.Fatalf("%s (%s) differs:\nbootstrap %s\nendpoint  %s", name, item.Path, item.Data, w.Body)
+		}
+	}
+	var important []map[string]any
+	if err := json.Unmarshal(resp.Items["newsImportant"].Data, &important); err != nil || len(important) != 1 {
+		t.Fatalf("important news: %s", resp.Items["newsImportant"].Data)
+	}
+	// 配置只给资讯源与通知偏好
+	cfg := string(resp.Items["config"].Data)
+	if resp.Items["config"].Path != "" || !strings.Contains(cfg, `"sources"`) || !strings.Contains(cfg, `"notify"`) {
+		t.Fatalf("config subset: path=%q %s", resp.Items["config"].Path, cfg)
+	}
+	for _, secret := range []string{"apiKey", "httpProxy", "password", "token", "webhook", "listen"} {
+		if strings.Contains(strings.ToLower(cfg), strings.ToLower(secret)) {
+			t.Fatalf("config subset must not contain %q: %s", secret, cfg)
+		}
+	}
+}
+
+func TestBootstrapItemTimeoutAndPanicDoNotFailTheRest(t *testing.T) {
+	srv, _, _ := newTestServerWithStore(t)
+	r := httptest.NewRequest(http.MethodGet, "/api/bootstrap", nil)
+	release := make(chan struct{})
+	defer close(release)
+	slow := func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		writeJSON(w, http.StatusOK, map[string]bool{"late": true})
+	}
+	start := time.Now()
+	item := srv.bootstrapRun(r, "/api/slow", slow)
+	if item.Error == "" || item.Status != http.StatusGatewayTimeout || len(item.Data) != 0 {
+		t.Fatalf("slow item: %+v", item)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("item timeout took %v", elapsed)
+	}
+	boom := func(w http.ResponseWriter, r *http.Request) { panic("boom") }
+	if item := srv.bootstrapRun(r, "/api/boom", boom); item.Status != http.StatusInternalServerError || item.Error == "" {
+		t.Fatalf("panicking item: %+v", item)
+	}
+	failing := func(w http.ResponseWriter, r *http.Request) {
+		writeErr(w, http.StatusServiceUnavailable, "暂不可用")
+	}
+	if item := srv.bootstrapRun(r, "/api/fail", failing); item.Status != http.StatusServiceUnavailable || item.Error != "暂不可用" {
+		t.Fatalf("failing item: %+v", item)
+	}
+	query := func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"limit": r.URL.Query().Get("limit"), "method": r.Method})
+	}
+	if item := srv.bootstrapRun(r, "/api/alerts/logs?limit=1", query); string(item.Data) != `{"limit":"1","method":"GET"}` {
+		t.Fatalf("sub-request must carry the item query: %+v", item)
+	}
+}
+
+func itoa64(v int64) string { return strconv.FormatInt(v, 10) }

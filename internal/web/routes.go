@@ -27,6 +27,8 @@ func (s *Server) registerAuthRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/ai/diagnose/portfolio", s.auth(s.aiDiagnosePortfolio))
 	api.HandleFunc("POST /api/ai/review/backtest", s.auth(s.aiReviewBacktest))
 	api.HandleFunc("POST /api/ai/screen/proposal", s.auth(s.aiScreenProposal))
+	// v4 P1：外壳首屏数据一次取齐（无需登录；未登录时只返回 auth，见 bootstrap.go）
+	api.HandleFunc("GET /api/bootstrap", s.bootstrap)
 }
 
 func (s *Server) registerResearchRoutes(api *http.ServeMux) {
