@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,8 +38,11 @@ const (
 
 // TDXBoardStats 是一轮同步的统计（命令与日志用）。
 type TDXBoardStats struct {
-	IndustryBoards int
+	IndustryBoards int // 二级行业（类型 0）
 	ConceptBoards  int
+	L1Boards       int // v4 P4：一级行业（类型 7）
+	L3Boards       int // v4 P4：三级行业（类型 1，去掉与二级同码的）
+	Reconnects     int // v4 P4：成分抓取中途断连后重建连接的次数
 	MemberRows     int
 	Calls          int
 	FailedBoards   int
@@ -60,8 +65,10 @@ type TDXBoardSyncer struct {
 	mu         sync.Mutex
 	running    bool
 	last       TDXBoardStats
-	failStreak int       // 连续失败轮数（仅内存，重启清零）
-	nextRetry  time.Time // 失败退避的最早重试时刻；零值表示无退避
+	failStreak int // 连续失败轮数（仅内存，重启清零）
+	// levelsTried：本进程是否已尝试过同步（v4 P4 升级后库里还没有一级行业时，不等 24 小时、启动后补同步一次）。
+	levelsTried bool
+	nextRetry   time.Time // 失败退避的最早重试时刻；零值表示无退避
 }
 
 func NewTDXBoardSyncer(st *store.Store) *TDXBoardSyncer {
@@ -144,6 +151,14 @@ func (s *TDXBoardSyncer) backoffDelay() time.Duration {
 }
 
 func (s *TDXBoardSyncer) due(ctx context.Context) bool {
+	s.mu.Lock()
+	tried := s.levelsTried
+	s.mu.Unlock()
+	if !tried {
+		if has, err := s.store.HasIndustryLevel(ctx, 1); err == nil && !has {
+			return true
+		}
+	}
 	v, err := s.store.Setting(ctx, SettingTDXBoardsSync)
 	if err != nil || v == "" {
 		return true
@@ -164,6 +179,7 @@ func (s *TDXBoardSyncer) SyncOnce(ctx context.Context) (TDXBoardStats, error) {
 		return TDXBoardStats{}, errBusySync
 	}
 	s.running = true
+	s.levelsTried = true
 	s.mu.Unlock()
 	started := s.now()
 	defer func() {
@@ -179,6 +195,19 @@ func (s *TDXBoardSyncer) SyncOnce(ctx context.Context) (TDXBoardStats, error) {
 		return stats, fmt.Errorf("TDX MAC 连接失败：%w", err)
 	}
 	defer func() { _ = client.Close() }()
+	// v4 P4：实测 MAC 主站一条连接连续约 90 次调用后会断开（no available connection），
+	// 成分抓取失败时重建连接再试一次，避免三级行业加入后整轮因连续失败中止。
+	reconnect := func() bool {
+		_ = client.Close()
+		c2, err := s.newClient()
+		if err != nil {
+			s.logf("TDX MAC 重建连接失败：%v", err)
+			return false
+		}
+		client = c2
+		stats.Reconnects++
+		return true
+	}
 
 	calls := 0
 	truncated := false
@@ -206,7 +235,13 @@ func (s *TDXBoardSyncer) SyncOnce(ctx context.Context) (TDXBoardStats, error) {
 		kind string
 		typ  uint16
 	}
-	kinds := []kindSpec{{store.BoardIndustry, tdx.BoardTypeIndustry}, {store.BoardConcept, tdx.BoardTypeConcept}}
+	// v4 P4：二级（类型 0）在前，一级（类型 7）、三级（类型 1）随后，概念最后。
+	kinds := []kindSpec{
+		{store.BoardIndustry, tdx.BoardTypeIndustry},
+		{store.BoardIndustryL1, tdx.BoardTypeIndustryL1},
+		{store.BoardIndustryL3, tdx.BoardTypeIndustryL3},
+		{store.BoardConcept, tdx.BoardTypeConcept},
+	}
 	boardsByKind := map[string][]tdx.MACBoard{}
 	completeKinds := []string{}
 	fetchLists := func() {
@@ -242,6 +277,7 @@ func (s *TDXBoardSyncer) SyncOnce(ctx context.Context) (TDXBoardStats, error) {
 		s.mu.Unlock()
 		return stats, errors.New("行业与概念板块列表均获取失败")
 	}
+	s.normalizeIndustryLevels(boardsByKind, &completeKinds)
 
 	members := map[string][]string{}
 	synced := []string{}
@@ -259,6 +295,9 @@ func (s *TDXBoardSyncer) SyncOnce(ctx context.Context) (TDXBoardStats, error) {
 				break
 			}
 			codes, err := s.fetchBoardMembers(ctx, client, b.Code, pace)
+			if err != nil && !truncated && ctx.Err() == nil && reconnect() {
+				codes, err = s.fetchBoardMembers(ctx, client, b.Code, pace)
+			}
 			if err != nil {
 				stats.FailedBoards++
 				consecutiveFails++
@@ -280,6 +319,8 @@ func (s *TDXBoardSyncer) SyncOnce(ctx context.Context) (TDXBoardStats, error) {
 	stats.Truncated = truncated
 	stats.IndustryBoards = len(boardsByKind[store.BoardIndustry])
 	stats.ConceptBoards = len(boardsByKind[store.BoardConcept])
+	stats.L1Boards = len(boardsByKind[store.BoardIndustryL1])
+	stats.L3Boards = len(boardsByKind[store.BoardIndustryL3])
 
 	// 截断、连续失败中止或 ctx 结束：本轮不完整，不落库，旧数据完整保留，下轮继续。
 	if truncated || aborted || ctx.Err() != nil {
@@ -311,12 +352,13 @@ func (s *TDXBoardSyncer) SyncOnce(ctx context.Context) (TDXBoardStats, error) {
 		s.logf("TDX 板块同步时间标记写入失败：%v", err)
 	}
 	stats.Persisted = true
+	s.deriveParents(ctx)
 	stats.DurationMS = s.now().Sub(started).Milliseconds()
 	s.mu.Lock()
 	s.last = stats
 	s.mu.Unlock()
-	s.logf("TDX 板块同步完成：行业 %d、概念 %d、成员 %d 行、调用 %d 次、失败板块 %d、耗时 %dms",
-		stats.IndustryBoards, stats.ConceptBoards, stats.MemberRows, stats.Calls, stats.FailedBoards, stats.DurationMS)
+	s.logf("TDX 板块同步完成：一级行业 %d、二级行业 %d、三级行业 %d、概念 %d、成员 %d 行、调用 %d 次、重连 %d 次、失败板块 %d、耗时 %dms",
+		stats.L1Boards, stats.IndustryBoards, stats.L3Boards, stats.ConceptBoards, stats.MemberRows, stats.Calls, stats.Reconnects, stats.FailedBoards, stats.DurationMS)
 	return stats, nil
 }
 
@@ -391,4 +433,52 @@ func (s *TDXBoardSyncer) fetchBoardMembers(ctx context.Context, client tdx.MACBo
 		}
 	}
 	return out, nil
+}
+
+// normalizeIndustryLevels 整理一级、三级行业列表（v4 P4）：
+//   - 二级列表本轮没取全时，一级、三级本轮都不处理（与二级同码去重、上一级推导都以二级为准），旧数据保留；
+//   - 三级里与二级同码的板块（不再细分的二级行业，实测约 36 个）只按二级保存一次，避免主键冲突把二级改成三级。
+func (s *TDXBoardSyncer) normalizeIndustryLevels(boardsByKind map[string][]tdx.MACBoard, completeKinds *[]string) {
+	if !slices.Contains(*completeKinds, store.BoardIndustry) {
+		for _, kind := range []string{store.BoardIndustryL1, store.BoardIndustryL3} {
+			if _, ok := boardsByKind[kind]; ok {
+				s.logf("TDX 二级行业列表本轮没取到，%s 本轮不更新（保留旧数据）", kind)
+			}
+			delete(boardsByKind, kind)
+		}
+		*completeKinds = slices.DeleteFunc(*completeKinds, func(k string) bool {
+			return k == store.BoardIndustryL1 || k == store.BoardIndustryL3
+		})
+		return
+	}
+	l2 := map[string]bool{}
+	for _, b := range boardsByKind[store.BoardIndustry] {
+		l2[b.Code] = true
+	}
+	for _, kind := range []string{store.BoardIndustryL1, store.BoardIndustryL3} {
+		list, ok := boardsByKind[kind]
+		if !ok {
+			continue
+		}
+		boardsByKind[kind] = slices.DeleteFunc(slices.Clone(list), func(b tdx.MACBoard) bool { return l2[b.Code] })
+	}
+}
+
+// deriveParents 在落库后按成分包含推导行业上一级（v4 P4），失败只记日志、不影响本轮结果。
+func (s *TDXBoardSyncer) deriveParents(ctx context.Context) {
+	stats, err := s.store.DeriveIndustryParents(ctx)
+	if err != nil {
+		s.logf("TDX 行业上一级推导失败（沿用旧的上一级）：%v", err)
+		return
+	}
+	for _, st := range stats {
+		if st.Children == 0 {
+			continue
+		}
+		s.logf("TDX %d 级行业上一级推导：共 %d 个，全包含 %d、≥%.0f%% 覆盖 %d、推不出 %d（其中沿用旧值 %d）",
+			st.Level, st.Children, st.Full, store.ParentMinCover*100, st.Tolerated, len(st.Failed), st.KeptParent)
+		if len(st.Failed) > 0 {
+			s.logf("TDX %d 级行业推不出上一级（归“其他”或沿用旧值）：%s", st.Level, strings.Join(st.Failed, "；"))
+		}
+	}
 }

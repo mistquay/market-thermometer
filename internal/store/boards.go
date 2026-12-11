@@ -26,6 +26,28 @@ CREATE TABLE IF NOT EXISTS board_member (
 CREATE INDEX IF NOT EXISTS board_member_stock ON board_member(stock_code);
 `
 
+// v4 P4：行业三级。通达信 MAC 板块类型 7 是一级行业（约 30 个），类型 0 是二级（128 个，沿用 kind=industry），
+// 类型 1 是三级（约 345 个，其中约 30 个与二级同码——不再细分的二级行业，只按二级保存一次）。
+// 一级、三级用独立的 kind，原有按 kind=industry 读的地方（主行业、选股行业筛选、资讯行业分类、行业热力）口径不变；
+// level / parent_code 两列只新增：概念 level=0，行业 1/2/3；parent_code 是上一级行业代码（按成分包含推导，推不出为空）。
+const (
+	BoardIndustryL1 = "industry_l1"
+	BoardIndustryL3 = "industry_l3"
+)
+
+// BoardLevel 返回板块类别对应的行业层级（概念与未知类别为 0）。
+func BoardLevel(kind string) int {
+	switch kind {
+	case BoardIndustryL1:
+		return 1
+	case BoardIndustry:
+		return 2
+	case BoardIndustryL3:
+		return 3
+	}
+	return 0
+}
+
 // 板块类别。
 const (
 	BoardIndustry = "industry"
@@ -38,11 +60,52 @@ type Board struct {
 	Name      string `json:"name"`
 	Kind      string `json:"kind"`
 	UpdatedAt int64  `json:"updatedAt"`
+	// v4 P4：行业层级（1/2/3，概念为 0）与上一级行业代码；只有带层级的读取函数会填这两项。
+	Level      int    `json:"level,omitempty"`
+	ParentCode string `json:"parentCode,omitempty"`
 }
 
 func (s *Store) migrateBoards() error {
-	_, err := s.db.Exec(boardsSchema)
+	if _, err := s.db.Exec(boardsSchema); err != nil {
+		return err
+	}
+	// v4 P4：只新增两列并回填存量行业的层级（此前只同步过类型 0，即二级），幂等。
+	for _, col := range []struct{ name, ddl string }{
+		{"level", "INTEGER NOT NULL DEFAULT 0"},
+		{"parent_code", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		has, err := s.boardHasColumn(col.name)
+		if err != nil {
+			return err
+		}
+		if !has {
+			if _, err := s.db.Exec(`ALTER TABLE board ADD COLUMN ` + col.name + ` ` + col.ddl); err != nil {
+				return fmt.Errorf("board 加列 %s: %w", col.name, err)
+			}
+		}
+	}
+	_, err := s.db.Exec(`UPDATE board SET level=2 WHERE kind=? AND level=0`, BoardIndustry)
 	return err
+}
+
+func (s *Store) boardHasColumn(name string) (bool, error) {
+	rows, err := s.db.Query(`PRAGMA table_info(board)`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notnull, pk int
+		var colName, colType string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &colName, &colType, &notnull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if colName == name {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // BoardSyncResult 是一轮板块同步的写入载荷。
@@ -75,10 +138,12 @@ func (s *Store) ReplaceBoardSync(ctx context.Context, res BoardSyncResult) error
 	// 多行 VALUES 分批写入（每批 sqliteBulkChunk 行），显著缩短 SQLite 写锁持有时间。
 	boardRows := make([][]any, len(res.Boards))
 	for i, b := range res.Boards {
-		boardRows[i] = []any{b.Code, b.Name, b.Kind, res.UpdatedAt}
+		boardRows[i] = []any{b.Code, b.Name, b.Kind, res.UpdatedAt, BoardLevel(b.Kind), b.ParentCode}
 	}
-	if err := bulkUpsert(ctx, tx, `INSERT INTO board(code,name,kind,updated_at) VALUES `,
-		` ON CONFLICT(code) DO UPDATE SET name=excluded.name, kind=excluded.kind, updated_at=excluded.updated_at`, 4, boardRows, sqliteBulkChunk); err != nil {
+	// parent_code 为空（本轮没推上一级）时保留库里已有的值，不用空值覆盖。
+	if err := bulkUpsert(ctx, tx, `INSERT INTO board(code,name,kind,updated_at,level,parent_code) VALUES `,
+		` ON CONFLICT(code) DO UPDATE SET name=excluded.name, kind=excluded.kind, updated_at=excluded.updated_at, level=excluded.level,
+		parent_code=CASE WHEN excluded.parent_code<>'' THEN excluded.parent_code ELSE board.parent_code END`, 6, boardRows, sqliteBulkChunk); err != nil {
 		return fmt.Errorf("board: %w", err)
 	}
 	var memberRows [][]any
@@ -171,12 +236,12 @@ func (s *Store) StockConcepts(ctx context.Context, stockCode string) ([]Board, e
 	return out, rows.Err()
 }
 
-// StockPrimaryIndustry 返回个股主行业。判定规则：所属行业中成分股数量最少（层级最细）的板块；
+// StockPrimaryIndustry 返回个股主行业。判定规则：所属二级行业（level=2，v4 P4 钉住口径：一级、三级行业不参与）中成分股数量最少的板块；
 // 并列时取板块代码字典序最小。无行业映射返回 false。
 func (s *Store) StockPrimaryIndustry(ctx context.Context, stockCode string) (Board, bool, error) {
 	var b Board
 	err := s.db.QueryRowContext(ctx, `SELECT b.code, b.name, b.kind, b.updated_at FROM board_member m
-		JOIN board b ON b.code=m.board_code AND b.kind=?
+		JOIN board b ON b.code=m.board_code AND b.kind=? AND b.level=2
 		WHERE m.stock_code=?
 		ORDER BY (SELECT COUNT(*) FROM board_member m2 WHERE m2.board_code=b.code) ASC, b.code ASC
 		LIMIT 1`, BoardIndustry, stockCode).Scan(&b.Code, &b.Name, &b.Kind, &b.UpdatedAt)
@@ -203,7 +268,7 @@ func (s *Store) StockPrimaryIndustries(ctx context.Context, codes []string) (map
 	}
 	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT m.stock_code, b.code, b.name, b.updated_at,
 		(SELECT COUNT(*) FROM board_member m2 WHERE m2.board_code=b.code) AS cnt
-		FROM board_member m JOIN board b ON b.code=m.board_code AND b.kind=?
+		FROM board_member m JOIN board b ON b.code=m.board_code AND b.kind=? AND b.level=2
 		WHERE m.stock_code IN (%s)`, ph), args...)
 	if err != nil {
 		return nil, err
@@ -240,7 +305,7 @@ func (s *Store) BoardStamp(ctx context.Context) (string, error) {
 // AllPrimaryIndustries 一次性返回全部个股的主行业（规则同 StockPrimaryIndustry），供选股器全市场富集。
 func (s *Store) AllPrimaryIndustries(ctx context.Context) (map[string]Board, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT m.stock_code, b.code, b.name, b.updated_at, c.cnt
-		FROM board_member m JOIN board b ON b.code=m.board_code AND b.kind=?
+		FROM board_member m JOIN board b ON b.code=m.board_code AND b.kind=? AND b.level=2
 		JOIN (SELECT board_code, COUNT(*) AS cnt FROM board_member GROUP BY board_code) c ON c.board_code=b.code`, BoardIndustry)
 	if err != nil {
 		return nil, err
