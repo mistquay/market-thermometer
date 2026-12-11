@@ -53,6 +53,8 @@ type mydayRow struct {
 	Reasons   []mydayReason `json:"reasons"`
 	// Flagged：今天“有情况”。只有零星大单异动（大盘股天天都有）不算，严重度 ≥2 或有异动以外的原因才算。
 	Flagged bool `json:"flagged"`
+	// v4 P8：一句话原因（规则合成）：最要紧的原因 + 所属行业涨跌 + 其余原因，标签就是依据。没有情况时为空。
+	Summary string `json:"summary,omitempty"`
 }
 
 type mydayHoldings struct {
@@ -286,6 +288,7 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 		snap = st.Snapshot
 	}
 	base := s.mydayBaseFor(ctx, mine)
+	industryOf := s.mydayIndustries(ctx, snap)
 	reasons := s.mydayReasons(ctx, codes, mineCodes, local, resp.Sources)
 
 	var value, pnl, prevValue float64
@@ -332,6 +335,13 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 			row.Sev = max(row.Sev, rs.Sev)
 		}
 		row.Flagged = mydayFlagged(row)
+		if row.Flagged {
+			ind := mydayIndustry{}
+			if m.Kind == store.SecStock {
+				ind = industryOf(m.Code)
+			}
+			row.Summary = mydaySummary(row, ind)
+		}
 		resp.Rows = append(resp.Rows, row)
 		resp.Counts[m.Group]++
 		if row.Flagged {
