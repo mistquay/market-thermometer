@@ -759,7 +759,8 @@ func (s *Server) gatherStockDiag(ctx context.Context, code string) stockDiagInpu
 	case !flow.Available:
 		in.FlowNote = "主力资金暂时取不到"
 	default:
-		in.Flow = &stockFlow{MainNet: flow.Flow.TodayMainNetIn, FiveDayMainNet: flow.Flow.FiveDayMainNetIn, AsOf: time.UnixMilli(flow.AsOf).In(ds.Shanghai).Format(time.DateOnly)}
+		// 资金流按“最近交易日”口径标日期（数据日），不用取数时刻：周末取到的仍是周五的资金流。
+		in.Flow = &stockFlow{MainNet: flow.Flow.TodayMainNetIn, FiveDayMainNet: flow.Flow.FiveDayMainNetIn, AsOf: in.Day}
 	}
 	return in
 }
