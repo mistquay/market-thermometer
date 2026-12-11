@@ -226,8 +226,9 @@ export function NotificationCenter() {
   const stackRef = useRef<HTMLElement>(null)
   const lastHeight = useRef(0)
   const [docked, setDocked] = useState(false)
-  const checkDock = useCallback(() => {
-    if (typeof window === 'undefined' || toastsRef.current.length === 0) { setDocked(false); return }
+  // count：当前通知条数（布局阶段 toastsRef 还没更新，由调用方传入）。
+  const checkDock = useCallback((count: number) => {
+    if (typeof window === 'undefined' || count === 0) { setDocked(false); return }
     const viewport = { width: window.innerWidth, height: window.innerHeight }
     const el = stackRef.current
     let stack: Box
@@ -242,11 +243,12 @@ export function NotificationCenter() {
     const avoid = Array.from(document.querySelectorAll(selectors.join(','))).map(node => node.getBoundingClientRect())
     setDocked(shouldDockNotices(stack, avoid, viewport))
   }, [])
-  useLayoutEffect(() => { checkDock() }, [toasts, hidden, expandAll, checkDock])
+  // 布局阶段（画到屏幕之前）就判断：会挡住时新通知一帧都不会浮出来。
+  useLayoutEffect(() => { checkDock(toasts.length) }, [toasts, hidden, expandAll, checkDock])
   useEffect(() => {
     if (toasts.length === 0) return
     let frame = 0
-    const schedule = () => { if (!frame) frame = window.requestAnimationFrame(() => { frame = 0; checkDock() }) }
+    const schedule = () => { if (!frame) frame = window.requestAnimationFrame(() => { frame = 0; checkDock(toastsRef.current.length) }) }
     window.addEventListener('resize', schedule)
     window.addEventListener('scroll', schedule, { capture: true, passive: true })
     window.addEventListener('hashchange', schedule)
@@ -258,7 +260,7 @@ export function NotificationCenter() {
     }
   }, [toasts.length, checkDock])
   // 页面数据是异步画出来的（例如首页第三行），有通知时每秒再看一次。
-  useVisibilityPoll(() => checkDock(), toasts.length > 0 ? 1000 : null)
+  useVisibilityPoll(() => checkDock(toastsRef.current.length), toasts.length > 0 ? 1000 : null)
 
   const { expanded: shown, overflow } = pickExpanded(toasts.filter(toast => !hidden.has(toast.key)), expandAll ? MAX_TOASTS : 1,
     toast => (toast.item?.codes ?? []).some(code => /^\d{6}$/.test(code)))
