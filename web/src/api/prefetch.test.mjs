@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { PREFETCH_TTL_MS, createPrefetchStore } from './prefetch.ts'
+import { PREFETCH_TTL_MS, PREFETCH_WAIT_MS, createPrefetchStore } from './prefetch.ts'
 
 function env() {
   let clock = 1_000_000
@@ -58,4 +58,14 @@ test('过期、失败与清空都退回页面自己请求', async () => {
   const throwing = createPrefetchStore({ now: () => 0, fetch: () => { throw new Error('boom') } })
   throwing.prefetch('/api/d')
   assert.equal(await throwing.take('/api/d'), undefined)
+})
+
+test('预取卡住时页面最多等 PREFETCH_WAIT_MS，之后照常自己请求', async () => {
+  const timers = []
+  const store = createPrefetchStore({ now: () => 0, fetch: () => new Promise(() => {}), setTimeout: (fn, ms) => { timers.push({ fn, ms }) } })
+  store.prefetch('/api/slow')
+  const waiting = store.take('/api/slow')
+  assert.deepEqual(timers.map((t) => t.ms), [PREFETCH_WAIT_MS])
+  timers[0].fn()
+  assert.equal(await waiting, undefined)
 })

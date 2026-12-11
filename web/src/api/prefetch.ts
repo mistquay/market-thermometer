@@ -10,8 +10,10 @@ import { canonicalPath } from './bootstrap.ts'
 
 /** 预取结果的有效期：悬停到点击通常在 1 秒内；超过这段时间页面自己请求，数据更新鲜。 */
 export const PREFETCH_TTL_MS = 15_000
+/** 页面最多等预取多久：预取本身慢或卡住时，页面不能比自己请求更晚拿到数据（之后照常自己请求）。 */
+export const PREFETCH_WAIT_MS = 8_000
 
-export type PrefetchEnv = { now(): number; fetch(path: string): Promise<unknown | undefined> }
+export type PrefetchEnv = { now(): number; fetch(path: string): Promise<unknown | undefined>; setTimeout?(fn: () => void, ms: number): unknown }
 export type Prefetched = { data: unknown }
 
 export type PrefetchStore = {
@@ -44,6 +46,14 @@ export function createPrefetchStore(env: PrefetchEnv): PrefetchStore {
       } catch {
         promise = Promise.resolve(undefined)
       }
+      if (env.setTimeout) {
+        const raw = promise
+        const timer = env.setTimeout
+        promise = new Promise((resolve) => {
+          timer(() => resolve(undefined), PREFETCH_WAIT_MS)
+          void raw.then(resolve)
+        })
+      }
       entries.set(key, { at: env.now(), promise })
       return true
     },
@@ -68,7 +78,9 @@ export function createPrefetchStore(env: PrefetchEnv): PrefetchStore {
 /** 浏览器里的预取：同源 GET，只接受 2xx 的 JSON；其余（401、5xx、网络错误）一律当作没有结果。 */
 export const prefetchStore: PrefetchStore = createPrefetchStore({
   now: () => Date.now(),
+  setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
   fetch: (path) => typeof fetch !== 'function'
     ? Promise.resolve(undefined)
-    : fetch(path, { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : undefined), () => undefined),
+    : fetch(path, { credentials: 'same-origin', signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(PREFETCH_WAIT_MS) : undefined })
+      .then((r) => (r.ok ? r.json() : undefined), () => undefined),
 })
