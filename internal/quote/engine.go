@@ -369,11 +369,18 @@ func (e *Engine) pollKeys(ctx context.Context, lane Lane, keys []Key, every time
 			return e.nextRetryWait(now)
 		}
 	}
+	var race <-chan map[Key]Quote
+	if trading && lane == LaneFocus {
+		race = e.startRace(ctx, keys)
+	}
 	quotes, feed := e.fetch(ctx, lane, keys, !trading)
 	if ctx.Err() != nil {
 		return every
 	}
-	e.ingest(lane, keys, quotes, feed, trading)
+	e.ingest(lane, keys, quotes, feed, trading, true)
+	if race != nil {
+		e.ingestAhead(lane, keys, <-race, feed)
+	}
 	if !trading {
 		return e.nextRetryWait(e.now())
 	}
@@ -480,14 +487,16 @@ func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped
 }
 
 // ingest 记录、去重并推送一轮快照，同时驱动焦点证券的分时与 K 线合成。
-func (e *Engine) ingest(lane Lane, keys []Key, quotes map[Key]Quote, feed string, trading bool) {
+func (e *Engine) ingest(lane Lane, keys []Key, quotes map[Key]Quote, feed string, trading, record bool) {
 	now := e.now()
 	recv := now.UnixMilli()
-	var err error
-	if len(quotes) == 0 {
-		err = errEmpty
+	if record {
+		var err error
+		if len(quotes) == 0 {
+			err = errEmpty
+		}
+		e.stats.record(now, err, e.sourceLabel(quotes))
 	}
-	e.stats.record(now, err, e.sourceLabel(quotes))
 
 	type pending struct {
 		topic, event string
@@ -542,12 +551,8 @@ func (e *Engine) ingest(lane Lane, keys []Key, quotes map[Key]Quote, feed string
 		if s == nil || !trading {
 			continue
 		}
+		// 合成统一用服务端收到的时间：通达信没有快照时间，两个源混用时也保证时间单调，不把新快照归到上一分钟。
 		at := now
-		if src := e.sourceByName(q.Source); src != nil && src.Stamped() {
-			if t, perr := time.ParseInLocation("2006-01-02 15:04:05", q.Time, Shanghai); perr == nil {
-				at = t
-			}
-		}
 		if d := tradingDate(at); d != s.date {
 			s = newSeries(k, d)
 			e.series[k] = s
@@ -600,4 +605,59 @@ func (e *Engine) SetNames(names NameResolver) {
 	e.mu.Lock()
 	e.names = names
 	e.mu.Unlock()
+}
+
+// startRace 给焦点个股同时问一次备源（与主源并发），返回结果通道；不适用时返回 nil。
+// V9b 实测：通达信中位数更早，但约三分之一的快照腾讯先到、最多早近 2 秒；焦点个股只有几只，多一次腾讯请求约 60 毫秒。
+// 只比较个股与场内基金：指数在两个源的成交量口径不同。
+func (e *Engine) startRace(ctx context.Context, keys []Key) <-chan map[Key]Quote {
+	order := e.sel.order(e.now())
+	if len(order) < 2 || order[0].Name() != e.sel.preferred() || !e.sel.usable(order[1].Name(), e.now()) {
+		return nil
+	}
+	backup := order[1]
+	var race []Key
+	for _, k := range keys {
+		if k.Kind != KindIndex {
+			race = append(race, k)
+		}
+	}
+	if len(race) == 0 {
+		return nil
+	}
+	race = race[:min(len(race), backup.MaxBatch())]
+	ch := make(chan map[Key]Quote, 1)
+	go func() {
+		reqCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		started := time.Now()
+		got, err := backup.Quotes(reqCtx, LaneFocus, race)
+		cancel()
+		e.sel.record(backup.Name(), e.now(), time.Since(started), err)
+		ch <- got
+	}()
+	return ch
+}
+
+// ingestAhead 推送备源里比已推送快照更靠前的（累计成交量领先超过 1 手：两个源常差 1 手，取整口径不同）。
+func (e *Engine) ingestAhead(lane Lane, keys []Key, got map[Key]Quote, feed string) {
+	if len(got) == 0 || feed == "slow" {
+		return
+	}
+	ahead := map[Key]Quote{}
+	var aheadKeys []Key
+	e.mu.Lock()
+	for _, k := range keys {
+		q, ok := got[k]
+		if !ok {
+			continue
+		}
+		if last, had := e.last[k]; !had || q.Volume > last.Volume+100 {
+			ahead[k] = q
+			aheadKeys = append(aheadKeys, k)
+		}
+	}
+	e.mu.Unlock()
+	if len(ahead) > 0 {
+		e.ingest(lane, aheadKeys, ahead, feed, true, false)
+	}
 }

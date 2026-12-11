@@ -212,3 +212,11 @@ func (s *selector) status(now time.Time) []SourceStatus {
 	}
 	return out
 }
+
+// usable 返回某个源此刻是否可用。
+func (s *selector) usable(name string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.health[name]
+	return h != nil && h.usable(now)
+}
