@@ -115,6 +115,8 @@ func (s *Server) registerMarketRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/market/dragon-tiger", s.auth(s.dragonTiger))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/fills", s.auth(s.securityFills))
 	api.HandleFunc("GET /api/stream", s.auth(s.stream))
+	// v4 P1：多路复用推流在连接内增减主题（不再断开重连，见 stream.go streamTopics）
+	api.HandleFunc("POST /api/stream/topics", s.auth(s.streamTopics))
 	api.HandleFunc("GET /api/alerts", s.auth(s.listPriceAlerts))
 	api.HandleFunc("GET /api/alerts/watch-status", s.auth(s.listAlertWatchStatuses))
 	api.HandleFunc("POST /api/alerts", s.auth(s.savePriceAlert))

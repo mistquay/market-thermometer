@@ -9,6 +9,17 @@ export const streamHub = createStreamHub({
   setTimeout: (fn, ms) => window.setTimeout(fn, ms),
   clearTimeout: (id) => window.clearTimeout(id as number),
   isHidden: () => typeof document !== 'undefined' && document.visibilityState === 'hidden',
+  // v4 P1：订阅变化时在连接内改订阅，不断开重连（看盘页冷加载从 3 条 /api/stream 降为 1 条）。
+  // 直接用 fetch：经 api 层的写请求会清掉 bootstrap 预置数据，而改订阅与数据无关。
+  updateTopics: typeof fetch === 'undefined' ? undefined : async (id: string, topics: string[]) => {
+    const res = await fetch('/api/stream/topics', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, topics }),
+    })
+    return res.ok
+  },
 })
 
 if (typeof document !== 'undefined') {

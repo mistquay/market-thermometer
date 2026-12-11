@@ -120,6 +120,7 @@ type Server struct {
 	home                 homeState // V8 首页“今日”：全市场扫描、指数报价、我的今天的缓存与推送
 	homeIdx              homeIndexState
 	newsCountsCache      newsCountsCache // v4 P1：news/counts 10 秒结果缓存（入库、已读时失效）
+	streamConns          sync.Map        // v4 P1：可在连接内改订阅的多路复用 SSE（连接 id → *streamConn）
 }
 
 var requestSequence atomic.Uint64
