@@ -1,20 +1,32 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  classifyAICard,
+  classifyApiRequests,
   classifyCell,
   classifyCodeOccurrence,
   evaluateFirstScreen,
+  evaluateHelpCoverage,
+  evaluatePerfTargets,
+  evaluateSettingsGroup,
   findBareCodes,
   findCodes,
   findRawErrors,
+  findRawJson,
+  findUnmarkedAICards,
   findZeroRows,
   findZeroWalls,
   hasNameToken,
   marketPhase,
+  median,
+  percentile,
+  requestBudgetFindings,
   runPageChecks,
+  summarizePerf,
   zeroWallStats,
 } from '../../tools/ux-review/checks.mjs'
-import { renderReport } from '../../tools/ux-review/report.mjs'
+import { renderPerfReport, renderReport } from '../../tools/ux-review/report.mjs'
+import { SCENARIOS } from '../../tools/ux-review/scenarios.mjs'
 
 // V0 体验评审脚本（tools/ux-review）的自动检查口径。脚本本身在测试机上用 Playwright 跑，
 // 这里只覆盖不依赖浏览器的判定函数，夹具取自现状页面（d859c59）的真实文本。
@@ -167,4 +179,146 @@ test('runPageChecks 汇总一页，报告草稿不含实例地址', () => {
   assert.match(md, /裸代码 920670/)
   assert.match(md, /0 墙 @ 表格「因子研究」/)
   assert.doesNotMatch(md, /https?:\/\//)
+})
+
+// ---------------------------------------------------------------------------
+// v4 P0：场景 S11–S19、维度 H / I 与方案 11.4 的自动检查。夹具取自主实例 main-86fc8a3 的真实文本。
+// ---------------------------------------------------------------------------
+
+test('场景清单：S1–S19 齐全，每个场景都标了适用维度，H、I 有场景覆盖', () => {
+  const ids = SCENARIOS.map((s) => s.id)
+  assert.deepEqual(ids, Array.from({ length: 19 }, (_, i) => `S${i + 1}`))
+  for (const s of SCENARIOS) {
+    assert.ok(s.dims?.length, `${s.id} 没有适用维度`)
+    assert.ok(s.dims.every((d) => 'ABCDEFGHI'.includes(d)), `${s.id} 维度非法`)
+    assert.equal(typeof s.run, 'function')
+  }
+  assert.ok(SCENARIOS.some((s) => s.dims.includes('H')))
+  assert.ok(SCENARIOS.some((s) => s.dims.includes('I')))
+})
+
+test('原始错误串：任务日志里的英文错误（deadline exceeded、connection refused、EOF），长串不重复计数', () => {
+  // 数据健康页“当前任务”日志原文。
+  const log = '中证指数预热 #84 部分成功 9/9 开始于 20:44:28 20:44:38 ✗ context deadline exceeded'
+  assert.deepEqual(findRawErrors(log).map((h) => h.key), ['context deadline exceeded'])
+  assert.deepEqual(findRawErrors('20:45:01 ✗ 请求失败：deadline exceeded').map((h) => h.key), ['deadline exceeded'])
+  assert.deepEqual(findRawErrors('拉取失败：read tcp: EOF').map((h) => h.key), ['EOF'])
+  assert.deepEqual(findRawErrors('拉取失败：unexpected EOF').map((h) => h.key), ['unexpected EOF'])
+  assert.deepEqual(findRawErrors('dial tcp 10.0.0.1:443: connect: connection refused').map((h) => h.key).sort(), ['connection refused', 'dial tcp'])
+  assert.deepEqual(findRawErrors('GEOFENCE 与 EOFY 不是错误串'), [])
+})
+
+test('原始 JSON：操作记录把审计明细原样摊开', () => {
+  assert.equal(findRawJson('2026/12/11 20:44:05 data.health {"action":"sync.cn-indices"}').length, 1)
+  assert.equal(findRawJson('{"aiApiKeyChanged":false,"hotApplied":["runtime"]}').length, 1)
+  assert.deepEqual(findRawJson('估值 {PE 12.3}、集合 {a, b}'), [])
+})
+
+test('帮助条目：整页没有 data-help-key 记“未接入”，部分接入时列出缺的面板，条目级标记不要求', () => {
+  const blocks = [
+    { key: 'market-strip', helpKey: '', panel: true },
+    { key: 'my-day', helpKey: '', panel: true },
+    { key: 'news-item', helpKey: '', panel: true },
+    { key: 'last-price', helpKey: '', panel: false },
+  ]
+  assert.deepEqual(evaluateHelpCoverage(blocks), { status: 'not-wired', total: 2, covered: 0, missing: ['market-strip', 'my-day'] })
+  const partial = evaluateHelpCoverage([{ ...blocks[0], helpKey: 'market-strip' }, blocks[1], blocks[2]])
+  assert.equal(partial.status, 'partial')
+  assert.deepEqual(partial.missing, ['my-day'])
+  const repeated = evaluateHelpCoverage([{ key: 'research-group', helpKey: '', panel: true }, { key: 'research-group', helpKey: 'research-group', panel: true }])
+  assert.equal(repeated.status, 'ok')
+  assert.equal(evaluateHelpCoverage([]).status, 'none')
+})
+
+test('AI 卡片：有引用或标“规则摘要”才算可核对，否则记 P1', () => {
+  assert.equal(classifyAICard({ text: 'AI 解读 · 今天跌的多', cites: 3 }), 'cited')
+  assert.equal(classifyAICard({ text: '规则摘要 · 今天跌的多（涨 2924 / 跌 2479）', cites: 0 }), 'rule')
+  assert.equal(classifyAICard({ text: '今日解读', cites: 0, source: 'rule' }), 'rule')
+  assert.equal(classifyAICard({ text: 'AI 解读 · 半导体利空', cites: 0 }), 'unmarked')
+  assert.deepEqual(findUnmarkedAICards([{ where: '首页', text: 'AI 解读 · 半导体利空', cites: 0 }]).map((c) => c.where), ['首页'])
+})
+
+test('设置页：每组保存按钮 ≤1，原生英文文件框单独记', () => {
+  // 主实例“数据与网络”分组：5 个分散的保存按钮。
+  const data = evaluateSettingsGroup({
+    group: '数据与网络',
+    saveButtons: ['保存时间', '保存新闻源设置', '保存', '保存永续设置', '保存网络设置'].map((text) => ({ text, where: '' })),
+  })
+  assert.deepEqual(data.map((f) => [f.kind, f.count]), [['multiSave', 5]])
+  assert.deepEqual(evaluateSettingsGroup({ group: 'AI', saveButtons: [{ text: '保存并生效' }] }), [])
+  const account = evaluateSettingsGroup({ group: '账户', fileInputs: [{ where: '投研工作区备份', native: true }, { where: '事件日历', native: false }] })
+  assert.deepEqual(account.map((f) => f.kind), ['nativeFile'])
+  // runPageChecks：只有传了 settingsGroup 才数保存按钮；原生文件框任何页面都记。
+  const snapshot = { tables: [], codeOccurrences: [], visibleText: '', ux: { blocks: [], aiCards: [], saveButtons: [{ text: '保存' }, { text: '保存规则' }], fileInputs: [{ where: 'x', native: true }] } }
+  assert.deepEqual(runPageChecks(snapshot).settings.map((f) => f.kind), ['nativeFile'])
+  assert.deepEqual(runPageChecks(snapshot, { settingsGroup: '通知' }).settings.map((f) => f.kind), ['multiSave', 'nativeFile'])
+})
+
+test('外壳请求与首屏 API：重复请求计入，SSE 不计入，超目标记 P2', () => {
+  const urls = [
+    '/api/auth/status', '/api/config', '/api/modules', '/api/modules', '/api/news?limit=50', '/api/news?important=1',
+    '/api/news/counts', '/api/news/counts?since=1', '/api/home/market', '/api/stream?mux=1&topics=quotes', '/assets/index.js',
+  ].map((u) => `http://127.0.0.1:1${u}`)
+  const stats = classifyApiRequests(urls)
+  assert.equal(stats.shell, 8)
+  assert.equal(stats.api, 9)
+  assert.equal(stats.stream, 1)
+  assert.deepEqual(stats.duplicates.sort(), ['/api/modules', '/api/news', '/api/news/counts'])
+  assert.deepEqual(requestBudgetFindings(stats, { hash: '#/today' }).map((f) => f.kind), ['shellRequests', 'firstScreenApi'])
+  assert.deepEqual(requestBudgetFindings(stats, { hash: '#/screener' }).map((f) => f.kind), ['shellRequests'])
+  assert.deepEqual(requestBudgetFindings(classifyApiRequests(['/api/bootstrap', '/api/home/bundle']), { hash: '#/today' }), [])
+})
+
+test('性能统计：中位数与 P75（线性插值），按页面 × 上下文汇总并对照 10.4 目标', () => {
+  assert.equal(median([5, 1, 3]), 3)
+  assert.equal(median([1, 2, 3, 4]), 2.5)
+  assert.equal(percentile([1000, 2000, 3000, 4000, 5000], 75), 4000)
+  assert.equal(percentile([], 75), null)
+  assert.equal(percentile([null, 7], 75), 7)
+  const samples = [1, 2, 3, 4, 5].flatMap((round) => [
+    { page: 'today', mode: 'warm', round, key: 1500 + round * 100, dcl: 600, shell: 13, api: 27, protocols: ['h2'] },
+    { page: 'today', mode: 'cold', round, key: 5000, dcl: 3000, shell: 13, api: 27, tls: 300, protocols: ['h2'] },
+  ])
+  samples.push({ page: 'cloud', mode: 'cold', round: 1, skipped: '页面尚未上线' })
+  const summary = summarizePerf(samples)
+  assert.equal(summary.length, 2)
+  const warm = summary.find((r) => r.mode === 'warm')
+  assert.deepEqual(warm.key, { median: 1800, p75: 1900, missing: 0 })
+  assert.equal(warm.tls.missing, 5)
+  const targets = evaluatePerfTargets(summary)
+  const verdict = Object.fromEntries(targets.map((t) => [`${t.label}|${t.mode}`, t.pass]))
+  assert.equal(verdict['今日关键区块可见（缓存命中）|warm'], true)
+  assert.equal(verdict['今日关键区块可见（冷）|cold'], false)
+  assert.equal(verdict['冷加载 DOMContentLoaded|cold'], false)
+  assert.equal(verdict['每次导航的外壳请求数|warm'], false)
+  const md = renderPerfReport({ startedAtShanghai: '2026-12-11 22:00', marketPhase: 'post', access: '公网域名', rounds: 5, pages: [{ key: 'today', label: '今日' }], samples, summary, targets })
+  assert.match(md, /\| 今日 \| 热（缓存命中） \| 5 \| 600 \/ 600 \| 1800 \/ 1900 \|/)
+  assert.match(md, /\*\*未达标\*\*：今日关键区块可见（冷） · today\/冷/)
+  assert.doesNotMatch(md, /https?:\/\//)
+})
+
+test('报告草稿：新维度、场景状态、帮助条目与设置页问题都写进去，旧结果文件照常渲染', () => {
+  const ux = { blocks: [{ key: 'market-strip', helpKey: '', panel: true }], aiCards: [{ where: '首页', text: 'AI 解读 · 利空', cites: 0 }], saveButtons: [], fileInputs: [] }
+  const result = runPageChecks({ tables: [], codeOccurrences: [], visibleText: '', ux })
+  const md = renderReport({
+    startedAtShanghai: '2026-12-11 22:00', marketPhase: 'post', viewport: '1440x900', themes: ['dark'], fresh: false, allowWrite: false, target: 'main-86fc8a3',
+    completeness: { domains: [], aiConfigured: false },
+    results: [{
+      id: 'S16', title: 'AI', phase: 'both', pass: '—', theme: 'dark', clicks: 0, seconds: 1, steps: [], shots: [], firstScreen: null, error: '',
+      dims: ['A', 'I'], status: [{ kind: 'no-model', text: '实例未配置模型' }, { kind: 'not-live', text: '云图' }], clues: [{ dim: 'I', text: '1 张 AI 卡片' }],
+      requests: [{ label: '打开 #/today', hash: '#/today', shell: 16, api: 26, stream: 2, duplicates: ['/api/modules'], findings: [{ kind: 'shellRequests', text: '外壳请求 16 个（目标 ≤1）' }] }],
+      checks: [{ label: '首页', ...result }],
+    }],
+  })
+  assert.match(md, /被评审版本：main-86fc8a3/)
+  assert.match(md, /AI 模型：未配置模型/)
+  assert.match(md, /\| S16 \| dark \| AI \| 未配置模型、页面尚未上线 \|/)
+  assert.match(md, /\[P1\] AI 卡片既没有引用也没标“规则摘要”/)
+  assert.match(md, /\[P2\] 外壳请求 16 个/)
+  assert.match(md, /I AI 可核对：1 张 AI 卡片/)
+  assert.match(md, /帮助条目：首页 未接入/)
+  // 旧版 results.json：没有 dims / status / requests / help 等字段。
+  const old = renderReport({ startedAtShanghai: '2026-12-10 16:45', marketPhase: 'post', viewport: '1440x900', themes: ['dark'], fresh: false, allowWrite: false, completeness: null,
+    results: [{ id: 'S1', title: '首页', phase: 'pre', pass: '—', theme: 'dark', clicks: 0, seconds: 1, steps: [], shots: [], checks: [{ label: '首页', bareCodes: [], pendingNames: [], zeroWalls: [], rawErrors: [] }], firstScreen: null, error: '' }] })
+  assert.match(old, /\| S1 \| dark \| — \| — \|/)
 })

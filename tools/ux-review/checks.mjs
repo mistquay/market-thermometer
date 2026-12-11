@@ -165,6 +165,14 @@ export const RAW_ERROR_PATTERNS = [
   { key: 'unexpected EOF', re: /unexpected EOF/g },
   { key: 'panic', re: /\bpanic:/g },
   { key: 'Infinity', re: /(?<![A-Za-z_])-?Infinity(?![A-Za-z_])/g },
+  // v4 P0：任务日志里的英文错误（数据健康页“当前任务”日志、修复反馈）。长串优先：已被上面
+  // “context deadline exceeded”“unexpected EOF”覆盖的位置用后顾排除，同一处不重复计数。
+  { key: 'deadline exceeded', re: /(?<!context )deadline exceeded/gi },
+  { key: 'EOF', re: /(?<!unexpected )(?<![A-Za-z_])EOF(?![A-Za-z_])/g },
+  { key: 'dial tcp', re: /\bdial tcp\b/gi },
+  { key: 'Client.Timeout', re: /Client\.Timeout exceeded/g },
+  { key: 'TLS handshake timeout', re: /TLS handshake timeout/gi },
+  { key: 'HTTP 状态码', re: /\bstatus code:? [45]\d\d\b/gi },
 ]
 
 export function findRawErrors(text) {
@@ -181,6 +189,222 @@ export function findRawErrors(text) {
     }
   }
   return hits
+}
+
+/** 原始 JSON：页面上直接摊开的 {"key":…} 结构（例如操作记录把审计明细原样显示）。 */
+export function findRawJson(text) {
+  const source = String(text ?? '')
+  const re = /\{\s*"[A-Za-z_][A-Za-z0-9_]*"\s*:/g
+  const hits = []
+  let m
+  while ((m = re.exec(source)) !== null && hits.length < 5) {
+    hits.push({ key: 'JSON', snippet: source.slice(m.index, m.index + 60).replace(/\s+/g, ' ').trim() })
+  }
+  return hits
+}
+
+// ---------------------------------------------------------------------------
+// v4 P0：就地帮助覆盖（方案 9 节②、11.4）。
+// 每个面板级 data-ux-block 应有帮助条目：区块自身或其内部（面板标题的 ⓘ）带 data-help-key。
+// 整页没有任何 data-help-key 时记为“未接入”（P3 合入、各页面包挂上 ⓘ 之前的常态），不逐块报问题。
+// ---------------------------------------------------------------------------
+
+/** 不是“面板”的条目级标记：每条资讯、每张卡片、单个数字等，不要求单独的帮助条目。 */
+export const ITEM_LEVEL_BLOCKS = new Set([
+  'news-item', 'research-card', 'preset', 'risk-quota', 'notification', 'last-price', 'quote-status', 'health-fix',
+  'module-enable', 'settings-group', 'run-backtest', 'factor-research-tab', 'conclusion', 'panel-conclusion', 'track-record',
+  'search', 'market-status', 'health-dot', 'news-bell', 'research-summary', 'rebalance', 'condition-chip', 'cloud-tile',
+  'ai-cite', 'undo', 'timing-zero-reason', 'conclusion-overview', 'position-verdict',
+])
+
+/**
+ * blocks: [{ key, helpKey, panel }]（extract.mjs 的 extractUxSignals 输出）。
+ * 返回 { status: 'not-wired' | 'ok' | 'partial' | 'none', total, covered, missing: [key] }。
+ */
+export function evaluateHelpCoverage(blocks) {
+  const panels = []
+  const seen = new Set()
+  for (const block of blocks ?? []) {
+    if (!block?.key || ITEM_LEVEL_BLOCKS.has(block.key) || !block.panel) continue
+    if (seen.has(block.key)) {
+      // 同一种区块出现多次（例如每个设置分组）：任一处有帮助即算覆盖。
+      if (block.helpKey) panels.find((p) => p.key === block.key).helpKey = block.helpKey
+      continue
+    }
+    seen.add(block.key)
+    panels.push({ key: block.key, helpKey: block.helpKey || '' })
+  }
+  const anyHelp = (blocks ?? []).some((block) => block?.helpKey)
+  const covered = panels.filter((p) => p.helpKey).length
+  const missing = panels.filter((p) => !p.helpKey).map((p) => p.key)
+  if (!panels.length) return { status: 'none', total: 0, covered: 0, missing: [] }
+  if (!anyHelp) return { status: 'not-wired', total: panels.length, covered: 0, missing }
+  return { status: missing.length ? 'partial' : 'ok', total: panels.length, covered, missing }
+}
+
+// ---------------------------------------------------------------------------
+// v4 P0：AI 卡片必须可核对（方案 8.2、11.2 维度 I、11.4）。
+// 卡片要么有引用标记（悬停看原值与来源），要么明确标“规则摘要”；两者都没有记 P1。
+// ---------------------------------------------------------------------------
+
+/** card: { where, text, cites, rule, source }。返回 'cited' | 'rule' | 'unmarked'。 */
+export function classifyAICard(card) {
+  if ((card?.cites ?? 0) > 0) return 'cited'
+  if (card?.rule || card?.source === 'rule' || /规则摘要/.test(String(card?.text ?? ''))) return 'rule'
+  return 'unmarked'
+}
+
+export function findUnmarkedAICards(cards) {
+  return (cards ?? []).filter((card) => classifyAICard(card) === 'unmarked').map((card) => ({ where: card.where ?? '', sample: truncate(card.text, 80) }))
+}
+
+// ---------------------------------------------------------------------------
+// v4 P0：设置页（方案 2.4、7.10、决策 D5）。每个分组“保存”按钮 ≤1 个；不出现浏览器原生英文文件框。
+// ---------------------------------------------------------------------------
+
+/** saveButtons: [{ text, where }]；fileInputs: [{ where, native }]。返回发现列表。 */
+export function evaluateSettingsGroup({ group = '', saveButtons = [], fileInputs = [] } = {}) {
+  const findings = []
+  if (saveButtons.length > 1) {
+    findings.push({ kind: 'multiSave', group, count: saveButtons.length, sample: saveButtons.map((b) => b.text).join('、').slice(0, 120) })
+  }
+  for (const input of fileInputs) {
+    if (input.native) findings.push({ kind: 'nativeFile', group, count: 1, sample: `原生文件选择框（Choose File / No file chosen）@ ${input.where}` })
+  }
+  return findings
+}
+
+// ---------------------------------------------------------------------------
+// v4 P0：每次导航的外壳请求数与首屏 API 数（方案 10.2、10.4）。
+// ---------------------------------------------------------------------------
+
+/** 外壳接口：每个页面都会发的那一批（方案 10.2 的 13 个 + P1 的 bootstrap）。按路径匹配，查询参数不计。 */
+export const SHELL_API_PATHS = [
+  '/api/auth/status', '/api/config', '/api/modules', '/api/market/status', '/api/jobs/current', '/api/data/health',
+  '/api/news', '/api/news/counts', '/api/alerts/logs', '/api/alerts/watch-status', '/api/bootstrap',
+]
+/** 长连接与流式接口不计入首屏 API 数（SSE 一直挂着，计入会让数字随观察时长变化）。 */
+export const STREAM_API_PATHS = ['/api/stream', '/api/ai/chat', '/api/ai/stream']
+
+export const REQUEST_BUDGET = { shell: 1, todayApi: 6 }
+
+function apiPath(url) {
+  try {
+    return new URL(url, 'http://x').pathname.replace(/\/+$/, '')
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * urls: 一次导航（goto 或点击）期间发出的请求 URL。
+ * 返回 { api, shell, stream, shellByPath: { path: n }, duplicates: [path] }。
+ */
+export function classifyApiRequests(urls) {
+  let api = 0
+  let shell = 0
+  let stream = 0
+  const shellByPath = {}
+  for (const url of urls ?? []) {
+    const path = apiPath(url)
+    if (!path.startsWith('/api/')) continue
+    if (STREAM_API_PATHS.some((p) => path === p || path.startsWith(`${p}/`))) { stream += 1; continue }
+    api += 1
+    if (SHELL_API_PATHS.includes(path)) {
+      shell += 1
+      shellByPath[path] = (shellByPath[path] ?? 0) + 1
+    }
+  }
+  const duplicates = Object.entries(shellByPath).filter(([, n]) => n > 1).map(([p]) => p)
+  return { api, shell, stream, shellByPath, duplicates }
+}
+
+/** 超出目标值的记 P2：外壳请求 >1（任意页面）；首页首屏 API >6。 */
+export function requestBudgetFindings(stats, { hash = '' } = {}) {
+  const findings = []
+  if (!stats) return findings
+  if (stats.shell > REQUEST_BUDGET.shell) {
+    findings.push({ kind: 'shellRequests', text: `外壳请求 ${stats.shell} 个（目标 ≤${REQUEST_BUDGET.shell}）${stats.duplicates?.length ? `，重复：${stats.duplicates.map((p) => p.replace('/api/', '')).join('、')}` : ''}` })
+  }
+  if (/^#\/(today|overview)?(?:$|[/?])/.test(hash) && stats.api > REQUEST_BUDGET.todayApi) {
+    findings.push({ kind: 'firstScreenApi', text: `首页首屏 API ${stats.api} 个（目标 ≤${REQUEST_BUDGET.todayApi}）` })
+  }
+  return findings
+}
+
+// ---------------------------------------------------------------------------
+// v4 P0：性能统计（perf.mjs 用）。中位数与 P75，线性插值。
+// ---------------------------------------------------------------------------
+
+export function percentile(values, p) {
+  const xs = (values ?? []).filter((v) => typeof v === 'number' && Number.isFinite(v)).sort((a, b) => a - b)
+  if (!xs.length) return null
+  if (xs.length === 1) return xs[0]
+  const rank = (p / 100) * (xs.length - 1)
+  const lo = Math.floor(rank)
+  const hi = Math.ceil(rank)
+  return Math.round((xs[lo] + (xs[hi] - xs[lo]) * (rank - lo)) * 10) / 10
+}
+
+export function median(values) {
+  return percentile(values, 50)
+}
+
+/** samples: [{ page, mode, ...metrics }]，按 page × mode 汇总每个指标的中位数与 P75。 */
+export function summarizePerf(samples, metrics = ['dcl', 'key', 'idle', 'requests', 'kb', 'shell', 'api', 'ttfb', 'tls']) {
+  const groups = new Map()
+  for (const s of samples ?? []) {
+    if (s.skipped) continue
+    const k = `${s.page}|${s.mode}`
+    if (!groups.has(k)) groups.set(k, { page: s.page, mode: s.mode, rounds: 0, protocols: new Set(), samples: [] })
+    const g = groups.get(k)
+    g.rounds += 1
+    g.samples.push(s)
+    for (const proto of s.protocols ?? []) g.protocols.add(proto)
+  }
+  return Array.from(groups.values()).map((g) => {
+    const out = { page: g.page, mode: g.mode, rounds: g.rounds, protocols: Array.from(g.protocols).sort() }
+    for (const m of metrics) {
+      const values = g.samples.map((s) => s[m])
+      out[m] = { median: median(values), p75: percentile(values, 75), missing: values.filter((v) => v == null).length }
+    }
+    return out
+  })
+}
+
+/**
+ * 方案 10.4 的目标值（公网域名、已登录、P75；决策 D6）。单位毫秒或个数。
+ * mode: warm = 热上下文（缓存命中），cold = 冷上下文（无缓存）。
+ */
+export const PERF_TARGETS = [
+  { page: 'today', mode: 'warm', metric: 'key', max: 2000, label: '今日关键区块可见（缓存命中）' },
+  { page: 'today', mode: 'cold', metric: 'key', max: 4000, label: '今日关键区块可见（冷）' },
+  { page: 'watch', mode: 'warm', metric: 'key', max: 2000, label: '看盘现价与五档可见（缓存命中）' },
+  { page: 'watch', mode: 'cold', metric: 'key', max: 4000, label: '看盘现价与五档可见（冷）' },
+  { page: 'cloud', mode: 'warm', metric: 'key', max: 2500, label: '云图全图画出（缓存命中）' },
+  { page: '*', mode: 'cold', metric: 'dcl', max: 2000, label: '冷加载 DOMContentLoaded' },
+  { page: '*', mode: '*', metric: 'shell', max: 1, label: '每次导航的外壳请求数' },
+  { page: 'today', mode: '*', metric: 'api', max: 6, label: '首页首屏 API 请求数' },
+]
+
+/** summary: summarizePerf 的输出。返回 [{ page, mode, label, value, max, pass, text }]（按 P75 判定）。 */
+export function evaluatePerfTargets(summary) {
+  const out = []
+  for (const target of PERF_TARGETS) {
+    for (const row of summary ?? []) {
+      if (target.page !== '*' && row.page !== target.page) continue
+      if (target.mode !== '*' && row.mode !== target.mode) continue
+      const value = row[target.metric]?.p75
+      if (value == null) continue
+      const pass = value <= target.max
+      const unit = ['shell', 'api'].includes(target.metric) ? ' 个' : 'ms'
+      out.push({
+        page: row.page, mode: row.mode, label: target.label, value, max: target.max, pass,
+        text: `${target.label} · ${row.page}/${row.mode === 'warm' ? '热' : '冷'}：P75 ${value}${unit}（目标 ≤${target.max}${unit}）`,
+      })
+    }
+  }
+  return out
 }
 
 // ---------------------------------------------------------------------------
@@ -240,13 +464,33 @@ export function runPageChecks(snapshot, options = {}) {
   const zeroWalls = findZeroWalls(snapshot?.tables, options.zeroWall)
   const zeroRows = findZeroRows(snapshot?.tables, options.zeroWall)
   const rawErrors = findRawErrors(snapshot?.visibleText)
-  return { bareCodes: bare, pendingNames: pending, zeroWalls, zeroRows, rawErrors }
+  const rawJson = findRawJson(snapshot?.visibleText)
+  // v4 P0：帮助条目、AI 卡片标记、设置页保存按钮与原生文件框（extract.mjs 的 extractUxSignals）。
+  const ux = snapshot?.ux ?? {}
+  const help = evaluateHelpCoverage(ux.blocks)
+  const aiCards = (ux.aiCards ?? []).map((card) => ({ where: card.where ?? '', verdict: classifyAICard(card), cites: card.cites ?? 0, text: truncate(card.text, 160) }))
+  const aiUnmarked = findUnmarkedAICards(ux.aiCards)
+  const settings = options.settingsGroup != null
+    ? evaluateSettingsGroup({ group: options.settingsGroup, saveButtons: ux.saveButtons, fileInputs: ux.fileInputs })
+    : evaluateSettingsGroup({ fileInputs: ux.fileInputs }) // 原生文件框在任何页面都算
+  return { bareCodes: bare, pendingNames: pending, zeroWalls, zeroRows, rawErrors, rawJson, help, aiCards, aiUnmarked, settings, saveButtons: (ux.saveButtons ?? []).length }
 }
 
 /** 自动检查发现对应的问题级别（README 第 5 节）。 */
 export function autoFindingSeverity(kind) {
-  return { rawError: 'P1', bareCode: 'P1', zeroWall: 'P1', firstScreen: 'P0', pendingName: 'P2', zeroRow: 'P2' }[kind] ?? 'P2'
+  return {
+    rawError: 'P1', bareCode: 'P1', zeroWall: 'P1', firstScreen: 'P0', pendingName: 'P2', zeroRow: 'P2',
+    aiUnmarked: 'P1', rawJson: 'P2', helpMissing: 'P2', multiSave: 'P2', nativeFile: 'P2', shellRequests: 'P2', firstScreenApi: 'P2',
+  }[kind] ?? 'P2'
 }
+
+/** 评分维度（README 第 3 节）。H、I 为 v4 新增（方案 11.2）。 */
+export const DIMENSIONS = {
+  A: '找到答案', B: '数据诚实', C: '术语可懂', D: '点击效率', E: '可信度', F: '视觉层级', G: '实时性', H: '可发现性', I: 'AI 可核对',
+}
+
+/** 场景状态：脚本能判断的“不能评”原因（报告里替代分数）。 */
+export const STATUS_LABEL = { 'not-live': '页面尚未上线', 'no-model': '未配置模型', 'not-observed': '未观察' }
 
 function truncate(text, max) {
   const s = String(text ?? '').replace(/\s+/g, ' ').trim()
