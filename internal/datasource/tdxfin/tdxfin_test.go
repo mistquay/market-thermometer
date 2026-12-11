@@ -69,7 +69,7 @@ func zipOf(t *testing.T, name string, data []byte) []byte {
 
 func sampleZip(t *testing.T) []byte {
 	return zipOf(t, "gpcw20231231.dat", buildDat(20231231, 658, []stock{
-		{"600519", map[int]float32{96: 7.4734e10, 271: 2.1567e11, 238: 1.2562e9, 314: 240403}},
+		{"600519", map[int]float32{96: 7.4734e10, 271: 2.1567e11, 238: 1.2562e9, 314: 240403, 281: 34.19, 184: 19.16, 183: 18.04, 210: 17.98}},
 		{"600519", map[int]float32{96: 1, 271: 1, 314: 240403}},                                                       // A+H 重复：取第一条
 		{"000001", map[int]float32{96: 4.6455e10, 72: 4.7233e11, 69: 0, 299: 6.9944e10, 238: 1.9406e10, 314: 240315}}, // 其他权益工具（优先股、永续债）要扣除
 		{"601318", map[int]float32{96: 8.5665e10, 72: 1.2290e12, 69: 3.2995e11, 314: 0}},
@@ -92,11 +92,17 @@ func TestParse(t *testing.T) {
 		math.Abs(*mt.NetProfitParent/7.4734e10-1) > 1e-6 || math.Abs(*mt.EquityParent/2.1567e11-1) > 1e-6 || *mt.TotalShares != float64(float32(1.2562e9)) {
 		t.Fatalf("600519: %+v", mt)
 	}
+	if mt.ROE == nil || math.Abs(*mt.ROE-34.19) > 1e-4 || math.Abs(*mt.ProfitYoY-19.16) > 1e-4 || math.Abs(*mt.RevenueYoY-18.04) > 1e-4 || math.Abs(*mt.DebtRatio-17.98) > 1e-4 {
+		t.Fatalf("600519 ratios: %+v", mt)
+	}
 	pa := reports[1]
 	if pa.Code != "000001" || pa.Published != "2024-03-15" || math.Abs(*pa.EquityParent/(4.7233e11-6.9944e10)-1) > 1e-5 {
 		t.Fatalf("000001 common equity from 072−069−299: %+v", pa)
 	}
 	pingan := reports[2]
+	if pingan.ROE != nil || pingan.DebtRatio != nil { // 文件里为 0 的指标视为缺失
+		t.Fatalf("601318 ratios must be empty: %+v", pingan)
+	}
 	if pingan.Published != "" || math.Abs(*pingan.EquityParent/(1.2290e12-3.2995e11)-1) > 1e-5 || pingan.TotalShares != nil {
 		t.Fatalf("601318: %+v %v", pingan, *pingan.EquityParent)
 	}

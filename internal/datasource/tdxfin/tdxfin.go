@@ -14,6 +14,9 @@
 //     238 总股本（股）、314 财报公告日期（YYMMDD）。
 //   - 净资产按“归属于普通股股东”口径：271 − 299。银行、券商与发了永续债的公司其他权益工具很大，
 //     不扣除时 PB 比主流行情软件低 7%–35%（2026-12-10 与腾讯行情 313 只抽样：扣除后 91% 误差 ≤1%，不扣 81%）。
+//   - 财务指标（百分点）：281 加权净资产收益率、184 归母净利润同比、183 营业收入同比、210 资产负债率。
+//     2026-12-11 与东财数据中心（WEIGHTAVG_ROE、SJLTZ、YSTZ、DEBT_ASSET_RATIO、NOTICE_DATE）核对 2016–2025 年四个报告期
+//     各 43 只：每项 39–43 只一致（差异为事后更正）；006 是摊薄 ROE，与东财口径不同，不用。
 //   - 同一代码可能出现多次（A+H、A+B 公司），内容相同，取第一条。
 package tdxfin
 
@@ -62,6 +65,10 @@ const (
 	fieldEquityParent  = 271
 	fieldOtherEquity   = 299
 	fieldPublishedDate = 314
+	fieldRevenueYoY    = 183
+	fieldProfitYoY     = 184
+	fieldDebtRatio     = 210
+	fieldROEWeighted   = 281
 )
 
 // File 是清单中的一个财务文件。
@@ -212,6 +219,13 @@ func parseDat(b []byte) ([]ds.FinReport, error) {
 		if v := field(fieldTotalShares); v > 0 {
 			r.TotalShares = &v
 		}
+		ratio := func(n int) *float64 { // 百分点；恰为 0 视为缺失（文件里没有的字段都是 0）
+			if v := field(n); v != 0 {
+				return &v
+			}
+			return nil
+		}
+		r.ROE, r.ProfitYoY, r.RevenueYoY, r.DebtRatio = ratio(fieldROEWeighted), ratio(fieldProfitYoY), ratio(fieldRevenueYoY), ratio(fieldDebtRatio)
 		if r.NetProfitParent == nil && r.EquityParent == nil {
 			continue
 		}
