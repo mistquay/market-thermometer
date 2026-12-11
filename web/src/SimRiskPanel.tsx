@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { ShieldAlert, ShieldCheck } from 'lucide-react'
 import { api, ApiError, type SimRiskRules, type SimRiskUsage } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
+import { HelpTip } from './ui/HelpTip'
 import { EMPTY_RISK_RULES, formatCodeList, parseCodeList, quotaBars, riskSummary, type QuotaBar } from './simRisk'
 
 type Draft = { maxDailyBuy: string; maxPositionPct: string; maxDailyOrders: string; whitelist: string; blacklist: string; rejectST: boolean }
@@ -87,6 +88,7 @@ export default function SimRiskPanel({ usage, names, onChanged }: { usage?: SimR
       <div className="panel-head border-b border-[var(--line)]">
         {rules?.halted ? <ShieldAlert className="h-4 w-4 text-[var(--bad)]" /> : <ShieldCheck className="h-4 w-4 text-[var(--ok)]" />}
         <strong>风控额度</strong>
+        <HelpTip helpKey="risk-quota" label="风控额度" />
         <span className="muted small">{usage ? `${usage.date.slice(5)} · ` : ''}与下单时的风控检查同口径，所有下单路径都经过它</span>
         <span className="ml-auto" />
         {rules && !draft && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setDraft(toDraft(rules))}>编辑规则</button>}
