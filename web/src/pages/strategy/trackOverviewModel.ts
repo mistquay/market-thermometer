@@ -111,3 +111,32 @@ export function zeroSignalReason(degradedDays: number): string {
   return '历史上还没有触发过正式信号：这套规则设计上每年只有 1–3 次，冷清的年份可能一次都没有。'
 }
 
+
+/**
+ * v4 P12：每行“为什么这样分档”的展开说明（来自后端 trackTier 的固定规则，不是 AI）。
+ * 返回两句：第一句是这一行的证据（回测超额、上线样本），第二句是命中的那条规则。
+ */
+export function tierExplain(row: TrackOverviewRow, minSamples = 30): [string, string] {
+  const bt = row.backtest
+  const btEx = bt.available && bt.excess != null ? bt.excess : null
+  const liveEx = row.sufficient && row.live.available && row.live.excess != null ? row.live.excess : null
+  const evidence: string[] = []
+  evidence.push(btEx == null ? `回测：${bt.note ?? '没有回测'}` : `回测超额 ${pct(btEx)}（${bt.excessOf}）`)
+  if (row.liveCount === 0) evidence.push('上线：还没有记录')
+  else if (!row.sufficient) evidence.push(`上线：已累计 ${group(row.liveCount)} 次，满 ${minSamples} 次到期才算数`)
+  else evidence.push(liveEx == null ? `上线：${group(row.live.samples)} 次已到期` : `上线：${group(row.live.samples)} 次已到期，${row.live.excessOf} ${pct(liveEx)}`)
+
+  let rule: string
+  if (row.tier === 'avoid') {
+    rule = btEx != null && btEx < 0
+      ? '命中规则：回测跑输基线 → 不建议参考（回测或上线任何一份充足的证据跑输，就不建议照着做）'
+      : `命中规则：上线满 ${minSamples} 次到期后平均跑输 → 不建议参考`
+  } else if (row.tier === 'trust') {
+    rule = `命中规则：上线满 ${minSamples} 次到期且平均跑赢${btEx != null ? '、回测也跑赢' : ''} → 值得信`
+  } else if (btEx != null && btEx > 0) {
+    rule = `命中规则：只有回测跑赢、上线不满 ${minSamples} 次时最多“待观察”——回测是过去，上线战绩才说明它现在还管用`
+  } else {
+    rule = '命中规则：没有跑输的证据，也还没有足够样本证明它管用 → 待观察'
+  }
+  return [`${evidence.join('；')}。`, rule]
+}
