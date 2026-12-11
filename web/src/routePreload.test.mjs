@@ -124,5 +124,5 @@ test('the preload table is injected right before the boot script (ahead of every
   assert.ok(table < built.indexOf('rel="stylesheet"'))
   const context = { window: {} }
   vm.runInNewContext(/<script id="mt-route-preload">([\s\S]*?)<\/script>/.exec(built)[1], context)
-  assert.deepEqual(context.window.__MT_PRELOAD_TABLE__.r, { '': 'overview' })
+  assert.equal(JSON.stringify(context.window.__MT_PRELOAD_TABLE__.r), JSON.stringify({ '': 'overview' })) // vm 里的对象原型不同，按 JSON 比
 })
