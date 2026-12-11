@@ -619,7 +619,7 @@ export default function ValuationPage() {
 
       <div className="grid gap-3 md:grid-cols-2">
         <section className="panel min-w-0 p-4" aria-label="情绪温度计">
-          <h2 className="m-0 flex items-center gap-1.5 text-sm font-semibold"><Thermometer size={15} className="text-[var(--accent)]" />情绪温度计</h2>
+          <h2 className="m-0 flex items-center gap-1.5 text-base font-semibold"><Thermometer size={15} className="text-[var(--accent)]" />情绪温度计</h2>
           {d.tS === null ? <div className="mt-3 grid gap-1.5">
             <InsufficientState compact title="今日温度暂时算不出"
               missing={temperatureLacking}
@@ -641,7 +641,7 @@ export default function ValuationPage() {
         </section>
 
         <section className="panel flex min-w-0 flex-col gap-2 p-4" aria-label="宏观估值与股债利差">
-          <h2 className="m-0 flex items-center gap-1.5 text-sm font-semibold"><TrendingUp size={15} className="text-[var(--accent)]" />宏观估值与股债利差</h2>
+          <h2 className="m-0 flex items-center gap-1.5 text-base font-semibold"><TrendingUp size={15} className="text-[var(--accent)]" />宏观估值与股债利差</h2>
           {valuationMissing ? <div className="grid gap-1.5">
             <InsufficientState compact title="估值水位暂时算不出"
               missing={valuationLacking}
@@ -675,7 +675,7 @@ export default function ValuationPage() {
       {erpOpen && !valuationMissing && <ERPChart id="overview-erp" modelERP={modelERP} />}
 
       <section className="panel overflow-hidden" aria-label="四维市场体检">
-        <h2 className="m-0 border-b border-[var(--line)] px-4 py-2 text-sm font-semibold">四维市场体检</h2>
+        <h2 className="m-0 border-b border-[var(--line)] px-4 py-2 text-base font-semibold">四维市场体检</h2>
         <div className="grid grid-cols-2 gap-px bg-[var(--line)] md:grid-cols-4">
           {dimList.map(x => {
             const z = zoneOf(x.score)

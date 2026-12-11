@@ -38,7 +38,7 @@ export function RankPanel({ breadth, live }: { breadth: HomeBreadth | undefined;
   return (
     <section className="panel" aria-label="涨跌榜" data-ux-block="rank">
       <div className="panel-head border-b border-[var(--line)]">
-        <h2 className="m-0 text-sm font-semibold">涨跌榜</h2>
+        <h2 className="m-0 text-base font-semibold">涨跌榜</h2>
         <div className="ml-auto seg" role="group" aria-label="榜单">
           {RANKS.map((r) => <button key={r.type} type="button" aria-pressed={type === r.type} onClick={() => setType(r.type)}>{r.label}</button>)}
         </div>
@@ -85,7 +85,7 @@ export function UnusualPanel({ live }: { live: boolean }) {
   return (
     <section className="panel" aria-label="盘中异动" data-ux-block="unusual">
       <div className="panel-head border-b border-[var(--line)]">
-        <h2 className="m-0 text-sm font-semibold">盘中异动</h2>
+        <h2 className="m-0 text-base font-semibold">盘中异动</h2>
         <span className="muted text-xs">每 20 秒</span>
         <div className="ml-auto seg" role="group" aria-label="异动范围">
           <button type="button" aria-pressed={!mineOnly} onClick={() => setMineOnly(false)}>全部</button>
@@ -129,7 +129,7 @@ export function WatchworthyPanel() {
   return (
     <section className="panel" aria-label="值得关注" data-ux-block="watchworthy">
       <div className="panel-head border-b border-[var(--line)]">
-        <h2 className="m-0 text-sm font-semibold">值得关注</h2>
+        <h2 className="m-0 text-base font-semibold">值得关注</h2>
         <span className="muted text-xs">不在自选里 · 带历史战绩</span>
         <a className="ml-auto text-xs" href={pageHref('screener')}>选股 →</a>
       </div>
@@ -180,7 +180,7 @@ export function WeekEventsPanel({ codes, names }: { codes: string[]; names: Reco
   return (
     <section className="panel" aria-label="本周与我相关的事件" data-ux-block="week-events">
       <div className="panel-head border-b border-[var(--line)]">
-        <h2 className="m-0 text-sm font-semibold">本周与我相关的事件</h2>
+        <h2 className="m-0 text-base font-semibold">本周与我相关的事件</h2>
         <span className="muted text-xs">持仓与自选 · 7 天内</span>
         <a className="ml-auto text-xs" href={pageHref('calendar')}>事件日历 →</a>
       </div>

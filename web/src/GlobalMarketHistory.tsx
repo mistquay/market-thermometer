@@ -50,7 +50,7 @@ export default function GlobalMarketHistory({ from, hs300 }: { from: string; hs3
       }),
     }} />}
     {data?.series.US10Y && (rateDates.length > 0 ? <>
-      <h3 className="mt-4 text-sm font-semibold">中美10年期国债利差</h3>
+      <h3 className="mt-4 text-base font-semibold">中美10年期国债利差</h3>
       <EChart height={240} option={{
         tooltip: { trigger: 'axis' }, grid: { left: 62, right: 22, top: 25, bottom: 35 },
         xAxis: { type: 'category', data: rateDates }, yAxis: { type: 'value', name: '基点', scale: true },

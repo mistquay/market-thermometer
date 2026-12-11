@@ -59,7 +59,7 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
   })
   return <section className="panel overflow-hidden" aria-label="模拟盘策略跟随">
     <div className="panel-head flex-wrap border-b border-[var(--line)]">
-      <h2 className="m-0 text-sm font-semibold">模拟盘策略跟随</h2>
+      <h2 className="m-0 text-base font-semibold">模拟盘策略跟随</h2>
       <span className="muted text-xs">收盘同步和撮合结束后评估</span>
     </div>
     <form onSubmit={save} className="flex flex-wrap items-end gap-3 p-4 text-sm">
@@ -129,7 +129,7 @@ export function SimAttributionPanel({ view }: { view: SimView }) {
   const sold = (result?.items ?? []).some((row) => row.sales > 0)
   return <section className="panel overflow-hidden" aria-label="持仓收益归因">
     <div className="panel-head flex-wrap border-b border-[var(--line)]">
-      <h2 className="m-0 text-sm font-semibold">持仓收益归因</h2>
+      <h2 className="m-0 text-base font-semibold">持仓收益归因</h2>
       {result?.asOf && <span className="muted text-xs">截至 {result.asOf} · 账户净盈亏 {signedMoney(result.equity - result.initialCash)} 元</span>}
     </div>
     {error ? <p className="error m-3" role="alert">{error}</p> : result && option ? <>

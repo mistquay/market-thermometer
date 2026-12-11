@@ -51,7 +51,7 @@ export default function WorkspaceTransfer({ onRestored }: { onRestored: () => vo
 
   return <section className="panel overflow-hidden" aria-label="投研工作区备份">
     <div className="panel-head flex-wrap border-b border-[var(--line)]">
-      <h2 className="m-0 text-sm font-semibold">投研工作区备份</h2>
+      <h2 className="m-0 text-base font-semibold">投研工作区备份</h2>
       <a href="/api/workspace/export" download="market-thermometer-workspace.json" className="btn ml-auto no-underline"><Download className="h-3.5 w-3.5" aria-hidden />导出投研工作区</a>
     </div>
     <div className="grid gap-3 p-4 text-sm">

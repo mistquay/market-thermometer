@@ -50,7 +50,7 @@ function DomainCard({ domain, fixing, note, onFix }: {
   return (
     <article className="grid content-start gap-2 bg-[var(--panel)] p-4" aria-label={domain.label}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="m-0 text-sm font-semibold">{domain.label}</h3>
+        <h3 className="m-0 text-base font-semibold">{domain.label}</h3>
         <span className={`tag tag-${domain.syncing ? 'muted' : healthTone(domain.status)}`}>{domain.syncing ? '补齐中' : HEALTH_STATUS_TEXT[domain.status]}</span>
       </div>
       {reason && <p className="m-0 text-xs text-[var(--ink-2)]">{reason}</p>}

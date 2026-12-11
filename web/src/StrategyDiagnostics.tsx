@@ -2,17 +2,18 @@ import { fmtNumber, pct, signedPct } from './fmt'
 import { useMemo, useState, type FormEvent } from 'react'
 import { api, type CustomBacktestResult, type CustomRule, type CustomSpec, type CustomStrategyItem, type DiagnosticsConfig, type RotationSpec, type ScanAxis, type ScanResult, type StrategyDiagnosticsResult, type YearlyStat } from './api'
 import EChart from './EChart'
+import { Delta } from './ui/Delta'
+import { Panel } from './ui/Panel'
 import { useChartTheme } from './hooks/useChartTheme'
 
 
 export function StrategyYearly({ years }: { years: YearlyStat[] }) {
   if (!years.length) return null
-  return <section className="panel p-4">
-    <h2 className="mt-0 text-base font-semibold">分年度收益</h2>
-    <div className="table-scroll"><table className="table static"><thead><tr><th>年度</th><th>策略</th><th>基准</th><th>超额</th><th>最大回撤</th></tr></thead><tbody>
-      {years.map((row) => <tr key={row.year}><th scope="row">{row.year}</th><td>{signedPct(row.return)}</td><td>{signedPct(row.benchmark)}</td><td>{signedPct(row.excess)}</td><td>{pct(row.maxDD)}</td></tr>)}
+  return <Panel title="分年度收益">
+    <div className="table-scroll"><table className="table static"><thead><tr><th>年度</th><th className="num">策略</th><th className="num">基准</th><th className="num">超额</th><th className="num">最大回撤</th></tr></thead><tbody>
+      {years.map((row) => <tr key={row.year}><th scope="row">{row.year}</th><td className="num"><Delta value={row.return} digits={1} /></td><td className="num"><Delta value={row.benchmark} digits={1} /></td><td className="num"><Delta value={row.excess} digits={1} /></td><td className="num">{pct(row.maxDD)}</td></tr>)}
     </tbody></table></div>
-  </section>
+  </Panel>
 }
 
 const labels = { return: '收益', sharpe: '夏普比率', maxDD: '最大回撤' }
@@ -94,7 +95,7 @@ export default function StrategyDiagnostics({ spec, saved }: { spec: CustomSpec;
   return <section className="panel p-4">
     <h2 className="mt-0 text-base font-semibold">策略稳健性检验</h2>
     {error && <div className="error" role="alert">{error}</div>}
-    <h3 className="mt-3 text-sm font-semibold">参数扫描</h3>
+    <h3 className="mt-3 text-base font-semibold">参数扫描</h3>
     <div className="flex flex-wrap items-end gap-3 text-xs">
       <label className="grid gap-1">横轴参数<select value={effectiveX.key} onChange={(e) => {
         setX(options.find((o) => o.key === e.target.value))
@@ -109,12 +110,12 @@ export default function StrategyDiagnostics({ spec, saved }: { spec: CustomSpec;
       <label className="justify-self-start">热力图指标 <select value={metric} onChange={(e) => setMetric(e.target.value as keyof typeof labels)}>
         {Object.entries(labels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select></label>
-      <div className="table-scroll"><table className="table static"><caption>{scan.axisLabels.join(' × ')}</caption><thead><tr><th>参数值</th>{scan.result.axes[0].values.map((value) => <th key={value}>{value}</th>)}</tr></thead><tbody>
-        {scan.result.cells.map((row, index) => <tr key={index}><th scope="row">{scan.result.axes[1]?.values[index] ?? '结果'}</th>{row.map((cell, column) => <td key={column} style={{ backgroundColor: `color-mix(in srgb, var(--accent) ${high > low ? 7 + (cell[metric] - low) / (high - low) * 27 : 12}%, var(--panel))` }}>{metric === 'sharpe' ? fmtNumber(cell[metric],2) : pct(cell[metric])}</td>)}</tr>)}
+      <div className="table-scroll"><table className="table static"><caption>{scan.axisLabels.join(' × ')}</caption><thead><tr><th>参数值</th>{scan.result.axes[0].values.map((value) => <th key={value} className="num">{value}</th>)}</tr></thead><tbody>
+        {scan.result.cells.map((row, index) => <tr key={index}><th scope="row">{scan.result.axes[1]?.values[index] ?? '结果'}</th>{row.map((cell, column) => <td key={column} className="num" style={{ backgroundColor: `color-mix(in srgb, var(--accent) ${high > low ? 7 + (cell[metric] - low) / (high - low) * 27 : 12}%, var(--panel))` }}>{metric === 'sharpe' ? fmtNumber(cell[metric],2) : pct(cell[metric])}</td>)}</tr>)}
       </tbody></table></div>
     </div>}
     <WalkForwardDiagnostics spec={spec} axis={effectiveX} axisLabel={effectiveX.label} candidates={xValues} />
-    <h3 className="mt-5 text-sm font-semibold">已保存策略对比</h3>
+    <h3 className="mt-5 text-base font-semibold">已保存策略对比</h3>
     <div className="flex flex-wrap items-center gap-3 text-xs">
       {saved.length < 2 && <span className="muted">保存至少两条策略后可对比。</span>}
       {saved.map((item) => <label className="flex items-center gap-1.5" key={item.id}><input type="checkbox" checked={ids.includes(item.id)} disabled={ids.length >= 4 && !ids.includes(item.id)} onChange={(e) => setIDs(e.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id))} />{item.name}</label>)}
@@ -125,7 +126,7 @@ export default function StrategyDiagnostics({ spec, saved }: { spec: CustomSpec;
         const byDate = new Map((result.dates ?? []).map((date, index) => [date, result.equity[index]]))
         return { name, type: 'line', showSymbol: false, data: calendar.map((date) => byDate.get(date) ?? null) }
       }) }} />
-      <div className="table-scroll"><table className="table static"><thead><tr><th>策略</th><th>实际区间</th><th>收益</th><th>夏普</th><th>最大回撤</th></tr></thead><tbody>{compared.map(({ id, name, result }) => <tr key={id}><th scope="row">{name}</th><td>{result.from} 至 {result.to}</td><td>{signedPct(result.summary.totalRet)}</td><td>{fmtNumber(result.summary.sharpe,2)}</td><td>{pct(result.summary.maxDD)}</td></tr>)}</tbody></table></div>
+      <div className="table-scroll"><table className="table static"><thead><tr><th>策略</th><th>实际区间</th><th className="num">收益</th><th className="num">夏普</th><th className="num">最大回撤</th></tr></thead><tbody>{compared.map(({ id, name, result }) => <tr key={id}><th scope="row">{name}</th><td className="mono whitespace-nowrap">{result.from} 至 {result.to}</td><td className="num"><Delta value={result.summary.totalRet} digits={1} /></td><td className="num">{fmtNumber(result.summary.sharpe,2)}</td><td className="num">{pct(result.summary.maxDD)}</td></tr>)}</tbody></table></div>
     </>}
   </section>
 }
@@ -201,7 +202,7 @@ function WalkForwardDiagnostics({ spec, axis, axisLabel, candidates, isRotation 
   }, [result, chartTheme])
 
   return <div className="mt-5 border-t border-[var(--line)] pt-3">
-    <h3 className="mt-0 text-sm font-semibold">走步前向与蒙特卡洛压力测试</h3>
+    <h3 className="mt-0 text-base font-semibold">走步前向与蒙特卡洛压力测试</h3>
     <form onSubmit={run} className="flex flex-wrap items-end gap-3 text-xs">
       {([
         { label: '训练窗口（月）', value: trainMonths, set: setTrain }, { label: '测试窗口（月）', value: testMonths, set: setTest },

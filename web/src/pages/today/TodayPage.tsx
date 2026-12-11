@@ -152,10 +152,10 @@ export default function TodayPage() {
       <div className="today-r4">
         <WeekEventsPanel codes={mineCodes} names={mineNames} />
         {(phase === 'post' || phase === 'holiday') ? <section className="panel" aria-label="今日复盘" data-ux-block="brief">
-          <div className="panel-head border-b border-[var(--line)]"><h2 className="m-0 text-sm font-semibold">今日复盘</h2><span className="muted text-xs">盘后投研简报</span></div>
+          <div className="panel-head border-b border-[var(--line)]"><h2 className="m-0 text-base font-semibold">今日复盘</h2><span className="muted text-xs">盘后投研简报</span></div>
           <div className="p-3"><ResearchBrief /></div>
         </section> : <section className="panel" aria-label="今日复盘" data-ux-block="brief">
-          <div className="panel-head border-b border-[var(--line)]"><h2 className="m-0 text-sm font-semibold">今日复盘</h2></div>
+          <div className="panel-head border-b border-[var(--line)]"><h2 className="m-0 text-base font-semibold">今日复盘</h2></div>
           <p className="muted m-0 p-3 text-xs">收盘后（15:00 之后）这里显示今天的盘后投研简报；往日简报在<a href="#/research/valuation?tab=brief">估值与复盘</a>。</p>
         </section>}
       </div>

@@ -50,7 +50,7 @@ export default function ResearchBrief({ initialDate = '' }: { initialDate?: stri
       {report.narrative && <p className="m-0 whitespace-pre-line text-sm">{report.narrative}</p>}
       <div className="grid gap-4 sm:grid-cols-2">
         {report.sections.map((section) => <div className="border-t border-[var(--line)] pt-2" key={section.title}>
-          <h3 className="m-0 text-sm font-semibold">{section.title}</h3>
+          <h3 className="m-0 text-base font-semibold">{section.title}</h3>
           <ul className="mt-2 space-y-1 text-xs">{section.lines.map((line, index) => <li key={index}>{line}</li>)}</ul>
         </div>)}
       </div>

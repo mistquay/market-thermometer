@@ -88,7 +88,7 @@ export default function ERPChart({ id, modelERP }: { id?: string; modelERP?: { p
   return (
     <section className="panel min-w-0" id={id} aria-label="股债利差历史">
       <div className="panel-head flex-wrap gap-3 border-b border-[var(--line)]">
-        <h2 className="m-0 text-sm font-semibold">股债利差历史</h2>
+        <h2 className="m-0 text-base font-semibold">股债利差历史</h2>
         <div className="flex flex-wrap items-center gap-2">
           <select aria-label="ERP 宽基指数" value={code} onChange={(e) => setCode(e.target.value)}>
             {INDICES.map(([value, label]) => <option value={value} key={value}>{label}</option>)}

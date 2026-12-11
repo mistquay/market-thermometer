@@ -36,7 +36,7 @@ export function PositionPanel({ data, error, onFix, fixBusy, fixMessage }: {
   return (
     <section className="panel" aria-label="仓位建议" data-ux-block="position">
       <div className="panel-head border-b border-[var(--line)]">
-        <h2 className="m-0 text-sm font-semibold">仓位建议</h2>
+        <h2 className="m-0 text-base font-semibold">仓位建议</h2>
         <span className="muted text-xs">{data?.index ?? '沪深300'} · 收盘后更新{d?.date ? ` · ${d.date.slice(5)}` : ''}</span>
       </div>
       <div className="px-3 py-2">
@@ -99,7 +99,7 @@ export function DataStatusPanel({ health, error, fixing, onFix }: {
   return (
     <section className="panel" aria-label="数据状态" data-ux-block="data-status">
       <div className="panel-head border-b border-[var(--line)]">
-        <h2 className="m-0 text-sm font-semibold">数据状态</h2>
+        <h2 className="m-0 text-base font-semibold">数据状态</h2>
         <span className="muted text-xs">{health ? (groups.problems.length ? `${groups.problems.length} 项需要处理` : health.initializing ? '首次初始化中' : '全部正常') : ''}</span>
         <a className="ml-auto text-xs" href={pageHref('data')}>健康中心 →</a>
       </div>

@@ -106,7 +106,7 @@ export function OnboardingModal({
           {step === 1 && (
             <div className="space-y-4">
               <div>
-                <h3 className="m-0 text-sm font-semibold text-[var(--ink)]">1. 选择你想在顶部导航显示的功能模块</h3>
+                <h3 className="m-0 text-base font-semibold text-[var(--ink)]">1. 选择你想在顶部导航显示的功能模块</h3>
                 <p className="mt-1 mb-0 text-xs text-[var(--ink-2)]">
                   「今日市场」和「选股与看盘」始终保留。把暂时用不到的进阶功能关掉，界面会清爽很多：
                 </p>

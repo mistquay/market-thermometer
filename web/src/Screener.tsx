@@ -647,7 +647,7 @@ export default function Screener() {
         </div>
         {!isFundOnly && <div className="border-t border-[var(--line)] p-4" role="group" aria-label="基本面与红利">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="m-0 text-sm font-semibold">基本面与红利{coverage?.covered ? <span className="ml-2 text-xs font-normal text-[var(--ink-3)]">财报仅覆盖 {coverage.covered.toLocaleString('zh-CN')} 只（自选 / 持仓 / 市值前 300）</span> : null}</h2>
+            <h2 className="m-0 text-base font-semibold">基本面与红利{coverage?.covered ? <span className="ml-2 text-xs font-normal text-[var(--ink-3)]">财报仅覆盖 {coverage.covered.toLocaleString('zh-CN')} 只（自选 / 持仓 / 市值前 300）</span> : null}</h2>
             <div className="flex flex-wrap items-end gap-2 text-xs">
               <label className="grid gap-1">
                 起始报告期
