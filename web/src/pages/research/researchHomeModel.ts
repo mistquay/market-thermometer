@@ -1,5 +1,6 @@
 // V16：研究区首页（#/research）的卡片清单，纯数据与纯函数，供 node --test 直接导入（只用可擦除的类型语法）。
 // 卡片顺序、名称与模块开关都从 navigationModel 推导；这里只补“帮你做什么”的白话说明。
+// v4 P5：加密与 Polymarket 移到一级入口“加密与预测”（决策 D2），研究首页不再有“全球市场”分组。
 import { disabledModuleOf, pageHref, pageMeta, visibleSubpages, WORKSPACES } from '../../navigationModel.ts'
 import { MODULE_DEFS } from '../../moduleCatalog.ts'
 
@@ -63,15 +64,6 @@ export const RESEARCH_GROUPS: ResearchGroupDef[] = [
     tools: [
       { path: 'ai', benefit: 'time', desc: '用大白话问本地的估值、回测和选股数据；只读，不会替你下单。' },
       { path: 'notes', benefit: 'time', desc: '汇总在个股、基金、组合等处写下的复盘笔记，支持全文检索，一键回到对应标的。' },
-    ],
-  },
-  {
-    key: 'global',
-    title: '全球市场',
-    lead: '和 A 股主线无关，默认关闭；需要时一键启用，随时可在系统设置里关掉。',
-    tools: [
-      { path: 'crypto', benefit: 'time', desc: 'BTC、ETH 等加密货币 7×24 小时行情与本地多周期 K 线。' },
-      { path: 'predict', benefit: 'time', desc: 'Polymarket 全球二元预测事件的概率、盘口深度与套利监控。' },
     ],
   },
 ]
