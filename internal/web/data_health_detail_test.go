@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -26,12 +27,19 @@ func TestIndexHealthNamesLaggingIndices(t *testing.T) {
 		if i == len(ds.MajorIndices)-1 {
 			date, lagName = "2026-12-09", def.Name
 		}
+		if def.Code == "000300" {
+			// 沪深300 没有 index_bar，只有核心指标收盘价：不能算成“没有日线”
+			if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "tencent", []ds.Point{{Date: date, Value: 3989}}, now); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
 		if err := st.UpsertIndexBars(ctx, def.Code, "test", []ds.IndexDailyBar{{Date: date, Close: 1000}}, now); err != nil {
 			t.Fatal(err)
 		}
 	}
 	d := (&Server{store: st}).indexHealth(ctx, now, false, "2026-12-11")
-	if d.Status != job.HealthPartial || !strings.Contains(d.Detail, lagName+"（停在 2026-12-09）") {
+	if d.Status != job.HealthPartial || !strings.Contains(d.Detail, lagName+"（停在 2026-12-09）") || strings.Contains(d.Detail, "没有日线") || !strings.HasPrefix(d.Detail, fmt.Sprintf("%d / %d", len(ds.MajorIndices)-1, len(ds.MajorIndices))) {
 		t.Fatalf("index health = %s %q", d.Status, d.Detail)
 	}
 }

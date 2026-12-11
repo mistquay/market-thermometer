@@ -357,6 +357,10 @@ func (s *Server) indexHealth(ctx context.Context, now time.Time, global bool, ex
 		}
 		total++
 		last := dates[def.Code]
+		if last == "" && def.Code == "000300" {
+			// 沪深300 的策略指数日线直接复用核心指标“沪深300 收盘价”（见 job.strategyIndexBars），index_bar 里本来就没有
+			last, _ = s.store.LastDate(ctx, ds.CNHS300Close)
+		}
 		if last != "" {
 			covered++
 			d.Latest = max(d.Latest, last)
