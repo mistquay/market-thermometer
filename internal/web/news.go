@@ -159,9 +159,9 @@ func newsCodeKind(code string) string {
 	return store.SecStock
 }
 
-// newsCounts 返回最近 24 小时各分类的事件数与未读数（资讯页左栏、顶栏铃铛共用）。
+// newsCounts 返回最近 24 小时各分类的事件数与未读数（资讯页左栏、顶栏铃铛共用）；v4 P1 起缓存 10 秒。
 func (s *Server) newsCounts(w http.ResponseWriter, r *http.Request) {
-	counts, err := s.store.NewsCounts(r.Context(), s.now(), parseInt(r.URL.Query().Get("since")))
+	counts, err := s.cachedNewsCounts(r.Context(), parseInt(r.URL.Query().Get("since")))
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
@@ -201,6 +201,7 @@ func (s *Server) newsRead(w http.ResponseWriter, r *http.Request) {
 	default:
 		_, err = s.store.MarkNewsRead(r.Context(), req.IDs, now)
 	}
+	s.newsCountsCache.invalidate() // v4 P1：已读状态变了，缓存的未读数作废
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return

@@ -123,3 +123,20 @@ func joinTilde(f []string) string {
 	}
 	return s
 }
+
+// v4 P1：连接内退订后 Forget，再订阅时第一笔重新按全量推送。
+func TestDeltaStateForget(t *testing.T) {
+	var d DeltaState
+	d.Forget("quote:stock:600519") // 空状态上调用不出错
+	q := Quote{Kind: "stock", Code: "600519", Name: "贵州茅台", Price: 1500, Seq: 1}
+	d.Encode("quote:stock:600519", q)
+	q.Seq = 2
+	if again := d.Encode("quote:stock:600519", q); again["full"] != nil {
+		t.Fatalf("second encode must be a delta: %v", again)
+	}
+	d.Forget("quote:stock:600519")
+	q.Seq = 3
+	if after := d.Encode("quote:stock:600519", q); after["full"] != true || after["name"] != "贵州茅台" {
+		t.Fatalf("after Forget the next encode must be full: %v", after)
+	}
+}
