@@ -84,3 +84,26 @@ export function changeText(ratio: number): string {
   const arrow = pct > 0 ? '▲' : pct < 0 ? '▼' : ''
   return `${arrow}${sign}${Math.abs(pct).toFixed(2)}%`
 }
+
+export type NewsNoteDraft = { target: string; title: string; content: string; tags: string }
+
+/**
+ * 从资讯生成研究笔记草稿（V11 详情页就地记笔记）。有关联证券时记到该证券（target 与看盘页笔记一致：kind:code），
+ * 否则记到通用笔记。内容只放标题、来源、时间、原文链接与一行“我的判断”，不搬正文（正文在资讯里随时能看）。
+ */
+export function newsNoteDraft(
+  item: { id: string; ts: number; headline: string; category?: string; sources: string[]; url?: string },
+  code: string | null,
+  labels: { category: string; sources: string },
+): NewsNoteDraft {
+  const time = new Date(item.ts + 8 * 3600_000).toISOString().slice(0, 16).replace('T', ' ')
+  const lines = [`资讯：${item.headline}`, `来源：${labels.sources} · ${time}（北京时间）`]
+  if (item.url) lines.push(`原文：${item.url}`)
+  lines.push('', '我的判断：')
+  return {
+    target: code ? `${/^(15|16|50|51|56|58)/.test(code) ? 'fund' : 'stock'}:${code}` : 'general',
+    title: Array.from(item.headline).slice(0, 120).join(''),
+    content: lines.join('\n'),
+    tags: ['资讯', labels.category].filter(Boolean).join(','),
+  }
+}

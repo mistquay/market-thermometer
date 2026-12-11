@@ -195,3 +195,28 @@ export function sourceCount(sources: readonly string[] | undefined, fallback?: s
   if (set.size === 0 && fallback) set.add(fallback)
   return Math.max(1, set.size)
 }
+
+// ---- 收起与展开（盘中复测后补充）----
+
+type FoldToast = { key: string; sticky: boolean }
+
+/** 点开一条通知后：这条移除；其余常驻的收进小条（hidden），非常驻的直接收掉（本来 8 秒就会收起，仍在铃铛里）。 */
+export function foldAfterOpen<T extends FoldToast>(toasts: T[], openedKey: string): { toasts: T[]; hidden: Set<string> } {
+  const rest = toasts.filter(toast => toast.key !== openedKey && toast.sticky)
+  return { toasts: rest, hidden: new Set(rest.map(toast => toast.key)) }
+}
+
+/**
+ * 新通知到达：用户没在输入时只展开新的这一条（已收起的留在小条里）；正在输入时紧急的进小条、其余不弹。
+ * 返回 null 表示这条不显示。
+ */
+export function revealOnPush(hidden: ReadonlySet<string>, toast: FoldToast, editing: boolean): Set<string> | null {
+  const next = new Set(hidden)
+  if (editing) {
+    if (!toast.sticky) return null
+    next.add(toast.key)
+  } else {
+    next.delete(toast.key)
+  }
+  return next
+}
