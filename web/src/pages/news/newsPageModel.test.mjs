@@ -54,3 +54,19 @@ test('changeText shows sign and arrow, not color only', () => {
   assert.equal(changeText(0), '0.00%')
   assert.equal(changeText(Number.NaN), '')
 })
+
+test('newsNoteDraft targets the related security, trims the title and keeps the news out of the body', async () => {
+  const { newsNoteDraft } = await import('./newsPageModel.ts')
+  const item = { id: 'cls:1', ts: Date.parse('2026-12-10T10:21:00+08:00'), headline: '贵州茅台：拟回购股份'.repeat(20), category: 'announcement', sources: ['cls_telegraph'], url: 'https://example.com/a' }
+  const stock = newsNoteDraft(item, '600519', { category: '公司公告', sources: '财联社' })
+  assert.equal(stock.target, 'stock:600519')
+  assert.equal(Array.from(stock.title).length, 120)
+  assert.equal(stock.tags, '资讯,公司公告')
+  assert.ok(stock.content.includes('来源：财联社 · 2026-12-10 10:21（北京时间）'))
+  assert.ok(stock.content.includes('原文：https://example.com/a'))
+  assert.ok(stock.content.endsWith('我的判断：'))
+  assert.equal(newsNoteDraft(item, '510300', { category: '', sources: '财联社' }).target, 'fund:510300')
+  const general = newsNoteDraft({ ...item, url: '' }, null, { category: '宏观', sources: '新浪' })
+  assert.equal(general.target, 'general')
+  assert.ok(!general.content.includes('原文：'))
+})

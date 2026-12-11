@@ -13,6 +13,7 @@ import { TrackRecordChip } from '../../ui/TrackRecordChip'
 import { hashHref } from '../../ui/stateViewsModel'
 import { useToast } from '../../ui/Feedback'
 import { NotifySettings } from './NotifySettings'
+import { NewsActions } from './NewsActions'
 import { LEVEL_OPTIONS, changeText, groupByTime, newsRouteHash, parseNewsRoute, stepSelection, type NewsPageState } from './newsPageModel'
 import './news.css'
 
@@ -394,9 +395,10 @@ function NewsDetail({ item, quotes, onToggleRead }: { item: NewsItem; quotes: Re
         <TrackRecordChip kind="news" horizon={5} />
         {firstCode && <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]"><span className="muted">只看 {item.names?.[firstCode] ?? firstCode}：</span><TrackRecordChip kind="news" subject={firstCode} horizon={5} /></div>}
       </div>
+      <NewsActions item={item} />
       <div className="news-actions">
         <button type="button" className="btn btn-ghost h-7 px-2 text-xs" disabled={oldItem && item.read} title={oldItem ? '24 小时前的资讯自动算已读' : undefined} onClick={onToggleRead}>{item.read ? '标为未读' : '标为已读'}（M）</button>
-        {firstCode && <a className="btn btn-ghost h-7 px-2 text-xs no-underline" href={hashHref(securityNewsHref(firstCode, item.id))}>去看盘页（设告警、记笔记）</a>}
+        {firstCode && <a className="btn btn-ghost h-7 px-2 text-xs no-underline" href={hashHref(securityNewsHref(firstCode, item.id))}>去看盘页</a>}
         <label className="flex items-center gap-1 text-[11px] text-[var(--ink-2)]">
           分类不对？
           <select className="input h-7 text-xs" value={feedback} onChange={event => sendFeedback(event.target.value)} aria-label="这条资讯应该属于哪个分类">
