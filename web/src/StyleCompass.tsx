@@ -4,7 +4,8 @@ import { ArrowUpRight } from 'lucide-react'
 import { api, type StyleGroup } from './api'
 import EChart, { cssVar } from './EChart'
 import { useTheme } from './theme'
-import { ErrorState, LoadingState } from './ui/StateViews'
+import { Delta } from './ui/Delta'
+import { Panel } from './ui/Panel'
 
 export default function StyleCompass() {
   const [groups, setGroups] = useState<StyleGroup[]>()
@@ -15,27 +16,20 @@ export default function StyleCompass() {
     return () => { active = false }
   }, [])
 
-  return <section aria-labelledby="style-compass-title" className="space-y-3">
-    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-      <h2 id="style-compass-title" className="text-lg font-semibold">市场风格罗盘</h2>
-      <span className="muted small">同日收盘比价</span>
-    </div>
-    {error ? <ErrorState error={error} /> : !groups ? <LoadingState inline label="正在读取本地风格比价…" className="px-3 py-3" />
-      : groups.length === 0 ? <div className="panel empty">暂无可对齐的指数与 ETF 日线。</div> : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
-          {groups.map(group => <StyleCard key={group.id} group={group} />)}
-        </div>
-      )}
-  </section>
+  return <Panel title="市场风格罗盘" subtitle="同日收盘比价 · 按 20 日动量判定占优，60 日方向相反时标为分歧" error={error} loading={!error && !groups} loadingLabel="正在读取本地风格比价…"
+    empty={groups?.length === 0 && { title: '暂无可对齐的指数与 ETF 日线', hint: '在「系统 → 数据健康」补齐宽基指数与 ETF 日线后自动出现。', action: { label: '去数据健康', href: '#/system/data' } }}
+    bodyClassName="grid gap-3 p-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5" data-ux-block="style-compass">
+    {groups?.map(group => <StyleCard key={group.id} group={group} />)}
+  </Panel>
 }
 
 function StyleCard({ group }: { group: StyleGroup }) {
   useTheme()
   const { id, title, left, right, etfPool, asOf, stale, behindTradingDays, momentum20, momentum60, percentile, samples, leader, series } = group
   const href = `#/backtest?${new URLSearchParams({ workbench: 'rotation', universe: etfPool.join(',') })}`
-  return <article className="panel min-w-0 space-y-2 p-3" aria-labelledby={`style-${id}`}>
+  return <article className="min-w-0 space-y-2 rounded-[var(--radius)] border border-[var(--line)] bg-[var(--panel-2)] p-3" aria-labelledby={`style-${id}`}>
     <div className="flex flex-wrap items-center justify-between gap-1">
-      <h3 id={`style-${id}`} className="font-semibold">{title}</h3>
+      <h3 id={`style-${id}`} className="m-0 text-base font-semibold">{title}</h3>
       <span className={stale ? 'muted small' : 'small text-[var(--accent)]'}>{leader}</span>
     </div>
     <div className="flex flex-wrap items-center gap-1.5 muted small mono">
@@ -51,11 +45,10 @@ function StyleCard({ group }: { group: StyleGroup }) {
     }} />}
     {series.length === 0 && <div className="muted small py-3">近一年暂无共同日线</div>}
     <dl className="grid grid-cols-3 gap-1 text-xs">
-      <div><dt className="muted">20 日</dt><dd className="mono">{signedPct(momentum20)}</dd></div>
-      <div><dt className="muted">60 日</dt><dd className="mono">{signedPct(momentum60)}</dd></div>
+      <div><dt className="muted">20 日</dt><dd><Delta value={momentum20} digits={1} /></dd></div>
+      <div><dt className="muted">60 日</dt><dd><Delta value={momentum60} digits={1} /></dd></div>
       <div title={`实际覆盖 ${samples} 个交易日`}><dt className="muted">五年分位</dt><dd className="mono">{signedPct(percentile, 0)}</dd></div>
     </dl>
-    <p className="muted m-0 text-xs">按 20 日动量判定占优，60 日方向相反时标为分歧。</p>
     <a className="btn btn-ghost" href={href} aria-label={`用${title}的 ETF 池做轮动回测`}>轮动回测 <ArrowUpRight size={13} /></a>
   </article>
 }
