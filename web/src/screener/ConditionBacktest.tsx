@@ -73,7 +73,7 @@ export default function ConditionBacktest({ filter, ready, disabledReason }: Pro
   } else if (error) {
     body = <><span className="text-[var(--ink-2)]">{error}</span><button type="button" className="btn btn-ghost h-6 px-1.5 text-xs" onClick={() => { doneJobs.current.delete(key); setRetry((n) => n + 1) }}><RotateCw className="h-3 w-3" />重试</button></>
   } else if (!job) {
-    body = <span className="text-[var(--ink-3)]">正在回测（约 2 分钟）· 条件停下来几秒后自动开始</span>
+    body = <span className="text-[var(--ink-3)]">正在回测（约 3–4 分钟）· 条件停下来几秒后自动开始</span>
   } else if (job.state === 'queued' || job.state === 'running') {
     body = <span className="text-[var(--ink-2)]" role="status">{backtestProgressText(job.state, job.position, job.elapsedMs, job.estimateSec)}</span>
   } else if (job.state === 'failed') {

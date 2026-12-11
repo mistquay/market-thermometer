@@ -34,8 +34,8 @@ const (
 	sbtMaxQueue = 4  // 排队中的任务上限（不含正在跑的）
 	sbtMaxKept  = 32 // 保留的已完成任务（结果缓存）
 	sbtTimeout  = 10 * time.Minute
-	// sbtEstimate 是界面上写的预计耗时（秒）：带筛选条件的 3 年月度截面回测实测约 1–3 分钟。
-	sbtEstimate = 120
+	// sbtEstimate 是界面上写的预计耗时（秒）：测试机临时实例（2 核上限、真实数据）带筛选条件的 3 年月度截面回测约 3.5 分钟。
+	sbtEstimate = 210
 	// sbtMinUniverse：有日线的股票少于这么多时（全市场日线还没同步完）不回测。
 	sbtMinUniverse = 1000
 )
@@ -229,7 +229,7 @@ func (s *Server) runScreenerBacktests() {
 
 // sbtSummarize 把回测结果压成摘要，并按方案战绩同一规则判断样本够不够给年化。
 func sbtSummarize(res backtest.MultiFactorResult, spec backtest.MultiFactorSpec, ranking string) *screenerBacktestSummary {
-	eligible, _ := backtest.EligiblePeriods(res)
+	eligible, largest := backtest.EligiblePeriods(res)
 	picked := 0
 	for _, r := range res.Rebalances {
 		if len(r.Picks) > 0 {
@@ -259,6 +259,9 @@ func sbtSummarize(res backtest.MultiFactorResult, spec backtest.MultiFactorSpec,
 	case eligible < backtest.MFMinPeriods:
 		out.Reason = strconv.Itoa(out.Rebalances) + " 次调仓里只有 " + strconv.Itoa(eligible) + " 次符合条件的股票够 " + strconv.Itoa(need) +
 			" 只（持股数的 2 倍），不到 " + strconv.Itoa(backtest.MFMinPeriods) + " 次，样本不够给出年化"
+		if largest < need {
+			out.Reason += "。这组条件每期最多只有 " + strconv.Itoa(largest) + " 只候选，可以放宽条件，或在多因子回测里把持股数调小再看"
+		}
 	default:
 		out.Usable = true
 	}

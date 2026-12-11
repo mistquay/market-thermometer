@@ -180,7 +180,7 @@ export function backtestKey(req: ScreenerBacktestRequest): string {
   return `${filters}|${req.sort}|${weights}`
 }
 
-/** 回测状态的一行文字（结果出来前写“正在回测（约 2 分钟）”）。 */
+/** 回测状态的一行文字（结果出来前写“正在回测（约 N 分钟）”，N 由后端按实测给出）。 */
 export function backtestProgressText(state: 'queued' | 'running', position: number, elapsedMs: number, estimateSec: number): string {
   const est = estimateSec >= 60 ? `约 ${Math.round(estimateSec / 60)} 分钟` : `约 ${estimateSec} 秒`
   if (state === 'queued') return `正在回测（${est}）· 排队中${position > 0 ? `，前面还有 ${position} 个` : ''}`

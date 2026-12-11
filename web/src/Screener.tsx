@@ -678,7 +678,7 @@ export default function Screener() {
             ))}
           </div>
           <div className="flex flex-wrap items-end gap-2 text-xs text-[var(--ink-2)]">
-            <span className="mr-auto">{coverage?.covered ? `财报仅覆盖 ${coverage.covered.toLocaleString('zh-CN')} 只（自选 / 持仓 / 市值前 300）` : '财报与分红来自后台同步'}</span>
+            <span className="mr-auto">{!coverage?.covered ? '财报与分红来自后台同步' : coverage.covered < coverage.total * 0.9 ? `财报仅覆盖 ${coverage.covered.toLocaleString('zh-CN')} / ${coverage.total.toLocaleString('zh-CN')} 只（自选 / 持仓 / 市值前 300）` : `财报覆盖 ${coverage.covered.toLocaleString('zh-CN')} 只`}</span>
             <label className="grid gap-1">
               起始报告期
               <select className={inputCls} value={reportFrom} onChange={(e) => setFundamentalFrom(e.target.value)}>
