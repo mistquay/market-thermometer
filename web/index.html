@@ -30,6 +30,76 @@
         document.documentElement.dataset.density = density
       })()
     </script>
+    <script id="mt-boot">
+      // v4 P1：首屏提速与部署切换自恢复（规则与 src/api/bootstrap.ts、src/routePreload.ts 一致，bootScript.test.mjs 校验）。
+      ;(function () {
+        var w = window
+        // 1. 部署切换：旧页面引用的分块已不在新版本里（服务端返回 404），整页刷新一次换新版本。
+        //    带 ?r= 换一个边缘缓存键，避开 Cloudflare 可能仍缓存着的旧首页；30 秒内只刷新一次，避免循环。
+        function recover() {
+          try {
+            var last = Number(sessionStorage.getItem('mt-chunk-reload-at')) || 0
+            if (Date.now() - last < 30000) return false
+            sessionStorage.setItem('mt-chunk-reload-at', String(Date.now()))
+          } catch (e) {
+            return false
+          }
+          location.replace(location.pathname + '?r=' + Date.now().toString(36) + location.hash)
+          return true
+        }
+        w.addEventListener('vite:preloadError', function (event) {
+          if (recover() && event.preventDefault) event.preventDefault()
+        })
+        w.addEventListener('error', function (event) {
+          var t = event && event.target
+          var url = t && t !== w ? String(t.src || t.href || '') : ''
+          if (url.indexOf('/assets/') >= 0 && (t.tagName === 'SCRIPT' || t.tagName === 'LINK')) recover()
+        }, true)
+        try {
+          if (/(^|[?&])r=/.test(location.search)) history.replaceState(history.state, '', location.pathname + location.hash)
+        } catch (e) {}
+
+        // 2. 外壳首屏数据：不等入口分块，先发 /api/bootstrap（src/api/bootstrap.ts 接管结果）。
+        try {
+          var stored = null
+          try { stored = localStorage.getItem('mt-news-bell-seen-at') } catch (e) {}
+          var since = Math.floor(Number(stored))
+          if (!(since > 0)) since = Math.floor(Date.now() - 7200000)
+          w.__MT_BOOTSTRAP__ = {
+            since: since,
+            promise: fetch('/api/bootstrap?since=' + since, { credentials: 'same-origin' }).then(
+              function (r) { return r.ok ? r.json() : null },
+              function () { return null }
+            )
+          }
+        } catch (e) {}
+
+        // 3. 当前页面的分块与入口同层下载：构建时在本脚本之前注入预加载表（mt-route-preload，见 src/routePreload.ts）。
+        //    本脚本必须在所有样式表之前：样式表之后的内联脚本要等样式表下载完才执行。
+        var m = w.__MT_PRELOAD_TABLE__
+        if (m && m.r && m.p && m.f) {
+          try {
+            var seg = location.hash.replace(/^#\/?/, '').split('?')[0].split('/')
+            var page = m.r[seg.slice(0, 2).join('/')] || m.r[seg[0]] || m.r['']
+            var list = (page && m.p[page]) || []
+            for (var i = 0; i < list.length; i++) {
+              var href = m.f[list[i]]
+              if (!href) continue
+              var link = document.createElement('link')
+              if (/\.css$/.test(href)) {
+                link.rel = 'preload'
+                link.as = 'style'
+              } else {
+                link.rel = 'modulepreload'
+                link.crossOrigin = ''
+              }
+              link.href = href
+              document.head.appendChild(link)
+            }
+          } catch (e) {}
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>
