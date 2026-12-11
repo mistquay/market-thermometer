@@ -6,7 +6,7 @@ import { cryptoHash, readPaletteVisits, rememberPaletteVisit, strategyHash, type
 import { pageHref, resolveHash } from './navigationModel'
 import { aiPageContext, openAIDrawer } from './aiChat'
 import {
-  actionEntries, arrangePalette, askAIEntry, askAIQuestion, BACKTEST_TARGET_LINK, matchScore, normalizeQuery, settingEntries,
+  actionEntries, arrangePalette, askAIEntry, askAIQuestion, matchScore, normalizeQuery, settingEntries,
   type PaletteEntry, type PaletteTarget,
 } from './paletteActions'
 import { useAIConfigState } from './ui/useAIConfig'
@@ -104,7 +104,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     return () => { request.abort(); window.clearTimeout(timer) }
   }, [securityQuery])
 
-  const env = useMemo(() => ({ pages: new Set(items.map((item) => item.path)), backtestTarget: BACKTEST_TARGET_LINK }), [items])
+  const env = useMemo(() => ({ pages: new Set(items.map((item) => item.path)) }), [items])
 
   const commands = useMemo((): PaletteEntry[] => {
     const belongsToEnabledPage = (href: string) => env.pages.has(resolveHash(href).page)

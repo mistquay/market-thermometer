@@ -85,17 +85,12 @@ export function askAIEntry(query: string, config: AIConfigState): PaletteEntry {
 
 // ---- 动作 ----
 
-/**
- * “回测这只”的深链 #/strategy/backtest?workbench=custom&target=<类别>:<代码> 由策略包（P12）提供；
- * 它合入 main 前回测页还不认 target 参数，先不列这个动作。
- */
-export const BACKTEST_TARGET_LINK = false
+// 深链约定：“回测这只” #/strategy/backtest?workbench=custom&target=<stock|fund>:<代码>（backtestRoute.ts 解析）；
+// “在云图定位” #/cloud?code=<代码>（云图页打开时定位，云图页上线前不列这个动作）。
 
 export type ActionEnv = {
   /** 已启用（导航可达）的页面键。 */
   pages: ReadonlySet<string>
-  /** “回测这只”的深链（#/strategy/backtest?workbench=custom&target=…）已上线。 */
-  backtestTarget: boolean
 }
 
 type ActionDef = {
@@ -133,7 +128,7 @@ export const ACTION_DEFS: readonly ActionDef[] = [
   {
     key: 'backtest', title: '回测这只', keywords: '回测这只 回测 策略回测 backtest 买卖点 自定义策略', kinds: ['stock', 'fund'], detail: '自定义策略回测',
     fallback: { title: '回测这只（先打开一只股票）', effect: () => ({ type: 'href', href: pageHref('backtest', { workbench: 'custom' }) }) },
-    available: (env) => has(env, 'backtest') && env.backtestTarget,
+    available: (env) => has(env, 'backtest'),
     effect: (t) => ({ type: 'href', href: t ? pageHref('backtest', { workbench: 'custom', target: `${t.kind}:${t.code}` }) : pageHref('backtest', { workbench: 'custom' }) }),
   },
   {
