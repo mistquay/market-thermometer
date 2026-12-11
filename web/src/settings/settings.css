@@ -1,0 +1,78 @@
+/* v4 P7 系统设置（方案 7.10，参考 macOS 系统设置）：左侧分组导航 + 右侧内容，顶部搜索；内容最宽 880px。
+   行、分组、开关、分段等组件样式在 styles.css（P3）；本文件只放页面布局，选择器一律限定在 .settings-page 内。 */
+@layer theme, base, components, utilities;
+
+@layer components {
+  .settings-page { gap: 16px; }
+  .settings-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+
+  /* 搜索：标题与说明都能搜，结果下拉，回车跳到第一条 */
+  .settings-page .settings-search { position: relative; width: min(420px, 100%); }
+  .settings-page .settings-search input { width: 100%; height: 34px; padding: 0 12px 0 32px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg-subtle); color: var(--ink); font-size: 13px; }
+  .settings-page .settings-search input:focus { border-color: var(--accent); outline: none; }
+  .settings-page .settings-search > svg { position: absolute; top: 10px; left: 10px; color: var(--ink-3); pointer-events: none; }
+  .settings-page .settings-results {
+    position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0; max-height: 360px; overflow: auto; margin: 0; padding: 4px;
+    list-style: none; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--panel); box-shadow: 0 12px 32px rgb(0 0 0 / 0.28);
+  }
+  .settings-page .settings-results button { display: grid; width: 100%; gap: 2px; padding: 7px 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
+  .settings-page .settings-results button:hover,
+  .settings-page .settings-results [aria-selected="true"] button { background: var(--accent-soft); }
+  .settings-page .settings-results strong { font-size: 13px; font-weight: 500; }
+  .settings-page .settings-results span { overflow: hidden; color: var(--ink-2); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+  .settings-page .settings-results .settings-results-empty { padding: 10px; color: var(--ink-2); font-size: 12px; }
+
+  /* 左侧分组 + 右侧内容 */
+  .settings-layout { display: grid; grid-template-columns: 188px minmax(0, 1fr); gap: 28px; align-items: start; }
+  .settings-nav { position: sticky; top: 64px; display: flex; flex-direction: column; gap: 2px; }
+  .settings-nav button {
+    display: flex; align-items: center; gap: 9px; height: 34px; padding: 0 10px; border: 0; border-radius: var(--radius-sm);
+    background: transparent; color: var(--ink-2); font-size: 13px; text-align: left; white-space: nowrap; cursor: pointer;
+  }
+  .settings-nav button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+  .settings-nav button[aria-selected="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+  .settings-nav button svg { flex: none; width: 16px; height: 16px; }
+  .settings-content { display: grid; gap: 22px; min-width: 0; max-width: 880px; }
+  .settings-content > .settings-group-intro h2 { margin: 0; font-size: 18px; font-weight: 600; color: var(--ink); }
+  .settings-content > .settings-group-intro p { margin: 4px 0 0; font-size: 12px; line-height: 1.6; color: var(--ink-2); }
+
+  /* 存储：三个库并排的白话卡 */
+  .settings-page .storage-dbs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 12px 16px 14px; }
+  .settings-page .storage-db { display: grid; gap: 4px; align-content: start; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-subtle); }
+  .settings-page .storage-db strong { font-size: 13px; color: var(--ink); }
+  .settings-page .storage-db .storage-size { font-family: var(--font-mono); font-size: 18px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .settings-page .storage-db p { margin: 0; font-size: 12px; line-height: 1.55; color: var(--ink-2); }
+
+  /* 操作记录：一行一句话，原始内容折叠 */
+  .settings-page .audit-list { margin: 0; padding: 0; list-style: none; }
+  .settings-page .audit-list > li { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 4px 12px; padding: 10px 16px; border-top: 1px solid var(--line); }
+  .settings-page .audit-list > li:first-child { border-top: 0; }
+  .settings-page .audit-list time { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .settings-page .audit-list .audit-text { font-size: 13px; line-height: 1.55; color: var(--ink); }
+  .settings-page .audit-list details { grid-column: 2; font-size: 12px; color: var(--ink-2); }
+  .settings-page .audit-list summary { width: fit-content; cursor: pointer; color: var(--ink-3); }
+  .settings-page .audit-list pre { margin: 6px 0 0; padding: 8px; overflow-x: auto; border-radius: var(--radius-sm); background: var(--bg-subtle); font-size: 11px; white-space: pre-wrap; word-break: break-all; }
+
+  /* 搜索或 ?item= 定位到的那一行闪一下 */
+  .settings-page .setting-flash { animation: setting-flash 2.6s ease-out; }
+  @keyframes setting-flash {
+    0%, 45% { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+    100% { background: transparent; box-shadow: inset 3px 0 0 transparent; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .settings-page .setting-flash { animation: none; background: var(--accent-soft); }
+  }
+
+  @media (max-width: 1023px) {
+    .settings-layout { grid-template-columns: 160px minmax(0, 1fr); gap: 18px; }
+    .settings-page .storage-dbs { grid-template-columns: minmax(0, 1fr); }
+  }
+  /* 窄屏：分组导航变成顶部横向滚动的一排 */
+  @media (max-width: 767px) {
+    .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    .settings-nav { position: static; flex-direction: row; gap: 4px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+    .settings-nav button { flex: none; height: 32px; }
+    .settings-page .audit-list > li { grid-template-columns: minmax(0, 1fr); }
+    .settings-page .audit-list details { grid-column: 1; }
+  }
+}

@@ -3,7 +3,7 @@
 import type { AppConfig, AppConfigSaveResp, CryptoPerpConfig } from './api'
 
 export type PerpForm = { enabled: boolean; venues: string[]; symbolsText: string }
-export type NetworkDraft = { httpProxy: string; listen: string; backfillStart: string; allowedHosts: string }
+export type NetworkDraft = { httpProxy: string; listen: string; allowedHosts: string }
 
 export const PERP_VENUES: string[] = ['okx', 'binance']
 export const DEFAULT_PERP_SYMBOLS: string[] = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT']
@@ -13,12 +13,11 @@ export function mergeConfigSection(latest: AppConfig, patch: Partial<AppConfig>)
   return { ...latest, ...patch }
 }
 
-/** ConfigPanel 只负责网络与基础字段：从草稿取这几个字段，其余一律来自最新快照。 */
+/** 设置页“网络”分组只负责代理、监听地址与主机名：从草稿取这几个字段，其余一律来自最新快照（v4 P7：回填起点改为即时生效，移到“数据与同步”）。 */
 export function withNetworkDraft(latest: AppConfig, draft: NetworkDraft): AppConfig {
   return mergeConfigSection(latest, {
     httpProxy: draft.httpProxy,
     listen: draft.listen,
-    backfillStart: draft.backfillStart,
     allowedHosts: parseList(draft.allowedHosts, false),
   })
 }

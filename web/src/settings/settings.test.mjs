@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { SETTING_ITEMS, searchSettings, settingHref, settingItem, settingText, settingsOfGroup } from './settingsIndex.ts'
+import { applyInstant } from './instantChange.ts'
+import { NEWS_SOURCE_CHOICES, disabledNewsSources, effectiveNewsSources, toggleNewsSource } from './newsSources.ts'
+import { auditActor, auditPhrase, auditSentence, auditTime, patchLeaves } from './auditText.ts'
+import { SETTINGS_TABS, parseSettingsItem, parseSettingsTab } from '../settingsTab.ts'
+import { UNDO_WINDOW_MS } from '../ui/controlsModel.ts'
+
+const SRC = fileURLToPath(new URL('..', import.meta.url))
+
+// ---- 设置项注册表与搜索 ----
+
+test('every group has settings and every key is unique', () => {
+  const keys = SETTING_ITEMS.map((item) => item.key)
+  assert.equal(new Set(keys).size, keys.length)
+  for (const group of SETTINGS_TABS) assert.ok(settingsOfGroup(group).length > 0, `${group} has no settings`)
+  for (const item of SETTING_ITEMS) {
+    assert.ok(item.title.trim() && item.desc.trim(), `${item.key} needs title and description`)
+    assert.doesNotMatch(item.title + item.desc, /undefined|null|TODO/i)
+  }
+})
+
+test('search finds settings by title, synonym and description, best match first', () => {
+  const first = (q) => searchSettings(q)[0]?.key
+  assert.equal(first('免打扰'), 'news.notify.quiet')
+  assert.equal(first('资讯源'), 'news.sources')
+  assert.equal(first('新闻源'), 'news.sources', 'synonym')
+  assert.equal(first('通知阈值'), 'news.notify.thresholds', 'the ⌘K phrase from scenario S19')
+  assert.equal(first('密码'), 'security.password')
+  assert.equal(first('模拟交易'), 'module.sim', 'module switches are searchable one by one')
+  assert.equal(first('PROXY'), 'httpProxy', 'case-insensitive')
+  assert.equal(first('加密 交易所'), 'crypto.primary', 'every word must match')
+  assert.ok(searchSettings('用量').some((item) => item.key === 'ai.usage'))
+  assert.deepEqual(searchSettings(''), [])
+  assert.deepEqual(searchSettings('   '), [])
+  assert.deepEqual(searchSettings('完全不存在的设置项xyz'), [])
+  assert.ok(searchSettings('资讯', 3).length <= 3)
+})
+
+test('v4 D3: settings copy names no model vendor', () => {
+  for (const item of SETTING_ITEMS) assert.doesNotMatch(`${item.title} ${item.desc} ${item.keywords ?? ''}`, /deepseek|dashscope|通义|千问|智谱|glm|ollama/i, item.key)
+})
+
+test('settingHref opens the right group and the row', () => {
+  for (const item of SETTING_ITEMS) {
+    const href = settingHref(item.key)
+    assert.equal(parseSettingsTab(href), item.group, item.key)
+    assert.equal(parseSettingsItem(href), item.key, item.key)
+  }
+  assert.equal(settingItem('nope'), undefined)
+  assert.throws(() => settingText('nope'), /未登记/)
+})
+
+async function sourceFiles(dir) {
+  const out = []
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      if (!['test', 'node_modules', 'help'].includes(entry.name)) out.push(...await sourceFiles(path))
+    } else if (entry.name.endsWith('.tsx')) out.push(path)
+  }
+  return out
+}
+
+test('every registered setting has a row on the page (data-setting-key), so search and ⌘K can scroll to it', async () => {
+  const literal = new Set()
+  const prefixes = new Set()
+  for (const file of await sourceFiles(SRC)) {
+    const text = await readFile(file, 'utf8')
+    for (const m of text.matchAll(/(?:settingKey|data-setting-key)=(?:"([^"]+)"|\{`([^`$]*)\$\{)/g)) {
+      if (m[1]) literal.add(m[1])
+      else if (m[2]) prefixes.add(m[2])
+    }
+  }
+  const missing = SETTING_ITEMS.filter((item) => !literal.has(item.key) && ![...prefixes].some((p) => p && item.key.startsWith(p))).map((item) => item.key)
+  assert.deepEqual(missing, [], `这些设置项在页面上找不到对应的行（data-setting-key）：${missing.join('、')}`)
+})
+
+// ---- 即时生效 + 撤销 ----
+
+function fakeToast() {
+  const calls = []
+  return {
+    calls,
+    success: (message, options) => calls.push({ kind: 'success', message, options }),
+    info: (message) => calls.push({ kind: 'info', message }),
+    error: (message) => calls.push({ kind: 'error', message }),
+  }
+}
+
+test('instant change: success shows “已开启” with a 5-second undo that writes the old value back', async () => {
+  const toast = fakeToast()
+  const writes = []
+  let undone = 0
+  const ok = await applyInstant({ label: '每日收盘简报', value: true, previous: false, apply: async (v) => { writes.push(v) }, onUndone: () => { undone++ } }, toast)
+  assert.equal(ok, true)
+  assert.deepEqual(writes, [true])
+  const [success] = toast.calls
+  assert.equal(success.kind, 'success')
+  assert.equal(success.message, '已开启：每日收盘简报')
+  assert.equal(success.options.durationMs, UNDO_WINDOW_MS)
+  assert.equal(UNDO_WINDOW_MS, 5000)
+  assert.equal(success.options.action.label, '撤销')
+  success.options.action.onClick()
+  await new Promise((r) => setTimeout(r, 0))
+  assert.deepEqual(writes, [true, false], 'undo writes the previous value')
+  assert.equal(undone, 1)
+  assert.deepEqual(toast.calls.at(-1), { kind: 'info', message: '已撤销：每日收盘简报' })
+})
+
+test('instant change: undo can use the latest list and a separate revert call', async () => {
+  const toast = fakeToast()
+  const reverts = []
+  let latest = ['a', 'b']
+  await applyInstant({ label: '资讯源「a」', value: ['b'], previous: ['a', 'b'], apply: async () => {}, undoValue: () => [...latest, 'a'], revert: async (v) => { reverts.push(v) } }, toast)
+  latest = ['c'] // 5 秒内又改了别的
+  toast.calls[0].options.action.onClick()
+  await new Promise((r) => setTimeout(r, 0))
+  assert.deepEqual(reverts, [['c', 'a']], 'undo restores only this item on top of the latest value')
+})
+
+test('instant change: a failed write returns false (caller rolls back) and never offers undo', async () => {
+  const toast = fakeToast()
+  const ok = await applyInstant({ label: '异常与中断告警', value: true, previous: false, apply: async () => { throw new Error('网络断了') } }, toast)
+  assert.equal(ok, false)
+  assert.equal(toast.calls.length, 1)
+  assert.equal(toast.calls[0].kind, 'error')
+  assert.match(toast.calls[0].message, /没有保存：网络断了/)
+})
+
+test('instant change: a failed undo is reported with the setting name', async () => {
+  const toast = fakeToast()
+  let n = 0
+  await applyInstant({ label: '每周温度周报', value: false, previous: true, valueText: undefined, apply: async () => { if (n++ > 0) throw new Error('超时') } }, toast)
+  assert.equal(toast.calls[0].message, '已关闭：每周温度周报')
+  toast.calls[0].options.action.onClick()
+  await new Promise((r) => setTimeout(r, 0))
+  const last = toast.calls.at(-1)
+  assert.equal(last.kind, 'error')
+  assert.match(last.message, /撤销没有成功（超时）.*每周温度周报/)
+})
+
+// ---- 资讯源：null 表示默认集合 ----
+
+test('news sources: toggling from the default (null) materializes the defaults instead of turning everything off', () => {
+  const defaults = NEWS_SOURCE_CHOICES.filter((s) => s.defaultOn).map((s) => s.key)
+  assert.deepEqual(effectiveNewsSources(null), defaults)
+  const off = toggleNewsSource(null, 'sina_724', false)
+  assert.equal(off.length, defaults.length - 1)
+  assert.ok(!off.includes('sina_724'))
+  assert.ok(off.includes('eastmoney_101'))
+  assert.deepEqual(toggleNewsSource(null, 'jin10', true), [...defaults, 'jin10'])
+  assert.deepEqual(toggleNewsSource(['x_unknown', 'sina_724'], 'sina_724', true), ['x_unknown', 'sina_724'], 'no duplicates, unknown sources kept')
+  assert.deepEqual(toggleNewsSource(['x_unknown', 'sina_724'], 'sina_724', false), ['x_unknown'])
+  assert.deepEqual(toggleNewsSource([], 'sina_724', true), ['sina_724'], 'an explicit empty list stays explicit')
+  assert.ok(disabledNewsSources(off).includes('新浪 7×24'))
+})
+
+// ---- 操作记录白话 ----
+
+const patchEntry = (patch, extra = {}) => ({ at: '2026-12-11T12:44:00Z', actor: 'web', action: 'config.patch', target: 'app_config', detail: { patch, ...extra } })
+
+test('audit: S14 changes read as plain Chinese sentences', () => {
+  assert.equal(auditSentence(patchEntry({ news: { notify: { thresholds: { industry: 2 } } } })), '你把「行业」资讯的弹出阈值改为“≥重要”')
+  const sources = NEWS_SOURCE_CHOICES.filter((s) => s.defaultOn && s.key !== 'sina_724').map((s) => s.key)
+  const text = auditSentence(patchEntry({ news: { sources } }))
+  assert.match(text, /^你调整了资讯源：现在打开 9 个，关闭的有 /)
+  assert.match(text, /新浪 7×24/)
+  assert.equal(auditSentence(patchEntry({ news: { notify: { quietStart: '23:00', quietEnd: '07:00' } } })), '你把免打扰时段改为 23:00–07:00')
+  assert.equal(auditSentence(patchEntry({ news: { notify: { quietStart: '', quietEnd: '' } } })), '你取消了免打扰时段')
+  assert.equal(auditSentence(patchEntry({ news: { push: { enabled: true } } })), '你开启了「资讯推送到机器人」')
+  assert.equal(auditSentence(patchEntry({ crypto: { primary: 'okx' } })), '你把加密默认交易所改为 OKX')
+})
+
+test('audit: other actions use templates, unknown ones still read as Chinese without raw codes', () => {
+  assert.equal(auditSentence({ at: '', actor: 'web', action: 'data.health.fix', target: 'index.cn', detail: { action: 'sync.cn-indices' } }), '你在数据健康点了「补齐指数」')
+  assert.equal(auditSentence({ at: '', actor: 'web', action: 'notify.settings', target: 'settings', detail: { daily: true } }), '你开启了「每日收盘简报」')
+  assert.equal(auditSentence({ at: '', actor: 'web', action: 'ui.modules', target: 'sidebar', detail: { modules: { sim: false } } }), '你关闭了功能模块「模拟交易」')
+  assert.equal(auditSentence({ at: '', actor: 'web', action: 'data.freshness.settings', target: 'settings', detail: { 'schedule.full_stocks_mode': 'manual' } }), '你把全市场个股同步改为“仅手动”')
+  assert.equal(auditSentence({ at: '', actor: 'web', action: 'auth.password', target: 'admin', detail: { changed: true } }), '你修改了登录密码')
+  assert.match(auditSentence({ at: '', actor: 'mcp', action: 'mcp.call', target: 'get_quote', detail: {} }), /^外部 AI 客户端/)
+  for (const action of ['brand.new.thing', 'pm.something', 'storage.weird', 'zzz']) {
+    const s = auditSentence({ at: '', actor: 'web', action, target: 'x', detail: { a: 1 } })
+    assert.match(s, /^你/)
+    assert.ok(!s.includes(action), `${action} must not leak into the sentence`)
+    assert.doesNotMatch(s, /[{}"]|undefined|null/)
+  }
+  assert.equal(auditActor('system'), '系统')
+  assert.equal(auditPhrase({ at: '', action: 'config.patch', detail: { patch: { news: { sources: [] } }, restartRequired: true } }).endsWith('（需要重启后生效）'), true)
+})
+
+test('audit: time is Beijing time and patch leaves flatten objects but keep arrays whole', () => {
+  assert.equal(auditTime('2026-12-11T12:44:00Z'), '12-11 20:44')
+  assert.equal(auditTime('not a date'), 'not a date')
+  assert.deepEqual(patchLeaves({ news: { sources: ['a'], notify: { perMinute: 4 } } }), [['news.sources', ['a']], ['news.notify.perMinute', 4]])
+  assert.deepEqual(patchLeaves(null), [])
+})

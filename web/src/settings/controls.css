@@ -1,0 +1,22 @@
+/* v4 P7：设置行里用到的小控件（子行列表、带边框的输入框、说明与错误文字）。设置页与资讯页的“通知设置”弹窗共用，
+   所以不限定在 .settings-page 内；类名都以 setting- 开头，不影响其它页面。 */
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* 嵌套在一行下面的子行（资讯源列表、每类资讯的阈值）：缩进、浅分隔 */
+  .setting-sublist { display: grid; margin: 6px 0 2px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-subtle); }
+  .setting-sublist > .setting-row { min-height: 48px; padding-top: 6px; padding-bottom: 6px; }
+  .setting-sublist .setting-row-title { font-size: 13px; }
+
+  /* 表格、列表在设置分组里撑满 */
+  .setting-group-body > .table-scroll,
+  .setting-group-body > table { width: 100%; }
+  .setting-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .setting-input { height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg-subtle); color: var(--ink); font-size: 13px; }
+  .setting-input:focus { border-color: var(--accent); outline: none; }
+  .setting-input[aria-invalid="true"] { border-color: var(--bad); }
+  .setting-note { margin: 0; padding: 10px 16px 12px; font-size: 12px; line-height: 1.6; color: var(--ink-2); }
+  .setting-error { margin: 0; padding: 0 16px 10px; font-size: 12px; color: var(--bad); }
+  .setting-factory { color: var(--ink-3); font-size: 11px; font-weight: 400; }
+
+}

@@ -55,7 +55,7 @@ export function NewsAIDigest({ item, ai }: { item: NewsItemWithAI; ai: NewsAIRes
         <p className="muted m-0 text-[11px]">
           {view.note}
           {ai && !ai.configured && <> <a href="#/system/settings?tab=ai">配置 AI 后可得到一句话摘要和影响判断 →</a></>}
-          {ai && ai.configured && !ai.llmTags && <> <a href="#/system/settings?tab=ai">去打开资讯 AI 摘要 →</a></>}
+          {ai && ai.configured && !ai.llmTags && <> <a href="#/system/settings?tab=ai&item=news.llmTags">去打开资讯 AI 摘要 →</a></>}
         </p>
       )}
       {view.mode === 'ai' && view.directional && track && (
