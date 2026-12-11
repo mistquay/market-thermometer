@@ -2,8 +2,9 @@ import ComboWorkbench from '../../ComboWorkbench'
 import { pageHref } from '../../navigationModel'
 
 /**
- * V16：研究区“多策略母组合”（#/research/combo）。复用策略回测里的母组合工作台（同一组件、同一接口），
- * 研究区里直接打开；策略回测的“多策略组合”入口由 V14 统一回测入口时再决定去留。
+ * V16：研究区“多策略母组合”（#/research/combo），母组合工作台只在这里。V14 后续把它从策略回测的工作台里移出：
+ * 目标用户（持有几只 A 股和 ETF 的个人投资者）不需要它回答“该加仓还是减仓”，方案 6.1 把它归在研究区；
+ * 回测页旧链接 ?workbench=combo 由 navigationModel 改去这里。
  */
 export default function ComboPage() {
   return (

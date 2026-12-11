@@ -23,7 +23,6 @@ const WORKBENCHES = [
   { key: 'thermo', label: '大盘温度', desc: '首页仓位建议用的规则，对比只看估值、均线、买入持有' },
   { key: 'custom', label: '自定义规则', desc: '自己组合买卖条件，回测指数、个股或 ETF' },
   { key: 'rotation', label: 'ETF 轮动', desc: '按动量在几只 ETF 之间轮换' },
-  { key: 'combo', label: '多策略组合', desc: '把几个策略按权重拼在一起' },
   { key: 'multifactor', label: '多因子选股', desc: '全市场打分选股、定期调仓' },
 ] as const
 
@@ -113,7 +112,7 @@ function BacktestEntry() {
           <Play className="h-4 w-4" />运行回测
         </a>
       </div>
-      <div className="grid grid-cols-1 gap-2 p-3 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid grid-cols-1 gap-2 p-3 sm:grid-cols-2 xl:grid-cols-4">
         {WORKBENCHES.map((wb) => (
           <a key={wb.key} href={pageHref('backtest', wb.key === 'thermo' ? undefined : { workbench: wb.key })}
             className="rounded-md border border-[var(--line)] px-3 py-2 no-underline hover:border-[var(--accent)]">
@@ -122,6 +121,9 @@ function BacktestEntry() {
           </a>
         ))}
       </div>
+      <p className="m-0 px-3 pb-3 text-xs text-[var(--ink-3)]">
+        想把几个策略按权重拼成一个组合？在研究区的<a className="ml-1" href={pageHref('combo')}>多策略母组合</a>。
+      </p>
     </section>
   )
 }

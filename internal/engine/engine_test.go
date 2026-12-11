@@ -157,3 +157,72 @@ func TestSkipTPct(t *testing.T) {
 		t.Fatalf("tPct should equal tBase: %+v", d)
 	}
 }
+
+// 缺失维度只影响它自己（设计文档 §3.5）：整段没有广度数据时，即使广度权重为 1，也与不启用广度完全一致，
+// 不会把每一天都标成降级日（此前 job.LoadInputs 只改了参数副本，温度计因此整段不发信号）。
+func TestComputeAbsentDimensionIsDisabled(t *testing.T) {
+	p := DefaultParams()
+	p.TimingWindow, p.TimingMinW = 200, 60
+	in := synthetic(400)
+	delete(in.Series, market.RoleBreadth)
+	enabled := Compute(in, p) // 广度权重 1，但没有数据
+	q := p
+	q.Weights[2] = 0
+	disabled := Compute(in, q)
+	for i := range enabled {
+		a, b := enabled[i], disabled[i]
+		if a.Degraded != b.Degraded || (a.TBase != b.TBase && !(math.IsNaN(a.TBase) && math.IsNaN(b.TBase))) {
+			t.Fatalf("day %d: absent breadth %+v vs disabled %+v", i, a, b)
+		}
+	}
+	// 其余维度预热完成之后（分位窗口最少 60 天，加上均值与 T-1 的几天），缺广度不应让任何一天降级。
+	for i, d := range enabled[200:] {
+		if d.Degraded || math.IsNaN(d.TBase) {
+			t.Fatalf("day %d: absent breadth must not degrade or drop T: %+v", 200+i, d)
+		}
+	}
+}
+
+// 维度从原始数据第一次有值起才算开始：开始前不降级，开始后当日缺数照常降级。
+func TestComputeDimensionStartsWithItsData(t *testing.T) {
+	p := DefaultParams()
+	p.TimingWindow, p.TimingMinW = 200, 60
+	in := synthetic(400)
+	breadth := in.Series[market.RoleBreadth]
+	for i := 0; i < 250; i++ {
+		breadth[i] = math.NaN() // 个股日线从第 250 天才有
+	}
+	breadth[390] = math.NaN() // 开始之后某天缺数
+	days := Compute(in, p)
+	if d := days[200]; d.Degraded || math.IsNaN(d.TBase) {
+		t.Fatalf("before breadth starts the day should use the other dims without degrading: %+v", d)
+	}
+	if d := days[390]; !d.Degraded || math.IsNaN(d.TBase) {
+		t.Fatalf("a gap after breadth started should degrade: %+v", d)
+	}
+	// 广度百分位的预热期（已开始、但还算不出分位）同样按缺数降级，与其他维度的口径一致
+	if d := days[260]; !d.Degraded {
+		t.Fatalf("warm-up after the data started counts as missing: %+v", d)
+	}
+}
+
+// 只有一个维度有值时不算 T（避免历史早期单一维度冒充温度），除非参数本身只启用了一个维度。
+func TestComputeNeedsTwoValuedDims(t *testing.T) {
+	p := DefaultParams()
+	p.TimingWindow, p.TimingMinW = 200, 60
+	in := synthetic(400)
+	delete(in.Series, market.RoleBreadth)
+	for _, role := range []market.Role{market.RoleAmount, market.RoleFloatMV, market.RoleMarginBuy} {
+		for i := 0; i < 300; i++ {
+			in.Series[role][i] = math.NaN() // 成交额、流通市值、两融从第 300 天才有：之前只有 T4（RSI）
+		}
+	}
+	if d := Compute(in, p)[250]; !math.IsNaN(d.TBase) || d.Degraded {
+		t.Fatalf("only T4 has started: T should not be computed: %+v", d)
+	}
+	single := p
+	single.Weights = [4]float64{0, 0, 0, 1}
+	if d := Compute(in, single)[250]; math.IsNaN(d.TBase) || d.Degraded {
+		t.Fatalf("a single enabled dim should still give T: %+v", d)
+	}
+}

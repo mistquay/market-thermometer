@@ -77,7 +77,8 @@ func (p PositionParams) Base(tier string) float64 {
 	return p.BaseFair
 }
 
-// DefaultParams：四维等权。T3 广度依赖个股数据源；未配置时把 weights[2] 设为 0 即不启用（不算降级）。
+// DefaultParams：四维等权。T3 广度依赖个股数据源；整段没有广度数据时 Compute 按不启用处理（不算降级），
+// 也可把 weights[2] 设为 0 显式关闭。
 func DefaultParams() Params {
 	return Params{
 		ValuationWindow: 2520, ValuationMinW: 500, CheapBelow: 30, ExpensiveAbove: 70, MaxFillDays: 5, TierHysteresis: 5,
