@@ -46,7 +46,15 @@ type sseFrame struct {
 }
 
 // openStream 发起 SSE 请求；200 时读取首个注释帧，返回逐帧读取器与关闭函数。
+// v4 P1：mux 连接的 hello 帧（连接 id）不进逐帧读取器，需要时用 openStreamHello。
 func openStream(t *testing.T, ts *httptest.Server, cookie *http.Cookie, query string) (int, <-chan sseFrame, func()) {
+	t.Helper()
+	code, frames, _, closeStream := openStreamHello(t, ts, cookie, query)
+	return code, frames, closeStream
+}
+
+// openStreamHello 同 openStream，另返回 hello 帧的通道（mux 连接建立后推送一次，data 为 {"topic":"","data":{"id":…}}）。
+func openStreamHello(t *testing.T, ts *httptest.Server, cookie *http.Cookie, query string) (int, <-chan sseFrame, <-chan string, func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/stream?"+query, nil)
@@ -63,9 +71,10 @@ func openStream(t *testing.T, ts *httptest.Server, cookie *http.Cookie, query st
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
 		cancel()
-		return resp.StatusCode, nil, func() {}
+		return resp.StatusCode, nil, nil, func() {}
 	}
 	frames := make(chan sseFrame, 64)
+	hello := make(chan string, 1)
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		defer close(frames)
@@ -76,7 +85,12 @@ func openStream(t *testing.T, ts *httptest.Server, cookie *http.Cookie, query st
 			line := scanner.Text()
 			switch {
 			case line == "":
-				if frame.event != "" || frame.data != "" {
+				if frame.event == "hello" {
+					select {
+					case hello <- frame.data:
+					default:
+					}
+				} else if frame.event != "" || frame.data != "" {
 					frames <- frame
 				}
 				frame = sseFrame{}
@@ -87,7 +101,7 @@ func openStream(t *testing.T, ts *httptest.Server, cookie *http.Cookie, query st
 			}
 		}
 	})
-	return resp.StatusCode, frames, func() {
+	return resp.StatusCode, frames, hello, func() {
 		cancel()
 		resp.Body.Close()
 		wg.Wait()

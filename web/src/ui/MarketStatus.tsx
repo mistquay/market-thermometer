@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react'
 import { api, type MarketStatus as MarketStatusData } from '../api'
+import { QUERY_KEYS, queryCache } from '../hooks/useQuery'
 import { useVisibilityPoll } from '../hooks/useVisibilityPoll'
 import { beijingClock, marketStatusRefreshDelay } from '../topBarModel'
+
+const MARKET_STATUS_STALE_MS = 5_000
+/** 市场状态的取数函数（共享缓存 QUERY_KEYS.marketStatus 用）。 */
+export const fetchMarketStatus = () => api.marketStatus()
 
 /**
  * V7 顶栏市场状态：“交易中 10:42:15” / “午间休市” / “已收盘” / “休市”。
@@ -15,20 +20,23 @@ export function MarketStatus({ className = '' }: { className?: string }) {
   useEffect(() => {
     let timer = 0
     let alive = true
-    const request = new AbortController()
-    const load = () => {
-      api.marketStatus(request.signal).then((next) => {
+    // v4 P1：经共享缓存 QUERY_KEYS.marketStatus 取（首屏由 bootstrap 预置；首页等页面同 key 共用，5 秒内不重复请求）。
+    // 定时重取（状态切换点、失败重试）强制请求，不复用切换前的缓存。
+    const load = (force = false) => {
+      queryCache.fetch(QUERY_KEYS.marketStatus, fetchMarketStatus, { staleMs: MARKET_STATUS_STALE_MS, force }).then((next) => {
         if (!alive) return
         setStatus(next)
         const server = Date.parse(next.now)
-        if (Number.isFinite(server)) setOffset(server - Date.now())
-        timer = window.setTimeout(load, marketStatusRefreshDelay(next.nextChange, next.now))
+        // 复用缓存时按取到数据的时刻对时，不按现在（否则缓存了几秒，时钟就慢几秒）。
+        const fetchedAt = queryCache.get(QUERY_KEYS.marketStatus).updatedAt || Date.now()
+        if (Number.isFinite(server)) setOffset(server - fetchedAt)
+        timer = window.setTimeout(() => load(true), marketStatusRefreshDelay(next.nextChange, next.now))
       }, () => {
-        if (alive) timer = window.setTimeout(load, 60_000)
+        if (alive) timer = window.setTimeout(() => load(true), 60_000)
       })
     }
     load()
-    return () => { alive = false; request.abort(); window.clearTimeout(timer) }
+    return () => { alive = false; window.clearTimeout(timer) }
   }, [])
 
   // 时钟每秒走一次；标签页隐藏时暂停（useVisibilityPoll），回到前台立即对时。

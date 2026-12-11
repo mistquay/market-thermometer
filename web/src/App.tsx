@@ -15,6 +15,9 @@ import { AI_MODEL_SETTINGS_HREF } from './settingsTab'
 import { useToast } from './ui/Feedback'
 import { PAGE_META, breadcrumbGroup, disabledModuleOf, isPageEnabled, pageHref, resolveHash, topNavItems } from './navigationModel'
 import { defaultModules, withModuleDefaults } from './moduleCatalog'
+import { QUERY_KEYS, queryCache, useQuery } from './hooks/useQuery'
+import { fetchUIModules, MODULES_STALE_MS } from './hooks/useUIModules'
+import { resetBootstrap, startBootstrap } from './api/bootstrap'
 import { WorkspaceSubnav } from './ui/WorkspaceSubnav'
 import { MobileNavList, SystemMenu, TopNavLinks, useNavModules } from './ui/TopNav'
 import { MarketStatus } from './ui/MarketStatus'
@@ -130,8 +133,12 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 export default function App() {
   const [auth, setAuth] = useState<Auth>('checking')
-  const [modules, setModules] = useState<Record<string, boolean>>(defaultModules)
-  const [modulesLoaded, setModulesLoaded] = useState(false)
+  // v4 P1：模块开关读共享缓存（与研究首页、首页、看盘页同一份；首屏由 bootstrap 预置，不单独请求）。
+  // 保存后的广播（mt-modules-changed）由 hooks/useUIModules 统一写进缓存。
+  const modulesQuery = useQuery(auth === 'in' ? QUERY_KEYS.modules : null, fetchUIModules, { staleMs: MODULES_STALE_MS })
+  const modules = useMemo(() => (modulesQuery.data ? withModuleDefaults(modulesQuery.data) : defaultModules()), [modulesQuery.data])
+  const modulesLoaded = modulesQuery.data !== undefined || modulesQuery.error !== undefined
+  const setModules = useCallback((next: Record<string, boolean>) => queryCache.set(QUERY_KEYS.modules, next), [])
   const modulesRef = useRef(modules)
   const [path, setPath] = useState(() => syncRoute(modulesRef.current))
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -147,13 +154,6 @@ export default function App() {
   const toast = useToast()
 
   useEffect(() => { modulesRef.current = modules }, [modules])
-
-  const loadModules = useCallback(() => {
-    api.uiModules().then(
-      (next) => { setModules(withModuleDefaults(next)); setModulesLoaded(true) },
-      () => setModulesLoaded(true),
-    )
-  }, [])
 
   useEffect(() => {
     setUnauthorizedHandler(() => setAuth('out'))
@@ -173,26 +173,15 @@ export default function App() {
       })
       setMobileOpen(false)
     }
-    const onMods = (ev: Event) => {
-      const detail = (ev as CustomEvent<Record<string, boolean>>).detail
-      if (detail) { setModules(withModuleDefaults(detail)); setModulesLoaded(true) }
-      else loadModules()
-    }
     // 设置页“新手向导与功能定制”按钮（V7 起顶栏不再放“功能定制”）。
     const onGuide = () => setGuideOpen(true)
     window.addEventListener('hashchange', onHash)
-    window.addEventListener('mt-modules-changed', onMods)
     window.addEventListener('mt-open-guide', onGuide)
     return () => {
       window.removeEventListener('hashchange', onHash)
-      window.removeEventListener('mt-modules-changed', onMods)
       window.removeEventListener('mt-open-guide', onGuide)
     }
-  }, [loadModules])
-
-  useEffect(() => {
-    if (auth === 'in') loadModules()
-  }, [auth, loadModules])
+  }, [])
 
   // 模块开关读到后重新解析一次：#/strategy 等一级地址在默认页关闭时改去第一个启用的子页。
   useEffect(() => {
@@ -269,7 +258,10 @@ export default function App() {
     return () => { dialog.close(); desktop.removeEventListener('change', closeOnDesktop) }
   }, [auth, mobileOpen])
 
-  const logout = () => { api.logout().finally(() => setAuth('out')) }
+  // v4 P1：退出后清空 bootstrap 预置数据与共享缓存，重新登录不会看到上一次的数据。
+  const logout = () => { api.logout().finally(() => { resetBootstrap(); queryCache.clear(); setAuth('out') }) }
+  // 登录后重新取一次 bootstrap，外壳首屏照样只发一个请求。
+  const loggedIn = () => { resetBootstrap(); queryCache.clear(); void startBootstrap(); setAuth('in') }
   const closePalette = useCallback(() => { paletteSeed.current = null; setCmdOpen(false) }, [])
 
   const actions: PaletteAction[] = [
@@ -297,7 +289,7 @@ export default function App() {
   if (auth === 'checking') {
     return <SpinnerBlock className="min-h-screen bg-[var(--bg)]" label="正在验证登录状态" />
   }
-  if (auth === 'out' || auth === 'setup') return <Login needsSetup={auth === 'setup'} onDone={() => setAuth('in')} />
+  if (auth === 'out' || auth === 'setup') return <Login needsSetup={auth === 'setup'} onDone={loggedIn} />
 
   const page = ALL_PAGES.find((x) => x.path === path) ?? ALL_PAGES[0]
   // 模块关闭时就地显示“未启用 → 启用”，不再静默跳回首页；模块设置读完之前先不判断，避免已启用的页面闪一下。

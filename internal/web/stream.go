@@ -228,35 +228,42 @@ func (s *Server) validStreamTopic(topic string, cryptoConfigured bool, symbols [
 	return false, false
 }
 
-func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, mux bool) {
-	topics := slices.DeleteFunc(strings.Split(raw, ","), func(topic string) bool { return topic == "" })
+// streamPlan 是一组已校验的推流主题。
+type streamPlan struct {
+	topics    []string // 规范化（去空、排序、去重）后的全部主题
+	hubTopics []string // 交给 LiveQuoteHub 的主题（pm 汇总由连接自己定时推送）
+	withPM    bool
+	home      bool // 含 home / myday：首页推送只在有人订阅时轮询上游
+}
+
+// planStreamTopics 校验一组主题并按配额检查；失败时返回给用户看的原因。连接建立与连接内改订阅（v4 P1）共用。
+func (s *Server) planStreamTopics(raw []string) (streamPlan, string) {
+	topics := slices.DeleteFunc(slices.Clone(raw), func(topic string) bool { return topic == "" })
 	slices.Sort(topics)
 	topics = slices.Compact(topics)
 	if len(topics) == 0 {
-		writeErr(w, http.StatusBadRequest, "无效的行情主题")
-		return
+		return streamPlan{}, "无效的行情主题"
 	}
 	symbols := s.opt.Crypto.Symbols()
 	cryptoConfigured := s.opt.Crypto.Configured()
-	quoteCount, dynamicCount, withPM := 0, 0, false
+	plan := streamPlan{topics: topics, hubTopics: make([]string, 0, len(topics))}
+	quoteCount, dynamicCount := 0, 0
 	quoteKeys, focusKeys := map[quote.Key]bool{}, map[quote.Key]bool{}
-	hubTopics := make([]string, 0, len(topics))
 	for _, topic := range topics {
 		if isFixedStreamTopic(topic) {
 			if topic == "pm" {
-				withPM = true
+				plan.withPM = true
 			} else {
-				hubTopics = append(hubTopics, topic)
+				plan.hubTopics = append(plan.hubTopics, topic)
 			}
 			if topic == "home" || topic == "myday" {
-				s.startHome() // V8：首页推送只在有人订阅时轮询上游
+				plan.home = true
 			}
 			continue
 		}
 		isQuote, ok := s.validStreamTopic(topic, cryptoConfigured, symbols)
 		if !ok {
-			writeErr(w, http.StatusBadRequest, "无效的行情主题")
-			return
+			return streamPlan{}, "无效的行情主题"
 		}
 		dynamicCount++
 		if isQuote {
@@ -268,20 +275,17 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, 
 				}
 			}
 		}
-		hubTopics = append(hubTopics, topic)
+		plan.hubTopics = append(plan.hubTopics, topic)
 	}
 	if s.quoteEngine != nil {
 		if len(quoteKeys) > maxEngineQuoteKeys {
-			writeErr(w, http.StatusBadRequest, fmt.Sprintf("最多同时订阅 %d 只证券的行情", maxEngineQuoteKeys))
-			return
+			return streamPlan{}, fmt.Sprintf("最多同时订阅 %d 只证券的行情", maxEngineQuoteKeys)
 		}
 		if len(focusKeys) > maxEngineFocusKeys {
-			writeErr(w, http.StatusBadRequest, fmt.Sprintf("最多同时看 %d 只证券的分时、K 线与逐笔", maxEngineFocusKeys))
-			return
+			return streamPlan{}, fmt.Sprintf("最多同时看 %d 只证券的分时、K 线与逐笔", maxEngineFocusKeys)
 		}
 	} else if quoteCount > maxQuoteTopics {
-		writeErr(w, http.StatusBadRequest, fmt.Sprintf("最多订阅 %d 个 A 股行情主题", maxQuoteTopics))
-		return
+		return streamPlan{}, fmt.Sprintf("最多订阅 %d 个 A 股行情主题", maxQuoteTopics)
 	}
 	// 行情引擎的主题已按证券数限额（一只焦点证券最多 9 个主题）；其余动态主题（加密）仍受总数限制。
 	limited := dynamicCount
@@ -289,8 +293,80 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, 
 		limited -= quoteCount
 	}
 	if limited > maxDynamicTopics {
-		writeErr(w, http.StatusBadRequest, fmt.Sprintf("最多订阅 %d 个动态行情主题", maxDynamicTopics))
+		return streamPlan{}, fmt.Sprintf("最多订阅 %d 个动态行情主题", maxDynamicTopics)
+	}
+	return plan, ""
+}
+
+// v4 P1：多路复用连接内改订阅。以前订阅集合一变（切页、看盘页自选列表与焦点证券先后到齐）前端就断开重连，
+// 看盘页冷加载要连 3 次 /api/stream，每次都经 Cloudflare 往返并重放快照。现在连接建立后先推 hello（带连接 id），
+// 前端之后用 POST /api/stream/topics 增减主题，连接不断；旧前端不认 hello、照旧重连，不受影响。
+
+// streamConn 是一条可改订阅的多路复用连接（只在 mux 模式登记）。
+type streamConn struct {
+	session string // 建连时的会话 Cookie：只有同一会话能改它的订阅
+	updates chan streamTopicUpdate
+	closed  chan struct{}
+}
+
+type streamTopicUpdate struct {
+	plan streamPlan
+	done chan struct{}
+}
+
+const streamUpdateWait = 3 * time.Second
+
+// streamTopics 处理 POST /api/stream/topics：{id, topics} 把连接 id 的订阅换成 topics（全量，不是增量）。
+func (s *Server) streamTopics(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID     string   `json:"id"`
+		Topics []string `json:"topics"`
+	}
+	if !decodeJSON(w, r, &req, 32<<10) {
 		return
+	}
+	v, ok := s.streamConns.Load(req.ID)
+	session, _ := r.Cookie(sessionCookie)
+	if !ok || session == nil || v.(*streamConn).session != session.Value {
+		writeErr(w, http.StatusNotFound, "推流连接已断开")
+		return
+	}
+	conn := v.(*streamConn)
+	plan, msg := s.planStreamTopics(req.Topics)
+	if msg != "" {
+		writeErr(w, http.StatusBadRequest, msg)
+		return
+	}
+	update := streamTopicUpdate{plan: plan, done: make(chan struct{})}
+	timeout := time.NewTimer(streamUpdateWait)
+	defer timeout.Stop()
+	select {
+	case conn.updates <- update:
+	case <-conn.closed:
+		writeErr(w, http.StatusNotFound, "推流连接已断开")
+		return
+	case <-timeout.C:
+		writeErr(w, http.StatusServiceUnavailable, "推流连接繁忙，请重连")
+		return
+	}
+	select {
+	case <-update.done:
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "topics": plan.topics})
+	case <-conn.closed:
+		writeErr(w, http.StatusNotFound, "推流连接已断开")
+	case <-timeout.C:
+		writeErr(w, http.StatusServiceUnavailable, "推流连接繁忙，请重连")
+	}
+}
+
+func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, mux bool) {
+	plan, msg := s.planStreamTopics(strings.Split(raw, ","))
+	if msg != "" {
+		writeErr(w, http.StatusBadRequest, msg)
+		return
+	}
+	if plan.home {
+		s.startHome() // V8：首页推送只在有人订阅时轮询上游
 	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -301,23 +377,33 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, 
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	// 多路复用模式按主题分别订阅后汇入一个通道并保留来源主题；旧模式保持单次订阅语义（同一事件只推一次）。
+	// 多路复用模式按主题分别订阅后汇入一个通道并保留来源主题（可在连接内增减）；
+	// 旧模式保持单次订阅语义（同一事件只推一次）。
 	ctx, cancel := context.WithCancel(r.Context())
+	type topicSub struct {
+		cancel context.CancelFunc
+		done   chan struct{}
+		unsub  func()
+	}
 	var (
 		wg       sync.WaitGroup
-		unsubs   []func()
+		legacy   func()
+		subs     = map[string]*topicSub{}
 		closed   = make(chan struct{})
 		closeOne = sync.OnceFunc(func() { close(closed) })
 		merged   = make(chan taggedLiveEvent, 64)
 	)
 	defer func() {
 		cancel()
-		for _, unsubscribe := range unsubs {
-			unsubscribe()
+		for _, sub := range subs {
+			sub.unsub()
+		}
+		if legacy != nil {
+			legacy()
 		}
 		wg.Wait()
 	}()
-	forward := func(topic string, events <-chan job.LiveEvent) {
+	forward := func(ctx context.Context, topic string, events <-chan job.LiveEvent) {
 		for {
 			select {
 			case <-ctx.Done():
@@ -335,22 +421,38 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, 
 			}
 		}
 	}
-	if len(hubTopics) > 0 {
-		groups := [][]string{hubTopics}
-		if mux {
-			groups = groups[:0]
-			for _, topic := range hubTopics {
-				groups = append(groups, []string{topic})
-			}
+	var deltaState quote.DeltaState
+	addTopic := func(topic string) {
+		tctx, tcancel := context.WithCancel(ctx)
+		events, unsubscribe := s.liveQuotes.Subscribe(topic)
+		sub := &topicSub{cancel: tcancel, done: make(chan struct{}), unsub: unsubscribe}
+		subs[topic] = sub
+		wg.Go(func() {
+			defer close(sub.done)
+			forward(tctx, topic, events)
+		})
+	}
+	// removeTopic 先停转发再退订：退订会关闭事件通道，转发协程若先看到关闭会误判为整条连接结束。
+	removeTopic := func(topic string) {
+		sub := subs[topic]
+		if sub == nil {
+			return
 		}
-		for _, group := range groups {
-			events, unsubscribe := s.liveQuotes.Subscribe(group...)
-			unsubs = append(unsubs, unsubscribe)
-			tag := ""
-			if mux {
-				tag = group[0]
+		sub.cancel()
+		<-sub.done
+		sub.unsub()
+		delete(subs, topic)
+		deltaState.Forget(topic) // 之后再订阅时第一笔按全量推送
+	}
+	if len(plan.hubTopics) > 0 {
+		if mux {
+			for _, topic := range plan.hubTopics {
+				addTopic(topic)
 			}
-			wg.Go(func() { forward(tag, events) })
+		} else {
+			events, unsubscribe := s.liveQuotes.Subscribe(plan.hubTopics...)
+			legacy = unsubscribe
+			wg.Go(func() { forward(ctx, "", events) })
 		}
 	}
 
@@ -377,21 +479,54 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, 
 	if !send(": connected\n\n") {
 		return
 	}
-	var pmTick <-chan time.Time
-	if withPM {
-		if !sendEvent("pm", "tick", s.pmTickPayload(r.Context(), false)) {
+	session, _ := r.Cookie(sessionCookie)
+	var updates <-chan streamTopicUpdate
+	if mux {
+		conn := &streamConn{updates: make(chan streamTopicUpdate), closed: make(chan struct{})}
+		if session != nil {
+			conn.session = session.Value
+		}
+		id := newToken()
+		s.streamConns.Store(id, conn)
+		defer func() {
+			s.streamConns.Delete(id)
+			close(conn.closed)
+		}()
+		updates = conn.updates
+		if !sendEvent("", "hello", map[string]string{"id": id}) {
 			return
 		}
-		ticker := time.NewTicker(pmTickInterval)
-		defer ticker.Stop()
-		pmTick = ticker.C
+	}
+	var (
+		pmTick   <-chan time.Time
+		pmTicker *time.Ticker
+	)
+	startPM := func() bool {
+		if pmTicker != nil {
+			return true
+		}
+		if !sendEvent("pm", "tick", s.pmTickPayload(r.Context(), false)) {
+			return false
+		}
+		pmTicker = time.NewTicker(pmTickInterval)
+		pmTick = pmTicker.C
+		return true
+	}
+	stopPM := func() {
+		if pmTicker != nil {
+			pmTicker.Stop()
+			pmTicker, pmTick = nil, nil
+		}
+	}
+	defer stopPM()
+	if plan.withPM && !startPM() {
+		return
 	}
 	// V9b：行情引擎事件按连接做 250ms 合并节流（前沿触发：距上次写出满 250ms 立即写），
 	// delta=1 时快照只推变化的字段（事件名 quote）。只在 mux 模式下合并（旧模式没有来源主题，不能区分标的）。
 	delta := mux && r.URL.Query().Get("delta") == "1"
 	var (
 		coalescer  quote.Coalescer
-		deltaState quote.DeltaState
 		flushC     <-chan time.Time
 		flushTimer *time.Timer
 	)
@@ -402,6 +537,9 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, 
 	}()
 	flush := func() bool {
 		for _, o := range coalescer.Drain(time.Now()) {
+			if mux && subs[o.Topic] == nil {
+				continue // 节流窗口内已退订的主题
+			}
 			event, data := o.Event, o.Data
 			q, isQuote := data.(quote.Quote)
 			if isQuote && delta {
@@ -416,11 +554,35 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, 
 		}
 		return true
 	}
+	// applyUpdate 把订阅换成新的主题集合：先退订再订阅（新主题订阅时 LiveQuoteHub 会重放最新快照）。
+	applyUpdate := func(next streamPlan) bool {
+		want := make(map[string]bool, len(next.hubTopics))
+		for _, topic := range next.hubTopics {
+			want[topic] = true
+		}
+		for topic := range subs {
+			if !want[topic] {
+				removeTopic(topic)
+			}
+		}
+		for _, topic := range next.hubTopics {
+			if subs[topic] == nil {
+				addTopic(topic)
+			}
+		}
+		if next.home {
+			s.startHome()
+		}
+		if next.withPM {
+			return startPM()
+		}
+		stopPM()
+		return true
+	}
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
 	sessionCheck := time.NewTicker(s.sessionCheckInterval)
 	defer sessionCheck.Stop()
-	session, _ := r.Cookie(sessionCookie)
 	for {
 		select {
 		case <-r.Context().Done():
@@ -439,11 +601,20 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, 
 			if !sendEvent("pm", "tick", s.pmTickPayload(r.Context(), false)) {
 				return
 			}
+		case update := <-updates:
+			ok := applyUpdate(update.plan)
+			close(update.done)
+			if !ok {
+				return
+			}
 		case <-flushC:
 			if !flush() {
 				return
 			}
 		case tagged := <-merged:
+			if mux && tagged.topic != "" && subs[tagged.topic] == nil {
+				continue // 退订前已进入合并通道的事件
+			}
 			if !mux || !quote.IsEngineEvent(tagged.event.Type) {
 				if !sendEvent(tagged.topic, tagged.event.Type, tagged.event.Data) {
 					return
