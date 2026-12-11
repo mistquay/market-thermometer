@@ -334,7 +334,7 @@ function CloudTable({ data, zoom }: { data: ReturnType<typeof decodeCloud>; zoom
                   {headText(s, true)}，{s.count} 只
                 </button>
                 {open === s.code && (
-                  <table>
+                  <table className="table">
                     <thead><tr><th>股票</th><th>涨跌</th><th>现价</th></tr></thead>
                     <tbody>
                       {s.stocks.map((st) => (
