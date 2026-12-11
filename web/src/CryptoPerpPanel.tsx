@@ -6,12 +6,14 @@ import { useLiveStream } from './hooks/useLiveStream'
 import { marketPalette, type Market } from './marketPalette'
 import { fmtNumber } from './fmt'
 import {
-  PERP_SETTINGS_HREF, basisIncomplete, chartTimeLabel, fmtAnnualPct, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, insufficientSignals,
+  basisIncomplete, chartTimeLabel, fmtAnnualPct, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, insufficientSignals,
   liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, panelVenue, signalBadgeLabel, triggeredSignals, type LiqRow,
 } from './cryptoPerp'
 import { SetCompositeAlertButton } from './PriceAlerts'
+import { pageHref } from './navigationModel'
 import { perpAlertPreset } from './compositeConditions'
 import { ErrorState } from './ui/StateViews'
+import { HelpTip } from './ui/HelpTip'
 
 const DAYS_OPTIONS = [1, 7, 30]
 const axisTime = { type: 'time' as const, axisLabel: { fontSize: 10 } }
@@ -187,17 +189,18 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
 
   if (!perpOk) {
     return <section className="panel px-4 py-3 text-xs text-[var(--ink-2)]" aria-label="合约指标">
-      未启用永续或该品种未配置。<a className="text-[var(--accent)]" href={PERP_SETTINGS_HREF}>前往「系统设置 → 加密永续合约」开启</a>
+      未启用永续或该品种未配置。<a className="text-[var(--accent)]" href={pageHref('perp', { symbol })}>去“永续与资金费率”一键开启</a>
     </section>
   }
 
   const venueList = perpVenuesKey.split(',').filter(Boolean)
   const insufficient = insufficientSignals(data?.signals)
 
-  return <section className="panel overflow-hidden" aria-label="合约指标">
+  return <section className="panel overflow-hidden" aria-label="合约指标" data-ux-block="crypto-perp-panel">
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-3">
       <div className="flex flex-wrap items-center gap-2.5">
         <strong className="text-sm font-semibold">合约指标</strong>
+        <HelpTip helpKey="crypto-perp-panel" label="合约指标" />
         <DerivativesBadges signals={data?.signals} />
         {latestFunding && <span className="text-xs text-[var(--ink-2)] mono">最新 {fmtRatePct(latestFunding.rate)}（年化 {fmtAnnualPct(latestFunding.annualized)}）</span>}
         {perpOk && venue && <>
