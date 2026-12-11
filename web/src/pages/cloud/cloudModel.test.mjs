@@ -364,3 +364,9 @@ test('compact cloud has its own cache key and the page uses it only as a placeho
   const page = readFileSync(new URL('./CloudPage.tsx', import.meta.url), 'utf8')
   assert.match(page, /queryCache\.get<MarketCloud>\(cloudCompactKey\(\)\)/)
 })
+
+test('cloud deep links wait for the full map instead of the top-12 placeholder', async () => {
+  const { readFileSync } = await import('node:fs')
+  const page = readFileSync(new URL('./CloudPage.tsx', import.meta.url), 'utf8')
+  assert.match(page, /if \(!linked \|\| data\?\.scope !== scope \|\| partial\) return/)
+})

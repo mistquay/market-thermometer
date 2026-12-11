@@ -195,8 +195,8 @@ export default function CloudPage() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
   useEffect(() => {
-    // 等当前范围的数据到了再定位（换范围后旧数据不算）。
-    if (!linked || data?.scope !== scope) return
+    // 等当前范围的数据到了再定位（换范围后旧数据不算）。首页小图的占位数据只有每个行业前 12 只，等全图到了再定位（v4 P18）。
+    if (!linked || data?.scope !== scope || partial) return
     if (!decoded) {
       // 当前范围不可用（例如自选为空、成分取不到）：同样切到 A股全图再定位。
       if (data && !data.available && data.asOf && scope !== 'all') changeScope('all')
@@ -208,7 +208,7 @@ export default function CloudPage() {
     }
     locate(linked.code)
     setLinked(null)
-  }, [linked, decoded, data, scope, locate, changeScope])
+  }, [linked, decoded, data, scope, partial, locate, changeScope])
 
   // 快捷键（页面根节点带 data-letter-hotkeys：字母键不再唤起全局搜索精灵）。
   useEffect(() => {
