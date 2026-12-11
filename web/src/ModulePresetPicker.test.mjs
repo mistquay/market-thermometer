@@ -47,7 +47,7 @@ test('preview lists modules to turn on and off before confirming', () => {
   assert.match(markup, /加密行情/)
   assert.match(markup, /盘中异动卡片/)
   assert.match(markup, /不安装插件/)
-  assert.match(markup, /建议配合「Polymarket」插件使用/)
+  assert.match(markup, /内置 Polymarket 公共行情/) // v4 P15：数据源已内置，不再引导去插件市场
 })
 
 test('preview wires confirm and cancel, and disables confirm when nothing changes', () => {
