@@ -70,3 +70,14 @@ test('newsNoteDraft targets the related security, trims the title and keeps the 
   assert.equal(general.target, 'general')
   assert.ok(!general.content.includes('原文：'))
 })
+
+// v4 P18（复评 P2-2）：资讯列表按请求参数进共享缓存；翻页游标不进 key（缓存的是第一页起的列表）。
+test('news list cache key follows the request filters, not the paging cursor', async () => {
+  const { newsListCacheKey } = await import('./newsPageModel.ts')
+  const base = { category: 'mine', collapse: 'cluster', limit: 50 }
+  assert.equal(newsListCacheKey(base), newsListCacheKey({ ...base, before: '1700000000000,abc' }))
+  assert.notEqual(newsListCacheKey(base), newsListCacheKey({ ...base, category: 'all' }))
+  assert.notEqual(newsListCacheKey(base), newsListCacheKey({ ...base, unread: true }))
+  assert.notEqual(newsListCacheKey(base), newsListCacheKey({ ...base, q: '宁德' }))
+  assert.match(newsListCacheKey(base), /^news-list:/)
+})
