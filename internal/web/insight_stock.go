@@ -40,6 +40,7 @@ const (
 	stockTodayTTLClosed = 30 * time.Minute // 休市时行情不变，复用更久
 	stockDiagTTL        = 30 * time.Minute // 诊断事实包（日频数据为主）
 	stockPackMemoMax    = 256
+	stockPackRetryTTL   = time.Minute // 事实包里有“暂时没就绪”的部分时只缓存这么久
 	stockPackTimeout    = 20 * time.Second
 )
 
@@ -125,6 +126,7 @@ func stockInsightCode(v string) (string, error) {
 type stockPackEntry struct {
 	pack *facts.Pack
 	at   time.Time
+	ttl  time.Duration
 }
 
 type stockPackMemo struct {
@@ -138,7 +140,7 @@ func newStockPackMemo() *stockPackMemo { return &stockPackMemo{items: map[string
 // get 返回缓存的事实包（浅拷贝：insight 会改写 Kind / Subject 字段，事实切片只读共享）。
 func (m *stockPackMemo) get(ctx context.Context, key string, ttl time.Duration, now time.Time, build func(ctx context.Context) (*facts.Pack, error)) (*facts.Pack, error) {
 	m.mu.Lock()
-	if e, ok := m.items[key]; ok && now.Sub(e.at) < ttl && now.Sub(e.at) >= 0 {
+	if e, ok := m.items[key]; ok && now.Sub(e.at) < e.ttl && now.Sub(e.at) >= 0 {
 		m.mu.Unlock()
 		cp := *e.pack
 		return &cp, nil
@@ -154,7 +156,7 @@ func (m *stockPackMemo) get(ctx context.Context, key string, ttl time.Duration, 
 		m.mu.Lock()
 		if len(m.items) >= stockPackMemoMax {
 			for k, e := range m.items { // 先清过期的；仍然满就整个清空（个股页一次只看几只）
-				if now.Sub(e.at) >= ttl {
+				if now.Sub(e.at) >= e.ttl {
 					delete(m.items, k)
 				}
 			}
@@ -162,7 +164,11 @@ func (m *stockPackMemo) get(ctx context.Context, key string, ttl time.Duration, 
 				m.items = map[string]stockPackEntry{}
 			}
 		}
-		m.items[key] = stockPackEntry{pack: p, at: now}
+		keep := ttl
+		if stockPackProvisional(p) && keep > stockPackRetryTTL {
+			keep = stockPackRetryTTL // 启动时扫描或异动监控还没就绪：缺的部分 1 分钟后重取，不把“还没算出来”缓存半小时
+		}
+		m.items[key] = stockPackEntry{pack: p, at: now, ttl: keep}
 		m.mu.Unlock()
 		return p, nil
 	})
@@ -864,7 +870,7 @@ func stockDiagPackFrom(in stockDiagInput) *facts.Pack {
 				count++
 			}
 		}
-		p.Add(dgDivCount, float64(count), facts.UnitTimes, in.Day, "分红送配（除权日）")
+		p.Add(dgDivCount, float64(count), facts.UnitTimes, last.ExDate, "分红送配（按除权日统计）")
 	} else if in.DivsNote != "" {
 		p.Note(in.DivsNote)
 	}
@@ -1142,4 +1148,22 @@ func stockDiagPrompt(p *facts.Pack) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// 事实包里“暂时没就绪”的说明（全市场扫描未完成、异动监控预热、数据源暂时取不到）：这类包只短暂缓存。
+var stockPackPending = []string{"还没算出来", "正在预热", "暂时取不到"}
+
+// stockPackProvisional 报告事实包是否含暂时没就绪的部分（或整包为空）。
+func stockPackProvisional(p *facts.Pack) bool {
+	if p.Empty {
+		return true
+	}
+	for _, n := range p.Notes {
+		for _, k := range stockPackPending {
+			if strings.Contains(n, k) {
+				return true
+			}
+		}
+	}
+	return false
 }

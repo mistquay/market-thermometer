@@ -260,3 +260,29 @@ func TestStockDiagInsightWithoutModel(t *testing.T) {
 		}
 	}
 }
+
+// 启动时全市场扫描、异动监控还没就绪：这类事实包只缓存 1 分钟，就绪后很快换成完整的。
+func TestStockPackMemoRetriesProvisionalPacks(t *testing.T) {
+	m := newStockPackMemo()
+	var builds atomic.Int32
+	build := func(context.Context) (*facts.Pack, error) {
+		n := builds.Add(1)
+		p := stockTodayPack(stockTodayInput{Code: "600519", HasQuote: true, Pct: 1, Industry: "酿酒", HasIndustry: n > 1, IndustryPct: 0.5})
+		return p, nil
+	}
+	t0 := time.Date(2026, 12, 11, 20, 0, 0, 0, ds.Shanghai)
+	first, _ := m.get(t.Context(), "600519", 30*time.Minute, t0, build)
+	if !stockPackProvisional(first) {
+		t.Fatalf("pack without industry move should be provisional: %v", first.Notes)
+	}
+	if _, ok := findFact(first, tdIndPct); ok {
+		t.Fatal("first build has no industry move")
+	}
+	second, _ := m.get(t.Context(), "600519", 30*time.Minute, t0.Add(61*time.Second), build)
+	if builds.Load() != 2 || stockPackProvisional(second) {
+		t.Fatalf("provisional pack should be rebuilt after a minute: builds=%d notes=%v", builds.Load(), second.Notes)
+	}
+	if _, err := m.get(t.Context(), "600519", 30*time.Minute, t0.Add(20*time.Minute), build); err != nil || builds.Load() != 2 {
+		t.Fatalf("complete pack keeps the full TTL: builds=%d", builds.Load())
+	}
+}
