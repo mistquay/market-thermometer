@@ -9,11 +9,13 @@ const baseConfig = () => ({
 })
 
 test('cross-card saves merge onto the latest snapshot instead of overwriting each other', () => {
-  // ConfigPanel 打开时的网络草稿
-  const draft = { httpProxy: 'http://127.0.0.1:7890', listen: '127.0.0.1:8080', backfillStart: '2010-01-01', allowedHosts: 'a.local, b.local' }
+  // 网络分组打开时的草稿
+  const draft = { httpProxy: 'http://127.0.0.1:7890', listen: '127.0.0.1:8080', allowedHosts: 'a.local, b.local' }
   // 期间另一张卡片保存了新闻源与默认交易所，共享状态已更新
   let latest = mergeConfigSection(baseConfig(), { news: { enabled: true, sources: ['sina_724', 'ths_724'] } })
   latest = mergeConfigSection(latest, { crypto: { ...latest.crypto, primary: 'okx' } })
+  // 回填起点已在“数据与同步”即时改过，网络保存不能把它写回旧值
+  latest = mergeConfigSection(latest, { backfillStart: '2010-01-01' })
   const body = withNetworkDraft(latest, draft)
   assert.deepEqual(body.news.sources, ['sina_724', 'ths_724'], 'news change survives the network save')
   assert.equal(body.crypto.primary, 'okx')
