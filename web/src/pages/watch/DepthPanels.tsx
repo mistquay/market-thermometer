@@ -1,6 +1,7 @@
 // V10 右栏：五档盘口（常驻，带挂单量条、委比、委差、外盘内盘）与逐笔成交（自动滚动，主动买红、主动卖绿）。
 import { memo, useEffect, useRef } from 'react'
 import { quoteKey, useQuoteSnap } from '../../hooks/quoteStore'
+import { HelpTip } from '../../ui/HelpTip'
 import { Term } from '../../ui/Term'
 import { tickSideTotals, type Tick } from './liveModel'
 import type { TickFeed } from './feeds'
@@ -29,7 +30,7 @@ export const OrderBook = memo(function OrderBook({ kind, ecode, ticks }: { kind:
   return (
     <section className="panel" aria-label="五档盘口" data-ux-block="orderbook">
       <div className="panel-head border-b border-[var(--line)]">
-        <strong>五档盘口</strong>
+        <span className="inline-flex items-center gap-1"><strong>五档盘口</strong><HelpTip helpKey="orderbook" label="五档盘口" /></span>
         {stats ? (
           <span className="watch-meta" title="委比 =（买盘量 − 卖盘量）÷（买盘量 + 卖盘量）；委差 = 买盘量 − 卖盘量">
             <Term k="orderRatio">委比</Term> <span className={stats.ratio > 0 ? 'up' : stats.ratio < 0 ? 'down' : ''}>{stats.ratio > 0 ? '+' : ''}{(stats.ratio * 100).toFixed(1)}%</span>
@@ -74,7 +75,7 @@ export function TickList({ kind, feed, preClose }: { kind: string; feed: TickFee
   return (
     <section className="panel flex min-h-0 flex-1 flex-col" aria-label="逐笔成交" data-ux-block="ticks">
       <div className="panel-head border-b border-[var(--line)]">
-        <strong>逐笔成交</strong>
+        <span className="inline-flex items-center gap-1"><strong>逐笔成交</strong><HelpTip helpKey="ticks" label="逐笔成交" /></span>
         <span className="watch-meta">{feed.gap ? '推送间隔内成交过多，中间可能有遗漏 · ' : ''}单位：手</span>
       </div>
       {!feed.available ? (

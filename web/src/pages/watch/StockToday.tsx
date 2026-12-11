@@ -60,7 +60,7 @@ export function StockToday({ code }: { code: string }) {
   const facts = factMap(ready?.facts ?? [])
   return (
     <div className="qtoday" data-ux-block="stock-today">
-      <div className="qtoday-line">
+      <div className="qtoday-line" data-ux-block="ai-insight" aria-label="今天发生了什么（一行）">
         <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden />
         <strong className="shrink-0">今天发生了什么</strong>
         {ready && !ready.empty && (

@@ -3,6 +3,7 @@
 // v4 P9：自选与持仓分组底部加汇总行（当日加权涨跌、贡献最大的 3 只）。
 import { memo, useEffect, useRef, useState } from 'react'
 import { quoteKey, quoteStore, useNow, useQuoteSnap } from '../../hooks/quoteStore'
+import { HelpTip } from '../../ui/HelpTip'
 import { cleanSecName, NAME_PENDING } from '../../ui/secNameModel'
 import { engineCode, hasRealtime } from './liveModel'
 import { flashDir, priceDigits, stepIndex, watchSummary, type SecRef, type SummaryItem } from './watchModel'
@@ -116,7 +117,7 @@ export function WatchList({ groups, groupKey, onGroup, current, onOpen }: {
   return (
     <section className="panel wl" aria-label="自选列表" data-ux-block="watchlist">
       <div className="panel-head border-b border-[var(--line)]">
-        <strong>{group?.label ?? '自选'}</strong>
+        <span className="inline-flex items-center gap-1"><strong>{group?.label ?? '自选'}</strong><HelpTip helpKey="watchlist" label="自选列表" /></span>
         <span className="watch-meta">{items.length} 只 · ↑↓ 切换</span>
       </div>
       <div className="wl-groups" role="tablist" aria-label="列表分组">
