@@ -130,6 +130,10 @@ func TestTodayBriefRulePerPhase(t *testing.T) {
 			if !strings.Contains(lines[0], "上一交易日全天 1.62 万亿元") || strings.Contains(text, "放量") {
 				t.Fatalf("盘中没有同一时刻可比时只给上一交易日全天，不拿半天比全天：\n%s", text)
 			}
+			// “有情况”与首页“我的今天”的口径一致（“需要看”只留给严重度 ≥2 的那几只，不在这里用）。
+			if !strings.Contains(text, "里今天有情况的 2 只") || strings.Contains(text, "需要看") {
+				t.Fatalf("我的股票的说法要和我的今天一致：\n%s", text)
+			}
 			if !strings.Contains(text, "领涨 电子 +3.21%") || !strings.Contains(text, "中芯国际 −6.10%") {
 				t.Fatalf("盘中写行业与我的股票：\n%s", text)
 			}

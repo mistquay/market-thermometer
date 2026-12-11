@@ -427,7 +427,7 @@ func (b briefFacts) minePoint(phase string, withPnL bool) string {
 		}
 		out = head + when + "都没有需要留意的情况" + cite(flagged)
 	} else {
-		out = head + "里有 " + facts.Count(flagged.Value) + " 只需要看" + cite(flagged)
+		out = head + "里今天有情况的 " + facts.Count(flagged.Value) + " 只" + cite(flagged)
 		if list := b.stockList(); list != "" {
 			out += "：" + list
 		}
@@ -504,7 +504,7 @@ func todayBriefRule(p *facts.Pack) string {
 			head = "盘前：全市场行情还在扫描"
 		}
 		if flagged, ok := b.find(tbFlagged); ok && flagged.Value > 0 {
-			head += "；今天先看你的 " + facts.Count(flagged.Value) + " 只自选和持仓" + cite(flagged)
+			head += "；你的自选和持仓里有情况的 " + facts.Count(flagged.Value) + " 只" + cite(flagged) + "，先看它们"
 		}
 		points = nonEmpty(b.minePoint(phase, true), b.eventPoint(), b.positionPoint(), b.industryPoint(), b.indexPoint())
 	case briefPhaseLive:
