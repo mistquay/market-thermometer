@@ -25,6 +25,7 @@ func newQuoteEngine(cfg config.Realtime, isTradingDay tradingDayChecker) *quote.
 	tencent := quote.NewTencentSource(func(ctx context.Context, url string) ([]byte, error) {
 		return ds.GetBodyOnce(ctx, httpClient, url, nil)
 	})
+	tencent.OnEmpty = ds.RecordSourceEmpty
 	byName := map[string]quote.Source{"tdx": tdx, "tencent": tencent}
 	var sources []quote.Source
 	for _, name := range cfg.RealtimeSources() {

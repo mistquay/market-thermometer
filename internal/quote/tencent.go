@@ -20,6 +20,8 @@ type HTTPGet func(ctx context.Context, url string) ([]byte, error)
 type TencentSource struct {
 	get HTTPGet
 	now func() time.Time
+	// OnEmpty 在 HTTP 成功但一只都没解析出来时调用（装配方用它把数据源健康里的这次请求改记为失败）。
+	OnEmpty func(url string)
 }
 
 // NewTencentSource 创建腾讯源；get 为空时用 3 秒超时的直连 HTTP 客户端。
@@ -68,12 +70,16 @@ func (s *TencentSource) Quotes(ctx context.Context, _ Lane, keys []Key) (map[Key
 		}
 		lookup[p] = append(lookup[p], k)
 	}
-	body, err := s.get(ctx, "https://qt.gtimg.cn/q="+strings.Join(parts, ","))
+	url := "https://qt.gtimg.cn/q=" + strings.Join(parts, ",")
+	body, err := s.get(ctx, url)
 	if err != nil {
 		return nil, err
 	}
 	out := ParseTencentBatch(string(body), lookup, s.now())
 	if len(out) == 0 {
+		if s.OnEmpty != nil {
+			s.OnEmpty(url)
+		}
 		return nil, fmt.Errorf("腾讯%w（请求 %d 只）", errEmpty, len(keys))
 	}
 	return out, nil
