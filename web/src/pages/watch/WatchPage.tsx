@@ -274,7 +274,7 @@ export default function WatchPage() {
     return out
   }, [sim.view])
   const groups = useMemo<WatchGroup[]>(() => [
-    { key: 'watch', label: '自选', items: watched ?? [], empty: watched === null ? '正在读取自选…' : '还没有自选。在上方搜索代码或名称，打开后点“加自选”；也可以从选股结果一键加入。' },
+    { key: 'watch', label: '自选', items: watched ?? [], empty: watched === null ? '正在读取自选…' : '还没有自选。先加 3 只你关心的股票：首页“我的今天”、资讯“与我相关”和异动提醒都围绕自选；也可以在顶部搜索代码打开后点“加自选”。', emptyAdd: watched === null ? undefined : (added) => setWatched((prev) => [...added.map(({ kind, code, name }) => ({ kind, code, name })), ...(prev ?? [])]) },
     { key: 'hold', label: '持仓', items: holdings, qty: holdQty, empty: sim.status === 'off' ? '模拟盘模块未启用，持仓按模拟盘计算。' : '模拟盘里还没有持仓。' },
     { key: 'recent', label: '最近', items: recent, empty: '还没有看过的证券。' },
     { key: 'index', label: '指数', items: MAJOR_INDICES, empty: '' },

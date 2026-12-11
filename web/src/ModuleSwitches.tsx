@@ -51,7 +51,7 @@ export function ModuleSwitches({ onChanged }: { onChanged?: () => void } = {}) {
   return (
     <div className="grid gap-[22px]" data-ux-block="module-switches" data-help-key="module-switches">
       <SettingGroup title={<span className="inline-flex items-center gap-1">按场景一键切换<HelpTip helpKey="module-switches" label="功能模块" /></span>} description={preset.desc}
-        actions={<button type="button" className="btn btn-ghost h-7 px-2.5 text-xs" onClick={() => window.dispatchEvent(new CustomEvent('mt-open-guide'))}>打开新手向导</button>}>
+        actions={<button type="button" className="btn btn-ghost h-7 px-2.5 text-xs" onClick={() => window.dispatchEvent(new CustomEvent('mt-open-guide'))}>打开上手清单</button>}>
         <div className="px-4 py-3" data-setting-key="modules.preset">
           <ModulePresetPicker modules={modules} onApply={applyPreset} />
         </div>

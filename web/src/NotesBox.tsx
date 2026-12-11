@@ -100,7 +100,7 @@ export function NotesBox({ target, label }: { target: string; label?: string }) 
       )}
 
       {notes.length === 0 && !editing ? (
-        <EmptyState title="暂无研究笔记。" />
+        <EmptyState title="还没有研究笔记" hint="记下买入理由、要盯的指标和卖出条件，复盘时对照着看。" action={{ label: '写第一条笔记', onClick: () => setEditing({ id: 0, title: '', content: '', tags: '' }) }} />
       ) : (
         <div className="divide-y divide-[var(--line)]">
           {notes.map((n) => (

@@ -1,15 +1,23 @@
 // V10 左栏：自选 / 持仓 / 最近 / 指数 / 基金。每行名称、代码、现价、涨跌幅；价格变化时整行闪一下（600ms）。
 // ↑↓ 在列表里移动并直接打开（焦点不在输入框时全页生效），回车打开当前高亮行。
 // v4 P9：自选与持仓分组底部加汇总行（当日加权涨跌、贡献最大的 3 只）。
-import { memo, useEffect, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react'
 import { quoteKey, quoteStore, useNow, useQuoteSnap } from '../../hooks/quoteStore'
 import { HelpTip } from '../../ui/HelpTip'
+import { pageHref } from '../../navigationModel'
+import type { WatchPreviewItem } from '../../api/types'
 import { cleanSecName, NAME_PENDING } from '../../ui/secNameModel'
 import { engineCode, hasRealtime } from './liveModel'
 import { flashDir, priceDigits, stepIndex, watchSummary, type SecRef, type SummaryItem } from './watchModel'
 
-/** qty：持仓数量（kind:code → 股数），有它时汇总行按持仓市值加权。 */
-export type WatchGroup = { key: string; label: string; items: SecRef[]; empty: string; qty?: Record<string, number> }
+/**
+ * qty：持仓数量（kind:code → 股数），有它时汇总行按持仓市值加权。
+ * emptyAdd（v4 P14）：列表为空时给下一步（从选股方案添加、粘贴代码批量添加），加入成功后用它把新证券放进列表。
+ */
+export type WatchGroup = { key: string; label: string; items: SecRef[]; empty: string; qty?: Record<string, number>; emptyAdd?: (items: WatchPreviewItem[]) => void }
+
+// v4 P14：粘贴代码批量加自选的弹窗只在点开时加载。
+const PasteWatchDialog = lazy(() => import('../../onboarding/PasteWatchDialog'))
 
 const signedPct = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(2)}%`
 
@@ -89,6 +97,7 @@ export function WatchList({ groups, groupKey, onGroup, current, onOpen }: {
   const items = group?.items ?? []
   const activeIndex = items.findIndex((it) => it.kind === current?.kind && it.code === current?.code)
   const [cursor, setCursor] = useState(-1)
+  const [pasting, setPasting] = useState(false)
   const shown = activeIndex >= 0 ? activeIndex : cursor
   const latest = useRef({ items, shown, onOpen })
   latest.current = { items, shown, onOpen }
@@ -130,7 +139,16 @@ export function WatchList({ groups, groupKey, onGroup, current, onOpen }: {
           {items.map((it, i) => <Row key={`${it.kind}:${it.code}`} item={it} active={i === shown} onOpen={onOpen} />)}
         </ul>
       ) : (
-        <div className="wl-empty">{group?.empty ?? '暂无证券'}</div>
+        <div className="wl-empty">
+          {group?.empty ?? '暂无证券'}
+          {group?.emptyAdd && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <a className="btn btn-primary h-7 px-2 text-xs" href={pageHref('screener')}>从选股方案添加</a>
+              <button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={() => setPasting(true)}>粘贴代码批量添加</button>
+            </div>
+          )}
+          {pasting && group?.emptyAdd && <Suspense fallback={null}><PasteWatchDialog onClose={() => setPasting(false)} onAdded={group.emptyAdd} /></Suspense>}
+        </div>
       )}
       {(group?.key === 'watch' || group?.key === 'hold') && items.length > 0 && <SummaryRow group={group} onOpen={onOpen} />}
       {group?.key === 'watch' && items.length > 0 && <div className="wl-foot">点名称打开；顶部搜索框可加任意代码</div>}

@@ -346,9 +346,9 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
               </tbody>
             </table></div>
           ) : pendingBuys ? (
-            <EmptyState title={`还没有成交的持仓：${pendingBuys} 笔买单待撮合`} hint="委托在提交后的下一个交易日按收盘价成交，成交结果在再下一个交易日出现。" />
+            <EmptyState title={`还没有成交的持仓：${pendingBuys} 笔买单待撮合`} hint="委托在提交后的下一个交易日按收盘价成交，成交结果在再下一个交易日出现。" action={null} />
           ) : (
-            <EmptyState title="空仓" hint="按首页的建议仓位一键测算调仓，或在下方手工下单。" />
+            <EmptyState title="空仓" hint="按首页的建议仓位一键测算调仓（先预览，确认后才下单），或在下方手工下单。" action={{ label: '按建议仓位测算调仓', href: '#/portfolio?action=rebalance' }} />
           )}
         </section>
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3.5">
@@ -648,7 +648,7 @@ function RebalanceForm({ accountId, onPlaced, adviceRequest, consumeAdvice }: { 
         </div>
       )}
       {plan && (planOrders.length === 0 ? (
-        <EmptyState title="不用调仓" hint="当前持仓已经接近建议仓位（差额不足一手）。" />
+        <EmptyState title="不用调仓" hint="当前持仓已经接近建议仓位（差额不足一手）。" action={null} />
       ) : (
         <>
           <div className="table-scroll"><table className="table static">
@@ -714,7 +714,7 @@ function Orders({ orders, name, accountId, onChanged, onError }: { orders: SimOr
   return (
     <section className="panel">
       <div className="panel-head"><strong>委托</strong><span className="muted">{orders.length} 笔；委托只新增、不删除</span></div>
-      {list.length === 0 ? <EmptyState title="还没有委托。" /> : (<>
+      {list.length === 0 ? <EmptyState title="还没有委托" hint="在上方手工下单，或按建议仓位测算调仓；所有委托都先经过模拟盘风控检查。" action={null} /> : (<>
         <DataTable rows={list} columns={columns} rowKey={(o) => o.id} storageKey="sim-orders" />
       </>)}
     </section>

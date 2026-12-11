@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ClipboardPaste } from 'lucide-react'
 import { api } from '../api'
-import type { WatchPreviewResp } from '../api/types'
+import type { WatchPreviewItem, WatchPreviewResp } from '../api/types'
 import { useToast } from '../ui/Feedback'
 import { Modal } from '../ui/Modal'
 import { ErrorState } from '../ui/StateViews'
@@ -18,7 +18,7 @@ SZ000001
  * 认得同花顺、东方财富导出的 SH600519 / 600519.SH，通达信 .blk 文件的 1600519，以及纯 6 位代码；
  * 只加入本地证券清单里有的股票和场内基金（指数、日期之类的 6 位数字不会被当成代码）。
  */
-export default function PasteWatchDialog({ onClose }: { onClose: () => void }) {
+export default function PasteWatchDialog({ onClose, onAdded }: { onClose: () => void; /** 加入成功后回调（看盘页用它把新加的证券放进自选列表）。 */ onAdded?: (items: WatchPreviewItem[]) => void }) {
   const [text, setText] = useState('')
   const [preview, setPreview] = useState<WatchPreviewResp | null>(null)
   const [busy, setBusy] = useState(false)
@@ -46,6 +46,7 @@ export default function PasteWatchDialog({ onClose }: { onClose: () => void }) {
       const res = await api.watchStocks(fresh.map(({ kind, code }) => ({ kind, code })))
       toast.success(`已加入 ${res.added} 只自选`)
       refreshOnboarding()
+      onAdded?.(fresh)
       onClose()
     } catch (err) {
       setError(err)

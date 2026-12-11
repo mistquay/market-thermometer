@@ -164,3 +164,28 @@ export const Links = ({ raw, item, code, sessionId, target }) => {
   ]
 }`)
 })
+
+// v4 P14（方案第 9 节③）：每个空状态都要给下一步；没有下一步时显式写 action={null}。
+test('every EmptyState states its next step', async () => {
+  const header = `import { jsx as _jsx } from 'react/jsx-runtime'
+import { EmptyState } from './ui/StateViews'
+import * as SV from './ui/StateViews'
+`
+  const rule = 'local/empty-state-action'
+  for (const body of [
+    `export const A = () => _jsx(EmptyState, { title: '暂无数据' })`,
+    `export const A = () => _jsx(EmptyState, { title: '暂无数据', hint: 'x', secondary: { label: 'y', href: '#/data' } })`,
+    `export const A = () => _jsx(SV.EmptyState, { title: '暂无数据' })`,
+    `export const A = () => _jsx(EmptyState, { title: '暂无数据', action: undefined })`,
+    // 嵌套在别的属性里的 action 不算。
+    `export const A = () => _jsx(EmptyState, { title: '暂无数据', hint: _jsx('a', { action: 'x' }) })`,
+  ]) await assertFlags('Example.js', header + body, rule)
+
+  await assertClean('Example.js', `${header}export const A = ({ ok, props, reset }) => [
+  _jsx(EmptyState, { title: '还没有组合', action: { label: '新建组合', onClick: reset } }),
+  _jsx(EmptyState, { title: '不用调仓', action: null }),
+  _jsx(EmptyState, { title: '没有符合条件的记录', action: ok ? { label: '清除筛选', onClick: reset } : null }),
+  _jsx(EmptyState, { ...props }),
+  _jsx('div', { className: 'empty', children: '别的组件不受影响' }),
+]`)
+})

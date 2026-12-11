@@ -118,7 +118,7 @@ export default function Signals() {
           </div>
         </div>
         {shown.length === 0 ? (
-          <EmptyState title="没有符合筛选条件的记录。" />
+          <EmptyState title="没有符合筛选条件的记录。" action={filter !== 'all' ? { label: '看全部记录', onClick: () => setFilter('all') } : null} />
         ) : (
           <div className="table-scroll">
             <table className="table static">
