@@ -73,6 +73,8 @@ func (s *Server) registerResearchRoutes(api *http.ServeMux) {
 	// v4 P4：云图数据（一级 → 二级 → 个股三层、范围与面积口径）与浮窗用的子行业成分 + 迷你分时。
 	api.HandleFunc("GET /api/market/cloud", s.auth(s.marketCloud))
 	api.HandleFunc("GET /api/market/cloud/sector", s.auth(s.marketCloudSector))
+	// v4 P6：云图浮窗的迷你日 K（只读本地库、只给最近 n 根）。
+	api.HandleFunc("GET /api/market/cloud/kline", s.auth(s.marketCloudKline))
 }
 
 func (s *Server) registerBacktestRoutes(api *http.ServeMux) {
