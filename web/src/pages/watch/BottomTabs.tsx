@@ -172,14 +172,13 @@ function NewsTab({ code, kind, news, focus }: { code: string; kind: string; news
       <ul className="wlist">
         {ordered.slice(0, 30).map((item) => {
           const focused = isFocused(item)
-          const href = item.url ? safeExternalURL(item.url) : ''
           return (
             <li key={item.id} ref={focused ? focusRef : undefined} data-ux-block={focused ? 'focused-news' : undefined}
               className={`${focused ? 'bg-[var(--accent-soft)] font-semibold' : ''}`}>
               {focused && <span className="tag tag-warn mr-1">刚才的通知</span>}
               <span className="t">{new Date(item.ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })}</span>
               {item.importance >= 2 && <span className="tag tag-hot mr-1">重要</span>}
-              {href ? <a href={href} target="_blank" rel="noopener noreferrer">{item.title}</a> : item.title}
+              {safeExternalURL(item.url ?? '') ? <a href={safeExternalURL(item.url ?? '')} target="_blank" rel="noopener noreferrer">{item.title}</a> : item.title}
             </li>
           )
         })}
