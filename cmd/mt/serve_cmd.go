@@ -201,6 +201,8 @@ func cmdServe(args []string) error {
 		a.runner.Go(webSrv.RunIndexWarmup)
 		// V2：盘中异动后台采集（交易时段每 20 秒增量；未启用定时任务时由首次请求懒启动）。
 		a.runner.Go(a.tdxMonitor.RunUnusualCollector)
+		// V8：首页全市场扫描（交易时段每 60 秒；未启用定时任务时由首页第一次请求懒启动）。
+		a.runner.Go(webSrv.RunHome)
 	}
 	if a.pmBook != nil {
 		a.pmBook.SetLifecycle(life)
