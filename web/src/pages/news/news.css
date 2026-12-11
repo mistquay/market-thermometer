@@ -138,7 +138,7 @@
   .news-top-list > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; padding: 3px 0; border-top: 1px dashed var(--line); font-size: 13px; }
   .news-top-list > li:first-child { border-top: 0; }
   .news-top-list > li::before { counter-increment: top; content: counter(top); color: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
-  .news-top-main { flex: 1 1 320px; min-width: 0; padding: 0; color: var(--ink); text-align: left; overflow-wrap: anywhere; }
+  .news-top-main { flex: 1 1 200px; min-width: 0; padding: 0; color: var(--ink); text-align: left; overflow-wrap: anywhere; }
   .news-top-main:hover { color: var(--accent); }
   .news-top-meta { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; color: var(--ink-2); font-size: 11px; }
 
