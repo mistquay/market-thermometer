@@ -76,6 +76,10 @@ test('回测和上线都没有数据时整行一句话说明；有任一边数�
   const empty = row({ backtest: none('回测在后台计算中'), live: none('收盘后开始自动记录'), liveCount: 0 })
   assert.equal(emptyRowText(empty), '回测：回测在后台计算中。上线：收盘后开始自动记录。')
   assert.equal(emptyRowText({ ...empty, liveCount: 4 }), '回测：回测在后台计算中。上线：已累计 4 次，样本不足。')
+  // v4 P10：资讯 AI 方向判断样本不足时写“方向判断，尚无战绩”，不出 0
+  const ai = { ...empty, kind: 'news_ai', backtest: { ...empty.backtest, note: '没有历史回放，战绩从上线开始累计' } }
+  assert.equal(emptyRowText(ai), '方向判断，尚无战绩（收盘后开始自动记录）。')
+  assert.equal(emptyRowText({ ...ai, liveCount: 1234 }), '方向判断，尚无战绩（已累计 1,234 次，样本不足）。')
   assert.equal(emptyRowText(row()), '')
 })
 

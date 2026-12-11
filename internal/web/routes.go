@@ -148,6 +148,9 @@ func (s *Server) registerNewsRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/news/quotes", s.auth(s.newsQuotes))
 	api.HandleFunc("POST /api/news/read", s.auth(s.newsRead))
 	api.HandleFunc("POST /api/news/feedback", s.auth(s.newsFeedback))
+	// v4 P10：资讯 AI 摘要与方向判断战绩、“今天与你有关的 3 件事”。
+	api.HandleFunc("GET /api/news/ai", s.auth(s.newsAI))
+	api.HandleFunc("GET /api/news/today-top", s.auth(s.newsTodayTop))
 }
 
 func (s *Server) registerTDXRoutes(api *http.ServeMux) {

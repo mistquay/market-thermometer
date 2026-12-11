@@ -96,6 +96,8 @@ var trackOverviewEvents = []struct{ kind, label, desc string }{
 	{store.SignalUnusual, "自选异动", "自选和持仓出现盘中异动时记一笔，看之后涨跌"},
 	{store.SignalAlert, "价格告警", "你设的价格或条件告警触发时记一笔"},
 	{store.SignalNews, "重要资讯", "重要度 ≥2 且关联到证券的资讯簇"},
+	// v4 P10：资讯 AI 的利好 / 利空判断（决策 D4）；个股按所属行业等权成分算超额，行业按沪深300 算超额。
+	{store.SignalNewsAI, "资讯 AI 方向判断", "AI 判断资讯对个股或行业是利好还是利空，看之后相对行业（或沪深300）的超额"},
 }
 
 // trackOverview GET /api/track-record/overview?horizon=
