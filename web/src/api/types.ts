@@ -1157,3 +1157,15 @@ export type AIUsage = {
 /** JSON Merge Patch：字段名与 AppConfig 一致，只能含白名单路径（见 internal/web/config_patch.go）。 */
 export type AppConfigPatch = Record<string, unknown>
 export type AppConfigPatchResp = AppConfigSaveResp & { changed: string[] }
+
+// ---- v4 P10：资讯 AI 摘要与影响判断（方案 7.4，决策 D4）----
+export type NewsAIDirection = '利好' | '利空' | '中性' | '不确定'
+export type NewsAITarget = { type: 'stock' | 'industry'; code: string; name: string }
+/** 模型给出、已通过校验的摘要；只有 AI 生效（模型已配置且开关打开）时接口才返回。 */
+export type NewsAIDigest = { summary: string; targets: NewsAITarget[]; direction: NewsAIDirection; evidence: string; newsId: string; at: number }
+export type NewsItemWithAI = NewsItem & { ai?: NewsAIDigest }
+export type NewsAIStatus = { configured: boolean; llmTags: boolean; enabled: boolean; reason?: string }
+export type NewsAIHorizon = { horizon: number; n: number; hitRate: number | null; avgExcess: number | null }
+export type NewsAITrack = { count: number; since?: string; minSamples: number; horizon: number; sufficient: boolean; horizons: NewsAIHorizon[]; text: string; basis: string }
+export type NewsAIResp = NewsAIStatus & { track: NewsAITrack }
+export type NewsTodayTop = { items: NewsItemWithAI[]; total: number; watching: number; since: number; ai: NewsAIStatus }
