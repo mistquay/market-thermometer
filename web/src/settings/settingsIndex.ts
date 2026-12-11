@@ -54,7 +54,7 @@ const BASE_ITEMS: SettingItem[] = [
 
   // ---- AI ----
   { key: 'ai.enabled', group: 'ai', title: '启用 AI 投研', desc: '盘后简报模型版、自然语言建策略、资讯打标与 AI 副驾共用这个模型；关掉后各处显示规则摘要。', keywords: 'ai 模型 开关 副驾 llm' },
-  { key: 'ai.provider', group: 'ai', title: '接口地址与模型', desc: '任意 OpenAI 兼容接口：填接口地址（通常以 /v1 结尾）和模型 id。', keywords: 'openai 兼容 模型 模型名 模型 id base url 接口地址 服务商 llm' },
+  { key: 'ai.provider', group: 'ai', title: 'AI 模型（接口地址与模型 id）', desc: '任意 OpenAI 兼容接口：填接口地址（通常以 /v1 结尾）和模型 id。', keywords: 'openai 兼容 模型 模型名 模型 id base url 接口地址 服务商 llm' },
   { key: 'ai.apiKey', group: 'ai', title: 'AI 密钥（API Key）', desc: '只保存在本机数据库，任何接口都不会回传明文；保存前可以先测试连接。', keywords: 'key 密钥 api key 测试连接' },
   { key: 'ai.advanced', group: 'ai', title: 'AI 高级参数', desc: '超时、温度、最大工具步数、每日对话上限、是否经代理访问。', keywords: '超时 温度 工具步数 上限 代理' },
   { key: 'ai.usage', group: 'ai', title: 'AI 用量与费用', desc: '今天各位置调用了几次、上限多少，本月估算费用。', keywords: '用量 费用 次数 额度 花了多少钱 成本' },
