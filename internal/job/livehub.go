@@ -139,6 +139,7 @@ func (h *LiveQuoteHub) Subscribe(topics ...string) (<-chan LiveEvent, func()) {
 			h.topics[topic] = t
 			if h.engine != nil && isEngineTopic(topic) {
 				engineChanged = true
+				h.seedEngineTopicLocked(topic, t)
 			} else if !isQuoteTopic(topic) {
 				h.wg.Go(func() { h.pollTopic(ctx, topic, t) })
 			} else {

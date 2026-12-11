@@ -17,13 +17,13 @@ type Config struct {
 	CalibrateEvery time.Duration // 分时校准，默认 60 秒（30–300 秒）
 	MaxFocus       int           // 同时服务的焦点证券上限，默认 4（1–8）
 	MaxList        int           // 列表快照证券上限，默认 240（每 80 只一批）
-	KeepAlive      time.Duration // 行情没变时最长多久补推一次（只更新收到时间），默认 10 秒
+	KeepAlive      time.Duration // 行情没变时最长多久补推一次（只更新收到时间，前端“N 秒前”不会误显示为延迟），默认 3 秒
 }
 
 // DefaultConfig 是 V9a 实测给出的默认频率。
 func DefaultConfig() Config {
 	return Config{FocusEvery: 1500 * time.Millisecond, ListEvery: 3 * time.Second, SlowEvery: 10 * time.Second,
-		TickEvery: 3 * time.Second, CalibrateEvery: time.Minute, MaxFocus: 4, MaxList: 240, KeepAlive: 10 * time.Second}
+		TickEvery: 3 * time.Second, CalibrateEvery: time.Minute, MaxFocus: 4, MaxList: 240, KeepAlive: 3 * time.Second}
 }
 
 func clampDur(v, def, lo, hi time.Duration) time.Duration {
@@ -104,8 +104,10 @@ type Engine struct {
 	nameMiss  map[Key]time.Time // 查不到名称的时间：1 分钟后再查（名称表由后台补名，稍后才有）
 	resolving bool
 	feeds     map[Lane]string
-	stats     statsRing
-	pushLat   latencyRing
+	// focusPushes / raceWins：焦点个股推送的快照数，其中由并发问备源拿到、比主源更靠前的笔数（判断并发问备源值不值）。
+	focusPushes, raceWins int
+	stats                 statsRing
+	pushLat               latencyRing
 
 	wake   [3]chan struct{}
 	ctx    context.Context
@@ -355,8 +357,8 @@ func (e *Engine) stepList(ctx context.Context) time.Duration {
 // idleWait 是没有订阅时的空转间隔（有新订阅会立即唤醒）。
 const idleWait = 5 * time.Second
 
-// pollKeys 取一轮快照并返回下次等待时间：主源正常按 every；用备源时 3 秒；主备都失败 10 秒。
-// 非交易时段只为还没有首帧的证券取一次，失败按 1/3/10 秒退避。
+// pollKeys 取一轮快照并返回下次等待时间：首选源正常按 every；首选源请求失败（改用备源）时 3 秒；主备都失败 10 秒。
+// 非交易时段只为还没有首帧的证券取一次，失败按 1/3/10 秒退避。每批（≤80 只）一返回就推送，不等其他批。
 func (e *Engine) pollKeys(ctx context.Context, lane Lane, keys []Key, every time.Duration) time.Duration {
 	if len(keys) == 0 {
 		return idleWait
@@ -373,13 +375,25 @@ func (e *Engine) pollKeys(ctx context.Context, lane Lane, keys []Key, every time
 	if trading && lane == LaneFocus {
 		race = e.startRace(ctx, keys)
 	}
-	quotes, feed := e.fetch(ctx, lane, keys, !trading)
+	result, primaryOK := e.fetch(ctx, lane, keys, !trading, func(chunk map[Key]Quote) { e.ingest(chunk, trading, false) })
 	if ctx.Err() != nil {
 		return every
 	}
-	e.ingest(lane, keys, quotes, feed, trading, true)
+	feed := "live"
+	switch {
+	case len(result) == 0:
+		feed = "slow"
+	case !primaryOK && trading:
+		feed = "backup"
+	}
+	var err error
+	if len(result) == 0 {
+		err = errEmpty
+	}
+	e.stats.record(e.now(), err, e.sourceLabel(result))
+	e.markFirstFrames(lane, keys, result, trading, feed)
 	if race != nil {
-		e.ingestAhead(lane, keys, <-race, feed)
+		e.ingestAhead(<-race)
 	}
 	if !trading {
 		return e.nextRetryWait(e.now())
@@ -431,16 +445,46 @@ func (e *Engine) nextRetryWait(now time.Time) time.Duration {
 	return max(wait, 50*time.Millisecond)
 }
 
-// fetch 按选源顺序取快照：前一个源缺的代码交给下一个源补。preferStamped 时带交易所时间的源（腾讯）排前，
-// 非交易时段的首帧需要真实快照时间（“已收盘 15:00:03”）。
-func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped bool) (map[Key]Quote, string) {
+// markFirstFrames 记录本轮结果：交易时段清掉首帧标记（收盘或午休后要重新取一帧带交易所时间的快照）；
+// 非交易时段取到的记为已有首帧，没取到的按 1/3/10 秒退避。
+func (e *Engine) markFirstFrames(lane Lane, keys []Key, result map[Key]Quote, trading bool, feed string) {
+	now := e.now()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.feeds[lane] = feed
+	for _, k := range keys {
+		_, ok := result[k]
+		switch {
+		case trading:
+			delete(e.firstOK, k)
+			delete(e.retry, k)
+		case ok:
+			e.firstOK[k] = true
+			delete(e.retry, k)
+		case e.want[k]:
+			r := e.retry[k]
+			if r == nil {
+				r = &retryState{}
+				e.retry[k] = r
+			}
+			r.next = now.Add(firstFrameRetry[min(r.attempt, len(firstFrameRetry)-1)])
+			r.attempt++
+		}
+	}
+}
+
+// fetch 按选源顺序取快照：前一个源缺的代码交给下一个源补；每批一返回就交给 emit（快照带这批的收到时间）。
+// preferStamped 时带交易所时间的源（腾讯）排前：非交易时段的首帧需要真实快照时间（“已收盘 15:00:03”）。
+// primaryOK 表示首选源这一轮的请求都成功（个别代码缺失不算失败）。
+func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped bool, emit func(map[Key]Quote)) (map[Key]Quote, bool) {
 	order := e.sel.order(e.now())
 	if preferStamped {
 		sort.SliceStable(order, func(i, j int) bool { return order[i].Stamped() && !order[j].Stamped() })
 	}
+	preferred := e.sel.preferred()
+	primaryOK := len(order) > 0 && order[0].Name() == preferred
 	result := make(map[Key]Quote, len(keys))
 	remaining := keys
-	usedBackup := false
 	for _, src := range order {
 		if len(remaining) == 0 {
 			break
@@ -450,22 +494,29 @@ func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped
 			reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			started := time.Now()
 			got, err := src.Quotes(reqCtx, lane, chunk)
+			recv := e.now().UnixMilli()
 			latency := time.Since(started)
 			cancel()
 			if ctx.Err() != nil {
-				return result, "slow"
+				return result, false
 			}
 			if err == nil && len(got) < (len(chunk)+1)/2 {
 				err = errPartial // 返回不到一半：多半是截断或连接异常，记为失败（缺的交给下一个源）
 			}
+			if err != nil && src.Name() == preferred {
+				primaryOK = false
+			}
 			e.sel.record(src.Name(), e.now(), latency, err)
+			fresh := make(map[Key]Quote, len(got))
 			for k, q := range got {
 				if _, dup := result[k]; !dup {
+					q.RecvAt = recv
 					result[k] = q
-					if src.Name() != e.sel.preferred() {
-						usedBackup = true
-					}
+					fresh[k] = q
 				}
+			}
+			if len(fresh) > 0 && emit != nil {
+				emit(fresh)
 			}
 		}
 		next := remaining[:0:0]
@@ -476,28 +527,20 @@ func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped
 		}
 		remaining = next
 	}
-	feed := "live"
-	switch {
-	case len(result) == 0:
-		feed = "slow"
-	case usedBackup && !preferStamped:
-		feed = "backup"
-	}
-	return result, feed
+	return result, primaryOK
 }
 
-// ingest 记录、去重并推送一轮快照，同时驱动焦点证券的分时与 K 线合成。
-func (e *Engine) ingest(lane Lane, keys []Key, quotes map[Key]Quote, feed string, trading, record bool) {
-	now := e.now()
-	recv := now.UnixMilli()
-	if record {
-		var err error
-		if len(quotes) == 0 {
-			err = errEmpty
-		}
-		e.stats.record(now, err, e.sourceLabel(quotes))
-	}
+// sameSnapshot 判断换源后的快照是不是同一笔：两个源的累计量常差 1 手（取整口径不同），价格相同且量差不超过 1 手视为同一笔。
+func sameSnapshot(prev, q Quote) bool {
+	return prev.Source != q.Source && prev.Price == q.Price && q.Volume >= prev.Volume-100 && q.Volume <= prev.Volume+100
+}
 
+// ingest 去重并推送快照，同时驱动焦点证券的分时与 K 线合成。快照的 RecvAt 是这批的收到时间；
+// feed 按每笔自己的来源标注：首选源为 live，其他为 backup，非交易时段为 closed。
+// raced 为 true 表示这是焦点个股并发问备源拿到、比已推送快照更靠前的一笔（计入胜出次数）。
+func (e *Engine) ingest(quotes map[Key]Quote, trading, raced bool) {
+	now := e.now()
+	preferred := e.sel.preferred()
 	type pending struct {
 		topic, event string
 		data         any
@@ -505,24 +548,8 @@ func (e *Engine) ingest(lane Lane, keys []Key, quotes map[Key]Quote, feed string
 	var out []pending
 	e.mu.Lock()
 	publish := e.publish
-	e.feeds[lane] = feed
-	for _, k := range keys {
-		q, ok := quotes[k]
-		if !trading {
-			if ok {
-				e.firstOK[k] = true
-				delete(e.retry, k)
-			} else if e.want[k] {
-				r := e.retry[k]
-				if r == nil {
-					r = &retryState{}
-					e.retry[k] = r
-				}
-				r.next = now.Add(firstFrameRetry[min(r.attempt, len(firstFrameRetry)-1)])
-				r.attempt++
-			}
-		}
-		if !ok || !e.want[k] {
+	for k, q := range quotes {
+		if !e.want[k] {
 			continue
 		}
 		q.Kind, q.Code = k.Kind, k.Code
@@ -530,21 +557,38 @@ func (e *Engine) ingest(lane Lane, keys []Key, quotes map[Key]Quote, feed string
 			q.Name = name
 		}
 		q.Trading = trading
-		q.RecvAt = recv
-		q.Feed = feed
-		if !trading {
+		if q.RecvAt == 0 {
+			q.RecvAt = now.UnixMilli()
+		}
+		switch {
+		case !trading:
 			q.Feed = "closed"
+		case q.Source == preferred:
+			q.Feed = "live"
+		default:
+			q.Feed = "backup"
 		}
 		prev, had := e.last[k]
-		if had && sameContent(prev, q) && now.Sub(e.lastPub[k]) < e.cfg.KeepAlive {
+		keepAlive := now.Sub(e.lastPub[k]) >= e.cfg.KeepAlive
+		if had && !keepAlive && trading && (sameContent(prev, q) || sameSnapshot(prev, q) ||
+			(prev.Source != q.Source && q.Volume < prev.Volume-100)) {
+			continue // 没变、换源后的同一笔、或落后于已推送的那笔（另一个源慢了）：不推
+		}
+		if had && !trading && sameContent(prev, q) && !keepAlive {
 			continue
 		}
 		e.seq++
 		q.Seq = e.seq
 		e.last[k] = q
 		e.lastPub[k] = now
+		if e.focusAt[k] != (time.Time{}) && trading {
+			e.focusPushes++
+			if raced {
+				e.raceWins++
+			}
+		}
 		out = append(out, pending{QuoteTopic(k), EventQuote, q})
-		if had && sameContent(prev, q) {
+		if had && (sameContent(prev, q) || sameSnapshot(prev, q)) {
 			continue // 只是保活：不重复驱动合成
 		}
 		s := e.series[k]
@@ -552,7 +596,7 @@ func (e *Engine) ingest(lane Lane, keys []Key, quotes map[Key]Quote, feed string
 			continue
 		}
 		// 合成统一用服务端收到的时间：通达信没有快照时间，两个源混用时也保证时间单调，不把新快照归到上一分钟。
-		at := now
+		at := time.UnixMilli(q.RecvAt)
 		if d := tradingDate(at); d != s.date {
 			s = newSeries(k, d)
 			e.series[k] = s
@@ -631,7 +675,12 @@ func (e *Engine) startRace(ctx context.Context, keys []Key) <-chan map[Key]Quote
 		reqCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 		started := time.Now()
 		got, err := backup.Quotes(reqCtx, LaneFocus, race)
+		recv := e.now().UnixMilli()
 		cancel()
+		for k, q := range got {
+			q.RecvAt = recv
+			got[k] = q
+		}
 		e.sel.record(backup.Name(), e.now(), time.Since(started), err)
 		ch <- got
 	}()
@@ -639,25 +688,34 @@ func (e *Engine) startRace(ctx context.Context, keys []Key) <-chan map[Key]Quote
 }
 
 // ingestAhead 推送备源里比已推送快照更靠前的（累计成交量领先超过 1 手：两个源常差 1 手，取整口径不同）。
-func (e *Engine) ingestAhead(lane Lane, keys []Key, got map[Key]Quote, feed string) {
-	if len(got) == 0 || feed == "slow" {
+func (e *Engine) ingestAhead(got map[Key]Quote) {
+	if len(got) == 0 {
 		return
 	}
 	ahead := map[Key]Quote{}
-	var aheadKeys []Key
 	e.mu.Lock()
-	for _, k := range keys {
-		q, ok := got[k]
-		if !ok {
-			continue
-		}
-		if last, had := e.last[k]; !had || q.Volume > last.Volume+100 {
+	for k, q := range got {
+		if last, had := e.last[k]; had && q.Volume > last.Volume+100 {
 			ahead[k] = q
-			aheadKeys = append(aheadKeys, k)
 		}
 	}
 	e.mu.Unlock()
 	if len(ahead) > 0 {
-		e.ingest(lane, aheadKeys, ahead, feed, true, false)
+		e.ingest(ahead, true, true)
 	}
+}
+
+// CurrentBar 返回焦点证券某周期当前这根 K（推送中心新建 bar 主题时用它补首帧）。
+func (e *Engine) CurrentBar(k Key, period string) (BarEvent, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.series[k]
+	if s == nil {
+		return BarEvent{}, false
+	}
+	b := s.bars[period]
+	if b == nil {
+		return BarEvent{}, false
+	}
+	return BarEvent{Kind: k.Kind, Code: k.Code, Period: period, Bar: *b, Synthetic: !s.calibrated && period != "1d"}, true
 }

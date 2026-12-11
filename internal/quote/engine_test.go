@@ -268,7 +268,7 @@ func TestEngineDedupe(t *testing.T) {
 	h.engine.SetInterest([]Key{pingan}, nil)
 	h.pollList()
 	h.rec.take()
-	h.clock.set(h.clock.now().Add(3 * time.Second))
+	h.clock.set(h.clock.now().Add(time.Second))
 	h.pollList()
 	if evs := h.rec.take(); len(evs) != 0 {
 		t.Fatalf("unchanged snapshot must not publish: %+v", evs)
@@ -278,15 +278,20 @@ func TestEngineDedupe(t *testing.T) {
 	q.Bids = []Level{{Price: 9.99, Vol: 10}}
 	h.tdx.board[pingan] = q
 	h.tdx.mu.Unlock()
-	h.clock.set(h.clock.now().Add(3 * time.Second))
+	h.clock.set(h.clock.now().Add(time.Second))
 	h.pollList()
 	if evs := h.rec.take(); len(evs) != 1 {
 		t.Fatalf("order book change must publish: %d", len(evs))
 	}
-	h.clock.set(h.clock.now().Add(11 * time.Second))
+	h.clock.set(h.clock.now().Add(2 * time.Second))
+	h.pollList()
+	if evs := h.rec.take(); len(evs) != 0 {
+		t.Fatalf("no keepalive within 3s: %d", len(evs))
+	}
+	h.clock.set(h.clock.now().Add(time.Second))
 	h.pollList()
 	if evs := h.rec.take(); len(evs) != 1 {
-		t.Fatalf("keepalive after 10s: %d", len(evs))
+		t.Fatalf("keepalive after 3s: %d", len(evs))
 	}
 }
 
@@ -415,6 +420,15 @@ func TestEngineSynthesisTimeSlices(t *testing.T) {
 	}
 	if d, _ := bar(evs, "1d"); d.Bar.Label != "2026-12-11" || d.Bar.C != 1521 || d.Bar.V != 31000 {
 		t.Fatalf("daily bar: %+v", d)
+	}
+
+	// 15:05 之后：重新取一帧带交易所时间的快照，标“已收盘”（午休时取过的首帧不能挡住收盘这一帧）
+	h.trading = false
+	h.clock.set(sh("15:06:00"))
+	h.pollFocus()
+	qs := h.rec.quotes(h.rec.take())
+	if len(qs) != 1 || qs[0].Feed != "closed" || qs[0].Source != "tencent" || qs[0].Trading {
+		t.Fatalf("closing frame: %+v", qs)
 	}
 }
 

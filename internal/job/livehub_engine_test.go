@@ -103,3 +103,47 @@ func TestLiveQuoteHubDelegatesToEngine(t *testing.T) {
 		t.Fatalf("stats from engine: %+v", s)
 	}
 }
+
+func (f *fakeQuoteEngine) Latest(k quote.Key) (quote.Quote, bool) {
+	if k.Code == "600519" {
+		return quote.Quote{Kind: k.Kind, Code: k.Code, Price: 1500, Seq: 9}, true
+	}
+	return quote.Quote{}, false
+}
+
+func (f *fakeQuoteEngine) CurrentBar(k quote.Key, period string) (quote.BarEvent, bool) {
+	if k.Code == "600519" && period == "1m" {
+		return quote.BarEvent{Kind: k.Kind, Code: k.Code, Period: period, Bar: quote.Bar{T: 60, C: 1500}}, true
+	}
+	return quote.BarEvent{}, false
+}
+
+// 退订后在宽限期内重新订阅：主题已被删掉，引擎仍在服务这只证券且行情没变不会重推，
+// 新主题要用引擎里已有的最新快照与当前 K 补首帧。
+func TestLiveQuoteHubSeedsRecreatedEngineTopics(t *testing.T) {
+	h := NewLiveQuoteHub(nil, nil, func() bool { return true })
+	h.quoteIdleGrace = time.Minute
+	h.SetQuoteEngine(&fakeQuoteEngine{})
+	t.Cleanup(h.Close)
+	_, stop := h.Subscribe("quote:stock:600519")
+	stop()
+	events, stop2 := h.Subscribe("quote:stock:600519", "bar:stock:600519:1m", "quote:stock:000001")
+	defer stop2()
+	got := map[string]bool{}
+	for range 2 {
+		select {
+		case ev := <-events:
+			got[ev.Type] = true
+		case <-time.After(time.Second):
+			t.Fatalf("seeded first frames missing: %v", got)
+		}
+	}
+	if !got[quote.EventQuote] || !got[quote.EventBar] {
+		t.Fatalf("seeded: %v", got)
+	}
+	select {
+	case ev := <-events:
+		t.Fatalf("no snapshot for a security the engine has not quoted yet: %+v", ev)
+	default:
+	}
+}

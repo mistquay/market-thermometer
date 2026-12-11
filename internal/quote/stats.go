@@ -133,7 +133,10 @@ type Status struct {
 	Trading  bool              `json:"trading"`
 	Stats    Stats             `json:"stats"`
 	Push     PushLatency       `json:"push"`
-	Config   StatusConfig      `json:"config"`
+	// FocusPushes / RaceWins：焦点个股推送的快照数，其中并发问备源拿到、比主源更靠前的笔数。
+	FocusPushes int          `json:"focusPushes"`
+	RaceWins    int          `json:"raceWins"`
+	Config      StatusConfig `json:"config"`
 }
 
 // PushLatency 是“收到快照 → 写出 SSE”的延迟分位数（毫秒）。
@@ -165,6 +168,7 @@ func (e *Engine) Status() Status {
 		st.Focus = append(st.Focus, k.String())
 	}
 	st.Watching = len(e.want)
+	st.FocusPushes, st.RaceWins = e.focusPushes, e.raceWins
 	e.mu.Unlock()
 	n, p50, p95, mx := e.pushLat.percentiles()
 	ms := func(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }

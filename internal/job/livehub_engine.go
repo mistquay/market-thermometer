@@ -12,6 +12,8 @@ type QuoteEngine interface {
 	SetInterest(quotes, focus []quote.Key)
 	SetPublisher(p quote.Publisher)
 	Stats() quote.Stats
+	Latest(k quote.Key) (quote.Quote, bool)
+	CurrentBar(k quote.Key, period string) (quote.BarEvent, bool)
 }
 
 // SetQuoteEngine 把 A 股行情委托给行情引擎（V9b）。须在任何订阅之前调用。
@@ -29,6 +31,25 @@ func (h *LiveQuoteHub) HasQuoteEngine() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.engine != nil
+}
+
+// seedEngineTopicLocked 新建引擎主题时用引擎里已有的最新快照 / 当前 K 补首帧：主题在没有订阅者时会被删掉，
+// 而引擎可能仍在服务这只证券（宽限期内或被其他主题持有），行情没变时不会重推，新订阅者就收不到首帧。
+func (h *LiveQuoteHub) seedEngineTopicLocked(topic string, t *liveTopic) {
+	parsed, ok := quote.ParseTopic(topic)
+	if !ok || h.engine == nil {
+		return
+	}
+	switch parsed.Name {
+	case quote.TopicQuote:
+		if q, ok := h.engine.Latest(parsed.Key); ok {
+			t.latest[quote.EventQuote] = liveSnapshot{event: LiveEvent{Type: quote.EventQuote, Data: q}, at: time.Now()}
+		}
+	case quote.TopicBar:
+		if b, ok := h.engine.CurrentBar(parsed.Key, parsed.Period); ok {
+			t.latest[quote.EventBar] = liveSnapshot{event: LiveEvent{Type: quote.EventBar, Data: b}, at: time.Now()}
+		}
+	}
 }
 
 // isEngineTopic 判断是否由行情引擎供数的主题（quote / bar / minute / tick）。
