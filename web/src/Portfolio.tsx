@@ -1,8 +1,8 @@
+import { useJobFinishedTransition, useSharedJob } from './hooks/jobStatus'
 import { fmtNumber, dir, pct, SECURITY_KIND_TEXT, signedPct } from './fmt'
 import { escapeHtml } from './ui/escapeHtml'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useVisibilityPoll } from './hooks/useVisibilityPoll'
-import { api, ApiError, type IndustryAttribution, type JobStatus, type PortfolioAnalysis, type PortfolioData, type PortfolioItem, type SecurityHit } from './api'
+import { api, ApiError, type IndustryAttribution, type PortfolioAnalysis, type PortfolioData, type PortfolioItem, type SecurityHit } from './api'
 import EChart, { type EChartsOption } from './EChart'
 import { useChartTheme } from './hooks/useChartTheme'
 import { NotesBox } from './NotesBox'
@@ -276,7 +276,8 @@ function Editor({ draft, setDraft, onSave, onCancel }: { draft: PortfolioData; s
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<SecurityHit[]>([])
   const [names, setNames] = useState(-1)
-  const [job, setJob] = useState<JobStatus | null>(null)
+  // v4 P18（复评 P2-6）：任务状态读共享缓存（外壳经推送更新）。
+  const [job, setJob, rawJob] = useSharedJob()
 
   useEffect(() => {
     if (!q.trim()) { setHits([]); return }
@@ -284,11 +285,7 @@ function Editor({ draft, setDraft, onSave, onCancel }: { draft: PortfolioData; s
     return () => clearTimeout(t)
   }, [q])
   useEffect(() => { api.searchSecurities('0').then((r) => setNames(r.names), () => {}) }, [])
-  useVisibilityPoll(({ active }) => api.currentJob().then((j) => {
-    if (!active()) return
-    setJob(j)
-    if (j?.state !== 'running') api.searchSecurities('0').then((r) => setNames(r.names), () => {})
-  }, () => {}), job?.state === 'running' ? 1500 : null)
+  useJobFinishedTransition(rawJob, () => { api.searchSecurities('0').then((r) => setNames(r.names), () => {}) })
 
   const total = draft.items.reduce((s, it) => s + (it.weight || 0), 0)
   const add = (h: SecurityHit) => {

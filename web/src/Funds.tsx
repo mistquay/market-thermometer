@@ -1,8 +1,8 @@
+import { useJobFinishedTransition, useSharedJob } from './hooks/jobStatus'
 import { fmtNumber, signedPct } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowDownRight, ArrowUpRight, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react'
-import { api, ApiError, type FundInfo, type FundNAV, type JobStatus, type WatchedFund } from './api'
+import { api, ApiError, type FundInfo, type FundNAV, type WatchedFund } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { useTheme } from './theme'
 import { useLatest } from './hooks/useLatest'
@@ -54,7 +54,8 @@ export default function Funds() {
   const [selected, setSelected] = useState('')
   const [navData, setNAV] = useState<{ code: string; rows: FundNAV[] } | null>(null)
   const [range, setRange] = useState<RangeKey>('1y')
-  const [job, setJob] = useState<JobStatus | null>(null)
+  // v4 P18（复评 P2-6）：任务状态读共享缓存（外壳经推送更新）。
+  const [job, setJob, rawJob] = useSharedJob()
   const [error, setError] = useState('')
   const [openHits, setOpenHits] = useState(false)
   const searchRef = useRef<HTMLDivElement>(null)
@@ -118,17 +119,10 @@ export default function Funds() {
   }, [loadNAV, navRequest])
 
   const running = job?.state === 'running'
-  useVisibilityPoll(({ active }) => api.currentJob().then(
-    (j) => {
-      if (!active()) return
-      setJob(j)
-      if (j?.state !== 'running') {
-        load()
-        loadNAV()
-      }
-    },
-    () => {},
-  ), running ? 1500 : null)
+  useJobFinishedTransition(rawJob, () => {
+    load()
+    loadNAV()
+  })
 
   async function run(f: () => Promise<unknown>) {
     setError('')
