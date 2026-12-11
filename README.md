@@ -150,6 +150,7 @@ mt crypto perp-sync [-db data/mt.db]     # 同步加密永续 K 线 / 资金费�
 mt mcp [-db data/mt.db]                  # 以标准 stdio MCP Server 模式运行只读投研工具
 mt mcp -remote https://host/api/mcp -token-file <path>  # 远程只读 MCP：stdio 转发到服务器，不打开本地数据库
 mt doctor [-db data/mt.db] [-json] [-offline]  # 只读诊断：三库文件与引擎格式、代理设置、各免费上游一次轻量探测；全部健康退出码 0
+mt probe realtime [-focus 600519] [-out report.json]  # 只读实测（交易时段手动运行）：通达信与腾讯批量报价、分时、逐笔、排序行情、MAC 异动与板块的耗时与字段，不打开数据库
 ```
 
 ### 4. 接入外部 AI 客户端（MCP）
@@ -203,6 +204,7 @@ pnpm --dir web build
 - [外部插件协议规范](docs/plugin-protocol.md) — stdio JSON-RPC 2.0 插件协议与 Python 示例（见 `examples/plugins/`）
 - [外部数据导入格式](docs/import.md) — 自定义 CSV 日线与事件导入说明
 - [Polymarket 模块文档](docs/polymarket.md) — 盘口采集、公允定价、评估回放与套利监控
+- [交易时段实时链路实测](docs/realtime-probe.md) — 行情源耗时、批量上限、快照新鲜度与 SSE 推送延迟，行情引擎选源与定频的依据
 - [平台演进路线图](docs/roadmap.md) — 核心与插件边界、交易安全红线与各阶段演进记录
 
 ---
