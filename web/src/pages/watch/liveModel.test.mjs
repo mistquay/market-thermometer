@@ -135,3 +135,35 @@ test('live daily bar appends a new day or replaces today, with sane OHLC', () =>
   assert.equal(withLiveDaily(rows, { ...live, c: 0 }), rows)
   assert.equal(withLiveDaily(rows, live, 2)[1].c, 20.8, 'adjustment ratio applies')
 })
+
+test('clock to minute index matches the engine (9:31 → 0, 11:30 → 119, 13:01 → 120, 15:00 → 239)', async () => {
+  const { minuteIndexOfClock } = await import('./liveModel.ts')
+  assert.equal(minuteIndexOfClock('09:25'), 0)
+  assert.equal(minuteIndexOfClock('09:31'), 0)
+  assert.equal(minuteIndexOfClock('09:32'), 1)
+  assert.equal(minuteIndexOfClock('11:30'), 119)
+  assert.equal(minuteIndexOfClock('12:00'), -1)
+  assert.equal(minuteIndexOfClock('13:01'), 120)
+  assert.equal(minuteIndexOfClock('15:00'), 239)
+  assert.equal(minuteIndexOfClock('15:01'), -1)
+  assert.equal(minuteIndexOfClock('x'), -1)
+})
+
+test('five-day view groups 1-minute bars by day, chains previous closes and keeps the last N days', async () => {
+  const { daysFromMinuteBars } = await import('./liveModel.ts')
+  const bars = [
+    { label: '2026-12-07 15:00', c: 9, v: 1 },
+    { label: '2026-12-08 09:31', c: 10, v: 100 },
+    { label: '2026-12-08 09:32', c: 12, v: 300 },
+    { label: '2026-12-08 15:00', c: 11, v: 100 },
+    { label: '2026-12-09 09:31', c: 11.5, v: 100 },
+    { label: 'bad', c: 1, v: 1 },
+  ]
+  const days = daysFromMinuteBars(bars, () => 8.5, 2)
+  assert.deepEqual(days.map((d) => [d.date, d.preClose]), [['2026-12-08', 9], ['2026-12-09', 11]])
+  assert.deepEqual(days[0].points.map((p) => [p.i, p.price]), [[0, 10], [1, 12], [239, 11]])
+  assert.equal(days[0].points[1].avg, (10 * 100 + 12 * 300) / 400)
+  const first = daysFromMinuteBars(bars.slice(1, 3), () => 9.5)
+  assert.equal(first[0].preClose, 9.5)
+  assert.equal(daysFromMinuteBars(bars.slice(1, 3), () => 0)[0].preClose, 10)
+})

@@ -1,0 +1,129 @@
+// V10 右栏：快捷下单——只下模拟单。提交走 /api/sim/accounts/{id}/orders，由核心 sim.Checkers 强制风控校验（不可绕过）；
+// 这里只按账户视图里的风控额度占用（与提交时同口径）显示单标的占比与当日买入额度，不做任何放行判断。
+import { useCallback, useEffect, useState } from 'react'
+import { api, type SimAccount, type SimView } from '../../api'
+import { readStorage, writeStorage } from '../../safeStorage'
+import { useToast } from '../../ui/Feedback'
+import { quickQty, yuanText } from './watchModel'
+
+const ACCOUNT_KEY = 'mt-watch-sim-account'
+const FRACTIONS: [number, string][] = [[0.25, '1/4'], [0.5, '1/2'], [0.75, '3/4'], [1, '全部']]
+
+export type SimState = { status: 'off' | 'loading' | 'none' | 'ready' | 'error'; accounts: SimAccount[]; view: SimView | null; error: string }
+
+/** 读取模拟盘账户（模块关闭时不请求）。持仓分组与快捷下单共用。 */
+export function useSimAccount(enabled: boolean | null): SimState & { reload: () => void; choose: (id: number) => void } {
+  const [state, setState] = useState<SimState>({ status: 'loading', accounts: [], view: null, error: '' })
+  const [nonce, setNonce] = useState(0)
+  const [chosen, setChosen] = useState(() => Number(readStorage(ACCOUNT_KEY) || 0))
+  useEffect(() => {
+    if (enabled === null) return
+    if (!enabled) { setState({ status: 'off', accounts: [], view: null, error: '' }); return }
+    let alive = true
+    api.simAccounts().then(async ({ accounts }) => {
+      if (!alive) return
+      if (!accounts.length) { setState({ status: 'none', accounts: [], view: null, error: '' }); return }
+      const acc = accounts.find((a) => a.id === chosen) ?? accounts[0]
+      const view = await api.simAccount(acc.id)
+      if (alive) setState({ status: 'ready', accounts, view, error: '' })
+    }).catch((e: Error) => { if (alive) setState((s) => ({ ...s, status: 'error', error: e.message })) })
+    return () => { alive = false }
+  }, [enabled, chosen, nonce])
+  const reload = useCallback(() => setNonce((n) => n + 1), [])
+  const choose = useCallback((id: number) => { writeStorage(ACCOUNT_KEY, String(id)); setChosen(id) }, [])
+  return { ...state, reload, choose }
+}
+
+function Usage({ label, used, cap, unit }: { label: string; used: number; cap: number; unit: 'pct' | 'yuan' }) {
+  if (!(cap > 0)) return <div className="muted">{label}：不限</div>
+  const ratio = Math.min(1, used / cap)
+  const color = ratio >= 1 ? 'var(--bad)' : ratio >= 0.8 ? 'var(--warn)' : 'var(--ok)'
+  const fmt = (v: number) => (unit === 'pct' ? `${v.toFixed(1)}%` : yuanText(v))
+  return (
+    <div title={`${label}：已用 ${fmt(used)}，上限 ${fmt(cap)}（核心风控按同一口径拦截）`}>
+      <div className="muted">{label} {fmt(used)} / 上限 {fmt(cap)}</div>
+      <div className="use" aria-hidden><span style={{ width: `${ratio * 100}%`, background: color }} /></div>
+    </div>
+  )
+}
+
+export function QuickOrder({ sec, price, sim, anchorRef }: {
+  sec: { kind: string; code: string; name: string }
+  price: number
+  sim: ReturnType<typeof useSimAccount>
+  anchorRef?: React.Ref<HTMLElement>
+}) {
+  const toast = useToast()
+  const [side, setSide] = useState<'buy' | 'sell'>('buy')
+  const [qty, setQty] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { setQty(''); setError('') }, [sec.code, side])
+  const tradable = sec.kind === 'stock' || sec.kind === 'fund'
+  const head = (
+    <div className="panel-head border-b border-[var(--line)]">
+      <strong>快捷下单</strong>
+      <span className="watch-meta">只下模拟单 · 经核心风控校验</span>
+    </div>
+  )
+  if (!tradable) return <section ref={anchorRef} className="panel" aria-label="快捷模拟下单">{head}<div className="qo muted">指数与场外基金不能在模拟盘下单。</div></section>
+  if (sim.status === 'off') {
+    return <section ref={anchorRef} className="panel" aria-label="快捷模拟下单">{head}<div className="qo"><span className="muted">模拟盘模块未启用。启用后可在这里一键模拟买卖，并看到风控额度占用。</span><a className="btn" href="#/portfolio">去启用模拟盘</a></div></section>
+  }
+  if (sim.status === 'loading') return <section ref={anchorRef} className="panel" aria-label="快捷模拟下单">{head}<div className="qo muted">正在读取模拟盘账户…</div></section>
+  if (sim.status === 'error') return <section ref={anchorRef} className="panel" aria-label="快捷模拟下单">{head}<div className="qo"><span className="muted">模拟盘账户读不到：{sim.error}</span><button type="button" className="btn" onClick={sim.reload}>重试</button></div></section>
+  if (sim.status === 'none' || !sim.view) {
+    return <section ref={anchorRef} className="panel" aria-label="快捷模拟下单">{head}<div className="qo"><span className="muted">还没有模拟盘账户。建一个账户后就能在这里一键模拟买卖。</span><a className="btn" href="#/portfolio">去建模拟盘账户</a></div></section>
+  }
+  const view = sim.view
+  const lot = view.account.params.lotSize || 100
+  const cash = view.state.cash
+  const held = (view.state.positions ?? []).find((p) => p.code === sec.code)?.qty ?? 0
+  const usage = view.riskUsage
+  const posPct = usage?.positions.find((p) => p.code === sec.code)?.pct ?? 0
+  const n = Math.max(0, Math.floor(Number(qty) || 0))
+  const est = n * price
+  const submit = () => {
+    if (!(n > 0) || busy) return
+    setBusy(true)
+    setError('')
+    api.placeSimOrders(view.account.id, 'manual', [{ code: sec.code, side, qty: n, note: '看盘页快捷下单' }]).then(() => {
+      toast.success(`已提交模拟${side === 'buy' ? '买入' : '卖出'} ${sec.name || sec.code} ${n} 股（下一交易日收盘价成交）`)
+      setQty('')
+      sim.reload()
+    }, (e: Error) => setError(e.message)).finally(() => setBusy(false))
+  }
+  return (
+    <section ref={anchorRef} className="panel" aria-label="快捷模拟下单" data-ux-block="quick-order">
+      {head}
+      <div className="qo">
+        {sim.accounts.length > 1 && (
+          <label className="row"><span>账户</span>
+            <select className="input h-[26px] flex-1 text-xs" value={view.account.id} onChange={(e) => sim.choose(Number(e.target.value))}>
+              {sim.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </label>
+        )}
+        <div className="seg" role="radiogroup" aria-label="方向">
+          <button type="button" className={side === 'buy' ? 'on up' : ''} aria-pressed={side === 'buy'} onClick={() => setSide('buy')}>买入</button>
+          <button type="button" className={side === 'sell' ? 'on down' : ''} aria-pressed={side === 'sell'} onClick={() => setSide('sell')}>卖出</button>
+        </div>
+        <div className="row"><span>参考价</span><span className="mono">{price > 0 ? price.toFixed(sec.kind === 'fund' ? 3 : 2) : '等待报价'}</span></div>
+        <label className="row"><span>数量</span><input inputMode="numeric" value={qty} placeholder={`股，整手 ${lot}`} aria-label="委托数量（股）" onChange={(e) => setQty(e.target.value.replace(/[^\d]/g, ''))} /></label>
+        <div className="seg" aria-label="按比例填数量">
+          {FRACTIONS.map(([f, label]) => (
+            <button key={label} type="button" onClick={() => setQty(String(quickQty({ side, fraction: f, cash, price, position: held, lot })))}>{label}</button>
+          ))}
+        </div>
+        <div className="muted">可用 {yuanText(cash)} · 持有 {held.toLocaleString('zh-CN')} 股{n > 0 && price > 0 ? ` · 预计 ${yuanText(est)}` : ''}</div>
+        {usage && <Usage label="单标的占比" used={posPct} cap={usage.maxPositionPct} unit="pct" />}
+        {usage && side === 'buy' && <Usage label="今日买入" used={usage.dailyBuy} cap={usage.maxDailyBuy} unit="yuan" />}
+        {usage?.halted && <div className="text-[var(--bad)]">模拟盘已熔断：{usage.haltReason || '暂停下单'}</div>}
+        {error && <div className="text-[var(--bad)]" role="alert">未通过：{error}</div>}
+        <button type="button" className="btn submit" style={{ background: side === 'buy' ? 'var(--cn-up)' : 'var(--cn-down)' }} disabled={!(n > 0) || busy || usage?.halted}
+          onClick={submit}>{busy ? '提交中…' : `模拟${side === 'buy' ? '买入' : '卖出'}${n > 0 ? ` ${n.toLocaleString('zh-CN')} 股` : ''}`}</button>
+        <div className="muted">模拟盘按下一交易日收盘价成交（含滑点与费用），账户：{view.account.name}</div>
+      </div>
+    </section>
+  )
+}

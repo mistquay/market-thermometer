@@ -38,7 +38,7 @@ const fmtVol = (x: number | undefined, unit?: string) => (x === undefined ? '—
   : unit ? `${x >= 1e4 ? fmtNumber(x,0) : x.toPrecision(4)} ${unit}`
   : x >= 1e8 ? `${fmtNumber(x / 1e8,2)} 亿股` : `${fmtNumber(x / 1e4,0)} 万股`)
 
-export default function LwcKline({ data, height, seriesKey, onReachLeft, loadingMore, palette = 'cn', onVisibleRange, onCrosshairDate }: KlineProps) {
+export default function LwcKline({ data, height, seriesKey, onReachLeft, loadingMore, palette = 'cn', onVisibleRange, onCrosshairDate, fill = false }: KlineProps) {
   const box = useRef<HTMLDivElement>(null)
   const [legend, setLegend] = useState<Legend | null>(null)
   const { theme } = useTheme()
@@ -325,7 +325,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
 
   const barH = 30
   return (
-    <div className="flex flex-col" style={{ height }}>
+    <div className="flex flex-col" style={fill ? { flex: '1 1 auto', minHeight: 0 } : { height }}>
       {/* 独立顶部 OHLCV 信息条，避免遮挡 K 线顶部价格刻度 */}
       {legend && (
         <div className="flex min-h-[30px] flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--line)] bg-[var(--bg-subtle)]/60 px-3 py-1 text-xs mono">
@@ -350,7 +350,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
           {legend.pane.map((x) => <span key={x.name} style={{ color: x.color }}>{x.name} {fmt(x.v, 2)}</span>)}
         </div>
       )}
-      <div className="relative flex-1" style={{ minHeight: Math.max(200, height - barH) }}>
+      <div className="relative flex-1" style={{ minHeight: fill ? 160 : Math.max(200, height - barH) }}>
         {loadingMore && (
           <div className="pointer-events-none absolute top-2 left-3 z-10 inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--panel)]/90 px-2.5 py-1 text-[11px] text-[var(--ink-2)] shadow-sm backdrop-blur-sm">
             <span className="h-2 w-2 animate-ping rounded-full bg-[var(--accent)]" />

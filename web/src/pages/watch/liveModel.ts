@@ -188,3 +188,55 @@ export function withLiveDaily(rows: DailyRow[], live: { date: string; o: number;
   if (live.date === last.date) return [...rows.slice(0, -1), row]
   return rows
 }
+
+/** “HH:MM”（该分钟结束时刻）→ 交易分钟序号 0–239；9:30 及以前的集合竞价并入第 0 分钟；午休与盘后返回 -1。 */
+export function minuteIndexOfClock(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number)
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return -1
+  const t = h * 60 + m
+  if (t >= 555 && t <= 571) return 0 // 9:15–9:31
+  if (t > 571 && t <= 690) return t - 571
+  if (t > 780 && t <= 900) return 120 + t - 781
+  return -1
+}
+
+export type FiveDay = { date: string; preClose: number; points: MinutePoint[] }
+
+/**
+ * 1 分钟 K（label 为“YYYY-MM-DD HH:MM”，北京时间该分钟结束时刻）整理成最近 maxDays 个交易日的分时。
+ * 每天的昨收是前一天最后一分钟的收盘；第一天用 firstPreClose（来自日线），没有就用当天第一分钟的价格。
+ * 均价按分钟收盘价 × 成交量累计估算（分钟 K 不带成交额），图上注明。
+ */
+export function daysFromMinuteBars(bars: { label: string; c: number; v: number; t?: number }[], firstPreClose: (date: string) => number, maxDays = 5): FiveDay[] {
+  const byDate = new Map<string, { label: string; c: number; v: number }[]>()
+  for (const b of bars) {
+    const date = b.label.slice(0, 10)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !(b.c > 0)) continue
+    const list = byDate.get(date) ?? []
+    list.push(b)
+    byDate.set(date, list)
+  }
+  const dates = [...byDate.keys()].sort()
+  const keep = dates.slice(-maxDays)
+  const out: FiveDay[] = []
+  let prevClose = 0
+  for (const date of dates) {
+    const list = byDate.get(date)!.sort((a, b) => a.label.localeCompare(b.label))
+    const keepDay = keep.includes(date)
+    if (keepDay) {
+      let amt = 0, vol = 0
+      const byI = new Map<number, MinutePoint>()
+      for (const b of list) {
+        const i = minuteIndexOfClock(b.label.slice(11, 16))
+        if (i < 0) continue
+        amt += b.c * b.v
+        vol += b.v
+        byI.set(i, { i, t: minuteSlotTime(date, i), label: b.label.slice(11, 16), price: b.c, avg: vol > 0 ? amt / vol : b.c, vol: b.v })
+      }
+      const pre = prevClose > 0 ? prevClose : firstPreClose(date) || list[0].c
+      out.push({ date, preClose: pre, points: [...byI.values()].sort((a, b) => a.i - b.i) })
+    }
+    prevClose = list[list.length - 1].c
+  }
+  return out
+}

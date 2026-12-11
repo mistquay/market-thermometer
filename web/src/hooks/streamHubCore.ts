@@ -50,9 +50,12 @@ export function normalizeTopics(input: string | string[] | null | undefined): st
   return [...new Set(list.map(topic => String(topic).trim()).filter(Boolean))].sort()
 }
 
-/** 合并后的推流地址；mux=1 让服务端为每条事件附带来源主题。 */
+/**
+ * 合并后的推流地址；mux=1 让服务端为每条事件附带来源主题。
+ * V10：delta=1 让行情快照只推变化的字段（事件名 quote，每个连接第一帧带 full:true），由 quoteStore 合并。
+ */
 export function buildStreamURL(topics: string | string[]): string {
-  return `/api/stream?mux=1&topics=${encodeURIComponent(normalizeTopics(topics).join(','))}`
+  return `/api/stream?mux=1&delta=1&topics=${encodeURIComponent(normalizeTopics(topics).join(','))}`
 }
 
 /** 第 attempt 次失败后的重连等待（指数退避，封顶 BACKOFF_MAX_MS）。 */

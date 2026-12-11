@@ -58,6 +58,8 @@ export type KlineProps = {
   onVisibleRange?: (range: { from: string; to: string } | null) => void
   /** 日线及以上周期：十字光标所在日期，离开图表时为 null。可选，不传时行为不变。 */
   onCrosshairDate?: (date: string | null) => void
+  /** V10：撑满父容器高度（父容器须是 flex 列布局），此时忽略 height。 */
+  fill?: boolean
 }
 
 export type KlineRenderer = {
