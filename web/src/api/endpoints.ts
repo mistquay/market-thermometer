@@ -158,6 +158,7 @@ import { newsQuery, type NewsQueryOptions } from '../newsLogic.ts'
 import { requestTimeoutMs, withTimeout } from './timeouts.ts'
 import { bootstrapPrimer } from './bootstrap.ts'
 import type { AppConfigPatch, AppConfigPatchResp } from './types' // v4 P3
+import type { ScreenerBacktestJob, ScreenerBacktestRequest, ScreenerNLResp } from './types' // v4 P11
 
 export class ApiError extends Error {
   status: number
@@ -602,4 +603,8 @@ export const api = {
   saveAIInsightLimits: (limits: Record<string, number>) => request<AIUsage>('PUT', '/api/ai/usage/limits', { limits }),
   // ---- v4 P3：设置项即时生效（JSON Merge Patch，只放行可热生效的白名单路径；被拒时 400 写明原因）----
   patchAppConfig: (patch: AppConfigPatch) => request<AppConfigPatchResp>('PATCH', '/api/config', patch),
+  // ---- v4 P11：一句话选股（只生成条件）与“这组条件过去 3 年回测”（后台排队）----
+  screenerNL: (text: string) => request<ScreenerNLResp>('POST', '/api/screener/nl', { text }),
+  startScreenerBacktest: (req: ScreenerBacktestRequest) => request<ScreenerBacktestJob>('POST', '/api/screener/backtest', req),
+  screenerBacktest: (id: string, signal?: AbortSignal) => request<ScreenerBacktestJob>('GET', `/api/screener/backtest/${encodeURIComponent(id)}`, undefined, signal),
 }

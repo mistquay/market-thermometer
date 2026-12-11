@@ -13,12 +13,19 @@ import { FULL_MARKET_BACKFILL } from './insufficientCopy'
 import { useFullMarketBackfill } from './useFullMarketBackfill'
 import { useValuationFill } from './useValuationFill'
 import { screenerEmptyKind, screenerPoolTooThin } from './screenerPool'
-import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, customConditionCount, readScreenerSession, writeScreenerSession, type ScreenerFilter } from './screenerFilters'
+import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, readScreenerSession, writeScreenerSession, type ScreenerFilter } from './screenerFilters'
 import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, PRESETS, VALUATION_FILL, dataGaps, findPreset, type DataGap } from './screenerPresets'
 import { SecName } from './ui/SecName'
 import { secLabel } from './ui/secNameModel'
 import { TrackRecordChip } from './ui/TrackRecordChip'
 import { pageHref } from './navigationModel'
+import { glossary } from './glossary'
+import { HelpTip } from './ui/HelpTip'
+import { PageHelp } from './ui/PageHelp'
+import { Term } from './ui/Term'
+import NLQuery from './screener/NLQuery'
+import ConditionBacktest from './screener/ConditionBacktest'
+import { CONDITION_GROUPS, conditionChips, groupCounts, type ConditionGroup } from './screener/nlModel'
 
 type FilterState = ScreenerFilter
 
@@ -93,6 +100,9 @@ export default function Screener() {
   }, [])
   const industries = useMemo(() => boards.filter((b) => b.kind === 'industry'), [boards])
   const concepts = useMemo(() => boards.filter((b) => b.kind === 'concept'), [boards])
+  // 板块代码 → 名称（条件片显示名称；一句话选股可能选中一级、三级行业，它们走“板块”参数）。
+  const [nlBoardNames, setNLBoardNames] = useState<Record<string, string>>({})
+  const boardNames = useMemo(() => ({ ...nlBoardNames, ...Object.fromEntries(boards.map((b) => [b.code, b.name])) }), [boards, nlBoardNames])
   const applyIndustry = useCallback((code: string) => {
     if (!code) return
     setActivePreset('')
@@ -348,16 +358,16 @@ export default function Screener() {
       columns.push({ key: 'close', label: isBacktest ? '当时收盘' : '收盘价', render: (r) => <span className="mono">{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}</span>, sortValue: (r) => r.close, className: 'num' })
       if (!isFundOnly) {
         columns.push(
-          { key: 'mv', label: '总市值(亿)', render: (r) => r.totalMv == null ? '—' : fmtNumber(r.totalMv, 1), sortValue: (r) => r.totalMv, className: 'num mono' },
-          { key: 'pe', label: 'PE(TTM)', render: (r) => r.peTtm == null ? '—' : fmtNumber(r.peTtm, 1), sortValue: (r) => r.peTtm, className: 'num mono' },
-          { key: 'pePct', label: '5年PE分位', render: (r) => <ValPctCell value={r.pePct5Y} />, sortValue: (r) => r.pePct5Y, className: 'num' },
-          { key: 'pb', label: 'PB', render: (r) => r.pb == null ? '—' : fmtNumber(r.pb, 2), sortValue: (r) => r.pb, className: 'num mono' },
-          { key: 'pbPct', label: '5年PB分位', render: (r) => <ValPctCell value={r.pbPct5Y} />, sortValue: (r) => r.pbPct5Y, className: 'num' },
+          { key: 'mv', label: '总市值(亿)', title: glossary('totalMv'), render: (r) => r.totalMv == null ? '—' : fmtNumber(r.totalMv, 1), sortValue: (r) => r.totalMv, className: 'num mono' },
+          { key: 'pe', label: 'PE(TTM)', title: glossary('peTTM'), render: (r) => r.peTtm == null ? '—' : fmtNumber(r.peTtm, 1), sortValue: (r) => r.peTtm, className: 'num mono' },
+          { key: 'pePct', label: '5年PE分位', title: glossary('pct5y'), render: (r) => <ValPctCell value={r.pePct5Y} />, sortValue: (r) => r.pePct5Y, className: 'num' },
+          { key: 'pb', label: 'PB', title: glossary('pb'), render: (r) => r.pb == null ? '—' : fmtNumber(r.pb, 2), sortValue: (r) => r.pb, className: 'num mono' },
+          { key: 'pbPct', label: '5年PB分位', title: glossary('pct5y'), render: (r) => <ValPctCell value={r.pbPct5Y} />, sortValue: (r) => r.pbPct5Y, className: 'num' },
           { key: 'industry', label: '行业', render: (r) => r.industry ? <button type="button" className="cursor-pointer whitespace-nowrap border-0 bg-transparent p-0 text-left text-[var(--ink-2)] hover:text-[var(--accent)]" title="只看该行业" onClick={(e) => { e.stopPropagation(); applyIndustry(r.industryCode ?? '') }}>{r.industry}</button> : '—', sortValue: (r) => r.industry, sortable: false, className: 'whitespace-nowrap' },
           { key: 'industryPePct', label: '行内PE分位', render: (r) => <ValPctCell value={r.industryPePct ?? null} />, sortValue: (r) => r.industryPePct, className: 'num', title: '同一通达信主行业内 PE(TTM) 的分位，越低越便宜；行业有效样本少于 5 只时为空' },
         )
         if (showFundamentalColumns) {
-          columns.push(...([['roe', 'ROE'], ['divYieldTtm', '股息率'], ['profitYoY', '净利润同比'], ['debtRatio', '负债率']] as const).map(([key, label]) => ({ key, label, render: (r: ScreenerRow) => r[key] == null ? '—' : `${fmtNumber(r[key], 1)}%`, sortValue: (r: ScreenerRow) => r[key], className: 'num mono' })))
+          columns.push(...([['roe', 'ROE', glossary('roe')], ['divYieldTtm', '股息率', glossary('dividendYield')], ['profitYoY', '净利润同比', '最近一期财报的归母净利润同比增长'], ['debtRatio', '负债率', '最近一期财报的资产负债率']] as const).map(([key, label, title]) => ({ key, label, title, render: (r: ScreenerRow) => r[key] == null ? '—' : `${fmtNumber(r[key], 1)}%`, sortValue: (r: ScreenerRow) => r[key], className: 'num mono' })))
         }
       }
       columns.push({ key: 'ret20', label: '前20日', render: (r) => fmtPct(r.ret20), sortValue: (r) => r.ret20, className: 'num mono' })
@@ -402,10 +412,32 @@ export default function Screener() {
       action: { label: fundamentalBusy ? '正在启动…' : '同步财报与分红', onClick: () => { void syncFundamentals() }, disabled: fundamentalBusy },
       secondary: { label: '查看同步进度', href: '#/data' } }
   }
-  const conditionCount = customConditionCount(f)
-  // 自定义条件默认收起：选了方案时只看结果；没选方案、又改过条件时展开（刷新后恢复上次的状态）。
-  const [customOpen, setCustomOpen] = useState(() => !restored.preset && customConditionCount(restored.filter) > 0)
-  const resultTitle = activeDef ? `「${activeDef.name}」` : activeCustom ? `「${activeCustom.name}」` : conditionCount ? '按自定义条件' : '全部 A 股（市值 50 亿以上）'
+  // v4 P11：已选条件（区间算一项，默认的“市值 ≥50 亿”也算）；自定义条件面板默认收起，只显示“已选 N 个条件”。
+  const chips = conditionChips(f, boardNames)
+  const conditionCount = chips.length
+  const perGroup = groupCounts(chips)
+  const [customOpen, setCustomOpen] = useState(false)
+  const isDefaultConditions = conditionCount === 1 && chips[0].id === 'mv' && f.mvMin === SCREENER_INIT.mvMin && !f.mvMax
+  const resultTitle = activeDef ? `「${activeDef.name}」` : activeCustom ? `「${activeCustom.name}」` : !isDefaultConditions && conditionCount ? '按自定义条件' : '全部 A 股（市值 50 亿以上）'
+  const applyNL = (next: FilterState, _chips: unknown, names: Record<string, string>) => {
+    setNLBoardNames((cur) => ({ ...cur, ...names }))
+    setActivePreset('')
+    setF(next)
+    toast.success('已按这句话的条件重新筛选')
+  }
+  const groupHead = (id: ConditionGroup) => {
+    const g = CONDITION_GROUPS.find((x) => x.id === id)!
+    return (
+      <legend className="flex flex-wrap items-baseline gap-2 px-0 text-xs">
+        <strong className="text-[var(--ink)]">{g.label}</strong>
+        {perGroup[id] > 0 && <span className="tag tag-muted">已选 {perGroup[id]}</span>}
+        <span className="text-[var(--ink-3)]">{g.hint}</span>
+      </legend>
+    )
+  }
+  const fieldCls = 'flex flex-col gap-1 text-xs text-[var(--ink-2)]'
+  const groupCls = 'grid min-w-0 gap-2.5 border-t border-[var(--line)] px-4 py-3'
+  const gridCls = 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4'
 
   return (
     <div className="page">
@@ -417,8 +449,11 @@ export default function Screener() {
         <div className="actions flex-wrap">
           <a className="btn btn-ghost no-underline" href={FACTOR_RESEARCH_HREF} title="哪些选股因子在 A 股真正有效：一句话结论和图，原始统计在明细里"><FlaskConical className="h-3.5 w-3.5" />因子研究</a>
           <SetAlertButton />
+          <PageHelp page="screener" />
         </div>
       </div>
+
+      <NLQuery current={f} onApply={applyNL} />
 
       {error && (
         <div className="error" role="alert">
@@ -429,6 +464,7 @@ export default function Screener() {
       <section className="panel overflow-hidden" aria-label="选股方案">
         <div className="panel-head flex-wrap border-b border-[var(--line)]">
           <strong>选股方案</strong>
+          <HelpTip helpKey="preset" label="选股方案" />
           <span className="muted text-xs">点一下就出结果。战绩：回测（近 3 年，每月换成前 10 只）｜ 上线后每天收盘记录前 10 只并跟踪</span>
         </div>
         <div className="grid grid-cols-1 gap-2.5 p-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -523,13 +559,31 @@ export default function Screener() {
         </div>
       </section>
 
-      <details className="panel overflow-hidden" open={customOpen} onToggle={(e) => setCustomOpen(e.currentTarget.open)}>
+      <details className="panel overflow-hidden" open={customOpen} onToggle={(e) => setCustomOpen(e.currentTarget.open)} data-ux-block="custom-conditions" data-help-key="custom-conditions">
         <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-4 py-2.5 text-sm">
           <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" />
           <strong>自定义条件</strong>
-          <span className="muted text-xs">{conditionCount ? `已设 ${conditionCount} 项` : '估值、市值、涨跌、行业、财报；也可以按多个因子打分或回看历史某一天'}</span>
+          <span className="text-xs text-[var(--ink-2)]">已选 {conditionCount} 个条件</span>
+          {chips.length > 0 && <span className="muted min-w-0 flex-1 truncate text-xs" title={chips.map((c) => c.label).join('、')}>{chips.map((c) => c.label).join(' · ')}</span>}
+          {f.factorWeights && <span className="tag tag-muted">综合打分</span>}
+          {f.asOf && <span className="tag tag-warn">历史截面 {f.asOf}</span>}
         </summary>
+        {/* 收起时不渲染面板内容：首屏少几十个输入框（展开后按五组排列） */}
+        {customOpen && <>
         <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] px-4 py-2.5">
+          <HelpTip helpKey="custom-conditions" label="自定义条件" />
+          <label className="inline-flex items-center gap-1.5 text-xs text-[var(--ink-2)]">
+            证券类别
+            <select className={inputCls + ' w-auto'} value={f.kind} onChange={(e) => patchFilter({ kind: e.target.value as FilterState['kind'] })}>
+              <option value="stock">A 股股票</option>
+              <option value="fund">场内基金（ETF/LOF）</option>
+              <option value="all">全部</option>
+            </select>
+          </label>
+          <label className="inline-flex min-w-48 flex-1 items-center gap-1.5 text-xs text-[var(--ink-2)]">
+            代码 / 名称
+            <input className={inputCls} placeholder="如 600519 或 银行（自动筛选）" value={f.q} onChange={(e) => patchFilter({ q: e.target.value })} />
+          </label>
           <button type="button" className="btn" aria-pressed={Boolean(f.factorWeights)} onClick={() => patchFilter({ factorWeights: f.factorWeights ? undefined : DEFAULT_FACTOR_WEIGHTS })} title="按价值、质量、红利、成长、动量、低波六个因子加权打分排序">综合打分</button>
           {f.kind === 'fund'
             ? <button type="button" className="btn" disabled title="多因子回测只覆盖 A 股，请先把证券类别切到股票">带入多因子回测</button>
@@ -542,10 +596,126 @@ export default function Screener() {
         {f.factorWeights && <div className="border-t border-[var(--line)] p-3"><ScreenerFactors weights={f.factorWeights} onChange={factorWeights => patchFilter({ factorWeights })}
           count={isRanked ? allItems.length : 0} topN={topN} setTopN={setTopN} onWatch={() => void applyTop('watch')} onPortfolio={() => void applyTop('portfolio')}
           pending={busy || applyingTop || appliedFilters.current !== JSON.stringify(f)} neutralFactors={data?.neutralFactors} /></div>}
-        <div className="flex flex-wrap items-center gap-2.5 border-t border-[var(--line)] bg-[var(--panel)] px-4 py-2.5">
+
+        <fieldset className={groupCls}>
+          {groupHead('valuation')}
+          <div className={gridCls}>
+            <label className={fieldCls}>
+              <span><Term k="peTTM">PE(TTM)</Term> 区间（倍）</span>
+              <div className="grid grid-cols-2 gap-2">
+                <input className={inputCls} placeholder="最小 PE" value={f.peMin} onChange={(e) => patchFilter({ peMin: e.target.value })} />
+                <input className={inputCls} placeholder="最大 PE" value={f.peMax} onChange={(e) => patchFilter({ peMax: e.target.value })} />
+              </div>
+            </label>
+            <label className={fieldCls}>
+              <span><Term k="pb">PB</Term> 市净率区间</span>
+              <div className="grid grid-cols-2 gap-2">
+                <input className={inputCls} placeholder="最小 PB" value={f.pbMin} onChange={(e) => patchFilter({ pbMin: e.target.value })} />
+                <input className={inputCls} placeholder="最大 PB" value={f.pbMax} onChange={(e) => patchFilter({ pbMax: e.target.value })} />
+              </div>
+            </label>
+            <label className={fieldCls}>
+              <span><Term k="pct5y">5 年分位</Term>上限 (%)</span>
+              <div className="grid grid-cols-2 gap-2">
+                <input className={inputCls} placeholder="PE分位 ≤%" value={f.pePctMax} onChange={(e) => patchFilter({ pePctMax: e.target.value })} />
+                <input className={inputCls} placeholder="PB分位 ≤%" value={f.pbPctMax} onChange={(e) => patchFilter({ pbPctMax: e.target.value })} />
+              </div>
+            </label>
+            <label className={fieldCls}>
+              <span>行业内 PE 分位上限 (%)</span>
+              <input className={inputCls} placeholder="如 30（行业样本 <5 只的不计）" value={f.industryPePctMax} onChange={(e) => patchFilter({ industryPePctMax: e.target.value })} />
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset className={groupCls}>
+          {groupHead('size')}
+          <div className={gridCls}>
+            <label className={fieldCls}>
+              <span><Term k="totalMv">总市值</Term>区间（亿）</span>
+              <div className="grid grid-cols-2 gap-2">
+                <input className={inputCls} placeholder="最小市值" value={f.mvMin} onChange={(e) => patchFilter({ mvMin: e.target.value })} />
+                <input className={inputCls} placeholder="最大市值" value={f.mvMax} onChange={(e) => patchFilter({ mvMax: e.target.value })} />
+              </div>
+            </label>
+            <label className={fieldCls}>
+              <span>当日成交额 ≥（万元）</span>
+              <input className={inputCls} inputMode="decimal" placeholder="如 5000（5000 万）" value={f.amtMin} onChange={(e) => patchFilter({ amtMin: e.target.value })} />
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset className={groupCls}>
+          {groupHead('trend')}
+          <div className={gridCls}>
+            <label className={fieldCls}>
+              <span>近 20 日涨跌幅 (%)</span>
+              <div className="grid grid-cols-2 gap-2">
+                <input className={inputCls} placeholder="最小涨幅%" value={f.ret20Min} onChange={(e) => patchFilter({ ret20Min: e.target.value })} />
+                <input className={inputCls} placeholder="最大涨幅%" value={f.ret20Max} onChange={(e) => patchFilter({ ret20Max: e.target.value })} />
+              </div>
+            </label>
+            <label className={fieldCls}>
+              <span><Term k="movingAverage">MA200</Term> 均线位置</span>
+              <select className={inputCls} value={f.aboveMa200} onChange={(e) => patchFilter({ aboveMa200: e.target.value as FilterState['aboveMa200'] })}>
+                <option value="">不限</option>
+                <option value="1">站上 200 日线</option>
+                <option value="0">低于 200 日线</option>
+              </select>
+            </label>
+            <label className={fieldCls}>
+              <span><Term k="vol">20 日年化波动</Term> ≤ (%)</span>
+              <input className={inputCls} inputMode="decimal" value={f.vol20Max} onChange={(e) => patchFilter({ vol20Max: e.target.value })} />
+            </label>
+          </div>
+        </fieldset>
+
+        {!isFundOnly && <fieldset className={groupCls}>
+          {groupHead('finance')}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {([['roeMin', 'roe', 'ROE', ' ≥ (%)'], ['divYieldMin', 'dividendYield', '股息率', ' ≥ (%)'], ['profitYoYMin', '', '净利润同比', ' ≥ (%)'], ['debtRatioMax', '', '负债率', ' ≤ (%)']] as const).map(([field, term, label, suffix]) => (
+              <label key={field} className={fieldCls}><span>{term ? <Term k={term}>{label}</Term> : label}{suffix}</span><input className={inputCls} inputMode="decimal" value={f[field]} onChange={(e) => patchFilter({ [field]: e.target.value })} /></label>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-end gap-2 text-xs text-[var(--ink-2)]">
+            <span className="mr-auto">{!coverage?.covered ? '财报与分红来自后台同步' : coverage.covered < coverage.total * 0.9 ? `财报仅覆盖 ${coverage.covered.toLocaleString('zh-CN')} / ${coverage.total.toLocaleString('zh-CN')} 只（自选 / 持仓 / 市值前 300）` : `财报覆盖 ${coverage.covered.toLocaleString('zh-CN')} 只`}</span>
+            <label className="grid gap-1">
+              起始报告期
+              <select className={inputCls} value={reportFrom} onChange={(e) => setFundamentalFrom(e.target.value)}>
+                <option value="">默认最近两季</option>
+                {reportQuarters.map((date) => <option key={date} value={date}>{date}</option>)}
+              </select>
+            </label>
+            {(!coverage?.total || showFundamentalColumns) && <button type="button" className="btn" disabled={fundamentalBusy} onClick={syncFundamentals}>同步财报与分红</button>}
+          </div>
+        </fieldset>}
+
+        <fieldset className={groupCls}>
+          {groupHead('industry')}
+          <div className={gridCls}>
+            <label className={fieldCls}>
+              <span><Term k="industry">通达信行业</Term>{boards.length === 0 ? '（未同步）' : ''}</span>
+              <select className={inputCls} aria-label="行业" value={f.industry} disabled={industries.length === 0} onChange={(e) => patchFilter({ industry: e.target.value, kind: e.target.value ? 'stock' : f.kind })}>
+                <option value="">全部行业</option>
+                {f.industry && !industries.some((b) => b.code === f.industry) && <option value={f.industry}>{boardNames[f.industry] ?? f.industry}</option>}
+                {industries.map((b) => <option key={b.code} value={b.code}>{b.name}（{b.members}）</option>)}
+              </select>
+            </label>
+            <label className={fieldCls}>
+              <span>概念 / 其他板块</span>
+              <select className={inputCls} aria-label="概念板块" value={f.board} disabled={concepts.length === 0 && !f.board} onChange={(e) => patchFilter({ board: e.target.value, kind: e.target.value ? 'stock' : f.kind })}>
+                <option value="">全部概念</option>
+                {f.board && !concepts.some((b) => b.code === f.board) && <option value={f.board}>{boardNames[f.board] ?? f.board}</option>}
+                {concepts.map((b) => <option key={b.code} value={b.code}>{b.name}（{b.members}）</option>)}
+              </select>
+            </label>
+          </div>
+        </fieldset>
+
+        <div className="flex flex-wrap items-center gap-2.5 border-t border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2.5">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-2)]">
             <History className="h-3.5 w-3.5 text-[var(--accent)]" />
-            历史截面选股回测：
+            回看历史某一天：
           </span>
           {HIST_DATES.map((hd) => (
             <button
@@ -555,7 +725,7 @@ export default function Screener() {
               className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs transition-colors ${
                 f.asOf === hd.date
                   ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
-                  : 'border-[var(--line)] bg-[var(--bg-subtle)] text-[var(--ink-2)] hover:text-[var(--ink)]'
+                  : 'border-[var(--line)] bg-[var(--panel)] text-[var(--ink-2)] hover:text-[var(--ink)]'
               }`}
             >
               {hd.label}
@@ -565,8 +735,9 @@ export default function Screener() {
             type="date"
             value={f.asOf}
             onChange={(e) => patchFilter({ asOf: e.target.value }, false)}
-            className="h-7 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 text-xs mono text-[var(--ink)]"
+            className="h-7 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] px-2 text-xs mono text-[var(--ink)]"
             title="指定任意历史交易日验证选股策略后验表现"
+            aria-label="历史截面日期"
           />
           {isBacktest && (
             <span className="text-xs text-[var(--ink-3)]">
@@ -574,102 +745,7 @@ export default function Screener() {
             </span>
           )}
         </div>
-
-        <div className="grid grid-cols-1 gap-3.5 border-t border-[var(--line)] p-4 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>证券类别</span>
-            <select className={inputCls} value={f.kind} onChange={(e) => patchFilter({ kind: e.target.value as FilterState['kind'] })}>
-              <option value="stock">A 股股票</option>
-              <option value="fund">场内基金（ETF/LOF）</option>
-              <option value="all">全部</option>
-            </select>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>代码 / 名称搜索</span>
-            <input className={inputCls} placeholder="如 600519 或 银行（自动筛选）" value={f.q} onChange={(e) => patchFilter({ q: e.target.value })} />
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>总市值区间（亿）</span>
-            <div className="grid grid-cols-2 gap-2">
-              <input className={inputCls} placeholder="最小市值" value={f.mvMin} onChange={(e) => patchFilter({ mvMin: e.target.value })} />
-              <input className={inputCls} placeholder="最大市值" value={f.mvMax} onChange={(e) => patchFilter({ mvMax: e.target.value })} />
-            </div>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>MA200 均线位置</span>
-            <select className={inputCls} value={f.aboveMa200} onChange={(e) => patchFilter({ aboveMa200: e.target.value as FilterState['aboveMa200'] })}>
-              <option value="">不限</option>
-              <option value="1">站上 200 日线</option>
-              <option value="0">低于 200 日线</option>
-            </select>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>PE (TTM) 区间</span>
-            <div className="grid grid-cols-2 gap-2">
-              <input className={inputCls} placeholder="最小 PE" value={f.peMin} onChange={(e) => patchFilter({ peMin: e.target.value })} />
-              <input className={inputCls} placeholder="最大 PE" value={f.peMax} onChange={(e) => patchFilter({ peMax: e.target.value })} />
-            </div>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>PB 市净率区间</span>
-            <div className="grid grid-cols-2 gap-2">
-              <input className={inputCls} placeholder="最小 PB" value={f.pbMin} onChange={(e) => patchFilter({ pbMin: e.target.value })} />
-              <input className={inputCls} placeholder="最大 PB" value={f.pbMax} onChange={(e) => patchFilter({ pbMax: e.target.value })} />
-            </div>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>5年历史分位上限 (%)</span>
-            <div className="grid grid-cols-2 gap-2">
-              <input className={inputCls} placeholder="PE分位 ≤%" value={f.pePctMax} onChange={(e) => patchFilter({ pePctMax: e.target.value })} />
-              <input className={inputCls} placeholder="PB分位 ≤%" value={f.pbPctMax} onChange={(e) => patchFilter({ pbPctMax: e.target.value })} />
-            </div>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>近20日涨跌幅 (%)</span>
-            <div className="grid grid-cols-2 gap-2">
-              <input className={inputCls} placeholder="最小涨幅%" value={f.ret20Min} onChange={(e) => patchFilter({ ret20Min: e.target.value })} />
-              <input className={inputCls} placeholder="最大涨幅%" value={f.ret20Max} onChange={(e) => patchFilter({ ret20Max: e.target.value })} />
-            </div>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>通达信行业 / 概念板块{boards.length === 0 ? '（未同步）' : ''}</span>
-            <div className="grid grid-cols-2 gap-2">
-              <select className={inputCls} aria-label="行业" value={f.industry} disabled={industries.length === 0} onChange={(e) => patchFilter({ industry: e.target.value, kind: e.target.value ? 'stock' : f.kind })}>
-                <option value="">全部行业</option>
-                {industries.map((b) => <option key={b.code} value={b.code}>{b.name}（{b.members}）</option>)}
-              </select>
-              <select className={inputCls} aria-label="概念板块" value={f.board} disabled={concepts.length === 0} onChange={(e) => patchFilter({ board: e.target.value, kind: e.target.value ? 'stock' : f.kind })}>
-                <option value="">全部概念</option>
-                {concepts.map((b) => <option key={b.code} value={b.code}>{b.name}（{b.members}）</option>)}
-              </select>
-            </div>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
-            <span>行业内 PE 分位上限 (%)</span>
-            <input className={inputCls} placeholder="如 30（行业样本 <5 只的不计）" value={f.industryPePctMax} onChange={(e) => patchFilter({ industryPePctMax: e.target.value })} />
-          </label>
-        </div>
-        {!isFundOnly && <div className="border-t border-[var(--line)] p-4" role="group" aria-label="基本面与红利">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="m-0 text-base font-semibold">基本面与红利{coverage?.covered ? <span className="ml-2 text-xs font-normal text-[var(--ink-3)]">财报仅覆盖 {coverage.covered.toLocaleString('zh-CN')} 只（自选 / 持仓 / 市值前 300）</span> : null}</h2>
-            <div className="flex flex-wrap items-end gap-2 text-xs">
-              <label className="grid gap-1">
-                起始报告期
-                <select className={inputCls} value={reportFrom} onChange={(e) => setFundamentalFrom(e.target.value)}>
-                  <option value="">默认最近两季</option>
-                  {reportQuarters.map((date) => <option key={date} value={date}>{date}</option>)}
-                </select>
-              </label>
-              {(!coverage?.total || showFundamentalColumns) && <button type="button" className="btn" disabled={fundamentalBusy} onClick={syncFundamentals}>同步财报与分红</button>}
-            </div>
-          </div>
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
-            {([['roeMin', 'ROE ≥ (%)'], ['divYieldMin', '股息率 ≥ (%)'], ['profitYoYMin', '净利润同比 ≥ (%)'], ['debtRatioMax', '负债率 ≤ (%)'], ['vol20Max', '20日年化波动 ≤ (%)']] as const).map(([field, label]) => (
-              <label key={field} className="grid gap-1 text-xs">{label}<input className={inputCls} inputMode="decimal" value={f[field]} onChange={(e) => patchFilter({ [field]: e.target.value })} /></label>
-            ))}
-          </div>
-        </div>}
-
+        </>}
       </details>
 
       {/* 历史截面后验收益统计卡片 */}
@@ -714,9 +790,10 @@ export default function Screener() {
           提示：场内 ETF 是一篮子指数/行业基金，本身没有单一上市公司的总市值、PE(TTM) 或 5 年 PE/PB 分位数据，已自动隐藏个股估值列并聚焦价格、区间动量与均线趋势。
         </div>
       )}
-      <section className="panel overflow-hidden" aria-label="选股结果">
+      <section className="panel overflow-hidden" aria-label="选股结果" data-ux-block="screener-results" data-help-key="screener-results">
         <div className="panel-head flex-wrap border-b border-[var(--line)]">
           <strong>{resultTitle}{data ? ` 命中 ${data.total.toLocaleString()} 只` : ''}</strong>
+          <HelpTip helpKey="screener-results" label="选股结果" />
           {data && <span className="muted mono text-xs">{isBacktest ? '历史截面' : '截面'} {data.asOf || '—'} · 全市场 {data.universe.toLocaleString()} 只</span>}
           {data?.boardNote && <span className="text-xs text-[var(--warn)]">{data.boardNote}</span>}
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -739,6 +816,9 @@ export default function Screener() {
             </button>
           </div>
         </div>
+        {/* v4 P11：这组条件过去 3 年回测（内置方案的战绩已在卡片上，选了方案时不重复） */}
+        {!activeDef && <ConditionBacktest filter={f} ready={!!data && !busy && appliedFilters.current === JSON.stringify(f)}
+          disabledReason={isFundOnly ? '场内基金没有估值和财报，多因子回测只覆盖股票' : isBacktest ? '正在回看历史截面，回到“最新实时截面”后再回测这组条件' : noMarketData || thinPool ? '全市场日线还没同步完，暂时不能回测' : undefined} />}
         {(noMarketData || thinPool) && !isBacktest ? (
           <div className="grid gap-1.5 p-3">
             <InsufficientState compact={thinPool && allItems.length > 0}
