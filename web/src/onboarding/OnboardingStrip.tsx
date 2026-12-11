@@ -1,6 +1,7 @@
 import { ArrowRight, ListChecks } from 'lucide-react'
 import { hashHref } from '../ui/stateViewsModel'
 import { useToast } from '../ui/Feedback'
+import { HelpTip } from '../ui/HelpTip'
 import { onboardingPlacement, onboardingProgress } from './onboardingModel'
 import type { OpenOnboardingDetail } from './OnboardingTopbar'
 import { OPEN_ONBOARDING_EVENT, updateOnboarding, useOnboarding } from './useOnboarding'
@@ -23,9 +24,10 @@ export function OnboardingStrip() {
   }
 
   return (
-    <section className="onb-strip" data-ux-block="onboarding" aria-label={`上手清单 ${progress.done}/${progress.total}`}>
+    <section className="onb-strip" data-ux-block="onboarding" data-help-key="onboarding" aria-label={`上手清单 ${progress.done}/${progress.total}`}>
       <ListChecks className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden />
       <strong>上手清单 {progress.done}/{progress.total}</strong>
+      <HelpTip helpKey="onboarding" label="上手清单" />
       <span className="onb-bar" aria-hidden><i style={{ width: `${pct}%` }} /></span>
       {progress.complete && !next
         ? <span className="onb-strip-next"><span>都完成了。每天看哪里、每块怎么用，随时点顶栏 ? 再看。</span></span>
