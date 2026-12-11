@@ -10,15 +10,16 @@ import { digestView, horizonLine, trackShort } from './newsAIModel'
  * AI 生效时显示一句话摘要、影响对象、方向与依据句（原文子串），方向旁紧跟这类判断的上线战绩，样本不足写“尚无战绩”；
  * 没配模型或开关没开时显示“规则摘要”：原文前 60 字 + 规则分类，不显示方向。全部按纯文本渲染。
  * 方向不配色、不加粗（方案 8.5：没有战绩时不强调方向）。
+ * 评审标记沿用 P2 的 AI 卡片：data-ux-block="ai-insight"、模式 data-insight-mode，依据句带 data-cite（帮助条目键 news-ai-digest）。
  */
 export function NewsAIDigest({ item, ai }: { item: NewsItemWithAI; ai: NewsAIResp | null }) {
   const view = digestView(item, ai)
   const track = ai?.track
   return (
-    <div className="news-ai" data-ux-block="news-ai-digest" data-help-key="news-ai-digest" aria-label={view.mode === 'ai' ? 'AI 摘要' : '规则摘要'}>
+    <div className="news-ai" data-ux-block="ai-insight" data-help-key="news-ai-digest" data-ai-source={view.mode} role="region" aria-label={view.mode === 'ai' ? 'AI 摘要' : '规则摘要'}>
       <div className="news-ai-head">
         <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden />
-        <strong>{view.mode === 'ai' ? 'AI 摘要' : '规则摘要'}</strong>
+        <strong data-insight-mode={view.mode}>{view.mode === 'ai' ? 'AI 摘要' : '规则摘要'}</strong>
         <span className="muted">{view.mode === 'ai' ? `生成于 ${new Date(view.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}` : `规则分类：${view.category}`}</span>
         <HelpTip helpKey="news-ai-digest" label="AI 摘要与影响判断" className="ml-auto" />
       </div>
@@ -46,7 +47,7 @@ export function NewsAIDigest({ item, ai }: { item: NewsItemWithAI; ai: NewsAIRes
           {view.evidence && (
             <div>
               <dt>依据</dt>
-              <dd><q className="news-ai-evidence">{view.evidence}</q><span className="muted text-[11px]">（原文）</span></dd>
+              <dd><q className="news-ai-evidence" data-cite="evidence" title="原文里的这句话，可在下方正文中找到">{view.evidence}</q><span className="muted text-[11px]">（原文）</span></dd>
             </div>
           )}
         </dl>
