@@ -3,7 +3,7 @@
 // App / TopNav / WorkspaceSubnav / CommandPalette / 各页面的 hash 解析不再各自维护映射表。
 // 注意：本文件需能被 node --test 直接导入（只用可擦除的类型语法，不 import 任何 TSX）。
 
-export type WorkspaceKey = 'today' | 'watch' | 'news' | 'screener' | 'strategy' | 'portfolio' | 'markets' | 'research' | 'system'
+export type WorkspaceKey = 'today' | 'cloud' | 'watch' | 'news' | 'screener' | 'strategy' | 'portfolio' | 'markets' | 'research' | 'system'
 
 export type PageMeta = {
   /** 页面键：组件、AI 上下文、模块开关都按它识别；与 hash 无关，改路由不改它。 */
@@ -37,6 +37,8 @@ export type WorkspaceMeta = {
 // 一级导航（顺序即顶栏顺序），pages 为二级子页顺序，第一个是该工作区的默认页。
 export const WORKSPACES: WorkspaceMeta[] = [
   { key: 'today', label: '今日', pages: ['overview'], display: 'primary' },
+  // v4 P6（决策 D1）：大盘云图做成一级入口，放在今日之后。
+  { key: 'cloud', label: '云图', pages: ['cloud'], display: 'primary' },
   { key: 'watch', label: '自选与看盘', pages: ['quote', 'funds'], display: 'primary' },
   { key: 'news', label: '资讯', pages: ['news'], display: 'primary' },
   { key: 'screener', label: '选股', pages: ['screener'], display: 'primary' },
@@ -48,9 +50,11 @@ export const WORKSPACES: WorkspaceMeta[] = [
   { key: 'system', label: '系统', pages: ['data', 'plugins', 'settings'], display: 'icon' },
 ]
 
-// 全部 24 个路由页（V4 把“数据同步”与“健康诊断”合并为“数据健康”；V16 新增研究首页、因子研究、多策略母组合；v4 P5 新增永续与资金费率）。
+// 全部 25 个路由页（v4 P6 新增云图；V4 把“数据同步”与“健康诊断”合并为“数据健康”；V16 新增研究首页、因子研究、多策略母组合；v4 P5 新增永续与资金费率）。
 export const PAGE_META: PageMeta[] = [
   { path: 'overview', route: 'today', label: '今日', workspace: 'today' },
+  // v4 P6：大盘云图（行业 → 子行业 → 个股，方案 7.1）。
+  { path: 'cloud', route: 'cloud', label: '云图', workspace: 'cloud' },
   { path: 'quote', route: 'watch', label: '自选与看盘', workspace: 'watch', crumb: '看盘' },
   { path: 'funds', route: 'watch/funds', label: '场外基金', workspace: 'watch' },
   { path: 'news', route: 'news', label: '资讯', workspace: 'news' },
@@ -188,7 +192,7 @@ export type TopNavItem = WorkspaceMeta & {
 }
 
 /**
- * 顶栏一级导航。今日、自选与看盘、资讯、选股、策略与战绩、组合与模拟盘、研究、系统 8 项始终显示：
+ * 顶栏一级导航。今日、云图、自选与看盘、资讯、选股、策略与战绩、组合与模拟盘、研究、系统 9 项始终显示：
  * 模块全部关闭的一级页（例如组合与模拟盘）点进去显示启用提示，而不是从导航里消失、让用户找不到。
  * 例外是可选能力“加密与预测”（optional，v4 P5）：子页全部关闭或不可用时整个入口不显示，在系统设置里打开模块后出现。
  */

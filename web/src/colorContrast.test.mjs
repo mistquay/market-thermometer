@@ -103,3 +103,21 @@ test('moving-average palette is defined per theme and pairwise distinct', async 
     }
   }
 })
+
+// v4 P6（方案 7.1）：云图 7 档涨跌色在两种主题都有定义；每档格内文字对底色 ≥4.5:1（小格 11px 字也要看得清），
+// 相邻两档 RGB 距离 ≥20（分档要分得出），停牌灰与平盘档分开（停牌不能被看成“没涨没跌”），文字对停牌灰同样可读。
+test('market cloud bands are defined per theme, readable and distinguishable', async () => {
+  for (const theme of ['dark', 'light']) {
+    const tokens = await themeTokens(theme)
+    for (let i = 0; i < 7; i++) {
+      assertReadable(tokens, `cloud-i${i}`, `cloud-b${i}`, theme)
+      if (i > 0) {
+        const d = rgbDistance(tokens[`cloud-b${i - 1}`], tokens[`cloud-b${i}`])
+        assert.ok(d >= 20, `${theme}: --cloud-b${i - 1} vs --cloud-b${i} distance ${d.toFixed(0)}`)
+      }
+    }
+    assertReadable(tokens, 'cloud-halt-ink', 'cloud-halt', theme)
+    assert.ok(rgbDistance(tokens['cloud-halt'], tokens['cloud-b3']) >= 30, `${theme}: halted grey must differ from the flat band`)
+    assert.ok(tokens['cloud-gap'], `${theme} theme defines --cloud-gap`)
+  }
+})
