@@ -7,6 +7,7 @@ import QuoteResearchExt from '../../QuoteResearchExt'
 import { useLatest } from '../../hooks/useLatest'
 import { beijingTimeLabel, flowAmount, flowSignClass } from '../../tdxView'
 import { safeExternalURL } from '../../newsLogic'
+import { eventSourceLabel } from '../../eventCalendarView'
 import { HelpTip } from '../../ui/HelpTip'
 import { liveText } from '../../ui/trackRecordModel'
 import { ValuationTab, type ValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
@@ -150,7 +151,7 @@ function EventsTab({ events, alerts }: { events: CalendarEvent[] | null; alerts:
     <div>
       <p className="wconcl"><b>{concl}</b></p>
       <ul className="wlist">
-        {todays.map((e) => <li key={`t${e.id}`}><span className="tag tag-warn mr-1">今天</span>{e.title}{e.source ? <span className="muted"> · {e.source}</span> : null}</li>)}
+        {todays.map((e) => <li key={`t${e.id}`}><span className="tag tag-warn mr-1">今天</span>{e.title}{e.source ? <span className="muted"> · {eventSourceLabel(e)}</span> : null}</li>)}
         {todayAlerts.map((a) => <li key={`a${a.id}`}><span className="t">{new Date(a.triggeredAt).toLocaleTimeString('zh-CN', { hour12: false })}</span>价格告警：{a.message}</li>)}
         {upcoming.map((e) => <li key={`u${e.id}`}><span className="t">{eventDate(e)}</span>{e.title}</li>)}
       </ul>

@@ -34,6 +34,9 @@ import { spriteKey } from './topBarModel'
 import { OnboardingTopbar } from './onboarding/OnboardingTopbar'
 import { OnboardingStrip } from './onboarding/OnboardingStrip'
 import { OPEN_HELP_EVENT, OPEN_ONBOARDING_EVENT } from './onboarding/useOnboarding'
+// v4 P16：首屏快照（乐观登录）与路由预取。
+import { clearSnapshots, readShellSnapshot, saveShellSnapshot } from './shellSnapshot'
+import { usePrefetch } from './hooks/usePrefetch'
 
 const TodayPage = lazy(() => import('./pages/today/TodayPage'))
 const CloudPage = lazy(() => import('./pages/cloud/CloudPage')) // v4 P6
@@ -138,7 +141,9 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 export default function App() {
-  const [auth, setAuth] = useState<Auth>('checking')
+  // v4 P16：这个浏览器上次是登录状态（本地快照，只有标记与时间）就先按已登录渲染，当前页的数据请求与 bootstrap 并行发出；
+  // bootstrap 说没登录或任何接口返回 401 时清掉快照、回登录页。页面数据都来自需要登录的接口，过期会话不会露出旧数据。
+  const [auth, setAuth] = useState<Auth>(() => (readShellSnapshot() ? 'in' : 'checking'))
   // v4 P1：模块开关读共享缓存（与研究首页、首页、看盘页同一份；首屏由 bootstrap 预置，不单独请求）。
   // 保存后的广播（mt-modules-changed）由 hooks/useUIModules 统一写进缓存。
   const modulesQuery = useQuery(auth === 'in' ? QUERY_KEYS.modules : null, fetchUIModules, { staleMs: MODULES_STALE_MS })
@@ -163,13 +168,18 @@ export default function App() {
   useEffect(() => { modulesRef.current = modules }, [modules])
 
   useEffect(() => {
-    setUnauthorizedHandler(() => setAuth('out'))
+    setUnauthorizedHandler(() => { clearSnapshots(); setAuth('out') })
+    const settle = (next: Auth) => {
+      if (next === 'in') saveShellSnapshot()
+      else clearSnapshots()
+      setAuth(next)
+    }
     api.authStatus().then(
-      (r) => setAuth(!r.initialized ? 'setup' : r.authenticated ? 'in' : 'out'),
+      (r) => settle(!r.initialized ? 'setup' : r.authenticated ? 'in' : 'out'),
       () =>
         api.me().then(
-          () => setAuth('in'),
-          () => setAuth('out'),
+          () => settle('in'),
+          () => settle('out'),
         ),
     )
     const onHash = () => {
@@ -227,6 +237,9 @@ export default function App() {
 
   // v4 P5：命令面板页面项与顶栏同口径（Polymarket 数据源未配置时不列）。
   const navModules = useNavModules(modules)
+  // v4 P16：顶栏悬停预取下一页的分块与首个接口，空闲时低优先级预取各入口页分块。
+  const prefetchPages = useMemo(() => topNavItems(navModules).map((item) => item.entry), [navModules])
+  usePrefetch({ enabled: auth === 'in', path, pages: prefetchPages })
   const cmdItems = useMemo(
     () => ALL_PAGES.filter((p) => isPageEnabled(p.path, navModules)),
     [navModules],
@@ -249,9 +262,9 @@ export default function App() {
   }, [auth, mobileOpen])
 
   // v4 P1：退出后清空 bootstrap 预置数据与共享缓存，重新登录不会看到上一次的数据。
-  const logout = () => { api.logout().finally(() => { resetBootstrap(); queryCache.clear(); setAuth('out') }) }
+  const logout = () => { clearSnapshots(); api.logout().finally(() => { resetBootstrap(); queryCache.clear(); setAuth('out') }) }
   // 登录后重新取一次 bootstrap，外壳首屏照样只发一个请求。
-  const loggedIn = () => { resetBootstrap(); queryCache.clear(); void startBootstrap(); setAuth('in') }
+  const loggedIn = () => { resetBootstrap(); queryCache.clear(); void startBootstrap(); saveShellSnapshot(); setAuth('in') }
   const closePalette = useCallback(() => { paletteSeed.current = null; setCmdOpen(false) }, [])
 
   const actions: PaletteAction[] = [

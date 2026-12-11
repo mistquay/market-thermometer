@@ -17,6 +17,8 @@ import SimMultiFactorPanel from './SimMultiFactorPanel'
 import { publishAIContext } from './aiChat'
 import { AIDiagnosePortfolioButton, AIScreenButton } from './ui/AIWorkflowButtons'
 import { SecName } from './ui/SecName'
+import { HelpTip } from './ui/HelpTip'
+import { AIInsightCard } from './ui/AIInsight'
 import { TrackRecordChip } from './ui/TrackRecordChip'
 import { EmptyState, LoadingState, ErrorState } from './ui/StateViews'
 import SimHoldingEvents from './SimHoldingEvents'
@@ -153,6 +155,7 @@ export default function Sim() {
 
       {accounts.length === 0 && defaults ? <section className="panel flex min-h-[320px] flex-col items-center justify-center gap-4 p-8 text-center" data-ux-block="sim-empty">
         <Wallet className="h-10 w-10 text-[var(--accent)]" />
+        <HelpTip helpKey="sim-empty" label="模拟盘" />
         <div><h2 className="m-0 text-lg">{adviceRequest ? '先开一个模拟账户，再按建议调仓' : '开始你的模拟盘'}</h2><p className="muted m-0 mt-2 text-sm">用本地行情按下一交易日收盘撮合，检查仓位建议、风控和调仓计划，不涉及真实资金。</p></div>
         <button type="button" className="btn btn-primary" onClick={createQuickDefault}>{adviceRequest ? '一键开启 100 万模拟盘并测算调仓' : '一键开启 100 万模拟盘'}</button>
       </section> : creating && defaults ? (
@@ -309,6 +312,8 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
           </button>
         </div>
       </section>
+      {/* v4 P16（方案 7.7）：首屏“复盘医生”结论卡：持仓风险、集中度与排雷规则一句话，没配模型时是规则摘要。“AI 复盘”按钮仍可展开完整对话。 */}
+      <AIInsightCard kind="portfolio_doctor" subject={String(a.id)} title="复盘医生：持仓风险一句话" />
       <RebalanceForm accountId={a.id} onPlaced={reload} adviceRequest={adviceRequest} consumeAdvice={consumeAdvice} />
       <div className="grid grid-cols-2 gap-3.5 xl:grid-cols-4">
         {tiles.map((t) => (
@@ -323,6 +328,7 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
         <section className="panel min-w-0" aria-label="持仓" data-ux-block="holdings">
           <div className="panel-head">
             <strong>持仓</strong>
+            <HelpTip helpKey="holdings" label="持仓" />
             <span className="muted text-xs">{rows.length
               ? `${rows.length} 只 · 市值 ${bigNum(sum.value, 2)} · 仓位 ${pct(sum.positionPct, 1)} · 现金 ${pct(sum.cashPct, 1)}${pendingBuys ? ` · ${pendingBuys} 笔买单待成交` : ''}`
               : pendingBuys ? `${pendingBuys} 笔买单待成交` : '空仓'}</span>
@@ -506,6 +512,8 @@ const ETF_PROXIES = [
   { code: '159915', label: '创业板ETF' },
 ]
 
+const OTHER_ETF = 'other'
+
 type RebalanceMode = 'advice' | 'thermo_pf' | 'strategy' | 'portfolio'
 const REBALANCE_MODES: { key: RebalanceMode; label: string; hint: string }[] = [
   { key: 'advice', label: '按首页建议（推荐）', hint: '有持仓时把现有持仓等比例调到建议总仓位，不替你换股；空仓时用所选宽基 ETF 承接。' },
@@ -520,6 +528,8 @@ function RebalanceForm({ accountId, onPlaced, adviceRequest, consumeAdvice }: { 
   const [mode, setMode] = useState<RebalanceMode>('advice')
   const [pid, setPid] = useState(0)
   const [proxy, setProxy] = useState('510300')
+  const [customProxy, setCustomProxy] = useState(false)
+  const proxyChoice = customProxy || !ETF_PROXIES.some((etf) => etf.code === proxy) ? OTHER_ETF : proxy
   const [plan, setPlan] = useState<SimPlan | null>(null)
   const [problem, setProblem] = useState<RebalanceProblem | null>(null)
   const [placed, setPlaced] = useState('')
@@ -593,36 +603,39 @@ function RebalanceForm({ accountId, onPlaced, adviceRequest, consumeAdvice }: { 
       <div className="panel-head">
         <Scale className="h-4 w-4 text-[var(--accent)]" />
         <strong>调仓</strong>
+        <HelpTip helpKey="rebalance-panel" label="调仓" />
         <span className="muted text-xs">按最新收盘价算出每只应买 / 应卖的整手数量，预览并通过风控预检后才下单</span>
       </div>
       <div className="sim-order flex-wrap">
-        <div className="seg sim-rebalance-modes" role="group" aria-label="调仓方式">
-          {REBALANCE_MODES.map((m) => (
-            <button key={m.key} type="button" className={mode === m.key ? 'on' : ''} aria-pressed={mode === m.key} title={m.hint}
-              onClick={() => { setMode(m.key); setPlan(null); setProblem(null) }}>{m.label}</button>
-          ))}
-        </div>
+        {/* v4 P16（方案 7.7）：原来一行 9 个按钮（4 种方式 + 4 只 ETF + 代码框），收成“调仓方式 ▾”+ 承接标的 ▾ +“测算调仓清单”。 */}
+        <label className="flex items-center gap-1.5 text-xs text-[var(--ink-2)]">
+          调仓方式
+          <select className="sim-select" aria-label="调仓方式" value={mode} title={REBALANCE_MODES.find((m) => m.key === mode)?.hint}
+            onChange={(e) => { setMode(e.target.value as RebalanceMode); setPlan(null); setProblem(null) }}>
+            {REBALANCE_MODES.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+          </select>
+        </label>
         {needsPortfolio ? (
           portfolios.length > 0 ? (
-            <select className="sim-select" aria-label="目标组合" value={pid} onChange={(e) => { setPid(+e.target.value); setPlan(null) }}>
-              {portfolios.map((p) => <option key={p.id} value={p.id}>{p.name}（{p.items.length} 只标的）</option>)}
-            </select>
+            <label className="flex items-center gap-1.5 text-xs text-[var(--ink-2)]">
+              目标组合
+              <select className="sim-select" aria-label="目标组合" value={pid} onChange={(e) => { setPid(+e.target.value); setPlan(null) }}>
+                {portfolios.map((p) => <option key={p.id} value={p.id}>{p.name}（{p.items.length} 只标的）</option>)}
+              </select>
+            </label>
           ) : (
             <a href={pageHref('portfolio')} className="btn btn-ghost text-xs no-underline">还没有目标组合，去建一个 →</a>
           )
         ) : (
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={mode === 'advice' ? '空仓时承接的宽基 ETF' : '宽基 ETF'}>
-            {mode === 'advice' && <span className="muted text-xs">空仓时买入</span>}
-            {ETF_PROXIES.map((etf) => (
-              <button key={etf.code} type="button" aria-pressed={proxy === etf.code} onClick={() => { setProxy(etf.code); setPlan(null) }}
-                className={`cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors ${proxy === etf.code
-                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                  : 'border-[var(--line-strong)] bg-[var(--bg-subtle)] text-[var(--ink-2)] hover:text-[var(--ink)]'}`}>
-                {etf.label} <span className="mono">{etf.code}</span>
-              </button>
-            ))}
-            <input className="pf-weight mono text-xs" aria-label="其他 ETF 代码" placeholder="6位代码" value={proxy} maxLength={6} onChange={(e) => { setProxy(e.target.value.trim()); setPlan(null) }} />
-          </div>
+          <label className="flex items-center gap-1.5 text-xs text-[var(--ink-2)]">
+            {mode === 'advice' ? '空仓时买入' : '宽基 ETF'}
+            <select className="sim-select" aria-label={mode === 'advice' ? '空仓时承接的宽基 ETF' : '宽基 ETF'} value={proxyChoice}
+              onChange={(e) => { const v = e.target.value; setPlan(null); if (v === OTHER_ETF) setCustomProxy(true); else { setCustomProxy(false); setProxy(v) } }}>
+              {ETF_PROXIES.map((etf) => <option key={etf.code} value={etf.code}>{etf.label} {etf.code}</option>)}
+              <option value={OTHER_ETF}>其他 ETF（填代码）</option>
+            </select>
+            {proxyChoice === OTHER_ETF && <input className="pf-weight mono text-xs" aria-label="其他 ETF 代码" placeholder="6位代码" value={proxy} maxLength={6} autoFocus onChange={(e) => { setProxy(e.target.value.trim()); setPlan(null) }} />}
+          </label>
         )}
         <button type="button" className="btn btn-primary" disabled={!canPreview || loading} onClick={() => void preview(mode)}>
           {loading ? '测算中…' : '测算调仓清单'}

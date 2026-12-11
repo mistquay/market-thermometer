@@ -42,7 +42,7 @@ func (s *Server) pmState(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, pmSetupState(cfg))
 		return
 	}
-	all, err := s.store.PMSeriesStatsAll(ctx)
+	all, bookStats, err := s.pmCachedStats(ctx) // v4 P16：统计缓存 30 秒（pm_stats_cache.go）
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
@@ -71,12 +71,10 @@ func (s *Server) pmState(w http.ResponseWriter, r *http.Request) {
 	}
 	book := map[string]any{"configured": s.opt.PMBook.Configured()}
 	if s.opt.PMBook.Configured() {
-		bs, err := s.store.PMBookStatsAll(ctx)
-		if err != nil {
-			writeInternal(w, http.StatusInternalServerError, err)
-			return
+		book["status"] = s.opt.PMBook.Status()
+		if bookStats != nil {
+			book["stats"] = *bookStats
 		}
-		book["status"], book["stats"] = s.opt.PMBook.Status(), bs
 	}
 	status := p.Status()
 	out := map[string]any{"configured": true, "source": p.Source().Name(), "series": p.Series(),

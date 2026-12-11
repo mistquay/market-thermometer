@@ -23,6 +23,7 @@ import { useConfirm, useToast } from './ui/Feedback'
 import { Modal } from './ui/Modal'
 import { pageHref } from './navigationModel'
 import { EmptyState, ErrorState } from './ui/StateViews'
+import { HelpTip } from './ui/HelpTip'
 
 type CenterTab = 'market' | 'installed' | 'sources'
 type TestResult = { busy: boolean; text?: string; error?: string }
@@ -60,6 +61,12 @@ export default function Plugins() {
   // 新增插件源表单
   const [srcName, setSrcName] = useState('')
   const [srcURL, setSrcURL] = useState('')
+  // v4 P16：空状态“去添加插件源”跳到插件源管理并把光标放进地址框。
+  const srcURLInput = useRef<HTMLInputElement>(null)
+  const openAddSource = useCallback(() => {
+    setTab('sources')
+    window.setTimeout(() => { srcURLInput.current?.scrollIntoView({ block: 'center' }); srcURLInput.current?.focus() }, 60)
+  }, [])
   const [srcPassword, setSrcPassword] = useState('')
   const [addingSrc, setAddingSrc] = useState(false)
 
@@ -281,8 +288,9 @@ export default function Plugins() {
 
       {/* Tab 1 & 2: 插件市场 / 已安装卡片网格 */}
       {(tab === 'market' || tab === 'installed') && (
-        <>
+        <div className="space-y-4" data-ux-block="plugin-market">
           <div className="flex flex-wrap items-center justify-between gap-3">
+            <HelpTip helpKey="plugin-market" label="插件市场" />
             <div className="seg flex-wrap">
               {CATEGORY_FILTER.map((c) => (
                 <button key={c.key} type="button" className={cat === c.key ? 'on' : ''} onClick={() => setCat(c.key)}>
@@ -320,7 +328,10 @@ export default function Plugins() {
             </div>
           ) : filteredItems.length === 0 ? (
             items.length === 0
-              ? <EmptyState className="panel" title="插件市场里还没有插件" hint="A 股核心数据源已内置，不装插件也能用；添加插件源后，这里会列出可安装的插件。" action={null} />
+              ? sources.length === 0
+                // v4 P16（方案 2.7）：说清为什么是 0、下一步做什么。
+                ? <EmptyState className="panel" title="还没有添加插件源，所以这里是空的" hint="A 股行情、估值、资讯、Polymarket 等核心数据源都已内置，不装插件也能用。插件市场里的插件来自插件源（一个带 registry.json 的 Git 仓库或网址）：添加插件源后，这里会列出它提供的新闻源、策略等插件。" action={{ label: '去添加插件源', onClick: openAddSource }} />
+                : <EmptyState className="panel" title="插件源里还没有可安装的插件" hint="已添加的插件源目前没有列出插件；可以在插件源管理里点“同步更新”，或换一个插件源。核心数据源已内置，不装插件也能用。" action={{ label: '去插件源管理', onClick: () => setTab('sources') }} />
               : <EmptyState className="panel" title="没有匹配的插件" hint="换个关键词，或看全部分类。" action={{ label: '清除筛选', onClick: () => { setQ(''); setCat('all') } }} />
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -507,19 +518,23 @@ export default function Plugins() {
               })}
             </div>
           )}
-        </>
+        </div>
       )}
 
       {/* Tab 4: 官方与第三方插件源仓库管理 */}
       {tab === 'sources' && (
         <div className="space-y-4">
-          <section className="panel overflow-hidden">
+          <section className="panel overflow-hidden" data-ux-block="plugin-sources">
             <div className="panel-head border-b border-[var(--line)]">
               <FolderGit2 className="h-4 w-4 text-[var(--accent)]" />
               <strong>已配置的插件市场源</strong>
+              <HelpTip helpKey="plugin-sources" label="插件源" />
               <span className="muted text-xs">只要仓库根目录包含符合 Registry v1 规范的 registry.json，无论是官方还是第三方源均可直接挂载</span>
             </div>
             <div className="divide-y divide-[var(--line)]">
+              {sources.length === 0 && (
+                <p className="muted m-0 px-5 py-4 text-sm">还没有插件源。核心数据源都已内置；要用社区或自己写的插件，在下面填插件源地址（格式见仓库 docs/plugin-protocol.md）。</p>
+              )}
               {sources.map((s) => (
                 <div key={s.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
                   <div className="min-w-0 space-y-1">
@@ -564,6 +579,7 @@ export default function Plugins() {
               <label className="field">
                 <span>HTTPS Git 仓库地址或 registry.json URL</span>
                 <input
+                  ref={srcURLInput}
                   className="mono"
                   value={srcURL}
                   onChange={(e) => setSrcURL(e.target.value)}

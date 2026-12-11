@@ -10,6 +10,23 @@ export type WhatsNewRelease = { id: string; date: string; title: string; items: 
 
 export const WHATS_NEW: readonly WhatsNewRelease[] = [
   {
+    id: '2026.12-v4-perf',
+    date: '2026-12-12',
+    title: '打开更快，组合页先说风险',
+    items: [
+      {
+        title: '打开首页先看到上次的市场带，切页更快',
+        detail: '再次打开首页时，市场带先显示上次的数据并写清是几分钟前的，新数据一到就换上；鼠标停在顶栏某一页上时提前加载那一页，点进去更快。',
+        href: pageHref('overview'), linkLabel: '去今日',
+      },
+      {
+        title: '组合页首屏“复盘医生”与更简洁的调仓',
+        detail: '持仓与模拟盘页最上面一句话说清持仓风险：有没有触发排雷规则、是不是过于集中、哪只浮亏最大，没配 AI 时是规则摘要。调仓区收成“调仓方式”下拉加“测算调仓清单”，确认后才下单。',
+        href: pageHref('sim'), linkLabel: '去组合与模拟盘',
+      },
+    ],
+  },
+  {
     id: '2026.12-v4-today',
     date: '2026-12-12',
     title: '今日页：一进来就知道先看什么',

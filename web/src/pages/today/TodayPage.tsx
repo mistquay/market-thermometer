@@ -25,6 +25,8 @@ import { DataStatusPanel, PositionPanel } from './PositionPanel'
 import { TodayBrief } from './TodayBrief'
 import { applyQuotes, bundleData, marketConclusion, PHASE_TITLE, todayPhase } from './todayModel'
 import { useNearViewport } from './useNearViewport'
+import { startBootstrap } from '../../api/bootstrap'
+import { readMarketSnapshot, saveMarketSnapshot, shouldWriteMarketSnapshot, snapshotLabel } from '../../shellSnapshot'
 import './today.css'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -54,6 +56,12 @@ export default function TodayPage() {
   const { setData: publishOverview } = useContext(OverviewDataContext)
   const [status, setStatus] = useState<MarketStatus | null>(null)
   const [market, setMarket] = useState<HomeMarket | null>(null)
+  // v4 P16 首屏快照：上一次成功的市场带先显示（标“上次的数据（x 分钟前）· 更新中”），只在确认已登录后显示；
+  // 它不进 market 状态（推送只合并到新数据上，时段与“实时”也只看新数据），新数据一到就不再显示。
+  const [marketSnap] = useState(() => readMarketSnapshot<HomeMarket>())
+  const [snapAllowed, setSnapAllowed] = useState(false)
+  const [marketFailed, setMarketFailed] = useState(false)
+  const snapWrittenAt = useRef(0)
   const [myday, setMyDay] = useState<MyDay | null>(null)
   const [mydayError, setMyDayError] = useState('')
   const [overview, setOverview] = useState<Overview>()
@@ -74,7 +82,7 @@ export default function TodayPage() {
   const { modules } = useUIModules()
 
   const loadStatus = useCallback(() => api.marketStatus().then(setStatus, () => {}), [])
-  const loadMarket = useCallback(() => api.homeMarket().then(setMarket, () => {}), [])
+  const loadMarket = useCallback(() => api.homeMarket().then((m) => { setMarket(m); setMarketFailed(false) }, () => setMarketFailed(true)), [])
   const loadMyDay = useCallback(() => api.homeMyDay().then((d) => { setMyDay(d); setMyDayError('') }, (e) => setMyDayError(errText(e))), [])
   // 仓位卡只画近 60 个交易日的股债利差（研究页的估值走势照常取全量）。
   const loadOverview = useCallback(() => api.overviewRecent(60).then((d) => { setOverview(d); publishOverview(d); setOverviewError('') }, (e) => setOverviewError(errText(e))), [publishOverview])
@@ -125,6 +133,21 @@ export default function TodayPage() {
     return () => { alive = false; ctrl.abort() }
   }, [loadStatus, loadMarket, loadMyDay, loadOverview, loadHealth, reloadAll, publishOverview])
   useEffect(() => () => window.clearTimeout(mydayTimer.current), [])
+  // 已登录才显示快照（bootstrap 确认）；会话过期时外壳直接回登录页，快照不露出来。
+  useEffect(() => {
+    if (!marketSnap) return
+    let alive = true
+    void startBootstrap().then((p) => { if (alive && p?.auth?.authenticated) setSnapAllowed(true) })
+    return () => { alive = false }
+  }, [marketSnap])
+  // 有报价的市场带才存快照（还在扫描的占位不存），30 秒最多写一次。
+  useEffect(() => {
+    if (!market || !(market.indices ?? []).some((q) => q.price > 0)) return
+    const now = Date.now()
+    if (!shouldWriteMarketSnapshot(snapWrittenAt.current, now)) return
+    snapWrittenAt.current = now
+    saveMarketSnapshot(market, now)
+  }, [market])
   // 任何后台同步结束（初始化阶段、修复、收盘同步）都刷新首页；云图原来缺行业板块时看看现在能不能画了。
   useJobFinished(() => {
     reloadAll()
@@ -199,7 +222,8 @@ export default function TodayPage() {
     <div className="page today-page" data-phase={phase}>
       <h1 className="sr-only">今日</h1>
       {phase === 'init' && <InitProgress variant={overview?.last ? 'compact' : 'full'} onPhaseSettled={reloadAll} />}
-      <MarketStrip data={market} today={today} />
+      <MarketStrip data={market ?? (snapAllowed && marketSnap ? marketSnap.market : null)} today={today}
+        snapshot={!market && snapAllowed && marketSnap ? snapshotLabel(marketSnap.at, marketFailed) : undefined} />
       <TodayBrief initial={primed ? primed.brief : undefined} phaseTitle={status ? PHASE_TITLE[phase] : '今日'} fallback={conclusion} note={note || undefined} />
       <div className="today-r2">
         <MyDayPanel data={myday} error={mydayError} onRetry={() => void loadMyDay()} suggested={suggested} today={today} />

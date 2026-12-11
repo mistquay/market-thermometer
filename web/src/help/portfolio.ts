@@ -33,7 +33,7 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
   },
   'rebalance-panel': {
     title: '按建议调仓',
-    what: '把首页的建议仓位换算成调仓清单：先卖后买、数量取整手、预留 0.5% 现金，逐条经风控预检。',
+    what: '把首页的建议仓位换算成调仓清单：在“调仓方式”里选按首页建议、目标组合或单只宽基 ETF，点“测算调仓清单”；先卖后买、数量取整手、预留 0.5% 现金，逐条经风控预检。',
     aim: 'time',
     helps: '照着建议调仓时不用自己算；预检不通过的条目会标出来，确认无误再提交。',
     source: '模拟盘持仓、最新收盘价与首页仓位建议。',
@@ -67,6 +67,31 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
     track: '不涉及信号，没有战绩。',
     terms: ['riskQuota'],
   },
+  // v4 P16：目标组合与定投的面板 ⓘ。
+  'plan-settings': {
+    title: '组合设置',
+    what: '当前目标组合的再平衡方式（不平衡、按月、按季、按年）、月定投金额与交易成本，改了立即重新分析。',
+    aim: 'time',
+    helps: '用不同的再平衡与定投设置对比同一组合的收益和回撤，找到自己执行得了的方式。',
+    source: '本地日线（前复权）按目标权重回放，基准为沪深300；不连接任何真实账户。',
+    track: '不涉及信号，没有战绩。',
+  },
+  'plan-nav': {
+    title: '净值与回撤',
+    what: '组合与沪深300 的净值曲线、回撤曲线；标题里写着区间、交易日数、再平衡次数与累计交易成本。',
+    aim: 'risk',
+    helps: '看最大回撤有多深、多久才修复，判断自己拿不拿得住这个组合。',
+    source: '本地日线（前复权）按目标权重回放；区间内缺数据的证券在“数据截断提示”里写明。',
+    track: '不涉及信号，没有战绩。',
+  },
+  'plan-holdings': {
+    title: '组合持仓与贡献',
+    what: '每个成分的初始与期末权重、区间收益、对组合收益的贡献、波动与最大回撤。',
+    aim: 'sell',
+    helps: '看清收益主要来自谁、风险主要来自谁；贡献小但回撤大的成分值得重新考虑。',
+    source: '本地日线（前复权）按目标权重回放。',
+    track: '不涉及信号，没有战绩。',
+  },
   'calendar-events': {
     title: '事件列表',
     what: '自选和组合持仓的财报、除权除息、业绩预告、限售解禁、股东增减持、回购、机构调研等事件，按日期排序。',
@@ -83,11 +108,12 @@ export const PORTFOLIO_PAGES: Record<string, PageHelpEntry> = {
     summary: '用虚拟资金练习：委托在下一个交易日按收盘价撮合，费用与 T+1 按真实规则；看持仓与风控额度，照首页建议一键调仓。',
     steps: [
       '没有账户先新建一个，设定初始资金和风控参数。',
-      '看持仓的盈亏和仓位占比，以及上方账户的整体收益与回撤。',
-      '点“按建议调仓”生成调仓清单，确认预检全部通过后提交。',
+      '先看顶部“复盘医生”一句话：持仓有没有触发排雷规则、是不是过于集中、哪只浮亏最大（没配 AI 时是规则摘要）。',
+      '看持仓的盈亏和仓位占比，以及账户的整体收益与回撤。',
+      '在调仓区选“调仓方式”，点“测算调仓清单”，确认预检全部通过后提交。',
       '留意风控额度和持仓事件，额度快满或有解禁、财报时谨慎操作。',
     ],
-    blocks: ['holdings', 'risk-quota', 'rebalance-panel', 'holding-events', 'order-feedback'],
+    blocks: ['ai-insight', 'holdings', 'risk-quota', 'rebalance-panel', 'holding-events', 'order-feedback'],
   },
   portfolio: {
     title: '目标组合与定投',
@@ -98,7 +124,7 @@ export const PORTFOLIO_PAGES: Record<string, PageHelpEntry> = {
       '看组合相对沪深300 的收益与回撤，以及每个成分贡献了多少。',
       '行业 Brinson 归因告诉你超额收益来自“选对了行业”还是“行业里选对了股票”。',
     ],
-    blocks: [],
+    blocks: ['plan-settings', 'plan-nav', 'plan-holdings'],
   },
   calendar: {
     title: '事件日历',

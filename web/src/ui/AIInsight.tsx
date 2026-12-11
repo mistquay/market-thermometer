@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronDown, RotateCw, Sparkles } from 'lucide-react'
 import { api } from '../api'
 import type { AIInsight, AIInsightFact } from '../api/types'
@@ -6,32 +7,75 @@ import { useVisibilityPoll } from '../hooks/useVisibilityPoll'
 import { SafeInline } from './SafeMarkdown'
 import { ErrorState } from './StateViews'
 import { HelpTip } from './HelpTip'
+import { placePopover } from './controlsModel'
 import { factMap, factValue, fallbackNote, insightBadge, shouldPoll, splitCites } from './aiInsightModel'
 
 // v4 P2：统一的 AI 解读卡（方案 8.3）。结论 + 要点；每个 [F#] 引用渲染成可聚焦的小标，悬停或点按显示原值、日期与来源；
 // “规则摘要 / AI 解读 · 模型 · 生成于 14:32”；“依据”展开整份事实包；“重新生成”（计入当日额度）；没配模型时给“去配置”。
 // 外部文本与模型输出一律按纯文本或安全行内 Markdown 渲染，不使用 dangerouslySetInnerHTML。
 
+// v4 P16：引用浮层原来是一直排版在小标下方的 absolute 元素（只是不可见），小标靠右时在 390 宽度会把页面撑出横向滚动。
+// 改为：关着时 hidden（不占版面，屏幕阅读器仍可经 aria-describedby 读到）；打开时挂到 body（或所在的弹窗）里，
+// 用 fixed 定位并夹在视口内（与 ⓘ 浮层同一套 placePopover）。
 function CiteChip({ id, fact }: { id: string; fact?: AIInsightFact }) {
   const tipId = useId()
+  const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
+  const [host, setHost] = useState<HTMLElement | null>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const tipRef = useRef<HTMLSpanElement>(null)
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const place = () => {
+      const anchor = buttonRef.current?.getBoundingClientRect()
+      const tip = tipRef.current
+      if (!anchor || !tip) return
+      const at = placePopover(anchor, { width: tip.offsetWidth, height: tip.offsetHeight }, { width: window.innerWidth, height: window.innerHeight }, 6, 8)
+      setPos({ top: at.top, left: at.left })
+    }
+    place()
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+    }
+  }, [open])
+
+  const show = () => {
+    if (open) return
+    setHost(buttonRef.current?.closest<HTMLElement>('dialog[open]') ?? null)
+    setPos(null)
+    setOpen(true)
+  }
+  const hide = () => { setOpen(false); setPos(null) }
+  const body = fact ? (
+    <>
+      <span className="block text-[var(--ink-3)]">{fact.label}</span>
+      <span className="mono block text-[13px] font-semibold text-[var(--ink)]">{factValue(fact)}</span>
+      <span className="mt-1 block text-[var(--ink-3)]">{[fact.asOf, fact.source].filter(Boolean).join(' · ')}</span>
+    </>
+  ) : (
+    <span className="block">找不到这条依据</span>
+  )
   return (
-    <span className="group relative inline-block align-baseline">
-      <button type="button" aria-describedby={tipId} aria-label={fact ? `依据 ${id}：${fact.label} ${factValue(fact)}` : `依据 ${id}`}
+    <span className="relative inline-block align-baseline" onMouseEnter={show} onMouseLeave={hide}>
+      <button ref={buttonRef} type="button" aria-describedby={tipId} aria-label={fact ? `依据 ${id}：${fact.label} ${factValue(fact)}` : `依据 ${id}`}
+        onFocus={show} onBlur={hide} onClick={show} onKeyDown={(event) => { if (event.key === 'Escape' && open) { event.stopPropagation(); hide() } }}
         className="mx-0.5 rounded bg-[var(--accent-soft)] px-1 py-px align-[1px] text-[10px] leading-none font-semibold text-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]">
         {id}
       </button>
-      <span role="tooltip" id={tipId}
-        className="pointer-events-none invisible absolute top-full left-1/2 z-30 mt-1.5 w-60 max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] p-2.5 text-left text-xs leading-snug font-normal text-[var(--ink-2)] opacity-0 shadow-lg transition-opacity group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100">
-        {fact ? (
-          <>
-            <span className="block text-[var(--ink-3)]">{fact.label}</span>
-            <span className="mono block text-[13px] font-semibold text-[var(--ink)]">{factValue(fact)}</span>
-            <span className="mt-1 block text-[var(--ink-3)]">{[fact.asOf, fact.source].filter(Boolean).join(' · ')}</span>
-          </>
-        ) : (
-          <span className="block">找不到这条依据</span>
-        )}
-      </span>
+      {open && typeof document !== 'undefined'
+        ? createPortal(
+          <span ref={tipRef} role="tooltip" id={tipId}
+            className="pointer-events-none fixed z-[70] block w-60 max-w-[calc(100vw-1rem)] rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] p-2.5 text-left text-xs leading-snug font-normal text-[var(--ink-2)] shadow-lg"
+            style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999, visibility: pos ? 'visible' : 'hidden' }}>
+            {body}
+          </span>,
+          host ?? document.body,
+        )
+        : <span role="tooltip" id={tipId} hidden>{body}</span>}
     </span>
   )
 }

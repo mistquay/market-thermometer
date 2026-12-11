@@ -21,12 +21,13 @@ import (
 //   - 无需登录即可调用：未登录时只返回 auth（与 /api/auth/status 相同），前端据此进登录页；
 //   - 每一项都直接调用对应 GET 接口的处理函数，数据与单独请求逐字节一致，前端按 path 预置到请求层，
 //     各组件照常调用原接口时直接取用，不再发请求；
-//   - 每一项独立限时 300ms，超时或失败只在该项写 error，其余照常返回；超时的计算在后台继续
+//   - 每一项独立限时 600ms（v4 P16 从 300ms 放宽：资讯计数未命中缓存约 140ms、并发时更久，300ms 下每页都要回落
+//     3–5 个单独请求；首页数据不再等 bootstrap，见 web/src/shellSnapshot.ts），超时或失败只在该项写 error，其余照常返回；超时的计算在后台继续
 //     （不随本请求取消），结果进各自的缓存（如数据健康），前端回落单独请求时能更快拿到；
 //   - 配置只给前端外壳需要的子集（资讯源与通知偏好），不含任何密钥。
 
 const (
-	bootstrapItemTimeout = 300 * time.Millisecond
+	bootstrapItemTimeout = 600 * time.Millisecond
 	bootstrapDetachedMax = 10 * time.Second // 超时项在后台最多再算这么久
 )
 

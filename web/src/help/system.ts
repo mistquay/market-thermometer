@@ -44,6 +44,39 @@ export const SYSTEM_HELP: Record<string, HelpEntry> = {
     trackPage: 'news',
     terms: ['newsImportance', 'mineRelated'],
   },
+  // v4 P16：数据健康与插件页的面板 ⓘ。
+  'data-problems': {
+    title: '需要处理的数据',
+    what: '落后、缺失或同步失败的数据域，每张卡片写清缺什么、为什么、影响哪些页面，并给一键修复。',
+    aim: 'risk',
+    helps: '数据不对时页面上的结论也不可信：先修这里列出的项，再看首页的温度、仓位建议和信号。',
+    source: '后端按交易日历检查各数据域的最新日期与覆盖率；原始错误折叠在卡片的“原始错误”里。',
+    track: '不涉及信号，没有战绩。',
+  },
+  'job-log': {
+    title: '当前同步任务',
+    what: '正在运行或刚结束的同步任务：进度、剩余时间与逐行日志。日志里的英文网络错误已换成白话，原文在“原始日志”里。',
+    aim: 'time',
+    helps: '看修复是不是还在进行、卡在哪一步；不用一直盯着，任务在后台跑，离开本页也会继续。',
+    source: '后端同步任务的实时状态，每几秒刷新一次。',
+    track: '不涉及信号，没有战绩。',
+  },
+  'plugin-market': {
+    title: '插件市场',
+    what: '插件源里列出的可安装插件（新闻源、策略等），以及已经装好的插件。',
+    aim: 'time',
+    helps: '核心数据源已内置，不装插件也能用；需要额外的资讯源或策略时再来这里装。列表是空的，通常是还没有添加插件源。',
+    source: '已添加的插件源里的 registry.json；插件以独立子进程运行，启动命令只能在配置文件里设置。',
+    track: '不涉及信号，没有战绩。',
+  },
+  'plugin-sources': {
+    title: '插件源',
+    what: '插件市场的来源：一个带 registry.json 的 Git 仓库或网址。添加后，插件市场才会列出它提供的插件。',
+    aim: 'time',
+    helps: '只添加你信任的来源；添加和移除都要输入管理员口令，并写进操作记录。',
+    source: '插件源地址存在本地数据库；索引按需同步（“同步更新”）。',
+    track: '不涉及信号，没有战绩。',
+  },
 }
 
 export const SYSTEM_PAGES: Record<string, PageHelpEntry> = {
@@ -55,13 +88,13 @@ export const SYSTEM_PAGES: Record<string, PageHelpEntry> = {
       '点“修复”按缺什么补什么，进度在任务列表里可见。',
       '首次部署时在这里完成初始化同步，之后系统会按时自动同步。',
     ],
-    blocks: ['health-fix'],
+    blocks: ['health-fix', 'data-problems', 'job-log'],
   },
   plugins: {
     title: '插件',
     summary: '管理外部子进程插件：查看已安装插件的状态，安装、更新、启用或停用。',
-    steps: ['查看已安装插件与运行状态。', '从插件源安装或更新插件；不用的可以停用。', '插件启动命令只能在配置文件里设置，网页上不能修改，避免被篡改。'],
-    blocks: [],
+    steps: ['核心数据源已内置，不装插件也能用；插件市场是空的，说明还没有添加插件源。', '在“插件源管理”添加插件源后，从插件市场安装或更新插件；不用的可以停用。', '插件启动命令只能在配置文件里设置，网页上不能修改，避免被篡改。'],
+    blocks: ['plugin-market', 'plugin-sources'],
   },
   settings: {
     title: '系统设置',

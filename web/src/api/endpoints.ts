@@ -157,6 +157,7 @@ import type { MCPToken, MCPTokenIssued, MCPTokenList } from '../mcpRemote'
 import { newsQuery, type NewsQueryOptions } from '../newsLogic.ts'
 import { requestTimeoutMs, withTimeout } from './timeouts.ts'
 import { bootstrapPrimer } from './bootstrap.ts'
+import { prefetchStore } from './prefetch.ts' // v4 P16
 import type { AppConfigPatch, AppConfigPatchResp } from './types' // v4 P3
 import type { CloudKline, CloudScopeKey, CloudSizeKey, MarketCloud, MarketCloudSector } from './types' // v4 P6
 import type { NewsAIResp, NewsTodayTop } from './types' // v4 P10
@@ -189,8 +190,13 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     const primed = bootstrapPrimer.take(path)
     const hit = primed instanceof Promise ? await primed : primed
     if (hit && !signal?.aborted) return hit.data as T
+    // v4 P16：顶栏悬停时预取的首个接口（./prefetch.ts），命中就不再发请求。
+    const pre = prefetchStore.take(path)
+    const prefetched = pre ? await pre : undefined
+    if (prefetched && !signal?.aborted) return prefetched.data as T
   } else {
     bootstrapPrimer.clear()
+    prefetchStore.clear()
   }
   const rawBody = typeof body === 'string'
   // P9-B4：默认超时（普通 30s、长耗时接口 180s），调用方取消仍按 AbortError 传播。

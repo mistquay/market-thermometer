@@ -1,5 +1,5 @@
 import { fmtNumber } from './fmt'
-import { JOB_TEXT, jobETA, jobPhaseLabel } from './jobLabels'
+import { JOB_TEXT, jobETA, jobLogView, jobPhaseLabel } from './jobLabels'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowRight, Check, Database, Download, RefreshCw, Settings2 } from 'lucide-react'
@@ -14,6 +14,7 @@ import { DATA_HEALTH_EVENT, notifyDataHealthChanged, startHealthFix } from './ui
 import { HEALTH_STATUS_TEXT, coverageText, domainReason, groupDomains, healthSummary, healthTone } from './dataHealthModel'
 import { DataMaintenance } from './DataMaintenance'
 import { QualityDetails } from './QualityDetails'
+import { HelpTip } from './ui/HelpTip'
 
 function formatter(unit: string): (v: number) => string {
   if (unit === '元') return (v) => `${(v / 1e8).toLocaleString('zh-CN', { maximumFractionDigits: 0 })} 亿`
@@ -75,6 +76,22 @@ function DomainCard({ domain, fixing, note, onFix }: {
       )}
       {note && <p className={`m-0 text-xs ${note.ok ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}`} role="status">{note.text}</p>}
     </article>
+  )
+}
+
+/** v4 P16（方案 2.7）：任务日志白话在前；识别到英文原始错误时，原文折叠在“原始日志”里（和数据域卡片的“原始错误”一致）。 */
+function JobLog({ lines }: { lines: string[] }) {
+  const view = useMemo(() => jobLogView(lines), [lines])
+  return (
+    <>
+      <pre className="log">{view.lines.join('\n')}</pre>
+      {view.raw && (
+        <details className="text-xs">
+          <summary className="muted cursor-pointer">原始日志（排查问题时用）</summary>
+          <pre className="log mono mt-1 break-all whitespace-pre-wrap">{view.raw}</pre>
+        </details>
+      )}
+    </>
   )
 }
 
@@ -328,9 +345,10 @@ export default function DataPage() {
       {healthError && !health && <ErrorState error={healthError} onRetry={() => void loadHealth()} />}
 
       {attention.length > 0 && (
-        <section className="panel overflow-hidden" aria-label="需要处理的数据">
+        <section className="panel overflow-hidden" aria-label="需要处理的数据" data-ux-block="data-problems">
           <div className="panel-head border-b border-[var(--line)]">
             <strong>需要处理</strong>
+            <HelpTip helpKey="data-problems" label="需要处理的数据" />
             <span className="muted text-xs">核心指标在前，其余按严重程度排列；修复在后台进行，可以离开本页</span>
           </div>
           {/* 卡片自带右、下分隔线，外缘由面板 overflow-hidden 裁掉；不足一行时空格不再露出一块灰底 */}
@@ -374,11 +392,12 @@ export default function DataPage() {
       )}
 
       {job && (
-        <section className="panel job">
+        <section className="panel job" aria-label="当前同步任务" data-ux-block="job-log">
           <div className="job-head">
             <strong>
               {JOB_TEXT[job.kind] ?? job.kind} #{job.id}
             </strong>
+            <HelpTip helpKey="job-log" label="当前同步任务" />
             <span className={`tag tag-${job.state === 'done' ? 'ok' : job.state === 'running' ? 'muted' : job.state === 'partial' ? 'warn' : 'bad'}`}>
               {job.cancelRequested ? '正在取消' : STATE_TEXT[job.state]}
             </span>
@@ -393,7 +412,7 @@ export default function DataPage() {
           <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={job.total} aria-valuenow={job.done}>
             <div style={{ width: `${job.total ? (job.done / job.total) * 100 : 0}%` }} />
           </div>
-          {job.log && job.log.length > 0 && <pre className="log">{job.log.join('\n')}</pre>}
+          {job.log && job.log.length > 0 && <JobLog lines={job.log} />}
         </section>
       )}
 

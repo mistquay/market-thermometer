@@ -68,3 +68,18 @@ export function syncSummary(report: EventSyncReport | null | undefined): string 
   if (report.scope === 'watchlist' && report.codes) text += `，覆盖自选与持仓 ${report.codes} 只`
   return text
 }
+
+// v4 P16（方案 7.7）：来源列写中文，不直接显示 eastmoney_events、local 这类内部标识。
+export const EVENT_SOURCE_LABELS: Record<string, string> = {
+  eastmoney_events: '东财事件',
+  local: '本地（分红记录）',
+  csv: 'CSV 导入',
+  polymarket: 'Polymarket',
+}
+
+/** 来源中文名；预测市场事件没有 source 字段时按 Polymarket；未知来源原样返回（通常是插件自带的中文名）。 */
+export function eventSourceLabel(item: Pick<CalendarEvent, 'source' | 'series'> | null | undefined): string {
+  const source = (item?.source ?? '').trim()
+  if (!source) return item?.series ? 'Polymarket' : ''
+  return EVENT_SOURCE_LABELS[source.toLowerCase()] ?? source
+}
