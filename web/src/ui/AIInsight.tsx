@@ -2,7 +2,6 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { ChevronDown, RotateCw, Sparkles } from 'lucide-react'
 import { api } from '../api'
 import type { AIInsight, AIInsightFact } from '../api/types'
-import { AI_MODEL_SETTINGS_HREF } from '../settingsTab'
 import { useVisibilityPoll } from '../hooks/useVisibilityPoll'
 import { SafeInline } from './SafeMarkdown'
 import { ErrorState } from './StateViews'
@@ -146,7 +145,7 @@ export function AIInsightView({ title, insight, error, busy = false, basisOpen =
             {note && <span>{note}</span>}
             {error != null && <span className="text-[var(--bad)]" role="alert">重新生成失败：{error instanceof Error ? error.message : String(error)}</span>}
             {!insight.configured && (
-              <a href={AI_MODEL_SETTINGS_HREF} className="text-[var(--accent)] underline-offset-2 hover:underline">配置 AI 后可得到更完整的解读 →</a>
+              <a href="#/system/settings?tab=ai" className="text-[var(--accent)] underline-offset-2 hover:underline">配置 AI 后可得到更完整的解读 →</a>
             )}
             <span className="ml-auto flex items-center gap-1.5">
               <button type="button" className="btn btn-ghost h-7 gap-1 px-2 text-xs" aria-expanded={basisOpen} onClick={onToggleBasis}>
