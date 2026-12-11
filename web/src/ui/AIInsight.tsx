@@ -36,7 +36,7 @@ function CiteChip({ id, fact }: { id: string; fact?: AIInsightFact }) {
   )
 }
 
-function CitedText({ text, facts }: { text: string; facts: Map<string, AIInsightFact> }) {
+export function CitedText({ text, facts }: { text: string; facts: Map<string, AIInsightFact> }) {
   return (
     <>
       {splitCites(text).map((seg, i) => seg.type === 'text'
@@ -46,7 +46,7 @@ function CitedText({ text, facts }: { text: string; facts: Map<string, AIInsight
   )
 }
 
-function Basis({ insight }: { insight: AIInsight }) {
+export function Basis({ insight }: { insight: AIInsight }) {
   return (
     <div className="mt-3 space-y-2 border-t border-[var(--line)] pt-3 text-xs text-[var(--ink-2)]">
       <table className="table w-full">

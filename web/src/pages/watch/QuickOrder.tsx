@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, type SimAccount, type SimView } from '../../api'
 import { readStorage, writeStorage } from '../../safeStorage'
 import { useToast } from '../../ui/Feedback'
+import { HelpTip } from '../../ui/HelpTip'
 import { quickQty, yuanText } from './watchModel'
 
 const ACCOUNT_KEY = 'mt-watch-sim-account'
@@ -65,7 +66,7 @@ export function QuickOrder({ sec, price, sim, anchorRef, open, onToggle }: {
   const tradable = sec.kind === 'stock' || sec.kind === 'fund'
   const head = (
     <div className="panel-head border-b border-[var(--line)]">
-      <strong>快捷下单</strong>
+      <span className="inline-flex items-center gap-1"><strong>快捷下单</strong><HelpTip helpKey="quick-order" label="快捷下单" /></span>
       <span className="watch-meta">只下模拟单 · 经核心风控校验</span>
       {sim.status === 'ready' && (sec.kind === 'stock' || sec.kind === 'fund') && <button type="button" className="qo-toggle" aria-expanded={open} onClick={onToggle}>{open ? '收起' : '展开'}</button>}
     </div>
