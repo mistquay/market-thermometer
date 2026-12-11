@@ -183,6 +183,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"source-health", st.migrateSourceHealth},
 		{"news", st.migrateNews},
 		{"tdx-boards", st.migrateBoards},
+		{"index-members", st.migrateIndexMembers}, // v4 P4 指数成分名单
 		{"news-category", st.migrateNewsCategory}, // 依赖 news 与 tdx-boards（行业板块名参与分类）
 		{"signal-log", st.migrateSignalLog},
 		{"duckdb-legacy", st.migrateLegacyToDuckDB},
