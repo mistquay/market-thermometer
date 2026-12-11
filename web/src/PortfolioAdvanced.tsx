@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { api, type FrontierPoint, type PortfolioAdvanced as AdvancedData, type PortfolioAllocation, type PortfolioStress } from './api'
 import EChart, { type EChartsOption } from './EChart'
 import { useChartTheme } from './hooks/useChartTheme'
+import { ErrorState } from './ui/StateViews'
 
 export const METHOD_NAMES: Record<string, string> = { inverse_vol: '逆波动率', risk_parity: '风险平价', min_variance: '最小方差', max_sharpe: '最大夏普' }
 const percent = (value: number) => `${fmtNumber(100 * value,1)}%`
@@ -73,7 +74,7 @@ export default function PortfolioAdvanced({ id, onTrial }: { id: number; onTrial
         <label className="ml-auto flex items-center gap-2 text-xs">单资产上限<input type="number" min={1} max={100} step="any" value={maxWeight} onChange={(e) => setMaxWeight(e.target.value)} className="h-8 w-20 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2" />%</label>
         <button type="button" className="btn" disabled={working || !(Number(maxWeight) > 0 && Number(maxWeight) <= 100)} onClick={() => void load()}>{working ? '计算中…' : '计算优化与压力情景'}</button>
       </div>
-      {error && <p className="error m-3" role="alert">{error}</p>}
+      {error && <ErrorState error={error} className="m-3" />}
       {!data && !error && <p className="muted m-0 px-4 py-3 text-xs">上限用于最小方差、最大夏普和前沿采样。风险平价按风险贡献分配。</p>}
       {allocation?.note && <p className="muted px-4 text-xs">{allocation.note}</p>}
       {allocation?.missing.length ? <p className="muted px-4 text-xs">无可用重叠行情：{allocation.missing.map(key => key.split(':').at(-1)).join('、')}</p> : null}

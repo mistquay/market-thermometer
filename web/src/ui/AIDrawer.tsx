@@ -40,7 +40,7 @@ export default function AIDrawer({ onClose }: { onClose: () => void }) {
       <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <Sparkles className="h-4 w-4 text-[var(--accent)]" />
-          <strong className="text-[14px]">AI 副驾</strong>
+          <strong className="text-[13px]">AI 副驾</strong>
           {contextText && <span className="chip truncate text-[11px]" title="当前页面上下文会随提问一起发送">{contextText}</span>}
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -65,7 +65,7 @@ export default function AIDrawer({ onClose }: { onClose: () => void }) {
             <div className="text-xs text-[var(--ink-3)]">针对当前页面快速提问：</div>
             {quickPrompts(ctx).map((prompt) => (
               <button key={prompt} type="button" disabled={chat.busy || configured === false}
-                className="rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-left text-[12.5px] text-[var(--ink-2)] hover:border-[var(--accent)] disabled:opacity-50"
+                className="rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-left text-sm text-[var(--ink-2)] hover:border-[var(--accent)] disabled:opacity-50"
                 onClick={() => send(prompt)}>
                 {prompt}
               </button>

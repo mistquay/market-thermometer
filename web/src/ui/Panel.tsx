@@ -10,6 +10,8 @@ export type PanelProps = {
   asOf?: string | null
   /** 右侧操作区。 */
   actions?: ReactNode
+  /** 面板头下的一行结论（方案 12.3 / 产品原则“结论先行”）：一个词或一句话 + 一个数字；只在有正文时显示。 */
+  conclusion?: ReactNode
   loading?: boolean
   loadingLabel?: string
   /** 有值（非空串）时显示错误状态，优先级最高。 */
@@ -25,11 +27,16 @@ export type PanelProps = {
   /** 正文容器的 class；不传时正文直接放在 section 里。 */
   bodyClassName?: string
   'aria-label'?: string
+  /** 体验评审脚本定位区块用的标记（docs/ux-review/README.md 第 6 节）。 */
+  'data-ux-block'?: string
   children?: ReactNode
 }
 
-/** 统一的面板外壳：标题 + 数据截至徽标 + 操作区，内置加载 / 错误 / 数据不足 / 空 / 过期五种状态。 */
-export function Panel({ title, subtitle, asOf, actions, loading, loadingLabel, error, onRetry, empty, insufficient, stale, className = '', bodyClassName, children, ...rest }: PanelProps) {
+/**
+ * 统一的面板外壳（Panel v3，方案 12.3）：32px 面板头（标题 13/600 + 元信息 11px + 右侧操作），可选一行结论，
+ * 内置加载 / 错误 / 数据不足 / 空 / 过期五种状态。
+ */
+export function Panel({ title, subtitle, asOf, actions, conclusion, loading, loadingLabel, error, onRetry, empty, insufficient, stale, className = '', bodyClassName, children, ...rest }: PanelProps) {
   const status = dataState({ loading, error, insufficient, empty, stale })
   const label = rest['aria-label'] ?? (typeof title === 'string' ? title : undefined)
   let body: ReactNode
@@ -44,13 +51,14 @@ export function Panel({ title, subtitle, asOf, actions, loading, loadingLabel, e
     }
   }
   return (
-    <section className={cx('panel overflow-hidden', className)} aria-label={label}>
+    <section className={cx('panel overflow-hidden', className)} aria-label={label} data-ux-block={rest['data-ux-block']}>
       <div className="panel-head border-b border-[var(--line)]">
         <strong>{title}</strong>
         {subtitle && <span className="muted text-xs">{subtitle}</span>}
         {asOf && <span className="tag tag-muted mono" title="本面板所用数据的最新日期">数据截至 {asOf}</span>}
         {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
+      {conclusion && (status === 'ready' || status === 'stale') && <p className="panel-concl" data-ux-block="panel-conclusion">{conclusion}</p>}
       {body}
     </section>
   )

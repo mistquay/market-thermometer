@@ -4,6 +4,7 @@ import { api, type AppConfigSaveResp } from '../../api'
 import { useNews } from '../../newsStore'
 import { CATEGORY_HINT, CATEGORY_LABEL, NOTIFY_ROWS, THRESHOLD_OPTIONS, readNewsNotify, withNewsNotify, type NewsNotifyConfig } from '../../notifyRules'
 import { useToast } from '../../ui/Feedback'
+import { ErrorState } from '../../ui/StateViews'
 
 /**
  * V11 通知设置（方案 9.2）：分类 × 级别阈值矩阵、与我相关降一级、每分钟上限、免打扰时段。
@@ -53,7 +54,7 @@ export function NotifySettings({ onSaved }: { onSaved?: (r: AppConfigSaveResp) =
         <tbody>
           {NOTIFY_ROWS.map(key => (
             <tr key={key} className="cursor-default">
-              <th scope="row" className="bg-transparent font-semibold text-[var(--ink)]">{CATEGORY_LABEL[key]}</th>
+              <th scope="row" className="font-semibold">{CATEGORY_LABEL[key]}</th>
               <td>
                 <select className="input h-7" value={draft.thresholds[key]} aria-label={`${CATEGORY_LABEL[key]}的弹出阈值`} onChange={event => setThreshold(key, Number(event.target.value))}>
                   {THRESHOLD_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -89,7 +90,7 @@ export function NotifySettings({ onSaved }: { onSaved?: (r: AppConfigSaveResp) =
         机器人推送（钉钉、飞书等）沿用同一套阈值和免打扰时段，开关在“系统设置 · 通知”。
       </p>
       {quietInvalid && <p className="m-0 text-[var(--warn)]">免打扰需要同时填写开始和结束时间。</p>}
-      {error && <p className="error m-0" role="alert">{error}</p>}
+      {error && <ErrorState error={error} className="m-0" />}
       <div className="flex items-center gap-3">
         <button type="button" className="btn btn-primary h-7.5 px-3 text-xs" disabled={busy || quietInvalid} onClick={() => { void save() }}>
           <Save className="h-3 w-3" aria-hidden />{busy ? '保存中…' : '保存通知设置'}

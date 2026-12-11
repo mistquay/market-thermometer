@@ -8,6 +8,7 @@ import { SetAlertButton } from '../../PriceAlerts'
 import { secLabel } from '../../ui/secNameModel'
 import { useToast } from '../../ui/Feedback'
 import { newsNoteDraft } from './newsPageModel'
+import { ErrorState } from '../../ui/StateViews'
 
 /**
  * V11 资讯详情的就地操作（方案 9.1）：记笔记、为关联股票设告警，都不离开资讯页。
@@ -82,7 +83,7 @@ function NewsNoteForm({ item, headline, codes, onDone }: { item: NewsItem; headl
       <textarea className="input min-h-[7rem] py-1.5 text-xs leading-relaxed" value={draft.content} maxLength={20000} aria-label="笔记内容" autoFocus
         onChange={event => setDraft({ ...draft, content: event.target.value })} />
       <input className="input h-7 text-xs" value={draft.tags} maxLength={200} aria-label="笔记标签（逗号分隔）" placeholder="标签，逗号分隔" onChange={event => setDraft({ ...draft, tags: event.target.value })} />
-      {error && <p className="error m-0" role="alert">{error}</p>}
+      {error && <ErrorState error={error} className="m-0" />}
       <div className="flex flex-wrap items-center gap-2">
         <button type="submit" className="btn btn-primary h-7 px-3 text-xs" disabled={busy}>{busy ? '保存中…' : '保存笔记'}</button>
         <button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={onDone}>取消</button>

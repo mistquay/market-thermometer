@@ -2,6 +2,7 @@ import { useState, type ChangeEvent } from 'react'
 import { Download, Upload } from 'lucide-react'
 import { api, type WorkspaceGroup, type WorkspaceImportReport } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
+import { ErrorState } from './ui/StateViews'
 
 const groups: { key: WorkspaceGroup; label: string }[] = [
   { key: 'strategies', label: '单标的策略' }, { key: 'rotations', label: '轮动策略' }, { key: 'params', label: '风格参数集' },
@@ -51,7 +52,7 @@ export default function WorkspaceTransfer({ onRestored }: { onRestored: () => vo
 
   return <section className="panel overflow-hidden" aria-label="投研工作区备份">
     <div className="panel-head flex-wrap border-b border-[var(--line)]">
-      <h2 className="m-0 text-sm font-semibold">投研工作区备份</h2>
+      <h2 className="m-0 text-base font-semibold">投研工作区备份</h2>
       <a href="/api/workspace/export" download="market-thermometer-workspace.json" className="btn ml-auto no-underline"><Download className="h-3.5 w-3.5" aria-hidden />导出投研工作区</a>
     </div>
     <div className="grid gap-3 p-4 text-sm">
@@ -77,7 +78,7 @@ export default function WorkspaceTransfer({ onRestored }: { onRestored: () => vo
           <button type="button" className="btn btn-primary" disabled={busy || !preview || merged} onClick={() => void restore('merge')}>合并恢复</button>
         </div>
       </>}
-      {error && <div className="error" role="alert">{error}</div>}
+      {error && <ErrorState error={error} />}
       {preview && <div className="table-scroll"><table className="table static text-xs">
         <caption className="text-left text-xs">{merged ? '合并结果' : '恢复预览'}</caption>
         <thead><tr><th>资产类别</th><th className="num">{merged ? '已新增' : '将新增'}</th><th className="num">跳过</th></tr></thead>

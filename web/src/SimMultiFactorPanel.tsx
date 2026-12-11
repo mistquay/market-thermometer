@@ -5,6 +5,7 @@ import { useConfirm, useToast } from './ui/Feedback'
 import { multiFactorHref } from './multiFactor'
 import { AIScreenButton } from './ui/AIWorkflowButtons'
 import { SecName } from './ui/SecName'
+import { ErrorState } from './ui/StateViews'
 
 // 从已保存的多因子方案生成当期目标持仓的调仓提案：预览 → 确认下单；确认时后端重新计算并核对确认码，
 // 委托一律经过核心风控 sim.Checkers（含全局熔断、单日限额、持仓占比、黑白名单与 ST）。
@@ -69,7 +70,7 @@ export default function SimMultiFactorPanel({ accountId, onPlaced }: { accountId
           <button type="button" className="btn" disabled={busy || !sid} onClick={() => void preview()}>{busy && !proposal ? '计算中…' : '生成调仓提案'}</button>
         </div>
       )}
-      {error && <div className="error" role="alert">{error}</div>}
+      {error && <ErrorState error={error} />}
       {proposal && (
         <div className="space-y-2 text-xs">
           <div className="muted">截面 {proposal.date} · 候选 {proposal.universe} 只 · 入选 {proposal.picks.length} 只：{proposal.picks.map((p) => `${p.code} ${p.name}`).join('、')}</div>

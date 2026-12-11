@@ -4,6 +4,7 @@ import { api, type ERPHistory } from './api'
 import EChart, { type EChartsOption } from './EChart'
 import { useChartTheme } from './hooks/useChartTheme'
 import { fmt } from './temperature'
+import { EmptyState, LoadingState } from './ui/StateViews'
 
 const INDICES = [['000300', '沪深300'], ['000905', '中证500'], ['000852', '中证1000'], ['000922', '中证红利'], ['000688', '科创50']]
 const PERIODS = [
@@ -88,7 +89,7 @@ export default function ERPChart({ id, modelERP }: { id?: string; modelERP?: { p
   return (
     <section className="panel min-w-0" id={id} aria-label="股债利差历史">
       <div className="panel-head flex-wrap gap-3 border-b border-[var(--line)]">
-        <h2 className="m-0 text-sm font-semibold">股债利差历史</h2>
+        <h2 className="m-0 text-base font-semibold">股债利差历史</h2>
         <div className="flex flex-wrap items-center gap-2">
           <select aria-label="ERP 宽基指数" value={code} onChange={(e) => setCode(e.target.value)}>
             {INDICES.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
@@ -102,7 +103,7 @@ export default function ERPChart({ id, modelERP }: { id?: string; modelERP?: { p
         </div>
       </div>
       {error ? <div className="m-3 flex flex-wrap items-center gap-3" role="alert">{error}<button type="button" className="btn" onClick={() => setAttempt(attempt + 1)}>重试</button></div>
-        : !data ? <p className="empty" role="status">正在读取股债利差历史…</p>
+        : !data ? <LoadingState inline label="正在读取股债利差历史…" className="px-3 py-3" />
           : option ? <>
             <dl className="m-0 flex flex-wrap items-center gap-x-6 gap-y-2 px-4 pt-3 text-xs">
               <div className="flex items-baseline gap-2"><dt className="muted">最新 ERP</dt><dd className="m-0 font-semibold tabular-nums">{fmtNumber(data.latest,2)}% · {data.latestDate}</dd></div>
@@ -112,7 +113,7 @@ export default function ERPChart({ id, modelERP }: { id?: string; modelERP?: { p
             </dl>
             <div className="px-2 py-2"><EChart option={option} height={335} /></div>
             <p className="m-0 px-4 pb-3 text-xs text-[var(--ink-2)]">专题按自然年窗口统计同日利差，国债遇休市或延迟公布时沿用近 5 个交易日内前值。{code === '000300' && modelERP && '模型使用上一交易日和模型设定的交易日窗口，估值水位 V = 100 − 模型 ERP 分位。'}</p>
-          </> : <p className="empty">当前区间暂无可对齐的股债利差数据。可扩大区间，或在数据页补齐宽基估值与国债收益率。</p>}
+          </> : <EmptyState title="当前区间暂无可对齐的股债利差数据。可扩大区间，或在数据页补齐宽基估值与国债收益率。" />}
     </section>
   )
 }

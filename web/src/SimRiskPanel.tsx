@@ -83,12 +83,12 @@ export default function SimRiskPanel({ usage, names, onChanged }: { usage?: SimR
   const summary = riskSummary(usage ? { ...(rules ?? EMPTY_RISK_RULES), maxDailyBuy: 0, maxPositionPct: 0, maxDailyOrders: 0 } : rules ?? EMPTY_RISK_RULES)
   const headline = quotaHeadline(bars, rules?.halted ?? false)
   return (
-    <section className={`panel space-y-2 p-3 ${rules?.halted ? 'border-[var(--bad)]' : ''}`} aria-label="模拟盘风控额度">
-      <div className="flex flex-wrap items-center gap-2">
+    <section className={`panel overflow-hidden ${rules?.halted ? 'border-[var(--bad)]' : ''}`} aria-label="模拟盘风控额度">
+      <div className="panel-head border-b border-[var(--line)]">
         {rules?.halted ? <ShieldAlert className="h-4 w-4 text-[var(--bad)]" /> : <ShieldCheck className="h-4 w-4 text-[var(--ok)]" />}
         <strong>风控额度</strong>
         <span className="muted small">{usage ? `${usage.date.slice(5)} · ` : ''}与下单时的风控检查同口径，所有下单路径都经过它</span>
-        <span style={{ flex: 1 }} />
+        <span className="ml-auto" />
         {rules && !draft && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setDraft(toDraft(rules))}>编辑规则</button>}
         {rules && <button type="button" title="模拟盘全局熔断开关" disabled={busy} onClick={toggleHalt}
           className={rules.halted ? 'btn border-[var(--bad)] bg-[var(--bad)] text-white hover:opacity-90' : 'btn text-[var(--warn)]'}>
@@ -96,7 +96,8 @@ export default function SimRiskPanel({ usage, names, onChanged }: { usage?: SimR
           {rules.halted ? '全局熔断中 · 点击解除' : '一键熔断'}
         </button>}
       </div>
-      {bars.length > 0 && <p className={`m-0 text-xs ${headline.tone === 'bad' ? 'text-[var(--bad)]' : headline.tone === 'warn' ? 'text-[var(--warn)]' : 'muted'}`}>{headline.text}</p>}
+      {bars.length > 0 && <p className={`panel-concl ${headline.tone === 'bad' ? 'text-[var(--bad)]' : headline.tone === 'warn' ? 'text-[var(--warn)]' : ''}`} data-ux-block="panel-conclusion">{headline.text}</p>}
+      <div className="space-y-2 p-3">
       {error && <div className="error" role="alert" onClick={() => setError('')}>{error}</div>}
       {rules?.halted && <div className="notice" role="status">
         已于 {rules.haltedAt || '—'} 开启全局熔断：拒绝一切买入委托与自动跟单，人工卖出（含人工确认的组合调仓卖出）仍可执行，便于止损降仓。被拦截的委托写入审计日志。
@@ -119,6 +120,7 @@ export default function SimRiskPanel({ usage, names, onChanged }: { usage?: SimR
           <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setDraft(null)}>取消</button>
         </div>
       </div>}
+      </div>
     </section>
   )
 }

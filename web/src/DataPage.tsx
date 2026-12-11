@@ -9,7 +9,7 @@ import { metricLine } from './charts'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import { Modal } from './ui/Modal'
-import { ErrorState, LoadingState } from './ui/StateViews'
+import { ErrorState, LoadingState, EmptyState } from './ui/StateViews'
 import { DATA_HEALTH_EVENT, notifyDataHealthChanged, startHealthFix } from './ui/HealthDot'
 import { HEALTH_STATUS_TEXT, coverageText, domainReason, groupDomains, healthSummary, healthTone } from './dataHealthModel'
 import { DataMaintenance } from './DataMaintenance'
@@ -48,9 +48,9 @@ function DomainCard({ domain, fixing, note, onFix }: {
     ['最新数据', domain.latest ?? ''], ['应有日期', domain.expected ?? ''], ['覆盖率', coverage], ['来源', domain.source ?? ''],
   ]
   return (
-    <article className="grid content-start gap-2 bg-[var(--panel)] p-4" aria-label={domain.label}>
+    <article className="grid content-start gap-2 border-r border-b border-[var(--line)] bg-[var(--panel)] p-4" aria-label={domain.label}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="m-0 text-sm font-semibold">{domain.label}</h3>
+        <h3 className="m-0 text-base font-semibold">{domain.label}</h3>
         <span className={`tag tag-${domain.syncing ? 'muted' : healthTone(domain.status)}`}>{domain.syncing ? '补齐中' : HEALTH_STATUS_TEXT[domain.status]}</span>
       </div>
       {reason && <p className="m-0 text-xs text-[var(--ink-2)]">{reason}</p>}
@@ -333,7 +333,8 @@ export default function DataPage() {
             <strong>需要处理</strong>
             <span className="muted text-xs">核心指标在前，其余按严重程度排列；修复在后台进行，可以离开本页</span>
           </div>
-          <div className="grid gap-px bg-[var(--line)] sm:grid-cols-2 xl:grid-cols-3">
+          {/* 卡片自带右、下分隔线，外缘由面板 overflow-hidden 裁掉；不足一行时空格不再露出一块灰底 */}
+          <div className="-mr-px -mb-px grid sm:grid-cols-2 xl:grid-cols-3">
             {attention.map((domain) => (
               <DomainCard key={domain.domain} domain={domain} fixing={fixing === domain.domain} note={fixNotes[domain.domain]} onFix={(d) => void fixDomain(d)} />
             ))}
@@ -539,7 +540,7 @@ export default function DataPage() {
           {chartOption && series && series.points.length > 0 ? (
             <EChart option={chartOption} height={380} />
           ) : (
-            <div className="empty">该指标尚未同步数据，在「同步与回填工具」里点「同步今日数据」即可拉取。</div>
+            <EmptyState title="该指标尚未同步数据，在「同步与回填工具」里点「同步今日数据」即可拉取。" />
           )}
         </section>
       )}
@@ -605,7 +606,7 @@ export default function DataPage() {
                   ))}
               </select>
             </label>
-            {routeError && <div className="error" role="alert">{routeError}</div>}
+            {routeError && <ErrorState error={routeError} />}
           </div>
         </Modal>
       )}

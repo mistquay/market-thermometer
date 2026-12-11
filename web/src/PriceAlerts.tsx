@@ -7,6 +7,7 @@ import { ErrorBoundary } from './ui/ErrorBoundary'
 import CompositeConditionRow from './CompositeConditionRow'
 import { describeCondition, isCloseMetric, isPerpMetric, PERP_NOTE } from './compositeConditions'
 import { mergeWatchSnapshot, missedAlertLogs, watchSnapshot } from './priceAlertsModel'
+import { ErrorState, LoadingState } from './ui/StateViews'
 
 const metrics: Record<AlertMetric, string> = { price: '价格', change_pct: '涨跌幅 (%)', pe_pct: '近 5 年 PE 分位 (%)', rsi14: 'RSI(14)' }
 const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对' }
@@ -46,7 +47,7 @@ function CompositeAlertPanel({ preset }: { preset?: CompositePreset }) {
     finally { setBusy(false) }
   }
   return <div className="grid min-w-0 gap-3">
-    {error && <div className="error" role="alert">{error}</div>}
+    {error && <ErrorState error={error} />}
     {formOpen ? <div className="grid min-w-0 gap-3 rounded-lg border border-[var(--line)] p-3 text-sm [&_input]:min-w-0 [&_select]:min-w-0">
       <div className="grid gap-3 sm:grid-cols-3"><label className="grid gap-1">名称<input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} /></label><label className="grid gap-1">逻辑<select className={inputClass} value={logic} onChange={(e) => setLogic(e.target.value as 'and' | 'or')}><option value="and">全部满足（AND）</option><option value="or">任一满足（OR）</option></select></label><label className="grid gap-1">冷却（分钟）<input className={inputClass} type="number" min={1} max={10080} value={cooldownMin} onChange={(e) => setCooldownMin(Number(e.target.value) || 0)} /></label></div>
       <div className="grid gap-2">{conditions.map((condition, index) => <CompositeConditionRow key={index} condition={condition} canRemove={conditions.length > 2} onChange={(next) => setConditions((all) => all.map((item, i) => i === index ? next : item))} onRemove={() => setConditions((all) => all.filter((_, i) => i !== index))} />)}</div>
@@ -122,7 +123,7 @@ function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithFor
         <h2 id={title} className="m-0 text-base font-semibold">{target ? `设告警 · ${target.name || target.code}` : '盯盘告警'}</h2>
         <button type="button" className="btn btn-ghost" aria-label="关闭告警窗口" onClick={onClose}><X className="h-4 w-4" /></button>
       </div>
-      {error && <div className="error" role="alert">{error}</div>}
+      {error && <ErrorState error={error} />}
       {watchStatuses.map((status) => <div className="error" role="alert" key={status.topic}>{status.topic}：{status.message}</div>)}
       {creating ? <form onSubmit={save} key={editing?.id ?? 'new'} className="grid gap-4 text-sm">
         {!target && <div className="grid gap-3 sm:grid-cols-3">
@@ -159,7 +160,7 @@ function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithFor
           </div>
           <button type="button" className="btn" disabled={loading} onClick={() => startEdit(null)}><BellPlus className="h-4 w-4" /> 新建告警</button>
         </div>
-        {loading ? <p className="muted text-sm" role="status">正在读取告警…</p> : section === 'rules' ? (
+        {loading ? <LoadingState inline label="正在读取告警…" className="px-3 py-3" /> : section === 'rules' ? (
           items.length === 0 ? <p className="muted text-sm">还没有盯盘告警。</p> : <ul className="m-0 grid list-none divide-y divide-[var(--line)] p-0">
             {items.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
               <div className="min-w-0 break-words">

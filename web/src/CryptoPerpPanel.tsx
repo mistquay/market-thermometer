@@ -11,6 +11,7 @@ import {
 } from './cryptoPerp'
 import { SetCompositeAlertButton } from './PriceAlerts'
 import { perpAlertPreset } from './compositeConditions'
+import { ErrorState } from './ui/StateViews'
 
 const DAYS_OPTIONS = [1, 7, 30]
 const axisTime = { type: 'time' as const, axisLabel: { fontSize: 10 } }
@@ -43,7 +44,7 @@ function ChartCard({ title, note, empty, footer, children }: { title: string; no
   return <div className="rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] p-2">
     <div className="mb-1 flex flex-wrap items-baseline gap-x-2 px-1 text-xs">
       <strong className="text-[var(--ink)]">{title}</strong>
-      {note && <span className="text-[10px] text-[var(--ink-3)]">{note}</span>}
+      {note && <span className="text-[11px] text-[var(--ink-3)]">{note}</span>}
     </div>
     {empty ? <div className="empty flex items-center justify-center text-xs" style={{ height: 200 }}>暂无数据</div> : children}
     {footer}
@@ -219,7 +220,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
         数据不足：{insufficient.map(s => `${s.venue === 'okx' ? 'OKX' : '币安'} ${s.reasons.join('、')}`).join('；')}
       </div>
     )}
-    {error && <div className="error mx-4 mt-2" role="alert">{error}</div>}
+    {error && <ErrorState error={error} className="mx-4 mt-2" />}
 
     <div className="flex flex-col gap-3 p-3 lg:flex-row">
       <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 md:grid-cols-2">
@@ -230,7 +231,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
           <EChart option={oiOption} height={200} />
         </ChartCard>
         <ChartCard title="基差" note="永续 − 现货，同一交易所，不年化" empty={basis.length === 0}
-          footer={basisIncomplete(basis, days) ? <div className="px-1 text-[10px] text-[var(--ink-3)]">该交易所现货数据不足，基差序列不完整</div> : undefined}>
+          footer={basisIncomplete(basis, days) ? <div className="px-1 text-[11px] text-[var(--ink-3)]">该交易所现货数据不足，基差序列不完整</div> : undefined}>
           <EChart option={basisOption} height={200} />
         </ChartCard>
         <ChartCard title="多空账户比" note="多头账户 / 空头账户" empty={lsr.length === 0}>

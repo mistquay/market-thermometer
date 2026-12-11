@@ -54,7 +54,7 @@ export function IndustryHeatPanel({ live, today, onFix }: { live: boolean; today
   return (
     <section className="panel" aria-label="行业热力" data-ux-block="industry-heat">
       <div className="panel-head border-b border-[var(--line)]">
-        <h2 className="m-0 text-sm font-semibold">行业热力</h2>
+        <h2 className="m-0 text-base font-semibold">行业热力</h2>
         <span className="muted text-xs">面积 = 成交额 · 颜色 = 涨跌{data?.asOf ? ` · ${clockText(data.asOf, today)}` : ''}</span>
         <div className="ml-auto seg" role="group" aria-label="热力范围">
           <button type="button" aria-pressed={!mine} onClick={() => setMine(false)}>全部行业</button>

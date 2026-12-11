@@ -2,22 +2,9 @@
    1440×900 不滚动看到前两行；≥1280px 三栏，1024–1279px 两栏（仓位与数据状态落到下方），<768px 单列。 */
 @layer theme, base, components, utilities;
 
-:root,
-:root[data-theme="dark"] {
-  --heat-flat: #343b4a;
-}
-:root[data-theme="light"] {
-  --heat-flat: #d5dbe4;
-}
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme]) { --heat-flat: #d5dbe4; }
-}
-
+/* 主题 token（--heat-flat 等）统一放在 styles.css；本文件只放页面布局，选择器一律限定在 .today-page 内，避免懒加载后影响其它页面。 */
 @layer components {
   .today-page { gap: 10px; }
-  .today-page .panel-head { min-height: 34px; padding-top: 6px; padding-bottom: 6px; }
-  .today-concl { margin: 0; padding: 6px 12px; border-bottom: 1px solid var(--line); color: var(--ink-2); font-size: 12px; line-height: 1.5; }
-  .today-concl b { color: var(--ink); font-weight: 600; }
   .tag-info { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 
   /* 1. 市场一行带 */
@@ -32,8 +19,8 @@
   .today-strip > div { min-width: 0; padding: 7px 10px 6px; border-left: 1px solid var(--line); }
   .today-strip > div:first-child { border-left: 0; }
   .today-strip .idx-name { display: flex; justify-content: space-between; gap: 6px; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
-  .today-strip .idx-val { margin-top: 1px; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .today-strip .idx-chg { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .today-strip .idx-val { margin-top: 1px; font-family: var(--font-mono); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .today-strip .idx-chg { font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .today-strip .note { color: var(--ink-3); font-size: 11px; line-height: 1.4; }
   .today-spark { display: block; width: 100%; height: 18px; margin-top: 2px; }
   .breadth-bar { display: flex; height: 6px; margin: 5px 0 4px; overflow: hidden; border-radius: 3px; background: var(--line); }
@@ -48,8 +35,9 @@
   .myday-kpis > div { min-width: 0; padding: 6px 12px; border-left: 1px solid var(--line); }
   .myday-kpis > div:first-child { border-left: 0; }
   .myday-kpis .k { color: var(--ink-3); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .myday-kpis .v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .myday-kpis .xs { font-size: 11px; font-weight: 400; }
+  .myday-kpis .v { font-family: var(--font-mono); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .myday-kpis .xs { font-family: var(--font-sans); font-size: 11px; font-weight: 400; }
+  .myday-kpis .v.text-xs { font-family: var(--font-sans); }
   .myday-list { flex: 1; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
   .myday-list > li {
     display: grid;
@@ -69,10 +57,10 @@
   .myday-list .reasons .tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .myday-foot { padding: 6px 12px; color: var(--ink-3); font-size: 11px; border-top: 1px solid var(--line); }
 
-  .seg { display: inline-flex; overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
-  .seg > button { padding: 1px 8px; border: 0; border-left: 1px solid var(--line-strong); background: transparent; color: var(--ink-2); font-size: 11px; line-height: 20px; cursor: pointer; }
-  .seg > button:first-child { border-left: 0; }
-  .seg > button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .today-page .seg { display: inline-flex; overflow: hidden; padding: 0; gap: 0; background: transparent; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
+  .today-page .seg > button { padding: 1px 8px; border: 0; border-left: 1px solid var(--line-strong); background: transparent; color: var(--ink-2); font-size: 11px; line-height: 20px; cursor: pointer; }
+  .today-page .seg > button:first-child { border-left: 0; }
+  .today-page .seg > button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 
   /* 行业热力：CSS 绝对定位渲染 squarify 布局 */
   .heat-box { position: relative; flex: 1; min-height: 260px; margin: 6px; overflow: hidden; }
@@ -91,7 +79,7 @@
 
   /* 仓位建议与数据状态 */
   .advice-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
-  .advice-num { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .advice-num { font-family: var(--font-mono); font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .alloc { display: flex; height: 6px; margin: 6px 0 4px; overflow: hidden; border-radius: 3px; background: var(--line); }
   .alloc > span { display: block; height: 100%; }
   .health-row { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 12px; }

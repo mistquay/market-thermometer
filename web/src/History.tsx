@@ -364,7 +364,7 @@ export default function History() {
                 </span>
               )}
             </div>
-            <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
+            <div className="mt-1 text-xs text-[var(--ink-3)] mono">
               区间 {fmtNumber(sliceInfo.cLow,0)} ~ {fmtNumber(sliceInfo.cHigh,0)}
             </div>
           </div>
@@ -382,7 +382,7 @@ export default function History() {
                 均值 {sliceInfo.tsAvg !== null ? fmtNumber(sliceInfo.tsAvg,1) : '—'}
               </span>
             </div>
-            <div className="mt-1 flex items-center gap-3 text-[11.5px] mono">
+            <div className="mt-1 flex items-center gap-3 text-xs mono">
               <span className="inline-flex items-center gap-1 text-[var(--t-cold-2)]">
                 <Snowflake className="h-3 w-3" />
                 冰点 {fmtNumber(sliceInfo.coldPct * 100,0)}% ({sliceInfo.coldDays}日)
@@ -404,7 +404,7 @@ export default function History() {
                 {sliceInfo.vLast !== null ? fmtNumber(sliceInfo.vLast,1) : '—'}
               </span>
             </div>
-            <div className="mt-1 flex items-center gap-3 text-[11.5px] text-[var(--ink-2)] mono">
+            <div className="mt-1 flex items-center gap-3 text-xs text-[var(--ink-2)] mono">
               <span>便宜区 {fmtNumber(sliceInfo.cheapPct * 100,0)}%</span>
               <span>·</span>
               <span>昂贵区 {fmtNumber(sliceInfo.expPct * 100,0)}%</span>
@@ -416,7 +416,7 @@ export default function History() {
             <div className="mt-1.5 text-lg font-semibold tracking-tight mono">
               {sliceInfo.days.toLocaleString()} <span className="text-xs font-normal text-[var(--ink-2)]">个交易日</span>
             </div>
-            <div className="mt-1 text-[11.5px] text-[var(--ink-3)] mono">
+            <div className="mt-1 text-xs text-[var(--ink-3)] mono">
               {sliceInfo.fromDate} ~ {sliceInfo.toDate}
             </div>
           </div>
@@ -450,7 +450,7 @@ export default function History() {
                   >
                     <span className="h-2 w-2 rounded-full" style={{ background: idx.color, opacity: on ? 1 : 0.45 }} />
                     {idx.label}
-                    {loading && <span className="text-[10px] text-[var(--ink-3)]">…</span>}
+                    {loading && <span className="text-[11px] text-[var(--ink-3)]">…</span>}
                   </button>
                 )
               })}
@@ -487,7 +487,7 @@ export default function History() {
                       style={{ background: `var(${d.varName})`, opacity: on ? 1 : 0.4 }}
                     />
                     {d.label}
-                    {!hasData && <span className="text-[10px] text-[var(--ink-3)]">(无数据)</span>}
+                    {!hasData && <span className="text-[11px] text-[var(--ink-3)]">(无数据)</span>}
                   </button>
                 )
               })}

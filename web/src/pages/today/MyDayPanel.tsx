@@ -32,7 +32,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
   return (
     <section className="panel" aria-label="我的今天" data-ux-block="my-day">
       <div className="panel-head border-b border-[var(--line)]">
-        <h2 className="m-0 text-sm font-semibold">我的今天</h2>
+        <h2 className="m-0 text-base font-semibold">我的今天</h2>
         {data && (counts.mine ?? 0) > 0 && <span className="muted text-xs">自选 {counts.watch ?? 0} · 持仓 {counts.hold ?? 0}</span>}
         <div className="ml-auto seg" role="group" aria-label="筛选">
           {([['all', '全部'], ['hold', '持仓'], ['watch', '自选']] as const).map(([key, label]) => {

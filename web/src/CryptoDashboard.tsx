@@ -41,7 +41,7 @@ const TickerCard = memo(function TickerCard({ symbol, active, snapshot, live, on
       xAxis: { type: 'time', show: false }, yAxis: { type: 'value', show: false, scale: true },
       series: [{ type: 'line', data: points, symbol: 'none', silent: true, lineStyle: { color, width: 1.5 } }],
     }} />}
-    <span className="muted text-[10px]">24 小时{tick && !live ? ' · 本地收盘' : ''}</span>
+    <span className="muted text-[11px]">24 小时{tick && !live ? ' · 本地收盘' : ''}</span>
   </button>
 })
 

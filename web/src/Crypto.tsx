@@ -22,6 +22,7 @@ import {
   type StoredVenueMarket,
 } from './cryptoVenue'
 import { isPageHash } from './navigationModel'
+import { ErrorState } from './ui/StateViews'
 
 const IV_TEXT: Record<string, string> = { '1m': '1 分', '5m': '5 分', '15m': '15 分', '1h': '1 小时', '4h': '4 小时', '1d': '日线' }
 const IV_MS: Record<string, number> = {
@@ -756,7 +757,7 @@ export default function Crypto() {
               <input type="checkbox" checked={useProxy} onChange={(e) => setUseProxy(e.target.checked)} />
               <span>通过「系统设置」中配置的海外 HTTP 代理访问交易所</span>
             </label>
-            {cfgError && <div className="error" role="alert">{cfgError}</div>}
+            {cfgError && <ErrorState error={cfgError} />}
           </div>
         </Modal>
       )}

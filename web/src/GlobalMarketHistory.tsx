@@ -2,6 +2,7 @@ import { fmtNumber } from './fmt'
 import { useState } from 'react'
 import { api } from './api'
 import EChart from './EChart'
+import { ErrorState } from './ui/StateViews'
 
 const markets = [
   ['SPX', '标普500'], ['NDX', '纳斯达克100'], ['HSTECH', '恒生科技'], ['DXY', '美元指数'],
@@ -37,7 +38,7 @@ export default function GlobalMarketHistory({ from, hs300 }: { from: string; hs3
         <input type="checkbox" disabled={busy} checked={selected.includes(code)} onChange={(e) => setSelected(e.target.checked ? [...selected, code] : selected.filter((item) => item !== code))} />{label}
       </label>)}
     </div>
-    {error && <div className="error" role="alert">{error}</div>}
+    {error && <ErrorState error={error} />}
     {data && Object.keys(data.errors).length > 0 && <p className="muted text-xs" role="status">{Object.keys(data.errors).join('、')} 上游暂不可用，已有历史仍可查看。</p>}
     {data && dates.length > 0 && <EChart height={300} option={{
       legend: {}, tooltip: { trigger: 'axis' }, grid: { left: 60, right: 22, top: 38, bottom: 35 },
@@ -50,7 +51,7 @@ export default function GlobalMarketHistory({ from, hs300 }: { from: string; hs3
       }),
     }} />}
     {data?.series.US10Y && (rateDates.length > 0 ? <>
-      <h3 className="mt-4 text-sm font-semibold">中美10年期国债利差</h3>
+      <h3 className="mt-4 text-base font-semibold">中美10年期国债利差</h3>
       <EChart height={240} option={{
         tooltip: { trigger: 'axis' }, grid: { left: 62, right: 22, top: 25, bottom: 35 },
         xAxis: { type: 'category', data: rateDates }, yAxis: { type: 'value', name: '基点', scale: true },

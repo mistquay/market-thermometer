@@ -214,7 +214,7 @@ export default function NotesPage() {
                 <article key={n.id} className="px-5 py-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <strong className="text-[15px] text-[var(--ink)]">{n.title}</strong>
+                      <strong className="text-[13px] text-[var(--ink)]">{n.title}</strong>
                       {link ? (
                         <a href={link.href} className="tag tag-cold inline-flex items-center gap-1 no-underline hover:underline">
                           {link.label}

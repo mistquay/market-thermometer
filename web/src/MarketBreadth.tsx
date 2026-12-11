@@ -2,7 +2,7 @@ import { fmtNumber } from './fmt'
 import { ArrowUpRight } from 'lucide-react'
 import type { MarketBreadth, Num } from './api'
 import { BREADTH_IMPACT, FULL_MARKET_BACKFILL, missingSummary, splitByData, THEME_ETF_REMEDY } from './insufficientCopy'
-import { InsufficientState } from './ui/StateViews'
+import { InsufficientState, ErrorState, LoadingState } from './ui/StateViews'
 import { isInsufficient } from './ui/stateViewsModel'
 import { useFullMarketBackfill } from './useFullMarketBackfill'
 
@@ -34,7 +34,7 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
       <h2 id="market-breadth-title" className="m-0 text-sm font-semibold">市场赚钱效应与主题 ETF 热度</h2>
       {data?.asOf && <span className="muted ml-auto text-xs">本地收盘日线 · 截至 <time dateTime={data.asOf}>{data.asOf}</time></span>}
     </div>
-    {error ? <p className="error mx-4 my-3" role="alert">{error}</p> : !data ? <p className="muted px-4 py-3 text-sm" role="status">正在汇总本地日线…</p> : (
+    {error ? <ErrorState error={error} className="mx-4 my-3" /> : !data ? <LoadingState inline label="正在汇总本地日线…" className="px-3 py-3" /> : (
       <div className="grid divide-y divide-[var(--line)] xl:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)] xl:divide-x xl:divide-y-0">
         {breadthInsufficient ? <div className="grid content-start gap-2 p-4">
           <InsufficientState
@@ -51,7 +51,7 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
         </div> : <div className="grid content-start gap-5 p-4 text-xs">
           <div>
             <div className="flex flex-wrap items-baseline justify-between gap-1">
-              <h3 className="m-0 text-sm font-semibold">涨跌家数</h3>
+              <h3 className="m-0 text-base font-semibold">涨跌家数</h3>
               <span className="muted">{data.comparedCount.toLocaleString()} / {data.stockCount.toLocaleString()} 只有前收</span>
             </div>
             {data.stockCount === 0 ? <p className="muted">暂无 A 股日线。</p> : <ul className="mt-2 grid list-none gap-1.5 p-0">
@@ -69,7 +69,7 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
             <p className="muted mb-0">涨跌停按主板 10%、创业板和科创板 20%、北交所 30% 近似计算。</p>
           </div>
           <div>
-            <h3 className="m-0 text-sm font-semibold">站上均线</h3>
+            <h3 className="m-0 text-base font-semibold">站上均线</h3>
             <dl className="mb-0 grid grid-cols-3 gap-2 pt-2">
               {data.movingAverage.map(({ period, above, coverage }) => <div key={period}>
                 <dt className="muted mono">MA{period}</dt>
@@ -81,7 +81,7 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
         </div>}
         <div className="min-w-0">
           <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 pt-4 pb-2">
-            <h3 className="m-0 text-sm font-semibold">核心主题 ETF</h3>
+            <h3 className="m-0 text-base font-semibold">核心主题 ETF</h3>
             <span className="muted text-xs">{themes.ready.length} / {data.themes.length} 只有本地数据</span>
           </div>
           {themes.ready.length === 0 ? <InsufficientState

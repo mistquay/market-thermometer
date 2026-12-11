@@ -35,6 +35,7 @@ import { copySpec, DEFAULT_SPEC, describeRules, IndexOptions, RULE_DEFS, RuleRow
 import CryptoTargetPicker from './CryptoTargetPicker'
 import { CRYPTO_BACKTEST_NOTE, cryptoRuleIssues } from './cryptoTarget'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
+import { ErrorState } from './ui/StateViews'
 export default function CustomStrategy({ initialStrategyId }: { initialStrategyId?: number }) {
   const [spec, setSpec] = useState<CustomSpec>(DEFAULT_SPEC)
   const [editingId, setEditingId] = useState<number | undefined>(undefined)
@@ -431,7 +432,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
                           <span className="mono mr-1.5 text-[var(--accent)]">{h.code}</span>
                           {h.name}
                         </span>
-                        <span className="text-[10px] text-[var(--ink-3)]">{h.kind === 'fund' ? 'ETF' : '股票'}</span>
+                        <span className="text-[11px] text-[var(--ink-3)]">{h.kind === 'fund' ? 'ETF' : '股票'}</span>
                       </button>
                     </li>
                   ))}
@@ -750,7 +751,7 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
       {!spec.plugin && <StrategyDiagnostics spec={spec} saved={saved} />}
       </div>
 
-      {error && <div className="error" role="alert">{error}</div>}
+      {error && <ErrorState error={error} />}
 
       {/* 第 3 层：全宽回测报告 */}
       {result && (

@@ -9,6 +9,7 @@ import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import DataTable, { type DataColumn } from './ui/DataTable'
 import { KpiStrip } from './ui/KpiStrip'
+import { ErrorState } from './ui/StateViews'
 
 const cents = (p: number) => `${fmtNumber(p * 100,1)}¢`
 const signed = (x: number) => (
@@ -240,7 +241,7 @@ export function AccountPage({ id }: { id: number }) {
   useVisibilityPoll(load, 15000)
 
   if (!v || !p) {
-    return <div className="page">{error ? <div className="error">{error}</div> : <div className="panel empty">加载中…</div>}</div>
+    return <div className="page">{error ? <ErrorState error={error} /> : <div className="panel empty">加载中…</div>}</div>
   }
 
   const save = (next: PMSimParams) =>
@@ -771,7 +772,7 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
 
       {/* 正态 vs Student-t 白盒分布对比图 */}
       <div className="border-b border-[var(--line)] px-4 pt-3 pb-2">
-        <div className="mb-1 flex flex-wrap items-center justify-between gap-2 px-1 text-[11.5px] text-[var(--ink-2)]">
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[var(--ink-2)]">
           <span>
             <strong className="text-[var(--ink)]">白盒分布可视化</strong>：对比标准正态与 Student-t(df={s.df && s.df > 2 ? s.df : 6}) 在 |z|∈[1,3] 区间对极端过自信的平滑压缩
           </span>
@@ -835,11 +836,11 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
                     <td className="num mono">{cents(e.askDn)}</td>
                     <td className="num mono">
                       {edge(e.edgeUp)}
-                      {e.feeUp ? <span className="ml-1 text-[10px] text-[var(--ink-3)]">({fmtNumber(e.feeUp * 100,1)}¢)</span> : null}
+                      {e.feeUp ? <span className="ml-1 text-[11px] text-[var(--ink-3)]">({fmtNumber(e.feeUp * 100,1)}¢)</span> : null}
                     </td>
                     <td className="num mono">
                       {edge(e.edgeDn)}
-                      {e.feeDn ? <span className="ml-1 text-[10px] text-[var(--ink-3)]">({fmtNumber(e.feeDn * 100,1)}¢)</span> : null}
+                      {e.feeDn ? <span className="ml-1 text-[11px] text-[var(--ink-3)]">({fmtNumber(e.feeDn * 100,1)}¢)</span> : null}
                     </td>
                   </>
                 ) : (

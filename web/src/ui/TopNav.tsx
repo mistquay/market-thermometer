@@ -100,14 +100,14 @@ export function MobileNavList({ path, modules, onPick, footer }: { path: string;
         {topNavItems(modules).map((item) => (
           <div key={item.key} className="flex flex-col">
             <a href={pageHref(item.entry)} onClick={onPick} aria-current={item.key === active ? 'page' : undefined}
-              className={`rounded-lg px-2.5 py-2 text-[13.5px] font-medium no-underline ${item.key === active ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--ink)] hover:bg-[var(--panel-2)]'}`}>
+              className={`rounded-lg px-2.5 py-2 text-[13px] font-medium no-underline ${item.key === active ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--ink)] hover:bg-[var(--panel-2)]'}`}>
               {item.label}
             </a>
             {item.items.length > 1 && (
               <div className="mb-1 ml-3 flex flex-col border-l border-[var(--line)] pl-2">
                 {item.items.map((page) => (
                   <a key={page.path} href={pageHref(page.path)} onClick={onPick} aria-current={page.path === path ? 'page' : undefined}
-                    className={`rounded-md px-2 py-1.5 text-[12.5px] no-underline ${page.path === path ? 'text-[var(--accent)]' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'}`}>
+                    className={`rounded-md px-2 py-1.5 text-sm no-underline ${page.path === path ? 'text-[var(--accent)]' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'}`}>
                     {page.label}
                   </a>
                 ))}

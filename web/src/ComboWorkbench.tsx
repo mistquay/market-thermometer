@@ -10,6 +10,7 @@ import EChart, { cssVar } from './EChart'
 import { useTheme } from './theme'
 import ResearchReportActions from './ResearchReport'
 import { comboReport } from './researchReports'
+import { ErrorState } from './ui/StateViews'
 
 const thermo = [
   ['layered', '估值底仓＋温度计加减仓'], ['thermometer', '温度计信号持仓'], ['valuation', '估值档持仓'],
@@ -71,7 +72,7 @@ export default function ComboWorkbench() {
         </div>
       </fieldset>
       <p className="muted small">初始权重按比例归一化。逆波动率使用最近 60 个共同交易日收益，至少积累 20 个收益样本后生效。母组合再平衡不另扣费用。</p>
-      {error && <div className="error" role="alert">{error}</div>}
+      {error && <ErrorState error={error} />}
     </form>
     {result && <BacktestConclusion conclusion={backtestConclusion({
       subject: '这个组合', from: result.summary.from || result.dates[0], to: result.summary.to || result.dates.at(-1), cagr: result.summary.cagr, maxDD: result.summary.maxDD,

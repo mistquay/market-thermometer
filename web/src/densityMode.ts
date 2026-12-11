@@ -9,7 +9,7 @@ export const DEFAULT_DENSITY: Density = 'comfortable'
 export const DENSITY_LABEL: Record<Density, string> = { comfortable: '舒适', compact: '紧凑' }
 
 /** 与 styles.css 里 --density-row 一致的表格行高（px），供虚拟滚动估算行位置。 */
-export const DENSITY_ROW_PX: Record<Density, number> = { comfortable: 42, compact: 32 }
+export const DENSITY_ROW_PX: Record<Density, number> = { comfortable: 36, compact: 30 }
 
 export function parseDensity(raw: unknown): Density {
   return raw === 'compact' ? 'compact' : DEFAULT_DENSITY

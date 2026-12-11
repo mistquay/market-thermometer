@@ -24,7 +24,7 @@ function Inline({ nodes }: { nodes: MdInline[] }) {
   )
 }
 
-const HEADING_CLASS = ['', 'text-[17px]', 'text-[15.5px]', 'text-[14.5px]', 'text-[14px]', 'text-[13.5px]', 'text-[13px]']
+const HEADING_CLASS = ['', 'text-lg', 'text-[13px]', 'text-[13px]', 'text-[13px]', 'text-[13px]', 'text-[13px]']
 
 function Block({ block }: { block: MdBlock }) {
   switch (block.type) {
@@ -44,7 +44,7 @@ function Block({ block }: { block: MdBlock }) {
         : <ul className="my-1.5 list-disc pl-5">{items}</ul>
     }
     case 'code':
-      return <pre className="mono my-2 max-h-80 overflow-auto rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] p-2.5 text-[12px] leading-snug whitespace-pre"><code>{block.text}</code></pre>
+      return <pre className="mono my-2 max-h-80 overflow-auto rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] p-2.5 text-sm leading-snug whitespace-pre"><code>{block.text}</code></pre>
     case 'table':
       return (
         <div className="my-2 max-w-full overflow-x-auto">
@@ -70,7 +70,7 @@ function Block({ block }: { block: MdBlock }) {
 /** 安全渲染 Markdown 文本（AI 回复、诊断报告等）。 */
 export const SafeMarkdown = memo(function SafeMarkdown({ text, className = '' }: { text: string; className?: string }) {
   const blocks = useMemo(() => parseMarkdown(text), [text])
-  return <div className={`text-[13.5px] break-words text-[var(--ink-2)] ${className}`}>{blocks.map((block, i) => <Block key={i} block={block} />)}</div>
+  return <div className={`text-[13px] break-words text-[var(--ink-2)] ${className}`}>{blocks.map((block, i) => <Block key={i} block={block} />)}</div>
 })
 
 export default SafeMarkdown

@@ -3,6 +3,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import EChart, { type EChartsOption } from './EChart'
 import { drawdownSeries, monthlyReturns, relativeEquity, rollingReturns, tradeDistribution, type TradeObservation } from './backtestVisualData'
 import { useChartTheme } from './hooks/useChartTheme'
+import { EmptyState } from './ui/StateViews'
 
 type Mode = 'equity' | 'log' | 'alpha'
 type ChartColor = { ink: string; line: string; accent: string; up: string; down: string; panel: string }
@@ -103,7 +104,7 @@ export default function BacktestVisuals({ dates, equity, benchEquity, position, 
   return <div className="min-w-0 space-y-4" aria-label="专业回测图表">
     <section className="panel min-w-0" aria-label="净值、回撤与仓位三联图">
       <div className="panel-head flex-wrap gap-2 border-b border-[var(--line)]">
-        <h2 className="m-0 text-sm font-semibold">净值、回撤与仓位</h2>
+        <h2 className="m-0 text-base font-semibold">净值、回撤与仓位</h2>
         {toolbar}
         <div className="seg ml-auto" role="group" aria-label="净值显示方式">
           {(Object.entries(displayModes) as [Mode, string][]).map(([key, text]) => <button key={key} type="button" aria-pressed={mode === key} className={mode === key ? 'on' : ''} onClick={() => setMode(key)}>{text}</button>)}
@@ -113,7 +114,7 @@ export default function BacktestVisuals({ dates, equity, benchEquity, position, 
     </section>
 
     <section className="panel min-w-0 overflow-hidden" aria-label="月度收益热力矩阵">
-      <div className="panel-head border-b border-[var(--line)]"><h2 className="m-0 text-sm font-semibold">月度收益热力矩阵</h2></div>
+      <div className="panel-head border-b border-[var(--line)]"><h2 className="m-0 text-base font-semibold">月度收益热力矩阵</h2></div>
       <div className="table-scroll">
         <table className="table static text-xs tabular-nums">
           <thead><tr><th scope="col">年份</th>{Array.from({ length: 12 }, (_, i) => <th key={i} scope="col" className="num">{i + 1}月</th>)}<th scope="col" className="num">全年</th></tr></thead>
@@ -125,16 +126,16 @@ export default function BacktestVisuals({ dates, equity, benchEquity, position, 
     </section>
 
     <section className="panel min-w-0" aria-label="滚动 250 日收益与超额">
-      <div className="panel-head border-b border-[var(--line)]"><h2 className="m-0 text-sm font-semibold">滚动 250 日收益与超额</h2></div>
-      {rolling ? <div className="px-2 py-2"><EChart option={rolling} height={260} /></div> : <p className="empty">首个滚动收益需要覆盖 250 个交易日的变化。</p>}
+      <div className="panel-head border-b border-[var(--line)]"><h2 className="m-0 text-base font-semibold">滚动 250 日收益与超额</h2></div>
+      {rolling ? <div className="px-2 py-2"><EChart option={rolling} height={260} /></div> : <EmptyState title="首个滚动收益需要覆盖 250 个交易日的变化。" />}
     </section>
 
     {distribution && <section className="panel min-w-0" aria-label="交易盈亏分布">
-      <div className="panel-head border-b border-[var(--line)]"><h2 className="m-0 text-sm font-semibold">交易盈亏分布</h2></div>
+      <div className="panel-head border-b border-[var(--line)]"><h2 className="m-0 text-base font-semibold">交易盈亏分布</h2></div>
       {tradeOptions ? <div className="grid gap-1 p-3 lg:grid-cols-2">
         <div className="min-w-0"><h3 className="m-0 pl-2 text-xs font-medium">已平仓交易的收益区间</h3><EChart option={tradeOptions.hist} height={205} /></div>
         <div className="min-w-0"><h3 className="m-0 pl-2 text-xs font-medium">持仓天数与单笔收益率</h3><EChart option={tradeOptions.scatter} height={205} /></div>
-      </div> : <p className="empty">暂无已平仓交易。</p>}
+      </div> : <EmptyState title="暂无已平仓交易。" />}
     </section>}
   </div>
 }

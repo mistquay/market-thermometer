@@ -6,6 +6,7 @@ import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import { AIScreenButton } from './ui/AIWorkflowButtons'
 import { SecName } from './ui/SecName'
+import { ErrorState } from './ui/StateViews'
 
 const modes: Record<SimFollowMode, string> = { off: '关闭', proposal: '提案审批', auto_sim: '自动模拟' }
 const statuses: Record<SimProposal['status'], string> = { pending: '待确认', submitted: '已提交模拟委托', rejected: '风控拦截', superseded: '已失效', dismissed: '已忽略', no_orders: '无需调仓' }
@@ -59,7 +60,7 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
   })
   return <section className="panel overflow-hidden" aria-label="模拟盘策略跟随">
     <div className="panel-head flex-wrap border-b border-[var(--line)]">
-      <h2 className="m-0 text-sm font-semibold">模拟盘策略跟随</h2>
+      <h2 className="m-0 text-base font-semibold">模拟盘策略跟随</h2>
       <span className="muted text-xs">收盘同步和撮合结束后评估</span>
     </div>
     <form onSubmit={save} className="flex flex-wrap items-end gap-3 p-4 text-sm">
@@ -72,7 +73,7 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
       </select></label>}
       <button className="btn btn-primary" type="submit" disabled={busy || !changed || (mode !== 'off' && !strategyId)}>保存跟随设置</button>
     </form>
-    {error && <div className="error mx-4 mb-3" role="alert">{error}</div>}
+    {error && <ErrorState error={error} className="mx-4 mb-3" />}
     {proposals.length === 0 ? <p className="muted m-0 border-t border-[var(--line)] px-4 py-3 text-xs">暂无调仓跟随记录。</p> : (
       <div className="max-h-96 divide-y divide-[var(--line)] overflow-auto border-t border-[var(--line)]">
         {proposals.map((p) => {
@@ -129,10 +130,10 @@ export function SimAttributionPanel({ view }: { view: SimView }) {
   const sold = (result?.items ?? []).some((row) => row.sales > 0)
   return <section className="panel overflow-hidden" aria-label="持仓收益归因">
     <div className="panel-head flex-wrap border-b border-[var(--line)]">
-      <h2 className="m-0 text-sm font-semibold">持仓收益归因</h2>
+      <h2 className="m-0 text-base font-semibold">持仓收益归因</h2>
       {result?.asOf && <span className="muted text-xs">截至 {result.asOf} · 账户净盈亏 {signedMoney(result.equity - result.initialCash)} 元</span>}
     </div>
-    {error ? <p className="error m-3" role="alert">{error}</p> : result && option ? <>
+    {error ? <ErrorState error={error} className="m-3" /> : result && option ? <>
       <div className="px-3 pt-3">
         {result.items.length > 12 && <p className="muted m-0 text-xs">柱图展示净盈亏绝对值最高的 12 个标的。</p>}
         {!sold && <p className="muted m-0 text-xs">还没有卖出成交：已实现盈亏、印花税、卖出胜率和平均持有天数在第一笔卖出后出现。</p>}

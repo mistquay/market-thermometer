@@ -15,6 +15,7 @@ import { setDensity, useDensity } from './density'
 import { DENSITIES, DENSITY_LABEL } from './densityMode'
 import { isSettingsHash, parseSettingsTab, settingsTabHash, SETTINGS_TAB_LABEL, SETTINGS_TABS, type SettingsTab } from './settingsTab'
 import { ModuleSwitches } from './ModuleSwitches'
+import { ErrorState, EmptyState } from './ui/StateViews'
 
 // V16：设置页四组（方案第 5 节）。图标与一句话说明这一组管什么。
 const TAB_ICON: Record<SettingsTab, LucideIcon> = { notify: Bell, data: Database, ai: Bot, account: UserRound }
@@ -184,7 +185,7 @@ export default function Settings() {
     }
   }
 
-  if (!state) return <div className="page">{error && <div className="error" role="alert">{error}</div>}</div>
+  if (!state) return <div className="page">{error && <ErrorState error={error} />}</div>
 
   const kindOf = (name: string) => state.kinds.find((k) => k.name === name)
 
@@ -335,7 +336,7 @@ export default function Settings() {
         </div>
       </div>
 
-      {error && <div className="error" role="alert">{error}</div>}
+      {error && <ErrorState error={error} />}
       {cfgError && (
         <div className="error flex flex-wrap items-center gap-2" role="alert">
           <span>系统配置加载失败：{cfgError}。依赖配置的保存按钮已暂停，以免用不完整的配置覆盖服务端。</span>
@@ -516,7 +517,7 @@ export default function Settings() {
             </div>
 
             {state.channels.length === 0 ? (
-              <div className="empty">还没有添加通知机器人，点击右上角「添加机器人」即可配置。</div>
+              <EmptyState title="还没有添加通知机器人，点击右上角「添加机器人」即可配置。" />
             ) : (
               <table className="table static">
                 <thead>
@@ -792,7 +793,7 @@ export default function Settings() {
             </select>
           </div>
           {audits.length === 0 ? (
-            <div className="empty">暂无操作记录。</div>
+            <EmptyState title="暂无操作记录。" />
           ) : (
             <div className="scroll-y">
               <table className="table static">

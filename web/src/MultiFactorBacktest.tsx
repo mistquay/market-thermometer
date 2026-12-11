@@ -16,6 +16,7 @@ import { MF_FACTORS, carriedFromScreener, cleanWeights, defaultMultiFactorSpec, 
 import { describeScreen, screenUsesCurrentState, withoutScreenKeys } from './multiFactorScreen'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { multiFactorReport } from './researchReports'
+import { ErrorState } from './ui/StateViews'
 
 // P9-C4 多股多因子截面回测工作台：本地全市场复权日线 + 估值 / 财报 / 分红 + 通达信主行业，
 // 决策日 T 选股、T+1 收盘调仓，严格无未来函数；方案可保存并在模拟盘生成当期调仓提案。
@@ -204,7 +205,7 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
             ))}
           </div>
         )}
-        {error && <div className="error" role="alert">{error}</div>}
+        {error && <ErrorState error={error} />}
       </section>
 
       {result && (

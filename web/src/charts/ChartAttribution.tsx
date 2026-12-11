@@ -5,7 +5,7 @@ import { safeHref } from '../researchExtView'
 // 改在图表下方用一行小字署名。
 export function ChartAttribution({ className = '' }: { className?: string }) {
   return (
-    <div className={`px-3 pb-0.5 text-right text-[10px] leading-4 text-[var(--ink-3)] ${className}`.trim()}>
+    <div className={`px-3 pb-0.5 text-right text-[11px] leading-4 text-[var(--ink-3)] ${className}`.trim()}>
       图表引擎 <a href={safeHref('https://www.tradingview.com/')} target="_blank" rel="noopener noreferrer" className="text-inherit underline-offset-2 hover:underline">TradingView Lightweight Charts™</a> · Copyright (c) 2025 TradingView, Inc.
     </div>
   )

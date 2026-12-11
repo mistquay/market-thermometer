@@ -349,7 +349,7 @@ export default function Screener() {
           { key: 'pePct', label: '5年PE分位', render: (r) => <ValPctCell value={r.pePct5Y} />, sortValue: (r) => r.pePct5Y, className: 'num' },
           { key: 'pb', label: 'PB', render: (r) => r.pb == null ? '—' : fmtNumber(r.pb, 2), sortValue: (r) => r.pb, className: 'num mono' },
           { key: 'pbPct', label: '5年PB分位', render: (r) => <ValPctCell value={r.pbPct5Y} />, sortValue: (r) => r.pbPct5Y, className: 'num' },
-          { key: 'industry', label: '行业', render: (r) => r.industry ? <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-left text-[var(--ink-2)] hover:text-[var(--accent)]" title="只看该行业" onClick={(e) => { e.stopPropagation(); applyIndustry(r.industryCode ?? '') }}>{r.industry}</button> : '—', sortValue: (r) => r.industry, sortable: false },
+          { key: 'industry', label: '行业', render: (r) => r.industry ? <button type="button" className="cursor-pointer whitespace-nowrap border-0 bg-transparent p-0 text-left text-[var(--ink-2)] hover:text-[var(--accent)]" title="只看该行业" onClick={(e) => { e.stopPropagation(); applyIndustry(r.industryCode ?? '') }}>{r.industry}</button> : '—', sortValue: (r) => r.industry, sortable: false, className: 'whitespace-nowrap' },
           { key: 'industryPePct', label: '行内PE分位', render: (r) => <ValPctCell value={r.industryPePct ?? null} />, sortValue: (r) => r.industryPePct, className: 'num', title: '同一通达信主行业内 PE(TTM) 的分位，越低越便宜；行业有效样本少于 5 只时为空' },
         )
         if (showFundamentalColumns) {
@@ -647,7 +647,7 @@ export default function Screener() {
         </div>
         {!isFundOnly && <div className="border-t border-[var(--line)] p-4" role="group" aria-label="基本面与红利">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="m-0 text-sm font-semibold">基本面与红利{coverage?.covered ? <span className="ml-2 text-xs font-normal text-[var(--ink-3)]">财报仅覆盖 {coverage.covered.toLocaleString('zh-CN')} 只（自选 / 持仓 / 市值前 300）</span> : null}</h2>
+            <h2 className="m-0 text-base font-semibold">基本面与红利{coverage?.covered ? <span className="ml-2 text-xs font-normal text-[var(--ink-3)]">财报仅覆盖 {coverage.covered.toLocaleString('zh-CN')} 只（自选 / 持仓 / 市值前 300）</span> : null}</h2>
             <div className="flex flex-wrap items-end gap-2 text-xs">
               <label className="grid gap-1">
                 起始报告期

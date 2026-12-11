@@ -922,10 +922,10 @@ export default function Backtest() {
                               >
                                 <div className="flex items-center gap-1.5">
                                   <span className="truncate text-xs font-semibold text-[var(--ink)]">{s.name || s.version.slice(0, 8)}</span>
-                                  {s.active && <span className="tag tag-ok px-1.5 py-0 text-[10px]">生效中</span>}
+                                  {s.active && <span className="tag tag-ok px-1.5 py-0 text-[11px]">生效中</span>}
                                 </div>
                                 {pos && (
-                                  <div className="mt-0.5 text-[10px] mono text-[var(--ink-3)]">
+                                  <div className="mt-0.5 text-[11px] mono text-[var(--ink-3)]">
                                     底仓 {Math.round(pos.baseCheap * 100)}%/{Math.round(pos.baseFair * 100)}%/{Math.round(pos.baseExpensive * 100)}% · 步长 ±{Math.round(pos.step * 100)}%
                                   </div>
                                 )}

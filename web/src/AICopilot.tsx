@@ -120,7 +120,7 @@ export default function AICopilot() {
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
           <div className="flex min-w-0 items-center gap-2">
             <Sparkles className="h-4 w-4 text-[var(--accent)]" />
-            <h2 className="truncate text-[15px] font-semibold">{empty ? 'AI 投研副驾' : title}</h2>
+            <h2 className="truncate text-[13px] font-semibold">{empty ? 'AI 投研副驾' : title}</h2>
           </div>
           {!empty && (
             <div className="flex gap-1.5">

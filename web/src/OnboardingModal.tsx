@@ -4,6 +4,7 @@ import { api } from './api'
 import { MODULE_DEFS, minimalModules } from './moduleCatalog'
 import { ModulePresetPicker } from './ModulePresetPicker'
 import { Modal } from './ui/Modal'
+import { ErrorState } from './ui/StateViews'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)) || '未知错误'
 
@@ -106,7 +107,7 @@ export function OnboardingModal({
           {step === 1 && (
             <div className="space-y-4">
               <div>
-                <h3 className="m-0 text-sm font-semibold text-[var(--ink)]">1. 选择你想在顶部导航显示的功能模块</h3>
+                <h3 className="m-0 text-base font-semibold text-[var(--ink)]">1. 选择你想在顶部导航显示的功能模块</h3>
                 <p className="mt-1 mb-0 text-xs text-[var(--ink-2)]">
                   「今日市场」和「选股与看盘」始终保留。把暂时用不到的进阶功能关掉，界面会清爽很多：
                 </p>
@@ -144,7 +145,7 @@ export function OnboardingModal({
                   )
                 })}
               </div>
-              {error && <p className="error m-0" role="alert">{error}</p>}
+              {error && <ErrorState error={error} className="m-0" />}
               <div className="flex items-center justify-between pt-2">
                 <button
                   type="button"
@@ -200,7 +201,7 @@ export function OnboardingModal({
                   </p>
                 </div>
               </div>
-              {error && <p className="error m-0" role="alert">{error}</p>}
+              {error && <ErrorState error={error} className="m-0" />}
               <div className="flex items-center justify-between pt-2">
                 <button type="button" className="btn btn-ghost text-xs" onClick={finish}>
                   稍后再说
