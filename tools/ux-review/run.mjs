@@ -132,6 +132,7 @@ class Session {
     const root = onRoute ? await this.find(roots, { timeout: 4000 }) : null
     if (!root) {
       this.markStatus('not-live', `${what}（打开 ${hash}${onRoute ? '，页面根标记不在' : `，实际落在 ${landed || '（空）'}`}）`)
+      await this.shot('not-live')
       return null
     }
     return root
@@ -143,11 +144,13 @@ class Session {
 
   async goto(hash) {
     this.navUrls = []
+    // 同一页面里再次 goto 只改 hash，浏览器不重新加载（相当于站内跳转），请求统计里分开标注。
+    const inApp = this.page.url().split('#')[0] === `${BASE}/`
     await this.page.goto(`${BASE}/${hash}`, { waitUntil: 'domcontentloaded' })
     await this.settle()
     const landed = await this.page.evaluate(() => location.hash)
     this.steps.push({ type: 'goto', text: `打开 ${hash}${landed !== hash ? `，实际落在 ${landed}` : ''}` })
-    await this.recordRequests(`打开 ${hash}`)
+    await this.recordRequests(`${inApp ? '站内跳转到' : '打开'} ${hash}`)
     return landed
   }
 

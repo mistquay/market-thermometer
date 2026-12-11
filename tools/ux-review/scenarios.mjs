@@ -372,6 +372,7 @@ export const SCENARIOS = [
     pass: '上手清单可见；按清单走完 5 项不迷路；每个首页面板都有 ⓘ 且说清“怎么帮你买卖”',
     async run(h) {
       await h.goto('#/today')
+      await h.shot('first-screen')
       const list = await h.find(['[data-ux-block="onboarding"]', '[aria-label*="上手"]', 'section:has-text("上手清单")'], { timeout: 3000 })
       if (!list) h.markStatus('not-live', '上手清单（P14）：首页没有找到')
       else {
@@ -515,6 +516,7 @@ export const SCENARIOS = [
           if (item) await h.click(item, '点开第一条资讯')
         }
         const result = await h.check(place.label)
+        await h.shot(`ai-${places.indexOf(place) + 1}`)
         const cards = result.aiCards
         if (!cards.length) {
           h.markStatus('not-live', `${place.label}：页面上没有 AI 卡片（对应页面包尚未接入）`)
@@ -536,7 +538,7 @@ export const SCENARIOS = [
         }
         const texts = cards.map((c) => c.text).join(' ')
         if (/利好|利空|偏多|偏空|看多|看空/.test(texts)) h.note(`方向判断旁：${/战绩|尚无战绩|命中率/.test(texts) ? '有战绩或“尚无战绩”' : '没有战绩'}`)
-        await h.shot(`ai-${places.indexOf(place) + 1}`)
+        if (count) await h.shot(`ai-${places.indexOf(place) + 1}-cites`)
       }
       h.clue('I', cardsSeen ? `${cardsSeen} 张 AI 卡片，${hovered} 个引用悬停能看到原值与来源` : '三处都没有 AI 卡片')
     },
@@ -591,6 +593,7 @@ export const SCENARIOS = [
     async run(h) {
       h.note('完整口径用 perf.mjs（公网域名、已登录，冷 / 热各 5 轮，中位数与 P75，TLS 握手）；这里只记单次导航的请求数作线索')
       for (const hash of ['#/today', `#/quote/stock/${h.code}`]) {
+        await h.page.goto('about:blank') // 每页都整页加载，DOMContentLoaded 与外壳请求才是这一页的
         await h.goto(hash)
         const nav = await h.page.evaluate(() => {
           const e = performance.getEntriesByType('navigation')[0]
@@ -615,16 +618,33 @@ export const SCENARIOS = [
       let hits = 0
       for (const [i, item] of PALETTE_QUERIES.entries()) {
         await h.goto(home)
+        const PALETTE = ['dialog[aria-label="投研命令面板"] [role=combobox]', '[role=dialog] [role=combobox]', 'dialog[open] input']
         await h.page.keyboard.press('Control+k')
-        const input = await h.find(['dialog[aria-label="投研命令面板"] [role=combobox]', '[role=dialog] [role=combobox]', 'dialog[open] input'], { timeout: 3000 })
+        let input = await h.find(PALETTE, { timeout: 4000 })
+        if (!input) { // 命令面板是懒加载分块，第一次按可能还没挂上监听，再按一次
+          await h.page.keyboard.press('Control+k')
+          input = await h.find(PALETTE, { timeout: 4000 })
+        }
         if (!input) { h.note('Ctrl+K 没有打开命令面板'); break }
+        // 结果只在命令面板里找：看盘页左栏自选也是 role=option。
+        const dialog = h.page.locator('dialog[open], [role=dialog]').filter({ has: input }).first()
         await input.fill(item.q)
-        await h.page.waitForTimeout(1200)
-        const options = (await h.page.locator('[role=option]').allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, ' ').trim())
+        // 等搜索结束（有防抖与远程拼音查询）：不再显示“正在搜索…”，且有结果或“暂无匹配结果”，最多 8 秒。
+        await dialog.evaluate((root) => new Promise((done) => {
+          const t0 = Date.now()
+          const tick = () => {
+            const text = root.innerText
+            if ((!/正在搜索/.test(text) && (root.querySelector('[role=option]') || /暂无匹配结果/.test(text))) || Date.now() - t0 > 8000) done()
+            else setTimeout(tick, 150)
+          }
+          tick()
+        })).catch(() => {})
+        await h.page.waitForTimeout(300)
+        const options = (await dialog.locator('[role=option]').allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, ' ').trim())
         const top = options[0] ?? ''
         const hit = item.expect.test(top)
         if (hit) hits += 1
-        h.note(`⌘K「${item.q}」（期望：${item.want}）：首条「${top.slice(0, 40) || '无结果'}」${hit ? '命中' : '未命中'}${options.length > 1 ? `；其后：${options.slice(1, 3).map((o) => o.slice(0, 20)).join(' / ')}` : ''}`)
+        h.note(`⌘K「${item.q}」（期望：${item.want}）：首条「${top.slice(0, 40) || '暂无匹配结果'}」${hit ? '命中' : '未命中'}${options.length > 1 ? `；其后：${options.slice(1, 3).map((o) => o.slice(0, 20)).join(' / ')}` : ''}`)
         await h.shot(`palette-${i + 1}`)
         if (!hit) { await h.page.keyboard.press('Escape'); continue }
         await h.press('Enter', `执行「${top.slice(0, 20)}」`)
