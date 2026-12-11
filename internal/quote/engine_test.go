@@ -589,3 +589,39 @@ func TestConfigNormalizedClamps(t *testing.T) {
 		t.Fatalf("defaults: %+v", d)
 	}
 }
+
+// 收盘集合竞价：14:57–15:00 价格停在最后成交价、量不变，15:00 那根先被建出来但没有成交；
+// 15:00:05 集合竞价成交到来时，这根的开高低应从成交价重新算（与通达信分钟 K 一致）。
+func TestEngineClosingAuctionBar(t *testing.T) {
+	h := newHarness(t, "14:56:50")
+	h.engine.SetInterest(nil, []Key{moutai})
+	step := func(at string, price, vol float64) BarEvent {
+		h.clock.set(sh(at))
+		h.both(moutai, price, vol)
+		for _, src := range []*fakeSource{h.tdx, h.tencent} { // 集合竞价期间虚拟撮合的挂单在变：快照内容变了，但没有成交
+			src.mu.Lock()
+			q := src.board[moutai]
+			q.Bids = []Level{{Price: price, Vol: int64(sh(at).Second())}}
+			src.board[moutai] = q
+			src.mu.Unlock()
+		}
+		h.pollFocus()
+		var out BarEvent
+		for _, ev := range h.rec.take() {
+			if b, ok := ev.data.(BarEvent); ok && b.Period == "1m" {
+				out = b
+			}
+		}
+		return out
+	}
+	step("14:56:50", 1541.0, 4820000)
+	step("14:56:58", 1541.5, 4821000)
+	b := step("14:59:05", 1541.5, 4821000) // 挂单变了、没有成交：建出 15:00 那根，量为 0
+	if b.Bar.Label != "2026-12-11 15:00" || b.Bar.V != 0 || b.Bar.O != 1541.5 {
+		t.Fatalf("auction snapshot creates an empty 15:00 bar: %+v", b)
+	}
+	b = step("15:00:05", 1542, 4968400)
+	if b.Bar.Label != "2026-12-11 15:00" || b.Bar.O != 1542 || b.Bar.L != 1542 || b.Bar.C != 1542 || b.Bar.V != 147400 {
+		t.Fatalf("closing auction bar: %+v", b)
+	}
+}

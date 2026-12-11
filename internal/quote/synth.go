@@ -14,8 +14,9 @@ type series struct {
 	calibrated bool // 至少用通达信分时校准过一次
 	calibAt    time.Time
 
-	bars   map[string]*Bar
-	seeded map[string]bool // 当前这根是否已用通达信分钟 K 补过开高低
+	bars    map[string]*Bar
+	seeded  map[string]bool // 当前这根是否已用通达信分钟 K 补过开高低
+	noTrade map[string]bool // 当前这根确定还没有成交（建出时增量已知为 0）
 
 	lastVol  float64 // 上一笔快照的累计成交量（算本笔增量）
 	haveLast bool
@@ -28,7 +29,7 @@ type series struct {
 const maxTicks = 6000 // 每只焦点证券当日逐笔缓冲上限（超出丢最早的）
 
 func newSeries(key Key, date string) *series {
-	return &series{key: key, date: date, bars: map[string]*Bar{}, seeded: map[string]bool{}, tickNext: 1}
+	return &series{key: key, date: date, bars: map[string]*Bar{}, seeded: map[string]bool{}, noTrade: map[string]bool{}, tickNext: 1}
 }
 
 // applyResult 是一次快照合成的产出：需要推送的分时点与 K 线事件。
@@ -45,6 +46,7 @@ func (s *series) apply(q Quote, at time.Time) applyResult {
 		s.preClose = q.PreClose
 	}
 	// 量额增量：换源时两边累计量可能差 1 手，负增量按 0 处理并重设基线。
+	known := s.haveLast // 第一笔快照的增量未知（不是 0）
 	dv := 0.0
 	if s.haveLast {
 		dv = max(0, q.Volume-s.lastVol)
@@ -62,7 +64,7 @@ func (s *series) apply(q Quote, at time.Time) applyResult {
 		res.points = append(res.points, *p)
 	}
 	for _, period := range Periods {
-		if ev, ok := s.applyBar(period, q, at, dv); ok {
+		if ev, ok := s.applyBar(period, q, at, dv, known); ok {
 			res.bars = append(res.bars, ev)
 		}
 	}
@@ -88,7 +90,7 @@ func (s *series) touchPoint(idx int, at time.Time, price, avg, dv float64) *Minu
 	return p
 }
 
-func (s *series) applyBar(period string, q Quote, at time.Time, dv float64) (BarEvent, bool) {
+func (s *series) applyBar(period string, q Quote, at time.Time, dv float64, known bool) (BarEvent, bool) {
 	ev := BarEvent{Kind: s.key.Kind, Code: s.key.Code, Period: period, Synthetic: !s.calibrated, RecvAt: q.RecvAt}
 	if period == "1d" {
 		end := BarEnd(at, period)
@@ -120,6 +122,13 @@ func (s *series) applyBar(period string, q Quote, at time.Time, dv float64) (Bar
 		s.seeded[period] = cur != nil
 		cur = &Bar{T: end.Unix(), Label: barLabel(end, period), O: q.Price, H: q.Price, L: q.Price, C: q.Price}
 		s.bars[period] = cur
+		s.noTrade[period] = known && dv == 0
+	}
+	// 这根还没有成交（例如收盘集合竞价 14:57–15:00 期间建出的 15:00 那根，价格只是停在最后成交价），
+	// 第一笔成交到来时开高低从这笔重新算，与通达信分钟 K 一致（实测 15:00 那根开盘应是集合竞价成交价）。
+	if s.noTrade[period] && dv > 0 {
+		cur.O, cur.H, cur.L = q.Price, q.Price, q.Price
+		s.noTrade[period] = false
 	}
 	cur.C = q.Price
 	cur.H = max(cur.H, q.Price)
@@ -140,6 +149,9 @@ func (s *series) seedBar(period string, b Bar) (BarEvent, bool) {
 	cur.L = min(cur.L, b.L)
 	cur.V = max(cur.V, b.V)
 	s.seeded[period] = true
+	if b.V > 0 {
+		s.noTrade[period] = false
+	}
 	return BarEvent{Kind: s.key.Kind, Code: s.key.Code, Period: period, Bar: *cur, Synthetic: !s.calibrated}, true
 }
 
