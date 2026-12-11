@@ -490,7 +490,8 @@ func (s *Server) startPMSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.opt.PM.Status().Running {
-		writeErr(w, http.StatusConflict, "Polymarket 同步正在进行")
+		// v4 P15：正在同步的这一轮就能满足请求（例如一键启用后热重建已自动开始同步），不按错误返回，页面不出现 409。
+		writeJSON(w, http.StatusAccepted, map[string]bool{"ok": true, "running": true})
 		return
 	}
 	// 与请求无关，不能用 r.Context()；登记到服务生命周期，关停时取消并等待。

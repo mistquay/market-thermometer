@@ -1,16 +1,23 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
 	"market-thermometer/internal/plugin"
+	"market-thermometer/internal/store"
 )
 
 // v4 P15：插件市场为空时，Polymarket 也能直接用内置数据源（与 notify_builtin 同一做法）。
@@ -88,5 +95,55 @@ func TestPMStateUnconfiguredExplainsSetup(t *testing.T) {
 	}
 	if got.Configured || !got.Available || got.Reason != "off" || got.Builtin != pmBuiltinSource || len(got.DefaultSeries) == 0 || !got.ProxySet {
 		t.Fatalf("未配置说明不对：%+v", got)
+	}
+}
+
+// blockingPM 在 EventsAfter 里阻塞到 release 关闭，用来制造“正在同步”的状态。
+type blockingPM struct {
+	ds.PredictionSource
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingPM) Name() string { return "blocking" }
+func (b *blockingPM) EventsAfter(ctx context.Context, _ ds.PMEventQuery, _ string) ([]ds.PMEvent, string, error) {
+	select {
+	case b.entered <- struct{}{}:
+	default:
+	}
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+	}
+	return nil, "", nil
+}
+func (b *blockingPM) Events(context.Context, ds.PMEventQuery) ([]ds.PMEvent, error) { return nil, nil }
+
+// 一键启用后热重建已经自动开始同步，页面再请求“立即同步”时按已受理返回（202），不让页面出现 409。
+func TestPMSyncWhileRunningIsAccepted(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	hub, err := ds.NewHub(ds.Env{}, []string{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &blockingPM{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	pm := job.NewPMSyncer(st, src, []string{"btc-up-or-down-15m"}, 1, time.Hour)
+	done := make(chan struct{})
+	go func() { _ = pm.SyncOnce(context.Background()); close(done) }()
+	t.Cleanup(func() { close(src.release); <-done })
+	select {
+	case <-src.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("同步没有开始")
+	}
+	hash, _ := bcrypt.GenerateFromPassword([]byte("correct-horse"), bcrypt.MinCost)
+	h := New(Options{PasswordHash: string(hash), PM: pm}, st, hub, job.NewRunner(st, hub, market.CN, time.Now())).Handler()
+	w := do(h, http.MethodPost, "/api/pm/sync", "", testAdminCookies(t, h), "http://mt.local")
+	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), `"running":true`) {
+		t.Fatalf("正在同步时再请求同步应返回 202 running=true，实际 %d %s", w.Code, w.Body)
 	}
 }
