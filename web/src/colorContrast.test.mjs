@@ -91,12 +91,13 @@ test('ok/down and bad/up colors are clearly different in both themes', async () 
   }
 })
 
-// V12（方案 12.4）：三条默认均线的固定配色在两种主题都有定义，且彼此明显可区分（RGB 距离 ≥ 80）。
+// V12（方案 12.4）：默认三条与可选周期（MA10/30/120/250）的均线配色在两种主题都有定义，且两两明显可区分（RGB 距离 ≥ 80）。
 test('moving-average palette is defined per theme and pairwise distinct', async () => {
   for (const theme of ['dark', 'light']) {
     const tokens = await themeTokens(theme)
-    const colors = ['ma5', 'ma20', 'ma60'].map((name) => tokens[name])
-    assert.ok(colors.every(Boolean), `${theme} theme defines --ma5 / --ma20 / --ma60`)
+    const names = ['ma5', 'ma10', 'ma20', 'ma30', 'ma60', 'ma120', 'ma250']
+    const colors = names.map((name) => tokens[name])
+    assert.ok(colors.every(Boolean), `${theme} theme defines --${names.join(' / --')}`)
     for (let i = 0; i < colors.length; i++) {
       for (let j = i + 1; j < colors.length; j++) assert.ok(rgbDistance(colors[i], colors[j]) >= 80, `${theme}: ${colors[i]} vs ${colors[j]}`)
     }
