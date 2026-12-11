@@ -1274,9 +1274,9 @@ export default function Backtest() {
                         <th className="num"><Term k="cagr">年化收益</Term></th>
                         <th className="num"><Term k="maxDD">最大回撤</Term></th>
                         <th className="num"><Term k="sharpe">夏普</Term></th>
-                        <th className="num"><Term k="sortino">Sortino</Term></th>
-                        <th className="num"><Term k="calmar">Calmar</Term></th>
-                        <th className="num"><Term k="infoRatio">信息比率</Term></th>
+                        <th className="num"><Term k="sortino">下跌风险比</Term></th>
+                        <th className="num"><Term k="calmar">收益回撤比</Term></th>
+                        <th className="num"><Term k="infoRatio">超额稳定度</Term></th>
                         <th className="num"><Term k="turnover">累计换手</Term></th>
                         <th className="num"><Term k="exposure">平均仓位</Term></th>
                         <th className="num"><Term k="switches">调仓次数</Term></th>

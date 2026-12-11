@@ -4,9 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/datasource/tencent"
+	"market-thermometer/internal/store"
 )
 
 const (
@@ -139,6 +144,9 @@ func (r *Runner) refreshNamesFromListers(ctx context.Context) (bool, error) {
 			lastErr = err
 			continue
 		}
+		if n := r.expandTruncatedNames(ctx, names); n > 0 {
+			r.logf("✓ 证券名称：%d 只被清单截断的名称已换成全称", n)
+		}
 		if err := r.store.SaveNames(ctx, names, r.now()); err != nil {
 			return false, err
 		}
@@ -150,6 +158,60 @@ func (r *Runner) refreshNamesFromListers(ctx context.Context) (bool, error) {
 		return true, r.store.SetSetting(ctx, SettingNamesAt, r.now().UTC().Format(time.RFC3339))
 	}
 	return false, lastErr
+}
+
+// expandTruncatedNames 把清单里占满 16 字节、可能被截断的名称换成全称：库里已有以它开头的更长名称就沿用，
+// 否则用腾讯报价批量查（每批 60 只，失败只记日志，保留清单名称）。返回换成全称的个数。
+func (r *Runner) expandTruncatedNames(ctx context.Context, names map[string]string) int {
+	var codes []string
+	for code, name := range names {
+		if store.LooksTruncated(name) {
+			codes = append(codes, code)
+		}
+	}
+	if len(codes) == 0 {
+		return 0
+	}
+	slices.Sort(codes)
+	longer := func(code, full string) bool {
+		return len(full) > len(names[code]) && strings.HasPrefix(full, names[code])
+	}
+	expanded := 0
+	items := make([]store.Security, len(codes))
+	for i, c := range codes {
+		items[i] = store.Security{Kind: store.SecStock, Code: c}
+	}
+	have, _ := r.store.SecurityNames(ctx, items)
+	var ask []string
+	for _, c := range codes {
+		if full := have[store.SecStock+":"+c]; longer(c, full) {
+			names[c] = full
+			expanded++
+		} else {
+			ask = append(ask, c)
+		}
+	}
+	fetch := r.fullNames
+	if fetch == nil {
+		client := &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{Proxy: nil}}
+		fetch = func(ctx context.Context, codes []string) (map[string]string, error) {
+			return tencent.QuoteNames(ctx, client, codes)
+		}
+	}
+	for start := 0; start < len(ask) && ctx.Err() == nil; start += tencent.QuoteNamesBatch {
+		batch := ask[start:min(start+tencent.QuoteNamesBatch, len(ask))]
+		got, err := fetch(ctx, batch)
+		if err != nil {
+			r.logf("✗ 证券名称：查截断名称的全称失败（%d 只，保留清单名称）：%v", len(batch), err)
+		}
+		for _, c := range batch {
+			if full := strings.TrimSpace(got[c]); longer(c, full) {
+				names[c] = full
+				expanded++
+			}
+		}
+	}
+	return expanded
 }
 
 // StartNames 在后台立即取一批证券名称。

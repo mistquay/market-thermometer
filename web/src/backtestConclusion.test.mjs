@@ -50,3 +50,14 @@ test('KPI 标签到术语的映射都指向存在的解释', async () => {
   const { LABEL_TERMS } = await import('./glossary.ts')
   for (const [label, key] of Object.entries(LABEL_TERMS)) assert.ok(GLOSSARY[key], `${label} → ${key}`)
 })
+
+test('backtest comparison headers use plain words; the jargon stays in the hover text', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const { LABEL_TERMS } = await import('./glossary.ts')
+  const src = await readFile(new URL('./Backtest.tsx', import.meta.url), 'utf8')
+  for (const jargon of ['>Sortino<', '>Calmar<', '>信息比率<']) assert.ok(!src.includes(jargon), `header still says ${jargon}`)
+  assert.equal(LABEL_TERMS['下跌风险比'], 'sortino')
+  assert.equal(LABEL_TERMS['收益回撤比'], 'calmar')
+  assert.equal(LABEL_TERMS['超额稳定度'], 'infoRatio')
+  assert.match(GLOSSARY.sortino, /Sortino/)
+})

@@ -111,3 +111,22 @@ test('a new notification only reveals itself, and is held back while the user is
   assert.equal(revealOnPush(hidden, { key: 'n', sticky: false }, true), null)
   assert.deepEqual([...revealOnPush(hidden, { key: 'u', sticky: true }, true)].sort(), ['a', 'restore', 'u'])
 })
+
+test('only one notification card is expanded at a time; single items win over digests', async () => {
+  const { pickExpanded } = await import('./notifyRules.ts')
+  const digest = { key: 'restore', sticky: true, kind: 'restore' }
+  const older = { key: 'a', sticky: true, kind: 'item' }
+  const newer = { key: 'b', sticky: false, kind: 'item' }
+  const merged = { key: 'merged', sticky: false, kind: 'merged' }
+  let r = pickExpanded([older, digest, newer, merged])
+  assert.deepEqual(r.expanded.map(t => t.key), ['b'])
+  assert.deepEqual(r.overflow.map(t => t.key), ['a', 'restore', 'merged'])
+  r = pickExpanded([digest, merged])
+  assert.deepEqual(r.expanded.map(t => t.key), ['merged'])
+  r = pickExpanded([older])
+  assert.deepEqual(r, { expanded: [older], overflow: [] })
+  assert.equal(pickExpanded([older, newer, digest], 3).overflow.length, 0)
+  // 带相关股票的单条资讯优先于更新的无股票资讯
+  r = pickExpanded([older, newer], 1, (t) => t.key === 'a')
+  assert.deepEqual(r.expanded.map(t => t.key), ['a'])
+})

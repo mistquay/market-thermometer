@@ -8,7 +8,7 @@ import { readStorageJSON, writeStorageJSON } from '../safeStorage'
 import { hashHref } from './stateViewsModel'
 import {
   RESTORE_WINDOW_MS, foldAfterOpen, revealOnPush, TOAST_AUTO_HIDE_MS, categoryLabel, clusterKey, createLimiter, importanceLabel, inQuietHours, notifyAllows, notifyTarget,
-  planNotify, rememberSeen, securityNewsHref, sourceCount, toastSticky,
+  pickExpanded, planNotify, rememberSeen, securityNewsHref, sourceCount, toastSticky,
 } from '../notifyRules'
 import { SecName } from './SecName'
 import './notify.css'
@@ -63,6 +63,8 @@ export function NotificationCenter() {
   // 之后再到新通知时只展开新的这一条，已收起的仍留在小条里（盘中复测发现：原来会把收起的紧急通知全部重新展开）。
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set())
   const hiddenRef = useRef<ReadonlySet<string>>(hidden)
+  // 点“还有 N 条 · 展开”后全部展开；之后再来新通知时恢复只展开一张。
+  const [expandAll, setExpandAll] = useState(false)
   const limiter = useRef(createLimiter())
   const away = useRef<NewsItem[]>([])
   const notifyRef = useRef(notify)
@@ -77,6 +79,7 @@ export function NotificationCenter() {
     if (!nextHidden) return
     hiddenRef.current = nextHidden
     setHidden(nextHidden)
+    setExpandAll(false)
     setToasts(list => {
       const next = [...list.filter(entry => entry.key !== toast.key), toast]
       // 最多同时 4 条：先挤掉最早的非常驻通知。
@@ -202,13 +205,14 @@ export function NotificationCenter() {
   }, [dismiss, markRead])
 
   if (toasts.length === 0) return null
-  const folded = toasts.filter(toast => hidden.has(toast.key))
-  const shown = toasts.filter(toast => !hidden.has(toast.key))
+  const { expanded: shown, overflow } = pickExpanded(toasts.filter(toast => !hidden.has(toast.key)), expandAll ? MAX_TOASTS : 1,
+    toast => (toast.item?.codes ?? []).some(code => /^\d{6}$/.test(code)))
+  const folded = [...toasts.filter(toast => hidden.has(toast.key)), ...overflow]
   const urgent = folded.filter(toast => toast.sticky && toast.items.some(item => item.importance >= 3)).length
   return (
     <section className="notify-stack" aria-label="资讯通知" aria-live="polite">
       {folded.length > 0 && (
-        <button type="button" className={`notify-pill ${urgent ? 'notify-urgent' : 'notify-important'}`} data-ux-block="notification-collapsed" onClick={() => { hiddenRef.current = new Set(); setHidden(hiddenRef.current) }}>
+        <button type="button" className={`notify-pill ${urgent ? 'notify-urgent' : 'notify-important'}`} data-ux-block="notification-collapsed" onClick={() => { hiddenRef.current = new Set(); setHidden(hiddenRef.current); setExpandAll(true) }}>
           还有 {folded.length} 条通知{urgent ? `（${urgent} 条紧急）` : ''} · 展开
         </button>
       )}
