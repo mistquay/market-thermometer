@@ -3,6 +3,7 @@ import type { MyDay, MyDayRow } from '../../api/types'
 import { pageHref } from '../../navigationModel'
 import { quoteHash } from '../../quoteTargets'
 import { SecName } from '../../ui/SecName'
+import { hashHref } from '../../ui/stateViewsModel'
 import { ErrorState, LoadingState } from '../../ui/StateViews'
 import { REASON_TONE_CLASS, clockText, filterRows, myDayConclusion, pctText, positionGap, priceText, signedMoney, moneyText, toneOf } from './todayModel'
 
@@ -89,7 +90,7 @@ function MyDayItem({ row }: { row: MyDayRow }) {
       <span className={`num mono ${tone}`}>{pctText(row.pct)}</span>
       <div className="reasons" title={row.reasons.map((r) => [r.time, r.text, r.detail].filter(Boolean).join(' ')).join('；')}>
         {reasons.map((r, i) => r.href
-          ? <a key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'} no-underline`} href={r.href}>{r.text}</a>
+          ? <a key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'} no-underline`} href={hashHref(r.href)}>{r.text}</a>
           : <span key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'}`}>{r.text}{r.detail && r.kind === 'unusual' ? ` · ${r.detail}` : ''}</span>)}
         {row.reasons.length > 3 && <span className="tag tag-muted">+{row.reasons.length - 3}</span>}
       </div>
