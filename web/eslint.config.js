@@ -48,7 +48,7 @@ const ECHARTS_ONLY_VIA_REGISTRY = {
   message: 'ECharts 只能经 src/echarts.ts 按需注册后使用（页面用 ./EChart 组件），避免破坏单分块与构造顺序。',
 }
 // 这些模块只能被 lazy() 动态加载，静态 import 会把它们拉进主包或父页面分块。
-const LAZY_ONLY_MODULES = ['CommandPalette', 'OnboardingModal', 'AICopilot', 'AIDrawer', 'AIWorkflowModal', 'MultiFactorBacktest', 'PredictHome', 'PredictEventDetail', 'PMEval', 'PMArbQueue']
+const LAZY_ONLY_MODULES = ['CommandPalette', 'OnboardingPanel', 'HelpCenter', 'PasteWatchDialog', 'AICopilot', 'AIDrawer', 'AIWorkflowModal', 'MultiFactorBacktest', 'PredictHome', 'PredictEventDetail', 'PMEval', 'PMArbQueue']
 const LAZY_ONLY = {
   regex: `(^|/)(${LAZY_ONLY_MODULES.join('|')})(\\.[jt]sx?)?$`,
   caseSensitive: true,

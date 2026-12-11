@@ -1,0 +1,46 @@
+import { ArrowRight, ListChecks } from 'lucide-react'
+import { useToast } from '../ui/Feedback'
+import { onboardingPlacement, onboardingProgress } from './onboardingModel'
+import type { OpenOnboardingDetail } from './OnboardingTopbar'
+import { OPEN_ONBOARDING_EVENT, updateOnboarding, useOnboarding } from './useOnboarding'
+
+const openPanel = (detail: OpenOnboardingDetail = {}) => window.dispatchEvent(new CustomEvent(OPEN_ONBOARDING_EVENT, { detail }))
+
+/**
+ * 首页最上面的上手条（v4 P14，方案第 9 节①）：一行，写进度和下一步，不挡首页首屏四块；
+ * “收起”后只在顶栏留“上手 n/m”。完整清单与“每天看哪里”在顶栏打开的面板里。
+ */
+export function OnboardingStrip() {
+  const { data: state } = useOnboarding(true)
+  const toast = useToast()
+  if (onboardingPlacement(state) !== 'strip') return null
+  const progress = onboardingProgress(state)
+  const pct = progress.total ? Math.round((progress.done / progress.total) * 100) : 0
+  const next = progress.next
+  const update = (body: { collapsed?: boolean; dismissed?: boolean }, message: string) => {
+    updateOnboarding(body).then(() => toast.info(message), (err: Error) => toast.error(`没有保存成功：${err.message}`))
+  }
+
+  return (
+    <section className="onb-strip" data-ux-block="onboarding" aria-label={`上手清单 ${progress.done}/${progress.total}`}>
+      <ListChecks className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden />
+      <strong>上手清单 {progress.done}/{progress.total}</strong>
+      <span className="onb-bar" aria-hidden><i style={{ width: `${pct}%` }} /></span>
+      {progress.complete && !next
+        ? <span className="onb-strip-next"><span>都完成了。每天看哪里、每块怎么用，随时点顶栏 ? 再看。</span></span>
+        : next && (
+          <span className="onb-strip-next">
+            <span>下一步：<strong>{next.title}</strong></span>
+            <a className="inline-flex shrink-0 items-center gap-0.5" href={next.href}>{next.hrefLabel}<ArrowRight className="h-3 w-3" aria-hidden /></a>
+            {next.key === 'watchlist' && <button type="button" className="btn btn-ghost" onClick={() => openPanel({ paste: true })}>粘贴代码批量添加</button>}
+          </span>
+        )}
+      <span className="onb-strip-actions">
+        <button type="button" className="btn btn-ghost" onClick={() => openPanel()}>每天看哪里 · 全部 {progress.total} 项</button>
+        {progress.complete
+          ? <button type="button" className="btn btn-ghost" onClick={() => update({ dismissed: true }, '已隐藏上手清单，可从顶栏 ? 重新打开')}>不再显示</button>
+          : <button type="button" className="btn btn-ghost" aria-label="收起上手条（顶栏仍保留“上手”进度）" onClick={() => update({ collapsed: true }, '已收起，顶栏“上手”随时打开')}>收起</button>}
+      </span>
+    </section>
+  )
+}

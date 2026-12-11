@@ -1,0 +1,52 @@
+// v4 P14：发版后的“新功能”提示（方案第 9 节④）。每个版本写 1–3 条：一句话 + 跳转。
+// 用户最后看过的版本存服务端（PUT /api/onboarding 的 whatsNewSeen）；有没看过的版本时顶栏 ? 上出现小点。
+//
+// 维护规则：新版本加在数组最前面；id 一旦发布不要改（只允许字母、数字、点、横线、下划线，最长 32 位，服务端会校验）。
+// 链接只写站内地址（#/…）。
+import { pageHref } from '../navigationModel.ts'
+
+export type WhatsNewItem = { title: string; detail: string; href: string; linkLabel: string }
+export type WhatsNewRelease = { id: string; date: string; title: string; items: readonly WhatsNewItem[] }
+
+export const WHATS_NEW: readonly WhatsNewRelease[] = [
+  {
+    id: '2026.12-v4',
+    date: '2026-12-11',
+    title: 'v4：好用、会用、信得过',
+    items: [
+      {
+        title: '上手清单与“每天看哪里”',
+        detail: '顶栏“上手”列出上手要做的几件事，做了自动打勾；里面写清开盘前、盘中、收盘后各看哪一页，每一块怎么帮你决定买卖。',
+        href: pageHref('overview'), linkLabel: '去今日',
+      },
+      {
+        title: 'AI 贯穿各页，没配模型也有规则摘要',
+        detail: '资讯摘要与影响判断、一句话选股、战绩解释、看盘“今天发生了什么”。AI 说的数字都能核对出处，利好利空判断进战绩跟踪。',
+        href: pageHref('news'), linkLabel: '去资讯',
+      },
+      {
+        title: 'Ctrl K 能搜功能、动作和设置项',
+        detail: '搜“加自选”“设告警”“通知”都能直接到位；在页面空白处按 ? 打开快捷键与“这页怎么用”。',
+        href: pageHref('overview'), linkLabel: '知道了',
+      },
+    ],
+  },
+]
+
+/** 最新版本号；没有任何条目时为空串。 */
+export function latestWhatsNewId(releases: readonly WhatsNewRelease[] = WHATS_NEW): string {
+  return releases[0]?.id ?? ''
+}
+
+/**
+ * 还没看过的版本（新到旧）。seen 为空（从没看过）时全部算没看过；
+ * seen 不在列表里（例如被删掉的旧版本号）时也全部算没看过，宁可多提示一次，不漏掉。
+ */
+export function unreadWhatsNew(seen: string | undefined, releases: readonly WhatsNewRelease[] = WHATS_NEW): WhatsNewRelease[] {
+  const at = seen ? releases.findIndex((release) => release.id === seen) : -1
+  return at < 0 ? [...releases] : releases.slice(0, at)
+}
+
+export function hasUnreadWhatsNew(seen: string | undefined, releases: readonly WhatsNewRelease[] = WHATS_NEW): boolean {
+  return unreadWhatsNew(seen, releases).length > 0
+}
