@@ -186,9 +186,10 @@ func TestNewsCursorLegacyDoubleEncoding(t *testing.T) {
 	}
 }
 
-// N8：REST 返回 LLM 标签的小驼峰字段。
+// N8：REST 返回 LLM 标签的小驼峰字段（v4 P10：只在 AI 生效——模型已配置且资讯 AI 开关打开——时返回）。
 func TestNewsAPIReturnsLLMTagCamelCase(t *testing.T) {
-	h, st := newTestServerStore(t)
+	h, _, st, _ := newChatServer(t, "http://127.0.0.1:9", nil)
+	setNewsLLMTags(t, st, true)
 	ctx := context.Background()
 	if _, err := st.SaveNews(ctx, []ds.NewsItem{{ID: "s:1", Source: "sina_724", TS: time.Now().UnixMilli(), Title: "t", Importance: 2, Market: "cn"}}); err != nil {
 		t.Fatal(err)
