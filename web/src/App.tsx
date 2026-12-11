@@ -32,6 +32,7 @@ import { nextThemePreference, THEME_PREFERENCE_LABEL } from './themeMode'
 import { spriteKey } from './topBarModel'
 
 const TodayPage = lazy(() => import('./pages/today/TodayPage'))
+const CloudPage = lazy(() => import('./pages/cloud/CloudPage')) // v4 P6
 const ValuationPage = lazy(() => import('./pages/research/ValuationPage'))
 const History = lazy(() => import('./History'))
 const DataPage = lazy(() => import('./DataPage'))
@@ -74,6 +75,7 @@ type PageDef = {
 // 页面渲染；名称、路由、归属一级导航与模块开关统一来自 navigationModel（单一事实来源）。
 const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'moduleKey'>> = {
   overview: { keywords: 'today dashboard my day 今日 首页 市场 我的今天 行业热力 仓位建议', el: () => <TodayPage /> },
+  cloud: { keywords: 'cloud treemap heatmap industry sector 云图 大盘云图 热力图 行业 板块 涨跌 资金 沪深300 中证A500', el: () => <CloudPage /> }, // v4 P6
   quote: { keywords: 'watch kline stock 自选 股票 看盘 图表 实时 K线', el: () => <Quote /> },
   funds: { keywords: 'funds etf 基金 净值 场外', el: () => <Funds /> },
   news: { keywords: 'news flash 资讯 快讯 公告 新闻', el: () => <NewsPage /> },

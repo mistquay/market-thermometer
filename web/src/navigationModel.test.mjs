@@ -9,8 +9,8 @@ import { MODULE_DEFS, defaultModules, minimalModules, withModuleDefaults } from 
 const allOn = { backtest: true, portfolio: true, sim: true, notes: true, crypto: true, predict: true }
 const allOff = { backtest: false, portfolio: false, sim: false, notes: false, crypto: false, predict: false }
 
-test('every page belongs to exactly one workspace and all 24 routes are declared once', () => {
-  assert.equal(PAGE_META.length, 24)
+test('every page belongs to exactly one workspace and all 25 routes are declared once', () => {
+  assert.equal(PAGE_META.length, 25)
   const declared = WORKSPACES.flatMap((ws) => ws.pages)
   assert.equal(new Set(declared).size, declared.length, 'no page listed twice')
   assert.deepEqual([...declared].sort(), PAGE_META.map((page) => page.path).sort())
@@ -23,14 +23,15 @@ test('every page belongs to exactly one workspace and all 24 routes are declared
 })
 
 test('top navigation follows v4 plan section 6.1: first-level entries in order, crypto and prediction markets on their own', () => {
-  assert.deepEqual(WORKSPACES.map((ws) => ws.label), ['今日', '自选与看盘', '资讯', '选股', '策略与战绩', '组合与模拟盘', '加密与预测', '研究', '系统'])
-  assert.deepEqual(WORKSPACES.filter((ws) => ws.display === 'primary').map((ws) => ws.key), ['today', 'watch', 'news', 'screener', 'strategy', 'portfolio', 'markets'])
+  assert.deepEqual(WORKSPACES.map((ws) => ws.label), ['今日', '云图', '自选与看盘', '资讯', '选股', '策略与战绩', '组合与模拟盘', '加密与预测', '研究', '系统'])
+  assert.deepEqual(WORKSPACES.filter((ws) => ws.display === 'primary').map((ws) => ws.key), ['today', 'cloud', 'watch', 'news', 'screener', 'strategy', 'portfolio', 'markets'])
   assert.deepEqual(WORKSPACES.filter((ws) => ws.optional).map((ws) => ws.key), ['markets'], 'only the optional markets entry may disappear')
   assert.deepEqual(WORKSPACES.filter((ws) => ws.foldable).map((ws) => ws.key), ['markets', 'research'])
   assert.equal(WORKSPACES.find((ws) => ws.key === 'research').display, 'menu')
   assert.equal(WORKSPACES.find((ws) => ws.key === 'system').display, 'icon')
   const routeOf = Object.fromEntries(PAGE_META.map((page) => [page.path, page.route]))
   assert.equal(routeOf.overview, 'today')
+  assert.equal(routeOf.cloud, 'cloud', 'v4 P6: the market cloud is a first-level page right after today')
   assert.equal(routeOf.quote, 'watch')
   assert.equal(routeOf.news, 'news')
   assert.equal(routeOf.screener, 'screener')
@@ -238,15 +239,15 @@ test('sub pages filter by module switches', () => {
   assert.deepEqual(paths('system', allOff), ['data', 'plugins', 'settings'])
 })
 
-test('the eight core first-level entries stay visible even when their modules are off; markets only when it has pages', () => {
+test('the nine core first-level entries stay visible even when their modules are off; markets only when it has pages', () => {
   for (const modules of [allOn, allOff, defaultModules()]) {
     const items = topNavItems(modules)
-    assert.deepEqual(items.filter((item) => item.key !== 'markets').map((item) => item.key), ['today', 'watch', 'news', 'screener', 'strategy', 'portfolio', 'research', 'system'])
+    assert.deepEqual(items.filter((item) => item.key !== 'markets').map((item) => item.key), ['today', 'cloud', 'watch', 'news', 'screener', 'strategy', 'portfolio', 'research', 'system'])
     for (const item of items) assert.equal(item.href, pageHref(item.entry))
   }
   const keys = (modules) => topNavItems(modules).map((item) => item.key)
   assert.ok(keys(allOn).includes('markets'))
-  assert.equal(topNavItems(allOn).length, 9)
+  assert.equal(topNavItems(allOn).length, 10)
   assert.ok(!keys(allOff).includes('markets'), 'crypto and predict both off: the markets entry is hidden')
   assert.ok(!keys(defaultModules()).includes('markets'), 'default modules: hidden until switched on in settings')
   assert.ok(keys({ ...allOff, predict: true }).includes('markets'), 'Polymarket alone keeps the entry')
@@ -274,7 +275,7 @@ test('every first-level page is one click away; menus and sub pages two', () => 
   }
   for (const page of PAGE_META) assert.ok(clicksToReach(page.path, allOn) <= 2, `${page.path} needs ${clicksToReach(page.path, allOn)} clicks`)
   for (const page of PAGE_META.filter((item) => !item.moduleKey)) assert.ok(clicksToReach(page.path, allOff) <= 2, `${page.path} always reachable`)
-  for (const path of ['overview', 'quote', 'news', 'screener', 'signals', 'sim']) assert.equal(clicksToReach(path, allOn), 1, path)
+  for (const path of ['overview', 'cloud', 'quote', 'news', 'screener', 'signals', 'sim']) assert.equal(clicksToReach(path, allOn), 1, path)
   assert.equal(clicksToReach('portfolio', allOn), 2)
   assert.equal(clicksToReach('backtest', allOn), 2)
   assert.equal(clicksToReach('signals', allOff), 1)
