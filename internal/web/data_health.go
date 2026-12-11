@@ -350,6 +350,7 @@ func (s *Server) indexHealth(ctx context.Context, now time.Time, global bool, ex
 		return readFailure(d.Domain, d.Label, d.Group, err)
 	}
 	total, covered, current := 0, 0, 0
+	var lagging []string
 	for _, def := range ds.StrategyIndices() {
 		if (def.Global != nil) != global {
 			continue
@@ -362,6 +363,10 @@ func (s *Server) indexHealth(ctx context.Context, now time.Time, global bool, ex
 		}
 		if last != "" && last >= d.Expected {
 			current++
+		} else if last == "" {
+			lagging = append(lagging, def.Name+"（没有日线）")
+		} else {
+			lagging = append(lagging, def.Name+"（停在 "+last+"）")
 		}
 	}
 	d.Coverage = job.Ratio(current, total)
@@ -373,7 +378,7 @@ func (s *Server) indexHealth(ctx context.Context, now time.Time, global bool, ex
 	case current == 0:
 		d.Status, d.Detail = job.HealthStale, fmt.Sprintf("%d 个指数的日线都停在 %s 之前", covered, d.Expected)
 	case current < total:
-		d.Status, d.Detail = job.HealthPartial, fmt.Sprintf("%d / %d 个指数已更新到 %s", current, total, d.Expected)
+		d.Status, d.Detail = job.HealthPartial, fmt.Sprintf("%d / %d 个指数已更新到 %s；落后：%s", current, total, d.Expected, laggingSummary(lagging, 3))
 	default:
 		d.Status = job.HealthOK
 	}
@@ -506,6 +511,9 @@ func (s *Server) cryptoHealth(ctx context.Context, now time.Time) (job.HealthDom
 	}
 	f.classify()
 	d.Latest, d.Coverage = f.Latest, job.Ratio(f.Current, f.Total)
+	if len(f.Lagging) > 0 {
+		d.Detail = fmt.Sprintf("%d / %d 组交易对 × 周期已是最新；落后：%s", f.Current, f.Total, laggingSummary(f.Lagging, 3))
+	}
 	switch f.Status {
 	case "missing":
 		d.Status = job.HealthMissing
@@ -520,6 +528,14 @@ func (s *Server) cryptoHealth(ctx context.Context, now time.Time) (job.HealthDom
 		d.Fix = &job.HealthFix{Action: "sync.crypto", Label: "同步加密行情", Estimate: "约 1–5 分钟"}
 	}
 	return d, true
+}
+
+// laggingSummary 列出前 n 项，其余写“等 N 项”。
+func laggingSummary(items []string, n int) string {
+	if len(items) <= n {
+		return strings.Join(items, "、")
+	}
+	return strings.Join(items[:n], "、") + fmt.Sprintf(" 等 %d 项", len(items))
 }
 
 // syncingDomains：后台任务正在补齐的数据域（按任务类型）。
