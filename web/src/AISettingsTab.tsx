@@ -238,7 +238,6 @@ function AIUsageGroup() {
               control={<span className="mono text-base font-semibold">{yuan(month.costYuan)}</span>} />
           </>
         )}
-        {usage.note && <p className="setting-note">{usage.note}</p>}
       </div>
     </SettingGroup>
   )
