@@ -67,6 +67,8 @@ export const SCENARIOS = [
       await h.shot('t1')
       const t1 = await h.blockText('last-price')
       h.note(`现价区块（data-ux-block=last-price）：${t0 == null ? '未标记' : `6 秒前「${t0}」→ 现在「${t1}」，${t0 === t1 ? '未变化' : '有变化'}`}`)
+      const status = await h.blockText('quote-status')
+      if (status != null) h.note(`价格旁状态（data-ux-block=quote-status）：「${status}」`)
       for (const [label, re] of [['分时', /分时/], ['五档', /五档|盘口/], ['逐笔', /逐笔/], ['延迟或数据时间', /延迟|已收盘|交易中|数据时间/]]) {
         h.note(`${label}：${(await h.textVisible(re)) ? '可见' : '首屏不可见'}`)
       }

@@ -221,7 +221,7 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, trad
     const ratio = mode === 'hfq' && n > 0 && data.close[n - 1] > 0 ? prices[n - 1] / data.close[n - 1] : 1
     if (live && data.kind !== 'ofund') rows = withLiveDaily(rows, live, ratio)
     if (period !== '1d') rows = aggregateDaily(rows, period === '1w' ? 'week' : 'month')
-    const ohlc = hasK || (live && period === '1d')
+    const ohlc = hasK // 指数等只有收盘价的画折线，当日实时只更新最后一个点
     const markers: KlineMarker[] = []
     if (period === '1d') {
       for (const f of fills) markers.push({ date: f.fillDate, side: f.side, text: f.side === 'buy' ? `买 ${f.qty}` : `卖 ${f.qty}`, price: f.fillPrice,

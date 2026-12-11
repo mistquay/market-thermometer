@@ -97,3 +97,16 @@ test('index quotes are keyed by the prefixed engine code', () => {
   assert.equal(store.get('index:sh000300').name, '沪深300')
   assert.deepEqual(store.get('index:sh000300').bids, [])
 })
+
+test('the same frame delivered to two subscribers is merged once', () => {
+  const store = createQuoteStore()
+  let calls = 0
+  store.subscribe('stock:600519', () => calls++)
+  const frame = { ...full({ seq: 7, recvAt: 70 }), full: true }
+  assert.equal(store.apply(frame, 71), true)
+  assert.equal(store.apply(frame, 72), false)
+  const delta = { kind: 'stock', code: '600519', price: 1503, seq: 8, recvAt: 80 }
+  assert.equal(store.apply(delta, 81), true)
+  assert.equal(store.apply(delta, 82), false)
+  assert.equal(calls, 2)
+})

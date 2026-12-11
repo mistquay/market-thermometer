@@ -81,6 +81,8 @@ export function mergeQuote(prev: QuoteSnap | undefined, msg: Record<string, unkn
   const fields = pick(msg)
   if (!fields.kind || !fields.code) return prev
   const full = isFullQuote(msg)
+  // 同一笔（同 seq、同收到时间）重复到达：列表与焦点两个订阅共用一个主题时会各收到一次，只合并一次
+  if (prev && prev.seq > 0 && fields.seq === prev.seq && (fields.recvAt ?? prev.recvAt) === prev.recvAt) return prev
   if (!full) {
     if (!prev) return prev
     if (fields.seq !== undefined && prev.seq > 0 && fields.seq < prev.seq) return prev
