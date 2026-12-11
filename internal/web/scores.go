@@ -66,6 +66,13 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	// v4 P18：按数据版本缓存（见 overview_cache.go）；版本在读数据之前算，读的过程中有写入时下一次请求一定重算。
+	version := s.overviewVersion(p.Version(), datasource.LatestFinalDate(s.now()))
+	cacheKey := version + "#" + r.URL.Query().Get("recent")
+	if body, ok := s.overviewCache.get(cacheKey); ok {
+		writeJSONBytes(w, body)
+		return
+	}
 	days, err := s.store.Scores(r.Context(), market.CN.ID, p.Version(), "", "")
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
@@ -165,7 +172,19 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		}
 		out["recent"] = recent
 	}
-	writeJSON(w, http.StatusOK, out)
+	body, err := json.Marshal(normalizeListJSON(out))
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	body = append(body, '\n')
+	// 温度或仓位被挡住时，原因与重试时间来自数据源健康状态（不在数据版本里），不缓存。
+	_, tBlocked := out["temperatureBlocked"]
+	_, pBlocked := out["positionBlocked"]
+	if !tBlocked && !pBlocked && inputsErr == nil {
+		s.overviewCache.put(version, cacheKey, body)
+	}
+	writeJSONBytes(w, body)
 }
 
 // scores：按列返回历史得分，供历史页画图。

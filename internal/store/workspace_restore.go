@@ -46,6 +46,7 @@ type workspaceMerge struct {
 
 // RestoreWorkspace runs preview against the same transaction as a merge, rolling back the preview.
 func (s *Store) RestoreWorkspace(ctx context.Context, backup WorkspaceBackup, selected []string, preview bool, confirmed string, now time.Time) (WorkspaceReport, error) {
+	defer s.bumpData()
 	var out WorkspaceReport
 	if backup.SchemaVersion != WorkspaceVersion {
 		return out, invalidWorkspace("仅支持版本 %d 的投研工作区备份", WorkspaceVersion)
