@@ -465,10 +465,11 @@ func parseTencentQuote(kind, code, text string, now time.Time) (LiveQuote, error
 	}, nil
 }
 
+// errTencentQuotesEmpty：腾讯批量报价 HTTP 200，但请求的代码一个都没解析出来（键格式变化、全部查无此代码等）。
+// 作为失败返回，让实时行情源健康统计如实记为失败，而不是“请求成功、推送为空”。
+var errTencentQuotesEmpty = errors.New("腾讯批量报价解析出 0 条")
+
 func (p *tdxIntradayPool) fetchTencentQuotes(ctx context.Context, requests []job.StockQuoteRequest, now time.Time) (map[string]LiveQuote, error) {
-	if len(requests) == 0 {
-		return map[string]LiveQuote{}, nil
-	}
 	parts := make([]string, 0, len(requests))
 	lookup := make(map[string]job.StockQuoteRequest, len(requests))
 	for _, request := range requests {
@@ -480,20 +481,34 @@ func (p *tdxIntradayPool) fetchTencentQuotes(ctx context.Context, requests []job
 		parts = append(parts, key)
 		lookup[key] = request
 	}
+	if len(parts) == 0 {
+		return map[string]LiveQuote{}, nil
+	}
 	u := fmt.Sprintf("https://qt.gtimg.cn/q=%s", strings.Join(parts, ","))
 	body, err := ds.GetBodyOnce(ctx, p.http, u, nil)
 	if err != nil {
 		return nil, err
 	}
+	result := parseTencentQuotes(string(body), lookup, now)
+	if len(result) == 0 {
+		// HTTP 层已按 200 记了一次成功，这里改记为失败，数据源健康不再显示 100%。
+		ds.RecordSourceEmpty(u)
+		return nil, fmt.Errorf("%w（请求 %d 只）", errTencentQuotesEmpty, len(parts))
+	}
+	return result, nil
+}
+
+// parseTencentQuotes 解析腾讯批量报价响应：每行形如 v_sh600519="1~贵州茅台~600519~…";，行间有换行。
+// lookup 的键是 sh600519 这样的“市场前缀+代码”；返回 kind:code → 报价。查无此代码的 v_pv_none_match 等行忽略。
+func parseTencentQuotes(body string, lookup map[string]job.StockQuoteRequest, now time.Time) map[string]LiveQuote {
 	result := make(map[string]LiveQuote, len(lookup))
-	for _, line := range strings.Split(string(body), ";") {
+	for line := range strings.SplitSeq(body, ";") {
 		start := strings.IndexByte(line, '"')
 		end := strings.LastIndexByte(line, '"')
 		if start < 0 || end <= start {
 			continue
 		}
-		key := strings.TrimPrefix(strings.TrimSpace(line[:start]), "v_")
-		request, ok := lookup[key]
+		request, ok := lookup[tencentQuoteKey(line[:start])]
 		if !ok {
 			continue
 		}
@@ -501,7 +516,14 @@ func (p *tdxIntradayPool) fetchTencentQuotes(ctx context.Context, requests []job
 			result[request.Kind+":"+request.Code] = quote
 		}
 	}
-	return result, nil
+	return result
+}
+
+// tencentQuoteKey 把行首的 `v_sh600519=`、` sh600519 = ` 这类键规范化为 sh600519。
+func tencentQuoteKey(raw string) string {
+	key, _, _ := strings.Cut(raw, "=")
+	key = strings.TrimPrefix(strings.TrimSpace(key), "v_")
+	return strings.ToLower(strings.TrimSpace(key))
 }
 
 func (s *Server) loadSecurityQuotes(ctx context.Context, requests []job.StockQuoteRequest) (map[string]any, error) {

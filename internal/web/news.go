@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"net/url"
@@ -135,7 +136,7 @@ func (s *Server) newsQuotes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	quotes, err := s.intraday.fetchTencentQuotes(r.Context(), requests, s.now())
-	if err != nil {
+	if err != nil && !errors.Is(err, errTencentQuotesEmpty) { // 解析出 0 条（如全部查无此代码）按空结果返回
 		writeErr(w, http.StatusBadGateway, "行情源暂时不可用")
 		return
 	}
