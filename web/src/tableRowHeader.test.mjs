@@ -4,7 +4,7 @@ import test from 'node:test'
 
 // V12（方案 12.3）：表格行表头 <th scope="row"> 属于数据行，用面板底色，不用表头底色。
 // WP-9 遗留的 13 个表格曾经因为 `.table th` 的表头背景，让每行第一格变成一块灰底。
-const styles = readFileSync(new URL('./styles.css', import.meta.url), 'utf8')
+const styles = readFileSync(new URL('./styles.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
 
 /** 取选择器（逗号分隔中的任一项）恰好等于 selector 的规则块的声明。 */
 function declarations(selector) {
