@@ -15,7 +15,7 @@ const SEC_LINK = 'a[href*="#/quote"],a[href*="#/watch"]'
 // v4 场景用到的定位与常量
 const NAV_LINK = (label) => [`[data-ux-block="top-nav"] a:has-text("${label}")`, `nav[aria-label="一级导航"] a:has-text("${label}")`, `header a:has-text("${label}")`]
 const CLOUD_ROOT = ['[data-ux-block="cloud"]', '[data-ux-block="cloud-map"]']
-const AI_CITES = ':is([data-ux-block="ai-insight"]) :is([data-cite],[data-citation],[data-ux-block="ai-cite"],sup)'
+const AI_CITES = ':is([data-ux-block="ai-insight"]) :is([data-cite],[data-citation],[data-ux-block="ai-cite"],sup,button[aria-describedby])'
 const AI_VERDICT = { cited: '带引用', rule: '规则摘要', unmarked: '未标注' }
 const NL_SCREEN = '市值 100 亿以上、股息率 3% 以上、近 20 天没怎么跌的银行股'
 const PALETTE_QUERIES = [
@@ -390,13 +390,15 @@ export const SCENARIOS = [
         if (help.status === 'not-wired') h.markStatus('not-live', '就地帮助 ⓘ（P3 组件，各页面包挂载）：首页没有 data-help-key')
       } else {
         await h.click(trigger, '点开第一个面板的 ⓘ')
-        const pop = await h.find(['[data-ux-block="help-tip"]', '[role=tooltip]', '[role=dialog]'], { timeout: 2000 })
+        // P3：ⓘ 按钮的 aria-controls 指向它的浮层（role=dialog）。
+        const popId = await trigger.getAttribute('aria-controls').catch(() => null)
+        const pop = await h.find([...(popId ? [`[id="${popId}"]`] : []), '[data-ux-block="help-tip"]', '[role=dialog]:not(dialog[aria-label="投研命令面板"])', '[role=tooltip]'], { timeout: 2000 })
         const text = pop ? (await pop.innerText().catch(() => '')).replace(/\s+/g, ' ') : ''
         h.note(pop ? `ⓘ 内容：${/怎么帮你买卖|帮你买卖|怎么用/.test(text) ? '有' : '没有'}“怎么帮你买卖”；${text.slice(0, 100)}` : 'ⓘ 点开后没有浮层')
         if (pop) await h.shot('help-tip')
         await h.page.keyboard.press('Escape')
       }
-      const pageHelp = await h.find(['[data-ux-block="page-help"]', 'main button:has-text("这页怎么用")'], { timeout: 1000 })
+      const pageHelp = await h.find(['[data-page-help]', '[data-ux-block="page-help"]', 'main button:has-text("这页怎么用")'], { timeout: 1000 })
       h.note(`页面标题旁“这页怎么用”：${pageHelp ? '有' : '没有'}`)
     },
   },
@@ -447,7 +449,8 @@ export const SCENARIOS = [
         h.note('只读模式：未改设置，撤销与刷新后生效未验证（UX_ALLOW_WRITE=1 时在临时实例上验证）')
         return
       }
-      const sw = await h.find(['[data-ux-block="setting-row"]:has-text("资讯源") [role=switch]', '[data-ux-block="setting-row"]:has-text("新闻源") [role=switch]'], { timeout: 2000 })
+      const SOURCE_SWITCH = ['[data-setting-key]:has-text("资讯源") [role=switch]', '[data-setting-key]:has-text("新闻源") [role=switch]', '[data-ux-block="setting-row"]:has-text("资讯源") [role=switch]']
+      const sw = await h.find(SOURCE_SWITCH, { timeout: 2000 })
       if (!sw) return h.note('没有找到资讯源开关（P7 的设置行与开关尚未上线）')
       const before = await sw.getAttribute('aria-checked')
       await h.click(sw, '关掉一个资讯源')
@@ -455,7 +458,7 @@ export const SCENARIOS = [
       h.note(`改完后撤销入口：${undo ? '有' : '没有'}`)
       await h.page.reload({ waitUntil: 'domcontentloaded' })
       await h.settle()
-      const again = await h.find(['[data-ux-block="setting-row"]:has-text("资讯源") [role=switch]', '[data-ux-block="setting-row"]:has-text("新闻源") [role=switch]'], { timeout: 5000 })
+      const again = await h.find(SOURCE_SWITCH, { timeout: 5000 })
       const after = again ? await again.getAttribute('aria-checked') : null
       h.note(`刷新后：${after != null && after !== before ? '仍生效' : '没有生效或找不到开关'}`)
       if (again && after !== before) await again.click() // 还原
@@ -531,7 +534,9 @@ export const SCENARIOS = [
           await cite.scrollIntoViewIfNeeded().catch(() => {})
           await cite.hover().catch(() => {})
           await h.page.waitForTimeout(400)
-          const tip = h.page.locator('[role=tooltip]').first()
+          // P2：引用按钮的 aria-describedby 指向它自己的 role=tooltip；没有时取可见的 tooltip 或 title。
+          const tipId = await cite.getAttribute('aria-describedby')
+          const tip = tipId ? h.page.locator(`[id="${tipId}"]`) : h.page.locator('[role=tooltip]:visible').first()
           const tipText = (await tip.isVisible().catch(() => false)) ? await tip.innerText() : (await cite.getAttribute('title')) ?? ''
           h.note(`引用 ${i + 1}「${(await cite.innerText().catch(() => '')).trim().slice(0, 20)}」悬停：${tipText.replace(/\s+/g, ' ').slice(0, 80) || '没有原值与来源'}`)
           if (tipText) hovered += 1

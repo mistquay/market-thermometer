@@ -140,13 +140,21 @@ export function extractPage(args) {
     const card = host.closest('[data-ux-block="ai-insight"]') || host.closest(PANEL_SEL)
     if (card && card !== document.body) aiRoots.add(card)
   }
-  const aiCards = Array.from(aiRoots).map((card) => ({
-    where: whereOf(card) || clean(card.getAttribute('aria-label') || ''),
-    text: clean(card.innerText).slice(0, 300),
-    cites: card.querySelectorAll('[data-cite],[data-citation],[data-ux-block="ai-cite"],sup,cite').length,
-    rule: /规则摘要/.test(card.innerText) || card.getAttribute('data-ai-source') === 'rule',
-    source: card.getAttribute('data-ai-source') || '',
-  }))
+  // 引用：P2 的 AIInsight 把每个 [F#] 渲染成带 aria-describedby 的小按钮（指向 role=tooltip 的原值、日期、来源）；
+  // 也认 data-cite / data-citation / ai-cite / sup。模式：P2 在卡片头上标 data-insight-mode="ai|rule"。
+  const aiCards = Array.from(aiRoots).map((card) => {
+    const modeEl = card.querySelector('[data-insight-mode]')
+    const source = (modeEl && modeEl.getAttribute('data-insight-mode')) || card.getAttribute('data-ai-source') || ''
+    const cites = Array.from(card.querySelectorAll('[data-cite],[data-citation],[data-ux-block="ai-cite"],sup,button[aria-describedby]'))
+      .filter((el) => !el.matches('button[aria-describedby]') || !!document.getElementById(el.getAttribute('aria-describedby') || '')?.matches('[role=tooltip]'))
+    return {
+      where: whereOf(card) || clean(card.getAttribute('aria-label') || ''),
+      text: clean(card.innerText).slice(0, 300),
+      cites: cites.length,
+      rule: /规则摘要/.test(card.innerText) || source === 'rule',
+      source,
+    }
+  })
 
   // 保存按钮：可见 button 文字含“保存”（“保存后立即生效”这类说明文字不是按钮，不算）。
   const saveButtons = Array.from(root.querySelectorAll('button,[role=button],input[type=submit]'))

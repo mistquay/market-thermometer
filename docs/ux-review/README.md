@@ -6,7 +6,7 @@
 - 评审报告：`docs/ux-review/YYYY-MM-DD-<说明>.md`。截图不进仓库：存放在开发机或 PR 评论里能看到的位置，报告写明存放位置和文件名。
 - 第一份基线：[`2026-12-10-baseline.md`](2026-12-10-baseline.md)（当前 `main`，d859c59）。
 - v3 全量基线：[`2026-12-11-baseline.md`](2026-12-11-baseline.md)（V0–V16 全部合入后，`main` 524c364）。
-- v4 基线：[`2026-12-11-v4-baseline.md`](2026-12-11-v4-baseline.md)（v4 打磨开工前，`main` 86fc8a3；S11–S19 与性能）。
+- v4 基线：[`2026-12-11-v4-baseline.md`](2026-12-11-v4-baseline.md)（v4 打磨开工前，`main` d567642；S11–S19 与性能）。
 - v4 P0 新增：场景 S11–S19（第 8 节）、维度 H 可发现性与 I AI 可核对（第 3 节）、方案 11.4 的自动检查（第 5 节）、性能脚本 `tools/ux-review/perf.mjs`（第 7 节）。
 
 ---
@@ -101,7 +101,7 @@ v4 P0 按方案 11.4 加了下面几项（同样在 `checks.mjs`，单测在同�
 | 原始错误串（扩充） | 加上任务日志里的英文错误：`deadline exceeded`、`EOF`、`dial tcp`、`Client.Timeout exceeded`、`TLS handshake timeout`、`status code 4xx/5xx`。长串优先：已算作 `context deadline exceeded`、`unexpected EOF` 的位置不重复计数。S8 无论顶栏状态点是否存在都会打开 `#/system/data` 整页检查（“当前任务”日志在这里） | P1 |
 | 原始 JSON | 页面上直接摊开 `{"key":…}`（例如操作记录把审计明细原样显示） | P2 |
 | 帮助条目 | 每个**面板级** `data-ux-block`（本身是 section、article、.panel 等容器，或内部有标题）应有帮助条目：区块自身或内部（面板标题的 ⓘ）带 `data-help-key`。条目级标记（每条资讯、每张卡片、单个数字等，见 `ITEM_LEVEL_BLOCKS`）不要求。整页没有任何 `data-help-key` 时记“未接入”，不逐块报问题；部分接入时列出缺的面板 | P2（未接入只记录） |
-| AI 卡片 | AI 卡片（`data-ux-block="ai-insight"`，或写着“AI 解读 / 规则摘要”的小标签所在面板）要么有引用标记（`[data-cite]`、`[data-citation]`、`data-ux-block="ai-cite"`、`sup`），要么标了“规则摘要”（文字或 `data-ai-source="rule"`） | P1 |
+| AI 卡片 | AI 卡片（`data-ux-block="ai-insight"`，或写着“AI 解读 / 规则摘要”的小标签所在面板）要么有引用标记（P2 `AIInsight` 的引用小按钮：`aria-describedby` 指向 `role=tooltip`；也认 `[data-cite]`、`[data-citation]`、`data-ux-block="ai-cite"`、`sup`），要么是规则版（卡片头 `data-insight-mode="rule"`，或文字“规则摘要”） | P1 |
 | 设置页保存按钮 | 设置页每个分组里，可见且文字含“保存”的按钮 ≤1 个（“保存后立即生效”这类说明文字不算） | P2 |
 | 英文原生文件框 | 可见、有尺寸、不透明且没用 `sr-only` 隐藏的 `input[type=file]`（浏览器会画出 “Choose File / No file chosen”），任何页面都检查 | P2 |
 | 外壳请求与首屏 API | 每次导航（`goto` 或点击）期间发出的请求：外壳接口（`auth/status`、`config`、`modules`、`market/status`、`jobs/current`、`data/health`、`news`、`news/counts`、`alerts/logs`、`alerts/watch-status`、`bootstrap`，重复的都计入）>1 个；首页首屏 API（不含 `/api/stream` 与 AI 流）>6 个。注意资讯页自己的 `/api/news` 也按外壳计，资讯页的外壳数偏高 1–2 个 | P2 |
@@ -153,13 +153,13 @@ v4 P0 按方案 11.4 加了下面几项（同样在 `checks.mjs`，单测在同�
 | `top-nav` / `top-nav-more` | 顶栏一级导航 / 宽度不到 1440 时的“更多 ▾”（P5，PR #53）；加密与预测路由为 `#/markets/crypto`、`#/markets/perp`、`#/markets/predict` | S11、S17 | P5 |
 | `cloud` / `cloud-map` / `cloud-sidebar` / `cloud-leaders` | 云图页根元素 / 矩形树图容器 / 左栏（范围、涨平跌、成交额、较昨日、刷新时间）/ 领涨领跌一级行业一句话 | S11、S12、perf | P6 |
 | `cloud-tile` / `cloud-tooltip` | 个股格（DOM 实现时）/ 悬停浮窗；浮窗带 `data-sort`（当前排序）、`data-pinned="true|false"` | S12 | P6 |
-| `data-help-key`（属性） | 面板标题的 ⓘ 按钮（或面板根元素），值为帮助注册表的键（与 `data-ux-block` 一致） | 帮助条目检查、S13 | P3 组件，各页面包挂载 |
-| `help-tip` / `page-help` | ⓘ 点开的浮层 / 页面标题旁“这页怎么用” | S13 | P3 |
+| `data-help-key`（属性） | P3（PR #55）：`Panel` 传 `helpKey` 时写在面板 `section` 上，ⓘ 按钮（`.help-tip-btn`）也带同一个键，值为帮助注册表的键（与 `data-ux-block` 一致）；ⓘ 的 `aria-controls` 指向 `role=dialog` 浮层 | 帮助条目检查、S13 | P3 组件，各页面包挂载 |
+| `data-page-help`（属性） | 页面标题旁“这页怎么用”按钮（P3 `PageHelp`，值为页面键） | S13 | P3 |
 | `onboarding` | 首页上手清单小卡（文字含“上手 4/7”这类进度） | S13 | P14 |
-| `ai-insight` | AI 卡片根元素；带 `data-ai-source="model|rule"`，规则版显示“规则摘要” | S16、AI 卡片检查 | P2 组件，各页面包挂载 |
-| `ai-cite`（或 `data-cite` 属性） | AI 卡片里每个引用；悬停显示原值、日期、来源（`role=tooltip` 或 `title`） | S16 维度 I | P2 |
+| `ai-insight` | AI 卡片根元素（P2 `AIInsight`，PR #52）；卡片头的模式标记带 `data-insight-mode="ai|rule"`，规则版显示“规则摘要” | S16、AI 卡片检查 | P2 组件，各页面包挂载 |
+| 引用小按钮 | AI 卡片里每个 `[F#]` 引用是带 `aria-describedby` 的按钮，指向自己的 `role=tooltip`（原值、日期、来源） | S16 维度 I | P2 |
 | `ai-drawer` | 问 AI 抽屉根元素 | S19 | P13 |
-| `setting-row` / `undo` | 设置页每一行（名称 + 说明 + 右侧控件，开关用 `role=switch`）/ 改动后的“撤销”提示 | S14 | P3、P7 |
+| `data-setting-key`（属性） / 撤销 | P3 `SettingRow`：每一行带 `data-setting-key`，开关是 `role=switch`；即时生效后提示里有“撤销”按钮（5 秒） | S14 | P3、P7 |
 | `nl-screener` / `condition-chip` / `nl-unsupported` | 一句话选股输入框容器 / 生成的每个条件片 / 不支持说法的提示 | S15 | P11 |
 | `predict-events` / `predict-event` | Polymarket 事件列表 / 每个事件 | S17 | P15 |
 
