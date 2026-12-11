@@ -375,6 +375,7 @@ func (e *Engine) pollKeys(ctx context.Context, lane Lane, keys []Key, every time
 	if trading && lane == LaneFocus {
 		race = e.startRace(ctx, keys)
 	}
+	cycleStart := time.Now()
 	result, primaryOK := e.fetch(ctx, lane, keys, !trading, func(chunk map[Key]Quote) { e.ingest(chunk, trading, false) })
 	if ctx.Err() != nil {
 		return every
@@ -390,7 +391,7 @@ func (e *Engine) pollKeys(ctx context.Context, lane Lane, keys []Key, every time
 	if len(result) == 0 {
 		err = errEmpty
 	}
-	e.stats.record(e.now(), err, e.sourceLabel(result))
+	e.stats.record(e.now(), time.Since(cycleStart), err, e.sourceLabel(result))
 	e.markFirstFrames(lane, keys, result, trading, feed)
 	if race != nil {
 		e.ingestAhead(<-race)

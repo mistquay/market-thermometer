@@ -107,7 +107,7 @@ func (h *LiveQuoteHub) scheduleEngineSyncLocked() {
 }
 
 func engineStats(s quote.Stats) QuoteStats {
-	return QuoteStats{Samples: s.Samples, Successes: s.Successes, LastAt: s.LastAt, LastErr: s.LastErr, LastErrAt: s.LastErrAt}
+	return QuoteStats{Samples: s.Samples, Successes: s.Successes, LastMs: s.LastMs, LastAt: s.LastAt, LastErr: s.LastErr, LastErrAt: s.LastErrAt}
 }
 
 // QuoteSourceLabel 返回实时行情实际使用的源（数据健康中心展示）。

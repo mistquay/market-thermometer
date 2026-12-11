@@ -14,6 +14,7 @@ type Stats struct {
 	Samples   int       `json:"samples"`
 	Successes int       `json:"successes"`
 	LastAt    time.Time `json:"lastAt"`
+	LastMs    int64     `json:"lastMs"` // 最近一轮取快照的耗时（含换源）
 	LastErr   string    `json:"lastErr,omitempty"`
 	LastErrAt time.Time `json:"lastErrAt"`
 	Source    string    `json:"source"` // 最近一轮实际使用的源
@@ -28,17 +29,18 @@ type statsRing struct {
 	mu        sync.Mutex
 	samples   []statsSample
 	lastAt    time.Time
+	lastMs    int64
 	lastErr   string
 	lastErrAt time.Time
 	source    string
 }
 
-func (r *statsRing) record(now time.Time, err error, source string) {
+func (r *statsRing) record(now time.Time, elapsed time.Duration, err error, source string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.trim(now)
 	r.samples = append(r.samples, statsSample{at: now, ok: err == nil})
-	r.lastAt = now
+	r.lastAt, r.lastMs = now, elapsed.Milliseconds()
 	if err != nil {
 		r.lastErr, r.lastErrAt = err.Error(), now
 	} else if source != "" {
@@ -58,7 +60,7 @@ func (r *statsRing) snapshot(now time.Time) Stats {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.trim(now)
-	out := Stats{Samples: len(r.samples), LastAt: r.lastAt, Source: r.source}
+	out := Stats{Samples: len(r.samples), LastAt: r.lastAt, LastMs: r.lastMs, Source: r.source}
 	for _, s := range r.samples {
 		if s.ok {
 			out.Successes++
