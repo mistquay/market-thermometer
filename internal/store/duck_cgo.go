@@ -9,6 +9,7 @@ import "C"
 
 import (
 	"database/sql"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,6 +28,9 @@ func openAnalyticalDB(path string) (*sql.DB, error) {
 			}
 		}
 		dsn = filepath.ToSlash(path)
+		if limit := duckMemoryLimit(); limit != "" {
+			dsn += "?memory_limit=" + url.QueryEscape(limit) // 见 duck_memory.go：跟随容器内存限制
+		}
 	}
 	db, err := sql.Open("duckdb", dsn)
 	if err != nil {
