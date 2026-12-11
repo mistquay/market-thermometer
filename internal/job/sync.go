@@ -55,6 +55,7 @@ type Runner struct {
 	runtimeCfg          atomic.Pointer[runtimeCfg]
 	fallbacks           atomic.Int64 // 本次同步回退到次级数据源的次数
 	peFallback          func(context.Context, time.Time, time.Time, time.Time) ([]ds.Point, error)
+	fullNames           func(context.Context, []string) (map[string]string, error) // 通达信清单名称被截断时取全称（腾讯报价）
 	indexFallback       func(context.Context, string, bool, time.Time, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 	globalIndexFallback func(context.Context, ds.GlobalMarketDef, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 	strategyIndexLoads  singleflight.Group
