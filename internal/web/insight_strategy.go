@@ -40,7 +40,7 @@ var trackTierName = map[string]string{tierTrust: "值得信", tierWatch: "待观
 func init() {
 	registerInsightKind(func(s *Server) insight.Kind {
 		return insight.Kind{
-			Name: "track_overview", Label: "信号战绩解读", DailyLimit: InsightLimitBacktestNote, Refresh: 6 * time.Hour,
+			Name: "track_overview", Label: "信号战绩解读", DailyLimit: InsightLimitBacktestNote, Refresh: 0,
 			Instruction: "解读这张信号战绩表：先说各档各有几类，再点名哪类信号跑赢了基线、哪类跑输、上线样本够不够；" +
 				"分档是固定规则给的，只解释不改动；不要评价现在该不该买卖。",
 			Subject: trackOverviewSubject,
@@ -50,7 +50,7 @@ func init() {
 	})
 	registerInsightKind(func(s *Server) insight.Kind {
 		return insight.Kind{
-			Name: "backtest_explain", Label: "回测收益解释", DailyLimit: InsightLimitBacktestNote, Refresh: 6 * time.Hour, MaxTokens: 700,
+			Name: "backtest_explain", Label: "回测收益解释", DailyLimit: InsightLimitBacktestNote, Refresh: 0, MaxTokens: 700,
 			Instruction: "解释这次回测为什么赚或亏：结合按年收益和贡献最大的几次调仓，说清收益主要来自哪几年、哪几次调仓，" +
 				"和对照比差在哪里；只解释历史结果，不评价现在该不该买卖，不改回测结论。",
 			Subject: backtestExplainSubject,
@@ -180,9 +180,9 @@ func trackRows(p *facts.Pack) ([]*trackFactRow, map[string]facts.Fact) {
 	return order, plain
 }
 
-func citeRef(f facts.Fact) string { return "[" + f.ID + "]" }
+func stratCite(f facts.Fact) string { return "[" + f.ID + "]" }
 
-func ppText(v float64) string { return facts.Signed(v, 1) + " 个百分点" }
+func stratPP(v float64) string { return facts.Signed(v, 1) + " 个百分点" }
 
 // trackOverviewRule 是“AI 解读这张表”的规则模板（纯函数，单测覆盖）。
 func trackOverviewRule(p *facts.Pack) string {
@@ -192,11 +192,11 @@ func trackOverviewRule(p *facts.Pack) string {
 		return "结论：还没有可统计的信号。"
 	}
 	var head strings.Builder
-	head.WriteString("结论：" + facts.Count(all.Value) + " 类信号" + citeRef(all) + "里")
+	head.WriteString("结论：" + facts.Count(all.Value) + " 类信号" + stratCite(all) + "里")
 	var parts []string
 	for _, tier := range []string{tierTrust, tierWatch, tierAvoid} {
 		if f, ok := plain[trackTierCountLabel[tier]]; ok {
-			parts = append(parts, trackTierName[tier]+" "+facts.Count(f.Value)+" 类"+citeRef(f))
+			parts = append(parts, trackTierName[tier]+" "+facts.Count(f.Value)+" 类"+stratCite(f))
 		}
 	}
 	head.WriteString(strings.Join(parts, "、") + "。")
@@ -210,10 +210,10 @@ func trackOverviewRule(p *facts.Pack) string {
 		}
 		var why []string
 		if row.bt != nil && row.bt.Value > 0 {
-			why = append(why, "回测超额 "+ppText(row.bt.Value)+citeRef(*row.bt))
+			why = append(why, "回测超额 "+stratPP(row.bt.Value)+stratCite(*row.bt))
 		}
 		if row.live != nil && row.live.Value > 0 {
-			why = append(why, "上线后超额 "+ppText(row.live.Value)+citeRef(*row.live))
+			why = append(why, "上线后超额 "+stratPP(row.live.Value)+stratCite(*row.live))
 		}
 		if row.live == nil {
 			why = append(why, "上线样本还不够")
@@ -248,7 +248,7 @@ func trackOverviewRule(p *facts.Pack) string {
 			if f == nil || (row.live != nil && row.live.Value < f.Value) {
 				f, label = row.live, "上线后超额 "
 			}
-			names = append(names, row.name+"（"+label+ppText(f.Value)+citeRef(*f)+"）")
+			names = append(names, row.name+"（"+label+stratPP(f.Value)+stratCite(*f)+"）")
 		}
 		line := "- 跑输基线的：" + strings.Join(names, "、")
 		if len(lag) > 3 {
@@ -262,12 +262,12 @@ func trackOverviewRule(p *facts.Pack) string {
 		minN, okMin := plain[trackMinLabel]
 		line := "- 上线样本："
 		if okMin {
-			line += "满 " + facts.Count(minN.Value) + " 次" + citeRef(minN) + "到期才给上线比率，"
+			line += "满 " + facts.Count(minN.Value) + " 次" + stratCite(minN) + "到期才给上线比率，"
 		}
 		if suff.Value == 0 {
-			line += "目前还没有一类够数" + citeRef(suff)
+			line += "目前还没有一类够数" + stratCite(suff)
 		} else {
-			line += "目前够数的有 " + facts.Count(suff.Value) + " 类" + citeRef(suff)
+			line += "目前够数的有 " + facts.Count(suff.Value) + " 类" + stratCite(suff)
 		}
 		var most *trackFactRow
 		for _, row := range rows {
@@ -276,7 +276,7 @@ func trackOverviewRule(p *facts.Pack) string {
 			}
 		}
 		if most != nil {
-			line += "；还在累计的里面最多的是" + most.name + "，已累计 " + facts.Count(most.count.Value) + " 次" + citeRef(*most.count)
+			line += "；还在累计的里面最多的是" + most.name + "，已累计 " + facts.Count(most.count.Value) + " 次" + stratCite(*most.count)
 		}
 		lines = append(lines, line+"。")
 	}
@@ -312,12 +312,12 @@ func backtestBaseline(name string) string {
 
 var backtestShortName = map[string]string{"thermometer": "纯温度计", "layered": "分层持仓", "valuation": "纯估值档", "ma200": "200日均线", "hold": "买入持有"}
 
-const defaultBenchName = "沪深300价格指数"
+const btDefaultBenchName = "沪深300价格指数"
 
 // backtestBreakdowns 给温度计回测的每个策略算收益拆解（/api/backtest 返回，回测页结论卡下展示）。
 // 基准优先用接口对齐的基准序列（全收益指数），否则用“买入持有”的净值（沪深300 价格指数）。
 func backtestBreakdowns(res backtest.Result) map[string]backtest.Breakdown {
-	bench, name := benchSeries(res)
+	bench, name := btBenchSeries(res)
 	out := make(map[string]backtest.Breakdown, len(res.Strategies))
 	for _, st := range res.Strategies {
 		lag := res.Config.ExecLag
@@ -331,17 +331,17 @@ func backtestBreakdowns(res backtest.Result) map[string]backtest.Breakdown {
 	return out
 }
 
-func benchSeries(res backtest.Result) ([]float64, string) {
+func btBenchSeries(res backtest.Result) ([]float64, string) {
 	if len(res.Benchmark) == len(res.Dates) && len(res.Dates) > 0 {
 		name := res.BenchmarkName
 		if name == "" {
-			name = defaultBenchName
+			name = btDefaultBenchName
 		}
 		return res.Benchmark, name
 	}
 	for _, st := range res.Strategies {
 		if st.Name == "hold" {
-			return st.Equity, defaultBenchName
+			return st.Equity, btDefaultBenchName
 		}
 	}
 	return nil, ""
@@ -352,7 +352,7 @@ const (
 	btTotal     = "累计收益"
 	btMaxDD     = "最大回撤"
 	btExposure  = "平均仓位"
-	btSwitches  = "调仓次数"
+	btSwitches  = "目标仓位变动次数"
 	btBaseCAGR  = "对照年化收益"
 	btBaseDiff  = "比对照年化多（负数为少）"
 	btBeatYears = "跑赢基准的年数"
@@ -409,7 +409,7 @@ func backtestExplainFacts(res backtest.Result, br map[string]backtest.Breakdown,
 	p.Add(btMaxDD, pct2(st.MaxDD), facts.UnitPct, res.To, src)
 	p.Add(btExposure, pct2(st.Exposure), facts.UnitPct, res.To, src)
 	b := br[name]
-	p.Add(btSwitches, float64(b.Rebalances), facts.UnitTimes, res.To, src+"，目标仓位变化的次数（含首日建仓）")
+	p.Add(btSwitches, float64(b.Rebalances), facts.UnitTimes, res.To, src+"，含首日建仓；与对比表的“调仓次数”（开平仓）口径不同")
 	if baseName := backtestBaseline(name); baseName != "" {
 		if base := find(baseName); base != nil {
 			p.AddText("对照", "「"+backtestShortName[baseName]+"」"+base.Label, res.To, src)
@@ -419,7 +419,7 @@ func backtestExplainFacts(res backtest.Result, br map[string]backtest.Breakdown,
 	}
 	benchName := b.BenchName
 	if benchName == "" {
-		benchName = defaultBenchName
+		benchName = btDefaultBenchName
 	}
 	beat, lag := 0, 0
 	for _, y := range b.Years {
@@ -543,7 +543,7 @@ func backtestExplainRule(p *facts.Pack) string {
 			head.WriteString(" " + from[:4] + " 年至 " + to[:4] + " 年，")
 		}
 	}
-	head.WriteString("年化 " + facts.Pct(cagr.Value) + citeRef(cagr))
+	head.WriteString("年化 " + facts.Pct(cagr.Value) + stratCite(cagr))
 	if diff, ok := plain[btBaseDiff]; ok {
 		base := "对照"
 		if b, ok := plain["对照"]; ok {
@@ -553,15 +553,15 @@ func backtestExplainRule(p *facts.Pack) string {
 		}
 		switch {
 		case diff.Value >= 0.05:
-			head.WriteString("，比" + base + "多 " + facts.Signed(diff.Value, 1)[1:] + " 个百分点" + citeRef(diff))
+			head.WriteString("，比" + base + "多 " + facts.Signed(diff.Value, 1)[1:] + " 个百分点" + stratCite(diff))
 		case diff.Value <= -0.05:
-			head.WriteString("，比" + base + "少 " + facts.Signed(diff.Value, 1)[len("−"):] + " 个百分点" + citeRef(diff))
+			head.WriteString("，比" + base + "少 " + facts.Signed(diff.Value, 1)[len("−"):] + " 个百分点" + stratCite(diff))
 		default:
-			head.WriteString("，和" + base + "差不多" + citeRef(diff))
+			head.WriteString("，和" + base + "差不多" + stratCite(diff))
 		}
 	}
 	if dd, ok := plain[btMaxDD]; ok {
-		head.WriteString("，最大回撤 " + facts.Pct(dd.Value) + citeRef(dd))
+		head.WriteString("，最大回撤 " + facts.Pct(dd.Value) + stratCite(dd))
 	}
 	head.WriteString("。")
 	lines := []string{head.String()}
@@ -581,9 +581,9 @@ func backtestExplainRule(p *facts.Pack) string {
 	}
 	if best != nil {
 		yearText := func(y *yearRow) string {
-			s := y.year + " 年 " + facts.Pct(y.ret.Value) + citeRef(*y.ret)
+			s := y.year + " 年 " + facts.Pct(y.ret.Value) + stratCite(*y.ret)
 			if y.bench != nil {
-				s += "（基准 " + facts.Pct(y.bench.Value) + citeRef(*y.bench) + "）"
+				s += "（基准 " + facts.Pct(y.bench.Value) + stratCite(*y.bench) + "）"
 			}
 			return s
 		}
@@ -594,7 +594,7 @@ func backtestExplainRule(p *facts.Pack) string {
 		beat, ok1 := plain[btBeatYears]
 		lag, ok2 := plain[btLagYears]
 		if ok1 && ok2 {
-			line += "；跑赢基准 " + facts.Count(beat.Value) + " 年" + citeRef(beat) + "、跑输 " + facts.Count(lag.Value) + " 年" + citeRef(lag)
+			line += "；跑赢基准 " + facts.Count(beat.Value) + " 年" + stratCite(beat) + "、跑输 " + facts.Count(lag.Value) + " 年" + stratCite(lag)
 		}
 		lines = append(lines, line+"。")
 	}
@@ -602,11 +602,11 @@ func backtestExplainRule(p *facts.Pack) string {
 	segText := func(s *btSeg) string {
 		out := s.date + " "
 		if s.from != nil && s.to != nil {
-			out += "仓位 " + facts.Count(s.from.Value) + "%" + citeRef(*s.from) + " → " + facts.Count(s.to.Value) + "%" + citeRef(*s.to) + "，"
+			out += "仓位 " + facts.Count(s.from.Value) + "%" + stratCite(*s.from) + " → " + facts.Count(s.to.Value) + "%" + stratCite(*s.to) + "，"
 		}
-		out += "持有到 " + s.until + " 策略 " + facts.Pct(s.ret.Value) + citeRef(*s.ret)
+		out += "持有到 " + s.until + " 策略 " + facts.Pct(s.ret.Value) + stratCite(*s.ret)
 		if s.bench != nil {
-			out += "（同期基准 " + facts.Pct(s.bench.Value) + citeRef(*s.bench) + "）"
+			out += "（同期基准 " + facts.Pct(s.bench.Value) + stratCite(*s.bench) + "）"
 		}
 		return out
 	}
@@ -625,17 +625,17 @@ func backtestExplainRule(p *facts.Pack) string {
 	if len(top) > 0 {
 		lines = append(lines, "- 贡献最大的调仓："+strings.Join(top, "；")+"。")
 	} else if sw, ok := plain[btSwitches]; ok && sw.Value <= 1 {
-		lines = append(lines, "- 整段只建仓一次、没有再调仓"+citeRef(sw)+"，收益完全跟着指数走。")
+		lines = append(lines, "- 整段只建仓一次、没有再调仓"+stratCite(sw)+"，收益完全跟着指数走。")
 	}
 	if drag != nil {
 		lines = append(lines, "- 拖累最大的一次："+segText(drag)+"。")
 	}
 	if exp, ok := plain[btExposure]; ok {
-		line := "- 平均仓位 " + facts.Count(exp.Value) + "%" + citeRef(exp)
+		line := "- 平均仓位 " + facts.Count(exp.Value) + "%" + stratCite(exp)
 		if sw, ok := plain[btSwitches]; ok {
-			line += "，调仓 " + facts.Count(sw.Value) + " 次" + citeRef(sw)
+			line += "，目标仓位变动 " + facts.Count(sw.Value) + " 次" + stratCite(sw)
 		}
-		lines = append(lines, line+"：仓位低的年份涨不动也跌得少，这是这类规则跑赢或跑输的主要来源。")
+		lines = append(lines, line+"。")
 	}
 	return strings.Join(lines, "\n")
 }

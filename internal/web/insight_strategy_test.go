@@ -10,8 +10,8 @@ import (
 	"market-thermometer/internal/backtest"
 )
 
-// sampleTrackOverview：仓位建议回测跑输、一个选股方案回测跑赢但上线样本不够、资讯上线后跑输，其余样本不足。
-func sampleTrackOverview() trackOverviewResponse {
+// stratSampleTrack：仓位建议回测跑输、一个选股方案回测跑赢但上线样本不够、资讯上线后跑输，其余样本不足。
+func stratSampleTrack() trackOverviewResponse {
 	row := func(label, tier, reason string) trackOverviewRow {
 		return trackOverviewRow{Label: label, Tier: tier, TierReason: reason}
 	}
@@ -34,7 +34,7 @@ func sampleTrackOverview() trackOverviewResponse {
 }
 
 // 规则版自己的数字必须能通过引用核对器（与 AI 版同一把尺子）。
-func assertCitesClean(t *testing.T, text string, p *facts.Pack) {
+func stratAssertCitesClean(t *testing.T, text string, p *facts.Pack) {
 	t.Helper()
 	res := facts.Cite(text, p, facts.Options{})
 	if res.Voided || len(res.Removed) > 0 {
@@ -43,7 +43,7 @@ func assertCitesClean(t *testing.T, text string, p *facts.Pack) {
 }
 
 func TestTrackOverviewRuleTemplate(t *testing.T) {
-	p := trackOverviewFacts(sampleTrackOverview(), "2026-12-11")
+	p := trackOverviewFacts(stratSampleTrack(), "2026-12-11")
 	text := trackOverviewRule(p)
 	for _, want := range []string{
 		"结论：6 类信号[F1]里值得信 0 类[F2]、待观察 3 类[F3]、不建议参考 3 类[F4]。",
@@ -63,11 +63,11 @@ func TestTrackOverviewRuleTemplate(t *testing.T) {
 	if strings.Index(text, "「仓位建议」（回测超额") > strings.Index(text, "「大盘价值」（回测超额") {
 		t.Fatalf("lagging rows not sorted by gap:\n%s", text)
 	}
-	assertCitesClean(t, text, p)
+	stratAssertCitesClean(t, text, p)
 }
 
 func TestTrackOverviewRuleNothingBeatsBaseline(t *testing.T) {
-	data := sampleTrackOverview()
+	data := stratSampleTrack()
 	data.Rows[2].Backtest = trackOverviewStats{Note: "还没算过"}
 	text := trackOverviewRule(trackOverviewFacts(data, "2026-12-11"))
 	if !strings.Contains(text, "- 目前没有一类信号在回测或上线后跑赢基线") {
@@ -88,12 +88,12 @@ func TestTrackOverviewFactsEmpty(t *testing.T) {
 	}
 }
 
-// sampleThermoResult：三年、三个策略；分层持仓先半仓、再满仓、最后两成仓。
-func sampleThermoResult() backtest.Result {
+// stratSampleThermo：三年、三个策略；分层持仓先半仓、再满仓、最后两成仓。
+func stratSampleThermo() backtest.Result {
 	var dates []string
 	for _, y := range []string{"2021", "2022", "2023"} {
 		for i := 0; i < 240; i++ {
-			dates = append(dates, y+"-"+dayPad(1+i/20)+"-"+dayPad(1+i%20))
+			dates = append(dates, y+"-"+stratDayPad(1+i/20)+"-"+stratDayPad(1+i%20))
 		}
 	}
 	n := len(dates)
@@ -141,10 +141,10 @@ func sampleThermoResult() backtest.Result {
 }
 
 func TestBacktestBreakdownsUseHoldAsBenchmark(t *testing.T) {
-	res := sampleThermoResult()
+	res := stratSampleThermo()
 	br := backtestBreakdowns(res)
 	b := br["layered"]
-	if b.BenchName != defaultBenchName || len(b.Years) != 3 || b.Years[0].Bench == nil || b.Rebalances != 3 {
+	if b.BenchName != btDefaultBenchName || len(b.Years) != 3 || b.Years[0].Bench == nil || b.Rebalances != 3 {
 		t.Fatalf("layered breakdown = %+v", b)
 	}
 	if hold := br["hold"]; hold.Rebalances != 1 || hold.Worst != nil {
@@ -157,7 +157,7 @@ func TestBacktestBreakdownsUseHoldAsBenchmark(t *testing.T) {
 }
 
 func TestBacktestExplainRuleTemplate(t *testing.T) {
-	res := sampleThermoResult()
+	res := stratSampleThermo()
 	p := backtestExplainFacts(res, backtestBreakdowns(res), "layered")
 	if p.Empty {
 		t.Fatalf("pack empty: %s", p.Reason)
@@ -177,7 +177,7 @@ func TestBacktestExplainRuleTemplate(t *testing.T) {
 			t.Fatalf("rule text missing %q:\n%s", want, text)
 		}
 	}
-	assertCitesClean(t, text, p)
+	stratAssertCitesClean(t, text, p)
 
 	// 买入持有没有对照、只建仓一次。
 	hold := backtestExplainRule(backtestExplainFacts(res, backtestBreakdowns(res), "hold"))
@@ -212,6 +212,6 @@ func TestStrategyInsightEndpoints(t *testing.T) {
 	}
 }
 
-func dayPad(n int) string {
+func stratDayPad(n int) string {
 	return string(rune('0'+n/10)) + string(rune('0'+n%10))
 }

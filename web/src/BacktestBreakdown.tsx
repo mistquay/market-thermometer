@@ -56,7 +56,7 @@ export function BacktestBreakdown({ breakdown, strategyLabel }: { breakdown: BtB
           </div>
         )}
         <div>
-          <div className="mb-1 text-xs font-semibold text-[var(--ink-2)]">贡献最大的调仓（共调仓 {breakdown.rebalances} 次）</div>
+          <div className="mb-1 text-xs font-semibold text-[var(--ink-2)]">贡献最大的调仓（目标仓位共变动 {breakdown.rebalances} 次，含首日建仓）</div>
           {breakdown.top.length > 0 ? (
             <ol className="m-0 list-decimal space-y-0.5 pl-5 text-xs text-[var(--ink-2)]">
               {breakdown.top.map((r) => <li key={r.date}>{rebalanceText(r, bench)}</li>)}
