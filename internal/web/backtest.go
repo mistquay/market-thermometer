@@ -239,6 +239,7 @@ func (s *Server) runBacktest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"paramsVersion": p.Version(), "activeVersion": active.Version(), "params": p,
 		"elapsedMs": time.Since(start).Milliseconds(), "result": res,
+		"breakdown":  backtestBreakdowns(res), // v4 P12：按年收益与贡献最大的调仓（结论卡下的规则拆解）
 		"sufficient": sufficiency.Sufficient, "reason": sufficiency.Reason,
 	})
 }

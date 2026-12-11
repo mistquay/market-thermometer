@@ -1199,3 +1199,8 @@ export type CloudKline = {
   /** 没有扩展数据时不返回这几列。 */
   open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[]; volume?: (number | null)[]
 }
+// ---- v4 P12：回测收益拆解（POST /api/backtest 的 breakdown，按策略名）----
+export type BtYearReturn = { year: string; ret: number; bench: number | null; days: number; partial: boolean }
+export type BtRebalance = { date: string; until: string; from: number; to: number; ret: number; bench: number | null }
+export type BtBreakdown = { benchName?: string; years: BtYearReturn[]; rebalances: number; top: BtRebalance[]; worst: BtRebalance | null }
+export type BacktestRespWithBreakdown = BacktestResp & { breakdown?: Record<string, BtBreakdown> }

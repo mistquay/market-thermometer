@@ -5,6 +5,7 @@ import type { AIInsight, AIInsightFact } from '../api/types'
 import { useVisibilityPoll } from '../hooks/useVisibilityPoll'
 import { SafeInline } from './SafeMarkdown'
 import { ErrorState } from './StateViews'
+import { HelpTip } from './HelpTip'
 import { factMap, factValue, fallbackNote, insightBadge, shouldPoll, splitCites } from './aiInsightModel'
 
 // v4 P2：统一的 AI 解读卡（方案 8.3）。结论 + 要点；每个 [F#] 引用渲染成可聚焦的小标，悬停或点按显示原值、日期与来源；
@@ -111,6 +112,7 @@ export function AIInsightView({ title, insight, error, busy = false, basisOpen =
       <header className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
         <Sparkles className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden />
         <h3 className="text-[13px] font-semibold text-[var(--ink)]">{title}</h3>
+        <HelpTip helpKey="ai-insight" label={title} />
         {insight && !insight.empty && (
           <span data-insight-mode={insight.mode}
             className={`rounded-full px-2 py-0.5 text-[11px] ${insight.mode === 'ai' ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-[var(--panel-2)] text-[var(--ink-3)]'}`}>
