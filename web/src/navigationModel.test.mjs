@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  LEGACY_ROUTES, PAGE_META, WORKSPACES, activeWorkspaceKey, breadcrumbGroup, breadcrumbLabel, clicksToReach, disabledModuleOf,
-  isPageHash, pageHref, resolveHash, topNavItems, visibleSubpages,
+  LEGACY_ROUTES, PAGE_META, SUB_ROUTE_ALIASES, WORKSPACES, activeWorkspaceKey, breadcrumbGroup, breadcrumbLabel, clicksToReach, disabledModuleOf,
+  foldedNavItems, isPageEnabled, isPageHash, navModules, pageHref, resolveHash, topNavItems, visibleSubpages,
 } from './navigationModel.ts'
 import { MODULE_DEFS, defaultModules, minimalModules, withModuleDefaults } from './moduleCatalog.ts'
 
 const allOn = { backtest: true, portfolio: true, sim: true, notes: true, crypto: true, predict: true }
 const allOff = { backtest: false, portfolio: false, sim: false, notes: false, crypto: false, predict: false }
 
-test('every page belongs to exactly one workspace and all 23 routes are declared once', () => {
-  assert.equal(PAGE_META.length, 23)
+test('every page belongs to exactly one workspace and all 24 routes are declared once', () => {
+  assert.equal(PAGE_META.length, 24)
   const declared = WORKSPACES.flatMap((ws) => ws.pages)
   assert.equal(new Set(declared).size, declared.length, 'no page listed twice')
   assert.deepEqual([...declared].sort(), PAGE_META.map((page) => page.path).sort())
@@ -22,9 +22,11 @@ test('every page belongs to exactly one workspace and all 23 routes are declared
   assert.equal(new Set(routes).size, routes.length, 'routes are unique')
 })
 
-test('top navigation follows plan section 6.1: eight first-level entries in order', () => {
-  assert.deepEqual(WORKSPACES.map((ws) => ws.label), ['今日', '自选与看盘', '资讯', '选股', '策略与战绩', '组合与模拟盘', '研究', '系统'])
-  assert.deepEqual(WORKSPACES.filter((ws) => ws.display === 'primary').map((ws) => ws.key), ['today', 'watch', 'news', 'screener', 'strategy', 'portfolio'])
+test('top navigation follows v4 plan section 6.1: first-level entries in order, crypto and prediction markets on their own', () => {
+  assert.deepEqual(WORKSPACES.map((ws) => ws.label), ['今日', '自选与看盘', '资讯', '选股', '策略与战绩', '组合与模拟盘', '加密与预测', '研究', '系统'])
+  assert.deepEqual(WORKSPACES.filter((ws) => ws.display === 'primary').map((ws) => ws.key), ['today', 'watch', 'news', 'screener', 'strategy', 'portfolio', 'markets'])
+  assert.deepEqual(WORKSPACES.filter((ws) => ws.optional).map((ws) => ws.key), ['markets'], 'only the optional markets entry may disappear')
+  assert.deepEqual(WORKSPACES.filter((ws) => ws.foldable).map((ws) => ws.key), ['markets', 'research'])
   assert.equal(WORKSPACES.find((ws) => ws.key === 'research').display, 'menu')
   assert.equal(WORKSPACES.find((ws) => ws.key === 'system').display, 'icon')
   const routeOf = Object.fromEntries(PAGE_META.map((page) => [page.path, page.route]))
@@ -35,13 +37,14 @@ test('top navigation follows plan section 6.1: eight first-level entries in orde
   assert.ok(routeOf.backtest.startsWith('strategy') && routeOf.signals.startsWith('strategy'))
   assert.ok(['portfolio', 'sim', 'calendar'].every((path) => routeOf[path].startsWith('portfolio')))
   assert.equal(routeOf.research, 'research')
-  assert.ok(['history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes', 'crypto', 'predict'].every((path) => routeOf[path].startsWith('research/')))
+  assert.ok(['history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes'].every((path) => routeOf[path].startsWith('research/')))
+  assert.deepEqual([routeOf.crypto, routeOf.perp, routeOf.predict], ['markets/crypto', 'markets/perp', 'markets/predict'])
   assert.ok(['data', 'plugins', 'settings'].every((path) => routeOf[path].startsWith('system/')))
 })
 
 test('every canonical route resolves to its own page and stays canonical', () => {
   for (const page of PAGE_META) {
-    const hash = `#/${page.route}`
+    const hash = `#/${page.route}${page.defaultQuery ? `?${new URLSearchParams(page.defaultQuery)}` : ''}`
     const resolved = resolveHash(hash)
     assert.equal(resolved.page, page.path, hash)
     assert.equal(resolved.canonical, hash, `${hash} is already canonical`)
@@ -69,9 +72,15 @@ test('every legacy hash opens the matching new page (old bookmarks keep working)
     '#/temperature-lab': ['temperature-lab', '#/research/temperature-lab'],
     '#/ai': ['ai', '#/research/ai'],
     '#/notes': ['notes', '#/research/notes'],
-    '#/crypto': ['crypto', '#/research/crypto'],
-    '#/predict': ['predict', '#/research/predict'],
-    '#/global': ['crypto', '#/research/crypto'],
+    '#/crypto': ['crypto', '#/markets/crypto'],
+    '#/perp': ['perp', '#/markets/perp?market=perp'],
+    '#/predict': ['predict', '#/markets/predict'],
+    '#/global': ['crypto', '#/markets/crypto'],
+    '#/research/crypto': ['crypto', '#/markets/crypto'],
+    '#/research/predict': ['predict', '#/markets/predict'],
+    '#/research/global': ['crypto', '#/markets/crypto'],
+    '#/markets': ['crypto', '#/markets/crypto'],
+    '#/markets/perp': ['perp', '#/markets/perp?market=perp'],
     '#/research': ['research', '#/research'],
     '#/factors': ['factors', '#/research/factors'],
     '#/combo': ['combo', '#/research/combo'],
@@ -93,8 +102,8 @@ test('every legacy hash opens the matching new page (old bookmarks keep working)
     assert.equal(resolved.canonical, canonical, `${hash} canonical`)
   }
   // 别名表里的每个旧首段都指向一个真实页面路由。
-  for (const [old, next] of Object.entries(LEGACY_ROUTES)) {
-    assert.ok(PAGE_META.some((page) => page.route === next), `${old} → ${next} is a real route`)
+  for (const [old, next] of Object.entries({ ...LEGACY_ROUTES, ...SUB_ROUTE_ALIASES })) {
+    assert.ok(PAGE_META.some((page) => page.route === next), `${old} → ${next} is a real route (aliases are not chained)`)
   }
   // 页面键都可以作为 hash 打开（原来的页面键，加上研究首页、因子研究、多策略母组合）；
   // #/portfolio 例外：V15 起它就是合并后的“组合与模拟盘”落地页，目标组合带 ?id= 时仍直达。
@@ -118,9 +127,17 @@ test('legacy hashes keep their parameters and sub paths', () => {
     '#/strategy/backtest?workbench=combo': ['combo', '#/research/combo', []],
     '#/strategy?workbench=combo': ['combo', '#/research/combo', []],
     '#/settings?tab=ai': ['settings', '#/system/settings?tab=ai', []],
-    '#/crypto?symbol=BTCUSDT&venue=okx': ['crypto', '#/research/crypto?symbol=BTCUSDT&venue=okx', []],
-    '#/predict/some-event-slug': ['predict', '#/research/predict/some-event-slug', ['some-event-slug']],
-    '#/predict/acct/3': ['predict', '#/research/predict/acct/3', ['acct', '3']],
+    '#/crypto?symbol=BTCUSDT&venue=okx': ['crypto', '#/markets/crypto?symbol=BTCUSDT&venue=okx', []],
+    '#/predict/some-event-slug': ['predict', '#/markets/predict/some-event-slug', ['some-event-slug']],
+    '#/predict/acct/3': ['predict', '#/markets/predict/acct/3', ['acct', '3']],
+    '#/research/crypto?x=1': ['crypto', '#/markets/crypto?x=1', []],
+    '#/research/crypto?symbol=ETHUSDT&venue=binance&market=perp': ['crypto', '#/markets/crypto?symbol=ETHUSDT&venue=binance&market=perp', []],
+    '#/research/predict/some-event-slug?tab=book': ['predict', '#/markets/predict/some-event-slug?tab=book', ['some-event-slug']],
+    '#/research/predict/acct/3': ['predict', '#/markets/predict/acct/3', ['acct', '3']],
+    '#/research/global?symbol=BTCUSDT': ['crypto', '#/markets/crypto?symbol=BTCUSDT', []],
+    '#/global?symbol=BTCUSDT': ['crypto', '#/markets/crypto?symbol=BTCUSDT', []],
+    '#/markets/perp?symbol=BTCUSDT': ['perp', '#/markets/perp?symbol=BTCUSDT&market=perp', []],
+    '#/markets/perp?symbol=BTCUSDT&market=spot': ['perp', '#/markets/perp?symbol=BTCUSDT&market=spot', []],
     '#/portfolio?id=3': ['portfolio', '#/portfolio/plans?id=3', []],
     '#/portfolio/sim?action=rebalance': ['sim', '#/portfolio?action=rebalance', []],
     '#/sim?action=rebalance': ['sim', '#/portfolio?action=rebalance', []],
@@ -150,7 +167,8 @@ test('unknown routes fall back to Today, unknown sub routes to the workspace def
   assert.equal(resolveHash('#/nope').canonical, '#/today')
   assert.equal(resolveHash('#/research/valuation').page, 'valuation', 'V8: the old home valuation radar, thermometer and brief live on their own research page')
   assert.equal(resolveHash('#/research/valuation?tab=brief').canonical, '#/research/valuation?tab=brief')
-  assert.equal(resolveHash('#/research/global').canonical, '#/research/crypto')
+  assert.equal(resolveHash('#/research/global').canonical, '#/markets/crypto')
+  assert.equal(resolveHash('#/markets/nope?x=1').canonical, '#/markets/crypto?x=1', 'unknown markets sub routes fall back to crypto')
   assert.equal(resolveHash('#/research').page, 'research', 'V16: the research workspace has its own home page')
   assert.ok(!resolveHash('#/research').bare)
   assert.ok(!resolveHash('#/research/ai').bare)
@@ -166,6 +184,10 @@ test('pageHref builds canonical links with optional queries', () => {
   assert.equal(pageHref('quote', new URLSearchParams({ kind: 'stock', code: '600519' })), '#/watch?kind=stock&code=600519')
   assert.equal(pageHref('overview', ''), '#/today')
   assert.equal(pageHref('nope'), '#/today')
+  assert.equal(pageHref('perp'), '#/markets/perp?market=perp', 'v4 P5: the perp page reuses the crypto perp view for now')
+  assert.equal(pageHref('perp', { symbol: 'BTCUSDT' }), '#/markets/perp?symbol=BTCUSDT&market=perp')
+  assert.equal(pageHref('perp', 'market=spot'), '#/markets/perp?market=spot', 'an explicit market wins over the default')
+  assert.equal(pageHref('crypto', { symbol: 'BTCUSDT' }), '#/markets/crypto?symbol=BTCUSDT')
 })
 
 test('breadcrumbs, highlight and subnav share one source', () => {
@@ -184,7 +206,9 @@ test('breadcrumbs, highlight and subnav share one source', () => {
     combo: ['研究', 'research'],
     funds: ['自选与看盘', 'watch'],
     quote: ['自选与看盘', 'watch'],
-    predict: ['研究', 'research'],
+    crypto: ['加密与预测', 'markets'],
+    perp: ['加密与预测', 'markets'],
+    predict: ['加密与预测', 'markets'],
     plugins: ['系统', 'system'],
     settings: ['系统', 'system'],
   }
@@ -194,6 +218,7 @@ test('breadcrumbs, highlight and subnav share one source', () => {
     assert.ok(visibleSubpages(key, allOn).some((page) => page.path === path), `${path} reachable from its workspace`)
   }
   assert.equal(breadcrumbLabel('quote'), '看盘')
+  assert.equal(breadcrumbLabel('perp'), '永续')
 })
 
 test('sub pages filter by module switches', () => {
@@ -204,18 +229,32 @@ test('sub pages filter by module switches', () => {
   assert.deepEqual(paths('portfolio'), ['sim', 'portfolio', 'calendar'])
   assert.deepEqual(paths('portfolio', { ...allOn, portfolio: false }), ['sim'], 'sim stays reachable when portfolio is off')
   assert.deepEqual(paths('portfolio', allOff), [])
-  assert.deepEqual(paths('research'), ['research', 'valuation', 'history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes', 'crypto', 'predict'])
+  assert.deepEqual(paths('research'), ['research', 'valuation', 'history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes'], 'v4 P5: crypto and Polymarket left the research menu')
   assert.deepEqual(paths('research', allOff), ['research', 'valuation', 'history', 'factors', 'ai'], 'research home, valuation, valuation history, factors and AI stay with every module off')
-  assert.deepEqual(paths('research', defaultModules()).filter((path) => path === 'crypto' || path === 'predict'), [], 'D2: crypto and Polymarket are off by default')
+  assert.deepEqual(paths('markets'), ['crypto', 'perp', 'predict'])
+  assert.deepEqual(paths('markets', { ...allOn, predict: false }), ['crypto', 'perp'])
+  assert.deepEqual(paths('markets', { ...allOn, crypto: false }), ['predict'], 'perp follows the crypto module')
+  assert.deepEqual(paths('markets', defaultModules()), [], 'crypto and Polymarket are off by default')
   assert.deepEqual(paths('system', allOff), ['data', 'plugins', 'settings'])
 })
 
-test('all eight first-level entries stay visible even when their modules are off', () => {
+test('the eight core first-level entries stay visible even when their modules are off; markets only when it has pages', () => {
   for (const modules of [allOn, allOff, defaultModules()]) {
     const items = topNavItems(modules)
-    assert.equal(items.length, 8)
+    assert.deepEqual(items.filter((item) => item.key !== 'markets').map((item) => item.key), ['today', 'watch', 'news', 'screener', 'strategy', 'portfolio', 'research', 'system'])
     for (const item of items) assert.equal(item.href, pageHref(item.entry))
   }
+  const keys = (modules) => topNavItems(modules).map((item) => item.key)
+  assert.ok(keys(allOn).includes('markets'))
+  assert.equal(topNavItems(allOn).length, 9)
+  assert.ok(!keys(allOff).includes('markets'), 'crypto and predict both off: the markets entry is hidden')
+  assert.ok(!keys(defaultModules()).includes('markets'), 'default modules: hidden until switched on in settings')
+  assert.ok(keys({ ...allOff, predict: true }).includes('markets'), 'Polymarket alone keeps the entry')
+  const markets = (modules) => topNavItems(modules).find((item) => item.key === 'markets')
+  assert.equal(markets(allOn).entry, 'crypto')
+  assert.equal(markets(allOn).href, '#/markets/crypto')
+  assert.equal(markets({ ...allOff, predict: true }).entry, 'predict')
+  assert.deepEqual(keys(allOn).slice(-3), ['markets', 'research', 'system'], 'markets sits right before research')
   const off = Object.fromEntries(topNavItems(allOff).map((item) => [item.key, item]))
   assert.equal(off.portfolio.entry, 'sim', 'all modules off: entry shows the enable notice')
   assert.deepEqual(off.portfolio.items, [])
@@ -244,6 +283,42 @@ test('every first-level page is one click away; menus and sub pages two', () => 
   assert.equal(clicksToReach('factors', allOff), 2)
   assert.equal(clicksToReach('settings', allOn), 2)
   assert.equal(clicksToReach('sim', allOff), Infinity)
+  // v4 P5（S17）：加密与预测 1 次点击可达（宽度足够平铺时；窄桌面宽度折进“更多 ▾”是 2 次）。
+  assert.equal(clicksToReach('crypto', allOn), 1)
+  assert.equal(clicksToReach('perp', allOn), 2)
+  assert.equal(clicksToReach('predict', allOn), 2)
+  assert.equal(clicksToReach('predict', { ...allOff, predict: true }), 1, 'Polymarket alone: the markets entry lands on it')
+  assert.equal(clicksToReach('crypto', allOff), Infinity)
+  assert.equal(clicksToReach('predict', navModules(allOn, false)), Infinity, 'Polymarket without a data source is not in the navigation')
+})
+
+test('v4 P5: Polymarket without a configured data source is hidden from navigation only', () => {
+  assert.deepEqual(navModules(allOn, true), allOn)
+  assert.equal(navModules(allOn, true).predict, true)
+  assert.equal(navModules(allOn, false).predict, false)
+  assert.equal(navModules(allOn, undefined).predict, false, 'unknown yet: hidden, so the entry never pops in and out')
+  assert.equal(navModules(allOn, false).crypto, true, 'other modules untouched')
+  assert.deepEqual(navModules(allOff, false), allOff)
+  assert.deepEqual(navModules(allOff, undefined), allOff)
+  assert.equal(allOn.predict, true, 'the input is not mutated')
+  // 只隐藏 Polymarket 子页：加密还开着时入口仍在；Polymarket 是唯一子页时整个入口隐藏。
+  assert.deepEqual(visibleSubpages('markets', navModules(allOn, false)).map((page) => page.path), ['crypto', 'perp'])
+  assert.ok(!topNavItems(navModules({ ...allOn, crypto: false }, false)).some((item) => item.key === 'markets'))
+  assert.ok(!topNavItems(navModules({ ...allOn, crypto: false }, undefined)).some((item) => item.key === 'markets'))
+  assert.ok(topNavItems(navModules({ ...allOn, crypto: false }, true)).some((item) => item.key === 'markets'))
+  // 深链不受影响：页面按真实模块开关判断，模块开着就照常打开。
+  assert.equal(disabledModuleOf('predict', allOn), null)
+  assert.ok(isPageEnabled('predict', allOn))
+  assert.equal(resolveHash('#/predict/some-event-slug').page, 'predict')
+})
+
+test('v4 P5: research and markets fold into "more" together, never a lone research', () => {
+  const folded = (modules) => foldedNavItems(topNavItems(modules)).map((item) => item.key)
+  assert.deepEqual(folded(allOn), ['markets', 'research'])
+  assert.deepEqual(folded({ ...allOn, predict: false }), ['markets', 'research'])
+  assert.deepEqual(folded(allOff), [], 'markets hidden: research stays as its own menu')
+  assert.deepEqual(folded(defaultModules()), [])
+  assert.deepEqual(folded(navModules({ ...allOn, crypto: false }, false)), [])
 })
 
 test('deep links to a disabled module report the module instead of redirecting', () => {
@@ -253,8 +328,10 @@ test('deep links to a disabled module report the module instead of redirecting',
   assert.equal(disabledModuleOf('temperature-lab', { backtest: false }), 'backtest')
   assert.equal(disabledModuleOf('combo', { backtest: false }), 'backtest')
   assert.equal(disabledModuleOf('research', {}), null)
-  assert.equal(disabledModuleOf('crypto', defaultModules()), 'crypto', 'D2: crypto deep links show the enable notice by default')
+  assert.equal(disabledModuleOf('crypto', defaultModules()), 'crypto', 'crypto deep links show the enable notice by default')
+  assert.equal(disabledModuleOf('perp', defaultModules()), 'crypto', 'the perp page follows the crypto module')
   assert.equal(disabledModuleOf('predict', defaultModules()), 'predict')
+  assert.equal(resolveHash('#/research/crypto').page, 'crypto', 'old research bookmarks still reach the page (and its enable notice)')
   assert.equal(disabledModuleOf('overview', {}), null, 'always-on pages are never disabled')
   assert.equal(disabledModuleOf('news', {}), null)
   assert.equal(disabledModuleOf('nope', {}), null)

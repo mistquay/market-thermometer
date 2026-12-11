@@ -19,7 +19,7 @@ import { QUERY_KEYS, queryCache, useQuery } from './hooks/useQuery'
 import { fetchUIModules, MODULES_STALE_MS } from './hooks/useUIModules'
 import { resetBootstrap, startBootstrap } from './api/bootstrap'
 import { WorkspaceSubnav } from './ui/WorkspaceSubnav'
-import { MobileNavList, SystemMenu, TopNavLinks } from './ui/TopNav'
+import { MobileNavList, SystemMenu, TopNavLinks, useNavModules } from './ui/TopNav'
 import { MarketStatus } from './ui/MarketStatus'
 import { HealthDot } from './ui/HealthDot'
 import { ModuleDisabled } from './ModuleDisabled'
@@ -82,7 +82,7 @@ const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'mod
   portfolio: { keywords: 'portfolio 组合 定投', el: () => <Portfolio /> },
   sim: { keywords: 'paper trading 模拟盘 模拟交易', el: () => <Sim /> },
   calendar: { keywords: 'calendar event 财报 分红 解禁 事件', el: () => <EventCalendar /> },
-  research: { keywords: 'research home tools global 研究 首页 工具 全球市场', el: () => <ResearchHome /> },
+  research: { keywords: 'research home tools 研究 首页 工具', el: () => <ResearchHome /> },
   valuation: { keywords: 'research valuation radar temperature breadth 估值 雷达 温度计 广度 算法推导 盘后简报 研究', el: () => <ValuationPage /> },
   history: { keywords: 'research history chart valuation 研究 估值 历史', el: () => <History /> },
   'temperature-lab': { keywords: 'research temperature lab 参数 热力图 研究', el: () => <TemperatureLab /> },
@@ -90,8 +90,10 @@ const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'mod
   combo: { keywords: 'research combo multi strategy 多策略 母组合 组合回测 研究', el: () => <ComboPage /> },
   ai: { keywords: 'research ai copilot chat llm 副驾 对话 问答 大模型 研究', el: () => <AICopilot /> },
   notes: { keywords: 'research notes 笔记 复盘 研究', el: () => <NotesPage /> },
-  crypto: { keywords: 'global btc eth binance okx 比特币 全球市场 加密', el: () => <Crypto /> },
-  predict: { keywords: 'global polymarket prediction market 预测 盘口 套利 全球市场', el: () => <Predict /> },
+  crypto: { keywords: 'markets global btc eth binance okx 比特币 加密与预测 加密', el: () => <Crypto /> },
+  // v4 P5：永续与资金费率先复用加密页的永续视图（地址带 market=perp），tab 化在 P15。
+  perp: { keywords: 'markets perp perpetual funding rate open interest 永续 合约 资金费率 持仓量 多空比 加密与预测', el: () => <Crypto /> },
+  predict: { keywords: 'markets global polymarket prediction market 预测 盘口 套利 加密与预测', el: () => <Predict /> },
   data: { keywords: 'system sync metrics quality health 数据 同步 健康 诊断 缺口 修复', el: () => <DataPage /> },
   plugins: { keywords: 'system plugins store market 插件 商店 模块', el: () => <Plugins /> },
   settings: { keywords: 'system notify push modules 设置 推送 密码 代理 ai 模型 model llm key 功能定制 功能模块 模块开关 新手向导 账户', el: () => <Settings /> },
@@ -233,9 +235,11 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [auth])
 
+  // v4 P5：命令面板页面项与顶栏同口径（Polymarket 数据源未配置时不列）。
+  const navModules = useNavModules(modules)
   const cmdItems = useMemo(
-    () => ALL_PAGES.filter((p) => isPageEnabled(p.path, modules)),
-    [modules],
+    () => ALL_PAGES.filter((p) => isPageEnabled(p.path, navModules)),
+    [navModules],
   )
 
   useEffect(() => {

@@ -21,7 +21,7 @@ import {
   perpSupported, readStoredVenueMarket, resolveVenueMarket, venueLabel, venueOptions, writeStoredVenueMarket,
   type StoredVenueMarket,
 } from './cryptoVenue'
-import { isPageHash } from './navigationModel'
+import { isPageHash, pageHref } from './navigationModel'
 import { ErrorState } from './ui/StateViews'
 
 const IV_TEXT: Record<string, string> = { '1m': '1 分', '5m': '5 分', '15m': '15 分', '1h': '1 小时', '4h': '4 小时', '1d': '日线' }
@@ -42,7 +42,9 @@ const digitsFor = (p: number) => (p >= 100 ? 2 : p >= 1 ? 4 : 6)
 const baseOf = (sym: string) => sym.replace(/(USDT|USDC|FDUSD|USD)$/, '')
 const hashSymbol = () => new URLSearchParams(location.hash.split('?')[1]).get('symbol') ?? ''
 // X3：URL 同时携带 venue/market，切换品种时保留选择。
-const cryptoHashWith = (sym: string, v: string, m: string) => `#/crypto?${new URLSearchParams({ symbol: sym, venue: v, market: m })}`
+// v4 P5：在“永续与资金费率”页（#/markets/perp）看永续时写回该页，切到现货回到“加密行情”。
+const cryptoHashWith = (sym: string, v: string, m: string) =>
+  pageHref(m === 'perp' && isPageHash(location.hash, 'perp') ? 'perp' : 'crypto', { symbol: sym, venue: v, market: m })
 
 export default function Crypto() {
   const [state, setState] = useState<CryptoState | null>(null)
@@ -121,7 +123,7 @@ export default function Crypto() {
   useEffect(() => {
     if (!state?.configured) return
     const onHash = () => {
-      if (!isPageHash(location.hash, 'crypto')) return
+      if (!isPageHash(location.hash, 'crypto') && !isPageHash(location.hash, 'perp')) return
       const requested = hashSymbol()
       if (state.symbols.includes(requested)) {
         setSymbol(requested)
