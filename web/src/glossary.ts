@@ -6,9 +6,9 @@ export const GLOSSARY = {
   cagr: '把总收益摊到每一年，相当于每年稳定赚多少。不同长度的回测比较时看它。',
   maxDD: '从最高点跌到之后最低点的最大跌幅：拿着它最难受的时候会亏多少。',
   sharpe: '夏普比率：每承担一份波动换来多少超额收益。越高越好，1 以上算不错。',
-  sortino: 'Sortino 比率：和夏普类似，但只把下跌当风险（上涨的波动不算坏事）。越高越好。',
-  calmar: 'Calmar 比率：年化收益 ÷ 最大回撤。赚的钱够不够补偿最难受时的亏损，越高越好。',
-  infoRatio: '信息比率：相对基准多赚的部分稳不稳定。超额收益 ÷ 超额收益的波动，越高越好。',
+  sortino: '下跌风险比（Sortino 比率）：和夏普类似，但只把下跌当风险（上涨的波动不算坏事）。越高越好。',
+  calmar: '收益回撤比（Calmar 比率）：年化收益 ÷ 最大回撤。赚的钱够不够补偿最难受时的亏损，越高越好。',
+  infoRatio: '超额稳定度（信息比率）：相对基准多赚的部分稳不稳定。超额收益 ÷ 超额收益的波动，越高越好。',
   turnover: '累计换手：一共买卖了多少倍本金。越高，手续费和冲击成本越多。',
   exposure: '平均仓位：平均有多少比例的钱在股票里，其余是现金。',
   switches: '调仓次数：仓位变动了多少次。',
@@ -30,5 +30,5 @@ export function glossary(k: GlossaryKey): string {
 /** 页面上常见的指标标签 → 术语键，用于给已有的 KPI 标签补解释。 */
 export const LABEL_TERMS: Record<string, GlossaryKey> = {
   累计收益: 'totalRet', 总收益: 'totalRet', 年化收益: 'cagr', 最大回撤: 'maxDD', 夏普: 'sharpe', 夏普比率: 'sharpe',
-  信息比率: 'infoRatio', 年化超额: 'excess', 年化波动: 'vol', 交易胜率: 'winRate', 年化单边换手: 'turnover',
+  信息比率: 'infoRatio', 超额稳定度: 'infoRatio', 下跌风险比: 'sortino', 收益回撤比: 'calmar', 年化超额: 'excess', 年化波动: 'vol', 交易胜率: 'winRate', 年化单边换手: 'turnover',
 }
