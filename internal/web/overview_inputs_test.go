@@ -10,6 +10,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/engine"
+	"market-thermometer/internal/job"
 )
 
 // V3：估值档未知时首页不给仓位（不再按“合理”档显示 50%），并说明缺什么、怎么补。
@@ -28,11 +29,16 @@ func TestOverviewWithholdsPositionWhenValuationUnknown(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// 最近一次同步沪深300 PE 被中证官网拒绝：卡片要写明原因。
+	if err := st.SaveJSON(ctx, "health.err."+job.CoreHealthDomainKey(ds.CNHS300PE), map[string]any{"raw": "csindex perf 000300: http 403", "at": time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
 	ck := do(h, "POST", "/api/auth/login", `{"password":"correct-horse"}`, nil, "").Result().Cookies()
 	w := do(h, "GET", "/api/overview", "", ck, "")
 	var body struct {
 		Position        *map[string]any `json:"position"`
 		PositionBlocked *struct {
+			Cause   string   `json:"cause"`
 			Reason  string   `json:"reason"`
 			Missing []string `json:"missing"`
 			Fix     struct {
@@ -51,7 +57,7 @@ func TestOverviewWithholdsPositionWhenValuationUnknown(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"position":null`) || body.Position != nil {
 		t.Fatalf("position must be null when valuation tier is unknown: %s", w.Body)
 	}
-	if body.PositionBlocked == nil || !strings.Contains(body.PositionBlocked.Reason, "沪深300 市盈率") || body.PositionBlocked.Fix.Action != "sync-core" {
+	if body.PositionBlocked == nil || !strings.Contains(body.PositionBlocked.Reason, "沪深300 市盈率") || body.PositionBlocked.Fix.Action != "sync-core" || body.PositionBlocked.Cause == "" {
 		t.Fatalf("positionBlocked: %+v", body.PositionBlocked)
 	}
 	if !strings.Contains(w.Body.String(), `"temperatureBlocked":{`) {

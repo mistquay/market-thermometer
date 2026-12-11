@@ -95,3 +95,23 @@ test('holding totals follow live quotes (cash unchanged)', () => {
   assert.equal(next.holdings.equity, 1003000)
   assert.ok(Math.abs(next.holdings.stockWeight - 243000 / 1003000) < 1e-12)
 })
+
+test('blocked position card says why it failed and when it retries, without vague wording', async () => {
+  const { blockedRemedy } = await import('./todayModel.ts')
+  const now = new Date('2026-12-11T13:00:00Z')
+  const fix = { action: 'sync-core', label: '补齐', estimate: '约 1–2 分钟' }
+  assert.equal(blockedRemedy({ reason: '', missing: [], fix, cause: '中证官网：拒绝访问（403）', retryAt: '2026-12-11T13:20:00Z' }, now),
+    '最近一次失败：中证官网：拒绝访问（403）；点“补齐”立即重试，否则21:20 自动重试')
+  assert.equal(blockedRemedy({ reason: '', missing: [], fix }, now), '点“补齐”立即重试，否则每个交易日 17:30 收盘同步时自动重试')
+  // 重试时间已过：不写一个过去的时间
+  assert.match(blockedRemedy({ reason: '', missing: [], fix, retryAt: '2026-12-11T12:00:00Z' }, now), /17:30/)
+})
+
+test('temperature falls back to the previous trading day with date and reason', async () => {
+  const { temperatureFallback } = await import('./todayModel.ts')
+  const prev = { date: '2026-12-10', tS: 37.64 }
+  const blocked = { reason: 'x', missing: ['全市场成交额'], fix: { action: 'sync-core', label: '补齐' } }
+  assert.deepEqual(temperatureFallback(prev, blocked), { text: '温度 37.6°（12-10）', title: '今日缺全市场成交额，先显示上一交易日 2026-12-10 的温度；数据到齐后自动更新' })
+  assert.equal(temperatureFallback({ date: '2026-12-10', tS: null }, blocked), null)
+  assert.equal(temperatureFallback(undefined, undefined), null)
+})
