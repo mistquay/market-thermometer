@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"errors"
+	"slices"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -192,5 +193,32 @@ func TestSyncSavesPartialHistory(t *testing.T) {
 	}
 	if rows, err := st.Series(t.Context(), ds.CNHS300PE, src.name, "", ""); err != nil || len(rows) != 2 {
 		t.Fatalf("partial history must be saved: %v %v", rows, err)
+	}
+}
+
+// 中证全指成交额：中证官网、东财、通达信 000985 都拿不到时，本地还没有成交额才用国证A指代用；
+// 已有其他来源的成交额时不拼接代用值。
+func TestAmountFallbackUsesGuozhengAOnlyWithoutOtherHistory(t *testing.T) {
+	now := time.Date(2026, 12, 11, 21, 0, 0, 0, ds.Shanghai)
+	r, st, _ := newFastSyncRunner(t, now, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC))
+	var asked []string
+	r.indexFallback = func(_ context.Context, code string, amount bool, _, _ time.Time, _ time.Time) (string, []ds.IndexDailyBar, error) {
+		asked = append(asked, code)
+		if code == ds.CSIAllAmountProxyCode && amount {
+			return "tdx", []ds.IndexDailyBar{{Date: "2026-12-10", Close: 5800, Amount: 1.6e12}, {Date: "2026-12-11", Close: 5853, Amount: 1.67e12}}, nil
+		}
+		return "", nil, errors.New("无可用成交额备用源: []")
+	}
+	from, to := time.Date(2026, 12, 1, 0, 0, 0, 0, ds.Shanghai), now
+	src, pts, err := r.fallbackMetric(t.Context(), ds.CNCSIAllAmount, from, to)
+	if err != nil || src != ds.CSIAllAmountProxySource || len(pts) != 2 || pts[1].Value != 1.67e12 {
+		t.Fatalf("proxy fallback: src=%q pts=%v err=%v asked=%v", src, pts, err, asked)
+	}
+	if _, err := st.UpsertPoints(t.Context(), ds.CNCSIAllAmount, "csindex", []ds.Point{{Date: "2026-12-09", Value: 1.5e12}}, now); err != nil {
+		t.Fatal(err)
+	}
+	asked = nil
+	if src, _, err := r.fallbackMetric(t.Context(), ds.CNCSIAllAmount, from, to); err == nil || src != "" || slices.Contains(asked, ds.CSIAllAmountProxyCode) {
+		t.Fatalf("with csindex history the proxy must not be spliced in: src=%q err=%v asked=%v", src, err, asked)
 	}
 }

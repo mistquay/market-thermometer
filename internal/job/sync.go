@@ -691,6 +691,15 @@ func (r *Runner) fallbackMetric(ctx context.Context, id ds.MetricID, from, to ti
 			}
 		}
 		src, bars, err := r.indexFallback(ctx, "000985", true, from, to, now)
+		if err != nil && r.amountProxyAllowed(ctx) {
+			// 通达信没有中证全指：本地还没有任何成交额时，用国证A指的成交额先让温度算出来。
+			var proxyErr error
+			if _, bars, proxyErr = r.indexFallback(ctx, ds.CSIAllAmountProxyCode, true, from, to, now); proxyErr == nil {
+				src, err = ds.CSIAllAmountProxySource, nil
+			} else {
+				err = errors.Join(err, proxyErr)
+			}
+		}
 		if err != nil {
 			return "", nil, errors.Join(emErr, err)
 		}
@@ -704,6 +713,21 @@ func (r *Runner) fallbackMetric(ctx context.Context, id ds.MetricID, from, to ti
 	default:
 		return "", nil, errors.New("无备用源")
 	}
+}
+
+// amountProxyAllowed：本地的全市场成交额只来自国证A指代用（或还没有）时才允许继续用代用值，
+// 避免把两个指数的成交额拼成一条序列。
+func (r *Runner) amountProxyAllowed(ctx context.Context) bool {
+	cov, err := r.store.Coverage(ctx)
+	if err != nil {
+		return false
+	}
+	for _, c := range cov {
+		if c.Metric == ds.CNCSIAllAmount && c.Source != ds.CSIAllAmountProxySource && c.Count > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // TestStockSource 直接从指定个股数据源取一只证券的日线（插件管理页的测试调用）。
