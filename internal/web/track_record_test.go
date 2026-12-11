@@ -133,7 +133,7 @@ func TestTimingBacktestDirectionalEdge(t *testing.T) {
 	}
 }
 
-// v4 P18（复评 P2-10）：核心历史没覆盖回测区间（空库初始化时只先拿到近几天）时不出回测数字。
+// v4 P18（复评 P2-10）：核心历史缺或只有零星几天（空库初始化时只先拿到近几天）时不出回测数字。
 func TestCoreHistoryCovers(t *testing.T) {
 	in := func(role market.Role, status, first string) job.CoreInput {
 		return job.CoreInput{Role: role, Status: status, First: first}
@@ -142,20 +142,23 @@ func TestCoreHistoryCovers(t *testing.T) {
 		in(market.RoleClose, job.InputOK, "2005-01-04"), in(market.RolePE, job.InputOK, "2011-06-28"), in(market.RoleBondY10, job.InputStale, "2005-01-04"),
 		in(market.RoleBreadth, job.InputMissing, ""), in(market.RoleMarginBuy, job.InputDisabled, ""),
 	}
-	if !coreHistoryCovers(full, "2014-01-01") {
+	if !coreHistoryCovers(full) {
 		t.Fatal("full history (stale latest is fine) must cover the backtest window")
 	}
 	for name, bad := range map[string]job.CoreInput{
 		"short":   in(market.RolePE, job.InputShort, "2026-12-01"),
 		"missing": in(market.RoleBondY10, job.InputMissing, ""),
-		"late":    in(market.RolePE, job.InputOK, "2019-03-01"),
 	} {
 		list := append(append([]job.CoreInput(nil), full[:1]...), bad)
-		if coreHistoryCovers(list, "2014-01-01") {
+		if coreHistoryCovers(list) {
 			t.Fatalf("%s history must not count as covered", name)
 		}
 	}
-	if coreHistoryCovers(nil, "2014-01-01") {
+	// 回填起点设得比回测起点晚（历史从 2019 年开始）：照常给回测
+	if !coreHistoryCovers([]job.CoreInput{in(market.RoleClose, job.InputOK, "2019-03-01"), in(market.RolePE, job.InputOK, "2019-03-01")}) {
+		t.Fatal("a later backfill start must not block the backtest forever")
+	}
+	if coreHistoryCovers(nil) {
 		t.Fatal("no inputs must not count as covered")
 	}
 }

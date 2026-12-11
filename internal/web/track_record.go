@@ -92,21 +92,17 @@ const trackHistoryPending = "历史数据补齐后计算"
 // trackHistoryReadyTTL：确认过“已补齐”之后多久内不再检查。
 const trackHistoryReadyTTL = 10 * time.Minute
 
-// coreHistoryCovers 判断核心指标（不含个股广度与没配置数据源的项）的本地历史是否覆盖回测区间：
-// 不能缺、不能只有零星几天，最早日期也不能比回测起点晚一年以上。
-func coreHistoryCovers(inputs []job.CoreInput, from string) bool {
+// coreHistoryCovers 判断核心指标（不含个股广度与没配置数据源的项）的本地历史是否已补齐：不能缺、不能只有零星几天。
+// 不按最早日期卡：用户可以把历史回填起点设得比回测起点晚，那时回测从有数据的那天算起，照常给出数字。
+func coreHistoryCovers(inputs []job.CoreInput) bool {
 	if len(inputs) == 0 {
 		return false
-	}
-	limit := from
-	if t, err := time.Parse(time.DateOnly, from); err == nil {
-		limit = t.AddDate(1, 0, 0).Format(time.DateOnly)
 	}
 	for _, in := range inputs {
 		if in.Role == market.RoleBreadth || in.Status == job.InputDisabled {
 			continue
 		}
-		if in.Status == job.InputMissing || in.Status == job.InputShort || in.First == "" || in.First > limit {
+		if in.Status == job.InputMissing || in.Status == job.InputShort {
 			return false
 		}
 	}
@@ -123,7 +119,7 @@ func (s *Server) trackHistoryReady(ctx context.Context) bool {
 		return true
 	}
 	inputs, err := job.CheckCoreInputs(ctx, s.store, s.hub, market.CN, s.now(), s.runner.HasStockSource())
-	if err != nil || !coreHistoryCovers(inputs, trackBacktestConfig(engine.Params{}).From) {
+	if err != nil || !coreHistoryCovers(inputs) {
 		return false
 	}
 	c.mu.Lock()
