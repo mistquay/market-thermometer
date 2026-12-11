@@ -200,7 +200,7 @@ export default function CloudPage() {
     }
     locate(linked.code)
     setLinked(null)
-  }, [linked, decoded, data?.scope, scope, locate, changeScope])
+  }, [linked, decoded, data, scope, locate, changeScope])
 
   // 快捷键（页面根节点带 data-letter-hotkeys：字母键不再唤起全局搜索精灵）。
   useEffect(() => {
