@@ -154,6 +154,7 @@ import type { MCPToken, MCPTokenIssued, MCPTokenList } from '../mcpRemote'
 // 运行时依赖写 .ts 扩展名，让 node --test 可以直接加载本模块（见 endpoints.test.mjs）；tsc 产出时改写为 .js。
 import { newsQuery, type NewsQueryOptions } from '../newsLogic.ts'
 import { requestTimeoutMs, withTimeout } from './timeouts.ts'
+import { bootstrapPrimer } from './bootstrap.ts'
 
 export class ApiError extends Error {
   status: number
@@ -174,6 +175,15 @@ export function notifyUnauthorized() {
 }
 
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, headers?: Record<string, string>): Promise<T> {
+  // v4 P1：外壳首屏的 GET 先查 bootstrap 预置数据（见 ./bootstrap.ts）；写操作让预置数据作废。
+  // 只有 bootstrap 在途且覆盖该地址时才异步等待，其余请求的执行时序不变。
+  if (method === 'GET') {
+    const primed = bootstrapPrimer.take(path)
+    const hit = primed instanceof Promise ? await primed : primed
+    if (hit && !signal?.aborted) return hit.data as T
+  } else {
+    bootstrapPrimer.clear()
+  }
   const rawBody = typeof body === 'string'
   // P9-B4：默认超时（普通 30s、长耗时接口 180s），调用方取消仍按 AbortError 传播。
   const timeoutMs = requestTimeoutMs(path)

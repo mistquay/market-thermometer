@@ -4,6 +4,7 @@ import { streamHub } from './hooks/streamHub'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { defaultNewsNotify, readNewsNotify, RESTORE_WINDOW_MS, type NewsNotifyConfig } from './notifyRules'
 import { readStorage, writeStorage } from './safeStorage'
+import { BELL_SEEN_KEY, bootstrapItem, bootstrapSince } from './api/bootstrap'
 
 /**
  * V11 全局资讯状态（方案第 9 节）：
@@ -42,7 +43,15 @@ type NewsState = {
 const NewsContext = createContext<NewsState | null>(null)
 
 export const NEWS_NOTIFY_CHANGED = 'mt-news-notify-changed'
-const BELL_SEEN_KEY = 'mt-news-bell-seen-at'
+
+type ShellNewsConfig = { news?: { sources?: string[] | null; notify?: unknown } | null }
+
+/** 外壳的资讯配置：优先用 bootstrap 的配置子集，没有时读 /api/config。 */
+async function loadShellNewsConfig(): Promise<ShellNewsConfig> {
+  const subset = await bootstrapItem<ShellNewsConfig>('config')
+  if (subset && typeof subset === 'object') return subset
+  return (await api.appConfig()).config
+}
 
 export function NewsProvider({ children }: { children: ReactNode }) {
   const [counts, setCounts] = useState<NewsCounts | null>(null)
@@ -55,7 +64,8 @@ export function NewsProvider({ children }: { children: ReactNode }) {
   const countsTimer = useRef<number | null>(null)
   const countsSeq = useRef(0)
   // 铃铛数字 = 上次打开通知中心之后新到、仍未读、值得提醒的资讯；第一次用时按最近 2 小时算。
-  const bellSeenAt = useRef(Number(readStorage(BELL_SEEN_KEY)) || Date.now() - RESTORE_WINDOW_MS)
+  // v4 P1：本地没有记录时沿用 bootstrap 请求用的 since，计数请求才能命中 bootstrap 预置的数据。
+  const bellSeenAt = useRef(Number(readStorage(BELL_SEEN_KEY)) || bootstrapSince() || Date.now() - RESTORE_WINDOW_MS)
 
   const loadCounts = useCallback(() => {
     const seq = ++countsSeq.current
@@ -77,10 +87,11 @@ export function NewsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let alive = true
-    api.appConfig().then(r => {
+    // v4 P1：通知偏好与资讯源取自 bootstrap 的配置子集（不再为此拉整份 /api/config）；bootstrap 没给时才单独请求。
+    loadShellNewsConfig().then(cfg => {
       if (!alive) return
-      setNotifyState(readNewsNotify(r.config))
-      setSources(r.config.news?.sources ?? [])
+      setNotifyState(readNewsNotify(cfg))
+      setSources(cfg.news?.sources ?? [])
       setNotifyReady(true)
     }, () => { if (alive) setNotifyReady(true) })
     const onChanged = (event: Event) => {
@@ -110,7 +121,8 @@ export function NewsProvider({ children }: { children: ReactNode }) {
           api.news({ since: minFirstSeen, limit: 100 }).then(items => { for (const item of items) emit(item) }, () => { /* 补拉失败只影响通知，不影响列表 */ })
         },
       },
-      onReconnect: () => { void loadCounts() },
+      // 首次连接不补拉：计数刚由挂载时的请求（或 bootstrap）取过；断线重连才补齐断线期间的变化。
+      onReconnect: ({ first }) => { if (!first) void loadCounts() },
       onResume: ({ connected }) => { if (connected) void loadCounts() },
     })
     return unsubscribe

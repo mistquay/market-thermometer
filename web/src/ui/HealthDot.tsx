@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, ApiError, type DataHealth, type DataHealthDomain } from '../api'
+import { QUERY_KEYS, queryCache, useQuery } from '../hooks/useQuery'
 import { useVisibilityPoll } from '../hooks/useVisibilityPoll'
 import { pageHref } from '../navigationModel'
 import { HEALTH_STATUS_TEXT, domainReason, groupDomains, healthDot, healthSummary } from '../dataHealthModel'
@@ -15,6 +16,9 @@ export function notifyDataHealthChanged() {
 const NORMAL_POLL = 60_000
 const FAST_POLL = 5_000
 const FAST_WINDOW = 3 * 60_000
+
+/** 数据健康的取数函数（共享缓存 QUERY_KEYS.dataHealth 用；后端本身缓存 60 秒）。 */
+export const fetchDataHealth = () => api.dataHealth()
 
 /** 发起一键修复，返回给用户看的结果文字；失败时抛出带白话说明的错误。 */
 export async function startHealthFix(domain: DataHealthDomain): Promise<string> {
@@ -33,8 +37,6 @@ export async function startHealthFix(domain: DataHealthDomain): Promise<string> 
  * 数据来自 /api/data/health（后端缓存 60 秒），标签页可见时每分钟刷新；修复后 3 分钟内每 5 秒刷新。
  */
 export function HealthDot() {
-  const [health, setHealth] = useState<DataHealth | null>(null)
-  const [failed, setFailed] = useState(false)
   const [open, setOpen] = useState(false)
   const [fixing, setFixing] = useState('')
   const [notes, setNotes] = useState<Record<string, { ok: boolean; text: string }>>({})
@@ -42,26 +44,22 @@ export function HealthDot() {
   const box = useRef<HTMLDivElement>(null)
   const toast = useToast()
 
-  const load = useCallback(async (active: () => boolean = () => true) => {
-    try {
-      const next = await api.dataHealth()
-      if (active()) { setHealth(next); setFailed(false) }
-    } catch {
-      if (active()) setFailed(true)
-    }
-  }, [])
+  // v4 P1：读共享缓存 QUERY_KEYS.dataHealth（首屏由 bootstrap 预置；首页数据状态卡可共用同一个 key）。
+  const query = useQuery<DataHealth>(QUERY_KEYS.dataHealth, fetchDataHealth, { staleMs: FAST_POLL })
+  const health = query.data ?? null
+  const failed = query.error !== undefined
 
   const fast = fastUntil > 0
-  useVisibilityPoll(({ active }) => {
+  useVisibilityPoll(() => {
     if (fastUntil && Date.now() > fastUntil) setFastUntil(0)
-    return load(active)
-  }, fast ? FAST_POLL : NORMAL_POLL, { immediate: true, key: fast ? 'fast' : 'normal' })
+    return queryCache.fetch(QUERY_KEYS.dataHealth, fetchDataHealth, { force: true }).catch(() => undefined)
+  }, fast ? FAST_POLL : NORMAL_POLL, { key: fast ? 'fast' : 'normal' })
 
   useEffect(() => {
-    const onChange = () => { setFastUntil(Date.now() + FAST_WINDOW); void load() }
+    const onChange = () => { setFastUntil(Date.now() + FAST_WINDOW); queryCache.invalidate(QUERY_KEYS.dataHealth) }
     window.addEventListener(DATA_HEALTH_EVENT, onChange)
     return () => window.removeEventListener(DATA_HEALTH_EVENT, onChange)
-  }, [load])
+  }, [])
 
   useEffect(() => {
     if (!open) return
