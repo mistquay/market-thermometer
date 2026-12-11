@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -236,7 +237,9 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 			r.logf("✗ 财报 %s：%v", f.Period, err)
 			continue
 		}
-		if err := r.store.SaveFinFile(saveCtx, f, reports, r.now()); err != nil {
+		stored := f
+		stored.Hash = finParseVersion + f.Hash
+		if err := r.store.SaveFinFile(saveCtx, stored, reports, r.now()); err != nil {
 			return false, err
 		}
 		res.files++
@@ -426,14 +429,18 @@ const (
 	finOpenAfterDeadline = 60 * 24 * time.Hour
 )
 
+// finParseVersion 是入库时记在文件哈希前的解析版本：解析出的字段变了（如 v2 起写入财务指标）就升级它，
+// 已入库的文件会各重新下载解析一次。
+const finParseVersion = "v2:"
+
 // finFileDue 判断财报文件要不要下载。通达信每天会重新生成全部文件（实测同一天内 55 个文件的 MD5 全变、
 // 大小差一两个字节），只看哈希会天天重下几百 MB：没下过的一定下；披露期内的哈希变了隔 12 小时重下；
 // 已过披露期的哈希变了每 30 天才重下一次。
 func finFileDue(f ds.FinFile, known store.FinFileState, now time.Time) bool {
-	if known.Hash == "" {
-		return true
+	if known.Hash == "" || !strings.HasPrefix(known.Hash, finParseVersion) {
+		return true // 没下过，或按旧版解析入库（新版多取了字段，要重新解析一遍）
 	}
-	if known.Hash == f.Hash {
+	if known.Hash == finParseVersion+f.Hash {
 		return false
 	}
 	age := now.Sub(known.SyncedAt)

@@ -15,7 +15,7 @@ import (
 	"market-thermometer/internal/store"
 )
 
-// 首次初始化（V3）：mt serve 启动时发现核心历史为空或不全，就自动分六个阶段补齐数据，不需要用户点任何按钮。
+// 首次初始化（V3）：mt serve 启动时发现核心历史为空或不全，就自动分七个阶段补齐数据，不需要用户点任何按钮。
 // 每个阶段是一个独立的后台任务（kind=init-<阶段>），完成即解锁对应功能；状态落在 settings，重启后接着做。
 //
 //	1 core      核心指标完整历史（不套极速同步的 4.5 秒预算）→ 温度、估值、仓位建议
@@ -23,7 +23,8 @@ import (
 //	3 watchlist 自选、持仓与核心 ETF 日线                   → 看盘、我的今天
 //	4 stocks    全市场日线（分片执行、可暂停、可续传、限并发）→ 选股、广度、因子
 //	5 valuation 个股估值（股本 × 本地日线、按公告日对齐的财报，分片执行、可暂停）→ 选股市值与 PE/PB、价值因子
-//	6 derived   广度、温度重算与因子快照                     → 温度第四维、选股方案
+//	6 fundamentals 东财财报与现金分红（重点股票最近几期；全市场财报历史已在第 5 阶段由通达信写入）
+//	7 derived   广度、温度重算与因子快照                     → 温度第四维、选股方案
 const (
 	SettingInitState = "init.state"
 
@@ -86,6 +87,7 @@ var initPhaseDefs = []InitPhase{
 	{Key: "watchlist", Label: "自选、持仓与核心 ETF", Unlocks: "看盘、我的今天", Estimate: "1–2 分钟"},
 	{Key: "stocks", Label: "全市场日线", Unlocks: "选股、市场广度、因子", Estimate: "数小时（后台进行）"},
 	{Key: "valuation", Label: "个股估值", Unlocks: "选股市值与 PE/PB、价值因子、预设回测", Estimate: "约 1–1.5 小时（后台进行）"},
+	{Key: "fundamentals", Label: "财报与分红（东财）", Unlocks: "重点股票最近几期财报、确认的现金分红", Estimate: "约 10–30 分钟（后台进行）"},
 	{Key: "derived", Label: "广度与因子快照", Unlocks: "温度第四维、选股方案", Estimate: "几分钟"},
 }
 
@@ -188,6 +190,7 @@ func (in *Initializer) load(ctx context.Context) {
 			}
 		}
 		in.status = saved
+		in.upgradeDone()
 	} else {
 		in.status = InitStatus{State: InitIdle, Phases: freshPhases()}
 	}
@@ -367,7 +370,7 @@ func (in *Initializer) next() (idx int, ok bool) {
 			continue
 		}
 		open = true
-		if (phase.Key == "derived" || phase.Key == "valuation") && !in.phaseSettled("stocks") {
+		if (phase.Key == "derived" || phase.Key == "valuation" || phase.Key == "fundamentals") && !in.phaseSettled("stocks") {
 			continue // 估值、广度与因子要等全市场日线结束
 		}
 		if phase.RetryAt != "" {
@@ -602,6 +605,8 @@ func (in *Initializer) runPhase(ctx context.Context, key string) phaseResult {
 		default:
 		}
 		return r.initValuation(ctx, slice, in.yield)
+	case "fundamentals":
+		return r.initFundamentals(ctx)
 	case "derived":
 		return r.initDerived(ctx)
 	}
@@ -821,4 +826,49 @@ func (r *Runner) initDerived(ctx context.Context) phaseResult {
 		}
 	}
 	return phaseResult{state: state, detail: detail}
+}
+
+// upgradePhases 是新版本加进来、对已完成初始化的实例也要补做一次的阶段（升级后不需要用户手动触发）。
+var upgradePhases = map[string]bool{"valuation": true, "fundamentals": true}
+
+// upgradeDone：已完成的初始化里出现了还没做过的新阶段（升级到新版本），就只把这些阶段重新跑一遍。调用方持有 in.mu。
+func (in *Initializer) upgradeDone() {
+	if in.status.State != InitDone {
+		return
+	}
+	var labels []string
+	for _, phase := range in.status.Phases {
+		if upgradePhases[phase.Key] && phase.State == PhasePending {
+			labels = append(labels, phase.Label)
+		}
+	}
+	if len(labels) == 0 {
+		return
+	}
+	in.status.State, in.status.FinishedAt = InitRunning, ""
+	in.status.Reason = "版本升级：补做新增的初始化阶段（" + strings.Join(labels, "、") + "）"
+	in.logf("首次初始化：%s", in.status.Reason)
+}
+
+// initFundamentals 用东财数据中心补齐重点股票（市值前 300 只与自选、持仓）最近几期财报与现金分红。
+// 全市场的财报历史已在个股估值阶段由通达信专业财务数据写入；东财失败（限流、境外不可达）只记部分完成，按退避重试。
+func (r *Runner) initFundamentals(ctx context.Context) phaseResult {
+	if !r.runtime(ctx).hasStocks() || !r.hasLocalStocks(ctx) {
+		return phaseResult{state: PhaseSkipped, detail: "没有个股日线，跳过财报同步"}
+	}
+	quarters, err := fundamentalQuarters("", r.now())
+	if err != nil {
+		return phaseResult{state: "failed", detail: err.Error()}
+	}
+	r.update(func(s *Status) { s.Phase = "fundamentals" })
+	runCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	before, _ := r.store.FundamentalCodes(ctx, "")
+	err = r.syncFundamental(runCtx, quarters)
+	after, _ := r.store.FundamentalCodes(ctx, "")
+	progress := len(after) > len(before)
+	if err != nil {
+		return phaseResult{state: "partial", detail: "东财财报同步未完成：" + err.Error(), progress: progress}
+	}
+	return phaseResult{state: "done", detail: fmt.Sprintf("财报与现金分红已同步（%d 只股票有财报）", len(after)), progress: progress}
 }

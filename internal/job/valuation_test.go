@@ -256,15 +256,45 @@ func TestFinFileDue(t *testing.T) {
 		want  bool
 	}{
 		{open, store.FinFileState{}, true},
-		{open, store.FinFileState{Hash: "new", SyncedAt: now.Add(-48 * time.Hour)}, false},
-		{open, store.FinFileState{Hash: "old", SyncedAt: now.Add(-2 * time.Hour)}, false},
-		{open, store.FinFileState{Hash: "old", SyncedAt: now.Add(-13 * time.Hour)}, true},
-		{closed, store.FinFileState{Hash: "old", SyncedAt: now.Add(-10 * 24 * time.Hour)}, false},
-		{closed, store.FinFileState{Hash: "old", SyncedAt: now.Add(-31 * 24 * time.Hour)}, true},
+		{open, store.FinFileState{Hash: "v2:new", SyncedAt: now.Add(-48 * time.Hour)}, false},
+		{open, store.FinFileState{Hash: "v2:old", SyncedAt: now.Add(-2 * time.Hour)}, false},
+		{open, store.FinFileState{Hash: "v2:old", SyncedAt: now.Add(-13 * time.Hour)}, true},
+		{closed, store.FinFileState{Hash: "v2:old", SyncedAt: now.Add(-10 * 24 * time.Hour)}, false},
+		{closed, store.FinFileState{Hash: "v2:old", SyncedAt: now.Add(-31 * 24 * time.Hour)}, true},
+		{closed, store.FinFileState{Hash: "new", SyncedAt: now.Add(-time.Hour)}, true}, // 旧版解析入库：重新下载解析一次
+
 	}
 	for i, c := range cases {
 		if got := finFileDue(c.f, c.known, now); got != c.want {
 			t.Fatalf("case %d: got %v want %v", i, got, c.want)
 		}
+	}
+}
+
+// 升级：按旧版解析入库的财报文件（哈希没有版本前缀）各重新下载解析一次，财务指标写入 stock_fundamental。
+func TestRunValuationReparsesOldFinFiles(t *testing.T) {
+	ctx := context.Background()
+	r, st, src := newValuationRunner(t)
+	roe := 15.5
+	src.reports["gpcw20240930.zip"][0].ROE = &roe
+	for _, f := range src.files[1:] {
+		if err := st.SaveFinFile(ctx, f, nil, r.now()); err != nil { // 旧版：哈希没有前缀
+			t.Fatal(err)
+		}
+	}
+	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "done" {
+		t.Fatalf("run: %+v %v", status, err)
+	}
+	slices.Sort(src.downloads)
+	if !slices.Equal(src.downloads, []string{"gpcw20230930.zip", "gpcw20231231.zip", "gpcw20240930.zip"}) {
+		t.Fatalf("old files must be re-parsed once: %v", src.downloads)
+	}
+	rows, err := st.FundamentalsForStock(ctx, "600519")
+	if err != nil || len(rows) != 1 || rows[0].ReportDate != "2024-09-30" || rows[0].Published != "2024-10-31" || *rows[0].ROE != 15.5 {
+		t.Fatalf("fundamentals from fin files: %+v %v", rows, err)
+	}
+	src.downloads = nil
+	if _, err := r.RunValuation(ctx, false); err != nil || len(src.downloads) != 0 {
+		t.Fatalf("second run must not re-download: %v %v", src.downloads, err)
 	}
 }

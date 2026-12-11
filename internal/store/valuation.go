@@ -166,7 +166,15 @@ func (s *Store) SaveFinFile(ctx context.Context, f ds.FinFile, reports []ds.FinR
 		pos[key] = len(rows)
 		rows = append(rows, row)
 	}
-	return s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+	funds := finFundamentalRows(reports, now)
+	err := s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+		// 财务指标：只补东财（source=''）没有的报告期；已是通达信来源的行随文件更新。
+		if err := bulkUpsert(ctx, tx, `INSERT INTO stock_fundamental(code,report_date,published_at,roe,net_profit_yoy,rev_yoy,div_yield_ttm,debt_ratio,updated_at,source) VALUES `,
+			` ON CONFLICT(code,report_date) DO UPDATE SET published_at=excluded.published_at, roe=excluded.roe,
+			net_profit_yoy=excluded.net_profit_yoy, rev_yoy=excluded.rev_yoy, debt_ratio=excluded.debt_ratio, updated_at=excluded.updated_at
+			WHERE COALESCE(stock_fundamental.source, '') = 'tdx'`, 10, funds, duckBulkChunk); err != nil {
+			return err
+		}
 		if err := bulkUpsert(ctx, tx, `INSERT INTO stock_fin_report(code,period,published,np_parent,equity_parent,total_shares) VALUES `,
 			` ON CONFLICT(code,period) DO UPDATE SET published=excluded.published, np_parent=excluded.np_parent,
 			equity_parent=excluded.equity_parent, total_shares=excluded.total_shares`, 6, rows, duckBulkChunk); err != nil {
@@ -177,6 +185,32 @@ func (s *Store) SaveFinFile(ctx context.Context, f ds.FinFile, reports []ds.FinR
 			f.Name, f.Period, f.Hash, len(rows), ts(now))
 		return err
 	})
+	if err != nil || len(funds) == 0 {
+		return err
+	}
+	return s.bumpScreenerDataVersion(ctx)
+}
+
+// finFundamentalRows 把财报摘要里的财务指标转成 stock_fundamental 行（来源 tdx）。公告日缺失时用法定披露截止日，
+// 与估值计算同一口径（公告日当天不可用）。四项指标都没有的跳过。
+func finFundamentalRows(reports []ds.FinReport, now time.Time) [][]any {
+	pos := map[[2]string]int{}
+	var out [][]any
+	for _, r := range reports {
+		if r.Code == "" || dateInt(r.Period) == 0 || (r.ROE == nil && r.ProfitYoY == nil && r.RevenueYoY == nil && r.DebtRatio == nil) {
+			continue
+		}
+		pub := intDate(valuation.EffectiveDate(r.Period, r.Published))
+		row := []any{r.Code, r.Period, pub, np(r.ROE), np(r.ProfitYoY), np(r.RevenueYoY), nil, np(r.DebtRatio), ts(now), "tdx"}
+		key := [2]string{r.Code, r.Period}
+		if i, ok := pos[key]; ok {
+			out[i] = row
+			continue
+		}
+		pos[key] = len(out)
+		out = append(out, row)
+	}
+	return out
 }
 
 // FinReportStats 返回已入库财报的股票数与最新报告期。
