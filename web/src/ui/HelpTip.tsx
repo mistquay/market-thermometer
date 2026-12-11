@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Info } from 'lucide-react'
-import { glossary, termLabel } from '../glossary'
+import { termDefinition } from '../glossary'
 import { AIM_LABEL } from '../help/aims'
 import type { HelpEntry } from '../help/registry'
 import { pageHref } from '../navigationModel'
@@ -29,7 +29,7 @@ export function HelpCard({ entry, headingId }: { entry: HelpEntry; headingId?: s
           <div>
             <dt>相关术语</dt>
             <dd>
-              <ul>{entry.terms.map((k) => <li key={k}><b>{termLabel(k)}</b>：{glossary(k)}</li>)}</ul>
+              <ul>{entry.terms.map((k) => { const term = termDefinition(k); return <li key={k}><b>{term.name}</b>：{term.text}</li> })}</ul>
             </dd>
           </div>
         )}

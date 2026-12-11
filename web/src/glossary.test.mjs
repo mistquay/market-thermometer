@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { GLOSSARY, LABEL_TERMS, TERM_LABELS, glossary, termLabel } from './glossary.ts'
+import { GLOSSARY, LABEL_TERMS, TERM_LABELS, glossary, termDefinition, termLabel } from './glossary.ts'
 
 // v4 方案第 9 节：术语表从 17 条回测指标扩到约 60 条，覆盖首页、看盘、选股、云图、战绩。
 test('glossary covers about 60 terms across the product', () => {
@@ -31,4 +31,18 @@ test('label → term mapping only points at existing terms', () => {
   for (const [label, k] of Object.entries(LABEL_TERMS)) assert.ok(k in GLOSSARY, `${label} → ${k}`)
   assert.equal(LABEL_TERMS['量比'], 'volumeRatio')
   assert.equal(LABEL_TERMS['PE(TTM)'], 'peTTM')
+})
+
+test('termDefinition never repeats the term name (“股债利差：股债利差：…”)', () => {
+  assert.deepEqual(termDefinition('erp'), { name: '股债利差', text: GLOSSARY.erp.slice('股债利差：'.length) })
+  assert.equal(termDefinition('peTTM').name, '市盈率 PE(TTM)')
+  assert.equal(termDefinition('sortino').name, '下跌风险比（Sortino 比率）')
+  assert.deepEqual(termDefinition('maxDD'), { name: '最大回撤', text: GLOSSARY.maxDD }, 'a colon inside the sentence is not a name')
+  assert.deepEqual(termDefinition('totalRet'), { name: '累计收益', text: GLOSSARY.totalRet })
+  for (const k of Object.keys(GLOSSARY)) {
+    const { name, text } = termDefinition(k)
+    assert.ok(name && text, k)
+    assert.ok(!text.startsWith(name), `${k}: definition repeats its name`)
+    assert.ok(name.length <= 24, `${k}: name too long`)
+  }
 })

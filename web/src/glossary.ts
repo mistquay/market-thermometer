@@ -101,6 +101,21 @@ export function termLabel(k: GlossaryKey): string {
   return TERM_LABELS[k] ?? k
 }
 
+/**
+ * 术语名 + 解释，供“相关术语”列表显示“<b>名称</b>：解释”。多数解释开头已经写了名称（“股债利差：……”“市盈率 PE(TTM)：……”），
+ * 这时直接拆出来用，避免显示成“股债利差：股债利差：……”；开头不是名称的（“从最高点跌到……”）用显示名。
+ */
+export function termDefinition(k: GlossaryKey): { name: string; text: string } {
+  const full: string = GLOSSARY[k]
+  const label = termLabel(k)
+  const at = full.indexOf('：')
+  if (at > 0 && at <= 24) {
+    const head = full.slice(0, at)
+    if (head.includes(label) || label.includes(head) || head.startsWith(label.slice(0, 2))) return { name: head, text: full.slice(at + 1) }
+  }
+  return { name: label, text: full }
+}
+
 /** 页面上常见的指标标签 → 术语键，用于给已有的 KPI 标签与表头补解释（<TermLabel label="量比" />）。 */
 export const LABEL_TERMS: Record<string, GlossaryKey> = {
   累计收益: 'totalRet', 总收益: 'totalRet', 年化收益: 'cagr', 最大回撤: 'maxDD', 夏普: 'sharpe', 夏普比率: 'sharpe',
