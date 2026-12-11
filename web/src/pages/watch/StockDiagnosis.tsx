@@ -1,11 +1,12 @@
 // v4 P9：个股 AI 诊断（方案 7.3、8.4）。看盘头部“AI 诊断”按钮打开结构化卡片：一句话结论 + 估值位置、财报与分红、
 // 资金与筹码、近期事件、风险 5 节，每节注明数据日期；数字带 [F#] 引用，悬停看原值与来源。
-// 服务端先组好个股事实包一次性交给模型；同一数据日缓存，再次打开直接读缓存；右上角“重新生成”计入当日额度。
+// 服务端先组好个股事实包一次性交给模型；同一数据日缓存，再次打开直接读缓存（前端走 P1 共享查询缓存）；右上角“重新生成”计入当日额度。
 // 没配模型时是规则版（估值分位、财报增速、事件列表，不写结论句）。“在对话中追问”打开对话版体检（同一份事实包）。
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { ChevronDown, MessagesSquare, RotateCw, Stethoscope } from 'lucide-react'
 import { api } from '../../api'
 import type { AIInsight } from '../../api/types'
+import { queryCache, useQuery } from '../../hooks/useQuery'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { Basis, CitedText } from '../../ui/AIInsight'
 import { factMap, fallbackNote, insightBadge, shouldPoll } from '../../ui/aiInsightModel'
@@ -84,43 +85,31 @@ export function StockDiagnosisView({ insight, error, busy = false, basisOpen = f
   )
 }
 
+/** 诊断走 P1 的共享查询缓存：1 分钟内再次打开同一只股票直接用缓存（不发请求），后台生成中时 4 秒轮询。 */
 function useStockDiagnosis(code: string) {
-  const [insight, setInsight] = useState<AIInsight | null>(null)
-  const [error, setError] = useState<unknown>(null)
+  const key = `ai-insight:stock_diag:${code}`
+  const q = useQuery<AIInsight>(key, () => api.aiInsight('stock_diag', code), { staleMs: 60_000 })
+  const insight = q.data ?? null
   const [busy, setBusy] = useState(false)
+  const [regenError, setRegenError] = useState<unknown>(null)
   const [polls, setPolls] = useState(0)
-  const seq = useRef(0)
-  const load = useCallback(async () => {
-    const my = ++seq.current
-    try {
-      const data = await api.aiInsight('stock_diag', code)
-      if (my === seq.current) { setInsight(data); setError(null) }
-    } catch (err) {
-      if (my === seq.current) setError(err)
-    }
-  }, [code])
-  useEffect(() => {
-    setInsight(null)
-    setPolls(0)
-    void load()
-  }, [load])
   useVisibilityPoll(() => {
     setPolls((n) => n + 1)
-    return load()
+    return q.refetch()
   }, shouldPoll(insight, polls, 25) ? 4000 : null)
   const regenerate = async () => {
     setBusy(true)
-    const my = ++seq.current
     try {
-      const data = await api.regenerateAIInsight('stock_diag', code)
-      if (my === seq.current) { setInsight(data); setError(null) }
+      await queryCache.fetch(key, () => api.regenerateAIInsight('stock_diag', code), { force: true })
+      setRegenError(null)
+      setPolls(0)
     } catch (err) {
-      if (my === seq.current) setError(err)
+      setRegenError(err)
     } finally {
       setBusy(false)
     }
   }
-  return { insight, error, busy, load, regenerate }
+  return { insight, error: regenError ?? q.error, busy, load: q.refetch, regenerate }
 }
 
 function StockDiagnosisDialog({ code, name, onClose, onFollowUp }: { code: string; name: string; onClose: () => void; onFollowUp: () => void }) {

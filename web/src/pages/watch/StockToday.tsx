@@ -2,11 +2,12 @@
 // 一行：把与今天涨跌同时发生的事实并列（所属行业、与大盘比、异动、公告新闻、主力资金），不写因果；点“展开”看要点与依据。
 // 规则摘要为主，配置 AI 后多一句归纳（同样不下因果结论）。交易时段每 5 分钟刷新一次（后端同一只股票 5 分钟内复用同一份事实包）；
 // 切股票时等 0.6 秒再请求，↑↓ 快速翻列表不会每只都生成一次。
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronDown, Sparkles } from 'lucide-react'
 import { api } from '../../api'
 import type { AIInsight } from '../../api/types'
 import { useNow } from '../../hooks/quoteStore'
+import { queryCache, useQuery } from '../../hooks/useQuery'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { AIInsightView, CitedText } from '../../ui/AIInsight'
 import { factMap, insightBadge } from '../../ui/aiInsightModel'
@@ -14,55 +15,46 @@ import { todayRefreshMs } from './stockAIModel'
 
 const DEBOUNCE_MS = 600
 
+const todayKey = (code: string) => `ai-insight:stock_today:${code}`
+
 export function StockToday({ code }: { code: string }) {
   const [subject, setSubject] = useState('')
-  const [insight, setInsight] = useState<AIInsight | null>(null)
-  const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
+  const [regenError, setRegenError] = useState<unknown>(null)
   const [open, setOpen] = useState(false)
   const [basisOpen, setBasisOpen] = useState(false)
   const [polls, setPolls] = useState(0)
-  const seq = useRef(0)
   const now = useNow(60_000)
 
   useEffect(() => {
-    setInsight(null)
-    setError(null)
     setPolls(0)
+    setRegenError(null)
     const t = window.setTimeout(() => setSubject(code), DEBOUNCE_MS)
     return () => window.clearTimeout(t)
   }, [code])
 
-  const load = useCallback(async () => {
-    if (!subject) return
-    const my = ++seq.current
-    try {
-      const data = await api.aiInsight('stock_today', subject)
-      if (my === seq.current) { setInsight(data); setError(null) }
-    } catch (err) {
-      if (my === seq.current) setError(err)
-    }
-  }, [subject])
-
-  useEffect(() => { void load() }, [load])
+  // P1 共享查询缓存：1 分钟内切回看过的股票直接显示缓存，不再请求。
+  const q = useQuery<AIInsight>(subject ? todayKey(subject) : null, () => api.aiInsight('stock_today', subject), { staleMs: 60_000 })
+  const insight = q.data ?? null
+  const error = regenError ?? q.error
 
   useVisibilityPoll(() => {
     setPolls((n) => (insight?.pending ? n + 1 : 0))
-    return load()
+    return q.refetch()
   }, subject === code ? todayRefreshMs(insight, polls, now) : null)
 
   const regenerate = async () => {
     setBusy(true)
-    const my = ++seq.current
     try {
-      const data = await api.regenerateAIInsight('stock_today', code)
-      if (my === seq.current) { setInsight(data); setError(null) }
+      await queryCache.fetch(todayKey(code), () => api.regenerateAIInsight('stock_today', code), { force: true })
+      setRegenError(null)
     } catch (err) {
-      if (my === seq.current) setError(err)
+      setRegenError(err)
     } finally {
       setBusy(false)
     }
   }
+  const load = q.refetch
 
   const ready = insight && insight.subject === code ? insight : null
   const facts = factMap(ready?.facts ?? [])
