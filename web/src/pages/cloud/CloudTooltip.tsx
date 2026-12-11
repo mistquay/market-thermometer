@@ -138,7 +138,7 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
   const lastDate = k?.data?.dates.at(-1)
 
   return (
-    <section className={`cloud-tip ${pinned ? 'is-pinned' : ''}`} data-ux-block="cloud-tooltip" data-sort={sort} aria-label={`${stock.name} ${stock.code} 浮窗`}>
+    <section className={`cloud-tip ${pinned ? 'is-pinned' : ''}`} data-ux-block="cloud-tooltip" data-sort={sort} data-pinned={pinned ? 'true' : 'false'} aria-label={`${stock.name} ${stock.code} 浮窗`}>
       {/* 工具行固定显示、文字不随固定状态变化（固定与否只看边框和图钉颜色），浮窗内容在固定前后保持一致。 */}
       <div className="cloud-tip-bar">
         <button type="button" className={`cloud-tip-pin ${pinned ? 'is-on' : ''}`} aria-pressed={pinned} aria-label={pinned ? '取消固定浮窗（Space）' : '固定浮窗（Space）'} title={pinned ? '已固定：移开鼠标也不会变（Space 取消）' : '按 Space 固定'} onClick={onPin}>
