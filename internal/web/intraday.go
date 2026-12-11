@@ -177,6 +177,10 @@ func (s *Server) securityQuote(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "仅支持 6 位股票或场内基金代码")
 		return
 	}
+	if q, ok := s.engineQuote(kind, code); ok { // V9b：引擎里 5 秒内的快照直接返回（断线兜底轮询不再打上游）
+		writeJSON(w, http.StatusOK, q)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 	defer cancel()
 	q, err := s.loadSecurityQuote(ctx, kind, code)

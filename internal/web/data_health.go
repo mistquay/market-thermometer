@@ -480,9 +480,7 @@ func (s *Server) quoteHealth() job.HealthDomain {
 	var stats job.QuoteStats
 	if s.liveQuotes != nil {
 		stats = s.liveQuotes.QuoteStats()
-		if s.liveQuotes.HasStockBatch() {
-			source = "腾讯批量报价"
-		}
+		source = s.liveQuotes.QuoteSourceLabel()
 	}
 	return job.QuoteHealthDomain(stats, source)
 }
