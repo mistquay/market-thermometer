@@ -1,0 +1,212 @@
+// V8 首页“今日”的纯逻辑（可被 node --test 直接导入）：状态判定、数字格式、每个面板第一行的一句结论。
+// 原则（方案第 4 节）：结论先行；不用 0 和“—”冒充数据；真实的 0 要配时间戳。
+import type { HeatGroup, HomeAmount, HomeBreadth, HomeMarket, MarketStatus, MyDay, MyDayQuote, MyDayRow, Watchworthy } from '../../api/types'
+
+export type TodayPhase = 'init' | 'pre' | 'live' | 'lunch' | 'post' | 'holiday'
+
+/** 首页状态：初始化中优先；其余按顶栏市场状态（盘前 / 盘中 / 午休 / 盘后 / 休市）。 */
+export function todayPhase(status: MarketStatus | null | undefined, initializing: boolean): TodayPhase {
+  if (initializing) return 'init'
+  switch (status?.phase) {
+    case 'pre': case 'auction': case 'preopen': return 'pre'
+    case 'open': case 'closing': return 'live'
+    case 'lunch': return 'lunch'
+    case 'closed': return 'post'
+    case 'holiday': return 'holiday'
+    default: return 'post'
+  }
+}
+
+export const PHASE_TITLE: Record<TodayPhase, string> = {
+  init: '首次初始化中', pre: '盘前', live: '盘中', lunch: '午间休市', post: '已收盘', holiday: '休市',
+}
+
+export type Tone = 'up' | 'down' | 'flat'
+export function toneOf(x: number | null | undefined): Tone {
+  if (x == null || !Number.isFinite(x) || Math.abs(x) < 1e-9) return 'flat'
+  return x > 0 ? 'up' : 'down'
+}
+
+/** 带符号的百分比（入参为小数）：+0.62%、−1.38%（用真正的减号）。 */
+export function pctText(x: number | null | undefined, digits = 2): string {
+  if (x == null || !Number.isFinite(x)) return ''
+  const v = x * 100
+  if (Math.abs(v) < 0.5 * 10 ** -digits) return `${(0).toFixed(digits)}%`
+  return `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(digits)}%`
+}
+
+export function arrow(x: number | null | undefined): string {
+  const t = toneOf(x)
+  return t === 'up' ? '▲' : t === 'down' ? '▼' : '■'
+}
+
+/** 价格：≥1000 不保留千分位之外的冗余；ETF 等 <10 的保留 3 位。 */
+export function priceText(x: number | null | undefined): string {
+  if (x == null || !Number.isFinite(x) || x <= 0) return ''
+  return x.toLocaleString('zh-CN', { minimumFractionDigits: x < 10 ? 3 : 2, maximumFractionDigits: x < 10 ? 3 : 2 })
+}
+
+/** 金额（元）→ “6,284 亿” / “1.21 万亿” / “3,412 元”。 */
+export function moneyText(yuan: number | null | undefined): string {
+  if (yuan == null || !Number.isFinite(yuan)) return ''
+  const abs = Math.abs(yuan)
+  const sign = yuan < 0 ? '−' : ''
+  if (abs >= 1e12) return `${sign}${(abs / 1e12).toFixed(2)} 万亿`
+  if (abs >= 1e8) return `${sign}${Math.round(abs / 1e8).toLocaleString('zh-CN')} 亿`
+  if (abs >= 1e4) return `${sign}${(abs / 1e4).toFixed(abs >= 1e6 ? 0 : 1)} 万`
+  return `${sign}${Math.round(abs).toLocaleString('zh-CN')} 元`
+}
+
+/** 带符号金额：+3,412 元 / −1.2 万。 */
+export function signedMoney(yuan: number | null | undefined): string {
+  if (yuan == null || !Number.isFinite(yuan)) return ''
+  const s = moneyText(Math.abs(yuan))
+  if (Math.abs(yuan) < 0.5) return '0 元'
+  return `${yuan > 0 ? '+' : '−'}${s}`
+}
+
+export function countText(n: number): string {
+  return n.toLocaleString('zh-CN')
+}
+
+/** 成交额与上一交易日的对比（同一时刻优先；没有可比曲线时只给上一交易日全天，不编造“同时”）。 */
+export function amountCompare(amount: HomeAmount | null | undefined): { text: string; tone: Tone } {
+  if (!amount) return { text: '', tone: 'flat' }
+  if (amount.comparable && amount.prevSame && amount.prevSame > 0) {
+    const r = amount.today / amount.prevSame - 1
+    return { text: `比上一交易日同时 ${r >= 0 ? '多' : '少'} ${Math.abs(r * 100).toFixed(1)}%`, tone: toneOf(r) }
+  }
+  if (amount.prevTotal && amount.prevTotal > 0) return { text: `上一交易日全天 ${moneyText(amount.prevTotal)}`, tone: 'flat' }
+  return { text: '', tone: 'flat' }
+}
+
+/** 炸板率 = 炸板 ÷（涨停 + 炸板）；没有触板的股票时为 null。 */
+export function brokenRate(b: HomeBreadth): number | null {
+  const touched = b.limitUp + b.broken
+  return touched > 0 ? b.broken / touched : null
+}
+
+/** 市场一行带的一句结论：涨多跌少 / 跌多涨少 + 家数 + 成交额。 */
+export function marketConclusion(m: HomeMarket | null | undefined): string {
+  if (!m?.sufficient || !m.breadth) return ''
+  const b = m.breadth
+  const traded = b.up + b.down + b.flat
+  if (traded === 0) return ''
+  const upShare = b.up / traded
+  const mood = upShare >= 0.7 ? '普涨' : upShare >= 0.55 ? '涨多跌少' : upShare <= 0.3 ? '普跌' : upShare <= 0.45 ? '跌多涨少' : '涨跌互现'
+  const amt = m.amount ? `，沪深成交 ${moneyText(m.amount.today)}` : ''
+  return `${mood}：涨 ${countText(b.up)} 家、跌 ${countText(b.down)} 家${amt}`
+}
+
+/** 涨跌榜面板的一句结论。 */
+export function limitConclusion(b: HomeBreadth | null | undefined): string {
+  if (!b) return ''
+  const rate = brokenRate(b)
+  return `涨停 ${countText(b.limitUp)} 家、跌停 ${countText(b.limitDown)} 家${rate == null ? '' : `，炸板率 ${Math.round(rate * 100)}%`}`
+}
+
+/** 行业热力的一句结论：领涨与走弱的行业（各最多 3 个）。 */
+export function heatConclusion(groups: HeatGroup[] | null | undefined): { lead: string; lag: string } {
+  const gs = (groups ?? []).filter((g) => Number.isFinite(g.pct))
+  const ups = [...gs].filter((g) => g.pct > 0).sort((a, b) => b.pct - a.pct).slice(0, 3)
+  const downs = [...gs].filter((g) => g.pct < 0).sort((a, b) => a.pct - b.pct).slice(0, 3)
+  const fmt = (g: HeatGroup) => `${g.name} ${pctText(g.pct, 1)}`
+  return { lead: ups.map(fmt).join('、'), lag: downs.map(fmt).join('、') }
+}
+
+/** 热力图颜色：红涨绿跌，±3% 封顶；返回 CSS color-mix 表达式（取主题 token，不写死色值）。 */
+export function heatColor(pct: number): string {
+  const v = Math.max(-0.03, Math.min(0.03, Number.isFinite(pct) ? pct : 0))
+  const k = Math.round((Math.abs(v) / 0.03) * 85) + 10
+  if (Math.abs(v) < 0.0005) return 'var(--heat-flat)'
+  return `color-mix(in srgb, ${v > 0 ? 'var(--cn-up)' : 'var(--cn-down)'} ${k}%, var(--heat-flat))`
+}
+
+export const REASON_TONE_CLASS: Record<string, string> = {
+  up: 'tag-up', down: 'tag-down', warn: 'tag-warn', bad: 'tag-bad', info: 'tag-info', '': 'tag-muted',
+}
+
+/** 我的今天的一句结论。 */
+export function myDayConclusion(d: MyDay | null | undefined, filter: 'all' | 'hold' | 'watch' = 'all'): string {
+  if (!d) return ''
+  const rows = filterRows(d.rows, filter)
+  const mine = rows.length
+  if ((d.counts.mine ?? 0) === 0) return '还没有自选和持仓。先从选股方案挑几只加进自选，或看看下面的“值得关注”。'
+  const flagged = rows.filter(isFlagged)
+  if (flagged.length === 0) {
+    const hold = rows.filter((r) => r.group === 'hold').length
+    const watch = mine - hold
+    const parts = [watch ? `自选 ${watch} 只` : '', hold ? `持仓 ${hold} 只` : ''].filter(Boolean).join('、')
+    return `${parts}今天都没有需要注意的情况。`
+  }
+  // 先说要紧的：严重度 3 的“需要马上看”，其次严重度 2 的“需要看”；其余算小变化，只报只数。
+  const urgent = flagged.filter((r) => r.sev >= 3)
+  const important = urgent.length ? urgent : flagged.filter((r) => r.sev >= 2)
+  // 结论里每只只写最要紧的一条原因，并截短（资讯标题等细节在列表与悬停里）。
+  const short = (t: string) => (t.length > 12 ? `${t.slice(0, 12)}…` : t)
+  const detail = (rows: MyDayRow[]) => rows.slice(0, 2).map((r) => `${r.name || r.code} ${short(r.reasons[0]?.text ?? '')}`).join('；')
+  if (!important.length) return `${flagged.length} 只有小变化（${detail(flagged)}），没有需要马上看的。`
+  const head = `${important.length} 只${urgent.length ? '需要马上看' : '需要看'}（${detail(important)}）`
+  const rest = flagged.length - important.length
+  return rest > 0 ? `${head}；另有 ${rest} 只有小变化。` : `${head}。`
+}
+
+/** 今天“有情况”：后端的 flagged（零星大单异动不算），没有时按有无原因。 */
+export function isFlagged(r: MyDayRow): boolean {
+  return r.flagged ?? r.reasons.length > 0
+}
+
+export function filterRows(rows: MyDayRow[], filter: 'all' | 'hold' | 'watch'): MyDayRow[] {
+  return filter === 'all' ? rows : rows.filter((r) => r.group === filter)
+}
+
+/** 持仓股票仓位与建议仓位的差距。 */
+export function positionGap(stockWeight: number | null | undefined, suggested: number | null | undefined): { text: string; warn: boolean } {
+  if (stockWeight == null || suggested == null || !Number.isFinite(stockWeight) || !Number.isFinite(suggested)) return { text: '', warn: false }
+  const diff = Math.round((stockWeight - suggested) * 100)
+  if (Math.abs(diff) < 5) return { text: `建议 ${Math.round(suggested * 100)}%，基本一致`, warn: false }
+  return { text: `建议 ${Math.round(suggested * 100)}%，${diff < 0 ? '低' : '高'} ${Math.abs(diff)} 个百分点`, warn: Math.abs(diff) >= 10 }
+}
+
+/** 把 SSE 推来的报价并入“我的今天”的行（只改价格与涨跌，原因等下一次重取）。 */
+export function applyQuotes(d: MyDay, quotes: MyDayQuote[]): MyDay {
+  if (!quotes.length) return d
+  const by = new Map(quotes.map((q) => [`${q.kind}:${q.code}`, q]))
+  let changed = false
+  const rows = d.rows.map((r) => {
+    const q = by.get(`${r.kind}:${r.code}`)
+    if (!q || !(q.price > 0) || q.price === r.price) return r
+    changed = true
+    const pct = q.preClose > 0 ? q.price / q.preClose - 1 : r.pct
+    const dayPnL = r.group === 'hold' && r.qty && q.preClose > 0 ? r.qty * (q.price - q.preClose) : r.dayPnL
+    const value = r.group === 'hold' && r.qty ? r.qty * q.price : r.value
+    return { ...r, price: q.price, preClose: q.preClose || r.preClose, pct, quoteTime: q.time || r.quoteTime, dayPnL, value }
+  })
+  if (!changed) return d
+  // 持仓三项跟着报价一起动：每只持仓都有报价时重算市值与今日盈亏，现金不变。
+  const held = rows.filter((r) => r.group === 'hold')
+  const h = d.holdings
+  if (!h?.available || !held.length || held.some((r) => r.value == null || r.dayPnL == null || r.preClose == null || !r.qty)) return { ...d, rows }
+  const value = held.reduce((s, r) => s + (r.value ?? 0), 0)
+  const dayPnL = held.reduce((s, r) => s + (r.dayPnL ?? 0), 0)
+  const prev = held.reduce((s, r) => s + (r.qty ?? 0) * (r.preClose ?? 0), 0)
+  const cash = h.equity != null && h.value != null ? h.equity - h.value : null
+  const equity = cash != null ? cash + value : null
+  return { ...d, rows, holdings: { ...h, value, dayPnL, dayPnLPct: prev > 0 ? dayPnL / prev : h.dayPnLPct, equity, stockWeight: equity && equity > 0 ? value / equity : h.stockWeight } }
+}
+
+/** 值得关注的战绩一句话：“方案回测年化超额 +4.1%（2014–2026，148 次调仓）”。 */
+export function watchTrackText(item: Watchworthy['items'][number]): string {
+  const t = item.track
+  const span = t.from && t.to ? `${t.from.slice(0, 4)}–${t.to.slice(0, 4)}` : ''
+  const live = t.liveExcess != null ? `；上线以来入选股 20 日平均超额 ${pctText(t.liveExcess, 1)}（${t.liveN} 次）` : ''
+  return `方案回测年化超额 ${pctText(t.excessCAGR, 1)}${span ? `（${span}，${t.rebalances} 次调仓）` : ''}${live}`
+}
+
+/** 时间戳（RFC3339 或 “YYYY-MM-DD HH:MM:SS”）→ “10:42:15”；跨日时带日期。 */
+export function clockText(at: string | null | undefined, today?: string): string {
+  if (!at) return ''
+  const m = /(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)/.exec(at)
+  if (!m) return ''
+  return today && m[1] !== today ? `${m[1].slice(5)} ${m[2].slice(0, 5)}` : m[2]
+}

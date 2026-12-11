@@ -55,13 +55,13 @@ test('disabled modules stay visible on the research home instead of disappearing
   assert.equal(cards.length, researchToolPaths().length)
   const off = cards.filter((card) => card.disabledModule).map((card) => card.path).sort()
   assert.deepEqual(off, ['combo', 'crypto', 'notes', 'predict', 'temperature-lab'])
-  assert.ok(cards.filter((card) => !card.disabledModule).every((card) => ['history', 'factors', 'ai'].includes(card.path)))
+  assert.ok(cards.filter((card) => !card.disabledModule).every((card) => ['valuation', 'history', 'factors', 'ai'].includes(card.path)))
 })
 
 test('summary line states how many tools are usable and names the ones that are off', () => {
-  assert.equal(researchSummary(allOn), '8 个研究工具全部可用。')
+  assert.equal(researchSummary(allOn), '9 个研究工具全部可用。')
   const text = researchSummary(defaultModules())
-  assert.match(text, /^5 个研究工具可用；/)
+  assert.match(text, /^6 个研究工具可用；/)
   assert.match(text, /研究笔记、加密行情、Polymarket未启用/)
   assert.doesNotMatch(text, /undefined|NaN/)
 })

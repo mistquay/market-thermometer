@@ -1043,3 +1043,51 @@ export type MultiFactorResult = {
 }
 export type MultiFactorStrategy = { id: number; name: string; spec: MultiFactorSpec; createdAt: string; updatedAt: string }
 export type MultiFactorProposal = { plan: SimPlan['plan']; date: string; picks: MultiFactorPick[]; universe: number; confirm: string; names: Record<string, string> }
+
+// V8 首页“今日”（方案第 7 节）。金额单位元，涨跌幅为小数。sufficient=false 时 reason 写清缺什么，不用 0 冒充。
+export type HomeIndexQuote = { code: string; name: string; price: number; preClose: number; pct: number; amount: number; time: string; spark: number[] }
+export type HomeBreadth = {
+  total: number; up: number; flat: number; down: number; halted: number
+  limitUp: number; limitDown: number; broken: number; amountSH: number; amountSZ: number; amountBJ: number
+}
+export type HomeAmount = { today: number; sh: number; sz: number; bj: number; comparable: boolean; prevSame?: number; prevTotal?: number; prevDay?: string }
+export type HomeMarket = {
+  phase: MarketStatus
+  indices: HomeIndexQuote[]; indicesAsOf: string; indicesError: string
+  sufficient: boolean; reason?: string; detail?: string; scanning?: boolean; stale?: boolean; staleReason?: string
+  /** 开盘前：下面是上一交易日收盘的数据。 */
+  note?: string
+  breadth?: HomeBreadth; amount?: HomeAmount; asOf?: string; day?: string; pages?: number
+}
+export type HomeBreadthEvent = { breadth: HomeBreadth; amount: HomeAmount; asOf: string; day: string; pages: number }
+export type HomeIndicesEvent = { indices: HomeIndexQuote[]; asOf: string; error: string }
+export type HeatStock = { code: string; name: string; pct: number; price: number; amount: number; mine: boolean }
+export type HeatGroup = { code: string; name: string; pct: number; amount: number; count: number; mine: number; estimated: boolean; stocks: HeatStock[] }
+export type IndustryHeat = {
+  available: boolean; reason?: string; fix?: string; mineOnly: boolean; scanning?: boolean
+  groups: HeatGroup[]; asOf?: string; day?: string; boardsLive?: boolean
+}
+export type MyDayReasonKind = 'move' | 'alert' | 'unusual' | 'news' | 'ma' | 'volume' | 'event'
+export type MyDayReason = { kind: MyDayReasonKind; tone: '' | 'up' | 'down' | 'warn' | 'bad' | 'info'; text: string; detail?: string; sev: number; time?: string; href?: string }
+export type MyDayRow = {
+  kind: 'stock' | 'fund'; code: string; name: string; group: 'hold' | 'watch'
+  price: number | null; preClose: number | null; pct: number | null; quoteTime?: string
+  qty?: number; value?: number | null; dayPnL?: number | null; sev: number; reasons: MyDayReason[]
+  /** 今天“有情况”（零星大单异动不算）；旧接口没有该字段时按“有原因”判断。 */
+  flagged?: boolean
+}
+export type MyDayHoldings = {
+  available: boolean; count: number; accounts: number
+  value: number | null; dayPnL: number | null; dayPnLPct: number | null; equity: number | null; stockWeight: number | null; note?: string
+}
+export type MyDay = {
+  asOf: string; counts: Partial<Record<'mine' | 'hold' | 'watch' | 'flagged', number>>
+  rows: MyDayRow[]; holdings: MyDayHoldings
+  sources: Partial<Record<'unusual' | 'quotes', { available: boolean; reason?: string }>>
+}
+export type MyDayQuote = { kind: string; code: string; price: number; preClose: number; pct?: number; time: string }
+export type WatchworthyItem = {
+  code: string; name: string; price: number | null; pct: number | null; preset: string; presetLabel: string; newEntry: boolean; rank: number; tradeDate: string
+  track: { excessCAGR: number; cagr: number; maxDD: number; from: string; to: string; rebalances: number; liveN: number; liveExcess: number | null }
+}
+export type Watchworthy = { sufficient: boolean; reason?: string; items: WatchworthyItem[]; skipped: { preset: string; label: string; reason: string }[]; minSamples: number }

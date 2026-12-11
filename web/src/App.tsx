@@ -27,7 +27,8 @@ import { pageTitle } from './pageTitle'
 import { nextThemePreference, THEME_PREFERENCE_LABEL } from './themeMode'
 import { spriteKey } from './topBarModel'
 
-const Overview = lazy(() => import('./Overview'))
+const TodayPage = lazy(() => import('./pages/today/TodayPage'))
+const ValuationPage = lazy(() => import('./pages/research/ValuationPage'))
 const History = lazy(() => import('./History'))
 const DataPage = lazy(() => import('./DataPage'))
 const StrategyHome = lazy(() => import('./pages/strategy/StrategyHome'))
@@ -69,7 +70,7 @@ type PageDef = {
 
 // 页面渲染；名称、路由、归属一级导航与模块开关统一来自 navigationModel（单一事实来源）。
 const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'moduleKey'>> = {
-  overview: { keywords: 'today temperature dashboard 今日 温度计 总览 首页 市场', el: () => <Overview /> },
+  overview: { wide: true, keywords: 'today dashboard my day 今日 首页 市场 我的今天 行业热力 仓位建议', el: () => <TodayPage /> },
   quote: { wide: true, keywords: 'watch kline stock 自选 股票 看盘 图表 实时 K线', el: () => <Quote /> },
   funds: { keywords: 'funds etf 基金 净值 场外', el: () => <Funds /> },
   news: { keywords: 'news flash 资讯 快讯 公告 新闻', el: () => <NewsPage /> },
@@ -80,6 +81,7 @@ const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'mod
   sim: { wide: true, keywords: 'paper trading 模拟盘 模拟交易', el: () => <Sim /> },
   calendar: { keywords: 'calendar event 财报 分红 解禁 事件', el: () => <EventCalendar /> },
   research: { keywords: 'research home tools global 研究 首页 工具 全球市场', el: () => <ResearchHome /> },
+  valuation: { wide: true, keywords: 'research valuation radar temperature breadth 估值 雷达 温度计 广度 算法推导 盘后简报 研究', el: () => <ValuationPage /> },
   history: { keywords: 'research history chart valuation 研究 估值 历史', el: () => <History /> },
   'temperature-lab': { wide: true, keywords: 'research temperature lab 参数 热力图 研究', el: () => <TemperatureLab /> },
   factors: { wide: true, keywords: 'research factor ic 因子 研究 选股', el: () => <FactorsPage /> },
@@ -268,19 +270,15 @@ export default function App() {
   const closePalette = useCallback(() => { paletteSeed.current = null; setCmdOpen(false) }, [])
 
   const actions: PaletteAction[] = [
-    { key: 'sync', title: '同步今日数据（首页与自选）', search: 'sync refresh 数据同步 极速刷新首页与自选', run: () => {
-      api.startSyncFast().then(job => {
-        location.hash = pageHref('overview', { sync: String(job.id) })
-        toast.info('正在同步今日数据')
-      }, (err: Error) => toast.error(err.message))
-    } },
+    // V8：同步自动进行，手动修复只在数据健康中心（方案第 4 节原则 6）。
+    { key: 'sync', title: '数据健康中心（同步与修复）', search: 'sync refresh 数据同步 同步今日数据 修复 健康', run: () => { location.hash = pageHref('data') } },
     // WP-5 U1：AI Key / 模型配置直达，已在设置页时由 Settings 监听 hashchange 切换 tab。
     { key: 'ai-settings', title: 'AI 模型配置', search: 'ai 模型 大模型 model llm key api 密钥 副驾 投研配置 设置 settings', run: () => { location.hash = AI_MODEL_SETTINGS_HREF } },
     { key: 'alert', title: '新建盯盘告警', search: 'alert 报警 提醒 规则', run: () => setNewAlertOpen(true) },
     { key: 'brief', title: '生成今日盘后简报', search: 'brief report 研究报告 盘后', run: () => {
       toast.info('正在生成盘后简报')
       api.researchBrief(false).then(report => {
-        location.hash = pageHref('overview', { tab: 'brief', date: report.date, revision: String(Date.now()) })
+        location.hash = pageHref('valuation', { tab: 'brief', date: report.date, revision: String(Date.now()) })
       }, (err: Error) => toast.error(err.message))
     } },
     { key: 'guide', title: '新手向导与功能定制', search: 'guide onboarding modules 新手 向导 功能定制 模块', run: () => setGuideOpen(true) },
