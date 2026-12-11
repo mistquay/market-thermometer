@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { PM_PROXY_HINT, pmEnableValue, pmFirstSyncing, pmSetupView, pmSyncProblem, pmUndoValue } from './predictSetupModel.ts'
+import { PM_PROXY_HINT, PROXY_SETTING_QUERY, pmEnableValue, pmFirstSyncing, pmSetupView, pmSyncProblem, pmUndoValue } from './predictSetupModel.ts'
 
 const DEFAULT_SERIES = ['btc-up-or-down-5m', 'btc-up-or-down-15m']
 const setup = (over = {}) => ({ configured: false, available: true, builtin: 'polymarket', defaultSeries: DEFAULT_SERIES, source: '', proxy: false, proxySet: false, reason: 'off', ...over })
@@ -72,4 +72,11 @@ test('first sync: the event list refreshes while the first round is still runnin
   assert.equal(pmFirstSyncing(configured({ running: false, lastRun: undefined }), 0), true, 'enabled but the first round has not started yet')
   assert.equal(pmFirstSyncing(configured({ running: false }), 0), false)
   assert.equal(pmFirstSyncing(configured({ running: true }), 5000), false, 'routine syncs with plenty of local data do not poll')
+})
+
+test('the “go to settings · network” link lands on the proxy row', async () => {
+  const { pageHref } = await import('./navigationModel.ts')
+  const { settingHref } = await import('./settings/settingsIndex.ts')
+  assert.equal(pageHref('settings', PROXY_SETTING_QUERY), settingHref('httpProxy'))
+  assert.equal(pageHref('settings', { tab: 'data', item: 'crypto.primary' }), settingHref('crypto.primary'), 'the crypto drawer link (CryptoDrawer.tsx) lands on the crypto row')
 })

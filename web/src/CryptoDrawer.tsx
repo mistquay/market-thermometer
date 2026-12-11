@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { X } from 'lucide-react'
 import { api, type AppConfig } from './api'
 import { CryptoSettings } from './settings/CryptoSettings'
-import { settingHref } from './settings/settingsIndex'
+import { pageHref } from './navigationModel'
+import { PROXY_SETTING_QUERY } from './predictSetupModel'
 import { useToast, useToastHost } from './ui/Feedback'
 import { FOCUSABLE_SELECTOR, cancelHandler, isBackdropEvent, openModal, trapFocusTarget } from './ui/modalModel'
 import { ErrorState, LoadingState } from './ui/StateViews'
@@ -12,6 +13,9 @@ import { HelpTip } from './ui/HelpTip'
 //   - 上半部分挂 P7 抽出的 settings/CryptoSettings（默认交易所、永续合约）：改了即时生效、5 秒可撤销；
 //   - 下半部分是同步品种、同步间隔与“是否经海外出站代理”：属于网络 / 数据源参数，按决策 D5 显式保存（整份 PUT /api/config）。
 // 代理地址本身仍在系统设置“网络”里填写（这里只给链接，不显示地址）。
+
+/** 系统设置里“加密默认交易所”那一行（与 settingHref('crypto.primary') 相同）。 */
+const CRYPTO_SETTING_QUERY = { tab: 'data', item: 'crypto.primary' }
 
 type Draft = { symbols: string; everyMin: number; cryptoProxy: boolean; pmProxy: boolean }
 
@@ -133,7 +137,7 @@ export function CryptoDrawer({ onClose, onSaved }: { onClose: () => void; onSave
               </label>
               <div className="rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-3 py-2.5 text-xs">
                 <div className="mb-2 text-[var(--ink-2)]">
-                  海外出站代理：{proxySet ? '已在设置里填写' : '还没填写'} · <a href={settingHref('httpProxy')} onClick={onClose}>去设置 · 网络{proxySet ? '（可测速）' : '填写'} →</a>
+                  海外出站代理：{proxySet ? '已在设置里填写' : '还没填写'} · <a href={pageHref('settings', PROXY_SETTING_QUERY)} onClick={onClose}>去设置 · 网络{proxySet ? '（可测速）' : '填写'} →</a>
                 </div>
                 <label className="field-check">
                   <input type="checkbox" checked={draft.cryptoProxy} onChange={(e) => setDraft({ ...draft, cryptoProxy: e.target.checked })} />
@@ -150,7 +154,7 @@ export function CryptoDrawer({ onClose, onSaved }: { onClose: () => void; onSave
                 <button type="button" className="btn btn-primary" disabled={saving || !dirty} onClick={() => { void save() }}>{saving ? '保存中…' : '保存'}</button>
               </div>
             </section>
-            <p className="m-0 text-xs text-[var(--ink-3)]">这些设置在 <a href={settingHref('crypto.primary')} onClick={onClose}>系统设置 · 数据与同步</a> 里也能改。</p>
+            <p className="m-0 text-xs text-[var(--ink-3)]">这些设置在 <a href={pageHref('settings', CRYPTO_SETTING_QUERY)} onClick={onClose}>系统设置 · 数据与同步</a> 里也能改。</p>
           </>}
         </div>
       </div>

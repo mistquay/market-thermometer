@@ -2,6 +2,9 @@
 // 注意：本文件需能被 node --test 直接导入（只用可擦除的类型语法，不导入运行时模块）。
 import type { PMSetupState, PMState } from './api/types'
 
+/** 系统设置里“海外出站代理”那一行（pageHref('settings', …)，与 settingHref('httpProxy') 相同，单测核对）。 */
+export const PROXY_SETTING_QUERY = { tab: 'network', item: 'httpProxy' }
+
 /** 页面内说明“需要海外出站代理”时固定用这句话（境外接口，境内服务器通常连不上）。 */
 export const PM_PROXY_HINT = 'Polymarket 是境外接口：服务器在境内时通常需要海外出站代理。'
 
