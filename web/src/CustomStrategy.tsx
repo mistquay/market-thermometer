@@ -759,10 +759,9 @@ export default function CustomStrategy({ initialStrategyId }: { initialStrategyI
           <BacktestConclusion conclusion={backtestConclusion({
             from: result.summary.from || result.from, to: result.summary.to || result.to, cagr: result.summary.cagr, maxDD: result.summary.maxDD,
             base: { label: benchmarkName ? `基准${benchmarkName}` : '买入持有', cagr: result.summary.benchCAGR }, insufficient: isInsufficient(sufficiency),
-          })} />
+          })} actions={<AIBacktestReviewButton kind="custom" className="btn-ghost h-7 px-2 text-xs" report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} metrics={{ summary: result.summary, inSample: result.inSample, outSample: result.outSample }} />} />
           <BacktestSufficiencyNotice value={sufficiency} />
           <ResearchReportActions report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} />
-          <AIBacktestReviewButton kind="custom" report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} metrics={{ summary: result.summary, inSample: result.inSample, outSample: result.outSample }} />
           <StrategyRebalance key={JSON.stringify(result.spec)} input={{ spec: result.spec }} />
           <StrategyYearly years={result.yearly ?? []} />
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">

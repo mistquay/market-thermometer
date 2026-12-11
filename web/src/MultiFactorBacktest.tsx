@@ -213,7 +213,7 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
           <BacktestConclusion conclusion={backtestConclusion({
             subject: '这个选股组合', from: result.dates[0], to: result.dates.at(-1), cagr: result.summary.cagr, maxDD: result.summary.maxDD,
             base: { label: '沪深300', cagr: result.summary.benchCAGR }, insufficient: isInsufficient(sufficiency),
-          })} />
+          })} actions={<AIBacktestReviewButton kind="multifactor" className="btn-ghost h-7 px-2 text-xs" report={multiFactorReport(result)} metrics={{ summary: result.summary, spec: result.spec, rebalances: result.rebalances.length, avgTurnover: result.rebalances.length ? result.rebalances.reduce((sum, x) => sum + x.turnover, 0) / result.rebalances.length : 0 }} warnings={result.warnings} />} />
           <BacktestSufficiencyNotice value={sufficiency}
             remedy={`${FULL_MARKET_BACKFILL.remedy}；选股条件很窄时，也可以放宽条件或减少持股数`}
             eta={FULL_MARKET_BACKFILL.eta}
@@ -231,7 +231,6 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
             </div>
             {navOption && <EChart option={navOption} height={380} />}
             {result.warnings.length > 0 && <ul className="m-0 list-disc pl-5 text-xs text-[var(--ink-3)]">{result.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
-            <AIBacktestReviewButton kind="multifactor" report={multiFactorReport(result)} metrics={{ summary: result.summary, spec: result.spec, rebalances: result.rebalances.length, avgTurnover: result.rebalances.length ? result.rebalances.reduce((sum, x) => sum + x.turnover, 0) / result.rebalances.length : 0 }} warnings={result.warnings} />
           </section>
           <section className="panel space-y-2 p-3">
             <strong>分年度收益</strong>

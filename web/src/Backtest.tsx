@@ -2,7 +2,7 @@ import { fmtNumber, signedPct } from './fmt'
 import { markPointDateNameTooltip } from './ui/escapeHtml'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckSquare, ChevronDown, ChevronRight, Eye, EyeOff, FlaskConical, Layers, PanelLeftClose, PanelLeftOpen, Play, Plus, RotateCcw, Save, ShieldCheck, SlidersHorizontal, Square, Trash2, TrendingUp, X } from 'lucide-react'
-import { api, type AblationResp, type BacktestResp, type FullParams, type ParamsResp, type RiskFreeMode, type ValuationMode } from './api'
+import { api, type AblationResp, type BacktestRespWithBreakdown, type FullParams, type ParamsResp, type RiskFreeMode, type ValuationMode } from './api'
 import EChart, { type EChartsOption } from './EChart'
 import { TIER_SHORT, VALUATION_ANCHORS } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
@@ -28,6 +28,10 @@ import { isPageHash } from './navigationModel'
 import { backtestConclusion, thermoBaseline } from './backtestConclusion'
 import { BacktestConclusion } from './ui/BacktestConclusion'
 import { Term } from './ui/Term'
+import { HelpTip } from './ui/HelpTip'
+import { AIInsightCard } from './ui/AIInsight'
+import { BacktestBreakdown } from './BacktestBreakdown'
+import { matchesTrackConfig } from './backtestBreakdownModel'
 
 type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean; rule?: boolean }
 type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
@@ -88,6 +92,7 @@ const SCHEMA: Group[] = [
   {
     title: '核心规则开关',
     defaultOpen: true,
+    advanced: true, // v4 P12：算法开关进“高级”（展开高级设置时默认展开）
     fields: [
       { path: 'skipTPct', label: '使用直通平滑温度（方案 C）', bool: true, hint: '温度直接用加权得分平滑，不再取近 3 年二次分位' },
       { path: 'signal.topOnlyExpensive', label: '仅在估值偏贵时发顶部减仓信号', bool: true, hint: '估值便宜或合理时避免过早卖飞牛市主升浪' },
@@ -209,7 +214,7 @@ export default function Backtest() {
   const [cashYield, setCashYield] = useState<'none' | 'fixed' | 'bond10y'>('none')
   const [cashRate, setCashRate] = useState(0.02)
   const [benchmark, setBenchmark] = useState<'price' | 'total_return'>('price')
-  const [res, setRes] = useState<BacktestResp | null>(null)
+  const [res, setRes] = useState<BacktestRespWithBreakdown | null>(null)
   const [ablation, setAblation] = useState<AblationResp | null>(null)
   const [ablationBusy, setAblationBusy] = useState(false)
   const [tab, setTab] = useState<TabKey>('equity')
@@ -742,7 +747,59 @@ export default function Backtest() {
       base: holdBase ? { label: '买入持有', cagr: holdBase.cagr } : null, insufficient: runInsufficient })
     : null
 
-  const shownGroups = SCHEMA.filter((g) => !g.advanced || showAdvanced)
+  // v4 P12：左栏“常用”只放仓位比例；其余规则开关、阈值与算法细则进“高级”（默认折叠）。
+  const commonGroups = SCHEMA.filter((g) => !g.advanced)
+  const advancedGroups = SCHEMA.filter((g) => g.advanced)
+  const advancedChanged = [split !== '2021-01-01', execLag !== 1, riskFree !== 'fixed', cashYield !== 'none', !!params?.valuationMode].filter(Boolean).length
+    + (params && meta ? advancedGroups.flatMap((g) => g.fields).filter((f) => getPath(params, f.path) !== getPath(meta.defaults, f.path)).length : 0)
+  const renderParamGroups = (p: FullParams, groups: Group[]) => (
+    <div className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
+      {groups.map((g) => {
+        const isOpen = !!openGroups[g.title]
+        return (
+          <div key={g.title} className="py-2">
+            <button
+              type="button"
+              aria-expanded={isOpen}
+              onClick={() => setOpenGroups((o) => ({ ...o, [g.title]: !o[g.title] }))}
+              className="flex w-full items-center justify-between py-1 text-left text-xs font-semibold text-[var(--ink)] hover:text-[var(--accent)]"
+            >
+              <span>{g.title}</span>
+              {isOpen ? <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-3)]" /> : <ChevronRight className="h-3.5 w-3.5 text-[var(--ink-3)]" />}
+            </button>
+            {isOpen && (
+              <div className="mt-2 space-y-2 pb-1">
+                {g.fields.map((f) =>
+                  f.rule ? (
+                    <label key={f.path} className="field-check text-xs" title={f.hint}>
+                      <input type="checkbox" className="accent-[var(--accent)]" checked={getPath(p, f.path) === 'valuation'}
+                        onChange={(e) => setParams(e.target.checked ? setPath(p, f.path, 'valuation') : withLayeredRule(p))} />
+                      <span>{f.label}</span>
+                    </label>
+                  ) : f.bool ? (
+                    <label key={f.path} className="field-check text-xs" title={f.hint}>
+                      <input type="checkbox" className="accent-[var(--accent)]" checked={!!getPath(p, f.path)}
+                        onChange={(e) => setParams(setPath(p, f.path, e.target.checked))} />
+                      <span>{f.label}</span>
+                    </label>
+                  ) : (
+                    <label key={f.path} className="field-inline text-xs" title={f.hint}>
+                      <span>{f.label}</span>
+                      <input type="number" step={f.step ?? 1} value={(getPath(p, f.path) as number) ?? ''}
+                        onChange={(e) => {
+                          const v = e.target.valueAsNumber
+                          if (!Number.isNaN(v)) setParams(setPath(p, f.path, v))
+                        }} />
+                    </label>
+                  ),
+                )}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
 
   return (
     <div className="page">
@@ -965,121 +1022,74 @@ export default function Backtest() {
                 </div>
               )}
 
-              <div className="space-y-2 border-t border-[var(--line)] pt-3 pb-3">
-                {params && <label className="field-inline">
-                  <span>估值参考锚</span>
-                  <select value={params.valuationMode ?? 'erp'} onChange={(e) => {
-                    const mode = e.target.value as ValuationMode
-                    setParams({ ...params, valuationMode: mode === 'erp' ? undefined : mode })
-                  }}>
-                    {Object.entries(VALUATION_ANCHORS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                  </select>
-                </label>}
+              {/* v4 P12：参数分“常用 / 高级”，高级默认折叠（首屏控件减半）；高级里改过的项数写在折叠按钮上，不会藏起来就忘了 */}
+              <div className="space-y-2 border-t border-[var(--line)] pt-3 pb-3" data-param-tier="common">
+                <div className="text-[11px] font-semibold text-[var(--ink-2)]">常用</div>
                 <label className="field-inline">
                   <span>回测起点</span>
                   <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-                </label>
-                <label className="field-inline" title="分界线之前为「样本内」（调参参考区间），分界线之后为「样本外」（盲考验证区间，防过拟合）">
-                  <span>样本外分界</span>
-                  <input type="date" value={split} onChange={(e) => setSplit(e.target.value)} />
                 </label>
                 <label className="field-inline" title="单边换手交易成本（基点，10 bps = 万分之十 = 0.1%）">
                   <span>交易费率 (bps)</span>
                   <input type="number" min={0} max={200} step={5} value={costBps} onChange={(e) => setCostBps(Math.max(0, e.target.valueAsNumber || 0))} />
                 </label>
-                <label className="field-inline">
-                  <span>择时成交口径</span>
-                  <select value={execLag} onChange={(e) => setExecLag(Number(e.target.value))}>
-                    <option value={1}>下一交易日收盘</option>
-                    <option value={0}>信号日收盘</option>
-                  </select>
-                </label>
-                <label className="field-inline">
-                  <span>无风险利率</span>
-                  <select value={riskFree} onChange={(e) => setRiskFree(e.target.value === 'bond10y' ? 'bond10y' : 'fixed')}>
-                    <option value="fixed">固定 2%</option>
-                    <option value="bond10y">本地十年期国债</option>
-                  </select>
-                </label>
-                <label className="field-inline" title="空仓现金按日计息">
-                  <span>现金收益</span>
-                  <select value={cashYield} onChange={(e) => setCashYield(e.target.value as typeof cashYield)}><option value="none">不计息</option><option value="fixed">固定年化</option><option value="bond10y">本地十年期国债</option></select>
-                </label>
-                {cashYield === 'fixed' && <label className="field-inline"><span>现金年化 (%)</span><input type="number" min={0} max={20} step={0.1} value={cashRate * 100} onChange={(e) => setCashRate(Math.max(0, e.target.valueAsNumber || 0) / 100)} /></label>}
                 <label className="field-inline"><span>比较基准</span><select value={benchmark} onChange={(e) => setBenchmark(e.target.value as typeof benchmark)}><option value="price">沪深300价格指数</option><option value="total_return">沪深300全收益指数</option></select></label>
               </div>
 
-              {params && (
-                <div className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
-                  {shownGroups.map((g) => {
-                    const isOpen = !!openGroups[g.title]
-                    return (
-                      <div key={g.title} className="py-2">
-                        <button
-                          type="button"
-                          onClick={() => setOpenGroups((o) => ({ ...o, [g.title]: !o[g.title] }))}
-                          className="flex w-full items-center justify-between py-1 text-left text-xs font-semibold text-[var(--ink)] hover:text-[var(--accent)]"
-                        >
-                          <span>{g.title}</span>
-                          {isOpen ? (
-                            <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-3)]" />
-                          ) : (
-                            <ChevronRight className="h-3.5 w-3.5 text-[var(--ink-3)]" />
-                          )}
-                        </button>
-                        {isOpen && (
-                          <div className="mt-2 space-y-2 pb-1">
-                            {g.fields.map((f) =>
-                              f.rule ? (
-                                <label key={f.path} className="field-check text-xs" title={f.hint}>
-                                  <input
-                                    type="checkbox"
-                                    className="accent-[var(--accent)]"
-                                    checked={getPath(params, f.path) === 'valuation'}
-                                    onChange={(e) => setParams(e.target.checked ? setPath(params, f.path, 'valuation') : withLayeredRule(params))}
-                                  />
-                                  <span>{f.label}</span>
-                                </label>
-                              ) : f.bool ? (
-                                <label key={f.path} className="field-check text-xs" title={f.hint}>
-                                  <input
-                                    type="checkbox"
-                                    className="accent-[var(--accent)]"
-                                    checked={!!getPath(params, f.path)}
-                                    onChange={(e) => setParams(setPath(params, f.path, e.target.checked))}
-                                  />
-                                  <span>{f.label}</span>
-                                </label>
-                              ) : (
-                                <label key={f.path} className="field-inline text-xs" title={f.hint}>
-                                  <span>{f.label}</span>
-                                  <input
-                                    type="number"
-                                    step={f.step ?? 1}
-                                    value={(getPath(params, f.path) as number) ?? ''}
-                                    onChange={(e) => {
-                                      const v = e.target.valueAsNumber
-                                      if (!Number.isNaN(v)) setParams(setPath(params, f.path, v))
-                                    }}
-                                  />
-                                </label>
-                              ),
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
+              {params && renderParamGroups(params, commonGroups)}
 
               <button
                 type="button"
+                aria-expanded={showAdvanced}
+                aria-controls="backtest-advanced-params"
                 onClick={() => setShowAdvanced((v) => !v)}
-                className="mt-2 w-full rounded-lg border border-dashed border-[var(--line-strong)] py-1.5 text-center text-xs text-[var(--ink-2)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                className="mt-2 flex w-full items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--line-strong)] py-1.5 text-center text-xs text-[var(--ink-2)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
               >
-                {showAdvanced ? '收起高级算法参数' : '展开高级算法微调参数（专业）'}
+                {showAdvanced ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                {showAdvanced ? '收起高级设置' : '高级设置：样本外、成交口径、利率与算法细则'}
+                {!showAdvanced && advancedChanged > 0 && <span className="tag tag-warn px-1.5 py-0 text-[11px]">与默认不同 {advancedChanged} 项</span>}
               </button>
+
+              {showAdvanced && (
+                <div id="backtest-advanced-params" data-param-tier="advanced">
+                  <div className="space-y-2 pt-3 pb-3">
+                    <div className="text-[11px] font-semibold text-[var(--ink-2)]">高级</div>
+                    {params && <label className="field-inline">
+                      <span>估值参考锚</span>
+                      <select value={params.valuationMode ?? 'erp'} onChange={(e) => {
+                        const mode = e.target.value as ValuationMode
+                        setParams({ ...params, valuationMode: mode === 'erp' ? undefined : mode })
+                      }}>
+                        {Object.entries(VALUATION_ANCHORS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                      </select>
+                    </label>}
+                    <label className="field-inline" title="分界线之前为「样本内」（调参参考区间），分界线之后为「样本外」（盲考验证区间，防过拟合）">
+                      <span><Term k="outSample">样本外</Term>分界</span>
+                      <input type="date" value={split} onChange={(e) => setSplit(e.target.value)} />
+                    </label>
+                    <label className="field-inline">
+                      <span>择时成交口径</span>
+                      <select value={execLag} onChange={(e) => setExecLag(Number(e.target.value))}>
+                        <option value={1}>下一交易日收盘</option>
+                        <option value={0}>信号日收盘</option>
+                      </select>
+                    </label>
+                    <label className="field-inline">
+                      <span>无风险利率</span>
+                      <select value={riskFree} onChange={(e) => setRiskFree(e.target.value === 'bond10y' ? 'bond10y' : 'fixed')}>
+                        <option value="fixed">固定 2%</option>
+                        <option value="bond10y">本地十年期国债</option>
+                      </select>
+                    </label>
+                    <label className="field-inline" title="空仓现金按日计息">
+                      <span>现金收益</span>
+                      <select value={cashYield} onChange={(e) => setCashYield(e.target.value as typeof cashYield)}><option value="none">不计息</option><option value="fixed">固定年化</option><option value="bond10y">本地十年期国债</option></select>
+                    </label>
+                    {cashYield === 'fixed' && <label className="field-inline"><span>现金年化 (%)</span><input type="number" min={0} max={20} step={0.1} value={cashRate * 100} onChange={(e) => setCashRate(Math.max(0, e.target.valueAsNumber || 0) / 100)} /></label>}
+                  </div>
+                  {params && renderParamGroups(params, advancedGroups)}
+                </div>
+              )}
 
               <div className="mt-3 space-y-2.5 border-t border-[var(--line)] pt-3">
                 <div className="flex items-center gap-1.5">
@@ -1121,7 +1131,10 @@ export default function Backtest() {
 
         {/* 右侧：核心结论 KPI + 工作区 Tab */}
         <div className="flex min-w-0 flex-col gap-4">
-          <BacktestConclusion conclusion={conclusion} />
+          <BacktestConclusion conclusion={conclusion} actions={res && r && r.days > 0 ? <>
+            <AIBacktestReviewButton kind="temperature" className="btn-ghost h-7 px-2 text-xs" report={temperatureReport(r, visibleStrats, res.paramsVersion)} metrics={{ config: r.config, strategies: Object.fromEntries(r.strategies.map((x) => [x.name, { totalRet: x.totalRet, cagr: x.cagr, maxDD: x.maxDD, exposure: x.exposure, switches: x.switches, sharpe: x.sharpe, turnover: x.turnover }])) }} />
+            <HelpTip helpKey="conclusion" label="回测结论" />
+          </> : null} />
           {ruleNote && <p className="m-0 -mt-2 text-xs text-[var(--ink-2)]" data-ux-block="rule-note">{ruleNote.text}<a className="ml-1" href="#/strategy">看各信号战绩</a></p>}
           {r && r.days > 0 && focusStrat && (
             <KpiStrip
@@ -1157,6 +1170,21 @@ export default function Backtest() {
                 },
               ]}
             />
+          )}
+
+          {/* v4 P12：结论下方“收益从哪来”（规则拆解）+ AI 在同一份拆解上解释原因 */}
+          {res && r && r.days > 0 && focusStrat && !strategyLacksData(focusStrat, runInsufficient) && res.breakdown?.[focusStrat.name] && (
+            <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+              <BacktestBreakdown breakdown={res.breakdown[focusStrat.name]} strategyLabel={`「${STRAT_META[focusStrat.name]?.short ?? focusStrat.label}」`} />
+              {matchesTrackConfig(r.config, !!active && res.paramsVersion === active.version)
+                ? <AIInsightCard kind="backtest_explain" subject={focusStrat.name} title="AI 解释：这段收益为什么是这样" />
+                : (
+                  <p className="panel m-0 p-3 text-xs leading-relaxed text-[var(--ink-3)]" role="note">
+                    AI 解释只针对“线上生效参数 + 默认设置”的回测（和信号战绩同一份数据），这样它引用的每个数字都能核对。
+                    当前是试验参数或改了设置：左边的拆解照常按本次结果计算；想看 AI 解释，点左栏“还原”并用默认设置重新运行。
+                  </p>
+                )}
+            </div>
           )}
 
           <div className="tabs-bar" role="tablist" aria-label="回测结果视图" onKeyDown={(e) => onTabListKeyDown(e, false)}>
@@ -1203,7 +1231,6 @@ export default function Backtest() {
             remedy="在「数据同步」补齐缺失的指标（或把回测起点往前调），再重新运行回测"
             action={{ label: '去数据同步', href: '#/data' }} />}
           {res && r && r.days > 0 && <ResearchReportActions report={temperatureReport(r, visibleStrats, res.paramsVersion)} />}
-          {res && r && r.days > 0 && <AIBacktestReviewButton kind="temperature" report={temperatureReport(r, visibleStrats, res.paramsVersion)} metrics={{ config: r.config, strategies: Object.fromEntries(r.strategies.map((x) => [x.name, { totalRet: x.totalRet, cagr: x.cagr, maxDD: x.maxDD, exposure: x.exposure, switches: x.switches, sharpe: x.sharpe, turnover: x.turnover }])) }} />}
 
           {r && r.days > 0 && tab === 'equity' && (
             <>
@@ -1505,7 +1532,7 @@ export default function Backtest() {
                           <th className="num nowrap">全区间·分层持仓</th>
                           <th className="num nowrap">最大回撤(分层)</th>
                           <th className="num nowrap">样本内·温度计 / 分层</th>
-                          <th className="num nowrap">样本外·温度计 / 分层</th>
+                          <th className="num nowrap"><Term k="outSample">样本外</Term>·温度计 / 分层</th>
                           <th className="num nowrap">买 / 卖次数</th>
                           <th></th>
                         </tr>
