@@ -51,10 +51,13 @@ test('动作按页面可用性隐藏：模拟盘、回测、云图没开或没�
   const keys = actionEntries('', env({ pages }), maotai, true).map((item) => item.key)
   assert.ok(!keys.some((k) => k.startsWith('action:rebalance')))
   assert.ok(!keys.some((k) => k.startsWith('action:backtest')))
-  // 云图：页面表里有 cloud 才列。
+  // 云图（v4 P6 已上线）：页面表里有 cloud 就列，去向带上代码；页面表里没有时不列。
+  assert.ok(allPages.has('cloud'), 'v4 P6: the cloud page is part of the navigation')
   const cloud = actionEntries('云图', env(), maotai)
-  assert.equal(cloud.length > 0, allPages.has('cloud'))
-  if (allPages.has('cloud')) assert.deepEqual(cloud[0].effect, { type: 'href', href: '#/cloud?code=600519' })
+  assert.ok(cloud.length > 0)
+  assert.deepEqual(cloud[0].effect, { type: 'href', href: '#/cloud?code=600519' })
+  const noCloud = new Set([...allPages].filter((p) => p !== 'cloud'))
+  assert.equal(actionEntries('云图', env({ pages: noCloud }), maotai).length, 0)
 })
 
 test('搜索命中的证券：只列适用这只的动作，加密交易对不能加自选', () => {

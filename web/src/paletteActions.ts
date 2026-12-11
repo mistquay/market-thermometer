@@ -86,7 +86,7 @@ export function askAIEntry(query: string, config: AIConfigState): PaletteEntry {
 // ---- 动作 ----
 
 // 深链约定：“回测这只” #/strategy/backtest?workbench=custom&target=<stock|fund>:<代码>（backtestRoute.ts 解析）；
-// “在云图定位” #/cloud?code=<代码>（云图页打开时定位，云图页上线前不列这个动作）。
+// “在云图定位” #/cloud?code=<代码>（v4 P6 云图页加载与 hash 变化时定位；不在当前范围时先切到 A股全图）。
 
 export type ActionEnv = {
   /** 已启用（导航可达）的页面键。 */
