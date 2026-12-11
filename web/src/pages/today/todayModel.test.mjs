@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  amountCompare, applyQuotes, brokenRate, clockText, heatConclusion, limitConclusion, marketConclusion, moneyText,
+  myDayConclusion, pctText, positionGap, signedMoney, todayPhase, watchTrackText,
+} from './todayModel.ts'
+
+const breadth = (over = {}) => ({ total: 5336, up: 3308, flat: 196, down: 1832, halted: 0, limitUp: 68, limitDown: 7, broken: 15, amountSH: 3e11, amountSZ: 3.284e11, amountBJ: 1e9, ...over })
+
+test('today phase: initialization first, then the market clock', () => {
+  assert.equal(todayPhase({ phase: 'open' }, true), 'init')
+  assert.equal(todayPhase({ phase: 'auction' }, false), 'pre')
+  assert.equal(todayPhase({ phase: 'closing' }, false), 'live')
+  assert.equal(todayPhase({ phase: 'lunch' }, false), 'lunch')
+  assert.equal(todayPhase({ phase: 'closed' }, false), 'post')
+  assert.equal(todayPhase({ phase: 'holiday' }, false), 'holiday')
+  assert.equal(todayPhase(undefined, false), 'post')
+})
+
+test('numbers: signed percent with a real minus sign, money in 亿 and 万亿', () => {
+  assert.equal(pctText(0.0062), '+0.62%')
+  assert.equal(pctText(-0.0512), '−5.12%')
+  assert.equal(pctText(0), '0.00%')
+  assert.equal(pctText(null), '')
+  assert.equal(moneyText(6.284e11), '6,284 亿')
+  assert.equal(moneyText(1.21e12), '1.21 万亿')
+  assert.equal(signedMoney(3412), '+3,412 元')
+  assert.equal(signedMoney(-12000), '−1.2 万')
+})
+
+test('amount comparison only claims "same time" when there is a comparable curve', () => {
+  assert.equal(amountCompare({ today: 6.284e11, comparable: true, prevSame: 5.786e11 }).text, '比上一交易日同时 多 8.6%')
+  assert.equal(amountCompare({ today: 6e11, comparable: false, prevTotal: 1.1e12 }).text, '上一交易日全天 1.10 万亿')
+  assert.equal(amountCompare({ today: 6e11, comparable: false }).text, '')
+})
+
+test('market and limit conclusions', () => {
+  assert.equal(marketConclusion({ sufficient: true, breadth: breadth(), amount: { today: 6.284e11 } }), '涨多跌少：涨 3,308 家、跌 1,832 家，沪深成交 6,284 亿')
+  assert.equal(marketConclusion({ sufficient: false }), '')
+  assert.equal(limitConclusion(breadth()), '涨停 68 家、跌停 7 家，炸板率 18%')
+  assert.equal(brokenRate(breadth({ limitUp: 0, broken: 0 })), null)
+  assert.equal(limitConclusion(breadth({ limitUp: 0, broken: 0, limitDown: 0 })), '涨停 0 家、跌停 0 家')
+})
+
+test('heat conclusion lists leading and lagging industries', () => {
+  const groups = [{ name: '通信', pct: 0.031 }, { name: '电池', pct: -0.028 }, { name: '银行', pct: 0.002 }, { name: '光伏', pct: -0.017 }]
+  assert.deepEqual(heatConclusion(groups), { lead: '通信 +3.1%、银行 +0.2%', lag: '电池 −2.8%、光伏 −1.7%' })
+})
+
+const row = (code, name, sev, reasons, group = 'watch') => ({ kind: 'stock', code, name, group, price: 10, preClose: 10, pct: 0, sev, reasons: reasons.map((text) => ({ text, sev, kind: 'move', tone: '' })) })
+
+test('my-day conclusion never leaves the panel blank', () => {
+  assert.match(myDayConclusion({ counts: { mine: 0 }, rows: [] }), /还没有自选和持仓/)
+  const quiet = { counts: { mine: 3 }, rows: [row('600519', '贵州茅台', 0, [], 'hold'), row('600036', '招商银行', 0, []), row('000001', '平安银行', 0, [])] }
+  assert.equal(myDayConclusion(quiet), '自选 2 只、持仓 1 只今天都没有异常。')
+  const busy = { counts: { mine: 3 }, rows: [row('300750', '宁德时代', 3, ['告警：跌破 250', '跌破 60 日线'], 'hold'), row('600519', '贵州茅台', 2, ['异动 ×3']), row('000001', '平安银行', 0, [])] }
+  assert.equal(myDayConclusion(busy), '2 只有情况，1 只需要马上看（宁德时代 告警：跌破 250、跌破 60 日线）。')
+  assert.equal(myDayConclusion(busy, 'watch'), '1 只有情况，先看贵州茅台 异动 ×3。')
+})
+
+test('position gap', () => {
+  assert.deepEqual(positionGap(0.62, 0.8), { text: '建议 80%，低 18 个百分点', warn: true })
+  assert.deepEqual(positionGap(0.78, 0.8), { text: '建议 80%，基本一致', warn: false })
+  assert.deepEqual(positionGap(null, 0.8), { text: '', warn: false })
+})
+
+test('SSE quotes update price, change and holding P&L in place', () => {
+  const d = { counts: { mine: 1 }, rows: [{ ...row('600519', '贵州茅台', 0, [], 'hold'), qty: 100, price: 1500, preClose: 1500, pct: 0 }], holdings: {} }
+  const next = applyQuotes(d, [{ kind: 'stock', code: '600519', price: 1530, preClose: 1500, time: '2026-12-11 10:42:15' }])
+  assert.notEqual(next, d)
+  assert.equal(next.rows[0].price, 1530)
+  assert.ok(Math.abs(next.rows[0].pct - 0.02) < 1e-9)
+  assert.equal(next.rows[0].dayPnL, 3000)
+  assert.equal(applyQuotes(next, [{ kind: 'stock', code: '600519', price: 1530, preClose: 1500, time: '' }]), next, 'unchanged quotes keep the same object')
+})
+
+test('watchworthy track text and clock text', () => {
+  const item = { track: { excessCAGR: 0.041, from: '2014-01-02', to: '2026-12-10', rebalances: 155, liveN: 3, liveExcess: null } }
+  assert.equal(watchTrackText(item), '方案回测年化超额 +4.1%（2014–2026，155 次调仓）')
+  assert.equal(clockText('2026-12-11T10:42:15+08:00', '2026-12-11'), '10:42:15')
+  assert.equal(clockText('2026-12-10 15:00:03', '2026-12-11'), '12-10 15:00')
+})

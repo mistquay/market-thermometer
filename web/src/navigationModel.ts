@@ -29,11 +29,11 @@ export const WORKSPACES: WorkspaceMeta[] = [
   { key: 'screener', label: '选股', pages: ['screener'], display: 'primary' },
   { key: 'strategy', label: '策略与战绩', pages: ['signals', 'backtest'], display: 'primary' },
   { key: 'portfolio', label: '组合与模拟盘', pages: ['sim', 'portfolio', 'calendar'], display: 'primary' },
-  { key: 'research', label: '研究', pages: ['research', 'history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes', 'crypto', 'predict'], display: 'menu' },
+  { key: 'research', label: '研究', pages: ['research', 'valuation', 'history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes', 'crypto', 'predict'], display: 'menu' },
   { key: 'system', label: '系统', pages: ['data', 'plugins', 'settings'], display: 'icon' },
 ]
 
-// 全部 22 个路由页（V4 把“数据同步”与“健康诊断”合并为“数据健康”；V16 新增研究首页、因子研究、多策略母组合）。
+// 全部 23 个路由页（V4 把“数据同步”与“健康诊断”合并为“数据健康”；V16 新增研究首页、因子研究、多策略母组合）。
 export const PAGE_META: PageMeta[] = [
   { path: 'overview', route: 'today', label: '今日', workspace: 'today' },
   { path: 'quote', route: 'watch', label: '自选与看盘', workspace: 'watch', crumb: '看盘' },
@@ -49,6 +49,8 @@ export const PAGE_META: PageMeta[] = [
   { path: 'calendar', route: 'portfolio/calendar', label: '事件日历', workspace: 'portfolio', moduleKey: 'portfolio' },
   // V16：研究区首页（方案第 5、6 节），列出全部研究工具与默认关闭的全球市场。
   { path: 'research', route: 'research', label: '研究首页', workspace: 'research', crumb: '首页', exact: true },
+  // V8：旧首页的估值雷达、市场广度、温度计四维、ETF 温度榜、算法推导与盘后简报移到这里，首页只留结论。
+  { path: 'valuation', route: 'research/valuation', label: '估值与温度计', workspace: 'research' },
   { path: 'history', route: 'research/history', label: '估值与历史', workspace: 'research' },
   { path: 'temperature-lab', route: 'research/temperature-lab', label: '温度计实验室', workspace: 'research', moduleKey: 'backtest' },
   { path: 'factors', route: 'research/factors', label: '因子研究', workspace: 'research' },
@@ -94,10 +96,8 @@ export const LEGACY_ROUTES: Record<string, string> = {
 
 /**
  * 新路由内部的子路径别名（整段替换，之后的路径与查询串保留）。
- * #/research/valuation：V8 方案里旧首页估值雷达的临时落点，研究区首页上线后指向“估值与历史”。
  */
 export const SUB_ROUTE_ALIASES: Record<string, string> = {
-  'research/valuation': 'research/history',
   'research/global': 'research/crypto',
 }
 

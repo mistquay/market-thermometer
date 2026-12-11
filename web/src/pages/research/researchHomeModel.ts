@@ -38,6 +38,8 @@ export const RESEARCH_GROUPS: ResearchGroupDef[] = [
     title: '估值与周期',
     lead: '先看贵不贵：估值越便宜，长期回报越有底。',
     tools: [
+      { path: 'valuation', benefit: 'buy', desc: '首页仓位建议的依据：宽基估值比价、市场广度、温度计四维与走势、行业 ETF 温度榜、算法推导和盘后简报。',
+        term: { name: '股债利差', plain: '股票盈利收益率（1/市盈率）减去十年期国债收益率：越高说明股票相对债券越便宜。' } },
       { path: 'history', benefit: 'risk', desc: '沪深300、市场温度与估值三图联动的历史走势，看现在处在周期的哪个位置。',
         term: { name: '估值分位', plain: '当前估值在过去若干年里排第几：10% 表示只有 10% 的时间比现在更便宜。' } },
     ],

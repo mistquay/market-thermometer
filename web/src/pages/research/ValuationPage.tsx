@@ -1,6 +1,6 @@
-import { fmtNumber } from './fmt'
-import { escapeHtml } from './ui/escapeHtml'
-import { useCallback, useEffect, useMemo, useRef, useState, useContext } from 'react'
+import { fmtNumber } from '../../fmt'
+import { escapeHtml } from '../../ui/escapeHtml'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -13,35 +13,30 @@ import {
   Minus,
   Radio,
   RefreshCw,
-  Sparkles,
   Thermometer,
   TrendingUp,
   Wallet,
 } from 'lucide-react'
-import { api, type DayScore, type Sufficiency, type MarketBreadth, type ModelHealth, type Num, type Overview as OverviewData, type RadarResp, type SectorETFRow } from './api'
-import ResearchBrief from './ResearchBrief'
-import EChart, { type EChartsOption } from './EChart'
-import ERPChart from './ERPChart'
-import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_COLOR, TIER_SHORT, VALUATION_ANCHORS, valuationWindowLabel, zoneOf } from './temperature'
-import { useChartTheme } from './hooks/useChartTheme'
-import MarketBreadthPanel from './MarketBreadth'
-import { useLatest } from './hooks/useLatest'
-import { useJobFinished } from './hooks/useJobFinished'
-import { OverviewDataContext } from './overviewContext'
-import { ImportantNewsRail } from './pages/news/ImportantNewsRail'
-import TdxMonitorSection from './TdxMonitorCards'
-import { ErrorState, InsufficientState } from './ui/StateViews'
-import { isInsufficient } from './ui/stateViewsModel'
-import { DIM_INPUT_ROLES, VALUATION_INPUT_ROLES, lackingInputs, lackingSentence, radarMissingSentence, splitRadarRows } from './overviewInsufficient'
-import { FULL_MARKET_BACKFILL } from './insufficientCopy'
-import { useCoreSyncFix } from './useCoreSyncFix'
-import { useFullMarketBackfill } from './useFullMarketBackfill'
-import { replaceHashQuery } from './hashRoute'
-import { isPageHash, pageHref } from './navigationModel'
-import { DataBlockedNotice } from './PositionBlocked'
-import { InitProgress } from './InitProgress'
-import { TrackRecordChip } from './ui/TrackRecordChip'
-import { positionRuleNote } from './ui/trackRecordModel'
+import { api, type DayScore, type Sufficiency, type MarketBreadth, type ModelHealth, type Num, type Overview as OverviewData, type RadarResp, type SectorETFRow } from '../../api'
+import ResearchBrief from '../../ResearchBrief'
+import EChart, { type EChartsOption } from '../../EChart'
+import ERPChart from '../../ERPChart'
+import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_COLOR, TIER_SHORT, VALUATION_ANCHORS, valuationWindowLabel, zoneOf } from '../../temperature'
+import { useChartTheme } from '../../hooks/useChartTheme'
+import MarketBreadthPanel from '../../MarketBreadth'
+import { useLatest } from '../../hooks/useLatest'
+import { useJobFinished } from '../../hooks/useJobFinished'
+import { ErrorState, InsufficientState } from '../../ui/StateViews'
+import { isInsufficient } from '../../ui/stateViewsModel'
+import { DIM_INPUT_ROLES, VALUATION_INPUT_ROLES, lackingInputs, lackingSentence, radarMissingSentence, splitRadarRows } from '../../overviewInsufficient'
+import { FULL_MARKET_BACKFILL } from '../../insufficientCopy'
+import { useCoreSyncFix } from '../../useCoreSyncFix'
+import { useFullMarketBackfill } from '../../useFullMarketBackfill'
+import { replaceHashQuery } from '../../hashRoute'
+import { isPageHash, pageHref } from '../../navigationModel'
+import { DataBlockedNotice } from '../../PositionBlocked'
+import { TrackRecordChip } from '../../ui/TrackRecordChip'
+import { positionRuleNote } from '../../ui/trackRecordModel'
 
 type GaugeZone = { from: number; to: number; color: string; label?: string }
 const overviewTabs = [
@@ -59,7 +54,6 @@ function readOverviewRoute() {
     tab: overviewTabs.find(item => item.key === query.get('tab'))?.key ?? 'market',
     date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '',
     revision: query.get('revision') ?? '',
-    sync: query.get('sync') ?? '',
   }
 }
 
@@ -267,24 +261,26 @@ function OverviewSkeleton() {
   )
 }
 
-export default function Overview() {
+
+/**
+ * V8：旧首页的研究内容（宽基估值雷达与市场广度、温度计四维与走势、行业 ETF 温度榜、算法推导、盘后简报）
+ * 移到研究区 #/research/valuation，首页“今日”只留结论。这里不再放“同步今日数据”按钮：同步自动进行，
+ * 手动修复只在数据健康中心。
+ */
+export default function ValuationPage() {
   const [data, setData] = useState<OverviewData>()
-  const { setData: publishOverview } = useContext(OverviewDataContext)
   const [radar, setRadar] = useState<RadarResp | null>(null)
   const [sectors, setSectors] = useState<(Sufficiency & { asOf: string; items: SectorETFRow[] }) | null>(null)
   const [breadth, setBreadth] = useState<MarketBreadth>()
   const [breadthError, setBreadthError] = useState('')
   const [radarBusy, setRadarBusy] = useState(false)
   const [radarError, setRadarError] = useState('')
-  const [syncing, setSyncing] = useState(false)
-  const [syncError, setSyncError] = useState('')
-  const [syncNotice, setSyncNotice] = useState('')
   const [route, setRoute] = useState(readOverviewRoute)
   const [section, setSectionState] = useState<OverviewTab>(route.tab)
-  // WP-8 U9：切换 tab 时写回 #/overview?tab=…（默认 tab 不写；一次性的 sync 触发参数随之清掉）。
+  // 切换 tab 时写回 #/research/valuation?tab=…（默认 tab 不写）。
   const setSection = useCallback((tab: OverviewTab) => {
     setSectionState(tab)
-    replaceHashQuery('overview', { tab: tab === 'market' ? null : tab, sync: null })
+    replaceHashQuery('valuation', { tab: tab === 'market' ? null : tab, date: null, revision: null })
   }, [])
   const [erpOpen, setERPOpen] = useState(false)
   // V5：面板内“数据不足”的一键操作（补齐核心指标 / 回填全市场日线）。
@@ -294,14 +290,12 @@ export default function Overview() {
   const [modelHealth, setModelHealth] = useState<ModelHealth>()
   const [healthOpen, setHealthOpen] = useState(false)
   const chartTheme = useChartTheme()
-  const overviewRequest = useRef(0)
   const radarRequest = useLatest()
-  const syncRequest = useLatest()
-  const reloadedSyncJob = useRef(0)
+  const overviewRequest = useLatest()
 
   useEffect(() => {
     const onHash = () => {
-      if (!isPageHash(location.hash, 'overview')) return
+      if (!isPageHash(location.hash, 'valuation')) return
       const next = readOverviewRoute()
       setRoute(next)
       setSectionState(next.tab)
@@ -321,16 +315,15 @@ export default function Overview() {
   }, [radarRequest])
 
   const loadOverview = useCallback(() => {
-    const request = ++overviewRequest.current
+    const task = overviewRequest.start()
     api.overview().then((result) => {
-      if (request !== overviewRequest.current) return
+      if (!task.current()) return
       setData(result)
-      publishOverview(result)
       setError('')
     }, (e: Error) => {
-      if (request === overviewRequest.current) setError(e.message)
+      if (task.current()) setError(e.message)
     })
-  }, [publishOverview])
+  }, [overviewRequest])
 
   const reloadAll = useCallback((refreshRadar = false) => {
     loadOverview()
@@ -339,74 +332,13 @@ export default function Overview() {
     loadRadar(refreshRadar)
   }, [loadOverview, loadRadar])
 
-  // WP-5 U3：任何后台同步结束后自动刷新首页，不再依赖 18 秒的本地轮询窗口。
-  // 本页「同步今日数据」已自行带雷达刷新重载过的任务跳过，避免普通重载中止进行中的雷达刷新请求。
-  useJobFinished((detail) => { if (detail.id !== reloadedSyncJob.current) reloadAll(false) })
+  // 任何后台同步结束后自动刷新。
+  useJobFinished(() => reloadAll(false))
 
   useEffect(() => {
     reloadAll(false)
     api.modelHealth().then(setModelHealth, () => {})
-    let active = true
-    let timer: ReturnType<typeof window.setTimeout>
-    let watching = 0
-    let scored = false
-    const watchStartup = async (remaining: number) => {
-      try {
-        const job = await api.currentJob()
-        if (!active) return
-        if (job?.kind === 'sync-fast' && job.state === 'running') {
-          watching = job.id
-          if (job.phase === 'watchlist' && !scored) {
-            scored = true
-            loadOverview()
-          }
-        } else if (watching || job?.kind === 'sync-fast') {
-          reloadAll(false)
-          return
-        }
-        if (remaining > 0) timer = window.setTimeout(() => void watchStartup(remaining - 1), 800)
-      } catch {
-        // 首页数据的请求独立处理错误。
-      }
-    }
-    timer = window.setTimeout(() => void watchStartup(12), 800)
-    return () => {
-      active = false
-      window.clearTimeout(timer)
-    }
-  }, [loadOverview, reloadAll, route.sync])
-
-  const quickSyncToday = async () => {
-    if (syncing) return
-    const task = syncRequest.start()
-    setSyncing(true)
-    try {
-      setSyncError('')
-      setSyncNotice('')
-      const started = await api.startSyncFast(task.signal)
-      const deadline = Date.now() + 18_000
-      while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 600))
-        if (!task.current()) return
-        const j = await api.currentJob(task.signal)
-        if (!task.current()) return
-        if (j?.id === started.id && j.state === 'failed') setSyncError('同步失败，请在数据同步页查看任务日志。')
-        if (j?.id === started.id && j.state === 'partial') setSyncError('部分数据未能更新，请在数据同步页查看任务日志。')
-        if (j?.id === started.id && j.state === 'canceled') setSyncError('同步已取消。')
-        if (!j || j.id !== started.id || j.state !== 'running') {
-          reloadedSyncJob.current = started.id
-          reloadAll(true)
-          return
-        }
-      }
-      setSyncNotice('仍在后台同步，可从顶部任务进度查看。')
-    } catch (e) {
-      if (task.current()) setSyncError(e instanceof Error ? e.message : String(e))
-    } finally {
-      if (task.current()) setSyncing(false)
-    }
-  }
-
+  }, [reloadAll])
   const radarOption = useMemo<EChartsOption | null>(() => {
     if (!radar?.items?.length) return null
     const valid = radar.items.filter((x) => !x.error && x.pePct10Y != null && x.ma200Dist != null)
@@ -595,7 +527,7 @@ export default function Overview() {
     }
   }, [data, chartTheme])
 
-  if (error) return <div className="page"><ErrorState title="首页数据加载失败" error={error} onRetry={() => reloadAll(false)} /></div>
+  if (error) return <div className="page"><ErrorState title="估值与温度数据加载失败" error={error} onRetry={() => reloadAll(false)} /></div>
   if (!data) return <OverviewSkeleton />
   const d = data.last
   if (!d) {
@@ -603,16 +535,10 @@ export default function Overview() {
       <div className="page">
         <div className="page-head">
           <div>
-            <h1>今日市场</h1>
-            <p className="sub">首次启动会自动补齐数据：核心指标就绪后（通常几分钟）这里显示今日温度与仓位建议。</p>
+            <h1>估值与温度计</h1>
+            <p className="sub">首次初始化补齐核心指标后（通常几分钟）这里显示温度、估值与宽基估值比价。进度在<a href={pageHref('overview')}>今日</a>页顶部。</p>
           </div>
         </div>
-        {/* V3：不再要求用户点“同步今日数据”（空库时极速同步必然失败），改为显示自动初始化的阶段进度。 */}
-        <InitProgress variant="full" onPhaseSettled={() => reloadAll(false)} />
-        <p className="muted m-0 flex items-center gap-1.5 text-xs">
-          <Sparkles className="h-3.5 w-3.5 shrink-0" />
-          长时间没有进展时，可在「数据同步」页查看任务日志。
-        </p>
         <MarketBreadthPanel data={breadth} error={breadthError} />
         <ResearchBrief key={`${route.date}:${route.revision}`} initialDate={route.date} />
       </div>
@@ -643,62 +569,48 @@ export default function Overview() {
 
   return (
     <div className="page">
-      {/* 顶栏标题 + 一站式子视图切换（不占左侧栏空间） */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="m-0">今日市场</h1>
+            <h1 className="m-0">估值与温度计</h1>
             <span className="rounded-md border border-[var(--line-strong)] bg-[var(--panel)] px-2 py-0.5 text-xs font-medium text-[var(--ink-2)] mono">
               {data.index} · {d.close?.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
             </span>
             <span className="text-xs text-[var(--ink-3)] mono">数据截至 {d.date}</span>
           </div>
+          <p className="sub mt-1">首页仓位建议的依据：宽基估值比价、市场广度、温度计四维与走势、算法推导和盘后简报。</p>
         </div>
       </div>
-
-      {syncError && <p className="error" role="alert">{syncError}</p>}
-      {syncNotice && <p className="muted" role="status">{syncNotice}</p>}
 
       {d.degraded && (
         <div className="notice flex items-center gap-2.5" role="status">
           <AlertTriangle className="h-4 w-4 shrink-0" />
-          <span>今日有 1 个辅助指标尚未披露，当前温度已按其余指标平滑估算，不影响长期参考。</span>
+          <span>今天有维度缺数据（缺什么见下方四维体检），温度按其余维度估算。</span>
         </div>
       )}
-
-      <InitProgress variant="compact" onPhaseSettled={() => reloadAll(false)} />
 
       <DataBlockedNotice items={[
         ...(data.temperatureBlocked ? [{ blocked: data.temperatureBlocked, affects: '今日温度、择时信号' }] : []),
         ...(data.positionBlocked ? [{ blocked: data.positionBlocked, affects: '估值、仓位建议' }] : []),
       ]} />
 
-      <section className="panel px-4 py-3.5" aria-label="市场概况" data-ux-block="position">
+      <section className="panel px-4 py-3.5" aria-label="温度与估值概况">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <dl className="m-0 flex flex-wrap gap-x-8 gap-y-2">
             <div><dt className="muted text-xs">今日温度</dt><dd className="m-0 font-semibold">{data.temperatureBlocked ? <span className="text-sm text-[var(--warn)]" title={data.temperatureBlocked.reason}>暂时算不出</span> : <span className="text-xl tabular-nums" style={{ color: zone?.color }}>{fmt(d.tS, 1, '°')}</span>} <span className="text-xs">{zone?.label}</span></dd></div>
             <div><dt className="muted text-xs">模型估值档（V）</dt><dd className="m-0 text-xl font-semibold" style={{ color: tierColor }}>{d.tier ? TIER_SHORT[d.tier] ?? d.tier : <span className="text-sm text-[var(--warn)]" title={valuationLacking}>暂时算不出</span>}</dd></div>
-            <div><dt className="muted text-xs">模型目标仓位</dt><dd className="m-0 flex items-center gap-2 text-xl font-semibold tabular-nums">{data.position ? `${posFinalPct}%` : data.positionBlocked ? <span className="text-sm text-[var(--warn)]" title={data.positionBlocked.reason}>暂不给出</span> : '—'}{modelHealth && modelHealth.sufficient !== false && <button type="button" className={`tag tag-${modelHealth.status === 'green' ? 'ok' : modelHealth.status === 'yellow' ? 'warn' : 'bad'}`} onClick={() => setHealthOpen((open) => !open)} aria-expanded={healthOpen}>模型体检</button>}</dd></div>
+            <div><dt className="muted text-xs">模型目标仓位</dt><dd className="m-0 flex items-center gap-2 text-xl font-semibold tabular-nums">{data.position ? `${posFinalPct}%` : <span className="text-sm text-[var(--warn)]" title={data.positionBlocked?.reason}>暂不给出</span>}{modelHealth && modelHealth.sufficient !== false && <button type="button" className={`tag tag-${modelHealth.status === 'green' ? 'ok' : modelHealth.status === 'yellow' ? 'warn' : 'bad'}`} onClick={() => setHealthOpen((open) => !open)} aria-expanded={healthOpen}>模型体检</button>}</dd></div>
           </dl>
-          <button type="button" className="btn btn-primary" disabled={syncing} onClick={quickSyncToday} title="更新大盘温度、自选、模拟盘标的和核心 ETF">
-            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin motion-reduce:animate-none' : ''}`} />
-            {syncing ? '正在同步…' : '同步今日数据'}
-          </button>
         </div>
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs">
           <p className="muted m-0">{PHASE_TEXT[data.phase ?? 'IDLE'] ?? '平稳观望'} · {zone?.advice ?? PHASE_HINT.IDLE}</p>
           {data.position && <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="muted tabular-nums">底仓 {posBasePct}% · 择时 {posOverlayPct > 0 ? '+' : ''}{posOverlayPct}% · 现金 {Math.max(0, 100 - posFinalPct)}%</span>
-            <a href={pageHref('sim', { action: 'rebalance' })} data-ux-block="rebalance" title="按这个建议仓位测算模拟盘调仓清单，预览确认后才下单" className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline"><Wallet size={13} />按建议调仓</a>
+            <a href={pageHref('sim', { action: 'rebalance' })} title="按这个建议仓位测算模拟盘调仓清单，预览确认后才下单" className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline"><Wallet size={13} />按建议调仓</a>
           </div>}
         </div>
-        {data.position && <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1"><TrackRecordChip kind="position" />{positionRuleNote(data.position.rule) && <span className="text-xs text-[var(--ink-2)]" data-ux-block="position-rule">{positionRuleNote(data.position.rule)} <a href="#/strategy">看各信号战绩</a></span>}</div>}
+        {data.position && <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1"><TrackRecordChip kind="position" />{positionRuleNote(data.position.rule) && <span className="text-xs text-[var(--ink-2)]">{positionRuleNote(data.position.rule)} <a href="#/strategy">看各信号战绩</a></span>}</div>}
       </section>
-
-      {/* V11：首页只留重要资讯窄栏（重要度 ≥2 的 5 条），完整快讯流在资讯页 */}
-      <div className="mt-4"><ImportantNewsRail /></div>
-
-      <TdxMonitorSection />
 
       {healthOpen && modelHealth && modelHealth.sufficient !== false && <section className="panel" aria-label="模型体检">
         <div className="panel-head flex-wrap"><strong>模型体检</strong><span className="muted text-xs">{modelHealth.message} · {modelHealth.generatedAt.slice(0, 10)}</span><a className="btn btn-ghost ml-auto no-underline" href="#/backtest">去回测页调参</a></div>

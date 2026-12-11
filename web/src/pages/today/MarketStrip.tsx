@@ -1,0 +1,54 @@
+import type { HomeMarket } from '../../api/types'
+import { amountCompare, arrow, brokenRate, clockText, countText, moneyText, pctText, toneOf } from './todayModel'
+import { Sparkline } from './Sparkline'
+
+/**
+ * 市场一行带（方案 7.1 第 1 行）：6 个指数的点位与涨跌、沪深成交额与较上一交易日同时、涨平跌家数、涨停跌停与炸板率。
+ * 指数经 SSE home 主题 3 秒一跳；家数每轮全市场扫描（60 秒）更新。没扫完时写“正在扫描”，不显示 0。
+ */
+export function MarketStrip({ data, today }: { data: HomeMarket | null; today: string }) {
+  const indices = data?.indices ?? []
+  const b = data?.sufficient ? data.breadth : undefined
+  const cmp = amountCompare(data?.amount)
+  const scanAt = clockText(data?.asOf, today)
+  const rate = b ? brokenRate(b) : null
+  const traded = b ? b.up + b.flat + b.down : 0
+  return (
+    <section className="today-strip" aria-label="市场概况" data-ux-block="market-strip">
+      {indices.map((q) => {
+        const has = q.price > 0
+        const tone = toneOf(q.pct)
+        return (
+          <div key={q.code} title={has ? `${q.name} ${q.code} · ${q.time || ''}` : undefined}>
+            <div className="idx-name"><span>{q.name}</span><span className="mono text-[var(--ink-3)]">{q.code}</span></div>
+            {has ? <>
+              <div className={`idx-val ${tone}`}>{q.price.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+              <div className={`idx-chg ${tone}`}>{arrow(q.pct)} {pctText(q.pct)}</div>
+              <Sparkline points={q.spark} base={q.preClose} tone={tone} />
+            </> : <div className="note mt-1">{data?.indicesError ? '报价暂时取不到，自动重试中' : '正在取报价…'}</div>}
+          </div>
+        )
+      })}
+      <div>
+        <div className="idx-name"><span>沪深成交额</span>{scanAt && <span className="mono text-[var(--ink-3)]">{scanAt}</span>}</div>
+        {data?.sufficient && data.amount ? <>
+          <div className="idx-val">{moneyText(data.amount.today)}</div>
+          {cmp.text ? <div className={`idx-chg ${cmp.tone}`}>{cmp.text}</div> : <div className="note">今天是第一次记录成交额曲线，明天起能和“上一交易日同时”比</div>}
+          {data.amount.bj > 0 && <div className="note">北交所另有 {moneyText(data.amount.bj)}</div>}
+        </> : <div className="note mt-1">{data?.reason || '正在扫描全市场行情…'}</div>}
+      </div>
+      <div>
+        <div className="idx-name"><span>涨跌家数</span>{b && <span className="text-[var(--ink-3)]">{countText(b.total)} 只</span>}</div>
+        {b && traded > 0 ? <>
+          <div className="breadth-bar" aria-hidden="true">
+            <span style={{ width: `${(b.up / traded) * 100}%`, background: 'var(--cn-up)' }} />
+            <span style={{ width: `${(b.flat / traded) * 100}%`, background: 'var(--ink-3)' }} />
+            <span style={{ width: `${(b.down / traded) * 100}%`, background: 'var(--cn-down)' }} />
+          </div>
+          <div className="mono text-xs"><span className="up">涨 {countText(b.up)}</span> · <span>平 {countText(b.flat)}</span> · <span className="down">跌 {countText(b.down)}</span></div>
+          <div className="mono text-xs"><span className="up">涨停 {countText(b.limitUp)}</span> · <span className="down">跌停 {countText(b.limitDown)}</span>{rate != null && <> · 炸板率 {Math.round(rate * 100)}%</>}</div>
+        </> : <div className="note mt-1">{data?.reason || '正在扫描全市场行情…'}</div>}
+      </div>
+    </section>
+  )
+}

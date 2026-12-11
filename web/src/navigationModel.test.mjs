@@ -9,8 +9,8 @@ import { MODULE_DEFS, defaultModules, minimalModules, withModuleDefaults } from 
 const allOn = { backtest: true, portfolio: true, sim: true, notes: true, crypto: true, predict: true }
 const allOff = { backtest: false, portfolio: false, sim: false, notes: false, crypto: false, predict: false }
 
-test('every page belongs to exactly one workspace and all 22 routes are declared once', () => {
-  assert.equal(PAGE_META.length, 22)
+test('every page belongs to exactly one workspace and all 23 routes are declared once', () => {
+  assert.equal(PAGE_META.length, 23)
   const declared = WORKSPACES.flatMap((ws) => ws.pages)
   assert.equal(new Set(declared).size, declared.length, 'no page listed twice')
   assert.deepEqual([...declared].sort(), PAGE_META.map((page) => page.path).sort())
@@ -148,8 +148,8 @@ test('new watch routes accept kind/code and a bare code; funds wins over the cod
 test('unknown routes fall back to Today, unknown sub routes to the workspace default page', () => {
   assert.equal(resolveHash('#/nope').page, 'overview')
   assert.equal(resolveHash('#/nope').canonical, '#/today')
-  assert.equal(resolveHash('#/research/valuation').page, 'history', 'V8 placeholder for the old home valuation radar opens valuation history')
-  assert.equal(resolveHash('#/research/valuation?tab=radar').canonical, '#/research/history?tab=radar')
+  assert.equal(resolveHash('#/research/valuation').page, 'valuation', 'V8: the old home valuation radar, thermometer and brief live on their own research page')
+  assert.equal(resolveHash('#/research/valuation?tab=brief').canonical, '#/research/valuation?tab=brief')
   assert.equal(resolveHash('#/research/global').canonical, '#/research/crypto')
   assert.equal(resolveHash('#/research').page, 'research', 'V16: the research workspace has its own home page')
   assert.ok(!resolveHash('#/research').bare)
@@ -204,8 +204,8 @@ test('sub pages filter by module switches', () => {
   assert.deepEqual(paths('portfolio'), ['sim', 'portfolio', 'calendar'])
   assert.deepEqual(paths('portfolio', { ...allOn, portfolio: false }), ['sim'], 'sim stays reachable when portfolio is off')
   assert.deepEqual(paths('portfolio', allOff), [])
-  assert.deepEqual(paths('research'), ['research', 'history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes', 'crypto', 'predict'])
-  assert.deepEqual(paths('research', allOff), ['research', 'history', 'factors', 'ai'], 'research home, valuation history, factors and AI stay with every module off')
+  assert.deepEqual(paths('research'), ['research', 'valuation', 'history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes', 'crypto', 'predict'])
+  assert.deepEqual(paths('research', allOff), ['research', 'valuation', 'history', 'factors', 'ai'], 'research home, valuation, valuation history, factors and AI stay with every module off')
   assert.deepEqual(paths('research', defaultModules()).filter((path) => path === 'crypto' || path === 'predict'), [], 'D2: crypto and Polymarket are off by default')
   assert.deepEqual(paths('system', allOff), ['data', 'plugins', 'settings'])
 })
