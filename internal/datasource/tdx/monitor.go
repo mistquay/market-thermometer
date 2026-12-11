@@ -87,9 +87,10 @@ type MonitorClient interface {
 
 // monitorClient 是真实客户端：MAC 与行情两条单连接，各自懒连接、出错断开下次重连。
 type monitorClient struct {
-	mu    sync.Mutex
-	mac   *gotdx.Client
-	quote *gotdx.Client
+	mu       sync.Mutex
+	mac      *gotdx.Client
+	quote    *gotdx.Client
+	quoteIdx int // 当前（或下一次建连起始）的行情主站下标
 }
 
 // NewMonitorClient 构造 T2 客户端（不立即联网，首次调用各接口时懒连接对应主站）。
@@ -136,6 +137,11 @@ func (m *monitorClient) ensureMAC() (*gotdx.Client, error) {
 }
 
 // ensureQuote 懒连接普通行情主站（S2 实测异动/排行可用）。
+//
+// V2（2026-12-11 盘中实测）：每台主站各自根据自己的行情快照计算异动，不同主站的列表同一时段约有
+// 3%–8% 的条目不同、同一秒内顺序也不同。若配置地址池，gotdx 每分钟按测速把连接迁到更快的主站，
+// 异动采集器看到的列表就每分钟“变一次”。所以只给 gotdx 一个地址（没有候选可换），
+// 由这里在连接或请求失败时按顺序轮换到下一台。
 func (m *monitorClient) ensureQuote() (*gotdx.Client, error) {
 	if m.quote != nil {
 		return m.quote, nil
@@ -144,18 +150,46 @@ func (m *monitorClient) ensureQuote() (*gotdx.Client, error) {
 	if len(addrs) == 0 {
 		return nil, fmt.Errorf("tdx: 没有行情主站地址")
 	}
-	c := gotdx.New(
-		gotdx.WithTCPAddress(addrs[0]),
-		gotdx.WithTCPAddressPool(addrs[1:]...),
-		gotdx.WithSingleConnectionMode(),
-		gotdx.WithTimeoutSec(8),
-	)
-	if _, err := c.Connect(); err != nil {
-		_ = c.Disconnect()
-		return nil, fmt.Errorf("tdx 行情连接：%w", err)
+	var lastErr error
+	for _, i := range quoteAddrOrder(len(addrs), m.quoteIdx, quoteConnectTries) {
+		c := gotdx.New(
+			gotdx.WithTCPAddress(addrs[i]),
+			gotdx.WithSingleConnectionMode(),
+			gotdx.WithTimeoutSec(8),
+		)
+		if _, err := c.Connect(); err != nil {
+			_ = c.Disconnect()
+			lastErr = err
+			continue
+		}
+		m.quote, m.quoteIdx = c, i
+		return c, nil
 	}
-	m.quote = c
-	return c, nil
+	m.quoteIdx = (m.quoteIdx + quoteConnectTries) % len(addrs)
+	return nil, fmt.Errorf("tdx 行情连接：%w", lastErr)
+}
+
+// quoteConnectTries 是一次建连最多尝试的主站数。
+const quoteConnectTries = 4
+
+// quoteAddrOrder 返回从 start 起轮换的 n 个地址下标（不超过 total 个）。
+func quoteAddrOrder(total, start, n int) []int {
+	if total <= 0 {
+		return nil
+	}
+	n = min(n, total)
+	out := make([]int, 0, n)
+	for k := range n {
+		out = append(out, ((start%total)+total+k)%total)
+	}
+	return out
+}
+
+// dropQuote 断开当前行情连接，下次从下一台主站开始建连（调用方持有 m.mu）。
+func (m *monitorClient) dropQuote(c *gotdx.Client) {
+	_ = c.Disconnect()
+	m.quote = nil
+	m.quoteIdx++
 }
 
 func (m *monitorClient) CapitalFlow(code string) (CapitalFlow, error) {
@@ -202,8 +236,7 @@ func (m *monitorClient) Unusual(market uint8, start, count uint32) ([]Unusual, e
 	list, err := c.StockUnusual(market, start, count)
 	if err != nil {
 		ds.RecordSourceHealth("tdx-quote", 0, time.Since(t0), true)
-		_ = c.Disconnect()
-		m.quote = nil
+		m.dropQuote(c)
 		return nil, err
 	}
 	ds.RecordSourceHealth("tdx-quote", 200, time.Since(t0), false)
@@ -236,8 +269,7 @@ func (m *monitorClient) TopBoard(size uint8) (TopBoard, error) {
 	reply, err := c.StockTopBoard(types.CategoryA, size)
 	if err != nil {
 		ds.RecordSourceHealth("tdx-quote", 0, time.Since(t0), true)
-		_ = c.Disconnect()
-		m.quote = nil
+		m.dropQuote(c)
 		return TopBoard{}, err
 	}
 	ds.RecordSourceHealth("tdx-quote", 200, time.Since(t0), false)

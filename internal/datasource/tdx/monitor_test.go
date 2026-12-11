@@ -30,3 +30,28 @@ func TestConvertTopBoardItemsRoundsFloat32Noise(t *testing.T) {
 		t.Fatalf("北交所价格应同样 2 位、值 4 位四舍五入：%+v", out[2])
 	}
 }
+
+// V2：行情主站只配一个地址，失败时从下一台开始轮换（下标可越界，按总数取模）。
+func TestQuoteAddrOrderRotates(t *testing.T) {
+	cases := []struct {
+		total, start, n int
+		want            []int
+	}{
+		{51, 0, 4, []int{0, 1, 2, 3}},
+		{51, 49, 4, []int{49, 50, 0, 1}},
+		{51, 53, 2, []int{2, 3}},
+		{3, 1, 4, []int{1, 2, 0}},
+		{0, 0, 4, nil},
+	}
+	for _, c := range cases {
+		got := quoteAddrOrder(c.total, c.start, c.n)
+		if len(got) != len(c.want) {
+			t.Fatalf("%+v：得到 %v", c, got)
+		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Fatalf("%+v：得到 %v", c, got)
+			}
+		}
+	}
+}

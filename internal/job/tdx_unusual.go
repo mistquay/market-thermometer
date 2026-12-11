@@ -22,8 +22,8 @@ import (
 //   - 冷启动按页定位列表尾部（页 = 600 条，探测 1、2、4、8… 页，再二分，满页探测同时就是数据），
 //     探测阶段不加接口间隔，全天约 8–9k 条时不超过 8 次调用；定位进度记在市场状态里，失败后从断点续。
 //   - 定位后立即发布尾部数据，再带 350ms 间隔向前回补，直到装下全天（自选与持仓优先需要全天数据）。
-//   - 交易时段每 20 秒只重取尾页（满页则继续向后）；重取的页和已知内容对不上（列表被重置）时丢弃该市场、
-//     重新定位。数据按交易日保存，交易日变化时清空。
+//   - 交易时段每 20 秒只重取尾页（满页则继续向后）；gotdx 换主站后同一秒内顺序不同，对不上时按内容合并，
+//     尾页连续 3 轮为空才视为列表被重置、重新定位（见 refreshUnusualMarket）。数据按交易日保存，交易日变化时清空。
 //   - 非交易时段不轮询；缓冲不是当前数据日、收盘后还没完整采过、或还有待回补的页时才采一次。
 //   - HTTP 只读内存快照，立即返回；采集失败时继续返回旧数据并标记 stale，有过数据后不会变成不可用。
 
@@ -36,6 +36,7 @@ const (
 	unusualMaxPages     = 50              // 每市场最多保留 50 页（3 万条），更早的丢弃
 	unusualRoundTimeout = 2 * time.Minute // 单轮采集（含回补）总时限
 	unusualFailAfter    = time.Minute     // 从未成功时，连续失败超过该时长才对外报不可用
+	unusualShrinkRounds = 3               // 尾页连续几轮为空才视为列表被重置
 )
 
 var unusualMarkets = []uint8{tdx.MarketSZ, tdx.MarketSH}
@@ -59,6 +60,7 @@ type unusualMarket struct {
 	probeHi  int // 已知空页的最小页号（-1 未知）
 	probeK   int // 下一次探测的页号
 	backfill int // 下一个待回补的页号（向前）；-1 表示补完
+	shrink   int // 尾页连续取到空页（当前主站列表比已采的短）的轮数
 }
 
 func newUnusualMarket() *unusualMarket {
@@ -300,7 +302,13 @@ func (m *TDXMonitor) fetchUnusualPage(ctx context.Context, mk uint8, k int, pace
 	return out, err
 }
 
-// refreshUnusualMarket 未定位时冷启动定位；已定位时重取尾页（满页则继续向后），并校验与已知内容一致。
+// refreshUnusualMarket 未定位时冷启动定位；已定位时重取尾页（满页则继续向后）。
+//
+// 2026-12-11 盘中实测：gotdx 每分钟按测速把连接迁到更快的主站，而不同主站的列表内容相同、
+// 同一秒内条目的先后顺序却不同（沪市 09:15:00 集合竞价那批第 5 条起就不一样），落后的主站还会少
+// 最近十来秒。所以重取的页与已采内容对不上时按内容合并（并重取前一页修补页边界），不丢已采内容；
+// 当前主站暂时比已采的短（尾页为空）时保留已采内容，连续 unusualShrinkRounds 轮仍为空才视为
+// 列表被重置，丢弃本市场缓冲重新定位。
 func (m *TDXMonitor) refreshUnusualMarket(ctx context.Context, mk uint8, st *unusualMarket) error {
 	if !st.located {
 		return m.locateUnusualTail(ctx, mk, st)
@@ -310,20 +318,52 @@ func (m *TDXMonitor) refreshUnusualMarket(ctx context.Context, mk uint8, st *unu
 		if err != nil {
 			return err
 		}
-		if !unusualPrefixMatch(st.pages[k], p) {
-			// 列表被重置（变短或内容对不上）：丢弃本市场缓冲，重新定位。
-			m.logf("tdx 异动 %s 列表与已采内容不一致，重新定位", unusualMarketLabel(mk))
+		old := st.pages[k]
+		switch {
+		case unusualPrefixMatch(old, p):
+			if len(p) > 0 {
+				st.pages[k] = p
+				st.tail = k
+			}
+		case len(p) == 0:
+			st.shrink++
+			if st.shrink < unusualShrinkRounds {
+				return nil
+			}
+			m.logf("tdx 异动 %s 列表连续 %d 轮比已采的短，视为重置并重新定位", unusualMarketLabel(mk), st.shrink)
 			*st = *newUnusualMarket()
 			return m.locateUnusualTail(ctx, mk, st)
-		}
-		if len(p) > 0 {
-			st.pages[k] = p
+		default:
+			st.pages[k] = mergeUnusual(old, p)
 			st.tail = k
+			if k > 0 {
+				if prev, err := m.fetchUnusualPage(ctx, mk, k-1, true); err == nil && len(prev) > 0 {
+					st.pages[k-1] = mergeUnusual(st.pages[k-1], prev)
+				}
+			}
 		}
+		st.shrink = 0
 		if len(p) < unusualPageSize {
 			return nil
 		}
 	}
+}
+
+// mergeUnusual 以新取的页为准，补上旧页里有、新页里没有的条目（按内容计数，保留真实重复）。
+func mergeUnusual(old, fresh []tdx.Unusual) []tdx.Unusual {
+	seen := make(map[tdx.Unusual]int, len(fresh))
+	for _, it := range fresh {
+		seen[it]++
+	}
+	out := append(make([]tdx.Unusual, 0, len(fresh)+8), fresh...)
+	for _, it := range old {
+		if seen[it] > 0 {
+			seen[it]--
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
 }
 
 // unusualPrefixMatch 报告新取的页是否以旧页内容为前缀（列表只追加时成立）。
@@ -397,11 +437,14 @@ func (m *TDXMonitor) publishUnusual(markets map[uint8]*unusualMarket, errs []str
 			keys = append(keys, k)
 		}
 		sort.Ints(keys)
+		// 不同主站的页可能在页边界上重复同一条（同一秒内排序不同），按内容去重。
+		dup := map[tdx.Unusual]bool{}
 		for _, k := range keys {
 			for i, it := range st.pages[k] {
-				if !unusualStockCode(it.Code) {
+				if !unusualStockCode(it.Code) || dup[it] {
 					continue
 				}
+				dup[it] = true
 				text, dir := UnusualText(it)
 				view = append(view, UnusualItem{Unusual: it, Offset: uint32(k*unusualPageSize + i), Text: text, Dir: dir})
 			}
@@ -522,25 +565,24 @@ func pickUnusual(view []UnusualItem, limit int, prefer map[string]bool, mineOnly
 	if mineOnly {
 		mineCap = limit
 	}
-	picked := map[uint64]bool{}
-	key := func(it UnusualItem) uint64 { return uint64(it.Market)<<32 | uint64(it.Offset) }
-	for _, it := range view {
+	picked := make([]bool, len(view))
+	for i, it := range view {
 		if len(out) >= mineCap {
 			break
 		}
 		if prefer[it.Code] {
 			out = append(out, it)
-			picked[key(it)] = true
+			picked[i] = true
 		}
 	}
 	if mineOnly {
 		return out
 	}
-	for _, it := range view {
+	for i, it := range view {
 		if len(out) >= limit {
 			break
 		}
-		if !picked[key(it)] {
+		if !picked[i] {
 			out = append(out, it)
 		}
 	}

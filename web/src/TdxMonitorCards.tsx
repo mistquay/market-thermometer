@@ -68,7 +68,7 @@ function SourceFooter({ resp }: { resp: { asOf: number; cached: boolean } }) {
   return <p className="muted mt-2 mb-0 text-xs">来源 通达信 · {beijingTimeLabel(resp.asOf)}（北京时间）{resp.cached ? ' · 缓存' : ''}</p>
 }
 
-// V2：异动由后台采集器每 20 秒增量更新，接口只读内存缓冲。卡片在交易时段每 15 秒刷新，
+// V2：异动由后台采集器每 20 秒增量更新，接口只读内存缓冲。卡片在交易时段每 10 秒刷新，
 // 采集中（warming）每 2 秒重试；自选与持仓相关的排在前面，可切换“只看我的”。
 // 原始错误串与协议原文只放在 title（悬停），界面显示白话。
 function TDXUnusualCard() {
