@@ -1172,7 +1172,7 @@ export type CloudScopeView = {
   key: CloudScopeKey; name: string; indexCode?: string; available: boolean; reason?: string
   count: number; pct: number; source?: string; updatedAt?: string
 }
-export type CloudAmountCompare = { basis: string; today: number; comparable: boolean; prevDay?: string; prevTotal?: number; prevSame?: number; delta?: number }
+export type CloudAmountCompare = { basis: string; today: number; comparable: boolean; prevDay?: string; prevTotal?: number; prevSame?: number; delta?: number; prevSource?: 'daily'; final?: boolean }
 export type CloudSummary = {
   count: number; up: number; flat: number; down: number; halted: number; amount: number; pct: number; noSize: number
   amountCompare?: CloudAmountCompare
