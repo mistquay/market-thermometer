@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { hashHref } from '../ui/stateViewsModel'
 import { CircleHelp, ListChecks } from 'lucide-react'
 import { latestWhatsNewId, unreadWhatsNew, WHATS_NEW } from '../help/whatsNew'
 import { useHelpRegistry } from '../ui/helpLoader'
@@ -47,7 +48,7 @@ export default function HelpCenter({ page, state, onClose, onOpenChecklist }: {
                   <li key={item.title}>
                     <strong className="text-[13px]">{item.title}</strong>
                     <p>{item.detail}</p>
-                    <a href={item.href} onClick={onClose}>{item.linkLabel} →</a>
+                    <a href={hashHref(item.href)} onClick={onClose}>{item.linkLabel} →</a>
                   </li>
                 ))}
               </ul>

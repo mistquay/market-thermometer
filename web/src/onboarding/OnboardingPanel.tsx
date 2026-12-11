@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from 'react'
+import { hashHref } from '../ui/stateViewsModel'
 import { ArrowRight, CheckCircle2, Circle, X } from 'lucide-react'
 import { HelpCard } from '../ui/HelpTip'
 import { useHelpRegistry } from '../ui/helpLoader'
@@ -65,7 +66,7 @@ export default function OnboardingPanel({ state, openPaste, anchor, onClose }: {
   }
 
   const actions = (item: OnboardingItem, done: boolean) => {
-    const go = <a className={`btn ${done ? 'btn-ghost' : 'btn-primary'}`} href={item.href} onClick={onClose}>{item.hrefLabel}<ArrowRight className="h-3 w-3" aria-hidden /></a>
+    const go = <a className={`btn ${done ? 'btn-ghost' : 'btn-primary'}`} href={hashHref(item.href)} onClick={onClose}>{item.hrefLabel}<ArrowRight className="h-3 w-3" aria-hidden /></a>
     switch (item.key) {
       case 'watchlist':
         return <>{go}<button type="button" className="btn btn-ghost" onClick={() => setPaste(true)}>粘贴代码批量添加</button></>
@@ -99,7 +100,7 @@ export default function OnboardingPanel({ state, openPaste, anchor, onClose }: {
             <li key={step.when}>
               <span className="onb-when">{step.when}</span>
               <strong className="text-[13px]">{step.title}</strong>
-              <p>{step.detail} <a href={step.href} onClick={onClose}>{step.linkLabel} →</a></p>
+              <p>{step.detail} <a href={hashHref(step.href)} onClick={onClose}>{step.linkLabel} →</a></p>
             </li>
           ))}
         </ol>

@@ -1,4 +1,5 @@
 import { ArrowRight, ListChecks } from 'lucide-react'
+import { hashHref } from '../ui/stateViewsModel'
 import { useToast } from '../ui/Feedback'
 import { onboardingPlacement, onboardingProgress } from './onboardingModel'
 import type { OpenOnboardingDetail } from './OnboardingTopbar'
@@ -31,7 +32,7 @@ export function OnboardingStrip() {
         : next && (
           <span className="onb-strip-next">
             <span>下一步：<strong>{next.title}</strong></span>
-            <a className="inline-flex shrink-0 items-center gap-0.5" href={next.href}>{next.hrefLabel}<ArrowRight className="h-3 w-3" aria-hidden /></a>
+            <a className="inline-flex shrink-0 items-center gap-0.5" href={hashHref(next.href)}>{next.hrefLabel}<ArrowRight className="h-3 w-3" aria-hidden /></a>
             {next.key === 'watchlist' && <button type="button" className="btn btn-ghost" onClick={() => openPanel({ paste: true })}>粘贴代码批量添加</button>}
           </span>
         )}
