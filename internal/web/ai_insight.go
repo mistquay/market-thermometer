@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +71,10 @@ func (s *Server) insights() *insight.Service {
 		svc.System = aiCopilotSystem
 		svc.Now = func() time.Time { return s.now() }
 		svc.Background = s.goBackground
+		// 核对器作废阈值（删除句子占比，默认 1/3）可用环境变量调整，核对太严时不用改代码。
+		if v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv("MT_AI_CITE_VOID_RATIO")), 64); err == nil && v > 0 && v < 1 {
+			svc.CiteOptions.VoidRatio = v
+		}
 		insightKindsMu.Lock()
 		fns := append([]func(s *Server) insight.Kind(nil), insightKinds...)
 		insightKindsMu.Unlock()
