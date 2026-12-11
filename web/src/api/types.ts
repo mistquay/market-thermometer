@@ -1280,6 +1280,7 @@ export type HomeBundle = {
     rank: HomeBundleItem<TdxTopBoardResp>
     unusual: HomeBundleItem<TdxUnusualResp>
     watchworthy: HomeBundleItem<Watchworthy>
+    news: HomeBundleItem<NewsItem[]>
   }>
 }
 

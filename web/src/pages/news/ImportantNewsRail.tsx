@@ -16,16 +16,21 @@ const COLLAPSE_KEY = 'mt-home-news-collapsed'
  * V11 首页“重要资讯”窄栏（方案 0.2 / 5 节）：只显示重要度 ≥2 的最新 5 条（同一事件合并），可收起；
  * 完整的快讯流在资讯页。新的重要资讯经 SSE 到达时自动刷新。
  */
-export function ImportantNewsRail() {
+export function ImportantNewsRail({ initial }: { initial?: NewsItem[] } = {}) {
   const { subscribe, readVersion } = useNews()
-  const [items, setItems] = useState<NewsItem[] | null>(null)
+  // v4 P8：首页第三行的 bundle 已取到同一查询的结果时直接用，第一次不再请求（之后照常随已读与新资讯刷新）。
+  const [items, setItems] = useState<NewsItem[] | null>(initial ?? null)
+  const primed = useRef(!!initial)
   const [error, setError] = useState('')
   const [collapsed, setCollapsed] = useState(() => readStorage(COLLAPSE_KEY) === '1')
   const timer = useRef<number | null>(null)
   const load = useCallback(() => {
     api.news({ category: 'all', minImportance: 2, collapse: 'cluster', limit: 5 }).then(data => { setItems(data); setError('') }, (err: Error) => setError(err.message || '资讯加载失败'))
   }, [])
-  useEffect(() => { load() }, [load, readVersion])
+  useEffect(() => {
+    if (primed.current) { primed.current = false; return }
+    load()
+  }, [load, readVersion])
   useEffect(() => subscribe(item => {
     if (item.importance < 2 || timer.current !== null) return
     timer.current = window.setTimeout(() => { timer.current = null; load() }, 1500)
