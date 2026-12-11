@@ -85,6 +85,7 @@ type Server struct {
 	aiToolsOnce    sync.Once
 	aiTools        *tools.Registry
 	aiInsight      aiInsightState // v4 P2 AI 解读生成器（懒加载）
+	pmStats        pmStatsCache   // v4 P16 /api/pm 统计缓存
 	startedAt      time.Time
 	allowedHosts   map[string]bool
 
