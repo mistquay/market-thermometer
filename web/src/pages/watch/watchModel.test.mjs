@@ -49,11 +49,11 @@ test('status line when the push stream is down: polling is called out', () => {
 test('status line outside trading hours: closed, lunch break, before open, previous day', () => {
   const closed = statusView(q({ trading: false, feed: 'closed', time: '2026-12-10 15:00:03', source: 'tencent' }), 'connected', 0, '2026-12-10')
   assert.equal(closed.tone, 'closed')
-  assert.equal(closed.text, '已收盘 · 15:00:03')
-  assert.equal(closed.detail, '最后快照 · 腾讯')
-  assert.equal(statusView(q({ trading: false, feed: 'closed', time: '2026-12-10 11:30:01' }), 'connected', 0, '2026-12-10').text, '午间休市 · 11:30:01')
-  assert.equal(statusView(q({ trading: false, feed: 'closed', time: '2026-12-10 09:25:03' }), 'connected', 0, '2026-12-10').text, '未开盘 · 09:25:03')
-  assert.equal(statusView(q({ trading: false, feed: 'closed', date: '2026-12-10', time: '2026-12-10 15:00:03' }), 'connected', 0, '2026-12-11').text, '已收盘 · 12-10 15:00:03')
+  assert.equal(closed.text, '已收盘 · 最后快照 15:00:03')
+  assert.equal(closed.detail, '腾讯')
+  assert.equal(statusView(q({ trading: false, feed: 'closed', time: '2026-12-10 11:30:01' }), 'connected', 0, '2026-12-10').text, '午间休市 · 最后快照 11:30:01')
+  assert.equal(statusView(q({ trading: false, feed: 'closed', time: '2026-12-10 09:25:03' }), 'connected', 0, '2026-12-10').text, '未开盘 · 最新快照 09:25:03')
+  assert.equal(statusView(q({ trading: false, feed: 'closed', date: '2026-12-10', time: '2026-12-10 15:00:03' }), 'connected', 0, '2026-12-11').text, '已收盘 · 最后快照 12-10 15:00:03')
   // 旧链路没有 feed 字段，只看 trading
   assert.equal(statusView(q({ trading: false, feed: '', time: '2026-12-10 15:00:03' }), 'connected', 0, '2026-12-10').tone, 'closed')
 })

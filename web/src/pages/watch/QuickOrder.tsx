@@ -47,11 +47,14 @@ function Usage({ label, used, cap, unit }: { label: string; used: number; cap: n
   )
 }
 
-export function QuickOrder({ sec, price, sim, anchorRef }: {
+export function QuickOrder({ sec, price, sim, anchorRef, open, onToggle }: {
   sec: { kind: string; code: string; name: string }
   price: number
   sim: ReturnType<typeof useSimAccount>
   anchorRef?: React.Ref<HTMLElement>
+  /** 收起时只显示一行可用资金与持有数量，给逐笔留出高度。 */
+  open: boolean
+  onToggle: () => void
 }) {
   const toast = useToast()
   const [side, setSide] = useState<'buy' | 'sell'>('buy')
@@ -64,6 +67,7 @@ export function QuickOrder({ sec, price, sim, anchorRef }: {
     <div className="panel-head border-b border-[var(--line)]">
       <strong>快捷下单</strong>
       <span className="watch-meta">只下模拟单 · 经核心风控校验</span>
+      {sim.status === 'ready' && (sec.kind === 'stock' || sec.kind === 'fund') && <button type="button" className="qo-toggle" aria-expanded={open} onClick={onToggle}>{open ? '收起' : '展开'}</button>}
     </div>
   )
   if (!tradable) return <section ref={anchorRef} className="panel" aria-label="快捷模拟下单">{head}<div className="qo muted">指数与场外基金不能在模拟盘下单。</div></section>
@@ -83,6 +87,16 @@ export function QuickOrder({ sec, price, sim, anchorRef }: {
   const posPct = usage?.positions.find((p) => p.code === sec.code)?.pct ?? 0
   const n = Math.max(0, Math.floor(Number(qty) || 0))
   const est = n * price
+  if (!open) {
+    return (
+      <section ref={anchorRef} className="panel" aria-label="快捷模拟下单" data-ux-block="quick-order">
+        {head}
+        <button type="button" className="qo qo-sum w-full text-left" onClick={onToggle}>
+          <span className="muted">可用 {yuanText(cash)} · 持有 {held.toLocaleString('zh-CN')} 股{usage && usage.maxPositionPct > 0 ? ` · 单标的占比 ${posPct.toFixed(1)}% / 上限 ${usage.maxPositionPct}%` : ''} · 点开下单</span>
+        </button>
+      </section>
+    )
+  }
   const submit = () => {
     if (!(n > 0) || busy) return
     setBusy(true)

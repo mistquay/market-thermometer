@@ -40,7 +40,7 @@ export const clockOf = (time: string): string => (time.length >= 19 ? time.slice
  * 价格旁的状态与延迟：
  *   交易中 · 10:42:15 · 1.2 秒前 · 通达信
  *   延迟 8 秒（超过 5 秒标黄）/ 推送中断 · 轮询中 / 备用源 / 行情源异常
- *   午间休市 · 11:30:00 / 已收盘 · 15:00:03 / 已收盘 · 12-10 15:00:03（不是今天）
+ *   午间休市 · 最后快照 11:30:00 / 已收盘 · 最后快照 15:00:03 / 已收盘 · 最后快照 12-10 15:00:03（不是今天）
  */
 export function statusView(q: StatusQuote | undefined, stream: StreamState, now: number, today: string): StatusView {
   if (!q) {
@@ -53,9 +53,9 @@ export function statusView(q: StatusQuote | undefined, stream: StreamState, now:
     const hm = clock.slice(0, 5)
     const sameDay = q.date === today
     const when = sameDay ? clock : `${q.date.slice(5)} ${clock}`
-    if (sameDay && hm >= '11:30' && hm < '13:00') return { tone: 'closed', text: `午间休市 · ${when}`, detail: src ? `最后快照 · ${src}` : '最后快照' }
-    if (sameDay && hm < '09:30') return { tone: 'closed', text: `未开盘 · ${when}`, detail: src ? `最新快照 · ${src}` : '最新快照' }
-    return { tone: 'closed', text: `已收盘 · ${when}`, detail: src ? `最后快照 · ${src}` : '最后快照' }
+    if (sameDay && hm >= '11:30' && hm < '13:00') return { tone: 'closed', text: `午间休市 · 最后快照 ${when}`, detail: src }
+    if (sameDay && hm < '09:30') return { tone: 'closed', text: `未开盘 · 最新快照 ${when}`, detail: src }
+    return { tone: 'closed', text: `已收盘 · 最后快照 ${when}`, detail: src }
   }
   const age = quoteAgeMs(q, now)
   const parts = [`交易中 · ${clock}`, ageText(age)]

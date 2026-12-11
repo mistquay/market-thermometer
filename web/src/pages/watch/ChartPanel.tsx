@@ -306,20 +306,20 @@ export function ChartPanel(props: {
   return (
     <>
       <div className="wtools" data-ux-block="chart-tools">
-        <div className="seg" role="tablist" aria-label="图表周期">
+        <div className="seg" role="tablist" aria-label="图表周期" title="F5 在分时与 K 线之间切换；↑↓ 切换自选；直接敲代码或拼音打开搜索">
           {PERIODS.filter((p) => periods.includes(p.id)).map((p) => (
             <button key={p.id} type="button" role="tab" aria-selected={p.id === period} className={p.id === period ? 'on' : ''} onClick={() => props.onPeriod(p.id)}>{p.label}</button>
           ))}
         </div>
         {period !== 'ts' && period !== '5d' && data?.kind !== 'ofund' && <TechnicalControls settings={technical} onChange={setTechnical} relative={period === '1d'} />}
         {showAdjust && (
-          <div className="seg" aria-label="复权方式">
+          <select aria-label="复权方式" value={props.mode} onChange={(e) => props.onMode(e.target.value as AdjustMode)}>
             {(data.kind === 'ofund' ? [['qfq', '累计净值'], ['none', '单位净值']] : [['qfq', '前复权'], ['hfq', '后复权'], ['none', '不复权']]).map(([id, label]) => (
-              <button key={id} type="button" className={props.mode === id ? 'on' : ''} aria-pressed={props.mode === id} onClick={() => props.onMode(id as AdjustMode)}>{label}</button>
+              <option key={id} value={id}>{label}</option>
             ))}
-          </div>
+          </select>
         )}
-        <span className="hint">F5 切换分时 / K 线 · ↑↓ 切换自选</span>
+        {(period === 'ts' || period === '5d') && <span className="hint">F5 切换分时 / K 线 · ↑↓ 切换自选 · 直接敲代码搜索</span>}
       </div>
       {props.tradeFocus && period === '1d' && (
         <div className="qnote">策略交易区间 <span className="mono">{props.tradeFocus.from} 至 {props.tradeFocus.to}</span>（{props.tradeFocus.open ? '回测期末仍持有' : '首次买入至清仓'}）</div>

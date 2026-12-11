@@ -94,9 +94,9 @@ export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch
             {change !== null && pct !== null && (
               <span className={`qchg ${tone}`}>{change > 0 ? '▲' : change < 0 ? '▼' : ''} {sign(change)}{Math.abs(change).toFixed(d)} {sign(pct)}{Math.abs(pct * 100).toFixed(2)}%</span>
             )}
+            <QuoteStatus snap={snap} realtime={realtime} />
           </div>
         </div>
-        <QuoteStatus snap={snap} realtime={realtime} />
         <div className="qhead-act">
           {sec.kind !== 'index' && (
             <button type="button" className="btn btn-ghost" onClick={onToggleWatch} disabled={watched === null} aria-pressed={watched === true}

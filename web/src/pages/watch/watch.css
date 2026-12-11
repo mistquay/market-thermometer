@@ -74,11 +74,11 @@
   .wtabs-hits a:hover, .wtabs-hits a[aria-selected="true"] { background: var(--panel-2); }
 
   /* 中：报价头 */
-  .qhead { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 20px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .qhead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 20px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
   .qhead-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
   .qhead-name .nm { font-size: 18px; font-weight: 700; }
   .qhead-name .cd { color: var(--ink-3); font-family: var(--font-mono); font-size: 12px; }
-  .qhead-px { display: flex; align-items: baseline; gap: 10px; margin-top: 2px; }
+  .qhead-px { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 2px; }
   .qprice { padding: 0 4px; border-radius: 4px; font-family: var(--font-mono); font-size: 28px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
   .qchg { font-family: var(--font-mono); font-size: 14px; font-variant-numeric: tabular-nums; }
   .qstatus { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -100,7 +100,8 @@
 
   /* 中：周期栏与图表 */
   .wtools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
-  .wtools .seg button { height: 24px; padding: 0 8px; font-size: 12px; }
+  .wtools .seg button { height: 24px; padding: 0 7px; font-size: 12px; }
+  .wtools select { height: 24px; padding: 0 4px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: var(--ink-2); font-size: 12px; }
   .wtools .hint { margin-left: auto; color: var(--ink-3); font-size: 11px; white-space: nowrap; }
   .wchart { position: relative; display: flex; flex: 1; min-height: 240px; flex-direction: column; }
   .wchart-legend { display: flex; min-height: 26px; flex-wrap: wrap; align-items: center; gap: 2px 14px; padding: 3px 12px; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -112,7 +113,7 @@
   .wchart-msg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; color: var(--ink-2); font-size: 12px; text-align: center; }
 
   /* 中：底部页签 */
-  .wbottom { display: flex; height: 228px; flex: none; flex-direction: column; }
+  .wbottom { display: flex; height: 212px; flex: none; flex-direction: column; }
   .wbottom-tabs { display: flex; gap: 2px; overflow-x: auto; padding: 0 6px; border-bottom: 1px solid var(--line); }
   .wbottom-tabs button { flex: none; height: 32px; padding: 0 9px; border: 0; background: transparent; color: var(--ink-2); font-size: 12px; cursor: pointer; white-space: nowrap; }
   .wbottom-tabs button[aria-selected="true"] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); font-weight: 600; }
@@ -123,8 +124,8 @@
   .wlist { margin: 0; padding: 0; list-style: none; }
   .wlist > li { padding: 6px 12px; border-bottom: 1px solid var(--line); line-height: 1.5; }
   .wlist .t { margin-right: 6px; color: var(--ink-3); font-family: var(--font-mono); font-size: 11px; }
-  .wkv { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 18px; }
-  .wkv > div { display: flex; justify-content: space-between; gap: 8px; }
+  .wkv { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 18px; }
+  .wkv > div { display: flex; min-width: 0; justify-content: space-between; gap: 8px; white-space: nowrap; }
   .wkv .k { color: var(--ink-3); }
   .wkv .v { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
   .wconcl { margin: 0; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--panel-2); color: var(--ink-2); line-height: 1.5; }
@@ -150,6 +151,9 @@
   .ticks .v { text-align: right; }
 
   /* 右：快捷下单 */
+  .qo-toggle { display: inline-flex; margin-left: auto; height: 22px; align-items: center; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: transparent; color: var(--ink-2); font-size: 11px; cursor: pointer; }
+  .qo-sum { border: 0; background: transparent; cursor: pointer; }
+  .watch-col > .panel:not(.flex-1):not(.watch-main):not(.wl) { flex-shrink: 0; }
   .qo { display: grid; gap: 6px; padding: 8px 10px; font-size: 12px; }
   .qo .seg { width: 100%; }
   .qo .seg button { flex: 1; height: 26px; }

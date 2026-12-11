@@ -138,6 +138,8 @@ export default function WatchPage() {
   const { modules } = useUIModules()
   const sim = useSimAccount(modules ? modules.sim !== false : null)
   const quickRef = useRef<HTMLElement>(null)
+  const [quickOpen, setQuickOpen] = useState(() => readStorage('mt-watch-quick-open') === '1')
+  const toggleQuick = (next = !quickOpen) => { setQuickOpen(next); writeStorage('mt-watch-quick-open', next ? '1' : '0') }
   const gridRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -404,7 +406,7 @@ export default function WatchPage() {
               <>
                 <QuoteHeader sec={{ kind: sec.kind, code: sec.code, name }} snap={snap} realtime={realtime} extra={extra} watched={isWatched}
                   onToggleWatch={toggleWatch} fills={fills.length}
-                  onQuickOrder={() => quickRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })} />
+                  onQuickOrder={() => { toggleQuick(true); window.setTimeout(() => quickRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50) }} />
                 <ChartPanel sec={sec} realtime={realtime} period={view} periods={allowed} onPeriod={setPeriod} data={data} mode={mode} onMode={setMode}
                   fills={fills} news={news} tradeFocus={target?.tradeFocus} onReachLeft={loadOlder} loadingMore={loadingMore}
                   onVisibleRange={valLink.onVisibleRange} onCrosshairDate={valLink.onCrosshairDate} dataError={dataError} />
@@ -435,7 +437,7 @@ export default function WatchPage() {
               <div className="wpad muted text-xs">{sec.kind === 'index' ? '指数没有挂单和逐笔成交。看成分股的盘口，请在左侧切到自选或基金。' : '场外基金按日公布净值，没有盘口和逐笔成交。'}</div>
             </section>
           ) : null}
-          {sec && <QuickOrder sec={{ kind: sec.kind, code: sec.code, name }} price={price} sim={sim} anchorRef={quickRef} />}
+          {sec && <QuickOrder sec={{ kind: sec.kind, code: sec.code, name }} price={price} sim={sim} anchorRef={quickRef} open={quickOpen} onToggle={() => toggleQuick()} />}
         </aside>
       </div>
     </div>
