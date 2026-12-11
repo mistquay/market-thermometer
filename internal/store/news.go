@@ -315,7 +315,7 @@ func (s *Store) News(ctx context.Context, q NewsQuery) ([]NewsRecord, error) {
 		}
 	}
 	if q.Watched || q.Category == NewsCatMine {
-		where = append(where, newsMineSQL)
+		where = append(where, newsMineFilterSQL)
 	} else if IsNewsCategory(q.Category) {
 		where = append(where, "n.category=?")
 		args = append(args, q.Category)

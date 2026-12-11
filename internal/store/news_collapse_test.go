@@ -140,6 +140,26 @@ func TestNewsCollapseMatchesGroupMaxDefinition(t *testing.T) {
 			}
 		}
 	}
+	// “与我相关”的筛选写法（不相关子查询）与逐行 EXISTS 的写法结果一致
+	ids := func(cond string) string {
+		rows, err := st.db.QueryContext(ctx, `SELECT n.id FROM news_item n WHERE `+cond+` ORDER BY n.id`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, id)
+		}
+		return strings.Join(out, ",")
+	}
+	if a, b := ids(newsMineSQL), ids(newsMineFilterSQL); a != b || a == "" {
+		t.Fatalf("mine filter differs:\n exists %s\n in     %s", a, b)
+	}
 	if checked < 50 {
 		t.Fatalf("only %d cases checked", checked)
 	}
