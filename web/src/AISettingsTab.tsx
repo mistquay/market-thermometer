@@ -111,7 +111,10 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
       applySaved(r, false)
       const warnings = (r.warnings ?? []).filter(Boolean)
       if (warnings.length) toast.error(warnings.join('；'))
-      else toast.success('模型设置已保存并立即生效')
+      else if (r.status.effectiveConfigured && !r.newsLlmTags) {
+        // 模型能用了但资讯 AI 摘要还关着：在提示里给一键打开，免得用户找不到这个开关。
+        toast.success('模型设置已保存并立即生效。要不要顺便打开“资讯 AI 摘要与打标”？', { durationMs: 8000, action: { label: '打开', onClick: () => { void toggleTags(true) } } })
+      } else toast.success('模型设置已保存并立即生效')
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e))
     } finally {
@@ -149,7 +152,7 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
       <SettingGroup title="AI 投研" description={aiStatusText(resp) || '没有配置模型时，各处 AI 位置显示规则摘要。'}>
         <SwitchRow settingKey="ai.enabled" title={enabledText.title} description={canEnable ? enabledText.desc : `${enabledText.desc}先在下面填好接口地址与模型 id 并保存，才能打开。`}
           checked={resp.config.enabled} busy={toggling === 'enabled'} disabled={!resp.config.enabled && !canEnable} onChange={(next) => { void toggleEnabled(next) }} />
-        <SwitchRow settingKey="news.llmTags" title={tagsText.title} description={`${tagsText.desc}资讯标题作为不可信内容送入模型，不会执行其中的指令。`}
+        <SwitchRow settingKey="news.llmTags" title={tagsText.title} description={resp.status.effectiveConfigured && !resp.newsLlmTags ? <><strong className="text-[var(--ink)]">模型已可用，打开后资讯页会出现 AI 摘要与方向判断。</strong>{tagsText.desc}</> : `${tagsText.desc}资讯标题作为不可信内容送入模型，不会执行其中的指令。`}
           badge="出厂默认：关" checked={resp.newsLlmTags} busy={toggling === 'tags'} onChange={(next) => { void toggleTags(next) }} />
       </SettingGroup>
 

@@ -29,7 +29,7 @@ type newsAIStatus struct {
 
 const (
 	newsAIReasonNoModel = "还没有配置 AI 模型：摘要显示原文前 60 字和规则分类，不给方向判断"
-	newsAIReasonOff     = "资讯 AI 摘要没有打开（系统设置 · AI 里的“新闻自动打标”）：摘要显示原文前 60 字和规则分类，不给方向判断"
+	newsAIReasonOff     = "资讯 AI 摘要没有打开（系统设置 · AI 里的“资讯 AI 摘要与打标”）：摘要显示原文前 60 字和规则分类，不给方向判断"
 )
 
 func (s *Server) newsAIState(ctx context.Context) newsAIStatus {
