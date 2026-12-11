@@ -212,7 +212,7 @@ func TestAIConfigSaveHotReloadsRuntimeAndNewsTags(t *testing.T) {
 	}
 	// 非法参数被拒绝。
 	for _, bad := range []map[string]any{
-		{"baseUrl": "ftp://x"}, {"baseUrl": "https://u:p@x.example.com"}, {"temperature": 3}, {"maxToolSteps": 99}, {"provider": "unknown"}, {"unknownField": 1},
+		{"baseUrl": "ftp://x"}, {"baseUrl": "https://u:p@x.example.com"}, {"temperature": 3}, {"maxToolSteps": 99}, {"provider": "not a provider!"}, {"unknownField": 1},
 	} {
 		saveAI(t, h, cookie, bad, http.StatusBadRequest)
 	}

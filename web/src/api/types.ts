@@ -304,7 +304,7 @@ export type AppConfig = {
 // P10-B1 AI 投研配置（OpenAI 兼容）。响应永不包含明文密钥，只给 apiKeySet 与掩码。
 export type AIConfig = {
   enabled: boolean
-  provider: string // openai / deepseek / dashscope / zhipu / ollama / custom
+  provider: string // v4 D3：通用 OpenAI 兼容接口，保存一律为 custom（旧的服务商标识读入时也归为 custom）
   baseUrl: string
   model: string
   timeoutSec: number

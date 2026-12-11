@@ -47,7 +47,7 @@ type Config struct {
 // 由 store.LoadAppConfig 回填、仅在显式保存密钥时写入，避免任何整份配置往返把密钥泄漏或覆盖。
 type AI struct {
 	Enabled      bool    `yaml:"enabled" json:"enabled"`
-	Provider     string  `yaml:"provider" json:"provider"` // openai / deepseek / dashscope / zhipu / ollama / custom
+	Provider     string  `yaml:"provider" json:"provider"` // 恒为 custom（或空）：通用 OpenAI 兼容接口，见 AIProviders
 	BaseURL      string  `yaml:"base_url" json:"baseUrl"`
 	Model        string  `yaml:"model" json:"model"`
 	APIKey       string  `yaml:"api_key" json:"-"`
@@ -58,8 +58,12 @@ type AI struct {
 	UseProxy     bool    `yaml:"use_proxy" json:"useProxy"` // 经 http_proxy（未填时读系统代理环境变量）访问
 }
 
-// AIProviders 是允许的服务商预设标识。
-var AIProviders = []string{"", "openai", "deepseek", "dashscope", "zhipu", "ollama", "custom"}
+// AIProviders 是 provider 的合法取值。v4 决策 D3：只做通用 OpenAI 兼容接口，不预置任何厂商，
+// 接口地址、模型 id 与密钥都由用户自己填写；保存一律写 custom。
+// 旧版本存下的服务商预设标识（任意小写字母、数字、- 与 _ 组成的短标识）读入时归为 custom，不再按厂商区分。
+var AIProviders = []string{"", "custom"}
+
+var legacyAIProvider = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 
 // DefaultAI 返回 AI 配置默认值（默认关闭，未配置时回退旧环境变量 MT_RESEARCH_AI_*）。
 func DefaultAI() AI {
@@ -70,7 +74,10 @@ func DefaultAI() AI {
 func (a *AI) Normalize() error {
 	a.Provider = strings.ToLower(strings.TrimSpace(a.Provider))
 	if !slices.Contains(AIProviders, a.Provider) {
-		return fmt.Errorf("ai.provider 不支持：%q", a.Provider)
+		if !legacyAIProvider.MatchString(a.Provider) {
+			return fmt.Errorf("ai.provider 不支持：%q（只支持通用 OpenAI 兼容接口，填 custom 或留空）", a.Provider)
+		}
+		a.Provider = "custom"
 	}
 	a.BaseURL = strings.TrimRight(strings.TrimSpace(a.BaseURL), "/")
 	a.Model = strings.TrimSpace(a.Model)
@@ -108,7 +115,7 @@ func (a *AI) Normalize() error {
 func ValidateAIBaseURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("ai.baseUrl 须为 http/https 地址（不含账号口令与查询参数），如 https://api.deepseek.com/v1")
+		return errors.New("ai.baseUrl 须为 http/https 地址（不含账号口令与查询参数），如 https://example.com/v1（OpenAI 兼容接口，通常以 /v1 结尾）")
 	}
 	return nil
 }
