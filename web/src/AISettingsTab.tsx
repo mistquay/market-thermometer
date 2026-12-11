@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Copy, PlugZap, RefreshCw, Trash2 } from 'lucide-react'
 import { api, ApiError, type AIConfigResp, type AIProbeResult, type AIToolsResp, type AIUsage, type AppConfig } from './api'
 import { aiEnabledBody, aiProbeBody, aiSaveBody, aiStatusText, apiKeyInputProps, claudeCodeCommand, hostChanged, mcpServersJSON, readAIForm, validateAIForm, type AIForm } from './aiSettings'
@@ -33,6 +33,9 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
   const [error, setError] = useState('')
   const toast = useToast()
   const instant = useInstant()
+  // 即时开关的写入与撤销都按**当时**已保存的配置拼请求体（撤销在 5 秒后执行，期间可能又改了资讯打标或保存了模型）。
+  const respRef = useRef<AIConfigResp | null>(null)
+  useEffect(() => { respRef.current = resp }, [resp])
 
   const load = useCallback(() => {
     setLoadError('')
@@ -46,7 +49,11 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
   // 资讯自动打标即时保存：同步到本页的已保存状态与表单，否则之后点“保存模型设置”会把它写回旧值。
   const patch = useConfigPatch((latest) => {
     const tags = latest.news.llmTags === true
-    setResp((r) => (r ? { ...r, newsLlmTags: tags } : r))
+    setResp((r) => {
+      const next = r ? { ...r, newsLlmTags: tags } : r
+      respRef.current = next
+      return next
+    })
     setForm((f) => ({ ...f, newsLlmTags: tags }))
     onConfig?.(latest)
     onAudit?.()
@@ -63,6 +70,7 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
   const canEnable = !!saved.baseUrl.trim() && !!saved.model.trim()
 
   const applySaved = (r: AIConfigResp, keepDraft: boolean) => {
+    respRef.current = r
     setResp(r)
     // 即时开关只改 enabled：保留表单里还没保存的地址、模型与密钥草稿。
     setForm((f) => (keepDraft ? { ...f, enabled: r.config.enabled, newsLlmTags: r.newsLlmTags } : readAIForm(r)))
@@ -76,7 +84,8 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
     await instant({
       label: '启用 AI 投研', value: next, previous,
       apply: async (v) => {
-        const r = await api.saveAIConfig(aiEnabledBody(resp, v))
+        const latest = respRef.current ?? resp
+        const r = await api.saveAIConfig(aiEnabledBody(latest, v))
         applySaved(r, true)
         // 已经保存，只是热重载有提示（例如模型暂时连不上）：照实告诉用户，不当成保存失败。
         const warnings = (r.warnings ?? []).filter(Boolean)

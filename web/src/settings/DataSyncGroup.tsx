@@ -23,6 +23,8 @@ export function DataSyncGroup({ config, onConfig, onAudit }: { config: AppConfig
   const instant = useInstant()
   // 撤销回调在 5 秒后执行，要读那时的资讯源列表。
   const latestSources = useRef<string[] | null>(config?.news.sources ?? null)
+  // 乐观显示：点了立刻变位（保存要 1–3 秒，后端热重建采集源）；失败时回到服务端的值。
+  const [optimistic, setOptimistic] = useState<string[] | null>(null)
   const patch = useConfigPatch((latest) => { onConfig(latest); onAudit() })
 
   useEffect(() => {
@@ -57,17 +59,22 @@ export function DataSyncGroup({ config, onConfig, onAudit }: { config: AppConfig
     if (!ok) setScheduleDraft(previous)
   }
 
-  const sources = config?.news.sources ?? null
+  const sources = optimistic ?? config?.news.sources ?? null
   const enabled = new Set(effectiveNewsSources(sources))
+  // 一个资讯源在保存时整组开关都先挡住：下一次切换要基于这次保存后的列表，否则连点两个源会互相覆盖。
+  const sourceBusy = busy.startsWith('src.')
   const toggleSource = (key: string, on: boolean) => {
+    if (sourceBusy) return
     const label = newsSourceLabel(key)
+    const next = toggleNewsSource(sources, key, on)
+    setOptimistic(next)
     setBusy(`src.${key}`)
     void patch({
-      path: 'news.sources', value: toggleNewsSource(sources, key, on), previous: effectiveNewsSources(sources),
+      path: 'news.sources', value: next, previous: effectiveNewsSources(sources),
       // 撤销只恢复这一个源：5 秒内又改了别的源时，按当时的最新列表计算。
       undoValue: () => toggleNewsSource(latestSources.current, key, !on),
       label: `资讯源「${label}」`, valueText: on ? '打开' : '关闭',
-    }).finally(() => setBusy(''))
+    }).finally(() => { setOptimistic(null); setBusy('') })
   }
 
   const commitBackfill = () => {
@@ -107,7 +114,7 @@ export function DataSyncGroup({ config, onConfig, onAudit }: { config: AppConfig
             {NEWS_SOURCE_CHOICES.map((s) => (
               <SwitchRow key={s.key} settingKey={`news.sources.${s.key}`} title={s.label} description={s.desc}
                 badge={s.defaultOn ? undefined : <span className="setting-factory">出厂默认：关</span>}
-                checked={enabled.has(s.key)} busy={busy === `src.${s.key}`} onChange={(on) => toggleSource(s.key, on)} />
+                checked={enabled.has(s.key)} busy={sourceBusy} onChange={(on) => toggleSource(s.key, on)} />
             ))}
           </div>}
         </SettingRow>

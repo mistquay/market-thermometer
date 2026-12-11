@@ -87,7 +87,7 @@ export function CryptoSettings({ config: shared, onConfig, title = '加密行情
             {PERP_VENUES.map((venue) => {
               const on = perp.venues.includes(venue)
               return <SwitchRow key={venue} title={VENUE_LABEL[venue] ?? venue} description={venue === 'binance' ? '合约接口在境内通常需要海外出站代理。' : undefined}
-                checked={on} busy={busy === `venue.${venue}`} disabled={on && perp.venues.length === 1}
+                checked={on} busy={busy.startsWith('venue.')} disabled={on && perp.venues.length === 1}
                 badge={on && perp.venues.length === 1 ? '至少保留一个' : undefined} onChange={(next) => toggleVenue(venue, next)} />
             })}
           </div>
