@@ -13,8 +13,8 @@ import (
 // 外壳每打开一页都经 /api/bootstrap 读一次 /api/pm（导航按 Polymarket 是否配置决定显示哪些入口），
 // 而统计要在分析库 pm_price 上做 DISTINCT token、在 tick 库上数盘口行数，主实例实测固定约 235ms，
 // 超过 bootstrap 单项限时，于是每页都回落一个单独的 /api/pm 请求。这里只缓存两份统计（系列事件数、盘口行数），
-// 配置状态、系列、关注列表与同步状态照常实时读；缓存键带上“是否已配置、盘口是否在采集”，
-// 启用或停用 Polymarket（含盘口采集）后第一次请求即失效重算。
+// 配置状态、系列、关注列表与同步状态照常实时读；缓存键带上“是否已配置、盘口是否在采集、上一轮同步完成时间”，
+// 启用或停用 Polymarket（含盘口采集）、每一轮同步结束后第一次请求即失效重算（刚一键启用时事件数会马上更新）。
 
 const pmStatsTTL = 30 * time.Second
 
@@ -29,7 +29,7 @@ type pmStatsCache struct {
 func (s *Server) pmStatsKey() string {
 	key := "pm=0"
 	if s.opt.PM.Configured() {
-		key = "pm=1"
+		key = "pm=1,sync=" + s.opt.PM.Status().LastRun.String()
 	}
 	if s.opt.PMBook.Configured() {
 		key += ",book=1"
