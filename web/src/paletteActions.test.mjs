@@ -6,7 +6,7 @@ import {
 import { PAGE_META } from './navigationModel.ts'
 
 const allPages = new Set(PAGE_META.map((p) => p.path))
-const env = (extra = {}) => ({ pages: allPages, backtestTarget: true, ...extra })
+const env = (extra = {}) => ({ pages: allPages, ...extra })
 const maotai = { kind: 'stock', code: '600519', name: '贵州茅台' }
 
 test('匹配打分：标题开头 < 标题包含 < 搜索词 < 去掉“这只”后命中', () => {
@@ -51,7 +51,6 @@ test('动作按页面可用性隐藏：模拟盘、回测、云图没开或没�
   const keys = actionEntries('', env({ pages }), maotai, true).map((item) => item.key)
   assert.ok(!keys.some((k) => k.startsWith('action:rebalance')))
   assert.ok(!keys.some((k) => k.startsWith('action:backtest')))
-  assert.ok(!actionEntries('回测', env({ backtestTarget: false }), maotai).some((item) => item.key.startsWith('action:backtest')))
   // 云图：页面表里有 cloud 才列。
   const cloud = actionEntries('云图', env(), maotai)
   assert.equal(cloud.length > 0, allPages.has('cloud'))
@@ -111,4 +110,17 @@ test('S19 三个查询：通知阈值命中设置项，回测这只命中动作�
   assert.match(run('通知阈值')[0].title, /通知|阈值/)
   assert.match(run('回测这只')[0].title, /^回测这只：600519/)
   assert.match(run('问 AI 这只为什么跌')[0].title, /^问 AI：这只为什么跌/)
+})
+
+test('术语举例：只在当前页面有 A 股或场内基金、且术语能举例时给 subject', async () => {
+  const { termExampleSubject, TERM_EXAMPLE_KEYS } = await import('./ui/termExampleModel.ts')
+  assert.equal(termExampleSubject('peTTM', { page: 'quote', kind: 'stock', code: '600519' }), 'peTTM:600519')
+  assert.equal(termExampleSubject('dividendYield', { page: 'quote', kind: 'fund', code: '510300' }), 'dividendYield:510300')
+  assert.equal(termExampleSubject('sharpe', { page: 'quote', kind: 'stock', code: '600519' }), '')
+  assert.equal(termExampleSubject('peTTM', { page: 'quote', kind: 'index', code: '000300' }), '')
+  assert.equal(termExampleSubject('peTTM', { page: 'overview' }), '')
+  assert.equal(termExampleSubject('peTTM', undefined), '')
+  // 能举例的术语都在术语表里（键与服务端 insight_term.go 一致）。
+  const { GLOSSARY } = await import('./glossary.ts')
+  for (const key of TERM_EXAMPLE_KEYS) assert.ok(key in GLOSSARY, key)
 })
