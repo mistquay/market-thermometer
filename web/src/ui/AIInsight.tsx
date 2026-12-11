@@ -49,22 +49,22 @@ function CitedText({ text, facts }: { text: string; facts: Map<string, AIInsight
 function Basis({ insight }: { insight: AIInsight }) {
   return (
     <div className="mt-3 space-y-2 border-t border-[var(--line)] pt-3 text-xs text-[var(--ink-2)]">
-      <table className="w-full border-collapse">
+      <table className="table w-full">
         <thead>
           <tr className="text-left text-[var(--ink-3)]">
-            <th className="w-10 py-1 pr-2 font-medium">编号</th>
-            <th className="py-1 pr-2 font-medium">事实</th>
-            <th className="py-1 pr-2 text-right font-medium">原值</th>
-            <th className="hidden py-1 font-medium sm:table-cell">日期 · 来源</th>
+            <th className="w-10 font-medium">编号</th>
+            <th className="font-medium">事实</th>
+            <th className="text-right font-medium">原值</th>
+            <th className="hidden font-medium sm:table-cell">日期 · 来源</th>
           </tr>
         </thead>
         <tbody>
           {insight.facts.map((f) => (
             <tr key={f.id} className={`border-t border-[var(--line)] ${insight.cites.includes(f.id) ? '' : 'text-[var(--ink-3)]'}`}>
-              <td className="mono py-1 pr-2">{f.id}</td>
-              <td className="py-1 pr-2">{f.label}</td>
-              <td className="mono py-1 pr-2 text-right whitespace-nowrap">{factValue(f)}</td>
-              <td className="hidden py-1 text-[var(--ink-3)] sm:table-cell">{[f.asOf, f.source].filter(Boolean).join(' · ')}</td>
+              <td className="mono">{f.id}</td>
+              <td>{f.label}</td>
+              <td className="mono text-right whitespace-nowrap">{factValue(f)}</td>
+              <td className="hidden text-[var(--ink-3)] sm:table-cell">{[f.asOf, f.source].filter(Boolean).join(' · ')}</td>
             </tr>
           ))}
         </tbody>
