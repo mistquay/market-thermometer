@@ -25,6 +25,7 @@ type homeState struct {
 	loopOnce sync.Once
 	myday    mydayCache
 	prevAmt  prevAmountCache
+	brief    todayBriefSchedule
 	// quotes 批量取腾讯报价；为 nil 时用 s.intraday（测试注入假实现，不联网）。
 	quotes func(ctx context.Context, items []keyedQuote, now time.Time) (map[string]LiveQuote, error)
 }
@@ -88,6 +89,8 @@ func (s *Server) homeLoop(ctx context.Context) {
 				"indices": indices, "asOf": rfc3339OrEmpty(at), "error": errText,
 			}})
 		}
+		// v4 P8：今日一句话按时段在后台预生成（配置了模型才调；每个时段点最多排队一次），用户打开首页时直接读缓存。
+		s.pregenTodayBrief(now)
 		if !s.liveQuotes.HasSubscribers("myday") {
 			continue
 		}
