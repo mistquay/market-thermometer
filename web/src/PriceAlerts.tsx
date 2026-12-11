@@ -210,7 +210,8 @@ export function SetCompositeAlertButton({ preset, label = '设为告警' }: { pr
   </>
 }
 
-export function AlertCenter({ createOpen, onCreateClose }: { createOpen: boolean; onCreateClose: () => void }) {
+/** createTarget：⌘K“设价格告警”预填的对象（v4 P13）；不传时是空白表单。 */
+export function AlertCenter({ createOpen, createTarget, onCreateClose }: { createOpen: boolean; createTarget?: AlertTarget; onCreateClose: () => void }) {
   const toast = useToast()
   const [open, setOpen] = useState(false)
   const [unread, setUnread] = useState(false)
@@ -273,7 +274,7 @@ export function AlertCenter({ createOpen, onCreateClose }: { createOpen: boolean
       <Siren className="h-4 w-4" />
       {unread && <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--bad)]" />}
     </button>
-    {(open || createOpen) && <ErrorBoundary resetKey="alert-dialog" onClose={() => { setOpen(false); onCreateClose() }}><AlertDialog key={createOpen ? 'new' : 'center'} startWithForm={createOpen} recent={recent} watchStatuses={Object.values(watchStatuses)} onClose={() => { setOpen(false); onCreateClose() }} /></ErrorBoundary>}
+    {(open || createOpen) && <ErrorBoundary resetKey="alert-dialog" onClose={() => { setOpen(false); onCreateClose() }}><AlertDialog key={createOpen ? `new:${createTarget?.kind ?? ''}:${createTarget?.code ?? ''}` : 'center'} target={createOpen ? createTarget : undefined} startWithForm={createOpen} recent={recent} watchStatuses={Object.values(watchStatuses)} onClose={() => { setOpen(false); onCreateClose() }} /></ErrorBoundary>}
   </>
 }
 
