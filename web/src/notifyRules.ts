@@ -220,3 +220,15 @@ export function revealOnPush(hidden: ReadonlySet<string>, toast: FoldToast, edit
   }
   return next
 }
+
+/**
+ * 同时展开的通知卡片上限（复评 P2：右下角叠 2–4 张卡片会盖住面板和表格）。默认只展开一张：优先最新一条带相关股票的
+ * 单条资讯（一次点击能到看盘页），其次最新的单条资讯，最后才是汇总；其余计入“还有 N 条通知”小条，点小条再全部展开。
+ */
+export function pickExpanded<T extends FoldToast & { kind?: string }>(shown: T[], max = 1, linked: (toast: T) => boolean = () => false): { expanded: T[]; overflow: T[] } {
+  if (shown.length <= max) return { expanded: shown, overflow: [] }
+  const rank = (toast: T) => (toast.kind === 'item' ? (linked(toast) ? 0 : 1) : 2)
+  const preferred = [...shown].reverse().sort((x, y) => rank(x) - rank(y)) // 稳定排序：同档里新的在前
+  const keep = new Set(preferred.slice(0, max).map(toast => toast.key))
+  return { expanded: shown.filter(toast => keep.has(toast.key)), overflow: shown.filter(toast => !keep.has(toast.key)) }
+}
