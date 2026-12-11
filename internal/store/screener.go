@@ -128,8 +128,8 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 	barRows, err := s.duck.QueryContext(ctx, `
 		SELECT code, d, close, mult FROM (
 			SELECT code, d, close, mult, ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
-			FROM stock_bar WHERE d <= ?
-		) t WHERE rn <= 205 ORDER BY code, d ASC`, asOfInt)
+			FROM stock_bar WHERE d <= ? AND d >= ?
+		) t WHERE rn <= 205 ORDER BY code, d ASC`, asOfInt, asOfInt-20000) // 205 根日线不到一年；两年下界避免每个历史截面扫全部日线
 	if err != nil {
 		return nil, "", err
 	}
