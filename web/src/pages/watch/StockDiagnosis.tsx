@@ -124,7 +124,7 @@ function StockDiagnosisDialog({ code, name, onClose, onFollowUp }: { code: strin
   )
 }
 
-/** 看盘头部“AI 诊断”按钮（A 股个股）。 */
+/** 看盘头部“个股诊断”按钮（A 股个股）。按钮文字不写 AI：没配模型时打开的是规则摘要（v4 P18，复评 P2-11）；弹窗标题配了模型才写“AI 诊断”。 */
 export function StockDiagnosisButton({ code, name, className = '' }: { code: string; name: string; className?: string }) {
   const [open, setOpen] = useState(false)
   const [openWorkflow, workflow] = useAIWorkflow()
@@ -132,7 +132,7 @@ export function StockDiagnosisButton({ code, name, className = '' }: { code: str
     <>
       <button type="button" className={`btn inline-flex items-center gap-1 ${className}`} onClick={() => setOpen(true)}
         title="估值位置、财报与分红、资金与筹码、近期事件、风险，一张卡看全；同一交易日再次打开直接读缓存">
-        <Stethoscope className="h-3.5 w-3.5" aria-hidden />AI 诊断
+        <Stethoscope className="h-3.5 w-3.5" aria-hidden />个股诊断
       </button>
       {open && <StockDiagnosisDialog code={code} name={name} onClose={() => setOpen(false)}
         onFollowUp={() => { setOpen(false); openWorkflow(stockDiagnoseRequest(code, name, 'stock')) }} />}
