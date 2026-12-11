@@ -64,7 +64,7 @@
           var stored = null
           try { stored = localStorage.getItem('mt-news-bell-seen-at') } catch (e) {}
           var since = Math.floor(Number(stored))
-          if (!(since > 0)) since = Math.floor(Date.now() - 7200000)
+          if (!(since > 0)) since = Math.floor((Date.now() - 7200000) / 60000) * 60000
           w.__MT_BOOTSTRAP__ = {
             since: since,
             promise: fetch('/api/bootstrap?since=' + since, { credentials: 'same-origin' }).then(

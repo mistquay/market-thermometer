@@ -137,10 +137,13 @@ export const bootstrapPrimer: BootstrapPrimer = createBootstrapPrimer({
   clearTimeout: (id) => globalThis.clearTimeout(id as ReturnType<typeof setTimeout>),
 })
 
-/** 铃铛计数用的 since：本地记录的“上次看过”，没有时按最近 2 小时（与 index.html boot 脚本同一规则）。 */
+/**
+ * 铃铛计数用的 since：本地记录的“上次看过”，没有时按最近 2 小时（与 index.html boot 脚本同一规则）。
+ * v4 P16：默认值向下取整到分钟，一分钟内重复打开页面时服务端资讯计数缓存能命中。
+ */
 export function bellSince(stored: string | null, now: number): number {
   const value = Math.floor(Number(stored))
-  return Number.isFinite(value) && value > 0 ? value : Math.floor(now - BELL_DEFAULT_WINDOW_MS)
+  return Number.isFinite(value) && value > 0 ? value : Math.floor((now - BELL_DEFAULT_WINDOW_MS) / 60_000) * 60_000
 }
 
 type EarlyBootstrap = { since?: number; promise?: Promise<BootstrapPayload | null> }

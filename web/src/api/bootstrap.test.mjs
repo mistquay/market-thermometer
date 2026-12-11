@@ -121,6 +121,9 @@ test('bellSince uses the stored bell time or the last two hours', () => {
   assert.equal(bellSince('1700000000000', 1800000000000), 1700000000000)
   assert.equal(bellSince(null, 1800000000000), 1800000000000 - 2 * 3600_000)
   assert.equal(bellSince('bogus', 1800000000000), 1800000000000 - 2 * 3600_000)
+  // v4 P16：默认值向下取整到分钟（服务端资讯计数缓存按 since 命中）。
+  assert.equal(bellSince(null, 1800000012345), 1800000000000 - 2 * 3600_000)
+  assert.equal(bellSince('1700000012345', 1800000012345), 1700000012345)
 })
 
 const realFetch = globalThis.fetch

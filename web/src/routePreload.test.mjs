@@ -78,7 +78,8 @@ test('the boot script fetches bootstrap with the same since rule as src/api/boot
   assert.equal(stored.window.__MT_BOOTSTRAP__.since, 1700000000000)
   const fresh = runBoot()
   const since = fresh.window.__MT_BOOTSTRAP__.since
-  assert.ok(Math.abs(Date.now() - 2 * 3600_000 - since) < 5000, 'no stored bell time: the last two hours')
+  assert.ok(Math.abs(Date.now() - 2 * 3600_000 - since) < 65_000, 'no stored bell time: the last two hours')
+  assert.equal(since % 60_000, 0, 'v4 P16：默认 since 取整到分钟，与 src/api/bootstrap.ts bellSince 一致')
 })
 
 test('the boot script preloads the current page chunks', () => {

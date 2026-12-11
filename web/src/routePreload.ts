@@ -12,6 +12,7 @@ import { LEGACY_ROUTES, PAGE_META, SUB_ROUTE_ALIASES, WORKSPACES, resolveHash } 
  */
 export const ROUTE_MODULES: Record<string, string> = {
   overview: 'pages/today/TodayPage',
+  cloud: 'pages/cloud/CloudPage', // v4 P16：云图页原来没有首屏预加载
   quote: 'pages/watch/WatchPage',
   funds: 'Funds',
   news: 'pages/news/NewsPage',
@@ -30,6 +31,7 @@ export const ROUTE_MODULES: Record<string, string> = {
   ai: 'AICopilot',
   notes: 'NotesPage',
   crypto: 'Crypto',
+  perp: 'Crypto', // v4 P16：永续与资金费率复用加密页分块
   predict: 'Predict',
   data: 'DataPage',
   plugins: 'Plugins',
