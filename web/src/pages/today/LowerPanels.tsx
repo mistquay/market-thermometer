@@ -5,7 +5,9 @@ import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { pageHref } from '../../navigationModel'
 import { quoteHash } from '../../quoteTargets'
 import { unusualCardState, unusualDirClass } from '../../tdxView'
+import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
+import { Term } from '../../ui/Term'
 import { InsufficientState, LoadingState } from '../../ui/StateViews'
 import { limitConclusion, pctText, priceText, toneOf, watchTrackText } from './todayModel'
 
@@ -39,6 +41,7 @@ export function RankPanel({ breadth, live }: { breadth: HomeBreadth | undefined;
     <section className="panel" aria-label="涨跌榜" data-ux-block="rank">
       <div className="panel-head border-b border-[var(--line)]">
         <h2 className="m-0 text-base font-semibold">涨跌榜</h2>
+        <HelpTip helpKey="rank" label="涨跌榜" />
         <div className="ml-auto seg" role="group" aria-label="榜单">
           {RANKS.map((r) => <button key={r.type} type="button" aria-pressed={type === r.type} onClick={() => setType(r.type)}>{r.label}</button>)}
         </div>
@@ -85,7 +88,8 @@ export function UnusualPanel({ live }: { live: boolean }) {
   return (
     <section className="panel" aria-label="盘中异动" data-ux-block="unusual">
       <div className="panel-head border-b border-[var(--line)]">
-        <h2 className="m-0 text-base font-semibold">盘中异动</h2>
+        <h2 className="m-0 text-base font-semibold"><Term k="unusualMove">盘中异动</Term></h2>
+        <HelpTip helpKey="unusual" label="盘中异动" />
         <span className="muted text-xs">每 20 秒</span>
         <div className="ml-auto seg" role="group" aria-label="异动范围">
           <button type="button" aria-pressed={!mineOnly} onClick={() => setMineOnly(false)}>全部</button>
@@ -113,8 +117,9 @@ export function UnusualPanel({ live }: { live: boolean }) {
 }
 
 /** 值得关注：自选之外、按同类信号（选股方案）过去的表现排序，样本不足的不推荐。 */
-export function WatchworthyPanel() {
-  const [data, setData] = useState<Watchworthy | null>(null)
+export function WatchworthyPanel({ initial }: { initial?: Watchworthy } = {}) {
+  // v4 P8：首页 bundle 里已取到时直接用，不再单独请求。
+  const [data, setData] = useState<Watchworthy | null>(initial ?? null)
   const [error, setError] = useState('')
   const load = useCallback(async () => {
     try {
@@ -124,12 +129,14 @@ export function WatchworthyPanel() {
       setError(errText(e))
     }
   }, [])
-  useEffect(() => { void load() }, [load])
+  const primed = !!initial
+  useEffect(() => { if (!primed) void load() }, [load, primed])
   const skipped = data?.skipped ?? []
   return (
     <section className="panel" aria-label="值得关注" data-ux-block="watchworthy">
       <div className="panel-head border-b border-[var(--line)]">
         <h2 className="m-0 text-base font-semibold">值得关注</h2>
+        <HelpTip helpKey="watchworthy" label="值得关注" />
         <span className="muted text-xs">不在自选里 · 带历史战绩</span>
         <a className="ml-auto text-xs" href={pageHref('screener')}>选股 →</a>
       </div>
@@ -181,6 +188,7 @@ export function WeekEventsPanel({ codes, names }: { codes: string[]; names: Reco
     <section className="panel" aria-label="本周与我相关的事件" data-ux-block="week-events">
       <div className="panel-head border-b border-[var(--line)]">
         <h2 className="m-0 text-base font-semibold">本周与我相关的事件</h2>
+        <HelpTip helpKey="week-events" label="本周与我相关的事件" />
         <span className="muted text-xs">持仓与自选 · 7 天内</span>
         <a className="ml-auto text-xs" href={pageHref('calendar')}>事件日历 →</a>
       </div>

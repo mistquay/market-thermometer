@@ -1,4 +1,4 @@
-/* V8 首页“今日”（方案第 7 节，原型 home.html）：市场一行带 → 我的今天 | 行业热力 | 仓位建议 + 数据状态 → 涨跌榜 | 异动 | 值得关注 | 重要资讯。
+/* V8 首页“今日”（方案第 7 节，原型 home.html）：市场一行带 → 今日一句话 → 我的今天 | 行业云图小图 | 仓位建议 + 数据状态 → 涨跌榜 | 异动 | 值得关注 | 重要资讯。
    1440×900 不滚动看到前两行；≥1280px 三栏，1024–1279px 两栏（仓位与数据状态落到下方），<768px 单列。 */
 @layer theme, base, components, utilities;
 
@@ -15,7 +15,10 @@
     border-radius: var(--radius);
     background: var(--panel);
     overflow: hidden;
+    position: relative;
   }
+  /* ⓘ 放在市场带右上角（不占网格的一格） */
+  .today-strip > .today-strip-help { position: absolute; top: 3px; right: 4px; z-index: 1; padding: 0; border: 0; }
   .today-strip > div { min-width: 0; padding: 7px 10px 6px; border-left: 1px solid var(--line); }
   .today-strip > div:first-child { border-left: 0; }
   .today-strip .idx-name { display: flex; justify-content: space-between; gap: 6px; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
@@ -25,6 +28,12 @@
   .today-spark { display: block; width: 100%; height: 18px; margin-top: 2px; }
   .breadth-bar { display: flex; height: 6px; margin: 5px 0 4px; overflow: hidden; border-radius: 3px; background: var(--line); }
   .breadth-bar > span { display: block; height: 100%; }
+
+  /* 1.5 今日一句话（v4 P8）：一行结论，展开看要点与依据 */
+  .today-brief { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 5px 10px; }
+  .today-brief-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .today-brief-head { flex: 1; min-width: 0; margin: 0; color: var(--ink); font-size: 13px; line-height: 1.55; }
+  .today-brief-more { margin: 6px 0 2px 24px; padding-top: 6px; border-top: 1px solid var(--line); }
 
   /* 2. 首屏三栏 */
   .today-r2 { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.25fr) minmax(300px, 0.95fr); gap: 10px; align-items: stretch; }
@@ -54,7 +63,10 @@
   .myday-list .sev.s1 { background: var(--line-strong); }
   .myday-list .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .myday-list .reasons { display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
-  .myday-list .reasons .tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  /* 原因标签完整显示、放不下就换行（不再截断）；下面一行是规则合成的一句原因。 */
+  .myday-list .reasons .tag { max-width: 100%; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+  .myday-list > li:has(.myday-why) .sev { grid-row: span 2; }
+  .myday-why { grid-column: 2 / -1; margin: -3px 0 0; color: var(--ink-2); font-size: 11.5px; line-height: 1.45; }
   .myday-foot { padding: 6px 12px; color: var(--ink-3); font-size: 11px; border-top: 1px solid var(--line); }
 
   .today-page .seg { display: inline-flex; overflow: hidden; padding: 0; gap: 0; background: transparent; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
@@ -62,20 +74,11 @@
   .today-page .seg > button:first-child { border-left: 0; }
   .today-page .seg > button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 
-  /* 行业热力：CSS 绝对定位渲染 squarify 布局 */
-  .heat-box { position: relative; flex: 1; min-height: 260px; margin: 6px; overflow: hidden; }
-  .heat-grp { position: absolute; overflow: hidden; border: 1px solid var(--panel); box-sizing: border-box; }
-  .heat-grp-h { position: absolute; top: 0; left: 0; right: 0; height: 16px; padding: 0 4px; overflow: hidden; color: var(--ink); background: color-mix(in srgb, var(--panel) 55%, transparent); font-size: 11px; font-weight: 600; line-height: 16px; white-space: nowrap; text-overflow: ellipsis; }
-  .heat-cell {
-    position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    overflow: hidden; border: 1px solid color-mix(in srgb, var(--panel) 70%, transparent); box-sizing: border-box;
-    font-size: 11px; line-height: 1.25; text-align: center; text-decoration: none;
-  }
-  .heat-cell:hover, .heat-cell:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; z-index: 1; }
-  .heat-cell b { max-width: 100%; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-  .heat-cell.mine b::after { content: " ★"; font-weight: 400; }
-  .heat-legend { display: flex; align-items: center; gap: 4px; padding: 0 10px 6px; color: var(--ink-3); font-size: 11px; }
-  .heat-legend i { display: inline-block; width: 22px; height: 8px; border-radius: 2px; }
+  /* 行业云图小图（P6 的 CloudMapCompact）占中间一栏 */
+  .today-r2 > .today-cloud { min-width: 0; }
+  .today-r2 > .today-cloud .cloud-compact-stage { flex: 1; min-height: 260px; }
+  /* 第三行起懒加载前的占位：保持版面不跳 */
+  .today-lazy { min-height: 220px; }
 
   /* 仓位建议与数据状态 */
   .advice-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
@@ -112,6 +115,7 @@
     .today-r3 { grid-template-columns: minmax(0, 1fr); }
     .myday-list > li { grid-template-columns: 4px minmax(0, 1fr) auto auto; }
     .myday-list .reasons { grid-column: 2 / -1; }
+    .today-brief-more { margin-left: 0; }
     .myday-kpis .v { font-size: 13px; }
   }
 }

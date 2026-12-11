@@ -1,6 +1,8 @@
 import type { HomeMarket } from '../../api/types'
 import { amountCompare, arrow, brokenRate, clockText, countText, moneyText, pctText, toneOf } from './todayModel'
 import { Sparkline } from './Sparkline'
+import { HelpTip } from '../../ui/HelpTip'
+import { Term } from '../../ui/Term'
 
 /**
  * 市场一行带（方案 7.1 第 1 行）：6 个指数的点位与涨跌、沪深成交额与较上一交易日同时、涨平跌家数、涨停跌停与炸板率。
@@ -15,6 +17,7 @@ export function MarketStrip({ data, today }: { data: HomeMarket | null; today: s
   const traded = b ? b.up + b.flat + b.down : 0
   return (
     <section className="today-strip" aria-label="市场概况" data-ux-block="market-strip">
+      <HelpTip helpKey="market-strip" label="市场概况" className="today-strip-help" />
       {indices.map((q) => {
         const has = q.price > 0
         const tone = toneOf(q.pct)
@@ -30,15 +33,15 @@ export function MarketStrip({ data, today }: { data: HomeMarket | null; today: s
         )
       })}
       <div>
-        <div className="idx-name"><span>沪深成交额</span>{scanAt && <span className="mono text-[var(--ink-3)]">{scanAt}</span>}</div>
+        <div className="idx-name"><span>沪深<Term k="turnoverValue">成交额</Term></span>{scanAt && <span className="mono text-[var(--ink-3)]">{scanAt}</span>}</div>
         {data?.sufficient && data.amount ? <>
           <div className="idx-val">{moneyText(data.amount.today)}</div>
-          {cmp.text ? <div className={`idx-chg ${cmp.tone}`}>{cmp.text}</div> : <div className="note">明天起可比上一交易日同时</div>}
+          {cmp.text ? <div className={`idx-chg ${cmp.tone}`}>{cmp.text}</div> : <div className="note">暂无上一交易日的成交额可比</div>}
           {data.amount.bj > 0 && <div className="note">北交所另有 {moneyText(data.amount.bj)}</div>}
         </> : <div className="note mt-1">{data?.reason || '正在扫描全市场行情…'}</div>}
       </div>
       <div>
-        <div className="idx-name"><span>涨跌家数</span>{b && <span className="text-[var(--ink-3)]">{countText(b.total)} 只</span>}</div>
+        <div className="idx-name"><span><Term k="breadth">涨跌家数</Term></span>{b && <span className="text-[var(--ink-3)]">{countText(b.total)} 只</span>}</div>
         {b && traded > 0 ? <>
           <div className="breadth-bar" aria-hidden="true">
             <span style={{ width: `${(b.up / traded) * 100}%`, background: 'var(--cn-up)' }} />
@@ -46,7 +49,7 @@ export function MarketStrip({ data, today }: { data: HomeMarket | null; today: s
             <span style={{ width: `${(b.down / traded) * 100}%`, background: 'var(--cn-down)' }} />
           </div>
           <div className="mono text-xs"><span className="up">涨 {countText(b.up)}</span> · <span>平 {countText(b.flat)}</span> · <span className="down">跌 {countText(b.down)}</span></div>
-          <div className="mono text-xs"><span className="up">涨停 {countText(b.limitUp)}</span> · <span className="down">跌停 {countText(b.limitDown)}</span>{rate != null && <> · 炸板率 {Math.round(rate * 100)}%</>}</div>
+          <div className="mono text-xs"><span className="up">涨停 {countText(b.limitUp)}</span> · <span className="down">跌停 {countText(b.limitDown)}</span>{rate != null && <> · <span title="炸板率 = 盘中摸到涨停又打开的 ÷（收盘涨停 + 炸板）">炸板率 {Math.round(rate * 100)}%</span></>}</div>
         </> : <div className="note mt-1">{data?.reason || '正在扫描全市场行情…'}</div>}
       </div>
     </section>

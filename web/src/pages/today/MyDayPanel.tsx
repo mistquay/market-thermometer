@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import type { MyDay, MyDayRow } from '../../api/types'
+import type { MyDay, MyDayRowV4 } from '../../api/types'
 import { pageHref } from '../../navigationModel'
 import { quoteHash } from '../../quoteTargets'
+import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
 import { hashHref } from '../../ui/stateViewsModel'
 import { ErrorState, LoadingState } from '../../ui/StateViews'
-import { REASON_TONE_CLASS, clockText, filterRows, isFlagged, myDayConclusion, pctText, positionGap, priceText, signedMoney, moneyText, toneOf } from './todayModel'
+import { REASON_TONE_CLASS, clockText, filterRows, isFlagged, myDayConclusion, pctText, positionGap, priceText, rowSummary, signedMoney, moneyText, toneOf } from './todayModel'
 
 type Filter = 'all' | 'hold' | 'watch'
 
@@ -33,6 +34,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
     <section className="panel" aria-label="我的今天" data-ux-block="my-day">
       <div className="panel-head border-b border-[var(--line)]">
         <h2 className="m-0 text-base font-semibold">我的今天</h2>
+        <HelpTip helpKey="my-day" label="我的今天" />
         {data && (counts.mine ?? 0) > 0 && <span className="muted text-xs">自选 {counts.watch ?? 0} · 持仓 {counts.hold ?? 0}</span>}
         <div className="ml-auto seg" role="group" aria-label="筛选">
           {([['all', '全部'], ['hold', '持仓'], ['watch', '自选']] as const).map(([key, label]) => {
@@ -55,7 +57,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
         <div title="模拟盘股票市值 ÷ 账户总资产，和首页建议仓位对比">
           <div className="k">股票仓位 / 建议</div>
           {h?.stockWeight != null
-            ? <div className="v whitespace-normal">{Math.round(h.stockWeight * 100)}% {gap.text && <span className={`xs block ${gap.warn ? 'text-[var(--warn)]' : 'text-[var(--ink-2)]'}`}>{gap.text}</span>}</div>
+            ? <div className="v" title={gap.text || undefined}>{Math.round(h.stockWeight * 100)}%{suggested != null && <span className="xs text-[var(--ink-3)]"> / {Math.round(suggested * 100)}%</span>}{gap.short && <span className={`xs block ${gap.warn ? 'text-[var(--warn)]' : 'text-[var(--ink-2)]'}`}>{gap.short}</span>}</div>
             : <div className="v text-xs font-normal text-[var(--ink-3)]">{suggested != null ? `建议 ${Math.round(suggested * 100)}%，开模拟盘后对比` : '建议仓位暂时给不出'}</div>}
         </div>
       </div>
@@ -76,9 +78,10 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
   )
 }
 
-function MyDayItem({ row }: { row: MyDayRow }) {
+function MyDayItem({ row }: { row: MyDayRowV4 }) {
   const tone = toneOf(row.pct)
   const reasons = row.reasons.slice(0, 3)
+  const why = rowSummary(row)
   return (
     <li>
       <span className={`sev s${Math.min(3, row.sev)}`} aria-label={row.sev >= 3 ? '需要马上看' : row.sev >= 2 ? '需要看' : '留意'} />
@@ -94,6 +97,7 @@ function MyDayItem({ row }: { row: MyDayRow }) {
           : <span key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'}`}>{r.text}{r.detail && r.kind === 'unusual' ? ` · ${r.detail}` : ''}</span>)}
         {row.reasons.length > 3 && <span className="tag tag-muted">+{row.reasons.length - 3}</span>}
       </div>
+      {why && <p className="myday-why" title="规则合成：原因标签就是依据">{why}</p>}
     </li>
   )
 }

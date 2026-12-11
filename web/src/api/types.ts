@@ -1257,3 +1257,25 @@ export type BtYearReturn = { year: string; ret: number; bench: number | null; da
 export type BtRebalance = { date: string; until: string; from: number; to: number; ret: number; bench: number | null }
 export type BtBreakdown = { benchName?: string; years: BtYearReturn[]; rebalances: number; top: BtRebalance[]; worst: BtRebalance | null }
 export type BacktestRespWithBreakdown = BacktestResp & { breakdown?: Record<string, BtBreakdown> }
+
+// ---- v4 P8：首页（GET /api/home/bundle 首屏一次取齐；市场带成交额兜底与“我的今天”每行一句原因）----
+/** 成交额：prevSource=daily 表示上一交易日全天来自本地日线（还没有分钟曲线）；final 表示这一轮扫描在收盘之后。 */
+export type HomeAmountV4 = HomeAmount & { prevSource?: 'daily'; final?: boolean }
+/** summary：规则合成的一句原因（最要紧的原因 + 同行业涨跌 + 其余原因），没有情况时为空。 */
+export type MyDayRowV4 = MyDayRow & { summary?: string }
+/** 与单独接口同一路径；失败时只有 error 与 status，前端对这一项回落单独请求。 */
+export type HomeBundleItem<T> = { path?: string; data?: T; error?: string; status?: number }
+export type HomeBundle = {
+  at: string
+  items: Partial<{
+    status: HomeBundleItem<MarketStatus>
+    market: HomeBundleItem<HomeMarket>
+    myday: HomeBundleItem<MyDay>
+    overview: HomeBundleItem<Overview>
+    track: HomeBundleItem<TrackRecord>
+    health: HomeBundleItem<DataHealth>
+    cloud: HomeBundleItem<MarketCloud>
+    brief: HomeBundleItem<AIInsight>
+    watchworthy: HomeBundleItem<Watchworthy>
+  }>
+}
