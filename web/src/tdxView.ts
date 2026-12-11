@@ -119,9 +119,9 @@ export function unusualCardState(resp: UnusualRespLike, mineOnly: boolean): Unus
   return { kind: 'ok', staleNote: '', staleDetail: '' }
 }
 
-// 下次刷新间隔（毫秒）：采集中 2 秒；交易时段且页面可见 15 秒（后台每 20 秒采集）；其余不自动刷新。
+// 下次刷新间隔（毫秒）：采集中 2 秒；交易时段且页面可见 10 秒（后台每 20 秒采集，屏幕上的数据最旧约 30 秒）；其余不自动刷新。
 export function unusualRefreshMs(resp: { available: boolean; warming?: boolean } | null, nowMs: number, hidden: boolean): number | null {
   if (hidden) return null
   if (resp?.available && resp.warming) return 2_000
-  return inCnTradingSession(nowMs) ? 15_000 : null
+  return inCnTradingSession(nowMs) ? 10_000 : null
 }
