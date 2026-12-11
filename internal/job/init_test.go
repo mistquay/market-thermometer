@@ -77,7 +77,7 @@ func phaseState(st InitStatus, key string) InitPhase {
 	return InitPhase{}
 }
 
-// 空库自动开始：五个阶段按顺序作为独立任务执行，状态落库。
+// 空库自动开始：六个阶段按顺序作为独立任务执行，状态落库。
 func TestInitializerAutoStartsOnEmptyCoreAndRunsPhasesInOrder(t *testing.T) {
 	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
 	in, _, st, fake := newTestInitializer(t, &clock)
@@ -91,12 +91,12 @@ func TestInitializerAutoStartsOnEmptyCoreAndRunsPhasesInOrder(t *testing.T) {
 	if !in.autoStart(t.Context()) || in.Status(t.Context()).State != InitRunning {
 		t.Fatalf("auto start: %+v", in.Status(t.Context()))
 	}
-	stepUntilDone(t, in, 10)
-	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "stocks", "derived"}) {
+	stepUntilDone(t, in, 12)
+	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "stocks", "valuation", "derived"}) {
 		t.Fatalf("order: %v", got)
 	}
 	jobs, err := st.RecentJobs(t.Context(), 10)
-	if err != nil || len(jobs) != 5 || jobs[0].Job != "init-derived" || jobs[4].Job != "init-core" {
+	if err != nil || len(jobs) != 6 || jobs[0].Job != "init-derived" || jobs[1].Job != "init-valuation" || jobs[5].Job != "init-core" {
 		t.Fatalf("each phase is its own job: %+v %v", jobs, err)
 	}
 	// 重启后读到“已完成”，不会再次自动开始。
@@ -114,7 +114,7 @@ func TestInitializerRetriesPartialPhaseAndResumesAfterRestart(t *testing.T) {
 	fake.results["names"] = []phaseResult{{state: "partial", detail: "名称源 502"}}
 	fake.results["stocks"] = []phaseResult{{state: "done", detail: "本片结束", more: true}}
 	in.Start(t.Context(), "测试")
-	for range 6 {
+	for range 7 {
 		in.step(t.Context())
 	}
 	st := in.Status(t.Context())
@@ -122,7 +122,7 @@ func TestInitializerRetriesPartialPhaseAndResumesAfterRestart(t *testing.T) {
 		t.Fatalf("names: %+v", names)
 	}
 	// 全市场第一片没做完，第二片完成；广度与因子要等全市场结束。
-	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "stocks", "stocks", "derived"}) {
+	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "stocks", "stocks", "valuation", "derived"}) {
 		t.Fatalf("order: %v", got)
 	}
 	if st.State != InitRunning {
@@ -134,7 +134,7 @@ func TestInitializerRetriesPartialPhaseAndResumesAfterRestart(t *testing.T) {
 	restarted := NewInitializer(r)
 	restarted.logf, restarted.run, restarted.scheduleDue = t.Logf, fake.run, func(context.Context) bool { return false }
 	stepUntilDone(t, restarted, 5)
-	if got := fake.calls(); got[len(got)-1] != "names" || len(got) != 7 {
+	if got := fake.calls(); got[len(got)-1] != "names" || len(got) != 8 {
 		t.Fatalf("after restart: %v", got)
 	}
 	if names := phaseState(restarted.Status(t.Context()), "names"); names.State != PhaseDone {
@@ -203,7 +203,7 @@ func TestInitializerPauseAndResume(t *testing.T) {
 	if st := in.Resume(t.Context()); st.State != InitRunning {
 		t.Fatalf("resume: %+v", st)
 	}
-	stepUntilDone(t, in, 10)
+	stepUntilDone(t, in, 12)
 	if got := fake.calls(); got[1] != "core" {
 		t.Fatalf("core must run again after resume: %v", got)
 	}
@@ -213,7 +213,7 @@ func TestInitializerPauseAndResume(t *testing.T) {
 func TestInitStocksSkipsWithoutStockSource(t *testing.T) {
 	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
 	_, r, _, _ := newTestInitializer(t, &clock)
-	for _, res := range []phaseResult{r.initStocks(t.Context(), time.Minute, nil), r.initWatchlist(t.Context()), r.initDerived(t.Context())} {
+	for _, res := range []phaseResult{r.initStocks(t.Context(), time.Minute, nil), r.initWatchlist(t.Context()), r.initValuation(t.Context(), time.Minute, nil), r.initDerived(t.Context())} {
 		if res.state != PhaseSkipped || res.detail == "" {
 			t.Fatalf("want skipped: %+v", res)
 		}

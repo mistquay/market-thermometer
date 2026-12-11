@@ -128,8 +128,8 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 	barRows, err := s.duck.QueryContext(ctx, `
 		SELECT code, d, close, mult FROM (
 			SELECT code, d, close, mult, ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
-			FROM stock_bar WHERE d <= ?
-		) t WHERE rn <= 205 ORDER BY code, d ASC`, asOfInt)
+			FROM stock_bar WHERE d <= ? AND d >= ?
+		) t WHERE rn <= 205 ORDER BY code, d ASC`, asOfInt, asOfInt-20000) // 205 根日线不到一年；两年下界避免每个历史截面扫全部日线
 	if err != nil {
 		return nil, "", err
 	}
@@ -155,15 +155,18 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 		peLE, peN, pbLE, pbN    int
 	}
 	extByCode := make(map[string]extAgg, len(metas))
+	// 只扫最近两年的扩展行找“最新”（快照本就跳过 45 天没有日线的证券），分位窗口只扫 7 年内且有估值的行：
+	// 全市场估值回填后扩展表有上千万行估值，不加下界时每个历史截面（预设回测每期一次）要多花数秒。
+	recentInt, windowInt := asOfInt-20000, asOfInt-70000
 	extRows, err := s.duck.QueryContext(ctx, `
 		WITH codes AS (
-			SELECT DISTINCT code FROM stock_daily_ext WHERE d <= ?
+			SELECT DISTINCT code FROM stock_daily_ext WHERE d <= ? AND d >= ?
 		),
 		latest_val AS (
 			SELECT code, d, pe_ttm, pb, total_mv,
 			       ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
 			FROM stock_daily_ext
-			WHERE d <= ? AND (pe_ttm IS NOT NULL OR pb IS NOT NULL OR total_mv IS NOT NULL)
+			WHERE d <= ? AND d >= ? AND (pe_ttm IS NOT NULL OR pb IS NOT NULL OR total_mv IS NOT NULL)
 		),
 		lv1 AS (
 			SELECT code, d, pe_ttm, pb, total_mv FROM latest_val WHERE rn = 1
@@ -172,7 +175,7 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 			SELECT code, amount,
 			       ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
 			FROM stock_daily_ext
-			WHERE d <= ? AND amount > 0
+			WHERE d <= ? AND d >= ? AND amount > 0
 		),
 		la1 AS (
 			SELECT code, amount FROM latest_amt WHERE rn = 1
@@ -185,7 +188,7 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 			       COALESCE(SUM(CASE WHEN e.pb > 0 THEN 1 ELSE 0 END), 0) AS pb_n
 			FROM stock_daily_ext e
 			JOIN lv1 ON lv1.code = e.code
-			WHERE e.d >= lv1.d - 50000 AND e.d <= lv1.d
+			WHERE e.d >= ? AND e.d <= ? AND (e.pe_ttm > 0 OR e.pb > 0) AND e.d >= lv1.d - 50000 AND e.d <= lv1.d
 			GROUP BY e.code
 		)
 		SELECT c.code, lv1.pe_ttm, lv1.pb, lv1.total_mv, la1.amount,
@@ -194,7 +197,7 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 		LEFT JOIN lv1 ON lv1.code = c.code
 		LEFT JOIN la1 ON la1.code = c.code
 		LEFT JOIN win5y w ON w.code = c.code
-	`, asOfInt, asOfInt, asOfInt)
+	`, asOfInt, recentInt, asOfInt, recentInt, asOfInt, recentInt, windowInt, asOfInt)
 	if err != nil {
 		return nil, "", err
 	}

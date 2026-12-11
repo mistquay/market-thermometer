@@ -96,6 +96,34 @@ CREATE TABLE IF NOT EXISTS stock_cash_dividend (
   PRIMARY KEY (code, ex_date, report_date)
 );
 
+CREATE TABLE IF NOT EXISTS stock_share (
+  code         TEXT NOT NULL,
+  d            INTEGER NOT NULL,
+  kind         INTEGER NOT NULL,
+  total_shares DOUBLE,
+  float_shares DOUBLE,
+  bonus        DOUBLE,
+  PRIMARY KEY (code, d, kind)
+);
+
+CREATE TABLE IF NOT EXISTS stock_fin_report (
+  code          TEXT NOT NULL,
+  period        INTEGER NOT NULL,
+  published     TEXT NOT NULL,
+  np_parent     DOUBLE,
+  equity_parent DOUBLE,
+  total_shares  DOUBLE,
+  PRIMARY KEY (code, period)
+);
+
+CREATE TABLE IF NOT EXISTS fin_file (
+  name      TEXT PRIMARY KEY,
+  period    TEXT NOT NULL,
+  hash      TEXT NOT NULL,
+  rows      INTEGER NOT NULL,
+  synced_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS screener_snapshot (
   as_of TEXT NOT NULL,
   code TEXT NOT NULL,

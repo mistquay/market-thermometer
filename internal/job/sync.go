@@ -33,7 +33,7 @@ const incrementalOverlap = 10
 type Status struct {
 	ID              int64     `json:"id"`
 	Kind            string    `json:"kind"`
-	Phase           string    `json:"phase,omitempty"` // core | watchlist | stocks | derived
+	Phase           string    `json:"phase,omitempty"` // core | watchlist | stocks | valuation | derived
 	State           string    `json:"state"`           // running | done | failed | partial | canceled
 	Total           int       `json:"total"`
 	Done            int       `json:"done"`
@@ -301,6 +301,9 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *
 			}
 			if err == nil {
 				err = r.computeDerived(ctx, true) // 近期日线可能被修正，从本地全量重算
+			}
+			if err == nil && len(r.runtime(ctx).stocks) > 0 {
+				r.valuationAfterSync(ctx)
 			}
 			if err != nil {
 				r.logf("✗ 市场广度：%v", err)

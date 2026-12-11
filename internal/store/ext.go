@@ -134,7 +134,8 @@ func (s *Store) SaveStockExt(ctx context.Context, ext map[string][]ds.StockExt) 
 
 func (s *Store) StockExt(ctx context.Context, code string) ([]ds.StockExt, error) {
 	high, low := stockExtBounds()
-	rows, err := s.duck.QueryContext(ctx, `SELECT e.d,COALESCE(e.open,0),`+high+`,`+low+`,COALESCE(e.volume,0),COALESCE(e.amount,0),
+	// 只有估值、没有开高低的行（日线来源不带扩展字段，估值推算补的行）高价返回 0：调用方按“没有 OHLC”处理。
+	rows, err := s.duck.QueryContext(ctx, `SELECT e.d,COALESCE(e.open,0),CASE WHEN e.open IS NULL AND e.high IS NULL THEN 0 ELSE `+high+` END,`+low+`,COALESCE(e.volume,0),COALESCE(e.amount,0),
 		e.pe_ttm,e.pb,e.total_mv,e.float_mv FROM stock_daily_ext e LEFT JOIN stock_bar b ON b.code=e.code AND b.d=e.d
 		WHERE e.code=? ORDER BY e.d`, code)
 	if err != nil {
