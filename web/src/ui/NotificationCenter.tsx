@@ -7,7 +7,7 @@ import { useNews } from '../newsStore'
 import { readStorageJSON, writeStorageJSON } from '../safeStorage'
 import { hashHref } from './stateViewsModel'
 import {
-  RESTORE_WINDOW_MS, TOAST_AUTO_HIDE_MS, categoryLabel, clusterKey, createLimiter, importanceLabel, inQuietHours, notifyAllows, notifyTarget,
+  RESTORE_WINDOW_MS, foldAfterOpen, revealOnPush, TOAST_AUTO_HIDE_MS, categoryLabel, clusterKey, createLimiter, importanceLabel, inQuietHours, notifyAllows, notifyTarget,
   planNotify, rememberSeen, securityNewsHref, sourceCount, toastSticky,
 } from '../notifyRules'
 import { SecName } from './SecName'
@@ -59,8 +59,10 @@ function hm(ts: number) {
 export function NotificationCenter() {
   const { notify, notifyReady, subscribe, markRead, addHistory } = useNews()
   const [toasts, setToasts] = useState<Toast[]>([])
-  // 从通知跳到看盘页或资讯页后，其余通知收成一个小条，不挡落地页；有新通知弹出时再展开。
-  const [collapsed, setCollapsed] = useState(false)
+  // 收起的通知：从通知跳到看盘页或资讯页后，其余通知收成右下角一个小条，不挡落地页。
+  // 之后再到新通知时只展开新的这一条，已收起的仍留在小条里（盘中复测发现：原来会把收起的紧急通知全部重新展开）。
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set())
+  const hiddenRef = useRef<ReadonlySet<string>>(hidden)
   const limiter = useRef(createLimiter())
   const away = useRef<NewsItem[]>([])
   const notifyRef = useRef(notify)
@@ -69,8 +71,12 @@ export function NotificationCenter() {
   const remember = useCallback((key: string) => { writeStorageJSON(SEEN_KEY, rememberSeen(readSeen(), key)) }, [])
 
   const pushToast = useCallback((toast: Toast) => {
-    // 用户正在输入（记笔记、搜索、设置）时不展开，只更新右下角“还有 N 条通知”小条，免得盖住正在写的内容。
-    setCollapsed(isEditing())
+    // 用户正在输入（记笔记、搜索、设置）时不展开，免得盖住正在写的内容：紧急的进“还有 N 条”小条，
+    // 其余的不弹（仍是未读，在铃铛和资讯页里）。
+    const nextHidden = revealOnPush(hiddenRef.current, toast, isEditing())
+    if (!nextHidden) return
+    hiddenRef.current = nextHidden
+    setHidden(nextHidden)
     setToasts(list => {
       const next = [...list.filter(entry => entry.key !== toast.key), toast]
       // 最多同时 4 条：先挤掉最早的非常驻通知。
@@ -185,26 +191,28 @@ export function NotificationCenter() {
   }, [remember])
   const open = useCallback((toast: Toast, href?: string) => {
     dismiss(toast.key)
-    setCollapsed(true)
+    // 其余常驻通知收进小条；非常驻的本来就会自动收起，直接收掉（仍在铃铛里）。
+    const folded = foldAfterOpen(toastsRef.current, toast.key)
+    hiddenRef.current = folded.hidden
+    setHidden(folded.hidden)
+    setToasts(folded.toasts)
     if (toast.item) void markRead([toast.item.id]).catch(() => { /* 标记失败不阻断跳转 */ })
     const target = href ?? (toast.item ? notifyTarget(toast.item) : '#/news?category=all&unread=1')
     if (location.hash !== target) location.hash = target
   }, [dismiss, markRead])
 
   if (toasts.length === 0) return null
-  if (collapsed) {
-    const urgent = toasts.filter(toast => toast.sticky).length
-    return (
-      <section className="notify-stack" aria-label="资讯通知" aria-live="polite">
-        <button type="button" className={`notify-pill ${urgent ? 'notify-urgent' : 'notify-important'}`} data-ux-block="notification-collapsed" onClick={() => setCollapsed(false)}>
-          还有 {toasts.length} 条通知{urgent ? `（${urgent} 条紧急）` : ''} · 展开
-        </button>
-      </section>
-    )
-  }
+  const folded = toasts.filter(toast => hidden.has(toast.key))
+  const shown = toasts.filter(toast => !hidden.has(toast.key))
+  const urgent = folded.filter(toast => toast.sticky && toast.items.some(item => item.importance >= 3)).length
   return (
     <section className="notify-stack" aria-label="资讯通知" aria-live="polite">
-      {toasts.map(toast => <ToastCard key={toast.key} toast={toast} onDismiss={() => dismiss(toast.key)} onOpen={href => open(toast, href)} />)}
+      {folded.length > 0 && (
+        <button type="button" className={`notify-pill ${urgent ? 'notify-urgent' : 'notify-important'}`} data-ux-block="notification-collapsed" onClick={() => { hiddenRef.current = new Set(); setHidden(hiddenRef.current) }}>
+          还有 {folded.length} 条通知{urgent ? `（${urgent} 条紧急）` : ''} · 展开
+        </button>
+      )}
+      {shown.map(toast => <ToastCard key={toast.key} toast={toast} onDismiss={() => dismiss(toast.key)} onOpen={href => open(toast, href)} />)}
     </section>
   )
 }

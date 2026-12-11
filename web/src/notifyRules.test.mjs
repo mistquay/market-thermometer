@@ -94,3 +94,20 @@ test('toast stickiness, targets and helpers', () => {
   assert.deepEqual(rememberSeen(['a', 'b', 'c'], 'a', 3), ['b', 'c', 'a'])
   assert.deepEqual(rememberSeen(['a', 'b', 'c'], 'd', 3), ['b', 'c', 'd'])
 })
+
+test('opening a notification folds the other sticky ones and drops the transient ones', async () => {
+  const { foldAfterOpen } = await import('./notifyRules.ts')
+  const toasts = [{ key: 'a', sticky: true }, { key: 'b', sticky: false }, { key: 'c', sticky: true }, { key: 'restore', sticky: true }]
+  const folded = foldAfterOpen(toasts, 'c')
+  assert.deepEqual(folded.toasts.map(t => t.key), ['a', 'restore'])
+  assert.deepEqual([...folded.hidden].sort(), ['a', 'restore'])
+})
+
+test('a new notification only reveals itself, and is held back while the user is typing', async () => {
+  const { revealOnPush } = await import('./notifyRules.ts')
+  const hidden = new Set(['a', 'restore'])
+  assert.deepEqual([...revealOnPush(hidden, { key: 'n', sticky: false }, false)].sort(), ['a', 'restore'])
+  assert.deepEqual([...revealOnPush(hidden, { key: 'a', sticky: true }, false)], ['restore'])
+  assert.equal(revealOnPush(hidden, { key: 'n', sticky: false }, true), null)
+  assert.deepEqual([...revealOnPush(hidden, { key: 'u', sticky: true }, true)].sort(), ['a', 'restore', 'u'])
+})
