@@ -63,16 +63,18 @@ export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch
   const pct = change !== null && pre > 0 ? change / pre : null
   const tone = change === null ? '' : change > 0 ? 'up' : change < 0 ? 'down' : ''
   const priceRef = useRef<HTMLSpanElement>(null)
-  const lastPrice = useRef<number | undefined>(undefined)
+  const lastPrice = useRef<{ key: string; price: number } | undefined>(undefined)
+  const secKey = `${sec.kind}:${sec.code}`
   useEffect(() => {
-    const dir = flashDir(lastPrice.current, price)
-    lastPrice.current = price
+    const prev = lastPrice.current
+    const dir = prev && prev.key === secKey ? flashDir(prev.price, price) : '' // 换标的不闪
+    lastPrice.current = { key: secKey, price }
     const el = priceRef.current
     if (!dir || !el) return
     el.classList.remove('flash-up', 'flash-down')
     void el.offsetWidth
     el.classList.add(dir === 'up' ? 'flash-up' : 'flash-down')
-  }, [price])
+  }, [price, secKey])
   const grid = live ? headerMetrics(live, sec.kind, extra) : null
   const pos = rangePosition(price, extra.lo52 ?? 0, extra.hi52 ?? 0)
   const tradable = sec.kind === 'stock' || sec.kind === 'fund'
