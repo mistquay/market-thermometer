@@ -199,7 +199,7 @@ export default function WatchPage() {
 
   // 周期
   const allowed = useMemo(() => (sec ? periodsFor(sec.kind, realtime) : (['1d'] as WatchPeriod[])), [sec, realtime])
-  const [period, setPeriodState] = useState<WatchPeriod>('ts')
+  const [period, setPeriodState] = useState<WatchPeriod>(() => (fromHash()?.tradeFocus ? '1d' : parsePeriod(readStorage(PERIOD_KEY) ?? 'ts')))
   const lastKline = useRef<WatchPeriod>(parsePeriod(readStorage(KLINE_KEY) ?? '1d'))
   useEffect(() => {
     if (!sec) return
