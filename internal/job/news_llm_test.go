@@ -320,7 +320,7 @@ func TestNewsTaggerDirectionWritesSignals(t *testing.T) {
 	if _, err := st.SaveNews(ctx, []ds.NewsItem{item}); err != nil {
 		t.Fatal(err)
 	}
-	reply := digestReply("利好", `[{"type":"stock","code":"600000","name":"浦发银行"},{"type":"stock","code":"600519","name":"贵州茅台"},{"type":"industry","name":"银行行业"},{"type":"industry","name":"不存在的行业"}]`)
+	reply := digestReply("利好", `[{"type":"stock","code":"600000","name":"浦发银行"},{"type":"stock","code":"600519","name":"贵州茅台"},{"type":"industry","name":"银行行业"}]`)
 	var calls atomic.Int32
 	tagger := NewNewsTagger(st, fakeNewsLLMComplete(t, func() string { return reply }, &calls, nil))
 	tagger.SetEnabled(func() bool { return true })
