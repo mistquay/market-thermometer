@@ -77,6 +77,8 @@ func (s *Server) registerResearchRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/market/cloud/sector", s.auth(s.marketCloudSector))
 	// v4 P6：云图浮窗的迷你日 K（只读本地库、只给最近 n 根）。
 	api.HandleFunc("GET /api/market/cloud/kline", s.auth(s.marketCloudKline))
+	// v4 P8：首页首屏一次取齐（市场带、我的今天、仓位与战绩、数据状态、云图小图、今日一句话、值得关注）。
+	api.HandleFunc("GET /api/home/bundle", s.auth(s.homeBundle))
 }
 
 func (s *Server) registerBacktestRoutes(api *http.ServeMux) {
