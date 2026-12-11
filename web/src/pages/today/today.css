@@ -36,7 +36,8 @@
   .myday-kpis > div:first-child { border-left: 0; }
   .myday-kpis .k { color: var(--ink-3); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .myday-kpis .v { font-family: var(--font-mono); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .myday-kpis .xs { font-size: 11px; font-weight: 400; }
+  .myday-kpis .xs { font-family: var(--font-sans); font-size: 11px; font-weight: 400; }
+  .myday-kpis .v.text-xs { font-family: var(--font-sans); }
   .myday-list { flex: 1; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
   .myday-list > li {
     display: grid;
