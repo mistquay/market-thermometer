@@ -3,6 +3,8 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -118,6 +120,8 @@ type Server struct {
 	mcp                  mcpRemote // WP-13 远程只读 MCP（/api/mcp）的限流与信号量
 	home                 homeState // V8 首页“今日”：全市场扫描、指数报价、我的今天的缓存与推送
 	homeIdx              homeIndexState
+	newsCountsCache      newsCountsCache // v4 P1：news/counts 10 秒结果缓存（入库、已读时失效）
+	streamConns          sync.Map        // v4 P1：可在连接内改订阅的多路复用 SSE（连接 id → *streamConn）
 }
 
 var requestSequence atomic.Uint64
@@ -164,6 +168,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	if opt.News != nil {
 		newsHub := opt.News
 		newsHub.SetPublisher(func(item ds.NewsItem) {
+			srv.newsCountsCache.invalidate() // v4 P1：新增或升级的资讯会改变计数
 			srv.liveQuotes.PublishNewsEvent(srv.newsEvent(newsHub, item))
 		})
 	}
@@ -277,7 +282,7 @@ func (s *Server) Handler() http.Handler {
 	})))
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", s.healthz)
-	root.Handle("/api/", s.guard(api))
+	root.Handle("/api/", s.guard(gzipAPI(api)))
 	if s.opt.Static != nil {
 		spa := spaHandler(s.opt.Static)
 		root.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -711,16 +716,64 @@ func spaHandler(static fs.FS) http.Handler {
 				files.ServeHTTP(w, r)
 				return
 			}
+			// v4 P1：缺失的分块返回 404，不再回落为 index.html。部署后新二进制里没有旧分块，
+			// 旧页面按需加载旧分块时拿到 404，前端据此整页刷新一次换到新版本（见 web/index.html 的 boot 脚本）；
+			// 若回落为 HTML，浏览器会把它当模块解析失败，页面白屏且无法判断原因。
+			if strings.HasPrefix(p, "assets/") {
+				w.Header().Set("Cache-Control", "no-store")
+				http.NotFound(w, r)
+				return
+			}
 		}
-		index, err := fs.ReadFile(static, "index.html")
-		if err != nil {
-			http.Error(w, "前端尚未构建：请在 web/ 目录执行 pnpm build 后重新编译", http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
-		_, _ = w.Write(index)
+		serveIndex(w, r, static, gz)
 	})
+}
+
+// index.html 的缓存头（v4 P1）：
+//   - 浏览器每次都带 ETag 再校验，未变时 304（几百字节），不再每次整页回源；
+//   - Cloudflare 边缘可在 60 秒内先回缓存的首页、后台再校验（需在 Cloudflare 为首页开启缓存规则，见 docs/deploy.md）。
+//
+// 部署切换期间边缘可能短暂回旧 HTML：旧 HTML 引用的分块已不在新二进制里，会得到上面的 404，
+// 前端 boot 脚本捕获分块加载失败后带 ?r= 参数整页刷新一次（换一个边缘缓存键）拿到新 HTML，不会白屏。
+const (
+	spaIndexCacheControl = "public, max-age=0, must-revalidate"
+	spaIndexEdgeControl  = "public, max-age=0, stale-while-revalidate=60"
+)
+
+// serveIndex 返回 index.html：带弱 ETag（内容哈希）支持 304，可压缩时 gzip。
+func serveIndex(w http.ResponseWriter, r *http.Request, static fs.FS, gz *staticGzip) {
+	index, err := fs.ReadFile(static, "index.html")
+	if err != nil {
+		http.Error(w, "前端尚未构建：请在 web/ 目录执行 pnpm build 后重新编译", http.StatusNotFound)
+		return
+	}
+	sum := sha256.Sum256(index)
+	etag := `W/"` + hex.EncodeToString(sum[:12]) + `"`
+	h := w.Header()
+	h.Set("Cache-Control", spaIndexCacheControl)
+	h.Set("Cloudflare-CDN-Cache-Control", spaIndexEdgeControl)
+	h.Set("ETag", etag)
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && gz.serve(w, r, "index.html") {
+		return
+	}
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(index)
+}
+
+// etagMatches 按弱比较判断 If-None-Match 是否命中（支持逗号分隔的多个值与 *）。
+func etagMatches(header, etag string) bool {
+	want := strings.TrimPrefix(etag, "W/")
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		if part != "" && (part == "*" || strings.TrimPrefix(part, "W/") == want) {
+			return true
+		}
+	}
+	return false
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

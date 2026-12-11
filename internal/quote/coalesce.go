@@ -192,3 +192,6 @@ func quoteMap(q Quote) map[string]any {
 	}
 	return m
 }
+
+// Forget 丢掉 topic 的上次快照：连接内退订后再订阅时，第一笔重新按全量（full:true）推送。
+func (d *DeltaState) Forget(topic string) { delete(d.last, topic) }

@@ -27,6 +27,8 @@ func (s *Server) registerAuthRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/ai/diagnose/portfolio", s.auth(s.aiDiagnosePortfolio))
 	api.HandleFunc("POST /api/ai/review/backtest", s.auth(s.aiReviewBacktest))
 	api.HandleFunc("POST /api/ai/screen/proposal", s.auth(s.aiScreenProposal))
+	// v4 P1：外壳首屏数据一次取齐（无需登录；未登录时只返回 auth，见 bootstrap.go）
+	api.HandleFunc("GET /api/bootstrap", s.bootstrap)
 	// v4 P2：AI 解读（事实包 + 引用核对 + 缓存 + 预算）与用量
 	api.HandleFunc("GET /api/ai/insight", s.auth(s.aiInsightGet))
 	api.HandleFunc("POST /api/ai/insight", s.auth(s.aiInsightPost))
@@ -123,6 +125,8 @@ func (s *Server) registerMarketRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/market/dragon-tiger", s.auth(s.dragonTiger))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/fills", s.auth(s.securityFills))
 	api.HandleFunc("GET /api/stream", s.auth(s.stream))
+	// v4 P1：多路复用推流在连接内增减主题（不再断开重连，见 stream.go streamTopics）
+	api.HandleFunc("POST /api/stream/topics", s.auth(s.streamTopics))
 	api.HandleFunc("GET /api/alerts", s.auth(s.listPriceAlerts))
 	api.HandleFunc("GET /api/alerts/watch-status", s.auth(s.listAlertWatchStatuses))
 	api.HandleFunc("POST /api/alerts", s.auth(s.savePriceAlert))
