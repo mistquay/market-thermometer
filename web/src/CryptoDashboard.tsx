@@ -1,4 +1,4 @@
-import { fmtNumber, signedPct } from './fmt'
+import { beijingStamp, fmtNumber, signedPct } from './fmt'
 import { memo, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { api, type CryptoDirection, type CryptoFunding, type CryptoResonance, type CryptoTick, type CryptoTickerSnapshot } from './api'
@@ -58,7 +58,7 @@ export function CryptoSignals({ symbol, intervals, syncing, market }: { symbol: 
   return <section className="panel flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2" aria-label="加密周期信号">
     <div className="flex items-center gap-2"><strong className="text-sm">周期共振</strong><DerivativesBadges signals={signals?.derivatives?.signals} /><div className="muted small">{signals ? alignment : '读取本地指标…'}</div></div>
     <div className="flex flex-wrap gap-3">
-      {signals?.periods.map(period => <div key={period.interval} className="border-l border-[var(--line)] pl-2 text-xs" title={period.asOf ? `截至 ${new Date(period.asOf).toLocaleString('zh-CN')}` : undefined}>
+      {signals?.periods.map(period => <div key={period.interval} className="border-l border-[var(--line)] pl-2 text-xs" title={period.asOf ? `截至 ${beijingStamp(new Date(period.asOf).getTime())}（北京时间）` : undefined}>
         <div><strong>{intervals[period.interval] ?? period.interval}</strong> <span className={dirClass(period.trend)}>{dirLabel[period.trend]}</span></div>
         <div className="muted">RSI {fmtNumber(period.rsi,0)} · MACD <span className={dirClass(period.macd)}>{dirLabel[period.macd]}</span></div>
       </div>)}
