@@ -123,25 +123,29 @@
   flex-direction: column;
   gap: 6px;
   padding: 10px 12px;
+  overflow-y: auto;
   border: 1px solid var(--tooltip-border);
   border-radius: var(--radius);
-  background: var(--tooltip-bg);
+  background: var(--panel);
   box-shadow: var(--shadow-md);
   color: var(--ink);
   font-size: 12px;
 }
 .cloud-tip.is-pinned { border-color: var(--accent); }
 .cloud-tip-head { display: flex; align-items: flex-start; gap: 8px; }
+.cloud-tip-bar { display: flex; align-items: center; gap: 4px; margin: -4px -4px 0; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.cloud-tip-meta { margin-top: -4px; color: var(--ink-3); font-size: 11px; }
 .cloud-tip-pin { display: inline-flex; align-items: center; gap: 2px; padding: 0 5px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 10px; }
 .cloud-tip-note { margin: 0; padding: 4px 6px; border-radius: var(--radius-sm); background: var(--panel-2); color: var(--ink-2); font-size: 11px; }
 .cloud-tip-k { min-height: 0; }
 .cloud-tip-cap { margin-bottom: 2px; color: var(--ink-2); font-size: 11px; }
-.cloud-tip-kph { display: flex; height: 190px; align-items: center; justify-content: center; border: 1px dashed var(--line); border-radius: var(--radius-sm); color: var(--ink-3); font-size: 12px; }
+.cloud-tip-k { flex-shrink: 0; }
+.cloud-tip-kph { display: flex; height: 250px; align-items: center; justify-content: center; border: 1px dashed var(--line); border-radius: var(--radius-sm); color: var(--ink-3); font-size: 12px; }
 .cloud-tip-sector { display: flex; min-height: 0; flex-direction: column; gap: 4px; }
 .cloud-tip-sorts { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
 .cloud-tip-sorts button { padding: 1px 7px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink-2); font-size: 11px; cursor: pointer; }
 .cloud-tip-sorts button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
-.cloud-tip-list { max-height: 196px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.cloud-tip-list { max-height: 172px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
 .cloud-tip-list button {
   display: grid;
   width: 100%;

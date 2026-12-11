@@ -17,6 +17,13 @@ import {
 const LwcKline = lazy(() => import('../../kline/LwcKline'))
 
 const KLINE_BARS = 120
+// LwcKline 主图至少 200px，另有图例行与署名行：给足高度，免得画到下面的成分排行上。
+const KLINE_HEIGHT = 250
+
+/** 云图页挂载后空闲时预取 K 线渲染器分块，第一次悬停不用再等它下载。 */
+export function preloadKlineRenderer() {
+  void import('../../kline/LwcKline').catch(() => undefined)
+}
 const klineCache = new Map<string, Promise<CloudKline>>()
 const sectorCache = new Map<string, Promise<MarketCloudSector>>()
 
@@ -118,41 +125,43 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
   }, [sec, sector, sort, code])
   if (!stock) return null
   const slots = sec?.minutes?.slots ?? 240
+  const hasSpark = rows.some((r) => r.spark.some((v) => v != null))
   const lastDate = k?.data?.dates.at(-1)
 
   return (
     <section className={`cloud-tip ${pinned ? 'is-pinned' : ''}`} data-ux-block="cloud-tooltip" data-sort={sort} aria-label={`${stock.name} ${stock.code} 浮窗`}>
+      {pinned && (
+        <div className="cloud-tip-bar">
+          <span className="cloud-tip-pin"><Pin size={11} aria-hidden />已固定 · 移开鼠标也不会变</span>
+          <button type="button" className="btn btn-ghost ml-auto h-6 px-2 text-[11px]" onClick={() => onOpen(code)}>进看盘 →</button>
+          <HelpTip helpKey="cloud-tooltip" label="云图浮窗" />
+          <button type="button" className="btn btn-ghost h-6 w-6 justify-center px-0" aria-label="关闭浮窗" onClick={onClose}><X size={14} aria-hidden /></button>
+        </div>
+      )}
       <header className="cloud-tip-head">
         <div className="min-w-0">
           <div className="flex items-baseline gap-2">
-            <strong className="truncate text-[15px]">{stock.name}</strong>
+            <strong className="whitespace-nowrap text-[15px]">{stock.name}</strong>
             <span className="mono text-xs text-[var(--ink-3)]">{stock.code}</span>
-            {pinned && <span className="cloud-tip-pin"><Pin size={11} aria-hidden />已固定</span>}
           </div>
           <div className="mt-0.5 text-[11px] text-[var(--ink-3)]">
             {group?.name ?? ''}{sector && sector.code !== 'other' ? ` · ${sector.name}` : ''}
           </div>
         </div>
         <div className="ml-auto text-right">
-          <div className={`mono text-[17px] font-semibold ${toneOf(stock.pct)}`}>{priceText(stock.price)} <span className="text-[13px]">{pctText(stock.pct)}</span></div>
-          <div className="text-[11px] text-[var(--ink-3)]">
-            总市值 {stock.mv != null ? moneyText(stock.mv) : '缺估值'} · 成交 {moneyText(stock.amount)}{stock.amp != null ? ` · 振幅 ${(stock.amp * 100).toFixed(2)}%` : ''}
-          </div>
+          <div className={`mono whitespace-nowrap text-[17px] font-semibold ${toneOf(stock.pct)}`}>{priceText(stock.price)} <span className="text-[13px]">{pctText(stock.pct)}</span></div>
         </div>
-        {pinned && (
-          <>
-            <HelpTip helpKey="cloud-tooltip" label="云图浮窗" />
-            <button type="button" className="btn btn-ghost h-7 w-7 justify-center px-0" aria-label="关闭浮窗" onClick={onClose}><X size={14} aria-hidden /></button>
-          </>
-        )}
       </header>
+      <div className="cloud-tip-meta">
+        总市值 {stock.mv != null ? moneyText(stock.mv) : '缺估值'} · 成交额 {moneyText(stock.amount)}{stock.amp != null ? ` · 振幅 ${(stock.amp * 100).toFixed(2)}%` : ''}
+      </div>
       {stock.approx && <p className="cloud-tip-note">这只股票缺{stock.mv == null ? '总市值' : '所选口径的数值'}（多为北交所），云图里的面积按成交额折算。</p>}
 
       <div className="cloud-tip-k">
         <div className="cloud-tip-cap">日 K · MA5 / MA10 / MA30 · 成交量{lastDate ? ` · 截至 ${lastDate.slice(5)}` : ''}<span className="text-[var(--ink-3)]"> · 本地日线，不复权</span></div>
         {kd ? (
           <Suspense fallback={<div className="cloud-tip-kph" role="status">正在加载日 K…</div>}>
-            <LwcKline data={kd} height={190} seriesKey={`cloud:${code}`} />
+            <LwcKline data={kd} height={KLINE_HEIGHT} seriesKey={`cloud:${code}`} />
           </Suspense>
         ) : (
           <div className="cloud-tip-kph" role="status">
@@ -190,7 +199,7 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
       )}
       <footer className="cloud-tip-foot">
         {pinned ? 'Space 取消固定' : 'Space 固定'} · S / Shift+S 切排序 · Enter 进看盘 · Esc 关闭
-        <span className="ml-auto">{sec?.available ? `迷你分时每分钟一点${live ? '' : '（已收盘）'}` : sec ? '迷你分时暂不可用' : '迷你分时加载中…'}</span>
+        <span className="ml-auto">{!sec ? '迷你分时加载中…' : !sec.available ? '迷你分时暂不可用' : !hasSpark ? '今天的迷你分时还没有记录（服务启动后从下一个交易分钟开始记）' : `迷你分时每分钟一点${live ? '' : '（已收盘）'}`}</span>
       </footer>
     </section>
   )

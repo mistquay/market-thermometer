@@ -12,7 +12,7 @@ import { PageHelp } from '../../ui/PageHelp'
 import { EmptyState, ErrorState, InsufficientState, Spinner } from '../../ui/StateViews'
 import { CloudMap } from './CloudMap'
 import { CloudSidebar } from './CloudSidebar'
-import { CloudTooltip, prefetchCloudTooltip } from './CloudTooltip'
+import { CloudTooltip, prefetchCloudTooltip, preloadKlineRenderer } from './CloudTooltip'
 import {
   BAND_LABELS, SCOPE_ORDER, SIZE_ORDER, cloudCodeParam, cloudKey, cloudPollMs, cloudQueryKey, deepLinkAction, locateTarget, cloudStatus, decodeCloud, headText, pctText, searchStocks, tooltipPosition,
   type CloudHit, type KeyState, type SortKey,
@@ -121,6 +121,11 @@ export default function CloudPage() {
     }, HOVER_DELAY)
   }, [decoded, data?.asOf])
   useEffect(() => () => window.clearTimeout(hoverTimer.current), [])
+  // 首屏画完后预取日 K 渲染器分块（浮窗第一次出现时不再等它下载）。
+  useEffect(() => {
+    const timer = window.setTimeout(preloadKlineRenderer, 1200)
+    return () => window.clearTimeout(timer)
+  }, [])
 
   const onHover = useCallback((hit: CloudHit | null, client: { x: number; y: number }) => {
     mouse.current = client
