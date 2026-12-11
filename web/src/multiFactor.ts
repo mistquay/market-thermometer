@@ -59,6 +59,7 @@ export function carriedFromScreener(prefill: Partial<MultiFactorSpec> | undefine
     prefill.minAvgAmount != null ? '成交额下限' : '',
     prefill.topN != null ? `持股数量 ${prefill.topN}` : '',
     prefill.screen ? `选股条件 ${screenConditionCount(prefill.screen)} 项` : '',
+    prefill.from ? `回测区间 ${prefill.from} 起` : '',
   ].filter(Boolean)
 }
 
@@ -66,6 +67,12 @@ export function multiFactorHref(prefill?: Partial<MultiFactorSpec>): string {
   const q = new URLSearchParams({ workbench: 'multifactor' })
   if (prefill && Object.keys(prefill).length) q.set('mf', JSON.stringify(prefill))
   return `#/backtest?${q.toString()}`
+}
+
+/** 选股方案战绩的复算预填：后台回测的原样方案经 parsePrefill 同一套校验，交给 multiFactorHref 生成站内链接。 */
+export function replayPrefill(spec: Partial<MultiFactorSpec> | undefined): Partial<MultiFactorSpec> | undefined {
+  const prefill = spec ? parsePrefill(JSON.stringify(spec)) : undefined
+  return prefill?.weights ? prefill : undefined
 }
 
 // 解析 URL 中的预填参数：只接受已知字段与合法取值，其余丢弃。
@@ -83,6 +90,13 @@ export function parsePrefill(raw: string | null | undefined): Partial<MultiFacto
   num('minAvgAmount', 0, 1e7)
   num('topN', 3, 50)
   num('maxPerIndustry', 0, 50)
+  // 选股方案战绩的“复算”链接会带上完整方案（区间、调仓、加权、成本），让回测页与卡片上的数字同口径
+  num('costBps', 0, 200)
+  num('stampDutyBps', 0, 100)
+  for (const k of ['from', 'to'] as const) if (typeof obj[k] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj[k])) out[k] = obj[k]
+  if (obj.rebalance === 'monthly' || obj.rebalance === 'biweekly' || obj.rebalance === 'weekly') out.rebalance = obj.rebalance
+  if (obj.weighting === 'equal' || obj.weighting === 'inv_vol') out.weighting = obj.weighting
+  if (typeof obj.excludeST === 'boolean') out.excludeST = obj.excludeST
   const screen = cleanScreen(obj.screen)
   if (screen) out.screen = screen
   return Object.keys(out).length ? out as Partial<MultiFactorSpec> : undefined

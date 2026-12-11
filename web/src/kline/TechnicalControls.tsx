@@ -1,49 +1,57 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { cssVar } from '../EChart'
 import { boll, compareCloses, kdj, macd, rsi, sma } from './indicators'
 import { type KlineData, type KlineLine } from './kline'
 import { marketPalette, type Market } from '../marketPalette'
+import { MA_OPTIONS, PANES, maSummary, readTechnicalPreferences, toggleMaPeriod, writeTechnicalPreferences, type Pane, type TechnicalPreferences } from './technicalPrefs'
 
-const panes = { volume: 'VOL', macd: 'MACD', rsi: 'RSI', kdj: 'KDJ' }
-type Pane = keyof typeof panes
-type Preferences = { ma: boolean; boll: boolean; pane: Pane; relative: boolean }
-const defaults: Preferences = { ma: true, boll: false, pane: 'volume', relative: false }
-const preferenceKey = 'mt.klineIndicators'
+type Preferences = TechnicalPreferences
 
 export function useTechnicalSettings() {
-  const [settings, setSettings] = useState<Preferences>(() => {
-    try {
-      const stored: Partial<Preferences> | null = JSON.parse(localStorage.getItem(preferenceKey) ?? 'null')
-      return {
-        ma: stored?.ma !== false, boll: stored?.boll === true, relative: stored?.relative === true,
-        pane: stored?.pane && Object.hasOwn(panes, stored.pane) ? stored.pane : defaults.pane,
-      }
-    } catch { return defaults }
-  })
+  const [settings, setSettings] = useState<Preferences>(() => readTechnicalPreferences())
   return [settings, (next: Preferences) => {
     setSettings(next)
-    try { localStorage.setItem(preferenceKey, JSON.stringify(next)) } catch { /* 本次查看仍可切换 */ }
+    writeTechnicalPreferences(next)
   }] as const
 }
 
 export function TechnicalControls({ settings, onChange, relative }: {
   settings: Preferences; onChange: (next: Preferences) => void; relative?: boolean
 }) {
+  const maRef = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    // 点菜单外任意处收起，避免下拉一直盖在图表上
+    const close = (e: PointerEvent) => { const el = maRef.current; if (el?.open && !el.contains(e.target as Node)) el.open = false }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [])
   return <div className="flex flex-wrap items-center gap-2">
     <div className="seg" aria-label="主图叠加">
-      <button type="button" className={settings.ma ? 'on' : ''} aria-pressed={settings.ma} onClick={() => onChange({ ...settings, ma: !settings.ma })} title="MA 5 / 20 / 60（黄 / 蓝 / 品红，图例带数值）">MA</button>
+      <button type="button" className={settings.ma ? 'on' : ''} aria-pressed={settings.ma} onClick={() => onChange({ ...settings, ma: !settings.ma })} title={`均线 ${maSummary(settings.maPeriods)}（图例带数值）`}>MA</button>
       <button type="button" className={settings.boll ? 'on' : ''} aria-pressed={settings.boll} onClick={() => onChange({ ...settings, boll: !settings.boll })} title="布林通道 20 / 2">BOLL</button>
       {relative && <button type="button" className={settings.relative ? 'on' : ''} aria-pressed={settings.relative} onClick={() => onChange({ ...settings, relative: !settings.relative })} title="将沪深300收盘价与标的按首个共同交易日归一化">对比沪深300</button>}
     </div>
+    <details ref={maRef} className="ma-pick" data-ux-block="ma-periods">
+      <summary title="选择要显示的均线周期，下次打开仍按这个选择">均线 {settings.maPeriods.join('/')}</summary>
+      <div className="ma-pick-menu" role="group" aria-label="均线周期">
+        {MA_OPTIONS.map((p) => {
+          const on = settings.maPeriods.includes(p)
+          const last = on && settings.maPeriods.length === 1
+          return <label key={p} title={last ? '至少保留一条；要隐藏全部均线请关掉 MA' : undefined}>
+            <input type="checkbox" checked={on} disabled={last}
+              onChange={() => onChange({ ...settings, ma: true, maPeriods: toggleMaPeriod(settings.maPeriods, p) })} />
+            <i style={{ background: `var(--ma${p})` }} aria-hidden />
+            MA{p}
+          </label>
+        })}
+      </div>
+    </details>
     <div className="seg" aria-label="技术副图">
-      {Object.entries(panes).map(([value, label]) => <button type="button" key={value} className={settings.pane === value ? 'on' : ''} aria-pressed={settings.pane === value}
+      {Object.entries(PANES).map(([value, label]) => <button type="button" key={value} className={settings.pane === value ? 'on' : ''} aria-pressed={settings.pane === value}
         onClick={() => onChange({ ...settings, pane: value as Pane })}>{label}</button>)}
     </div>
   </div>
 }
-
-/** 默认均线周期（方案 12.4）：MA5 黄、MA20 蓝、MA60 品红，颜色取 styles.css 的 --ma5 / --ma20 / --ma60。 */
-const MA_PERIODS = [5, 20, 60] as const
 
 export function withTechnicalIndicators(data: Omit<KlineData, 'lines'>, settings: Preferences, benchmark?: Record<string, number>, market: Market = 'cn'): KlineData {
   const { close, high, low, open, volume } = data
@@ -51,8 +59,8 @@ export function withTechnicalIndicators(data: Omit<KlineData, 'lines'>, settings
   const [first, second, third] = ['--t-hot-1', '--t-cold-2', '--dim-2'].map(cssVar)
   const lines: KlineLine[] = []
   if (settings.ma) {
-    // 方案 12.4：默认 3 条均线、固定配色（深浅两种底色都做过色盲全配对校验）；图例里始终带数值，不只靠颜色区分。
-    for (const period of MA_PERIODS) {
+    // 方案 12.4：默认 MA5/20/60 三条、固定配色；“均线”下拉可改周期（含 MA10/30/120/250，按周期取 --ma<周期>），图例始终带数值。
+    for (const period of settings.maPeriods) {
       lines.push({ name: `MA${period}`, color: cssVar(`--ma${period}`), data: sma(close, period) })
     }
   }

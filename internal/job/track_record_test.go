@@ -343,7 +343,7 @@ func TestPresetBacktestSpecsValidateAndFreshness(t *testing.T) {
 		want   bool
 	}{
 		{"never computed", nil, false},
-		{"fresh success", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Picked: 30, Universe: 5000, Version: PresetBacktestVersion}, true},
+		{"fresh success", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Picked: 30, Eligible: 30, Universe: 5000, Version: PresetBacktestVersion}, true},
 		{"success but data moved on", &PresetBacktest{From: "2023-12-01", To: "2026-11-20", ComputedAt: recent, Universe: 5000, Version: PresetBacktestVersion}, false},
 		{"recent failure waits a week", &PresetBacktest{ComputedAt: recent, Warnings: []string{"超时"}, Universe: 5000, Version: PresetBacktestVersion}, true},
 		{"old failure retries", &PresetBacktest{ComputedAt: stale, Universe: 5000, Version: PresetBacktestVersion}, false},
@@ -351,8 +351,10 @@ func TestPresetBacktestSpecsValidateAndFreshness(t *testing.T) {
 		{"old summary format recomputes", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent}, false},
 		{"computed during backfill recomputes", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Universe: 1500, Version: PresetBacktestVersion}, false},
 		{"failure during backfill recomputes", &PresetBacktest{ComputedAt: recent, Universe: 1500, Version: PresetBacktestVersion}, false},
-		{"small growth keeps cache", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Picked: 30, Universe: 4700, Version: PresetBacktestVersion}, true},
+		{"small growth keeps cache", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Picked: 30, Eligible: 30, Universe: 4700, Version: PresetBacktestVersion}, true},
 		{"empty picks retry after a day", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Universe: 5000, Version: PresetBacktestVersion}, false},
+		{"few eligible periods retry after a day", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Picked: 37, Eligible: backtest.MFMinPeriods - 1, Rebalances: 37, Universe: 5000, Version: PresetBacktestVersion}, false},
+		{"v2 cache from the backfill recomputes at once", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: now.Add(-2 * time.Hour).UTC().Format(time.RFC3339), Rebalances: 37, Universe: 5000, Version: 2}, false},
 		{"empty picks keep within a day", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: now.Add(-2 * time.Hour).UTC().Format(time.RFC3339), Universe: 5000, Version: PresetBacktestVersion}, true},
 	}
 	for _, c := range cases {
@@ -371,10 +373,13 @@ func TestPresetBacktestUsable(t *testing.T) {
 		reason string
 	}{
 		{"missing", nil, false, "回测在后台计算中"},
-		{"old version", &PresetBacktest{From: "2023-12-01", Picked: 30}, false, "回测在后台计算中"},
+		{"old version", &PresetBacktest{From: "2023-12-01", Picked: 30}, false, "后台正在重算"},
 		{"failed", &PresetBacktest{Version: PresetBacktestVersion, Warnings: []string{"超时"}}, false, "回测没有算出结果：超时"},
 		{"never picked", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Version: PresetBacktestVersion}, false, "一只股票也没选出"},
-		{"ok", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Picked: 36, Version: PresetBacktestVersion}, true, ""},
+		// 每期都选出了股票，但候选不够持股数的 2 倍：排序没有意义，与多因子回测页同一规则判为样本不足
+		{"too few eligible periods", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 37, Picked: 37, Eligible: 5, Version: PresetBacktestVersion}, false, "37 次调仓里只有 5 次符合条件的股票够 20 只"},
+		{"just enough", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 37, Picked: 37, Eligible: backtest.MFMinPeriods, Version: PresetBacktestVersion}, true, ""},
+		{"ok", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Picked: 36, Eligible: 36, Version: PresetBacktestVersion}, true, ""},
 	}
 	for _, c := range cases {
 		ok, reason := c.b.Usable()

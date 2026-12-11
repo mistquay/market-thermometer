@@ -8,6 +8,7 @@ import (
 
 	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/screen"
 	"market-thermometer/internal/store"
 )
 
@@ -141,5 +142,29 @@ func TestPresetBacktestWithoutPicksIsNotATrackRecord(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &rec); w.Code != http.StatusOK || err != nil || rec.Backtest != nil ||
 		rec.Verdict != verdictInsufficient || !strings.Contains(rec.Reason, "一只股票也没选出") {
 		t.Fatalf("track record: %d %s (%v)", w.Code, w.Body, err)
+	}
+}
+
+// 有足够样本的方案回测：战绩条带上调仓次数、选出股票的次数和原样方案（前端据此在多因子回测页复算）。
+func TestPresetBacktestCarriesReplayableSpec(t *testing.T) {
+	h, st := newTestServerStore(t)
+	ck := testAdminCookies(t, h)
+	p, _ := screen.FindPreset("big-value")
+	spec, _ := job.PresetBacktestSpec(p, "2023-12-11", "2026-12-10")
+	ok, _ := json.Marshal(job.PresetBacktest{Preset: p.ID, Factor: p.Factor, From: "2023-12-12", To: "2026-12-10", CAGR: 0.08,
+		BenchCAGR: 0.055, ExcessCAGR: 0.025, MaxDD: -0.21, Rebalances: 37, Picked: 35, Eligible: 35, Universe: 5000, Spec: &spec,
+		Version: job.PresetBacktestVersion, ComputedAt: "2026-12-10T10:00:00Z"})
+	if err := st.SetSetting(t.Context(), "track.backtest.screener.big-value", string(ok)); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, http.MethodGet, "/api/track-record?kind=screener&subject=big-value", "", ck, "")
+	var rec trackRecordResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &rec); w.Code != http.StatusOK || err != nil || rec.Backtest == nil {
+		t.Fatalf("track record: %d %s (%v)", w.Code, w.Body, err)
+	}
+	bt := rec.Backtest
+	if bt.Periods != 37 || bt.Picked != 35 || bt.Spec == nil || bt.Spec.From != "2023-12-11" || bt.Spec.Weights["value"] != 100 ||
+		bt.Spec.Screen == nil || bt.Spec.Screen.PEMax == nil || *bt.Spec.Screen.PEMax != 15 {
+		t.Fatalf("backtest = %+v spec = %+v", bt, bt.Spec)
 	}
 }

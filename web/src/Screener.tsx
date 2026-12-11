@@ -8,11 +8,11 @@ import { SetAlertButton } from './PriceAlerts'
 import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFactors'
 import { multiFactorHref, prefillFromScreener } from './multiFactor'
 import DataTable, { type DataColumn } from './ui/DataTable'
-import { EmptyState, InsufficientState, type InsufficientStateProps } from './ui/StateViews'
+import { EmptyState, InsufficientState, LoadingState, type InsufficientStateProps } from './ui/StateViews'
 import { FULL_MARKET_BACKFILL } from './insufficientCopy'
 import { useFullMarketBackfill } from './useFullMarketBackfill'
 import { useValuationFill } from './useValuationFill'
-import { screenerPoolTooThin } from './screenerPool'
+import { screenerEmptyKind, screenerPoolTooThin } from './screenerPool'
 import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, customConditionCount, readScreenerSession, writeScreenerSession, type ScreenerFilter } from './screenerFilters'
 import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, PRESETS, VALUATION_FILL, dataGaps, findPreset, type DataGap } from './screenerPresets'
 import { SecName } from './ui/SecName'
@@ -321,6 +321,10 @@ export default function Screener() {
   const noMarketData = !!data && data.universe === 0
   // V5：样本池只有几只（全市场日线没回填）时，“没命中”不代表条件太严，要说清缺数据。
   const thinPool = !!data && !isBacktest && screenerPoolTooThin(data.universe, isFundOnly)
+  const emptyKind = screenerEmptyKind(busy, !!data, error)
+  const resultEmpty = emptyKind === 'loading' ? <LoadingState inline label="正在筛选…" className="justify-center" />
+    : emptyKind === 'failed' ? '这次没有筛出结果（见上方错误提示），可点右上角“刷新”重试'
+    : '没有符合条件的证券，可放宽筛选条件后重试'
   const coverage = data?.fundamentalCoverage
   const showFundamentalColumns = !!coverage?.covered
   const totalPages = Math.max(1, Math.ceil(allItems.length / pageSize))
@@ -764,7 +768,7 @@ export default function Screener() {
             hint={isBacktest ? '换一个交易日，或先同步覆盖该日期的全市场日线。' : '选股基于本地全市场日线与估值截面，首次使用请先同步全市场个股，完成后本页自动刷新。'}
             action={{ label: '去数据同步', href: '#/data' }}
           />
-        ) : <div className="p-4 pb-0"><DataTable rows={pageItems} columns={screenerColumns} rowKey={(r) => `${r.kind}-${r.code}`} storageKey="screener" empty="没有符合条件的证券，可放宽筛选条件后重试" onRowClick={(r) => { location.hash = `#/quote/${r.kind}/${r.code}` }} sortKey={isRanked ? 'compositeScore' : f.sort} sortDir={isRanked ? 'desc' : f.desc === '1' ? 'desc' : 'asc'} onSortChange={toggleSort} /></div>}
+        ) : <div className="p-4 pb-0"><DataTable rows={pageItems} columns={screenerColumns} rowKey={(r) => `${r.kind}-${r.code}`} storageKey="screener" empty={resultEmpty} onRowClick={(r) => { location.hash = `#/quote/${r.kind}/${r.code}` }} sortKey={isRanked ? 'compositeScore' : f.sort} sortDir={isRanked ? 'desc' : f.desc === '1' ? 'desc' : 'asc'} onSortChange={toggleSort} /></div>}
         {/* 分页条 */}
         {allItems.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--ink-2)]">

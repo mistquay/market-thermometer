@@ -67,3 +67,10 @@ test('回测页只说明实际带入的参数', () => {
   assert.deepEqual(carriedFromScreener({ weights: { value: 1 }, minAvgAmount: 3000, topN: 8 }), ['综合打分权重', '成交额下限', '持股数量 8'])
   assert.deepEqual(carriedFromScreener({ topN: 8, screen: { peMin: 5, peMax: 20, mvMin: 50 } }), ['持股数量 8', '选股条件 2 项'])
 })
+
+test('parsePrefill keeps a full replay spec (range, rebalance, weighting, costs) and drops bad values', () => {
+  const full = { from: '2023-12-11', to: '2026-12-10', rebalance: 'monthly', weighting: 'equal', excludeST: true, costBps: 10, stampDutyBps: 5, minAvgAmount: 0, maxPerIndustry: 0, weights: { pb: 100 } }
+  assert.deepEqual(parsePrefill(JSON.stringify(full)), full)
+  assert.deepEqual(parsePrefill(JSON.stringify({ from: '2023/12/11', to: 20261210, rebalance: 'daily', weighting: 'cap', excludeST: 'yes', costBps: 999, topN: 10 })), { topN: 10 })
+  assert.deepEqual(carriedFromScreener({ topN: 10, from: '2023-12-11' }), ['持股数量 10', '回测区间 2023-12-11 起'])
+})

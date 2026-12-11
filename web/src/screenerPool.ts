@@ -5,3 +5,12 @@ export const SCREENER_MIN_POOL = 1000
 export function screenerPoolTooThin(universe: number, fundOnly: boolean): boolean {
   return !fundOnly && universe > 0 && universe < SCREENER_MIN_POOL
 }
+
+// 结果表为空时显示什么：查询还没返回（含首次进入页面、点方案后）是“正在筛选”，查询失败是“没筛出来”，
+// 只有拿到结果且确实为空才说“没有符合条件”。
+export type ScreenerEmptyKind = 'loading' | 'failed' | 'empty'
+
+export function screenerEmptyKind(busy: boolean, hasData: boolean, error: string): ScreenerEmptyKind {
+  if (busy || (!hasData && !error)) return 'loading'
+  return hasData ? 'empty' : 'failed'
+}

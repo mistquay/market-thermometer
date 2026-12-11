@@ -115,9 +115,13 @@ func (h *NewsHub) Reports() []NewsSourceReport {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	out := slices.Clone(h.reports)
-	known := make(map[string]struct{}, len(out))
+	known := make(map[string]struct{}, len(out)+len(h.sources))
 	for _, report := range out {
 		known[report.Source] = struct{}{}
+	}
+	// 已在轮询、只是还没跑完第一轮的源不算“未知”；只有配置了却没有生效的源才报错。
+	for _, source := range h.sources {
+		known[source.Name()] = struct{}{}
 	}
 	for _, name := range h.configured {
 		if _, ok := known[name]; !ok {
@@ -297,6 +301,14 @@ func (h *NewsHub) startRunLocked(root context.Context) {
 			backoff := time.Duration(0)
 			for runCtx.Err() == nil {
 				items, _, err := source.Fetch(runCtx, "")
+				if runCtx.Err() != nil {
+					return // 关停或热替换：这一轮不记结果
+				}
+				report := NewsSourceReport{Source: source.Name(), Fetched: len(items)}
+				if err != nil {
+					report.Error = err.Error()
+				}
+				h.recordReport(report)
 				if err == nil {
 					backoff = 0
 					h.saveFetched(runCtx, source.Name(), items)
@@ -369,6 +381,19 @@ func isNewsTradingSession(now time.Time) bool {
 
 func shanghaiLocation() *time.Location {
 	return newsShanghaiLocation
+}
+
+// recordReport 记下某个源最近一次轮询的结果（按源覆盖），数据健康据此判断资讯源是否在失败。
+func (h *NewsHub) recordReport(r NewsSourceReport) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i := range h.reports {
+		if h.reports[i].Source == r.Source {
+			h.reports[i] = r
+			return
+		}
+	}
+	h.reports = append(h.reports, r)
 }
 
 func (h *NewsHub) saveFetched(ctx context.Context, source string, items []ds.NewsItem) {

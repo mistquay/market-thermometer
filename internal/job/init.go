@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -105,7 +106,8 @@ type Initializer struct {
 	now    func() time.Time
 	logf   func(format string, args ...any)
 
-	auto      bool // 启动时发现核心历史不全就自动开始（mt serve -schedule=true）
+	auto      bool        // 启动时发现核心历史不全就自动开始（mt serve -schedule=true）
+	decided   atomic.Bool // autoStart 已做过决定（开始或不开始）；之后 idle 状态不再拦每日同步
 	stockRest time.Duration
 
 	mu      sync.Mutex
@@ -223,6 +225,32 @@ func (in *Initializer) Needed(ctx context.Context) bool {
 	r := in.runner
 	inputs, err := CheckCoreInputs(ctx, in.store, r.runtime(ctx).hub, r.mkt, in.now(), r.runtime(ctx).hasStocks())
 	return err == nil && !CoreHistoryReady(inputs)
+}
+
+// CorePending 报告首次初始化的“核心指标”阶段是否还没开始做或正在做（含即将自动开始的空库）。
+// 每日同步在这段时间里让路：空库上它会自动升级成完整同步，和初始化的核心阶段重复，还会占住任务槽
+// 让核心阶段多等几分钟（全新部署在 17:30 后启动时，首页 5 分钟内出不了温度和仓位）。
+// 核心阶段做过一轮（部分完成、失败、完成）后不再拦，每日同步照常插队。
+func (in *Initializer) CorePending(ctx context.Context) bool {
+	in.mu.Lock()
+	in.load(ctx)
+	state, auto := in.status.State, in.auto
+	core := ""
+	for _, phase := range in.status.Phases {
+		if phase.Key == "core" {
+			core = phase.State
+		}
+	}
+	in.mu.Unlock()
+	switch state {
+	case InitIdle:
+		// 只拦启动时与自动开始的那一瞬间竞争（空库马上就会开始初始化）；autoStart 决定不开始后，
+		// 即使以后核心历史又缺了，也不能让每日同步一直等一个不会开始的初始化。
+		return !in.decided.Load() && auto && in.Needed(ctx)
+	case InitRunning:
+		return core == PhasePending || core == PhaseRunning
+	}
+	return false
 }
 
 // Status 返回当前状态快照。
@@ -349,6 +377,7 @@ func (in *Initializer) Run(ctx context.Context) {
 
 // autoStart：从未初始化过、且核心历史为空或不全时自动开始（只在 auto 打开时）。返回是否开始。
 func (in *Initializer) autoStart(ctx context.Context) bool {
+	defer in.decided.Store(true)
 	in.mu.Lock()
 	in.load(ctx)
 	idle := in.status.State == InitIdle

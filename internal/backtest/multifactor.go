@@ -808,3 +808,22 @@ func summarizeMultiFactor(res *MultiFactorResult, turnover []float64) {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("%d 只持仓中途退市，已按最后交易日价格清算：%s", s.Liquidations, strings.Join(codes, "、")))
 	}
 }
+
+// 有效调仓期：一期候选股少于持股数的 MFUniverseMultiple 倍时排序没有意义；这样的“有效期”至少要 MFMinPeriods 期，
+// 年化收益与回撤才算结论。回测页（样本判定）与选股方案战绩（预设回测）共用同一条规则。
+const (
+	MFUniverseMultiple = 2
+	MFMinPeriods       = 12
+)
+
+// EligiblePeriods 返回候选股达到持股数 MFUniverseMultiple 倍的调仓期数，以及单期最多的候选数。
+func EligiblePeriods(res MultiFactorResult) (eligible, largest int) {
+	need := max(1, res.Spec.TopN) * MFUniverseMultiple
+	for _, rb := range res.Rebalances {
+		largest = max(largest, rb.Universe)
+		if rb.Universe >= need {
+			eligible++
+		}
+	}
+	return eligible, largest
+}

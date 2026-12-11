@@ -221,22 +221,30 @@ type PresetBacktest struct {
 	Rebalances int     `json:"rebalances"`
 	// Picked 是至少选出一只股票的调仓期数：为 0 时回测从头到尾空仓，年化 0% 不是方案的真实表现。
 	Picked int `json:"picked"`
+	// Eligible 是候选股达到持股数 2 倍的调仓期数（与多因子回测页的样本判定同一规则，见 backtest.EligiblePeriods）。
+	Eligible int `json:"eligible"`
 	// Universe 是计算时有日线的股票数：全市场日线回填期间算出的结果，回填完成后要重算。
-	Universe   int      `json:"universe"`
-	Version    int      `json:"version"`
-	Warnings   []string `json:"warnings,omitempty"`
-	Note       string   `json:"note"`
-	ComputedAt string   `json:"computedAt"`
+	Universe int `json:"universe"`
+	// Spec 是这次回测实际用的多因子方案（原样，未归一化；区间、因子、筛选条件、成本），前端据此提供“在多因子回测里复算”。
+	Spec       *backtest.MultiFactorSpec `json:"spec,omitempty"`
+	Version    int                       `json:"version"`
+	Warnings   []string                  `json:"warnings,omitempty"`
+	Note       string                    `json:"note"`
+	ComputedAt string                    `json:"computedAt"`
 }
 
-// PresetBacktestVersion 是预设回测摘要的口径版本；低于它的缓存（缺 Picked、Universe）视为没算过。
-const PresetBacktestVersion = 2
+// PresetBacktestVersion 是预设回测摘要的口径版本；低于它的缓存视为没算过。
+// v2 加 Picked、Universe；v3 加 Spec、Eligible，并按多因子回测页同一规则判断样本是否足够
+// （v2 缓存多是估值、财报历史回填前算出的空仓结果，升版本后立即重算）。
+const PresetBacktestVersion = 3
 
 // Usable 判断摘要能否作为方案战绩展示；不能时给出白话原因。
 func (b *PresetBacktest) Usable() (bool, string) {
 	switch {
-	case b == nil || b.Version < PresetBacktestVersion:
+	case b == nil:
 		return false, "回测在后台计算中（收盘后全市场日线到齐时自动开始）"
+	case b.Version < PresetBacktestVersion:
+		return false, "回测口径已更新，后台正在重算（每 15 分钟算一个方案，约 1.5 小时内全部出结果）"
 	case b.From == "":
 		reason := "回测没有算出结果"
 		if len(b.Warnings) > 0 {
@@ -245,6 +253,10 @@ func (b *PresetBacktest) Usable() (bool, string) {
 		return false, reason
 	case b.Picked == 0:
 		return false, "回测期内一只股票也没选出（全市场日线、估值或财报还不全），数据补齐后自动重算"
+	case b.Eligible < backtest.MFMinPeriods:
+		return false, "回测期 " + strconv.Itoa(b.Rebalances) + " 次调仓里只有 " + strconv.Itoa(b.Eligible) + " 次符合条件的股票够 " +
+			strconv.Itoa(trackScreenerTopN*backtest.MFUniverseMultiple) + " 只（持股数的 2 倍），不到 " + strconv.Itoa(backtest.MFMinPeriods) +
+			" 次，样本不够给出年化（数据补齐后每天自动重算）"
 	}
 	return true, ""
 }
@@ -282,8 +294,8 @@ func presetBacktestFresh(cached *PresetBacktest, last string, withBars int, now 
 	if err != nil || now.Sub(at) >= trackBacktestMaxAge {
 		return false
 	}
-	if cached.From != "" && cached.Picked == 0 && now.Sub(at) >= 24*time.Hour {
-		return false // 从头到尾空仓（估值、财报等还没补齐）：每天重试一次，数据补上后自动出战绩
+	if cached.From != "" && cached.Eligible < backtest.MFMinPeriods && now.Sub(at) >= 24*time.Hour {
+		return false // 空仓期太多（估值、财报等还没补齐）：每天重试一次，数据补上后自动出战绩
 	}
 	return cached.From == "" || cached.To >= shiftDate(last, -7)
 }
@@ -338,9 +350,11 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 			res = backtest.MultiFactorResult{Warnings: []string{reason}}
 			t.logf("信号战绩：选股预设 %s 回测失败：%v", p.ID, err)
 		}
+		eligible, _ := backtest.EligiblePeriods(res)
 		summary := PresetBacktest{Preset: p.ID, Factor: p.Factor, CAGR: res.Summary.CAGR, BenchCAGR: res.Summary.BenchCAGR,
 			ExcessCAGR: res.Summary.ExcessCAGR, MaxDD: res.Summary.MaxDD, Rebalances: len(res.Rebalances), Picked: pickedPeriods(res.Rebalances),
-			Universe: stats.WithBars, Version: PresetBacktestVersion, Warnings: res.Warnings,
+			Eligible: eligible,
+			Universe: stats.WithBars, Spec: &spec, Version: PresetBacktestVersion, Warnings: res.Warnings,
 			Note:       "多因子截面回测近似：同一筛选条件，按「" + p.Factor + "」因子取前 " + strconv.Itoa(trackScreenerTopN) + " 只、月度调仓、计佣金滑点 10bp 与印花税 5bp",
 			ComputedAt: now.UTC().Format(time.RFC3339)}
 		if len(res.Dates) > 0 {

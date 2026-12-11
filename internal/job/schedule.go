@@ -63,11 +63,16 @@ type Scheduler struct {
 	weeklyFundamentals   func(context.Context) error
 	firstGlobals         func(context.Context) error
 	firstBackfillTimeout time.Duration
+	// initCorePending 返回 true 时本轮不做每日同步（首次初始化的核心阶段还没做完一轮，见 Initializer.CorePending）。
+	initCorePending func(ctx context.Context) bool
 
 	nextTry     time.Time
 	weekMu      sync.Mutex
 	nextWeekTry time.Time
 }
+
+// SetInitGate 让每日同步在首次初始化的核心阶段做完一轮之前让路。
+func (s *Scheduler) SetInitGate(pending func(ctx context.Context) bool) { s.initCorePending = pending }
 
 func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 	s := &Scheduler{
@@ -417,6 +422,9 @@ func (s *Scheduler) tick(ctx context.Context) {
 		s.logf("调度：%s 休市，跳过每日同步", today)
 		s.finish(ctx, today)
 		return
+	}
+	if s.initCorePending != nil && s.initCorePending(ctx) {
+		return // 首次初始化正在补核心指标，下一分钟再看
 	}
 	deadline := midnight.Add(dl)
 	final := !now.Before(deadline) // 已到截止时间：本次之后不再重试

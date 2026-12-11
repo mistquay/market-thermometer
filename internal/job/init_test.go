@@ -428,3 +428,38 @@ func TestInitializerUpgradeRunsNewPhasesOnly(t *testing.T) {
 		t.Fatalf("after upgrade: %+v", s)
 	}
 }
+
+// 空库首次初始化的核心阶段做完一轮之前，每日同步让路（CorePending 为真）；做过一轮后不再拦。
+func TestInitializerCorePendingGatesDailySync(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 18, 0, 0, 0, ds.Shanghai)
+	in, _, _, fake := newTestInitializer(t, &clock)
+	if in.CorePending(t.Context()) {
+		t.Fatal("auto off (-schedule=false): never gate")
+	}
+	in.SetAuto(true)
+	if !in.CorePending(t.Context()) {
+		t.Fatal("empty core history about to auto-start must gate the daily sync")
+	}
+	in.Start(t.Context(), "测试")
+	if !in.CorePending(t.Context()) {
+		t.Fatal("core phase pending must gate")
+	}
+	fake.results["core"] = []phaseResult{{state: "partial", detail: "中证官网超时"}}
+	in.step(t.Context())
+	if got := phaseState(in.Status(t.Context()), "core"); got.State != PhasePartial {
+		t.Fatalf("core: %+v", got)
+	}
+	if in.CorePending(t.Context()) {
+		t.Fatal("after one core attempt the daily sync may cut in again")
+	}
+
+	// 启动时 autoStart 已决定不开始（例如关了自动初始化），之后核心历史缺了也不能一直拦每日同步。
+	t.Run("idle after autoStart decided", func(t *testing.T) {
+		idle, _, _, _ := newTestInitializer(t, &clock)
+		idle.autoStart(t.Context()) // auto 关：决定不开始
+		idle.SetAuto(true)
+		if !idle.Needed(t.Context()) || idle.CorePending(t.Context()) {
+			t.Fatal("idle after autoStart decided must not gate the daily sync")
+		}
+	})
+}
