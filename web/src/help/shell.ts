@@ -91,4 +91,20 @@ export const SHELL_HELP: Record<string, HelpEntry> = {
     trackPage: 'signals',
     terms: ['hitRate', 'excess', 'baseline', 'sampleSize', 'liveTrack'],
   },
+  'top-nav': {
+    title: '一级导航',
+    what: '顶栏的一级入口：今日、自选与看盘、资讯、选股、策略与战绩、组合与模拟盘、加密与预测、研究；带下拉的入口点开看子页。',
+    aim: 'time',
+    helps: '按你要做的事找页面：看市场去“今日”，盯一只股票去“自选与看盘”，验证规则靠不靠谱去“策略与战绩”。',
+    source: '入口随功能模块开关变化：加密与预测在相关模块都关闭时不显示。',
+    track: '不涉及信号，没有战绩。',
+  },
+  'top-nav-more': {
+    title: '更多',
+    what: '窗口不够宽时，放不下的一级入口（例如加密与预测、研究）收进“更多”下拉。',
+    aim: 'time',
+    helps: '窄一点的屏幕上也能一次点开全部入口；窗口够宽时这些入口会直接平铺在顶栏。',
+    source: '按窗口宽度自动折叠。',
+    track: '不涉及信号，没有战绩。',
+  },
 }

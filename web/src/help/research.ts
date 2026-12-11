@@ -170,6 +170,12 @@ export const RESEARCH_PAGES: Record<string, PageHelpEntry> = {
     steps: ['选择币种与周期看 K 线。', '永续视图看资金费率与持仓量，判断多空拥挤程度。'],
     blocks: [],
   },
+  perp: {
+    title: '永续与资金费率',
+    summary: '主流币种的永续合约行情、资金费率和持仓量，看多空双方谁更拥挤。',
+    steps: ['选择币种与周期看永续 K 线。', '资金费率持续为正说明做多的人更多、要付钱给做空的人；持仓量和价格一起涨说明有新资金在追。'],
+    blocks: [],
+  },
   predict: {
     title: 'Polymarket',
     summary: '全球预测事件的概率跟踪、盘口深度采集与模拟盘。',
