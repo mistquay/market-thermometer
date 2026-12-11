@@ -80,6 +80,7 @@ func (s *Server) bootstrapSources(since int64) []bootstrapSource {
 		{"newsImportant", bootstrapNotifyImportant, s.news},
 		{"alertWatch", "/api/alerts/watch-status", s.listAlertWatchStatuses},
 		{"alertLast", "/api/alerts/logs?limit=1", s.listPriceAlertLogs},
+		{"pm", "/api/pm", s.pmState}, // v4 P5 导航按 Polymarket 是否配置决定是否显示入口
 		{"config", "", s.bootstrapConfig},
 	}
 }

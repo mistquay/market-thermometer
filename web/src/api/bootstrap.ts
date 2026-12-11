@@ -32,6 +32,7 @@ export const BOOTSTRAP_COVERED: string[] = [
   '/api/news?category=all&collapse=cluster&limit=50&minImportance=2&unread=1',
   '/api/alerts/watch-status',
   '/api/alerts/logs?limit=1',
+  '/api/pm',
 ]
 const COVERED_PREFIXES = ['/api/news/counts']
 
