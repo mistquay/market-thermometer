@@ -104,10 +104,8 @@ type Engine struct {
 	nameMiss  map[Key]time.Time // 查不到名称的时间：1 分钟后再查（名称表由后台补名，稍后才有）
 	resolving bool
 	feeds     map[Lane]string
-	// focusPushes / raceWins：焦点个股推送的快照数，其中由并发问备源拿到、比主源更靠前的笔数（判断并发问备源值不值）。
-	focusPushes, raceWins int
-	stats                 statsRing
-	pushLat               latencyRing
+	stats     statsRing
+	pushLat   latencyRing
 
 	wake   [3]chan struct{}
 	ctx    context.Context
@@ -371,12 +369,8 @@ func (e *Engine) pollKeys(ctx context.Context, lane Lane, keys []Key, every time
 			return e.nextRetryWait(now)
 		}
 	}
-	var race <-chan map[Key]Quote
-	if trading && lane == LaneFocus {
-		race = e.startRace(ctx, keys)
-	}
 	cycleStart := time.Now()
-	result, primaryOK := e.fetch(ctx, lane, keys, !trading, func(chunk map[Key]Quote) { e.ingest(chunk, trading, false) })
+	result, primaryOK := e.fetch(ctx, lane, keys, !trading, func(chunk map[Key]Quote) { e.ingest(chunk, trading) })
 	if ctx.Err() != nil {
 		return every
 	}
@@ -393,9 +387,6 @@ func (e *Engine) pollKeys(ctx context.Context, lane Lane, keys []Key, every time
 	}
 	e.stats.record(e.now(), time.Since(cycleStart), err, e.sourceLabel(result))
 	e.markFirstFrames(lane, keys, result, trading, feed)
-	if race != nil {
-		e.ingestAhead(<-race)
-	}
 	if !trading {
 		return e.nextRetryWait(e.now())
 	}
@@ -538,8 +529,7 @@ func sameSnapshot(prev, q Quote) bool {
 
 // ingest 去重并推送快照，同时驱动焦点证券的分时与 K 线合成。快照的 RecvAt 是这批的收到时间；
 // feed 按每笔自己的来源标注：首选源为 live，其他为 backup，非交易时段为 closed。
-// raced 为 true 表示这是焦点个股并发问备源拿到、比已推送快照更靠前的一笔（计入胜出次数）。
-func (e *Engine) ingest(quotes map[Key]Quote, trading, raced bool) {
+func (e *Engine) ingest(quotes map[Key]Quote, trading bool) {
 	now := e.now()
 	preferred := e.sel.preferred()
 	type pending struct {
@@ -582,12 +572,6 @@ func (e *Engine) ingest(quotes map[Key]Quote, trading, raced bool) {
 		q.Seq = e.seq
 		e.last[k] = q
 		e.lastPub[k] = now
-		if e.focusAt[k] != (time.Time{}) && trading {
-			e.focusPushes++
-			if raced {
-				e.raceWins++
-			}
-		}
 		out = append(out, pending{QuoteTopic(k), EventQuote, q})
 		if had && (sameContent(prev, q) || sameSnapshot(prev, q)) {
 			continue // 只是保活：不重复驱动合成
@@ -650,60 +634,6 @@ func (e *Engine) SetNames(names NameResolver) {
 	e.mu.Lock()
 	e.names = names
 	e.mu.Unlock()
-}
-
-// startRace 给焦点个股同时问一次备源（与主源并发），返回结果通道；不适用时返回 nil。
-// V9b 实测：通达信中位数更早，但约三分之一的快照腾讯先到、最多早近 2 秒；焦点个股只有几只，多一次腾讯请求约 60 毫秒。
-// 只比较个股与场内基金：指数在两个源的成交量口径不同。
-func (e *Engine) startRace(ctx context.Context, keys []Key) <-chan map[Key]Quote {
-	order := e.sel.order(e.now())
-	if len(order) < 2 || order[0].Name() != e.sel.preferred() || !e.sel.usable(order[1].Name(), e.now()) {
-		return nil
-	}
-	backup := order[1]
-	var race []Key
-	for _, k := range keys {
-		if k.Kind != KindIndex {
-			race = append(race, k)
-		}
-	}
-	if len(race) == 0 {
-		return nil
-	}
-	race = race[:min(len(race), backup.MaxBatch())]
-	ch := make(chan map[Key]Quote, 1)
-	go func() {
-		reqCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-		started := time.Now()
-		got, err := backup.Quotes(reqCtx, LaneFocus, race)
-		recv := e.now().UnixMilli()
-		cancel()
-		for k, q := range got {
-			q.RecvAt = recv
-			got[k] = q
-		}
-		e.sel.record(backup.Name(), e.now(), time.Since(started), err)
-		ch <- got
-	}()
-	return ch
-}
-
-// ingestAhead 推送备源里比已推送快照更靠前的（累计成交量领先超过 1 手：两个源常差 1 手，取整口径不同）。
-func (e *Engine) ingestAhead(got map[Key]Quote) {
-	if len(got) == 0 {
-		return
-	}
-	ahead := map[Key]Quote{}
-	e.mu.Lock()
-	for k, q := range got {
-		if last, had := e.last[k]; had && q.Volume > last.Volume+100 {
-			ahead[k] = q
-		}
-	}
-	e.mu.Unlock()
-	if len(ahead) > 0 {
-		e.ingest(ahead, true, true)
-	}
 }
 
 // CurrentBar 返回焦点证券某周期当前这根 K（推送中心新建 bar 主题时用它补首帧）。
