@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readFile } from 'node:fs/promises'
 import {
   AI_SETTINGS_HREF, CLIENT_MARKS, DAILY_ROUTINE, NOTIFY_SETTINGS_HREF, ONBOARDING_ITEMS, POSITION_HELP_KEYS,
-  itemDetail, markForClick, marksForRoute, onboardingPlacement, onboardingProgress, pendingMarks, visibleItems, withMarks,
+  RETURN_REFRESH_MS, itemDetail, markForClick, marksForRoute, onboardingPlacement, onboardingProgress, pendingMarks, shouldRefreshOnReturn, visibleItems, withMarks,
 } from './onboardingModel.ts'
 
 const state = (done = {}, extra = {}) => ({ done, ready: true, facts: { watchCount: 0, alertCount: 0, notifyTuned: false, aiConfigured: false }, ...extra })
@@ -96,4 +96,10 @@ test('client marks match the server whitelist in internal/web/onboarding.go', as
   assert.ok(line, 'whitelist found')
   const keys = [...line[1].matchAll(/onboard(\w+):/g)].map((m) => m[1].toLowerCase())
   assert.deepEqual(keys.sort(), [...CLIENT_MARKS].sort())
+})
+
+test('回到首页重取进度：有缓存且超过 10 秒才重取，第一次加载（没有缓存）不重取', () => {
+  assert.equal(shouldRefreshOnReturn(0, 1_000_000), false)
+  assert.equal(shouldRefreshOnReturn(1_000_000, 1_000_000 + RETURN_REFRESH_MS), false)
+  assert.equal(shouldRefreshOnReturn(1_000_000, 1_000_000 + RETURN_REFRESH_MS + 1), true)
 })

@@ -1,10 +1,11 @@
+import { useEffect } from 'react'
 import { ArrowRight, ListChecks } from 'lucide-react'
 import { hashHref } from '../ui/stateViewsModel'
 import { useToast } from '../ui/Feedback'
 import { HelpTip } from '../ui/HelpTip'
 import { onboardingPlacement, onboardingProgress } from './onboardingModel'
 import type { OpenOnboardingDetail } from './OnboardingTopbar'
-import { OPEN_ONBOARDING_EVENT, updateOnboarding, useOnboarding } from './useOnboarding'
+import { OPEN_ONBOARDING_EVENT, refreshOnboardingOnReturn, updateOnboarding, useOnboarding } from './useOnboarding'
 
 const openPanel = (detail: OpenOnboardingDetail = {}) => window.dispatchEvent(new CustomEvent(OPEN_ONBOARDING_EVENT, { detail }))
 
@@ -15,6 +16,8 @@ const openPanel = (detail: OpenOnboardingDetail = {}) => window.dispatchEvent(ne
 export function OnboardingStrip() {
   const { data: state } = useOnboarding(true)
   const toast = useToast()
+  // 回到首页时重取进度：在设置页调了通知阈值、在别处加了自选后，上手条不再停在旧的“下一步”。
+  useEffect(() => { refreshOnboardingOnReturn() }, [])
   if (onboardingPlacement(state) !== 'strip') return null
   const progress = onboardingProgress(state)
   const pct = progress.total ? Math.round((progress.done / progress.total) * 100) : 0

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { OnboardingUpdate } from '../api/types'
 import { queryCache, useQuery } from '../hooks/useQuery'
-import { markForClick, marksForRoute, pendingMarks, withMarks, type OnboardingKey, type OnboardingState } from './onboardingModel'
+import { markForClick, marksForRoute, pendingMarks, shouldRefreshOnReturn, withMarks, type OnboardingKey, type OnboardingState } from './onboardingModel'
 
 // v4 P14：上手清单的数据与自动打勾。进度在共享缓存里（外壳的顶栏“上手 n/m”、首页上手条、清单面板看同一份）。
 
@@ -85,6 +85,11 @@ export function markOnboarding(keys: readonly OnboardingKey[]): void {
     (next) => queryCache.set(ONBOARDING_QUERY_KEY, next),
     () => queryCache.set(ONBOARDING_QUERY_KEY, state),
   )
+}
+
+/** 回到首页时：缓存里的进度已有一阵子没更新（期间可能在别处加了自选、调了通知阈值），重取一次。 */
+export function refreshOnboardingOnReturn(now = Date.now()): void {
+  if (shouldRefreshOnReturn(queryCache.get<OnboardingState>(ONBOARDING_QUERY_KEY).updatedAt, now)) refreshOnboarding()
 }
 
 /** 重新取一次进度（例如加完自选后，让服务端现算的勾马上出现）。 */

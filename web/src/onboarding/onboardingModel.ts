@@ -176,3 +176,12 @@ export function withMarks(state: OnboardingState, keys: readonly OnboardingKey[]
   for (const key of keys) if (!done[key]) done[key] = at
   return { ...state, done }
 }
+
+/**
+ * v4 P17：回到首页时上手条要不要重新取进度。加自选、调通知阈值、配 AI 这几项由服务端按真实数据判断，
+ * 在别的页面做完后本地缓存不会自己变；缓存已有数据且超过 10 秒就重取。第一次加载（没有缓存）仍按空闲后取，不占首屏。
+ */
+export const RETURN_REFRESH_MS = 10_000
+export function shouldRefreshOnReturn(updatedAt: number, now: number): boolean {
+  return updatedAt > 0 && now - updatedAt > RETURN_REFRESH_MS
+}
