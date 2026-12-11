@@ -11,8 +11,9 @@ import type { Overview as OverviewData } from './api'
 import { AlertCenter } from './PriceAlerts'
 import JobStatusPill from './JobStatusPill'
 import { rememberPaletteVisit } from './paletteRoutes'
-import { AI_MODEL_SETTINGS_HREF } from './settingsTab'
-import { useToast } from './ui/Feedback'
+import { useConfirm, useToast } from './ui/Feedback'
+import { AI_ASK_EVENT } from './aiChat'
+import type { AlertTarget } from './api'
 import { PAGE_META, breadcrumbGroup, disabledModuleOf, isPageEnabled, pageHref, resolveHash, topNavItems } from './navigationModel'
 import { defaultModules, withModuleDefaults } from './moduleCatalog'
 import { QUERY_KEYS, queryCache, useQuery } from './hooks/useQuery'
@@ -148,12 +149,14 @@ export default function App() {
   const [cmdOpen, setCmdOpen] = useState(false)
   // 键盘精灵：命令面板懒加载期间继续敲的字符先攒在这里，面板挂载后一次性带进搜索框。
   const paletteSeed = useRef<string | null>(null)
-  const [newAlertOpen, setNewAlertOpen] = useState(false)
+  // v4 P13：⌘K“设价格告警”可预填对象（target 为空时是空白表单）。
+  const [newAlert, setNewAlert] = useState<{ target?: AlertTarget } | null>(null)
   const [guideOpen, setGuideOpen] = useState(false)
   const [overviewData, setOverviewData] = useState<OverviewData>()
   const { preference, cyclePreference } = useTheme()
   const nextPreference = nextThemePreference(preference)
   const toast = useToast()
+  const confirm = useConfirm()
 
   useEffect(() => { modulesRef.current = modules }, [modules])
 
@@ -269,10 +272,10 @@ export default function App() {
   const actions: PaletteAction[] = [
     // V8：同步自动进行，手动修复只在数据健康中心（方案第 4 节原则 6）。
     { key: 'sync', title: '数据健康中心（同步与修复）', search: 'sync refresh 数据同步 同步今日数据 修复 健康', run: () => { location.hash = pageHref('data') } },
-    // WP-5 U1：AI Key / 模型配置直达，已在设置页时由 Settings 监听 hashchange 切换 tab。
-    { key: 'ai-settings', title: 'AI 模型配置', search: 'ai 模型 大模型 model llm key api 密钥 副驾 投研配置 设置 settings', run: () => { location.hash = AI_MODEL_SETTINGS_HREF } },
-    { key: 'alert', title: '新建盯盘告警', search: 'alert 报警 提醒 规则', run: () => setNewAlertOpen(true) },
-    { key: 'brief', title: '生成今日盘后简报', search: 'brief report 研究报告 盘后', run: () => {
+    // v4 P13：AI 模型配置、新建告警分别并入⌘K 的“设置项”与“设价格告警”动作（paletteActions.ts）。
+    // 生成简报会写入一份报告：写操作先二次确认。
+    { key: 'brief', title: '生成今日盘后简报', search: 'brief report 研究报告 盘后', run: async () => {
+      if (!await confirm({ title: '生成今日盘后简报', message: '按今天收盘后的数据生成一份投研简报并保存，完成后跳到简报页。', confirmText: '生成' })) return
       toast.info('正在生成盘后简报')
       api.researchBrief(false).then(report => {
         location.hash = pageHref('valuation', { tab: 'brief', date: report.date, revision: String(Date.now()) })
@@ -345,7 +348,7 @@ export default function App() {
           <NewsBell />
           <AIButton />
           <JobStatusPill />
-          <AlertCenter createOpen={newAlertOpen} onCreateClose={() => setNewAlertOpen(false)} />
+          <AlertCenter createOpen={newAlert !== null} createTarget={newAlert?.target} onCreateClose={() => setNewAlert(null)} />
           <button
             type="button"
             onClick={cyclePreference}
@@ -410,7 +413,7 @@ export default function App() {
       </main>
 
       <NotificationCenter />
-      {cmdOpen && <Suspense fallback={null}><CommandPalette onClose={closePalette} items={cmdItems} actions={actions} seed={paletteSeed} /></Suspense>}
+      {cmdOpen && <Suspense fallback={null}><CommandPalette onClose={closePalette} items={cmdItems} actions={actions} seed={paletteSeed} onAlert={(target) => setNewAlert({ target })} /></Suspense>}
 
       {guideOpen && (
         <Suspense fallback={null}>
@@ -429,18 +432,33 @@ export default function App() {
 }
 
 // P10-C1：顶栏「问 AI」按钮与抽屉外壳（Escape / 点击外部关闭；抽屉内容懒加载）。
+// v4 P13：第一次打开后抽屉保持挂载（关上只是隐藏），切页面、关了再开都接着同一个会话；
+// ⌘K“问 AI”、术语举例经 AI_ASK_EVENT 打开抽屉并带上问题。
 function AIButton() {
   const [open, setOpen] = useState(false)
+  const [mounted, setMounted] = useState(false)
+  const [ask, setAsk] = useState<{ question: string; seq: number } | null>(null)
   const drawerRef = useRef<HTMLElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (open) setMounted(true) }, [open])
+  useEffect(() => {
+    let seq = 0
+    const onAsk = (event: Event) => {
+      const question = String((event as CustomEvent<{ question?: string }>).detail?.question ?? '').trim()
+      setOpen(true)
+      if (question) setAsk({ question, seq: ++seq })
+    }
+    window.addEventListener(AI_ASK_EVENT, onAsk)
+    return () => window.removeEventListener(AI_ASK_EVENT, onAsk)
+  }, [])
   useEffect(() => {
     if (!open) return
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) setOpen(false) }
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Node | null
       if (!target || drawerRef.current?.contains(target) || buttonRef.current?.contains(target)) return
-      // 确认框等挂在 body 上的浮层不算外部点击
-      if (target instanceof Element && target.closest('[role="dialog"],[role="alertdialog"]')) return
+      // 确认框、命令面板（原生 dialog）等浮层不算外部点击
+      if (target instanceof Element && target.closest('[role="dialog"],[role="alertdialog"],dialog')) return
       setOpen(false)
     }
     window.addEventListener('keydown', onKey)
@@ -454,9 +472,10 @@ function AIButton() {
     <button ref={buttonRef} type="button" className="topbar-btn" aria-expanded={open} aria-label="问 AI：打开 AI 副驾" title="问 AI" onClick={() => setOpen(value => !value)}>
       <Bot className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden /><span className="hidden xl:inline">问 AI</span>
     </button>
-    {open && <aside ref={drawerRef} aria-label="AI 副驾" className="fixed right-3 top-14 z-50 flex max-h-[calc(100dvh-4.5rem)] w-[min(460px,calc(100vw-1.5rem))] flex-col overflow-y-auto overscroll-contain rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl">
+    {(open || mounted) && <aside ref={drawerRef} aria-label="AI 副驾" hidden={!open} data-ux-block="ai-drawer"
+      className={`fixed right-3 top-14 z-50 ${open ? 'flex' : 'hidden'} max-h-[calc(100dvh-4.5rem)] w-[min(460px,calc(100vw-1.5rem))] flex-col overflow-y-auto overscroll-contain rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl`}>
       <Suspense fallback={<SpinnerBlock className="h-24" size="sm" label="正在加载 AI 副驾" />}>
-        <AIDrawer onClose={() => setOpen(false)} />
+        <AIDrawer open={open} ask={ask} onClose={() => setOpen(false)} />
       </Suspense>
     </aside>}
   </>
