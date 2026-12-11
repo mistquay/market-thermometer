@@ -6,6 +6,7 @@ import { newsHeadline } from '../../newsLogic'
 import { useNews } from '../../newsStore'
 import { categoryLabel, importanceLabel, securityNewsHref } from '../../notifyRules'
 import { readStorage, writeStorage } from '../../safeStorage'
+import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
 import { ErrorState, LoadingState } from '../../ui/StateViews'
 
@@ -36,6 +37,7 @@ export function ImportantNewsRail() {
     <section className="panel news-rail" aria-label="重要资讯" data-ux-block="important-news">
       <div className="panel-head">
         <strong>重要资讯</strong>
+        <HelpTip helpKey="important-news" label="重要资讯" />
         <span className="muted text-xs">{items ? (items.length ? `重要及紧急 · 最新 ${items.length} 条${unreadCount ? ` · ${unreadCount} 条未读` : ''}` : '最近没有重要资讯') : '重要度 ≥2 的最新 5 条'}</span>
         <span className="ml-auto flex items-center gap-1">
           <a className="btn btn-ghost h-6 px-2 text-[11px] no-underline" href={pageHref('news', { category: 'all' })}>全部资讯 →</a>
