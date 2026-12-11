@@ -76,7 +76,7 @@ export function resolveVenueMarket({ hash, stored, symbol, perpEnabled, perpSymb
   let notice = ''
   if (market === 'perp' && !perpSupported(symbol, perpEnabled, perpSymbols)) {
     if (url.market === 'perp') {
-      notice = '未启用永续或该品种未配置（设置 → 加密），已退回现货'
+      notice = '未启用永续或该品种未配置（右上角“交易所与代理”可开启），已退回现货'
     }
     market = 'spot'
   }
@@ -97,7 +97,7 @@ export function hashVenueMarketChange(current: { venue: string; market: string }
   let market = url.market ?? current.market
   let notice = ''
   if (market === 'perp' && !perpSupported(symbol, perpEnabled, perpSymbols)) {
-    if (url.market === 'perp') notice = '未启用永续或该品种未配置（设置 → 加密），已退回现货'
+    if (url.market === 'perp') notice = '未启用永续或该品种未配置（右上角“交易所与代理”可开启），已退回现货'
     market = 'spot'
   }
   return { venue, market, notice, changed: venue !== current.venue || market !== current.market }

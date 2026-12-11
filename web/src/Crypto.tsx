@@ -11,7 +11,7 @@ import { STREAM_STATUS_TEXT, useStreamStatus } from './hooks/streamHub'
 import { SetAlertButton } from './PriceAlerts'
 import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from './kline/TechnicalControls'
 import { CryptoSignals, CryptoTickerStrip } from './CryptoDashboard'
-import { CryptoPerpView } from './CryptoPerpView'
+import { CryptoPerpView, requestCryptoSync } from './CryptoPerpView'
 import { CryptoDrawer } from './CryptoDrawer'
 import { useConfigPatch } from './hooks/useConfigPatch'
 import { HelpTip } from './ui/HelpTip'
@@ -384,7 +384,7 @@ export default function Crypto() {
         symbols: cfg?.symbols?.length ? cfg.symbols : CRYPTO_ENABLE.symbols,
       }
       if (await applyConfig({ path: 'crypto', value, previous: { sources: cfg?.sources ?? [], symbols: cfg?.symbols ?? [] }, label: '加密行情', valueText: value.symbols.join('、') })) {
-        try { await api.syncCrypto() } catch { /* 已在同步 */ }
+        await requestCryptoSync() // 刚开启时热重建已自动开始第一轮同步，不重复请求
       }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
@@ -525,7 +525,8 @@ export default function Crypto() {
           {error}
         </div>
       )}
-      {venueNotice && (
+      {/* v4 P15：永续页在永续没开时由下方“开启永续合约行情”卡片说明，不再重复提示已退回现货。 */}
+      {venueNotice && !(view === 'perp' && !state?.perpEnabled) && (
         <div className="rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--ink-2)]" role="status">
           {venueNotice}
         </div>

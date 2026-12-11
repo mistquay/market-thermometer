@@ -4,6 +4,7 @@ import { api } from './api'
 import { CryptoPerpPanel } from './CryptoPerpPanel'
 import { panelVenue, perpEnableValue, perpInsightSubject, perpViewState } from './cryptoPerp'
 import { useConfigPatch } from './hooks/useConfigPatch'
+import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import type { Market } from './marketPalette'
 import { AIInsightCard } from './ui/AIInsight'
 import { useToast } from './ui/Feedback'
@@ -11,6 +12,17 @@ import { HelpTip } from './ui/HelpTip'
 
 // v4 P15：“永续与资金费率”页的主体（方案 7.8）：资金费率与多空比一句话解读 + 合约指标面板。
 // 永续没开时不留空页：给“一键开启永续合约行情”（PATCH /api/config，即时生效、5 秒可撤销，随后立即同步一轮）。
+
+/**
+ * 请求同步一轮加密行情：正在同步时不重复请求（避免 409），返回 running，由调用方等这一轮结束再请求——
+ * 正在跑的这一轮是开启永续之前拍下的配置，不含永续。
+ */
+export async function requestCryptoSync(): Promise<'started' | 'running'> {
+  const st = await api.crypto()
+  if (st.configured && st.status.running) return 'running'
+  try { await api.syncCrypto() } catch { return 'running' } // 极少数情况下两次请求之间刚好开始了一轮
+  return 'started'
+}
 
 export function CryptoPerpView({ symbol, perpEnabled, perpSymbols, perpVenues, pageVenue, market, onChanged, onOpenDrawer }: {
   symbol: string; perpEnabled: boolean; perpSymbols: string[]; perpVenues: string[]; pageVenue: string; market: Market
@@ -20,6 +32,11 @@ export function CryptoPerpView({ symbol, perpEnabled, perpSymbols, perpVenues, p
   const [busy, setBusy] = useState(false)
   const toast = useToast()
   const apply = useConfigPatch(() => onChanged())
+  // 改了永续配置后要同步一轮；正在同步时等它结束再请求（每 5 秒看一次）。
+  const [queued, setQueued] = useState(false)
+  useVisibilityPoll(async () => {
+    try { if (await requestCryptoSync() === 'started') { setQueued(false); onChanged() } } catch { /* 下次再试 */ }
+  }, queued ? 5000 : null)
 
   const enable = async () => {
     setBusy(true)
@@ -27,7 +44,7 @@ export function CryptoPerpView({ symbol, perpEnabled, perpSymbols, perpVenues, p
       const cfg = (await api.appConfig()).config
       const raw = cfg.crypto?.perp
       if (await apply({ path: 'crypto.perp', value: perpEnableValue(raw), previous: { enabled: false }, undoValue: () => ({ enabled: false }), label: '加密永续合约行情' })) {
-        try { await api.syncCrypto() } catch { /* 已在同步：本轮或下一轮会带上永续 */ }
+        if (await requestCryptoSync() === 'running') setQueued(true)
       }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
@@ -41,7 +58,7 @@ export function CryptoPerpView({ symbol, perpEnabled, perpSymbols, perpVenues, p
     try {
       const next = [...perpSymbols, symbol]
       if (await apply({ path: 'crypto.perp.symbols', value: next, previous: perpSymbols, label: '永续监控品种', valueText: next.join('、') })) {
-        try { await api.syncCrypto() } catch { /* 已在同步 */ }
+        if (await requestCryptoSync() === 'running') setQueued(true)
       }
     } finally {
       setBusy(false)
