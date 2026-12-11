@@ -27,6 +27,8 @@ func (s *Server) registerAuthRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/ai/diagnose/portfolio", s.auth(s.aiDiagnosePortfolio))
 	api.HandleFunc("POST /api/ai/review/backtest", s.auth(s.aiReviewBacktest))
 	api.HandleFunc("POST /api/ai/screen/proposal", s.auth(s.aiScreenProposal))
+	// v4 P3：设置项即时生效（JSON Merge Patch，只放行可热生效的白名单路径，见 config_patch.go）
+	api.HandleFunc("PATCH /api/config", s.auth(s.configPatch))
 }
 
 func (s *Server) registerResearchRoutes(api *http.ServeMux) {
