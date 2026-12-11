@@ -124,7 +124,7 @@ export function renderPerfReport(run) {
   push(`# 首屏性能（${run.startedAtShanghai} 北京时间）`, '')
   push(`- 访问方式：${run.access}；已登录；视口 1440×900；冷 / 热上下文各 ${run.rounds} 轮，按页面交替`)
   push(`- 时段：${PHASE_LABEL[run.marketPhase] ?? run.marketPhase}${run.target ? `；被测版本：${run.target}` : ''}`)
-  push('- 每格为“中位数 / P75”，单位毫秒；字节为传输体积（缓存命中计 0）。TLS 握手只在新建连接时有值（热上下文复用连接，记“—”）。', '')
+  push('- 每格为“中位数 / P75”，单位毫秒；字节为传输体积（缓存命中计 0）。TLS 握手只在新建连接时有意义（复用连接记 0，取不到记“—”）。', '')
   push('| 页面 | 上下文 | 轮数 | DOMContentLoaded | 关键区块可见 | 网络空闲 | 请求数 | 传输 KB | 外壳请求 | 首屏 API | index.html TTFB | TLS 握手 | 协议 |',
     '|---|---|---|---|---|---|---|---|---|---|---|---|---|')
   for (const row of run.summary ?? []) {
