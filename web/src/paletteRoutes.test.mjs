@@ -18,7 +18,7 @@ test('palette history ignores malformed localStorage records', () => {
 test('palette links use the V7 canonical routes', async () => {
   const { cryptoHash, strategyHash } = await import('./paletteRoutes.ts')
   const { quoteHash } = await import('./quoteTargets.ts')
-  assert.equal(cryptoHash('BTCUSDT'), '#/research/crypto?symbol=BTCUSDT')
+  assert.equal(cryptoHash('BTCUSDT'), '#/markets/crypto?symbol=BTCUSDT')
   assert.equal(strategyHash(7, false), '#/strategy/backtest?workbench=custom&strategy=7')
   assert.equal(strategyHash(8, true), '#/strategy/backtest?workbench=rotation&strategy=8')
   assert.equal(quoteHash({ kind: 'stock', code: '600519' }), '#/watch?kind=stock&code=600519')
