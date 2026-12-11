@@ -500,8 +500,9 @@ func unusualReasons(items []job.UnusualItem) map[string][]mydayReason {
 		case a.latest.Dir < 0:
 			tone = "down"
 		}
+		// 大盘股每天都有几条大单异动，10 条以上才算“需要看”。
 		sev := 1
-		if a.n >= 3 {
+		if a.n >= 10 {
 			sev = 2
 		}
 		out[code] = append(out[code], mydayReason{Kind: "unusual", Tone: tone, Text: label, Detail: clipRunes(text, 40), Sev: sev, Time: shortClock(a.latest.Time)})
@@ -537,17 +538,18 @@ func newsReasons(news []store.NewsRecord, mine map[string]bool) map[string][]myd
 		if title == "" {
 			title = strings.TrimSpace(n.Content)
 		}
+		// 只有公司自己的重要公告（重要度 ≥3）才是“马上看”；提到多家公司的行业新闻最多“需要看”。
 		sev := 1
 		switch {
-		case n.Importance >= 3:
+		case n.Importance >= 3 && label == "公告":
 			sev = 3
 		case n.Importance >= 2:
 			sev = 2
 		}
-		r := mydayReason{Kind: "news", Tone: "info", Text: label + "：" + clipRunes(title, 24), Sev: sev,
+		r := mydayReason{Kind: "news", Tone: "info", Text: label + "：" + clipRunes(title, 16), Detail: title, Sev: sev,
 			Time: time.UnixMilli(n.TS).In(ds.Shanghai).Format("15:04"), Href: "#/news/" + n.ID + "?category=all"}
 		if count[code] > 1 {
-			r.Detail = fmt.Sprintf("今天共 %d 条相关资讯", count[code])
+			r.Detail = fmt.Sprintf("%s（今天共 %d 条相关资讯）", title, count[code])
 		}
 		out[code] = append(out[code], r)
 	}

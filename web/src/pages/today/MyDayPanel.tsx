@@ -44,18 +44,18 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
       <div className="myday-kpis">
         <div title="模拟盘持仓按昨收到现价的变动计算">
           <div className="k">持仓今日盈亏</div>
-          {h?.available && h.dayPnL != null
+          {h?.available && h.count > 0 && h.dayPnL != null
             ? <div className={`v ${toneOf(h.dayPnL)}`}>{signedMoney(h.dayPnL)}{h.dayPnLPct != null && <span className="xs"> {pctText(h.dayPnLPct)}</span>}</div>
             : <div className="v text-xs font-normal text-[var(--ink-3)]">{h?.note || '读取中…'}</div>}
         </div>
         <div>
           <div className="k">持仓市值{h?.count ? ` · ${h.count} 只` : ''}</div>
-          {h?.available && h.value != null ? <div className="v">{moneyText(h.value)}</div> : <div className="v text-xs font-normal text-[var(--ink-3)]">{h ? '没有持仓' : ''}</div>}
+          {h?.available && h.count > 0 && h.value != null ? <div className="v">{moneyText(h.value)}</div> : <div className="v text-xs font-normal text-[var(--ink-3)]">{h ? (h.accounts ? "模拟盘空仓" : "没有模拟盘账户") : ""}</div>}
         </div>
         <div title="模拟盘股票市值 ÷ 账户总资产，和首页建议仓位对比">
           <div className="k">股票仓位 / 建议</div>
           {h?.stockWeight != null
-            ? <div className="v">{Math.round(h.stockWeight * 100)}% {gap.text && <span className={`xs ${gap.warn ? 'text-[var(--warn)]' : 'text-[var(--ink-2)]'}`}>{gap.text}</span>}</div>
+            ? <div className="v whitespace-normal">{Math.round(h.stockWeight * 100)}% {gap.text && <span className={`xs block ${gap.warn ? 'text-[var(--warn)]' : 'text-[var(--ink-2)]'}`}>{gap.text}</span>}</div>
             : <div className="v text-xs font-normal text-[var(--ink-3)]">{suggested != null ? `建议 ${Math.round(suggested * 100)}%，开模拟盘后对比` : '建议仓位暂时给不出'}</div>}
         </div>
       </div>

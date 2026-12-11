@@ -141,7 +141,9 @@ export function myDayConclusion(d: MyDay | null | undefined, filter: 'all' | 'ho
   }
   const urgent = flagged.filter((r) => r.sev >= 3)
   const lead = (urgent.length ? urgent : flagged.filter((r) => r.sev >= 2)).slice(0, 2)
-  const detail = lead.map((r) => `${r.name || r.code} ${r.reasons.slice(0, 2).map((x) => x.text).join('、')}`).join('；')
+  // 结论里每只只写最要紧的一条原因，并截短（资讯标题等细节在列表与悬停里）。
+  const short = (t: string) => (t.length > 12 ? `${t.slice(0, 12)}…` : t)
+  const detail = lead.map((r) => `${r.name || r.code} ${short(r.reasons[0]?.text ?? '')}`).join('；')
   const head = `${flagged.length} 只有情况`
   if (urgent.length) return `${head}，${urgent.length} 只需要马上看（${detail}）。`
   if (lead.length) return `${head}，先看${detail}。`

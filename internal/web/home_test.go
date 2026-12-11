@@ -120,7 +120,7 @@ func TestMyDayReasonRules(t *testing.T) {
 		{Unusual: tdx.Unusual{Code: "600519", Time: "10:05:00"}, Text: "5 分钟涨 1.2%", Dir: 1},
 		{Unusual: tdx.Unusual{Code: "600519", Time: "10:03:00"}, Text: "大单买入", Dir: 1},
 	})
-	if r := un["600519"]; len(r) != 1 || r[0].Text != "异动 ×3" || r[0].Detail != "5 分钟涨 1.2%" || r[0].Sev != 2 || r[0].Time != "10:05" {
+	if r := un["600519"]; len(r) != 1 || r[0].Text != "异动 ×3" || r[0].Detail != "5 分钟涨 1.2%" || r[0].Sev != 1 || r[0].Time != "10:05" {
 		t.Fatalf("异动合并：%+v", r)
 	}
 	local := time.Date(2026, 12, 11, 10, 0, 0, 0, ds.Shanghai)

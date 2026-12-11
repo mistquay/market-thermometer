@@ -54,7 +54,7 @@ test('my-day conclusion never leaves the panel blank', () => {
   const quiet = { counts: { mine: 3 }, rows: [row('600519', '贵州茅台', 0, [], 'hold'), row('600036', '招商银行', 0, []), row('000001', '平安银行', 0, [])] }
   assert.equal(myDayConclusion(quiet), '自选 2 只、持仓 1 只今天都没有异常。')
   const busy = { counts: { mine: 3 }, rows: [row('300750', '宁德时代', 3, ['告警：跌破 250', '跌破 60 日线'], 'hold'), row('600519', '贵州茅台', 2, ['异动 ×3']), row('000001', '平安银行', 0, [])] }
-  assert.equal(myDayConclusion(busy), '2 只有情况，1 只需要马上看（宁德时代 告警：跌破 250、跌破 60 日线）。')
+  assert.equal(myDayConclusion(busy), '2 只有情况，1 只需要马上看（宁德时代 告警：跌破 250）。')
   assert.equal(myDayConclusion(busy, 'watch'), '1 只有情况，先看贵州茅台 异动 ×3。')
 })
 

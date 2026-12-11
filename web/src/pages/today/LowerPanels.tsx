@@ -173,9 +173,10 @@ export function WeekEventsPanel({ codes, names }: { codes: string[]; names: Reco
     api.holdingEvents(key.split(',')).then((r) => { if (alive) { setItems(r.items ?? []); setError('') } }, (e) => { if (alive) setError(errText(e)) })
     return () => { alive = false }
   }, [key])
-  const today = new Date()
-  const until = new Date(today.getTime() + 7 * 86400_000).toISOString().slice(0, 10)
-  const week = (items ?? []).filter((e) => (e.date ?? e.start ?? '') <= until).slice(0, 8)
+  const now = Date.now()
+  const from = new Date(now + 8 * 3600_000).toISOString().slice(0, 10) // 北京时间今天
+  const until = new Date(now + 8 * 3600_000 + 7 * 86400_000).toISOString().slice(0, 10)
+  const week = (items ?? []).filter((e) => { const d = (e.date ?? e.start ?? '').slice(0, 10); return d >= from && d <= until }).slice(0, 8)
   return (
     <section className="panel" aria-label="本周与我相关的事件" data-ux-block="week-events">
       <div className="panel-head border-b border-[var(--line)]">
@@ -191,7 +192,7 @@ export function WeekEventsPanel({ codes, names }: { codes: string[]; names: Reco
               <tbody>{week.map((e) => (
                 <tr key={String(e.id)}>
                   <td className="mono whitespace-nowrap">{(e.date ?? e.start ?? '').slice(5, 10)}</td>
-                  <td className="max-w-0">{e.code ? <SecName code={e.code} name={e.name || names[e.code]} href={quoteHash({ kind: 'stock', code: e.code })} /> : '全市场'}</td>
+                  <td className="w-[10rem] whitespace-nowrap">{e.code ? <SecName code={e.code} name={e.name || names[e.code]} href={quoteHash({ kind: 'stock', code: e.code })} /> : '全市场'}</td>
                   <td title={e.type ? EVENT_HINT[e.type] : undefined}>{e.title}</td>
                 </tr>
               ))}</tbody>

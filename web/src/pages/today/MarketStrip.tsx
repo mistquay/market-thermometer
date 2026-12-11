@@ -33,7 +33,7 @@ export function MarketStrip({ data, today }: { data: HomeMarket | null; today: s
         <div className="idx-name"><span>沪深成交额</span>{scanAt && <span className="mono text-[var(--ink-3)]">{scanAt}</span>}</div>
         {data?.sufficient && data.amount ? <>
           <div className="idx-val">{moneyText(data.amount.today)}</div>
-          {cmp.text ? <div className={`idx-chg ${cmp.tone}`}>{cmp.text}</div> : <div className="note">今天是第一次记录成交额曲线，明天起能和“上一交易日同时”比</div>}
+          {cmp.text ? <div className={`idx-chg ${cmp.tone}`}>{cmp.text}</div> : <div className="note">明天起可比上一交易日同时</div>}
           {data.amount.bj > 0 && <div className="note">北交所另有 {moneyText(data.amount.bj)}</div>}
         </> : <div className="note mt-1">{data?.reason || '正在扫描全市场行情…'}</div>}
       </div>
