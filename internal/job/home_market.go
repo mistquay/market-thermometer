@@ -37,6 +37,17 @@ type HomeStock struct {
 	High     float64
 	Low      float64
 	Amount   float64
+	// v4 P4：盘中总市值、流通市值（元）＝ 最近交易日估值按现价换算（store.IntradayCaps）；没有估值时为 0。
+	TotalMV float64
+	FloatMV float64
+}
+
+// Amp 返回振幅（小数，(最高 − 最低) ÷ 昨收）；没有成交或昨收无效时 ok=false。
+func (h HomeStock) Amp() (float64, bool) {
+	if h.PreClose <= 0 || h.High <= 0 || h.Low <= 0 || h.High < h.Low {
+		return 0, false
+	}
+	return (h.High - h.Low) / h.PreClose, true
 }
 
 // Pct 返回涨跌幅（小数）；昨收无效时 ok=false。
@@ -70,6 +81,10 @@ type HomeMarketSnapshot struct {
 	Stocks  map[string]HomeStock // 六位代码 → 行情（A 股代码三市场不重叠）
 	Boards  []tdx.BoardQuote     // MAC 行业板块行情；取失败时为空
 	Pages   int
+	// v4 P4：一级行业板块（类型 7）行情；取失败时为空（云图按成分估算并标“估算”）。
+	BoardsL1 []tdx.BoardQuote
+	// CapsDay 是市值换算基数所在的交易日（YYYYMMDD）中最常见的一天；为 0 表示没有估值数据。
+	CapsDay int
 }
 
 // HomeMarketStatus 是扫描器的状态（接口里写清楚数据新不新、为什么）。
@@ -121,13 +136,21 @@ type HomeMarket struct {
 	curves   amountCurves
 	loaded   bool
 	onSnap   []func(*HomeMarketSnapshot)
+
+	// v4 P4：每分钟一点的价格缓冲与市值换算基数（基数每个扫描日加载一次，只在扫描协程里读写）。
+	minutes  *MinuteBook
+	capsMu   sync.Mutex // 保护下面四项（扫描协程与 ScanNow 可能并发）
+	caps     map[string]store.MarketCapBase
+	capsFor  string    // 基数对应的扫描日
+	capsTry  time.Time // 最近一次加载尝试（失败后 30 分钟再试）
+	capsMode int       // 基数里最常见的基数日
 }
 
 func NewHomeMarket(st *store.Store) *HomeMarket {
 	return &HomeMarket{
 		st: st, newClient: tdx.NewMarketScanClient, now: time.Now,
 		gap: homeScanGap, every: homeScanEvery, maxPages: homeScanMaxPages, logf: log.Printf,
-		kick: make(chan struct{}, 1),
+		kick: make(chan struct{}, 1), minutes: NewMinuteBook(),
 	}
 }
 
@@ -278,6 +301,9 @@ func (h *HomeMarket) scanOnce(ctx context.Context) {
 	}
 	h.noTrades = false
 	h.snap = snap
+	if h.tradingDay(ctx, snap.AsOf.In(ds.Shanghai)) {
+		h.minutes.Record(snap.Day, snap.AsOf, snap.Stocks)
+	}
 	persist := h.recordCurveLocked(snap)
 	curves := h.curves
 	hooks := append([]func(*HomeMarketSnapshot){}, h.onSnap...)
@@ -320,6 +346,15 @@ func (h *HomeMarket) scan(ctx context.Context, c tdx.MarketScanClient) (*HomeMar
 	if err != nil && ctx.Err() == nil {
 		h.logf("首页行业板块行情失败（热力图按成分股估算）：%v", err)
 	}
+	// v4 P4：一级行业行情（可选接口：测试假实现不必实现）。
+	var boardsL1 []tdx.BoardQuote
+	if l1, ok := c.(interface {
+		IndustryL1Boards() ([]tdx.BoardQuote, error)
+	}); ok {
+		if boardsL1, err = l1.IndustryL1Boards(); err != nil && ctx.Err() == nil {
+			h.logf("一级行业板块行情失败（云图按成分估算）：%v", err)
+		}
+	}
 	names := map[string]string{}
 	if h.st != nil && len(all) > 0 {
 		items := make([]store.Security, 0, len(all))
@@ -333,8 +368,66 @@ func (h *HomeMarket) scan(ctx context.Context, c tdx.MarketScanClient) (*HomeMar
 		}
 	}
 	now := h.now()
+	day := now.In(ds.Shanghai).Format(time.DateOnly)
 	stocks, breadth := SummarizeMarket(all, names)
-	return &HomeMarketSnapshot{AsOf: now, Day: now.In(ds.Shanghai).Format(time.DateOnly), Breadth: breadth, Stocks: stocks, Boards: boards, Pages: pages}, nil
+	caps, capsDay := h.capBases(ctx, day)
+	ApplyIntradayCaps(stocks, caps)
+	return &HomeMarketSnapshot{AsOf: now, Day: day, Breadth: breadth, Stocks: stocks, Boards: boards, Pages: pages, BoardsL1: boardsL1, CapsDay: capsDay}, nil
+}
+
+// capBases 返回扫描日 day 的市值换算基数：每个扫描日加载一次（扫描协程内，不在请求路径上），
+// 加载失败或为空时 30 分钟后再试，期间沿用上一份。
+func (h *HomeMarket) capBases(ctx context.Context, day string) (map[string]store.MarketCapBase, int) {
+	if h.st == nil {
+		return nil, 0
+	}
+	h.capsMu.Lock()
+	defer h.capsMu.Unlock()
+	if h.capsFor == day && len(h.caps) > 0 {
+		return h.caps, h.capsMode
+	}
+	if h.capsFor == day && h.now().Sub(h.capsTry) < 30*time.Minute {
+		return h.caps, h.capsMode
+	}
+	h.capsTry = h.now()
+	h.capsFor = day
+	got, err := h.st.MarketCapBases(ctx, day)
+	if err != nil {
+		if ctx.Err() == nil {
+			h.logf("云图市值基数加载失败（面积口径暂只能用成交额）：%v", err)
+		}
+		return h.caps, h.capsMode
+	}
+	if len(got) == 0 {
+		return h.caps, h.capsMode
+	}
+	counts := map[int]int{}
+	for _, b := range got {
+		counts[b.Day]++
+	}
+	mode, best := 0, 0
+	for d, n := range counts {
+		if n > best || (n == best && d > mode) {
+			mode, best = d, n
+		}
+	}
+	h.caps, h.capsMode = got, mode
+	return got, mode
+}
+
+// ApplyIntradayCaps 给扫描个股填上盘中总市值与流通市值（纯函数，就地修改）。
+func ApplyIntradayCaps(stocks map[string]HomeStock, caps map[string]store.MarketCapBase) {
+	if len(caps) == 0 {
+		return
+	}
+	for code, st := range stocks {
+		b, ok := caps[code]
+		if !ok {
+			continue
+		}
+		st.TotalMV, st.FloatMV = store.IntradayCaps(b, st.Price, st.PreClose)
+		stocks[code] = st
+	}
 }
 
 // SummarizeMarket 把排序行情列表汇总成个股表与市场宽度（纯函数）。
@@ -463,6 +556,9 @@ func (h *HomeMarket) SetNewClient(fn func() tdx.MarketScanClient) {
 	h.newClient = fn
 	h.mu.Unlock()
 }
+
+// Minutes 返回每分钟一点的价格缓冲（云图浮窗迷你分时，v4 P4）。
+func (h *HomeMarket) Minutes() *MinuteBook { return h.minutes }
 
 // ScanNow 同步扫一轮（测试与命令行用）。
 func (h *HomeMarket) ScanNow(ctx context.Context) { h.scanOnce(ctx) }

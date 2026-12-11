@@ -16,9 +16,13 @@ import (
 // 单连接串行调用；接口间隔（≥350ms）与单轮调用上限由同步侧（job.TDXBoardSyncer）控制。
 
 // 板块类型（gotdx types.BoardType*）：行业 0、概念 3。
+// v4 P4：类型 7 是一级行业（约 30 个，gotdx 没有常量），类型 1 是三级行业（约 345 个，gotdx 称 HY2）；
+// 类型 0 是现用的二级行业（128 个）。三类的成分分页接口与类型 0 相同（每页 80 只），2026-12-11 实测一致。
 const (
-	BoardTypeIndustry = types.BoardTypeHY
-	BoardTypeConcept  = types.BoardTypeGN
+	BoardTypeIndustry   = types.BoardTypeHY
+	BoardTypeConcept    = types.BoardTypeGN
+	BoardTypeIndustryL1 = uint16(7)
+	BoardTypeIndustryL3 = types.BoardTypeHY2
 )
 
 // MACBoard 是一个板块条目（代码为通达信板块代码，行业如 881116、概念如 885xxx）。
@@ -136,4 +140,36 @@ func normalizeMemberCode(raw string) string {
 		}
 	}
 	return code
+}
+
+// IndustryL1Boards 取全部一级行业板块（类型 7，约 30 个，一页取完）的自身行情（v4 P4 云图一级行业涨跌）。
+// 与 IndustryBoards 共用扫描客户端的 MAC 连接；job.HomeMarket 用可选接口调用，假实现不必实现它。
+func (m *marketScanClient) IndustryL1Boards() ([]BoardQuote, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.mac == nil {
+		c, err := dialMAC()
+		if err != nil {
+			return nil, err
+		}
+		m.mac = c
+	}
+	t0 := time.Now()
+	reply, err := m.mac.GetMACBoardList(BoardTypeIndustryL1, 0, 100)
+	if err != nil {
+		ds.RecordSourceHealth("tdx-mac", 0, time.Since(t0), true)
+		_ = m.mac.Disconnect()
+		m.mac = nil
+		return nil, err
+	}
+	ds.RecordSourceHealth("tdx-mac", 200, time.Since(t0), false)
+	out := make([]BoardQuote, 0, len(reply.List))
+	for _, it := range reply.List {
+		code := strings.TrimSpace(it.Code)
+		if code == "" {
+			continue
+		}
+		out = append(out, BoardQuote{Code: code, Name: strings.TrimSpace(it.Name), Price: round4(it.Price), PreClose: round4(it.PreClose)})
+	}
+	return out, nil
 }
