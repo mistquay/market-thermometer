@@ -87,7 +87,8 @@ export default [
     rules: { 'no-restricted-syntax': syntax(...NO_HEX_COLORS) },
   },
   {
-    files: ['**/src/AICopilot.js', '**/src/aiChatClient.js', '**/src/ui/AI*.js', '**/src/ui/useAIChat.js'],
+    // v4 P13：⌘K 的动作同样不得直接下单（“按建议调仓”只打开模拟盘调仓预览，下单在模拟盘页面经风控）。
+    files: ['**/src/AICopilot.js', '**/src/aiChatClient.js', '**/src/ui/AI*.js', '**/src/ui/useAIChat.js', '**/src/CommandPalette.js', '**/src/paletteActions.js'],
     rules: { 'no-restricted-syntax': syntax(...AI_READ_ONLY) },
   },
   {
