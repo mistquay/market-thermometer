@@ -117,7 +117,56 @@ export function extractPage(args) {
     for (const code of codesIn(text)) codeOccurrences.push({ where: `标题「${whereOf(el)}」`, code, context: text, nameCells: [], rowText: text })
   }
 
-  return { tables, codeOccurrences, visibleText: root ? root.innerText : '' }
+  // 4. v4 P0：帮助条目、AI 卡片、保存按钮与原生文件框（判定在 checks.mjs）。
+  const PANEL_SEL = 'section,article,aside,dialog,details,[role=region],[role=dialog],.panel'
+  const blocks = []
+  for (const el of Array.from(root.querySelectorAll('[data-ux-block]')).filter(isVisible)) {
+    const key = el.getAttribute('data-ux-block') || ''
+    const helpEl = el.hasAttribute('data-help-key') ? el : el.querySelector('[data-help-key]')
+    // 面板级：本身是 section/article/.panel 等容器，或内部有标题。
+    const panel = el.matches(PANEL_SEL) || !!el.querySelector('h1,h2,h3,h4,[role=heading],.panel-head')
+    blocks.push({ key, helpKey: helpEl ? helpEl.getAttribute('data-help-key') || '' : '', panel })
+  }
+
+  // AI 卡片：带 data-ux-block="ai-insight" 的元素；兜底找写着“AI 解读 / 规则摘要”的小标签所在的面板。
+  const aiRoots = new Set(Array.from(root.querySelectorAll('[data-ux-block="ai-insight"]')).filter(isVisible))
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  let textNode
+  while ((textNode = walker.nextNode())) {
+    const value = textNode.nodeValue || ''
+    if (value.length > 40 || !/AI\s*解读|规则摘要/.test(value)) continue
+    const host = textNode.parentElement
+    if (!host || !isVisible(host) || host.closest('header,nav,[role=navigation],label,option,select,button')) continue
+    const card = host.closest('[data-ux-block="ai-insight"]') || host.closest(PANEL_SEL)
+    if (card && card !== document.body) aiRoots.add(card)
+  }
+  const aiCards = Array.from(aiRoots).map((card) => ({
+    where: whereOf(card) || clean(card.getAttribute('aria-label') || ''),
+    text: clean(card.innerText).slice(0, 300),
+    cites: card.querySelectorAll('[data-cite],[data-citation],[data-ux-block="ai-cite"],sup,cite').length,
+    rule: /规则摘要/.test(card.innerText) || card.getAttribute('data-ai-source') === 'rule',
+    source: card.getAttribute('data-ai-source') || '',
+  }))
+
+  // 保存按钮：可见 button 文字含“保存”（“保存后立即生效”这类说明文字不是按钮，不算）。
+  const saveButtons = Array.from(root.querySelectorAll('button,[role=button],input[type=submit]'))
+    .filter((el) => isVisible(el) && /保存/.test(el.innerText || el.value || ''))
+    .map((el) => ({ text: clean(el.innerText || el.value).slice(0, 30), where: whereOf(el) }))
+
+  // 原生文件框：可见、有尺寸、不透明的 input[type=file]（浏览器会画出英文的 Choose File / No file chosen）。
+  // 包在 label 里并用 sr-only 隐藏、自己写中文按钮的不算。
+  const fileInputs = Array.from(root.querySelectorAll('input[type=file]')).map((el) => {
+    const r = el.getBoundingClientRect()
+    const style = getComputedStyle(el)
+    const native = isVisible(el) && r.width > 4 && r.height > 4 && Number(style.opacity) > 0.05 && !/\bsr-only\b/.test(el.className)
+      && style.clipPath === 'none' && style.clip !== 'rect(0px, 0px, 0px, 0px)'
+    return { where: whereOf(el), native }
+  })
+
+  return {
+    tables, codeOccurrences, visibleText: root ? root.innerText : '',
+    ux: { blocks, aiCards, saveButtons, fileInputs },
+  }
 }
 
 /**

@@ -7,7 +7,7 @@
 //   MT_PASSWORD      必填，登录口令；只在内存中使用，不写入任何输出
 //   MT_SETUP_TOKEN   可选，空库实例首次初始化口令时使用（同样不落盘）
 //   UX_OUT_DIR       输出目录（默认系统临时目录下的 mt-ux-review-<时间>）
-//   UX_SCENARIOS     要跑的场景，逗号分隔（默认 S1–S10，UX_FRESH=1 时默认只跑 S7）
+//   UX_SCENARIOS     要跑的场景，逗号分隔（默认 S1–S19，UX_FRESH=1 时默认只跑 S7）
 //   UX_THEMES        dark,light（默认两套都跑）
 //   UX_VIEWPORT      1440x900（默认）
 //   UX_CODE          看盘场景用的证券代码（默认 600519）
@@ -15,11 +15,16 @@
 //   UX_S7_MINUTES    S7 观察时长，默认 5
 //   UX_ALLOW_WRITE   1 时才执行会写入的步骤（一键修复、模拟盘调仓）；默认只读
 //   UX_HEADED        1 时显示浏览器窗口
+//   UX_TARGET_LABEL  被评审版本的说明（例如镜像标签 main-86fc8a3），写进报告开头；不要写地址
+//   UX_PERF_JSON     perf.mjs 输出的 perf.json 路径；S18 用它对照方案 10.4 的目标值
 import { createRequire } from 'node:module'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { CODE_SOURCE, evaluateFirstScreen, marketPhase, runPageChecks, shanghaiParts, shanghaiStamp } from './checks.mjs'
+import {
+  CODE_SOURCE, STATUS_LABEL, classifyApiRequests, evaluateFirstScreen, evaluatePerfTargets, marketPhase, requestBudgetFindings, runPageChecks,
+  shanghaiParts, shanghaiStamp,
+} from './checks.mjs'
 import { detectFirstScreenBlocks, extractPage } from './extract.mjs'
 import { SCENARIOS } from './scenarios.mjs'
 import { renderReport } from './report.mjs'
@@ -45,6 +50,16 @@ const WANTED = (env.UX_SCENARIOS || (FRESH ? 'S7' : SCENARIOS.map((s) => s.id).j
 const OUT = resolve(env.UX_OUT_DIR || join(tmpdir(), `mt-ux-review-${shanghaiStamp()}`))
 const CODE = env.UX_CODE || '600519'
 const S7_MINUTES = Number(env.UX_S7_MINUTES || 5)
+// v4 P0：S18 读 perf.mjs 的结果（perf.json）对照方案 10.4 的目标值；不提供时 S18 只记线索。
+const PERF = (() => {
+  if (!env.UX_PERF_JSON) return null
+  try {
+    return evaluatePerfTargets(JSON.parse(readFileSync(resolve(env.UX_PERF_JSON), 'utf8')).summary)
+  } catch (err) {
+    console.error(`读取 UX_PERF_JSON 失败：${String(err?.message || err).split('\n')[0]}`)
+    return null
+  }
+})()
 
 const require = createRequire(join(PLAYWRIGHT_DIR, 'package.json'))
 const { chromium } = require('playwright')
@@ -61,12 +76,65 @@ class Session {
     this.fresh = FRESH
     this.allowWrite = ALLOW_WRITE
     this.s7Minutes = S7_MINUTES
+    this.viewport = { width: VW, height: VH }
+    this.perf = PERF
     this.clicks = 0
     this.steps = []
     this.shots = []
     this.checks = []
     this.firstScreenResult = null
     this.seq = 0
+    // v4 P0：场景状态（页面尚未上线 / 未配置模型 / 未观察）、维度线索、每次导航的请求统计。
+    this.status = []
+    this.clues = []
+    this.requests = []
+    this.navUrls = []
+    page.on('request', (req) => this.navUrls.push(req.url()))
+  }
+
+  /** 标记场景状态（kind 取 checks.mjs 的 STATUS_LABEL 键），同时写进步骤。 */
+  markStatus(kind, text) {
+    if (!this.status.some((s) => s.kind === kind && s.text === text)) this.status.push({ kind, text })
+    this.steps.push({ type: 'status', text: `【${STATUS_LABEL[kind] ?? kind}】${text}` })
+  }
+
+  /** 给评审者的维度线索（H 可发现性、I AI 可核对等），报告里按维度汇总。 */
+  clue(dim, text) {
+    this.clues.push({ dim, text })
+    this.steps.push({ type: 'clue', text: `维度 ${dim}：${text}` })
+  }
+
+  /** 一次导航（goto / 点击）期间的 API 请求：外壳请求数与首屏 API 数。 */
+  async recordRequests(label) {
+    const hash = await this.page.evaluate(() => location.hash).catch(() => '')
+    const stats = classifyApiRequests(this.navUrls)
+    this.requests.push({ label, hash, api: stats.api, shell: stats.shell, stream: stats.stream, duplicates: stats.duplicates, findings: requestBudgetFindings(stats, { hash }) })
+  }
+
+  /** 以登录后的会话读一个只读接口（与页面共享 Cookie）。失败返回 null。 */
+  async apiJSON(path) {
+    try {
+      const res = await this.page.request.get(`${BASE}${path}`)
+      return res.ok() ? await res.json() : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * 打开一个 v4 新页面；落点不是该路由、或页面根标记不在时记“页面尚未上线”并返回 null（不让场景失败）。
+   * roots：页面根的候选选择器（data-ux-block 优先，文字兜底）。
+   */
+  async gotoFeature(hash, roots, what) {
+    const landed = await this.goto(hash)
+    const base = hash.split('?')[0]
+    const onRoute = landed === base || landed.startsWith(`${base}/`) || landed.startsWith(`${base}?`)
+    const root = onRoute ? await this.find(roots, { timeout: 4000 }) : null
+    if (!root) {
+      this.markStatus('not-live', `${what}（打开 ${hash}${onRoute ? '，页面根标记不在' : `，实际落在 ${landed || '（空）'}`}）`)
+      return null
+    }
+    return root
   }
 
   note(text) {
@@ -74,10 +142,12 @@ class Session {
   }
 
   async goto(hash) {
+    this.navUrls = []
     await this.page.goto(`${BASE}/${hash}`, { waitUntil: 'domcontentloaded' })
     await this.settle()
     const landed = await this.page.evaluate(() => location.hash)
     this.steps.push({ type: 'goto', text: `打开 ${hash}${landed !== hash ? `，实际落在 ${landed}` : ''}` })
+    await this.recordRequests(`打开 ${hash}`)
     return landed
   }
 
@@ -125,11 +195,13 @@ class Session {
 
   async click(locator, label) {
     await locator.scrollIntoViewIfNeeded().catch(() => {})
+    this.navUrls = []
     await locator.click()
     this.clicks += 1
     await this.settle()
     const landed = await this.page.evaluate(() => location.hash)
     this.steps.push({ type: 'click', text: `第 ${this.clicks} 次点击：${label}（当前 ${landed}）` })
+    await this.recordRequests(label)
   }
 
   // 页面主体（main）里是否有匹配的可见元素。只看 main：跨页面不关的抽屉、弹层里的同一条文字不算落地页内容。
@@ -204,7 +276,7 @@ class Session {
   }
 
   // 自动检查。scope 为 locator 时只看这一块；否则整页滚动一遍（触发懒加载）后检查整页。
-  async check(label, scope) {
+  async check(label, scope, options = {}) {
     if (!scope) await this.scrollThrough()
     let scopeSelector = ''
     if (scope) {
@@ -213,10 +285,24 @@ class Session {
     }
     const snapshot = await this.page.evaluate(extractPage, { codeSource: CODE_SOURCE, scopeSelector })
     if (scope) await scope.evaluate((root) => root.removeAttribute('data-ux-scope-root')).catch(() => {})
-    const result = runPageChecks(snapshot)
+    const result = runPageChecks(snapshot, options)
     this.checks.push({ label, hash: await this.page.evaluate(() => location.hash), tables: snapshot.tables.length, ...result })
     const parts = [`裸代码 ${result.bareCodes.length}`, `名称同步中 ${result.pendingNames.length}`, `0 墙 ${result.zeroWalls.length}`, `原始错误串 ${result.rawErrors.length}`]
+    const help = result.help
+    parts.push(`帮助条目 ${help.status === 'not-wired' ? '未接入' : help.status === 'none' ? '无面板' : `${help.covered}/${help.total}`}`)
+    if (result.aiCards.length) parts.push(`AI 卡片 ${result.aiCards.length}（未标注 ${result.aiUnmarked.length}）`)
+    if (result.settings.length) parts.push(`设置页问题 ${result.settings.length}`)
     this.steps.push({ type: 'check', text: `自动检查「${label}」：${parts.join('，')}` })
+    return result
+  }
+
+  /** 按下快捷键（不计点击）；用于 ⌘K、云图的 S / Space / Enter。 */
+  async press(key, label) {
+    this.navUrls = []
+    await this.page.keyboard.press(key)
+    await this.settle(8000)
+    const landed = await this.page.evaluate(() => location.hash)
+    this.steps.push({ type: 'key', text: `按键 ${key}：${label}（当前 ${landed}）` })
   }
 }
 
@@ -243,10 +329,12 @@ async function dataCompleteness(context) {
       return { error: String(err?.message || err).slice(0, 80) }
     }
   }
-  const [freshness, quality, stats, overview, watch] = await Promise.all([
-    get('/api/data/freshness'), get('/api/quality'), get('/api/stocks/stats'), get('/api/overview'), get('/api/stocks/watch'),
+  const [freshness, quality, stats, overview, watch, aiConfig] = await Promise.all([
+    get('/api/data/freshness'), get('/api/quality'), get('/api/stocks/stats'), get('/api/overview'), get('/api/stocks/watch'), get('/api/ai/config'),
   ])
   return {
+    // v4 P0：AI 相关场景（S15、S16）在没配模型时按规则版验收，报告开头写明（不含任何密钥字段）。
+    aiConfigured: aiConfig.error ? null : aiConfig.effectiveConfigured === true,
     domains: (freshness.domains ?? []).map((d) => ({ name: d.name, status: d.status, latest: d.latest, covered: d.covered, total: d.total })),
     coreMetrics: (quality.freshness ?? []).map((f) => ({ name: f.name, last: f.last || '', behind: f.behind })),
     stocks: stats.stats ?? null,
@@ -265,6 +353,7 @@ function writeOutputs(startedAt, completeness, results) {
     startedAtShanghai: `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`,
     marketPhase: marketPhase(startedAt),
     viewport: `${VW}x${VH}`, themes: THEMES, fresh: FRESH, allowWrite: ALLOW_WRITE,
+    target: env.UX_TARGET_LABEL || '', // 被评审版本的说明（如镜像标签），只写版本，不写地址
     completeness, results,
   }
   writeFileSync(join(OUT, 'results.json'), JSON.stringify(run, null, 2))
@@ -304,6 +393,10 @@ async function main() {
         const h = new Session(page, scenario, theme)
         const t0 = Date.now()
         let error = ''
+        // 盘中场景不在交易时段跑：脚本照跑（按收盘后表现记录），实时性一律记“未观察”，不编数字。
+        if (['intraday', 'both'].includes(scenario.phase) && marketPhase(new Date()) !== 'intraday') {
+          h.markStatus('not-observed', '盘中表现（G 实时性）：本次不在交易时段，需盘中复跑')
+        }
         try {
           await scenario.run(h)
         } catch (err) {
@@ -314,6 +407,7 @@ async function main() {
           id: scenario.id, title: scenario.title, phase: scenario.phase, pass: scenario.pass, theme,
           clicks: h.clicks, seconds: Math.round((Date.now() - t0) / 100) / 10, steps: h.steps, shots: h.shots,
           checks: h.checks, firstScreen: h.firstScreenResult, error,
+          dims: scenario.dims ?? [], status: h.status, clues: h.clues, requests: h.requests,
         })
         console.log(`${scenario.id} ${theme} 完成${error ? `（出错：${error}）` : ''}`)
         writeOutputs(startedAt, completeness, results) // 每个场景结束都落盘，中途被打断也不丢结果

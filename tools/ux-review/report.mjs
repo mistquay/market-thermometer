@@ -1,15 +1,34 @@
-// V0 产品体验评审：把 results.json 渲染成报告草稿（Markdown）。
+// 产品体验评审：把 results.json 渲染成报告草稿（Markdown）。
 // 草稿只包含脚本观测到的事实与自动检查结果；分数与问题清单由评审者看截图后填写（README 第 3、4 节）。
 // 报告里不出现被评审实例的地址、端口或任何口令。
-import { autoFindingSeverity } from './checks.mjs'
+// v4 P0：加维度 H（可发现性）、I（AI 可核对），场景状态（页面尚未上线 / 未配置模型 / 未观察），
+// 帮助条目、AI 卡片标记、设置页保存按钮与原生文件框、每次导航的外壳请求数与首屏 API 数。
+// 旧版 results.json（没有这些字段）照常能渲染。
+import { DIMENSIONS, STATUS_LABEL, autoFindingSeverity } from './checks.mjs'
 
-const PHASE_LABEL = { pre: '盘前', intraday: '盘中', midday: '午休', post: '盘后', closed: '休市', any: '任意' }
+const PHASE_LABEL = { pre: '盘前', intraday: '盘中', midday: '午休', post: '盘后', closed: '休市', any: '任意', both: '盘中 + 盘后' }
+const HELP_LABEL = { 'not-wired': '未接入', none: '无面板', ok: '全覆盖', partial: '部分' }
+
+function helpCell(checks) {
+  const helps = checks.map((ch) => ch.help).filter(Boolean)
+  if (!helps.length) return '—'
+  if (helps.every((x) => x.status === 'not-wired' || x.status === 'none')) return helps.some((x) => x.status === 'not-wired') ? '未接入' : '—'
+  const total = helps.reduce((n, x) => n + x.total, 0)
+  const covered = helps.reduce((n, x) => n + x.covered, 0)
+  return `${covered}/${total}`
+}
+
+function statusCell(r) {
+  const kinds = Array.from(new Set((r.status ?? []).map((s) => s.kind)))
+  return kinds.map((k) => STATUS_LABEL[k] ?? k).join('、') || '—'
+}
 
 export function renderReport(run) {
   const lines = []
   const push = (...xs) => lines.push(...xs)
   push(`# 体验评审报告草稿（${run.startedAtShanghai} 北京时间）`, '')
   push(`- 时段：${PHASE_LABEL[run.marketPhase] ?? run.marketPhase}；视口 ${run.viewport}；主题 ${run.themes.join('、')}；${run.fresh ? '空库新部署实例' : '常规实例'}；${run.allowWrite ? '允许写入' : '只读'}`)
+  if (run.target) push(`- 被评审版本：${run.target}`)
   push('- 分数与问题清单由评审者填写；下面只有脚本观测到的事实。', '')
 
   const c = run.completeness
@@ -24,32 +43,59 @@ export function renderReport(run) {
     }
     if (c.stocks) push(`个股 ${c.stocks.stocks} 只（有日线 ${c.stocks.withBars} 只），场内基金 ${c.stocks.funds} 只`)
     if (c.overview) push(`打分：${c.overview.date}，温度 ${c.overview.tS ?? '空'}，估值档 ${c.overview.tier || '空'}，仓位 ${c.overview.position ?? '空'}`)
-    push(`自选：${c.watchCount ?? '未知'} 只`, '')
+    push(`自选：${c.watchCount ?? '未知'} 只`)
+    if (c.aiConfigured != null) push(`AI 模型：${c.aiConfigured ? '已配置' : '未配置模型（AI 场景按规则版验收）'}`)
+    push('')
   }
 
   push('## 汇总', '')
-  push('| 场景 | 主题 | 点击 | 首屏四块 | 裸代码 | 0 墙 | 原始错误串 | 截图数 | 分数 |', '|---|---|---|---|---|---|---|---|---|')
+  push('| 场景 | 主题 | 适用维度 | 状态 | 点击 | 首屏四块 | 裸代码 | 0 墙 | 原始错误串 | 帮助条目 | AI 卡片未标注 | 设置页问题 | 外壳请求（最多） | 截图数 | 分数 |',
+    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
   for (const r of run.results) {
-    const sum = (key) => r.checks.reduce((n, ch) => n + ch[key].length, 0)
+    const sum = (key) => r.checks.reduce((n, ch) => n + (ch[key] ?? []).length, 0)
     const first = r.firstScreen ? (r.firstScreen.pass ? '通过' : `缺 ${r.firstScreen.missing.join('、')}`) : '—'
-    push(`| ${r.id} | ${r.theme} | ${r.clicks} | ${first} | ${sum('bareCodes')} | ${sum('zeroWalls')} | ${sum('rawErrors')} | ${r.shots.length} | 待评 |`)
+    const shellMax = (r.requests ?? []).reduce((n, q) => Math.max(n, q.shell), -1)
+    push(`| ${r.id} | ${r.theme} | ${(r.dims ?? []).join('') || '—'} | ${statusCell(r)} | ${r.clicks} | ${first} | ${sum('bareCodes')} | ${sum('zeroWalls')} | ${sum('rawErrors')} | ${helpCell(r.checks)} | ${sum('aiUnmarked')} | ${sum('settings')} | ${shellMax < 0 ? '—' : shellMax} | ${r.shots.length} | 待评 |`)
   }
   push('')
+  push(`维度：${Object.entries(DIMENSIONS).map(([k, v]) => `${k} ${v}`).join('，')}（H、I 为 v4 新增，见 README 第 3 节）。`)
+  push('状态不为空的场景：页面尚未上线、未配置模型的部分不打分；未观察的维度不打分，写“需盘中复跑”。', '')
 
   for (const r of run.results) {
     push(`## ${r.id} ${r.title}（${r.theme}）`, '')
     push(`- 时段：${PHASE_LABEL[r.phase] ?? r.phase}；通过标准：${r.pass}`)
+    if (r.dims?.length) push(`- 适用维度：${r.dims.map((d) => `${d} ${DIMENSIONS[d] ?? ''}`).join('、')}`)
+    for (const s of r.status ?? []) push(`- ${STATUS_LABEL[s.kind] ?? s.kind}：${s.text}`)
     push(`- 用时 ${r.seconds} 秒，点击 ${r.clicks} 次${r.error ? `；脚本出错：${r.error}` : ''}`, '')
     push('步骤与观测：', '')
     for (const s of r.steps) push(`- ${s.text}`)
+    if (r.clues?.length) {
+      push('', '维度线索：', '')
+      for (const cl of r.clues) push(`- ${cl.dim} ${DIMENSIONS[cl.dim] ?? ''}：${cl.text}`)
+    }
+    if (r.requests?.length) {
+      push('', '每次导航的请求（外壳 / API / 长连接）：', '')
+      for (const q of r.requests) push(`- ${q.label}（${q.hash || '—'}）：外壳 ${q.shell}、API ${q.api}、长连接 ${q.stream}${q.duplicates?.length ? `；外壳重复：${q.duplicates.map((p) => p.replace('/api/', '')).join('、')}` : ''}`)
+    }
     const findings = []
     if (r.firstScreen && !r.firstScreen.pass) findings.push(`[${autoFindingSeverity('firstScreen')}] 首屏缺 ${r.firstScreen.missing.join('、')}`)
     for (const ch of r.checks) {
-      for (const b of ch.bareCodes) findings.push(`[${autoFindingSeverity('bareCode')}] 裸代码 ${b.code} @ ${b.where}（${ch.label}）：${b.sample}`)
-      for (const p of ch.pendingNames) findings.push(`[${autoFindingSeverity('pendingName')}] 名称同步中 ${p.code} @ ${p.where}（${ch.label}）`)
-      for (const z of ch.zeroWalls) findings.push(`[${autoFindingSeverity('zeroWall')}] 0 墙 @ 表格「${z.where}」（${ch.label}）：${z.zeroCells}/${z.numericCells} 个数值单元格为 0 或“—”`)
+      for (const b of ch.bareCodes ?? []) findings.push(`[${autoFindingSeverity('bareCode')}] 裸代码 ${b.code} @ ${b.where}（${ch.label}）：${b.sample}`)
+      for (const p of ch.pendingNames ?? []) findings.push(`[${autoFindingSeverity('pendingName')}] 名称同步中 ${p.code} @ ${p.where}（${ch.label}）`)
+      for (const z of ch.zeroWalls ?? []) findings.push(`[${autoFindingSeverity('zeroWall')}] 0 墙 @ 表格「${z.where}」（${ch.label}）：${z.zeroCells}/${z.numericCells} 个数值单元格为 0 或“—”`)
       for (const z of ch.zeroRows ?? []) findings.push(`[${autoFindingSeverity('zeroRow')}] 整行为 0 @ 表格「${z.where}」（${ch.label}）：${z.zeroRows} 行`)
-      for (const e of ch.rawErrors) findings.push(`[${autoFindingSeverity('rawError')}] 原始错误串「${e.key}」（${ch.label}）：…${e.snippet}…`)
+      for (const e of ch.rawErrors ?? []) findings.push(`[${autoFindingSeverity('rawError')}] 原始错误串「${e.key}」（${ch.label}）：…${e.snippet}…`)
+      for (const j of ch.rawJson ?? []) findings.push(`[${autoFindingSeverity('rawJson')}] 原始 JSON（${ch.label}）：${j.snippet}`)
+      for (const a of ch.aiUnmarked ?? []) findings.push(`[${autoFindingSeverity('aiUnmarked')}] AI 卡片既没有引用也没标“规则摘要” @ ${a.where}（${ch.label}）：${a.sample}`)
+      for (const s of ch.settings ?? []) {
+        findings.push(s.kind === 'multiSave'
+          ? `[${autoFindingSeverity('multiSave')}] 设置分组「${s.group}」有 ${s.count} 个保存按钮（${ch.label}）：${s.sample}`
+          : `[${autoFindingSeverity('nativeFile')}] ${s.sample}（${ch.label}）`)
+      }
+      if (ch.help?.status === 'partial') findings.push(`[${autoFindingSeverity('helpMissing')}] 面板缺帮助条目（${ch.label}）：${ch.help.missing.join('、')}`)
+    }
+    for (const q of r.requests ?? []) {
+      for (const f of q.findings ?? []) findings.push(`[${autoFindingSeverity(f.kind)}] ${f.text}（${q.label}）`)
     }
     if (findings.length) {
       push('', '自动检查发现：', '')
@@ -57,7 +103,40 @@ export function renderReport(run) {
       for (const f of shown) push(`- ${f}`)
       if (findings.length > shown.length) push(`- 另有 ${findings.length - shown.length} 条，见 results.json`)
     }
+    const helpStates = r.checks.filter((ch) => ch.help && ch.help.status !== 'none').map((ch) => `${ch.label} ${HELP_LABEL[ch.help.status]}${ch.help.total ? `（${ch.help.covered}/${ch.help.total}）` : ''}`)
+    if (helpStates.length) push('', `帮助条目：${helpStates.join('；')}`)
     push('', `截图：${r.shots.map((s) => `\`${s}\``).join('、') || '无'}`, '')
   }
+  return `${lines.join('\n')}\n`
+}
+
+// ---------------------------------------------------------------------------
+// v4 P0：perf.mjs 的报告（S18）。只写页面键、访问方式与版本说明，不写地址。
+// ---------------------------------------------------------------------------
+const MODE_LABEL = { cold: '冷（无缓存）', warm: '热（缓存命中）' }
+const fmt = (x, unit = '') => (x == null ? '—' : `${x}${unit}`)
+const pair = (m, unit = '') => (m ? `${fmt(m.median, unit)} / ${fmt(m.p75, unit)}` : '—')
+
+export function renderPerfReport(run) {
+  const lines = []
+  const push = (...xs) => lines.push(...xs)
+  const labelOf = Object.fromEntries((run.pages ?? []).map((p) => [p.key, p.label]))
+  push(`# 首屏性能（${run.startedAtShanghai} 北京时间）`, '')
+  push(`- 访问方式：${run.access}；已登录；视口 1440×900；冷 / 热上下文各 ${run.rounds} 轮，按页面交替`)
+  push(`- 时段：${PHASE_LABEL[run.marketPhase] ?? run.marketPhase}${run.target ? `；被测版本：${run.target}` : ''}`)
+  push('- 每格为“中位数 / P75”，单位毫秒；字节为传输体积（缓存命中计 0）。TLS 握手只在新建连接时有值（热上下文复用连接，记“—”）。', '')
+  push('| 页面 | 上下文 | 轮数 | DOMContentLoaded | 关键区块可见 | 网络空闲 | 请求数 | 传输 KB | 外壳请求 | 首屏 API | index.html TTFB | TLS 握手 | 协议 |',
+    '|---|---|---|---|---|---|---|---|---|---|---|---|---|')
+  for (const row of run.summary ?? []) {
+    push(`| ${labelOf[row.page] ?? row.page} | ${MODE_LABEL[row.mode] ?? row.mode} | ${row.rounds} | ${pair(row.dcl)} | ${pair(row.key)}${row.key?.missing ? `（${row.key.missing} 轮未出现）` : ''} | ${pair(row.idle)} | ${pair(row.requests)} | ${pair(row.kb)} | ${pair(row.shell)} | ${pair(row.api)} | ${pair(row.ttfb)} | ${pair(row.tls)} | ${(row.protocols ?? []).join('、') || '—'} |`)
+  }
+  const skipped = (run.samples ?? []).filter((s) => s.skipped)
+  const errors = (run.samples ?? []).filter((s) => s.error)
+  if (skipped.length) push('', `跳过：${Array.from(new Set(skipped.map((s) => `${labelOf[s.page] ?? s.page} ${s.skipped}`))).join('；')}`)
+  if (errors.length) push('', `出错的样本：${errors.map((s) => `${labelOf[s.page] ?? s.page}/${s.mode}/第 ${s.round} 轮：${s.error}`).join('；')}`)
+  push('', '## 对照方案 10.4 目标值（P75）', '')
+  if (!(run.targets ?? []).length) push('- 没有可对照的数据')
+  for (const t of run.targets ?? []) push(`- ${t.pass ? '达标' : '**未达标**'}：${t.text}`)
+  push('')
   return `${lines.join('\n')}\n`
 }
