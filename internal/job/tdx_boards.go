@@ -278,6 +278,13 @@ func (s *TDXBoardSyncer) SyncOnce(ctx context.Context) (TDXBoardStats, error) {
 		return stats, errors.New("行业与概念板块列表均获取失败")
 	}
 	s.normalizeIndustryLevels(boardsByKind, &completeKinds)
+	if len(completeKinds) == 0 { // 只有一级、三级取到（二级与概念都失败）：本轮等同全部失败，不落库
+		stats.DurationMS = s.now().Sub(started).Milliseconds()
+		s.mu.Lock()
+		s.last = stats
+		s.mu.Unlock()
+		return stats, errors.New("二级行业与概念板块列表均获取失败")
+	}
 
 	members := map[string][]string{}
 	synced := []string{}
