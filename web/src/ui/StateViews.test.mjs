@@ -234,6 +234,6 @@ test('Panel renders a conclusion row only with content, and passes data-ux-block
   const stale = html(h(Panel, { title: 't', conclusion: '结论', stale: { asOf: '2026-12-09' } }, '正文'))
   assert.match(stale, /panel-concl/)
   for (const state of [{ loading: true }, { error: '失败了' }, { empty: { title: '暂无数据' } }, { insufficient: { missing: '缺日线' } }]) {
-    assert.doesNotMatch(html(h(Panel, { title: 't', conclusion: '结论', ...state }, '正文')), /panel-concl|结论/)
+    assert.doesNotMatch(html(h(Panel, { title: 't', conclusion: '一行结论', ...state }, '正文')), /panel-concl|一行结论/)
   }
 })
