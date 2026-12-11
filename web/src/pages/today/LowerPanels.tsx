@@ -47,7 +47,7 @@ export function RankPanel({ breadth, live }: { breadth: HomeBreadth | undefined;
       {data && !data.available ? <p className="muted m-0 p-3 text-xs" title={data.reason}>排行暂时取不到（通达信行情没有响应），稍后自动重试。</p>
         : error && !data ? <p className="muted m-0 p-3 text-xs" role="alert">排行加载失败：{error}</p>
           : !data ? <LoadingState inline label="正在读取排行…" className="px-4 py-4" />
-            : <table className="today-tbl">
+            : <table className="table static today-tbl">
               <thead><tr><th>名称 / 代码</th><th className="num">现价</th><th className="num">{RANKS.find((r) => r.type === type)?.label}</th></tr></thead>
               <tbody>{items.map((it) => {
                 const v = unit === 'pct' ? it.value / 100 : it.value
@@ -186,7 +186,7 @@ export function WeekEventsPanel({ codes, names }: { codes: string[]; names: Reco
       {error ? <p className="muted m-0 p-3 text-xs" role="alert">事件加载失败：{error}</p>
         : items === null ? <LoadingState inline label="正在读取事件…" className="px-4 py-4" />
           : week.length === 0 ? <p className="muted m-0 p-3 text-xs">{codes.length ? '持仓和自选 7 天内没有解禁、回购、业绩预告等事件。' : '加了自选或持仓后，这里列出它们 7 天内的公司事件。'}</p>
-            : <table className="today-tbl">
+            : <table className="table static today-tbl">
               <thead><tr><th>日期</th><th>证券</th><th>事件</th></tr></thead>
               <tbody>{week.map((e) => (
                 <tr key={String(e.id)}>

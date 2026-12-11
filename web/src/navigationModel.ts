@@ -79,6 +79,7 @@ export const LEGACY_ROUTES: Record<string, string> = {
   signals: 'strategy/signals',
   sim: 'portfolio',
   calendar: 'portfolio/calendar',
+  valuation: 'research/valuation',
   history: 'research/history',
   'temperature-lab': 'research/temperature-lab',
   ai: 'research/ai',
