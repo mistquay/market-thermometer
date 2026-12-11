@@ -1,0 +1,354 @@
+package web
+
+import (
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/datasource/tdx"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/store"
+)
+
+// ---- 纯函数 ----
+
+func TestBuildCloudModel(t *testing.T) {
+	stocks := map[string]job.HomeStock{
+		"601398": {Market: tdx.MarketSH, Price: 7.7, PreClose: 7, High: 7.7, Low: 7, Amount: 10e8, TotalMV: 2.7e12, FloatMV: 2e12},
+		"600036": {Market: tdx.MarketSH, Price: 39, PreClose: 40, High: 40, Low: 38.8, Amount: 20e8, TotalMV: 1e12, FloatMV: 0.8e12},
+		"688981": {Market: tdx.MarketSH, Price: 100, PreClose: 100, High: 101, Low: 99, Amount: 30e8, TotalMV: 8e11, FloatMV: 2e11},
+		"300001": {Market: tdx.MarketSZ, Price: 0, PreClose: 10, Amount: 0, TotalMV: 1e9, FloatMV: 1e9}, // 停牌
+		"920000": {Market: tdx.MarketBJ, Price: 11, PreClose: 10, High: 11, Low: 10, Amount: 1e8},       // 没有主行业、没有估值
+	}
+	primary := map[string]store.Board{
+		"601398": {Code: "881386", Name: "全国性银行"},
+		"600036": {Code: "881386", Name: "全国性银行"},
+		"688981": {Code: "881319", Name: "半导体"},
+		"300001": {Code: "881999", Name: "孤儿行业"}, // 推不出一级 → 一级“其他”
+	}
+	in := cloudModelInput{
+		Stocks: stocks, Names: map[string]string{"601398": "工商银行"}, Primary: primary,
+		Parent:  map[string]string{"881386": "881385", "881319": "881318"},
+		L1Names: map[string]string{"881385": "银行", "881318": "电子"},
+		L2Pct:   map[string]float64{"881386": 0.05},
+		L1Pct:   map[string]float64{"881318": -0.01},
+		Size:    "mv",
+	}
+	m := buildCloudModel(in)
+	if m.Count != 5 || m.Breadth.Up != 2 || m.Breadth.Down != 1 || m.Breadth.Flat != 1 || m.Breadth.Halted != 1 || m.NoSize != 1 {
+		t.Fatalf("汇总=%+v", m)
+	}
+	if len(m.Groups) != 3 || m.Groups[0].Code != "881385" || m.Groups[len(m.Groups)-1].Code != cloudOther {
+		t.Fatalf("一级按面积排序、“其他”最后：%+v", m.Groups)
+	}
+	bank := m.Groups[0]
+	if bank.Children[0].Est || bank.Children[0].Pct != 0.05 {
+		t.Fatalf("二级有板块指数时不估算：%+v", bank.Children[0])
+	}
+	// 一级“银行”没有板块指数 → 按流通市值加权：(0.1×2e12 − 0.025×0.8e12) ÷ 2.8e12，并标 est。
+	want := (0.1*2e12 - 0.025*0.8e12) / 2.8e12
+	if !bank.Est || math.Abs(bank.Pct-roundTo(want, 5)) > 1e-9 {
+		t.Fatalf("一级加权估算：%+v want %v", bank, want)
+	}
+	if bank.Up != 1 || bank.Down != 1 || bank.Count != 2 {
+		t.Fatalf("一级家数：%+v", bank)
+	}
+	rows := bank.Children[0].Stocks
+	if len(rows) != 2 || rows[0][0] != "601398" || rows[0][1] != "工商银行" || rows[0][2] != 0.1 {
+		t.Fatalf("个股数组按面积降序：%v", rows)
+	}
+	other := m.Groups[len(m.Groups)-1]
+	if other.Name != cloudOtherName || other.Count != 2 || len(other.Children) != 2 {
+		t.Fatalf("其他：%+v", other)
+	}
+	for _, c := range other.Children {
+		for _, r := range c.Stocks {
+			if r[0] == "300001" && (r[2] != nil || r[7] != nil || r[3] != 10.0) {
+				t.Fatalf("停牌股涨跌、振幅为 null，现价用昨收：%v", r)
+			}
+			if r[0] == "920000" && (r[5] != nil || r[6] != nil) {
+				t.Fatalf("没有估值的市值为 null：%v", r)
+			}
+		}
+	}
+	// 一级“电子”用板块指数；范围过滤后不传板块指数 → 全部按加权估算。
+	for _, g := range m.Groups {
+		if g.Code == "881318" && (g.Est || g.Pct != -0.01) {
+			t.Fatalf("电子：%+v", g)
+		}
+	}
+	in.L2Pct, in.L1Pct = nil, nil
+	in.Keep = func(code string, st job.HomeStock) bool { return st.Market == tdx.MarketSH && code != "688981" }
+	m = buildCloudModel(in)
+	if m.Count != 2 || len(m.Groups) != 1 || !m.Groups[0].Est || math.Abs(m.Groups[0].Pct-roundTo(want, 5)) > 1e-9 {
+		t.Fatalf("范围过滤与加权估算：%+v want pct %v", m.Groups, want)
+	}
+}
+
+func TestCloudScopeMatch(t *testing.T) {
+	sh := job.HomeStock{Market: tdx.MarketSH}
+	sz := job.HomeStock{Market: tdx.MarketSZ}
+	bj := job.HomeStock{Market: tdx.MarketBJ}
+	cases := []struct {
+		key, code string
+		st        job.HomeStock
+		want      bool
+	}{
+		{"sh", "600519", sh, true}, {"sh", "688981", sh, true}, {"sh", "000001", sz, false},
+		{"sz", "000001", sz, true}, {"sz", "300750", sz, true}, {"sz", "920000", bj, false},
+		{"cyb", "300750", sz, true}, {"cyb", "301001", sz, true}, {"cyb", "000001", sz, false},
+		{"kcb", "688981", sh, true}, {"kcb", "689009", sh, true}, {"kcb", "600519", sh, false},
+		{"bj", "920000", bj, true}, {"bj", "830799", bj, true}, {"bj", "600519", sh, false},
+	}
+	for _, c := range cases {
+		if got := cloudScopeMatch(c.key, c.code, c.st); got != c.want {
+			t.Errorf("%s %s = %v want %v", c.key, c.code, got, c.want)
+		}
+	}
+}
+
+func TestSparkBasisPoints(t *testing.T) {
+	nan := float32(math.NaN())
+	got := sparkBasisPoints([]float32{10.1, nan, 9.9}, 10)
+	if len(got) != 3 || got[0] != 100 || got[1] != nil || got[2] != -100 {
+		t.Fatalf("万分比：%v", got)
+	}
+	if len(sparkBasisPoints(nil, 10)) != 0 || len(sparkBasisPoints([]float32{1}, 0)) != 0 {
+		t.Fatal("没有数据返回空数组")
+	}
+}
+
+// ---- 接口 ----
+
+type fakeCloudScan struct{}
+
+func (fakeCloudScan) ListPage(start, count uint16) ([]tdx.ListQuote, error) {
+	if start > 0 {
+		return nil, nil
+	}
+	return []tdx.ListQuote{
+		{Market: tdx.MarketSH, Code: "601398", Price: 7.7, PreClose: 7, High: 7.7, Low: 7, Amount: 10e8},
+		{Market: tdx.MarketSH, Code: "600036", Price: 39, PreClose: 40, High: 40, Low: 38.8, Amount: 20e8},
+		{Market: tdx.MarketSH, Code: "688981", Price: 100, PreClose: 100, High: 101, Low: 99, Amount: 30e8},
+		{Market: tdx.MarketSZ, Code: "300750", Price: 210, PreClose: 200, High: 212, Low: 199, Amount: 40e8},
+	}, nil
+}
+func (fakeCloudScan) IndustryBoards() ([]tdx.BoardQuote, error) {
+	return []tdx.BoardQuote{{Code: "881386", Name: "全国性银行", Price: 1010, PreClose: 1000}}, nil
+}
+func (fakeCloudScan) IndustryL1Boards() ([]tdx.BoardQuote, error) {
+	return []tdx.BoardQuote{{Code: "881385", Name: "银行", Price: 990, PreClose: 1000}}, nil
+}
+func (fakeCloudScan) Close() error { return nil }
+
+func TestMarketCloudEndpoints(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "cloud.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	hub, err := ds.NewHub(ds.Env{}, []string{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, _ := bcrypt.GenerateFromPassword([]byte("correct-horse"), bcrypt.MinCost)
+	srv := New(Options{PasswordHash: string(hash)}, st, hub, job.NewRunner(st, hub, market.CN, time.Now()))
+	srv.home.market.SetNewClient(func() tdx.MarketScanClient { return fakeCloudScan{} })
+	srv.home.market.Start(func(func(context.Context)) bool { return true }) // 不起后台扫描循环，下面手动扫
+	// 指数名单不联网：沪深300 已有名单，中证A500 最近一次失败（1 小时内不重试）。
+	fetchErr := func(context.Context, string) ([]string, error) { return nil, errors.New("测试不联网") }
+	srv.cloudState().syncer.SetFetchers(fetchErr, fetchErr)
+	ctx := t.Context()
+	now := time.Now()
+	if err := st.ReplaceIndexMembers(ctx, "000300", "csindex", []string{"601398", "600036"}, now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordIndexMemberFailure(ctx, "000510", "中证官网：超时；东财数据中心：超时", now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	cookies := testAdminCookies(t, h)
+
+	// 还没扫：不给空图冒充，写清原因。
+	resp := getJSON(t, h, cookies, "/api/market/cloud").(map[string]any)
+	if resp["available"] != false || !strings.Contains(resp["reason"].(string), "正在扫描") {
+		t.Fatalf("没扫完：%v", resp)
+	}
+	srv.home.market.ScanNow(ctx)
+	// 行业没同步：给出修复动作。
+	resp = getJSON(t, h, cookies, "/api/market/cloud").(map[string]any)
+	if resp["available"] != false || resp["fix"] != "sync.boards" {
+		t.Fatalf("缺行业分类：%v", resp)
+	}
+	seedCloudBoards(t, st, now)
+	if err := st.SaveNames(ctx, map[string]string{"601398": "工商银行", "600036": "招商银行", "688981": "中芯国际", "300750": "宁德时代"}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	resp = getJSON(t, h, cookies, "/api/market/cloud").(map[string]any)
+	if resp["available"] != true || resp["scope"] != "all" || resp["size"] != "mv" {
+		t.Fatalf("全图：%v", resp)
+	}
+	counts := resp["counts"].(map[string]any)
+	if counts["l1"] != 3.0 || counts["l2"] != 3.0 || counts["stocks"] != 4.0 {
+		t.Fatalf("层级计数：%v", counts)
+	}
+	if f, _ := resp["fields"].([]any); len(f) != 8 || f[0] != "code" || f[7] != "amp" {
+		t.Fatalf("字段说明：%v", resp["fields"])
+	}
+	var bank map[string]any
+	for _, g := range resp["groups"].([]any) {
+		if g.(map[string]any)["code"] == "881385" {
+			bank = g.(map[string]any)
+		}
+	}
+	if bank == nil || bank["name"] != "银行" || bank["est"] != false || math.Abs(bank["pct"].(float64)+0.01) > 1e-9 {
+		t.Fatalf("一级银行用类型 7 行情：%v", bank)
+	}
+	child := bank["children"].([]any)[0].(map[string]any)
+	if child["code"] != "881386" || child["est"] != false || len(child["stocks"].([]any)) != 2 {
+		t.Fatalf("二级全国性银行：%v", child)
+	}
+	row := child["stocks"].([]any)[0].([]any)
+	if len(row) != 8 || row[1] == "" {
+		t.Fatalf("个股数组带名称：%v", row)
+	}
+	summary := resp["summary"].(map[string]any)
+	if summary["up"] != 2.0 || summary["down"] != 1.0 || summary["flat"] != 1.0 {
+		t.Fatalf("范围汇总：%v", summary)
+	}
+	if _, ok := summary["amountCompare"]; !ok {
+		t.Fatal("全图给出较昨日同时（沪深两市）")
+	}
+	scopes := resp["scopes"].([]any)
+	if len(scopes) != len(cloudScopes) {
+		t.Fatalf("左栏范围：%v", scopes)
+	}
+	for _, sc := range scopes {
+		v := sc.(map[string]any)
+		switch v["key"] {
+		case "hs300":
+			if v["available"] != true || v["count"] != 2.0 || v["source"] != "csindex" {
+				t.Fatalf("沪深300：%v", v)
+			}
+		case "a500":
+			if v["available"] != false || !strings.Contains(v["reason"].(string), "暂时取不到") {
+				t.Fatalf("中证A500 取不到要写原因、不给近似名单：%v", v)
+			}
+		case "cyb":
+			if v["count"] != 1.0 {
+				t.Fatalf("创业板：%v", v)
+			}
+		}
+	}
+
+	// 同一轮快照第二次请求走缓存；接受 gzip 时直接给预压缩字节。
+	r := httptest.NewRequest("GET", "http://localhost/api/market/cloud", nil)
+	r.RemoteAddr = "10.0.0.1:1234"
+	r.Header.Set("Accept-Encoding", "gzip")
+	for _, c := range cookies {
+		r.AddCookie(c)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("gzip：%d %v", w.Code, w.Header())
+	}
+	zr, err := gzip.NewReader(w.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, _ := io.ReadAll(zr)
+	var gz map[string]any
+	if err := json.Unmarshal(plain, &gz); err != nil || gz["available"] != true {
+		t.Fatalf("gzip 内容：%v %v", err, gz["available"])
+	}
+
+	resp = getJSON(t, h, cookies, "/api/market/cloud?scope=hs300&size=float").(map[string]any)
+	if resp["available"] != true || resp["counts"].(map[string]any)["stocks"] != 2.0 || resp["size"] != "float" {
+		t.Fatalf("沪深300 范围：%v", resp)
+	}
+	if _, ok := resp["summary"].(map[string]any)["amountCompare"]; ok {
+		t.Fatal("非全图范围不给较昨日同时")
+	}
+	resp = getJSON(t, h, cookies, "/api/market/cloud?scope=a500").(map[string]any)
+	if resp["available"] != false || !strings.Contains(resp["reason"].(string), "其余范围照常") {
+		t.Fatalf("中证A500 不可用：%v", resp)
+	}
+	resp = getJSON(t, h, cookies, "/api/market/cloud?scope=mine").(map[string]any)
+	if resp["available"] != false || !strings.Contains(resp["reason"].(string), "自选") {
+		t.Fatalf("没有自选：%v", resp)
+	}
+	if err := st.WatchStock(ctx, store.SecStock, "300750", now); err != nil {
+		t.Fatal(err)
+	}
+	resp = getJSON(t, h, cookies, "/api/market/cloud?scope=mine&size=amount").(map[string]any)
+	if resp["available"] != true || resp["counts"].(map[string]any)["stocks"] != 1.0 {
+		t.Fatalf("自选范围：%v", resp)
+	}
+	for _, bad := range []string{"/api/market/cloud?scope=hk", "/api/market/cloud?size=pe"} {
+		if w := do(h, "GET", bad, "", cookies, ""); w.Code != http.StatusBadRequest {
+			t.Fatalf("%s：HTTP %d", bad, w.Code)
+		}
+	}
+
+	// 浮窗：子行业成分 + 迷你分时（数组与成分一一对应）。
+	sec := getJSON(t, h, cookies, "/api/market/cloud/sector?code=881386").(map[string]any)
+	if sec["available"] != true || sec["name"] != "全国性银行" || sec["level"] != 2.0 || sec["up"] != 1.0 || sec["down"] != 1.0 {
+		t.Fatalf("子行业：%v", sec)
+	}
+	if p := sec["parent"].(map[string]any); p["code"] != "881385" || p["name"] != "银行" {
+		t.Fatalf("上一级：%v", p)
+	}
+	if len(sec["stocks"].([]any)) != 2 || len(sec["spark"].([]any)) != 2 {
+		t.Fatalf("成分与分时一一对应：%v / %v", sec["stocks"], sec["spark"])
+	}
+	l1 := getJSON(t, h, cookies, "/api/market/cloud/sector?code=881385").(map[string]any)
+	if l1["level"] != 1.0 || len(l1["stocks"].([]any)) != 2 {
+		t.Fatalf("一级行业成分：%v", l1)
+	}
+	if w := do(h, "GET", "/api/market/cloud/sector?code=999999", "", cookies, ""); w.Code != http.StatusNotFound {
+		t.Fatalf("未知行业：HTTP %d", w.Code)
+	}
+}
+
+func seedCloudBoards(t *testing.T, st *store.Store, now time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	res := store.BoardSyncResult{
+		Boards: []store.Board{
+			{Code: "881385", Name: "银行", Kind: store.BoardIndustryL1},
+			{Code: "881318", Name: "电子", Kind: store.BoardIndustryL1},
+			{Code: "881260", Name: "电力设备", Kind: store.BoardIndustryL1},
+			{Code: "881386", Name: "全国性银行", Kind: store.BoardIndustry},
+			{Code: "881319", Name: "半导体", Kind: store.BoardIndustry},
+			{Code: "881262", Name: "电池", Kind: store.BoardIndustry},
+		},
+		Members: map[string][]string{
+			"881385": {"601398", "600036"}, "881318": {"688981"}, "881260": {"300750"},
+			"881386": {"601398", "600036"}, "881319": {"688981"}, "881262": {"300750"},
+		},
+		SyncedBoards:  []string{"881385", "881318", "881260", "881386", "881319", "881262"},
+		CompleteKinds: []string{store.BoardIndustryL1, store.BoardIndustry},
+		UpdatedAt:     now.UnixMilli(),
+	}
+	if err := st.ReplaceBoardSync(ctx, res); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DeriveIndustryParents(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
