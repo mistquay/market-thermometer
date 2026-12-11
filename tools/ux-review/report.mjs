@@ -75,7 +75,7 @@ export function renderReport(run) {
     }
     if (r.requests?.length) {
       push('', '每次导航的请求（外壳 / API / 长连接）：', '')
-      for (const q of r.requests) push(`- ${q.label}（${q.hash || '—'}）：外壳 ${q.shell}、API ${q.api}、长连接 ${q.stream}${q.duplicates?.length ? `；外壳重复：${q.duplicates.map((p) => p.replace('/api/', '')).join('、')}` : ''}`)
+      for (const q of r.requests) push(`- ${q.label}（${q.hash || '—'}）：外壳 ${q.shell}${q.shell > 1 && q.shellByPath ? `（${Object.keys(q.shellByPath).map((p) => p.replace('/api/', '')).join('、')}）` : ''}${q.pageOwn ? `（另有页面自身请求落在外壳路径 ${q.pageOwn} 个）` : ''}、API ${q.api}、长连接 ${q.stream}${q.duplicates?.length ? `；外壳重复：${q.duplicates.map((p) => p.replace('/api/', '')).join('、')}` : ''}`)
     }
     const findings = []
     if (r.firstScreen && !r.firstScreen.pass) findings.push(`[${autoFindingSeverity('firstScreen')}] 首屏缺 ${r.firstScreen.missing.join('、')}`)

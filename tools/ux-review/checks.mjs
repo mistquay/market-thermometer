@@ -215,6 +215,7 @@ export const ITEM_LEVEL_BLOCKS = new Set([
   'module-enable', 'settings-group', 'run-backtest', 'factor-research-tab', 'conclusion', 'panel-conclusion', 'track-record',
   'search', 'market-status', 'health-dot', 'news-bell', 'research-summary', 'rebalance', 'condition-chip', 'cloud-tile',
   'ai-cite', 'undo', 'timing-zero-reason', 'conclusion-overview', 'position-verdict',
+  'ma-periods', // v4 P17：K 线工具栏里的均线周期下拉，是控件不是面板
 ])
 
 /**
@@ -278,11 +279,23 @@ export function evaluateSettingsGroup({ group = '', saveButtons = [], fileInputs
 // v4 P0：每次导航的外壳请求数与首屏 API 数（方案 10.2、10.4）。
 // ---------------------------------------------------------------------------
 
-/** 外壳接口：每个页面都会发的那一批（方案 10.2 的 13 个 + P1 的 bootstrap）。按路径匹配，查询参数不计。 */
+/** 外壳接口的路径：每个页面都会发的那一批（方案 10.2 的 13 个 + P1 的 bootstrap + P16 的 pm）。 */
 export const SHELL_API_PATHS = [
   '/api/auth/status', '/api/config', '/api/modules', '/api/market/status', '/api/jobs/current', '/api/data/health',
-  '/api/news', '/api/news/counts', '/api/alerts/logs', '/api/alerts/watch-status', '/api/bootstrap',
+  '/api/news', '/api/news/counts', '/api/alerts/logs', '/api/alerts/watch-status', '/api/bootstrap', '/api/pm',
 ]
+/**
+ * v4 P17：外壳真正发出的请求（与 web/src/api/bootstrap.ts 的 BOOTSTRAP_COVERED 一致，查询参数按键名排序后精确匹配）。
+ * 页面自己的请求即使落在外壳路径上（资讯页的 /api/news 列表、看盘的 /api/alerts/logs?limit=50、数据健康的 /api/config、
+ * 模拟盘的 /api/news?codes=），也不算外壳，单独记为 pageOwn。/api/bootstrap 与 /api/news/counts 不看查询参数。
+ */
+export const SHELL_API_KEYS = [
+  '/api/auth/status', '/api/modules', '/api/market/status', '/api/jobs/current', '/api/data/health',
+  '/api/news?category=mine&collapse=cluster&limit=20&minImportance=1&unread=1',
+  '/api/news?category=all&collapse=cluster&limit=50&minImportance=2&unread=1',
+  '/api/alerts/watch-status', '/api/alerts/logs?limit=1', '/api/pm',
+]
+const SHELL_ANY_QUERY = ['/api/bootstrap', '/api/news/counts']
 /** 长连接与流式接口不计入首屏 API 数（SSE 一直挂着，计入会让数字随观察时长变化）。 */
 export const STREAM_API_PATHS = ['/api/stream', '/api/ai/chat', '/api/ai/stream']
 
@@ -296,27 +309,46 @@ function apiPath(url) {
   }
 }
 
+/** 路径 + 按键名排序的查询参数（与前端 canonicalPath 同一规则）。 */
+export function apiKey(url) {
+  try {
+    const u = new URL(url, 'http://x')
+    const path = u.pathname.replace(/\/+$/, '')
+    const params = [...u.searchParams].sort(([a, av], [b, bv]) => (a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0))
+    const query = new URLSearchParams(params).toString()
+    return query ? `${path}?${query}` : path
+  } catch {
+    return ''
+  }
+}
+
 /**
  * urls: 一次导航（goto 或点击）期间发出的请求 URL。
- * 返回 { api, shell, stream, shellByPath: { path: n }, duplicates: [path] }。
+ * 返回 { api, shell, stream, pageOwn, shellByPath: { key: n }, duplicates: [key] }。
+ * shell 只数外壳真正发出的请求（SHELL_API_KEYS 精确匹配 + bootstrap、news/counts）；
+ * 落在外壳路径上但查询参数不同的页面自身请求记入 pageOwn，不算外壳（v4 P17 修正口径）。
  */
 export function classifyApiRequests(urls) {
   let api = 0
   let shell = 0
   let stream = 0
+  let pageOwn = 0
   const shellByPath = {}
   for (const url of urls ?? []) {
     const path = apiPath(url)
     if (!path.startsWith('/api/')) continue
     if (STREAM_API_PATHS.some((p) => path === p || path.startsWith(`${p}/`))) { stream += 1; continue }
     api += 1
-    if (SHELL_API_PATHS.includes(path)) {
+    const key = SHELL_ANY_QUERY.includes(path) ? path : apiKey(url)
+    if (SHELL_ANY_QUERY.includes(path) || SHELL_API_KEYS.includes(key)) {
       shell += 1
-      shellByPath[path] = (shellByPath[path] ?? 0) + 1
+      shellByPath[key] = (shellByPath[key] ?? 0) + 1
+    } else if (SHELL_API_PATHS.includes(path)) {
+      pageOwn += 1
     }
   }
   const duplicates = Object.entries(shellByPath).filter(([, n]) => n > 1).map(([p]) => p)
-  return { api, shell, stream, shellByPath, duplicates }
+  return { api, shell, stream, pageOwn, shellByPath, duplicates }
 }
 
 /** 超出目标值的记 P2：外壳请求 >1（任意页面）；首页首屏 API >6。 */

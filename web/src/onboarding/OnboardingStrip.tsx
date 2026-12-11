@@ -1,9 +1,11 @@
+import { useEffect } from 'react'
 import { ArrowRight, ListChecks } from 'lucide-react'
 import { hashHref } from '../ui/stateViewsModel'
 import { useToast } from '../ui/Feedback'
+import { HelpTip } from '../ui/HelpTip'
 import { onboardingPlacement, onboardingProgress } from './onboardingModel'
 import type { OpenOnboardingDetail } from './OnboardingTopbar'
-import { OPEN_ONBOARDING_EVENT, updateOnboarding, useOnboarding } from './useOnboarding'
+import { OPEN_ONBOARDING_EVENT, refreshOnboardingOnReturn, updateOnboarding, useOnboarding } from './useOnboarding'
 
 const openPanel = (detail: OpenOnboardingDetail = {}) => window.dispatchEvent(new CustomEvent(OPEN_ONBOARDING_EVENT, { detail }))
 
@@ -14,6 +16,8 @@ const openPanel = (detail: OpenOnboardingDetail = {}) => window.dispatchEvent(ne
 export function OnboardingStrip() {
   const { data: state } = useOnboarding(true)
   const toast = useToast()
+  // 回到首页时重取进度：在设置页调了通知阈值、在别处加了自选后，上手条不再停在旧的“下一步”。
+  useEffect(() => { refreshOnboardingOnReturn() }, [])
   if (onboardingPlacement(state) !== 'strip') return null
   const progress = onboardingProgress(state)
   const pct = progress.total ? Math.round((progress.done / progress.total) * 100) : 0
@@ -23,7 +27,7 @@ export function OnboardingStrip() {
   }
 
   return (
-    <section className="onb-strip" data-ux-block="onboarding" aria-label={`上手清单 ${progress.done}/${progress.total}`}>
+    <section className="onb-strip" data-ux-block="onboarding" data-help-key="onboarding" aria-label={`上手清单 ${progress.done}/${progress.total}`}>
       <ListChecks className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden />
       <strong>上手清单 {progress.done}/{progress.total}</strong>
       <span className="onb-bar" aria-hidden><i style={{ width: `${pct}%` }} /></span>
@@ -37,6 +41,8 @@ export function OnboardingStrip() {
           </span>
         )}
       <span className="onb-strip-actions">
+        {/* 上手条自己的 ⓘ 放在右侧操作区，不挨着“下一步：读懂仓位建议（点开 ⓘ）”，免得误点成这一个。 */}
+        <HelpTip helpKey="onboarding" label="上手清单" />
         <button type="button" className="btn btn-ghost" onClick={() => openPanel()}>每天看哪里 · 全部 {progress.total} 项</button>
         {progress.complete
           ? <button type="button" className="btn btn-ghost" onClick={() => update({ dismissed: true }, '已隐藏上手清单，可从顶栏 ? 重新打开')}>不再显示</button>

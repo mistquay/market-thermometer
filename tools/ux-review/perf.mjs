@@ -113,7 +113,7 @@ async function measure(context, key, def, mode, round) {
     const api = classifyApiRequests(urls)
     Object.assign(sample, {
       landed: m.hash, dcl: m.dcl, ttfb: m.ttfb, tls: m.tls, kb: Math.round(m.bytes / 1024), protocols: m.protocols,
-      requests: urls.filter((u) => !u.startsWith('data:')).length, shell: api.shell, api: api.api, stream: api.stream,
+      requests: urls.filter((u) => !u.startsWith('data:')).length, shell: api.shell, pageOwn: api.pageOwn, api: api.api, stream: api.stream,
     })
     if (def.optional && m.hash.split('?')[0] !== def.hash) sample.skipped = `页面尚未上线（打开 ${def.hash} 落在 ${m.hash || '（空）'}）`
   } catch (err) {

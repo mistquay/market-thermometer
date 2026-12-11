@@ -394,10 +394,22 @@ export function scopeUnavailableText(view: Pick<CloudScopeView, 'key' | 'name' |
   return `${view.name}暂时没有数据`
 }
 
-/** “较昨日同时 +461 亿 放量”；不可比时说明原因，不编数。 */
+/**
+ * “较昨日同时 +461 亿 放量”；没有同一时刻曲线时与今日页市场带同一口径：收盘后（final）比上一交易日全天，
+ * 盘中只写上一交易日全天（不拿半天和全天比）；都没有时说明原因，不编数。
+ */
 export function amountCompareText(cmp: CloudAmountCompare | undefined): { text: string; tone: '' | 'up' | 'down' } {
   if (!cmp) return { text: '较昨日同时：只有全市场口径', tone: '' }
-  if (!cmp.comparable || cmp.delta == null) return { text: cmp.prevDay ? '较昨日同时：上一交易日同一时刻的数据还没攒够' : '较昨日同时：暂无上一交易日数据', tone: '' }
+  if (!cmp.comparable || cmp.delta == null) {
+    if (cmp.prevTotal && cmp.prevTotal > 0) {
+      if (cmp.final && cmp.today > 0) {
+        const delta = cmp.today - cmp.prevTotal
+        return { text: `较上一交易日全天 ${delta >= 0 ? '+' : ''}${moneyText(delta)} ${delta >= 0 ? '放量' : '缩量'}`, tone: delta >= 0 ? 'up' : 'down' }
+      }
+      return { text: `上一交易日全天 ${moneyText(cmp.prevTotal)}（同一时刻的数据还没攒够）`, tone: '' }
+    }
+    return { text: cmp.prevDay ? '较昨日同时：上一交易日同一时刻的数据还没攒够' : '较昨日同时：暂无上一交易日数据', tone: '' }
+  }
   const word = cmp.delta >= 0 ? '放量' : '缩量'
   return { text: `较昨日同时 ${cmp.delta >= 0 ? '+' : ''}${moneyText(cmp.delta)} ${word}`, tone: cmp.delta >= 0 ? 'up' : 'down' }
 }

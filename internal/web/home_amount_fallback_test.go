@@ -46,3 +46,28 @@ func TestHomeBreadthPrevDayFallback(t *testing.T) {
 		t.Fatalf("周六扫到的是周五收盘（已是全天），和周四全天比，不和周五自己比：%v", amount)
 	}
 }
+
+// v4 P17：云图左栏“较昨日同时”与今日页市场带同一兜底：周六打开时云图不再写“暂无上一交易日数据”，
+// 而是和今日页一样比上一交易日全天（final）；盘中只给上一交易日全天，不比放量缩量。
+func TestCloudAmountComparePrevDayFallback(t *testing.T) {
+	srv, _, st := newTestServerWithStore(t)
+	row := func(date string, amount float64) ds.StockExt {
+		return ds.StockExt{Date: date, Open: 10, High: 11, Low: 9, Volume: 1e6, Amount: amount}
+	}
+	if err := st.SaveStockExt(t.Context(), map[string][]ds.StockExt{
+		"600000": {row("2026-12-10", 6e11), row("2026-12-11", 7e11)}, "000001": {row("2026-12-10", 5e11), row("2026-12-11", 5e11)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	breadth := job.HomeBreadth{AmountSH: 7e11, AmountSZ: 5e11}
+	srv.now = func() time.Time { return at("2026-12-11", 10, 30) }
+	cmp := srv.cloudAmountCompare(&job.HomeMarketSnapshot{AsOf: at("2026-12-11", 10, 30), Day: "2026-12-11", Breadth: breadth})
+	if cmp["prevSource"] != "daily" || cmp["prevTotal"] != 11e11 || cmp["comparable"] != false || cmp["final"] != nil {
+		t.Fatalf("盘中只给上一交易日全天：%v", cmp)
+	}
+	srv.now = func() time.Time { return at("2026-12-12", 10, 0) }
+	cmp = srv.cloudAmountCompare(&job.HomeMarketSnapshot{AsOf: at("2026-12-12", 10, 0), Day: "2026-12-12", Breadth: breadth})
+	if cmp["prevDay"] != "2026-12-10" || cmp["prevTotal"] != 11e11 || cmp["final"] != true || cmp["today"] != 12e11 {
+		t.Fatalf("周六：周五全天和周四全天比：%v", cmp)
+	}
+}

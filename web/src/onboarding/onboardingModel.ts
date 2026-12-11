@@ -176,3 +176,21 @@ export function withMarks(state: OnboardingState, keys: readonly OnboardingKey[]
   for (const key of keys) if (!done[key]) done[key] = at
   return { ...state, done }
 }
+
+/**
+ * v4 P17：回到首页时上手条要不要重新取进度。加自选、调通知阈值、配 AI 这几项由服务端按真实数据判断，
+ * 在别的页面做完后本地缓存不会自己变；缓存已有数据且超过 10 秒就重取。第一次加载（没有缓存）仍按空闲后取，不占首屏。
+ */
+export const RETURN_REFRESH_MS = 10_000
+export function shouldRefreshOnReturn(updatedAt: number, now: number): boolean {
+  return updatedAt > 0 && now - updatedAt > RETURN_REFRESH_MS
+}
+
+/**
+ * v4 P17：停留计时到点时地址里还没有证券代码，要不要再等一会儿。看盘页从 #/watch 打开时，取到自选后才用
+ * replaceState 把默认证券写进地址（不触发 hashchange），所以只在看盘页每秒重看一次，最多 5 次。
+ */
+export const QUOTE_MARK_RETRIES = 5
+export function shouldRetryRouteMark(page: string, retries: number): boolean {
+  return page === 'quote' && retries < QUOTE_MARK_RETRIES
+}

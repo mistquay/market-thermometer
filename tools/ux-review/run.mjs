@@ -108,7 +108,7 @@ class Session {
   async recordRequests(label) {
     const hash = await this.page.evaluate(() => location.hash).catch(() => '')
     const stats = classifyApiRequests(this.navUrls)
-    this.requests.push({ label, hash, api: stats.api, shell: stats.shell, stream: stats.stream, duplicates: stats.duplicates, findings: requestBudgetFindings(stats, { hash }) })
+    this.requests.push({ label, hash, api: stats.api, shell: stats.shell, pageOwn: stats.pageOwn, stream: stats.stream, shellByPath: stats.shellByPath, duplicates: stats.duplicates, findings: requestBudgetFindings(stats, { hash }) })
   }
 
   /** 以登录后的会话读一个只读接口（与页面共享 Cookie）。失败返回 null。 */
