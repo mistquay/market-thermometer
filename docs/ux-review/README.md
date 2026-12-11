@@ -104,7 +104,7 @@ v4 P0 按方案 11.4 加了下面几项（同样在 `checks.mjs`，单测在同�
 | AI 卡片 | AI 卡片（`data-ux-block="ai-insight"`，或写着“AI 解读 / 规则摘要”的小标签所在面板）要么有引用标记（P2 `AIInsight` 的引用小按钮：`aria-describedby` 指向 `role=tooltip`；也认 `[data-cite]`、`[data-citation]`、`data-ux-block="ai-cite"`、`sup`），要么是规则版（卡片头 `data-insight-mode="rule"`，或文字“规则摘要”） | P1 |
 | 设置页保存按钮 | 设置页每个分组里，可见且文字含“保存”的按钮 ≤1 个（“保存后立即生效”这类说明文字不算） | P2 |
 | 英文原生文件框 | 可见、有尺寸、不透明且没用 `sr-only` 隐藏的 `input[type=file]`（浏览器会画出 “Choose File / No file chosen”），任何页面都检查 | P2 |
-| 外壳请求与首屏 API | 每次导航（`goto` 或点击）期间发出的请求：外壳接口（`auth/status`、`config`、`modules`、`market/status`、`jobs/current`、`data/health`、`news`、`news/counts`、`alerts/logs`、`alerts/watch-status`、`bootstrap`，重复的都计入）>1 个；首页首屏 API（不含 `/api/stream` 与 AI 流）>6 个。注意资讯页自己的 `/api/news` 也按外壳计，资讯页的外壳数偏高 1–2 个 | P2 |
+| 外壳请求与首屏 API | 每次导航（`goto` 或点击）期间发出的请求：外壳请求（`bootstrap`、`news/counts`，以及 bootstrap 覆盖清单里的外壳回落请求：`auth/status`、`modules`、`market/status`、`jobs/current`、`data/health`、铃铛的两条 `news`、`alerts/watch-status`、`alerts/logs?limit=1`、`pm`，按路径 + 排序后的查询参数精确匹配，与 `web/src/api/bootstrap.ts` 的 `BOOTSTRAP_COVERED` 一致，重复的都计入）>1 个；首页首屏 API（不含 `/api/stream` 与 AI 流）>6 个。v4 P17 起，页面自己的请求即使落在外壳路径上（资讯页的 `/api/news` 列表、看盘的 `/api/alerts/logs?limit=50`、数据健康的 `/api/config`、模拟盘的 `/api/news?codes=`）也不算外壳，单独记“页面自身请求”；P17 之前的报告按路径计数，外壳数偏高 1–2 个 | P2 |
 
 ## 6. 页面标记约定（`data-ux-block`）
 

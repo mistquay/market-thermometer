@@ -24,7 +24,9 @@ import {
   runPageChecks,
   summarizePerf,
   zeroWallStats,
+  SHELL_API_KEYS,
 } from '../../tools/ux-review/checks.mjs'
+import { BOOTSTRAP_COVERED, canonicalPath } from './api/bootstrap.ts'
 import { renderPerfReport, renderReport } from '../../tools/ux-review/report.mjs'
 import { SCENARIOS } from '../../tools/ux-review/scenarios.mjs'
 
@@ -255,18 +257,35 @@ test('设置页：每组保存按钮 ≤1，原生英文文件框单独记', () 
 })
 
 test('外壳请求与首屏 API：重复请求计入，SSE 不计入，超目标记 P2', () => {
+  const bellMine = '/api/news?unread=1&limit=20&category=mine&minImportance=1&collapse=cluster' // 参数顺序不同也算同一个外壳请求
   const urls = [
-    '/api/auth/status', '/api/config', '/api/modules', '/api/modules', '/api/news?limit=50', '/api/news?important=1',
+    '/api/auth/status', '/api/config', '/api/modules', '/api/modules', bellMine, bellMine,
     '/api/news/counts', '/api/news/counts?since=1', '/api/home/market', '/api/stream?mux=1&topics=quotes', '/assets/index.js',
   ].map((u) => `http://127.0.0.1:1${u}`)
   const stats = classifyApiRequests(urls)
-  assert.equal(stats.shell, 8)
+  assert.equal(stats.shell, 7)
+  assert.equal(stats.pageOwn, 1) // /api/config 是数据健康等页面自己的请求，不算外壳
   assert.equal(stats.api, 9)
   assert.equal(stats.stream, 1)
-  assert.deepEqual(stats.duplicates.sort(), ['/api/modules', '/api/news', '/api/news/counts'])
+  assert.deepEqual(stats.duplicates.sort(), ['/api/modules', '/api/news/counts', '/api/news?category=mine&collapse=cluster&limit=20&minImportance=1&unread=1'])
   assert.deepEqual(requestBudgetFindings(stats, { hash: '#/today' }).map((f) => f.kind), ['shellRequests', 'firstScreenApi'])
   assert.deepEqual(requestBudgetFindings(stats, { hash: '#/screener' }).map((f) => f.kind), ['shellRequests'])
   assert.deepEqual(requestBudgetFindings(classifyApiRequests(['/api/bootstrap', '/api/home/bundle']), { hash: '#/today' }), [])
+})
+
+test('外壳请求口径（v4 P17）：页面自身请求落在外壳路径上不算外壳', () => {
+  // 资讯页列表、看盘告警、数据健康配置、模拟盘持仓资讯：都是页面自己的请求。
+  const urls = ['/api/bootstrap?since=1', '/api/news?category=all&limit=50', '/api/alerts/logs?limit=50', '/api/config', '/api/news?codes=600519']
+  const stats = classifyApiRequests(urls.map((u) => `http://127.0.0.1:1${u}`))
+  assert.equal(stats.shell, 1)
+  assert.equal(stats.pageOwn, 4)
+  assert.deepEqual(requestBudgetFindings(stats, { hash: '#/news' }), [])
+  // 外壳回落请求（bootstrap 某项超时后单独发出）仍按外壳计。
+  assert.equal(classifyApiRequests(['/api/bootstrap', '/api/alerts/logs?limit=1', '/api/pm']).shell, 3)
+})
+
+test('外壳请求口径与前端 bootstrap 覆盖清单一致', () => {
+  assert.deepEqual([...SHELL_API_KEYS].sort(), BOOTSTRAP_COVERED.map(canonicalPath).sort())
 })
 
 test('性能统计：中位数与 P75（线性插值），按页面 × 上下文汇总并对照 10.4 目标', () => {
