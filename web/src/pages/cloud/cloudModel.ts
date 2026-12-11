@@ -94,9 +94,11 @@ export function rowReader(fields: string[] | undefined, plain?: Record<string, s
   const idx = { code: at('code'), name: at('name'), pct: at('pct'), price: at('price'), amount: at('amount'), mv: at('mv'), floatMv: at('floatMv'), amp: at('amp') }
   return (row: CloudStockRow) => {
     const code = String(row[idx.code] ?? '')
+    const nm = splitExchangeName(String((idx.name >= 0 ? row[idx.name] : '') ?? ''), plain?.[code])
     return {
     code,
-    ...splitExchangeName(String((idx.name >= 0 ? row[idx.name] : '') ?? ''), plain?.[code]),
+    // 没有临时前缀时只带 name（不多出空字段）。
+    ...(nm.prefix ? nm : { name: nm.name }),
     pct: idx.pct >= 0 ? numOrNull(row[idx.pct]) : null,
     price: idx.price >= 0 ? numOrNull(row[idx.price]) : null,
     amount: (idx.amount >= 0 ? numOrNull(row[idx.amount]) : null) ?? 0,
