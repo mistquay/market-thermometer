@@ -635,4 +635,7 @@ export const api = {
   onboarding: (signal?: AbortSignal) => request<OnboardingResp>('GET', '/api/onboarding', undefined, signal),
   updateOnboarding: (body: OnboardingUpdate) => request<OnboardingResp>('PUT', '/api/onboarding', body),
   watchPreview: (text: string) => request<WatchPreviewResp>('POST', '/api/onboarding/watch-preview', { text }),
+  // ---- v4 P18：首页云图小图只取每个二级行业面积最大的前 N 只（复评 P2-5）----
+  marketCloudTop: (top: number, signal?: AbortSignal) =>
+    request<MarketCloud>('GET', `/api/market/cloud?scope=all&size=mv&top=${top}`, undefined, signal),
 }

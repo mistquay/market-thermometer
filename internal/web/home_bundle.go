@@ -27,6 +27,8 @@ const (
 	homeBundleDetachedMax = 20 * time.Second
 	// homeBundleOverviewRecent：仓位卡的股债利差小图只画近 60 个交易日。
 	homeBundleOverviewRecent = 60
+	// homeBundleCloudTop：云图小图每个二级行业只画前 12 只，只取这么多（v4 P18，复评 P2-5）。
+	homeBundleCloudTop = 12
 )
 
 type homeBundleResponse struct {
@@ -48,7 +50,7 @@ func (s *Server) homeBundleSources() []homeBundleSource {
 		{"overview", fmt.Sprintf("/api/overview?recent=%d", homeBundleOverviewRecent), s.overview},
 		{"track", "/api/track-record?horizon=20&kind=position&subject=", s.trackRecord},
 		{"health", "/api/data/health", s.bootstrapHealth},
-		{"cloud", "/api/market/cloud?scope=all&size=mv", s.marketCloud},
+		{"cloud", fmt.Sprintf("/api/market/cloud?scope=all&size=mv&top=%d", homeBundleCloudTop), s.marketCloud},
 		{"brief", "/api/ai/insight?kind=" + todayBriefKind + "&subject=auto", s.aiInsightGet},
 	}
 }

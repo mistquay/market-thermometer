@@ -398,6 +398,14 @@ export function cloudQueryKey(scope: CloudScopeKey, size: CloudSizeKey): string 
   return `market-cloud:${scope}:${size}`
 }
 
+/** v4 P18（复评 P2-5）：首页小图每个二级行业只画面积最大的 12 只，接口也只取这么多（top=12）。 */
+export const COMPACT_TOP = 12
+
+/** 首页小图的共享缓存 key（只有每个二级行业前 12 只，不能当全图用：云图页拿它只做先画出来的占位）。 */
+export function cloudCompactKey(): string {
+  return `market-cloud:all:mv:top${COMPACT_TOP}`
+}
+
 /** 轮询间隔：交易时段 60 秒（与全市场扫描同频）；还在扫描（没有快照、也不是缺行业分类）时 10 秒；其余不轮询。 */
 export function cloudPollMs(data: Pick<MarketCloud, 'phase' | 'available' | 'fix' | 'asOf'> | null | undefined): number | null {
   if (!data) return null

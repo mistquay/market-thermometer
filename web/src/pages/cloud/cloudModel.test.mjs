@@ -350,3 +350,17 @@ test('cloud tiles drop exchange name prefixes and keep them for the tooltip', as
   assert.match(exchangePrefixNote(d.stocks.get('601988')), /XD中国银.*除息日/)
   assert.equal(exchangePrefixNote({ name: '中国银行' }), '')
 })
+
+// v4 P18（复评 P2-5、P2-3）：首页小图用自己的缓存 key（只有前 12 只），不能占用全图的 key；云图页只拿它做先画出来的占位。
+test('compact cloud has its own cache key and the page uses it only as a placeholder', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { cloudCompactKey, cloudQueryKey, COMPACT_TOP } = await import('./cloudModel.ts')
+  assert.equal(COMPACT_TOP, 12)
+  assert.notEqual(cloudCompactKey(), cloudQueryKey('all', 'mv'))
+  const today = readFileSync(new URL('../today/TodayPage.tsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(today, /cloudQueryKey\(/, 'today page must not write the compact payload under the full-cloud key')
+  const compact = readFileSync(new URL('./CloudCompact.tsx', import.meta.url), 'utf8')
+  assert.match(compact, /cloudCompactKey\(\)/)
+  const page = readFileSync(new URL('./CloudPage.tsx', import.meta.url), 'utf8')
+  assert.match(page, /queryCache\.get<MarketCloud>\(cloudCompactKey\(\)\)/)
+})
