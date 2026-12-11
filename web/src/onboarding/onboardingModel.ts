@@ -56,8 +56,8 @@ export const ONBOARDING_ITEMS: readonly OnboardingItem[] = [
     href: pageHref('overview'), hrefLabel: '去首页',
   },
   {
-    key: 'cloud', title: '打开云图看一次',
-    why: '一眼看清今天哪些行业、哪些股票在涨在跌，跟上强势方向，回避一起走弱的板块。',
+    key: 'cloud', title: '看懂大盘云图',
+    why: '打开云图看一次：面积是市值、颜色是涨跌，一眼看清今天哪些行业、哪些股票在涨在跌，跟上强势方向，回避一起走弱的板块。',
     href: pageHref('cloud'), hrefLabel: '打开云图', page: 'cloud',
   },
   {

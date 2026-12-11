@@ -16,7 +16,7 @@ export const WHATS_NEW: readonly WhatsNewRelease[] = [
     items: [
       {
         title: '上手清单与“每天看哪里”',
-        detail: '顶栏“上手”列出上手要做的几件事，做了自动打勾；里面写清开盘前、盘中、收盘后各看哪一页，每一块怎么帮你决定买卖。',
+        detail: '顶栏“上手”列出上手要做的几件事，做了自动打勾；里面写清开盘前、盘中、收盘后各看哪一页，每一块怎么帮你决定买卖。忘了怎么用时按 ? 看“这页怎么用”，Ctrl K 能搜到功能、动作和设置项。',
         href: pageHref('overview'), linkLabel: '去今日',
       },
       {
@@ -25,9 +25,9 @@ export const WHATS_NEW: readonly WhatsNewRelease[] = [
         href: pageHref('news'), linkLabel: '去资讯',
       },
       {
-        title: 'Ctrl K 能搜功能、动作和设置项',
-        detail: '搜“加自选”“设告警”“通知”都能直接到位；在页面空白处按 ? 打开快捷键与“这页怎么用”。',
-        href: pageHref('overview'), linkLabel: '知道了',
+        title: '大盘云图',
+        detail: '新的一级入口“云图”：行业、子行业到个股三层，面积是市值、颜色是涨跌，悬停看走势与成分排行，点一下进看盘。',
+        href: pageHref('cloud'), linkLabel: '打开云图',
       },
     ],
   },
