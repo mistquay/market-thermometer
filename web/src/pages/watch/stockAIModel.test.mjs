@@ -86,7 +86,7 @@ test('rule-mode diagnosis shows five dated sections, the rule badge and a config
 })
 
 test('AI-mode diagnosis offers regenerate / follow-up and escapes untrusted basis text', () => {
-  const html = render({ insight: insight({ mode: 'ai', configured: true, model: 'some-model', fallback: '' }), basisOpen: true, onFollowUp: () => {}, onRegenerate: () => {} })
+  const html = render({ insight: insight({ mode: 'ai', configured: true, model: 'some-model', fallback: '', headline: '估值处在近 5 年高位[F2]，利润同比下滑。' }), basisOpen: true, onFollowUp: () => {}, onRegenerate: () => {} })
   assert.match(html, /AI 解读 · some-model · 生成于/)
   assert.match(html, /重新生成/)
   assert.match(html, /在对话中追问/)
