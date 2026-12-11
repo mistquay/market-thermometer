@@ -84,6 +84,7 @@ type Server struct {
 	configSaveMu   sync.Mutex   // 串行化整份配置与 AI 配置的读-改-写
 	aiToolsOnce    sync.Once
 	aiTools        *tools.Registry
+	aiInsight      aiInsightState // v4 P2 AI 解读生成器（懒加载）
 	startedAt      time.Time
 	allowedHosts   map[string]bool
 

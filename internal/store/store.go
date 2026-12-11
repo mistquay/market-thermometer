@@ -178,11 +178,13 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"appconfig", st.migrateAppConfig},
 		{"ai-usage", st.migrateAIUsage},
 		{"ai-chat", st.migrateAIChat},
+		{"ai-insight", st.migrateAIInsight}, // v4 P2 AI 解读缓存与按位置的每日上限
 		{"plugins", st.migratePlugins},
 		{"trade-calendar", st.migrateTradeCalendar},
 		{"source-health", st.migrateSourceHealth},
 		{"news", st.migrateNews},
 		{"tdx-boards", st.migrateBoards},
+		{"index-members", st.migrateIndexMembers}, // v4 P4 指数成分名单
 		{"news-category", st.migrateNewsCategory}, // 依赖 news 与 tdx-boards（行业板块名参与分类）
 		{"signal-log", st.migrateSignalLog},
 		{"duckdb-legacy", st.migrateLegacyToDuckDB},

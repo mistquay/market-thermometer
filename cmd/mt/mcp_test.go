@@ -63,7 +63,7 @@ func TestRunMCPOverStdioKeepsStdoutClean(t *testing.T) {
 		t.Fatalf("want 4 responses, got %d: %s", len(byID), out.String())
 	}
 	tools := byID["2"]["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 11 {
+	if len(tools) != 16 {
 		t.Fatalf("tools/list = %d", len(tools))
 	}
 	call := byID["3"]["result"].(map[string]any)

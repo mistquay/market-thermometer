@@ -29,6 +29,11 @@ func (s *Server) registerAuthRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/ai/screen/proposal", s.auth(s.aiScreenProposal))
 	// v4 P1：外壳首屏数据一次取齐（无需登录；未登录时只返回 auth，见 bootstrap.go）
 	api.HandleFunc("GET /api/bootstrap", s.bootstrap)
+	// v4 P2：AI 解读（事实包 + 引用核对 + 缓存 + 预算）与用量
+	api.HandleFunc("GET /api/ai/insight", s.auth(s.aiInsightGet))
+	api.HandleFunc("POST /api/ai/insight", s.auth(s.aiInsightPost))
+	api.HandleFunc("GET /api/ai/usage", s.auth(s.aiUsageGet))
+	api.HandleFunc("PUT /api/ai/usage/limits", s.auth(s.aiUsageLimitsSave))
 	// v4 P3：设置项即时生效（JSON Merge Patch，只放行可热生效的白名单路径，见 config_patch.go）
 	api.HandleFunc("PATCH /api/config", s.auth(s.configPatch))
 }
@@ -67,6 +72,9 @@ func (s *Server) registerResearchRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/params", s.auth(s.params))
 	api.HandleFunc("POST /api/params", s.auth(s.saveParams))
 	api.HandleFunc("DELETE /api/params/{version}", s.auth(s.deleteParams))
+	// v4 P4：云图数据（一级 → 二级 → 个股三层、范围与面积口径）与浮窗用的子行业成分 + 迷你分时。
+	api.HandleFunc("GET /api/market/cloud", s.auth(s.marketCloud))
+	api.HandleFunc("GET /api/market/cloud/sector", s.auth(s.marketCloudSector))
 }
 
 func (s *Server) registerBacktestRoutes(api *http.ServeMux) {

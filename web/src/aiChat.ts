@@ -166,6 +166,11 @@ export const TOOL_LABELS: Record<string, string> = {
   run_custom_backtest_preview: '自定义回测试算',
   run_multifactor_preview: '多因子试算',
   search_research_notes: '研究笔记检索',
+  get_track_record: '信号战绩',
+  get_market_cloud_summary: '行业云图摘要',
+  get_unusual_moves: '盘中异动',
+  get_market_news: '全市场重要资讯',
+  get_data_health: '数据健康',
 }
 
 export function toolLabel(name: string): string {

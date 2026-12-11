@@ -156,7 +156,7 @@ export const RESEARCH_PAGES: Record<string, PageHelpEntry> = {
       '直接提问；对话会保存在左侧，可以回来接着问。',
       'AI 回答里的数字都来自本地数据；不确定的地方以页面上的原始数据为准。',
     ],
-    blocks: [],
+    blocks: ['ai-insight'],
   },
   notes: {
     title: '研究笔记',

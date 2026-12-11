@@ -5,6 +5,7 @@ import { PRESET_CARDS, conversationMarkdown, noteTarget } from './aiChat'
 import { AIComposer, AIMessages, AINotConfiguredHint, saveAINote } from './ui/AIChatView'
 import { useAIChat, type ChatMessage } from './ui/useAIChat'
 import { useConfirm, useToast } from './ui/Feedback'
+import { AIInsightCard } from './ui/AIInsight'
 
 // P10-C1：全屏「AI 投研副驾」工作台（#/ai，可带 ?session=ID 打开指定会话）。
 
@@ -135,6 +136,8 @@ export default function AICopilot() {
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+          {/* v4 P2 示范位置：今日市场一句话（没配模型时显示规则摘要） */}
+          <div className="mb-3"><AIInsightCard kind="market_brief" subject="cn" title="今日市场一句话" className="rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] p-3" /></div>
           {(configured === false || chat.notConfigured) && <div className="mb-3"><AINotConfiguredHint message={chat.notConfigured} /></div>}
           {chat.loadError && <div className="mb-3 text-sm text-[var(--bad)]">{chat.loadError}</div>}
           {empty ? (
