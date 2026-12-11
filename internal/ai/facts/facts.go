@@ -79,6 +79,8 @@ type Pack struct {
 	AsOf    string   `json:"asOf,omitempty"`
 	Facts   []Fact   `json:"facts"`
 	Notes   []string `json:"notes,omitempty"`
+	// External 是外部不可信文本（新闻、公告标题等）：进模型前由调用方包进不可信分隔块，不参与数字核对。
+	External []string `json:"external,omitempty"`
 	// Empty 为 true 表示数据还没准备好（例如全市场扫描未完成），调用方应显示 Reason 而不是拼规则句。
 	Empty  bool   `json:"empty,omitempty"`
 	Reason string `json:"reason,omitempty"`
@@ -140,7 +142,7 @@ func (p *Pack) Hash() string {
 	for _, f := range p.Facts {
 		items = append(items, item{L: f.Label, V: strconv.FormatFloat(f.Value, 'g', 10, 64), U: f.Unit, T: f.Text})
 	}
-	notes := append([]string(nil), p.Notes...)
+	notes := append(append([]string(nil), p.Notes...), p.External...)
 	sort.Strings(notes)
 	raw, _ := json.Marshal(struct {
 		K, S string

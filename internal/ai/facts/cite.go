@@ -89,6 +89,21 @@ func Forbidden(text string) bool {
 	return false
 }
 
+// CiteIDs 按出现顺序返回文本里引用的事实编号（去重）。
+func CiteIDs(text string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, m := range citeRe.FindAllStringSubmatch(text, -1) {
+		for _, id := range citeIDRe.FindAllString(m[1], -1) {
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
 // Cite 核对 text 里的数字与引用。pack 为 nil 时视为空事实包（任何数字都对不上）。
 func Cite(text string, pack *Pack, opt Options) Result {
 	opt = opt.normalized()
