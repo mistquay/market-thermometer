@@ -76,6 +76,19 @@ func RecordSourceHealth(rawURL string, status int, elapsed time.Duration, failed
 	sourceHealth.pending[host] = sourceHealth.pending[host].Merge(d)
 }
 
+// RecordSourceEmpty 把该主机最近一次已按 200 记为成功的请求改记为失败：用于 HTTP 成功、但响应解析出 0 条有效数据
+// （例如键格式变化导致一个都没匹配上）的情况，避免数据健康中心把它显示为 100% 成功。请求数不变。
+func RecordSourceEmpty(rawURL string) {
+	host := SourceHealthHost(rawURL)
+	d := SourceHealth{Host: host, Successes: -1, Failures: 1, LastAt: time.Now()}
+	sourceHealth.Lock()
+	defer sourceHealth.Unlock()
+	item := sourceHealth.items[host]
+	d.LastStatus, d.LastMs = item.LastStatus, item.LastMs
+	sourceHealth.items[host] = item.Merge(d)
+	sourceHealth.pending[host] = sourceHealth.pending[host].Merge(d)
+}
+
 func sortedHealth(m map[string]SourceHealth) []SourceHealth {
 	out := make([]SourceHealth, 0, len(m))
 	for _, item := range m {
