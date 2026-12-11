@@ -59,7 +59,7 @@ func TestBuildIndustryHeat(t *testing.T) {
 	if !groups[0].Estimated || groups[0].Pct > -0.04 || groups[0].Pct < -0.06 {
 		t.Fatalf("电池板块没有指数行情时按成交额加权估算：%+v", groups[0])
 	}
-	if groups[1].Estimated || groups[1].Pct != 0.01 {
+	if groups[1].Estimated || groups[1].Pct < 0.0099 || groups[1].Pct > 0.0101 {
 		t.Fatalf("银行板块用板块指数：%+v", groups[1])
 	}
 	// 每块只细分 1 只，但自选里的 002074 也放进来。
