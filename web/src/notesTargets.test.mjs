@@ -26,7 +26,7 @@ test('security and Polymarket notes use the new canonical routes', () => {
   assert.equal(resolveHash(targetLink('fund:510300').href).page, 'quote')
   assert.equal(targetLink('ofund:000001').label, '场外基金 000001')
   const pm = targetLink('pm:will-x-happen')
-  assert.equal(pm.href, '#/research/predict/will-x-happen')
+  assert.equal(pm.href, '#/markets/predict/will-x-happen')
   assert.deepEqual(resolveHash(pm.href).rest, ['will-x-happen'])
   assert.equal(targetLink('market'), null)
   assert.equal(targetLink('stock:'), null)

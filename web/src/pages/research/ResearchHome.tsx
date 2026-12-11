@@ -10,7 +10,7 @@ const MODULE_SETTINGS_HREF = pageHref('settings', { tab: 'account' })
 
 /**
  * V16：研究区首页（#/research，方案第 5、6 节）。日常决策在“今日”，这里收纳深挖与验证用的研究工具：
- * 估值与历史、温度计实验室、因子研究、多策略母组合、AI 工作台、研究笔记，以及默认关闭的全球市场（加密、Polymarket，决策 D2）。
+ * 估值与温度计、估值与历史、温度计实验室、因子研究、多策略母组合、AI 工作台、研究笔记（v4 P5 起加密与 Polymarket 在一级入口“加密与预测”）。
  * 模块关闭的工具不隐藏，卡片上直接“启用”。
  */
 export default function ResearchHome() {
@@ -37,8 +37,8 @@ export default function ResearchHome() {
   if (!modules) return <SpinnerBlock className="min-h-[260px]" label="正在读取功能模块设置" />
 
   const groups = researchGroups(modules)
-  // 两列：左“估值与周期 + 模型与验证”，右“AI 与笔记 + 全球市场”，高度大致相当。
-  const columns = [groups.filter((group) => group.key === 'valuation' || group.key === 'model'), groups.filter((group) => group.key === 'tools' || group.key === 'global')]
+  // 两列：左“估值与周期 + 模型与验证”，右“AI 与笔记”。
+  const columns = [groups.filter((group) => group.key === 'valuation' || group.key === 'model'), groups.filter((group) => group.key === 'tools')]
 
   return (
     <div className="page" data-ux-block="research-home">
@@ -66,7 +66,7 @@ export default function ResearchHome() {
 
 function GroupPanel({ group, busy, onEnable }: { group: ResearchGroup; busy: string; onEnable: (card: ResearchCard) => void }) {
   return (
-    <section className="panel overflow-hidden" aria-label={group.title} data-ux-block={group.key === 'global' ? 'global-markets' : 'research-group'} data-group={group.key}>
+    <section className="panel overflow-hidden" aria-label={group.title} data-ux-block="research-group" data-group={group.key}>
       <div className="panel-head border-b border-[var(--line)]">
         <strong>{group.title}</strong>
         <span className="muted text-xs">{group.cards.length} 个工具</span>

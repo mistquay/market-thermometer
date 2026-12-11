@@ -126,7 +126,7 @@
   - **全局熔断**（`meta` 表 `pm.halt`，对模拟与以后的实盘都生效，预测页一键开关）。
 - **Web**：
   - 预测页首页：模拟盘面板（账户、全局熔断）；
-  - 账户页：`#/research/predict/acct/<id>`（旧地址 `#/predict/acct/<id>` 自动跳转）；
+  - 账户页：`#/markets/predict/acct/<id>`（旧地址 `#/predict/acct/<id>`、`#/research/predict/acct/<id>` 自动跳转）；
   - 事件详情：下单面板，先按实时盘口试算，再下单。
 - **策略回测**（下一步）：`Sim.BookOf` 可换成“决策时刻加延迟之后的第一张本地快照”，并用 `pm_spot` 作心跳。最近一次心跳太旧就拒单，不拿旧盘口成交，因为盘口按 hash 去重，“没变化”和“采集停了”在 `pm_book` 里分不出来。
 
