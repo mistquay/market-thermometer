@@ -20,7 +20,7 @@ function CiteChip({ id, fact }: { id: string; fact?: AIInsightFact }) {
         {id}
       </button>
       <span role="tooltip" id={tipId}
-        className="pointer-events-none invisible absolute bottom-full left-1/2 z-30 mb-1.5 w-60 max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] p-2.5 text-left text-xs leading-snug font-normal text-[var(--ink-2)] opacity-0 shadow-lg transition-opacity group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100">
+        className="pointer-events-none invisible absolute top-full left-1/2 z-30 mt-1.5 w-60 max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] p-2.5 text-left text-xs leading-snug font-normal text-[var(--ink-2)] opacity-0 shadow-lg transition-opacity group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100">
         {fact ? (
           <>
             <span className="block text-[var(--ink-3)]">{fact.label}</span>
@@ -51,7 +51,7 @@ function Basis({ insight }: { insight: AIInsight }) {
       <table className="table w-full">
         <thead>
           <tr className="text-left text-[var(--ink-3)]">
-            <th className="w-10 font-medium">编号</th>
+            <th className="w-12 font-medium whitespace-nowrap">编号</th>
             <th className="font-medium">事实</th>
             <th className="text-right font-medium">原值</th>
             <th className="hidden font-medium sm:table-cell">日期 · 来源</th>

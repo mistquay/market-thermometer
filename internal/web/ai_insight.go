@@ -327,8 +327,8 @@ func (s *Server) marketBriefPack(ctx context.Context, subject string) (*facts.Pa
 	}
 	if cloud, err := s.marketCloudSummary(ctx, 3); err == nil && cloud.Available {
 		const src = "通达信行业板块（全市场扫描汇总）"
-		p.Add(briefUpInd, float64(cloud.UpGroups), facts.UnitCount, asOf, src)
-		p.Add(briefDownInd, float64(cloud.DownGroups), facts.UnitCount, asOf, src)
+		p.Add(briefUpInd, float64(cloud.UpGroups), "个", asOf, src)
+		p.Add(briefDownInd, float64(cloud.DownGroups), "个", asOf, src)
 		for _, g := range cloud.TopGainers {
 			if g.PctPct > 0 {
 				p.Add(g.Name+briefGainerTag, g.PctPct, facts.UnitPct, asOf, src)
