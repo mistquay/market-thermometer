@@ -2,8 +2,10 @@ package job
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -474,4 +476,56 @@ func TestScoreNewsStockKeywordCapRequiresOnlyStockKeywords(t *testing.T) {
 	if got != 2 || !slices.Contains(tags, "reason:stock_keyword_cap") {
 		t.Fatalf("纯个股类命中应封顶 2 分：%d %v", got, tags)
 	}
+}
+
+type failingNewsSource struct {
+	name  string
+	calls atomic.Int32
+}
+
+func (s *failingNewsSource) Name() string { return s.name }
+func (s *failingNewsSource) Fetch(context.Context, string) ([]ds.NewsItem, string, error) {
+	s.calls.Add(1)
+	return nil, "", errors.New("upstream 502")
+}
+
+// 常驻轮询的每一轮都要更新该源的最近结果；否则数据健康会把所有在正常拉取的源都当成“未知或未生效、拉取失败”。
+func TestNewsRunLoopRecordsPerSourceReports(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ok := &countingNewsSource{name: "ok_src"}
+	bad := &failingNewsSource{name: "bad_src"}
+	h := NewNewsHub(st, []ds.NewsSource{ok, bad})
+	h.SetConfiguredSources([]string{"ok_src", "bad_src", "gone_src"})
+	// 轮询还没跑：已生效的源不报“未知”，只有配置了却没生效的 gone_src 报
+	if r := h.Reports(); len(r) != 1 || r[0].Source != "gone_src" || r[0].Error == "" {
+		t.Fatalf("before run: %+v", r)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { h.Run(ctx); close(done) }()
+	deadline := time.After(3 * time.Second)
+	for {
+		got := map[string]NewsSourceReport{}
+		for _, r := range h.Reports() {
+			got[r.Source] = r
+		}
+		if r, okSeen := got["ok_src"]; okSeen && got["bad_src"].Error != "" {
+			if r.Error != "" || r.Fetched != 1 || !strings.Contains(got["bad_src"].Error, "502") || got["gone_src"].Error == "" || len(got) != 3 {
+				t.Fatalf("reports = %+v", got)
+			}
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("run loop did not record reports: %+v", got)
+		default:
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	cancel()
+	<-done
 }
