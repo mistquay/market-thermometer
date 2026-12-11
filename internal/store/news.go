@@ -734,7 +734,7 @@ func (s *Store) MaxNewsImportance(ctx context.Context, code string, fromMS, toMS
 	return v, err
 }
 
-// newsCollapseBatch 是按簇合并时每批扫的行数下限（簇的平均条数不大，一两批就够）。
+// newsCollapseBatch 是按簇合并时第一批扫的行数下限（簇的平均条数不大，一两批就够；之后每批放大 4 倍）。
 const newsCollapseBatch = 200
 
 // newsCollapsedIDs 按 ts、id 倒序扫满足 where 的资讯，每个簇（cluster_id，没有就按自身 id）只留第一次遇到的那条——
@@ -789,5 +789,7 @@ func (s *Store) newsCollapsedIDs(ctx context.Context, where string, whereArgs []
 		if len(ids) >= q.Limit || n < batch {
 			return ids, nil
 		}
+		// 条件很稀（例如“与我相关”一万多条里只有几十条）时一批批地扫要几十个来回：每批放大 4 倍，几次就扫完。
+		batch *= 4
 	}
 }
