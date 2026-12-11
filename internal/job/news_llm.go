@@ -189,7 +189,7 @@ func (t *NewsTagger) handle(ctx context.Context, item ds.NewsItem) {
 }
 
 // resolveTargets 把模型给的影响对象落到库里能跟踪的东西上：个股须是关联代码或原文里出现的六位 A 股代码；
-// 行业须能在通达信行业板块里按名称找到（去掉“行业”“板块”后缀再试一次）。落不上的对象丢弃并记日志。
+// 行业须能在通达信行业板块（二级优先，其次一级、三级）里按名称找到（去掉“行业”“板块”后缀再试一次）。落不上的对象丢弃并记日志。
 func (t *NewsTagger) resolveTargets(ctx context.Context, targets []store.NewsAITarget, item ds.NewsItem) []store.NewsAITarget {
 	out := []store.NewsAITarget{}
 	seen := map[string]bool{}
@@ -225,12 +225,15 @@ func (t *NewsTagger) resolveTargets(ctx context.Context, targets []store.NewsAIT
 }
 
 func (t *NewsTagger) findIndustry(ctx context.Context, name string) (store.Board, bool) {
-	for _, key := range []string{name, strings.TrimSuffix(strings.TrimSuffix(name, "板块"), "行业")} {
-		if key == "" {
-			continue
-		}
-		if b, ok, err := t.store.FindBoard(ctx, key, store.BoardIndustry); err == nil && ok && b.Name == key {
-			return b, true
+	// 先找二级行业（主行业口径），再找一级、三级（v4 P4 行业三级）。
+	for _, kind := range []string{store.BoardIndustry, store.BoardIndustryL1, store.BoardIndustryL3} {
+		for _, key := range []string{name, strings.TrimSuffix(strings.TrimSuffix(name, "板块"), "行业")} {
+			if key == "" {
+				continue
+			}
+			if b, ok, err := t.store.FindBoard(ctx, key, kind); err == nil && ok && b.Name == key {
+				return b, true
+			}
 		}
 	}
 	return store.Board{}, false
