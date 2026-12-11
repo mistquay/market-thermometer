@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -182,11 +184,32 @@ func (s *Store) loadFactorResearchRows(ctx context.Context, from, to string) ([]
 		return nil, err
 	}
 	fromD, toD := dateInt(from)-10000, dateInt(to)
-	query := `WITH base AS (
+	// 月末取全部证券在当月最后一个有收盘价的交易日（与原先一次性计算同口径），先单独算出来；
+	// 窗口计算按股票分批：窗口都按代码分区，分批结果与一次性计算相同，但内存只要几分之一
+	// （全市场 11 年一次性计算在限 4GB 的容器里超过 DuckDB 内存上限，2026-12-11 实测）。
+	monthEnds, err := s.factorMonthEnds(ctx, fromD, toD)
+	if err != nil {
+		return nil, err
+	}
+	if len(monthEnds) == 0 {
+		return nil, nil
+	}
+	monthArgs := make([]any, len(monthEnds))
+	for i, d := range monthEnds {
+		monthArgs[i] = d
+	}
+	codes := slices.Sorted(maps.Keys(stocks))
+	var all []factorResearchRow
+	for batch := range slices.Chunk(codes, factorResearchBatch) {
+		codeArgs := make([]any, len(batch))
+		for i, c := range batch {
+			codeArgs[i] = c
+		}
+		query := `WITH base AS (
 		SELECT code, d, close,
 			close * EXP(SUM(CASE WHEN mult>0 AND ` + sqlIsFinite("mult") + ` THEN LN(mult) ELSE 0 END)
 				OVER (PARTITION BY code ORDER BY d ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) adj
-		FROM stock_bar WHERE d BETWEEN ? AND ? AND close>0 AND ` + sqlIsFinite("close") + `
+		FROM stock_bar WHERE d BETWEEN ? AND ? AND close>0 AND ` + sqlIsFinite("close") + ` AND code IN (` + placeholders(len(batch)) + `)
 	), daily0 AS (
 		SELECT code,d,close,adj,
 			LAG(adj,20) OVER w mom20,
@@ -200,48 +223,49 @@ func (s *Store) loadFactorResearchRows(ctx context.Context, from, to string) ([]
 	), daily AS (
 		SELECT *,
 			` + sqlStddevSampOver("CASE WHEN prev_adj>0 THEN adj/prev_adj-1 ELSE NULL END",
-		"OVER (PARTITION BY code ORDER BY d ROWS BETWEEN 19 PRECEDING AND CURRENT ROW)") + ` * SQRT(252) low_vol
+			"OVER (PARTITION BY code ORDER BY d ROWS BETWEEN 19 PRECEDING AND CURRENT ROW)") + ` * SQRT(252) low_vol
 		FROM daily0
-	), month_end AS (
-		SELECT SUBSTR(CAST(d AS VARCHAR),1,6) month_key, MAX(d) d FROM daily GROUP BY 1
 	), m AS (
-		SELECT daily.* FROM daily JOIN month_end ON month_end.d=daily.d
+		SELECT * FROM daily WHERE d IN (` + placeholders(len(monthEnds)) + `)
 	)
 	SELECT m.code, CAST(m.d AS VARCHAR), m.close, m.adj, e.pe_ttm, e.pb, m.low_vol, m.mom20, m.mom60,
 		m.f20,m.f40,m.f60,m.f80,m.f100,m.f120,m.f140,m.f160,m.f180,m.f200,m.f220,m.f240
 	FROM m LEFT JOIN stock_daily_ext e ON e.code=m.code AND e.d=m.d`
-	rows, err := s.duck.QueryContext(ctx, query, fromD, toD)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var all []factorResearchRow
-	for rows.Next() {
-		var r factorResearchRow
-		var adj float64
-		var mom20, mom60 sql.NullFloat64
-		var fwd [12]sql.NullFloat64
-		if err := rows.Scan(&r.code, &r.date, &r.close, &adj, &r.values[0], &r.values[1], &r.values[5], &mom20, &mom60,
-			&fwd[0], &fwd[1], &fwd[2], &fwd[3], &fwd[4], &fwd[5], &fwd[6], &fwd[7], &fwd[8], &fwd[9], &fwd[10], &fwd[11]); err != nil {
+		args := append(append([]any{fromD, toD}, codeArgs...), monthArgs...)
+		rows, err := s.duck.QueryContext(ctx, query, args...)
+		if err != nil {
 			return nil, err
 		}
-		if !stocks[r.code] || !(adj > 0) {
-			continue
-		}
-		if mom20.Valid && mom60.Valid && mom20.Float64 > 0 && mom60.Float64 > 0 {
-			r.values[6] = sql.NullFloat64{Float64: ((adj/mom20.Float64 - 1) + (adj/mom60.Float64 - 1)) / 2, Valid: true}
-		}
-		for m := range fwd {
-			if fwd[m].Valid && fwd[m].Float64 > 0 {
-				r.returns[m] = sql.NullFloat64{Float64: fwd[m].Float64/adj - 1, Valid: true}
+		for rows.Next() {
+			var r factorResearchRow
+			var adj float64
+			var mom20, mom60 sql.NullFloat64
+			var fwd [12]sql.NullFloat64
+			if err := rows.Scan(&r.code, &r.date, &r.close, &adj, &r.values[0], &r.values[1], &r.values[5], &mom20, &mom60,
+				&fwd[0], &fwd[1], &fwd[2], &fwd[3], &fwd[4], &fwd[5], &fwd[6], &fwd[7], &fwd[8], &fwd[9], &fwd[10], &fwd[11]); err != nil {
+				rows.Close()
+				return nil, err
 			}
+			if !stocks[r.code] || !(adj > 0) {
+				continue
+			}
+			if mom20.Valid && mom60.Valid && mom20.Float64 > 0 && mom60.Float64 > 0 {
+				r.values[6] = sql.NullFloat64{Float64: ((adj/mom20.Float64 - 1) + (adj/mom60.Float64 - 1)) / 2, Valid: true}
+			}
+			for m := range fwd {
+				if fwd[m].Valid && fwd[m].Float64 > 0 {
+					r.returns[m] = sql.NullFloat64{Float64: fwd[m].Float64/adj - 1, Valid: true}
+				}
+			}
+			all = append(all, r)
 		}
-		all = append(all, r)
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
+	sort.SliceStable(all, func(i, j int) bool { return all[i].date < all[j].date })
 
 	funds, err := s.loadFactorFundamentals(ctx)
 	if err != nil {
@@ -466,4 +490,26 @@ func maxFloat(a, b float64) float64 {
 		return a
 	}
 	return b
+}
+
+// factorResearchBatch 是因子研究窗口计算每批的股票数。
+const factorResearchBatch = 600
+
+// factorMonthEnds 返回 [fromD, toD] 内每个月最后一个有有效收盘价的交易日（全部证券合计）。
+func (s *Store) factorMonthEnds(ctx context.Context, fromD, toD int) ([]int, error) {
+	rows, err := s.duck.QueryContext(ctx, `SELECT MAX(d) FROM stock_bar WHERE d BETWEEN ? AND ? AND close>0 AND `+sqlIsFinite("close")+`
+		GROUP BY SUBSTR(CAST(d AS VARCHAR),1,6) ORDER BY 1`, fromD, toD)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int
+	for rows.Next() {
+		var d int
+		if err := rows.Scan(&d); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
 }
