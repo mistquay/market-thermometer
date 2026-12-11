@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { eventTypeLabel, eventTypeOptions, filterEvents, sortEvents, syncSummary } from './eventCalendarView.ts'
+import { eventSourceLabel, eventTypeLabel, eventTypeOptions, filterEvents, sortEvents, syncSummary } from './eventCalendarView.ts'
 import { requestTimeoutMs, LONG_TIMEOUT_MS } from './api/timeouts.ts'
 
 const items = [
@@ -38,4 +38,14 @@ test('同步摘要如实列出失败子源', () => {
 
 test('事件同步走长超时', () => {
   assert.equal(requestTimeoutMs('/api/events/sync'), LONG_TIMEOUT_MS)
+})
+
+test('eventSourceLabel：内部来源标识换成中文（v4 P16）', () => {
+  assert.equal(eventSourceLabel({ source: 'eastmoney_events' }), '东财事件')
+  assert.equal(eventSourceLabel({ source: 'local' }), '本地（分红记录）')
+  assert.equal(eventSourceLabel({ source: 'csv' }), 'CSV 导入')
+  assert.equal(eventSourceLabel({ series: 'btc-up-or-down' }), 'Polymarket')
+  assert.equal(eventSourceLabel({ source: '巨潮资讯' }), '巨潮资讯')
+  assert.equal(eventSourceLabel({}), '')
+  assert.equal(eventSourceLabel(null), '')
 })
