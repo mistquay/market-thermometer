@@ -81,16 +81,21 @@ func (c aiChatContext) sanitized() aiChatContext {
 
 func (c aiChatContext) empty() bool { return c == aiChatContext{} }
 
-var aiPageNames = map[string]string{"quote": "K 线看盘", "sim": "模拟交易", "portfolio": "组合与定投", "crypto": "加密行情", "backtest": "策略回测", "screener": "选股筛选", "overview": "今日市场", "calendar": "事件日历", "ai": "AI 副驾"}
+// aiPageNames 是页面键（前端 navigationModel.ts 的 PAGE_META.path）到用户可读页面名的映射。
+// v4 P13：补全全部页面（含 v4 新增的云图、永续与资金费率）；没登记的页面不把原始键写进提示词（单测与前端页面表对齐）。
+var aiPageNames = map[string]string{
+	"overview": "今日市场", "cloud": "大盘云图", "quote": "自选与看盘 · K 线看盘", "funds": "场外基金", "news": "资讯",
+	"screener": "选股", "backtest": "策略回测", "signals": "信号战绩", "sim": "持仓与模拟盘", "portfolio": "目标组合与定投",
+	"calendar": "事件日历", "research": "研究首页", "valuation": "估值与温度计", "history": "估值与历史",
+	"temperature-lab": "温度计实验室", "factors": "因子研究", "combo": "多策略母组合", "ai": "AI 工作台", "notes": "研究笔记",
+	"crypto": "加密行情", "perp": "加密永续合约与资金费率", "predict": "Polymarket 预测市场",
+	"data": "数据健康", "plugins": "插件", "settings": "系统设置",
+}
 
 // describe 生成上下文说明（只含已校验的结构化字段）。
 func (c aiChatContext) describe() string {
 	var parts []string
-	if c.Page != "" {
-		name := aiPageNames[c.Page]
-		if name == "" {
-			name = c.Page
-		}
+	if name := aiPageNames[c.Page]; name != "" {
 		parts = append(parts, "用户当前所在页面："+name)
 	}
 	if c.Code != "" {

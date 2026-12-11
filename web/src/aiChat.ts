@@ -1,6 +1,6 @@
 // P10-C1：AI 副驾前端纯逻辑（可被 node --test 直接导入）：SSE 增量解析、页面上下文感知、工具中文名、
 // 会话导出 Markdown 与研究笔记归属。
-import { resolveHash } from './navigationModel.ts'
+import { pageMeta, resolveHash } from './navigationModel.ts'
 
 export type AIPageContext = {
   page?: string
@@ -107,7 +107,7 @@ export function aiPageContext(hash: string | null | undefined): AIPageContext {
       ctx.code = code
       ctx.kind = QUOTE_KINDS.includes(kind) ? kind : 'stock'
     }
-  } else if (page === 'crypto') {
+  } else if (page === 'crypto' || page === 'perp') {
     const symbol = params.get('symbol') ?? ''
     if (SYMBOL.test(symbol)) ctx.symbol = symbol.toUpperCase()
   } else if (page === 'portfolio') {
@@ -132,6 +132,48 @@ export function describeAIContext(ctx: AIPageContext | null | undefined): string
   return parts.join(' · ')
 }
 
+/** v4 P13：抽屉顶部的上下文标签，先写用户可读的页面名（“永续与资金费率 · BTCUSDT”），不显示内部页面键。 */
+export function aiContextLabel(ctx: AIPageContext | null | undefined): string {
+  const page = ctx?.page ? pageMeta(ctx.page)?.label ?? '' : ''
+  return [page, describeAIContext(ctx)].filter(Boolean).join(' · ')
+}
+
+// ---- v4 P13：AI 模型配置状态（抽屉、工作台、⌘K 共用一份缓存）----
+
+/** 共享缓存（hooks/useQuery）里 /api/ai/config 的键。 */
+export const AI_CONFIG_QUERY_KEY = 'ai-config'
+
+/** 配置状态：读取中 / 已配置 / 未配置 / 读不到（读不到时不拦提问，由服务端判断）。 */
+export type AIConfigState = 'loading' | 'yes' | 'no' | 'error'
+
+export function aiConfigState(data: { effectiveConfigured?: boolean } | undefined, error: unknown): AIConfigState {
+  if (data) return data.effectiveConfigured ? 'yes' : 'no'
+  return error ? 'error' : 'loading'
+}
+
+/** 配置后能做什么（未配置时 AI 工作台的说明卡，不可点击）。 */
+export const AI_CAPABILITIES: { title: string; text: string }[] = [
+  { title: '看懂今天的市场', text: '问“今天大盘温度和宽基估值在什么位置”，副驾查本地数据后先给结论、再列依据和日期。' },
+  { title: '查一只股票', text: '在看盘页问“这只最近有什么公告和解禁”，自动带上当前股票，回答里的数字都能在页面上核对。' },
+  { title: '按条件选股', text: '一句话描述条件（低估值、高股息、行业），副驾调用选股器给出名单与主要风险。' },
+  { title: '复盘组合与模拟盘', text: '分析持仓集中度、行业归因与近期风险事件；只读，不会替你下单或改设置。' },
+  { title: '加密与宏观', text: '资金费率、持仓量是否过热，社融、利率数据对估值的含义。' },
+  { title: '回顾研究笔记', text: '检索你写过的笔记，整理观点和待验证的事项。' },
+]
+
+// ---- v4 P13：从任意位置打开 AI 抽屉（⌘K“问 AI”、术语举例等）----
+
+export const AI_ASK_EVENT = 'mt-ask-ai'
+
+/** 打开顶栏 AI 抽屉；question 非空时在模型已配置的情况下直接带当前页面上下文发送。 */
+export function openAIDrawer(question = ''): void {
+  if (typeof window === 'undefined' || typeof CustomEvent === 'undefined') return
+  window.dispatchEvent(new CustomEvent(AI_ASK_EVENT, { detail: { question } }))
+}
+
+/** 抽屉当前会话（sessionStorage，刷新页面后接着聊）。 */
+export const AI_DRAWER_SESSION_KEY = 'mt-ai-drawer-session'
+
 /** 按页面给出的快捷提问。 */
 export function quickPrompts(ctx: AIPageContext | null | undefined): string[] {
   const code = ctx?.code
@@ -140,7 +182,8 @@ export function quickPrompts(ctx: AIPageContext | null | undefined): string[] {
   }
   if (ctx?.page === 'sim') return ['复盘当前模拟盘账户的持仓集中度与近期交易', '当前持仓股近期有哪些风险事件？']
   if (ctx?.page === 'portfolio') return ['分析当前组合的行业归因与集中度', '组合持仓近期有哪些需要关注的公告与事件？']
-  if (ctx?.page === 'crypto' && ctx.symbol) return [`${ctx.symbol} 当前资金费率、持仓量与多空比是否过热？`, '加密市场当前整体情绪如何？']
+  if ((ctx?.page === 'crypto' || ctx?.page === 'perp') && ctx.symbol) return [`${ctx.symbol} 当前资金费率、持仓量与多空比是否过热？`, '加密市场当前整体情绪如何？']
+  if (ctx?.page === 'perp') return ['主流币永续的资金费率与持仓量现在是否过热？', '加密市场当前整体情绪如何？']
   return ['今天大盘温度和宽基估值处于什么位置？', '按低估值高股息筛选 10 只股票', '最近的宏观利率与社融数据说明了什么？']
 }
 

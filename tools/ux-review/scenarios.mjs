@@ -632,7 +632,8 @@ export const SCENARIOS = [
         }
         if (!input) { h.note('Ctrl+K 没有打开命令面板'); break }
         // 结果只在命令面板里找：看盘页左栏自选也是 role=option。
-        const dialog = h.page.locator('dialog[open], [role=dialog]').filter({ has: input }).first()
+        // has 里要用相对定位器：input 本身是从页面起算、以 dialog 开头的选择器，放进 has 永远匹配不到（v4 P13 修正）。
+        const dialog = h.page.locator('dialog[open], [role=dialog]').filter({ has: h.page.locator('[role=combobox]') }).first()
         await input.fill(item.q)
         // 等搜索结束（有防抖与远程拼音查询）：不再显示“正在搜索…”，且有结果或“暂无匹配结果”，最多 8 秒。
         await dialog.evaluate((root) => new Promise((done) => {
