@@ -152,10 +152,11 @@ func (m *monitorClient) ensureQuote() (*gotdx.Client, error) {
 	}
 	var lastErr error
 	for _, i := range quoteAddrOrder(len(addrs), m.quoteIdx, quoteConnectTries) {
+		// 超时 6 秒：盘中实测尾页请求中位数约 130ms、最大约 5s；超时短一些，失败后换主站重试更快。
 		c := gotdx.New(
 			gotdx.WithTCPAddress(addrs[i]),
 			gotdx.WithSingleConnectionMode(),
-			gotdx.WithTimeoutSec(8),
+			gotdx.WithTimeoutSec(quoteTimeoutSec),
 		)
 		if _, err := c.Connect(); err != nil {
 			_ = c.Disconnect()
@@ -169,8 +170,11 @@ func (m *monitorClient) ensureQuote() (*gotdx.Client, error) {
 	return nil, fmt.Errorf("tdx 行情连接：%w", lastErr)
 }
 
-// quoteConnectTries 是一次建连最多尝试的主站数。
-const quoteConnectTries = 4
+// quoteConnectTries 是一次建连最多尝试的主站数；quoteTimeoutSec 是行情连接与请求超时。
+const (
+	quoteConnectTries = 4
+	quoteTimeoutSec   = 6
+)
 
 // quoteAddrOrder 返回从 start 起轮换的 n 个地址下标（不超过 total 个）。
 func quoteAddrOrder(total, start, n int) []int {

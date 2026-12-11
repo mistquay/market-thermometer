@@ -1,0 +1,805 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/datasource/events"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/sim"
+	"market-thermometer/internal/store"
+)
+
+// V8“我的今天”：自选与持仓里今天有情况的股票，每只一行写清“名称 代码 涨跌 + 原因”，按严重程度排序。
+// 原因在服务端合成：大涨大跌与涨跌停、盘中异动（V2 采集缓冲）、关联资讯与公告、告警触发、均线突破、放量、
+// 近几天的解禁与回购等公司事件。没有情况的股票只计数（“另有 N 只今天无异常”），不留白。
+
+const (
+	mydayGroupHold  = "hold"
+	mydayGroupWatch = "watch"
+)
+
+type mydayReason struct {
+	Kind   string `json:"kind"` // move | alert | unusual | news | ma | volume | event
+	Tone   string `json:"tone"` // up | down | warn | bad | info | ""
+	Text   string `json:"text"`
+	Detail string `json:"detail,omitempty"`
+	Sev    int    `json:"sev"` // 1 留意、2 需要看、3 马上看
+	Time   string `json:"time,omitempty"`
+	Href   string `json:"href,omitempty"` // 站内链接（资讯详情）
+}
+
+type mydayRow struct {
+	Kind      string        `json:"kind"`
+	Code      string        `json:"code"`
+	Name      string        `json:"name"`
+	Group     string        `json:"group"` // hold | watch
+	Price     *float64      `json:"price"`
+	PreClose  *float64      `json:"preClose"`
+	Pct       *float64      `json:"pct"` // 小数
+	QuoteTime string        `json:"quoteTime,omitempty"`
+	Qty       float64       `json:"qty,omitempty"`
+	Value     *float64      `json:"value,omitempty"`
+	DayPnL    *float64      `json:"dayPnL,omitempty"`
+	Sev       int           `json:"sev"`
+	Reasons   []mydayReason `json:"reasons"`
+	// Flagged：今天“有情况”。只有零星大单异动（大盘股天天都有）不算，严重度 ≥2 或有异动以外的原因才算。
+	Flagged bool `json:"flagged"`
+}
+
+type mydayHoldings struct {
+	Available   bool     `json:"available"`
+	Count       int      `json:"count"`
+	Accounts    int      `json:"accounts"`
+	Value       *float64 `json:"value"`
+	DayPnL      *float64 `json:"dayPnL"`
+	DayPnLPct   *float64 `json:"dayPnLPct"`
+	Equity      *float64 `json:"equity"`
+	StockWeight *float64 `json:"stockWeight"` // 持仓市值 ÷ 账户总资产
+	Note        string   `json:"note,omitempty"`
+}
+
+type mydayResponse struct {
+	AsOf     string         `json:"asOf"`
+	Counts   map[string]int `json:"counts"` // mine / hold / watch / flagged
+	Rows     []mydayRow     `json:"rows"`   // 有情况的在前，没情况的在后
+	Holdings mydayHoldings  `json:"holdings"`
+	Sources  map[string]any `json:"sources"` // 各原因来源是否可用（异动采集中、报价失败等），前端写进页脚
+}
+
+// mydaySec 是一只“我的”证券。
+type mydaySec struct {
+	Kind  string
+	Code  string
+	Group string
+	Qty   float64
+}
+
+type mydayBase struct {
+	closes  []float64 // 前复权到最近一根日线的收盘（升序，最多 60 根）
+	lastDay string
+	amounts []float64 // 最近 20 个交易日成交额（元）
+}
+
+type mydayCache struct {
+	mu       sync.Mutex
+	resp     *mydayResponse
+	at       time.Time
+	mine     []mydaySec
+	cash     float64
+	accounts int
+	mineAt   time.Time
+	baseDay  string
+	base     map[string]mydayBase
+}
+
+func (c *mydayCache) invalidate() {
+	c.mu.Lock()
+	c.resp = nil
+	c.mu.Unlock()
+}
+
+func (c *mydayCache) invalidateQuotes() { c.invalidate() }
+
+// loadMine 读取自选、组合成分与模拟盘持仓（60 秒缓存）。持仓来自模拟盘（只读回放，不写库）。
+func (s *Server) loadMine(ctx context.Context) ([]mydaySec, float64, int) {
+	c := &s.home.myday
+	c.mu.Lock()
+	if c.mine != nil && s.now().Sub(c.mineAt) < time.Minute {
+		mine, cash, accounts := c.mine, c.cash, c.accounts
+		c.mu.Unlock()
+		return mine, cash, accounts
+	}
+	c.mu.Unlock()
+	byKey := map[string]*mydaySec{}
+	var order []string
+	add := func(kind, code, group string, qty float64) {
+		if kind == store.SecOFund || len(code) != 6 {
+			return
+		}
+		key := kind + ":" + code
+		if cur, ok := byKey[key]; ok {
+			if group == mydayGroupHold {
+				cur.Group = mydayGroupHold
+				cur.Qty += qty
+			}
+			return
+		}
+		byKey[key] = &mydaySec{Kind: kind, Code: code, Group: group, Qty: qty}
+		order = append(order, key)
+	}
+	cash, accounts := 0.0, 0
+	if accs, err := s.store.SimAccounts(ctx); err == nil {
+		for _, a := range accs {
+			v, err := job.PreviewSim(ctx, s.store, s.hub, market.CN, a.ID, s.now())
+			if err != nil || v == nil {
+				continue
+			}
+			accounts++
+			cash += v.State.Cash
+			for _, p := range v.State.Positions {
+				if p.Qty > 0 {
+					add(p.Kind, p.Code, mydayGroupHold, p.Qty)
+				}
+			}
+		}
+	}
+	if watched, err := s.store.StockWatched(ctx); err == nil {
+		for _, w := range watched {
+			add(w.Kind, w.Code, mydayGroupWatch, 0)
+		}
+	}
+	if ports, err := s.store.Portfolios(ctx); err == nil {
+		for _, p := range ports {
+			for _, it := range p.Items {
+				add(it.Kind, it.Code, mydayGroupWatch, 0)
+			}
+		}
+	}
+	mine := make([]mydaySec, 0, len(order))
+	for _, k := range order {
+		mine = append(mine, *byKey[k])
+	}
+	c.mu.Lock()
+	c.mine, c.cash, c.accounts, c.mineAt = mine, cash, accounts, s.now()
+	c.mu.Unlock()
+	return mine, cash, accounts
+}
+
+// mydayBaseFor 读取均线与成交额基准（每个交易日算一次）。
+func (s *Server) mydayBaseFor(ctx context.Context, mine []mydaySec) map[string]mydayBase {
+	c := &s.home.myday
+	day := s.now().In(ds.Shanghai).Format(time.DateOnly)
+	c.mu.Lock()
+	if c.baseDay == day && c.base != nil {
+		missing := false
+		for _, m := range mine {
+			if _, ok := c.base[m.Code]; !ok {
+				missing = true
+				break
+			}
+		}
+		if !missing {
+			base := c.base
+			c.mu.Unlock()
+			return base
+		}
+	}
+	c.mu.Unlock()
+	after := s.now().In(ds.Shanghai).AddDate(0, 0, -130).Format(time.DateOnly)
+	out := map[string]mydayBase{}
+	codes := make([]string, 0, len(mine))
+	for _, m := range mine {
+		codes = append(codes, m.Code)
+		bars, err := s.store.StockBars(ctx, m.Code, after)
+		if err != nil || len(bars) == 0 {
+			out[m.Code] = mydayBase{}
+			continue
+		}
+		// 不复权收盘 + 除权乘数：前复权到最后一根 qfq_t = Close_t ÷ Π_{k>t} Mult_k，均线才不会被除权缺口拉偏。
+		closes := make([]float64, len(bars))
+		div := 1.0
+		for i := len(bars) - 1; i >= 0; i-- {
+			closes[i] = bars[i].Close / div
+			if bars[i].Mult > 0 {
+				div *= bars[i].Mult
+			}
+		}
+		if len(closes) > 60 {
+			closes = closes[len(closes)-60:]
+		}
+		out[m.Code] = mydayBase{closes: closes, lastDay: bars[len(bars)-1].Date}
+	}
+	if amounts, err := s.store.RecentStockAmounts(ctx, codes, s.now().In(ds.Shanghai).AddDate(0, 0, -45).Format(time.DateOnly)); err == nil {
+		for code, xs := range amounts {
+			b := out[code]
+			if len(xs) > 20 {
+				xs = xs[len(xs)-20:]
+			}
+			b.amounts = xs
+			out[code] = b
+		}
+	}
+	c.mu.Lock()
+	c.base, c.baseDay = out, day
+	c.mu.Unlock()
+	return out
+}
+
+// homeMyDay GET /api/home/my-day
+func (s *Server) homeMyDay(w http.ResponseWriter, r *http.Request) {
+	s.startHome()
+	resp, err := s.loadMyDay(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
+	c := &s.home.myday
+	ttl := time.Minute
+	if isCNTradingSession(s.now()) {
+		ttl = 10 * time.Second
+	}
+	c.mu.Lock()
+	if c.resp != nil && s.now().Sub(c.at) < ttl {
+		resp := c.resp
+		c.mu.Unlock()
+		return resp, nil
+	}
+	c.mu.Unlock()
+
+	now := s.now()
+	local := now.In(ds.Shanghai)
+	mine, cash, accounts := s.loadMine(ctx)
+	resp := &mydayResponse{AsOf: local.Format(time.RFC3339), Counts: map[string]int{}, Rows: []mydayRow{}, Sources: map[string]any{}}
+	if len(mine) == 0 {
+		resp.Holdings = mydayHoldings{Note: "还没有模拟盘持仓"}
+		s.storeMyDay(resp)
+		return resp, nil
+	}
+	secs := make([]store.Security, 0, len(mine))
+	codes := make([]string, 0, len(mine))
+	mineCodes := map[string]bool{}
+	for _, m := range mine {
+		secs = append(secs, store.Security{Kind: m.Kind, Code: m.Code})
+		codes = append(codes, m.Code)
+		mineCodes[m.Code] = true
+	}
+	names := s.secNames(ctx, secs)
+	quotes, qerr := s.liveQuotesFor(ctx, secs)
+	if qerr != nil {
+		resp.Sources["quotes"] = map[string]any{"available": false, "reason": "实时报价暂时取不到，涨跌用最近一轮全市场扫描"}
+	}
+	var snap *job.HomeMarketSnapshot
+	if st := s.home.market.Status(); st.Snapshot != nil {
+		snap = st.Snapshot
+	}
+	base := s.mydayBaseFor(ctx, mine)
+	reasons := s.mydayReasons(ctx, codes, mineCodes, local, resp.Sources)
+
+	var value, pnl, prevValue float64
+	held := 0
+	quotedHold := true
+	for _, m := range mine {
+		row := mydayRow{Kind: m.Kind, Code: m.Code, Name: names[m.Kind+":"+m.Code], Group: m.Group, Qty: m.Qty, Reasons: []mydayReason{}}
+		var price, pre float64
+		if q, ok := quotes[m.Kind+":"+m.Code]; ok && q.Price > 0 {
+			price, pre = q.Price, q.PreClose
+			row.QuoteTime = q.Time
+		} else if snap != nil {
+			if hs, ok := snap.Stocks[m.Code]; ok && hs.Price > 0 {
+				price, pre = hs.Price, hs.PreClose
+				row.QuoteTime = snap.AsOf.In(ds.Shanghai).Format("2006-01-02 15:04:05")
+			}
+		}
+		if price > 0 {
+			row.Price = floatPtr(price)
+			if pre > 0 {
+				row.PreClose = floatPtr(pre)
+				row.Pct = floatPtr(price/pre - 1)
+			}
+		}
+		if m.Group == mydayGroupHold {
+			held++
+			if price > 0 && pre > 0 {
+				v := m.Qty * price
+				d := m.Qty * (price - pre)
+				row.Value, row.DayPnL = floatPtr(v), floatPtr(d)
+				value += v
+				pnl += d
+				prevValue += m.Qty * pre
+			} else {
+				quotedHold = false
+			}
+		}
+		row.Reasons = append(row.Reasons, moveReasons(m.Code, row.Name, price, pre)...)
+		row.Reasons = append(row.Reasons, reasons[m.Code]...)
+		row.Reasons = append(row.Reasons, maReasons(base[m.Code], price, pre)...)
+		row.Reasons = append(row.Reasons, volumeReason(base[m.Code], quotes[m.Kind+":"+m.Code].Amount, sessionFraction(local))...)
+		sortReasons(row.Reasons)
+		for _, rs := range row.Reasons {
+			row.Sev = max(row.Sev, rs.Sev)
+		}
+		row.Flagged = mydayFlagged(row)
+		resp.Rows = append(resp.Rows, row)
+		resp.Counts[m.Group]++
+		if row.Flagged {
+			resp.Counts["flagged"]++
+		}
+	}
+	resp.Counts["mine"] = len(mine)
+	sortMyDayRows(resp.Rows)
+	h := mydayHoldings{Accounts: accounts, Count: held}
+	switch {
+	case accounts == 0:
+		h.Note = "还没有模拟盘账户；持仓盈亏和仓位按模拟盘持仓计算"
+	case held == 0:
+		h.Available = true
+		h.Value, h.DayPnL = floatPtr(0), floatPtr(0)
+		h.Equity = floatPtr(cash)
+		if cash > 0 {
+			h.StockWeight = floatPtr(0)
+		}
+		h.Note = "模拟盘目前空仓"
+	case !quotedHold:
+		h.Note = "部分持仓暂时取不到报价，持仓盈亏稍后再算"
+	default:
+		h.Available = true
+		h.Value, h.DayPnL = floatPtr(value), floatPtr(pnl)
+		if prevValue > 0 {
+			h.DayPnLPct = floatPtr(pnl / prevValue)
+		}
+		if eq := cash + value; eq > 0 {
+			h.Equity = floatPtr(eq)
+			h.StockWeight = floatPtr(value / eq)
+		}
+	}
+	resp.Holdings = h
+	for _, row := range resp.Rows {
+		if row.Name == "" {
+			if s.names != nil {
+				s.names.Request(row.Code)
+			}
+		}
+	}
+	s.storeMyDay(resp)
+	return resp, nil
+}
+
+func (s *Server) storeMyDay(resp *mydayResponse) {
+	c := &s.home.myday
+	c.mu.Lock()
+	c.resp, c.at = resp, s.now()
+	c.mu.Unlock()
+}
+
+func floatPtr(x float64) *float64 {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		return nil
+	}
+	return &x
+}
+
+// dayStartMS 是“今天的消息”的起点：当前（或最近一个）交易日的前一个交易日收盘（15:00）。盘前看昨晚到今晨的公告，
+// 收盘后与周末仍保留这个交易日的全部资讯与告警（当日总结），不在 15:00 一刀切掉。只按工作日推算，节假日按工作日处理。
+func dayStartMS(local time.Time) int64 {
+	weekend := func(t time.Time) bool { return t.Weekday() == time.Saturday || t.Weekday() == time.Sunday }
+	anchor := time.Date(local.Year(), local.Month(), local.Day(), 15, 0, 0, 0, ds.Shanghai)
+	for weekend(anchor) {
+		anchor = anchor.AddDate(0, 0, -1)
+	}
+	start := anchor.AddDate(0, 0, -1)
+	for weekend(start) {
+		start = start.AddDate(0, 0, -1)
+	}
+	return start.UnixMilli()
+}
+
+// mydayReasons 合成按代码的原因：盘中异动、资讯与公告、告警触发、近几天的公司事件。
+func (s *Server) mydayReasons(ctx context.Context, codes []string, mine map[string]bool, local time.Time, sources map[string]any) map[string][]mydayReason {
+	out := map[string][]mydayReason{}
+	// 盘中异动（V2 采集缓冲，按代码合并成“异动 ×N · 最新一条”）。
+	if s.tdxMonitor != nil {
+		res := s.tdxMonitor.Unusual(ctx, 200, mine, true)
+		switch {
+		case !res.Available:
+			sources["unusual"] = map[string]any{"available": false, "reason": res.Reason}
+		case res.Warming:
+			sources["unusual"] = map[string]any{"available": false, "reason": fmt.Sprintf("盘中异动采集中（已用 %d 秒）", res.ElapsedSec)}
+		default:
+			sources["unusual"] = map[string]any{"available": true}
+			out = mergeReasons(out, unusualReasons(res.Items))
+		}
+	}
+	since := dayStartMS(local)
+	if news, err := s.store.News(ctx, store.NewsQuery{Codes: codes, SinceTS: since, Limit: 200}); err == nil {
+		out = mergeReasons(out, newsReasons(news, mine))
+	}
+	if logs, err := s.store.PriceAlertLogs(ctx, 200); err == nil {
+		out = mergeReasons(out, alertReasons(logs, mine, since))
+	}
+	today := local.Format(time.DateOnly)
+	to := local.AddDate(0, 0, 7).Format(time.DateOnly)
+	kinds := map[string]string{}
+	for _, c := range codes {
+		kinds[c] = store.SecStock
+	}
+	if evs, err := s.store.CorporateEvents(ctx, kinds, today, to); err == nil {
+		out = mergeReasons(out, eventReasons(evs, local))
+	}
+	return out
+}
+
+func mergeReasons(dst, src map[string][]mydayReason) map[string][]mydayReason {
+	for k, v := range src {
+		dst[k] = append(dst[k], v...)
+	}
+	return dst
+}
+
+// moveReasons：涨跌停（按交易所涨跌幅限制）3 级，涨跌 ≥5% 2 级，≥3% 1 级。
+func moveReasons(code, name string, price, pre float64) []mydayReason {
+	if price <= 0 || pre <= 0 {
+		return nil
+	}
+	pct := price/pre - 1
+	switch {
+	case sim.AtPriceLimit(code, name, sim.Buy, pre, price, 1):
+		return []mydayReason{{Kind: "move", Tone: "up", Text: "涨停", Sev: 3}}
+	case sim.AtPriceLimit(code, name, sim.Sell, pre, price, 1):
+		return []mydayReason{{Kind: "move", Tone: "down", Text: "跌停", Sev: 3}}
+	case pct >= 0.05:
+		return []mydayReason{{Kind: "move", Tone: "up", Text: fmt.Sprintf("大涨 %.1f%%", pct*100), Sev: 2}}
+	case pct <= -0.05:
+		return []mydayReason{{Kind: "move", Tone: "down", Text: fmt.Sprintf("大跌 %.1f%%", -pct*100), Sev: 2}}
+	case pct >= 0.03:
+		return []mydayReason{{Kind: "move", Tone: "up", Text: fmt.Sprintf("涨 %.1f%%", pct*100), Sev: 1}}
+	case pct <= -0.03:
+		return []mydayReason{{Kind: "move", Tone: "down", Text: fmt.Sprintf("跌 %.1f%%", -pct*100), Sev: 1}}
+	}
+	return nil
+}
+
+// unusualReasons 把同一只股票的多条异动合成一条：“异动 ×N · 最新一条的白话”。
+func unusualReasons(items []job.UnusualItem) map[string][]mydayReason {
+	type agg struct {
+		n      int
+		latest job.UnusualItem
+	}
+	by := map[string]*agg{}
+	for _, it := range items {
+		a := by[it.Code]
+		if a == nil {
+			a = &agg{latest: it}
+			by[it.Code] = a
+		}
+		a.n++
+		if it.Time > a.latest.Time {
+			a.latest = it
+		}
+	}
+	out := map[string][]mydayReason{}
+	for code, a := range by {
+		text := strings.TrimSpace(a.latest.Text)
+		if text == "" {
+			text = strings.TrimSpace(a.latest.Desc)
+		}
+		label := "异动"
+		if a.n > 1 {
+			label = fmt.Sprintf("异动 ×%d", a.n)
+		}
+		tone := ""
+		switch {
+		case a.latest.Dir > 0:
+			tone = "up"
+		case a.latest.Dir < 0:
+			tone = "down"
+		}
+		// 大盘股每天都有几条大单异动，10 条以上才算“需要看”。
+		sev := 1
+		if a.n >= 10 {
+			sev = 2
+		}
+		out[code] = append(out[code], mydayReason{Kind: "unusual", Tone: tone, Text: label, Detail: clipRunes(text, 40), Sev: sev, Time: shortClock(a.latest.Time)})
+	}
+	return out
+}
+
+// newsReasons：每只股票取今天重要度最高的一条资讯或公告。重要度 ≥3 为 3 级，2 为 2 级，其余 1 级。
+func newsReasons(news []store.NewsRecord, mine map[string]bool) map[string][]mydayReason {
+	best := map[string]store.NewsRecord{}
+	count := map[string]int{}
+	for _, n := range news {
+		for _, code := range n.Codes {
+			if !mine[code] {
+				continue
+			}
+			count[code]++
+			cur, ok := best[code]
+			if !ok || n.Importance > cur.Importance || (n.Importance == cur.Importance && n.TS > cur.TS) {
+				best[code] = n
+			}
+		}
+	}
+	out := map[string][]mydayReason{}
+	for code, n := range best {
+		label := "资讯"
+		for _, t := range n.Tags {
+			if t == "announcement" {
+				label = "公告"
+			}
+		}
+		title := strings.TrimSpace(n.Title)
+		if title == "" {
+			title = strings.TrimSpace(n.Content)
+		}
+		// 只有公司自己的重要公告（重要度 ≥3）才是“马上看”；提到多家公司的行业新闻最多“需要看”。
+		sev := 1
+		switch {
+		case n.Importance >= 3 && label == "公告":
+			sev = 3
+		case n.Importance >= 2:
+			sev = 2
+		}
+		r := mydayReason{Kind: "news", Tone: "info", Text: label + "：" + clipRunes(title, 16), Detail: title, Sev: sev,
+			Time: time.UnixMilli(n.TS).In(ds.Shanghai).Format("15:04"), Href: "#/news/" + n.ID + "?category=all"}
+		if count[code] > 1 {
+			r.Detail = fmt.Sprintf("%s（今天共 %d 条相关资讯）", title, count[code])
+		}
+		out[code] = append(out[code], r)
+	}
+	return out
+}
+
+// alertReasons：今天触发过的告警（3 级）。
+func alertReasons(logs []store.PriceAlertLog, mine map[string]bool, sinceMS int64) map[string][]mydayReason {
+	out := map[string][]mydayReason{}
+	seen := map[string]bool{}
+	for _, l := range logs {
+		if l.TriggeredAt < sinceMS || !mine[l.Code] || seen[l.Code] {
+			continue
+		}
+		seen[l.Code] = true
+		msg := strings.TrimSpace(l.Message)
+		if msg == "" {
+			msg = "告警已触发"
+		}
+		out[l.Code] = append(out[l.Code], mydayReason{Kind: "alert", Tone: "bad", Text: "告警：" + clipRunes(msg, 20), Sev: 3,
+			Time: time.UnixMilli(l.TriggeredAt).In(ds.Shanghai).Format("15:04")})
+	}
+	return out
+}
+
+// eventReasons：今天起 7 天内的解禁、回购、业绩预告等公司事件；明天之前的为 2 级。
+func eventReasons(evs []store.CorporateEvent, local time.Time) map[string][]mydayReason {
+	today := local.Format(time.DateOnly)
+	tomorrow := local.AddDate(0, 0, 1).Format(time.DateOnly)
+	out := map[string][]mydayReason{}
+	seen := map[string]bool{}
+	for _, e := range evs {
+		key := e.Code + "|" + e.Type
+		if seen[key] || e.Type == string(events.KindSurvey) || e.Type == string(events.KindHolder) {
+			continue
+		}
+		seen[key] = true
+		label := events.Kind(e.Type).Label()
+		when := e.Date
+		switch {
+		case e.Date == today:
+			when = "今天"
+		case e.Date == tomorrow:
+			when = "明天"
+		case len(e.Date) == 10:
+			when = e.Date[5:]
+		}
+		sev := 1
+		if e.Date <= tomorrow {
+			sev = 2
+		}
+		tone := "warn"
+		if e.Type == string(events.KindBuyback) {
+			tone = "info"
+		}
+		out[e.Code] = append(out[e.Code], mydayReason{Kind: "event", Tone: tone, Text: when + " " + label, Detail: clipRunes(strings.TrimSpace(e.Title), 40), Sev: sev})
+	}
+	return out
+}
+
+// maReasons：今天由上到下跌破或由下到上站上 20 / 60 日均线（昨收与现价分处均线两侧才算）。
+func maReasons(b mydayBase, price, pre float64) []mydayReason {
+	if price <= 0 || pre <= 0 {
+		return nil
+	}
+	var out []mydayReason
+	for _, n := range []int{60, 20} {
+		if len(b.closes) < n {
+			continue
+		}
+		sum := 0.0
+		for _, c := range b.closes[len(b.closes)-n:] {
+			sum += c
+		}
+		ma := sum / float64(n)
+		switch {
+		case pre >= ma && price < ma:
+			sev := 1
+			if n == 60 {
+				sev = 2
+			}
+			out = append(out, mydayReason{Kind: "ma", Tone: "warn", Text: fmt.Sprintf("跌破 %d 日线", n), Detail: fmt.Sprintf("%d 日均线 %.2f", n, ma), Sev: sev})
+		case pre < ma && price >= ma:
+			out = append(out, mydayReason{Kind: "ma", Tone: "up", Text: fmt.Sprintf("站上 %d 日线", n), Detail: fmt.Sprintf("%d 日均线 %.2f", n, ma), Sev: 1})
+		}
+		if len(out) > 0 {
+			break // 只报最长的一条，60 日线优先
+		}
+	}
+	return out
+}
+
+// sessionFraction 是今天已经过去的连续竞价时间占全天（240 分钟）的比例；开盘前 15 分钟之内为 0（不判放量）。
+func sessionFraction(local time.Time) float64 {
+	m := local.Hour()*60 + local.Minute()
+	var done int
+	switch {
+	case m < 9*60+30:
+		return 0
+	case m <= 11*60+30:
+		done = m - (9*60 + 30)
+	case m < 13*60:
+		done = 120
+	case m <= 15*60:
+		done = 120 + m - 13*60
+	default:
+		done = 240
+	}
+	if done < 15 {
+		return 0
+	}
+	return float64(done) / 240
+}
+
+// volumeReason：成交额是近 20 日同一时段平均的 2 倍以上（按已交易时间折算）。
+func volumeReason(b mydayBase, amount, frac float64) []mydayReason {
+	if frac <= 0 || amount <= 0 || len(b.amounts) < 10 {
+		return nil
+	}
+	sum := 0.0
+	for _, a := range b.amounts {
+		sum += a
+	}
+	avg := sum / float64(len(b.amounts))
+	if avg <= 0 {
+		return nil
+	}
+	ratio := amount / (avg * frac)
+	if ratio < 2 {
+		return nil
+	}
+	sev := 1
+	if ratio >= 3 {
+		sev = 2
+	}
+	return []mydayReason{{Kind: "volume", Tone: "warn", Text: fmt.Sprintf("放量 %.1f 倍", ratio), Detail: "成交额是近 20 日同一时段平均的倍数", Sev: sev}}
+}
+
+func sortReasons(rs []mydayReason) {
+	sort.SliceStable(rs, func(i, j int) bool { return rs[i].Sev > rs[j].Sev })
+}
+
+// sortMyDayRows：严重度高的在前；同级按原因条数、涨跌幅绝对值，持仓先于自选。
+func sortMyDayRows(rows []mydayRow) {
+	abs := func(p *float64) float64 {
+		if p == nil {
+			return 0
+		}
+		return math.Abs(*p)
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.Sev != b.Sev {
+			return a.Sev > b.Sev
+		}
+		if len(a.Reasons) != len(b.Reasons) {
+			return len(a.Reasons) > len(b.Reasons)
+		}
+		if a.Group != b.Group {
+			return a.Group == mydayGroupHold
+		}
+		return abs(a.Pct) > abs(b.Pct)
+	})
+}
+
+func clipRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
+func shortClock(t string) string {
+	if len(t) >= 5 {
+		return t[:5]
+	}
+	return t
+}
+
+// mydayQuotes 返回“我的”证券的实时报价（myday 主题推送用）。取不到时返回 nil（不推空数据）。
+func (s *Server) mydayQuotes(ctx context.Context) []map[string]any {
+	mine, _, _ := s.loadMine(ctx)
+	if len(mine) == 0 {
+		return nil
+	}
+	secs := make([]store.Security, 0, len(mine))
+	for _, m := range mine {
+		secs = append(secs, store.Security{Kind: m.Kind, Code: m.Code})
+	}
+	quotes, err := s.liveQuotesFor(ctx, secs)
+	if err != nil || len(quotes) == 0 {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(quotes))
+	for _, m := range mine {
+		q, ok := quotes[m.Kind+":"+m.Code]
+		if !ok || q.Price <= 0 {
+			continue
+		}
+		item := map[string]any{"kind": m.Kind, "code": m.Code, "price": q.Price, "preClose": q.PreClose, "time": q.Time}
+		if q.PreClose > 0 {
+			item["pct"] = q.Price/q.PreClose - 1
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// mydaySignature 是“我的今天”原因来源的指纹（异动条数、最新相关资讯、最新告警），变化时通知前端重取。
+func (s *Server) mydaySignature(ctx context.Context) string {
+	mine, _, _ := s.loadMine(ctx)
+	codes := make([]string, 0, len(mine))
+	mineCodes := map[string]bool{}
+	for _, m := range mine {
+		codes = append(codes, m.Code)
+		mineCodes[m.Code] = true
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "n%d", len(mine))
+	if s.tdxMonitor != nil && len(mineCodes) > 0 {
+		res := s.tdxMonitor.Unusual(ctx, 200, mineCodes, true)
+		fmt.Fprintf(&b, "|u%d", len(res.Items))
+	}
+	if len(codes) > 0 {
+		if news, err := s.store.News(ctx, store.NewsQuery{Codes: codes, SinceTS: dayStartMS(s.now().In(ds.Shanghai)), Limit: 1}); err == nil && len(news) > 0 {
+			fmt.Fprintf(&b, "|n%s", news[0].ID)
+		}
+	}
+	if logs, err := s.store.PriceAlertLogs(ctx, 1); err == nil && len(logs) > 0 {
+		fmt.Fprintf(&b, "|a%d", logs[0].ID)
+	}
+	return b.String()
+}
+
+// mydayFlagged：严重度 ≥2，或有异动以外的原因（涨跌、资讯、告警、均线、放量、事件）。
+func mydayFlagged(row mydayRow) bool {
+	if row.Sev >= 2 {
+		return true
+	}
+	for _, r := range row.Reasons {
+		if r.Kind != "unusual" {
+			return true
+		}
+	}
+	return false
+}

@@ -30,9 +30,9 @@ export const MODULE_DEFS: ModuleDef[] = [
     desc: '全球二元预测事件跟踪、盘口深度采集、套利监控与模拟盘。', guideDesc: '二元事件概率、盘口深度与套利监控（需安装 Polymarket 插件）',
     pluginHint: '建议配合「Polymarket」插件使用' },
   { key: 'tdxUnusual', label: '盘中异动卡片', guideLabel: '首页盘中异动卡片', badge: '首页卡片', kind: 'card', defaultOn: true,
-    desc: '今日市场显示通达信盘中异动最近 20 条（交易时段每分钟刷新）。', guideDesc: '今日市场显示通达信盘中异动最近 20 条（交易时段每分钟刷新）' },
+    desc: '首页显示通达信盘中异动（白话描述，自选与持仓在前，交易时段每 20 秒刷新）。', guideDesc: '首页显示通达信盘中异动（白话描述，自选与持仓在前）' },
   { key: 'tdxTopBoard', label: '涨跌排行卡片', guideLabel: '首页涨跌排行卡片', badge: '首页卡片', kind: 'card', defaultOn: true,
-    desc: '今日市场显示通达信涨幅/跌幅/振幅/换手/量比排行（各 10 条）。', guideDesc: '今日市场显示通达信涨幅/跌幅/振幅/换手/量比排行（各 10 条）' },
+    desc: '首页显示通达信涨幅、跌幅、量比、换手排行（前 8 名）。', guideDesc: '首页显示通达信涨幅、跌幅、量比、换手排行' },
 ]
 
 /** 前端默认模块开关（后端尚未返回时使用）。 */

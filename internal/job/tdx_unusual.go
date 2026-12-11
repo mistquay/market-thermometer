@@ -30,6 +30,7 @@ import (
 const (
 	unusualPageSize     = 600              // 协议单次返回上限，也是分页单位
 	unusualCollectEvery = 20 * time.Second // 采集窗口内的采集间隔
+	unusualRetryEvery   = 5 * time.Second  // 采集窗口内一轮失败后的重试间隔
 	unusualIdleEvery    = time.Minute      // 采集窗口外的检查间隔（不一定发请求）
 	unusualWarmWait     = 1500 * time.Millisecond
 	unusualColdProbeCap = 16              // 单次冷启动探测调用上限
@@ -194,6 +195,12 @@ func (m *TDXMonitor) unusualStep(ctx context.Context) time.Duration {
 	day, window := m.unusualClock(ctx)
 	if window {
 		m.collectUnusual(ctx, day, false)
+		m.unusualMu.Lock()
+		failed := m.ustate.lastErr != ""
+		m.unusualMu.Unlock()
+		if failed {
+			return unusualRetryEvery
+		}
 		return unusualCollectEvery
 	}
 	m.unusualMu.Lock()
@@ -225,7 +232,15 @@ func (m *TDXMonitor) collectUnusual(ctx context.Context, day string, offWindow b
 
 	var errs []string
 	for _, mk := range unusualMarkets {
-		if err := m.refreshUnusualMarket(ctx, mk, markets[mk]); err != nil {
+		err := m.refreshUnusualMarket(ctx, mk, markets[mk])
+		if err != nil && ctx.Err() == nil {
+			// 2026-12-11 下午实测：单次请求失败要等下一个 20 秒周期才重试，asOf 年龄涨到 47 秒。
+			// 失败时连接已换到下一台主站，本轮立即重试一次。
+			m.logf("tdx 异动 %s 刷新失败，立即重试：%v", unusualMarketLabel(mk), err)
+			err = m.refreshUnusualMarket(ctx, mk, markets[mk])
+		}
+		if err != nil {
+			m.logf("tdx 异动 %s 刷新失败（%v 后再试）：%v", unusualMarketLabel(mk), unusualRetryEvery, err)
 			errs = append(errs, unusualMarketLabel(mk)+"："+err.Error())
 		}
 	}

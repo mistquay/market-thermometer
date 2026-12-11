@@ -115,6 +115,8 @@ type Server struct {
 	now                  func() time.Time
 	autoBrief            autoBriefState
 	mcp                  mcpRemote // WP-13 远程只读 MCP（/api/mcp）的限流与信号量
+	home                 homeState // V8 首页“今日”：全市场扫描、指数报价、我的今天的缓存与推送
+	homeIdx              homeIndexState
 }
 
 var requestSequence atomic.Uint64
@@ -146,6 +148,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		srv.tdxMonitor.SetUnusualHook(job.NewUnusualSignalRecorder(st, srv.mineStockCodes).Record)
 	}
 	srv.names = opt.Names
+	srv.home.market = job.NewHomeMarket(st)
 	srv.liveQuotes = job.NewLiveQuoteHub(opt.Crypto, func(ctx context.Context, kind, code string) (any, error) {
 		return srv.loadSecurityQuote(ctx, kind, code)
 	}, func() bool { return isCNTradingSession(srv.now()) })
@@ -177,6 +180,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		runner.OnFastSync(srv.indexWarmup.QueueRadar)
 	}
 	srv.pmSim = opt.PMSim
+	srv.initHome()
 	// 在服务启动后后台构建一次当前选股与广度快照，首屏直接读取内存结果。
 	if opt.Static != nil {
 		srv.goBackground(func(ctx context.Context) {

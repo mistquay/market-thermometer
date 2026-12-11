@@ -297,7 +297,11 @@ func (s *Server) nameHealth(ctx context.Context) job.HealthDomain {
 func (s *Server) fundamentalHealth(ctx context.Context, now time.Time, hasStocks bool) job.HealthDomain {
 	quarter := latestRequiredReport(now.In(ds.Shanghai))
 	d := job.HealthDomain{Domain: job.HealthDomainFundamental, Label: "财报与现金分红", Group: job.HealthGroupStocks, Expected: quarter,
-		Source: "东方财富数据中心", Affects: []string{"选股（财务因子）", "个股估值", "分红除权"}}
+		Source: "东方财富数据中心", Affects: []string{"选股（财务因子、财报类预设）", "预设回测", "因子研究（质量、成长）", "分红除权"}}
+	tdx := s.runner.ValuationSourceName() == "tdx"
+	if tdx {
+		d.Source = "通达信专业财务数据（全市场历史）+ 东方财富数据中心（重点股票）"
+	}
 	reports, err := s.store.FreshFundamentalCoverage(ctx, quarter)
 	if err != nil {
 		return readFailure(d.Domain, d.Label, d.Group, err)
@@ -310,6 +314,9 @@ func (s *Server) fundamentalHealth(ctx context.Context, now time.Time, hasStocks
 	d.Latest = reports.Report
 	d.Coverage = job.Ratio(reports.Current, universe)
 	fix := &job.HealthFix{Action: "sync.fundamentals", Label: "同步财报", Estimate: "约 10–30 分钟（后台进行）"}
+	if tdx { // 全市场财报来自通达信财务文件，与个股估值同一个任务
+		fix = &job.HealthFix{Action: "sync.valuation", Label: "补齐全市场财报", Estimate: "首次约 1 小时，之后几分钟（后台进行）"}
+	}
 	switch {
 	case reports.Covered == 0:
 		d.Status, d.Detail, d.Fix = job.HealthMissing, "还没有同步财报与分红", fix
@@ -319,6 +326,9 @@ func (s *Server) fundamentalHealth(ctx context.Context, now time.Time, hasStocks
 	default:
 		d.Status = job.HealthOK
 		d.Detail = fmt.Sprintf("%d 只股票已有 %s 报告期财报", reports.Current, quarter)
+	}
+	if reports.First != "" && reports.First < quarter {
+		d.Detail += fmt.Sprintf("；历史财报自 %s 起（%d 只股票）", reports.First, reports.Covered)
 	}
 	if failures, _ := s.store.Setting(ctx, job.SettingFirstBackfill+".fundamentals.done.failures"); failures != "" && failures != "0" && d.Status != job.HealthOK {
 		d.LastError = &job.HealthError{Plain: "自动回填连续失败 " + failures + " 次，已暂停自动重试"}
@@ -524,10 +534,10 @@ func syncingDomains(kind string) []string {
 		return []string{job.HealthDomainStocks, "core.breadth"}
 	case "names", "init-names", "daily-maintenance":
 		return []string{job.HealthDomainNames}
-	case "fundamentals":
+	case "fundamentals", "init-fundamentals":
 		return []string{job.HealthDomainFundamental}
 	case "valuation", "init-valuation":
-		return []string{job.HealthDomainValuation}
+		return []string{job.HealthDomainValuation, job.HealthDomainFundamental}
 	case "crosscheck", "gapfill", "crosscheck-repair":
 		return []string{job.HealthDomainStocks}
 	case "cn-index-warmup":
@@ -594,7 +604,9 @@ func initPhaseDomains(phase string) []string {
 	case "stocks", "derived":
 		return []string{job.HealthDomainStocks, "core.breadth"}
 	case "valuation":
-		return []string{job.HealthDomainValuation}
+		return []string{job.HealthDomainValuation, job.HealthDomainFundamental}
+	case "fundamentals":
+		return []string{job.HealthDomainFundamental}
 	}
 	return nil
 }

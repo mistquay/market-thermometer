@@ -98,6 +98,7 @@
 | `settings-group` / `module-switches` | 设置页四个分组 tab（带 `data-group`）/ 账户里的功能模块开关面板（V16） | 设置验收 |
 | `health-fix` | 数据状态弹层里的一键修复按钮 | S8 |
 | `unusual` | 盘中异动面板 | S2 |
+| `industry-heat` / `rank` / `watchworthy` / `week-events` / `brief` | 首页行业热力 / 涨跌榜 / 值得关注 / 本周与我相关的事件 / 今日复盘（V8） | S1 |
 | `notification` | 悬浮通知的根元素 | S4 |
 | `news-bell` / `news-panel` | 顶栏资讯铃铛 / 资讯弹层或资讯页列表 | S4 |
 | `news-list` / `news-item` / `news-detail` / `news-filters` | 资讯页中栏列表 / 每一条 / 右栏详情 / 左栏筛选（V11） | S4、资讯页 |

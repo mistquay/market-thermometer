@@ -29,6 +29,7 @@ func (s *Store) FreshStockCoverage(ctx context.Context, expected string) (FreshS
 
 type FreshFundamentalCoverage struct {
 	Report   string
+	First    string // 最早的报告期（历史从哪年起）
 	Dividend string
 	Covered  int
 	Current  int
@@ -36,9 +37,9 @@ type FreshFundamentalCoverage struct {
 
 func (s *Store) FreshFundamentalCoverage(ctx context.Context, expected string) (FreshFundamentalCoverage, error) {
 	var out FreshFundamentalCoverage
-	err := s.duck.QueryRowContext(ctx, `SELECT coalesce(max(report_date),''), (SELECT coalesce(max(ex_date),'') FROM stock_cash_dividend),
+	err := s.duck.QueryRowContext(ctx, `SELECT coalesce(max(report_date),''), coalesce(min(report_date),''), (SELECT coalesce(max(ex_date),'') FROM stock_cash_dividend),
 	 count(DISTINCT code), count(DISTINCT code) FILTER(WHERE report_date>=?) FROM stock_fundamental`, expected).
-		Scan(&out.Report, &out.Dividend, &out.Covered, &out.Current)
+		Scan(&out.Report, &out.First, &out.Dividend, &out.Covered, &out.Current)
 	return out, err
 }
 

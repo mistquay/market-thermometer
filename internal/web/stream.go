@@ -72,7 +72,7 @@ func (l *streamLimiter) counts(key string) (session, total int) {
 
 // isFixedStreamTopic 判断全局固定主题（不计入动态行情配额，也不按标的白名单校验）。
 func isFixedStreamTopic(topic string) bool {
-	return topic == "news" || topic == "news:important" || topic == "alerts" || topic == "pm"
+	return topic == "news" || topic == "news:important" || topic == "alerts" || topic == "pm" || topic == "home" || topic == "myday"
 }
 
 // stream 提供认证后的 SSE 实时事件流。
@@ -247,6 +247,9 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, 
 				withPM = true
 			} else {
 				hubTopics = append(hubTopics, topic)
+			}
+			if topic == "home" || topic == "myday" {
+				s.startHome() // V8：首页推送只在有人订阅时轮询上游
 			}
 			continue
 		}
