@@ -63,6 +63,9 @@ func (s *Server) registerResearchRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/params", s.auth(s.params))
 	api.HandleFunc("POST /api/params", s.auth(s.saveParams))
 	api.HandleFunc("DELETE /api/params/{version}", s.auth(s.deleteParams))
+	// v4 P4：云图数据（一级 → 二级 → 个股三层、范围与面积口径）与浮窗用的子行业成分 + 迷你分时。
+	api.HandleFunc("GET /api/market/cloud", s.auth(s.marketCloud))
+	api.HandleFunc("GET /api/market/cloud/sector", s.auth(s.marketCloudSector))
 }
 
 func (s *Server) registerBacktestRoutes(api *http.ServeMux) {
