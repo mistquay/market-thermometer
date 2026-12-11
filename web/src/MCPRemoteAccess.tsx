@@ -114,7 +114,7 @@ export default function MCPRemoteAccess({ copy }: { copy: (text: string, label: 
             把它保存到另一台电脑上的令牌文件（只含这一行，建议权限 600），或填入客户端配置的 <code>MT_MCP_TOKEN</code> 环境变量。
           </span>
           <button type="button" className="btn h-7 self-start px-2.5 text-xs" onClick={() => setIssued(null)}>
-            我已保存，关闭
+            已经记下，关闭
           </button>
         </div>
       )}

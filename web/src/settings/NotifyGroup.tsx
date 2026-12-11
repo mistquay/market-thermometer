@@ -1,0 +1,255 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Plus, Send, Trash2 } from 'lucide-react'
+import { api, type AppConfig, type NotifyChannel, type NotifyKind, type NotifyState } from '../api'
+import { useConfigPatch } from '../hooks/useConfigPatch'
+import { readNewsPush } from '../newsLogic'
+import { NotifySettings } from '../pages/news/NotifySettings'
+import { useConfirm, useToast } from '../ui/Feedback'
+import { HelpTip } from '../ui/HelpTip'
+import { SettingGroup } from '../ui/SettingGroup'
+import { SettingRow, SwitchRow } from '../ui/SettingRow'
+import { Switch } from '../ui/Switch'
+import { EmptyState, ErrorState, LoadingState } from '../ui/StateViews'
+import { settingText } from './settingsIndex'
+import { errorText } from './instantChange'
+import { useInstant } from './useInstant'
+
+type AutoKey = 'signals' | 'daily' | 'dailyBrief' | 'dailyBriefModel' | 'weekly' | 'opsAlerts'
+type Draft = { id: number; kind: string; name: string; config: Record<string, string>; masked: Record<string, string>; enabled: boolean }
+
+/** 通知：自动消息（推到机器人）、资讯弹出阈值与免打扰、资讯推送开关、机器人渠道（在这里直接添加和测试）、最近发送记录。 */
+export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig | null; onConfig: (c: AppConfig) => void; onAudit: () => void }) {
+  const [state, setState] = useState<NotifyState | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const [busy, setBusy] = useState('')
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [draftBusy, setDraftBusy] = useState(false)
+  const [draftError, setDraftError] = useState('')
+  const [tests, setTests] = useState<Record<number, { busy: boolean; error?: string; ok?: boolean }>>({})
+  const [dailyBusy, setDailyBusy] = useState(false)
+  const [pushOn, setPushOn] = useState(() => readNewsPush(config).enabled)
+  const instant = useInstant()
+  const toast = useToast()
+  const confirm = useConfirm()
+
+  const load = useCallback(() => {
+    api.notify().then((s) => { setState(s); setLoadError('') }, (e) => setLoadError(errorText(e)))
+  }, [])
+  useEffect(load, [load])
+  useEffect(() => { setPushOn(readNewsPush(config).enabled) }, [config])
+
+  const patch = useConfigPatch((latest) => { onConfig(latest); onAudit() })
+
+  if (!state) return loadError ? <ErrorState title="读取推送设置失败" error={loadError} onRetry={load} /> : <LoadingState inline label="正在读取推送设置" />
+
+  const enabledChannels = state.channels.filter((c) => c.enabled).length
+  const kindOf = (name: string) => state.kinds.find((k) => k.name === name)
+
+  const toggleAuto = async (key: AutoKey, next: boolean) => {
+    const text = settingText(`notify.${key}`)
+    if (key === 'signals' && next) {
+      const ok = await confirm({
+        title: '开启择时信号推送',
+        message: '开启后，每个交易日收盘自动同步完成后，若触发底部观察区、顶部警戒区或正式买卖信号，会自动发到你的机器人。确定开启？',
+        confirmText: '确认开启',
+      })
+      if (!ok) return
+    }
+    const previous = state[key]
+    setState({ ...state, [key]: next })
+    setBusy(key)
+    const ok = await instant({
+      label: text.title, value: next, previous,
+      apply: async (v) => { setState(await api.saveNotifySettings({ [key]: v })); onAudit() },
+    })
+    setBusy('')
+    if (!ok) setState((s) => (s ? { ...s, [key]: previous } : s))
+  }
+
+  const togglePush = async (next: boolean) => {
+    const previous = pushOn
+    setPushOn(next)
+    if (!await patch({ path: 'news.push.enabled', value: next, previous, label: settingText('news.push.enabled').title })) setPushOn(previous)
+  }
+
+  const sendDailyPreview = async () => {
+    setDailyBusy(true)
+    try {
+      const res = await api.sendDailyTest()
+      const failed = res.results.filter((r) => r.error)
+      if (failed.length === 0) toast.success(`已向 ${res.results.length} 个机器人试发今日收盘简报`)
+      else toast.error(failed.map((f) => `${f.name}：${f.error}`).join('；'))
+    } catch (e) {
+      toast.error(errorText(e))
+    } finally {
+      setDailyBusy(false)
+    }
+  }
+
+  const startAdd = () => {
+    const k = state.kinds[0]
+    if (k) { setDraftError(''); setDraft({ id: 0, kind: k.name, name: '', config: {}, masked: {}, enabled: true }) }
+  }
+  const startEdit = (c: NotifyChannel) => {
+    const config: Record<string, string> = {}
+    for (const f of kindOf(c.kind)?.fields ?? []) if (!f.secret) config[f.key] = c.config[f.key] ?? ''
+    setDraftError('')
+    setDraft({ id: c.id, kind: c.kind, name: c.name, config, masked: c.config, enabled: c.enabled })
+  }
+  const submitDraft = async () => {
+    if (!draft) return
+    setDraftBusy(true)
+    setDraftError('')
+    try {
+      await api.saveChannel(draft.id, { kind: draft.kind, name: draft.name, config: draft.config, enabled: draft.enabled })
+      toast.success(draft.id ? '机器人已更新' : '机器人已添加，可以点“发测试消息”确认能收到')
+      setDraft(null)
+      load()
+      onAudit()
+    } catch (e) {
+      setDraftError(errorText(e))
+    } finally {
+      setDraftBusy(false)
+    }
+  }
+  const remove = async (c: NotifyChannel) => {
+    const ok = await confirm({ title: '删除推送机器人', message: `确认删除「${c.name}」吗？`, confirmText: '删除', danger: true })
+    if (!ok) return
+    try {
+      await api.deleteChannel(c.id)
+      toast.success(`已删除「${c.name}」`)
+      load()
+      onAudit()
+    } catch (e) {
+      toast.error(errorText(e))
+    }
+  }
+  const test = async (c: NotifyChannel) => {
+    setTests((t) => ({ ...t, [c.id]: { busy: true } }))
+    try {
+      const r = await api.testChannel(c.id)
+      setTests((t) => ({ ...t, [c.id]: { busy: false, ok: !r.error, error: r.error } }))
+    } catch (e) {
+      setTests((t) => ({ ...t, [c.id]: { busy: false, error: errorText(e) } }))
+    }
+  }
+
+  const auto = (key: AutoKey, extra?: Partial<Parameters<typeof SwitchRow>[0]>) => {
+    const text = settingText(`notify.${key}`)
+    return <SwitchRow settingKey={`notify.${key}`} title={text.title} description={text.desc} checked={!!state[key]} busy={busy === key}
+      onChange={(next) => { void toggleAuto(key, next) }} {...extra} />
+  }
+  const editingKind = draft ? kindOf(draft.kind) : undefined
+  const channelsText = settingText('notify.channels')
+  const pushText = settingText('news.push.enabled')
+
+  return (
+    <>
+      <SettingGroup title="收盘后自动推送" description={enabledChannels ? `推到下面已启用的 ${enabledChannels} 个机器人。` : '还没有启用的机器人：先在本页最下面添加一个，再打开需要的推送。'}>
+        {auto('signals', { description: state.signals ? `已开启：自动推送 ${state.since || '开启后'} 起新出现的底部观察区、顶部警戒区、正式买卖信号及估值档切换。` : settingText('notify.signals').desc })}
+        {auto('daily')}
+        <SettingRow title="试发一份收盘简报" description="立即向已启用的机器人发送最新的收盘简报，确认格式和渠道都正常。"
+          control={<button type="button" className="btn h-8 px-3 text-xs" disabled={dailyBusy || enabledChannels === 0} onClick={() => { void sendDailyPreview() }}>
+            <Send className="h-3.5 w-3.5" aria-hidden />{dailyBusy ? '发送中…' : '立即试发'}
+          </button>} />
+        {auto('dailyBrief')}
+        {auto('dailyBriefModel', { disabled: !state.dailyBrief, badge: state.dailyBrief ? undefined : '先打开上一项' })}
+        {auto('weekly')}
+        {auto('opsAlerts')}
+      </SettingGroup>
+
+      <SettingGroup title={<span className="inline-flex items-center gap-1">资讯弹出<HelpTip helpKey="notify-settings" label="资讯弹出" /></span>} description="哪些资讯在右下角弹出。改了立即生效，提示里 5 秒内可以撤销。" id="news-notify">
+        <NotifySettings config={config} onConfig={(c) => { onConfig(c); onAudit() }} />
+      </SettingGroup>
+
+      <SettingGroup title="资讯推送到机器人">
+        <SwitchRow settingKey="news.push.enabled" title={pushText.title} description={`${pushText.desc}同一事件只推一次，每个机器人 10 分钟最多 5 条，超出合并成一条摘要。`}
+          badge="出厂默认：关" checked={pushOn} disabled={!config} busy={!config} onChange={(next) => { void togglePush(next) }} />
+      </SettingGroup>
+
+      <SettingGroup title={channelsText.title} description={channelsText.desc} id="notify-channels"
+        actions={state.kinds.length > 0 && <button type="button" className="btn btn-primary h-8 px-3 text-xs" onClick={startAdd} disabled={!!draft}><Plus className="h-3.5 w-3.5" aria-hidden />添加机器人</button>}>
+        <div data-setting-key="notify.channels">
+          {state.kinds.length === 0 && <p className="setting-note">当前版本没有可用的推送渠道类型。</p>}
+          {state.channels.length === 0 && !draft && state.kinds.length > 0 && (
+            <EmptyState title="还没有添加机器人" hint="点右上角“添加机器人”，选平台、填 Webhook 地址就能收到推送。Telegram 会自动走“网络”里的海外出站代理。"
+              action={{ label: '添加机器人', onClick: startAdd }} />
+          )}
+          {state.channels.map((c) => {
+            const t = tests[c.id]
+            const summary = (kindOf(c.kind)?.fields ?? []).map((f) => `${f.label}：${c.config[f.key] || '—'}`).join(' · ')
+            return (
+              <SettingRow key={c.id} title={c.name} badge={c.enabled ? '已启用' : '已停用'}
+                description={<>{c.kindLabel}{summary ? ` · ${summary}` : ''}{t && !t.busy && (t.ok ? <span className="ok-text"> · 测试消息已发出</span> : <span className="bad-text"> · {t.error}</span>)}</>}
+                control={<>
+                  <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs" disabled={t?.busy} onClick={() => { void test(c) }}><Send className="h-3.5 w-3.5" aria-hidden />{t?.busy ? '发送中…' : '发测试消息'}</button>
+                  <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs" disabled={!!draft} onClick={() => startEdit(c)}>编辑</button>
+                  <button type="button" className="btn btn-ghost h-8 px-2 text-xs text-[var(--bad)]" aria-label={`删除机器人「${c.name}」`} title="删除机器人" onClick={() => { void remove(c) }}><Trash2 className="h-3.5 w-3.5" /></button>
+                </>} />
+            )
+          })}
+          {draft && (
+            <form className="channel-form" onSubmit={(e) => { e.preventDefault(); void submitDraft() }}>
+              <div className="form-grid">
+                <label className="field">
+                  <span>平台</span>
+                  <select value={draft.kind} disabled={draft.id !== 0} onChange={(e) => setDraft({ ...draft, kind: e.target.value, config: {}, masked: {} })}>
+                    {state.kinds.map((k) => <option key={k.name} value={k.name}>{k.label}</option>)}
+                  </select>
+                </label>
+                <label className="field">
+                  <span>备注名称</span>
+                  <input value={draft.name} placeholder={editingKind?.label} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+                </label>
+                {editingKind?.fields.map((f) => (
+                  <ChannelField key={f.key} field={f} value={draft.config[f.key] ?? ''} masked={draft.masked[f.key]}
+                    onChange={(v) => setDraft({ ...draft, config: { ...draft.config, [f.key]: v } })} />
+                ))}
+              </div>
+              {draftError && <p className="setting-error" role="alert">{draftError}</p>}
+              <div className="form-foot">
+                <span className="setting-inline text-xs">
+                  <Switch checked={draft.enabled} onChange={(v) => setDraft({ ...draft, enabled: v })} aria-label="启用这个机器人" size="sm" />
+                  启用这个机器人
+                </span>
+                <span style={{ flex: 1 }} />
+                <button type="button" className="btn" onClick={() => setDraft(null)}>取消</button>
+                <button type="submit" className="btn btn-primary" disabled={draftBusy}>{draftBusy ? '提交中…' : draft.id ? '确定修改' : '确定添加'}</button>
+              </div>
+            </form>
+          )}
+        </div>
+      </SettingGroup>
+
+      {state.logs.length > 0 && (
+        <SettingGroup title="最近发送记录" description="推送到机器人的最近几条消息与结果。">
+          <div className="table-scroll">
+            <table className="table static">
+              <thead><tr><th>时间</th><th>消息</th><th>结果</th></tr></thead>
+              <tbody>
+                {state.logs.map((l) => (
+                  <tr key={l.key}>
+                    <td className="mono nowrap">{new Date(l.sentAt).toLocaleString('zh-CN', { hour12: false })}</td>
+                    <td>{l.title}</td>
+                    <td className="muted small">{l.result}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </SettingGroup>
+      )}
+    </>
+  )
+}
+
+function ChannelField({ field, value, masked, onChange }: { field: NotifyKind['fields'][number]; value: string; masked?: string; onChange: (v: string) => void }) {
+  const placeholder = field.secret && masked ? `已填写（${masked}），留空保持不变` : ''
+  return (
+    <label className={`field ${field.key === 'webhook' ? 'span-2' : ''}`}>
+      <span>{field.label}{field.required && <span className="bad-text"> *</span>}</span>
+      <input type={field.secret ? 'password' : 'text'} autoComplete="off" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+      {field.help && !(field.secret && masked) && <small className="muted">{field.help}</small>}
+    </label>
+  )
+}

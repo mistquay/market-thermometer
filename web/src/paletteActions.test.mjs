@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ACTION_DEFS, actionEntries, arrangePalette, askAIEntry, askAIQuestion, matchScore, SECTION_ORDER, SETTING_ENTRIES, settingEntries, settingEntryHref,
+  ACTION_DEFS, actionEntries, arrangePalette, askAIEntry, askAIQuestion, matchScore, SECTION_ORDER, settingEntries, settingEntryHref,
 } from './paletteActions.ts'
 import { PAGE_META } from './navigationModel.ts'
 
@@ -64,15 +64,18 @@ test('搜索命中的证券：只列适用这只的动作，加密交易对不�
   assert.ok(!keys.some((k) => k.startsWith('action:watch-add')))
 })
 
-test('设置项注册表：通知阈值直达那一行（?item=），键唯一', () => {
+test('设置项用 P7 的设置项注册表：通知阈值直达那一行（?item=），键唯一', () => {
   const [top] = settingEntries('通知阈值')
   assert.equal(top.title, '资讯弹出阈值')
-  assert.deepEqual(top.effect, { type: 'href', href: '#/system/settings?tab=notify&item=news.notify.thresholds' })
+  // “通知”是默认分组，不写 ?tab=；其余分组写 ?tab=。
+  assert.deepEqual(top.effect, { type: 'href', href: '#/system/settings?item=news.notify.thresholds' })
   assert.equal(settingEntries('AI 模型')[0].effect.href, '#/system/settings?tab=ai&item=ai.provider')
-  assert.equal(settingEntries('永续')[0].title, '加密永续合约行情')
-  assert.equal(new Set(SETTING_ENTRIES.map((s) => s.key)).size, SETTING_ENTRIES.length)
+  assert.equal(settingEntries('资讯源')[0].effect.href, '#/system/settings?tab=data&item=news.sources', 'S14：关资讯源一次搜索直达')
+  assert.ok(settingEntries('永续').every((e) => e.key.startsWith('setting:crypto.perp')))
+  assert.ok(settingEntries('模拟交易').some((e) => e.key === 'setting:module.sim'), 'module switches come from the registry too')
+  assert.equal(new Set(settingEntries('设置', undefined, 999).map((s) => s.key)).size, settingEntries('设置', undefined, 999).length)
   assert.deepEqual(settingEntries(''), [])
-  assert.equal(settingEntryHref({ key: 'httpProxy', tab: 'system' }), '#/system/settings?tab=system&item=httpProxy')
+  assert.equal(settingEntryHref({ key: 'httpProxy' }), '#/system/settings?tab=network&item=httpProxy')
 })
 
 test('问 AI：永远有一项；没配置模型时改成“配置 AI”', () => {

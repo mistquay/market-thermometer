@@ -1,20 +1,41 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Bot, Copy, PlugZap, RefreshCw, Save, Server, Trash2 } from 'lucide-react'
-import { api, ApiError, type AIConfigResp, type AIProbeResult, type AIToolsResp } from './api'
-import { AI_PRESETS, aiProbeBody, aiSaveBody, aiStatusText, apiKeyInputProps, applyPreset, claudeCodeCommand, hostChanged, mcpServersJSON, presetOf, readAIForm, validateAIForm, type AIForm } from './aiSettings'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Copy, PlugZap, RefreshCw, Trash2 } from 'lucide-react'
+import { api, ApiError, type AIConfigResp, type AIProbeResult, type AIToolsResp, type AIUsage, type AppConfig } from './api'
+import { aiEnabledBody, aiProbeBody, aiSaveBody, aiStatusText, apiKeyInputProps, claudeCodeCommand, hostChanged, mcpServersJSON, readAIForm, validateAIForm, type AIForm } from './aiSettings'
+import { useConfigPatch } from './hooks/useConfigPatch'
+import { settingText } from './settings/settingsIndex'
+import { useInstant } from './settings/useInstant'
 import { useToast } from './ui/Feedback'
+import { SettingGroup } from './ui/SettingGroup'
+import { SettingRow, SwitchRow } from './ui/SettingRow'
+import { Switch } from './ui/Switch'
+import { ErrorState, LoadingState } from './ui/StateViews'
 import MCPRemoteAccess from './MCPRemoteAccess'
 
-// P10-B1：AI 投研配置 Tab。密钥只进不出：输入框永不回填掩码，已设置状态只在提示文字中展示。
-export default function AISettingsTab({ onSaved }: { onSaved: (resp: AIConfigResp) => void }) {
+/**
+ * 系统设置 · AI（方案 7.10、决策 D3：只做通用 OpenAI 兼容接口，不预置厂商）。
+ * 启用开关与资讯自动打标即时生效（可撤销）；接口地址、模型 id、密钥与高级参数显式保存，保存前可先测试连接。
+ * 密钥只进不出：输入框永不回填掩码，已设置状态只在提示文字中展示。
+ */
+export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
+  onSaved: (resp: AIConfigResp) => void
+  /** 资讯自动打标经 PATCH /api/config 即时保存后的最新配置。 */
+  onConfig?: (config: AppConfig) => void
+  onAudit?: () => void
+}) {
   const [resp, setResp] = useState<AIConfigResp | null>(null)
   const [form, setForm] = useState<AIForm>(() => readAIForm(null))
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [toggling, setToggling] = useState('')
   const [testing, setTesting] = useState(false)
   const [probe, setProbe] = useState<AIProbeResult | null>(null)
   const [error, setError] = useState('')
   const toast = useToast()
+  const instant = useInstant()
+  // 即时开关的写入与撤销都按**当时**已保存的配置拼请求体（撤销在 5 秒后执行，期间可能又改了资讯打标或保存了模型）。
+  const respRef = useRef<AIConfigResp | null>(null)
+  useEffect(() => { respRef.current = resp }, [resp])
 
   const load = useCallback(() => {
     setLoadError('')
@@ -25,24 +46,75 @@ export default function AISettingsTab({ onSaved }: { onSaved: (resp: AIConfigRes
   }, [])
   useEffect(load, [load])
 
-  const set = (patch: Partial<AIForm>) => setForm((f) => ({ ...f, ...patch }))
-  const formError = validateAIForm(form)
-  const preset = presetOf(form)
-  const savedBase = resp?.config.baseUrl ?? ''
-  const needsNewKey = !!resp?.apiKeySet && hostChanged(form, savedBase) && !form.apiKey.trim() && !form.clearApiKey
+  // 资讯自动打标即时保存：同步到本页的已保存状态与表单，否则之后点“保存模型设置”会把它写回旧值。
+  const patch = useConfigPatch((latest) => {
+    const tags = latest.news.llmTags === true
+    setResp((r) => {
+      const next = r ? { ...r, newsLlmTags: tags } : r
+      respRef.current = next
+      return next
+    })
+    setForm((f) => ({ ...f, newsLlmTags: tags }))
+    onConfig?.(latest)
+    onAudit?.()
+  })
+
+  if (loadError) return <ErrorState title="AI 配置加载失败" error={loadError} onRetry={load} />
+  if (!resp) return <LoadingState inline label="正在读取 AI 配置" />
+
+  const set = (p: Partial<AIForm>) => setForm((f) => ({ ...f, ...p }))
+  const saved = readAIForm(resp)
+  const formError = validateAIForm({ ...form, enabled: saved.enabled })
+  const needsNewKey = !!resp.apiKeySet && hostChanged(form, resp.config.baseUrl) && !form.apiKey.trim() && !form.clearApiKey
+  const dirty = (['baseUrl', 'model', 'timeoutSec', 'temperature', 'maxToolSteps', 'dailyLimit', 'useProxy'] as const).some((k) => String(form[k]).trim() !== String(saved[k]).trim()) || !!form.apiKey.trim() || form.clearApiKey
+  const canEnable = !!saved.baseUrl.trim() && !!saved.model.trim()
+
+  const applySaved = (r: AIConfigResp, keepDraft: boolean) => {
+    respRef.current = r
+    setResp(r)
+    // 即时开关只改 enabled：保留表单里还没保存的地址、模型与密钥草稿。
+    setForm((f) => (keepDraft ? { ...f, enabled: r.config.enabled, newsLlmTags: r.newsLlmTags } : readAIForm(r)))
+    onSaved(r)
+    onAudit?.()
+  }
+
+  const toggleEnabled = async (next: boolean) => {
+    setToggling('enabled')
+    const previous = resp.config.enabled
+    await instant({
+      label: '启用 AI 投研', value: next, previous,
+      apply: async (v) => {
+        const latest = respRef.current ?? resp
+        const r = await api.saveAIConfig(aiEnabledBody(latest, v))
+        applySaved(r, true)
+        // 已经保存，只是热重载有提示（例如模型暂时连不上）：照实告诉用户，不当成保存失败。
+        const warnings = (r.warnings ?? []).filter(Boolean)
+        if (warnings.length) toast.error(warnings.join('；'))
+      },
+    })
+    setToggling('')
+  }
+
+  const toggleTags = async (next: boolean) => {
+    setToggling('tags')
+    await patch({ path: 'news.llmTags', value: next, previous: resp.newsLlmTags, label: settingText('news.llmTags').title })
+    setToggling('')
+  }
 
   const save = async () => {
-    if (formError) return
+    if (formError || needsNewKey) return
     setBusy(true)
     setError('')
     try {
-      const r = await api.saveAIConfig(aiSaveBody(form))
-      setResp(r)
-      setForm(readAIForm(r))
-      onSaved(r)
+      // enabled 与资讯打标取已保存的值：它们是即时开关，不随这一组的“保存”改动。
+      const r = await api.saveAIConfig(aiSaveBody({ ...form, enabled: saved.enabled, newsLlmTags: resp.newsLlmTags }))
+      applySaved(r, false)
       const warnings = (r.warnings ?? []).filter(Boolean)
       if (warnings.length) toast.error(warnings.join('；'))
-      else toast.success('AI 投研配置已保存并立即生效')
+      else if (r.status.effectiveConfigured && !r.newsLlmTags) {
+        // 模型能用了但资讯 AI 摘要还关着：在提示里给一键打开，免得用户找不到这个开关。
+        toast.success('模型设置已保存并立即生效。要不要顺便打开“资讯 AI 摘要与打标”？', { durationMs: 8000, action: { label: '打开', onClick: () => { void toggleTags(true) } } })
+      } else toast.success('模型设置已保存并立即生效')
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e))
     } finally {
@@ -53,7 +125,6 @@ export default function AISettingsTab({ onSaved }: { onSaved: (resp: AIConfigRes
   const test = async () => {
     setTesting(true)
     setProbe(null)
-    setError('')
     try {
       setProbe(await api.testAI(aiProbeBody(form)))
     } catch (e) {
@@ -63,143 +134,129 @@ export default function AISettingsTab({ onSaved }: { onSaved: (resp: AIConfigRes
     }
   }
 
-  if (loadError) {
-    return (
-      <div className="error flex flex-wrap items-center gap-2" role="alert">
-        <span>AI 配置加载失败：{loadError}</span>
-        <button type="button" className="btn btn-ghost h-7 px-2.5 text-xs" onClick={load}>
-          <RefreshCw className="h-3.5 w-3.5" />
-          重试
-        </button>
-      </div>
-    )
-  }
-  if (!resp) return <div className="panel empty">加载 AI 配置中…</div>
-
-  const keyInput = apiKeyInputProps(resp, form, preset.needsKey)
+  const keyInput = apiKeyInputProps(resp, form, true)
   const keyHint = form.clearApiKey
-    ? '保存后将清空已保存的 API Key'
+    ? '保存后会清空已保存的密钥。'
     : resp.apiKeySet
-      ? `已保存 API Key（${resp.apiKeyMask ?? '***'}），留空则保持不变`
+      ? `已保存密钥（${resp.apiKeyMask ?? '***'}），留空保持不变。`
       : resp.status.envApiKeySet
-        ? '未在设置页保存 Key；同主机时回退使用环境变量 MT_RESEARCH_AI_API_KEY'
-        : preset.needsKey ? '尚未设置 API Key' : '本地 Ollama 通常无需 API Key'
+        ? '设置页没有保存密钥；接口地址与环境变量里的是同一主机时，沿用环境变量 MT_RESEARCH_AI_API_KEY。'
+        : '还没有填写密钥；本机或内网的模型服务通常可以留空。'
+  const enabledText = settingText('ai.enabled')
+  const providerText = settingText('ai.provider')
+  const keyText = settingText('ai.apiKey')
+  const tagsText = settingText('news.llmTags')
 
   return (
     <>
-      <section className="panel overflow-hidden">
-        <div className="panel-head border-b border-[var(--line)]">
-          <Bot className="h-4 w-4 text-[var(--accent)]" />
-          <strong>AI 投研模型（OpenAI 兼容）</strong>
-          <span className="muted text-xs">{aiStatusText(resp)}</span>
-        </div>
-        <div className="flex flex-col gap-3 p-4 text-sm">
-          <label className="inline-flex items-center gap-2">
-            <input type="checkbox" checked={form.enabled} onChange={(e) => set({ enabled: e.target.checked })} />
-            启用 AI 投研（盘后简报模型版、自然语言建策略、新闻打标与后续 AI 副驾共用）
-          </label>
-          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="服务商预设">
-            <span className="text-xs text-[var(--ink-2)]">服务商预设</span>
-            {AI_PRESETS.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className={`btn h-7 px-2.5 text-xs ${form.provider === p.id ? 'btn-primary' : 'btn-ghost'}`}
-                aria-pressed={form.provider === p.id}
-                onClick={() => setForm((f) => applyPreset(f, p.id))}
-              >
-                {p.label}
+      <SettingGroup title="AI 投研" description={aiStatusText(resp) || '没有配置模型时，各处 AI 位置显示规则摘要。'}>
+        <SwitchRow settingKey="ai.enabled" title={enabledText.title} description={canEnable ? enabledText.desc : `${enabledText.desc}先在下面填好接口地址与模型 id 并保存，才能打开。`}
+          checked={resp.config.enabled} busy={toggling === 'enabled'} disabled={!resp.config.enabled && !canEnable} onChange={(next) => { void toggleEnabled(next) }} />
+        <SwitchRow settingKey="news.llmTags" title={tagsText.title} description={resp.status.effectiveConfigured && !resp.newsLlmTags ? <><strong className="text-[var(--ink)]">模型已可用，打开后资讯页会出现 AI 摘要与方向判断。</strong>{tagsText.desc}</> : `${tagsText.desc}资讯标题作为不可信内容送入模型，不会执行其中的指令。`}
+          badge="出厂默认：关" checked={resp.newsLlmTags} busy={toggling === 'tags'} onChange={(next) => { void toggleTags(next) }} />
+      </SettingGroup>
+
+      <SettingGroup title="模型与密钥" description="填任意 OpenAI 兼容接口：接口地址（通常以 /v1 结尾）、模型 id 与密钥。"
+        save={{
+          onSave: () => { void save() },
+          busy,
+          disabled: !dirty || !!formError || needsNewKey,
+          label: '保存模型设置',
+          reason: '密钥填错或接口地址写错会让所有 AI 位置失败，所以这一组要显式保存；保存前可以先点“测试连接”。',
+        }}>
+        <SettingRow settingKey="ai.provider" title={providerText.title} description="例如 https://example.com/v1；模型 id 按服务方文档填写。">
+          <div className="grid gap-3 pt-1 md:grid-cols-2">
+            <label className="field">
+              <span>接口地址（Base URL）</span>
+              <input className="setting-input mono" value={form.baseUrl} placeholder="https://example.com/v1" onChange={(e) => set({ baseUrl: e.target.value })} />
+            </label>
+            <label className="field">
+              <span>模型 id</span>
+              <input className="setting-input mono" value={form.model} placeholder="按服务方文档填写" onChange={(e) => set({ model: e.target.value })} />
+            </label>
+          </div>
+        </SettingRow>
+        <SettingRow settingKey="ai.apiKey" title={keyText.title} description={`${keyHint}${keyText.desc}`} htmlFor="ai-key"
+          control={<span className="setting-inline">
+            <input id="ai-key" className="setting-input w-56" type="password" autoComplete="new-password" value={keyInput.value} disabled={keyInput.disabled} placeholder={keyInput.placeholder}
+              onChange={(e) => set({ apiKey: e.target.value })} />
+            {resp.apiKeySet && (
+              <button type="button" className={`btn h-8 px-2.5 text-xs ${form.clearApiKey ? 'btn-primary' : 'btn-ghost'}`} aria-pressed={form.clearApiKey} onClick={() => set({ clearApiKey: !form.clearApiKey, apiKey: '' })}>
+                <Trash2 className="h-3.5 w-3.5" aria-hidden />{form.clearApiKey ? '不清空了' : '清空'}
               </button>
-            ))}
+            )}
+          </span>} />
+        <SettingRow title="测试连接" description={probe ? (probe.ok ? <span className="ok-text">连接成功 · {probe.latencyMs} 毫秒 · 模型 {probe.model}{probe.replyPreview ? ` · 回复：${probe.replyPreview}` : ''}</span> : <span className="bad-text">连不上：{probe.error ?? '原因不明'}</span>) : '用上面还没保存的地址、模型与密钥试一次；没填密钥时，同一主机沿用已保存的密钥。'}
+          control={<button type="button" className="btn h-8 px-3 text-xs" disabled={testing || !!formError || !form.baseUrl.trim() || !form.model.trim()} onClick={() => { void test() }}>
+            <PlugZap className="h-3.5 w-3.5" aria-hidden />{testing ? '测试中…' : '测试连接'}
+          </button>} />
+        <details data-setting-key="ai.advanced" className="setting-row block">
+          <summary className="cursor-pointer text-sm font-medium text-[var(--ink)]">高级：超时、温度、工具步数、每日上限、代理</summary>
+          <div className="grid gap-3 pt-3 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="field"><span>超时（秒）</span><input className="setting-input" type="number" min={1} max={600} value={form.timeoutSec} onChange={(e) => set({ timeoutSec: Number(e.target.value) })} /></label>
+            <label className="field"><span>温度（0–2，越低越稳定）</span><input className="setting-input" type="number" min={0} max={2} step={0.1} value={form.temperature} onChange={(e) => set({ temperature: Number(e.target.value) })} /></label>
+            <label className="field"><span>最大工具步数</span><input className="setting-input" type="number" min={1} max={20} value={form.maxToolSteps} onChange={(e) => set({ maxToolSteps: Number(e.target.value) })} /></label>
+            <label className="field"><span>每日对话上限（次）</span><input className="setting-input" type="number" min={1} max={100000} value={form.dailyLimit} onChange={(e) => set({ dailyLimit: Number(e.target.value) })} /></label>
           </div>
-          <div className="grid gap-3 md:grid-cols-2">
-            <label className="field">
-              <span>Base URL（通常以 /v1 结尾）</span>
-              <input className="input" value={form.baseUrl} placeholder="https://api.deepseek.com/v1" onChange={(e) => set({ baseUrl: e.target.value })} />
-            </label>
-            <label className="field">
-              <span>模型名</span>
-              <input className="input" value={form.model} placeholder="deepseek-chat" onChange={(e) => set({ model: e.target.value })} />
-            </label>
+          <div className="setting-inline mt-3 text-xs text-[var(--ink-2)]">
+            <Switch size="sm" checked={form.useProxy} onChange={(v) => set({ useProxy: v })} aria-label="经海外出站代理访问模型" />
+            经“网络”里的海外出站代理访问模型（没填代理时读系统代理环境变量；关掉则直连）
           </div>
-          <label className="field">
-            <span>API Key</span>
-            <div className="flex items-center gap-2">
-              <input
-                className="input flex-1"
-                type="password"
-                autoComplete="new-password"
-                value={keyInput.value}
-                disabled={keyInput.disabled}
-                placeholder={keyInput.placeholder}
-                onChange={(e) => set({ apiKey: e.target.value })}
-              />
-              {resp.apiKeySet && (
-                <button type="button" className={`btn h-8 px-2.5 text-xs ${form.clearApiKey ? 'btn-primary' : 'btn-ghost'}`} aria-pressed={form.clearApiKey} onClick={() => set({ clearApiKey: !form.clearApiKey, apiKey: '' })}>
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {form.clearApiKey ? '撤销清空' : '清空'}
-                </button>
-              )}
-            </div>
-          </label>
-          <p className="muted m-0 text-xs">{keyHint}。密钥只保存在本机数据库，任何接口都不会回传明文。</p>
-          {needsNewKey && <p className="bad-text m-0 text-xs" role="alert">已更换服务地址：已保存的 Key 不会发往新地址，请填写新 Key 或点击「清空」。</p>}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="field">
-              <span>超时（秒）</span>
-              <input className="input" type="number" min={1} max={600} value={form.timeoutSec} onChange={(e) => set({ timeoutSec: Number(e.target.value) })} />
-            </label>
-            <label className="field">
-              <span>温度（0–2）</span>
-              <input className="input" type="number" min={0} max={2} step={0.1} value={form.temperature} onChange={(e) => set({ temperature: Number(e.target.value) })} />
-            </label>
-            <label className="field">
-              <span>最大工具步数</span>
-              <input className="input" type="number" min={1} max={20} value={form.maxToolSteps} onChange={(e) => set({ maxToolSteps: Number(e.target.value) })} />
-            </label>
-            <label className="field">
-              <span>每日对话次数上限</span>
-              <input className="input" type="number" min={1} max={100000} value={form.dailyLimit} onChange={(e) => set({ dailyLimit: Number(e.target.value) })} />
-            </label>
-          </div>
-          <label className="inline-flex items-center gap-2">
-            <input type="checkbox" checked={form.useProxy} onChange={(e) => set({ useProxy: e.target.checked })} />
-            经系统设置中的 HTTP 代理访问（未填代理时读系统代理环境变量；关闭则直连）
-          </label>
-          {formError && <p className="bad-text m-0 text-xs" role="alert">{formError}</p>}
-          {error && <p className="bad-text m-0 text-xs" role="alert">{error}</p>}
-          {probe && (
-            <p className={`m-0 text-xs ${probe.ok ? 'ok-text' : 'bad-text'}`} role="status">
-              {probe.ok ? `连接成功 · ${probe.latencyMs} ms · 模型 ${probe.model} · 回复：${probe.replyPreview ?? ''}` : `连接失败：${probe.error ?? '未知错误'}`}
-            </p>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className="btn btn-ghost" disabled={testing || !!formError} onClick={test}>
-              <PlugZap className="h-4 w-4" />
-              {testing ? '测试中…' : '测试连接'}
-            </button>
-            <button type="button" className="btn btn-primary" disabled={busy || !!formError || needsNewKey} onClick={save}>
-              <Save className="h-4 w-4" />
-              {busy ? '保存中…' : '保存并生效'}
-            </button>
-            <span className="muted text-xs">「测试连接」使用当前表单（无需先保存）；未填 Key 时仅在同一主机复用已保存的 Key。</span>
-          </div>
-        </div>
-      </section>
-      <section className="panel px-4 py-3">
-        <label className="inline-flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={form.newsLlmTags} onChange={(e) => set({ newsLlmTags: e.target.checked })} />
-          新闻自动打标（用模型为新入库新闻补充板块/情绪标签，需上方模型可用）
-        </label>
-        <p className="muted mt-2 mb-0 text-xs">与上方配置一起保存；新闻标题作为不可信数据送入模型，不会执行其中的指令。</p>
-      </section>
-      <MCPAccessCard />
+        </details>
+        {formError && <p className="setting-error" role="alert">{formError}</p>}
+        {needsNewKey && <p className="setting-error" role="alert">换了接口地址：已保存的密钥不会发往新地址，请填新密钥或点“清空”。</p>}
+        {error && <p className="setting-error" role="alert">{error}</p>}
+      </SettingGroup>
+
+      <AIUsageGroup />
+      <MCPAccessGroup />
     </>
   )
 }
 
-// P10-B3：MCP 外部客户端接入指引。工具清单与启动参数来自 GET /api/ai/tools，与 Web 副驾共用同一只读注册表。
-function MCPAccessCard() {
+const yuan = (n: number) => `¥${n.toFixed(2)}`
+
+/** AI 用量（P2 的 GET /api/ai/usage）：今天各位置调用次数与上限、本月估算费用。没配置模型时如实写“规则版，没有调用模型”。 */
+function AIUsageGroup() {
+  const [usage, setUsage] = useState<AIUsage | null>(null)
+  const [error, setError] = useState('')
+  const load = useCallback(() => {
+    setError('')
+    api.aiUsage().then(setUsage, (e) => setError(e instanceof Error ? e.message : String(e)))
+  }, [])
+  useEffect(load, [load])
+  const text = settingText('ai.usage')
+  const actions = <button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={load} aria-label="刷新 AI 用量"><RefreshCw className="h-3.5 w-3.5" aria-hidden />刷新</button>
+
+  if (error) return <SettingGroup title={text.title} actions={actions}><p className="setting-note">读取用量失败：{error}</p></SettingGroup>
+  if (!usage) return <SettingGroup title={text.title}><LoadingState inline label="正在读取 AI 用量" /></SettingGroup>
+  const used = usage.kinds.filter((k) => k.used > 0)
+  const month = usage.monthTotal
+  return (
+    <SettingGroup title={text.title} description={text.desc} actions={actions}>
+      <div data-setting-key="ai.usage">
+        {!usage.configured ? (
+          <SettingRow title="没有配置模型" description={`各处 AI 位置都显示规则摘要，没有调用模型，也不产生费用。${month.calls > 0 ? `本月之前已调用 ${month.calls} 次。` : ''}`} />
+        ) : (
+          <>
+            <SettingRow title="今天" description={`${usage.day} · 模型 ${usage.model ?? '未知'}`}
+              control={<span className="mono text-sm">对话 {usage.chat.used} / {usage.chat.limit} 次</span>} />
+            {(used.length ? used : usage.kinds.slice(0, 4)).map((k) => (
+              <SettingRow key={k.kind} title={k.label} description={k.used >= k.limit ? '今天的次数已用完，之后显示规则摘要。' : undefined}
+                control={<span className="mono text-sm">{k.used} / {k.limit} 次</span>} />
+            ))}
+            <SettingRow title={`本月（${usage.month}）估算费用`}
+              description={`共 ${month.calls} 次，输入 ${month.tokensIn.toLocaleString('zh-CN')} token、输出 ${month.tokensOut.toLocaleString('zh-CN')} token；按每百万 token 输入 ${usage.pricing.inputPerMillion} 元、输出 ${usage.pricing.outputPerMillion} 元估算${month.estimated ? '，部分调用的 token 数是估计的' : ''}。`}
+              control={<span className="mono text-base font-semibold">{yuan(month.costYuan)}</span>} />
+          </>
+        )}
+      </div>
+    </SettingGroup>
+  )
+}
+
+// P10-B3：MCP 外部客户端接入。工具清单与启动参数来自 GET /api/ai/tools，与 Web 副驾共用同一只读注册表。
+function MCPAccessGroup() {
   const [tools, setTools] = useState<AIToolsResp | null>(null)
   const [error, setError] = useState('')
   const toast = useToast()
@@ -216,54 +273,45 @@ function MCPAccessCard() {
   }
   const json = mcpServersJSON(tools)
   const command = claudeCodeCommand(tools)
+  const text = settingText('ai.mcp')
   return (
-    <details className="panel overflow-hidden" id="mcp-access">
-      <summary className="panel-head cursor-pointer border-b border-[var(--line)]">
-        <Server className="h-4 w-4 text-[var(--accent)]" />
-        <strong>MCP 外部客户端接入</strong>
-        <span className="muted text-xs">让 Claude Code / Antigravity / Cursor 直接调用本机只读投研工具（不需要上方的模型配置）</span>
-      </summary>
-      <div className="flex flex-col gap-3 p-4 text-sm">
-        {error && <p className="bad-text m-0 text-xs" role="alert">{error}</p>}
-        {!tools && !error && <p className="muted m-0 text-xs">加载工具清单中…</p>}
-        {tools && (
-          <>
-            <p className="m-0 text-xs">
-              当前暴露 <strong>{tools.tools.length}</strong> 个只读工具（不会下单、改配置或删数据；外部新闻/公告/问答文本以不可信分隔块返回）：
-            </p>
-            <ul className="m-0 grid gap-1 pl-4 text-xs md:grid-cols-2">
-              {tools.tools.map((t) => (
-                <li key={t.name}>
-                  <code>{t.name}</code>
-                  <span className="muted"> — {t.description}</span>
-                </li>
-              ))}
-            </ul>
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-[var(--ink-2)]">Claude Code（终端执行）</span>
-                <button type="button" className="btn btn-ghost h-7 px-2.5 text-xs" onClick={() => copy(command, ' Claude Code 命令')}>
-                  <Copy className="h-3.5 w-3.5" />
-                  复制
-                </button>
+    <SettingGroup title={text.title} description="不需要上面的模型配置。">
+      <details className="setting-row block" id="mcp-access" data-setting-key="ai.mcp">
+        <summary className="cursor-pointer">
+          <span className="text-sm font-medium text-[var(--ink)]">展开接入说明</span>
+          <span className="ml-2 text-xs text-[var(--ink-2)]">{text.desc}</span>
+        </summary>
+        <div className="flex flex-col gap-3 pt-3 text-sm">
+          {error && <p className="bad-text m-0 text-xs" role="alert">{error}</p>}
+          {!tools && !error && <p className="muted m-0 text-xs">正在读取工具清单…</p>}
+          {tools && (
+            <>
+              <p className="m-0 text-xs">
+                当前提供 <strong>{tools.tools.length}</strong> 个只读工具（不会下单、改配置或删数据；外部新闻、公告与问答文本以不可信内容分隔块返回）：
+              </p>
+              <ul className="m-0 grid gap-1 pl-4 text-xs md:grid-cols-2">
+                {tools.tools.map((t) => <li key={t.name}><code>{t.name}</code><span className="muted"> — {t.description}</span></li>)}
+              </ul>
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-[var(--ink-2)]">Claude Code（终端执行）</span>
+                  <button type="button" className="btn btn-ghost h-7 px-2.5 text-xs" onClick={() => { void copy(command, ' Claude Code 命令') }}><Copy className="h-3.5 w-3.5" aria-hidden />复制</button>
+                </div>
+                <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-all rounded bg-[var(--bg-subtle)] p-2 text-xs">{command}</pre>
               </div>
-              <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-all rounded bg-[var(--bg-subtle)] p-2 text-xs">{command}</pre>
-            </div>
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-[var(--ink-2)]">Antigravity / Cursor / Claude Desktop（mcpServers 配置）</span>
-                <button type="button" className="btn btn-ghost h-7 px-2.5 text-xs" onClick={() => copy(json, ' mcpServers 配置')}>
-                  <Copy className="h-3.5 w-3.5" />
-                  复制
-                </button>
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-[var(--ink-2)]">Antigravity / Cursor / Claude Desktop（mcpServers 配置）</span>
+                  <button type="button" className="btn btn-ghost h-7 px-2.5 text-xs" onClick={() => { void copy(json, ' mcpServers 配置') }}><Copy className="h-3.5 w-3.5" aria-hidden />复制</button>
+                </div>
+                <pre className="m-0 overflow-x-auto rounded bg-[var(--bg-subtle)] p-2 text-xs">{json}</pre>
               </div>
-              <pre className="m-0 overflow-x-auto rounded bg-[var(--bg-subtle)] p-2 text-xs">{json}</pre>
-            </div>
-            {tools.note && <p className="muted m-0 text-xs">{tools.note}</p>}
-          </>
-        )}
-        <MCPRemoteAccess copy={copy} />
-      </div>
-    </details>
+              {tools.note && <p className="muted m-0 text-xs">{tools.note}</p>}
+            </>
+          )}
+          <MCPRemoteAccess copy={(t, l) => { void copy(t, l) }} />
+        </div>
+      </details>
+    </SettingGroup>
   )
 }

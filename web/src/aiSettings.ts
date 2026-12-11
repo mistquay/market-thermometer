@@ -2,7 +2,6 @@
 // 从不回填掩码；保存请求体只在用户输入新密钥或点击清空时携带密钥字段。
 import type { AIConfig, AIConfigResp, AIConfigSaveBody, AIProbeBody, AIToolsResp, AppConfig } from './api'
 
-export type AIPreset = { id: string; label: string; baseUrl: string; model: string; needsKey: boolean }
 export type AIForm = {
   enabled: boolean
   provider: string
@@ -18,15 +17,8 @@ export type AIForm = {
   newsLlmTags: boolean
 }
 
-/** OpenAI 兼容服务商预设（地址通常以 /v1 结尾）。needsKey=false 表示本地服务无需密钥。 */
-export const AI_PRESETS: AIPreset[] = [
-  { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', needsKey: true },
-  { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', needsKey: true },
-  { id: 'dashscope', label: '通义千问（DashScope）', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', needsKey: true },
-  { id: 'zhipu', label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash', needsKey: true },
-  { id: 'ollama', label: '本地 Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b', needsKey: false },
-  { id: 'custom', label: '自定义', baseUrl: '', model: '', needsKey: true },
-]
+/** 服务商标识：v4 决策 D3 只做通用 OpenAI 兼容接口，不预置任何厂商，保存时一律写 custom（地址、模型 id 与密钥由用户填写）。 */
+export const AI_PROVIDER = 'custom'
 
 export const AI_DEFAULTS: { timeoutSec: number; temperature: number; maxToolSteps: number; dailyLimit: number } = { timeoutSec: 60, temperature: 0.2, maxToolSteps: 8, dailyLimit: 100 }
 
@@ -63,18 +55,6 @@ export function apiKeyInputProps(resp: Pick<AIConfigResp, 'apiKeySet' | 'apiKeyM
   }
 }
 
-/** 套用预设：填地址与模型；custom 保留当前填写。不碰密钥输入。 */
-export function applyPreset(form: AIForm, presetId: string): AIForm {
-  const preset = AI_PRESETS.find(p => p.id === presetId)
-  if (!preset) return form
-  if (preset.id === 'custom') return { ...form, provider: 'custom' }
-  return { ...form, provider: preset.id, baseUrl: preset.baseUrl, model: preset.model }
-}
-
-export function presetOf(form: AIForm): AIPreset {
-  return AI_PRESETS.find(p => p.id === form.provider) ?? AI_PRESETS[AI_PRESETS.length - 1]
-}
-
 const hostOf = (raw: string | null | undefined) => {
   try {
     const u = new URL(String(raw ?? '').trim())
@@ -98,13 +78,13 @@ export function validateAIForm(form: AIForm): string {
     try {
       u = new URL(base)
     } catch {
-      return '模型地址格式不正确，应形如 https://api.deepseek.com/v1'
+      return '模型地址格式不正确，应形如 https://example.com/v1'
     }
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return '模型地址只支持 http/https'
     if (u.username || u.password) return '模型地址不能包含账号口令，请把密钥填在 API Key 栏'
     if (u.search || u.hash) return '模型地址不能带查询参数'
   }
-  if (form.enabled && (!base || !String(form.model ?? '').trim())) return '开启 AI 投研前请填写模型地址与模型名'
+  if (form.enabled && (!base || !String(form.model ?? '').trim())) return '开启 AI 投研前请填写接口地址与模型 id'
   if (!(form.timeoutSec >= 1 && form.timeoutSec <= 600)) return '超时须在 1–600 秒之间'
   if (!(form.temperature >= 0 && form.temperature <= 2)) return '温度须在 0–2 之间'
   if (!(form.maxToolSteps >= 1 && form.maxToolSteps <= 20)) return '最大工具步数须在 1–20 之间'
@@ -117,7 +97,7 @@ export function validateAIForm(form: AIForm): string {
 export function aiSaveBody(form: AIForm): AIConfigSaveBody {
   const body: AIConfigSaveBody = {
     enabled: !!form.enabled,
-    provider: form.provider === 'custom' ? 'custom' : form.provider,
+    provider: AI_PROVIDER,
     baseUrl: String(form.baseUrl ?? '').trim(),
     model: String(form.model ?? '').trim(),
     timeoutSec: Number(form.timeoutSec),
@@ -131,6 +111,14 @@ export function aiSaveBody(form: AIForm): AIConfigSaveBody {
   if (form.clearApiKey) body.clearApiKey = true
   else if (key) body.apiKey = key
   return body
+}
+
+/**
+ * v4 P7：AI 启用开关即时生效。请求体只来自**已保存**的配置（不带表单里未保存的地址、模型、密钥草稿），只翻转 enabled；
+ * 资讯自动打标取服务端当前值（它已改为单独即时生效），密钥字段不携带，后端保留库内已有密钥。
+ */
+export function aiEnabledBody(resp: AIConfigResp, enabled: boolean): AIConfigSaveBody {
+  return aiSaveBody({ ...readAIForm(resp), enabled })
 }
 
 /** POST /api/ai/test 请求体：用当前表单（未保存）测试；未输入密钥时由后端按同主机规则复用已存密钥。 */
