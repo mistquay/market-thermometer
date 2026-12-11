@@ -132,9 +132,9 @@ func TestTDXBoardSyncMultiPage(t *testing.T) {
 	if stats.MemberRows != 170+159+1 {
 		t.Fatalf("成员行数=%d，want %d", stats.MemberRows, 170+159+1)
 	}
-	// 列表 2+1 页 + 成分 3+159+1 页 = 166 次调用。
-	if stats.Calls != 166 {
-		t.Fatalf("调用次数=%d，want 166", stats.Calls)
+	// 列表 2+1 页（v4 P4 另有一级、三级各 1 次空页）+ 成分 3+159+1 页 = 168 次调用。
+	if stats.Calls != 168 {
+		t.Fatalf("调用次数=%d，want 168", stats.Calls)
 	}
 }
 
@@ -191,7 +191,7 @@ func TestTDXBoardSyncCallCapTruncates(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := membersOf(t, st, industry[0].Code)
-	// 第二轮上限 5 次：列表 2 次 + 成分 3 次即截断。
+	// 第二轮上限 5 次：列表 4 次（二级、一级、三级、概念）+ 成分 1 次即截断。
 	s.maxCalls = 5
 	stats, err := s.SyncOnce(context.Background())
 	if err != nil {
