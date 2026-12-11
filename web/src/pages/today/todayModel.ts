@@ -214,7 +214,9 @@ export function clockText(at: string | null | undefined, today?: string): string
 /** “暂不给出”卡片的“怎么补”：写明最近一次为什么失败、点“补齐”立即重试、否则什么时候自动重试（不用含糊的“时好时坏”）。 */
 export function blockedRemedy(blocked: DataBlocked | undefined, now: Date = new Date()): string {
   const parts: string[] = []
-  if (blocked?.cause) parts.push(`最近一次失败：${blocked.cause}`)
+  // 白话错误常以“稍后会自动重试”结尾，后面已写明何时重试，去掉免得说两遍
+  const cause = blocked?.cause?.replace(/[，,。]?\s*稍后会?自动重试[。.]?$/, '')
+  if (cause) parts.push(`最近一次失败：${cause}`)
   const at = blocked?.retryAt ? new Date(blocked.retryAt) : null
   const when = at && Number.isFinite(at.getTime()) && at.getTime() > now.getTime()
     ? `${at.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Shanghai' })} 自动重试`

@@ -103,6 +103,7 @@ test('blocked position card says why it failed and when it retries, without vagu
   assert.equal(blockedRemedy({ reason: '', missing: [], fix, cause: '中证官网：拒绝访问（403）', retryAt: '2026-12-11T13:20:00Z' }, now),
     '最近一次失败：中证官网：拒绝访问（403）；点“补齐”立即重试，否则21:20 自动重试')
   assert.equal(blockedRemedy({ reason: '', missing: [], fix }, now), '点“补齐”立即重试，否则每个交易日 17:30 收盘同步时自动重试')
+  assert.equal(blockedRemedy({ reason: '', missing: [], fix, cause: '拒绝访问或限流，稍后会自动重试' }, now), '最近一次失败：拒绝访问或限流；点“补齐”立即重试，否则每个交易日 17:30 收盘同步时自动重试')
   // 重试时间已过：不写一个过去的时间
   assert.match(blockedRemedy({ reason: '', missing: [], fix, retryAt: '2026-12-11T12:00:00Z' }, now), /17:30/)
 })
