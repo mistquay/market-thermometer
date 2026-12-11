@@ -1,0 +1,242 @@
+// V10：看盘页实时数据的纯函数（与 React、图表库无关，便于 node --test）。
+// 口径与服务端行情引擎（internal/quote）一致：
+//   - 分时第 i 个交易分钟（0–239），T 为该分钟结束时刻的 Unix 秒（9:31 … 11:30、13:01 … 15:00）；
+//   - K 线 T 为该根结束时刻的 Unix 秒，日线 T 为当日 15:00，label 为日期；
+//   - 逐笔 id 当日单调递增，时间只到分钟。
+
+export type MinutePoint = { i: number; t: number; label: string; price: number; avg: number; vol: number }
+export type MinuteEvent = { kind: string; code: string; date: string; preClose: number; seq?: number; full: boolean; synthetic?: boolean; points: MinutePoint[] | null }
+export type MinuteState = { date: string; preClose: number; synthetic: boolean; points: MinutePoint[] }
+
+export type Tick = { id: number; time: string; price: number; lots: number; num: number; side: 'buy' | 'sell' | 'neutral' | string }
+export type TickEvent = { kind: string; code: string; last: number; gap?: boolean; ticks: Tick[] | null }
+
+export type LiveBar = { t: number; label: string; o: number; h: number; l: number; c: number; v: number }
+export type BarEvent = { kind: string; code: string; period: string; bar: LiveBar; closed?: LiveBar | null; synthetic?: boolean; recvAt?: number }
+
+export const SESSION_MINUTES = 240
+
+/** 指数在行情引擎里带市场前缀（sh000001 上证指数，与深市 000001 平安银行区分）。399 深、899 北，其余按沪。 */
+export function engineCode(kind: string, code: string): string {
+  if (kind !== 'index') return code
+  if (/^(sh|sz|bj)\d{6}$/.test(code)) return code
+  if (!/^\d{6}$/.test(code)) return ''
+  if (code.startsWith('399')) return `sz${code}`
+  if (code.startsWith('899')) return `bj${code}`
+  return `sh${code}`
+}
+
+/** 能否从行情引擎拿实时数据（场外基金、海外指数没有）。 */
+export function hasRealtime(kind: string, code: string): boolean {
+  return (kind === 'stock' || kind === 'fund' || kind === 'index') && engineCode(kind, code) !== ''
+}
+
+/** 有没有逐笔、分钟 K、五档：只有个股与场内基金。 */
+export const hasDepth = (kind: string): boolean => kind === 'stock' || kind === 'fund'
+
+/** 合并一条分时事件：全量替换；增量按分钟序号替换或追加；换了交易日的增量从这一批重新开始。 */
+export function mergeMinute(state: MinuteState | null, ev: MinuteEvent): MinuteState {
+  const incoming = (ev.points ?? []).filter((p) => Number.isInteger(p.i) && p.i >= 0 && p.i < SESSION_MINUTES)
+  if (ev.full || !state || state.date !== ev.date) {
+    const points = [...incoming].sort((a, b) => a.i - b.i)
+    return { date: ev.date, preClose: ev.preClose || state?.preClose || 0, synthetic: !!ev.synthetic, points }
+  }
+  const byI = new Map(state.points.map((p) => [p.i, p]))
+  for (const p of incoming) byI.set(p.i, p)
+  return {
+    date: state.date,
+    preClose: ev.preClose || state.preClose,
+    synthetic: !!ev.synthetic,
+    points: [...byI.values()].sort((a, b) => a.i - b.i),
+  }
+}
+
+/** 分时里第 i 个交易分钟结束时刻（Unix 秒）；date 为 YYYY-MM-DD（北京时间）。 */
+export function minuteSlotTime(date: string, i: number): number {
+  const n = i + 1
+  const [y, m, d] = date.split('-').map(Number)
+  const base = n > 120 ? Date.UTC(y, m - 1, d, 13 - 8, 0) : Date.UTC(y, m - 1, d, 9 - 8, 30)
+  return base / 1000 + (n > 120 ? n - 120 : n) * 60
+}
+
+/** 一个交易日全部 240 个分钟槽的时间（图表先铺满全天，分时线从左往右长）。 */
+export function sessionSlots(date: string): number[] {
+  return Array.from({ length: SESSION_MINUTES }, (_, i) => minuteSlotTime(date, i))
+}
+
+/** 分时的价格区间按昨收对称（同花顺口径）：返回相对昨收的最大偏离比例，至少 ±1%。 */
+export function symmetricSpan(points: { price: number; avg?: number }[], preClose: number, floor = 0.01): number {
+  if (!(preClose > 0)) return floor
+  let span = 0
+  for (const p of points) {
+    if (p.price > 0) span = Math.max(span, Math.abs(p.price / preClose - 1))
+    if (p.avg && p.avg > 0) span = Math.max(span, Math.abs(p.avg / preClose - 1))
+  }
+  return Math.max(floor, span * 1.05)
+}
+
+/** 合并逐笔：按 id 去重、升序，只保留最近 max 条。 */
+export function mergeTicks(list: Tick[], incoming: Tick[] | null | undefined, max = 400): Tick[] {
+  if (!incoming?.length) return list
+  const byId = new Map(list.map((t) => [t.id, t]))
+  for (const t of incoming) if (Number.isFinite(t.id)) byId.set(t.id, t)
+  const out = [...byId.values()].sort((a, b) => a.id - b.id)
+  return out.length > max ? out.slice(out.length - max) : out
+}
+
+/** 外盘（主动买）与内盘（主动卖）手数：按已载入的逐笔统计。 */
+export function tickSideTotals(ticks: Tick[]): { buy: number; sell: number; n: number } {
+  let buy = 0, sell = 0
+  for (const t of ticks) {
+    if (t.side === 'buy') buy += t.lots
+    else if (t.side === 'sell') sell += t.lots
+  }
+  return { buy, sell, n: ticks.length }
+}
+
+export type BarOp = 'none' | 'update' | 'append' | 'reset'
+
+/**
+ * 把一条 bar 事件并入已有 K 线（按 t 升序）。先写入换根时带出的上一根最终值，再写当前这根：
+ *   - 与最后一根同一时刻：原地更新（update）；
+ *   - 比最后一根新：追加（append）；
+ *   - 更早且已有：替换那一根（reset，图表需要整体重设）；更早但没有：忽略。
+ */
+export function applyBarEvent(bars: LiveBar[], ev: Pick<BarEvent, 'bar' | 'closed'>): { bars: LiveBar[]; op: BarOp } {
+  let out = bars
+  let op: BarOp = 'none'
+  const put = (bar: LiveBar | null | undefined) => {
+    if (!bar || !(bar.t > 0)) return
+    const last = out[out.length - 1]
+    if (!last || bar.t > last.t) {
+      out = [...out, bar]
+      op = op === 'reset' ? 'reset' : 'append'
+      return
+    }
+    if (bar.t === last.t) {
+      if (sameBar(last, bar)) return
+      out = [...out.slice(0, -1), bar]
+      if (op === 'none') op = 'update'
+      return
+    }
+    const idx = out.findIndex((b) => b.t === bar.t)
+    if (idx < 0 || sameBar(out[idx], bar)) return
+    out = [...out.slice(0, idx), bar, ...out.slice(idx + 1)]
+    op = 'reset'
+  }
+  put(ev.closed)
+  put(ev.bar)
+  return { bars: out, op }
+}
+
+const sameBar = (a: LiveBar, b: LiveBar) => a.o === b.o && a.h === b.h && a.l === b.l && a.c === b.c && a.v === b.v
+
+/** REST 拉到的历史 K 线与实时并入的 K 线合并（按 t 去重，实时的优先）。 */
+export function mergeBars(history: LiveBar[], live: LiveBar[]): LiveBar[] {
+  if (!live.length) return history
+  const byT = new Map(history.map((b) => [b.t, b]))
+  for (const b of live) byT.set(b.t, b)
+  return [...byT.values()].sort((a, b) => a.t - b.t)
+}
+
+export type DailyRow = { date: string; o: number | null; h: number | null; l: number | null; c: number; v: number | null }
+export type PeriodBar = { date: string; o: number | null; h: number | null; l: number | null; c: number; v: number | null }
+
+/** 周 K 的分组键：ISO 周（周一为一周开始），用该周周一的日期表示。 */
+export function weekKey(date: string): string {
+  const [y, m, d] = date.split('-').map(Number)
+  const t = new Date(Date.UTC(y, m - 1, d))
+  const dow = (t.getUTCDay() + 6) % 7
+  t.setUTCDate(t.getUTCDate() - dow)
+  return t.toISOString().slice(0, 10)
+}
+
+/** 日线合成周 K / 月 K：开取第一天、收取最后一天、高低取极值、量求和；标签用该周期最后一个交易日。 */
+export function aggregateDaily(rows: DailyRow[], period: 'week' | 'month'): PeriodBar[] {
+  const out: PeriodBar[] = []
+  let key = ''
+  for (const r of rows) {
+    const k = period === 'week' ? weekKey(r.date) : r.date.slice(0, 7)
+    const cur = out[out.length - 1]
+    if (!cur || k !== key) {
+      out.push({ date: r.date, o: r.o, h: r.h, l: r.l, c: r.c, v: r.v })
+      key = k
+      continue
+    }
+    cur.date = r.date
+    cur.c = r.c
+    if (cur.o === null) cur.o = r.o
+    if (r.h !== null) cur.h = cur.h === null ? r.h : Math.max(cur.h, r.h)
+    if (r.l !== null) cur.l = cur.l === null ? r.l : Math.min(cur.l, r.l)
+    if (r.v !== null) cur.v = (cur.v ?? 0) + r.v
+  }
+  return out
+}
+
+/**
+ * 把当日实时日 K（来自 bar:…:1d 或报价）并入日线：日期比最后一根新就追加，同一天就覆盖。
+ * ratio 是复权换算系数（前复权为 1；后复权为最后一根的后复权价 / 不复权价）。
+ */
+export function withLiveDaily(rows: DailyRow[], live: { date: string; o: number; h: number; l: number; c: number; v: number } | null, ratio = 1): DailyRow[] {
+  if (!live || !live.date || !(live.c > 0)) return rows
+  const o = (live.o > 0 ? live.o : live.c) * ratio
+  const h = Math.max(live.h > 0 ? live.h : live.c, live.o > 0 ? live.o : live.c, live.c) * ratio
+  const l = Math.min(live.l > 0 ? live.l : live.c, live.o > 0 ? live.o : live.c, live.c) * ratio
+  const row: DailyRow = { date: live.date, o, h, l, c: live.c * ratio, v: live.v }
+  const last = rows[rows.length - 1]
+  if (!last || live.date > last.date) return [...rows, row]
+  if (live.date === last.date) return [...rows.slice(0, -1), row]
+  return rows
+}
+
+/** “HH:MM”（该分钟结束时刻）→ 交易分钟序号 0–239；9:30 及以前的集合竞价并入第 0 分钟；午休与盘后返回 -1。 */
+export function minuteIndexOfClock(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number)
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return -1
+  const t = h * 60 + m
+  if (t >= 555 && t <= 571) return 0 // 9:15–9:31
+  if (t > 571 && t <= 690) return t - 571
+  if (t > 780 && t <= 900) return 120 + t - 781
+  return -1
+}
+
+export type FiveDay = { date: string; preClose: number; points: MinutePoint[] }
+
+/**
+ * 1 分钟 K（label 为“YYYY-MM-DD HH:MM”，北京时间该分钟结束时刻）整理成最近 maxDays 个交易日的分时。
+ * 每天的昨收是前一天最后一分钟的收盘；第一天用 firstPreClose（来自日线），没有就用当天第一分钟的价格。
+ * 均价按分钟收盘价 × 成交量累计估算（分钟 K 不带成交额），图上注明。
+ */
+export function daysFromMinuteBars(bars: { label: string; c: number; v: number; t?: number }[], firstPreClose: (date: string) => number, maxDays = 5): FiveDay[] {
+  const byDate = new Map<string, { label: string; c: number; v: number }[]>()
+  for (const b of bars) {
+    const date = b.label.slice(0, 10)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !(b.c > 0)) continue
+    const list = byDate.get(date) ?? []
+    list.push(b)
+    byDate.set(date, list)
+  }
+  const dates = [...byDate.keys()].sort()
+  const keep = dates.slice(-maxDays)
+  const out: FiveDay[] = []
+  let prevClose = 0
+  for (const date of dates) {
+    const list = byDate.get(date)!.sort((a, b) => a.label.localeCompare(b.label))
+    const keepDay = keep.includes(date)
+    if (keepDay) {
+      let amt = 0, vol = 0
+      const byI = new Map<number, MinutePoint>()
+      for (const b of list) {
+        const i = minuteIndexOfClock(b.label.slice(11, 16))
+        if (i < 0) continue
+        amt += b.c * b.v
+        vol += b.v
+        byI.set(i, { i, t: minuteSlotTime(date, i), label: b.label.slice(11, 16), price: b.c, avg: vol > 0 ? amt / vol : b.c, vol: b.v })
+      }
+      const pre = prevClose > 0 ? prevClose : firstPreClose(date) || list[0].c
+      out.push({ date, preClose: pre, points: [...byI.values()].sort((a, b) => a.i - b.i) })
+    }
+    prevClose = list[list.length - 1].c
+  }
+  return out
+}

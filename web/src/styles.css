@@ -810,42 +810,9 @@
   .lwc-box { position: absolute; inset: 0 8px 8px; }
   .lwc-legend { position: absolute; top: 6px; left: 16px; z-index: 3; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; pointer-events: none; }
 
-  /* 看盘三栏工作区 */
-  .quote-workspace-shell { display: grid; grid-template-columns: var(--quote-left) 8px minmax(0, 1fr) 8px var(--quote-right); gap: 0; align-items: stretch; }
-  .quote-workspace { display: contents; }
-  .quote-workspace-pane, .quote-workspace-center { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 10px; }
-  .quote-workspace > aside:first-child { grid-column: 1; grid-row: 1; }
-  .quote-workspace-actions { grid-column: 5; grid-row: 1; }
-  .quote-workspace-center { grid-column: 3; grid-row: 1; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; font-weight: 600; }
-  .quote-workspace-shell > .panel { grid-column: 3; grid-row: 1; min-width: 0; }
-  .quote-workspace-shell > .error { grid-column: 1 / -1; grid-row: 2; }
-  .quote-resizer { grid-row: 1; width: 8px; cursor: col-resize; border-radius: 999px; background: transparent; }
-  .quote-resizer:hover, .quote-resizer:active { background: var(--accent-soft); }
-  .quote-resizer-left { grid-column: 2; }
-  .quote-resizer-right { grid-column: 4; }
-  .quote-workspace-title { margin-bottom: 6px; color: var(--ink-2); font-size: 11px; font-weight: 600; letter-spacing: .04em; }
-  .quote-workspace-list { display: grid; gap: 2px; max-height: 128px; overflow-y: auto; }
-  .quote-workspace-list a { display: flex; justify-content: space-between; gap: 6px; border-radius: var(--radius-sm); padding: 5px 6px; color: var(--ink-2); font-size: 11px; text-decoration: none; }
-  .quote-workspace-list a:hover, .quote-workspace-list a.on { background: var(--accent-soft); color: var(--accent); }
-  .quote-workspace-actions { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 5px; }
-  .quote-workspace-actions .quote-workspace-title { width: 100%; }
-  .quote-mobile-actions, .quote-mobile-close { display: none; }
-  @media (min-width: 1001px) {
-    .quote-quick-nav { display: none; }
-  }
-
   @media (max-width: 1000px) {
     .bt-layout, .pf-layout, .pf-two { grid-template-columns: 1fr; }
     .bt-form { position: static; max-height: none; }
-    .quote-workspace-shell { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-    .quote-workspace-pane { display: none; }
-    .quote-workspace-pane.mobile-open { position: fixed; inset: 14px auto auto 14px; z-index: 50; display: block; width: min(22rem, calc(100vw - 28px)); max-height: calc(100dvh - 28px); overflow: auto; box-shadow: var(--shadow-md); }
-    .quote-workspace-actions.mobile-open { inset: 14px 14px auto auto; }
-    .quote-resizer { display: none; }
-    .quote-mobile-actions { display: flex; grid-column: 1; grid-row: 1; gap: 8px; }
-    .quote-mobile-close { display: inline-flex; margin-top: 8px; }
-    .quote-workspace-center, .quote-workspace-shell > .panel { grid-column: 1; grid-row: 2; }
-    .quote-workspace-shell > .error { grid-column: 1; grid-row: 3; }
   }
   @media (max-width: 767px) {
     .page { gap: 14px; }
@@ -855,7 +822,6 @@
     .backtest-workbenches, .sim-rebalance-modes { flex-wrap: wrap; max-width: 100%; }
     .sim-search { min-width: min(14rem, 100%); }
     .field input, .field select, .field textarea { min-width: 0; max-width: 100%; }
-    .quote-workspace-center { min-height: 42px; }
   }
 }
 

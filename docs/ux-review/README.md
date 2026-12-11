@@ -106,6 +106,9 @@
 | `focused-news` | 看盘页里从通知点进来的那条资讯（`?news=<id>` 高亮）（V11） | S4（落地页显示该公告） |
 | `notify-settings` | 通知设置（分类 × 级别阈值矩阵）（V11） | 设置 |
 | `last-price` | 看盘页头部现价 | S3（比较两次快照是否变化） |
+| `quote-status` / `quote-head` / `quote-stats` | 看盘页价格旁的状态与延迟（“交易中 · 10:42:15 · 1.2 秒前 · 通达信”“已收盘 · 15:00:03”“推送中断 · 轮询中”）/ 报价头 / 指标网格（V10） | S3 |
+| `watch` / `watchlist` / `chart-tools` | 看盘页根元素 / 左栏自选列表 / 周期栏（分时、五日、1–60 分、日周月 K）（V10） | S3 |
+| `orderbook` / `ticks` / `quick-order` / `detail-tabs` | 看盘页右栏五档盘口 / 逐笔成交 / 快捷模拟下单 / 底部个股详情页签（V10） | S3、S10 |
 | `preset` | 选股方案卡片（每张卡片一个） | S6 |
 | `factor-research-tab` / `factor-conclusion` | 因子研究入口（V13 已移到研究区 `#/research/factors`，选股页不再有 tab）/ 因子研究的一句话结论与强弱图（V13） | S6 |
 | `run-backtest` / `conclusion` | 运行回测按钮 / 回测结果第一行白话结论 | S9 |

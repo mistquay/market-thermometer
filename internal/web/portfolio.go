@@ -376,6 +376,7 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 				qfqFactor = closes[n-1] / adj[n-1]
 			}
 			open, high, low, vol, pe, pb, totalMv := make([]*float64, n), make([]*float64, n), make([]*float64, n), make([]*float64, n), make([]*float64, n), make([]*float64, n), make([]*float64, n)
+			floatMv := make([]*float64, n) // V10：看盘页换手率 = 成交额 ÷ 流通市值
 			for i, d := range dates {
 				e, ok := byDate[d]
 				if !ok {
@@ -385,6 +386,10 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 				if e.TotalMV != nil && *e.TotalMV > 0 {
 					mvYi := *e.TotalMV / 1e8
 					totalMv[i] = &mvYi
+				}
+				if e.FloatMV != nil && *e.FloatMV > 0 {
+					floatYi := *e.FloatMV / 1e8
+					floatMv[i] = &floatYi
 				}
 				if e.High > 0 {
 					o, h, l, v := e.Open, e.High, e.Low, e.Volume
@@ -412,6 +417,7 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			out["open"], out["high"], out["low"], out["volume"], out["peTtm"], out["pb"], out["totalMv"] = open, high, low, vol, pe, pb, totalMv
+			out["floatMv"] = floatMv
 			out["extFrom"] = ext[0].Date
 		}
 	case store.SecOFund:

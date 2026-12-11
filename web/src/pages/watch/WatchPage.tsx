@@ -1,0 +1,445 @@
+// V10 看盘页（方案第 8 节，原型 quote.html）：
+//   左栏自选列表（分组、实时闪烁、↑↓ 切换）｜中部 多标的标签页 + 报价头 + 周期栏与图表 + 底部页签 ｜右栏 五档、逐笔、快捷模拟下单。
+// 实时：行情快照进 quoteStore（delta=1 增量合并，按代码订阅只重绘对应行与图）；焦点证券另订分时 / 当前这根 K / 逐笔；
+// 推流断开时焦点证券 3 秒 REST 兜底，价格旁写“推送中断 · 轮询中”。
+import './watch.css'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Plus, Search, X } from 'lucide-react'
+import { api, type NewsItem, type SecurityHit, type SecuritySeries } from '../../api'
+import { quoteKey, useQuoteFeed, useQuoteSnap, type FeedItem } from '../../hooks/quoteStore'
+import { useUIModules } from '../../hooks/useUIModules'
+import { resolveHash } from '../../navigationModel'
+import { rememberPaletteVisit } from '../../paletteRoutes'
+import { isQuoteTarget, quoteHash, readRecentSecurities, rememberSecurity, type RecentSec } from '../../quoteTargets'
+import { useValuationLink } from '../../quoteValuationLink'
+import { readStorage, writeStorage } from '../../safeStorage'
+import { useToast } from '../../ui/Feedback'
+import { cleanSecName, secLabel } from '../../ui/secNameModel'
+import type { KlineTradeFocus } from '../../kline/kline'
+import { BottomTabs, type BottomKey } from './BottomTabs'
+import { ChartPanel, type AdjustMode, type Fill } from './ChartPanel'
+import { OrderBook, TickList } from './DepthPanels'
+import { useTickFeed } from './feeds'
+import { engineCode, hasDepth, hasRealtime } from './liveModel'
+import { QuickOrder, useSimAccount } from './QuickOrder'
+import { QuoteHeader, type HeaderExtra } from './QuoteHeader'
+import { useValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
+import { WatchList, type WatchGroup } from './WatchList'
+import { closeTab, initialPeriod, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
+
+const CORE_ETFS: SecRef[] = [
+  ['510300', '沪深300ETF'], ['510500', '中证500ETF'], ['588000', '科创50ETF'], ['159915', '创业板ETF'], ['515080', '中证红利ETF'],
+  ['513180', '恒生科技ETF'], ['513100', '纳指ETF'], ['518880', '黄金ETF'], ['511010', '国债ETF'],
+].map(([code, name]) => ({ kind: 'fund', code, name }))
+const MAJOR_INDICES: SecRef[] = [
+  ['000001', '上证指数'], ['399001', '深证成指'], ['399006', '创业板指'], ['000300', '沪深300'], ['000905', '中证500'], ['000688', '科创50'], ['899050', '北证50'],
+].map(([code, name]) => ({ kind: 'index', code, name }))
+
+const TABS_KEY = 'mt-watch-tabs'
+const PERIOD_KEY = 'mt-watch-period'
+const KLINE_KEY = 'mt-watch-kline-period'
+const GROUP_KEY = 'mt-watch-group'
+const LIST_TOPIC_CAP = 70 // 单连接最多 80 只快照证券（V9b），留出焦点与标签页
+
+type Target = { kind: string; code: string; tradeFocus?: KlineTradeFocus }
+const datePattern = /^\d{4}-\d{2}-\d{2}$/
+
+/** #/watch?kind=&code=、#/watch/<kind>/<code>、#/watch/<code>，以及旧 #/quote… 都由 resolveHash 统一解析。 */
+function fromHash(): Target | null {
+  const route = resolveHash(location.hash)
+  if (route.page !== 'quote') return null
+  const [first = '', second = ''] = route.rest
+  if (route.rest.length === 2 && /^(stock|fund|ofund|index)$/.test(first) && /^\d{6}$/.test(second)) return { kind: first, code: second }
+  if (route.rest.length === 1 && /^\d{6}$/.test(first)) return { kind: 'stock', code: first }
+  if (route.rest.length) return null
+  const params = new URLSearchParams(route.query)
+  const kind = params.get('kind') ?? '', code = params.get('code') ?? ''
+  if (!isQuoteTarget(kind, code)) return null
+  const date = params.get('date') ?? '', end = params.get('end') || date
+  const tradeFocus = datePattern.test(date) && datePattern.test(end) && date <= end ? { from: date, to: end, open: params.get('open') === '1' } : undefined
+  return { kind, code, tradeFocus }
+}
+const isBareHash = () => { const r = resolveHash(location.hash); return r.page === 'quote' && r.rest.length === 0 && r.query === '' }
+const focusNewsId = () => new URLSearchParams(resolveHash(location.hash).query).get('news') ?? ''
+
+function readTabs(): WatchTab[] {
+  try { return parseTabs(JSON.parse(readStorage(TABS_KEY) ?? '[]')) } catch { return [] }
+}
+
+/** 日线加载（先本地、再按需向行情源补齐）与向左翻更早历史。 */
+function useDailySeries(target: Target | null) {
+  const [series, setSeries] = useState<SecuritySeries | null>(null)
+  const [error, setError] = useState('')
+  const [loadingMore, setLoadingMore] = useState(false)
+  const req = useRef(0)
+  const more = useRef({ hasMore: false, busy: false, earliest: '', retryAt: 0 })
+  const toast = useToast()
+  const kind = target?.kind, code = target?.code, from = target?.tradeFocus?.from
+  useEffect(() => {
+    const id = ++req.current
+    setSeries(null)
+    setError('')
+    more.current = { hasMore: false, busy: false, earliest: '', retryAt: 0 }
+    if (!kind || !code) return
+    const apply = (r: SecuritySeries) => {
+      if (id !== req.current) return
+      setSeries(r)
+      more.current.hasMore = !!r.hasMore
+      more.current.earliest = r.dates[0] ?? ''
+      if (r.dates.length) {
+        const entry = { kind: r.kind, code: r.code, name: cleanSecName(r.code, r.name) }
+        rememberSecurity(entry)
+        rememberPaletteVisit({ href: quoteHash(entry), title: secLabel(entry.code, entry.name), detail: '看盘' })
+      }
+    }
+    api.securitySeries(kind, code, { from, local: true }).then((r) => {
+      if (id !== req.current) return
+      if (!r.needsRefresh || r.dates.length) apply(r)
+      if (r.needsRefresh) api.securitySeries(kind, code, { from }).then(apply, (e: Error) => { if (id === req.current && !r.dates.length) setError(e.message) })
+    }, (e: Error) => { if (id === req.current) setError(e.message) })
+  }, [kind, code, from])
+  const loadOlder = useCallback(() => {
+    const m = more.current
+    if (!kind || !code || !m.hasMore || m.busy || !m.earliest || Date.now() < m.retryAt) return
+    m.busy = true
+    setLoadingMore(true)
+    const id = req.current
+    const before = m.earliest
+    api.securitySeries(kind, code, { before }).then((r) => {
+      if (id !== req.current) return
+      const first = r.dates[0] ?? ''
+      if (!first || first >= before) { m.hasMore = false; return }
+      m.earliest = first
+      m.hasMore = !!r.hasMore
+      setSeries(r)
+    }, (e: Error) => {
+      m.retryAt = Date.now() + 3000
+      toast.error(`加载更早 K 线失败：${e.message}（继续向左拖动可重试）`)
+    }).finally(() => { m.busy = false; if (id === req.current) setLoadingMore(false) })
+  }, [kind, code, toast])
+  const data = series && series.kind === kind && series.code === code ? series : null
+  return { data, error, loadOlder, loadingMore }
+}
+
+export default function WatchPage() {
+  const toast = useToast()
+  const [target, setTarget] = useState<Target | null>(fromHash)
+  const [focusNews, setFocusNews] = useState(focusNewsId)
+  const [watched, setWatched] = useState<RecentSec[] | null>(null)
+  const [recent, setRecent] = useState(readRecentSecurities)
+  const [tabs, setTabs] = useState<WatchTab[]>(readTabs)
+  const [groupKey, setGroupKey] = useState(() => readStorage(GROUP_KEY) || '')
+  const [watchBusy, setWatchBusy] = useState(false)
+  const [bottom, setBottom] = useState<BottomKey>(() => (focusNewsId() ? 'news' : 'overview'))
+  const [mode, setMode] = useState<AdjustMode>('qfq')
+  const [valTab, setValTab] = useState<ValTab>('pe')
+  const [valWin, setValWin] = useState<ValWin>('5y')
+  const [follow, setFollowState] = useState(() => readStorage('mt-val-follow') !== 'off')
+  const { modules } = useUIModules()
+  const sim = useSimAccount(modules ? modules.sim !== false : null)
+  const quickRef = useRef<HTMLElement>(null)
+  const [quickOpen, setQuickOpen] = useState(() => readStorage('mt-watch-quick-open') === '1')
+  const toggleQuick = (next = !quickOpen) => { setQuickOpen(next); writeStorage('mt-watch-quick-open', next ? '1' : '0') }
+  const gridRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const on = () => {
+      setTarget(fromHash())
+      const news = focusNewsId()
+      setFocusNews(news)
+      if (news) setBottom('news')
+    }
+    window.addEventListener('hashchange', on)
+    return () => window.removeEventListener('hashchange', on)
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    api.stockWatch().then((items) => { if (alive) setWatched(items.filter((it) => isQuoteTarget(it.kind, it.code))) }, () => { if (alive) setWatched([]) })
+    return () => { alive = false }
+  }, [])
+
+  // 没有指定标的：打开上次看的、最近看过或自选第一只
+  useEffect(() => {
+    if (target || !isBareHash()) return
+    const remembered = tabs[tabs.length - 1] ?? recent[0]
+    if (!remembered && watched === null) return
+    const pick = remembered ?? watched?.find((it) => it.kind === 'stock' || it.kind === 'fund') ?? watched?.[0] ?? CORE_ETFS[0]
+    const next = { kind: pick.kind, code: pick.code }
+    history.replaceState(history.state, '', quoteHash(next))
+    setTarget(next)
+  }, [target, tabs, recent, watched])
+
+  const { data, error: dataError, loadOlder, loadingMore } = useDailySeries(target)
+  useEffect(() => { setRecent(readRecentSecurities()) }, [data])
+
+  const sec = useMemo(() => {
+    if (!target) return null
+    const known = [...tabs, ...(watched ?? []), ...recent, ...CORE_ETFS, ...MAJOR_INDICES].find((it) => it.kind === target.kind && it.code === target.code)
+    const name = cleanSecName(target.code, data?.name || known?.name || '')
+    return { kind: target.kind, code: target.code, ecode: engineCode(target.kind, target.code), name }
+  }, [target, data?.name, tabs, watched, recent])
+  const realtime = !!sec && hasRealtime(sec.kind, sec.code)
+  const snap = useQuoteSnap(sec && realtime ? quoteKey(sec.kind, sec.ecode) : null)
+  const name = sec ? cleanSecName(sec.code, snap?.name || sec.name) : ''
+
+  // 标签页：当前标的总在里面；名称拿到后回写
+  useEffect(() => {
+    if (!sec) return
+    setTabs((prev) => {
+      const next = openTab(prev, { kind: sec.kind, code: sec.code, name })
+      if (next !== prev) writeStorage(TABS_KEY, JSON.stringify(next))
+      return next
+    })
+  }, [sec, name])
+  const close = (key: string) => {
+    const r = closeTab(tabs, key, sec ? tabKey(sec) : '')
+    setTabs(r.tabs)
+    writeStorage(TABS_KEY, JSON.stringify(r.tabs))
+    if (r.next && (!sec || tabKey(r.next) !== tabKey(sec))) location.hash = quoteHash(r.next)
+  }
+
+  // 周期
+  const allowed = useMemo(() => (sec ? periodsFor(sec.kind, realtime) : (['1d'] as WatchPeriod[])), [sec, realtime])
+  const [period, setPeriodState] = useState<WatchPeriod>(() => (fromHash()?.tradeFocus ? '1d' : parsePeriod(readStorage(PERIOD_KEY) ?? 'ts')))
+  const lastKline = useRef<WatchPeriod>(parsePeriod(readStorage(KLINE_KEY) ?? '1d'))
+  useEffect(() => {
+    if (!sec) return
+    setPeriodState(initialPeriod(sec.kind, realtime, parsePeriod(readStorage(PERIOD_KEY) ?? 'ts'), !!target?.tradeFocus))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sec?.kind, sec?.code, realtime, target?.tradeFocus])
+  const setPeriod = useCallback((p: WatchPeriod) => {
+    setPeriodState(p)
+    writeStorage(PERIOD_KEY, p)
+    if (p !== 'ts' && p !== '5d') { lastKline.current = p; writeStorage(KLINE_KEY, p) }
+  }, [])
+  const view = allowed.includes(period) ? period : allowed[0]
+
+  // 键盘：F5 分时 / K 线切换；直接敲代码或拼音打开搜索
+  const searchRef = useRef<HTMLInputElement>(null)
+  const latest = useRef({ view, allowed, setPeriod })
+  latest.current = { view, allowed, setPeriod }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      const typing = !!t?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')
+      if (e.key === 'F5' && !e.ctrlKey && !e.shiftKey) {
+        e.preventDefault()
+        const { view: v, allowed: a, setPeriod: set } = latest.current
+        set(togglePeriod(v, lastKline.current, a))
+        return
+      }
+      if (typing || e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1 || !/[0-9a-zA-Z]/.test(e.key)) return
+      e.preventDefault()
+      searchRef.current?.focus()
+      setQ(e.key)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // 搜索（标签栏右侧）
+  const [q, setQ] = useState('')
+  const [hits, setHits] = useState<SecurityHit[]>([])
+  const [hitIdx, setHitIdx] = useState(0)
+  const [hitPos, setHitPos] = useState<{ left: number; top: number } | null>(null)
+  useEffect(() => {
+    if (!q.trim()) { setHits([]); return }
+    const ctrl = new AbortController()
+    const t = window.setTimeout(() => api.searchSecurities(q, ctrl.signal).then((r) => { setHits(r.items.slice(0, 12)); setHitIdx(0) }, () => {}), 150)
+    return () => { window.clearTimeout(t); ctrl.abort() }
+  }, [q])
+  useLayoutEffect(() => {
+    const el = searchRef.current
+    if (!el || !hits.length) { setHitPos(null); return }
+    const r = el.getBoundingClientRect()
+    setHitPos({ left: Math.max(8, r.right - 280), top: r.bottom + 4 })
+  }, [hits])
+  const openHit = (h: { kind: string; code: string }) => {
+    setQ('')
+    setHits([])
+    searchRef.current?.blur()
+    location.hash = quoteHash(h)
+  }
+
+  // 列表分组
+  const holdings = useMemo<SecRef[]>(() => {
+    const v = sim.view
+    if (!v) return []
+    return (v.state.positions ?? []).filter((p) => p.qty > 0).map((p) => ({ kind: p.kind || 'stock', code: p.code, name: v.names?.[p.code] ?? v.names?.[`${p.kind}:${p.code}`] ?? '' }))
+  }, [sim.view])
+  const groups = useMemo<WatchGroup[]>(() => [
+    { key: 'watch', label: '自选', items: watched ?? [], empty: watched === null ? '正在读取自选…' : '还没有自选。在上方搜索代码或名称，打开后点“加自选”；也可以从选股结果一键加入。' },
+    { key: 'hold', label: '持仓', items: holdings, empty: sim.status === 'off' ? '模拟盘模块未启用，持仓按模拟盘计算。' : '模拟盘里还没有持仓。' },
+    { key: 'recent', label: '最近', items: recent, empty: '还没有看过的证券。' },
+    { key: 'index', label: '指数', items: MAJOR_INDICES, empty: '' },
+    { key: 'fund', label: '基金', items: CORE_ETFS, empty: '' },
+  ], [watched, holdings, recent, sim.status])
+  const group = groups.find((g) => g.key === groupKey) ?? (watched?.length ? groups[0] : groups.find((g) => g.key === 'fund')!)
+  const pickGroup = (key: string) => { setGroupKey(key); writeStorage(GROUP_KEY, key) }
+
+  // 行情订阅：可见分组 + 标签页（3 秒一批）；焦点证券 1.5 秒并 3 秒 REST 兜底
+  const listFeed = useMemo<FeedItem[]>(() => {
+    const seen = new Set<string>()
+    const out: FeedItem[] = []
+    for (const it of [...tabs, ...group.items]) {
+      if (!hasRealtime(it.kind, it.code)) continue
+      const item = { kind: it.kind, code: engineCode(it.kind, it.code) }
+      const k = quoteKey(item.kind, item.code)
+      if (seen.has(k)) continue
+      seen.add(k)
+      out.push(item)
+      if (out.length >= LIST_TOPIC_CAP) break
+    }
+    return out
+  }, [tabs, group])
+  useQuoteFeed(listFeed, { fallbackMs: 12_000, fallbackLimit: 0 })
+  const focusFeed = useMemo<FeedItem[]>(() => (sec && realtime ? [{ kind: sec.kind, code: sec.ecode }] : []), [sec, realtime])
+  useQuoteFeed(focusFeed, { fallbackMs: 3000, fallbackLimit: 1 })
+  const ticks = useTickFeed(sec?.kind ?? '', sec?.ecode ?? '', !!sec && hasDepth(sec.kind))
+
+  // 模拟盘成交、关联资讯
+  const [fills, setFills] = useState<Fill[]>([])
+  const [news, setNews] = useState<NewsItem[]>([])
+  useEffect(() => {
+    let alive = true
+    setFills([])
+    setNews([])
+    if (!sec || (sec.kind !== 'stock' && sec.kind !== 'fund')) return
+    api.securityFills(sec.kind, sec.code).then((r) => { if (alive) setFills(r) }, () => {})
+    api.securityNews(sec.kind, sec.code).then((r) => { if (alive) setNews(r) }, () => {})
+    return () => { alive = false }
+  }, [sec?.kind, sec?.code]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 估值通道与“跟随日 K”
+  const valuation = useValuationModel(data, valTab, valWin)
+  const valLink = useValuationLink({ enabled: follow && (view === '1d') && !!valuation && bottom === 'valuation', dates: valuation?.dates ?? [], option: valuation?.option })
+  const setFollow = (on: boolean) => { setFollowState(on); writeStorage('mt-val-follow', on ? 'on' : 'off') }
+
+  // 报价头的补充指标（来自本地日线）
+  const extra = useMemo<HeaderExtra>(() => {
+    if (!data || !data.dates.length) return {}
+    const n = data.dates.length
+    const last = (xs?: (number | null)[]) => { if (!xs) return null; for (let i = xs.length - 1; i >= Math.max(0, xs.length - 10); i--) if (xs[i] != null) return xs[i]; return null }
+    const today = snap?.date ?? ''
+    const vols = data.volume ? (data.dates[n - 1] === today ? data.volume.slice(0, -1) : data.volume) : []
+    const window = data.close.slice(-250)
+    return {
+      lastClose: { date: data.dates[n - 1], close: data.close[n - 1], prev: n > 1 ? data.close[n - 2] : 0 },
+      hi52: window.length ? Math.max(...window) : null, lo52: window.length ? Math.min(...window) : null,
+      pastVols: vols.slice(-5), peTtm: last(data.peTtm), totalMv: last(data.totalMv), floatMv: last(data.floatMv),
+    }
+  }, [data, snap?.date])
+
+  // 自选开关
+  const isWatched = sec && watched ? watched.some((it) => it.kind === sec.kind && it.code === sec.code) : null
+  const toggleWatch = () => {
+    if (!sec || isWatched === null || watchBusy || (sec.kind !== 'stock' && sec.kind !== 'fund' && sec.kind !== 'ofund')) return
+    const item = { kind: sec.kind as 'stock' | 'fund' | 'ofund', code: sec.code, name }
+    setWatchBusy(true)
+    const op = isWatched ? api.unwatchStock(item.kind, item.code) : api.watchStock(item.kind, item.code)
+    op.then(() => {
+      setWatched((prev) => isWatched ? (prev ?? []).filter((it) => it.kind !== item.kind || it.code !== item.code) : [item, ...(prev ?? [])])
+      toast.success(isWatched ? `已将 ${secLabel(item.code, name)} 移出自选` : `已将 ${secLabel(item.code, name)} 加入自选`)
+    }, (e: Error) => toast.error(e.message)).finally(() => setWatchBusy(false))
+  }
+
+  // 一屏高度：从网格顶部算到视口底部
+  useLayoutEffect(() => {
+    const el = gridRef.current
+    if (!el) return
+    const set = () => el.style.setProperty('--watch-top', `${Math.round(el.getBoundingClientRect().top + window.scrollY) + 16}px`)
+    set()
+    window.addEventListener('resize', set)
+    return () => window.removeEventListener('resize', set)
+  }, [])
+
+  const openItem = useCallback((it: { kind: string; code: string }) => { location.hash = quoteHash(it) }, [])
+  const price = snap?.price ?? extra.lastClose?.close ?? 0
+
+  return (
+    <div className="page gap-0">
+      <div ref={gridRef} className="watch" data-ux-block="watch">
+        <aside className="watch-col left">
+          <WatchList groups={groups} groupKey={group.key} onGroup={pickGroup} current={sec} onOpen={openItem} />
+        </aside>
+
+        <section className="watch-col" style={{ minWidth: 0 }}>
+          <div className="panel watch-main">
+            <div className="wtabs" role="tablist" aria-label="已打开的证券">
+              {tabs.map((t) => {
+                const on = !!sec && tabKey(t) === tabKey(sec)
+                return (
+                  <a key={tabKey(t)} className="wtab" href={quoteHash(t)} aria-current={on ? 'page' : undefined} title={`${t.name || t.code} ${t.code}`}>
+                    <span>{t.name || '名称同步中'}</span><span className="mono text-[11px] text-[var(--ink-3)]">{t.code}</span>
+                    <button type="button" className="x" aria-label={`关闭 ${t.name || t.code}`} onClick={(e) => { e.preventDefault(); e.stopPropagation(); close(tabKey(t)) }}><X className="h-3 w-3" /></button>
+                  </a>
+                )
+              })}
+              <div className="wtabs-search">
+                <Search className="ico" aria-hidden />
+                <input ref={searchRef} value={q} placeholder="代码 / 名称 / 拼音，回车打开" aria-label="搜索并打开证券"
+                  onChange={(e) => setQ(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') { setQ(''); setHits([]); e.currentTarget.blur() }
+                    else if (e.key === 'ArrowDown' && hits.length) { e.preventDefault(); setHitIdx((i) => (i + 1) % hits.length) }
+                    else if (e.key === 'ArrowUp' && hits.length) { e.preventDefault(); setHitIdx((i) => (i - 1 + hits.length) % hits.length) }
+                    else if (e.key === 'Enter' && hits[hitIdx]) { e.preventDefault(); openHit(hits[hitIdx]) }
+                  }} />
+                <Plus className="ml-1 h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden />
+              </div>
+            </div>
+            {hits.length > 0 && hitPos && (
+              <ul className="wtabs-hits" role="listbox" aria-label="搜索结果" style={{ left: hitPos.left, top: hitPos.top }}>
+                {hits.map((h, i) => (
+                  <li key={`${h.kind}:${h.code}`}>
+                    <a href={quoteHash(h)} aria-selected={i === hitIdx} onClick={(e) => { e.preventDefault(); openHit(h) }}>
+                      <span className="min-w-0 truncate">{h.name || '名称同步中'} <span className="mono text-[var(--ink-3)]">{h.code}</span></span>
+                      <span className="tag tag-muted">{h.kind === 'stock' ? '股票' : h.kind === 'fund' ? '场内基金' : '场外基金'}</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {sec ? (
+              <>
+                <QuoteHeader sec={{ kind: sec.kind, code: sec.code, name }} snap={snap} realtime={realtime} extra={extra} watched={isWatched}
+                  onToggleWatch={toggleWatch} fills={fills.length}
+                  onQuickOrder={() => { toggleQuick(true); window.setTimeout(() => quickRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50) }} />
+                <ChartPanel sec={sec} realtime={realtime} period={view} periods={allowed} onPeriod={setPeriod} data={data} mode={mode} onMode={setMode}
+                  fills={fills} news={news} tradeFocus={target?.tradeFocus} onReachLeft={loadOlder} loadingMore={loadingMore}
+                  onVisibleRange={valLink.onVisibleRange} onCrosshairDate={valLink.onCrosshairDate} dataError={dataError} />
+              </>
+            ) : (
+              <div className="wchart"><div className="wchart-box"><div className="wchart-msg">
+                <strong className="text-sm text-[var(--ink)]">{isBareHash() ? '正在打开上次看的证券…' : '选择一只证券开始看盘'}</strong>
+                <span>左侧点自选，或在右上角输入代码、名称、拼音；在页面任意位置直接敲代码也能搜索。</span>
+              </div></div></div>
+            )}
+          </div>
+          {sec && (
+            <BottomTabs sec={{ kind: sec.kind, code: sec.code, name }} data={data} fills={fills} news={news} focusNews={focusNews}
+              valuation={valuation} valTab={valTab} setValTab={setValTab} valWin={valWin} setValWin={setValWin} follow={follow} setFollow={setFollow}
+              onValuationChart={valLink.onChartReady} tab={bottom} setTab={setBottom} />
+          )}
+        </section>
+
+        <aside className="watch-col">
+          {sec && hasDepth(sec.kind) ? (
+            <>
+              <OrderBook kind={sec.kind} ecode={sec.ecode} ticks={ticks.ticks} />
+              <TickList kind={sec.kind} feed={ticks} preClose={snap?.preClose ?? 0} />
+            </>
+          ) : sec ? (
+            <section className="panel" aria-label="盘口说明">
+              <div className="panel-head border-b border-[var(--line)]"><strong>五档与逐笔</strong></div>
+              <div className="wpad muted text-xs">{sec.kind === 'index' ? '指数没有挂单和逐笔成交。看成分股的盘口，请在左侧切到自选或基金。' : '场外基金按日公布净值，没有盘口和逐笔成交。'}</div>
+            </section>
+          ) : null}
+          {sec && <QuickOrder sec={{ kind: sec.kind, code: sec.code, name }} price={price} sim={sim} anchorRef={quickRef} open={quickOpen} onToggle={() => toggleQuick()} />}
+        </aside>
+      </div>
+    </div>
+  )
+}

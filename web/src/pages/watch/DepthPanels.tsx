@@ -1,0 +1,97 @@
+// V10 右栏：五档盘口（常驻，带挂单量条、委比、委差、外盘内盘）与逐笔成交（自动滚动，主动买红、主动卖绿）。
+import { memo, useEffect, useRef } from 'react'
+import { quoteKey, useQuoteSnap } from '../../hooks/quoteStore'
+import { tickSideTotals, type Tick } from './liveModel'
+import type { TickFeed } from './feeds'
+import { bookStats, priceDigits } from './watchModel'
+
+const lots = (n: number) => (n >= 1e4 ? `${(n / 1e4).toFixed(2)} 万手` : `${Math.round(n).toLocaleString('zh-CN')} 手`)
+
+export const OrderBook = memo(function OrderBook({ kind, ecode, ticks }: { kind: string; ecode: string; ticks: Tick[] }) {
+  const snap = useQuoteSnap(quoteKey(kind, ecode))
+  const d = priceDigits(kind)
+  const asks = (snap?.asks ?? []).slice(0, 5)
+  const bids = (snap?.bids ?? []).slice(0, 5)
+  const has = asks.some((l) => l.price > 0) || bids.some((l) => l.price > 0)
+  const stats = has ? bookStats(bids, asks) : null
+  const max = Math.max(1, ...asks.map((l) => l.vol), ...bids.map((l) => l.vol))
+  const pre = snap?.preClose ?? 0
+  const side = tickSideTotals(ticks)
+  const tone = (p: number) => (pre > 0 && p > 0 ? (p > pre ? 'up' : p < pre ? 'down' : '') : '')
+  const row = (label: string, level: { price: number; vol: number } | undefined, cls: string) => (
+    <tr key={label} className={cls}>
+      <td className="l">{label}</td>
+      <td className={tone(level?.price ?? 0)}>{level && level.price > 0 ? level.price.toFixed(d) : ''}</td>
+      <td className="v">{level && level.vol > 0 && <s style={{ width: `${(level.vol / max) * 60}%` }} />}<em>{level && level.vol > 0 ? level.vol.toLocaleString('zh-CN') : ''}</em></td>
+    </tr>
+  )
+  return (
+    <section className="panel" aria-label="五档盘口" data-ux-block="orderbook">
+      <div className="panel-head border-b border-[var(--line)]">
+        <strong>五档盘口</strong>
+        {stats ? (
+          <span className="watch-meta" title="委比 =（买盘量 − 卖盘量）÷（买盘量 + 卖盘量）；委差 = 买盘量 − 卖盘量">
+            委比 <span className={stats.ratio > 0 ? 'up' : stats.ratio < 0 ? 'down' : ''}>{stats.ratio > 0 ? '+' : ''}{(stats.ratio * 100).toFixed(1)}%</span>
+            {' · '}委差 <span className={stats.diff > 0 ? 'up' : stats.diff < 0 ? 'down' : ''}>{stats.diff > 0 ? '+' : ''}{stats.diff.toLocaleString('zh-CN')} 手</span>
+          </span>
+        ) : <span className="watch-meta">单位：手</span>}
+      </div>
+      {has ? (
+        <table className="ob" style={{ ['--ob-row' as string]: 'calc(var(--density-row) * 0.66)' }}>
+          <tbody>
+            {[4, 3, 2, 1, 0].map((i) => row(`卖${i + 1}`, asks[i], 'ask'))}
+            <tr className="sep"><td colSpan={3} /></tr>
+            {[0, 1, 2, 3, 4].map((i) => row(`买${i + 1}`, bids[i], 'bid'))}
+          </tbody>
+        </table>
+      ) : (
+        <div className="wpad muted text-xs">{!snap ? '正在取五档…' : snap.trading ? '这一笔快照没有带盘口，下一笔到达后显示。' : '非交易时段没有挂单；开盘前集合竞价开始后显示五档。'}</div>
+      )}
+      {side.n > 0 && (side.buy > 0 || side.sell > 0) && (
+        <div className="ob-foot" title={`按已载入的最近 ${side.n} 笔逐笔成交统计（主动买为外盘、主动卖为内盘）`}>
+          <div className="ob-bar" aria-hidden><span style={{ width: `${(side.buy / (side.buy + side.sell)) * 100}%`, background: 'var(--cn-up)' }} /><span style={{ flex: 1, background: 'var(--cn-down)' }} /></div>
+          <div className="flex justify-between mono"><span className="up">外盘 {lots(side.buy)}</span><span className="muted">近 {side.n} 笔</span><span className="down">内盘 {lots(side.sell)}</span></div>
+        </div>
+      )}
+    </section>
+  )
+})
+
+export function TickList({ kind, feed, preClose }: { kind: string; feed: TickFeed; preClose: number }) {
+  const box = useRef<HTMLDivElement>(null)
+  const d = priceDigits(kind)
+  const newest = feed.ticks[feed.ticks.length - 1]?.id ?? 0
+  const seen = useRef(0)
+  // 新成交出现在最上面；用户往下翻看历史时不打断
+  useEffect(() => {
+    const el = box.current
+    if (el && el.scrollTop < 24) el.scrollTop = 0
+  }, [newest])
+  const fresh = seen.current
+  useEffect(() => { seen.current = newest }, [newest])
+  const list = feed.ticks.slice(-120).reverse()
+  return (
+    <section className="panel flex min-h-0 flex-1 flex-col" aria-label="逐笔成交" data-ux-block="ticks">
+      <div className="panel-head border-b border-[var(--line)]">
+        <strong>逐笔成交</strong>
+        <span className="watch-meta">{feed.gap ? '推送间隔内成交过多，中间可能有遗漏 · ' : ''}单位：手</span>
+      </div>
+      {!feed.available ? (
+        <div className="wpad muted text-xs">{feed.reason || '这只证券没有逐笔成交'}</div>
+      ) : list.length === 0 ? (
+        <div className="wpad muted text-xs">{feed.loading ? '正在取逐笔成交…' : feed.reason ? `逐笔暂时取不到：${feed.reason}` : '今天还没有成交'}</div>
+      ) : (
+        <div ref={box} className="ticks" role="log" aria-label="最新逐笔在最上面">
+          {list.map((t) => (
+            <div key={t.id} className={fresh > 0 && t.id > fresh ? (t.side === 'sell' ? 'flash-down' : 'flash-up') : ''}>
+              <span className="faint">{t.time}</span>
+              <span className={preClose > 0 ? (t.price > preClose ? 'up' : t.price < preClose ? 'down' : '') : ''}>{t.price.toFixed(d)}</span>
+              <span className="v">{t.lots.toLocaleString('zh-CN')}</span>
+              <span className={t.side === 'buy' ? 'up' : t.side === 'sell' ? 'down' : 'faint'} title={t.side === 'buy' ? '主动买' : t.side === 'sell' ? '主动卖' : '中性'}>{t.side === 'buy' ? 'B' : t.side === 'sell' ? 'S' : '·'}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}

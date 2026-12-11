@@ -42,3 +42,17 @@ test('klineTooltipVol follows the fmtVol convention with and without unit', () =
   assert.equal(klineTooltipVol(0.123456789, 'BTC'), '0.1235 BTC')
   assert.equal(klineTooltipVol(null, 'BTC'), '—')
 })
+
+test('klineUpdateMode: live bar updates in place, a new bar appends, anything else resets', async () => {
+  const { klineUpdateMode } = await import('./kline.ts')
+  const shape = (n, first, last, beforeLast, extra = 'MA5') => ({ n, first, last, beforeLast, extra })
+  const prev = shape(3, 'a', 'c', 'b')
+  assert.equal(klineUpdateMode(null, prev), 'full')
+  assert.equal(klineUpdateMode(prev, shape(3, 'a', 'c', 'b')), 'last')
+  assert.equal(klineUpdateMode(prev, shape(4, 'a', 'd', 'c')), 'append')
+  assert.equal(klineUpdateMode(prev, shape(5, 'z', 'c', 'b')), 'full', 'older history loaded on the left')
+  assert.equal(klineUpdateMode(prev, shape(3, 'a', 'c', 'b', 'MA5,MA20')), 'full', 'indicator set changed')
+  assert.equal(klineUpdateMode(prev, shape(4, 'a', 'e', 'd')), 'full', 'gap: more than one new bar')
+  assert.equal(klineUpdateMode(prev, shape(3, 'a', 'd', 'c')), 'full', 'window shifted')
+  assert.equal(klineUpdateMode(shape(0, '', '', ''), shape(1, 'a', 'a', '')), 'full')
+})

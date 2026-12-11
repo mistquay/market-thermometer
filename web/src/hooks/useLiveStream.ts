@@ -7,19 +7,22 @@ type Fallback<T> = () => Promise<Partial<T>>
 type Options = {
   /** 每次推流连接（重新）建立后回调，用于增量补拉断线期间遗漏的数据。 */
   onReconnect?: (info: { first: boolean }) => void
+  /** 未连接时兜底间隔（毫秒），默认 12 秒；看盘页焦点证券用 3 秒（方案 8.2）。 */
+  fallbackMs?: number
 }
 
 const FALLBACK_MS = 12_000
 
 /**
  * 订阅一个或多个推流主题（可逗号分隔）。所有调用共享 StreamHub 的唯一 SSE 连接；
- * 未连接且标签页在前台时每 12s 调用 fallback 兜底，切回前台时立即兜底一次。
+ * 未连接且标签页在前台时每 12s（可用 options.fallbackMs 调整）调用 fallback 兜底，切回前台时立即兜底一次。
  */
 export function useLiveStream<T extends object>(topic: string | null, handlers: Handlers<T>, fallback: Fallback<T>, options?: Options) {
   const current = useRef({ handlers, fallback, options })
   current.current = { handlers, fallback, options }
   const topicKey = normalizeTopics(topic ?? '').join(',')
   const eventsKey = Object.keys(handlers).sort().join(',')
+  const fallbackMs = Math.max(1000, options?.fallbackMs ?? FALLBACK_MS)
 
   useEffect(() => {
     if (!topicKey) return
@@ -52,7 +55,7 @@ export function useLiveStream<T extends object>(topic: string | null, handlers: 
         timer = undefined
         await runFallback()
         schedule()
-      }, FALLBACK_MS)
+      }, fallbackMs)
     }
     const routed: Record<string, (data: unknown, source: string) => void> = {}
     for (const event of eventsKey.split(',').filter(Boolean)) {
@@ -72,5 +75,5 @@ export function useLiveStream<T extends object>(topic: string | null, handlers: 
       unsubscribe()
       unsubscribeStatus()
     }
-  }, [topicKey, eventsKey])
+  }, [topicKey, eventsKey, fallbackMs])
 }

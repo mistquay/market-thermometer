@@ -1,0 +1,169 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  aggregateDaily, applyBarEvent, engineCode, hasDepth, hasRealtime, mergeBars, mergeMinute, mergeTicks, minuteSlotTime,
+  sessionSlots, symmetricSpan, tickSideTotals, weekKey, withLiveDaily,
+} from './liveModel.ts'
+
+const bar = (t, c, over = {}) => ({ t, label: String(t), o: c, h: c, l: c, c, v: 100, ...over })
+
+test('engine codes: indices carry the market prefix, other kinds pass through', () => {
+  assert.equal(engineCode('index', '000300'), 'sh000300')
+  assert.equal(engineCode('index', '000001'), 'sh000001')
+  assert.equal(engineCode('index', '399006'), 'sz399006')
+  assert.equal(engineCode('index', '899050'), 'bj899050')
+  assert.equal(engineCode('index', 'sz399001'), 'sz399001')
+  assert.equal(engineCode('index', 'global:SPX'), '')
+  assert.equal(engineCode('stock', '000001'), '000001')
+  assert.equal(hasRealtime('index', 'global:SPX'), false)
+  assert.equal(hasRealtime('ofund', '000001'), false)
+  assert.equal(hasRealtime('fund', '510300'), true)
+  assert.equal(hasDepth('index'), false)
+  assert.equal(hasDepth('fund'), true)
+})
+
+test('minute slots: 9:31 … 11:30 then 13:01 … 15:00 (Beijing time)', () => {
+  const slots = sessionSlots('2026-12-10')
+  assert.equal(slots.length, 240)
+  const bj = (t) => new Date((t + 8 * 3600) * 1000).toISOString().slice(11, 16)
+  assert.equal(bj(slots[0]), '09:31')
+  assert.equal(bj(slots[119]), '11:30')
+  assert.equal(bj(slots[120]), '13:01')
+  assert.equal(bj(slots[239]), '15:00')
+  assert.equal(minuteSlotTime('2026-12-10', 0), slots[0])
+})
+
+test('minute merge: full replaces, partial upserts by index, a new trading day restarts', () => {
+  const p = (i, price) => ({ i, t: i, label: '', price, avg: price, vol: 100 })
+  let s = mergeMinute(null, { kind: 'stock', code: '600519', date: '2026-12-10', preClose: 10, full: true, synthetic: false, points: [p(1, 10.2), p(0, 10.1)] })
+  assert.deepEqual(s.points.map((x) => x.i), [0, 1])
+  s = mergeMinute(s, { kind: 'stock', code: '600519', date: '2026-12-10', preClose: 10, full: false, synthetic: true, points: [p(1, 10.3), p(2, 10.4)] })
+  assert.deepEqual(s.points.map((x) => x.price), [10.1, 10.3, 10.4])
+  assert.equal(s.synthetic, true)
+  s = mergeMinute(s, { kind: 'stock', code: '600519', date: '2026-12-11', preClose: 10.4, full: false, points: [p(0, 10.5)] })
+  assert.equal(s.date, '2026-12-11')
+  assert.deepEqual(s.points.map((x) => x.price), [10.5])
+  // 越界的分钟序号与 null points 不会弄坏状态
+  s = mergeMinute(s, { kind: 'stock', code: '600519', date: '2026-12-11', preClose: 0, full: false, points: [p(240, 1), p(-1, 1)] })
+  assert.equal(s.points.length, 1)
+  assert.equal(s.preClose, 10.4)
+  s = mergeMinute(s, { kind: 'stock', code: '600519', date: '2026-12-11', preClose: 10.4, full: false, points: null })
+  assert.equal(s.points.length, 1)
+})
+
+test('symmetric span around the previous close, at least ±1%', () => {
+  assert.equal(symmetricSpan([], 10), 0.01)
+  assert.ok(Math.abs(symmetricSpan([{ price: 10.5, avg: 10.2 }, { price: 9.8 }], 10) - 0.0525) < 1e-9)
+  assert.equal(symmetricSpan([{ price: 10 }], 0), 0.01)
+})
+
+test('ticks merge by id, ascending, capped to the most recent', () => {
+  const t = (id, side = 'buy', lots = 1) => ({ id, time: '10:00', price: 1, lots, num: 1, side })
+  let list = mergeTicks([], [t(3), t(1), t(2)])
+  assert.deepEqual(list.map((x) => x.id), [1, 2, 3])
+  list = mergeTicks(list, [t(3, 'sell'), t(4)])
+  assert.deepEqual(list.map((x) => x.id), [1, 2, 3, 4])
+  assert.equal(list[2].side, 'sell')
+  assert.equal(mergeTicks(list, []), list)
+  assert.equal(mergeTicks(list, null), list)
+  assert.deepEqual(mergeTicks(list, [t(5)], 3).map((x) => x.id), [3, 4, 5])
+  assert.deepEqual(tickSideTotals([t(1, 'buy', 5), t(2, 'sell', 3), t(3, 'neutral', 9), t(4, 'buy', 2)]), { buy: 7, sell: 3, n: 4 })
+})
+
+test('bar events: update the current bar in place, roll to a new one with the closed bar first', () => {
+  const bars = [bar(60, 10), bar(120, 11)]
+  // 同一根更新
+  let r = applyBarEvent(bars, { bar: bar(120, 11.5, { h: 11.6 }) })
+  assert.equal(r.op, 'update')
+  assert.equal(r.bars.length, 2)
+  assert.equal(r.bars[1].c, 11.5)
+  assert.equal(bars[1].c, 11, 'input is not mutated')
+  // 内容没变
+  assert.equal(applyBarEvent(r.bars, { bar: bar(120, 11.5, { h: 11.6 }) }).op, 'none')
+  // 换根：先写上一根的最终值，再追加新的一根
+  r = applyBarEvent(r.bars, { closed: bar(120, 11.7, { h: 11.8 }), bar: bar(180, 11.7) })
+  assert.equal(r.op, 'append')
+  assert.deepEqual(r.bars.map((b) => [b.t, b.c]), [[60, 10], [120, 11.7], [180, 11.7]])
+  // 更早且已有的一根被校准：需要整体重设
+  r = applyBarEvent(r.bars, { bar: bar(60, 9.9) })
+  assert.equal(r.op, 'reset')
+  assert.equal(r.bars[0].c, 9.9)
+  // 更早且没有：忽略
+  assert.equal(applyBarEvent(r.bars, { bar: bar(30, 1) }).op, 'none')
+  // 空列表直接追加；无效时间忽略
+  assert.equal(applyBarEvent([], { bar: bar(60, 1) }).op, 'append')
+  assert.equal(applyBarEvent([], { bar: bar(0, 1) }).op, 'none')
+})
+
+test('history and live bars merge by time, live wins', () => {
+  const merged = mergeBars([bar(60, 1), bar(120, 2)], [bar(120, 2.5), bar(180, 3)])
+  assert.deepEqual(merged.map((b) => [b.t, b.c]), [[60, 1], [120, 2.5], [180, 3]])
+})
+
+test('daily bars aggregate into weeks and months', () => {
+  assert.equal(weekKey('2026-12-10'), '2026-12-07') // 周四 → 周一
+  assert.equal(weekKey('2026-12-07'), '2026-12-07')
+  assert.equal(weekKey('2026-12-13'), '2026-12-07') // 周日仍属本周
+  const rows = [
+    { date: '2026-11-30', o: 10, h: 11, l: 9, c: 10.5, v: 100 },
+    { date: '2026-12-01', o: 10.5, h: 12, l: 10, c: 11, v: 200 },
+    { date: '2026-12-07', o: 11, h: 11.5, l: 8, c: 9, v: 50 },
+    { date: '2026-12-08', o: null, h: null, l: null, c: 9.5, v: null },
+  ]
+  const weeks = aggregateDaily(rows, 'week')
+  assert.deepEqual(weeks, [
+    { date: '2026-12-01', o: 10, h: 12, l: 9, c: 11, v: 300 },
+    { date: '2026-12-08', o: 11, h: 11.5, l: 8, c: 9.5, v: 50 },
+  ])
+  const months = aggregateDaily(rows, 'month')
+  assert.equal(months.length, 2)
+  assert.deepEqual(months[0], { date: '2026-11-30', o: 10, h: 11, l: 9, c: 10.5, v: 100 })
+  assert.deepEqual(months[1], { date: '2026-12-08', o: 10.5, h: 12, l: 8, c: 9.5, v: 250 })
+})
+
+test('live daily bar appends a new day or replaces today, with sane OHLC', () => {
+  const rows = [{ date: '2026-12-09', o: 10, h: 11, l: 9, c: 10, v: 1 }]
+  const live = { date: '2026-12-10', o: 10.2, h: 10.1, l: 10.3, c: 10.4, v: 5 }
+  const added = withLiveDaily(rows, live)
+  assert.equal(added.length, 2)
+  assert.deepEqual(added[1], { date: '2026-12-10', o: 10.2, h: 10.4, l: 10.2, c: 10.4, v: 5 })
+  const replaced = withLiveDaily(added, { ...live, c: 10.6, h: 10.6 })
+  assert.equal(replaced.length, 2)
+  assert.equal(replaced[1].c, 10.6)
+  assert.equal(withLiveDaily(rows, { ...live, date: '2026-12-01' }), rows, 'older live bar is ignored')
+  assert.equal(withLiveDaily(rows, null), rows)
+  assert.equal(withLiveDaily(rows, { ...live, c: 0 }), rows)
+  assert.equal(withLiveDaily(rows, live, 2)[1].c, 20.8, 'adjustment ratio applies')
+})
+
+test('clock to minute index matches the engine (9:31 → 0, 11:30 → 119, 13:01 → 120, 15:00 → 239)', async () => {
+  const { minuteIndexOfClock } = await import('./liveModel.ts')
+  assert.equal(minuteIndexOfClock('09:25'), 0)
+  assert.equal(minuteIndexOfClock('09:31'), 0)
+  assert.equal(minuteIndexOfClock('09:32'), 1)
+  assert.equal(minuteIndexOfClock('11:30'), 119)
+  assert.equal(minuteIndexOfClock('12:00'), -1)
+  assert.equal(minuteIndexOfClock('13:01'), 120)
+  assert.equal(minuteIndexOfClock('15:00'), 239)
+  assert.equal(minuteIndexOfClock('15:01'), -1)
+  assert.equal(minuteIndexOfClock('x'), -1)
+})
+
+test('five-day view groups 1-minute bars by day, chains previous closes and keeps the last N days', async () => {
+  const { daysFromMinuteBars } = await import('./liveModel.ts')
+  const bars = [
+    { label: '2026-12-07 15:00', c: 9, v: 1 },
+    { label: '2026-12-08 09:31', c: 10, v: 100 },
+    { label: '2026-12-08 09:32', c: 12, v: 300 },
+    { label: '2026-12-08 15:00', c: 11, v: 100 },
+    { label: '2026-12-09 09:31', c: 11.5, v: 100 },
+    { label: 'bad', c: 1, v: 1 },
+  ]
+  const days = daysFromMinuteBars(bars, () => 8.5, 2)
+  assert.deepEqual(days.map((d) => [d.date, d.preClose]), [['2026-12-08', 9], ['2026-12-09', 11]])
+  assert.deepEqual(days[0].points.map((p) => [p.i, p.price]), [[0, 10], [1, 12], [239, 11]])
+  assert.equal(days[0].points[1].avg, (10 * 100 + 12 * 300) / 400)
+  const first = daysFromMinuteBars(bars.slice(1, 3), () => 9.5)
+  assert.equal(first[0].preClose, 9.5)
+  assert.equal(daysFromMinuteBars(bars.slice(1, 3), () => 0)[0].preClose, 10)
+})

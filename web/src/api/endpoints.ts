@@ -1,5 +1,8 @@
 import type {
   AblationResp,
+  MinuteResp,
+  StockFundamentals,
+  TicksResp,
   AlertWatchStatus,
   AIConfigResp,
   AIConfigSaveBody,
@@ -386,6 +389,12 @@ export const api = {
       'GET',
       `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/intraday?interval=${encodeURIComponent(interval)}&offset=${offset}&limit=${limit}`,
     ),
+  securityMinute: (kind: string, code: string, signal?: AbortSignal) =>
+    request<MinuteResp>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/minute`, undefined, signal),
+  securityTicks: (kind: string, code: string, since = 0, limit = 200, signal?: AbortSignal) =>
+    request<TicksResp>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/ticks?since=${since}&limit=${limit}`, undefined, signal),
+  stockFundamentals: (code: string, signal?: AbortSignal) =>
+    request<StockFundamentals>('GET', `/api/securities/stock/${encodeURIComponent(code)}/fundamentals`, undefined, signal),
   startNames: () => request<JobStatus>('POST', '/api/jobs/names'),
   portfolios: () => requestList<PortfolioData>('/api/portfolios'),
   savePortfolio: (p: PortfolioData) => (p.id ? request<PortfolioData>('PUT', `/api/portfolios/${p.id}`, p) : request<PortfolioData>('POST', '/api/portfolios', p)),

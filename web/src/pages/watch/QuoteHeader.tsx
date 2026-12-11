@@ -1,0 +1,131 @@
+// V10 报价头：名称 代码 市场标签；现价大字与涨跌；状态“交易中 · 10:42:15 · 1.2 秒前 · 通达信”或“已收盘 15:00:03”；
+// 指标网格（没有数据的指标不显示，网格下说明缺什么）；操作：自选 / 告警 / 模拟下单 / 问 AI。
+import { memo, useEffect, useRef } from 'react'
+import { Star } from 'lucide-react'
+import { SECURITY_KIND_TEXT } from '../../fmt'
+import { useNow, type QuoteSnap } from '../../hooks/quoteStore'
+import { useStreamStatus } from '../../hooks/streamHub'
+import { SetAlertButton } from '../../PriceAlerts'
+import { StockBoardTags } from '../../StockBoardTags'
+import { AIDiagnoseStockButton } from '../../ui/AIWorkflowButtons'
+import { cleanSecName, NAME_PENDING } from '../../ui/secNameModel'
+import { flashDir, headerMetrics, priceDigits, rangePosition, statusView } from './watchModel'
+
+export type HeaderExtra = {
+  lastClose?: { date: string; close: number; prev: number } | null
+  hi52?: number | null
+  lo52?: number | null
+  pastVols?: (number | null)[]
+  peTtm?: number | null
+  totalMv?: number | null
+  floatMv?: number | null
+}
+
+const shanghaiToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)
+const sign = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '')
+const MARKET_TAG = (kind: string, code: string) => {
+  if (kind === 'index') return '指数'
+  if (kind === 'ofund') return '场外基金'
+  if (/^(4|8|92)/.test(code)) return '北交所'
+  if (/^(5|6|9)/.test(code)) return kind === 'fund' ? '沪市基金' : code.startsWith('688') || code.startsWith('689') ? '科创板' : '沪 A'
+  return kind === 'fund' ? '深市基金' : code.startsWith('30') ? '创业板' : '深 A'
+}
+
+/** 价格旁的状态（自己每 0.5 秒刷新“N 秒前”，不带动整个报价头重绘）。 */
+const QuoteStatus = memo(function QuoteStatus({ snap, realtime }: { snap: QuoteSnap | undefined; realtime: boolean }) {
+  const now = useNow(500)
+  const stream = useStreamStatus()
+  if (!realtime) return <span className="qstatus" data-tone="closed" data-ux-block="quote-status"><span className="dot" />没有盘中实时行情，显示最近收盘</span>
+  const view = statusView(snap, stream, now, shanghaiToday())
+  return (
+    <span className="qstatus" data-tone={view.tone} data-ux-block="quote-status" title={view.detail || undefined} role="status">
+      <span className="dot" aria-hidden />{view.text}{view.detail && view.tone !== 'live' ? <span className="sub">· {view.detail}</span> : null}
+    </span>
+  )
+})
+
+export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch, onQuickOrder, fills }: {
+  sec: { kind: string; code: string; name: string }
+  snap: QuoteSnap | undefined
+  realtime: boolean
+  extra: HeaderExtra
+  watched: boolean | null
+  onToggleWatch: () => void
+  onQuickOrder?: () => void
+  fills: number
+}) {
+  const d = priceDigits(sec.kind)
+  const name = cleanSecName(sec.code, snap?.name || sec.name)
+  const live = snap && snap.price > 0 ? snap : undefined
+  const price = live?.price ?? extra.lastClose?.close ?? 0
+  const pre = live ? live.preClose : extra.lastClose?.prev ?? 0
+  const change = price > 0 && pre > 0 ? price - pre : null
+  const pct = change !== null && pre > 0 ? change / pre : null
+  const tone = change === null ? '' : change > 0 ? 'up' : change < 0 ? 'down' : ''
+  const priceRef = useRef<HTMLSpanElement>(null)
+  const lastPrice = useRef<{ key: string; price: number } | undefined>(undefined)
+  const secKey = `${sec.kind}:${sec.code}`
+  useEffect(() => {
+    const prev = lastPrice.current
+    const dir = prev && prev.key === secKey ? flashDir(prev.price, price) : '' // 换标的不闪
+    lastPrice.current = { key: secKey, price }
+    const el = priceRef.current
+    if (!dir || !el) return
+    el.classList.remove('flash-up', 'flash-down')
+    void el.offsetWidth
+    el.classList.add(dir === 'up' ? 'flash-up' : 'flash-down')
+  }, [price, secKey])
+  const grid = live ? headerMetrics(live, sec.kind, extra) : null
+  const pos = rangePosition(price, extra.lo52 ?? 0, extra.hi52 ?? 0)
+  const tradable = sec.kind === 'stock' || sec.kind === 'fund'
+  return (
+    <>
+      <div className="qhead" data-ux-block="quote-head">
+        <div className="min-w-0">
+          <div className="qhead-name">
+            <span className="nm">{name || <span className="muted text-base font-medium">{NAME_PENDING}</span>}</span>
+            <span className="cd">{sec.code}</span>
+            <span className="tag tag-muted">{MARKET_TAG(sec.kind, sec.code)}</span>
+            {sec.kind === 'stock' && <StockBoardTags code={sec.code} />}
+            {fills > 0 && <span className="tag tag-cold" title="图上已标出模拟盘买卖点">模拟成交 {fills} 笔</span>}
+          </div>
+          <div className="qhead-px">
+            <span ref={priceRef} className={`qprice ${tone}`} data-ux-block="last-price" aria-label="现价">{price > 0 ? price.toFixed(d) : '取价中'}</span>
+            {change !== null && pct !== null && (
+              <span className={`qchg ${tone}`}>{change > 0 ? '▲' : change < 0 ? '▼' : ''} {sign(change)}{Math.abs(change).toFixed(d)} {sign(pct)}{Math.abs(pct * 100).toFixed(2)}%</span>
+            )}
+            <QuoteStatus snap={snap} realtime={realtime} />
+          </div>
+        </div>
+        <div className="qhead-act">
+          {sec.kind !== 'index' && (
+            <button type="button" className="btn btn-ghost" onClick={onToggleWatch} disabled={watched === null} aria-pressed={watched === true}
+              title={watched ? '已在自选中，点击移出自选' : '加入自选'}>
+              <Star className={`h-3.5 w-3.5 text-[var(--warn)] ${watched ? 'fill-[var(--warn)]' : ''}`} aria-hidden />{watched ? '已自选' : '加自选'}
+            </button>
+          )}
+          {tradable && <SetAlertButton target={{ kind: sec.kind as 'stock' | 'fund', code: sec.code, name: name || sec.code }} className="btn btn-ghost" />}
+          {tradable && onQuickOrder && <button type="button" className="btn btn-ghost" onClick={onQuickOrder} title="右侧快捷下单（只下模拟单，经核心风控校验）">模拟下单</button>}
+          {tradable && <AIDiagnoseStockButton code={sec.code} name={name} kind={sec.kind} className="btn btn-ghost" />}
+        </div>
+      </div>
+      {grid ? (
+        <>
+          <div className="qstats" data-ux-block="quote-stats">
+            {grid.metrics.map((m) => (
+              <div key={m.label} title={m.hint}><span className="k">{m.label}</span><span className={`v ${m.tone ?? ''}`}>{m.value}</span></div>
+            ))}
+            {pos !== null && (
+              <div className="r52" title={`52 周区间 ${extra.lo52?.toFixed(d)} – ${extra.hi52?.toFixed(d)}（按本地日线）`}>
+                <span className="k">52 周</span><span className="bar52" aria-label={`处于 52 周区间 ${Math.round(pos)}% 位置`}><i style={{ left: `${pos}%` }} /></span>
+              </div>
+            )}
+          </div>
+          {grid.missing.length > 0 && <div className="qnote">{grid.missing.join('、')}需要本地日线扩展数据（数据健康中心可补）；其余指标随实时快照更新。</div>}
+        </>
+      ) : extra.lastClose ? (
+        <div className="qnote">{SECURITY_KIND_TEXT[sec.kind] ?? ''}只有日线：最近收盘 {extra.lastClose.date}。</div>
+      ) : null}
+    </>
+  )
+}

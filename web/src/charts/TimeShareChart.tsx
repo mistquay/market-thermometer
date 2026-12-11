@@ -1,0 +1,215 @@
+// V10 分时图（方案 8.1 / 12.4）：价格线、均价线（黄）、昨收虚线、左轴价格、右轴相对昨收涨跌幅、下方成交量。
+// 用 Lightweight Charts：先把全天 240 个分钟槽铺成空白点，分时线从左往右长；快照到达只用 series.update() 改变化的分钟，
+// 换标的或换交易日才整体 setData。价格区间按昨收对称（左右两轴刻度一一对应）。
+import { useEffect, useRef, useState } from 'react'
+import {
+  ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart,
+  type IChartApi, type IPriceLine, type ISeriesApi, type MouseEventParams, type UTCTimestamp,
+} from 'lightweight-charts'
+import { useTheme } from '../theme'
+import { sessionSlots, symmetricSpan, type MinutePoint } from '../pages/watch/liveModel'
+
+export type TsDay = { date: string; preClose: number; points: MinutePoint[] }
+
+type Props = {
+  /** 一天（分时）或多天（五日）；按日期升序。 */
+  days: TsDay[]
+  /** 涨跌幅与昨收虚线的基准（分时为昨收；五日为第一天的昨收）。 */
+  basePreClose: number
+  digits: number
+  /** 图例里对均价的说明（五日的均价按分钟收盘价估算）。 */
+  avgNote?: string
+  /** 成交量单位说明；默认按股换成手。 */
+  className?: string
+}
+
+const TZ = 8 * 3600
+const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+const pctText = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(2)}%`
+
+type Slot = { time: UTCTimestamp; p?: MinutePoint; prev: number }
+type Legend = { label: string; price?: number; avg?: number; vol?: number; pct?: number }
+
+/** 把若干天的分时展开成全部分钟槽（没有数据的槽为空白点）；prev 是上一分钟价格（量柱红绿用）。 */
+function buildSlots(days: TsDay[]): Slot[] {
+  const out: Slot[] = []
+  for (const day of days) {
+    const byI = new Map(day.points.map((p) => [p.i, p]))
+    let prev = day.preClose
+    for (const [i, t] of sessionSlots(day.date).entries()) {
+      const p = byI.get(i)
+      out.push({ time: (t + TZ) as UTCTimestamp, p: p && p.price > 0 ? p : undefined, prev })
+      if (p && p.price > 0) prev = p.price
+    }
+  }
+  return out
+}
+
+const sig = (s: Slot) => (s.p ? `${s.p.price}|${s.p.avg}|${s.p.vol}|${s.prev}` : '')
+
+export default function TimeShareChart({ days, basePreClose, digits, avgNote, className = '' }: Props) {
+  const box = useRef<HTMLDivElement>(null)
+  const { theme } = useTheme()
+  const chartRef = useRef<IChartApi | null>(null)
+  const priceRef = useRef<ISeriesApi<'Line'> | null>(null)
+  const avgRef = useRef<ISeriesApi<'Line'> | null>(null)
+  const pctRef = useRef<ISeriesApi<'Line'> | null>(null)
+  const volRef = useRef<ISeriesApi<'Histogram'> | null>(null)
+  const baseLineRef = useRef<IPriceLine | null>(null)
+  const renderedRef = useRef<{ key: string; sigs: string[] }>({ key: '', sigs: [] })
+  const slotsRef = useRef<Slot[]>([])
+  const spanRef = useRef(0.01)
+  const baseRef = useRef(basePreClose)
+  const hoverRef = useRef<number | null>(null)
+  const [legend, setLegend] = useState<Legend | null>(null)
+  const legendAt = (idx: number | null): Legend | null => {
+    const slots = slotsRef.current
+    let i = idx ?? -1
+    if (i < 0) for (let k = slots.length - 1; k >= 0; k--) if (slots[k].p) { i = k; break }
+    const s = slots[i]
+    if (!s) return null
+    const label = new Date((s.time as number) * 1000).toISOString().slice(days.length > 1 ? 5 : 11, 16).replace('T', ' ')
+    if (!s.p) return { label }
+    const base = baseRef.current
+    return { label, price: s.p.price, avg: s.p.avg > 0 ? s.p.avg : undefined, vol: s.p.vol, pct: base > 0 ? (s.p.price / base - 1) * 100 : undefined }
+  }
+  const legendRef = useRef(legendAt)
+  legendRef.current = legendAt
+
+  // 1. 图表实例：主题变化时重建
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const ink = css('--ink-3'), grid = css('--chart-grid') || css('--line')
+    const chart = createChart(el, {
+      autoSize: true,
+      layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: ink, fontSize: 11, attributionLogo: false,
+        panes: { separatorColor: grid, separatorHoverColor: grid } },
+      grid: { vertLines: { color: grid, style: LineStyle.Dashed }, horzLines: { color: grid, style: LineStyle.Dashed } },
+      crosshair: { mode: CrosshairMode.Magnet },
+      leftPriceScale: { visible: true, borderColor: grid, scaleMargins: { top: 0.06, bottom: 0.04 } },
+      rightPriceScale: { visible: true, borderColor: grid, scaleMargins: { top: 0.06, bottom: 0.04 } },
+      timeScale: { borderColor: grid, timeVisible: true, secondsVisible: false, fixLeftEdge: true, fixRightEdge: true, lockVisibleTimeRangeOnResize: true },
+      handleScroll: false,
+      handleScale: false,
+      localization: { locale: 'zh-CN' },
+    })
+    const range = (sign: 'price' | 'pct') => () => {
+      const base = baseRef.current
+      const span = spanRef.current
+      if (!(base > 0)) return null
+      return sign === 'price'
+        ? { priceRange: { minValue: base * (1 - span), maxValue: base * (1 + span) } }
+        : { priceRange: { minValue: -span * 100, maxValue: span * 100 } }
+    }
+    const priceFormat = { type: 'price' as const, precision: digits, minMove: 10 ** -digits }
+    const price = chart.addSeries(LineSeries, { color: css('--accent'), lineWidth: 2, priceScaleId: 'left', priceFormat,
+      priceLineVisible: false, lastValueVisible: true, autoscaleInfoProvider: range('price') }, 0)
+    const avg = chart.addSeries(LineSeries, { color: css('--avg-line'), lineWidth: 1, priceScaleId: 'left', priceFormat,
+      priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: range('price') }, 0)
+    const pct = chart.addSeries(LineSeries, { color: 'rgba(0,0,0,0)', lineWidth: 1, priceScaleId: 'right', lastValueVisible: false, priceLineVisible: false,
+      crosshairMarkerVisible: false, autoscaleInfoProvider: range('pct'),
+      priceFormat: { type: 'custom', minMove: 0.01, formatter: (v: number) => pctText(v) } }, 0)
+    const vol = chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false }, 1)
+    chart.panes()[0]?.setStretchFactor(3)
+    chart.panes()[1]?.setStretchFactor(1)
+    chartRef.current = chart
+    priceRef.current = price
+    avgRef.current = avg
+    pctRef.current = pct
+    volRef.current = vol
+    baseLineRef.current = null
+    renderedRef.current = { key: '', sigs: [] }
+    const onMove = (p: MouseEventParams) => {
+      if (p.time === undefined) {
+        hoverRef.current = null
+        setLegend(legendRef.current(null))
+        return
+      }
+      const i = slotsRef.current.findIndex((s) => s.time === p.time)
+      hoverRef.current = i >= 0 ? i : null
+      setLegend(legendRef.current(hoverRef.current))
+    }
+    chart.subscribeCrosshairMove(onMove)
+    return () => {
+      chart.unsubscribeCrosshairMove(onMove)
+      chart.remove()
+      chartRef.current = null
+      priceRef.current = avgRef.current = pctRef.current = null
+      volRef.current = null
+    }
+  }, [theme, digits])
+
+  // 2. 数据：结构变化（换标的 / 换日期 / 换基准）整体 setData，否则只 update 变化的分钟
+  useEffect(() => {
+    const price = priceRef.current, avg = avgRef.current, pct = pctRef.current, vol = volRef.current
+    if (!price || !avg || !pct || !vol) return
+    const slots = buildSlots(days)
+    slotsRef.current = slots
+    baseRef.current = basePreClose
+    spanRef.current = symmetricSpan(days.flatMap((d) => d.points), basePreClose)
+    const up = css('--cn-up'), down = css('--cn-down'), flat = css('--ink-3')
+    const point = (s: Slot) => s.p
+      ? {
+          price: { time: s.time, value: s.p.price },
+          avg: s.p.avg > 0 ? { time: s.time, value: s.p.avg } : { time: s.time },
+          pct: basePreClose > 0 ? { time: s.time, value: (s.p.price / basePreClose - 1) * 100 } : { time: s.time },
+          vol: { time: s.time, value: s.p.vol / 100, color: s.p.price > s.prev ? up : s.p.price < s.prev ? down : flat },
+        }
+      : { price: { time: s.time }, avg: { time: s.time }, pct: { time: s.time }, vol: { time: s.time } }
+    const key = `${days.map((d) => d.date).join(',')}|${basePreClose}|${theme}`
+    const sigs = slots.map(sig)
+    const prev = renderedRef.current
+    const changed: number[] = []
+    if (prev.key === key && prev.sigs.length === sigs.length) {
+      for (let i = 0; i < sigs.length; i++) if (sigs[i] !== prev.sigs[i]) changed.push(i)
+    }
+    const full = prev.key !== key || prev.sigs.length !== sigs.length || changed.length > 30
+    try {
+      if (full) {
+        const pts = slots.map(point)
+        price.setData(pts.map((x) => x.price))
+        avg.setData(pts.map((x) => x.avg))
+        pct.setData(pts.map((x) => x.pct))
+        vol.setData(pts.map((x) => x.vol))
+        chartRef.current?.timeScale().fitContent()
+      } else {
+        for (const i of changed) {
+          const x = point(slots[i])
+          price.update(x.price, true)
+          avg.update(x.avg, true)
+          pct.update(x.pct, true)
+          vol.update(x.vol, true)
+        }
+      }
+    } catch {
+      const pts = slots.map(point)
+      price.setData(pts.map((x) => x.price))
+      avg.setData(pts.map((x) => x.avg))
+      pct.setData(pts.map((x) => x.pct))
+      vol.setData(pts.map((x) => x.vol))
+    }
+    renderedRef.current = { key, sigs }
+    if (baseLineRef.current) price.removePriceLine(baseLineRef.current)
+    baseLineRef.current = basePreClose > 0
+      ? price.createPriceLine({ price: basePreClose, color: css('--ink-3'), lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: days.length > 1 ? '基准' : '昨收' })
+      : null
+    setLegend(legendRef.current(hoverRef.current))
+  }, [days, basePreClose, theme, digits])
+
+  const base = basePreClose
+  return (
+    <div className={`wchart ${className}`.trim()}>
+      <div className="wchart-legend" aria-live="off">
+        {legend?.label && <b>{legend.label}</b>}
+        <span><i style={{ background: 'var(--accent)' }} />价格 <b className={legend?.price && base ? (legend.price > base ? 'up' : legend.price < base ? 'down' : '') : ''}>{legend?.price !== undefined ? legend.price.toFixed(digits) : '等待成交'}</b></span>
+        {legend?.pct !== undefined && <span className={legend.pct > 0 ? 'up' : legend.pct < 0 ? 'down' : ''}>{pctText(legend.pct)}</span>}
+        {legend?.avg !== undefined && <span><i style={{ background: 'var(--avg-line)' }} />均价 <b>{legend.avg.toFixed(digits)}</b></span>}
+        {base > 0 && <span><i style={{ background: 'var(--ink-3)' }} />{days.length > 1 ? '基准' : '昨收'} <b>{base.toFixed(digits)}</b></span>}
+        {legend?.vol !== undefined && <span>量 <b>{Math.round(legend.vol / 100).toLocaleString('zh-CN')}</b> 手</span>}
+        <span className="note">右轴为相对{days.length > 1 ? '第一天昨收' : '昨收'}涨跌幅{avgNote ? ` · ${avgNote}` : ''}</span>
+      </div>
+      <div className="wchart-box"><div ref={box} className="canvas" role="img" aria-label="分时图：价格线、均价线、昨收虚线与成交量，悬停查看明细" /></div>
+    </div>
+  )
+}

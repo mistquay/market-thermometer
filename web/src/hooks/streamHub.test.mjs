@@ -47,7 +47,7 @@ test('normalizeTopics splits, trims, deduplicates and sorts', () => {
   assert.deepEqual(normalizeTopics('news, alerts,news,,quote:stock:600000'), ['alerts', 'news', 'quote:stock:600000'])
   assert.deepEqual(normalizeTopics(['pm', 'alerts', 'pm']), ['alerts', 'pm'])
   assert.deepEqual(normalizeTopics(null), [])
-  assert.equal(buildStreamURL(['news', 'alerts']), '/api/stream?mux=1&topics=alerts%2Cnews')
+  assert.equal(buildStreamURL(['news', 'alerts']), '/api/stream?mux=1&delta=1&topics=alerts%2Cnews')
 })
 
 test('backoff grows exponentially and caps; failures move reconnecting -> offline', () => {

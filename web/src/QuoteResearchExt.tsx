@@ -3,39 +3,35 @@ import { api, type ResearchExtResp } from './api'
 import { useLatest } from './hooks/useLatest'
 import { RESEARCH_TABS, consensusText, cyqBars, cyqRows, partError, price, safeHref, yuan } from './researchExtView'
 
-type TabKey = (typeof RESEARCH_TABS)[number]['key']
+export type TabKey = (typeof RESEARCH_TABS)[number]['key']
 type Parts = ResearchExtResp['parts']
 
-// P10-A3：看盘页研究面板的「筹码 / 研报 / 互动 / 龙虎榜 / 公告」折叠区。
-// 默认折叠：挂载时不发请求；展开后只请求当前 Tab 对应的一个部分（筹码为纯本地计算），切换个股取消未完成请求。
+// P10-A3：看盘页的「筹码 / 研报 / 互动 / 龙虎榜 / 公告」。V10：改为底部页签里直接展示（不再折叠），
+// keys 决定这一页签包含哪几部分（多于一部分时上方有小页签）；只请求当前部分（筹码为纯本地计算），切换个股取消未完成请求。
 // 全部纯文本渲染，外链只放行 http/https 并带 rel="noopener noreferrer"。
-export default function QuoteResearchExt({ code }: { code: string }) {
-  const [open, setOpen] = useState(false)
-  const [tab, setTab] = useState<TabKey>('cyq')
+export default function QuoteResearchExt({ code, keys }: { code: string; keys: TabKey[] }) {
+  const [picked, setTab] = useState<TabKey>(keys[0])
+  const tab = keys.includes(picked) ? picked : keys[0]
   const [parts, setParts] = useState<Parts>({})
   const [loading, setLoading] = useState(false)
   const latest = useLatest()
   useEffect(() => { setParts({}) }, [code])
   useEffect(() => {
-    if (!open) return
     const task = latest.start()
     setLoading(true)
     api.researchExt(code, [tab], task.signal).then(
       (resp) => { if (task.current()) setParts((prev) => ({ ...prev, ...resp.parts })) },
       (e: Error) => { if (task.current()) setParts((prev) => ({ ...prev, [tab]: { available: false, error: e.message } })) },
     ).finally(() => { if (task.current()) setLoading(false) })
-  }, [code, open, tab, latest])
+  }, [code, tab, latest])
   const part = parts[tab]
   return (
-    <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer text-xs font-semibold">筹码 / 研报 / 互动</summary>
-      {open && <div className="mt-2 grid gap-2 text-[11px]">
-        <div className="flex flex-wrap gap-1" role="tablist" aria-label="投研扩展">
-          {RESEARCH_TABS.map((t) => <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={`tab-btn ${tab === t.key ? 'on' : ''}`} onClick={() => setTab(t.key)}>{t.label}</button>)}
-        </div>
-        {loading && !part ? <div className="muted">加载中…</div> : part && !part.available ? <div className="muted">{partError(part)}</div> : <TabBody tab={tab} parts={parts} />}
+    <div className="grid gap-2 px-3 py-2 text-xs">
+      {keys.length > 1 && <div className="flex flex-wrap gap-1" role="tablist" aria-label="投研扩展">
+        {RESEARCH_TABS.filter((t) => keys.includes(t.key)).map((t) => <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={`tab-btn ${tab === t.key ? 'on' : ''}`} onClick={() => setTab(t.key)}>{t.label}</button>)}
       </div>}
-    </details>
+      {loading && !part ? <div className="muted">加载中…</div> : part && !part.available ? <div className="muted">{partError(part)}</div> : <TabBody tab={tab} parts={parts} />}
+    </div>
   )
 }
 

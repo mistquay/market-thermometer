@@ -108,6 +108,7 @@ func (s *Server) registerMarketRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/quote/status", s.auth(s.quoteStatus))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/news", s.auth(s.securityNews))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/research-ext", s.auth(s.stockResearchExt))
+	api.HandleFunc("GET /api/securities/{kind}/{code}/fundamentals", s.auth(s.securityFundamentals))
 	api.HandleFunc("GET /api/macro/cn", s.auth(s.macroCN))
 	api.HandleFunc("GET /api/market/dragon-tiger", s.auth(s.dragonTiger))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/fills", s.auth(s.securityFills))
