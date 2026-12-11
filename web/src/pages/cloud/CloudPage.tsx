@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { ChevronLeft, Search } from 'lucide-react'
 import { api } from '../../api'
-import type { CloudScopeKey, CloudSizeKey, HomeIndexQuote, MarketCloud } from '../../api/types'
-import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
+import type { CloudScopeKey, CloudSizeKey, HomeIndexQuote, HomeMarket, MarketCloud } from '../../api/types'
+import { useQuery } from '../../hooks/useQuery'
 import { pageHref } from '../../navigationModel'
 import { readStorage, writeStorage } from '../../safeStorage'
 import { readScreenerSession, writeScreenerSession } from '../../screenerFilters'
@@ -14,7 +14,7 @@ import { CloudMap } from './CloudMap'
 import { CloudSidebar } from './CloudSidebar'
 import { CloudTooltip, prefetchCloudTooltip } from './CloudTooltip'
 import {
-  BAND_LABELS, SCOPE_ORDER, SIZE_ORDER, cloudKey, cloudStatus, decodeCloud, headText, pctText, searchStocks, tooltipPosition,
+  BAND_LABELS, SCOPE_ORDER, SIZE_ORDER, cloudKey, cloudPollMs, cloudQueryKey, cloudStatus, decodeCloud, headText, pctText, searchStocks, tooltipPosition,
   type CloudHit, type KeyState, type SortKey,
 } from './cloudModel'
 import './cloud.css'
@@ -26,6 +26,8 @@ import './cloud.css'
 const SCOPE_KEY = 'mt-cloud-scope'
 const SIZE_KEY = 'mt-cloud-size'
 const HOVER_DELAY = 150
+const HOME_MARKET_KEY = 'home-market'
+const EMPTY_INDICES: HomeIndexQuote[] = []
 
 const readScope = (): CloudScopeKey => {
   const v = readStorage(SCOPE_KEY) as CloudScopeKey | null
@@ -55,9 +57,6 @@ export default function CloudPage() {
   const toast = useToast()
   const [scope, setScope] = useState<CloudScopeKey>(readScope)
   const [size, setSize] = useState<CloudSizeKey>(readSize)
-  const [data, setData] = useState<MarketCloud | null>(null)
-  const [error, setError] = useState<unknown>(null)
-  const [indices, setIndices] = useState<HomeIndexQuote[]>([])
   const [zoom, setZoom] = useState<string | null>(null)
   const [band, setBand] = useState<number | null>(null)
   const [tip, setTip] = useState<string | null>(null)
@@ -67,32 +66,21 @@ export default function CloudPage() {
   const [query, setQuery] = useState('')
   const [flash, setFlash] = useState<{ code: string; key: number } | null>(null)
   const [fixing, setFixing] = useState(false)
-  const seq = useRef(0)
   const hoverTimer = useRef(0)
   const tipBox = useRef<HTMLDivElement>(null)
   const mouse = useRef({ x: 0, y: 0 })
   const searchInput = useRef<HTMLInputElement>(null)
 
-  const load = useCallback(async () => {
-    const my = ++seq.current
-    try {
-      const next = await api.marketCloud(scope, size)
-      if (my !== seq.current) return
-      setData(next)
-      setError(null)
-    } catch (e) {
-      if (my === seq.current) setError(e)
-    }
-  }, [scope, size])
-  useEffect(() => { void load() }, [load])
-  const loadIndices = useCallback(async () => {
-    try { setIndices((await api.homeMarket()).indices ?? []) } catch { /* 指数取不到时左栏用成分加权，不报错 */ }
-  }, [])
-  useEffect(() => { void loadIndices() }, [loadIndices])
+  // 取数走 P1 的共享缓存（useQuery）：首页小图与云图页同 key 共用一份；交易时段 60 秒一次（与全市场扫描同频），还在扫描时 10 秒。
+  const [pollMs, setPollMs] = useState<number | null>(null)
+  const cloudQ = useQuery<MarketCloud>(cloudQueryKey(scope, size), () => api.marketCloud(scope, size), { staleMs: 15_000, intervalMs: pollMs })
+  const data = cloudQ.data ?? null
+  const error: unknown = cloudQ.error ?? null
+  useEffect(() => { setPollMs(cloudPollMs(data)) }, [data])
   const trading = data?.phase === 'trading'
-  // 交易时段 60 秒一次（与全市场扫描同频）；还在扫描时 10 秒后再看。
-  useVisibilityPoll(() => load(), trading ? 60_000 : data && !data.available && !data.fix && !data.asOf ? 10_000 : null, { key: `${scope}|${size}` })
-  useVisibilityPoll(() => loadIndices(), trading ? 60_000 : null)
+  // 左栏指数涨跌：与首页同一个接口、同一个缓存 key（指数取不到时左栏用成分加权，不报错）。
+  const homeQ = useQuery<HomeMarket>(HOME_MARKET_KEY, () => api.homeMarket(), { staleMs: 30_000, intervalMs: trading ? 60_000 : null })
+  const indices = homeQ.data?.indices ?? EMPTY_INDICES
 
   useEffect(() => { writeStorage(SCOPE_KEY, scope) }, [scope])
   useEffect(() => { writeStorage(SIZE_KEY, size) }, [size])
@@ -270,7 +258,7 @@ export default function CloudPage() {
 
         <div className="cloud-stage">
           {error && !data ? (
-            <ErrorState error={error} title="云图加载失败" onRetry={() => void load()} />
+            <ErrorState error={error} title="云图加载失败" onRetry={() => void cloudQ.refetch()} />
           ) : status?.kind === 'scanning' ? (
             <div className="cloud-state" role="status"><Spinner label={status.text} /><span>{status.text}</span></div>
           ) : status?.kind === 'fix' ? (
@@ -339,7 +327,7 @@ function CloudTable({ data, zoom }: { data: ReturnType<typeof decodeCloud>; zoom
                     <tbody>
                       {s.stocks.map((st) => (
                         <tr key={st.code}>
-                          <td><a href={watchHref(st.code)}>{st.name} {st.code}</a></td>
+                          <td><a href={`#/watch/stock/${encodeURIComponent(st.code)}`}>{st.name} {st.code}</a></td>
                           <td>{pctText(st.pct)}</td>
                           <td>{st.price ?? '—'}</td>
                         </tr>

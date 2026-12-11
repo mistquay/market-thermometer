@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api'
 import type { MarketCloud } from '../../api/types'
-import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
+import { useQuery } from '../../hooks/useQuery'
 import { pageHref } from '../../navigationModel'
 import { HelpTip } from '../../ui/HelpTip'
 import { LoadingState } from '../../ui/StateViews'
 import { CloudMap, compactHint } from './CloudMap'
-import { cloudStatus, decodeCloud, refreshText, type CloudHit } from './cloudModel'
+import { cloudPollMs, cloudQueryKey, cloudStatus, decodeCloud, refreshText, type CloudHit } from './cloudModel'
 import './cloud.css'
 
 // v4 P6：云图小图（方案 7.1 末段、P8 首页“行业热力”的替代品）。同一引擎的 compact 模式：只画一级 + 二级、
@@ -14,21 +14,13 @@ import './cloud.css'
 // 本包不改首页（P8 负责挂上去）：<CloudMapCompact /> 自己取数、自己轮询。
 
 export function CloudMapCompact({ height = 280, className = '' }: { height?: number; className?: string }) {
-  const [data, setData] = useState<MarketCloud | null>(null)
-  const [failed, setFailed] = useState(false)
   const [hit, setHit] = useState<CloudHit | null>(null)
-  const seq = useRef(0)
-  const load = useCallback(async () => {
-    const my = ++seq.current
-    try {
-      const next = await api.marketCloud('all', 'mv')
-      if (my === seq.current) { setData(next); setFailed(false) }
-    } catch {
-      if (my === seq.current) setFailed(true)
-    }
-  }, [])
-  useEffect(() => { void load() }, [load])
-  useVisibilityPoll(() => load(), data?.phase === 'trading' ? 60_000 : data && !data.available && !data.asOf ? 10_000 : null)
+  // 与云图页同一个共享缓存 key（A 股全图、总市值）：从首页点“全屏云图”不用再取一次。
+  const [pollMs, setPollMs] = useState<number | null>(null)
+  const q = useQuery<MarketCloud>(cloudQueryKey('all', 'mv'), () => api.marketCloud('all', 'mv'), { staleMs: 15_000, intervalMs: pollMs })
+  const data = q.data ?? null
+  const failed = !data && q.error != null
+  useEffect(() => { setPollMs(cloudPollMs(data)) }, [data])
   const decoded = useMemo(() => (data?.available ? decodeCloud(data) : null), [data])
   const status = cloudStatus(data)
   const onPick = (h: CloudHit) => {

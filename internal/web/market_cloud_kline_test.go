@@ -61,7 +61,7 @@ func TestMarketCloudKlineReturnsOnlyTheTail(t *testing.T) {
 	if dates[len(dates)-1] != bars[len(bars)-1].Date || dates[0] != bars[300-cloudKlineDefault].Date {
 		t.Fatalf("取的是最后一段：%v … %v", dates[0], dates[len(dates)-1])
 	}
-	if resp["open"] != nil {
+	if _, ok := resp["open"]; ok {
 		t.Fatalf("没有扩展数据时不给开高低（前端画收盘线）：%v", resp["open"])
 	}
 	if resp["source"] == "" {

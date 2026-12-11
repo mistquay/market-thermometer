@@ -355,6 +355,21 @@ export function headText(node: { name: string; up: number; down: number; pct: nu
   return withBreadth ? `${node.name} 涨${node.up} 跌${node.down} ${pct}` : `${node.name} ${pct}`
 }
 
+// ---------- 取数 ----------
+
+/** 共享缓存（hooks/useQuery）的 key：云图页与首页小图同范围同口径共用一份。 */
+export function cloudQueryKey(scope: CloudScopeKey, size: CloudSizeKey): string {
+  return `market-cloud:${scope}:${size}`
+}
+
+/** 轮询间隔：交易时段 60 秒（与全市场扫描同频）；还在扫描（没有快照、也不是缺行业分类）时 10 秒；其余不轮询。 */
+export function cloudPollMs(data: Pick<MarketCloud, 'phase' | 'available' | 'fix' | 'asOf'> | null | undefined): number | null {
+  if (!data) return null
+  if (data.phase === 'trading') return 60_000
+  if (!data.available && !data.fix && !data.asOf) return 10_000
+  return null
+}
+
 // ---------- 左栏与状态文案 ----------
 
 export const SIZE_LABEL: Record<CloudSizeKey, string> = { mv: '总市值', float: '流通市值', amount: '成交额' }

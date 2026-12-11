@@ -1196,5 +1196,6 @@ export type MarketCloudSector = {
 export type CloudKline = {
   code: string; name: string; needsRefresh: boolean; source: string
   dates: string[]; close: number[]
-  open: (number | null)[] | null; high: (number | null)[] | null; low: (number | null)[] | null; volume: (number | null)[] | null
+  /** 没有扩展数据时不返回这几列。 */
+  open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[]; volume?: (number | null)[]
 }

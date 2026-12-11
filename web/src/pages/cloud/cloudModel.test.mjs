@@ -293,3 +293,13 @@ test('tooltipPosition flips near the right and bottom edges and stays on screen'
   const huge = tooltipPosition({ x: 10, y: 10 }, { w: 2000, h: 2000 }, vp)
   assert.deepEqual(huge, { left: 8, top: 8 })
 })
+
+test('polling: every minute while trading, every 10 s while the first scan runs, otherwise never', async () => {
+  const { cloudPollMs, cloudQueryKey } = await import('./cloudModel.ts')
+  assert.equal(cloudPollMs({ phase: 'trading', available: true, fix: '', asOf: 'x' }), 60_000)
+  assert.equal(cloudPollMs({ available: false, fix: '' }), 10_000)
+  assert.equal(cloudPollMs({ available: false, fix: 'sync.boards' }), null, 'missing boards will not fix itself by polling')
+  assert.equal(cloudPollMs({ phase: 'closed', available: true, fix: '', asOf: 'x' }), null)
+  assert.equal(cloudPollMs(null), null)
+  assert.equal(cloudQueryKey('all', 'mv'), 'market-cloud:all:mv')
+})

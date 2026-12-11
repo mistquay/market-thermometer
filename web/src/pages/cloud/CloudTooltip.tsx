@@ -44,7 +44,8 @@ export function klineData(k: CloudKline): KlineData | null {
   const n = k.dates.length
   if (n < 2) return null
   const from = Math.max(0, n - KLINE_BARS)
-  const cut = <T,>(xs: T[] | null) => (xs ? xs.slice(from) : null)
+  // 列缺失或和日期对不齐时按“只有收盘价”画（渲染器画收盘线），不画半截 K 线。
+  const cut = <T,>(xs: T[] | null | undefined) => (xs && xs.length === n ? xs.slice(from) : null)
   const ma = (p: number, color: string) => ({ name: `MA${p}`, color, data: sma(k.close, p).slice(from) })
   return {
     dates: k.dates.slice(from), close: k.close.slice(from),

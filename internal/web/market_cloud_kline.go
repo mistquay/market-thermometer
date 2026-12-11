@@ -69,7 +69,12 @@ func (s *Server) marketCloudKline(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{
 		"code": code, "name": full.Name, "needsRefresh": full.NeedsRefresh, "source": "本地日线库（不复权）",
 		"dates": full.Dates[total-n:], "close": full.Close[total-n:],
-		"open": tailOf(full.Open, total, n), "high": tailOf(full.High, total, n), "low": tailOf(full.Low, total, n), "volume": tailOf(full.Volume, total, n),
+	}
+	// 没有扩展数据（或长度对不齐）时不给这几列：writeJSON 会把 nil 切片写成 []，前端会误以为有开高低。
+	for key, col := range map[string][]*float64{"open": full.Open, "high": full.High, "low": full.Low, "volume": full.Volume} {
+		if t := tailOf(col, total, n); t != nil && total > 0 {
+			out[key] = t
+		}
 	}
 	w.Header().Set("Cache-Control", "private, max-age=60")
 	writeJSON(w, http.StatusOK, out)
