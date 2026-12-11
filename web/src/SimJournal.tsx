@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { api, type SimJournalGroup, type SimJournalStats, type SimOrder } from './api'
 import EChart, { cssVar } from './EChart'
 import { useTheme } from './theme'
+import { ErrorState } from './ui/StateViews'
 
 const quickTags = ['按计划执行', '信号触发', '追高', '恐慌止损', '过早止盈']
 const splitTags = (value: string) => [...new Set(value.split(/[,，]/).map(tag => tag.trim()).filter(Boolean))]
@@ -34,7 +35,7 @@ export function SimReview({ accountId, order, onClose, onSaved }: { accountId: n
     </div>
     <label className="field"><span>复盘标签（逗号分隔，最多 8 个）</span><input value={tags} disabled={saving} onChange={e => setTags(e.target.value)} /></label>
     <label className="field"><span>复盘心得</span><textarea rows={3} value={note} disabled={saving} onChange={e => setNote(e.target.value)} /></label>
-    {error && <div className="error" role="alert">{error}</div>}
+    {error && <ErrorState error={error} />}
     <div className="actions"><button className="btn btn-primary" disabled={saving} onClick={save}>保存</button><button className="btn btn-ghost" disabled={saving} onClick={onClose}>取消</button></div>
   </div>
 }
@@ -58,7 +59,7 @@ export function SimJournalPanel({ accountId, orders }: { accountId: number; orde
 
   return <section className="panel">
     <div className="panel-head"><strong>行为复盘统计</strong><span className="muted small">盈亏以卖出成交的已实现净额计算</span></div>
-    {error && <div className="error" role="alert">{error}</div>}
+    {error && <ErrorState error={error} />}
     {!data ? <div className="empty">{orders.some(o => o.status === 'filled') ? '正在读取成交统计…' : '有成交后即可开始复盘。'}</div> : !hasSales(data) ? <div className="empty" role="status">还没有卖出成交：复盘统计按卖出的已实现盈亏计算，第一笔卖出成交后出现。</div> : <div className="grid gap-4 px-4 pb-4">
       <div><h3>复盘标签</h3>{data.tags.length ? <JournalTable rows={data.tags} label="标签" /> : <div className="muted">在成交行添加复盘标签后查看统计。</div>}</div>
       <div><h3>持有交易日</h3><JournalTable rows={data.holds} label="交易日" /></div>

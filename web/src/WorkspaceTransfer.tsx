@@ -2,6 +2,7 @@ import { useState, type ChangeEvent } from 'react'
 import { Download, Upload } from 'lucide-react'
 import { api, type WorkspaceGroup, type WorkspaceImportReport } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
+import { ErrorState } from './ui/StateViews'
 
 const groups: { key: WorkspaceGroup; label: string }[] = [
   { key: 'strategies', label: '单标的策略' }, { key: 'rotations', label: '轮动策略' }, { key: 'params', label: '风格参数集' },
@@ -77,7 +78,7 @@ export default function WorkspaceTransfer({ onRestored }: { onRestored: () => vo
           <button type="button" className="btn btn-primary" disabled={busy || !preview || merged} onClick={() => void restore('merge')}>合并恢复</button>
         </div>
       </>}
-      {error && <div className="error" role="alert">{error}</div>}
+      {error && <ErrorState error={error} />}
       {preview && <div className="table-scroll"><table className="table static text-xs">
         <caption className="text-left text-xs">{merged ? '合并结果' : '恢复预览'}</caption>
         <thead><tr><th>资产类别</th><th className="num">{merged ? '已新增' : '将新增'}</th><th className="num">跳过</th></tr></thead>

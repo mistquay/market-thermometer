@@ -11,6 +11,7 @@ import {
 } from './cryptoPerp'
 import { SetCompositeAlertButton } from './PriceAlerts'
 import { perpAlertPreset } from './compositeConditions'
+import { ErrorState } from './ui/StateViews'
 
 const DAYS_OPTIONS = [1, 7, 30]
 const axisTime = { type: 'time' as const, axisLabel: { fontSize: 10 } }
@@ -219,7 +220,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
         数据不足：{insufficient.map(s => `${s.venue === 'okx' ? 'OKX' : '币安'} ${s.reasons.join('、')}`).join('；')}
       </div>
     )}
-    {error && <div className="error mx-4 mt-2" role="alert">{error}</div>}
+    {error && <ErrorState error={error} className="mx-4 mt-2" />}
 
     <div className="flex flex-col gap-3 p-3 lg:flex-row">
       <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 md:grid-cols-2">

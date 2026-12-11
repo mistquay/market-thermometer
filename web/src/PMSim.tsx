@@ -9,6 +9,7 @@ import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
 import DataTable, { type DataColumn } from './ui/DataTable'
 import { KpiStrip } from './ui/KpiStrip'
+import { ErrorState } from './ui/StateViews'
 
 const cents = (p: number) => `${fmtNumber(p * 100,1)}¢`
 const signed = (x: number) => (
@@ -240,7 +241,7 @@ export function AccountPage({ id }: { id: number }) {
   useVisibilityPoll(load, 15000)
 
   if (!v || !p) {
-    return <div className="page">{error ? <div className="error">{error}</div> : <div className="panel empty">加载中…</div>}</div>
+    return <div className="page">{error ? <ErrorState error={error} /> : <div className="panel empty">加载中…</div>}</div>
   }
 
   const save = (next: PMSimParams) =>

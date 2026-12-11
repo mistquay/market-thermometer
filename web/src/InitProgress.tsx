@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, CircleDashed, CircleSlash, LoaderCircle, Pause, Play, TriangleAlert } from 'lucide-react'
 import { api, type InitPhase, type InitStatus } from './api'
 import { INIT_PHASE_STATE_TEXT, initHeadline, initPhaseNote, initPhasePercent, initSettledSignature, initVisible } from './initModel'
+import { ErrorState } from './ui/StateViews'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)) || '未知错误'
 
@@ -153,7 +154,7 @@ export function InitProgress({ variant, onPhaseSettled }: { variant: 'full' | 'c
         })}
       </ol>
       {status.waiting && <p className="muted mt-3 mb-0 text-xs" role="status">{status.waiting}</p>}
-      {error && <p className="error mt-3 mb-0" role="alert">{error}</p>}
+      {error && <ErrorState error={error} className="mt-3 mb-0" />}
     </section>
   )
 }

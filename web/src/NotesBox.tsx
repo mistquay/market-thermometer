@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { NotebookPen, Plus, Trash2 } from 'lucide-react'
 import { api, type ResearchNote } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
+import { ErrorState } from './ui/StateViews'
 
 /** 可复用的研究笔记卡片，可绑定到个股、基金、组合或 Polymarket 事件。 */
 export function NotesBox({ target, label }: { target: string; label?: string }) {
@@ -60,7 +61,7 @@ export function NotesBox({ target, label }: { target: string; label?: string }) 
 
       {error && (
         <div className="p-3 pb-0">
-          <div className="error">{error}</div>
+          <ErrorState error={error} />
         </div>
       )}
 

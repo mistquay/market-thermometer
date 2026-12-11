@@ -18,6 +18,7 @@ import { RotationDiagnostics } from './StrategyDiagnostics'
 import TradeDetails from './TradeDetails'
 import ResearchReportActions from './ResearchReport'
 import { strategyReport } from './researchReports'
+import { ErrorState } from './ui/StateViews'
 
 const defaults: RotationSpec = {
   universe: ['510300', '159915', '588000'], lookback: 20, factor: 'roc', frequency: 'weekly', every: 5,
@@ -168,7 +169,7 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
       </div>
     </section>
     <div className="min-w-0 space-y-4">
-      {error && <div className="error" role="alert">{error}</div>}
+      {error && <ErrorState error={error} />}
       {!result && <div className="panel p-5" aria-live="polite">{busy === 'run' ? '正在读取日线并计算轮动表现…' : '选择一套模板，或填写轮动条件后运行。'}</div>}
       {result && <>
         <BacktestConclusion conclusion={backtestConclusion({

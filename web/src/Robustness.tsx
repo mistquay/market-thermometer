@@ -2,6 +2,7 @@ import { dir, signedPct } from './fmt'
 import { Fragment, useState } from 'react'
 import { api, type FullParams, type RobustOutcome, type RobustResp } from './api'
 import { useLatest } from './hooks/useLatest'
+import { ErrorState } from './ui/StateViews'
 
 const strat = (o: RobustOutcome | undefined, name: string) => o?.strategies.find((s) => s.name === name)
 
@@ -67,7 +68,7 @@ export default function Robustness({ params, from, split }: { params: FullParams
         </button>
         {busy && <button type="button" className="btn btn-ghost" onClick={cancel} title="中止本次稳健性检验">取消</button>}
       </div>
-      {error && <div className="error" role="alert" style={{ margin: '0 16px 12px' }}>{error}</div>}
+      {error && <ErrorState error={error} className="mx-4 mb-3" />}
       {res && base && (
         <>
           <p className="disclaimer robust-note">

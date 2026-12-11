@@ -605,7 +605,7 @@ export default function DataPage() {
                   ))}
               </select>
             </label>
-            {routeError && <div className="error" role="alert">{routeError}</div>}
+            {routeError && <ErrorState error={routeError} />}
           </div>
         </Modal>
       )}

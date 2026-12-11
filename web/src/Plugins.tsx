@@ -22,6 +22,7 @@ import { api, ApiError, type PluginInfo, type PluginSource } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
 import { Modal } from './ui/Modal'
 import { pageHref } from './navigationModel'
+import { ErrorState } from './ui/StateViews'
 
 type CenterTab = 'market' | 'installed' | 'sources'
 type TestResult = { busy: boolean; text?: string; error?: string }
@@ -668,7 +669,7 @@ function InstallPluginDialog({ plugin, busy, onClose, onInstall }: {
           <span>重新输入管理员口令</span>
           <input type="password" autoComplete="current-password" value={password} disabled={busy} required onChange={(e) => setPassword(e.target.value)} />
         </label>
-        {error && <p className="error" role="alert">{error}</p>}
+        {error && <ErrorState error={error} />}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" disabled={busy} onClick={onClose}>取消</button>
           <button type="submit" className="btn btn-primary" disabled={busy || !password}>{busy ? `${action}中…` : `确认${action}`}</button>
@@ -735,7 +736,7 @@ function PluginConfigModal({ plugin: p, onClose, onSaved }: { plugin: PluginInfo
             {f.help && <small className="muted">{f.help}</small>}
           </label>
         ))}
-        {err && <div className="error" role="alert">{err}</div>}
+        {err && <ErrorState error={err} />}
       </div>
     </Modal>
   )

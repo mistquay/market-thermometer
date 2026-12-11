@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react'
 import { api, type CalendarEvent, type EventSyncReport } from './api'
 import { SYNC_SCOPES, eventTypeLabel, eventTypeOptions, filterEvents, sortEvents, syncSummary } from './eventCalendarView'
 import { SecName } from './ui/SecName'
+import { ErrorState } from './ui/StateViews'
 
 export default function EventCalendar() {
   const [items, setItems] = useState<CalendarEvent[]>([])
@@ -47,7 +48,7 @@ export default function EventCalendar() {
         <label className="btn"><input className="sr-only" type="file" accept=".csv,text/csv" disabled={busy} onChange={(e) => void importCSV(e.target.files?.[0])} />导入事件 CSV</label>
       </div>
     </div>
-    {error && <div className="error" role="alert">{error}</div>}
+    {error && <ErrorState error={error} />}
     {notice && <p className="muted text-xs" role="status">{notice}</p>}
     {failedKinds.length > 0 && <p className="muted text-xs">失败子源：{failedKinds.map((k) => `${k.label}（${k.error}）`).join('；')}。其余子源结果已保存。</p>}
     {fallback && <p className="muted text-xs">{fallback}。CSV 列格式为 kind,code,type,date,title。</p>}

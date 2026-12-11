@@ -2,6 +2,7 @@ import { fmtNumber } from './fmt'
 import { useState } from 'react'
 import { api } from './api'
 import EChart from './EChart'
+import { ErrorState } from './ui/StateViews'
 
 const markets = [
   ['SPX', '标普500'], ['NDX', '纳斯达克100'], ['HSTECH', '恒生科技'], ['DXY', '美元指数'],
@@ -37,7 +38,7 @@ export default function GlobalMarketHistory({ from, hs300 }: { from: string; hs3
         <input type="checkbox" disabled={busy} checked={selected.includes(code)} onChange={(e) => setSelected(e.target.checked ? [...selected, code] : selected.filter((item) => item !== code))} />{label}
       </label>)}
     </div>
-    {error && <div className="error" role="alert">{error}</div>}
+    {error && <ErrorState error={error} />}
     {data && Object.keys(data.errors).length > 0 && <p className="muted text-xs" role="status">{Object.keys(data.errors).join('、')} 上游暂不可用，已有历史仍可查看。</p>}
     {data && dates.length > 0 && <EChart height={300} option={{
       legend: {}, tooltip: { trigger: 'axis' }, grid: { left: 60, right: 22, top: 38, bottom: 35 },

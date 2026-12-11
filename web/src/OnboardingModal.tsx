@@ -4,6 +4,7 @@ import { api } from './api'
 import { MODULE_DEFS, minimalModules } from './moduleCatalog'
 import { ModulePresetPicker } from './ModulePresetPicker'
 import { Modal } from './ui/Modal'
+import { ErrorState } from './ui/StateViews'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)) || '未知错误'
 
@@ -144,7 +145,7 @@ export function OnboardingModal({
                   )
                 })}
               </div>
-              {error && <p className="error m-0" role="alert">{error}</p>}
+              {error && <ErrorState error={error} className="m-0" />}
               <div className="flex items-center justify-between pt-2">
                 <button
                   type="button"
@@ -200,7 +201,7 @@ export function OnboardingModal({
                   </p>
                 </div>
               </div>
-              {error && <p className="error m-0" role="alert">{error}</p>}
+              {error && <ErrorState error={error} className="m-0" />}
               <div className="flex items-center justify-between pt-2">
                 <button type="button" className="btn btn-ghost text-xs" onClick={finish}>
                   稍后再说

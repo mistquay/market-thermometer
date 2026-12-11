@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { PowerOff } from 'lucide-react'
 import { api } from './api'
 import { MODULE_DEFS } from './moduleCatalog'
+import { ErrorState } from './ui/StateViews'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)) || '未知错误'
 
@@ -41,7 +42,7 @@ export function ModuleDisabled({ moduleKey, pageLabel, onEnabled }: { moduleKey:
           </button>
           <a className="btn btn-ghost no-underline" href="#/today">返回今日</a>
         </div>
-        {error && <p className="error m-0" role="alert">{error}</p>}
+        {error && <ErrorState error={error} className="m-0" />}
       </section>
     </div>
   )

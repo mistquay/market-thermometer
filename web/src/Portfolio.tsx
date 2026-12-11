@@ -14,7 +14,7 @@ import { contributionNote } from './portfolioView'
 import HoldingsNews from './HoldingsNews'
 import { benchmarkSourceLabel, industrySourceLabel } from './tdxView'
 import { AIDiagnosePortfolioButton } from './ui/AIWorkflowButtons'
-import { EmptyState } from './ui/StateViews'
+import { EmptyState, ErrorState } from './ui/StateViews'
 import { Panel } from './ui/Panel'
 import { KpiStrip } from './ui/KpiStrip'
 import { replaceHashQuery } from './hashRoute'
@@ -126,7 +126,7 @@ export default function Portfolio() {
           <button className="btn btn-primary" onClick={() => setDraft(blank())} disabled={!!draft}>新建组合</button>
         </div>
       </div>
-      {error && <div className="error" role="alert">{error}</div>}
+      {error && <ErrorState error={error} />}
 
       <div className="pf-layout">
         <aside className="panel pf-list">

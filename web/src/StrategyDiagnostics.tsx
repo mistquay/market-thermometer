@@ -5,6 +5,7 @@ import EChart from './EChart'
 import { Delta } from './ui/Delta'
 import { Panel } from './ui/Panel'
 import { useChartTheme } from './hooks/useChartTheme'
+import { ErrorState } from './ui/StateViews'
 
 
 export function StrategyYearly({ years }: { years: YearlyStat[] }) {
@@ -94,7 +95,7 @@ export default function StrategyDiagnostics({ spec, saved }: { spec: CustomSpec;
 
   return <section className="panel p-4">
     <h2 className="mt-0 text-base font-semibold">策略稳健性检验</h2>
-    {error && <div className="error" role="alert">{error}</div>}
+    {error && <ErrorState error={error} />}
     <h3 className="mt-3 text-base font-semibold">参数扫描</h3>
     <div className="flex flex-wrap items-end gap-3 text-xs">
       <label className="grid gap-1">横轴参数<select value={effectiveX.key} onChange={(e) => {
@@ -214,7 +215,7 @@ function WalkForwardDiagnostics({ spec, axis, axisLabel, candidates, isRotation 
     </form>
     {!isRotation && <p className="muted text-xs">走步使用参数扫描的横轴与候选取值（{axisLabel}）。</p>}
     <p className="muted text-xs">每窗按训练收益择优，随后独立回测测试窗。重抽样使用当前策略的{isRotation ? '已完成调仓区间' : '已平仓交易'}净收益。</p>
-    {error && <div className="error" role="alert">{error}</div>}
+    {error && <ErrorState error={error} />}
     {result && charts && <div className="grid gap-4">
       <div>
         <h4 className="mb-1 text-sm font-semibold">样本外走步净值</h4>

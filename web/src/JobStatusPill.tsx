@@ -4,6 +4,7 @@ import { api, type JobStatus } from './api'
 import { JOB_TEXT, jobETA, jobPhaseLabel } from './jobLabels'
 import { JOB_FINISHED_EVENT, jobFinishedDetail, jobFinishQuiet, jobFinishToast, jobFinishTransition } from './jobEvents'
 import { useToast } from './ui/Feedback'
+import { ErrorState } from './ui/StateViews'
 
 export default function JobStatusPill() {
   const [job, setJob] = useState<JobStatus | null>(null)
@@ -108,7 +109,7 @@ export default function JobStatusPill() {
       {job.total > 0 && <progress aria-label={phase} className="mt-2 block h-1.5 w-full accent-[var(--accent)]" max={job.total} value={Math.min(job.total, job.done)} />}
       {job.current && job.current !== 'stocks' && <p className="muted mb-0 text-xs">{job.current === 'score' ? '重算市场温度与信号' : job.current}</p>}
       {job.log?.length ? <pre className="mt-2 max-h-44 overflow-auto rounded-lg bg-[var(--bg-subtle)] p-2 text-xs whitespace-pre-wrap" aria-label="同步日志">{job.log.slice(-18).join('\n')}</pre> : <p className="muted mt-2 mb-0 text-xs">等待任务日志…</p>}
-      {error && <p className="error mt-2" role="alert">{error}</p>}
+      {error && <ErrorState error={error} className="mt-2" />}
       <div className="mt-2 flex justify-end gap-2">
         <a className="btn btn-ghost" href="#/data" onClick={() => setExpanded(null)}>数据同步</a>
         {job.cancelable && <button type="button" className="btn" disabled={canceling} onClick={cancel}>{canceling ? '正在取消…' : '取消任务'}</button>}

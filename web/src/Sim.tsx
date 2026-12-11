@@ -18,7 +18,7 @@ import { publishAIContext } from './aiChat'
 import { AIDiagnosePortfolioButton, AIScreenButton } from './ui/AIWorkflowButtons'
 import { SecName } from './ui/SecName'
 import { TrackRecordChip } from './ui/TrackRecordChip'
-import { EmptyState, LoadingState } from './ui/StateViews'
+import { EmptyState, LoadingState, ErrorState } from './ui/StateViews'
 import SimHoldingEvents from './SimHoldingEvents'
 import { holdingRows, holdingsSummary, planRejections, rebalancePlacedMessage, rebalanceProblem, type RebalanceProblem } from './simHoldings'
 import { pageHref } from './navigationModel'
@@ -209,7 +209,7 @@ function CreateForm({ defaults, onCancel, onCreated }: { defaults: SimParams; on
           <small className="muted">主板按 ±9.8%，创业板/科创板按 ±19.8% 判定</small>
         </label>
       </div>
-      {error && <div className="error" style={{ margin: '0 16px 12px' }}>{error}</div>}
+      {error && <ErrorState error={error} className="mx-4 mb-3" />}
       <div className="form-foot" style={{ padding: '0 16px 16px' }}>
         <span style={{ flex: 1 }} />
         <button className="btn" onClick={onCancel}>取消</button>

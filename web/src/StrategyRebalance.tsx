@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { api, type SimAccount, type SimStrategyInput, type SimStrategyPreview } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
 import { AIScreenButton } from './ui/AIWorkflowButtons'
+import { ErrorState } from './ui/StateViews'
 
 export default function StrategyRebalance({ input }: { input: SimStrategyInput }) {
   const [accounts, setAccounts] = useState<SimAccount[] | null>(null)
@@ -62,6 +63,6 @@ export default function StrategyRebalance({ input }: { input: SimStrategyInput }
         </> : <span>当前持仓无需调整</span>}
       </div>}
     </div>}
-    {error && <div className="error" role="alert">{error}</div>}
+    {error && <ErrorState error={error} />}
   </div>
 }

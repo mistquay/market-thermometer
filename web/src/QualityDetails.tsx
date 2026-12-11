@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { RefreshCw, ShieldCheck } from 'lucide-react'
 import { api, ApiError, type JobStatus, type QualityReport } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
-import { InsufficientState, LoadingState } from './ui/StateViews'
+import { InsufficientState, LoadingState, ErrorState } from './ui/StateViews'
 
 const DIFF_TEXT: Record<string, string> = {
   close: '收盘价不一致',
@@ -105,7 +105,7 @@ export function QualityDetails({ job, onJob }: { job: JobStatus | null; onJob: (
         </div>
       </div>
 
-      {error && <div className="error" role="alert">{error}</div>}
+      {error && <ErrorState error={error} />}
       {needSync && <InsufficientState compact missing={needSync} impact="日线缺口与多源核对" remedy="等核心指标同步完成（首次初始化会自动进行）后再扫描" />}
       {!rep && !needSync && !error && loading && <LoadingState rows={3} label="正在扫描本地日线…" />}
 
