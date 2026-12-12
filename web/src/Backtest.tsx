@@ -1177,11 +1177,11 @@ export default function Backtest() {
             <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
               <BacktestBreakdown breakdown={res.breakdown[focusStrat.name]} strategyLabel={`「${STRAT_META[focusStrat.name]?.short ?? focusStrat.label}」`} />
               {matchesTrackConfig(r.config, !!active && res.paramsVersion === active.version)
-                ? <AIInsightCard kind="backtest_explain" subject={focusStrat.name} title="AI 解释：这段收益为什么是这样" />
+                ? <AIInsightCard kind="backtest_explain" subject={focusStrat.name} title="AI 解释：这段收益为什么是这样" ruleTitle="收益拆解：这段收益为什么是这样" />
                 : (
                   <p className="panel m-0 p-3 text-xs leading-relaxed text-[var(--ink-3)]" role="note">
-                    AI 解释只针对“线上生效参数 + 默认设置”的回测（和信号战绩同一份数据），这样它引用的每个数字都能核对。
-                    当前是试验参数或改了设置：左边的拆解照常按本次结果计算；想看 AI 解释，点左栏“还原”并用默认设置重新运行。
+                    右侧的解读卡只针对“线上生效参数 + 默认设置”的回测（和信号战绩同一份数据），这样它引用的每个数字都能核对。
+                    当前是试验参数或改了设置：左边的拆解照常按本次结果计算；想看解读，点左栏“还原”并用默认设置重新运行。
                   </p>
                 )}
             </div>

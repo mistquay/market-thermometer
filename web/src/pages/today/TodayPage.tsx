@@ -11,7 +11,7 @@ import { OverviewDataContext } from '../../overviewContext'
 import { pageHref } from '../../navigationModel'
 import { ImportantNewsRail } from '../news/ImportantNewsRail'
 import { CloudMapCompact } from '../cloud/CloudCompact'
-import { cloudQueryKey } from '../cloud/cloudModel'
+import { cloudCompactKey, COMPACT_TOP } from '../cloud/cloudModel'
 import ResearchBrief from '../../ResearchBrief'
 import { useCoreSyncFix } from '../../useCoreSyncFix'
 import { useToast } from '../../ui/Feedback'
@@ -121,7 +121,7 @@ export default function TodayPage() {
       if (hl) { setHealth(hl); setHealthError('') } else void loadHealth()
       // 云图小图与云图页共用同一个缓存 key（同一接口、同一参数的完整数据），挂载时不再取一次。
       const cloud = bundleData(it.cloud)
-      if (cloud) queryCache.set(cloudQueryKey('all', 'mv'), cloud)
+      if (cloud) queryCache.set(cloudCompactKey(), cloud)
       setCloudFix(cloud && !cloud.available && cloud.fix ? cloud.reason || '还没有同步通达信行业板块' : '')
       setPrimed({ brief: bundleData(it.brief) ?? null, track: bundleData(it.track) })
     }, () => {
@@ -152,8 +152,8 @@ export default function TodayPage() {
   useJobFinished(() => {
     reloadAll()
     if (cloudFix) {
-      void api.marketCloud('all', 'mv').then((c) => {
-        if (c.available || !c.fix) { queryCache.set(cloudQueryKey('all', 'mv'), c); setCloudFix('') }
+      void api.marketCloudTop(COMPACT_TOP).then((c) => {
+        if (c.available || !c.fix) { queryCache.set(cloudCompactKey(), c); setCloudFix('') }
       }, () => {})
     }
   })

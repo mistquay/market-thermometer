@@ -5,16 +5,31 @@
 //   只列响应小、每次打开都要的那一个两个；像 /api/scores 全量（几百 KB）这种不预取。
 
 import { resolveHash } from '../navigationModel.ts'
+import { newsQuery } from '../newsLogic.ts'
 
 /** 一级页 → 首个接口。地址必须与页面实际请求一致（参数顺序可以不同），见各页面的 api.xxx() 调用。 */
 export const PAGE_FIRST_API: Record<string, string[]> = {
   overview: ['/api/home/bundle'],
   cloud: ['/api/market/cloud?scope=all&size=mv'],
-  news: ['/api/news/today-top'],
+  news: ['/api/news/today-top', '/api/news/ai'],
   signals: ['/api/signals', '/api/track-record/overview?horizon=20'],
   sim: ['/api/sim/accounts'],
   crypto: ['/api/crypto'],
   data: ['/api/data/freshness'],
+}
+
+/**
+ * v4 P18（复评 P2-3）：资讯页第一屏的列表地址（与 NewsPage 第一次请求逐字一致：按簇合并、每页 50 条、没有其他筛选）。
+ * 分类要等计数才知道（有与我相关的资讯就默认“与我相关”），所以不放进静态表，由 firstApiFor 按当时的计数补上。
+ */
+export function newsListPath(category: string): string {
+  return `/api/news?${newsQuery({ category, collapse: 'cluster', limit: 50 })}`
+}
+
+/** 一页的首个接口：静态表 + 要看当时状态才知道的地址（资讯页的列表）。 */
+export function firstApiFor(page: string, ctx: { newsCategory?: string } = {}): string[] {
+  const list = PAGE_FIRST_API[page] ?? []
+  return page === 'news' && ctx.newsCategory ? [...list, newsListPath(ctx.newsCategory)] : list
 }
 
 export type PreloadTable = { f: string[]; p: Record<string, number[]>; r: Record<string, string> }

@@ -49,3 +49,18 @@ test('首个接口表只列已知页面、只用 GET 地址', () => {
     assert.ok(!paths.some((p) => p.startsWith('/api/scores')), '不预取几百 KB 的全量接口')
   }
 })
+
+// v4 P18（复评 P2-3）：悬停“资讯”时预取的列表地址必须与资讯页第一次请求逐字一致（参数顺序可不同），否则预取白做。
+test('资讯页列表的预取地址与页面第一次请求一致', async () => {
+  const { firstApiFor, newsListPath } = await import('./prefetchCore.ts')
+  const { canonicalPath } = await import('../api/bootstrap.ts')
+  const { newsQuery } = await import('../newsLogic.ts')
+  for (const category of ['mine', 'all']) {
+    // NewsPage.requestOptions() 在没有筛选时的样子
+    const page = `/api/news?${newsQuery({ category, minImportance: undefined, unread: undefined, q: undefined, collapse: 'cluster', limit: 50, before: undefined, sources: undefined })}`
+    assert.equal(canonicalPath(newsListPath(category)), canonicalPath(page))
+    assert.ok(firstApiFor('news', { newsCategory: category }).includes(newsListPath(category)))
+  }
+  assert.deepEqual(firstApiFor('news'), PAGE_FIRST_API.news, '不知道分类时只预取静态的几个')
+  assert.deepEqual(firstApiFor('cloud', { newsCategory: 'mine' }), PAGE_FIRST_API.cloud)
+})

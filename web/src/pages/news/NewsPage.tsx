@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalLink, Search, Settings2 } from 'lucide-react'
 import { api, type NewsAIResp, type NewsItemWithAI } from '../../api'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
-import { useQuery } from '../../hooks/useQuery'
+import { queryCache, useQuery } from '../../hooks/useQuery'
 import { resolveHash } from '../../navigationModel'
 import { newsHeadline, newsLLMLabel, safeExternalURL } from '../../newsLogic'
 import { sourceLabel, useNews } from '../../newsStore'
@@ -19,7 +19,7 @@ import { NewsAIDigest } from './NewsAIDigest'
 import { TodayTopStrip } from './TodayTopStrip'
 import { HelpTip } from '../../ui/HelpTip'
 import { trackShort } from './newsAIModel'
-import { LEVEL_OPTIONS, changeText, groupByTime, newsRouteHash, parseNewsRoute, stepSelection, type NewsPageState } from './newsPageModel'
+import { LEVEL_OPTIONS, changeText, groupByTime, newsListCacheKey, newsRouteHash, parseNewsRoute, stepSelection, type NewsPageState } from './newsPageModel'
 import './news.css'
 
 /**
@@ -132,18 +132,34 @@ export default function NewsPage() {
     const timer = window.setTimeout(() => setCategoryReady(true), 2500)
     return () => window.clearTimeout(timer)
   }, [categoryReady, counts])
+  // v4 P18（复评 P2-2）：列表按请求参数进共享缓存。再次进入（或切回刚看过的筛选）先显示上次的结果，后台刷新后再换上，
+  // 不再每次都等一个往返；第一次进入时悬停顶栏“资讯”已预取同一个地址（hooks/prefetchCore.ts firstApiFor）。
+  const listKey = useMemo(() => newsListCacheKey(requestOptions()), [requestOptions])
+  const listKeyRef = useRef(listKey)
+  useEffect(() => { listKeyRef.current = listKey }, [listKey])
+  useEffect(() => { if (items.length) queryCache.set(listKeyRef.current, items) }, [items])
   const load = useCallback(async () => {
     const gen = ++generation.current
-    setLoading(true)
+    const key = newsListCacheKey(requestOptions())
+    const cached = queryCache.get<NewsItemWithAI[]>(key).data
+    if (cached) {
+      setItems(cached)
+      setHasMore(cached.length >= PAGE)
+      setLoading(false)
+    } else {
+      setLoading(true)
+    }
     setError('')
     setFresh(0)
     try {
       const data = await api.news(requestOptions())
       if (gen !== generation.current) return
       setItems(data)
+      queryCache.set(key, data)
       setHasMore(data.length >= PAGE)
     } catch (err) {
-      if (gen === generation.current) setError(err instanceof Error ? err.message : '资讯加载失败')
+      // 有上次的结果时不清空列表，只在刷新失败时提示
+      if (gen === generation.current && !cached) setError(err instanceof Error ? err.message : '资讯加载失败')
     } finally {
       if (gen === generation.current) setLoading(false)
     }
@@ -401,7 +417,7 @@ function NewsDetail({ item, quotes, ai, onToggleRead }: { item: NewsItemWithAI; 
       <NewsAIDigest item={item} ai={ai} />
       <div className="news-content">{text.body || '这条资讯只有标题，没有正文。'}</div>
       {codes.length > 0 && (
-        <div className="news-detail-secs">
+        <div className="news-detail-secs" data-notify-avoid>
           <span className="muted text-[11px]">关联证券</span>
           {codes.map(code => <span key={code} className="inline-flex items-baseline gap-1"><SecName code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id)} /><QuoteChange quote={quotes[code]} /></span>)}
         </div>

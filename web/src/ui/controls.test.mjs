@@ -141,3 +141,19 @@ test('the controls gallery (P7 usage sample) renders every component without a n
     assert.ok(count(group.split('</section>')[0], '>保存</button>') <= 1)
   }
 })
+
+test('settings time and date inputs do not use the browser-locale native pickers', async () => {
+  const { readFileSync } = await import('node:fs')
+  for (const file of ['../settings/DataSyncGroup.tsx', '../pages/news/NotifySettings.tsx']) {
+    const src = readFileSync(new URL(file, import.meta.url), 'utf8')
+    assert.doesNotMatch(src, /type="(time|date)"/, file)
+  }
+  const { TimeField, DateField } = await import('./TimeDateField.tsx')
+  const markup = html(h('div', null,
+    h(TimeField, { id: 'sync-start', value: '17:30', onCommit() {} }),
+    h(DateField, { id: 'backfill-start', value: '2005-01-01', onCommit() {} })))
+  assert.match(markup, /id="sync-start"[^>]*value="17:30"|value="17:30"[^>]*id="sync-start"/)
+  assert.match(markup, /placeholder="HH:MM"/)
+  assert.match(markup, /placeholder="YYYY-MM-DD"/)
+  assert.doesNotMatch(markup, /type="(time|date)"/)
+})

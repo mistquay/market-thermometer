@@ -105,3 +105,48 @@ func TestMissingNameCodes(t *testing.T) {
 		t.Fatalf("missing = %v", got)
 	}
 }
+
+// v4 P18（复评 P2-9）：除息日等交易所给简称临时加前缀并截掉末尾（“中国银行”→“XD中国银”）。名称照存交易所写法，
+// plain_name 记住加前缀之前的简称；第二天恢复原简称时清空；对不上的（改过名）不记。
+func TestSaveNamesRemembersPlainNameAcrossExchangePrefix(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+	if err := s.SaveNames(ctx, map[string]string{"601988": "中国银行", "601328": "交通银行", "301661": "猎奇股份", "000100": "TCL科技", "600001": "老名字"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveNames(ctx, map[string]string{"601988": "XD中国银", "601328": "XD交通银", "301661": "C猎奇", "000100": "TCL科技", "600001": "XD新名字", "688999": "N新股"}, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.SecurityNames(ctx, []Security{{Kind: SecStock, Code: "601988"}})
+	if err != nil || got["stock:601988"] != "XD中国银" {
+		t.Fatalf("exchange name kept as is: %v %v", got, err)
+	}
+	plain, err := s.PlainNames(ctx, []string{"601988", "601328", "301661", "000100", "600001", "688999"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"601988": "中国银行", "601328": "交通银行", "301661": "猎奇股份"}
+	if fmt.Sprint(plain) != fmt.Sprint(want) {
+		t.Fatalf("plain names = %v, want %v", plain, want)
+	}
+	// 同一天再存一次带前缀的名称：仍记得原简称
+	if err := s.SaveNames(ctx, map[string]string{"601988": "XD中国银"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if plain, _ = s.PlainNames(ctx, []string{"601988"}); plain["601988"] != "中国银行" {
+		t.Fatalf("plain name lost on resave: %v", plain)
+	}
+	// 次日恢复原简称：plain_name 清空
+	if err := s.SaveNames(ctx, map[string]string{"601988": "中国银行"}, now.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if plain, _ = s.PlainNames(ctx, []string{"601988"}); len(plain) != 0 {
+		t.Fatalf("plain name not cleared: %v", plain)
+	}
+	for name, want := range map[string][2]string{"XD中国银": {"XD", "中国银"}, "C猎奇": {"C", "猎奇"}, "TCL科技": {"", "TCL科技"}, "ST海王": {"", "ST海王"}, "N新股": {"N", "新股"}} {
+		if p, b := SplitExchangeNamePrefix(name); p != want[0] || b != want[1] {
+			t.Errorf("SplitExchangeNamePrefix(%q) = %q, %q", name, p, b)
+		}
+	}
+}

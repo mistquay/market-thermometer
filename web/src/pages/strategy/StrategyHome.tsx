@@ -179,7 +179,7 @@ export default function StrategyHome() {
             {TRACK_HOWTO.map((line) => <li key={line}>{line}</li>)}
           </ol>
         </section>
-        <AIInsightCard kind="track_overview" subject={String(horizon)} title="AI 解读这张表" />
+        <AIInsightCard kind="track_overview" subject={String(horizon)} title="AI 解读这张表" ruleTitle="这张表说明了什么" />
       </div>
 
       {positionText && (

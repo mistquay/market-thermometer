@@ -81,6 +81,51 @@ type trackBacktestCache struct {
 	res   backtest.Result
 	err   string
 	flock sync.Mutex // 同一时间只算一次
+	// readyAt：上次确认核心历史已补齐的时间（补齐后不会再变短，10 分钟内不重复检查）。
+	readyAt time.Time
+}
+
+// trackHistoryPending 是核心指标历史还没补齐时战绩条上的说法（复评 P2-10）：空库首次初始化时近几天的数据先到，
+// 这时按 2014 年起回测会把“历史缺失”算成年化 0.0%，看起来像真的。
+const trackHistoryPending = "历史数据补齐后计算"
+
+// trackHistoryReadyTTL：确认过“已补齐”之后多久内不再检查。
+const trackHistoryReadyTTL = 10 * time.Minute
+
+// coreHistoryCovers 判断核心指标（不含个股广度与没配置数据源的项）的本地历史是否已补齐：不能缺、不能只有零星几天。
+// 不按最早日期卡：用户可以把历史回填起点设得比回测起点晚，那时回测从有数据的那天算起，照常给出数字。
+func coreHistoryCovers(inputs []job.CoreInput) bool {
+	if len(inputs) == 0 {
+		return false
+	}
+	for _, in := range inputs {
+		if in.Role == market.RoleBreadth || in.Status == job.InputDisabled {
+			continue
+		}
+		if in.Status == job.InputMissing || in.Status == job.InputShort {
+			return false
+		}
+	}
+	return true
+}
+
+// trackHistoryReady：核心历史是否已覆盖温度计回测区间（补齐后缓存 trackHistoryReadyTTL；没补齐不缓存，补齐后马上生效）。
+func (s *Server) trackHistoryReady(ctx context.Context) bool {
+	c := &s.trackBacktest
+	c.mu.Lock()
+	ready := !c.readyAt.IsZero() && time.Since(c.readyAt) < trackHistoryReadyTTL
+	c.mu.Unlock()
+	if ready {
+		return true
+	}
+	inputs, err := job.CheckCoreInputs(ctx, s.store, s.hub, market.CN, s.now(), s.runner.HasStockSource())
+	if err != nil || !coreHistoryCovers(inputs) {
+		return false
+	}
+	c.mu.Lock()
+	c.readyAt = time.Now()
+	c.mu.Unlock()
+	return true
 }
 
 // trackRecord GET /api/track-record?kind=&subject=&horizon=
@@ -189,6 +234,9 @@ func (s *Server) trackBacktestFor(ctx context.Context, kind, subject string, hor
 
 // thermometerBacktest 用生效参数跑一次温度计回测（与回测页默认设置一致：2014-01-01 起、下一交易日收盘成交、单边 5bp）。
 func (s *Server) thermometerBacktest(ctx context.Context) (backtest.Result, string) {
+	if !s.trackHistoryReady(ctx) {
+		return backtest.Result{}, trackHistoryPending
+	}
 	p, err := s.store.ActiveParams(ctx, s.now())
 	if err != nil {
 		return backtest.Result{}, "读取生效参数失败"

@@ -157,3 +157,41 @@ func setNewsLLMTags(t *testing.T, st *store.Store, on bool) {
 		t.Fatal(err)
 	}
 }
+
+// v4 P18（复评 P2-8）：同一事件两种标题（没聚成一簇）只占一件事，空出的位置往后补；同一只股票的另一件事不合并。
+func TestRankTodayTopMergesSameEventAcrossClusters(t *testing.T) {
+	base := time.Date(2026, 12, 11, 20, 0, 0, 0, time.UTC).UnixMilli()
+	rec := func(id, cluster, source, title string, ts int64, codes ...string) store.NewsRecord {
+		return store.NewsRecord{NewsItem: ds.NewsItem{ID: id, ClusterID: cluster, Source: source, Title: title, TS: ts, Importance: 3, Codes: codes}}
+	}
+	items := []store.NewsRecord{
+		rec("em", "news:9980", "eastmoney_102", "宁德时代：控股股东拟无偿捐赠150万股A股无限售流通股 将全部注入“曾毓群教育基金”", base+137_000, "300750"),
+		rec("cls", "news:5f53", "cls_telegraph", "宁德时代：控股股东拟无偿捐赠150万股A股股票全部注入“曾毓群教育基金” 按收盘价计对应市值约3亿元", base, "300750"),
+		rec("div", "news:70e9", "eastmoney_102", "贵州茅台：2026年中期每股派现25.6元 股权登记日为12月17日", base-3_000_000, "600519"),
+		rec("catl2", "news:aaaa", "sina_724", "宁德时代：与某车企签订五年电池长期供货协议", base-4_000_000, "300750"),
+	}
+	got := rankTodayTop(items, 3)
+	ids := []string{}
+	for _, r := range got {
+		ids = append(ids, r.ID)
+	}
+	if strings.Join(ids, ",") != "em,div,catl2" {
+		t.Fatalf("today top = %v", ids)
+	}
+	if strings.Join(got[0].Sources, ",") != "eastmoney_102,cls_telegraph" {
+		t.Fatalf("merged sources = %v", got[0].Sources)
+	}
+	if s := titleSimilarity(items[0].Title, items[1].Title); s < newsSameEventSimilarity {
+		t.Fatalf("same event similarity = %.2f", s)
+	}
+	if s := titleSimilarity(items[0].Title, items[3].Title); s >= newsSameEventSimilarity {
+		t.Fatalf("different events on the same stock similarity = %.2f", s)
+	}
+	// 不同股票、标题再像也不合并；相隔超过 12 小时也不合并
+	if sameNewsEvent(rec("a", "", "x", "某公司：控股股东拟无偿捐赠股份", base, "000001"), rec("b", "", "y", "某公司：控股股东拟无偿捐赠股份", base, "000002")) {
+		t.Fatal("different codes must not merge")
+	}
+	if sameNewsEvent(rec("a", "", "x", "某公司：控股股东拟无偿捐赠股份", base, "000001"), rec("b", "", "y", "某公司：控股股东拟无偿捐赠股份", base-13*3600_000, "000001")) {
+		t.Fatal("events 13 hours apart must not merge")
+	}
+}

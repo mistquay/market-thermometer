@@ -122,7 +122,7 @@ export const WATCH_HELP: Record<string, HelpEntry> = {
     terms: ['industry', 'unusualMove'],
   },
   'stock-diag': {
-    title: 'AI 诊断',
+    title: '个股诊断',
     what: '一张卡看全一只股票：一句话结论，加估值位置、财报与分红、资金与筹码、近期事件、风险 5 节，每节写数据日期。',
     aim: 'buy',
     helps: '买之前把贵不贵、业绩好不好、资金和筹码怎样、最近有什么事件过一遍；每个数字都能悬停核对原值。',
@@ -244,7 +244,7 @@ export const WATCH_PAGES: Record<string, PageHelpEntry> = {
       '在左侧自选列表或顶部搜索框选一只股票（上下方向键切换，回车打开）。',
       '看报价头确认现价与行情状态，再看下方“今天发生了什么”：行业、大盘、异动、公告和资金并列在一行。',
       '中间切换分时 / 日 K，配合均线判断趋势；右侧五档与逐笔看买卖力量。',
-      '想把这只股票看全，点报价头的“AI 诊断”：估值、财报、资金筹码、事件与风险一张卡；下方页签的 ⓘ 说明每类数据怎么用。',
+      '想把这只股票看全，点报价头的“个股诊断”：估值、财报、资金筹码、事件与风险一张卡；下方页签的 ⓘ 说明每类数据怎么用。',
       '想练手就用右侧快捷模拟下单，预览确认后才提交，经模拟盘风控检查。',
     ],
     blocks: ['watchlist', 'watchlist-summary', 'quote-head', 'quote-stats', 'stock-today', 'stock-diag', 'chart-tools', 'orderbook', 'ticks', 'quick-order', 'detail-tabs'],

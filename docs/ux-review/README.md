@@ -106,6 +106,7 @@ v4 P0 按方案 11.4 加了下面几项（同样在 `checks.mjs`，单测在同�
 | 设置页保存按钮 | 设置页每个分组里，可见且文字含“保存”的按钮 ≤1 个（“保存后立即生效”这类说明文字不算） | P2 |
 | 英文原生文件框 | 可见、有尺寸、不透明且没用 `sr-only` 隐藏的 `input[type=file]`（浏览器会画出 “Choose File / No file chosen”），任何页面都检查 | P2 |
 | 外壳请求与首屏 API | 每次导航（`goto` 或点击）期间发出的请求：外壳请求（`bootstrap`、`news/counts`，以及 bootstrap 覆盖清单里的外壳回落请求：`auth/status`、`modules`、`market/status`、`jobs/current`、`data/health`、铃铛的两条 `news`、`alerts/watch-status`、`alerts/logs?limit=1`、`pm`，按路径 + 排序后的查询参数精确匹配，与 `web/src/api/bootstrap.ts` 的 `BOOTSTRAP_COVERED` 一致，重复的都计入）>1 个；首页首屏 API（不含 `/api/stream` 与 AI 流）>6 个。v4 P17 起，页面自己的请求即使落在外壳路径上（资讯页的 `/api/news` 列表、看盘的 `/api/alerts/logs?limit=50`、数据健康的 `/api/config`、模拟盘的 `/api/news?codes=`）也不算外壳，单独记“页面自身请求”；P17 之前的报告按路径计数，外壳数偏高 1–2 个 | P2 |
+| 悬浮通知遮挡（v4 P18） | 展开的通知卡片（`data-ux-block="notification"`）或“还有 N 条通知”小条（`notification-collapsed`）与下列区域在视口内相交：宽屏（≥1024）的首页首屏四块、设置页开关（`main [role=switch]`）、云图图例（`cloud-legend`）、标了 `data-notify-avoid` 的区域（资讯详情的关联证券）。只压住区块顶部 30px 内的标题栏一角不算（首页右上角的一行紧凑通知）。汇总表“通知遮挡”一列 | P2 |
 
 ## 6. 页面标记约定（`data-ux-block`）
 
@@ -228,6 +229,8 @@ node tools/ux-review/perf.mjs           # 输出 perf.json 与 perf.md
 | `PERF_LABEL` | 报告里写的访问方式（默认“公网域名”）；不要写地址 |
 
 开发机到 Cloudflare 边缘的往返因网络而异，报告里同时记录 TLS 握手；主人网络下的数字以主人浏览器 DevTools 为准。
+
+**页面切换（`switch.mjs`，v4 P18）**：方案 10.4 的“页面首次切换 ≤0.8 秒、再次进入 ≤150ms”。每页一个新上下文：打开今日页等 15 秒（空闲预取已发生），悬停顶栏入口 300ms 再点，计时到目标页关键区块出现（关键区块与 `perf.mjs` 的 `PERF_PAGES` 相同）；切回今日再点一次记“再次进入”。默认页面为策略与战绩、选股、资讯、云图，每页 `SWITCH_ROUNDS`（默认 3）轮，输出中位数与 P75，并列出点击到关键区块之间发出的接口请求（只记路径），用来找多出来的串行往返。环境变量与 `perf.mjs` 相同（`PLAYWRIGHT_DIR`、`MT_BASE_URL`、`MT_PASSWORD`、`UX_OUT_DIR`）。
 
 **评审者要做的事**：打开截图逐个场景打分（第 3 节），确认或修正自动检查给出的问题级别，补上脚本看不到的问题（术语、视觉层级、误导性文案），写成正式报告。
 

@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"time"
+	"unicode"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
@@ -160,8 +162,103 @@ func rankTodayTop(items []store.NewsRecord, n int) []store.NewsRecord {
 		}
 		return a.ID > b.ID
 	})
-	if len(out) > n {
-		out = out[:n]
+	// v4 P18（复评 P2-8）：同一事件的不同来源有时没能聚成一簇（例如两家媒体对同一公告的两种标题），
+	// 这里按“关联证券相同、时间接近、标题大半相同”再合并一次：留排在前面的一条，来源并进去，空出的位置往后补。
+	picked := make([]store.NewsRecord, 0, n)
+	for _, item := range out {
+		dup := -1
+		for i := range picked {
+			if sameNewsEvent(picked[i], item) {
+				dup = i
+				break
+			}
+		}
+		if dup >= 0 {
+			picked[dup].Sources = mergeNewsSources(picked[dup], item)
+			continue
+		}
+		if len(picked) < n {
+			picked = append(picked, item)
+		}
+	}
+	return picked
+}
+
+// sameNewsEvent：两条资讯是不是同一件事（规则见 rankTodayTop）。同一簇的已在查询里合并过，这里只处理没聚上的。
+func sameNewsEvent(a, b store.NewsRecord) bool {
+	if a.ClusterID != "" && a.ClusterID == b.ClusterID {
+		return true
+	}
+	if d := a.TS - b.TS; d > newsSameEventWindow.Milliseconds() || -d > newsSameEventWindow.Milliseconds() {
+		return false
+	}
+	if !sameNewsCodes(a.Codes, b.Codes) {
+		return false
+	}
+	return titleSimilarity(a.Title, b.Title) >= newsSameEventSimilarity
+}
+
+const (
+	newsSameEventWindow     = 12 * time.Hour
+	newsSameEventSimilarity = 0.5
+)
+
+// sameNewsCodes：两条都没有关联证券，或至少有一只相同。
+func sameNewsCodes(a, b []string) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return len(a) == len(b)
+	}
+	for _, x := range a {
+		if slices.Contains(b, x) {
+			return true
+		}
+	}
+	return false
+}
+
+// titleSimilarity 是两个标题的字符二元组 Dice 系数（去掉空白与标点后比较），0–1。
+func titleSimilarity(a, b string) float64 {
+	ga, gb := titleBigrams(a), titleBigrams(b)
+	if len(ga) == 0 || len(gb) == 0 {
+		return 0
+	}
+	common := 0
+	for g, ca := range ga {
+		common += min(ca, gb[g])
+	}
+	total := 0
+	for _, c := range ga {
+		total += c
+	}
+	for _, c := range gb {
+		total += c
+	}
+	return 2 * float64(common) / float64(total)
+}
+
+func titleBigrams(title string) map[string]int {
+	runes := make([]rune, 0, len(title))
+	for _, r := range title {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			runes = append(runes, unicode.ToLower(r))
+		}
+	}
+	out := map[string]int{}
+	for i := 0; i+1 < len(runes); i++ {
+		out[string(runes[i:i+2])]++
+	}
+	return out
+}
+
+func mergeNewsSources(keep, drop store.NewsRecord) []string {
+	out := append([]string(nil), keep.Sources...)
+	if len(out) == 0 && keep.Source != "" {
+		out = append(out, keep.Source)
+	}
+	for _, src := range append(append([]string(nil), drop.Sources...), drop.Source) {
+		if src != "" && !slices.Contains(out, src) {
+			out = append(out, src)
+		}
 	}
 	return out
 }

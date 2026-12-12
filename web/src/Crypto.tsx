@@ -1,4 +1,4 @@
-import { fmtNumber, signedPct } from './fmt'
+import { beijingStamp, fmtNumber, signedPct } from './fmt'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowDownRight, ArrowUpRight, Power, RefreshCw, SlidersHorizontal } from 'lucide-react'
@@ -37,8 +37,9 @@ const IV_MS: Record<string, number> = {
 }
 type CryptoBar = { symbol: string; source: string; bar: Kline; closed: boolean; venue?: string; market?: string }
 
+// v4 P18（复评 P2-7）：图表与“最新”一律北京时间（原来是 UTC 且不标时区，和顶栏时钟差 8 小时）。
 function label(ms: number, daily: boolean) {
-  return new Date(ms).toISOString().slice(0, daily ? 10 : 16).replace('T', ' ')
+  return beijingStamp(ms, daily)
 }
 const digitsFor = (p: number) => (p >= 100 ? 2 : p >= 1 ? 4 : 6)
 const baseOf = (sym: string) => sym.replace(/(USDT|USDC|FDUSD|USD)$/, '')
@@ -443,7 +444,7 @@ export default function Crypto() {
     return withTechnicalIndicators({
       dates: bars.map((b) => label(b.t, daily)),
       times: daily ? undefined : bars.map((b) => b.t / 1000),
-      tz: 0,
+      tz: 28_800, // 北京时间（与看盘页一致）
       close,
       open: bars.map((b) => b.o),
       high: bars.map((b) => b.h),
@@ -636,7 +637,7 @@ export default function Crypto() {
           )}
           <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] px-4 py-1.5 text-[11px] text-[var(--ink-2)]">
             {meta && <span className="tag tag-muted">来源 {meta.venue && meta.venue !== 'auto' ? venueLabel(meta.venue) : (meta.source ? `自动 · ${venueLabel(meta.source)}` : '自动')}</span>}
-            {meta?.lastT ? <span className="mono">最新 {label(meta.lastT, interval === '1d')}</span> : null}
+            {meta?.lastT ? <span className="mono" title="时间均为北京时间">最新 {label(meta.lastT, interval === '1d')}（北京时间）</span> : null}
             {!meta?.fallback && bfVenue && bfDays && !bfRunning && (
               <button
                 type="button"
@@ -689,7 +690,7 @@ export default function Crypto() {
               <span className="text-xs text-[var(--ink-3)]">（上方看盘图表已独立开启 2 秒实时刷新，无需等待后台归档）</span>
               {state.status.lastRun && (
                 <span className="text-xs text-[var(--ink-2)] mono">
-                  上次 {new Date(state.status.lastRun).toLocaleString('zh-CN')}
+                  上次 {beijingStamp(new Date(state.status.lastRun).getTime())}
                 </span>
               )}
               {state.status.errors > 0 && <span className="tag tag-bad">{state.status.errors} 项失败</span>}

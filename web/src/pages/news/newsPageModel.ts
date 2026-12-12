@@ -1,5 +1,6 @@
 // V11 资讯页的纯逻辑（可被 node --test 直接导入）：路由参数、时间分组、级别筛选、键盘上下条。
 import { CATEGORY_FILTERS, type NewsCategoryFilter } from '../../notifyRules.ts'
+import { newsQuery, type NewsQueryOptions } from '../../newsLogic.ts'
 
 export type LevelFilter = 0 | 1 | 2 | 3
 export const LEVEL_OPTIONS: readonly { value: LevelFilter; label: string }[] = [
@@ -106,4 +107,9 @@ export function newsNoteDraft(
     content: lines.join('\n'),
     tags: ['资讯', labels.category].filter(Boolean).join(','),
   }
+}
+
+/** v4 P18（复评 P2-2）：资讯列表在共享缓存里的 key（按第一页的请求参数，与请求地址的查询串一致）。 */
+export function newsListCacheKey(opts: NewsQueryOptions): string {
+  return `news-list:${newsQuery({ ...opts, before: undefined })}`
 }

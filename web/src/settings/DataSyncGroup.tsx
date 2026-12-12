@@ -10,6 +10,7 @@ import { errorText } from './instantChange'
 import { effectiveNewsSources, NEWS_SOURCE_CHOICES, newsSourceLabel, toggleNewsSource } from './newsSources'
 import { settingText } from './settingsIndex'
 import { useInstant } from './useInstant'
+import { DateField, TimeField } from '../ui/TimeDateField'
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
 
@@ -77,12 +78,13 @@ export function DataSyncGroup({ config, onConfig, onAudit }: { config: AppConfig
     }).finally(() => { setOptimistic(null); setBusy('') })
   }
 
-  const commitBackfill = () => {
+  const commitBackfill = (next: string) => {
     const previous = config?.backfillStart ?? ''
-    if (!config || backfill === previous) return
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(backfill)) { setBackfill(previous); return }
+    if (!config || next === previous) return
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(next)) { setBackfill(previous); return }
+    setBackfill(next)
     setBusy('backfill')
-    void patch({ path: 'backfillStart', value: backfill, previous, label: '历史数据回填起点', valueText: backfill }).then((ok) => { if (!ok) setBackfill(previous) }).finally(() => setBusy(''))
+    void patch({ path: 'backfillStart', value: next, previous, label: '历史数据回填起点', valueText: next }).then((ok) => { if (!ok) setBackfill(previous) }).finally(() => setBusy(''))
   }
 
   const sched = settingText('sync.schedule')
@@ -95,16 +97,15 @@ export function DataSyncGroup({ config, onConfig, onAudit }: { config: AppConfig
         <SettingRow settingKey="sync.schedule" title={sched.title} description={scheduleError || sched.desc}
           control={<span className="setting-inline">
             <label className="sr-only" htmlFor="sync-start">开始时间</label>
-            <input id="sync-start" type="time" className="setting-input" value={scheduleDraft.start} disabled={!schedule || busy === 'schedule'} aria-invalid={scheduleError ? true : undefined}
-              onChange={(e) => setScheduleDraft({ ...scheduleDraft, start: e.target.value })} onBlur={() => { void commitSchedule(scheduleDraft) }} />
+            <TimeField id="sync-start" className="setting-input" value={scheduleDraft.start} disabled={!schedule || busy === 'schedule'} aria-invalid={scheduleError ? true : undefined}
+              onCommit={(v) => { void commitSchedule({ ...scheduleDraft, start: v }) }} />
             <span className="text-xs text-[var(--ink-2)]">开始，最晚</span>
             <label className="sr-only" htmlFor="sync-deadline">最晚重试时间</label>
-            <input id="sync-deadline" type="time" className="setting-input" value={scheduleDraft.deadline} disabled={!schedule || busy === 'schedule'} aria-invalid={scheduleError ? true : undefined}
-              onChange={(e) => setScheduleDraft({ ...scheduleDraft, deadline: e.target.value })} onBlur={() => { void commitSchedule(scheduleDraft) }} />
+            <TimeField id="sync-deadline" className="setting-input" value={scheduleDraft.deadline} disabled={!schedule || busy === 'schedule'} aria-invalid={scheduleError ? true : undefined}
+              onCommit={(v) => { void commitSchedule({ ...scheduleDraft, deadline: v }) }} />
           </span>} />
         <SettingRow settingKey="backfillStart" title={back.title} description={back.desc} htmlFor="backfill-start"
-          control={<input id="backfill-start" type="date" className="setting-input" value={backfill} disabled={!config || busy === 'backfill'}
-            onChange={(e) => setBackfill(e.target.value)} onBlur={commitBackfill} onKeyDown={(e) => { if (e.key === 'Enter') commitBackfill() }} />} />
+          control={<DateField id="backfill-start" className="setting-input" value={backfill} disabled={!config || busy === 'backfill'} onCommit={commitBackfill} />} />
       </SettingGroup>
 
       <SettingGroup title="资讯采集" description="打开的来源参与快讯与公告采集；关掉一个源立即生效，提示里 5 秒内可以撤销。">

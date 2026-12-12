@@ -67,7 +67,7 @@ export const SHELL_HELP: Record<string, HelpEntry> = {
   },
   notification: {
     title: '资讯弹窗',
-    what: '右下角弹出的资讯卡片：达到你设置的重要度阈值的资讯才会弹出，与你相关的优先。',
+    what: '右下角弹出的资讯卡片：达到阈值才弹，与你相关的优先。紧急的 30 秒后收进小标签；首页改在右上角出一行，其他页面会挡住开关、图例等时改由铃铛红点提示。',
     aim: 'risk',
     helps: '不用一直盯着资讯页，重要的、和你持仓有关的会主动告诉你。阈值在系统设置的“通知”里调。',
     source: '资讯采集实时推送，按“系统设置 → 通知”里的阈值与免打扰时段过滤。',
@@ -77,7 +77,7 @@ export const SHELL_HELP: Record<string, HelpEntry> = {
   },
   'notification-collapsed': {
     title: '已收起的弹窗',
-    what: '同时到达的弹窗太多时收成一枚小标签，点开重新展开。',
+    what: '同时到达的弹窗太多、或紧急弹窗展开 30 秒后，收成一枚小标签，点开重新展开；铃铛上的红点也会提示。',
     aim: 'time',
     helps: '大消息集中出现时不挡住页面，想看时再展开。',
     source: '同资讯弹窗。',

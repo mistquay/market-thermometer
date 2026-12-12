@@ -100,3 +100,23 @@ test('list toggles add or remove one item so undo only restores that item', () =
   list = toggleInList(list, 'b', false)
   assert.deepEqual(toggleInList(list, 'a', true), ['c', 'a'])
 })
+
+// v4 P18（复评 P2-12）：设置页时间与日期框统一 24 小时制与 YYYY-MM-DD，手输的常见写法规整，不合法不保存。
+test('normalizeHHMM / normalizeYMD accept common inputs and reject invalid ones', async () => {
+  const { normalizeHHMM, normalizeYMD } = await import('./controlsModel.ts')
+  assert.equal(normalizeHHMM('17:30'), '17:30')
+  assert.equal(normalizeHHMM('9:5'), '09:05')
+  assert.equal(normalizeHHMM('0930'), '09:30')
+  assert.equal(normalizeHHMM('930'), '09:30')
+  assert.equal(normalizeHHMM('17：30'), '17:30')
+  assert.equal(normalizeHHMM('17'), '17:00')
+  assert.equal(normalizeHHMM(''), '')
+  for (const bad of ['24:00', '12:60', '5:30 PM', 'ab', '1:2:3']) assert.equal(normalizeHHMM(bad), null, bad)
+  assert.equal(normalizeYMD('2005-01-01'), '2005-01-01')
+  assert.equal(normalizeYMD('2005/1/1'), '2005-01-01')
+  assert.equal(normalizeYMD('20050101'), '2005-01-01')
+  assert.equal(normalizeYMD('2005年1月1日'), '2005-01-01')
+  assert.equal(normalizeYMD(''), '')
+  for (const bad of ['01/01/2005', '2005-02-30', '2005-13-01', '2005']) assert.equal(normalizeYMD(bad), null, bad)
+})
+

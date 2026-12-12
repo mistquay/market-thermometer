@@ -1,7 +1,7 @@
+import { refreshCurrentJob, useJobFinishedTransition, useSharedJob } from './hooks/jobStatus'
 import { fmtNumber } from './fmt'
 import { JOB_TEXT, jobETA, jobLogView, jobPhaseLabel } from './jobLabels'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowRight, Check, Database, Download, RefreshCw, Settings2 } from 'lucide-react'
 import { api, ApiError, type DataHealth, type DataHealthDomain, type JobStatus, type Metric, type Series, type SourceHealth } from './api'
 import EChart from './EChart'
@@ -117,7 +117,8 @@ export default function DataPage() {
   const [metrics, setMetrics] = useState<Metric[]>([])
   const [selected, setSelected] = useState<string>('')
   const [series, setSeries] = useState<Series | null>(null)
-  const [job, setJob] = useState<JobStatus | null>(null)
+  // v4 P18（复评 P2-6）：任务状态读共享缓存（外壳经推送更新），本页不再每 1.2–2.5 秒请求 /api/jobs/current。
+  const [job, setJob, rawJob] = useSharedJob()
   const [canceling, setCanceling] = useState(false)
   const [editingMetric, setEditingMetric] = useState<Metric | null>(null)
   const [primarySrc, setPrimarySrc] = useState('')
@@ -154,7 +155,6 @@ export default function DataPage() {
   useEffect(() => {
     loadMetrics()
     loadStocks()
-    api.currentJob().then(setJob, () => {})
     api.sourceHealth().then((report) => setSourceHealth(report.items), () => {})
   }, [loadMetrics, loadStocks])
 
@@ -171,22 +171,16 @@ export default function DataPage() {
   }, [selected])
 
   const running = job?.state === 'running'
-  useVisibilityPoll(({ active }) => api.currentJob().then(
-    (j) => {
-      if (!active()) return
-      setJob(j)
-      if (running && j?.state !== 'running') {
-        loadMetrics()
-        loadStocks()
-        notifyDataHealthChanged()
-        setSelected((cur) => {
-          if (cur) api.series(cur).then(setSeries, () => {})
-          return cur
-        })
-      }
-    },
-    () => {},
-  ), running ? 1200 : 2500)
+  // 任务结束：刷新指标、个股统计、数据健康与当前选中的序列。
+  useJobFinishedTransition(rawJob, () => {
+    loadMetrics()
+    loadStocks()
+    notifyDataHealthChanged()
+    setSelected((cur) => {
+      if (cur) api.series(cur).then(setSeries, () => {})
+      return cur
+    })
+  })
 
   async function fixDomain(domain: DataHealthDomain) {
     setFixing(domain.domain)
@@ -194,7 +188,7 @@ export default function DataPage() {
       const text = await startHealthFix(domain)
       setFixNotes((current) => ({ ...current, [domain.domain]: { ok: true, text } }))
       toast.success(text)
-      api.currentJob().then(setJob, () => {})
+      refreshCurrentJob()
     } catch (e) {
       const text = (e as Error).message
       setFixNotes((current) => ({ ...current, [domain.domain]: { ok: false, text } }))

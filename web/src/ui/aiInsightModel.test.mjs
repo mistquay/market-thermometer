@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
-import { factValue, fallbackNote, formatCount, formatMoney, formatSigned, insightBadge, shouldPoll, shortTime, splitCites } from './aiInsightModel.ts'
+import { factValue, fallbackNote, formatCount, formatMoney, formatSigned, insightBadge, insightTitle, shouldPoll, shortTime, splitCites } from './aiInsightModel.ts'
 
 const { AIInsightView } = await import('./AIInsight.tsx')
 
@@ -106,4 +106,26 @@ test('empty, loading and error states', () => {
 test('AIInsight never injects HTML', () => {
   const src = readFileSync(new URL('./AIInsight.tsx', import.meta.url), 'utf8')
   assert.doesNotMatch(src, /dangerouslySetInnerHTML\s*=|\.innerHTML\s*=|__html/)
+})
+
+// v4 P18（复评 P2-11）：没配模型时卡片标题不写“AI”（回测页“AI 解释”→“收益拆解”）。
+test('insight card title drops “AI” when no model is configured', () => {
+  assert.equal(insightTitle('AI 解释：这段收益为什么是这样', '收益拆解：这段收益为什么是这样', insight()), '收益拆解：这段收益为什么是这样')
+  assert.equal(insightTitle('AI 解释：这段收益为什么是这样', '收益拆解：这段收益为什么是这样', null), '收益拆解：这段收益为什么是这样')
+  assert.equal(insightTitle('AI 解释：这段收益为什么是这样', '收益拆解：这段收益为什么是这样', insight({ configured: true, mode: 'ai' })), 'AI 解释：这段收益为什么是这样')
+  assert.equal(insightTitle('云图一句话', undefined, insight()), '云图一句话')
+  const rule = ReactDOMServer.renderToStaticMarkup(React.createElement(AIInsightView, { title: 'AI 解读这张表', ruleTitle: '这张表说明了什么', insight: insight(), now: NOW }))
+  assert.match(rule, /这张表说明了什么/)
+  assert.doesNotMatch(rule, /AI 解读这张表/)
+  const ai = ReactDOMServer.renderToStaticMarkup(React.createElement(AIInsightView, { title: 'AI 解读这张表', ruleTitle: '这张表说明了什么', insight: insight({ configured: true, mode: 'ai' }), now: NOW }))
+  assert.match(ai, /AI 解读这张表/)
+})
+
+test('cards whose title says “AI” also give a rule-mode title', () => {
+  for (const file of ['../Backtest.tsx', '../pages/strategy/StrategyHome.tsx', '../pages/cloud/CloudSidebar.tsx', '../Sim.tsx', '../CryptoPerpView.tsx', '../AICopilot.tsx']) {
+    const src = readFileSync(new URL(file, import.meta.url), 'utf8')
+    for (const m of src.matchAll(/<AIInsightCard\b[^>]*>/g)) {
+      if (/title="[^"]*AI/.test(m[0])) assert.match(m[0], /ruleTitle="[^"]*"/, `${file}: ${m[0]}`)
+    }
+  }
 })

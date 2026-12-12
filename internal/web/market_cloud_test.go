@@ -230,6 +230,28 @@ func TestMarketCloudEndpoints(t *testing.T) {
 	if summary["up"] != 2.0 || summary["down"] != 1.0 || summary["flat"] != 1.0 {
 		t.Fatalf("范围汇总：%v", summary)
 	}
+	// v4 P18（复评 P2-5）：首页小图 top=N 只给每个二级行业面积最大的前 N 只、少两列；行业汇总仍是全部成分的。
+	topResp := getJSON(t, h, cookies, "/api/market/cloud?scope=all&size=mv&top=1").(map[string]any)
+	if f, _ := topResp["fields"].([]any); len(f) != len(cloudTopFields) || f[0] != "code" || f[5] != "mv" || topResp["top"] != 1.0 {
+		t.Fatalf("top 字段：%v %v", topResp["fields"], topResp["top"])
+	}
+	for _, g := range topResp["groups"].([]any) {
+		if g.(map[string]any)["code"] != "881385" {
+			continue
+		}
+		tc := g.(map[string]any)["children"].([]any)[0].(map[string]any)
+		rows := tc["stocks"].([]any)
+		if len(rows) != 1 || tc["count"] != 2.0 || len(rows[0].([]any)) != len(cloudTopFields) || rows[0].([]any)[0] != row[0] {
+			t.Fatalf("top=1 二级行业：%v", tc)
+		}
+	}
+	if w := do(h, http.MethodGet, "/api/market/cloud?top=0", "", cookies, ""); w.Code != http.StatusBadRequest {
+		t.Fatalf("top=0 应拒绝：%d", w.Code)
+	}
+	// 全图不受 top 请求的影响（两份分开缓存）
+	if again := getJSON(t, h, cookies, "/api/market/cloud").(map[string]any); len(again["fields"].([]any)) != 8 {
+		t.Fatalf("全图字段：%v", again["fields"])
+	}
 	if _, ok := summary["amountCompare"]; !ok {
 		t.Fatal("全图给出较昨日同时（沪深两市）")
 	}

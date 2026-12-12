@@ -6,18 +6,19 @@ import { pageHref } from '../../navigationModel'
 import { HelpTip } from '../../ui/HelpTip'
 import { LoadingState } from '../../ui/StateViews'
 import { CloudMap, compactHint } from './CloudMap'
-import { cloudPollMs, cloudQueryKey, cloudStatus, decodeCloud, refreshText, type CloudHit } from './cloudModel'
+import { cloudCompactKey, cloudPollMs, cloudStatus, COMPACT_TOP, decodeCloud, refreshText, type CloudHit } from './cloudModel'
 import './cloud.css'
 
 // v4 P6：云图小图（方案 7.1 末段、P8 首页“行业热力”的替代品）。同一引擎的 compact 模式：只画一级 + 二级、
 // 每个二级行业最多 12 只、悬停只出一行提示（不出完整浮窗），右上角“全屏云图 →”。点个股进看盘，点一级标题去云图页。
-// 本包不改首页（P8 负责挂上去）：<CloudMapCompact /> 自己取数、自己轮询。
+// 本包不改首页（P8 负责挂上去）：<CloudMapCompact /> 自己取数、自己轮询。v4 P18 起用自己的缓存 key（cloudCompactKey，只有前 12 只）。
 
 export function CloudMapCompact({ height = 280, className = '' }: { height?: number; className?: string }) {
   const [hit, setHit] = useState<CloudHit | null>(null)
   // 与云图页同一个共享缓存 key（A 股全图、总市值）：从首页点“全屏云图”不用再取一次。
   const [pollMs, setPollMs] = useState<number | null>(null)
-  const q = useQuery<MarketCloud>(cloudQueryKey('all', 'mv'), () => api.marketCloud('all', 'mv'), { staleMs: 15_000, intervalMs: pollMs })
+  // v4 P18：只取每个二级行业前 12 只（与小图画的一致），体积约为全图的四分之一；云图页先拿它画出占位。
+  const q = useQuery<MarketCloud>(cloudCompactKey(), () => api.marketCloudTop(COMPACT_TOP), { staleMs: 15_000, intervalMs: pollMs })
   const data = q.data ?? null
   const failed = !data && q.error != null
   useEffect(() => { setPollMs(cloudPollMs(data)) }, [data])

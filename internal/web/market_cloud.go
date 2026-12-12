@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -428,6 +430,25 @@ func (s *Server) cloudNames(ctx context.Context, cs *cloudState, snap *job.HomeM
 	return names
 }
 
+// cloudPlainNames：简称带交易所临时前缀（XD 除息等）的股票，在加前缀之前的简称（v4 P18，复评 P2-9）。
+// 格子里显示它（没有就由前端去掉前缀显示），浮窗再写出交易所的写法并解释前缀。
+func (s *Server) cloudPlainNames(ctx context.Context, names map[string]string) map[string]string {
+	var codes []string
+	for code, name := range names {
+		if p, _ := store.SplitExchangeNamePrefix(name); p != "" {
+			codes = append(codes, code)
+		}
+	}
+	if len(codes) == 0 {
+		return nil
+	}
+	plain, err := s.store.PlainNames(ctx, codes)
+	if err != nil {
+		return nil
+	}
+	return plain
+}
+
 func boardPctMap(quotes []tdx.BoardQuote) map[string]float64 {
 	out := map[string]float64{}
 	for _, b := range quotes {
@@ -520,6 +541,17 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "size 只能是 mv、float、amount")
 		return
 	}
+	// v4 P18（复评 P2-5）：首页小图每个二级行业只画面积最大的 12 只，top=N 时只给每个二级行业前 N 只、少给两列，
+	// 体积约为全图的四分之一；全屏云图照常取全量。
+	top := 0
+	if raw := q.Get("top"); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 1 || v > cloudTopMax {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("top 只能是 1–%d", cloudTopMax))
+			return
+		}
+		top = v
+	}
 	cs := s.cloudState()
 	cs.syncer.EnsureFresh(ctx, s.goBackground)
 
@@ -555,7 +587,7 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 	keepers, views, idxStamp := s.cloudKeepers(ctx, mine)
 	cacheKey := ""
 	if scopeKey != "mine" {
-		cacheKey = strings.Join([]string{snap.AsOf.Format(time.RFC3339Nano), cs.stampValue(), idxStamp, scopeKey, size, fmt.Sprint(st.LastError != "", st.NoTrades)}, "|")
+		cacheKey = strings.Join([]string{snap.AsOf.Format(time.RFC3339Nano), cs.stampValue(), idxStamp, scopeKey, size, fmt.Sprint(st.LastError != "", st.NoTrades), strconv.Itoa(top)}, "|")
 		if p := cs.payload(cacheKey); p != nil {
 			writeCloudPayload(w, r, p)
 			return
@@ -601,6 +633,9 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 		scopeList = append(scopeList, v)
 	}
 	payload["scopes"] = scopeList
+	if plain := s.cloudPlainNames(ctx, names); len(plain) > 0 {
+		payload["plainNames"] = plain
+	}
 	view := views[scopeKey]
 	if !view.Available {
 		payload["available"] = false
@@ -630,6 +665,10 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 	if groups == nil {
 		groups = []*cloudNode{}
 	}
+	if top > 0 {
+		trimCloudStocks(groups, top)
+		payload["fields"], payload["top"] = cloudTopFields, top
+	}
 	payload["groups"] = groups
 	payload["counts"] = map[string]int{"l1": len(groups), "l2": countChildren(groups), "stocks": model.Count}
 	s.writeCloudJSON(w, r, cs, cacheKey, payload)
@@ -652,6 +691,35 @@ func (s *Server) cloudAmountCompare(snap *job.HomeMarketSnapshot) map[string]any
 		cmp["final"] = true
 	}
 	return cmp
+}
+
+// cloudTopMax：top 参数的上限（首页小图用 12）。
+const cloudTopMax = 50
+
+// cloudTopFields 是 top=N 时个股数组的列（小图不用流通市值与振幅）。
+var cloudTopFields = []string{"code", "name", "pct", "price", "amount", "mv"}
+
+// trimCloudStocks 每个二级行业只留面积最大的前 top 只（行已按面积降序），并去掉小图用不到的列。
+// 行业的只数、成交额、涨跌家数仍是全部成分的。
+func trimCloudStocks(groups []*cloudNode, top int) {
+	keep := make([]int, len(cloudTopFields))
+	for i, f := range cloudTopFields {
+		keep[i] = slices.Index(cloudFields, f)
+	}
+	for _, g := range groups {
+		for _, c := range g.Children {
+			rows := c.Stocks[:min(top, len(c.Stocks))]
+			out := make([][]any, len(rows))
+			for i, row := range rows {
+				r := make([]any, len(keep))
+				for j, k := range keep {
+					r[j] = row[k]
+				}
+				out[i] = r
+			}
+			c.Stocks = out
+		}
+	}
 }
 
 func countChildren(groups []*cloudNode) int {
@@ -833,6 +901,9 @@ func (s *Server) marketCloudSector(w http.ResponseWriter, r *http.Request) {
 		rows = [][]any{}
 	}
 	payload["stocks"], payload["spark"] = rows, spark
+	if plain := s.cloudPlainNames(ctx, names); len(plain) > 0 {
+		payload["plainNames"] = plain
+	}
 	payload["minutes"] = map[string]any{"day": minutes.Day(), "slots": job.MinuteSlots, "unit": "每分钟一点，相对昨收的万分比", "live": isCNTradingSession(s.now())}
 	payload["asOf"], payload["day"] = rfc3339OrEmpty(snap.AsOf), snap.Day
 	// 盘中带分时时一个大行业可达几百 KB：客户端接受 gzip 就压缩后再写（不缓存，每次按当前快照现算）。

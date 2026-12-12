@@ -7,7 +7,12 @@ import type { CloudAmountCompare, CloudScopeKey, CloudScopeView, CloudSizeKey, C
 
 export type CloudStock = {
   code: string
+  /** 格子与列表里显示的简称：去掉交易所临时前缀（XD、XR、DR、N、C），能找回原简称时用原简称（复评 P2-9）。 */
   name: string
+  /** 交易所的写法（带临时前缀时才有，例如“XD中国银”），浮窗里显示并解释。 */
+  exName?: string
+  /** 临时前缀（XD、XR、DR、N、C）；没有为空串。 */
+  prefix?: string
   /** 涨跌（小数）；停牌或今天没成交为 null。 */
   pct: number | null
   price: number | null
@@ -56,21 +61,52 @@ const DEFAULT_FIELDS = ['code', 'name', 'pct', 'price', 'amount', 'mv', 'floatMv
 
 const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 
-/** 按 fields 列名取个股数组的列（接口改列顺序时不会读错）。 */
-export function rowReader(fields: string[] | undefined) {
+// ---------- 交易所临时前缀（复评 P2-9） ----------
+
+/** 交易所在简称前临时加的标记，后面紧跟汉字才算（TCL科技、ST海王等不是）。 */
+const EXCHANGE_PREFIX = /^(XD|XR|DR|N|C)(\p{Script=Han}.*)$/u
+
+export const EXCHANGE_PREFIX_NOTE: Record<string, string> = {
+  XD: '今天是除息日：公司分红派息，股价按每股红利往下扣，不是真跌；次日简称恢复',
+  XR: '今天是除权日：公司送股或转增，股价按比例往下扣，不是真跌；次日简称恢复',
+  DR: '今天是除权除息日：既分红又送转，股价按规则往下扣，不是真跌；次日简称恢复',
+  N: '今天是上市首日',
+  C: '上市初期（前 5 个交易日）',
+}
+
+/** “XD中国银” → { name: plain 或“中国银”, exName: “XD中国银”, prefix: “XD” }；没有临时前缀原样返回。 */
+export function splitExchangeName(name: string, plain?: string): { name: string; exName?: string; prefix: string } {
+  const m = EXCHANGE_PREFIX.exec(name)
+  if (!m) return { name, prefix: '' }
+  return { name: plain || m[2], exName: name, prefix: m[1] }
+}
+
+/** 浮窗里对临时前缀的一句解释。 */
+export function exchangePrefixNote(st: { exName?: string; prefix?: string }): string {
+  if (!st.prefix || !st.exName) return ''
+  return `交易所简称「${st.exName}」：${st.prefix} 表示${EXCHANGE_PREFIX_NOTE[st.prefix] ?? '交易所临时加的标记'}`
+}
+
+/** 按 fields 列名取个股数组的列（接口改列顺序时不会读错）。plain 是接口给的“加前缀之前的简称”（plainNames）。 */
+export function rowReader(fields: string[] | undefined, plain?: Record<string, string>) {
   const list = fields?.length ? fields : DEFAULT_FIELDS
   const at = (name: string) => list.indexOf(name)
   const idx = { code: at('code'), name: at('name'), pct: at('pct'), price: at('price'), amount: at('amount'), mv: at('mv'), floatMv: at('floatMv'), amp: at('amp') }
-  return (row: CloudStockRow) => ({
-    code: String(row[idx.code] ?? ''),
-    name: String((idx.name >= 0 ? row[idx.name] : '') ?? ''),
+  return (row: CloudStockRow) => {
+    const code = String(row[idx.code] ?? '')
+    const nm = splitExchangeName(String((idx.name >= 0 ? row[idx.name] : '') ?? ''), plain?.[code])
+    return {
+    code,
+    // 没有临时前缀时只带 name（不多出空字段）。
+    ...(nm.prefix ? nm : { name: nm.name }),
     pct: idx.pct >= 0 ? numOrNull(row[idx.pct]) : null,
     price: idx.price >= 0 ? numOrNull(row[idx.price]) : null,
     amount: (idx.amount >= 0 ? numOrNull(row[idx.amount]) : null) ?? 0,
     mv: idx.mv >= 0 ? numOrNull(row[idx.mv]) : null,
     floatMv: idx.floatMv >= 0 ? numOrNull(row[idx.floatMv]) : null,
     amp: idx.amp >= 0 ? numOrNull(row[idx.amp]) : null,
-  })
+    }
+  }
 }
 
 function sizeValue(size: CloudSizeKey, s: { amount: number; mv: number | null; floatMv: number | null }): number | null {
@@ -90,8 +126,8 @@ function median(values: number[]): number {
  * 缺所选口径数值的股票（P4 遗留：北交所约 359 只缺估值）不能悄悄消失：按“成交额 × 本范围市值 / 成交额的中位数”折算面积并标 approx；
  * 整个范围都缺时（例如北交所视图按市值）中位数取不到，直接按成交额画。停牌又缺值的没法画，计入 hidden 并在页面上说明。
  */
-export function decodeCloud(data: Pick<MarketCloud, 'groups' | 'fields' | 'size'>): CloudData {
-  const read = rowReader(data.fields)
+export function decodeCloud(data: Pick<MarketCloud, 'groups' | 'fields' | 'size' | 'plainNames'>): CloudData {
+  const read = rowReader(data.fields, data.plainNames)
   const codeAt = Math.max(0, (data.fields?.length ? data.fields : DEFAULT_FIELDS).indexOf('code'))
   const size = data.size ?? 'mv'
   const raw: { s: ReturnType<typeof read>; l1: string; l2: string }[] = []
@@ -362,6 +398,14 @@ export function cloudQueryKey(scope: CloudScopeKey, size: CloudSizeKey): string 
   return `market-cloud:${scope}:${size}`
 }
 
+/** v4 P18（复评 P2-5）：首页小图每个二级行业只画面积最大的 12 只，接口也只取这么多（top=12）。 */
+export const COMPACT_TOP = 12
+
+/** 首页小图的共享缓存 key（只有每个二级行业前 12 只，不能当全图用：云图页拿它只做先画出来的占位）。 */
+export function cloudCompactKey(): string {
+  return `market-cloud:all:mv:top${COMPACT_TOP}`
+}
+
 /** 轮询间隔：交易时段 60 秒（与全市场扫描同频）；还在扫描（没有快照、也不是缺行业分类）时 10 秒；其余不轮询。 */
 export function cloudPollMs(data: Pick<MarketCloud, 'phase' | 'available' | 'fix' | 'asOf'> | null | undefined): number | null {
   if (!data) return null
@@ -494,7 +538,7 @@ export function sortMembers<T extends Sortable>(rows: T[], key: SortKey, current
 
 /** 子行业接口的成分（带迷你分时），解析成排行行。 */
 export function sectorMembers(sector: MarketCloudSector): (Sortable & { name: string; price: number | null; spark: (number | null)[] })[] {
-  const read = rowReader(sector.fields)
+  const read = rowReader(sector.fields, sector.plainNames)
   return (sector.stocks ?? []).map((row, i) => ({ ...read(row), spark: sector.spark?.[i] ?? [] }))
 }
 

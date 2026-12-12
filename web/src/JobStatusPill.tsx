@@ -2,73 +2,34 @@ import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { api, type JobStatus } from './api'
 import { JOB_TEXT, jobETA, jobLogView, jobPhaseLabel } from './jobLabels'
-import { JOB_FINISHED_EVENT, jobFinishedDetail, jobFinishQuiet, jobFinishToast, jobFinishTransition } from './jobEvents'
+import { JOB_FINISHED_EVENT, jobFinishedDetail, jobFinishQuiet, jobFinishToast } from './jobEvents'
+import { JOBS_KEY, useJobFinishedTransition, useJobStatusFeed } from './hooks/jobStatus'
+import { queryCache } from './hooks/useQuery'
 import { useToast } from './ui/Feedback'
 import { ErrorState } from './ui/StateViews'
 
 export default function JobStatusPill() {
-  const [job, setJob] = useState<JobStatus | null>(null)
   const [expanded, setExpanded] = useState<number | null>(null)
   const [canceling, setCanceling] = useState(false)
   const [error, setError] = useState('')
   const box = useRef<HTMLDivElement>(null)
   const toast = useToast()
-  const open = job?.state === 'running' && expanded === job.id
 
-  useEffect(() => {
-    let disposed = false
-    let inFlight = false
-    let timer: number | undefined
-    // undefined = 尚未完成首次轮询；首次看到的已结束任务属于历史任务，不提示。
-    let previous: JobStatus | null | undefined
-    const schedule = (delay: number) => {
-      window.clearTimeout(timer)
-      if (!disposed && document.visibilityState !== 'hidden') {
-        timer = window.setTimeout(() => { void poll() }, delay)
-      }
+  // v4 P18（复评 P2-6）：任务状态来自共享缓存 + 推送（hooks/jobStatus.ts），不再每秒轮询 /api/jobs/current。
+  // WP-5 U3：任务从运行变为结束时提示，并广播 mt-job-finished 让各页面重新加载。
+  // 还没读到时是 undefined：第一次读到的已结束任务属于历史任务，不提示。
+  const feed = useJobStatusFeed()
+  const job = feed ?? null
+  const open = job?.state === 'running' && expanded === job.id
+  useJobFinishedTransition(feed, (finished) => {
+    const detail = jobFinishedDetail(finished)
+    if (!detail) return
+    if (!jobFinishQuiet(finished)) {
+      const notice = jobFinishToast(finished, JOB_TEXT[finished.kind] ?? '后台任务')
+      toast[notice.kind](notice.message)
     }
-    const poll = async () => {
-      if (disposed || inFlight || document.visibilityState === 'hidden') return
-      inFlight = true
-      let next: JobStatus | null = null
-      try {
-        next = await api.currentJob()
-        if (!disposed) {
-          setJob(next)
-          // WP-5 U3：任务从运行变为结束时提示，并广播 mt-job-finished 让各页面重新加载。
-          const finished = jobFinishTransition(previous, next)
-          previous = next
-          const detail = finished && jobFinishedDetail(finished)
-          if (finished && detail) {
-            if (!jobFinishQuiet(finished)) {
-              const notice = jobFinishToast(finished, JOB_TEXT[finished.kind] ?? '后台任务')
-              toast[notice.kind](notice.message)
-            }
-            window.dispatchEvent(new CustomEvent(JOB_FINISHED_EVENT, { detail }))
-          }
-        }
-      } catch { /* retry on the next interval */ }
-      finally {
-        inFlight = false
-      }
-      schedule(next?.state === 'running' ? 1000 : 8000)
-    }
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') {
-        window.clearTimeout(timer)
-        timer = undefined
-      } else {
-        void poll()
-      }
-    }
-    document.addEventListener('visibilitychange', onVisibility)
-    void poll()
-    return () => {
-      disposed = true
-      window.clearTimeout(timer)
-      document.removeEventListener('visibilitychange', onVisibility)
-    }
-  }, [toast])
+    window.dispatchEvent(new CustomEvent(JOB_FINISHED_EVENT, { detail }))
+  })
 
   useEffect(() => {
     if (!open) return
@@ -88,7 +49,8 @@ export default function JobStatusPill() {
     setError('')
     try {
       await api.cancelJob(job.id)
-      setJob(current => current?.id === job.id && current.state === 'running' ? { ...current, cancelRequested: true, cancelable: false } : current)
+      const current = queryCache.get<JobStatus | null>(JOBS_KEY).data
+      if (current?.id === job.id && current.state === 'running') queryCache.set(JOBS_KEY, { ...current, cancelRequested: true, cancelable: false })
     }
     catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setCanceling(false) }

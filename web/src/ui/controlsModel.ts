@@ -142,3 +142,33 @@ export function toggleInList<T>(list: readonly T[] | null | undefined, item: T, 
   const base = (list ?? []).filter((x) => x !== item)
   return on ? [...base, item] : base
 }
+
+// v4 P18（复评 P2-12）：设置页的时间与日期框不用浏览器原生 time/date（会随浏览器语言显示成“05:30 PM”“01/01/2005”），
+// 统一 24 小时制 HH:MM 与 YYYY-MM-DD。下面两个函数把手输的写法规整成标准格式；写法不对返回 null（不保存，框标红）。
+
+/** “9:5”“0930”“17.30”“17：30” → “09:05”“09:30”“17:30”；空串原样返回；不合法返回 null。 */
+export function normalizeHHMM(raw: string): string | null {
+  const s = raw.trim().replace(/[：.．]/g, ':')
+  if (s === '') return ''
+  let h: number, m: number
+  const colon = /^(\d{1,2}):(\d{1,2})$/.exec(s)
+  const digits = /^(\d{3,4})$/.exec(s)
+  if (colon) { h = Number(colon[1]); m = Number(colon[2]) }
+  else if (digits) { h = Number(s.slice(0, s.length - 2)); m = Number(s.slice(-2)) }
+  else if (/^\d{1,2}$/.test(s)) { h = Number(s); m = 0 }
+  else return null
+  if (h > 23 || m > 59) return null
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+}
+
+/** “2005/1/1”“2005.1.1”“20050101”“2005年1月1日” → “2005-01-01”；空串原样返回；不是真实日期返回 null。 */
+export function normalizeYMD(raw: string): string | null {
+  const s = raw.trim().replace(/[年月/.．]/g, '-').replace(/日$/, '')
+  if (s === '') return ''
+  const parts = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s) ?? /^(\d{4})(\d{2})(\d{2})$/.exec(s)
+  if (!parts) return null
+  const [y, m, d] = [Number(parts[1]), Number(parts[2]), Number(parts[3])]
+  const date = new Date(Date.UTC(y, m - 1, d))
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null
+  return `${parts[1]}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+}

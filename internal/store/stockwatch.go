@@ -22,6 +22,10 @@ func (s *Store) migrateStockWatch() error {
 	)`); err != nil {
 		return err
 	}
+	// v4 P18：资讯“与我相关”按代码查自选（newsMineSQL），主键以 kind 打头用不上，补一个按代码的索引。
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS stock_watch_code ON stock_watch(code)`); err != nil {
+		return err
+	}
 	// 自动把历史 fund_watch 中的自选场外基金同步进统一自选表
 	_, _ = s.db.Exec(`INSERT INTO stock_watch(kind, code, added_at)
 		SELECT 'ofund', code, added_at FROM fund_watch ON CONFLICT(kind, code) DO NOTHING`)

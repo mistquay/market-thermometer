@@ -118,7 +118,9 @@ func (s *Server) marketCloudSummary(ctx context.Context, top int) (cloudSummary,
 		}
 		return out, nil
 	}
-	primary, err := s.store.AllPrimaryIndustries(ctx)
+	// v4 P18（复评 P2-4）：与云图共用按板块版本缓存的主行业表（以前每次都从库里读五千多只股票的行业归属，
+	// 是首页“今日一句话”最慢的一步）。板块同步后版本变，自动重读。
+	primary, _, _, err := s.cloudIndustry(ctx, s.cloudState())
 	if err != nil {
 		return out, err
 	}

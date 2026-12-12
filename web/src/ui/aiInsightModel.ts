@@ -104,3 +104,11 @@ export function shouldPoll(insight: Pick<AIInsight, 'mode' | 'pending'> | null, 
 export function factMap(facts: AIInsightFact[]): Map<string, AIInsightFact> {
   return new Map((facts ?? []).map((f) => [f.id, f]))
 }
+
+/**
+ * v4 P18（复评 P2-11）：解读卡标题。没配模型时卡片里是规则摘要，标题不写“AI”：用 ruleTitle（没给就用 title）。
+ * 还没读到解读时也先用 ruleTitle，免得没配模型的人先看到“AI”再变回来。
+ */
+export function insightTitle(title: string, ruleTitle: string | undefined, insight: Pick<AIInsight, 'configured'> | null | undefined): string {
+  return insight?.configured ? title : (ruleTitle ?? title)
+}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 import { ChevronLeft, Search } from 'lucide-react'
 import { api } from '../../api'
 import type { CloudScopeKey, CloudSizeKey, HomeIndexQuote, HomeMarket, MarketCloud } from '../../api/types'
-import { useQuery } from '../../hooks/useQuery'
+import { queryCache, useQuery } from '../../hooks/useQuery'
 import { pageHref, resolveHash } from '../../navigationModel'
 import { readStorage, writeStorage } from '../../safeStorage'
 import { readScreenerSession, writeScreenerSession } from '../../screenerFilters'
@@ -14,7 +14,7 @@ import { CloudMap } from './CloudMap'
 import { CloudSidebar } from './CloudSidebar'
 import { CloudTooltip, prefetchCloudTooltip, preloadKlineRenderer } from './CloudTooltip'
 import {
-  BAND_LABELS, SCOPE_ORDER, SIZE_ORDER, cloudCodeParam, cloudKey, cloudPollMs, cloudQueryKey, deepLinkAction, locateTarget, cloudStatus, decodeCloud, headText, pctText, searchStocks, tooltipPosition,
+  BAND_LABELS, SCOPE_ORDER, SIZE_ORDER, cloudCodeParam, cloudCompactKey, cloudKey, cloudPollMs, cloudQueryKey, deepLinkAction, locateTarget, cloudStatus, decodeCloud, headText, pctText, searchStocks, tooltipPosition,
   type CloudHit, type KeyState, type SortKey,
 } from './cloudModel'
 import './cloud.css'
@@ -74,7 +74,10 @@ export default function CloudPage() {
   // 取数走 P1 的共享缓存（useQuery）：首页小图与云图页同 key 共用一份；交易时段 60 秒一次（与全市场扫描同频），还在扫描时 10 秒。
   const [pollMs, setPollMs] = useState<number | null>(null)
   const cloudQ = useQuery<MarketCloud>(cloudQueryKey(scope, size), () => api.marketCloud(scope, size), { staleMs: 15_000, intervalMs: pollMs })
-  const data = cloudQ.data ?? null
+  // v4 P18（复评 P2-3）：第一次进云图时全图还没到，先用首页小图的数据（每个二级行业前 12 只）画出来，全图到了再换上。
+  const placeholder = !cloudQ.data && scope === 'all' && size === 'mv' ? queryCache.get<MarketCloud>(cloudCompactKey()).data : undefined
+  const partial = !cloudQ.data && !!placeholder?.available
+  const data = cloudQ.data ?? placeholder ?? null
   const error: unknown = cloudQ.error ?? null
   useEffect(() => { setPollMs(cloudPollMs(data)) }, [data])
   const trading = data?.phase === 'trading'
@@ -192,8 +195,8 @@ export default function CloudPage() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
   useEffect(() => {
-    // 等当前范围的数据到了再定位（换范围后旧数据不算）。
-    if (!linked || data?.scope !== scope) return
+    // 等当前范围的数据到了再定位（换范围后旧数据不算）。首页小图的占位数据只有每个行业前 12 只，等全图到了再定位（v4 P18）。
+    if (!linked || data?.scope !== scope || partial) return
     if (!decoded) {
       // 当前范围不可用（例如自选为空、成分取不到）：同样切到 A股全图再定位。
       if (data && !data.available && data.asOf && scope !== 'all') changeScope('all')
@@ -205,7 +208,7 @@ export default function CloudPage() {
     }
     locate(linked.code)
     setLinked(null)
-  }, [linked, decoded, data, scope, locate, changeScope])
+  }, [linked, decoded, data, scope, partial, locate, changeScope])
 
   // 快捷键（页面根节点带 data-letter-hotkeys：字母键不再唤起全局搜索精灵）。
   useEffect(() => {
@@ -294,6 +297,7 @@ export default function CloudPage() {
         </header>
         {data?.note && <p className="cloud-banner" role="status">{data.note}</p>}
         {data?.stale && <p className="cloud-banner" role="status">{data.staleReason}</p>}
+        {partial && <p className="cloud-banner" role="status" data-cloud-partial="true">先画出每个行业市值最大的 12 只，其余个股几秒内补上</p>}
 
         <div className="cloud-stage">
           {error && !data ? (

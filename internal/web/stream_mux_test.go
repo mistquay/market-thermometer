@@ -297,3 +297,42 @@ func TestStreamLimiterConcurrentAcquireRelease(t *testing.T) {
 		t.Fatal("no slot was ever acquired")
 	}
 }
+
+// v4 P18（复评 P2-6）：jobs 主题是固定主题（不占行情配额），订阅后推一次当前任务状态（与 GET /api/jobs/current 同一数据），
+// 之后只在变化时推。
+func TestStreamJobsTopicPushesCurrentJob(t *testing.T) {
+	_, h := newStreamTestServer(t)
+	cookies := testAdminCookies(t, h)
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+	code, frames, closeStream := openStream(t, ts, cookies[0], "topics=jobs,news&mux=1")
+	defer closeStream()
+	if code != http.StatusOK {
+		t.Fatalf("jobs topic status=%d", code)
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case frame, ok := <-frames:
+			if !ok {
+				t.Fatal("stream closed early")
+			}
+			if frame.event != "job_status" {
+				continue
+			}
+			var env struct {
+				Topic string          `json:"topic"`
+				Data  json.RawMessage `json:"data"`
+			}
+			if err := json.Unmarshal([]byte(frame.data), &env); err != nil || env.Topic != "jobs" {
+				t.Fatalf("job_status frame %q: %v", frame.data, err)
+			}
+			if string(env.Data) != "null" {
+				t.Fatalf("idle server should push null, got %s", env.Data)
+			}
+			return
+		case <-deadline:
+			t.Fatal("no job_status frame within 5s")
+		}
+	}
+}

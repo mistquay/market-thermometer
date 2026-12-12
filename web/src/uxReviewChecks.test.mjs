@@ -341,3 +341,21 @@ test('报告草稿：新维度、场景状态、帮助条目与设置页问题�
     results: [{ id: 'S1', title: '首页', phase: 'pre', pass: '—', theme: 'dark', clicks: 0, seconds: 1, steps: [], shots: [], checks: [{ label: '首页', bareCodes: [], pendingNames: [], zeroWalls: [], rawErrors: [] }], firstScreen: null, error: '' }] })
   assert.match(old, /\| S1 \| dark \| — \| — \|/)
 })
+
+// v4 P18（复评 P2-1）：悬浮通知盖住不能挡的区域时，自动检查记一条 P2，报告汇总表有“通知遮挡”一列。
+test('notification overlap with protected areas is reported', async () => {
+  const { findNotifyOverlap, autoFindingSeverity } = await import('../../tools/ux-review/checks.mjs')
+  assert.deepEqual(findNotifyOverlap([
+    { notice: 'notification', covered: 'data-status' }, { notice: 'notification', covered: 'data-status' }, { notice: 'notification-collapsed', covered: '开关「news.sources.sina_724」' }, { covered: '' },
+  ]), [{ notice: 'notification', covered: 'data-status' }, { notice: 'notification-collapsed', covered: '开关「news.sources.sina_724」' }])
+  assert.deepEqual(findNotifyOverlap(undefined), [])
+  assert.equal(autoFindingSeverity('notifyOverlap'), 'P2')
+  const ux = { blocks: [], aiCards: [], saveButtons: [], fileInputs: [], notifyOverlap: [{ notice: 'notification', covered: 'data-status' }] }
+  const result = runPageChecks({ tables: [], codeOccurrences: [], visibleText: '', ux })
+  const md = renderReport({
+    startedAtShanghai: '2026-12-12 05:00', marketPhase: 'closed', viewport: '1280x800', themes: ['dark'], fresh: false, allowWrite: false, completeness: null,
+    results: [{ id: 'S1', title: '首页', phase: 'pre', pass: '—', theme: 'dark', clicks: 0, seconds: 1, steps: [], shots: [], checks: [{ label: '首页', ...result }], firstScreen: null, error: '' }],
+  })
+  assert.match(md, /\| 通知遮挡 \|/)
+  assert.match(md, /\[P2\] 悬浮通知（卡片）盖住「data-status」（首页）/)
+})

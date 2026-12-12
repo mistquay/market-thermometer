@@ -61,6 +61,7 @@ func fn(x sql.NullFloat64) float64 {
 
 // ReplaceScores 用新结果整体替换某市场某参数版本的得分。
 func (s *Store) ReplaceScores(ctx context.Context, mkt, version string, days []engine.Day) error {
+	defer s.bumpData()
 	return s.withScoreWrite(ctx, func(tx *sql.Tx) error { return replaceScoresTx(ctx, tx, mkt, version, days) })
 }
 
@@ -159,6 +160,7 @@ type ParamSet struct {
 
 // SaveParams 保存参数集（按内容哈希去重）；activate=true 时设为唯一生效。
 func (s *Store) SaveParams(ctx context.Context, name string, p engine.Params, activate bool, now time.Time) error {
+	defer s.bumpData()
 	b, err := json.Marshal(p)
 	if err != nil {
 		return err
@@ -207,6 +209,7 @@ func (s *Store) ListParams(ctx context.Context) ([]ParamSet, error) {
 
 // DeleteParams 删除指定的非生效参数方案（不允许删除当前生效方案）。
 func (s *Store) DeleteParams(ctx context.Context, version string) error {
+	defer s.bumpData()
 	var active bool
 	err := s.db.QueryRowContext(ctx, `SELECT is_active FROM param_set WHERE version=?`, version).Scan(&active)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -224,6 +227,7 @@ func (s *Store) DeleteParams(ctx context.Context, version string) error {
 
 // ReplaceEvents 用新结果整体替换某市场某参数版本的事件。
 func (s *Store) ReplaceEvents(ctx context.Context, mkt, version string, evs []engine.Event) error {
+	defer s.bumpData()
 	return s.withScoreWrite(ctx, func(tx *sql.Tx) error { return replaceEventsTx(ctx, tx, mkt, version, evs) })
 }
 
@@ -271,6 +275,7 @@ func (s *Store) Events(ctx context.Context, mkt, version string) ([]json.RawMess
 
 // UpdateStates 写入每日状态机阶段。
 func (s *Store) UpdateStates(ctx context.Context, mkt, version string, dates []string, phases []string) error {
+	defer s.bumpData()
 	return s.withScoreWrite(ctx, func(tx *sql.Tx) error { return updateStatesTx(ctx, tx, mkt, version, dates, phases) })
 }
 
@@ -290,6 +295,7 @@ func updateStatesTx(ctx context.Context, tx *sql.Tx, mkt, version string, dates 
 
 // ReplaceScoreBundle 原子替换得分、每日状态和信号事件，并清理旧参数版本。
 func (s *Store) ReplaceScoreBundle(ctx context.Context, mkt, version string, days []engine.Day, states []engine.State, events []engine.Event) error {
+	defer s.bumpData()
 	if len(days) != len(states) {
 		return errors.New("得分与状态的交易日数量不一致")
 	}

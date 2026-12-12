@@ -5,6 +5,7 @@ import { useNews } from '../../newsStore'
 import { CATEGORY_HINT, CATEGORY_LABEL, NOTIFY_ROWS, THRESHOLD_OPTIONS, readNewsNotify, type NewsNotifyConfig, type NotifyRowKey } from '../../notifyRules'
 import { settingText } from '../../settings/settingsIndex'
 import { Segmented } from '../../ui/Segmented'
+import { TimeField } from '../../ui/TimeDateField'
 import { SettingRow, SwitchRow } from '../../ui/SettingRow'
 import '../../settings/controls.css'
 
@@ -110,14 +111,14 @@ export function NotifySettings({ config, onConfig }: {
         </select>} />
       <SettingRow settingKey="news.notify.quiet" title={quietText.title} description={quietInvalid ? '开始和结束都填好才会保存；两项都清空表示不设免打扰。' : quietText.desc}
         control={<span className="setting-inline">
-          <input type="time" className="setting-input" aria-label="免打扰开始时间" aria-invalid={quietInvalid && !quiet.start ? true : undefined} value={quiet.start} disabled={busy === 'quiet'}
-            onChange={(e) => commitQuiet(e.target.value, quiet.end)} />
+          <TimeField allowEmpty className="setting-input" aria-label="免打扰开始时间" aria-invalid={quietInvalid && !quiet.start ? true : undefined} value={quiet.start} disabled={busy === 'quiet'}
+            onCommit={(v) => commitQuiet(v, quiet.end)} />
           <span className="text-xs text-[var(--ink-2)]">至</span>
-          <input type="time" className="setting-input" aria-label="免打扰结束时间" aria-invalid={quietInvalid && !quiet.end ? true : undefined} value={quiet.end} disabled={busy === 'quiet'}
-            onChange={(e) => commitQuiet(quiet.start, e.target.value)} />
+          <TimeField allowEmpty className="setting-input" aria-label="免打扰结束时间" aria-invalid={quietInvalid && !quiet.end ? true : undefined} value={quiet.end} disabled={busy === 'quiet'}
+            onCommit={(v) => commitQuiet(quiet.start, v)} />
         </span>} />
       <p className="setting-note">
-        级别：紧急 = 可能当天大幅影响价格（降准、停牌、重大事故），弹出后一直留着直到你关掉；重要 = 值得当天看（回购、业绩预告），弹出 8 秒；一般 = 只进资讯页和铃铛。
+        级别：紧急 = 可能当天大幅影响价格（降准、停牌、重大事故），弹出 30 秒后收进右下角“还有 N 条通知”，顶栏铃铛上有红点（点开通知中心能看到）；重要 = 值得当天看（回购、业绩预告），弹出 8 秒；一般 = 只进资讯页和铃铛。
         同一事件只弹一次；页面在后台时不弹，回到前台后汇总成一条。机器人推送沿用同一套阈值和免打扰时段。
       </p>
     </div>

@@ -1182,6 +1182,8 @@ export type MarketCloud = {
   available: boolean; reason?: string; asOf?: string; day?: string; phase?: 'trading' | 'closed' | 'offhours'
   boardsLive?: boolean; l1Live?: boolean; capsDay?: string; stale?: boolean; staleReason?: string; note?: string
   scopes?: CloudScopeView[]; summary?: CloudSummary; counts?: { l1: number; l2: number; stocks: number }
+  /** v4 P18：简称带交易所临时前缀（XD 等）的股票在加前缀之前的简称（code → 简称），只含记得的。 */
+  plainNames?: Record<string, string>
 }
 export type MarketCloudSector = {
   code: string; name: string; level: number; fields: string[]; stocks: CloudStockRow[]
@@ -1191,6 +1193,7 @@ export type MarketCloudSector = {
   available: boolean; reason?: string; pct?: number; est?: boolean
   up?: number; down?: number; flat?: number; halted?: number; amount?: number; count?: number
   minutes?: { day: string; slots: number; unit: string; live: boolean }; asOf?: string; day?: string
+  plainNames?: Record<string, string>
 }
 /** v4 P6：云图浮窗的迷你日 K（最近 n 根，本地日线库，不复权）。 */
 export type CloudKline = {

@@ -72,7 +72,7 @@ func (l *streamLimiter) counts(key string) (session, total int) {
 
 // isFixedStreamTopic 判断全局固定主题（不计入动态行情配额，也不按标的白名单校验）。
 func isFixedStreamTopic(topic string) bool {
-	return topic == "news" || topic == "news:important" || topic == "alerts" || topic == "pm" || topic == "home" || topic == "myday"
+	return topic == "news" || topic == "news:important" || topic == "alerts" || topic == "pm" || topic == "home" || topic == "myday" || topic == jobsStreamTopic
 }
 
 // stream 提供认证后的 SSE 实时事件流。
@@ -234,6 +234,7 @@ type streamPlan struct {
 	hubTopics []string // 交给 LiveQuoteHub 的主题（pm 汇总由连接自己定时推送）
 	withPM    bool
 	home      bool // 含 home / myday：首页推送只在有人订阅时轮询上游
+	jobs      bool // v4 P18：含 jobs，后台任务状态有变化时推送
 }
 
 // planStreamTopics 校验一组主题并按配额检查；失败时返回给用户看的原因。连接建立与连接内改订阅（v4 P1）共用。
@@ -258,6 +259,9 @@ func (s *Server) planStreamTopics(raw []string) (streamPlan, string) {
 			}
 			if topic == "home" || topic == "myday" {
 				plan.home = true
+			}
+			if topic == jobsStreamTopic {
+				plan.jobs = true
 			}
 			continue
 		}
@@ -367,6 +371,9 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, 
 	}
 	if plan.home {
 		s.startHome() // V8：首页推送只在有人订阅时轮询上游
+	}
+	if plan.jobs {
+		s.startJobsStream()
 	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -572,6 +579,9 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, raw string, 
 		}
 		if next.home {
 			s.startHome()
+		}
+		if next.jobs {
+			s.startJobsStream()
 		}
 		if next.withPM {
 			return startPM()

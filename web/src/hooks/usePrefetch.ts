@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { prefetchStore } from '../api/prefetch'
-import { createLinkPlanner, idleCandidates, PAGE_FIRST_API, pageFiles, pageFromHref, type LinkRel } from './prefetchCore'
+import { newsDefaultCategory } from '../newsStore'
+import { createLinkPlanner, firstApiFor, idleCandidates, pageFiles, pageFromHref, type LinkRel } from './prefetchCore'
 
 /**
  * v4 P16：路由预取（方案 10.3 第 8 项，目标“首次切页 ≤0.8 秒”）。
@@ -39,7 +40,7 @@ function insertLinks(files: string[], rel: LinkRel) {
 /** 预取一页：分块 + 首个接口（悬停时用）。 */
 export function prefetchPage(page: string) {
   insertLinks(pageFiles(preloadTable(), page), 'modulepreload')
-  for (const path of PAGE_FIRST_API[page] ?? []) prefetchStore.prefetch(path)
+  for (const path of firstApiFor(page, { newsCategory: newsDefaultCategory() })) prefetchStore.prefetch(path)
 }
 
 function saveData(): boolean {

@@ -47,3 +47,20 @@ test('money keeps CNY grouping and usdMoney keeps the Polymarket dollar style', 
   assert.equal(usdMoney(0.123, 3), '$0.123')
   assert.equal(usdMoney(undefined), '—')
 })
+
+// v4 P18（复评 P2-7）：加密页时间按北京时间（不随开发机或浏览器时区）。
+test('beijingStamp formats epoch ms in Asia/Shanghai', async () => {
+  const { beijingStamp } = await import('./fmt.ts')
+  const t = Date.UTC(2026, 11, 11, 19, 0) // UTC 19:00 = 北京 12-12 03:00
+  assert.equal(beijingStamp(t), '2026-12-12 03:00')
+  assert.equal(beijingStamp(t, true), '2026-12-12')
+  assert.equal(beijingStamp(Date.UTC(2026, 11, 11, 16, 0)), '2026-12-12 00:00')
+  assert.equal(beijingStamp(Number.NaN), '—')
+})
+
+test('crypto page does not format times as UTC', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('./Crypto.tsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(src, /toISOString\(\)\.slice/)
+  assert.doesNotMatch(src, /tz: 0\b/)
+})

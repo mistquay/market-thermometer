@@ -171,9 +171,33 @@ export function extractPage(args) {
     return { where: whereOf(el), native }
   })
 
+  // 5. v4 P18（复评 P2-1）：悬浮通知（展开的卡片与“还有 N 条通知”小条）有没有盖住不能挡的区域。
+  // 与应用里的规则（web/src/notifyRules.ts）各写一份：宽屏的首页首屏四块、设置页开关、云图图例、资讯详情的关联证券、
+  // 以及标了 data-notify-avoid 的区域。只算露在视口里的部分；只压住区块顶部 30px 内的标题栏一角不算（v4 P18 补充）。
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom } }
+  const inView = (b) => b.right > b.left && b.bottom > b.top && b.bottom > 0 && b.top < vh && b.right > 0 && b.left < vw
+  const protectedSel = ['[data-notify-avoid]', '[data-ux-block="cloud-legend"]', 'main [role="switch"]']
+  if (vw >= 1024) protectedSel.push('[data-ux-block="market-strip"]', '[data-ux-block="my-day"]', '[data-ux-block="position"]', '[data-ux-block="data-status"]')
+  const notices = Array.from(document.querySelectorAll('[data-ux-block="notification"],[data-ux-block="notification-collapsed"]')).filter(isVisible)
+  const notifyOverlap = []
+  for (const n of notices) {
+    const nb = box(n)
+    if (!inView(nb)) continue
+    for (const p of Array.from(document.querySelectorAll(protectedSel.join(','))).filter(isVisible)) {
+      const pb = box(p)
+      if (!inView(pb) || !(nb.left < pb.right && pb.left < nb.right && nb.top < pb.bottom && pb.top < nb.bottom)) continue
+      // 只压住区块顶部标题栏一角（相交部分在区块顶部 30px 以内，例如首页右上角的一行紧凑通知）不算挡住关键内容
+      if (Math.min(nb.bottom, pb.bottom) - pb.top <= 30) continue
+      const label = p.getAttribute('data-ux-block') || (p.getAttribute('role') === 'switch' ? `开关「${clean(p.getAttribute('aria-label') || p.closest('[data-setting-key]')?.getAttribute('data-setting-key') || '')}」` : whereOf(p) || 'data-notify-avoid')
+      notifyOverlap.push({ notice: n.getAttribute('data-ux-block'), covered: label })
+    }
+  }
+
   return {
     tables, codeOccurrences, visibleText: root ? root.innerText : '',
-    ux: { blocks, aiCards, saveButtons, fileInputs },
+    ux: { blocks, aiCards, saveButtons, fileInputs, notifyOverlap },
   }
 }
 

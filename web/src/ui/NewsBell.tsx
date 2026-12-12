@@ -13,7 +13,7 @@ import { hashHref } from './stateViewsModel'
  * 点开是“通知中心”：本次会话弹出过的通知；还没有弹过时列出最新的未读重要资讯。点任意一条都会标为已读并收起。
  */
 export function NewsBell() {
-  const { counts, history, markRead, markAllRead, markBellSeen } = useNews()
+  const { counts, history, markRead, markAllRead, markBellSeen, folded, ackFolded } = useNews()
   const [open, setOpen] = useState(false)
   const [fallback, setFallback] = useState<NewsItem[] | null>(null)
   const panelRef = useRef<HTMLElement>(null)
@@ -22,6 +22,8 @@ export function NewsBell() {
   const unread = counts?.notableSince ?? 0
   const notable = counts?.all.unreadNotable ?? 0
   useEffect(() => { if (open) markBellSeen() }, [open, markBellSeen])
+  // v4 P18（复评 P2-1）：紧急通知自动收起、或为了不挡内容没浮出来时，铃铛上有红点；打开通知中心就算看过了。
+  useEffect(() => { if (open) ackFolded() }, [open, ackFolded])
 
   useEffect(() => {
     if (!open) return
@@ -50,13 +52,16 @@ export function NewsBell() {
     return () => controller.abort()
   }, [open, history.length])
 
-  const label = unread > 0 ? `资讯：${unread} 条新的重要或与我相关资讯` : '资讯：没有新的重要资讯'
+  const base = unread > 0 ? `资讯：${unread} 条新的重要或与我相关资讯` : '资讯：没有新的重要资讯'
+  const label = folded.urgent > 0 ? `有 ${folded.urgent} 条紧急通知收在这里：${folded.headline}。${base}`
+    : folded.count > 0 ? `有 ${folded.count} 条通知收在这里。${base}` : base
   const pick = (item?: NewsItem) => { if (item) void markRead([item.id]).catch(() => { /* 标记失败不阻断跳转 */ }) }
   return <>
     <button ref={buttonRef} type="button" className="topbar-btn relative w-8 justify-center px-0" aria-expanded={open} aria-label={label} title={label}
       data-ux-block="news-bell" onClick={() => setOpen(value => !value)}>
       <Bell className="h-4 w-4" aria-hidden />
       {unread > 0 && <span className="topbar-badge mono">{unread > 99 ? '99+' : unread}</span>}
+      {folded.urgent > 0 && <span className="notify-bell-urgent" data-notify-docked={folded.urgent} aria-hidden />}
     </button>
     {open && (
       <aside ref={panelRef} aria-label="通知中心" data-ux-block="news-panel" className="topbar-pop right-3 top-12 flex max-h-[min(560px,calc(100dvh-5rem))] w-[min(400px,calc(100vw-1.5rem))] flex-col p-0" style={{ position: 'fixed' }}>

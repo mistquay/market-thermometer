@@ -49,13 +49,13 @@ export function renderReport(run) {
   }
 
   push('## 汇总', '')
-  push('| 场景 | 主题 | 适用维度 | 状态 | 点击 | 首屏四块 | 裸代码 | 0 墙 | 原始错误串 | 帮助条目 | AI 卡片未标注 | 设置页问题 | 外壳请求（最多） | 截图数 | 分数 |',
-    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
+  push('| 场景 | 主题 | 适用维度 | 状态 | 点击 | 首屏四块 | 裸代码 | 0 墙 | 原始错误串 | 帮助条目 | AI 卡片未标注 | 设置页问题 | 通知遮挡 | 外壳请求（最多） | 截图数 | 分数 |',
+    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
   for (const r of run.results) {
     const sum = (key) => r.checks.reduce((n, ch) => n + (ch[key] ?? []).length, 0)
     const first = r.firstScreen ? (r.firstScreen.pass ? '通过' : `缺 ${r.firstScreen.missing.join('、')}`) : '—'
     const shellMax = (r.requests ?? []).reduce((n, q) => Math.max(n, q.shell), -1)
-    push(`| ${r.id} | ${r.theme} | ${(r.dims ?? []).join('') || '—'} | ${statusCell(r)} | ${r.clicks} | ${first} | ${sum('bareCodes')} | ${sum('zeroWalls')} | ${sum('rawErrors')} | ${helpCell(r.checks)} | ${sum('aiUnmarked')} | ${sum('settings')} | ${shellMax < 0 ? '—' : shellMax} | ${r.shots.length} | 待评 |`)
+    push(`| ${r.id} | ${r.theme} | ${(r.dims ?? []).join('') || '—'} | ${statusCell(r)} | ${r.clicks} | ${first} | ${sum('bareCodes')} | ${sum('zeroWalls')} | ${sum('rawErrors')} | ${helpCell(r.checks)} | ${sum('aiUnmarked')} | ${sum('settings')} | ${sum('notifyOverlap')} | ${shellMax < 0 ? '—' : shellMax} | ${r.shots.length} | 待评 |`)
   }
   push('')
   push(`维度：${Object.entries(DIMENSIONS).map(([k, v]) => `${k} ${v}`).join('，')}（H、I 为 v4 新增，见 README 第 3 节）。`)
@@ -92,6 +92,7 @@ export function renderReport(run) {
           ? `[${autoFindingSeverity('multiSave')}] 设置分组「${s.group}」有 ${s.count} 个保存按钮（${ch.label}）：${s.sample}`
           : `[${autoFindingSeverity('nativeFile')}] ${s.sample}（${ch.label}）`)
       }
+      for (const n of ch.notifyOverlap ?? []) findings.push(`[${autoFindingSeverity('notifyOverlap')}] 悬浮通知（${n.notice === 'notification-collapsed' ? '“还有 N 条”小条' : '卡片'}）盖住「${n.covered}」（${ch.label}）`)
       if (ch.help?.status === 'partial') findings.push(`[${autoFindingSeverity('helpMissing')}] 面板缺帮助条目（${ch.label}）：${ch.help.missing.join('、')}`)
     }
     for (const q of r.requests ?? []) {

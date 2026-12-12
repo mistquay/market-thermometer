@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -69,7 +70,14 @@ type Store struct {
 	newsCatMu         sync.Mutex  // V11 资讯分类用的行业板块名缓存
 	newsIndustry      []string
 	newsIndustryAt    time.Time
+	// dataGen：指标原始值、打分、择时事件、参数集每写一次加 1（v4 P18：首页仓位卡等按数据版本缓存，写了就失效）。
+	dataGen atomic.Uint64
 }
+
+// DataGeneration 是指标原始值、打分、择时事件与参数集的写入版本号：只增不减，任何一次写入（不论成败）都会变。
+func (s *Store) DataGeneration() uint64 { return s.dataGen.Load() }
+
+func (s *Store) bumpData() { s.dataGen.Add(1) }
 
 // DefaultTickPath 由主库路径推导高频盘口库路径（如 data/mt.db → data/tick.duckdb）。
 func DefaultTickPath(path string) string {
@@ -270,6 +278,7 @@ func (s *Store) UpsertPoints(ctx context.Context, metric ds.MetricID, source str
 	if len(pts) == 0 {
 		return 0, nil
 	}
+	defer s.bumpData()
 	// 同一批次内按日期去重（保留最后一条），避免多行 VALUES 在同一语句内触发重复主键冲突
 	dedup := make([]ds.Point, 0, len(pts))
 	pos := make(map[string]int, len(pts))

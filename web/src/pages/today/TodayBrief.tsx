@@ -6,6 +6,7 @@ import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { Basis, CitedText } from '../../ui/AIInsight'
 import { factMap, fallbackNote, insightBadge, shouldPoll } from '../../ui/aiInsightModel'
 import { HelpTip } from '../../ui/HelpTip'
+import { PageHelp } from '../../ui/PageHelp'
 import { TODAY_BRIEF_KIND } from './todayModel'
 
 /**
@@ -96,6 +97,8 @@ export function TodayBrief({ initial, phaseTitle, fallback, note }: {
               {open ? '收起' : '展开'}<ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
             </button>
           )}
+          {/* v4 P18（复评 P2-13）：今日页也有“这页怎么用”；放在已有的一行里，不增加首屏高度。 */}
+          <PageHelp page="overview" />
         </span>
       </div>
       {usable && open && (

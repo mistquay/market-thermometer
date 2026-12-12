@@ -113,6 +113,10 @@ type Server struct {
 	dataHealthPendingMu  sync.Mutex
 	dataHealthPending    map[string]time.Time // V4 等首次初始化让出任务槽的修复（数据域 → 排队时间）
 	trackBacktest        trackBacktestCache
+	overviewCache        overviewCache      // v4 P18：/api/overview 按数据版本缓存
+	jobsStream           jobsStreamState    // v4 P18：jobs 推送主题的后台循环
+	briefPosCache        briefPositionCache // v4 P18：今日一句话的仓位段按数据版本缓存
+	apiWrites            atomic.Uint64      // v4 P18：非 GET 的 API 请求次数（按数据版本缓存的接口据此失效）
 	sessionCheckInterval time.Duration
 	streamSlots          streamLimiter // P9-B1：并发 SSE 连接数保护（单会话 / 全局）
 	pmProposalCache      pmProposalCache
@@ -283,7 +287,7 @@ func (s *Server) Handler() http.Handler {
 	})))
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", s.healthz)
-	root.Handle("/api/", s.guard(gzipAPI(api)))
+	root.Handle("/api/", s.guard(gzipAPI(s.countAPIWrites(api))))
 	if s.opt.Static != nil {
 		spa := spaHandler(s.opt.Static)
 		root.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

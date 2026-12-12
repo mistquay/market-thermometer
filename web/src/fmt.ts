@@ -40,3 +40,13 @@ export function bigNum(value: number | null | undefined, digits = 1): string {
   return value.toLocaleString('zh-CN', { maximumFractionDigits: digits })
 }
 export function isFiniteNum(value: Num): value is number { return value != null && Number.isFinite(value) }
+
+// v4 P18（复评 P2-7）：加密页的时间与顶栏时钟、Polymarket 页一致，一律按北京时间显示（不用 toISOString 的 UTC，也不跟浏览器时区）。
+const SH_PARTS = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+/** 毫秒时间戳 → 北京时间“YYYY-MM-DD HH:MM”（dateOnly 时只要日期）。 */
+export function beijingStamp(ms: number, dateOnly = false): string {
+  if (!Number.isFinite(ms)) return '—'
+  const p = Object.fromEntries(SH_PARTS.formatToParts(new Date(ms)).map((x) => [x.type, x.value]))
+  const date = `${p.year}-${p.month}-${p.day}`
+  return dateOnly ? date : `${date} ${p.hour === '24' ? '00' : p.hour}:${p.minute}`
+}
