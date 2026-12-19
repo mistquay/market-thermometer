@@ -1,0 +1,20 @@
+pr today dark 1440: F角标 0 · 出处锚点 1 · 横向溢出 false
+  
+  （其他告警/错误 6 条）
+pr watch dark 1440: F角标 0 · 出处锚点 2 · 横向溢出 false
+  
+  （其他告警/错误 2 条）
+pr signals dark 1440: F角标 0 · 出处锚点 14 · 横向溢出 false
+pr today dark 1280: F角标 0 · 出处锚点 5 · 横向溢出 false
+  
+  （其他告警/错误 4 条）
+pr watch dark 1280: F角标 0 · 出处锚点 2 · 横向溢出 false
+  
+  （其他告警/错误 2 条）
+pr today light 1440: F角标 0 · 出处锚点 5 · 横向溢出 false
+  
+  （其他告警/错误 4 条）
+pr watch light 1440: F角标 0 · 出处锚点 2 · 横向溢出 false
+  
+  （其他告警/错误 1 条）
+pr signals light 1440: F角标 0 · 出处锚点 14 · 横向溢出 false

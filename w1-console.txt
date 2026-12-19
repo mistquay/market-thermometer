@@ -1,0 +1,8 @@
+dark: visible tooltips after hovering F2 = 1 · 沪深成交额 | 1.71 万亿元 | 2026-12-18 15:00 · 交易所
+dark: tooltip on ● = 演示：放量 · 有公告
+dark: bottom after Enter = 380px
+dark: bottom after 3×ArrowDown = 356px
+light: visible tooltips after hovering F2 = 1 · 沪深成交额 | 1.71 万亿元 | 2026-12-18 15:00 · 交易所
+light: tooltip on ● = 演示：放量 · 有公告
+light: bottom after Enter = 380px
+light: bottom after 3×ArrowDown = 356px

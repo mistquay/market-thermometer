@@ -1,0 +1,20 @@
+main today dark 1440: F角标 1 · 出处锚点 0 · 横向溢出 false
+  
+  （其他告警/错误 4 条）
+main watch dark 1440: F角标 2 · 出处锚点 0 · 横向溢出 false
+  
+  （其他告警/错误 2 条）
+main signals dark 1440: F角标 14 · 出处锚点 0 · 横向溢出 false
+main today dark 1280: F角标 5 · 出处锚点 0 · 横向溢出 false
+  
+  （其他告警/错误 4 条）
+main watch dark 1280: F角标 2 · 出处锚点 0 · 横向溢出 false
+  
+  （其他告警/错误 2 条）
+main today light 1440: F角标 5 · 出处锚点 0 · 横向溢出 false
+  
+  （其他告警/错误 4 条）
+main watch light 1440: F角标 2 · 出处锚点 0 · 横向溢出 false
+  
+  （其他告警/错误 2 条）
+main signals light 1440: F角标 14 · 出处锚点 0 · 横向溢出 false
